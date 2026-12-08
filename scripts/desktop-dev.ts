@@ -15,9 +15,11 @@ import {
 	createServer as createHttpServer,
 	type IncomingMessage,
 } from "node:http";
-import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { createServer } from "vite";
+import { devKeyFile, legacyDevKeyFile } from "../src/domain/dev-key-file";
 import {
 	generateTurnBoxKeyPair,
 	TurnBoxReplayGuard,
@@ -42,13 +44,21 @@ const database = new URL(process.env.DATABASE_URL ?? "").username;
 if (!database || database.includes(productionRef))
 	throw new Error("This runs on the development database only.");
 
-// The same keys every run: a paired computer stays paired.
-const keyFile = join(root, ".ytimesy", "desktop-dev-keys.json");
+// The same keys every run: a paired computer stays paired. They live in the
+// home folder (not the checkout's `.ytimesy`, which a merge once replaced:
+// new keys made the paired computer's identity unverifiable and the app paired
+// a second computer). Keys an earlier run left in the checkout move out once.
+const keyFile = devKeyFile({ env: process.env, home: homedir() });
+const legacyKeyFile = legacyDevKeyFile(root);
 let keys: { privateKey: string; publicKey: string };
 if (existsSync(keyFile)) keys = JSON.parse(await readFile(keyFile, "utf8"));
-else {
+else if (existsSync(legacyKeyFile)) {
+	keys = JSON.parse(await readFile(legacyKeyFile, "utf8"));
+	await mkdir(dirname(keyFile), { recursive: true });
+	await writeFile(keyFile, JSON.stringify(keys), { mode: 0o600 });
+} else {
 	keys = await generateTurnBoxKeyPair();
-	await mkdir(join(root, ".ytimesy"), { recursive: true });
+	await mkdir(dirname(keyFile), { recursive: true });
 	await writeFile(keyFile, JSON.stringify(keys), { mode: 0o600 });
 }
 // The usage windows the web app checks on every send; .env may predate them.
