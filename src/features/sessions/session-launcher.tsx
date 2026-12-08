@@ -63,7 +63,6 @@ import { composerProjectNotice } from "#/domain/composer-project";
 import { chosenContextWindow } from "#/domain/context-window-option";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
-import { computerAttachmentRefusal } from "#/domain/live-computer-send";
 import {
 	type AllowChatFolderResult,
 	type ChatFolderProblem,
@@ -90,6 +89,7 @@ import {
 	composerModelIdForCatalog,
 	listedModelDisplayName,
 } from "#/domain/listed-model";
+import { computerAttachmentRefusal } from "#/domain/live-computer-send";
 import {
 	choiceForChat,
 	cloudChoiceBlock,
@@ -237,7 +237,6 @@ import {
 import { carriesFiles, droppedFiles } from "./dropped-files";
 import { ComposerSignIn } from "./harness-login";
 import { MODEL_PICKER_ID } from "./harness-picker";
-import { computerChatDeviceId, isLiveComputer } from "./session-source";
 import {
 	type ComposerChoice,
 	readComposerChoice,
@@ -266,6 +265,7 @@ import {
 } from "./push-approval.fn";
 import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
+import { computerChatDeviceId, isLiveComputer } from "./session-source";
 import { SessionTimeline } from "./session-timeline";
 import { SideChatFrame, useSideChat } from "./side-chat-panel";
 import { SlashCommandPalette } from "./slash-command-palette";
@@ -2214,7 +2214,15 @@ export function SessionLauncher({
 						}}
 						currentBranch={session.selectedBranch}
 						branchless={branchless}
-						onComputer={!followUpLayout && localModelChosen && Boolean(target)}
+						onComputer={
+							(!followUpLayout && localModelChosen && Boolean(target)) ||
+							// An open chat that runs on this or another computer has no cloud
+							// environment to set up: its project's setup card does not apply.
+							(followUpLayout &&
+								(ranLocally ||
+									placement.data?.place === "device" ||
+									sideOnComputer))
+						}
 					>
 						{!followUpLayout && !ySquaredKind && whereView.show ? (
 							<WhereItRuns
