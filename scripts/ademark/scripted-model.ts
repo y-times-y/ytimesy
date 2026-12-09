@@ -140,6 +140,52 @@ function lastUserText(body: string) {
 	}
 }
 
+/** What a script needs to know about one request: tool calls since the newest user text, and the newest tool result. */
+export function requestFacts(body: string): {
+	toolsSince: number;
+	lastToolResult: string;
+	allUserText: string;
+} {
+	type Item = { role: string; content: string | Block[] };
+	let messages: Item[] = [];
+	try {
+		messages = (JSON.parse(body) as { messages?: Item[] }).messages ?? [];
+	} catch {
+		return { toolsSince: 0, lastToolResult: "", allUserText: "" };
+	}
+	const plain = (m: Item) =>
+		typeof m.content === "string"
+			? m.content
+			: m.content
+					.filter((b) => b.type === "text")
+					.map((b) => b.text ?? "")
+					.join("");
+	let last = -1;
+	messages.forEach((m, i) => {
+		if (m.role === "user" && plain(m).trim()) last = i;
+	});
+	const after = messages.slice(last + 1);
+	const toolsSince = after
+		.filter((m) => m.role === "assistant" && typeof m.content !== "string")
+		.flatMap((m) => m.content as Block[])
+		.filter((b) => b.type === "tool_use").length;
+	let lastToolResult = "";
+	for (const message of messages) {
+		if (typeof message.content === "string") continue;
+		for (const block of message.content) {
+			if (block.type !== "tool_result") continue;
+			const raw = block.content;
+			lastToolResult =
+				typeof raw === "string"
+					? raw
+					: Array.isArray(raw)
+						? (raw as Block[]).map((part) => part.text ?? "").join("")
+						: JSON.stringify(raw ?? "");
+		}
+	}
+	return { toolsSince, lastToolResult, allUserText: allUserTexts(body) };
+}
+
 export async function startScriptedModel(
 	options: {
 		holdMs?: () => number;
@@ -152,6 +198,14 @@ export async function startScriptedModel(
 			at: number;
 			text: string;
 			sawToolResult: boolean;
+			/** The whole request body, for a script that needs more than the last user text. */
+			body?: string;
+			/** The tool calls the model already made since the newest plain user message. */
+			toolsSince?: number;
+			/** The text of the newest tool result in the request ('' when none). */
+			lastToolResult?: string;
+			/** Every user text in the request, joined. */
+			allUserText?: string;
 		}) => Decision;
 	} = {},
 ) {
@@ -174,11 +228,14 @@ export async function startScriptedModel(
 					Buffer.concat(chunks).toString(),
 				);
 				const body = Buffer.concat(chunks).toString();
+				const facts = options.decide ? requestFacts(body) : null;
 				const decision = options.decide?.({
 					index: calls,
 					at: Date.now(),
 					text,
 					sawToolResult,
+					...(facts ?? {}),
+					body,
 				});
 				if (options.decide) {
 					requests.push({

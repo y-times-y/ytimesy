@@ -100,7 +100,12 @@ async function seed() {
 	const user = await createRehearsalUser(
 		owner,
 		"ademark",
-		harnessVariantFromFlags(),
+		// ADEMARK_VARIANT="subagents=on,..." seeds the user with those flags.
+		harnessVariantFromFlags(
+			process.env.ADEMARK_VARIANT
+				? process.env.ADEMARK_VARIANT.split(";")
+				: [],
+		),
 	);
 	await recordLegalAcceptance(user.userId, "signup");
 	const make = async (title: string, items: unknown[], seconds: number) => {
