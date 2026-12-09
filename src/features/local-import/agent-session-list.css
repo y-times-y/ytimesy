@@ -83,12 +83,13 @@
 .agent-session-dialog-overlay {
 	position: fixed;
 	inset: 0;
-	z-index: 60;
+	/* Above the Settings overlay (200): Browse opens this from Settings. */
+	z-index: 210;
 	background: #000000a6;
 }
 .agent-session-dialog {
 	position: fixed;
-	z-index: 61;
+	z-index: 211;
 	top: 50%;
 	left: 50%;
 	display: flex;
