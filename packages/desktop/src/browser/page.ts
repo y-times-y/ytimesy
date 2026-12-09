@@ -25,6 +25,8 @@ export interface PageSurface {
 		method: string,
 		params?: Record<string, unknown>,
 	): Promise<T>;
+	/** Stops a load still in flight (the user took the page over). */
+	stopLoading?(): void;
 	/** Console and network events, while observing. */
 	observe(listener: (event: PageEvent) => void): () => void;
 }

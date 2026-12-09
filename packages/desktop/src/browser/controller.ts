@@ -321,6 +321,9 @@ export function createBrowserController(deps: {
 						);
 					},
 				),
+			stopLoading: () => {
+				if (!contents.isDestroyed()) contents.stop();
+			},
 			cdp: (method, params) =>
 				contents.debugger.sendCommand(method, params) as Promise<never>,
 			observe: (listener) => {

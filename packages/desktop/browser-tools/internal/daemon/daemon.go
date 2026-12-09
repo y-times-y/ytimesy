@@ -56,11 +56,17 @@ type Daemon struct {
 	attachMu    sync.Mutex
 	stopOnce    sync.Once
 	stop        chan struct{}
+	ready       chan struct{} // closed once Serve listens (or has failed to)
+	readyOnce   sync.Once
 }
 
 func New(name string, logf func(string)) *Daemon {
-	return &Daemon{name: name, logf: logf, dialogs: map[string]json.RawMessage{}, dialogWatch: map[chan json.RawMessage]string{}, stop: make(chan struct{})}
+	return &Daemon{name: name, logf: logf, dialogs: map[string]json.RawMessage{}, dialogWatch: map[chan json.RawMessage]string{}, stop: make(chan struct{}), ready: make(chan struct{})}
 }
+
+// Ready is closed once Serve accepts connections, or has failed to: a caller
+// that sends requests to its own daemon waits for it first.
+func (d *Daemon) Ready() <-chan struct{} { return d.ready }
 
 // Stop ends Serve.
 func (d *Daemon) Stop() { d.stopOnce.Do(func() { close(d.stop) }) }
@@ -358,6 +364,7 @@ func (d *Daemon) sendWatchingDialog(ctx context.Context, method string, params a
 // connection closes, or ctx ends.
 func (d *Daemon) Serve(ctx context.Context) error {
 	l, token, err := ipc.Listen(ctx, d.name)
+	d.readyOnce.Do(func() { close(d.ready) })
 	if err != nil {
 		return err
 	}

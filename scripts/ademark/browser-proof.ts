@@ -25,6 +25,7 @@ import http from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import pg from "pg";
 import { Cdp, copyProfile, launch, pageTarget } from "./lib";
 
 const { values } = parseArgs({
@@ -42,7 +43,16 @@ mkdirSync(shots, { recursive: true });
 const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 	origin: string;
 	modelUrl: string;
+	databaseUrl?: string;
 };
+// A project with Y on makes every chat a delegating Y (no browser tools of its own); the proof wants a
+// builder chat, as the other proofs do: Y off for the stack's projects.
+if (stack.databaseUrl) {
+	const db = new pg.Client({ connectionString: stack.databaseUrl });
+	await db.connect();
+	await db.query("update project set y_enabled=false");
+	await db.end();
+}
 const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"]')`;
 const report: Record<string, unknown> = {};
 const steps: string[] = [];
@@ -212,25 +222,45 @@ async function clickText(c: Cdp, selector: string, text: string) {
 }
 /** "This computer" and its first model in the new-chat composer. */
 async function chooseLocal(c: Cdp) {
-	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
-	await c.eval(
-		`document.querySelector('[data-kind=where-it-runs] button').click()`,
-		false,
-	);
-	await waitFor(
-		c,
-		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
-	);
+	// The page re-renders while it hydrates: click until the place menu is open.
+	for (let attempt = 0; attempt < 20; attempt++) {
+		await c.eval(
+			`document.querySelector('[data-kind=where-it-runs] button')?.click()`,
+			false,
+		);
+		if (
+			await waitFor(
+				c,
+				`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
+				3000,
+			)
+		)
+			break;
+	}
 	await clickText(c, "[role=option]", "This computer");
 	await waitFor(c, `document.querySelector('#session-harness-select')`);
-	await c.eval(
-		`document.querySelector('#session-harness-select').click()`,
-		false,
-	);
-	await waitFor(
-		c,
-		`document.querySelector('[data-local-source] [data-model-option]')`,
-	);
+	// The picker opens on the first click once the catalog is loaded; open it again until it lists options.
+	for (let attempt = 0; attempt < 8; attempt++) {
+		if (
+			await c.eval<boolean>(
+				`Boolean(document.querySelector('[data-local-source] [data-model-option]'))`,
+				false,
+			)
+		)
+			break;
+		await c.eval(
+			`document.querySelector('#session-harness-select')?.click()`,
+			false,
+		);
+		if (
+			await waitFor(
+				c,
+				`document.querySelector('[data-local-source] [data-model-option]')`,
+				6000,
+			)
+		)
+			break;
+	}
 	// The scripted model answers as an API model: never a Claude Code option (that one is the CLI's own login).
 	report.modelOptions = await c.eval<string[]>(
 		`[...document.querySelectorAll('[data-local-source] [data-model-option]')].map(e => e.closest('[data-local-source]').getAttribute('data-local-source') + ' | ' + e.textContent.trim().slice(0, 40))`,

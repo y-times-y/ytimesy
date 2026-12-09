@@ -95,6 +95,15 @@ func start(t *testing.T, f *fakeBrowser) []mcp.Tool {
 		t.Fatal(err)
 	}
 	go func() { _ = d.Serve(ctx) }()
+	// The helper's own first call can come at once: once Ready closes, the socket answers.
+	select {
+	case <-d.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the daemon never became ready")
+	}
+	if !ipc.Ping(ipc.Name(), 200*time.Millisecond) {
+		t.Fatal("the socket did not answer right after Ready")
+	}
 	for i := 0; i < 100 && !ipc.Ping(ipc.Name(), 200*time.Millisecond); i++ {
 		time.Sleep(20 * time.Millisecond)
 	}

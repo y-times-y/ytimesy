@@ -137,6 +137,13 @@ screenshots over the DevTools protocol only).
   Stop in the panel: the helper ended 72 ms later, a follow-up in the same chat
   was refused with the plain take-over message (the model relayed it), and no
   helper was started for it.
-- Not proven live: a real turn on the lean harness route (the model picker of
-  the throwaway stack offered no Codex or API model), and two chats running at
-  once (unit-tested: separate helper, separate private folder).
+- `scripts/browser-tools-proof/harness-turns.ts`: real turns on the lean harness with this Mac's
+  ChatGPT-plan login (the app adopts it itself; model GPT-6 Luna chosen in the Codex provider tab of the
+  picker). Form turn: answered correctly (the page server received the typed name; tools used:
+  browser_open, browser_fill, browser_click, browser_js, browser_screenshot and others). Two chats at once:
+  two helpers with two different private folders, each chat read its own marker, none left. Stop mid-call:
+  the helper ended 137 ms later and a follow-up was refused with the plain take-over message.
+- Fixed from these runs: the helper answered its first call before its own socket existed (the first call
+  of a turn could fail with "no such file"); a Stop on a page still loading kept the page busy so the next
+  helper could not start (the page now stops loading when the person takes control, and the MCP handshake no
+  longer waits for the page).

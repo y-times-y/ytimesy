@@ -47,18 +47,31 @@ func run() int {
 	}
 	_ = paths.TmpDir()
 	d := daemon.New(ipc.Name(), logf)
-	// A page that does not answer must not hold the helper's start for ever.
-	startCtx, cancelStart := context.WithTimeout(ctx, 15*time.Second)
-	startErr := d.Start(startCtx)
-	cancelStart()
-	if startErr == nil {
+	// The MCP handshake is answered at once; a tool call waits for the page connection (a page that
+	// does not answer, for instance while a slow navigation is pending, must not make the handshake
+	// time out, and must not hold the start for ever).
+	started := make(chan struct{})
+	var startErr error
+	go func() {
+		defer close(started)
+		startCtx, cancelStart := context.WithTimeout(ctx, 15*time.Second)
+		startErr = d.Start(startCtx)
+		cancelStart()
+		if startErr != nil {
+			return
+		}
 		go func() { _ = d.Serve(ctx) }()
-		defer d.Stop()
+		// The first tool call can arrive at once: the socket must be there before it is used.
+		select {
+		case <-d.Ready():
+		case <-time.After(5 * time.Second):
+		}
 		go func() {
 			<-d.Done() // the page's connection closed: the turn is over
 			stop()
 		}()
-	}
+	}()
+	defer d.Stop()
 	// A reader blocked on stdin cannot be interrupted: end the process here.
 	go func() {
 		<-ctx.Done()
@@ -67,10 +80,18 @@ func run() int {
 	}()
 	h := helpers.New(ipc.Name())
 	list := tools.Build(h)
-	if startErr != nil {
-		msg := "The browser is not available: " + startErr.Error()
-		for i := range list {
-			list[i].Handler = func(context.Context, json.RawMessage) mcp.Result { return mcp.Error(msg) }
+	for i := range list {
+		inner := list[i].Handler
+		list[i].Handler = func(callCtx context.Context, args json.RawMessage) mcp.Result {
+			select {
+			case <-started:
+			case <-callCtx.Done():
+				return mcp.Error("The browser call was cancelled.")
+			}
+			if startErr != nil {
+				return mcp.Error("The browser is not available: " + startErr.Error())
+			}
+			return inner(callCtx, args)
 		}
 	}
 	if err := mcp.Serve(ctx, os.Stdin, os.Stdout, "ytimesy_browser", version, instructions, list); err != nil && ctx.Err() == nil {

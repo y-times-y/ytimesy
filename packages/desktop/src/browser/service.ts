@@ -361,6 +361,9 @@ export function createBrowserService(
 			state.userControl = true;
 			state.abort?.abort();
 			closeTools(state);
+			// A navigation the agent started and the person stopped must not keep the page busy:
+			// the next helper's start would wait on it.
+			state.page?.stopLoading?.();
 			publish(chatId);
 		},
 		handBack(chatId: string) {

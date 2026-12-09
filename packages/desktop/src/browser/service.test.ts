@@ -16,10 +16,15 @@ function fakePage(start = "about:blank") {
 		destroy: () => void;
 		sent: Sent[];
 		destroyed: boolean;
+		stopped: number;
 		emit: (event: PageEvent) => void;
 	} = {
 		sent,
 		destroyed: false,
+		stopped: 0,
+		stopLoading: () => {
+			page.stopped++;
+		},
 		url: () => current,
 		title: () => "Fake page",
 		load: async (url) => {
@@ -334,6 +339,15 @@ describe("the browser service", () => {
 			url: "http://10.1.2.3/",
 		});
 		expect(answer.ok).toBe(false);
+	});
+
+	it("stops a page that is still loading when the user takes control, so the next helper can start", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		service.takeControl("c");
+		expect(h.pages[0]?.stopped).toBe(1);
 	});
 
 	it("refuses calls while the user holds the page, ends the helper, and works again when handed back", async () => {
