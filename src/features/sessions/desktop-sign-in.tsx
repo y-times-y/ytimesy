@@ -1,3 +1,4 @@
+import { ChevronRight, KeyRound } from "lucide-react";
 import { useState } from "react";
 import { Button } from "#/components/ui/button";
 import { desktopBridge } from "#/domain/desktop-bridge";
@@ -8,6 +9,9 @@ import {
 	desktopSignInRows,
 } from "#/domain/desktop-sign-in-rows";
 import { useLocalChats } from "../local-devices/use-local-chats";
+import { ClaudeMark } from "./claude-mark";
+import { CodexMark } from "./codex-mark";
+import { ModelProviderLogo } from "./model-provider-logo";
 
 /** Asks the app to read Claude Code's sign-in again; the new state arrives by the app's own broadcast. */
 function useCheckAgain() {
@@ -36,20 +40,10 @@ export function DesktopSignInRows() {
 	return (
 		<ul className="flex flex-col gap-2" aria-label="This computer">
 			{desktopSignInRows(local).map((row) => (
-				<li
-					key={row.id}
-					className="flex items-center justify-between gap-3 rounded-lg bg-background/40 p-3 ring-1 ring-foreground/10"
-				>
-					<div className="min-w-0">
-						<p className="font-medium">{row.label}</p>
-						{row.hint ? (
-							<p className="text-muted-foreground">{row.hint}</p>
-						) : null}
-					</div>
-					<Button
+				<li key={row.id}>
+					<button
 						type="button"
-						size="sm"
-						variant="outline"
+						className="group flex w-full items-center gap-3.5 rounded-xl bg-background/40 p-3 text-left ring-1 ring-foreground/10 transition-colors hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-foreground disabled:opacity-60"
 						disabled={row.does === "check" && busy}
 						onClick={() =>
 							row.does === "check"
@@ -57,12 +51,52 @@ export function DesktopSignInRows() {
 								: window.location.assign("/?settings=computer")
 						}
 					>
-						{row.action}
-					</Button>
+						<span className="grid size-10 shrink-0 place-items-center rounded-lg bg-foreground/5">
+							<RowLogo id={row.id} />
+						</span>
+						<span className="min-w-0 flex-1">
+							<span className="block font-medium">{row.label}</span>
+							{row.hint ? (
+								<span className="block text-muted-foreground">{row.hint}</span>
+							) : null}
+							{row.id === "key" ? (
+								<span className="mt-2 flex gap-1.5" aria-hidden="true">
+									{KEY_PROVIDERS.map((provider) => (
+										<span
+											key={provider}
+											className="grid size-[26px] place-items-center rounded-md bg-foreground/5"
+										>
+											<ModelProviderLogo provider={provider} size={14} />
+										</span>
+									))}
+								</span>
+							) : null}
+						</span>
+						<span className="flex shrink-0 items-center gap-1.5 text-muted-foreground group-hover:text-foreground">
+							{row.action}
+							<ChevronRight size={16} aria-hidden="true" />
+						</span>
+					</button>
 				</li>
 			))}
 		</ul>
 	);
+}
+
+/** The provider marks a key can be for. */
+const KEY_PROVIDERS = [
+	"openai",
+	"anthropic",
+	"google",
+	"x-ai",
+	"openrouter",
+] as const;
+
+/** One row's mark: the maker's own, or a key. */
+function RowLogo({ id }: { id: "claude-code" | "chatgpt" | "key" }) {
+	if (id === "claude-code") return <ClaudeMark size={22} />;
+	if (id === "chatgpt") return <CodexMark size={22} />;
+	return <KeyRound size={20} aria-hidden="true" />;
 }
 
 /** The picker's single line when Claude Code is installed but signed out. */

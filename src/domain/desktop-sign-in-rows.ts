@@ -44,21 +44,24 @@ export function desktopSignInRows(
 	else if (state && !state.claudeCode)
 		rows.push({
 			id: "claude-code",
-			label: "Claude Code: install",
-			action: "Open",
+			label: "Claude Code",
+			hint: "Use your Claude plan. Install it, then sign in.",
+			action: "Install",
 			does: "settings",
 		});
 	if (!has("codex"))
 		rows.push({
 			id: "chatgpt",
-			label: "ChatGPT plan: sign in",
+			label: "ChatGPT plan",
+			hint: "Use your Codex plan. Sign in with ChatGPT.",
 			action: "Sign in",
 			does: "settings",
 		});
 	rows.push({
 		id: "key",
-		label: "API key: add one",
-		action: "Add",
+		label: "API key",
+		hint: "OpenAI, Anthropic, Google, xAI or OpenRouter.",
+		action: "Add a key",
 		does: "settings",
 	});
 	return rows;
