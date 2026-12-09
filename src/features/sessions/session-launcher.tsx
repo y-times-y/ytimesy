@@ -73,7 +73,12 @@ import {
 	type FirstSendStep,
 	prepareFirstSend,
 } from "#/domain/first-send-folder";
-import { folderForProject, readFolderProjects } from "#/domain/folder-project";
+import {
+	folderForProject,
+	localFolderChoice,
+	projectForFolder,
+	readFolderProjects,
+} from "#/domain/folder-project";
 import { activeGoal } from "#/domain/goal-notice";
 import {
 	canResumeDisconnectedFollowUp,
@@ -324,6 +329,7 @@ export function SessionLauncher({
 	opening = false,
 	projectPickerOpen,
 	onProjectPickerOpenChange,
+	onAddProject,
 	memoryActions,
 	stopping,
 	onRemoveQueued,
@@ -479,6 +485,8 @@ export function SessionLauncher({
 	opening?: boolean;
 	projectPickerOpen?: boolean;
 	onProjectPickerOpenChange?: (open: boolean) => void;
+	/** Opens the add-project flow (the picker's New project). */
+	onAddProject?: () => void;
 }) {
 	const harnessReady = selectedHarnessIsConnected(
 		session.connection,
@@ -719,6 +727,8 @@ export function SessionLauncher({
 	const [localFolderPick, setLocalFolderPick] = useState<{
 		deviceId: string;
 		folder: string;
+		/** The project selected when it was picked: another project ends the pick. */
+		projectId: string | undefined;
 	} | null>(null);
 	// A folder project works in its own folder (kept on this computer), not the first one.
 	const folderProject = selectedProject?.localFolderId ? selectedProject : null;
@@ -731,19 +741,23 @@ export function SessionLauncher({
 					folderProject.name,
 				)
 			: null;
-	const localFolder =
-		projectFolder ??
-		(localFolderPick &&
-		localFolderPick.deviceId === target?.id &&
-		target.folders.some((folder) => folder.path === localFolderPick.folder)
-			? localFolderPick.folder
-			: (target?.folders[0]?.path ?? null));
+	const localFolder = localFolderChoice({
+		projectFolder,
+		projectId: selectedProject?.id,
+		deviceId: target?.id,
+		allowed: target?.folders.map((folder) => folder.path) ?? [],
+		pick: localFolderPick,
+	});
 	// A session chosen in the dialog (here, in the setup card or in Settings):
 	// the draft continues it, on this computer, with its thread shown above.
 	function adoptSession(prepared: PreparedImportView) {
 		if (!target) return;
 		if (!localModelChosen) chooseWhere(target.id);
-		setLocalFolderPick({ deviceId: target.id, folder: prepared.folder });
+		setLocalFolderPick({
+			deviceId: target.id,
+			folder: prepared.folder,
+			projectId: selectedProject?.id,
+		});
 		setContinuing(prepared);
 		setAttachmentError(null);
 		void desktopBridge()
@@ -2232,6 +2246,7 @@ export function SessionLauncher({
 							if (localModelChosen && picked && !picked.localFolderId)
 								chooseWhere(WHERE_CLOUD);
 						}}
+						onAddProject={onAddProject}
 						projectLocked={followUpLayout}
 						onSetUpEnvironment={onSetUpEnvironment}
 						repairModel={
@@ -2283,7 +2298,22 @@ export function SessionLauncher({
 								folder={localFolder}
 								canAdd={target.here}
 								onFolderChange={(folder) => {
-									setLocalFolderPick({ deviceId: target.id, folder });
+									// A folder this computer already made a project of is
+									// that project: the chip and the project agree.
+									const known = projectForFolder(readFolderProjects(), folder);
+									if (
+										known &&
+										known !== selectedProject?.id &&
+										projects.some((project) => project.id === known)
+									) {
+										onSelectProject(known);
+										setLocalFolderPick(null);
+									} else
+										setLocalFolderPick({
+											deviceId: target.id,
+											folder,
+											projectId: selectedProject?.id,
+										});
 									setAttachmentError(null);
 								}}
 								onSessionReady={adoptSession}
