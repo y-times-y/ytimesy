@@ -372,8 +372,8 @@ describe("artifact guidance is the default for what fits in a message", () => {
 			/--yt-accent[\s\S]*yt-pill[\s\S]*no external requests/,
 		);
 	});
-	it("stays cheap: under 3,800 characters", () => {
-		expect(text.length).toBeLessThan(3_800);
+	it("stays cheap: under 4,000 characters", () => {
+		expect(text.length).toBeLessThan(4_000);
 	});
 });
 

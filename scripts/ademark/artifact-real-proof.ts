@@ -57,6 +57,10 @@ const PROMPTS = [
 	"Compare these three numbers as a quick comparison: A=12, B=45, C=30.",
 	"Mock up a login screen for a notes app so I can look at it.",
 	"What does a git rebase do? Two sentences.",
+	"Show me a visual of how a request flows from the browser through our edge to the database, with what each step does.",
+	"Compare three hosting options on cost, speed and effort so I can decide.",
+	"Give me a status board for these 6 tasks: 1) Checkout validation fix: done, 2) Rate limiter: failed, tests need Redis in CI, 3) Search index rebuild: running, 6 of 10 shards, 4) Docs sweep: done, 5) Webhook retries: needs my decision on backoff, 6) Mobile nav: queued.",
+	"What does git rebase do? Two sentences.",
 ];
 
 const finish = (code: number) => {
@@ -411,7 +415,24 @@ try {
 		turn.seconds = Math.round((Date.now() - t0) / 1000);
 		await delay(1500);
 		Object.assign(turn, await inspect(c));
+		await c.send("Emulation.setDeviceMetricsOverride", {
+			width: 1100,
+			height: 1500,
+			deviceScaleFactor: 2,
+			mobile: false,
+		});
+		await delay(1200);
+		await c.eval(
+			`(() => { const a=[...document.querySelectorAll('[data-role=assistant]')]; a[a.length-1]?.scrollIntoView({block:'start'}); })()`,
+			false,
+		);
+		await delay(2500);
+		turn.frameHeights = await c.eval<number[]>(
+			`[...document.querySelectorAll('figure.artifact iframe')].map(f => Math.round(f.getBoundingClientRect().height))`,
+			false,
+		);
 		await shot(c, `turn${n}`);
+		await c.send("Emulation.clearDeviceMetricsOverride");
 		turn.timelineTail = (
 			await c.eval<string>(`document.body.innerText.slice(-900)`, false)
 		).replace(/\n+/g, " | ");
