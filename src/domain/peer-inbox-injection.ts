@@ -2,6 +2,7 @@ import type { ModelMessage } from "ai";
 import { parseSteering } from "./agent-steering";
 import {
 	isInternalChildTaskMessage,
+	isLocalHelperReportMessage,
 	WAKE_OPENING_STEERED,
 } from "./child-task-activity";
 import { SessionItemId } from "./ids";
@@ -132,6 +133,13 @@ export function planPeerInjection(
 			// Steering shows in the subagent's transcript where it arrived.
 			const steering = steeringTimelineItem(row.id, row.message);
 			if (steering && !options.delivered(steering.id)) users.push(steering);
+			// A helper's report on this computer shows in the lead's transcript where it
+			// arrived, as the report that wakes an idle lead does (local-helpers.ts).
+			else if (isLocalHelperReportMessage(row.message)) {
+				const id = SessionItemId(`helper-report:${row.id}`);
+				if (!options.delivered(id))
+					users.push({ kind: "userMessage", id, text: row.message });
+			}
 		}
 	}
 	// All events waiting at this step are one message: the first one's note
