@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Square } from "lucide-react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { useEffect, useState } from "react";
 import {
@@ -130,7 +130,7 @@ export function AgentPanel({
 										title={`Stop ${row.name}`}
 										onClick={() => onStop(row.id)}
 									>
-										Stop
+										<Square size={10} fill="currentColor" aria-hidden="true" />
 									</button>
 								) : null}
 							</li>

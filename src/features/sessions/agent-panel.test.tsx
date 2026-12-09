@@ -108,12 +108,15 @@ describe("a Stop button for a helper of a chat on this computer", () => {
 			/>,
 		);
 
-	it("shows Stop on a working local helper only", () => {
+	it("shows a Stop icon on a working local helper only", () => {
 		const html = markup(
 			[row("h1", "working"), row("h2", "done"), row("h3", "working")],
 			new Set(["h1", "h2"]),
 		);
 		expect(html).toContain('aria-label="Stop h1"');
+		// An icon, not a word.
+		expect(html).toContain("lucide-square");
+		expect(html).not.toContain(">Stop<");
 		expect(html).not.toContain('aria-label="Stop h2"');
 		expect(html).not.toContain('aria-label="Stop h3"');
 	});

@@ -2919,15 +2919,34 @@ code.session-tool-target {
 	width: auto;
 }
 .agent-row-stop {
+	display: grid;
 	flex: 0 0 auto;
+	place-items: center;
+	width: 22px;
 	height: 22px;
-	padding: 0 8px;
-	border: 1px solid #ffffff1f;
+	padding: 0;
+	border: 0;
 	border-radius: 6px;
 	background: transparent;
 	color: #d6d6d6;
-	font-size: 11px;
-	line-height: 20px;
+	/* A quiet icon: shown while the row is hovered or has focus (a touch screen has no hover: always there). */
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+.agent-panel-item-stoppable:hover .agent-row-stop,
+.agent-panel-item-stoppable:focus-within .agent-row-stop,
+.agent-row-stop:focus-visible {
+	opacity: 1;
+}
+@media (hover: none) {
+	.agent-row-stop {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.agent-row-stop {
+		transition: none;
+	}
 }
 .agent-row-stop:hover {
 	background: #ffffff14;
