@@ -21,6 +21,7 @@ export function ContinuingChip({
 			<LocalAgentMark agent={prepared.agent} size={14} />
 			<span className="continuing-chip-text">
 				{prepared.title ?? `${name} session`} · {prepared.messages} messages
+				{prepared.folderNote ? ` · ${prepared.folderNote}` : ""}
 			</span>
 			<button type="button" onClick={onClear} aria-label="Do not continue it">
 				<X size={12} aria-hidden="true" />

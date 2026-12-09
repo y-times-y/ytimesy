@@ -96,14 +96,12 @@ export function ContinueAgentSessionDialog({
 				return;
 			}
 			const { prepared } = answer;
+			// A folder the first message will create was allowed by the app already.
 			if (prepared.folderGone) {
-				setStep({
-					phase: "error",
-					message: `The folder of this session is gone from this computer (${prepared.display}).`,
+				void queryClient.invalidateQueries({
+					queryKey: ["local-allowed-folders"],
 				});
-				return;
-			}
-			if (!allowedFolders.includes(prepared.folder)) {
+			} else if (!allowedFolders.includes(prepared.folder)) {
 				setStep({ phase: "folder", prepared, message: null });
 				return;
 			}

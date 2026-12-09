@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { allowChatFolder } from "./allow-chat-folder.ts";
 import type { ChatFolderCheck } from "./chat-folder.ts";
+import type { EnsureFolderResult } from "./ensure-chat-folder.ts";
 
 const imported = (id: string, folder?: string) => ({
 	id,
@@ -16,6 +17,7 @@ function setup(
 	}),
 	access: () => Promise<{ message: string } | null | undefined> = async () =>
 		null,
+	ensure?: (folder: string) => EnsureFolderResult,
 ) {
 	const added: string[] = [];
 	const made: string[] = [];
@@ -35,6 +37,7 @@ function setup(
 				makeDirectory: (directory) => made.push(directory),
 				check,
 				access,
+				...(ensure ? { ensure } : {}),
 			}),
 	};
 }
@@ -85,6 +88,44 @@ describe("allowChatFolder", () => {
 			message: "Your home folder is too broad to work in.",
 		});
 		expect(t.added).toEqual([]);
+	});
+
+	it("makes a folder that is gone, then allows it, and says a short line when it cannot", async () => {
+		let there = false;
+		const check = (folder: string): ChatFolderCheck =>
+			there
+				? { ok: true, folder }
+				: { ok: false, reason: "missing", message: "This folder is gone." };
+		const made = setup(
+			[imported("c1", "/Users/ada/gone")],
+			check,
+			undefined,
+			(folder) => {
+				there = true;
+				return { ok: true, folder, created: true, fallback: false };
+			},
+		);
+		expect(await made.run({ chatId: "c1" })).toEqual({
+			ok: true,
+			folder: "/Users/ada/gone",
+		});
+		expect(made.added).toEqual(["/Users/ada/gone"]);
+		there = false;
+		const failed = setup(
+			[imported("c1", "/Users/ada/gone")],
+			check,
+			undefined,
+			() => ({
+				ok: false,
+				message: "Could not create gone.",
+			}),
+		);
+		expect(await failed.run({ chatId: "c1" })).toEqual({
+			ok: false,
+			reason: "missing",
+			message: "Could not create gone.",
+		});
+		expect(failed.added).toEqual([]);
 	});
 
 	it("allows nothing while the system's own permission is missing, and says so", async () => {

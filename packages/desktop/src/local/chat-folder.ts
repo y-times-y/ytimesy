@@ -39,7 +39,7 @@ export const CHAT_FOLDER_MESSAGES: Record<ChatFolderProblem, string> = {
 	system: "System folders are off limits.",
 };
 
-const POSIX_SYSTEM = [
+export const POSIX_SYSTEM = [
 	"/System",
 	"/usr",
 	"/bin",
@@ -56,7 +56,7 @@ const POSIX_SYSTEM = [
 	"/Applications",
 	"/cores",
 ];
-const WINDOWS_SYSTEM = [
+export const WINDOWS_SYSTEM = [
 	"c:\\windows",
 	"c:\\program files",
 	"c:\\program files (x86)",

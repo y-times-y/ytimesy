@@ -52,8 +52,10 @@ export type PreparedImportView = {
 	readonly messages: number;
 	readonly folder: string;
 	readonly display: string;
-	/** The session's folder no longer exists on this computer. */
+	/** The session's folder is not on this computer: the first message creates it. */
 	readonly folderGone: boolean;
+	/** One short line when the chat works somewhere else than the session did; else null. */
+	readonly folderNote: string | null;
 	/** Part of a very long session was left out. */
 	readonly leftOut: boolean;
 	/** The agent will see the latest history only. */

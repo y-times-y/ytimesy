@@ -4,6 +4,10 @@ import {
 	type ChatFolderProblem,
 	checkChatFolder,
 } from "./chat-folder.ts";
+import {
+	type EnsureFolderResult,
+	ensureChatFolder,
+} from "./ensure-chat-folder.ts";
 
 export type AllowChatFolderResult =
 	| { readonly ok: true; readonly folder: string }
@@ -38,6 +42,8 @@ export async function allowChatFolder(input: {
 	readonly scratchRoot: string;
 	readonly makeDirectory?: (directory: string) => void;
 	readonly check?: (folder: string) => ChatFolderCheck;
+	/** Makes a missing folder when that is safe (ensure-chat-folder.ts). */
+	readonly ensure?: (folder: string) => EnsureFolderResult;
 	/** The system permission probe (folderAccessNotice): a notice means it cannot be opened yet. */
 	readonly access: (
 		folder: string,
@@ -68,7 +74,15 @@ export async function allowChatFolder(input: {
 			reason: "missing",
 			message: "This chat has no folder.",
 		};
-	const checked = (input.check ?? checkChatFolder)(entry.folder);
+	const check = input.check ?? checkChatFolder;
+	let checked = check(entry.folder);
+	// A folder that is gone is made by this first message, where that is safe.
+	if (!checked.ok && checked.reason === "missing") {
+		const made = (input.ensure ?? ensureChatFolder)(entry.folder);
+		if (!made.ok)
+			return { ok: false, reason: "missing", message: made.message };
+		checked = check(made.folder);
+	}
 	if (!checked.ok) return checked;
 	const notice = await input.access(checked.folder);
 	if (notice)

@@ -29,6 +29,7 @@ import {
 	discoverAllSessions,
 	type SessionRef,
 } from "../../../../src/local-sessions/index.ts";
+import type { FolderPlan } from "./ensure-chat-folder.ts";
 
 /** What one agent's discovery returns (structured-clone safe: it crosses the worker boundary). */
 export type ToolDiscovery = {
@@ -118,7 +119,12 @@ export type AgentSessionsDeps = {
 	readonly now?: () => number;
 	/** Reads one whole session (in a worker thread in the app). */
 	readonly read: (ref: SessionRef) => Promise<ImportedHistory>;
-	readonly folderExists?: (folder: string) => boolean;
+	/**
+	 * What to do about a session's folder (see ensure-chat-folder.ts): it is
+	 * there, it will be created by the first message (maybe elsewhere), or it
+	 * cannot be used. Absent: every folder is taken as there.
+	 */
+	readonly planFolder?: (folder: string) => FolderPlan;
 	/** How long a list is reused (default 20 s). */
 	readonly ttlMs?: number;
 };
@@ -260,7 +266,14 @@ export function createAgentSessionService(
 					message: "That session has no messages to continue.",
 				};
 			const agent = localAgentOf(ref.tool);
-			const folder = folders.get(String(id)) ?? ref.cwd;
+			const recorded = folders.get(String(id)) ?? ref.cwd;
+			const plan: FolderPlan = deps.planFolder?.(recorded) ?? {
+				kind: "exists",
+				folder: recorded,
+			};
+			if (plan.kind === "refused")
+				return { ok: false, reason: "unreadable", message: plan.message };
+			const folder = plan.folder;
 			const importId = crypto.randomUUID();
 			prepared = {
 				importId,
@@ -282,7 +295,11 @@ export function createAgentSessionService(
 					messages: history.messageCount,
 					folder,
 					display: displayPath(folder, deps.home),
-					folderGone: !(deps.folderExists ?? (() => true))(folder),
+					folderGone: plan.kind === "create",
+					folderNote:
+						plan.kind === "create" && plan.fallback
+							? `Works in ${displayPath(folder, deps.home)}.`
+							: null,
 					leftOut: history.leftOutEvents > 0,
 					trimmed: history.trimmedForModel,
 				},

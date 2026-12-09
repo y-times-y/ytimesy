@@ -101,6 +101,7 @@ import { chatFolderStatus, chooseChatFolder } from "./choose-chat-folder.ts";
 import { registerCliToolsIpc } from "./cli-tools/ipc.ts";
 import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
+import { ensureChatFolder, planChatFolder } from "./ensure-chat-folder.ts";
 import { isHeavyRead } from "./heavy-read.ts";
 import {
 	adoptCodexCliLogin,
@@ -931,6 +932,12 @@ export async function startLocalChats(input: {
 			typeof importId === "string" ? agentSessions.take(importId) : undefined;
 		if (typeof importId === "string" && !taken)
 			return { started: false, reason: "off" };
+		// The session's folder may be gone from this computer: the first message
+		// makes it (only where that is safe; see ensure-chat-folder.ts).
+		if (taken) {
+			const made = ensureChatFolder(taken.folder);
+			if (!made.ok) throw new Error(made.message);
+		}
 		// A chat the bulk import listed continues with its history: read it first.
 		await historyFirst(rest, AGENT_READ_BUDGET_MS);
 		const answer = await chats({
@@ -969,7 +976,7 @@ export async function startLocalChats(input: {
 				home: sessionsHome,
 				ref,
 			}),
-		folderExists: (folder) => fs.existsSync(folder),
+		planFolder: (folder) => planChatFolder(folder),
 		// The list the window just showed is the one Import uses (a scan of a large
 		// home takes a couple of seconds); Refresh asks for a new one.
 		ttlMs: 120_000,
@@ -984,7 +991,14 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.localAgentSessionsPrepare, (_event, value) => {
 		if (!chatsGate().active)
 			throw new Error("Turn on local storage to continue sessions here.");
-		return agentSessions.prepare(value);
+		return agentSessions.prepare(value).then((answer) => {
+			// A folder the first message will create is allowed now (nothing is made yet).
+			if (answer.ok && answer.prepared.folderGone) {
+				store.addFolder(answer.prepared.folder);
+				updateRunner();
+			}
+			return answer;
+		});
 	});
 	handle(CHANNELS.localAgentSessionsPreview, (_event, value) => {
 		if (!chatsGate().active)
