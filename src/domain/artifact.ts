@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { labelEvery } from "./artifact-visual";
 
 /**
  * Inline artifacts: a rich card the model writes straight into a chat
@@ -34,17 +35,17 @@ export const ARTIFACT_LIMITS = {
 	rows: 200,
 	tabs: 6,
 	items: 24,
-	htmlHeight: { min: 120, max: 600, fallback: 320 },
+	htmlHeight: { min: 120, max: 640, fallback: 280 },
 } as const;
 
-/** The series colours: the app's accent first, then restrained neutrals. */
+/** The series colours: the app's blue first, then a muted teal, amber, violet, rose and grey. */
 export const ARTIFACT_SERIES_COLORS = [
-	"#3b82f6",
-	"#e5e5e5",
+	"#4f8ff7",
+	"#3fb8a5",
+	"#d9a441",
+	"#9b7ef0",
+	"#e0607e",
 	"#8a8f98",
-	"#5b6068",
-	"#c9ccd1",
-	"#3d4148",
 ] as const;
 
 // Control characters and the bidirectional overrides that make text read
@@ -151,6 +152,9 @@ function panels<Extra extends z.ZodRawShape>(extra: Extra) {
 
 const title = { v: version, title: text(ARTIFACT_LIMITS.title).optional() };
 const tab = panels({ name: text(ARTIFACT_LIMITS.tabName) });
+/** The height an inline HTML card takes for its measured content: fits it, up to the maximum (it scrolls beyond). */
+export const clampFrameHeight = (height: number) =>
+	Math.min(ARTIFACT_LIMITS.htmlHeight.max, Math.max(40, Math.ceil(height)));
 const clamp = (height: number) =>
 	Math.min(
 		ARTIFACT_LIMITS.htmlHeight.max,
@@ -245,15 +249,18 @@ export const artifactKind = (artifact: Artifact): string =>
 
 /** The one rule that keeps artifacts and canvases apart; every route's guidance carries it. */
 export const ARTIFACT_VS_CANVAS =
-	"Use an inline artifact (a fenced artifact block) for a quick comparison, a few numbers, a summary table, one chart, a small timeline or checklist, all of which belong in the message; use a canvas for a standalone document or page that the user opens in the canvas panel (a mockup, UI prototype, dashboard page, diagram, interactive explorer, long report). Never put a single table or chart into a canvas just to show it, and never call an artifact a canvas. When the person asks for one by name (a canvas, or an inline card, table or chart), use that one, whatever the size: they are separate, and the person decides.";
+	"Use an inline artifact (a fenced artifact block) for a quick comparison, a few numbers, a summary table, one chart, a small timeline or checklist, or one designed visual such as a flow or an annotated comparison (an html card), all of which belong in the message; use a canvas for a standalone document or page that the user opens in the canvas panel (a mockup, UI prototype, dashboard page, multi-screen diagram, interactive explorer, long report). Never put a single table or chart into a canvas just to show it, and never call an artifact a canvas. When the person asks for one by name (a canvas, or an inline card, table or chart), use that one, whatever the size: they are separate, and the person decides.";
+
+/** How a model designs an html card; the page already carries the kit (canvas-kit.ts). */
+export const ARTIFACT_HTML_GUIDE = `Choose by shape: a list of rows with columns or states (tasks, options with attributes, costs) is a typed "table" card, its state column draws as pills; html is for flows, diagrams, annotated visuals, and designed side-by-side comparisons of at most 3 items with 3 or 4 attributes. The page has the app theme built in, so use it, not your own colors: variables --yt-bg, --yt-surface, --yt-border, --yt-text, --yt-text-2, --yt-muted, --yt-accent, --yt-good, --yt-warn, --yt-bad, --yt-info, --yt-c1..c6; classes yt-card, yt-grid (at most 2 columns at 640px), yt-stack, yt-row, yt-kv (label left, value right: use it for every label and value pair), yt-stat, yt-pill (good|bad|warn|info|neutral; at most 3 words, put long text in a muted line below), yt-table inside yt-scroll, yt-label, yt-muted, yt-mono; <div data-yt-chart='{"type":"bar","x":["A","B"],"series":[{"name":"Cost","y":[3,5]}]}'></div> draws a chart and <div data-yt-spark='[3,5,4]'></div> a sparkline. Design it: a type scale (12, 14, 20, 28 px), one accent plus status colors, annotate the one point that matters, whitespace not borders, one column under 560px, no external requests, no emoji. Never set font-family, body color, background, fixed widths or negative margins. Keep it under about 480px tall: short labels, no paragraphs. Leave height out.`;
 
 /** The few lines of system guidance every runner gets. */
 export function artifactInstructions(): string {
-	return `Artifacts: ${ARTIFACT_VS_CANVAS} An artifact is a fenced block whose language is artifact and whose body is one JSON object: the \`\`\`artifact tag alone on its line, the JSON on the next lines, the closing \`\`\` on its own line (never all on one line). Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "sketch a three-box diagram" is one "html" artifact with a small inline SVG diagram (a flow with many steps or systems is a canvas). Example block:
+	return `Artifacts: ${ARTIFACT_VS_CANVAS} An artifact is a fenced block whose language is artifact and whose body is one JSON object: the \`\`\`artifact tag alone on its line, the JSON on the next lines, the closing \`\`\` on its own line (never all on one line). Examples: "a chart of weekly signups" is one "bar" or "line" artifact; "summarize these plans as a table" is one "table"; "show how a request flows through our system" or "compare three options so I can decide" is one rich "html" artifact. Example block:
 \`\`\`artifact
 {"type":"dashboard","title":"Launch, first 5 hours","stats":[{"label":"Views","value":2436},{"label":"Visitors","value":70}],"tabs":[{"name":"Traffic","type":"bar","x":["0h","1h","2h"],"series":[{"name":"Views","y":[210,640,590]}]},{"name":"Pages","type":"table","columns":["Page","Visitors"],"rows":[["/",41],["/docs",17]]}]}
 \`\`\`
-Types: "stat" (stats: label, value, optional delta and note; at most ${ARTIFACT_LIMITS.stats}), "bar" and "line" (x labels and series of name and y numbers, one y per x; at most ${ARTIFACT_LIMITS.series} series and ${ARTIFACT_LIMITS.points} points), "table" (columns and rows of text, numbers or null; at most ${ARTIFACT_LIMITS.columns} columns and ${ARTIFACT_LIMITS.rows} rows), "timeline" (events: label, optional at, detail and status done, active or todo), "checklist" (items: text, optional done), "dashboard" (optional stats and 1 to ${ARTIFACT_LIMITS.tabs} tabs, each a stat, bar, line, table, timeline or checklist panel with a name), and "html" (a title and one self-contained HTML document in html, up to ${Math.round(ARTIFACT_HTML_LIMIT / 1000)} KB, for diagrams and anything else the others cannot show; it runs sandboxed with no network, so inline all CSS, script and data). Add a short "title". Use real numbers only, never invented ones; write plain text, not Markdown or HTML, in every field except html. One per answer, not for decoration, and still say the conclusion in a sentence. The JSON must be complete, with no comments; one that does not parse shows as code. A typed spec is at most ${Math.round(ARTIFACT_SPEC_LIMIT / 1000)} KB.`;
+Types: "stat" (stats: label, value, optional delta and note; at most ${ARTIFACT_LIMITS.stats}), "bar" and "line" (x labels and series of name and y numbers, one y per x; at most ${ARTIFACT_LIMITS.series} series and ${ARTIFACT_LIMITS.points} points), "table" (columns and rows of text, numbers or null; at most ${ARTIFACT_LIMITS.columns} columns and ${ARTIFACT_LIMITS.rows} rows), "timeline" (events: label, optional at, detail and status done, active or todo), "checklist" (items: text, optional done), "dashboard" (optional stats and 1 to ${ARTIFACT_LIMITS.tabs} tabs, each a stat, bar, line, table, timeline or checklist panel with a name), and "html" (a title and one self-contained HTML document in html, up to ${Math.round(ARTIFACT_HTML_LIMIT / 1000)} KB, for diagrams and anything else the others cannot show; it runs sandboxed with no network, so inline all CSS, script and data). ${ARTIFACT_HTML_GUIDE}. Add a short "title". Use real numbers only, never invented ones; write plain text, not Markdown or HTML, in every field except html. One per answer, not for decoration, and still say the conclusion in a sentence. The JSON must be complete, with no comments; one that does not parse shows as code. A typed spec is at most ${Math.round(ARTIFACT_SPEC_LIMIT / 1000)} KB.`;
 }
 
 /* ---------- chart geometry (shared by the chat and the image export) ---------- */
@@ -262,10 +269,15 @@ export type ChartLayout = {
 	readonly width: number;
 	readonly height: number;
 	readonly plot: { left: number; top: number; width: number; height: number };
-	readonly ticks: readonly { y: number; label: string }[];
+	/** The width of one x slot, and the centre of every slot (shown label or not). */
+	readonly step: number;
+	readonly centers: readonly number[];
+	readonly ticks: readonly { y: number; label: string; value: number }[];
 	readonly xLabels: readonly { x: number; label: string }[];
 	readonly bars: readonly {
 		series: number;
+		/** The x slot (the label index) the bar belongs to. */
+		index: number;
 		x: number;
 		y: number;
 		width: number;
@@ -305,7 +317,7 @@ export function chartLayout(
 	width: number,
 	height: number,
 ): ChartLayout {
-	const plot = { left: 40, top: 8, width: width - 48, height: height - 32 };
+	const plot = { left: 44, top: 22, width: width - 52, height: height - 50 };
 	const values = chart.series.flatMap((s) => s.y);
 	const scale = niceScale(Math.min(0, ...values), Math.max(0, ...values));
 	const range = scale.high - scale.low || 1;
@@ -315,26 +327,31 @@ export function chartLayout(
 	const step = plot.width / count;
 	const ticks = scale.ticks.map((value) => ({
 		y: yOf(value),
+		value,
 		label: compact(value),
 	}));
-	const every = Math.max(1, Math.ceil(count / 10));
+	const every = Math.max(1, Math.ceil(count / 10), labelEvery(chart.x, step));
+	const centers = chart.x.map((_, i) => round(plot.left + step * (i + 0.5)));
 	const xLabels = chart.x.flatMap((label, i) =>
-		i % every === 0 ? [{ x: round(plot.left + step * (i + 0.5)), label }] : [],
+		i % every === 0 ? [{ x: centers[i], label }] : [],
 	);
 	const bars: ChartLayout["bars"][number][] = [];
 	const lines: ChartLayout["lines"][number][] = [];
 	chart.series.forEach((series, s) => {
 		if (chart.type === "bar") {
-			const group = step * 0.7;
-			const barWidth = group / chart.series.length;
+			const barWidth = Math.min(56, (step * 0.55) / chart.series.length);
+			const groupWidth = barWidth * chart.series.length;
 			series.y.forEach((value, i) => {
 				const top = yOf(Math.max(value, 0));
 				const bottom = yOf(Math.min(value, 0));
 				bars.push({
 					series: s,
-					x: round(plot.left + step * i + step * 0.15 + barWidth * s),
+					index: i,
+					x: round(centers[i] - groupWidth / 2 + barWidth * s),
 					y: top,
-					width: round(Math.max(1, barWidth - 2)),
+					width: round(
+						Math.max(1, barWidth - (chart.series.length > 1 ? 2 : 0)),
+					),
 					height: round(Math.max(1, bottom - top)),
 				});
 			});
@@ -352,7 +369,7 @@ export function chartLayout(
 			});
 		}
 	});
-	return { width, height, plot, ticks, xLabels, bars, lines };
+	return { width, height, plot, step, centers, ticks, xLabels, bars, lines };
 }
 
 /* ---------- static export: one SVG, and the document the canvas panel shows ---------- */

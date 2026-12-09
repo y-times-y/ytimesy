@@ -131,6 +131,19 @@ describe("Y² surface", () => {
 		]);
 	});
 
+	it("always gives a compare request one card, however few the items", () => {
+		const text = ySquaredInstructions();
+		expect(text).toContain("which always gets one card however few the items");
+		expect(text).toContain("up to about 4 items");
+	});
+
+	it("says it cannot make a canvas, offers to start a thread, and puts no card in its place", () => {
+		const text = ySquaredInstructions();
+		expect(text).toContain("You cannot make a canvas yourself");
+		expect(text).toContain("`start_thread`");
+		expect(text).toContain("do not put a card in its place");
+	});
+
 	it("routes canvas feedback to the owning thread and re-shows the new revision", () => {
 		const text = ySquaredInstructions();
 		expect(text).toContain("[thread:<id>]");

@@ -80,8 +80,12 @@ const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
  * (canvas-kit.ts: tokens, classes, chart helper) comes after the bridge and
  * before the document, so the document's own rules win over it.
  */
-export function canvasDocument(html: string, theme?: CanvasTheme): string {
-	const head = `${CSP_META}${CANVAS_BRIDGE_SCRIPT}${canvasKitHead(theme)}`;
+export function canvasDocument(
+	html: string,
+	theme?: CanvasTheme,
+	options: { inline?: boolean } = {},
+): string {
+	const head = `${CSP_META}${CANVAS_BRIDGE_SCRIPT}${canvasKitHead(theme, options)}`;
 	const doctype = LEADING_DOCTYPE.exec(html);
 	if (!doctype) return `${head}${html}`;
 	const end = doctype[0].length;

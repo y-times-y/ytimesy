@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { DESIGNED_HTML } from "./artifact-gallery-html";
 import { Cdp, type Launched, launch, pageTarget } from "./lib";
 import { startScriptedModel } from "./scripted-model";
 
@@ -219,6 +220,15 @@ const GALLERY: [string, string][] = [
 			html: `<!doctype html><html><body style="margin:0;background:#080808;color:#ededed;font:13px system-ui"><svg viewBox="0 0 480 120" width="100%"><g fill="none" stroke="#8a8f98"><rect x="10" y="30" width="120" height="60" rx="8"/><rect x="180" y="30" width="120" height="60" rx="8"/><rect x="350" y="30" width="120" height="60" rx="8"/><path d="M130 60h50M300 60h50"/></g><g fill="#ededed" text-anchor="middle"><text x="70" y="65">Browser</text><text x="240" y="65">Edge</text><text x="410" y="65">Database</text></g></svg></body></html>`,
 		}),
 	],
+	...(process.env.GALLERY_NO_DESIGNED
+		? []
+		: DESIGNED_HTML.map(
+				([name, title, html]) =>
+					[
+						`html-${name}`,
+						block({ type: "html", title, height: 240, html }),
+					] as [string, string],
+			)),
 	[
 		"invalid",
 		'```artifact\n{"type":"bar","title":"Broken","x":["a","b"],"series":[{"name":"s","y":[1]}]}\n```',
@@ -473,7 +483,7 @@ try {
 })()`,
 				false,
 			);
-			await delay(700);
+			await delay(name.startsWith("html") ? 1800 : 700);
 			if (!rect) {
 				results[`${name}-${width}`] = "not found";
 				continue;
