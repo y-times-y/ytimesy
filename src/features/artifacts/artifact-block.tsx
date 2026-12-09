@@ -376,10 +376,12 @@ function Stats({ stats }: { stats: readonly ArtifactStat[] }) {
 				// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
 				<div key={index}>
 					<dt>{stat.label}</dt>
-					<dd>
-						{statValue(stat)}
-						{stat.delta ? <Delta delta={stat.delta} /> : null}
-					</dd>
+					<dd className="artifact-fig">{statValue(stat)}</dd>
+					{stat.delta ? (
+						<dd className="artifact-delta-cell">
+							<Delta delta={stat.delta} />
+						</dd>
+					) : null}
 					{stat.note ? <dd className="artifact-note">{stat.note}</dd> : null}
 				</div>
 			))}

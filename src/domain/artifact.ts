@@ -336,7 +336,7 @@ export function chartLayout(
 	const lines: ChartLayout["lines"][number][] = [];
 	chart.series.forEach((series, s) => {
 		if (chart.type === "bar") {
-			const barWidth = Math.min(40, (step * 0.62) / chart.series.length);
+			const barWidth = Math.min(56, (step * 0.55) / chart.series.length);
 			const groupWidth = barWidth * chart.series.length;
 			series.y.forEach((value, i) => {
 				const top = yOf(Math.max(value, 0));
