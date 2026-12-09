@@ -36,6 +36,15 @@ export function applyRehearsalEnvironment(databaseUrl: string) {
 		// The edge connects through Hyperdrive; its URL check is skipped.
 		YTIMESY_DATABASE_VIA_HYPERDRIVE: "1",
 		DATABASE_POOL_MAX: "8",
+		// Cloud usage windows (Settings > Usage, the model picker's usage bars): a
+		// deployment must configure them, so the rehearsal does too.
+		YTIMESY_USER_5H_MICRO_USD: "5000000",
+		YTIMESY_USER_WEEKLY_MICRO_USD: "20000000",
+		YTIMESY_FLEET_MONTHLY_MICRO_USD: "1000000000",
+		YTIMESY_FLEET_LIFETIME_MICRO_USD: "10000000000",
+		// The plan sign-ins a deployment offers beside ChatGPT and keys (the cloud model step).
+		YTIMESY_CLAUDE_SUBSCRIPTION_ENABLED: "1",
+		YTIMESY_XAI_SUBSCRIPTION_ENABLED: "1",
 		APP_URL: "http://127.0.0.1:3999",
 		BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
 		GITHUB_OAUTH_CLIENT_ID: "rehearsal",

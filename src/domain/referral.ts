@@ -188,3 +188,40 @@ export function decideReferral(facts: ReferralFacts): ReferralDecision {
 		? { outcome: "grant", rewardReferrer: false, reason: "referrer_capped" }
 		: { outcome: "grant", rewardReferrer: true, reason: "granted" };
 }
+
+export type ReferralResetDecision =
+	| { action: "use" }
+	| { action: "none"; reason: "disabled" | "not_blocked" | "none_ready" };
+
+/**
+ * What "Use reset now" does. A reward is only ever spent while a window is
+ * actually full, and only one at a time: with nothing exhausted nothing is
+ * changed, so a double click or a stale button never burns one.
+ */
+export function decideReferralReset(facts: {
+	enabled: boolean;
+	exhaustedWindows: number;
+	readyRewards: number;
+}): ReferralResetDecision {
+	if (!facts.enabled) return { action: "none", reason: "disabled" };
+	if (facts.exhaustedWindows < 1)
+		return { action: "none", reason: "not_blocked" };
+	if (facts.readyRewards < 1) return { action: "none", reason: "none_ready" };
+	return { action: "use" };
+}
+
+/** The answer of the "use my reset now" call. */
+export type UseReferralResetResult =
+	| { used: true }
+	| { used: false; reason: "disabled" | "not_blocked" | "none_ready" };
+
+/** One short line for a result that did not spend a reset. */
+export function referralResetMessage(
+	result: Extract<UseReferralResetResult, { used: false }>,
+) {
+	return result.reason === "none_ready"
+		? "No reset is ready."
+		: result.reason === "disabled"
+			? "Referral is not available right now."
+			: "Your usage window is not full.";
+}

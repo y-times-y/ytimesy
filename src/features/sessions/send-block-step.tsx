@@ -1,13 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check } from "lucide-react";
-import { Button } from "#/components/ui/button";
 import type { ComposerSendBlock } from "#/domain/send-blocked";
 import { useInDesktopApp } from "../analytics/usage-choice";
 import { authClient } from "../auth/client";
 import { GithubOptions, ModelOptions } from "../onboarding/setup-options";
 import { getSetupState } from "../onboarding/setup-state.fn";
 import { requestJson } from "../projects/api";
+import { DesktopSignInRows } from "./desktop-sign-in";
 import { SendBlockNotice } from "./send-block-notice";
 
 /**
@@ -18,16 +18,25 @@ import { SendBlockNotice } from "./send-block-notice";
 export function SendBlockStep({
 	block,
 	onFix,
+	onComputer = false,
 }: {
 	block: ComposerSendBlock;
 	onFix?: (block: ComposerSendBlock) => void;
+	/** The chat runs on this computer: a missing model is about this computer, not the cloud. */
+	onComputer?: boolean;
 }) {
 	if (block.kind !== "no_model" && block.kind !== "github")
 		return <SendBlockNotice block={block} onFix={onFix} />;
-	return <MissingStep kind={block.kind} />;
+	return <MissingStep kind={block.kind} onComputer={onComputer} />;
 }
 
-function MissingStep({ kind }: { kind: "no_model" | "github" }) {
+function MissingStep({
+	kind,
+	onComputer,
+}: {
+	kind: "no_model" | "github";
+	onComputer: boolean;
+}) {
 	const desktop = useInDesktopApp();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
@@ -66,26 +75,12 @@ function MissingStep({ kind }: { kind: "no_model" | "github" }) {
 					checking={state.isPending}
 					installationUrl={repositories.data?.installationUrl}
 				/>
+			) : desktop && onComputer ? (
+				// A chat on this computer: what this computer can do, nothing about the cloud.
+				<DesktopSignInRows />
 			) : (
+				// A cloud chat: the cloud's own ways in (ChatGPT, a key, Claude and Grok plans where offered).
 				<>
-					{desktop ? (
-						<div className="flex items-center justify-between gap-3 rounded-lg bg-background/40 p-3 ring-1 ring-foreground/10">
-							<div className="min-w-0">
-								<p className="font-medium">This computer</p>
-								<p className="text-muted-foreground">
-									Claude Code, your ChatGPT plan or a key, running here.
-								</p>
-							</div>
-							<Button
-								type="button"
-								size="sm"
-								variant="outline"
-								onClick={() => window.location.assign("/?settings=computer")}
-							>
-								Set up
-							</Button>
-						</div>
-					) : null}
 					<ModelOptions
 						ready={Boolean(state.data?.modelReady)}
 						xaiSubscription={state.data?.xaiSubscription}

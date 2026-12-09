@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	decideReferral,
+	decideReferralReset,
 	networkPrefix,
 	normalizeEmail,
 	parseReferralCode,
@@ -145,5 +146,33 @@ describe("referralCodeFromInput", () => {
 	it("refuses anything else", () => {
 		for (const text of ["", "hello", "https://ytimesy.com/?ref=hn", "r-short"])
 			expect(referralCodeFromInput(text)).toBeNull();
+	});
+});
+
+describe("decideReferralReset", () => {
+	const base = { enabled: true, exhaustedWindows: 1, readyRewards: 1 };
+	it("spends one reward only when a window is full and one is banked", () => {
+		expect(decideReferralReset(base)).toEqual({ action: "use" });
+		expect(decideReferralReset({ ...base, exhaustedWindows: 2 })).toEqual({
+			action: "use",
+		});
+	});
+	it("changes nothing when nothing is full, even with a reward banked", () => {
+		expect(decideReferralReset({ ...base, exhaustedWindows: 0 })).toEqual({
+			action: "none",
+			reason: "not_blocked",
+		});
+	});
+	it("changes nothing when none is banked", () => {
+		expect(decideReferralReset({ ...base, readyRewards: 0 })).toEqual({
+			action: "none",
+			reason: "none_ready",
+		});
+	});
+	it("refuses while referral is off, before anything else", () => {
+		expect(decideReferralReset({ ...base, enabled: false })).toEqual({
+			action: "none",
+			reason: "disabled",
+		});
 	});
 });

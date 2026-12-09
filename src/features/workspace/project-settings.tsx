@@ -28,6 +28,7 @@ import {
 import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import type { CodexUsage } from "#/domain/codex-usage";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { useLocalOnlyActive } from "#/domain/local-first-active";
 import type {
 	ProjectSecretKind,
 	PublicProjectSecret,
@@ -42,6 +43,7 @@ import type { UserAgentAccount } from "#/domain/user-agent-account";
 import {
 	accountDisplayName,
 	accountInitials,
+	accountUsesCloud,
 	type SettingsSection,
 	settingsNavItems,
 } from "#/domain/workspace-settings";
@@ -51,7 +53,6 @@ import {
 	xaiSubscriptionNeedsSignIn,
 } from "#/domain/xai-subscription";
 import { ReplayChoiceSection } from "#/features/analytics/replay-choice-setting";
-import { DiagnosticSwitchesSection } from "#/features/app/diagnostic-switches-section";
 import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
 import { DiscordMark } from "#/features/landing/discord-mark";
 import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
@@ -172,10 +173,18 @@ export function ProjectSettings({
 	onSessionReady?: (prepared: PreparedImportView) => void;
 	onClose: () => void;
 }) {
-	const [section, setSection] = useState<SettingsSection>("account");
+	const [pickedSection, setSection] = useState<SettingsSection>("account");
 	useEffect(() => {
 		if (open && initialSection) setSection(initialSection);
 	}, [open, initialSection]);
+	// Referral and the cloud usage windows are for the cloud: a local-only
+	// account with no cloud project sees neither.
+	const localOnly = useLocalOnlyActive();
+	const usesCloud = accountUsesCloud({ localOnly, projects });
+	const navItems = settingsNavItems({ usesCloud });
+	const section = navItems.some((item) => item.id === pickedSection)
+		? pickedSection
+		: "account";
 	const [settingsProjectId, setSettingsProjectId] = useState<string>();
 	// Each opening starts on the project in view; a project picked in an
 	// earlier opening does not stick.
@@ -281,7 +290,7 @@ export function ProjectSettings({
 				</header>
 				<div className="settings-shell">
 					<nav className="settings-nav" aria-label="Settings sections">
-						{settingsNavItems().map((item) => {
+						{navItems.map((item) => {
 							const Icon = sectionIcon[item.id];
 							return (
 								<button
@@ -312,7 +321,6 @@ export function ProjectSettings({
 									<>
 										<TrainingConsentSettings />
 										<ReplayChoiceSection />
-										<DiagnosticSwitchesSection />
 									</>
 								) : null}
 								{section === "memory" ? <MemorySettings /> : null}
@@ -324,6 +332,7 @@ export function ProjectSettings({
 								) : null}
 								{section === "usage" ? (
 									<UsageSection
+										usesCloud={usesCloud}
 										planConnected={
 											account.data?.agentAccount.status === "connected"
 										}
@@ -1128,9 +1137,11 @@ function ProjectSecretsSection({ project }: { project?: Project }) {
 function UsageSection({
 	planConnected,
 	grokConnected,
+	usesCloud,
 }: {
 	planConnected: boolean;
 	grokConnected: boolean;
+	usesCloud: boolean;
 }) {
 	const loadClaude = useServerFn(getClaudeSubscription);
 	const claude = useQuery({
@@ -1157,8 +1168,12 @@ function UsageSection({
 					</div>
 				)}
 			</section>
-			<UsageReport />
-			<InfrastructureUsage />
+			{usesCloud ? (
+				<>
+					<UsageReport />
+					<InfrastructureUsage />
+				</>
+			) : null}
 		</>
 	);
 }

@@ -41,6 +41,10 @@ describe("yInstructions", () => {
 		expect(text).toContain("You never change, run or read code yourself");
 		expect(text).toContain("`agent` (role writer)");
 	});
+	it("lets Y answer a quick comparison itself as an inline artifact, not through a builder", () => {
+		expect(text).toContain("inline artifact block");
+		expect(text).toContain("instead of starting a builder");
+	});
 	it("tells Y not to wait for builders and to keep replies short", () => {
 		expect(text).toContain("Do not wait for builders");
 		expect(text).toContain(`never more than ${Y_REPLY_WORDS} words`);

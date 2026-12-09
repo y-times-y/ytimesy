@@ -228,9 +228,19 @@ export function usageWindowRefusal(window: UsageWindowState) {
 export const USAGE_WINDOW_REFUSAL_PATTERN =
 	/You have reached your (?:5-hour|weekly) cloud usage limit, so new work cannot start(?: until \d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC)?\. Work already running finishes, and your work is preserved\./;
 
+/** Appended to a refusal when the person has a referral reset banked. */
+export const USAGE_RESET_READY_NOTE = "You have a reset ready.";
+
 export class UsageWindowExhausted extends Error {
-	constructor(readonly window: UsageWindowState) {
-		super(usageWindowRefusal(window));
+	constructor(
+		readonly window: UsageWindowState,
+		readonly resetReady = false,
+	) {
+		super(
+			resetReady
+				? `${usageWindowRefusal(window)} ${USAGE_RESET_READY_NOTE}`
+				: usageWindowRefusal(window),
+		);
 		this.name = "UsageWindowExhausted";
 	}
 }

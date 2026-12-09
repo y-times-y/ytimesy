@@ -10,9 +10,12 @@ import { artifactInstructions } from "#/domain/artifact";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
 	CLAUDE_CODE_MCP_SERVER,
+	CLAUDE_CODE_SIGNED_OUT_MESSAGE,
+	claudeAuthFromStatus,
 	claudeCodeEffects,
 	claudeCodePrompt,
 	isClaudeCodeSessionId,
+	isClaudeCodeSignedOut,
 	UNFINISHED_REQUEST_NOTE,
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
@@ -216,6 +219,43 @@ export async function claudeCodeInstalled(
 	});
 }
 
+/**
+ * Whether Claude Code is signed in here: `claude auth status --json` (no
+ * credential is read; only its `loggedIn` boolean is kept). null when it
+ * cannot be told (an older CLI without `auth status`, a timeout).
+ */
+export async function claudeCodeSignedIn(
+	options: Pick<ClaudeCodeOnComputer, "env" | "bin"> = {},
+): Promise<boolean | null> {
+	const env = options.env ?? process.env;
+	const bin = options.bin ?? claudeCodeBinary(env);
+	return new Promise((resolve) => {
+		const launch = claudeLaunch(bin, ["auth", "status", "--json"]);
+		if ("error" in launch) return resolve(null);
+		const child = spawn(launch.command, launch.args, {
+			env,
+			windowsHide: true,
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+		let out = "";
+		const timer = setTimeout(() => {
+			child.kill();
+			resolve(null);
+		}, 10_000);
+		child.stdout?.on("data", (chunk: Buffer) => {
+			out += chunk.toString("utf8").slice(0, 20_000);
+		});
+		child.on("error", () => {
+			clearTimeout(timer);
+			resolve(null);
+		});
+		child.on("close", () => {
+			clearTimeout(timer);
+			resolve(claudeAuthFromStatus(out));
+		});
+	});
+}
+
 /** Where this computer keeps each chat's Claude Code session id. */
 function sessionFile(env: NodeJS.ProcessEnv, chatId: string) {
 	return path.join(
@@ -307,10 +347,15 @@ async function runClaudeCodeTurn(
 	const history = await session.history();
 	let items = [...(history.items as SessionItem[])];
 	const messages = [...(history.messages as ModelMessage[])];
-	const fail = async (message: string) => {
+	const fail = async (message: string, needs?: "claude-code-sign-in") => {
 		items = [
 			...items,
-			{ kind: "error", id: SessionItemId(`${turn.id}:error`), message },
+			{
+				kind: "error",
+				id: SessionItemId(`${turn.id}:error`),
+				message,
+				...(needs ? { needs } : {}),
+			},
 		];
 		await fileHelperReport(session, "failed", message);
 		const saved = await session.finalize("failed", items, messages);
@@ -564,7 +609,8 @@ async function runClaudeCodeTurn(
 					claudeConfig.toolsPrompt,
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
-					CANVAS_TOOL in canvas ? artifactInstructions() : "",
+					// Inline artifacts need no tool: the guidance is there whether or not the canvas is.
+					artifactInstructions(),
 					computerTurn?.instructions(named) ?? "",
 					memoryPrompt,
 				]
@@ -637,6 +683,7 @@ async function runClaudeCodeTurn(
 	let buffer = "";
 	let result: { ok: boolean; text: string } | null = null;
 	let apiError = "";
+	let signedOut = false;
 	let stderr = "";
 	const spawnedAt = Date.now();
 	const startBound = options.startBoundMs ?? CLAUDE_CODE_START_BOUND_MS;
@@ -659,7 +706,10 @@ async function runClaudeCodeTurn(
 				result = { ok: effect.result.ok, text: effect.result.text };
 				if (effect.result.sessionId)
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
-			} else if (effect.kind === "api-error") apiError = effect.text;
+			} else if (effect.kind === "api-error") {
+				apiError = effect.text;
+				if (effect.signedOut) signedOut = true;
+			}
 		}
 	};
 	child.stdout?.on("data", (chunk: Buffer) => {
@@ -733,6 +783,8 @@ async function runClaudeCodeTurn(
 		return fail(
 			"Claude Code is not installed on this computer. Install it (claude.com/claude-code), sign in with `claude`, then send again.",
 		);
+	if (signedOut || (answer && isClaudeCodeSignedOut(answer.text)))
+		return fail(CLAUDE_CODE_SIGNED_OUT_MESSAGE, "claude-code-sign-in");
 	if (!answer?.ok)
 		return fail(
 			apiError ||

@@ -19,8 +19,18 @@ a plan or key the user connected.
    completed turn (`usage_turn_counted`), and decides it 60 minutes later.
 4. A grant writes two `referral_reward` rows (referred, referrer) and settles
    the referral in one transaction under the usage budget lock. A reward is a
-   credit: it restarts the exhausted windows when the account is next held
-   back (or at once, if it already is), audited as a `window_reset`.
+   banked credit. Nothing applies it automatically, not at grant time and not
+   when a limit is reached: the person sees "You have a reset ready." and
+   clicks "Use reset now" (banner while a window is full, Settings →
+   Referral). That calls `spendReferralResetFn` (`spendMyReferralReset`): in
+   one usage transaction it reads the windows, and only if one is exhausted
+   and a reward is banked spends the oldest unredeemed reward
+   (`for update skip locked`) and restarts the exhausted windows, audited as
+   a `window_reset` by actor `referral`. Answers: `{ used: true }`, or
+   `{ used: false, reason }` with `not_blocked` (nothing full, nothing
+   changed), `none_ready`, `disabled` (referral paused). Double clicks and
+   concurrent calls spend at most one reward. Rate limit: `referral-reset`.
+   The operator's per-user auto-reset policy is separate and unchanged.
 
 ## Rules
 

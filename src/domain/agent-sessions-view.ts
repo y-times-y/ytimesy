@@ -54,6 +54,8 @@ export type PreparedImportView = {
 	readonly display: string;
 	/** The session's folder is not on this computer: the first message creates it. */
 	readonly folderGone: boolean;
+	/** The app already allowed the session's folder when the person chose the session (it exists and is safe to work in): no folder step. */
+	readonly folderAllowed?: boolean;
 	/** One short line when the chat works somewhere else than the session did; else null. */
 	readonly folderNote: string | null;
 	/** Part of a very long session was left out. */

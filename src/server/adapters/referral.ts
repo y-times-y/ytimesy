@@ -9,13 +9,11 @@ import {
 	REFERRER_REWARDS_LIFETIME,
 	REFERRER_REWARDS_PER_PERIOD,
 	referralCodeFromBytes,
+	type UseReferralResetResult,
 	userAgentFamily,
 } from "#/domain/referral";
 import { database } from "./database";
-import {
-	redeemReferralResetIfBlocked,
-	withUsageLock,
-} from "./infrastructure-usage";
+import { spendReferralResetNow, withUsageLock } from "./infrastructure-usage";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SETTLE_BATCH = 50;
@@ -266,11 +264,7 @@ async function grant(row: DueReferral, rewardReferrer: boolean, now: Date) {
 				now,
 			],
 		);
-		// Already held back? The reward applies now; otherwise it waits for the limit.
-		for (const userId of rewardsReferrer
-			? [row.referred_user_id, row.referrer_user_id]
-			: [row.referred_user_id])
-			await redeemReferralResetIfBlocked(client, userId);
+		// A reward waits until the person chooses "Use reset now".
 		return true;
 	});
 }
@@ -346,7 +340,7 @@ export type ReferralSummary = {
 	rewardsCap: number;
 	/** When the oldest reward in the period ages out, once the cap is reached. */
 	nextAvailableAt: string | null;
-	/** Rewards earned and not yet applied: they apply when a limit is reached. */
+	/** Rewards earned and not yet used: the person spends one with "Use reset now" at a limit. */
 	readyResets: number;
 	/** This account joined through someone's code. */
 	referredByCode: boolean;
@@ -491,4 +485,18 @@ export async function referralCounts() {
 		})),
 		rewardsLastDay: Number(rewards.rows[0].count),
 	};
+}
+
+/**
+ * "Use reset now": spends one banked reward and restarts the exhausted
+ * windows, in one transaction under the budget lock. Changes nothing when
+ * referral is off, no window is full, or nothing is banked.
+ */
+export async function spendMyReferralReset(
+	userId: string,
+): Promise<UseReferralResetResult> {
+	const enabled = await referralEnabled();
+	return withUsageLock((client) =>
+		spendReferralResetNow(client, userId, enabled),
+	);
 }

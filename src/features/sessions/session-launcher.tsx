@@ -1540,8 +1540,19 @@ export function SessionLauncher({
 		modelId,
 		availableModelIds,
 	});
+	// On the desktop app with no model working on this computer and none in
+	// the cloud, the card is there before anything is typed.
+	const noModelYet =
+		Boolean(here?.paired) &&
+		localModels.length === 0 &&
+		Boolean(sendBlock) &&
+		(sendBlock?.kind === "no_model" ||
+			sendBlock?.kind === "model_unavailable") &&
+		(cloudModelIds?.length === 0 || session.sendBlockers?.includes("no_model"));
 	const shownSendBlock =
-		sendBlock && sendBlock.kind === triedBlock ? sendBlock : null;
+		sendBlock && (sendBlock.kind === triedBlock || noModelYet)
+			? sendBlock
+			: null;
 	function openSendBlockFix(block: ComposerSendBlock) {
 		if (block.action === "model_picker")
 			document.getElementById(MODEL_PICKER_ID)?.click();
@@ -2481,6 +2492,13 @@ export function SessionLauncher({
 					{shownSendBlock && !(noProject && !selectedProject) ? (
 						<SendBlockStep
 							block={shownSendBlock}
+							onComputer={
+								Boolean(target) &&
+								(sideOnComputer ||
+									localModelChosen ||
+									placePick === target?.id ||
+									(!newChat && modelPlaces.chatIsLocal))
+							}
 							onFix={
 								shownSendBlock.action === "model_picker" || onOpenSettings
 									? openSendBlockFix
@@ -2706,7 +2724,9 @@ export function SessionLauncher({
 										: undefined
 								}
 								localName={target && !target.here ? target.name : undefined}
-								localComputerName={target?.name}
+								localComputerName={
+									target?.here ? target.hostname : target?.name
+								}
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}
 								onModelIdChange={(id) => {

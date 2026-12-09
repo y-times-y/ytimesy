@@ -22,7 +22,17 @@ From this branch, in order: `20261121200000_local_devices.sql`, `20261130110000_
 
 ## 2. Production settings (names only; values never in chat or commits)
 
-DO NOT generate a new key pair: it was rotated on 2026-12-02 for the turn boxes (the AWS origin holds the same pair), and a new pair would break the running boxes. Deploy from the environment that holds the project secrets (`deploy-production-from-secret.ts`, which forwards the live pair) so the same pair reaches both Workers. Generating a pair applies only to a first-ever setup. On both Workers: `TURN_BOX_EDGE_PRIVATE_KEY`, `TURN_BOX_EDGE_PUBLIC_KEY` (same pair on both; generate with `node --import tsx scripts/turn-box-keys.ts keypair --private-key-out <file>`), and `YTIMESY_LOCAL_DEVICES=<your production user id>` (the id in the production `auth_user`, not the development one). To put your own account on the local-first store, also set `YTIMESY_LOCAL_FIRST=<the same user id>` on the Workers (same list style; never in the repo). The installed desktop app follows the server: it asks, then shows "Save your recovery key" once (confirmed once, kept on disk, not asked again), and no desktop variable is needed. Remove the variable to turn it off for new chats; existing local chats stay readable. Details and the other variables: checklist section 3.
+DO NOT generate a new key pair: it was rotated on 2026-12-02 for the turn boxes (the AWS origin holds the same pair), and a new pair would break the running boxes. Deploy from the environment that holds the project secrets (`deploy-production-from-secret.ts`, which forwards the live pair) so the same pair reaches both Workers. Generating a pair applies only to a first-ever setup. On both Workers: `TURN_BOX_EDGE_PRIVATE_KEY`, `TURN_BOX_EDGE_PUBLIC_KEY` (same pair on both; generate with `node --import tsx scripts/turn-box-keys.ts keypair --private-key-out <file>`), and `YTIMESY_LOCAL_DEVICES=<your production user id>` (the id in the production `auth_user`, not the development one). To put your own account on the local-first store, also set `YTIMESY_LOCAL_FIRST=<the same user id>` on the Workers (same list style; never in the repo). The installed desktop app follows the server: it asks, and no desktop variable is needed. A new local store is plain text (no key, no keychain use, no recovery key dialog; docs/design/local-first-chats.md, 2026-12-09); a store made before that stays encrypted and keeps its key. Remove the variable to turn it off for new chats; existing local chats stay readable. Details and the other variables: checklist section 3.
+
+### Public launch: local by default (decided 2026-12-09)
+
+A new desktop user's Super agent is the one on their computer; the cloud one appears only for a project they start in the cloud (a GitHub repository project is a server project). That is the local-only rollout for everyone. On both Workers set, in addition to the keys above:
+
+- `YTIMESY_LOCAL_DEVICES=*`
+- `YTIMESY_LOCAL_FIRST=*`
+- `YTIMESY_LOCAL_ONLY=*` (it also needs local-first; the app asks the server for both)
+
+Rules: values are set by you, never in the repo or in chat. The AWS origin publish deletes any setting its own environment does not carry, so put these three in the environment the publish reads before it runs (see the origin-publish note in your notes) and check them after. Off switch with no code deploy: clear `YTIMESY_LOCAL_ONLY` (everyone returns to cloud projects; existing local chats stay readable on their computers). Known limit: with local-only on, the web app reaches a user's local chats only while their computer is online; the cloud-connection hand-off (a user later using cloud models or cloud projects from the same account) is not built yet.
 
 ## 3. Deploy
 
@@ -49,7 +59,7 @@ Open it (first run: right-click, Open). Sign in with GitHub or Google in the bro
 2. A cloud chat opens and its right panel matches the web app.
 3. New chat on This computer: a file is written in a separate worktree, committed on `ytimesy/local-...`, the reply shows.
 4. In a non-git folder: the agent sets up git and says so in one line.
-5. Y² (computer) answers; a cloud Y² appears only once the project has a cloud thread.
+5. Y² (computer) answers; a cloud Y² appears only for a project started in the cloud. With local-only on, a brand-new account that adds a folder sees one local Super agent and no cloud one.
 6. Remote starts are off by default (they gate NEW chats from other devices). With them off, a web follow-up into a chat that already lives on this computer is accepted, and a new chat from the web is refused. Enable them in Settings, start a new chat from the web, then disable.
 7. Check a local commit's attribution: `git log -1 --format='%an <%ae> | %cn <%ce>%n%b'` in the worktree shows you (your connected GitHub identity, else your git config) as author, `ytimesy-agent[bot]` as committer and one `Co-authored-by: ytimesy-agent[bot]` line; your repository's `.git/config` and hooks are unchanged.
 8. Move to cloud on a chat whose repo has a GitHub remote.

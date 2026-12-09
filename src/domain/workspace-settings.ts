@@ -18,11 +18,29 @@ export type SettingsSection =
 	| "archived"
 	| "support";
 
-export function settingsNavItems(): readonly {
+/**
+ * Whether the account uses ytimesy's cloud: referral rewards and the cloud
+ * usage windows only mean something there. Outside local-only mode it always
+ * does; in local-only mode (chats and projects on the computer, no server
+ * record) only once it has a project the server holds.
+ */
+export function accountUsesCloud(input: {
+	readonly localOnly: boolean;
+	readonly projects: readonly { readonly id: string }[];
+}): boolean {
+	return (
+		!input.localOnly ||
+		input.projects.some((project) => !project.id.startsWith("local-"))
+	);
+}
+
+export function settingsNavItems(
+	options: { readonly usesCloud?: boolean } = {},
+): readonly {
 	readonly id: SettingsSection;
 	readonly label: string;
 }[] {
-	return [
+	const all = [
 		{ id: "account", label: "Account" },
 		{ id: "privacy", label: "Privacy" },
 		{ id: "memory", label: "Memory" },
@@ -37,7 +55,11 @@ export function settingsNavItems(): readonly {
 		{ id: "referral", label: "Referral" },
 		{ id: "archived", label: "Archived" },
 		{ id: "support", label: "Support" },
-	];
+	] as const;
+	// Referral earns a reset of a cloud usage window: nothing to offer without the cloud.
+	return options.usesCloud === false
+		? all.filter((item) => item.id !== "referral")
+		: all;
 }
 
 /** `?settings=import` (the desktop app's menu, shared links): the section to open. */

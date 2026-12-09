@@ -96,8 +96,8 @@ export function ContinueAgentSessionDialog({
 				return;
 			}
 			const { prepared } = answer;
-			// A folder the first message will create was allowed by the app already.
-			if (prepared.folderGone) {
+			// The app allowed the session's folder already (it exists, or the first message will create it).
+			if (prepared.folderGone || prepared.folderAllowed) {
 				void queryClient.invalidateQueries({
 					queryKey: ["local-allowed-folders"],
 				});
