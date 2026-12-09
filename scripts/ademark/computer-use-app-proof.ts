@@ -29,6 +29,7 @@ import {
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import pg from "pg";
 import { Cdp, copyProfile, launch, pageTarget } from "./lib";
 
 const { values } = parseArgs({
@@ -48,7 +49,26 @@ mkdirSync(shots, { recursive: true });
 const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 	origin: string;
 	modelUrl: string;
+	databaseUrl?: string;
 };
+/**
+ * Project Y mode (Y² on by default, project.y_enabled) makes every chat of a server project a Y
+ * lead (delegating tools only, no computer_* tools: src/server/jobs/api-turn.ts, yTools) and pins
+ * the Super agent above them. A user who wants a builder chat turns "Use Y²" off for the project
+ * (Project settings; "Off: each chat does the work itself"). The proof does the same through the
+ * stack's database, the way the other proofs do, so its new chat is a builder chat.
+ */
+export const BUILDER_CHAT_SQL = "update project set y_enabled=false";
+async function projectYOff(databaseUrl: string | undefined) {
+	if (!databaseUrl) return;
+	const db = new pg.Client({ connectionString: databaseUrl });
+	await db.connect();
+	try {
+		await db.query(BUILDER_CHAT_SQL);
+	} finally {
+		await db.end();
+	}
+}
 const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"]')`;
 const HELPER_PROCESS = "ytimesy Computer Tools";
 const report: Record<string, unknown> = {};
@@ -363,7 +383,9 @@ async function sendNew(c: Cdp, text: string, claude = false) {
 		`document.querySelector('textarea[placeholder^="What would you like"]')`,
 	);
 	const picked = await chooseLocal(c, claude);
-	await c.eval(`${COMPOSER}.focus()`, false);
+	// A draft the page kept (a new chat keeps what was typed) is replaced, never appended to:
+	// the resend below used to leave the message typed twice.
+	await c.eval(`(() => { const t = ${COMPOSER}; t.focus(); t.select(); })()`, false);
 	await c.send("Input.insertText", { text });
 	await submit(
 		c,
@@ -626,6 +648,7 @@ const finished = (c: Cdp, ms = 60_000) =>
 
 let run: Run | undefined;
 try {
+	await projectYOff(stack.databaseUrl);
 	const phases =
 		values.phase === "all" ? ["a", "b", "c"] : [values.phase ?? "a"];
 
