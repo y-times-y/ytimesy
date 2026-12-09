@@ -122,9 +122,19 @@ export const LAUNCH_HTML = `${head(`${BASE}
 </ol>
 </body></html>`;
 
+/** A stress test, not a reference: fixed widths, a nowrap row of three wide cards and a long pill. The kit must still keep it inside the frame. */
+export const STRESS_HTML = `${head("body{padding:0}.row{display:flex;flex-wrap:nowrap;gap:12px;margin:0 -8px}.c{width:340px;padding:16px;background:var(--yt-surface);border:1px solid var(--yt-border);border-radius:10px}.c.hot{border-left:4px solid var(--yt-accent)}.p{display:inline-block;white-space:nowrap;padding:3px 9px;border-radius:99px;background:var(--yt-surface-2);font-size:12px}")}
+<div class="row">
+ <div class="c hot"><b>Cloudflare Workers</b><div class="yt-kv"><span>Cost</span><span class="p">Hobby free (non-commercial), Pro $20/user/month</span></div><div class="yt-kv"><span>Speed</span><span class="yt-pill good">Fastest, global edge, no cold start</span></div></div>
+ <div class="c"><b>Vercel</b><div class="yt-kv"><span>Cost</span><span>$20 per user</span></div><div class="yt-kv"><span>Speed</span><span>Fast CDN</span></div></div>
+ <div class="c"><b>Fly.io</b><div class="yt-kv"><span>Cost</span><span>Pay as you go</span></div><div class="yt-kv"><span>Speed</span><span>Regional</span></div></div>
+</div>
+</body></html>`;
+
 export const DESIGNED_HTML: [string, string, string][] = [
 	["flow", "Request flow", FLOW_HTML],
 	["board", "Service board", BOARD_HTML],
 	["compare", "Before and after", COMPARE_HTML],
 	["launch", "Launch timeline", LAUNCH_HTML],
+	["stress", "Overflow stress test", STRESS_HTML],
 ];

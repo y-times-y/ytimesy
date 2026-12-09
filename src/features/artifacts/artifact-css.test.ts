@@ -22,4 +22,10 @@ describe("artifact lists inside the chat", () => {
 			/\.artifact-stats dd small\s*\{[^}]*white-space:\s*nowrap/,
 		);
 	});
+
+	it("never draws a focus stripe on the html frame's edge", () => {
+		expect(css).toMatch(
+			/\.artifact-frame:focus-visible\s*\{[^}]*outline-offset:\s*-2px/,
+		);
+	});
 });

@@ -112,7 +112,13 @@ const normalize = (value: string) =>
 /** The tone of a status word ("Needs you", "merged", "in_progress"), or null when it is not one. */
 export function statusTone(value: unknown): StatusTone | null {
 	if (typeof value !== "string") return null;
-	return LOOKUP.get(normalize(value)) ?? null;
+	const text = normalize(value);
+	const known = LOOKUP.get(text);
+	if (known) return known;
+	// "Needs decision", "Waiting on you": a short phrase that starts with one of these asks for the person.
+	if (text.length <= 28 && /^(needs|waiting|awaiting|blocked)\b/.test(text))
+		return text.startsWith("blocked") ? "danger" : "attention";
+	return null;
 }
 
 /**

@@ -432,7 +432,23 @@ try {
 			false,
 		);
 		await shot(c, `turn${n}`);
+		await c.send("Emulation.setDeviceMetricsOverride", {
+			width: 390,
+			height: 1500,
+			deviceScaleFactor: 2,
+			mobile: true,
+		});
+		await delay(2500);
+		await c.eval(
+			`(() => { const a=[...document.querySelectorAll('[data-role=assistant]')]; a[a.length-1]?.scrollIntoView({block:'start'}); })()`,
+			false,
+		);
+		await delay(1500);
+		await shot(c, `turn${n}-390`);
 		await c.send("Emulation.clearDeviceMetricsOverride");
+		await c.send("Page.navigate", { url: stack.origin });
+		await waitFor(c, COMPOSER, 30_000);
+		await delay(2500);
 		turn.timelineTail = (
 			await c.eval<string>(`document.body.innerText.slice(-900)`, false)
 		).replace(/\n+/g, " | ");

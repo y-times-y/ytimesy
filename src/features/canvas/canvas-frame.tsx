@@ -1,6 +1,6 @@
 import { type Ref, useCallback, useEffect, useMemo, useRef } from "react";
 import { CANVAS_SANDBOX, canvasDocument } from "#/domain/canvas";
-import { frameHeightMessage } from "#/domain/canvas-kit";
+import { frameReport } from "#/domain/canvas-kit";
 import { followCanvasTheme, sendCanvasTheme } from "./canvas-theme";
 
 /**
@@ -35,7 +35,7 @@ export function CanvasFrame({
 	lazy?: boolean;
 	/** An inline card: the document reports its content height through `onHeight`. */
 	inline?: boolean;
-	onHeight?: (height: number) => void;
+	onHeight?: (height: number, overflow: boolean) => void;
 }) {
 	const own = useRef<HTMLIFrameElement | null>(null);
 	const attach = useCallback(
@@ -55,8 +55,8 @@ export function CanvasFrame({
 		if (!onHeight) return;
 		const listen = (event: MessageEvent) => {
 			if (event.source !== own.current?.contentWindow) return;
-			const height = frameHeightMessage(event.data);
-			if (height !== null) onHeight(height);
+			const report = frameReport(event.data);
+			if (report) onHeight(report.height, report.overflow);
 		};
 		window.addEventListener("message", listen);
 		return () => window.removeEventListener("message", listen);

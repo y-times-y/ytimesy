@@ -82,7 +82,7 @@ const CSS = `
 .yt-page{box-sizing:border-box;max-width:1100px;margin:0 auto;padding:32px;display:flex;flex-direction:column;gap:20px}
 .yt-stack{display:flex;flex-direction:column;gap:12px}
 .yt-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-.yt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
+.yt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:16px}
 .yt-card{box-sizing:border-box;background:var(--yt-surface);border:1px solid var(--yt-border);border-radius:var(--yt-radius);padding:16px 18px;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--yt-text) 4%,transparent)}
 .yt-lead{color:var(--yt-text-2);font-size:15px}
 .yt-muted{color:var(--yt-muted);font-size:12px}
@@ -101,9 +101,14 @@ const CSS = `
 .yt-table .num{text-align:right}
 .yt-chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border:1px solid var(--yt-border);border-radius:999px;background:var(--yt-surface-2);color:var(--yt-text-2);font-size:12px;font-weight:500}
 .yt-chip.good{color:var(--yt-good)}.yt-chip.bad{color:var(--yt-bad)}.yt-chip.warn{color:var(--yt-warn)}.yt-chip.accent{color:var(--yt-accent)}.yt-chip.info{color:var(--yt-info)}
-.yt-pill{--t:var(--yt-muted);display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 9px 0 8px;border:1px solid color-mix(in srgb,var(--t) 30%,transparent);border-radius:999px;background:color-mix(in srgb,var(--t) 13%,transparent);color:color-mix(in srgb,var(--t) 80%,var(--yt-text));font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap}
-.yt-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--t)}
+.yt-pill{--t:var(--yt-muted);display:inline-flex;align-items:center;gap:6px;box-sizing:border-box;max-width:100%;min-height:20px;padding:3px 9px 3px 8px;border:1px solid color-mix(in srgb,var(--t) 30%,transparent);border-radius:12px;background:color-mix(in srgb,var(--t) 13%,transparent);color:color-mix(in srgb,var(--t) 80%,var(--yt-text));font-size:11.5px;font-weight:500;line-height:1.3;white-space:normal;overflow-wrap:anywhere}
+.yt-pill:before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--t)}
 .yt-pill.good{--t:var(--yt-good)}.yt-pill.bad{--t:var(--yt-bad)}.yt-pill.warn{--t:var(--yt-warn)}.yt-pill.info{--t:var(--yt-info)}.yt-pill.neutral{--t:var(--yt-muted)}
+.yt-kv{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 12px}
+.yt-kv>:first-child{color:var(--yt-muted);font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase}
+.yt-kv>:last-child{margin-left:auto;text-align:right;overflow-wrap:anywhere}
+.yt-scroll{max-width:100%;overflow-x:auto}
+:where(img,svg,video,canvas){max-width:100%}
 .yt-mono{font-family:var(--yt-mono);font-variant-numeric:tabular-nums}
 .yt-num{font-variant-numeric:tabular-nums}
 .yt-table tbody tr:hover td{background:color-mix(in srgb,var(--yt-text) 4%,transparent)}
@@ -176,31 +181,60 @@ export const CANVAS_HEIGHT_MESSAGE = `${CHANNEL}height`;
 
 /** The height in a frame's height message, or null for any other message. */
 export function frameHeightMessage(data: unknown): number | null {
-	const message = data as { type?: unknown; height?: unknown } | null;
+	return frameReport(data)?.height ?? null;
+}
+
+/** A frame's height message with its overflow flag, or null for any other message. */
+export function frameReport(data: unknown): FrameReport | null {
+	const message = data as {
+		type?: unknown;
+		height?: unknown;
+		overflow?: unknown;
+	} | null;
 	if (!message || message.type !== CANVAS_HEIGHT_MESSAGE) return null;
 	const height = message.height;
-	return typeof height === "number" && Number.isFinite(height) && height >= 0
-		? Math.min(Math.ceil(height), 100_000)
-		: null;
+	if (typeof height !== "number" || !Number.isFinite(height) || height < 0)
+		return null;
+	return {
+		height: Math.min(Math.ceil(height), 100_000),
+		overflow: message.overflow === true,
+	};
 }
 
 /**
- * Inline cards only: reports the document's content height to the parent
- * (on load, on every resize of the page, when fonts settle), so the card
- * fits its content. The parent checks the sender and clamps the number.
+ * What an inline card changes in the kit: nothing may overflow the frame by
+ * construction (border-box, shrinking children, wrapping text), a default page
+ * padding, and the `yt-fit` fallback the bootstrap turns on for a document
+ * that still overflows. Zero-specificity rules, so the document's own win.
+ */
+const K = ':where(html:not([data-yt-kit="off"]))';
+const INLINE_CSS = `${K} :where(*,*::before,*::after){box-sizing:border-box;min-width:0}
+${K} :where(body){padding:16px;overflow-wrap:break-word}
+.yt-page{max-width:none;padding:0;gap:16px}
+.yt-fit,.yt-fit *{overflow-wrap:anywhere;max-width:100%}
+.yt-fit *:not(pre):not(code){white-space:normal!important}
+.yt-fit :where(div,section,header,footer,nav,ul,ol,p){flex-wrap:wrap}`;
+
+/** The message an inline card's frame sends its parent: height, and whether the content is wider than the frame. */
+export type FrameReport = { height: number; overflow: boolean };
+
+/**
+ * Inline cards only: reports the document's content height (and whether it
+ * is still wider than the frame after the `yt-fit` fallback) to the parent,
+ * on load, on every resize and when fonts settle. The parent checks the
+ * sender and clamps the numbers.
  */
 const RESIZE_SCRIPT = `
-(function(){var up=window.parent;if(!up||up===window)return;var last=-1,T="${CHANNEL}height",d=document.documentElement;
-function send(){var r=d.getBoundingClientRect().height,v=Math.ceil(Math.max(r,d.scrollHeight>d.clientHeight+1?d.scrollHeight:0));
-if(Math.abs(v-last)<1)return;last=v;up.postMessage({type:T,height:v},"*")}
+(function(){var up=window.parent;if(!up||up===window)return;var last="",T="${CHANNEL}height",d=document.documentElement,fit=false;
+function wide(){return d.scrollWidth>d.clientWidth+1}
+function send(){if(wide()&&!fit){fit=true;d.classList.add("yt-fit")}
+var r=d.getBoundingClientRect().height,v=Math.ceil(Math.max(r,d.scrollHeight>d.clientHeight+1?d.scrollHeight:0)),o=wide(),k=v+":"+o;
+if(k===last)return;last=k;up.postMessage({type:T,height:v,overflow:o},"*")}
 function start(){send();if(window.ResizeObserver){var o=new ResizeObserver(send);o.observe(d);if(document.body)o.observe(document.body)}
 window.addEventListener("load",send);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(send)}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
 })();
 `;
-
-/** What an inline card changes in the kit: a default page padding (any rule of the document wins), and no extra padding on yt-page. */
-const INLINE_CSS = `:where(body){padding:16px;box-sizing:border-box}.yt-page{max-width:none;padding:0;gap:16px}`;
 
 /** Applies the app's theme to a canvas, now and on every later message. */
 const THEME_SCRIPT = `
@@ -226,4 +260,4 @@ export function canvasKitHead(
  * the names only. Exported for the tool description and its test.
  */
 export const CANVAS_KIT_GUIDE =
-	'Every page starts with a built-in kit that matches the chat (dark or light, following the app): write plain HTML, no CSS needed. Variables --yt-bg, --yt-surface, --yt-border, --yt-text, --yt-text-2, --yt-muted, --yt-accent, --yt-good, --yt-bad, --yt-warn, --yt-info, --yt-c1..c6 (chart colors). Classes: yt-page (padded column), yt-card, yt-grid, yt-row, yt-stack, yt-stat (yt-stat-value, yt-stat-label, yt-delta up|down), yt-table, yt-pill and yt-chip (good|bad|warn|info|neutral), yt-btn (primary), yt-input, yt-label, yt-muted, yt-mono, yt-num. Sparkline: <div data-yt-spark=\'[3,5,4,8]\'></div>. Charts: <div data-yt-chart=\'{"type":"bar","x":["A","B"],"series":[{"name":"Sales","y":[3,5]}]}\'></div> (type bar, line or donut; offline, no library needed). A fully custom page sets <html data-yt-kit="off"> and its own CSS.';
+	'Every page starts with a built-in kit that matches the chat (dark or light, following the app): write plain HTML, no CSS needed. Variables --yt-bg, --yt-surface, --yt-border, --yt-text, --yt-text-2, --yt-muted, --yt-accent, --yt-good, --yt-bad, --yt-warn, --yt-info, --yt-c1..c6 (chart colors). Classes: yt-page (padded column), yt-card, yt-grid, yt-row, yt-stack, yt-stat (yt-stat-value, yt-stat-label, yt-delta up|down), yt-table, yt-pill and yt-chip (good|bad|warn|info|neutral), yt-kv (label left, value right), yt-scroll (wide tables), yt-btn (primary), yt-input, yt-label, yt-muted, yt-mono, yt-num. Sparkline: <div data-yt-spark=\'[3,5,4,8]\'></div>. Charts: <div data-yt-chart=\'{"type":"bar","x":["A","B"],"series":[{"name":"Sales","y":[3,5]}]}\'></div> (type bar, line or donut; offline, no library needed). A fully custom page sets <html data-yt-kit="off"> and its own CSS.';
