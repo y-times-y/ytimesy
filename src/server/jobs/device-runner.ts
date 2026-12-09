@@ -861,6 +861,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		});
 		// A helper whose turn the last launch was running is interrupted, never restarted.
 		helperLink.markInterrupted();
+		// A report the last launch stored but no lead took is delivered now.
+		helperLink.recoverReports();
 	}
 	let resuming = false;
 	const resumeSends = () => {
@@ -959,6 +961,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			notice?.stop();
 			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);
+			helperLink?.close();
 			await dispatcher.drain();
 			report();
 		},

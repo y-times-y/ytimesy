@@ -41,6 +41,10 @@ export type LocalHelpersLink = {
 	markInterrupted(): number;
 	/** Whether a chat is a helper (the lists hide it). */
 	isHelper(chatId: string): boolean;
+	/** At launch: reports a closed app left stored are delivered to their leads. */
+	recoverReports(): number;
+	/** Stops the retry timer (the runner is closing). */
+	close(): void;
 };
 
 export type LocalHelpersInput = {
@@ -63,6 +67,8 @@ export type LocalHelpersInput = {
 	readonly stopChat: (chatId: string) => boolean;
 	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 	readonly now?: () => number;
+	/** How often a report no lead could take yet is tried again (default 2 s). */
+	readonly retryMs?: number;
 };
 
 /** Development proofs: YTIMESY_DEBUG_HELPERS=<file> appends one content-free line per helper event (ids and counts only). */
@@ -185,7 +191,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 				);
 			})();
 		},
-		wakeLead: (root, text) => {
+		wakeLead: (root, text, ack) => {
 			trace("wakeLead", { chat: root.id, len: text.length });
 			const lead = leads.get(root.id);
 			void input
@@ -201,15 +207,31 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 				})
 				.then((result) => {
 					trace("wake", { chat: root.id, result: JSON.stringify(result) });
-					// Declined (a turn already runs, the queue holds it): the text waits.
-					const declined = result as { started?: boolean } | undefined;
-					if (declined && declined.started === false) host.hold(root.id, text);
+					const outcome = result as
+						| { started?: boolean; queued?: boolean }
+						| undefined;
+					// Started, or kept in the app's queue (sealed there): taken. Anything
+					// else (declined, or the app's send is off for now): the report stays
+					// stored and is tried again.
+					ack(
+						outcome?.started === true
+							? "started"
+							: outcome?.queued === true
+								? "queued"
+								: "declined",
+					);
 				})
-				.catch(() => undefined);
+				.catch(() => ack("declined"));
 		},
 	});
 
+	// A report a lead could not take (its send was declined) is tried again.
+	const retry = setInterval(() => host.retryWakes(), input.retryMs ?? 2_000);
+	retry.unref?.();
+
 	return {
+		recoverReports: () => host.recoverPending(),
+		close: () => clearInterval(retry),
 		async attach(claimed) {
 			const chatId = claimed.turn.session_id;
 			const provider = parseLocalRevision(claimed.turn.connection_revision)

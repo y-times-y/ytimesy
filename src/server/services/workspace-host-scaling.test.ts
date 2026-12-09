@@ -41,6 +41,7 @@ function harness(
 		> | null;
 		burstRead?: () => never;
 		newChats?: number | null;
+		storageFull?: boolean | "throws";
 		max?: number;
 		fleet?:
 			| { hosts: number; capacity: number; freeSlots: number }
@@ -119,6 +120,14 @@ function harness(
 		}),
 		burst: burstRead,
 		newChats: newChatsRead,
+		...(over.storageFull === undefined
+			? {}
+			: {
+					storageFull: async () => {
+						if (over.storageFull === "throws") throw new Error("db");
+						return over.storageFull === true;
+					},
+				}),
 		...(over.fleet === undefined ? {} : { fleet: fleetRead }),
 		log: (line) => lines.push(line),
 	};
@@ -528,5 +537,81 @@ describe("wake with two host groups (Docker and Firecracker)", () => {
 		});
 		await quiet.pass();
 		expect(quiet.fleetRead).not.toHaveBeenCalled();
+	});
+});
+
+describe("wake on a full Freestyle disk", () => {
+	it("wakes a host when the disk is full and Freestyle runs almost nothing", async () => {
+		const h = harness({
+			desired: 0,
+			running: 1,
+			lowSince: null,
+			storageFull: true,
+		});
+		expect(await h.pass()).toBe("woke");
+		expect(h.setDesired).toHaveBeenCalledExactlyOnceWith(1);
+		expect(decisions(h.lines)).toEqual([
+			expect.objectContaining({
+				decision: "wake",
+				reason: "freestyle-storage-full",
+			}),
+		]);
+	});
+
+	it("does not wake when the disk is not full, or the read fails", async () => {
+		for (const storageFull of [false, "throws"] as const) {
+			const h = harness({
+				desired: 0,
+				running: 1,
+				lowSince: null,
+				storageFull,
+			});
+			expect(await h.pass()).toBe("held");
+			expect(h.setDesired).not.toHaveBeenCalled();
+		}
+	});
+
+	it("holds instead of waking when today's EC2 budget is spent (placement would refuse the chat anyway)", async () => {
+		const h = harness({
+			desired: 0,
+			running: 1,
+			lowSince: null,
+			storageFull: true,
+			burst: { spentTodayUsd: 80, dailyBudgetUsd: 80 },
+		});
+		expect(await h.pass()).toBe("held");
+		expect(h.setDesired).not.toHaveBeenCalled();
+		expect(decisions(h.lines)).toEqual([
+			expect.objectContaining({ decision: "hold", reason: "ec2-over-budget" }),
+		]);
+	});
+
+	it("does not wake while a host elsewhere has room", async () => {
+		const h = harness({
+			desired: 0,
+			running: 1,
+			lowSince: null,
+			storageFull: true,
+			fleet: { hosts: 1, capacity: 197, freeSlots: 100 },
+		});
+		expect(await h.pass()).toBe("held");
+		expect(h.setDesired).not.toHaveBeenCalled();
+	});
+
+	it("does not scale a host down while the disk is full", async () => {
+		const h = harness({
+			desired: 1,
+			running: 1,
+			storageFull: true,
+			burst: { placementsInWindow: 0 },
+		});
+		expect(await h.pass()).toBe("held");
+		expect(h.setDesired).not.toHaveBeenCalled();
+		expect(decisions(h.lines)).toEqual([
+			expect.objectContaining({
+				decision: "hold",
+				underlying: "freestyle-storage-full",
+			}),
+		]);
 	});
 });

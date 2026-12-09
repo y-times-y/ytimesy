@@ -48,6 +48,30 @@ export function registerAuthEmailBinding(
 
 type SendAuthEmail = (message: OutgoingAuthEmail) => Promise<void>;
 
+let emailForwarder: SendAuthEmail | null = null;
+
+/**
+ * The Node origin has no send_email binding: it registers a sender that hands
+ * the message to the edge Worker (signed shim call, `email/auth/send`), which
+ * sends it through its own binding. A Worker binding or the REST settings win.
+ */
+export function registerAuthEmailForwarder(forward: SendAuthEmail | undefined) {
+	if (forward) emailForwarder = forward;
+}
+
+function forwardingSender(forward: SendAuthEmail): SendAuthEmail {
+	return async (message) => {
+		try {
+			await forward(message);
+		} catch (error) {
+			throw new AuthEmailSendError(
+				`The edge could not send the message: ${error instanceof Error ? error.message.slice(0, 160) : "unknown"}.`,
+				true,
+			);
+		}
+	};
+}
+
 function authEmailSender(): SendAuthEmail | null {
 	const from = z.email().safeParse(process.env.AUTH_EMAIL_FROM);
 	if (emailBinding && from.success) {
@@ -55,9 +79,10 @@ function authEmailSender(): SendAuthEmail | null {
 		return (message) => sendWithBinding(binding, from.data, message);
 	}
 	const parsed = senderConfiguration.safeParse(process.env);
-	return parsed.success
-		? (message) => sendWithCloudflare(parsed.data, message)
-		: null;
+	if (parsed.success)
+		return (message) => sendWithCloudflare(parsed.data, message);
+	// The origin's forwarder still needs the sender address (the Worker checks it too).
+	return emailForwarder && from.success ? forwardingSender(emailForwarder) : null;
 }
 
 export function authEmailDeliveryConfigured() {

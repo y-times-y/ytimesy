@@ -61,7 +61,7 @@ export type RainLayout = {
 
 /**
  * The layouts measured (idle CPU, 20 s, hidden Chrome; see the PR). The web
- * uses `twoLayersSlow`: the cheapest that still reads as rain.
+ * uses `twoLayersLively`: `twoLayersSlow` (a line every 3 s) looked stalled.
  */
 export const RAIN_LAYOUTS = {
 	desktop: { columns: 30, layers: 0, beat: 1 },
@@ -69,11 +69,13 @@ export const RAIN_LAYOUTS = {
 	twoLayers: { columns: 24, layers: 2, beat: 2 },
 	oneLayer: { columns: 24, layers: 1, beat: 2 },
 	twoLayersSlow: { columns: 24, layers: 2, beat: 3 },
+	/** Smooth (compositor-moved) at 36 px a second: reads as rain, one animation per layer. */
+	twoLayersLively: { columns: 24, layers: 2, beat: 0.5 },
 	oneLayerSlowest: { columns: 24, layers: 1, beat: 4 },
 } as const satisfies Record<string, RainLayout>;
 
 /** The layout the web uses. */
-export const RAIN_LAYOUT_WEB: RainLayout = RAIN_LAYOUTS.twoLayersSlow;
+export const RAIN_LAYOUT_WEB: RainLayout = RAIN_LAYOUTS.twoLayersLively;
 
 /** A column loops in 72, 144 or 216 beats: one line per 1, 2 or 3 beats. */
 const SPEEDS = [1, 2, 3] as const;

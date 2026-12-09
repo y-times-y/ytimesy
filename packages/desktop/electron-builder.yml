@@ -66,6 +66,22 @@ mac:
   # are electron-builder's defaults (JIT, unsigned memory, library validation off).
 dmg:
   artifactName: ytimesy-${version}-mac-universal.${ext}
+  # The installer window: the brand's 1/0 rain with an arrow from the app to
+  # Applications. dmg/render-background.cjs makes the pictures (1x and 2x in
+  # one tiff, so it is sharp on a Retina screen).
+  background: dmg/background.tiff
+  window:
+    width: 660
+    height: 400
+  iconSize: 96
+  contents:
+    - x: 180
+      y: 190
+      type: file
+    - x: 480
+      y: 190
+      type: link
+      path: /Applications
 win:
   target:
     - target: nsis
