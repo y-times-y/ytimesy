@@ -238,6 +238,7 @@ import {
 	ConversationRecoverySlot,
 	refreshRecoveredWorkspace,
 } from "./conversation-recovery";
+import { defaultLocalModel } from "./default-to-this-computer";
 import { carriesFiles, droppedFiles } from "./dropped-files";
 import { ComposerSignIn } from "./harness-login";
 import { MODEL_PICKER_ID } from "./harness-picker";
@@ -1439,10 +1440,14 @@ export function SessionLauncher({
 			ySquaredKind === "computer" ||
 			localModelChosen ||
 			(!newChat && modelPlaces.chatIsLocal));
+	// Set once the person picks a place; the desktop default then stays out.
+	const explicitWhere = useRef(false);
 	/** "Where it runs": Cloud, or a computer and one of its models. */
 	function chooseWhere(where: string) {
 		setAttachmentError(null);
 		setWhereNotice(null);
+		// An explicit pick, either way, ends the desktop default for this draft.
+		explicitWhere.current = true;
 		if (where === WHERE_CLOUD) {
 			// Never a computer's model: with no cloud model listed, the last used
 			// one is this computer's, and choosing it left the chat where it was.
@@ -1481,6 +1486,22 @@ export function SessionLauncher({
 		if (!folderProjectId || !newChat || !target || !computerReady) return;
 		if (!localModelChosen) chooseWhere(target.id);
 	}, [folderProjectId, newChat, target?.id, computerReady, localModelChosen]);
+	// The desktop app opens a new chat on this computer when it has a model.
+	const defaultLocalModelId = defaultLocalModel({
+		desktop: desktopBridge() !== null,
+		newChat,
+		explicitCloud: explicitWhere.current,
+		localModelChosen,
+		target: target ?? null,
+		rememberedModelId: rememberedChoice?.modelId ?? null,
+	});
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the default appears, not on every render.
+	useEffect(() => {
+		if (!defaultLocalModelId || !target) return;
+		setPlacePick(target.id);
+		if (harnessId !== "api") onHarnessIdChange("api");
+		setModelId(defaultLocalModelId);
+	}, [defaultLocalModelId, target?.id]);
 	const availableModelIds = localModelChosen
 		? localModels.map((model) => model.id)
 		: cloudModelIds;
