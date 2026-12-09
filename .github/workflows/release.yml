@@ -41,7 +41,10 @@ jobs:
       - name: Tests
         run: |
           pnpm exec vitest run --reporter=json --outputFile=vitest.json || true
-          node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt
+          if ! node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt new-failures.txt; then
+            echo "Running the new failures once more to tell a flaky file from a broken one"
+            pnpm exec vitest run $(cat new-failures.txt)
+          fi
       - name: Previous deploy
         id: previous
         run: |

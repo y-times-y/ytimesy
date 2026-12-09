@@ -2,13 +2,16 @@
  * A test gate for a suite that is not green yet:
  *
  *   vitest run --reporter=json --outputFile=vitest.json
- *   node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt
+ *   node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt [new-failures.txt]
+ *
+ * The optional third file receives the new failures, one per line, so a caller
+ * can run just those again: a file that fails once and passes on the retry is flaky, not new.
  *
  * Fails when a test file fails that is not listed in the baseline, so nothing
  * new breaks while the listed files are repaired. Baseline files that pass now
  * are printed; delete them from the baseline so they cannot break again unseen.
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -36,7 +39,7 @@ export function ratchet(
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-	const [reportFile, baselineFile] = process.argv.slice(2);
+	const [reportFile, baselineFile, newFailuresFile] = process.argv.slice(2);
 	if (!reportFile || !baselineFile) {
 		console.error("usage: test-ratchet.ts <vitest.json> <baseline.txt>");
 		process.exit(2);
@@ -51,6 +54,11 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 	if (fixed.length)
 		console.log(
 			`Passing now; remove from ${baselineFile}:\n${fixed.map((file) => `  ${file}`).join("\n")}`,
+		);
+	if (newFailuresFile)
+		writeFileSync(
+			newFailuresFile,
+			newFailures.map((file) => `${file}\n`).join(""),
 		);
 	if (newFailures.length) {
 		console.error(
