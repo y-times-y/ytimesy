@@ -351,7 +351,12 @@ async function prepareProfile() {
 		expires: Math.floor(Date.now() / 1000) + 86400,
 	});
 	await c.send("Page.navigate", { url: stack.origin });
-	await waitFor(c, `document.body.innerText.includes('Continue')`, 60_000);
+	// The privacy card may not show (already accepted, or it waits for the setup card): the page itself is enough.
+	await waitFor(
+		c,
+		`document.body.innerText.includes('Continue') || document.body.innerText.includes('Settings')`,
+		60_000,
+	);
 	await dismissPrivacy(c);
 	// The app pairs itself with the signed-in account (store auto-pair): wait for it.
 	for (let i = 0; ; i++) {
