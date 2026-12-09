@@ -121,6 +121,10 @@ jobs:
         if: runner.os == 'macOS'
         run: sh computer-tools/build.sh
         working-directory: packages/desktop
+      - name: Build the browser tools (macOS)
+        if: runner.os == 'macOS'
+        run: sh browser-tools/build.sh
+        working-directory: packages/desktop
       # A real Electron process from the sources, on every OS (packages/desktop/smoke).
       - name: Smoke test (sources)
         shell: bash

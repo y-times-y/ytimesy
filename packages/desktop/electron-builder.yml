@@ -55,6 +55,12 @@ mac:
   extraResources:
     - from: computer-tools/build/ytimesy Computer Tools.app
       to: computer-tools/ytimesy Computer Tools.app
+    # The page tools a local chat's turn uses to drive the built-in browser
+    # (docs/browser-tools-review.md): one static Go program built by
+    # browser-tools/build.sh, signed like the app. Its LICENSE and NOTICE.md
+    # travel with it.
+    - from: browser-tools/build
+      to: browser-tools
   # node-pty ships both macOS prebuilds in one package, so the x64 and arm64
   # slices hold the same binaries and lipo cannot merge them: the universal
   # build keeps one copy (the runtime picks the prebuild for its own CPU).

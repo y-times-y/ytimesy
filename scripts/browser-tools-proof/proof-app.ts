@@ -1,6 +1,6 @@
-// Throwaway proof app for scripts/browser-harness-spike/proof.mjs: a hidden window holding one WebContentsView
+// Throwaway proof app for scripts/browser-tools-proof/proof.mjs: a hidden window holding one WebContentsView
 // (the built-in browser's web preferences) and the DevTools bridge on it. Build (from the repo root):
-//   node_modules/.bin/esbuild scripts/browser-harness-spike/proof-app.ts --bundle --platform=node --format=cjs --external:electron --outfile=<dir>/main.cjs
+//   node_modules/.bin/esbuild scripts/browser-tools-proof/proof-app.ts --bundle --platform=node --format=cjs --external:electron --outfile=<dir>/main.cjs
 // and put {"main":"main.cjs"} in <dir>/package.json. Writes the bridge URL to $PROOF_OUT/bridge.json.
 
 import fs from "node:fs";
