@@ -36,6 +36,7 @@ import { sessionWatchTargets } from "../../../../src/local-sessions/roots.ts";
 import {
 	claudeCodeBinary,
 	claudeCodeInstalled,
+	claudeCodeSignedIn,
 } from "../../../../src/server/jobs/device-claude-code.ts";
 import {
 	codexPlanModels,
@@ -471,6 +472,8 @@ export async function startLocalChats(input: {
 	let codexSignIn: LocalChatsState["codexSignIn"];
 	/** The Claude Code CLI on this computer (its version), once looked for. */
 	let claudeCode: string | null = null;
+	/** Whether it is signed in (null: not asked yet or cannot be told). */
+	let claudeSignedIn: boolean | null = null;
 	/** The Codex and Grok CLIs and an xAI key found here (presence only). */
 	let logins: DetectedLogins | undefined;
 	/** Git (its version) and, on Windows, Git Bash, once looked for. */
@@ -482,10 +485,19 @@ export async function startLocalChats(input: {
 			...saved,
 			...(!saved.paired && unpairedNote ? { message: unpairedNote } : {}),
 			// Claude Code is offered when its CLI is here: it signs in by itself.
-			providers: claudeCode
-				? [...saved.providers, "claude-code"]
-				: saved.providers,
+			// Signed out, its models are not offered; unknown keeps them.
+			providers:
+				claudeCode && claudeSignedIn !== false
+					? [...saved.providers, "claude-code"]
+					: saved.providers,
 			claudeCode,
+			claudeCodeAuth: !claudeCode
+				? "unknown"
+				: claudeSignedIn === null
+					? "unknown"
+					: claudeSignedIn
+						? "signed-in"
+						: "signed-out",
 			...(logins
 				? {
 						logins,
@@ -539,6 +551,7 @@ export async function startLocalChats(input: {
 			gitVersion(env),
 			detectLogins({ env }),
 		]);
+		claudeSignedIn = claudeCode ? await claudeCodeSignedIn({ env }) : null;
 		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
 		await useFoundLogins();
 		// Claude Code found (or gone) changes what the web list may offer.
@@ -1644,6 +1657,21 @@ export async function startLocalChats(input: {
 	});
 
 	startRunner();
+	// Signing in to Claude Code happens in a terminal: when the window is back
+	// in front and it was not signed in, ask again (at most every 5 s).
+	let lastAuthLook = 0;
+	const lookForClaudeSignIn = () => {
+		if (!claudeCode || claudeSignedIn === true) return;
+		if (Date.now() - lastAuthLook < 5_000) return;
+		lastAuthLook = Date.now();
+		void claudeCodeSignedIn({ env }).then((next) => {
+			if (next === claudeSignedIn) return;
+			claudeSignedIn = next;
+			if (worker) updateRunner();
+			else broadcast();
+		});
+	};
+	app.on("browser-window-focus", lookForClaudeSignIn);
 	// The server can turn the user on or off later: ask again now and then.
 	const rolloutTimer = setInterval(
 		() => void refreshServerRollout(),
@@ -1652,6 +1680,7 @@ export async function startLocalChats(input: {
 	rolloutTimer.unref();
 	return {
 		stop: () => {
+			app.off("browser-window-focus", lookForClaudeSignIn);
 			clearInterval(rolloutTimer);
 			stopRunner();
 		},

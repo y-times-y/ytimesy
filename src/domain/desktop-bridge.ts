@@ -588,6 +588,12 @@ export type LocalChatsState = {
 	readonly providers: readonly LocalProvider[];
 	/** The Claude Code CLI found on this computer (its version), if any. */
 	readonly claudeCode?: string | null;
+	/**
+	 * Whether that CLI is signed in (`claude auth status`): "unknown" when the
+	 * CLI cannot say. Absent in older apps. Signed out, "claude-code" is not
+	 * among `providers`.
+	 */
+	readonly claudeCodeAuth?: "signed-in" | "signed-out" | "unknown";
 	/** CLIs and keys found here: presence and versions only, no token. */
 	readonly logins?: {
 		readonly codexCli: {

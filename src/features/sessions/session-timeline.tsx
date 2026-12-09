@@ -136,6 +136,7 @@ import {
 	PastedTextReader,
 	PastedTextTile,
 } from "./attachment-tile";
+import { ClaudeSignedOutActions } from "./desktop-sign-in";
 import { FileChangeCounts } from "./file-change-counts";
 import { FileMentionButton } from "./file-mention";
 import { InlineMarkdown } from "./inline-markdown";
@@ -1742,6 +1743,9 @@ function SessionItemView({
 						>
 							{visibleErrorMessage(item)}
 						</span>
+						{item.needs === "claude-code-sign-in" ? (
+							<ClaudeSignedOutActions />
+						) : null}
 					</p>
 				</div>
 			);

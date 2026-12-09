@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { contextWindowLabel } from "#/domain/context-window-option";
 import { modelDisplayName } from "#/domain/model-display";
+import { ClaudeSignInLine } from "./desktop-sign-in";
 import "./model-picker.css";
 import { type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
 import {
@@ -871,6 +872,7 @@ export function HarnessPicker({
 							)}
 						</section>
 					</div>
+					{localOnly ? <ClaudeSignInLine /> : null}
 					{localOnly ? (
 						<LocalComputerLine
 							name={localComputerName ?? localName}

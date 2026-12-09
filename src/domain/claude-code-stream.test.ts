@@ -466,3 +466,35 @@ describe("Claude Code stream-json with box tools", () => {
 			).toEqual([]);
 	});
 });
+
+describe("signed-out Claude Code", () => {
+	it("recognises the CLI's own text and error field", async () => {
+		const { isClaudeCodeSignedOut, claudeAuthFromStatus } = await import(
+			"./claude-code-stream"
+		);
+		expect(isClaudeCodeSignedOut("Not logged in · Please run /login")).toBe(
+			true,
+		);
+		expect(
+			isClaudeCodeSignedOut("Please run /login", "authentication_failed"),
+		).toBe(true);
+		expect(isClaudeCodeSignedOut("OAuth token has expired")).toBe(false);
+		expect(isClaudeCodeSignedOut("Here is your answer")).toBe(false);
+		expect(claudeAuthFromStatus('{"loggedIn": false}')).toBe(false);
+		expect(claudeAuthFromStatus('{"loggedIn": true}')).toBe(true);
+		expect(claudeAuthFromStatus("Not logged in.")).toBeNull();
+		expect(claudeAuthFromStatus("")).toBeNull();
+	});
+	it("the signed-out assistant line becomes a signed-out api error", async () => {
+		const { claudeCodeEffects } = await import("./claude-code-stream");
+		const line = JSON.stringify({
+			type: "assistant",
+			error: "authentication_failed",
+			message: {
+				content: [{ type: "text", text: "Not logged in · Please run /login" }],
+			},
+		});
+		const effects = claudeCodeEffects(line, "0", { toolName: () => undefined });
+		expect(effects[0]).toMatchObject({ kind: "api-error", signedOut: true });
+	});
+});

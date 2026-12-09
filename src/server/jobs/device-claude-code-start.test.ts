@@ -224,3 +224,27 @@ describe("a Claude Code turn that starts and never answers", () => {
 		expect(second.finalized[0]?.state).toBe("completed");
 	}, 30_000);
 });
+
+describe("a Claude Code that is not signed in", () => {
+	it("ends with one friendly line and the sign-in fix, not the CLI's text", async () => {
+		const folder = repository();
+		// The exact stream `claude -p` prints with no login (observed with an empty HOME).
+		const bin = script(
+			`console.log(JSON.stringify({ type: 'assistant', error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in \\u00b7 Please run /login' }] } }));
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in \\u00b7 Please run /login', session_id: '11111111-1111-4111-8111-111111111111' }));
+process.exit(1);`,
+		);
+		const fake = fakeSession({ port: async () => ({ folder }) });
+		const outcome = await runClaudeCodeOnComputer(fake.value, {
+			allowed: () => true,
+			detectVersion: async () => null,
+			bin,
+			env: env(),
+		});
+		expect(outcome).toBe("failed");
+		const shown = text(fake.finalized[0]?.items);
+		expect(shown).toContain("Claude Code is not signed in.");
+		expect(shown).toContain('"needs":"claude-code-sign-in"');
+		expect(shown).not.toContain("Please run /login");
+	}, 30_000);
+});

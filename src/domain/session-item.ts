@@ -219,6 +219,8 @@ export type ErrorSessionItem = {
 	readonly message: string;
 	/** Why, for the owner: a machine failure's raw cause, redacted. Not shown in the chat. */
 	readonly cause?: string;
+	/** The fix the chat offers next to the message (Claude Code is signed out). */
+	readonly needs?: "claude-code-sign-in";
 };
 
 /**

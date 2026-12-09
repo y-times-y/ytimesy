@@ -165,9 +165,15 @@ export function localPlaceAllowed(
 	return { ok: true };
 }
 
+/** The one label for the computer the app runs on, from the first render. */
+export const THIS_COMPUTER_LABEL = "This computer";
+
 export type ComputerChoice = {
 	readonly id: string;
+	/** What the chip and the list say: "This computer" for the app's own computer, else its name. */
 	readonly name: string;
+	/** The computer's own name, shown small after it is known; never the main label of this computer. */
+	readonly hostname?: string;
 	readonly online: boolean;
 	/** This is the computer the app runs on. */
 	readonly here: boolean;
@@ -243,7 +249,8 @@ export function computerChoices(
 			const blocked = !here && device.remoteStarts === false;
 			return {
 				id: device.id,
-				name: device.name,
+				name: here ? THIS_COMPUTER_LABEL : device.name,
+				...(here ? { hostname: device.name } : {}),
 				online: device.online,
 				here,
 				disabled: !device.online || !ready || blocked,
@@ -296,7 +303,10 @@ export function composerComputers(
 	const ready = models.length > 0 && here.runner !== "refused";
 	const choice: ComputerChoice = {
 		id: here.deviceId,
-		name: devices.find((d) => d.id === here.deviceId)?.name ?? "This computer",
+		name: THIS_COMPUTER_LABEL,
+		...(devices.find((d) => d.id === here.deviceId)
+			? { hostname: devices.find((d) => d.id === here.deviceId)?.name }
+			: {}),
 		online: here.runner === "running",
 		here: true,
 		disabled: !ready,
