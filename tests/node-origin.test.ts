@@ -86,7 +86,13 @@ describe("the Node origin, built and run as production runs it", () => {
 	it("serves /api routes", async () => {
 		const version = await fetch(`${origin.url}/api/version`);
 		expect(version.status).toBe(200);
-		expect(await version.json()).toEqual({ build: "node-origin-test" });
+		expect(await version.json()).toEqual({
+			build: "node-origin-test",
+			// The desktop version policy (docs/desktop-versioning.md): null when unset.
+			minDesktopVersion: null,
+			latestStable: null,
+			latestBeta: null,
+		});
 		const providers = await fetch(`${origin.url}/api/identity/providers`);
 		expect(providers.status).toBe(200);
 		expect(
