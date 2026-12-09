@@ -160,19 +160,43 @@ export type ChatWorktree = {
 	readonly branchNote?: string;
 	/** Set when this turn made the folder a git repository (shown once in the chat). */
 	readonly gitSetupNotice?: string;
+	/**
+	 * The folder is no git repository and stays none: the chat works in the
+	 * folder itself (`repository` and `directory` are the folder, `branch` is
+	 * empty), with no worktree, branch, commit or push guard.
+	 */
+	readonly inPlace?: true;
 };
+
+/** The one line said once, in the chat, for a folder worked in place. */
+export const NO_GIT_NOTICE = "No git here, so changes are not tracked.";
 
 /** What the agent needs to set git up in a folder that is not a repository. */
 export type GitSetupOptions = {
 	/** The device's allowed-folder check (the folders the user picked). */
 	readonly allowed: (folder: string) => boolean;
-	/** The user re-sent with GIT_SETUP_CONFIRMATION after a large-folder refusal. */
+	/** The user sent GIT_SETUP_CONFIRMATION (no longer asked for): lifts the size limits of a folder with no project files. */
 	readonly confirmed: boolean;
+	/** This is the chat's first turn (the in-place notice is said once). Default: yes. */
+	readonly firstTurn?: boolean;
 	/** The user's connected GitHub identity, when the server has one (the first commit's author). */
 	readonly commitAuthor?: LocalCommitAuthor;
 	/** The chat continues a coding agent's session: its folder's uncommitted work is carried into a new worktree. */
 	readonly carryUncommitted?: boolean;
 };
+
+/** Whether the chat's history holds at most one user message (this turn's own). */
+export async function isFirstUserTurn(session: {
+	history?: () => Promise<{ messages: unknown }>;
+}) {
+	const history = await session.history?.().catch(() => undefined);
+	const messages = Array.isArray(history?.messages) ? history.messages : [];
+	return (
+		messages.filter(
+			(message) => (message as { role?: string })?.role === "user",
+		).length <= 1
+	);
+}
 
 /** The connected GitHub identity the server delivers over the turn's port (name and email only). */
 export function portCommitAuthor(session: {
@@ -200,7 +224,90 @@ export function isGitSetupConfirmation(text: string) {
 const SETUP_MAX_FILES = 2000;
 const SETUP_MAX_FILE_BYTES = 50 * 1024 * 1024;
 const SETUP_MAX_TOTAL_BYTES = 500 * 1024 * 1024;
+const PROJECT_MAX_FILES = 20000;
+const PROJECT_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024;
 const NO_NODE_MODULES = [":(exclude,glob)**/node_modules/**"];
+
+const PERSONAL_FOLDERS_POSIX = [
+	"Downloads",
+	"Desktop",
+	"Documents",
+	"Movies",
+	"Music",
+	"Pictures",
+	"Public",
+];
+const PERSONAL_FOLDERS_WINDOWS = [
+	"Downloads",
+	"Desktop",
+	"Documents",
+	"Pictures",
+	"Videos",
+	"Music",
+];
+
+/** True for a folder that is exactly one of the user's personal folders, directly under home. */
+export function isPersonalFolder(folder: string, homes: readonly string[]) {
+	const names =
+		process.platform === "win32"
+			? PERSONAL_FOLDERS_WINDOWS
+			: PERSONAL_FOLDERS_POSIX;
+	return homes.some((home) =>
+		names.some((name) => sameDirectory(folder, path.join(home, name))),
+	);
+}
+
+const PROJECT_MARKERS = [
+	"package.json",
+	"pyproject.toml",
+	"setup.py",
+	"requirements.txt",
+	"Cargo.toml",
+	"go.mod",
+	"pom.xml",
+	"build.gradle",
+	"build.gradle.kts",
+	"Gemfile",
+	"composer.json",
+	"Package.swift",
+	"CMakeLists.txt",
+	"Makefile",
+	"deno.json",
+	"mix.exs",
+	"pubspec.yaml",
+	"tsconfig.json",
+];
+const PROJECT_MARKER_SUFFIXES = [".xcodeproj", ".sln", ".csproj"];
+
+/** True when the folder's root holds a project marker file or entry. */
+export function hasProjectMarker(folder: string) {
+	let entries: string[];
+	try {
+		entries = fs.readdirSync(folder);
+	} catch {
+		return false;
+	}
+	return entries.some(
+		(entry) =>
+			PROJECT_MARKERS.includes(entry) ||
+			PROJECT_MARKER_SUFFIXES.some((suffix) => entry.endsWith(suffix)),
+	);
+}
+
+/** Build and cache folders a new project repository leaves out (written to .git/info/exclude). */
+const DEFAULT_PROJECT_EXCLUDES = [
+	"node_modules",
+	".venv",
+	"venv",
+	"__pycache__",
+	"dist",
+	"build",
+	"target",
+	".next",
+	".cache",
+	".turbo",
+	".gradle",
+];
 
 /**
  * Files that hold secrets are never committed by the app: a turn's commit and a
@@ -221,11 +328,16 @@ const NO_SECRET_FILES = [
 	":(exclude,glob)**/id_ed25519",
 ];
 
-/** What `git add` would take from a new repository, over the limits, or null. */
+/**
+ * What `git add` would take from a new repository: a reason it is over the
+ * limits, or null. A project folder has higher limits and leaves files over
+ * 50 MB out instead of refusing (their paths come back in `leftOut`).
+ */
 async function largeFolderReason(
 	folder: string,
+	project: boolean,
 	env?: NodeJS.ProcessEnv,
-): Promise<string | null> {
+): Promise<{ reason: string | null; leftOut: string[] }> {
 	const listed = await git(
 		folder,
 		[
@@ -240,17 +352,35 @@ async function largeFolderReason(
 		env,
 	);
 	const files = listed.split("\0").filter(Boolean);
-	if (files.length > SETUP_MAX_FILES) return `over ${SETUP_MAX_FILES} files`;
+	const maxFiles = project ? PROJECT_MAX_FILES : SETUP_MAX_FILES;
+	const maxTotal = project ? PROJECT_MAX_TOTAL_BYTES : SETUP_MAX_TOTAL_BYTES;
+	const leftOut: string[] = [];
+	if (files.length > maxFiles)
+		return { reason: `over ${maxFiles} files`, leftOut };
 	let total = 0;
 	for (const file of files) {
 		const size = fs.lstatSync(path.join(folder, file), {
 			throwIfNoEntry: false,
 		})?.size;
 		if (!size) continue;
-		if (size > SETUP_MAX_FILE_BYTES) return "a file over 50 MB";
+		if (size > SETUP_MAX_FILE_BYTES) {
+			if (project) {
+				leftOut.push(file);
+				continue;
+			}
+			return { reason: "a file over 50 MB", leftOut };
+		}
 		total += size;
 	}
-	return total > SETUP_MAX_TOTAL_BYTES ? "over 500 MB in total" : null;
+	return {
+		reason:
+			total > maxTotal
+				? project
+					? "over 2 GB in total"
+					: "over 500 MB in total"
+				: null,
+		leftOut,
+	};
 }
 
 function gitDetail(error: unknown) {
@@ -263,15 +393,16 @@ function gitDetail(error: unknown) {
  * first commit (what .gitignore allows, never node_modules or .git), with the
  * person's own git identity or, lacking one, the fallback for this commit
  * only (nothing is written to any config). Refuses the home folder, the
- * filesystem root and folders the user did not pick; a large folder waits for
- * the user's confirmation. What this made is removed when it cannot finish,
+ * filesystem root and folders the user did not pick. Returns null (no git:
+ * the chat works in the folder in place) for a personal folder and for a
+ * large folder with no project files. What this made is removed when it cannot finish,
  * so a re-send starts clean. Only the folder's own name is ever reported.
  */
 async function setUpGit(
 	folder: string,
 	options: GitSetupOptions,
 	env?: NodeJS.ProcessEnv,
-): Promise<string> {
+): Promise<string | null> {
 	const name = path.basename(folder) || folder;
 	if (!options.allowed(folder))
 		throw new LocalFolderRefused(
@@ -289,6 +420,7 @@ async function setUpGit(
 		throw new LocalFolderRefused(
 			"I will not set up git in your home folder. Pick a project folder.",
 		);
+	if (isPersonalFolder(folder, homes)) return null;
 	// An existing .git that git cannot read is the person's to fix.
 	if (fs.existsSync(path.join(folder, ".git")))
 		throw new LocalFolderRefused(
@@ -301,19 +433,44 @@ async function setUpGit(
 	});
 	const undo = () =>
 		fs.rmSync(path.join(folder, ".git"), { recursive: true, force: true });
+	let largeLeftOut = 0;
 	try {
-		if (!options.confirmed) {
-			const reason = await largeFolderReason(folder, env);
-			if (reason)
+		const project = hasProjectMarker(folder);
+		if (project) {
+			const info = path.join(folder, ".git", "info");
+			fs.mkdirSync(info, { recursive: true });
+			fs.appendFileSync(
+				path.join(info, "exclude"),
+				`\n# Set up by ytimesy\n${DEFAULT_PROJECT_EXCLUDES.join("\n")}\n`,
+			);
+		}
+		let leftOut: string[] = [];
+		if (project || !options.confirmed) {
+			const checked = await largeFolderReason(folder, project, env);
+			leftOut = checked.leftOut;
+			if (checked.reason && !project) {
+				undo();
+				return null;
+			}
+			if (checked.reason)
 				throw new LocalFolderRefused(
-					`${name} is not a git repository and is large (${reason}). Send "${GIT_SETUP_CONFIRMATION}" to set one up here and commit everything git does not ignore.`,
+					`${name} is very large (${checked.reason}). Add a .gitignore for build output and try again.`,
 				);
 		}
 		await git(
 			folder,
-			["add", "-A", "--", ".", ...NO_NODE_MODULES, ...NO_SECRET_FILES],
+			[
+				"add",
+				"-A",
+				"--",
+				".",
+				...NO_NODE_MODULES,
+				...NO_SECRET_FILES,
+				...leftOut.map((file) => `:(exclude,literal)${file}`),
+			],
 			env,
 		);
+		largeLeftOut = leftOut.length;
 		await attributedCommit(
 			folder,
 			env,
@@ -328,7 +485,11 @@ async function setUpGit(
 			`Could not set up git in ${name}: ${gitDetail(error)}`,
 		);
 	}
-	return `This folder (${name}) was not a git repository, so I set one up here (git init and a first commit).`;
+	const left =
+		largeLeftOut > 0
+			? ` ${largeLeftOut} large ${largeLeftOut === 1 ? "file was" : "files were"} left out of the first commit.`
+			: "";
+	return `This folder (${name}) was not a git repository, so I set one up here (git init and a first commit).${left}`;
 }
 
 /**
@@ -597,7 +758,16 @@ export async function ensureChatWorktree(
 			throw new LocalFolderRefused(
 				`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,
 			);
-		gitSetupNotice = await setUpGit(folder, setup, env);
+		const made = await setUpGit(folder, setup, env);
+		if (made === null)
+			return {
+				repository: path.resolve(folder),
+				directory: path.resolve(folder),
+				branch: "",
+				inPlace: true,
+				...(setup.firstTurn === false ? {} : { gitSetupNotice: NO_GIT_NOTICE }),
+			};
+		gitSetupNotice = made;
 		repository = path.resolve(
 			await git(folder, ["rev-parse", "--show-toplevel"], env),
 		);
@@ -810,6 +980,9 @@ export function localTurnCommit(
 		const cwd = workspace.cwd;
 		// Set up git in this turn: said once, before what the turn committed.
 		const setup = (workspace as { gitSetupNotice?: string }).gitSetupNotice;
+		// A chat worked in place has no repository: nothing is committed.
+		if ((workspace as { inPlace?: boolean }).inPlace)
+			return setup ? { notice: setup } : undefined;
 		const said = (notice: string) => (setup ? `${setup} ${notice}` : notice);
 		// The commit lands on the chat's recorded branch, or says why it cannot.
 		const settled = await settleWorkspaceBranch(
@@ -975,9 +1148,21 @@ async function helperCheckout(
 	env?: NodeJS.ProcessEnv,
 ) {
 	if (!owner.parentSessionId) return null;
-	const repository = path.resolve(
-		await git(folder, ["rev-parse", "--show-toplevel"], env),
-	);
+	let repository: string;
+	try {
+		repository = path.resolve(
+			await git(folder, ["rev-parse", "--show-toplevel"], env),
+		);
+	} catch (error) {
+		if (error instanceof GitTimedOut) throw error;
+		// The chat works in its folder in place (no git): a reader looks at the
+		// folder itself; a writer is refused, since two writers in one folder
+		// would overwrite each other and there is no worktree to fork.
+		if (owner.taskPlacement === "shared") return folder;
+		throw new LocalFolderRefused(
+			"This folder has no git, so helpers that write cannot work here.",
+		);
+	}
 	const commonDir = async (directory: string) =>
 		path.resolve(
 			directory,
@@ -1022,9 +1207,15 @@ export async function withLocalParentVms<
 	env?: NodeJS.ProcessEnv,
 ): Promise<T[]> {
 	if (!folder) return [...ancestors];
-	const repository = path.resolve(
-		await git(folder, ["rev-parse", "--show-toplevel"], env),
-	);
+	let repository: string;
+	try {
+		repository = path.resolve(
+			await git(folder, ["rev-parse", "--show-toplevel"], env),
+		);
+	} catch (error) {
+		if (error instanceof GitTimedOut) throw error;
+		return [...ancestors]; // No git here: no worktrees to point at.
+	}
 	return ancestors.map((ancestor) => {
 		if (localWorkspaceDirectory(ancestor.providerRef)) return ancestor;
 		const directory = chatWorktreePlace(repository, ancestor.id).directory;
@@ -1106,6 +1297,7 @@ export function deviceApiTurnWorkspace(input: {
 			const directory = await helperCheckout(folder, owner, input.env);
 			let worktree: {
 				directory: string;
+				inPlace?: true;
 				branch?: string;
 				branchNote?: string;
 				gitSetupNotice?: string;
@@ -1133,6 +1325,7 @@ export function deviceApiTurnWorkspace(input: {
 					{
 						allowed: input.allowed,
 						confirmed: await lastMessageConfirmsGitSetup(input.session),
+						firstTurn: await isFirstUserTurn(input.session),
 						commitAuthor: portCommitAuthor(input.session),
 						...(input.carryUncommitted?.(owner.id)
 							? { carryUncommitted: true }
@@ -1151,6 +1344,7 @@ export function deviceApiTurnWorkspace(input: {
 				machines,
 				vm: localWorkspaceId(worktree.directory),
 				cwd: worktree.directory,
+				...(worktree.inPlace ? { inPlace: true as const } : {}),
 				...(worktree.branch
 					? { branch: worktree.branch, chatId: owner.id }
 					: {}),
@@ -1184,7 +1378,12 @@ export async function pushChatBranch(
 	chatBranch?: ChatBranchRecord,
 ) {
 	const repository = path.resolve(
-		await git(folder, ["rev-parse", "--show-toplevel"], env),
+		await git(folder, ["rev-parse", "--show-toplevel"], env).catch((error) => {
+			if (error instanceof GitTimedOut) throw error;
+			throw new LocalFolderRefused(
+				"This folder has no git, so this chat cannot move to the cloud.",
+			);
+		}),
 	);
 	const place = chatWorktreePlace(repository, sessionId);
 	// The branch on record is the chat's, and the one pushed: the worktree is

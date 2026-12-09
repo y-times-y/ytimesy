@@ -44,6 +44,7 @@ import {
 	type ChatBranchRecord,
 	ensureChatWorktree,
 	FolderAccessBlocked,
+	isFirstUserTurn,
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
 	portCommitAuthor,
@@ -384,6 +385,9 @@ async function runClaudeCodeTurn(
 				confirmed: await lastMessageConfirmsGitSetup({
 					history: async () => ({ messages }),
 				}),
+				firstTurn: await isFirstUserTurn({
+					history: async () => ({ messages }),
+				}),
 				commitAuthor: portCommitAuthor(session),
 			},
 			options.chatBranch,
@@ -444,7 +448,7 @@ async function runClaudeCodeTurn(
 	const turnReasoning = (turn as { settings?: { reasoning?: string } }).settings
 		?.reasoning;
 	const delegation: ToolSet =
-		!ySquared && worktree
+		!ySquared && worktree && !worktree.inPlace
 			? await localDelegationTools({
 					session,
 					env: baseEnv,
@@ -752,6 +756,7 @@ async function runClaudeCodeTurn(
 					cwd: tree.directory,
 					branch: tree.branch,
 					chatId: turn.session_id,
+					...(tree.inPlace ? { inPlace: true as const } : {}),
 					...(tree.gitSetupNotice
 						? { gitSetupNotice: tree.gitSetupNotice }
 						: {}),

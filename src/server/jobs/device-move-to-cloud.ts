@@ -172,7 +172,7 @@ export function deviceMoveToCloud(input: {
 			await git(placement.folder, ["rev-parse", "--show-toplevel"], env).catch(
 				() => {
 					throw new MoveRefused(
-						"This folder is not a git repository yet. Send a message here first and ytimesy sets one up.",
+						"This folder has no git, so this chat cannot move to the cloud.",
 					);
 				},
 			),

@@ -15,6 +15,8 @@ export type AgentToolWorkspace = {
 	 * once, in the transcript, whether or not it changed a file.
 	 */
 	gitSetupNotice?: string;
+	/** A chat on this computer whose folder has no git: it works there in place, and nothing is committed. */
+	inPlace?: true;
 	/** A chat on this computer: its recorded branch and id (the commit step compares the worktree with it). */
 	branch?: string;
 	chatId?: string;

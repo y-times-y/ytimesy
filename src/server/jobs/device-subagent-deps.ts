@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import type { SubagentToolDeps } from "../services/subagent-tools";
 import { forkWriterWorkspace } from "../services/subagent-writer";
@@ -30,7 +32,15 @@ export function deviceSubagentToolDeps(input: {
 	};
 	return {
 		...base,
-		fork: (fork) => forkWriterWorkspace(fork),
+		fork: (fork) => {
+			// A chat worked in place (no git) has no worktree to fork.
+			const parent = localWorkspaceDirectory(fork.parentVm);
+			if (parent && !fs.existsSync(path.join(parent, ".git")))
+				throw new Error(
+					"This folder has no git, so writer helpers are unavailable. Do this work yourself.",
+				);
+			return forkWriterWorkspace(fork);
+		},
 		routes: async () => [],
 		modelChoices: async () =>
 			(

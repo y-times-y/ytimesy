@@ -133,28 +133,173 @@ it("leaves a folder inside another repository to the existing refusal", async ()
 	expect(fs.existsSync(path.join(inner, ".git"))).toBe(false);
 });
 
-it("asks for confirmation instead of committing a large folder, then proceeds on the confirm", async () => {
+it("runs a large non-project folder in place: no git, no worktree, one notice; confirmed still sets git up", async () => {
 	const { folder, env } = plainFolder();
 	for (let i = 0; i < 2001; i++)
 		fs.writeFileSync(path.join(folder, `f${i}.txt`), "x");
-	const failure = await ensureChatWorktree(folder, SESSION, env, allowAll).then(
-		() => null,
-		(error: Error) => error,
-	);
-	expect(failure?.message).toContain("confirm git setup");
-	expect(failure?.message).toContain("notes");
-	expect(failure?.message).not.toContain(base);
-	expect(failure?.message.split("\n")).toHaveLength(1);
-	// Nothing is left behind, so a re-send is not stuck on a half-made repository.
+	const tree = await ensureChatWorktree(folder, SESSION, env, allowAll);
+	expect(tree.inPlace).toBe(true);
+	expect(tree.directory).toBe(folder);
+	expect(tree.repository).toBe(folder);
+	expect(tree.branch).toBe("");
+	expect(tree.gitSetupNotice).toBe("No git here, so changes are not tracked.");
 	expect(fs.existsSync(path.join(folder, ".git"))).toBe(false);
-	const tree = await ensureChatWorktree(folder, SESSION, env, {
+	expect(fs.existsSync(path.join(base, ".ytimesy-worktrees"))).toBe(false);
+	// Second turn: still in place, and the notice is not said again.
+	const again = await ensureChatWorktree(folder, SESSION, env, {
+		...allowAll,
+		firstTurn: false,
+	});
+	expect(again.inPlace).toBe(true);
+	expect(again.gitSetupNotice).toBeUndefined();
+	const sent = await ensureChatWorktree(folder, SESSION, env, {
 		allowed: () => true,
 		confirmed: true,
 	});
+	expect(sent.inPlace).toBeUndefined();
+	expect(sent.gitSetupNotice).toContain("set one up here");
+});
+
+it("a small non-project folder still gets git", async () => {
+	const { folder, env } = plainFolder();
+	const tree = await ensureChatWorktree(folder, SESSION, env, allowAll);
+	expect(tree.inPlace).toBeUndefined();
 	expect(tree.gitSetupNotice).toContain("set one up here");
 });
 
-it("counts one file over 50 MB as large, but not node_modules or ignored files", async () => {
+it("the turn's commit step does nothing for a chat in place", async () => {
+	const { folder, env } = plainFolder();
+	for (let i = 0; i < 2001; i++)
+		fs.writeFileSync(path.join(folder, `f${i}.txt`), "x");
+	const tree = await ensureChatWorktree(folder, SESSION, env, allowAll);
+	const workspace = {
+		cwd: tree.directory,
+		inPlace: true,
+		...(tree.gitSetupNotice ? { gitSetupNotice: tree.gitSetupNotice } : {}),
+	} as never;
+	const first = await localTurnCommit(env)(workspace, "Do it");
+	expect(first).toEqual({ notice: "No git here, so changes are not tracked." });
+	fs.writeFileSync(path.join(folder, "new.txt"), "n");
+	const later = await localTurnCommit(env)(
+		{ cwd: folder, inPlace: true } as never,
+		"Again",
+	);
+	expect(later).toBeUndefined();
+	expect(fs.existsSync(path.join(folder, ".git"))).toBe(false);
+});
+
+it("sets up a project folder over 2000 files with no confirmation", async () => {
+	const { folder, env, git } = plainFolder();
+	fs.writeFileSync(path.join(folder, "package.json"), "{}");
+	for (let i = 0; i < 2500; i++)
+		fs.writeFileSync(path.join(folder, `f${i}.txt`), "");
+	const tree = await ensureChatWorktree(folder, SESSION, env, allowAll);
+	expect(tree.gitSetupNotice).toContain("set one up here");
+	expect(git(folder, "ls-files").split("\n").length).toBeGreaterThan(2500);
+});
+
+it("recognises project markers, including *.xcodeproj", async () => {
+	for (const marker of [
+		"Cargo.toml",
+		"go.mod",
+		"Makefile",
+		"App.xcodeproj",
+		"x.sln",
+		"y.csproj",
+	]) {
+		const { folder, env } = plainFolder();
+		fs.writeFileSync(path.join(folder, marker), "");
+		for (let i = 0; i < 2001; i++)
+			fs.writeFileSync(path.join(folder, `f${i}.txt`), "");
+		await expect(
+			ensureChatWorktree(folder, SESSION, env, allowAll),
+		).resolves.toBeTruthy();
+		fs.rmSync(base, { recursive: true, force: true });
+	}
+});
+
+it("writes default ignores to .git/info/exclude, never .gitignore", async () => {
+	const { folder, env, git } = plainFolder();
+	fs.writeFileSync(path.join(folder, "package.json"), "{}");
+	for (const dir of ["dist", ".venv", "target", "__pycache__"]) {
+		fs.mkdirSync(path.join(folder, dir));
+		fs.writeFileSync(path.join(folder, dir, "o.txt"), "x");
+	}
+	await ensureChatWorktree(folder, SESSION, env, allowAll);
+	const exclude = fs.readFileSync(
+		path.join(folder, ".git", "info", "exclude"),
+		"utf8",
+	);
+	for (const name of [
+		"node_modules",
+		".venv",
+		"venv",
+		"__pycache__",
+		"dist",
+		"build",
+		"target",
+		".next",
+		".cache",
+		".turbo",
+		".gradle",
+	])
+		expect(exclude).toContain(name);
+	expect(fs.existsSync(path.join(folder, ".gitignore"))).toBe(false);
+	const files = git(folder, "ls-tree", "-r", "--name-only", "HEAD").split("\n");
+	expect(files.sort()).toEqual(["a.txt", "package.json"]);
+});
+
+it("leaves a file over 50 MB out of a project's first commit and says how many", async () => {
+	const { folder, env, git } = plainFolder();
+	fs.writeFileSync(path.join(folder, "package.json"), "{}");
+	fs.writeFileSync(path.join(folder, "big.bin"), "");
+	fs.truncateSync(path.join(folder, "big.bin"), 60 * MB);
+	const tree = await ensureChatWorktree(folder, SESSION, env, allowAll);
+	expect(tree.gitSetupNotice).toContain(
+		"1 large file was left out of the first commit.",
+	);
+	expect(tree.gitSetupNotice).not.toContain(base);
+	const files = git(folder, "ls-tree", "-r", "--name-only", "HEAD").split("\n");
+	expect(files).not.toContain("big.bin");
+	expect(files).toContain("package.json");
+});
+
+it("refuses a project folder over the higher limits with one plain line", async () => {
+	const { folder, env } = plainFolder();
+	fs.writeFileSync(path.join(folder, "package.json"), "{}");
+	for (let i = 0; i < 20001; i++)
+		fs.writeFileSync(path.join(folder, `f${i}.txt`), "");
+	await expect(
+		ensureChatWorktree(folder, SESSION, env, allowAll),
+	).rejects.toThrow(
+		"notes is very large (over 20000 files). Add a .gitignore for build output and try again.",
+	);
+	expect(fs.existsSync(path.join(folder, ".git"))).toBe(false);
+}, 120_000);
+
+it("runs a personal folder in place (no git), but a subfolder of it gets git", async () => {
+	const { env } = plainFolder();
+	for (const name of ["Documents", "Downloads", "Desktop"]) {
+		const personal = path.join(base, name);
+		fs.mkdirSync(personal);
+		fs.writeFileSync(path.join(personal, "a.txt"), "a");
+		const tree = await ensureChatWorktree(personal, SESSION, env, {
+			allowed: () => true,
+			confirmed: true,
+		});
+		expect(tree.inPlace).toBe(true);
+		expect(tree.directory).toBe(personal);
+		expect(fs.existsSync(path.join(personal, ".git"))).toBe(false);
+	}
+	expect(fs.existsSync(path.join(base, ".ytimesy-worktrees"))).toBe(false);
+	const sub = path.join(base, "Documents", "myapp");
+	fs.mkdirSync(sub);
+	const made = await ensureChatWorktree(sub, SESSION, env, allowAll);
+	expect(made.inPlace).toBeUndefined();
+	expect(fs.existsSync(path.join(sub, ".git"))).toBe(true);
+});
+
+it("counts one file over 50 MB in a non-project folder as large, but not node_modules or ignored files", async () => {
 	const { folder, env } = plainFolder();
 	fs.mkdirSync(path.join(folder, "node_modules"));
 	fs.writeFileSync(
@@ -171,7 +316,7 @@ it("counts one file over 50 MB as large, but not node_modules or ignored files",
 	fs.writeFileSync(path.join(other, "data.bin"), Buffer.alloc(51 * MB));
 	await expect(
 		ensureChatWorktree(other, SESSION, env, allowAll),
-	).rejects.toThrow("confirm git setup");
+	).resolves.toMatchObject({ inPlace: true });
 });
 
 it("reads the confirmation from the chat's last message in a device turn", async () => {
@@ -193,7 +338,7 @@ it("reads the confirmation from the chat's last message in a device turn", async
 			allowed: () => true,
 			env,
 		})({} as never, { id: SESSION } as never, new AbortController().signal)();
-	await expect(workspace("go ahead")).rejects.toThrow("confirm git setup");
+	expect(await workspace("go ahead")).toMatchObject({ inPlace: true });
 	const ready = await workspace("  Confirm git setup. ");
 	expect((ready as { gitSetupNotice?: string }).gitSetupNotice).toContain(
 		"set one up",
