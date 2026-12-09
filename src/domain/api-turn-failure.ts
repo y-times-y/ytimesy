@@ -15,6 +15,7 @@ import {
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
 } from "./folder-access";
+import { ModelConnectionFailure } from "./model-connection-failure";
 import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
 	ProjectSecretsPreparationFailure,
@@ -87,6 +88,7 @@ const FAILURE_NAMES = new Set([
 	"TypeError",
 	"TimeoutError",
 	"AbortError",
+	"ModelConnectionFailure",
 	"SafeApiModelFailure",
 	"ApiModelPreparationFailure",
 	"UnsupportedEdgeModelEndpoint",
@@ -1048,6 +1050,8 @@ export function apiModelFailureMessage(error: unknown): string {
 		const known = inner === undefined ? null : apiModelFailureMessage(inner);
 		return known && known !== UNKNOWN_MODEL_FAILURE ? known : error.message;
 	}
+	if (error instanceof ModelConnectionFailure)
+		return "Couldn't reach your model provider. Check your connection, then retry.";
 	if (error instanceof ContextWindowExhausted)
 		return "This chat is too long for the model, even after compacting it. Start a new chat with a summary of this one.";
 	if (

@@ -12,6 +12,7 @@ import {
 import type { ModelProvider } from "#/domain/model-connection";
 import { timedModelFetch } from "../services/turn-timing";
 import { openRouterCacheFetch } from "./api-prompt-cache";
+import { connectionFailFastFetch } from "./connection-fail-fast-fetch";
 import { openRouterOfficialFetch } from "./openrouter-official";
 import {
 	openRouterReasoningFetch,
@@ -32,7 +33,7 @@ export function connectedLanguageModel(
 	transport: typeof globalThis.fetch,
 ): LanguageModel {
 	// A durable step's line separates network time from model time.
-	const fetch = timedModelFetch(transport);
+	const fetch = connectionFailFastFetch(timedModelFetch(transport));
 	const options = { apiKey: input.apiKey, baseURL: input.baseUrl, fetch };
 	switch (input.provider) {
 		case "openai":
