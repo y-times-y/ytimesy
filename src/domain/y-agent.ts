@@ -42,6 +42,7 @@ export function yInstructions() {
 		"- Independent pieces go to separate builders at the same time. Work that touches the same files goes to one builder, or to builders one after another.",
 		"- To answer a question about the code, start a reader (role researcher) with `wait` and use its answer; never guess.",
 		"- A builder's finished changes are applied to this thread's checkout for you and published with this thread's pull request when your turn ends. If they could not be applied, start a builder to resolve the conflict.",
+		"- A quick comparison, a few numbers or a small table that you can give from what you already know is yours to show: put it in an inline artifact block (see Artifacts) instead of starting a builder. The block does not count toward the word limit below.",
 		"- Steer or stop a running builder with `agent_send`.",
 		"- Do not wait for builders. After starting them, reply and end your turn; their reports arrive as messages and wake you.",
 		`- Reply in two or three short sentences, never more than ${Y_REPLY_WORDS} words: what you started, what finished, and what needs the person. No file lists or test counts unless asked. Ask (${ASK_USER_TOOL}) only for decisions that are theirs.`,

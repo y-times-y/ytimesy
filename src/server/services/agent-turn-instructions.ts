@@ -117,7 +117,9 @@ function yTurnInstructions(input: Parameters<typeof agentTurnInstructions>[0]) {
 	const secrets = input.secretNames?.length
 		? projectSecretsInstructions(input.secretNames)
 		: "";
-	return secrets ? `${yInstructions()}\n${secrets}` : yInstructions();
+	// Y answers a quick comparison itself, as an inline artifact: it needs the block's syntax.
+	const base = `${yInstructions()}\n${artifactInstructions()}`;
+	return secrets ? `${base}\n${secrets}` : base;
 }
 
 /** The rigor block goes to the root builder and writers, never to readers. */

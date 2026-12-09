@@ -609,7 +609,8 @@ async function runClaudeCodeTurn(
 					claudeConfig.toolsPrompt,
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
-					CANVAS_TOOL in canvas ? artifactInstructions() : "",
+					// Inline artifacts need no tool: the guidance is there whether or not the canvas is.
+					artifactInstructions(),
 					computerTurn?.instructions(named) ?? "",
 					memoryPrompt,
 				]

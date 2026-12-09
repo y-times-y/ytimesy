@@ -583,6 +583,20 @@ describe("secret names in every builder route's instructions", () => {
 	});
 });
 
+describe("Y's root prompt shows visuals", () => {
+	it("carries the artifact block's syntax, so Y can answer a quick comparison itself", () => {
+		const text = agentTurnInstructions({
+			session: {},
+			tools: { stub },
+			...base,
+			y: true,
+		} as never);
+		expect(text).toContain("You are Y, the ytimesy agent");
+		expect(text).toContain("```artifact");
+		expect(text).toContain("instead of starting a builder");
+	});
+});
+
 describe("Y²'s scoping rubric and model policy on the API, Codex and Grok route", () => {
 	it("agentTurnInstructions hands Y² the same text the Claude runner prompt gets", async () => {
 		const { ySquaredInstructions } = await import("#/domain/y-squared");
