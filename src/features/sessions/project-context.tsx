@@ -9,6 +9,7 @@ export function ProjectContext({
 	projects,
 	selectedProject,
 	onSelectProject,
+	onAddProject,
 	projectLocked = false,
 	projectPickerOpen,
 	onProjectPickerOpenChange,
@@ -24,6 +25,8 @@ export function ProjectContext({
 	projects: Project[];
 	selectedProject?: Project;
 	onSelectProject: (id: string) => void;
+	/** Opens the add-project flow: the picker's New project. */
+	onAddProject?: () => void;
 	projectLocked?: boolean;
 	/** Reruns project setup; shown on a new chat until a setup is saved. */
 	onSetUpEnvironment?: () => void;
@@ -59,6 +62,7 @@ export function ProjectContext({
 					projects={projects}
 					selectedProject={selectedProject}
 					onSelectProject={onSelectProject}
+					onAddProject={onAddProject}
 					open={projectPickerOpen}
 					onOpenChange={onProjectPickerOpenChange}
 				/>

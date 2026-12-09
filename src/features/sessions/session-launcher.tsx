@@ -329,6 +329,7 @@ export function SessionLauncher({
 	opening = false,
 	projectPickerOpen,
 	onProjectPickerOpenChange,
+	onAddProject,
 	memoryActions,
 	stopping,
 	onRemoveQueued,
@@ -484,6 +485,8 @@ export function SessionLauncher({
 	opening?: boolean;
 	projectPickerOpen?: boolean;
 	onProjectPickerOpenChange?: (open: boolean) => void;
+	/** Opens the add-project flow (the picker's New project). */
+	onAddProject?: () => void;
 }) {
 	const harnessReady = selectedHarnessIsConnected(
 		session.connection,
@@ -2243,6 +2246,7 @@ export function SessionLauncher({
 							if (localModelChosen && picked && !picked.localFolderId)
 								chooseWhere(WHERE_CLOUD);
 						}}
+						onAddProject={onAddProject}
 						projectLocked={followUpLayout}
 						onSetUpEnvironment={onSetUpEnvironment}
 						repairModel={

@@ -5,6 +5,7 @@ import {
 	addProjectPhase,
 	filterRepositories,
 	githubRepositoryListMessage,
+	projectChoices,
 	projectPickerRows,
 	projectPickerSections,
 	repositoryChoiceValue,
@@ -235,5 +236,78 @@ describe("projectPickerSections", () => {
 		expect(sections.repositories.map((row) => row.fullName)).toEqual([
 			"acme/beta",
 		]);
+	});
+});
+
+describe("the project picker's one list", () => {
+	const repo = (id: number, fullName: string) => ({
+		repositoryId: id,
+		installationId: 1,
+		fullName,
+		branch: "main",
+	});
+	const projects = [
+		{ ...repo(1, "acme/zeta"), id: "p1", name: "Zeta" },
+		{ ...repo(2, "acme/api"), id: "p2", name: "api" },
+		{ ...repo(3, "other/api"), id: "p3", name: "api" },
+		{
+			...repo(0, "notes"),
+			id: "p4",
+			name: "notes",
+			localFolderId: "f1",
+			repositoryId: 0,
+			installationId: 0,
+		},
+	];
+
+	it("lists every project by name with an empty query, the selected one first", () => {
+		const rows = projectChoices({
+			projects,
+			query: "",
+			selectedProjectId: "p1",
+		});
+		expect(rows.map((row) => row.project.id)).toEqual(["p1", "p2", "p3", "p4"]);
+		expect(rows[0]?.selected).toBe(true);
+		expect(rows.slice(1).every((row) => !row.selected)).toBe(true);
+	});
+
+	it("matches a name, case-insensitively, as a substring", () => {
+		const rows = projectChoices({
+			projects,
+			query: "  ZET ",
+			selectedProjectId: undefined,
+		});
+		expect(rows.map((row) => row.project.id)).toEqual(["p1"]);
+	});
+
+	it("matches the owner/repo full name too", () => {
+		const rows = projectChoices({
+			projects,
+			query: "other/",
+			selectedProjectId: undefined,
+		});
+		expect(rows.map((row) => row.project.id)).toEqual(["p3"]);
+	});
+
+	it("tells same-named repositories apart by owner; a folder has none", () => {
+		const rows = projectChoices({
+			projects,
+			query: "api",
+			selectedProjectId: undefined,
+		});
+		expect(rows.map((row) => row.owner)).toEqual(["acme", "other"]);
+		const folder = projectChoices({
+			projects,
+			query: "notes",
+			selectedProjectId: undefined,
+		});
+		expect(folder[0]?.owner).toBeUndefined();
+		expect(folder[0]?.name).toBe("notes");
+	});
+
+	it("is empty when nothing matches", () => {
+		expect(
+			projectChoices({ projects, query: "nope", selectedProjectId: "p1" }),
+		).toEqual([]);
 	});
 });
