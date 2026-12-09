@@ -28,6 +28,7 @@ const TOKENS = [
 	["good", "#46b546", "#15803d"],
 	["bad", "#dc5a5a", "#b91c1c"],
 	["warn", "#d9a441", "#a16207"],
+	["info", "#5b9cf5", "#2563eb"],
 	["c1", "#5b9cf5", "#2563eb"],
 	["c2", "#3fb8a5", "#0f766e"],
 	["c3", "#e0a43a", "#b45309"],
@@ -82,7 +83,7 @@ const CSS = `
 .yt-stack{display:flex;flex-direction:column;gap:12px}
 .yt-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .yt-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px}
-.yt-card{box-sizing:border-box;background:var(--yt-surface);border:1px solid var(--yt-border);border-radius:var(--yt-radius);padding:16px 18px}
+.yt-card{box-sizing:border-box;background:var(--yt-surface);border:1px solid var(--yt-border);border-radius:var(--yt-radius);padding:16px 18px;box-shadow:inset 0 1px 0 color-mix(in srgb,var(--yt-text) 4%,transparent)}
 .yt-lead{color:var(--yt-text-2);font-size:15px}
 .yt-muted{color:var(--yt-muted);font-size:12px}
 .yt-label{color:var(--yt-muted);font-size:11px;font-weight:500;letter-spacing:.06em;text-transform:uppercase}
@@ -99,7 +100,14 @@ const CSS = `
 .yt-table tr:last-child td{border-bottom:0}
 .yt-table .num{text-align:right}
 .yt-chip{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border:1px solid var(--yt-border);border-radius:999px;background:var(--yt-surface-2);color:var(--yt-text-2);font-size:12px;font-weight:500}
-.yt-chip.good{color:var(--yt-good)}.yt-chip.bad{color:var(--yt-bad)}.yt-chip.warn{color:var(--yt-warn)}.yt-chip.accent{color:var(--yt-accent)}
+.yt-chip.good{color:var(--yt-good)}.yt-chip.bad{color:var(--yt-bad)}.yt-chip.warn{color:var(--yt-warn)}.yt-chip.accent{color:var(--yt-accent)}.yt-chip.info{color:var(--yt-info)}
+.yt-pill{--t:var(--yt-muted);display:inline-flex;align-items:center;gap:6px;height:20px;padding:0 9px 0 8px;border:1px solid color-mix(in srgb,var(--t) 30%,transparent);border-radius:999px;background:color-mix(in srgb,var(--t) 13%,transparent);color:color-mix(in srgb,var(--t) 80%,var(--yt-text));font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap}
+.yt-pill:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--t)}
+.yt-pill.good{--t:var(--yt-good)}.yt-pill.bad{--t:var(--yt-bad)}.yt-pill.warn{--t:var(--yt-warn)}.yt-pill.info{--t:var(--yt-info)}.yt-pill.neutral{--t:var(--yt-muted)}
+.yt-mono{font-family:var(--yt-mono);font-variant-numeric:tabular-nums}
+.yt-num{font-variant-numeric:tabular-nums}
+.yt-table tbody tr:hover td{background:color-mix(in srgb,var(--yt-text) 4%,transparent)}
+.yt-spark{display:block;width:100%;height:32px;overflow:visible}
 .yt-btn{display:inline-flex;align-items:center;justify-content:center;height:34px;padding:0 14px;border:1px solid var(--yt-border);border-radius:8px;background:var(--yt-surface-2);color:var(--yt-text);font:500 13px/1 var(--yt-font);cursor:pointer}
 .yt-btn.primary{background:var(--yt-accent);border-color:transparent;color:#fff}
 .yt-input{box-sizing:border-box;height:36px;width:100%;padding:0 12px;border:1px solid var(--yt-border);border-radius:8px;background:var(--yt-surface);color:var(--yt-text);font:14px var(--yt-font)}
@@ -123,12 +131,23 @@ function el(n,a,p){var e=document.createElementNS(NS,n);for(var k in a)e.setAttr
 function nice(max){var p=Math.pow(10,Math.floor(Math.log10(max||1))),n=max/p;return(n<=1?1:n<=2?2:n<=5?5:10)*p}
 function fmt(v){return Math.abs(v)>=1e6?+(v/1e6).toFixed(1)+"M":Math.abs(v)>=1e4?+(v/1e3).toFixed(1)+"k":String(+v.toFixed(2))}
 function color(i){return"var(--yt-c"+(i%6+1)+")"}
+var uid=0;
+function grad(svg,k,top,bot){var id="ytg"+(++uid),g=el("linearGradient",{id:id,x1:0,x2:0,y1:0,y2:1},svg.defs||(svg.defs=el("defs",{},svg)));
+[[0,top],[1,bot]].forEach(function(p){var s=el("stop",{offset:p[0]},g);s.style.stopColor=color(k);s.style.stopOpacity=p[1]});return"url(#"+id+")"}
+function spark(host,v,o){o=o||{};host.textContent="";var W=120,H=32,P=3,min=Math.min.apply(null,v),max=Math.max.apply(null,v),r=max-min||1,
+pts=v.map(function(y,i){return[P+(W-2*P)*i/Math.max(1,v.length-1),P+(H-2*P)*(1-(y-min)/r)]}),svg=el("svg",{viewBox:"0 0 "+W+" "+H,preserveAspectRatio:"none",class:"yt-spark",role:"img","aria-label":o.label||"trend"});
+var c=o.color||"var(--yt-c1)",d=pts.map(function(p,i){return(i?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)}).join("");
+var id="yts"+(++uid),g=el("linearGradient",{id:id,x1:0,x2:0,y1:0,y2:1},el("defs",{},svg));
+[[0,.3],[1,0]].forEach(function(p){var s=el("stop",{offset:p[0]},g);s.style.stopColor=c;s.style.stopOpacity=p[1]});
+el("path",{d:d+"L"+pts[pts.length-1][0]+" "+H+"L"+pts[0][0]+" "+H+"Z",fill:"url(#"+id+")"},svg);
+el("path",{d:d,fill:"none",stroke:c,"stroke-width":1.75,"stroke-linejoin":"round","stroke-linecap":"round","vector-effect":"non-scaling-stroke"},svg);
+var e=pts[pts.length-1];el("circle",{cx:e[0],cy:e[1],r:2.4,fill:c,"vector-effect":"non-scaling-stroke"},svg);host.appendChild(svg);return host}
 function legend(host,names){if(names.length<2)return;var d=document.createElement("div");d.className="yt-legend";names.forEach(function(n,i){var s=document.createElement("span");var b=document.createElement("i");b.style.background=color(i);s.appendChild(b);s.appendChild(document.createTextNode(n));d.appendChild(s)});host.appendChild(d)}
-function axes(svg,w,h,l,t,r,b,max,ticks){for(var i=0;i<=ticks;i++){var v=max*i/ticks,y=t+(h-t-b)*(1-i/ticks);el("line",{x1:l,x2:w-r,y1:y,y2:y,stroke:"var(--yt-border)"},svg);var x=el("text",{x:l-8,y:y+4,"text-anchor":"end"},svg);x.textContent=fmt(v)}}
+function axes(svg,w,h,l,t,r,b,max,ticks){for(var i=0;i<=ticks;i++){var v=max*i/ticks,y=t+(h-t-b)*(1-i/ticks);el("line",{x1:l,x2:w-r,y1:y,y2:y,stroke:i?"var(--yt-border)":"var(--yt-muted)","stroke-opacity":i?1:.45},svg);var x=el("text",{x:l-8,y:y+4,"text-anchor":"end"},svg);x.textContent=fmt(v)}}
 function chart(host,spec){
 host.classList.add("yt-chart");host.textContent="";
 var type=spec.type||"bar",series=spec.series||[{name:"",y:spec.y||[]}],x=spec.x||series[0].y.map(function(_,i){return String(i+1)});
-var W=640,H=280,L=44,T=12,R=12,B=28,svg=el("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":spec.title||"chart"});host.appendChild(svg);
+var W=640,H=280,L=44,T=22,R=12,B=28,svg=el("svg",{viewBox:"0 0 "+W+" "+H,role:"img","aria-label":spec.title||"chart"});host.appendChild(svg);
 if(type==="donut"){var vals=series[0].y,sum=vals.reduce(function(a,v){return a+v},0)||1,a0=-Math.PI/2,cx=H/2,R0=H/2-8,r0=R0*.62;
 vals.forEach(function(v,i){var a1=a0+v/sum*2*Math.PI,lg=a1-a0>Math.PI?1:0,p=function(r,a){return(cx+r*Math.cos(a))+" "+(cx+r*Math.sin(a))};
 el("path",{d:"M"+p(R0,a0)+"A"+R0+" "+R0+" 0 "+lg+" 1 "+p(R0,a1)+"L"+p(r0,a1)+"A"+r0+" "+r0+" 0 "+lg+" 0 "+p(r0,a0)+"Z",fill:color(i)},svg);a0=a1});
@@ -137,17 +156,51 @@ var all=[];series.forEach(function(s){all=all.concat(s.y)});var max=nice(Math.ma
 axes(svg,W,H,L,T,R,B,max,4);var pw=(W-L-R),ph=(H-T-B),step=pw/x.length;
 x.forEach(function(lab,i){var t=el("text",{x:L+step*(i+.5),y:H-8,"text-anchor":"middle"},svg);t.textContent=lab});
 if(type==="line"){series.forEach(function(s,k){var d=s.y.map(function(v,i){return(i?"L":"M")+(L+step*(i+.5))+" "+(T+ph*(1-v/max))}).join("");
-el("path",{d:d,fill:"none",stroke:color(k),"stroke-width":2.5,"stroke-linejoin":"round","stroke-linecap":"round"},svg);
-s.y.forEach(function(v,i){el("circle",{cx:L+step*(i+.5),cy:T+ph*(1-v/max),r:3.5,fill:color(k)},svg)})})}
-else{var n=series.length,bw=Math.min(56,step*.7/n),gap=2;series.forEach(function(s,k){s.y.forEach(function(v,i){var h=ph*v/max,cx=L+step*(i+.5)-(n*bw+(n-1)*gap)/2+k*(bw+gap);
-el("rect",{x:cx,y:T+ph-h,width:bw,height:Math.max(h,0),rx:4,fill:color(k)},svg);
-var t=el("text",{x:cx+bw/2,y:T+ph-h-6,"text-anchor":"middle"},svg);t.textContent=fmt(v);t.style.fill="var(--yt-text-2)"})})}
+if(series.length===1)el("path",{d:d+"L"+(L+step*(s.y.length-.5))+" "+(T+ph)+"L"+(L+step*.5)+" "+(T+ph)+"Z",fill:grad(svg,k,.28,0)},svg);
+el("path",{d:d,fill:"none",stroke:color(k),"stroke-width":2.25,"stroke-linejoin":"round","stroke-linecap":"round"},svg);
+var pk=s.y.indexOf(Math.max.apply(null,s.y));s.y.forEach(function(v,i){if(i!==pk&&i!==s.y.length-1)return;var cx=L+step*(i+.5),cy=T+ph*(1-v/max);el("circle",{cx:cx,cy:cy,r:3.5,fill:"var(--yt-surface)",stroke:color(k),"stroke-width":2},svg);
+if(series.length<4){var t=el("text",{x:cx,y:cy-10,"text-anchor":"middle"},svg);t.textContent=fmt(v);t.style.fill="var(--yt-text)";t.style.fontWeight=600}})})}
+else{var n=series.length,bw=Math.min(40,step*.62/n),gap=2;series.forEach(function(s,k){s.y.forEach(function(v,i){var h=ph*v/max,cx=L+step*(i+.5)-(n*bw+(n-1)*gap)/2+k*(bw+gap);
+el("rect",{x:cx,y:T+ph-h,width:bw,height:Math.max(h,0),rx:4,fill:grad(svg,k,1,.55)},svg);
+var t=el("text",{x:cx+bw/2,y:T+ph-h-6,"text-anchor":"middle"},svg);t.textContent=fmt(v);t.style.fill="var(--yt-text)";t.style.fontWeight=600})})}
 legend(host,series.map(function(s){return s.name||""}).filter(Boolean));return host}
-window.yt={chart:chart,fmt:fmt};
-function auto(){var list=document.querySelectorAll("[data-yt-chart]");for(var i=0;i<list.length;i++){try{chart(list[i],JSON.parse(list[i].getAttribute("data-yt-chart")))}catch(e){}}}
+window.yt={chart:chart,spark:spark,fmt:fmt};
+function auto(){var list=document.querySelectorAll("[data-yt-chart]"),i;for(i=0;i<list.length;i++){try{chart(list[i],JSON.parse(list[i].getAttribute("data-yt-chart")))}catch(e){}}
+list=document.querySelectorAll("[data-yt-spark]");for(i=0;i<list.length;i++){try{spark(list[i],JSON.parse(list[i].getAttribute("data-yt-spark")),{color:list[i].getAttribute("data-yt-color")||void 0})}catch(e){}}}
 if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",auto);else auto();
 })();
 `;
+
+/** The message an inline card's frame sends its parent with its content height. */
+export const CANVAS_HEIGHT_MESSAGE = `${CHANNEL}height`;
+
+/** The height in a frame's height message, or null for any other message. */
+export function frameHeightMessage(data: unknown): number | null {
+	const message = data as { type?: unknown; height?: unknown } | null;
+	if (!message || message.type !== CANVAS_HEIGHT_MESSAGE) return null;
+	const height = message.height;
+	return typeof height === "number" && Number.isFinite(height) && height >= 0
+		? Math.min(Math.ceil(height), 100_000)
+		: null;
+}
+
+/**
+ * Inline cards only: reports the document's content height to the parent
+ * (on load, on every resize of the page, when fonts settle), so the card
+ * fits its content. The parent checks the sender and clamps the number.
+ */
+const RESIZE_SCRIPT = `
+(function(){var up=window.parent;if(!up||up===window)return;var last=-1,T="${CHANNEL}height",d=document.documentElement;
+function send(){var r=d.getBoundingClientRect().height,v=Math.ceil(Math.max(r,d.scrollHeight>d.clientHeight+1?d.scrollHeight:0));
+if(Math.abs(v-last)<1)return;last=v;up.postMessage({type:T,height:v},"*")}
+function start(){send();if(window.ResizeObserver){var o=new ResizeObserver(send);o.observe(d);if(document.body)o.observe(document.body)}
+window.addEventListener("load",send);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(send)}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
+})();
+`;
+
+/** What an inline card changes in the kit: tighter page padding. */
+const INLINE_CSS = `.yt-page{max-width:none;padding:18px;gap:16px}`;
 
 /** Applies the app's theme to a canvas, now and on every later message. */
 const THEME_SCRIPT = `
@@ -159,10 +212,13 @@ var v=m.vars||{};for(var k in v)if(/^[a-z0-9-]{1,12}$/.test(k)&&typeof v[k]==="s
 `;
 
 /** The style, theme and chart elements put at the top of a canvas document. */
-export function canvasKitHead(theme: CanvasTheme = { mode: "dark" }): string {
+export function canvasKitHead(
+	theme: CanvasTheme = { mode: "dark" },
+	options: { inline?: boolean } = {},
+): string {
 	const font = `"Inter Variable","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif`;
 	const mono = `ui-monospace,SFMono-Regular,Menlo,monospace`;
-	return `<style id="ytimesy-kit">:root{${tokenBlock(theme)};--yt-scheme:${theme.mode};--yt-radius:10px;--yt-font:${font};--yt-mono:${mono}}${CSS}</style><script>${THEME_SCRIPT}${CHART_SCRIPT}</script>`;
+	return `<style id="ytimesy-kit">:root{${tokenBlock(theme)};--yt-scheme:${theme.mode};--yt-radius:10px;--yt-font:${font};--yt-mono:${mono}}${CSS}${options.inline ? INLINE_CSS : ""}</style><script>${THEME_SCRIPT}${CHART_SCRIPT}${options.inline ? RESIZE_SCRIPT : ""}</script>`;
 }
 
 /**
@@ -170,4 +226,4 @@ export function canvasKitHead(theme: CanvasTheme = { mode: "dark" }): string {
  * the names only. Exported for the tool description and its test.
  */
 export const CANVAS_KIT_GUIDE =
-	'Every page starts with a built-in kit that matches the chat (dark or light, following the app): write plain HTML, no CSS needed. Variables --yt-bg, --yt-surface, --yt-border, --yt-text, --yt-text-2, --yt-muted, --yt-accent, --yt-good, --yt-bad, --yt-c1..c6 (chart colors). Classes: yt-page (padded column), yt-card, yt-grid, yt-row, yt-stack, yt-stat (yt-stat-value, yt-stat-label, yt-delta up|down), yt-table, yt-chip (good|bad|warn), yt-btn (primary), yt-input, yt-label, yt-muted. Charts: <div data-yt-chart=\'{"type":"bar","x":["A","B"],"series":[{"name":"Sales","y":[3,5]}]}\'></div> (type bar, line or donut; offline, no library needed). A fully custom page sets <html data-yt-kit="off"> and its own CSS.';
+	'Every page starts with a built-in kit that matches the chat (dark or light, following the app): write plain HTML, no CSS needed. Variables --yt-bg, --yt-surface, --yt-border, --yt-text, --yt-text-2, --yt-muted, --yt-accent, --yt-good, --yt-bad, --yt-warn, --yt-info, --yt-c1..c6 (chart colors). Classes: yt-page (padded column), yt-card, yt-grid, yt-row, yt-stack, yt-stat (yt-stat-value, yt-stat-label, yt-delta up|down), yt-table, yt-pill and yt-chip (good|bad|warn|info|neutral), yt-btn (primary), yt-input, yt-label, yt-muted, yt-mono, yt-num. Sparkline: <div data-yt-spark=\'[3,5,4,8]\'></div>. Charts: <div data-yt-chart=\'{"type":"bar","x":["A","B"],"series":[{"name":"Sales","y":[3,5]}]}\'></div> (type bar, line or donut; offline, no library needed). A fully custom page sets <html data-yt-kit="off"> and its own CSS.';

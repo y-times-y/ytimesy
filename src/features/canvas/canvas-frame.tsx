@@ -1,5 +1,6 @@
-import { type Ref, useCallback, useEffect, useRef } from "react";
+import { type Ref, useCallback, useEffect, useMemo, useRef } from "react";
 import { CANVAS_SANDBOX, canvasDocument } from "#/domain/canvas";
+import { frameHeightMessage } from "#/domain/canvas-kit";
 import { followCanvasTheme, sendCanvasTheme } from "./canvas-theme";
 
 /**
@@ -18,6 +19,8 @@ export function CanvasFrame({
 	onLoad,
 	fixed,
 	lazy,
+	inline,
+	onHeight,
 }: {
 	html: string;
 	title: string;
@@ -30,6 +33,9 @@ export function CanvasFrame({
 	fixed?: boolean;
 	/** Loaded when it nears the screen (an inline artifact far up a long chat). */
 	lazy?: boolean;
+	/** An inline card: the document reports its content height through `onHeight`. */
+	inline?: boolean;
+	onHeight?: (height: number) => void;
 }) {
 	const own = useRef<HTMLIFrameElement | null>(null);
 	const attach = useCallback(
@@ -45,6 +51,20 @@ export function CanvasFrame({
 		const frame = own.current;
 		return frame ? followCanvasTheme(frame) : undefined;
 	}, []);
+	useEffect(() => {
+		if (!onHeight) return;
+		const listen = (event: MessageEvent) => {
+			if (event.source !== own.current?.contentWindow) return;
+			const height = frameHeightMessage(event.data);
+			if (height !== null) onHeight(height);
+		};
+		window.addEventListener("message", listen);
+		return () => window.removeEventListener("message", listen);
+	}, [onHeight]);
+	const document = useMemo(
+		() => canvasDocument(html, undefined, { inline }),
+		[html, inline],
+	);
 	return (
 		<iframe
 			ref={attach}
@@ -55,7 +75,7 @@ export function CanvasFrame({
 			className={className}
 			title={title}
 			sandbox={CANVAS_SANDBOX}
-			srcDoc={canvasDocument(html)}
+			srcDoc={document}
 			referrerPolicy="no-referrer"
 			{...(fixed ? { scrolling: "no" } : {})}
 			{...(lazy ? { loading: "lazy" as const } : {})}

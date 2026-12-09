@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { canvasDocument } from "./canvas";
 import {
+	CANVAS_HEIGHT_MESSAGE,
 	CANVAS_KIT_GUIDE,
 	canvasKitHead,
 	canvasThemeMessage,
+	frameHeightMessage,
 } from "./canvas-kit";
 
 describe("the canvas style kit", () => {
@@ -73,5 +75,31 @@ describe("the canvas style kit", () => {
 		);
 		expect(CANVAS_KIT_GUIDE.length).toBeLessThan(1_300);
 		expect(CANVAS_KIT_GUIDE).toContain("data-yt-kit");
+	});
+});
+
+describe("inline cards", () => {
+	it("report their height only when inline, and carry the pill and sparkline kit", () => {
+		expect(canvasKitHead()).not.toContain("ytimesy-canvas:height");
+		const inline = canvasKitHead(undefined, { inline: true });
+		expect(inline).toContain("ytimesy-canvas:height");
+		expect(inline).toContain("ResizeObserver");
+		expect(canvasKitHead()).toContain(".yt-pill");
+		expect(canvasKitHead()).toContain("--yt-info");
+		expect(canvasKitHead()).toContain("window.yt={chart:chart,spark:spark");
+	});
+
+	it("reads a height message and nothing else", () => {
+		expect(
+			frameHeightMessage({ type: CANVAS_HEIGHT_MESSAGE, height: 311.2 }),
+		).toBe(312);
+		expect(frameHeightMessage({ type: "other", height: 5 })).toBeNull();
+		expect(
+			frameHeightMessage({ type: CANVAS_HEIGHT_MESSAGE, height: -1 }),
+		).toBeNull();
+		expect(
+			frameHeightMessage({ type: CANVAS_HEIGHT_MESSAGE, height: "9" }),
+		).toBeNull();
+		expect(frameHeightMessage(null)).toBeNull();
 	});
 });

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { labelEvery } from "./artifact-visual";
 
 /**
  * Inline artifacts: a rich card the model writes straight into a chat
@@ -34,17 +35,17 @@ export const ARTIFACT_LIMITS = {
 	rows: 200,
 	tabs: 6,
 	items: 24,
-	htmlHeight: { min: 120, max: 600, fallback: 320 },
+	htmlHeight: { min: 120, max: 640, fallback: 280 },
 } as const;
 
-/** The series colours: the app's accent first, then restrained neutrals. */
+/** The series colours: the app's blue first, then a muted teal, amber, violet, rose and grey. */
 export const ARTIFACT_SERIES_COLORS = [
-	"#3b82f6",
-	"#e5e5e5",
+	"#4f8ff7",
+	"#3fb8a5",
+	"#d9a441",
+	"#9b7ef0",
+	"#e0607e",
 	"#8a8f98",
-	"#5b6068",
-	"#c9ccd1",
-	"#3d4148",
 ] as const;
 
 // Control characters and the bidirectional overrides that make text read
@@ -151,6 +152,9 @@ function panels<Extra extends z.ZodRawShape>(extra: Extra) {
 
 const title = { v: version, title: text(ARTIFACT_LIMITS.title).optional() };
 const tab = panels({ name: text(ARTIFACT_LIMITS.tabName) });
+/** The height an inline HTML card takes for its measured content: fits it, up to the maximum (it scrolls beyond). */
+export const clampFrameHeight = (height: number) =>
+	Math.min(ARTIFACT_LIMITS.htmlHeight.max, Math.max(40, Math.ceil(height)));
 const clamp = (height: number) =>
 	Math.min(
 		ARTIFACT_LIMITS.htmlHeight.max,
@@ -262,10 +266,15 @@ export type ChartLayout = {
 	readonly width: number;
 	readonly height: number;
 	readonly plot: { left: number; top: number; width: number; height: number };
-	readonly ticks: readonly { y: number; label: string }[];
+	/** The width of one x slot, and the centre of every slot (shown label or not). */
+	readonly step: number;
+	readonly centers: readonly number[];
+	readonly ticks: readonly { y: number; label: string; value: number }[];
 	readonly xLabels: readonly { x: number; label: string }[];
 	readonly bars: readonly {
 		series: number;
+		/** The x slot (the label index) the bar belongs to. */
+		index: number;
 		x: number;
 		y: number;
 		width: number;
@@ -305,7 +314,7 @@ export function chartLayout(
 	width: number,
 	height: number,
 ): ChartLayout {
-	const plot = { left: 40, top: 8, width: width - 48, height: height - 32 };
+	const plot = { left: 44, top: 22, width: width - 52, height: height - 50 };
 	const values = chart.series.flatMap((s) => s.y);
 	const scale = niceScale(Math.min(0, ...values), Math.max(0, ...values));
 	const range = scale.high - scale.low || 1;
@@ -315,26 +324,31 @@ export function chartLayout(
 	const step = plot.width / count;
 	const ticks = scale.ticks.map((value) => ({
 		y: yOf(value),
+		value,
 		label: compact(value),
 	}));
-	const every = Math.max(1, Math.ceil(count / 10));
+	const every = Math.max(1, Math.ceil(count / 10), labelEvery(chart.x, step));
+	const centers = chart.x.map((_, i) => round(plot.left + step * (i + 0.5)));
 	const xLabels = chart.x.flatMap((label, i) =>
-		i % every === 0 ? [{ x: round(plot.left + step * (i + 0.5)), label }] : [],
+		i % every === 0 ? [{ x: centers[i], label }] : [],
 	);
 	const bars: ChartLayout["bars"][number][] = [];
 	const lines: ChartLayout["lines"][number][] = [];
 	chart.series.forEach((series, s) => {
 		if (chart.type === "bar") {
-			const group = step * 0.7;
-			const barWidth = group / chart.series.length;
+			const barWidth = Math.min(40, (step * 0.62) / chart.series.length);
+			const groupWidth = barWidth * chart.series.length;
 			series.y.forEach((value, i) => {
 				const top = yOf(Math.max(value, 0));
 				const bottom = yOf(Math.min(value, 0));
 				bars.push({
 					series: s,
-					x: round(plot.left + step * i + step * 0.15 + barWidth * s),
+					index: i,
+					x: round(centers[i] - groupWidth / 2 + barWidth * s),
 					y: top,
-					width: round(Math.max(1, barWidth - 2)),
+					width: round(
+						Math.max(1, barWidth - (chart.series.length > 1 ? 2 : 0)),
+					),
 					height: round(Math.max(1, bottom - top)),
 				});
 			});
@@ -352,7 +366,7 @@ export function chartLayout(
 			});
 		}
 	});
-	return { width, height, plot, ticks, xLabels, bars, lines };
+	return { width, height, plot, step, centers, ticks, xLabels, bars, lines };
 }
 
 /* ---------- static export: one SVG, and the document the canvas panel shows ---------- */

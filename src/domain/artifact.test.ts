@@ -8,6 +8,7 @@ import {
 	artifactSvg,
 	artifactText,
 	chartLayout,
+	clampFrameHeight,
 	hasArtifactFence,
 	normalizeArtifactFences,
 	parseArtifact,
@@ -117,7 +118,7 @@ describe("parseArtifact: valid specs", () => {
 	it("clamps the HTML card height", () => {
 		const high = ready({ type: "html", html: "x", height: 5000 });
 		const low = ready({ type: "html", html: "x", height: 1 });
-		expect(high.type === "html" && high.height).toBe(600);
+		expect(high.type === "html" && high.height).toBe(640);
 		expect(low.type === "html" && low.height).toBe(120);
 	});
 });
@@ -370,5 +371,13 @@ describe("artifact guidance is the default for what fits in a message", () => {
 	});
 	it("stays cheap: under 3,600 characters", () => {
 		expect(text.length).toBeLessThan(3_600);
+	});
+});
+
+describe("clampFrameHeight", () => {
+	it("fits the content up to the maximum, never collapsing", () => {
+		expect(clampFrameHeight(311.4)).toBe(312);
+		expect(clampFrameHeight(2000)).toBe(640);
+		expect(clampFrameHeight(0)).toBe(40);
 	});
 });
