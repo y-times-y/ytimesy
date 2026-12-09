@@ -551,10 +551,35 @@ try {
 			results.parallelLateBetaReport = await pageHas("BETA-OK", 40_000);
 			results.parallelLateAlphaReport = await pageHas("ALPHA-OK", 5_000);
 		}
+		// Did the lead's MODEL receive each report, whether or not the page shows it as a message?
+		results.parallelModelSaw = Object.fromEntries(
+			["ALPHA-OK", "BETA-OK"].map((needle) => [
+				needle,
+				model.requests.some(
+					(r) =>
+						(r.allUserText ?? "").includes("RUN-PARALLEL") &&
+						!(r.allUserText ?? "").includes("-BRIEF") &&
+						(r.allUserText ?? "").includes(needle),
+				),
+			]),
+		);
 		results.parallelLeadItems = await helperText(c, leadId).catch(() => "");
 		results.parallelPageTail = (
 			await c.eval<string>("document.body.innerText", false)
 		).slice(-900);
+		// Judged by the STORED items (the chat's own page list), live and after a reload.
+		const stored = async () =>
+			c.eval<string[]>(
+				`window.ytimesyDesktop.chats.page({ chatId: ${JSON.stringify(leadId)} }).then(p => (p.items || []).filter(i => i.kind === 'userMessage' && /^Agent \\S+ \\(researcher\\) finished/.test(i.text || '')).map(i => (i.id || '') + ' | ' + (i.text || '').slice(0, 20) + ' | ' + ((i.text || '').match(/ALPHA-OK|BETA-OK/) || [''])[0]))`,
+			);
+		results.parallelStoredLive = await stored().catch((e) => [String(e)]);
+		await c.send("Page.reload");
+		await waitFor(c, `window.ytimesyDesktop?.chats`, 60_000);
+		await delay(3000);
+		results.parallelStoredAfterReload = await stored().catch((e) => [String(e)]);
+		results.parallelBothStored =
+			(results.parallelStoredAfterReload as string[]).length === 2 &&
+			/ALPHA-OK|BETA-OK/.test(String(results.parallelStoredAfterReload));
 		const l = await listed(c);
 		results.parallelHelpers = l.helpers.map(state);
 		results.parallelChatsHoldNoHelper = !l.chats.some((e) =>
