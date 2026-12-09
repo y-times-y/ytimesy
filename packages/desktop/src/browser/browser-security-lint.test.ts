@@ -120,3 +120,61 @@ describe("the Browser panel's IPC", () => {
 				expect(code(file), file).not.toMatch(/ipcRenderer/);
 	});
 });
+
+describe("the browser helper and its DevTools bridge", () => {
+	const bridge = code(path.join(BROWSER, "cdp-bridge.ts"));
+	const tools = code(path.join(BROWSER, "tools.ts"));
+	const service = code(path.join(BROWSER, "service.ts"));
+
+	it("has a bridge that listens on this computer only, behind a token and a Host check", () => {
+		const listens = [...bridge.matchAll(/\.listen\(([^)]*)\)/g)];
+		expect(listens.length).toBe(1);
+		expect(listens[0]?.[1]).toMatch(/"127\.0\.0\.1"/);
+		expect(bridge).not.toMatch(/0\.0\.0\.0|"::"/);
+		expect(bridge).toMatch(/randomBytes\(32\)/);
+		expect(bridge).toMatch(/timingSafeEqual/);
+	});
+
+	it("starts the bridge only for a chat's own page, from the controller", () => {
+		for (const file of files) {
+			const name = path.basename(file);
+			if (name === "cdp-bridge.ts") continue;
+			const text = code(file);
+			const uses = /startCdpBridge\(/.test(text);
+			expect(uses, name).toBe(name === "controller.ts");
+		}
+		expect(controller).toMatch(/debugger:\s*contents\.debugger/);
+		// The same address policy as the agent's own open and the address bar.
+		expect(controller).toMatch(/checkAddress:[^\n]*service\.checkAddress/);
+	});
+
+	it("starts the helper process in one place, with a fixed argument and a minimal environment", () => {
+		for (const file of files) {
+			const name = path.basename(file);
+			if (name === "tools.ts") continue;
+			expect(code(file), name).not.toMatch(
+				/child_process|\bspawn\(|\bexecFile\(|\bexec\(/,
+			);
+		}
+		expect(tools).toMatch(/\["mcp"\]/);
+		expect(tools).not.toMatch(/shell\s*:\s*true/);
+		expect(tools).not.toMatch(/process\.env/);
+		expect(tools).toMatch(/env:\s*\{\s*BU_CDP_WS:[^}]*BH_HOME:[^}]*\}/);
+	});
+
+	it("lets a call through only for a running turn the user has not taken over, and ends the helper with Stop, the turn and the page", () => {
+		expect(service).toMatch(/state\.turnId !== turnId/);
+		expect(service).toMatch(/if \(state\.userControl\)/);
+		for (const end of ["endTurn", "takeControl", "closePage"])
+			expect(service, end).toMatch(
+				new RegExp(`${end}\\([^)]*\\)\\s*\\{[\\s\\S]*?closeTools\\(state\\)`),
+			);
+	});
+
+	it("does not open the app's own remote-debugging port", () => {
+		for (const file of [...files, path.join(DESKTOP, "main.ts")])
+			expect(code(file), file).not.toMatch(
+				/appendSwitch\(\s*["']remote-debugging/,
+			);
+	});
+});

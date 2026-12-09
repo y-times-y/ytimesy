@@ -26,9 +26,10 @@ const PROTOCOL_VERSION = "2025-06-18";
 
 export function createMcpClient(
 	transport: LineTransport,
-	options: { readonly timeoutMs?: number } = {},
+	options: { readonly timeoutMs?: number; readonly label?: string } = {},
 ) {
 	const defaultTimeout = options.timeoutMs ?? 30_000;
+	const label = options.label ?? "computer helper";
 	let next = 1;
 	let closed = false;
 	const pending = new Map<
@@ -62,7 +63,7 @@ export function createMcpClient(
 	});
 	transport.onClose(() => {
 		closed = true;
-		failAll("The computer helper stopped.");
+		failAll(`The ${label} stopped.`);
 	});
 
 	function request(
@@ -70,14 +71,13 @@ export function createMcpClient(
 		params: Record<string, unknown>,
 		call: { signal?: AbortSignal | undefined; timeoutMs?: number } = {},
 	): Promise<unknown> {
-		if (closed)
-			return Promise.reject(new Error("The computer helper stopped."));
+		if (closed) return Promise.reject(new Error(`The ${label} stopped.`));
 		call.signal?.throwIfAborted();
 		const id = next++;
 		return new Promise<unknown>((resolve, reject) => {
 			const timer = setTimeout(() => {
 				pending.delete(id);
-				reject(new Error("The computer helper took too long to answer."));
+				reject(new Error(`The ${label} took too long to answer.`));
 			}, call.timeoutMs ?? defaultTimeout);
 			timer.unref?.();
 			const done = () => clearTimeout(timer);
@@ -142,7 +142,7 @@ export function createMcpClient(
 		close(): void {
 			if (closed) return;
 			closed = true;
-			failAll("The computer helper stopped.");
+			failAll(`The ${label} stopped.`);
 			transport.close();
 		},
 	};

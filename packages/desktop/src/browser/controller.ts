@@ -19,7 +19,8 @@ import {
 	browserUrlVerdict,
 	redactedUrl,
 } from "../../../../src/domain/browser-url-policy.ts";
-import type { PageEvent, PageSurface } from "./driver.ts";
+import { startCdpBridge } from "./cdp-bridge.ts";
+import type { PageEvent, PageSurface } from "./page.ts";
 import {
 	BROWSER_PARTITION,
 	browserPermissionGranted,
@@ -32,6 +33,7 @@ import {
 	type BrowserPanelState,
 	createBrowserService,
 } from "./service.ts";
+import { type PageTools, startPageTools } from "./tools.ts";
 
 /** What the panel shows, pushed to the app's pages. */
 export type BrowserPanelEvent =
@@ -82,6 +84,8 @@ export function createBrowserController(deps: {
 	appOrigin: string;
 	/** Sends a panel event to the app's pages (all windows; each shows its own chat). */
 	push: (event: BrowserPanelEvent) => void;
+	/** The browser helper's file (tools.ts browserToolsPath); null when this build has none. */
+	toolsBinary?: () => string | null;
 }) {
 	let browserSession: Session | null = null;
 	const entries = new Map<string, Entry>();
@@ -186,6 +190,34 @@ export function createBrowserController(deps: {
 			return response === 1;
 		},
 		createPage: (chatId) => createEntry(chatId).page,
+		startTools: async (chatId): Promise<PageTools> => {
+			const binary = deps.toolsBinary?.() ?? null;
+			if (!binary)
+				throw new Error("The browser tools are not part of this build.");
+			const entry = entries.get(chatId);
+			if (!entry || entry.view.webContents.isDestroyed())
+				throw new Error("The browser page is not open.");
+			const contents = entry.view.webContents;
+			const bridge = await startCdpBridge({
+				debugger: contents.debugger,
+				page: {
+					url: () => contents.getURL(),
+					title: () => contents.getTitle(),
+				},
+				// The same address policy as the agent's own open and the user's address bar.
+				checkAddress: (url) => service.checkAddress(url),
+				browserVersion: {
+					product: `Chrome/${process.versions.chrome}`,
+					userAgent: contents.getUserAgent(),
+				},
+			});
+			try {
+				return await startPageTools({ binary, bridge });
+			} catch (error) {
+				await bridge.close().catch(() => undefined);
+				throw error;
+			}
+		},
 	};
 	service = createBrowserService(host, approvedHosts);
 
@@ -273,14 +305,6 @@ export function createBrowserController(deps: {
 		const page: PageSurface & { destroy(): void } = {
 			url: () => contents.getURL(),
 			title: () => contents.getTitle(),
-			isLoading: () => contents.isLoading(),
-			interactive: () =>
-				Boolean(
-					entry.window &&
-						!entry.window.isDestroyed() &&
-						entry.window.isVisible() &&
-						entry.view.getVisible(),
-				),
 			load: (url) =>
 				(navigationBlockedAsApp(url, deps.appOrigin)
 					? Promise.reject(new Error("ytimesy itself does not open here."))

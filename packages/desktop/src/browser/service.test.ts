@@ -1,16 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { BROWSER_LIMITS } from "../../../../src/domain/local-browser.ts";
-import { type PageEvent, type PageSurface, timing } from "./driver.ts";
-
-timing.settleMs = 0;
-timing.scrollMs = 0;
-
 import { handleWorkerBrowserMessage, workerBrowserLink } from "./link.ts";
+import type { PageEvent, PageSurface } from "./page.ts";
 import { type BrowserHost, createBrowserService } from "./service.ts";
+import type { PageTools } from "./tools.ts";
 
 type Sent = { method: string; params?: Record<string, unknown> };
 
-/** A page that answers the CDP calls the driver makes, from a tiny scripted document. */
+/** A page that answers the few CDP calls the read-only inspection makes. */
 function fakePage(start = "about:blank") {
 	let current = start;
 	const sent: Sent[] = [];
@@ -25,7 +22,6 @@ function fakePage(start = "about:blank") {
 		destroyed: false,
 		url: () => current,
 		title: () => "Fake page",
-		isLoading: () => false,
 		load: async (url) => {
 			current = url;
 		},
@@ -41,85 +37,92 @@ function fakePage(start = "about:blank") {
 		},
 		cdp: (async (method: string, params?: Record<string, unknown>) => {
 			sent.push({ method, ...(params ? { params } : {}) });
-			switch (method) {
-				case "Runtime.evaluate": {
-					const expression = String(params?.expression);
-					if (
-						expression.includes("innerText") &&
-						!expression.includes("querySelector")
-					)
-						return { result: { value: "Hello world. Sign in below." } };
-					if (expression.includes("querySelectorAll(")) {
-						return {
-							result: {
-								value: expression.includes('"#missing"')
-									? { count: 0 }
-									: { count: 1, visible: true, text: "Sign in" },
-							},
-						};
-					}
-					return { result: { value: "" } };
+			if (method === "Runtime.evaluate") {
+				const expression = String(params?.expression);
+				if (
+					expression.includes("innerText") &&
+					!expression.includes("querySelector")
+				)
+					return { result: { value: "Hello world. Sign in below." } };
+				if (expression.includes("querySelectorAll(")) {
+					return {
+						result: {
+							value: expression.includes('"#missing"')
+								? { count: 0 }
+								: { count: 1, visible: true, text: "Sign in" },
+						},
+					};
 				}
-				case "Accessibility.getFullAXTree":
-					return {
-						nodes: [
-							{ nodeId: "1", role: { value: "RootWebArea" } },
-							{
-								nodeId: "2",
-								role: { value: "button" },
-								name: { value: "Sign in" },
-								backendDOMNodeId: 12,
-							},
-							{
-								nodeId: "3",
-								role: { value: "textbox" },
-								name: { value: "Email" },
-								value: { value: "secret@example.com" },
-								backendDOMNodeId: 14,
-							},
-							{
-								nodeId: "4",
-								ignored: true,
-								role: { value: "button" },
-								name: { value: "Hidden" },
-								backendDOMNodeId: 15,
-							},
-						],
-					};
-				case "DOM.getBoxModel":
-					if (params?.backendNodeId === 99) throw new Error("No node");
-					return { model: { content: [10, 10, 30, 10, 30, 30, 10, 30] } };
-				case "DOM.resolveNode":
-					return { object: { objectId: "object-1" } };
-				case "Page.getLayoutMetrics":
-					return {
-						cssVisualViewport: { clientWidth: 1000, clientHeight: 500 },
-					};
-				case "Page.captureScreenshot":
-					return { data: "iVBORw0KGgo=" };
-				default:
-					return {};
+				return { result: { value: "" } };
 			}
+			return {};
 		}) as PageSurface["cdp"],
 	};
 	return page;
 }
 
+/** A fake helper for one chat: records every call it is asked to make. */
+function fakeTools(page: () => PageSurface | undefined) {
+	const tools: PageTools & {
+		calls: { name: string; args: Record<string, unknown> }[];
+		closed: number;
+		handler: (
+			name: string,
+			args: Record<string, unknown>,
+			signal?: AbortSignal,
+		) => Promise<{
+			text: string;
+			images: { data: string; mimeType: string }[];
+		}>;
+	} = {
+		calls: [],
+		closed: 0,
+		handler: async (name) => {
+			if (name === "browser_screenshot")
+				return {
+					text: "{}",
+					images: [{ data: "iVBORw0KGgo=", mimeType: "image/png" }],
+				};
+			return { text: JSON.stringify({ ok: true }), images: [] };
+		},
+		async call(name, args, signal) {
+			tools.calls.push({ name, args });
+			if (name === "browser_goto") {
+				const target = page();
+				await target?.load(String(args.url));
+			}
+			return tools.handler(name, args, signal);
+		},
+		async close() {
+			tools.closed++;
+		},
+	};
+	return tools;
+}
+
 function host(overrides: Partial<BrowserHost> = {}) {
 	const pages: ReturnType<typeof fakePage>[] = [];
+	const helpers: ReturnType<typeof fakeTools>[] = [];
 	const states: unknown[] = [];
 	const value: BrowserHost & {
 		pages: typeof pages;
+		helpers: typeof helpers;
 		states: unknown[];
 		wanted: string[];
 	} = {
 		pages,
+		helpers,
 		states,
 		wanted: [],
 		createPage: () => {
 			const page = fakePage();
 			pages.push(page);
 			return page;
+		},
+		startTools: async () => {
+			const tools = fakeTools(() => pages[helpers.length - 1]);
+			helpers.push(tools);
+			return tools;
 		},
 		wantPanel: (chatId) => value.wanted.push(chatId),
 		state: (_chatId, state) => states.push(state),
@@ -130,30 +133,26 @@ function host(overrides: Partial<BrowserHost> = {}) {
 	return value;
 }
 
+const tool = (name: string, args: Record<string, unknown> = {}) =>
+	({ action: "tool", tool: name, args }) as never;
+const info = tool("browser_page_info");
+
 describe("the browser service", () => {
 	it("serves only a chat whose turn is running, and only its own page", async () => {
 		const h = host();
 		const service = createBrowserService(h);
-		const refused = await service.call("chat-a", "turn-1", {
-			action: "snapshot",
-		});
+		const refused = await service.call("chat-a", "turn-1", info);
 		expect(refused.ok).toBe(false);
 		service.beginTurn("chat-a", "turn-1");
 		// A different turn id for the chat is not the running turn.
-		expect(
-			(await service.call("chat-a", "turn-0", { action: "snapshot" })).ok,
-		).toBe(false);
-		expect(
-			(await service.call("chat-a", "turn-1", { action: "snapshot" })).ok,
-		).toBe(true);
+		expect((await service.call("chat-a", "turn-0", info)).ok).toBe(false);
+		expect((await service.call("chat-a", "turn-1", info)).ok).toBe(true);
 		service.beginTurn("chat-b", "turn-9");
-		await service.call("chat-b", "turn-9", { action: "snapshot" });
+		await service.call("chat-b", "turn-9", info);
 		expect(h.pages).toHaveLength(2);
 		expect(service.page("chat-a")).not.toBe(service.page("chat-b"));
 		service.endTurn("chat-a", "turn-1");
-		expect(
-			(await service.call("chat-a", "turn-1", { action: "snapshot" })).ok,
-		).toBe(false);
+		expect((await service.call("chat-a", "turn-1", info)).ok).toBe(false);
 	});
 
 	it("creates the page on first use, asks the app to show the panel once, and destroys it on close", async () => {
@@ -161,8 +160,8 @@ describe("the browser service", () => {
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
 		expect(service.hasPage("c")).toBe(false);
-		await service.call("c", "t", { action: "snapshot" });
-		await service.call("c", "t", { action: "snapshot" });
+		await service.call("c", "t", info);
+		await service.call("c", "t", info);
 		expect(h.wanted).toEqual(["c"]);
 		expect(service.hasPage("c")).toBe(true);
 		service.closePage("c");
@@ -170,91 +169,70 @@ describe("the browser service", () => {
 		expect(service.hasPage("c")).toBe(false);
 	});
 
-	it("snapshots the page text and controls with stable refs and no input values", async () => {
-		const service = createBrowserService(host());
-		service.beginTurn("c", "t");
-		const answer = await service.call("c", "t", { action: "snapshot" });
-		expect(answer).toMatchObject({
-			ok: true,
-			result: {
-				text: "Hello world. Sign in below.",
-				elements: [
-					{ ref: "e12", role: "button", name: "Sign in" },
-					{ ref: "e14", role: "textbox", name: "Email" },
-				],
-			},
-		});
-		expect(JSON.stringify(answer)).not.toContain("secret@example.com");
-	});
-
-	it("clicks the centre of an element by ref and says so when the ref is stale", async () => {
+	it("starts the helper with the turn's first page call, once, and ends it with the turn", async () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		await service.call("c", "t", { action: "snapshot" });
-		const ok = await service.call("c", "t", { action: "click", ref: "e12" });
-		expect(ok.ok).toBe(true);
-		const mouse = h.pages[0]?.sent.filter(
-			(entry) => entry.method === "Input.dispatchMouseEvent",
-		);
-		expect(mouse?.map((entry) => entry.params?.type)).toEqual([
-			"mouseMoved",
-			"mousePressed",
-			"mouseReleased",
+		expect(h.helpers).toHaveLength(0);
+		await service.call("c", "t", info);
+		await service.call("c", "t", tool("browser_click", { x: 1, y: 2 }));
+		expect(h.helpers).toHaveLength(1);
+		expect(h.helpers[0]?.calls.map((call) => call.name)).toEqual([
+			"browser_page_info",
+			"browser_click",
 		]);
-		expect(mouse?.[1]?.params).toMatchObject({ x: 20, y: 20 });
-		const stale = await service.call("c", "t", { action: "click", ref: "e99" });
-		expect(stale).toMatchObject({ ok: false });
-		expect((stale as { error: string }).error).toContain("snapshot");
-		const bad = await service.call("c", "t", { action: "click", ref: "x1" });
-		expect(bad.ok).toBe(false);
+		service.endTurn("c", "t");
+		expect(h.helpers[0]?.closed).toBe(1);
+		// The next turn gets a helper of its own.
+		service.beginTurn("c", "t2");
+		await service.call("c", "t2", info);
+		expect(h.helpers).toHaveLength(2);
+		expect(h.helpers[1]).not.toBe(h.helpers[0]);
 	});
 
-	it("clicks an unseen page in script, since it paints no frames to hit-test", async () => {
+	it("gives each chat its own helper", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("a", "ta");
+		service.beginTurn("b", "tb");
+		await service.call("a", "ta", info);
+		await service.call("b", "tb", info);
+		expect(h.helpers).toHaveLength(2);
+		service.endTurn("a", "ta");
+		expect(h.helpers[0]?.closed).toBe(1);
+		expect(h.helpers[1]?.closed).toBe(0);
+	});
+
+	it("passes only the helper's page tools, and refuses any other name", async () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		await service.call("c", "t", { action: "snapshot" });
-		const page = h.pages[0] as ReturnType<typeof fakePage>;
-		page.interactive = () => false;
-		const answer = await service.call("c", "t", {
-			action: "click",
-			ref: "e12",
-		});
-		expect(answer.ok).toBe(true);
-		const methods = page.sent.map((entry) => entry.method);
-		expect(methods).toContain("Runtime.callFunctionOn");
-		expect(methods).not.toContain("Input.dispatchMouseEvent");
+		for (const name of ["browser_cdp", "browser_http_get", "browser_goto", "x"])
+			expect((await service.call("c", "t", tool(name))).ok, name).toBe(false);
+		expect(h.helpers.flatMap((tools) => tools.calls)).toEqual([]);
+		for (const name of [
+			"browser_js",
+			"browser_fill",
+			"browser_wait_for_element",
+		])
+			expect((await service.call("c", "t", tool(name))).ok, name).toBe(true);
 	});
 
-	it("types into a field by replacing its text, submits with Enter, presses keys", async () => {
+	it("returns the helper's JSON, or its text", async () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		await service.call("c", "t", {
-			action: "type",
-			ref: "e14",
-			text: "me@example.com",
-			submit: true,
+		expect(await service.call("c", "t", info)).toEqual({
+			ok: true,
+			result: { ok: true },
 		});
-		const methods = h.pages[0]?.sent.map((entry) => entry.method);
-		expect(methods).toContain("DOM.focus");
-		expect(
-			h.pages[0]?.sent.find((entry) => entry.method === "Input.insertText")
-				?.params,
-		).toEqual({ text: "me@example.com" });
-		const enters = h.pages[0]?.sent.filter(
-			(entry) =>
-				entry.method === "Input.dispatchKeyEvent" &&
-				entry.params?.key === "Enter",
-		);
-		expect(enters?.length).toBe(2);
-		expect(
-			(await service.call("c", "t", { action: "key", key: "Escape" })).ok,
-		).toBe(true);
-		expect(
-			(await service.call("c", "t", { action: "key", key: "Hyper+Q" })).ok,
-		).toBe(false);
+		await service.call("c", "t", info);
+		const tools = h.helpers[0] as ReturnType<typeof fakeTools>;
+		tools.handler = async () => ({ text: "plain words", images: [] });
+		expect(await service.call("c", "t", info)).toEqual({
+			ok: true,
+			result: "plain words",
+		});
 	});
 
 	it("takes a screenshot as base64 PNG within the size cap", async () => {
@@ -263,7 +241,7 @@ describe("the browser service", () => {
 		const answer = await service.call("c", "t", { action: "screenshot" });
 		expect(answer).toMatchObject({
 			ok: true,
-			result: { base64: "iVBORw0KGgo=", width: 1000, height: 500 },
+			result: { base64: "iVBORw0KGgo=" },
 		});
 	});
 
@@ -271,23 +249,26 @@ describe("the browser service", () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		await service.call("c", "t", { action: "snapshot" });
-		const page = h.pages[0] as ReturnType<typeof fakePage>;
-		const original = page.cdp;
-		const clips: number[] = [];
-		page.cdp = (async (method: string, params?: Record<string, unknown>) => {
-			if (method !== "Page.captureScreenshot") return original(method, params);
-			const clip = params?.clip as { scale: number } | undefined;
-			clips.push(clip?.scale ?? 0);
-			return { data: "A".repeat(BROWSER_LIMITS.screenshotBytes * 2) };
-		}) as PageSurface["cdp"];
+		await service.call("c", "t", info);
+		const tools = h.helpers[0] as ReturnType<typeof fakeTools>;
+		tools.handler = async () => ({
+			text: "{}",
+			images: [
+				{
+					data: "A".repeat(BROWSER_LIMITS.screenshotBytes * 2),
+					mimeType: "image/png",
+				},
+			],
+		});
 		const answer = await service.call("c", "t", { action: "screenshot" });
 		expect(answer.ok).toBe(false);
-		expect(clips.length).toBeGreaterThan(1);
-		expect(clips[1] as number).toBeLessThan(clips[0] as number);
+		const sides = tools.calls
+			.filter((call) => call.name === "browser_screenshot")
+			.map((call) => call.args.max_dim);
+		expect(sides).toEqual([BROWSER_LIMITS.screenshotSide, 800, 500]);
 	});
 
-	it("opens public pages and this computer, refuses blocked ones without a prompt", async () => {
+	it("opens public pages and this computer through the helper, refuses blocked ones without a prompt or a helper call", async () => {
 		const ask = vi.fn(async () => true);
 		const h = host({ askPrivateHost: ask });
 		const service = createBrowserService(h);
@@ -296,6 +277,11 @@ describe("the browser service", () => {
 			service.call("c", "t", { action: "open", url });
 		expect((await open("http://localhost:3000/")).ok).toBe(true);
 		expect((await open("https://example.com/x?token=abc")).ok).toBe(true);
+		const gotos = () =>
+			h.helpers
+				.flatMap((tools) => tools.calls)
+				.filter((call) => call.name === "browser_goto").length;
+		const before = gotos();
 		for (const url of [
 			"file:///etc/passwd",
 			"chrome://gpu",
@@ -304,6 +290,7 @@ describe("the browser service", () => {
 			"https://user:pw@example.com/",
 		])
 			expect((await open(url)).ok, url).toBe(false);
+		expect(gotos()).toBe(before);
 		expect(ask).not.toHaveBeenCalled();
 		// The answer carries no query string.
 		const answer = (await open("https://example.com/x?token=abc")) as {
@@ -349,61 +336,147 @@ describe("the browser service", () => {
 		expect(answer.ok).toBe(false);
 	});
 
-	it("refuses calls after the user takes control, and works again when handed back", async () => {
+	it("refuses calls while the user holds the page, ends the helper, and works again when handed back", async () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		await service.call("c", "t", { action: "snapshot" });
+		await service.call("c", "t", info);
 		service.takeControl("c");
-		const refused = await service.call("c", "t", {
-			action: "click",
-			ref: "e12",
-		});
+		expect(h.helpers[0]?.closed).toBe(1);
+		const refused = await service.call(
+			"c",
+			"t",
+			tool("browser_click", { x: 1, y: 1 }),
+		);
 		expect(refused).toMatchObject({ ok: false });
 		expect((refused as { error: string }).error).toContain("took control");
+		// No helper was started for the refused call.
+		expect(h.helpers).toHaveLength(1);
 		expect(h.states.at(-1)).toMatchObject({ userControl: true });
 		service.handBack("c");
-		expect((await service.call("c", "t", { action: "snapshot" })).ok).toBe(
-			true,
-		);
+		expect((await service.call("c", "t", info)).ok).toBe(true);
+		expect(h.helpers).toHaveLength(2);
 	});
 
-	it("stops the call in flight when the user takes control", async () => {
+	it("stops the call in flight, and the helper, when the user takes control", async () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
-		await service.call("c", "t", { action: "snapshot" });
-		const page = h.pages[0] as ReturnType<typeof fakePage>;
-		page.cdp = () => new Promise(() => undefined);
-		const slow = service.call("c", "t", { action: "snapshot" });
+		await service.call("c", "t", info);
+		const tools = h.helpers[0] as ReturnType<typeof fakeTools>;
+		tools.handler = () => new Promise(() => undefined);
+		const slow = service.call("c", "t", tool("browser_wait_for_load"));
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		service.takeControl("c");
 		const answer = await slow;
 		expect(answer).toMatchObject({ ok: false });
 		expect((answer as { error: string }).error).toContain("stopped");
+		expect(tools.closed).toBe(1);
 	});
 
-	it("caps the calls and the page-changing actions of one turn", async () => {
+	it("ends the helper when the page closes", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		service.closePage("c");
+		expect(h.helpers[0]?.closed).toBe(1);
+	});
+
+	it("a helper that cannot start is a plain error to the call, and the next call tries again", async () => {
+		let attempts = 0;
+		const h = host({
+			startTools: async () => {
+				attempts++;
+				throw new Error("The browser tools are not part of this build.");
+			},
+		});
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		const answer = await service.call("c", "t", info);
+		expect(answer).toEqual({
+			ok: false,
+			error: "The browser tools are not part of this build.",
+		});
+		await service.call("c", "t", info);
+		expect(attempts).toBe(2);
+	});
+
+	it("says so when the build has no helper at all", async () => {
+		const service = createBrowserService(host({ startTools: undefined }));
+		service.beginTurn("c", "t");
+		expect(await service.call("c", "t", info)).toMatchObject({
+			ok: false,
+			error: "The browser tools are not part of this build.",
+		});
+	});
+
+	it("a helper that dies mid-call is a plain error, not a crash", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		(h.helpers[0] as ReturnType<typeof fakeTools>).handler = async () => {
+			throw new Error("The browser helper stopped.");
+		};
+		expect(await service.call("c", "t", info)).toEqual({
+			ok: false,
+			error: "The browser helper stopped.",
+		});
+	});
+
+	it("a helper that finishes starting after Stop is closed and not used", async () => {
+		let finish: (tools: PageTools) => void = () => undefined;
+		const late = fakeTools(() => undefined);
+		const h = host({
+			startTools: () =>
+				new Promise<PageTools>((resolve) => {
+					finish = resolve;
+				}),
+		});
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		const call = service.call("c", "t", info);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		service.takeControl("c");
+		finish(late);
+		expect((await call).ok).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		expect(late.closed).toBeGreaterThanOrEqual(1);
+		expect(late.calls).toEqual([]);
+	});
+
+	it("caps the calls and the page-changing actions of one turn; reads do not count as actions", async () => {
 		const service = createBrowserService(host());
 		service.beginTurn("c", "t");
 		let last: Awaited<ReturnType<typeof service.call>> | undefined;
 		for (let index = 0; index <= BROWSER_LIMITS.actionsPerTurn; index++)
-			last = await service.call("c", "t", { action: "key", key: "Tab" });
+			last = await service.call(
+				"c",
+				"t",
+				tool("browser_press", { key: "Tab" }),
+			);
 		expect(last?.ok).toBe(false);
 		expect((last as { error: string }).error).toContain("too many");
+		// A read still works (the call cap is far away), an action does not.
+		expect((await service.call("c", "t", info)).ok).toBe(true);
+		expect(
+			(await service.call("c", "t", tool("browser_js", { expression: "1" })))
+				.ok,
+		).toBe(false);
 		// A new turn starts counting again.
 		service.beginTurn("c", "t2");
 		expect(
-			(await service.call("c", "t2", { action: "key", key: "Tab" })).ok,
+			(await service.call("c", "t2", tool("browser_press", { key: "Tab" }))).ok,
 		).toBe(true);
 	});
 
 	it("lists pages that no turn runs on and no one used for a while, for the app to free", async () => {
 		const service = createBrowserService(host());
 		service.beginTurn("busy", "t1");
-		await service.call("busy", "t1", { action: "snapshot" });
+		await service.call("busy", "t1", info);
 		service.beginTurn("done", "t2");
-		await service.call("done", "t2", { action: "snapshot" });
+		await service.call("done", "t2", info);
 		service.endTurn("done", "t2");
 		const later = Date.now() + 11 * 60_000;
 		expect(service.idleChats(10 * 60_000, later)).toEqual(["done"]);
@@ -483,22 +556,18 @@ describe("the runner to main route", () => {
 	it("carries a tool call to the page and its answer back", async () => {
 		const { service, link } = wired();
 		const turn = link.turn("chat", "turn");
-		const result = (await turn.call({ action: "snapshot" })) as {
-			elements: unknown[];
-		};
-		expect(result.elements).toHaveLength(2);
+		const result = await turn.call(info);
+		expect(result).toEqual({ ok: true });
 		expect(service.hasPage("chat")).toBe(true);
 		turn.end();
-		await expect(turn.call({ action: "snapshot" })).rejects.toThrow(/over/);
+		await expect(turn.call(info)).rejects.toThrow(/over/);
 	});
 
 	it("turns a refusal into an Error the tool shows the model", async () => {
 		const { service, link } = wired();
 		const turn = link.turn("chat", "turn");
 		service.takeControl("chat");
-		await expect(turn.call({ action: "snapshot" })).rejects.toThrow(
-			/took control/,
-		);
+		await expect(turn.call(info)).rejects.toThrow(/took control/);
 	});
 
 	it("answers a malformed request with an error instead of hanging or crashing", async () => {
@@ -511,7 +580,7 @@ describe("the runner to main route", () => {
 				id: 7,
 				chatId: "",
 				turnId: "t",
-				call: { action: "snapshot" },
+				call: info as never,
 			},
 			(reply) => answers.push(reply),
 		);
@@ -550,8 +619,6 @@ describe("the runner to main route", () => {
 			onAnswer: () => undefined,
 			timeoutMs: 20,
 		});
-		await expect(
-			link.turn("c", "t").call({ action: "snapshot" }),
-		).rejects.toThrow(/too long/);
+		await expect(link.turn("c", "t").call(info)).rejects.toThrow(/too long/);
 	});
 });

@@ -19,7 +19,7 @@ const (
 	maxText       = 4000  // typed text
 	maxExpression = 20000 // page script
 	maxResult     = 20000 // characters of a script result
-	maxSeconds    = 30.0  // a wait
+	maxSeconds    = 25.0  // a wait
 	maxImage      = 8 << 20
 	defaultMaxDim = 1280
 )
@@ -295,7 +295,7 @@ func Build(h *helpers.H) []mcp.Tool {
 			}
 			return jsonText(v)
 		}),
-		wrap("browser_wait", "Wait a few seconds (at most 30).", schema(nil, props{"seconds": num("Seconds. Default 1.")}),
+		wrap("browser_wait", "Wait a few seconds (at most 25).", schema(nil, props{"seconds": num("Seconds. Default 1.")}),
 			func(raw json.RawMessage) mcp.Result {
 				var a struct {
 					Seconds *float64 `json:"seconds"`
@@ -308,12 +308,12 @@ func Build(h *helpers.H) []mcp.Tool {
 					s = *a.Seconds
 				}
 				if s < 0 || s > maxSeconds {
-					return mcp.Error("seconds must be between 0 and 30")
+					return mcp.Error("seconds must be between 0 and 25")
 				}
 				time.Sleep(time.Duration(s * float64(time.Second)))
 				return ok()
 			}),
-		wrap("browser_wait_for_load", "Wait until the page has finished loading.", schema(nil, props{"timeout": num("Seconds. Default 15, at most 30.")}),
+		wrap("browser_wait_for_load", "Wait until the page has finished loading.", schema(nil, props{"timeout": num("Seconds. Default 15, at most 25.")}),
 			func(raw json.RawMessage) mcp.Result {
 				var a struct {
 					Timeout float64 `json:"timeout"`
@@ -328,7 +328,7 @@ func Build(h *helpers.H) []mcp.Tool {
 				return jsonText(map[string]any{"ok": done})
 			}),
 		wrap("browser_wait_for_element", "Wait for an element that matches a selector.", schema([]string{"selector"}, props{
-			"selector": str("CSS selector."), "timeout": num("Seconds. Default 10, at most 30."), "visible": flag("Also require it to be shown."),
+			"selector": str("CSS selector."), "timeout": num("Seconds. Default 10, at most 25."), "visible": flag("Also require it to be shown."),
 		}), func(raw json.RawMessage) mcp.Result {
 			var a struct {
 				Selector string  `json:"selector"`
@@ -345,7 +345,7 @@ func Build(h *helpers.H) []mcp.Tool {
 			return jsonText(map[string]any{"ok": done})
 		}),
 		wrap("browser_wait_for_network_idle", "Wait until the page has no requests in flight.", schema(nil, props{
-			"timeout": num("Seconds. Default 10, at most 30."), "idle_ms": intg("Quiet time in ms. Default 500."),
+			"timeout": num("Seconds. Default 10, at most 25."), "idle_ms": intg("Quiet time in ms. Default 500."),
 		}), func(raw json.RawMessage) mcp.Result {
 			var a struct {
 				Timeout float64 `json:"timeout"`

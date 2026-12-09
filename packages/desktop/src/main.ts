@@ -43,6 +43,7 @@ import {
 } from "./browser/controller.ts";
 import { registerBrowserIpc } from "./browser/ipc.ts";
 import { handleWorkerBrowserMessage } from "./browser/link.ts";
+import { browserToolsPath } from "./browser/tools.ts";
 import {
 	type BrowserSignInResult,
 	exchangeRequest,
@@ -1512,6 +1513,15 @@ void app.whenReady().then(async () => {
 	// The built-in browser for local chats: made now, its page only on first use.
 	const builtInBrowser = createBrowserController({
 		appOrigin: APP_ORIGIN,
+		// The page tools' helper (browser-tools/): macOS builds carry it.
+		toolsBinary: () =>
+			browserToolsPath({
+				platform: process.platform,
+				resourcesPath: process.resourcesPath,
+				packaged: app.isPackaged,
+				// The package folder (dist/ is one level down) when running from the sources.
+				sourceDir: path.join(__dirname, ".."),
+			}),
 		push: (event) => {
 			for (const window of BrowserWindow.getAllWindows())
 				if (!window.isDestroyed())

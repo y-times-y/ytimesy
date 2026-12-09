@@ -11,6 +11,9 @@
  * - the user can take it over: the agent's calls then fail, with a reason it
  *   can read, until the user hands it back;
  * - a turn is capped (calls and page-changing actions) and every call times out;
+ * - the page tools are the helper's (tools.ts): started with the turn's first
+ *   call, ended with the turn, with Stop, or with the page, and never while the
+ *   user holds the page;
  * - the answer to a call is plain data; page text is data for the model.
  */
 
@@ -22,12 +25,15 @@ import {
 	strictest,
 } from "../../../../src/domain/browser-url-policy.ts";
 import {
+	BROWSER_ACTION_TOOLS,
 	BROWSER_LIMITS,
+	BROWSER_READ_TOOLS,
 	type BrowserAnswer,
 	type BrowserCall,
 } from "../../../../src/domain/local-browser.ts";
-import type { PageSurface } from "./driver.ts";
-import * as driver from "./driver.ts";
+import { inspect } from "./inspect.ts";
+import type { PageSurface } from "./page.ts";
+import type { PageTools } from "./tools.ts";
 
 export interface BrowserHost {
 	/** A new page for a chat (hidden until the panel shows it). */
@@ -36,6 +42,11 @@ export interface BrowserHost {
 	wantPanel(chatId: string): void;
 	/** Tells the panel who holds the page, and whether a turn is running. */
 	state(chatId: string, state: BrowserPanelState): void;
+	/**
+	 * The helper for this chat's page: the loopback DevTools bridge and the
+	 * process that drives the page through it. Absent: this build has none.
+	 */
+	startTools?(chatId: string): Promise<PageTools>;
 	/** The user's yes or no for a private-network host (asked once). */
 	askPrivateHost(host: string): Promise<boolean>;
 	/** The app's own address: never opened here (it would be an app page without the app's isolation). */
@@ -57,13 +68,42 @@ type Chat = {
 	userControl: boolean;
 	/** Aborts the call in flight (Stop). */
 	abort: AbortController | null;
+	/** This turn's helper, once a call needed it. */
+	tools: PageTools | null;
+	starting: Promise<PageTools> | null;
 	/** Calls run one at a time per chat. */
 	queue: Promise<unknown>;
 	/** The last time the agent or the panel used the page (epoch ms). */
 	lastUsed: number;
 };
 
-const ACTIONS = new Set(["open", "click", "type", "key", "page"]);
+const PAGE_ACTION_TOOLS = new Set<string>(BROWSER_ACTION_TOOLS);
+const PAGE_READ_TOOLS = new Set<string>(BROWSER_READ_TOOLS);
+
+/** Whether a call changes the page (it counts against the turn's action cap). */
+function changesPage(call: BrowserCall) {
+	return (
+		call.action === "open" ||
+		(call.action === "tool" && PAGE_ACTION_TOOLS.has(call.tool))
+	);
+}
+
+/** A tool's text: its JSON when it is JSON, else the text. */
+function parsedText(text: string): unknown {
+	try {
+		return JSON.parse(text);
+	} catch {
+		return text;
+	}
+}
+
+/** Width and height of a PNG, from its header (base64). */
+function pngSize(base64: string) {
+	const head = Buffer.from(base64.slice(0, 48), "base64");
+	return head.length >= 24 && head.toString("ascii", 1, 4) === "PNG"
+		? { width: head.readUInt32BE(16), height: head.readUInt32BE(20) }
+		: { width: 0, height: 0 };
+}
 
 function fail(error: string): BrowserAnswer {
 	return { ok: false, error };
@@ -86,6 +126,8 @@ export function createBrowserService(
 				actions: 0,
 				userControl: false,
 				abort: null,
+				tools: null,
+				starting: null,
 				queue: Promise.resolve(),
 				lastUsed: Date.now(),
 			};
@@ -147,33 +189,80 @@ export function createBrowserService(
 		return { ok: true, url: first.url };
 	}
 
-	async function run(page: PageSurface, call: BrowserCall) {
+	/** This turn's helper: started by the first call that needs it. */
+	async function toolsOf(chatId: string, state: Chat): Promise<PageTools> {
+		if (state.tools) return state.tools;
+		if (!host.startTools)
+			throw new Error("The browser tools are not part of this build.");
+		state.starting ??= host.startTools(chatId).finally(() => {
+			state.starting = null;
+		});
+		const tools = await state.starting;
+		// Stopped, taken over, or the turn ended while it started: it is not wanted.
+		if (state.userControl || state.turnId === null || state.page === null) {
+			await tools.close();
+			throw new Error("The browser is no longer available to this turn.");
+		}
+		state.tools = tools;
+		return tools;
+	}
+
+	/** Ends this turn's helper (and with it the bridge). */
+	function closeTools(state: Chat) {
+		const tools = state.tools;
+		state.tools = null;
+		void tools?.close().catch(() => undefined);
+		void state.starting?.then((late) => late.close()).catch(() => undefined);
+	}
+
+	async function run(
+		chatId: string,
+		state: Chat,
+		page: PageSurface,
+		call: BrowserCall,
+		signal: AbortSignal,
+	) {
 		switch (call.action) {
 			case "open": {
 				const target = await allowedAddress(call.url);
 				if (!target.ok) throw new Error(target.error);
-				await page.load(target.url);
-				await driver.settle(page, 4000);
+				const tools = await toolsOf(chatId, state);
+				await tools.call("browser_goto", { url: target.url }, signal);
+				await tools.call("browser_wait_for_load", { timeout: 8 }, signal);
 				return {
 					url: redactedUrl(page.url()),
 					title: page.title().slice(0, 300),
 					status: "loaded",
 				};
 			}
-			case "snapshot":
-				return driver.snapshot(page);
-			case "screenshot":
-				return driver.screenshot(page);
-			case "click":
-				return driver.click(page, call.ref);
-			case "type":
-				return driver.type(page, call.ref, call.text, call.submit === true);
-			case "key":
-				return driver.key(page, call.key);
-			case "page":
-				return driver.move(page, call);
+			case "screenshot": {
+				const tools = await toolsOf(chatId, state);
+				// Smaller until it fits the byte cap.
+				for (const side of [BROWSER_LIMITS.screenshotSide, 800, 500]) {
+					const answer = await tools.call(
+						"browser_screenshot",
+						{ max_dim: side },
+						signal,
+					);
+					const image = answer.images[0];
+					if (!image) throw new Error("The browser gave no picture.");
+					if ((image.data.length * 3) / 4 <= BROWSER_LIMITS.screenshotBytes)
+						return { base64: image.data, ...pngSize(image.data) };
+				}
+				throw new Error("The page is too large to capture as a screenshot.");
+			}
+			case "tool": {
+				if (
+					!PAGE_ACTION_TOOLS.has(call.tool) &&
+					!PAGE_READ_TOOLS.has(call.tool)
+				)
+					throw new Error("Unknown browser request.");
+				const tools = await toolsOf(chatId, state);
+				const answer = await tools.call(call.tool, { ...call.args }, signal);
+				return parsedText(answer.text);
+			}
 			case "inspect":
-				return driver.inspect(page, call);
+				return inspect(page, call);
 			default:
 				throw new Error("Unknown browser request.");
 		}
@@ -198,7 +287,7 @@ export function createBrowserService(
 			return fail(
 				"This turn used the browser too many times. Finish with what you have.",
 			);
-		if (ACTIONS.has(call.action)) {
+		if (changesPage(call)) {
 			state.actions++;
 			if (state.actions > BROWSER_LIMITS.actionsPerTurn)
 				return fail(
@@ -215,7 +304,7 @@ export function createBrowserService(
 		let timer: NodeJS.Timeout | undefined;
 		try {
 			const result = await Promise.race([
-				run(state.page, call),
+				run(chatId, state, state.page, call, abort.signal),
 				new Promise<never>((_, reject) => {
 					timer = setTimeout(
 						() => reject(new Error("The browser took too long to answer.")),
@@ -251,6 +340,7 @@ export function createBrowserService(
 		},
 		beginTurn(chatId: string, turnId: string) {
 			const state = chat(chatId);
+			if (state.turnId !== turnId) closeTools(state);
 			state.turnId = turnId;
 			state.calls = 0;
 			state.actions = 0;
@@ -261,6 +351,7 @@ export function createBrowserService(
 			if (!state || state.turnId !== turnId) return;
 			state.turnId = null;
 			state.abort?.abort();
+			closeTools(state);
 			publish(chatId);
 		},
 		/** The user pressed Stop: the agent's current call ends, and the page is theirs. */
@@ -269,6 +360,7 @@ export function createBrowserService(
 			if (!state) return;
 			state.userControl = true;
 			state.abort?.abort();
+			closeTools(state);
 			publish(chatId);
 		},
 		handBack(chatId: string) {
@@ -293,6 +385,7 @@ export function createBrowserService(
 			const state = chats.get(chatId);
 			if (!state) return;
 			state.abort?.abort();
+			closeTools(state);
 			state.page?.destroy();
 			state.page = null;
 			state.userControl = false;

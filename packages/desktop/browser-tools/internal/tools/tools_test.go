@@ -164,8 +164,8 @@ func TestPasswordFieldIsNeverTyped(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	list := tools.Build(helpers.New("x"))
-	if r := call(t, list, "browser_wait", `{"seconds":31}`); !r.IsError {
-		t.Fatal("wait over 30 s must fail")
+	if r := call(t, list, "browser_wait", `{"seconds":26}`); !r.IsError {
+		t.Fatal("wait over 25 s must fail")
 	}
 	if r := call(t, list, "browser_type", `{"text":"`+strings.Repeat("a", 4001)+`"}`); !r.IsError {
 		t.Fatal("long text must fail")
