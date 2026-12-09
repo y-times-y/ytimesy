@@ -112,6 +112,8 @@ export type LocalHelperEnv = {
 	readonly stopTurn: (chatId: string) => void;
 	readonly now?: () => number;
 	readonly randomId?: () => string;
+	/** Content-free development trace (ids and counts only). */
+	readonly trace?: (event: string, fields?: Record<string, unknown>) => void;
 };
 
 /** What a port overlay answers when the op is not its own. */
@@ -150,6 +152,10 @@ export class LocalHelperHost {
 	private readonly inbox = new Map<string, InboxEntry[]>();
 	private readonly reports = new Map<string, Report>();
 	private readonly running = new Set<string>();
+	/** Helpers whose report is in a wake still waiting for its answer. */
+	private readonly inflight = new Set<string>();
+	/** Reports taken this launch (helper id and filing time), even if clearing the stored copy failed. */
+	private readonly taken = new Set<string>();
 	/** Chats whose running turn was stopped by a person or a lead's Stop. */
 	private readonly stopped = new Set<string>();
 	/** Chats stopped only to take a message first (interrupt): they go on afterwards. */
@@ -174,6 +180,8 @@ export class LocalHelperHost {
 			const pending = helper.pendingReport;
 			if (!pending || helper.parentId !== rootId) continue;
 			const list = this.inbox.get(rootId) ?? [];
+			if (this.inflight.has(helper.id)) continue;
+			if (this.taken.has(`${helper.id}|${pending.filedAt}`)) continue;
 			if (list.some((entry) => entry.reportOf === helper.id)) continue;
 			list.push({
 				id: this.randomId(),
@@ -219,6 +227,7 @@ export class LocalHelperHost {
 	private clearReport(helperId: string) {
 		const record = this.env.storage.get(helperId);
 		if (record?.pendingReport) {
+			this.taken.add(`${helperId}|${record.pendingReport.filedAt}`);
 			const { pendingReport: _gone, ...rest } = record;
 			this.save(rest as LocalHelperRecord, {});
 		}
@@ -276,7 +285,16 @@ export class LocalHelperHost {
 
 	private save(record: LocalHelperRecord, patch: Partial<LocalHelperRecord>) {
 		const next = { ...record, ...patch, updatedAt: iso(this.now()) };
-		this.env.storage.put(next);
+		try {
+			this.env.storage.put(next);
+		} catch (error) {
+			// A failed write must never stop a report on its way to the lead: the
+			// in-memory inbox still delivers it, and the retry timer tries again.
+			this.env.trace?.("saveFailed", {
+				helper: record.id,
+				error: error instanceof Error ? error.name : "unknown",
+			});
+		}
 		return next;
 	}
 
@@ -401,19 +419,33 @@ export class LocalHelperHost {
 		this.running.delete(chatId);
 		const stopped = outcome.stopped || this.stopped.has(chatId);
 		const interrupting = this.interrupting.delete(chatId);
-		const helper = this.env.storage.get(chatId);
-		if (helper) {
-			const failed = outcome.report?.eventType === "failed";
-			this.save(helper, {
-				turnStatus: stopped ? "idle" : failed ? "failed" : "completed",
-				taskState: stopped ? "idle" : failed ? "failed" : "done",
+		try {
+			const helper = this.env.storage.get(chatId);
+			if (helper) {
+				const failed = outcome.report?.eventType === "failed";
+				this.save(helper, {
+					turnStatus: stopped ? "idle" : failed ? "failed" : "completed",
+					taskState: stopped ? "idle" : failed ? "failed" : "done",
+				});
+				if (outcome.report && !stopped) this.fileReport(helper, outcome.report);
+			}
+		} catch (error) {
+			this.env.trace?.("turnEndedFailed", {
+				chat: chatId,
+				error: error instanceof Error ? error.name : "unknown",
 			});
-			if (outcome.report && !stopped) this.fileReport(helper, outcome.report);
 		}
 		if (stopped && !interrupting) {
 			this.dropInbox(chatId);
 			return;
 		}
+		// Whatever the lead's turn did, what its helpers reported since is read
+		// again from the store, then everything waiting is sent.
+		if (!this.env.storage.get(chatId)) this.restoreReports(chatId);
+		this.env.trace?.("drain", {
+			chat: chatId,
+			waiting: (this.inbox.get(chatId) ?? []).length,
+		});
 		this.drain(chatId);
 	}
 
@@ -441,9 +473,13 @@ export class LocalHelperHost {
 		}
 		this.running.add(chatId);
 		let acked = false;
+		for (const entry of waiting)
+			if (entry.reportOf) this.inflight.add(entry.reportOf);
 		this.env.wakeLead(root, text, (result) => {
 			if (acked) return;
 			acked = true;
+			for (const entry of waiting)
+				if (entry.reportOf) this.inflight.delete(entry.reportOf);
 			if (result === "declined") {
 				// Nothing took it: it is still stored, and waits in the inbox for the next try.
 				this.running.delete(chatId);
@@ -467,6 +503,9 @@ export class LocalHelperHost {
 	/** Tries again the wakes that could not start (the runner calls it on a timer). */
 	retryWakes(): number {
 		let tried = 0;
+		// A lead at rest: reports still stored (a lost inbox, a failed write) come back first.
+		for (const chatId of this.roots.keys())
+			if (!this.running.has(chatId)) this.restoreReports(chatId);
 		for (const chatId of [...this.inbox.keys()]) {
 			if (this.running.has(chatId) || !this.roots.has(chatId)) continue;
 			if (!(this.inbox.get(chatId) ?? []).some((entry) => !entry.afterTurn))
