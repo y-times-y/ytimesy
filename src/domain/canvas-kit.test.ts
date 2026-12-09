@@ -6,6 +6,7 @@ import {
 	canvasKitHead,
 	canvasThemeMessage,
 	frameHeightMessage,
+	frameReport,
 } from "./canvas-kit";
 
 describe("the canvas style kit", () => {
@@ -102,5 +103,40 @@ describe("inline cards", () => {
 			frameHeightMessage({ type: CANVAS_HEIGHT_MESSAGE, height: "9" }),
 		).toBeNull();
 		expect(frameHeightMessage(null)).toBeNull();
+	});
+});
+
+describe("inline cards cannot overflow by construction", () => {
+	const inline = canvasKitHead(undefined, { inline: true });
+	it("shrinks every box, wraps pills and keeps the author's rules on top", () => {
+		expect(inline).toMatch(
+			/:where\(\*,\*::before,\*::after\)\{box-sizing:border-box;min-width:0\}/,
+		);
+		expect(inline).toMatch(
+			/\.yt-pill\{[^}]*max-width:100%[^}]*white-space:normal/,
+		);
+		expect(inline).toContain("minmax(min(220px,100%),1fr)");
+		expect(inline).toContain(".yt-kv{");
+		expect(inline).toContain(".yt-scroll{max-width:100%;overflow-x:auto}");
+		expect(inline).toContain(":where(img,svg,video,canvas){max-width:100%}");
+		// Zero-specificity base rules are wrapped in :where, so the document wins.
+		expect(inline).not.toMatch(/(^|\})\s*\*\s*\{/);
+	});
+	it("has a runtime net: yt-fit once when the page is wider than the frame, overflow reported", () => {
+		expect(inline).toContain(".yt-fit");
+		expect(inline).toContain("d.scrollWidth>d.clientWidth+1");
+		expect(inline).toContain('d.classList.add("yt-fit")');
+		expect(inline).toContain("overflow:o");
+		expect(canvasKitHead()).not.toContain("yt-fit");
+	});
+	it("reads the overflow flag in a frame report", () => {
+		expect(
+			frameReport({ type: CANVAS_HEIGHT_MESSAGE, height: 100, overflow: true }),
+		).toEqual({ height: 100, overflow: true });
+		expect(frameReport({ type: CANVAS_HEIGHT_MESSAGE, height: 100 })).toEqual({
+			height: 100,
+			overflow: false,
+		});
+		expect(frameReport({ type: "x", height: 1 })).toBeNull();
 	});
 });

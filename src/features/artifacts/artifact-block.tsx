@@ -201,8 +201,9 @@ function HtmlCard({
 	const key = useMemo(() => documentKey(html), [html]);
 	const [height, setHeight] = useState(measured.get(key) ?? hint);
 	const onHeight = useCallback(
-		(value: number) => {
-			const next = clampFrameHeight(value);
+		(value: number, overflow: boolean) => {
+			// A document wider than the frame scrolls sideways; room for that bar.
+			const next = clampFrameHeight(value + (overflow ? 16 : 0));
 			measured.set(key, next);
 			setHeight(next);
 		},
