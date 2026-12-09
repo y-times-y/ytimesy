@@ -245,7 +245,7 @@ export const artifactKind = (artifact: Artifact): string =>
 
 /** The one rule that keeps artifacts and canvases apart; every route's guidance carries it. */
 export const ARTIFACT_VS_CANVAS =
-	"Use an inline artifact (a fenced artifact block) for a quick comparison, a few numbers, a summary table, one chart, a small timeline or checklist, all of which belong in the message; use a canvas for a standalone document or page that the user opens in the canvas panel (a mockup, UI prototype, dashboard page, diagram, interactive explorer, long report). Never put a single table or chart into a canvas just to show it, and never call an artifact a canvas.";
+	"Use an inline artifact (a fenced artifact block) for a quick comparison, a few numbers, a summary table, one chart, a small timeline or checklist, all of which belong in the message; use a canvas for a standalone document or page that the user opens in the canvas panel (a mockup, UI prototype, dashboard page, diagram, interactive explorer, long report). Never put a single table or chart into a canvas just to show it, and never call an artifact a canvas. When the person asks for one by name (a canvas, or an inline card, table or chart), use that one, whatever the size: they are separate, and the person decides.";
 
 /** The few lines of system guidance every runner gets. */
 export function artifactInstructions(): string {

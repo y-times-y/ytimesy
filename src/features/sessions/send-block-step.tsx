@@ -19,23 +19,34 @@ export function SendBlockStep({
 	block,
 	onFix,
 	onComputer = false,
+	onUseCloud,
 }: {
 	block: ComposerSendBlock;
 	onFix?: (block: ComposerSendBlock) => void;
 	/** The chat runs on this computer: a missing model is about this computer, not the cloud. */
 	onComputer?: boolean;
+	/** Moves the draft to the cloud (the card's "Use the cloud instead"). */
+	onUseCloud?: () => void;
 }) {
 	if (block.kind !== "no_model" && block.kind !== "github")
 		return <SendBlockNotice block={block} onFix={onFix} />;
-	return <MissingStep kind={block.kind} onComputer={onComputer} />;
+	return (
+		<MissingStep
+			kind={block.kind}
+			onComputer={onComputer}
+			onUseCloud={onUseCloud}
+		/>
+	);
 }
 
 function MissingStep({
 	kind,
 	onComputer,
+	onUseCloud,
 }: {
 	kind: "no_model" | "github";
 	onComputer: boolean;
+	onUseCloud?: () => void;
 }) {
 	const desktop = useInDesktopApp();
 	const session = authClient.useSession();
@@ -62,7 +73,9 @@ function MissingStep({
 				<h2 className="text-[0.8125rem] font-semibold">
 					{kind === "github"
 						? "Connect GitHub to send"
-						: "Choose a model to send"}
+						: desktop && onComputer
+							? "Set up a model on this computer"
+							: "Choose a model to send"}
 				</h2>
 				<p className="mt-1 flex items-center gap-1.5 text-muted-foreground">
 					<Check size={12} aria-hidden="true" />
@@ -77,7 +90,20 @@ function MissingStep({
 				/>
 			) : desktop && onComputer ? (
 				// A chat on this computer: what this computer can do, nothing about the cloud.
-				<DesktopSignInRows />
+				<>
+					<DesktopSignInRows />
+					{onUseCloud ? (
+						<p className="flex justify-end text-muted-foreground">
+							<button
+								type="button"
+								className="underline underline-offset-2 hover:text-foreground"
+								onClick={onUseCloud}
+							>
+								Use the cloud instead
+							</button>
+						</p>
+					) : null}
+				</>
 			) : (
 				// A cloud chat: the cloud's own ways in (ChatGPT, a key, Claude and Grok plans where offered).
 				<>

@@ -2492,6 +2492,7 @@ export function SessionLauncher({
 					{shownSendBlock && !(noProject && !selectedProject) ? (
 						<SendBlockStep
 							block={shownSendBlock}
+							onUseCloud={() => chooseWhere(WHERE_CLOUD)}
 							onComputer={
 								Boolean(target) &&
 								(sideOnComputer ||

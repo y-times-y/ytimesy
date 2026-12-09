@@ -14,7 +14,9 @@ describe("desktopSignInRows", () => {
 	it("a: nothing installed offers install, ChatGPT and a key", () => {
 		const rows = desktopSignInRows(state({ claudeCode: null }));
 		expect(rows.map((r) => r.id)).toEqual(["claude-code", "chatgpt", "key"]);
-		expect(rows[0]?.label).toBe("Claude Code: install");
+		expect(rows[0]?.label).toBe("Claude Code");
+		expect(rows[0]?.action).toBe("Install");
+		expect(rows[2]).toMatchObject({ label: "API key", action: "Add a key" });
 	});
 	it("b: installed but signed out is one sign-in row with Check again", () => {
 		const s = state({ claudeCode: "2.1.321", claudeCodeAuth: "signed-out" });
