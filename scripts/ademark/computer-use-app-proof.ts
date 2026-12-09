@@ -86,12 +86,19 @@ const step = (name: string) => {
 };
 const mark = (
 	row: string,
-	ok: boolean | null,
+	ok: boolean | null | "unit",
 	why: string,
 	extra?: unknown,
 ) => {
 	rows[row] = {
-		result: ok === null ? "BLOCKED" : ok ? "PASS" : "FAIL",
+		result:
+			ok === "unit"
+				? "UNIT-COVERED"
+				: ok === null
+					? "BLOCKED"
+					: ok
+						? "PASS"
+						: "FAIL",
 		why,
 	};
 	if (extra !== undefined) report[`row${row}`] = extra;
@@ -340,12 +347,16 @@ async function chooseLocal(c: Cdp, claude = false) {
 		c,
 		`document.querySelector('[data-local-source] [data-model-option]')`,
 	);
+	// The picker shows one source at a time (the provider rail): Claude Code's rows
+	// appear only after its rail button is pressed, so the proof presses it first.
+	const railClaude = `(() => { const b = document.querySelector('nav[aria-label="Model providers"] button[aria-label="Claude Code"]'); if (!b) return false; if (b.getAttribute('aria-pressed') !== 'true') b.click(); return true; })()`;
 	const pick = claude
 		? `(() => { const o = [...document.querySelectorAll('[data-local-source] [data-model-option]')].find(e => e.closest('[data-local-source]').getAttribute('data-local-source') === 'claude-code'); if (!o) return ''; o.click(); return o.textContent.trim().slice(0, 40); })()`
 		: `(() => { const o = [...document.querySelectorAll('[data-local-source] [data-model-option]')].find(e => !/claude/i.test(e.closest('[data-local-source]').getAttribute('data-local-source') + e.textContent)) || document.querySelector('[data-local-source] [data-model-option]'); if (!o) return ''; o.click(); return o.textContent.trim().slice(0, 40); })()`;
 	// The list can re-render between seeing it and clicking: try again.
 	let picked = "";
-	for (let attempt = 0; attempt < 6 && !picked; attempt++) {
+	for (let attempt = 0; attempt < (claude ? 30 : 6) && !picked; attempt++) {
+		if (claude && (await c.eval<boolean>(railClaude, false))) await delay(300);
 		picked = await c.eval<string>(pick, false);
 		if (picked) break;
 		await delay(500);
@@ -385,7 +396,10 @@ async function sendNew(c: Cdp, text: string, claude = false) {
 	const picked = await chooseLocal(c, claude);
 	// A draft the page kept (a new chat keeps what was typed) is replaced, never appended to:
 	// the resend below used to leave the message typed twice.
-	await c.eval(`(() => { const t = ${COMPOSER}; t.focus(); t.select(); })()`, false);
+	await c.eval(
+		`(() => { const t = ${COMPOSER}; t.focus(); t.select(); })()`,
+		false,
+	);
 	await c.send("Input.insertText", { text });
 	await submit(
 		c,
@@ -574,7 +588,15 @@ async function settings(c: Cdp) {
 }
 const SECTION = `(() => { const s = document.querySelector('section[data-kind="computer-use"]'); if (!s) return null; const sw = s.querySelector('#computer-use'); return { text: s.innerText.slice(0, 900), checked: sw?.getAttribute('aria-checked') ?? sw?.checked ?? null, permissions: [...s.querySelectorAll('[data-permission]')].map(e => [e.getAttribute('data-permission'), e.getAttribute('data-allowed'), e.innerText.replace(/\\s+/g,' ').slice(0,80)]), line: s.querySelector('[data-computer-line]')?.innerText ?? null, panes: [...s.querySelectorAll('button')].map(b => b.innerText.trim()) }; })()`;
 const BANNER = `(() => { const b = document.querySelector('.computer-banner'); return b ? { text: b.innerText.replace(/\\s+/g,' '), action: b.getAttribute('data-action') } : null; })()`;
-async function turn(c: Cdp, marker: string, claude = false, fresh = true) {
+async function turn(
+	c: Cdp,
+	marker: string,
+	claude = false,
+	fresh = true,
+	// False: return right after sending, so the caller can watch the banner while the call runs
+	// (waiting for the result first made row 9 look for the banner after the call was over).
+	waitForResults = true,
+) {
 	const since = Date.now();
 	// A new chat starts from the home page, not from under the Settings dialog.
 	if (
@@ -587,7 +609,11 @@ async function turn(c: Cdp, marker: string, claude = false, fresh = true) {
 	if (fresh) {
 		await sendNew(c, `${marker} please do the computer task`, claude);
 		// A send the page did not take shows as no model request at all: send again.
-		for (let attempt = 0; attempt < 2 && EXPECTED_RESULTS[marker]; attempt++) {
+		for (
+			let attempt = 0;
+			attempt < 2 && EXPECTED_RESULTS[marker] && waitForResults;
+			attempt++
+		) {
 			const end = Date.now() + 25_000;
 			while (Date.now() < end && toolResults(since).length < 1)
 				await delay(200);
@@ -608,7 +634,7 @@ async function turn(c: Cdp, marker: string, claude = false, fresh = true) {
 	// The screen can look idle before the turn starts or between two calls:
 	// where a turn's number of tool results is known, wait for them.
 	const want = EXPECTED_RESULTS[marker];
-	if (want) {
+	if (want && waitForResults) {
 		const end = Date.now() + 90_000;
 		while (Date.now() < end && toolResults(since).length < want)
 			await delay(200);
@@ -625,6 +651,7 @@ const EXPECTED_RESULTS: Record<string, number> = {
 	CU7: 1,
 	CU9: 2,
 	CU10: 1,
+	CU13: 1,
 	CUCAP1: 1,
 	CUCAP2: 1,
 };
@@ -1004,16 +1031,18 @@ try {
 			{ fields: [...fields], sample: stored.slice(0, 3), shown: auditList },
 		);
 
-		// ---- row 5: the Y2 (super agent chat) is never offered computer tools
+		// ---- row 5: a Y2 chat is not offered computer tools. This stack gives the scripted model
+		// no Y2 turn to call them in (row 5 was BLOCKED waiting for one), and the model's request
+		// list cannot say which chat a request belongs to, so the design is covered by unit tests:
+		// device-turn-role.test.ts (turnIsYSquared), local-computer-use.test.ts (a Y2 turn gets no
+		// computer link, tools or guidance) and the runner's computerTurn guard. If a Y2 did
+		// happen to get scripted calls, they must all be refused as unknown tools.
 		const y2Hits = y2Refusals(startedAt);
 		mark(
 			"5",
-			y2Hits.length > 0 ? true : null,
-			"the super agent chat the app opens got the scripted computer_* calls and each was answered 'no such tool': a Y2 has no computer tools (intended; remote-turn approval is covered by unit tests, not driven here)",
-			{
-				y2Refusals: y2Hits.length,
-				sample: y2Hits.slice(0, 2).map((r) => r.text.slice(0, 100)),
-			},
+			y2Hits.length > 0 ? true : ("unit" as const),
+			"a Y2 chat is not offered computer tools: covered by unit tests (turnIsYSquared, startComputerTurnForClaude with ySquared); here any scripted call a Y2 did get was refused as an unknown tool",
+			{ y2Refusals: y2Hits.length },
 		);
 
 		// ---- row 8: off removes the tools and stops the helper; quitting stops it too
@@ -1034,6 +1063,15 @@ try {
 		await delay(3000);
 		since = await turn(c2, "CU13");
 		await finished(c2);
+		// The turn can look idle before its call lands: wait for the result (CU13 is also
+		// counted in EXPECTED_RESULTS, so turn() already waited), then look it up.
+		for (
+			let i = 0;
+			i < 100 &&
+			!toolResults(since).some((r) => r.name === "computer_list_apps");
+			i++
+		)
+			await delay(200);
 		const backOn = toolResults(since).find(
 			(r) => r.name === "computer_list_apps",
 		);
@@ -1174,7 +1212,9 @@ try {
 		const listOn = toolResults(since).find(
 			(r) => r.name === "computer_list_apps",
 		);
-		since = await turn(c, "CU2");
+		// Not waiting for the result: the banner shows only while the call (here its 8 s
+		// approval wait) is in flight, so it is sampled from the moment the message is sent.
+		since = await turn(c, "CU2", false, true, false);
 		let bannerOn: unknown = null;
 		const bannerEnd = Date.now() + 40_000;
 		while (Date.now() < bannerEnd && !bannerOn) {
@@ -1182,6 +1222,13 @@ try {
 			if (!bannerOn) await delay(100);
 		}
 		await snap(c, "14-flag-on-banner");
+		for (
+			let i = 0;
+			i < 450 &&
+			!toolResults(since).some((r) => r.name === "computer_get_app_state");
+			i++
+		)
+			await delay(200);
 		await finished(c, 90_000);
 		const denyOn = toolResults(since).find(
 			(r) => r.name === "computer_get_app_state",
