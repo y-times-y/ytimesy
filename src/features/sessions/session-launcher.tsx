@@ -2492,6 +2492,13 @@ export function SessionLauncher({
 					{shownSendBlock && !(noProject && !selectedProject) ? (
 						<SendBlockStep
 							block={shownSendBlock}
+							onComputer={
+								Boolean(target) &&
+								(sideOnComputer ||
+									localModelChosen ||
+									placePick === target?.id ||
+									(!newChat && modelPlaces.chatIsLocal))
+							}
 							onFix={
 								shownSendBlock.action === "model_picker" || onOpenSettings
 									? openSendBlockFix

@@ -18,16 +18,25 @@ import { SendBlockNotice } from "./send-block-notice";
 export function SendBlockStep({
 	block,
 	onFix,
+	onComputer = false,
 }: {
 	block: ComposerSendBlock;
 	onFix?: (block: ComposerSendBlock) => void;
+	/** The chat runs on this computer: a missing model is about this computer, not the cloud. */
+	onComputer?: boolean;
 }) {
 	if (block.kind !== "no_model" && block.kind !== "github")
 		return <SendBlockNotice block={block} onFix={onFix} />;
-	return <MissingStep kind={block.kind} />;
+	return <MissingStep kind={block.kind} onComputer={onComputer} />;
 }
 
-function MissingStep({ kind }: { kind: "no_model" | "github" }) {
+function MissingStep({
+	kind,
+	onComputer,
+}: {
+	kind: "no_model" | "github";
+	onComputer: boolean;
+}) {
 	const desktop = useInDesktopApp();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
@@ -66,9 +75,12 @@ function MissingStep({ kind }: { kind: "no_model" | "github" }) {
 					checking={state.isPending}
 					installationUrl={repositories.data?.installationUrl}
 				/>
+			) : desktop && onComputer ? (
+				// A chat on this computer: what this computer can do, nothing about the cloud.
+				<DesktopSignInRows />
 			) : (
+				// A cloud chat: the cloud's own ways in (ChatGPT, a key, Claude and Grok plans where offered).
 				<>
-					{desktop ? <DesktopSignInRows /> : null}
 					<ModelOptions
 						ready={Boolean(state.data?.modelReady)}
 						xaiSubscription={state.data?.xaiSubscription}

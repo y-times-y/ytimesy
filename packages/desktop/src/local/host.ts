@@ -1041,10 +1041,23 @@ export async function startLocalChats(input: {
 		if (!chatsGate().active)
 			throw new Error("Turn on local storage to continue sessions here.");
 		return agentSessions.prepare(value).then((answer) => {
-			// A folder the first message will create is allowed now (nothing is made yet).
-			if (answer.ok && answer.prepared.folderGone) {
-				store.addFolder(answer.prepared.folder);
-				updateRunner();
+			// Choosing a session is the person's say-so for its folder: one that exists
+			// (and is no system folder, drive root or home folder) is allowed now, with
+			// no Finder step; one the first message will create is allowed too.
+			if (answer.ok) {
+				const folder = answer.prepared.folder;
+				const safe =
+					answer.prepared.folderGone ||
+					(planChatFolder(folder).kind === "exists" &&
+						path.resolve(folder) !== path.resolve(os.homedir()));
+				if (safe) {
+					store.addFolder(folder);
+					updateRunner();
+					return {
+						...answer,
+						prepared: { ...answer.prepared, folderAllowed: true },
+					};
+				}
 			}
 			return answer;
 		});
