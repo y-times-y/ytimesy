@@ -248,4 +248,31 @@ describe("the helper link of a local turn", () => {
 		);
 		s.link.close();
 	});
+
+	it("wakes the lead again for a report filed milliseconds after a wake started, when that wake turn ends", async () => {
+		const s = setup();
+		const first = await twoHelpers(s);
+		s.link.detach(first.lead);
+		const [alpha, beta] = first.ids as [string, string];
+		const start = (id: string) =>
+			first.lead.port("subagent", {
+				dep: "start",
+				args: [{ userId: "u1", sessionId: "lead-1" }, id],
+			} as never);
+		// Helpers end by hand, like the app does: Alpha first, Beta 12 ms later.
+		const wakeTurn = sessionFor("lead-1", "turn-wake");
+		const host = s.link as unknown as { attach: typeof s.link.attach };
+		s.submitted.length = 0;
+		// Alpha's start; its run files the report and wakes the lead.
+		await start(alpha);
+		await vi.waitFor(() => expect(s.submitted).toHaveLength(1));
+		// The wake turn begins (attach), Beta ends meanwhile, then the wake turn ends.
+		await host.attach(wakeTurn);
+		await start(beta);
+		await new Promise((resolve) => setTimeout(resolve, 12));
+		s.link.detach(wakeTurn);
+		await vi.waitFor(() => expect(s.submitted).toHaveLength(2));
+		expect(s.submitted[1]?.text).toContain("BETA-OK");
+		s.link.close();
+	});
 });

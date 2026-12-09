@@ -500,4 +500,38 @@ describe("the helper store's ports", () => {
 			s.storage.get((a as LocalHelperRecord).id)?.pendingReport,
 		).toBeUndefined();
 	});
+
+	it("still delivers a report filed after a started wake when the store cannot be written, once the wake turn ends", async () => {
+		const s = setup();
+		const [a, b] = await twoRunning(s);
+		s.host.turnEnded(root.id, { stopped: false });
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		expect(s.woken).toHaveLength(1);
+		// The wake turn starts; Beta ends a few ms later while writes fail.
+		s.host.turnStarted(root.id);
+		const put = s.storage.put;
+		s.storage.put = () => {
+			throw new Error("database is locked");
+		};
+		finish(s, b as LocalHelperRecord, "BETA-OK");
+		s.storage.put = put;
+		s.host.turnEnded(root.id, { stopped: false });
+		expect(s.woken).toHaveLength(2);
+		expect(s.woken[1]).toContain("BETA-OK");
+		expect(s.woken[1]).not.toContain("ALPHA-OK");
+	});
+
+	it("sends a report a lost inbox forgot from the store when the lead is at rest", async () => {
+		const s = setup();
+		const [a] = await twoRunning(s);
+		s.host.turnEnded(root.id, { stopped: false });
+		s.answerWakes("declined");
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		s.answerWakes("started");
+		// Forget the inbox as a crash of the bookkeeping would; the store still has it.
+		(s.host as unknown as { inbox: Map<string, unknown> }).inbox.clear();
+		s.host.retryWakes();
+		expect(s.woken).toHaveLength(2);
+		expect(s.woken[1]).toContain("ALPHA-OK");
+	});
 });
