@@ -323,6 +323,10 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						"deviceMoveState",
 						"deviceMoveHistory",
 						"deviceMoveCommit",
+						// Restores the chat's own items after a failed move (owner and device checked like the other move ports).
+						"deviceMoveAbort",
+						// The signed-in user's own commit author for a device turn's checkout: device executor only.
+						"deviceCommitAuthor",
 						// Helper operations: turn-box-subagent-port.test.ts and box-turn-e2e.test.ts.
 						"subagent",
 						// MCP: turn-box-mcp-port.test.ts and box-turn-e2e.test.ts.
