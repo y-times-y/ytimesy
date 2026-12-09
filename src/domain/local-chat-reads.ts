@@ -35,6 +35,8 @@ export type LocalChatListEntry = {
 	readonly movedToCloud?: boolean;
 	/** The chat is the computer Y² (Super agent) of a project of this computer. */
 	readonly role?: "y2";
+	/** The person gave the chat its title: nothing else replaces it. */
+	readonly named?: true;
 	readonly state: string;
 	readonly updatedAt: number;
 	readonly itemsRev: number;
@@ -203,17 +205,35 @@ export function isNeutralChatTitle(title: string | null | undefined) {
  */
 export function withLocalChatTitles<
 	Chat extends { readonly id: string; readonly title: string },
->(chats: readonly Chat[], titles: ReadonlyMap<string, string> | null) {
+>(
+	chats: readonly Chat[],
+	titles: ReadonlyMap<string, string> | null,
+	named?: ReadonlySet<string>,
+) {
 	if (!titles?.size) return chats;
 	let changed = false;
 	const next = chats.map((chat) => {
 		const local = titles.get(chat.id);
-		if (!local || !isNeutralChatTitle(chat.title) || local === chat.title)
+		// A title the person gave on this computer wins over any the server holds.
+		if (
+			!local ||
+			(!named?.has(chat.id) && !isNeutralChatTitle(chat.title)) ||
+			local === chat.title
+		)
 			return chat;
 		changed = true;
 		return { ...chat, title: local };
 	});
 	return changed ? next : chats;
+}
+
+/** The ids of chats whose title the person gave (they are never renamed by the server's or an import's title). */
+export function localNamedChatIds(
+	entries: readonly LocalChatListEntry[] | null,
+): ReadonlySet<string> {
+	const ids = new Set<string>();
+	for (const entry of entries ?? []) if (entry.named) ids.add(entry.id);
+	return ids;
 }
 
 /** A chat of this computer's own list, in the sidebar's row shape. */

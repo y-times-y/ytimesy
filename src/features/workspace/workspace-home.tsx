@@ -90,6 +90,7 @@ import {
 	chatKnownHere,
 	isLocalProjectId,
 	localChatHeldWhole,
+	localNamedChatIds,
 	withLocalChats,
 	withLocalChatTitles,
 } from "#/domain/local-chat-reads";
@@ -367,6 +368,7 @@ import {
 	readOlderSessionItems,
 	readSession,
 	readSessionDelta,
+	renameLocalChat,
 	sendOnThisComputerOrServer,
 	serverOnlySendReason,
 	startChatOnLiveComputer,
@@ -861,6 +863,20 @@ export function WorkspaceHome({
 		() => localChatTitles(localEntries),
 		[localEntries],
 	);
+	const localNamedIds = useMemo(
+		() => localNamedChatIds(localEntries),
+		[localEntries],
+	);
+	// The chats this computer holds whole: the ones it can rename.
+	const localHeldChatIds = useMemo(
+		() =>
+			new Set(
+				(localEntries ?? [])
+					.filter((entry) => entry.complete && !entry.movedToCloud)
+					.map((entry) => entry.id),
+			),
+		[localEntries],
+	);
 	// This computer's chats with no project: the sidebar's one local list.
 	const localRows = useMemo(
 		() => (localEntries ? localThreadRows(localEntries) : []),
@@ -881,6 +897,7 @@ export function WorkspaceHome({
 				project.id,
 			),
 			localChatTitleMap,
+			localNamedIds,
 		),
 	}));
 	useNoteLocalChatProjects(
@@ -1822,6 +1839,7 @@ export function WorkspaceHome({
 				)
 			: (chats.data ?? []),
 		localChatTitleMap,
+		localNamedIds,
 	).map((chat) => {
 		if (!pullRequestsRead)
 			return { ...chat, pr: savedSidebarPr(savedPullRequests, chat.id) };
@@ -3701,6 +3719,14 @@ export function WorkspaceHome({
 		});
 	}
 
+	/** Saves the person's own title for a chat on this computer; the lists read again. */
+	function renameLocal(id: string, title: string) {
+		void renameLocalChat(id, title).then((saved) => {
+			window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
+			if (!saved) toast("Could not rename.");
+		});
+	}
+
 	function openChat(id: string) {
 		startInteraction("chat_switch");
 		closeFullPages();
@@ -4903,6 +4929,8 @@ export function WorkspaceHome({
 							onAddProject={openAddProject}
 							localRows={localRows}
 							onArchiveLocal={archiveLocal}
+							onRenameChat={renameLocal}
+							renameableChatIds={localHeldChatIds}
 							computersLive={computersLive}
 							chats={visibleSidebarChats(sidebarChats, activeSessionId)}
 							selectedChatId={activeSessionId}

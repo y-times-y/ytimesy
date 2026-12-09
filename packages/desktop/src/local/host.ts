@@ -890,6 +890,9 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsHide, (_event, value) =>
 		chats({ ...object(value), op: "hide" }),
 	);
+	handle(CHANNELS.chatsRename, (_event, value) =>
+		chats({ ...object(value), op: "rename" }),
+	);
 	handle(CHANNELS.chatsMoveToComputer, (_event, value) =>
 		chats({ ...object(value), op: "move-to-computer" }),
 	);

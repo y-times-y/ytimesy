@@ -499,6 +499,21 @@ button:enabled:active {
 		#6d6d6d
 	);
 }
+.sidebar-chat-edit {
+	flex: 1 1 auto;
+	min-width: 0;
+	margin: 0 0 0 8px;
+	padding: 3px 6px;
+	border: 1px solid #ffffff2e;
+	border-radius: 6px;
+	background: #ffffff0f;
+	color: var(--list-text-strong);
+	font: inherit;
+	outline: none;
+}
+.sidebar-chat-edit:focus {
+	border-color: #ffffff59;
+}
 .sidebar-chat-row:hover .sidebar-chat-pin,
 .sidebar-chat-row:hover .sidebar-chat-archive,
 .sidebar-chat-pin:focus-visible,

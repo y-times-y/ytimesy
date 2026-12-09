@@ -342,6 +342,16 @@ export interface LocalChatsReadBridge {
 		readonly hidden: boolean;
 	}): Promise<boolean>;
 	/**
+	 * The person's own title for a chat this computer holds: kept sealed,
+	 * never replaced by an import or automatic titling, and shown everywhere
+	 * the chat is listed. The saved title, or null (an empty title, a chat not
+	 * held here). Absent in an older app.
+	 */
+	rename?(input: {
+		readonly chatId: string;
+		readonly title: string;
+	}): Promise<string | null>;
+	/**
 	 * Move to computer (local-only mode): the cloud chat is read with this
 	 * computer's identity, written here whole in `folder`, and only then
 	 * deleted in the cloud. `cloudCopyKept` when the local copy is written but

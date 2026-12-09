@@ -16,6 +16,7 @@ import {
 	Loader,
 	MessageCircleQuestion,
 	PanelLeft,
+	Pencil,
 	Pin,
 	Plus,
 	Search,
@@ -38,6 +39,7 @@ import { BrandLink } from "#/components/brand/brand-link";
 import { Wordmark } from "#/components/brand/wordmark";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
+import { CHAT_TITLE_MAX } from "#/domain/chat-title";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
 import {
 	computerTitle,
@@ -106,6 +108,7 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { requestJson } from "../projects/api";
+import { useInlineRename } from "./inline-rename";
 import { SidebarSearchField } from "./sidebar-search-field";
 import type { BodyAnswer } from "./sidebar-search-lazy";
 import { SidebarViewMenu } from "./sidebar-view-menu";
@@ -135,6 +138,10 @@ interface ProjectSidebarProps {
 	localRows?: readonly LocalThreadRow[];
 	/** Archives a chat that lives only on this computer: kept here, off the list. */
 	onArchiveLocal?: (chatId: string) => void;
+	/** Saves the person's own title for a chat held on this computer. */
+	onRenameChat?: (chatId: string, title: string) => void;
+	/** The chats that can be renamed here (this computer's own). */
+	renameableChatIds?: ReadonlySet<string>;
 	/** A local-only user in a browser: the Computers section lists their computers' chats, read live from each. */
 	computersLive?: boolean;
 	projects: Project[];
@@ -208,6 +215,8 @@ type RowSearch = {
 export function ProjectSidebar({
 	localRows = NO_LOCAL_ROWS,
 	onArchiveLocal,
+	onRenameChat,
+	renameableChatIds,
 	computersLive = false,
 	projects,
 	projectsLoading,
@@ -247,6 +256,9 @@ export function ProjectSidebar({
 	const newChatHint = useShortcutHint("newChat");
 	const searchHint = useShortcutHint("searchSidebar");
 	const [nowMs, setNowMs] = useState(() => renderedAtMs ?? Date.now());
+	const rename = useInlineRename((chatId, title) =>
+		onRenameChat?.(chatId, title),
+	);
 	const firstPaint = useFirstPaint();
 	const [seenKeys, setSeenKeys] = useState<readonly string[]>(() =>
 		parseSeenChatKeys(readStorage(CHAT_SEEN_STORAGE_KEY)),
@@ -1132,6 +1144,8 @@ export function ProjectSidebar({
 		const label = sidebarChatStatusLabel(shown, nowMs);
 		const age = compactRelativeAge(chat.updatedAt, nowMs);
 		const pinned = shownPinnedIds.includes(chat.id);
+		const canRename = Boolean(onRenameChat && renameableChatIds?.has(chat.id));
+		const renaming = canRename && rename.state?.id === chat.id;
 		const projectName = project ? projectDisplayName(project) : null;
 		const prInMeta = thread && shown.kind === "pr" ? shown.pr : null;
 		/** The text with the searched words marked (the text itself with no search). */
@@ -1175,161 +1189,210 @@ export function ProjectSidebar({
 				}
 				{...firstPaintMarks(chat)}
 			>
-				<button
-					type="button"
-					className="sidebar-chat"
-					id={search ? `sidebar-chat-btn-${chat.id}` : undefined}
-					data-selected={chat.id === selectedChatId}
-					data-activity={
-						status === "needs-you"
-							? "needs-you"
-							: status === "working"
-								? "running"
-								: undefined
-					}
-					data-status={shown.kind}
-					// The status tooltip names the row's state; the title only the chat.
-					title={
-						label
-							? undefined
-							: [chat.title, projectName].filter(Boolean).join(" · ")
-					}
-					aria-current={chat.id === selectedChatId ? "page" : undefined}
-					onPointerEnter={() => {
-						if (localOnly) return;
-						onChatIntent?.(chat.id);
-						if (project && project.id !== selectedProjectId)
-							onProjectIntent?.(project.id);
-					}}
-					onFocus={() => {
-						if (localOnly) return;
-						onChatIntent?.(chat.id);
-						if (project && project.id !== selectedProjectId)
-							onProjectIntent?.(project.id);
-					}}
-					onPointerDown={() => {
-						if (!localOnly) onChatIntent?.(chat.id);
-					}}
-					onClick={() =>
-						project &&
-						!isFolderGroup(project) &&
-						project.id !== selectedProjectId &&
-						onSelectChatInProject
-							? onSelectChatInProject(project.id, chat.id)
-							: onSelectChat?.(chat.id)
-					}
-				>
-					{thread ? (
-						<>
-							{/* The thread's Y, in its own colour, as the super agent has its Y. */}
-							<span className="sidebar-chat-lead" aria-hidden="true">
-								<ThreadMark size={16} />
-							</span>
-							<span className="sidebar-chat-body">
-								<span className="sidebar-chat-title">{marked(chat.title)}</span>
-								<span className="sidebar-chat-meta">
-									{project ? (
-										<span className="sidebar-chat-meta-project">
+				{renaming ? (
+					<input
+						className="sidebar-chat-edit"
+						aria-label={`Rename ${chat.title}`}
+						value={rename.state?.draft ?? ""}
+						maxLength={CHAT_TITLE_MAX}
+						// Opened by the Rename choice, never on load.
+						// biome-ignore lint/a11y/noAutofocus: the person just asked to rename this row.
+						autoFocus
+						onFocus={(event) => event.currentTarget.select()}
+						onChange={(event) => rename.change(event.target.value)}
+						onBlur={() => rename.finish("save")}
+						onKeyDown={(event) => {
+							if (event.key === "Enter") {
+								event.preventDefault();
+								rename.finish("save");
+							} else if (event.key === "Escape") {
+								event.preventDefault();
+								rename.finish("cancel");
+							}
+						}}
+					/>
+				) : (
+					<button
+						type="button"
+						className="sidebar-chat"
+						id={search ? `sidebar-chat-btn-${chat.id}` : undefined}
+						onDoubleClick={
+							canRename ? () => rename.start(chat.id, chat.title) : undefined
+						}
+						data-selected={chat.id === selectedChatId}
+						data-activity={
+							status === "needs-you"
+								? "needs-you"
+								: status === "working"
+									? "running"
+									: undefined
+						}
+						data-status={shown.kind}
+						// The status tooltip names the row's state; the title only the chat.
+						title={
+							label
+								? undefined
+								: [chat.title, projectName].filter(Boolean).join(" · ")
+						}
+						aria-current={chat.id === selectedChatId ? "page" : undefined}
+						onPointerEnter={() => {
+							if (localOnly) return;
+							onChatIntent?.(chat.id);
+							if (project && project.id !== selectedProjectId)
+								onProjectIntent?.(project.id);
+						}}
+						onFocus={() => {
+							if (localOnly) return;
+							onChatIntent?.(chat.id);
+							if (project && project.id !== selectedProjectId)
+								onProjectIntent?.(project.id);
+						}}
+						onPointerDown={() => {
+							if (!localOnly) onChatIntent?.(chat.id);
+						}}
+						onClick={() =>
+							project &&
+							!isFolderGroup(project) &&
+							project.id !== selectedProjectId &&
+							onSelectChatInProject
+								? onSelectChatInProject(project.id, chat.id)
+								: onSelectChat?.(chat.id)
+						}
+					>
+						{thread ? (
+							<>
+								{/* The thread's Y, in its own colour, as the super agent has its Y. */}
+								<span className="sidebar-chat-lead" aria-hidden="true">
+									<ThreadMark size={16} />
+								</span>
+								<span className="sidebar-chat-body">
+									<span className="sidebar-chat-title">
+										{marked(chat.title)}
+									</span>
+									<span className="sidebar-chat-meta">
+										{project ? (
+											<span className="sidebar-chat-meta-project">
+												<span
+													className="sidebar-project-dot"
+													style={{ background: projectColor(project.id) }}
+													aria-hidden="true"
+												/>
+												{/* A numbered name ("ytimesy-12") already says the project. */}
+												{chat.threadNumber == null ? (
+													<span>
+														{projectName ? marked(projectName) : null}
+													</span>
+												) : null}
+												{localOnly ? null : (
+													<span className="thread-id" data-in="sidebar">
+														{threadLabel(projectName, chat)}
+													</span>
+												)}
+											</span>
+										) : null}
+										{note ? (
 											<span
-												className="sidebar-project-dot"
-												style={{ background: projectColor(project.id) }}
-												aria-hidden="true"
-											/>
-											{/* A numbered name ("ytimesy-12") already says the project. */}
-											{chat.threadNumber == null ? (
-												<span>{projectName ? marked(projectName) : null}</span>
-											) : null}
-											{localOnly ? null : (
-												<span className="thread-id" data-in="sidebar">
-													{threadLabel(projectName, chat)}
-												</span>
-											)}
-										</span>
-									) : null}
-									{note ? (
-										<span
-											className="sidebar-chat-meta-icon"
-											data-meta={note.kind}
-											title={note.label}
-										>
-											{chat.history === "pending" ? (
-												<Loader
+												className="sidebar-chat-meta-icon"
+												data-meta={note.kind}
+												title={note.label}
+											>
+												{chat.history === "pending" ? (
+													<Loader
+														size={12}
+														strokeWidth={1.5}
+														aria-hidden="true"
+													/>
+												) : (
+													<TriangleAlert
+														size={12}
+														strokeWidth={1.5}
+														aria-hidden="true"
+													/>
+												)}
+												<span className="sr-only">{note.label}</span>
+											</span>
+										) : null}
+										{chat.listedModelId ? (
+											<span
+												className="sidebar-chat-meta-icon"
+												data-meta="model"
+												title={chat.listedModelId}
+											>
+												<Cpu size={12} strokeWidth={1.5} aria-hidden="true" />
+												<span className="sr-only">{chat.listedModelId}</span>
+											</span>
+										) : null}
+										{chatRunsOnComputer(chat) ? (
+											// A chat on a computer: its work is there, not in a cloud workspace.
+											<span
+												className="sidebar-chat-meta-icon"
+												data-meta="computer"
+												title={computerTitle(chat)}
+											>
+												<Laptop
 													size={12}
 													strokeWidth={1.5}
 													aria-hidden="true"
 												/>
-											) : (
-												<TriangleAlert
-													size={12}
-													strokeWidth={1.5}
-													aria-hidden="true"
-												/>
-											)}
-											<span className="sr-only">{note.label}</span>
-										</span>
-									) : null}
-									{chat.listedModelId ? (
-										<span
-											className="sidebar-chat-meta-icon"
-											data-meta="model"
-											title={chat.listedModelId}
-										>
-											<Cpu size={12} strokeWidth={1.5} aria-hidden="true" />
-											<span className="sr-only">{chat.listedModelId}</span>
-										</span>
-									) : null}
-									{chatRunsOnComputer(chat) ? (
-										// A chat on a computer: its work is there, not in a cloud workspace.
-										<span
-											className="sidebar-chat-meta-icon"
-											data-meta="computer"
-											title={computerTitle(chat)}
-										>
-											<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
-											<span className="sr-only">{computerTitle(chat)}</span>
-										</span>
-									) : chat.workspaceId ? (
-										<span
-											className="sidebar-chat-meta-icon"
-											data-meta="machine"
-											title="Has a cloud workspace"
-										>
-											<Cloud size={12} strokeWidth={1.5} aria-hidden="true" />
-											<span className="sr-only">Cloud workspace</span>
+												<span className="sr-only">{computerTitle(chat)}</span>
+											</span>
+										) : chat.workspaceId ? (
+											<span
+												className="sidebar-chat-meta-icon"
+												data-meta="machine"
+												title="Has a cloud workspace"
+											>
+												<Cloud size={12} strokeWidth={1.5} aria-hidden="true" />
+												<span className="sr-only">Cloud workspace</span>
+											</span>
+										) : null}
+									</span>
+									{searchLine ? (
+										<span className="sidebar-chat-snippet">
+											{marked(searchLine)}
 										</span>
 									) : null}
 								</span>
-								{searchLine ? (
-									<span className="sidebar-chat-snippet">
-										{marked(searchLine)}
-									</span>
-								) : null}
-							</span>
-						</>
-					) : (
-						<>
-							{/* The icon column every sidebar row shares: in Recent, the
+							</>
+						) : (
+							<>
+								{/* The icon column every sidebar row shares: in Recent, the
 							    chat's project; under a project, empty so titles line up
 							    with the project's name. */}
-							<span className="sidebar-chat-lead" aria-hidden="true">
-								{project ? (
-									<span
-										className="sidebar-project-dot"
-										style={{ background: projectColor(project.id) }}
-									/>
+								<span className="sidebar-chat-lead" aria-hidden="true">
+									{project ? (
+										<span
+											className="sidebar-project-dot"
+											style={{ background: projectColor(project.id) }}
+										/>
+									) : null}
+								</span>
+								<span className="sidebar-chat-title">{chat.title}</span>
+								{projectName ? (
+									<span className="sr-only">{projectName}</span>
 								) : null}
-							</span>
-							<span className="sidebar-chat-title">{chat.title}</span>
-							{projectName ? (
-								<span className="sr-only">{projectName}</span>
-							) : null}
-						</>
-					)}
-					{shown.kind === "working" ? (
-						<span className="sr-only">Working</span>
-					) : null}
-				</button>
+							</>
+						)}
+						{shown.kind === "working" ? (
+							<span className="sr-only">Working</span>
+						) : null}
+					</button>
+				)}
 				<div className="sidebar-chat-trailing">
+					{canRename && !renaming ? (
+						<button
+							type="button"
+							className="sidebar-chat-archive sidebar-chat-rename"
+							aria-label={`Rename ${chat.title}`}
+							title="Rename chat"
+							onClick={(event) => {
+								event.stopPropagation();
+								rename.start(chat.id, chat.title);
+							}}
+						>
+							<Pencil size={14} strokeWidth={1.5} />
+						</button>
+					) : null}
 					<button
 						type="button"
 						className="sidebar-chat-pin"

@@ -25,7 +25,7 @@ function miss(request: ChatsRequest | null) {
 	if (request?.op === "search")
 		return { hits: [], indexing: false, indexed: 0, total: 0 };
 	if (request?.op === "list") return { available: false };
-	if (request?.op === "blob") return null;
+	if (request?.op === "blob" || request?.op === "rename") return null;
 	if (
 		request?.op === "remember" ||
 		request?.op === "hide" ||

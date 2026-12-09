@@ -179,6 +179,7 @@ export function listChats(
 					: info.meta?.localOnly
 						? { localOnly: true as const }
 						: {}),
+				...(info.meta?.userTitle ? { named: true as const } : {}),
 				state: info.state,
 				updatedAt: info.updatedAt,
 				itemsRev: info.itemsRev,

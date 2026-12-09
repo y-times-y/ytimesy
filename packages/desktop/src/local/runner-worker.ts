@@ -438,6 +438,8 @@ const runner = startDeviceRunner({
 						? {
 								reads: {
 									handler: storeLiveReadHandler(local.store, {
+										titleOf: (chatId) =>
+											local.store.chatInfo(chatId)?.title ?? null,
 										// The web lists, writes to and stops this computer's chats live
 										// (local-only users only: the hub refuses the ops for anyone else).
 										...(data.localStore?.localOnly

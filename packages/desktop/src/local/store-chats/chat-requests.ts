@@ -124,6 +124,12 @@ export type ChatsRequest =
 			readonly chatId: string;
 	  }
 	| {
+			/** The person's own title for a chat held here: answers the saved title, or null (kept as it was). */
+			readonly op: "rename";
+			readonly chatId: string;
+			readonly title: string;
+	  }
+	| {
 			/** Hides an imported chat nobody has continued (or brings it back): kept on this computer, never listed. */
 			readonly op: "hide";
 			readonly chatId: string;
@@ -441,6 +447,12 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 			return typeof raw.hash === "string" && /^[0-9a-f]{64}$/.test(raw.hash)
 				? { op: "blob", hash: raw.hash }
 				: null;
+		case "rename": {
+			const chatId = id(raw.chatId);
+			return chatId && typeof raw.title === "string"
+				? { op: "rename", chatId, title: raw.title }
+				: null;
+		}
 		case "hide": {
 			const chatId = id(raw.chatId);
 			return chatId
@@ -572,6 +584,7 @@ export function answerChatsRequest(
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
 		if (request.op === "remember" || request.op === "hide") return false;
+		if (request.op === "rename") return null;
 		if (request.op === "projects") return { projects: [] };
 		if (request.op === "add-project") return null;
 		if (request.op === "remove-project" || request.op === "set-project-y2")
@@ -598,6 +611,8 @@ export function answerChatsRequest(
 				return rememberView(store, request);
 			case "hide":
 				return store.hideImport(request.chatId, request.hidden);
+			case "rename":
+				return store.renameChat(request.chatId, request.title);
 			case "move-to-computer":
 				// Needs this computer's identity: the runner worker answers it, never the store alone.
 				return null;
@@ -658,6 +673,7 @@ export function answerChatsRequest(
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
 		if (request.op === "remember" || request.op === "hide") return false;
+		if (request.op === "rename") return null;
 		if (request.op === "projects") return { projects: [] };
 		if (request.op === "add-project") return null;
 		if (request.op === "remove-project" || request.op === "set-project-y2")

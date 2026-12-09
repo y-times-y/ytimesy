@@ -4,6 +4,7 @@ import {
 	isNeutralChatTitle,
 	type LocalChatListEntry,
 	localChatHeldWhole,
+	localNamedChatIds,
 	withLocalChats,
 	withLocalChatTitles,
 } from "./local-chat-reads";
@@ -118,4 +119,25 @@ it("a chat the page was opened on by its address is known when the server lists 
 	expect(chatKnownHere("srv", [{ id: "srv" }], [])).toBe(true);
 	expect(chatKnownHere("nope", [{ id: "srv" }], [entry("imp")])).toBe(false);
 	expect(chatKnownHere("imp", undefined, undefined)).toBe(false);
+});
+
+it("shows a title the person gave over the server's, even a real one", () => {
+	const titles = new Map([
+		["b", "My name"],
+		["c", "Auto name"],
+	]);
+	const out = withLocalChatTitles(chats, titles, new Set(["b"]));
+	expect(out.map((chat) => chat.title)).toEqual([
+		"Chat on Het.local",
+		"My name",
+		"Auto name",
+		"",
+	]);
+});
+
+it("lists the chats the person named", () => {
+	expect(localNamedChatIds([entry("a", { named: true }), entry("b")])).toEqual(
+		new Set(["a"]),
+	);
+	expect(localNamedChatIds(null).size).toBe(0);
 });

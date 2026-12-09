@@ -338,6 +338,12 @@ export async function archiveLocalChat(chatId: string, hidden: boolean) {
 	return local ? (await local).archive(chatId, hidden) : false;
 }
 
+/** Gives a chat held on this computer the person's own title; the saved title, or null when the app cannot or the title is empty. */
+export async function renameLocalChat(chatId: string, title: string) {
+	const local = localSource();
+	return local ? (await local).rename(chatId, title) : null;
+}
+
 /**
  * The real folder of a chat on this computer for the opaque id the server
  * holds (the id is for the server only). The same value without the app's

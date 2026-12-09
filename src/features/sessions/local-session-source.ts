@@ -478,6 +478,16 @@ export function createLocalSessionSource(options: {
 			return done;
 		},
 		/**
+		 * The person's own title for a chat this computer holds. The saved
+		 * title, or null (empty, not held here, an older app).
+		 */
+		async rename(chatId: string, title: string) {
+			if (!bridge.rename) return null;
+			const saved = await bridge.rename({ chatId, title }).catch(() => null);
+			listed = null;
+			return saved;
+		},
+		/**
 		 * Stops a turn that runs on this computer alone (local-only chats): the
 		 * server holds no such turn. True when one was running and was told to
 		 * stop; false for any other chat or in an older app.

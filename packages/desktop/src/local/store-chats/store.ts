@@ -22,6 +22,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
+import { normalizeChatTitle } from "../../../../../src/domain/chat-title.ts";
 import { startsTurn } from "../../../../../src/domain/child-task-activity.ts";
 import type {
 	OutboxEntry,
@@ -252,6 +253,8 @@ export type ChatMeta = {
 	readonly importedFrom?: string;
 	/** The person hid this imported chat (when): it stays here, unlisted, and the importer never brings it again. */
 	readonly hiddenAt?: number;
+	/** The person named this chat: no import, sync or automatic titling replaces the title. */
+	readonly userTitle?: boolean;
 	/**
 	 * Brought in by the bulk import (not by continuing one session): the
 	 * session's opaque key (so a second import never duplicates it) and when
@@ -1187,7 +1190,7 @@ export class ChatStore {
 			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
 				input.chatId,
 			);
-			if (input.title)
+			if (input.title && !this.metaOf(input.chatId)?.userTitle)
 				this.prepare("update chat set title=? where id=?").run(
 					this.sealer.seal(
 						sessionTitleFromText(input.title),
@@ -1250,7 +1253,7 @@ export class ChatStore {
 			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
 				input.chatId,
 			);
-			if (input.title)
+			if (input.title && !this.metaOf(input.chatId)?.userTitle)
 				this.prepare("update chat set title=? where id=?").run(
 					this.sealer.seal(
 						sessionTitleFromText(input.title),
@@ -1432,6 +1435,26 @@ export class ChatStore {
 			),
 			chatId,
 		);
+	}
+
+	/**
+	 * The person's own title for a chat (sealed like every title). It is marked
+	 * so imports and automatic titling never replace it. Null (nothing changes)
+	 * for an empty title or a chat this computer does not hold; else the title kept.
+	 */
+	renameChat(chatId: string, title: unknown): string | null {
+		const next = normalizeChatTitle(title);
+		if (!next) return null;
+		return this.write("rename", true, () => {
+			if (!this.prepare("select 1 as there from chat where id=?").get(chatId))
+				return null;
+			this.prepare("update chat set title=? where id=?").run(
+				this.sealer.seal(next, `chat-title|${chatId}`),
+				chatId,
+			);
+			this.mergeMeta(chatId, { userTitle: true });
+			return next;
+		});
 	}
 
 	/** One chat's row for the page: null when this computer holds no copy. */
