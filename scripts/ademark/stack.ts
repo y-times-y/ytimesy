@@ -52,6 +52,8 @@ const { values } = parseArgs({
 		sweep: { type: "boolean", default: false },
 		// In-process stand-in for the edge's background jobs (a finished helper wakes its lead): the helper-event and peer-message queues, worked here (production: the edge executor via YTIMESY_BACKGROUND_WORKFLOW_URL).
 		wake: { type: "boolean", default: false },
+		// A brand-new account: signed in, legal terms accepted, and nothing else (no project, workspace, chat, GitHub, agent login).
+		"fresh-user": { type: "boolean", default: false },
 		// A second signed-in user (stack.json `cookie2`): for proofs that another user is refused.
 		"second-user": { type: "boolean", default: false },
 		// The oldest desktop app the server supports (YTIMESY_DESKTOP_MIN_VERSION, /api/version): an app below it shows 'Update required'.
@@ -96,6 +98,32 @@ async function seed() {
 	const { recordLegalAcceptance } = await import(
 		"../../src/server/adapters/legal-acceptance"
 	);
+	if (values["fresh-user"]) {
+		const userId = `fresh-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+		await database().query(
+			`insert into auth_user(id,name,email,"emailVerified") values($1,$2,$3,true)`,
+			[userId, "New user", `${userId}@ytimesy-eval.invalid`],
+		);
+		await recordLegalAcceptance(userId, "signup");
+		const freshToken = randomBytes(24).toString("base64url");
+		await database().query(
+			`insert into auth_session(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 day',$2,now(),$3)`,
+			[randomUUID(), freshToken, userId],
+		);
+		const freshSignature = createHmac(
+			"sha256",
+			process.env.BETTER_AUTH_SECRET ?? "",
+		)
+			.update(freshToken)
+			.digest("base64");
+		return {
+			threads: [] as string[],
+			long: "",
+			userId,
+			cookie: encodeURIComponent(`${freshToken}.${freshSignature}`),
+			cookie2: undefined as string | undefined,
+		};
+	}
 	const owner = await seedOwner();
 	const user = await createRehearsalUser(
 		owner,
@@ -173,6 +201,7 @@ async function seed() {
 	return {
 		threads,
 		long,
+		userId: user.userId,
 		cookie: encodeURIComponent(`${token}.${signature}`),
 		cookie2,
 	};
@@ -737,7 +766,7 @@ const limitBefore = {
 };
 process.env.YTIMESY_USER_NEW_CHATS_PER_MINUTE = "1000";
 process.env.YTIMESY_USER_NEW_CHATS_PER_HOUR = "10000";
-const { threads, long, cookie, cookie2 } = await seed();
+const { threads, long, cookie, cookie2, userId } = await seed();
 // The seed's chats took new-chat slots (dozens in one minute and hour): the app under test would
 // meet "Too many new chats" on its first send. Clear the counter of this throwaway database.
 await (await import("../../src/server/adapters/database"))
@@ -846,6 +875,7 @@ await writeFile(
 	JSON.stringify({
 		origin,
 		cookie,
+		userId,
 		...(cookie2 ? { cookie2 } : {}),
 		modelUrl,
 		databaseUrl,
