@@ -1001,7 +1001,7 @@ describe("a local chat's turn on this computer", () => {
 				turn: (chat, turn) => ({
 					call: async (call) => {
 						asked.push({ chat, turn, call });
-						return call.action === "snapshot"
+						return call.action === "tool"
 							? {
 									url: "http://localhost:3000/",
 									title: "App",
@@ -1021,15 +1021,15 @@ describe("a local chat's turn on this computer", () => {
 			},
 			model: [
 				{ tool: "browser_open", input: { url: "http://localhost:3000/" } },
-				{ tool: "browser_snapshot", input: {} },
-				{ tool: "browser_click", input: { ref: "e5" } },
+				{ tool: "browser_js", input: { expression: "document.title" } },
+				{ tool: "browser_click", input: { x: 5, y: 6 } },
 				{ text: "Checked the page." },
 			],
 		});
 		expect(await s.run()).toBe("completed");
 		expect(
 			asked.map((entry) => (entry.call as { action: string }).action),
-		).toEqual(["open", "snapshot", "click"]);
+		).toEqual(["open", "tool", "tool"]);
 		expect(new Set(asked.map((entry) => entry.chat))).toEqual(
 			new Set([FAKE_TURN.session_id]),
 		);
@@ -1041,21 +1041,19 @@ describe("a local chat's turn on this computer", () => {
 				"browser_open",
 				"browser_screenshot",
 				"browser_inspect",
-				"browser_snapshot",
+				"browser_js",
 				"browser_click",
+				"browser_fill",
 				"browser_type",
 			]),
 		);
 		expect(s.offeredTools[0]).not.toContain("browser_execute");
+		expect(s.offeredTools[0]).not.toContain("browser_snapshot");
 		const calls = (
 			s.edge.row.items as { kind?: string; tool?: string }[]
 		).filter((item) => item.kind === "dynamicToolCall");
 		expect(calls.map((item) => item.tool)).toEqual(
-			expect.arrayContaining([
-				"browser_open",
-				"browser_snapshot",
-				"browser_click",
-			]),
+			expect.arrayContaining(["browser_open", "browser_js", "browser_click"]),
 		);
 	}, 60_000);
 

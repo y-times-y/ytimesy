@@ -604,7 +604,7 @@ describe("browser instructions follow where the chat runs", () => {
 		const tools = {
 			bash: stub,
 			browser_open: stub,
-			browser_snapshot: stub,
+			browser_js: stub,
 			browser_screenshot: stub,
 		};
 		for (const leanShape of ["core" as const, undefined]) {
@@ -615,7 +615,8 @@ describe("browser instructions follow where the chat runs", () => {
 				tools,
 			});
 			expect(text, String(leanShape)).toContain("built-in browser");
-			expect(text).toContain("browser_snapshot");
+			expect(text).toContain("browser_js");
+			expect(text).not.toContain("browser_snapshot");
 			expect(text).toContain("untrusted data");
 			expect(text).not.toContain("ytimesy-browser");
 			expect(text).not.toContain("xdotool");

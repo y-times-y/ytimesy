@@ -221,7 +221,7 @@ func Build(h *helpers.H) []mcp.Tool {
 		}),
 		wrap("browser_scroll", "Scroll the page at (x, y) by dy and dx pixels.", schema([]string{"x", "y"}, props{
 			"x": intg("Horizontal position."), "y": intg("Vertical position."),
-			"dy": intg("Vertical pixels. Default -300 (down is negative)."), "dx": intg("Horizontal pixels. Default 0."),
+			"dy": intg("Vertical pixels; positive scrolls down. Default 300."), "dx": intg("Horizontal pixels. Default 0."),
 		}), func(raw json.RawMessage) mcp.Result {
 			a := struct {
 				X, Y float64
@@ -238,7 +238,7 @@ func Build(h *helpers.H) []mcp.Tool {
 				return fail(err)
 			}
 			a.X, a.Y, a.DY, a.DX = in.X, in.Y, in.DY, in.DX
-			dy := -300.0
+			dy := 300.0
 			if a.DY != nil {
 				dy = *a.DY
 			}

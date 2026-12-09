@@ -1324,6 +1324,8 @@ app.on("before-quit", (event) => {
 		}
 	}
 	quitting = true;
+	// Ends every page's helper process and bridge with the app.
+	browser?.closeAll();
 	terminals?.closeAll();
 	local?.stop();
 	void computer?.shutdown();

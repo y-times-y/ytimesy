@@ -2,6 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BrowserCall } from "#/domain/local-browser";
+import { LOCAL_BROWSER_TOOL_NAMES } from "../services/local-browser-tools";
 import {
 	type LocalBrowserMcp,
 	startLocalBrowserMcp,
@@ -19,7 +20,8 @@ async function start(calls: BrowserCall[] = []) {
 			call: async (call) => {
 				calls.push(call);
 				if (call.action === "screenshot") return { base64: "iVBORw0KGgo=" };
-				if (call.action === "page") throw new Error("The user took control.");
+				if (call.action === "tool" && call.tool === "browser_scroll")
+					throw new Error("The user took control.");
 				return { url: "http://localhost:3000/", title: "App" };
 			},
 		},
@@ -58,16 +60,10 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 			await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })
 		).json();
 		const names = list.result.tools.map((tool: { name: string }) => tool.name);
-		expect(names).toEqual(
-			expect.arrayContaining([
-				"browser_open",
-				"browser_snapshot",
-				"browser_click",
-				"browser_type",
-				"browser_screenshot",
-				"browser_inspect",
-			]),
-		);
+		// Exactly the allow-listed tools, under the route's names; nothing else is offered.
+		expect([...names].sort()).toEqual([...LOCAL_BROWSER_TOOL_NAMES].sort());
+		for (const gone of ["browser_snapshot", "browser_cdp", "browser_goto"])
+			expect(names).not.toContain(gone);
 		const open = list.result.tools.find(
 			(tool: { name: string }) => tool.name === "browser_open",
 		);
@@ -112,7 +108,7 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 				jsonrpc: "2.0",
 				id: 5,
 				method: "tools/call",
-				params: { name: "browser_page", arguments: { do: "scroll" } },
+				params: { name: "browser_scroll", arguments: { x: 1, y: 1 } },
 			})
 		).json();
 		expect(refused.result.isError).toBe(true);

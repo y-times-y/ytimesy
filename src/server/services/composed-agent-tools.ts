@@ -42,8 +42,11 @@ const writes = new Set([
 	"browser_execute",
 	"browser_click",
 	"browser_type",
-	"browser_key",
-	"browser_page",
+	"browser_fill",
+	"browser_press",
+	"browser_dispatch_key",
+	"browser_scroll",
+	"browser_js",
 ]);
 const stepId = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/);
 const reference = z

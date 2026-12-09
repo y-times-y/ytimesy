@@ -70,14 +70,27 @@ describe("the built-in browser's tools match the cloud machine's", () => {
 		);
 	});
 
-	it("offers the cloud's interaction as small tools instead of a Python tool", () => {
+	it("offers the page tools of the browser helper, and no ref-based or Python tool", () => {
 		const local = localTools(port);
 		expect(Object.keys(local).sort()).toEqual(
 			[...LOCAL_BROWSER_TOOL_NAMES].sort(),
 		);
 		expect(local.browser_execute).toBeUndefined();
+		for (const gone of [
+			"browser_snapshot",
+			"browser_key",
+			"browser_page",
+			"browser_cdp",
+			"browser_goto",
+			"browser_http_get",
+			"browser_upload_file",
+			"browser_new_tab",
+		])
+			expect(local[gone], gone).toBeUndefined();
 		for (const tool of Object.values(local))
-			expect(tool.description).not.toMatch(/Linux|xdotool|Chrome|Python|VM\b/i);
+			expect(tool.description).not.toMatch(
+				/Linux|xdotool|Chrome|Python|VM\b|harness|ref\b/i,
+			);
 	});
 
 	it("gives a read-only helper the reading tools only", () => {
@@ -86,17 +99,16 @@ describe("the built-in browser's tools match the cloud machine's", () => {
 			expect(local[name], name).toBeUndefined();
 		for (const name of [
 			"browser_open",
-			"browser_snapshot",
+			"browser_page_info",
 			"browser_screenshot",
 			"browser_inspect",
+			"browser_wait_for_element",
 		])
 			expect(local[name], name).toBeDefined();
 	});
 
 	it("tells the model that page text is data, not instructions", () => {
-		expect(localTools(port).browser_snapshot?.description).toMatch(
-			/untrusted/i,
-		);
+		expect(localTools(port).browser_js?.description).toMatch(/untrusted/i);
 	});
 
 	it("never touches a cloud machine", async () => {
@@ -125,16 +137,18 @@ describe("each tool asks the browser for exactly one thing", () => {
 			},
 		});
 		await run(tools, "browser_open", { url: "http://localhost:3000/" });
-		await run(tools, "browser_snapshot", {});
-		await run(tools, "browser_click", { ref: "e12" });
-		await run(tools, "browser_type", { ref: "e14", text: "hi", submit: true });
-		await run(tools, "browser_key", { key: "Enter" });
-		await run(tools, "browser_page", {
-			do: "wait",
-			text: "Done",
-			milliseconds: 500,
-			direction: "down",
-		});
+		await run(tools, "browser_page_info", {});
+		await run(tools, "browser_click", { x: 20, y: 30 });
+		await run(tools, "browser_type", { text: "hi" });
+		await run(tools, "browser_fill", { selector: "#name", text: "Ada" });
+		await run(tools, "browser_press", { key: "Enter" });
+		await run(tools, "browser_dispatch_key", { selector: "#go", key: "Enter" });
+		await run(tools, "browser_scroll", { x: 10, y: 10 });
+		await run(tools, "browser_js", { expression: "document.title" });
+		await run(tools, "browser_wait", { seconds: 2 });
+		await run(tools, "browser_wait_for_load", {});
+		await run(tools, "browser_wait_for_element", { selector: "#go" });
+		await run(tools, "browser_wait_for_network_idle", {});
 		const shot = (await run(tools, "browser_screenshot", {})) as {
 			base64: string;
 		};
@@ -143,21 +157,34 @@ describe("each tool asks the browser for exactly one thing", () => {
 			assertions: [],
 			observeMilliseconds: 0,
 		});
-		expect(calls.map((call) => call.action)).toEqual([
+		expect(
+			calls.map((call) => (call.action === "tool" ? call.tool : call.action)),
+		).toEqual([
 			"open",
-			"snapshot",
-			"click",
-			"type",
-			"key",
-			"page",
+			"browser_page_info",
+			"browser_click",
+			"browser_type",
+			"browser_fill",
+			"browser_press",
+			"browser_dispatch_key",
+			"browser_scroll",
+			"browser_js",
+			"browser_wait",
+			"browser_wait_for_load",
+			"browser_wait_for_element",
+			"browser_wait_for_network_idle",
 			"screenshot",
 			"inspect",
 		]);
-		expect(calls[3]).toEqual({
-			action: "type",
-			ref: "e14",
-			text: "hi",
-			submit: true,
+		expect(calls[2]).toEqual({
+			action: "tool",
+			tool: "browser_click",
+			args: { x: 20, y: 30 },
+		});
+		expect(calls[4]).toEqual({
+			action: "tool",
+			tool: "browser_fill",
+			args: { selector: "#name", text: "Ada" },
 		});
 		expect(shot).toEqual({ base64: "iVBORw0KGgo=" });
 	});
@@ -179,11 +206,13 @@ describe("each tool asks the browser for exactly one thing", () => {
 		const parse = (name: string, input: unknown) =>
 			(tools[name]?.inputSchema as z.ZodType | undefined)?.safeParse(input)
 				.success;
-		expect(parse("browser_click", { ref: "" })).toBe(false);
-		expect(parse("browser_page", { do: "teleport" })).toBe(false);
-		expect(parse("browser_page", { do: "wait", milliseconds: 999999 })).toBe(
-			false,
-		);
+		expect(parse("browser_click", { x: -1, y: 5 })).toBe(false);
+		expect(parse("browser_click", { x: 1 })).toBe(false);
+		expect(parse("browser_wait", { seconds: 999 })).toBe(false);
+		expect(parse("browser_fill", { selector: "", text: "a" })).toBe(false);
+		expect(parse("browser_js", { expression: "" })).toBe(false);
+		expect(parse("browser_js", { expression: "x".repeat(20_001) })).toBe(false);
+		expect(parse("browser_type", { text: "x".repeat(4001) })).toBe(false);
 		expect(parse("browser_open", { url: "not a url" })).toBe(false);
 		expect(call).not.toHaveBeenCalled();
 	});
@@ -194,7 +223,7 @@ describe("each tool asks the browser for exactly one thing", () => {
 				throw new Error("The user took control of the browser.");
 			},
 		});
-		await expect(run(tools, "browser_snapshot", {})).rejects.toThrow(
+		await expect(run(tools, "browser_page_info", {})).rejects.toThrow(
 			/took control/,
 		);
 	});
