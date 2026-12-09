@@ -733,6 +733,11 @@ const limitBefore = {
 process.env.YTIMESY_USER_NEW_CHATS_PER_MINUTE = "1000";
 process.env.YTIMESY_USER_NEW_CHATS_PER_HOUR = "10000";
 const { threads, long, cookie, cookie2 } = await seed();
+// The seed's chats took new-chat slots (dozens in one minute and hour): the app under test would
+// meet "Too many new chats" on its first send. Clear the counter of this throwaway database.
+await (await import("../../src/server/adapters/database"))
+	.database()
+	.query("delete from chat_creation_rate");
 for (const [name, value] of [
 	["YTIMESY_USER_NEW_CHATS_PER_MINUTE", limitBefore.minute],
 	["YTIMESY_USER_NEW_CHATS_PER_HOUR", limitBefore.hour],
