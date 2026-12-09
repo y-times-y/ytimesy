@@ -21,6 +21,13 @@ import { localBrowserTools } from "../services/local-browser-tools";
 
 const PROTOCOL_VERSION = "2025-06-18";
 const MAX_BODY = 256 * 1024;
+/** No tool call may leave the CLI waiting longer than this: the layers below answer sooner, this is the backstop. */
+const CALL_TIMEOUT_MS = 90_000;
+
+const errorResult = (text: string) => ({
+	content: [{ type: "text", text }],
+	isError: true,
+});
 
 type JsonRpc = { id?: unknown; method?: string; params?: unknown };
 
@@ -157,8 +164,11 @@ export async function startLocalBrowserMcp(input: {
 	signal?: AbortSignal;
 	/** Where the config file goes (default: the OS temp folder). */
 	directory?: string;
+	/** How long a tool call may stay unanswered before it fails (default 90 s). */
+	callTimeoutMs?: number;
 }): Promise<LocalBrowserMcp> {
 	return startLoopbackMcp({
+		...(input.callTimeoutMs ? { callTimeoutMs: input.callTimeoutMs } : {}),
 		tools: {
 			...(input.browser
 				? localBrowserTools({
@@ -186,8 +196,11 @@ export async function startLoopbackMcp(input: {
 	filePrefix: string;
 	directory?: string;
 	onCall?: (call: LoopbackToolCall) => void;
+	callTimeoutMs?: number;
 }): Promise<LocalBrowserMcp> {
 	const token = randomBytes(24).toString("base64url");
+	/** Calls in flight, by request id: each can be answered early (timeout, cancel, end of turn). */
+	const pending = new Map<unknown, (result: unknown) => void>();
 	const tools = input.tools;
 	const authorized = (request: http.IncomingMessage) => {
 		const host = (request.headers.host ?? "").replace(/:\d+$/, "");
@@ -228,8 +241,16 @@ export async function startLoopbackMcp(input: {
 			}
 			const answer = (result: unknown) =>
 				reply(200, { jsonrpc: "2.0", id: message.id, result });
-			// Notifications have no id and no answer.
-			if (message.id === undefined) return reply(202);
+			// Notifications have no id and no answer; a cancelled request is answered, not left open.
+			if (message.id === undefined) {
+				if (message.method === "notifications/cancelled") {
+					const requestId = (
+						message.params as { requestId?: unknown } | undefined
+					)?.requestId;
+					pending.get(requestId)?.(errorResult("The call was cancelled."));
+				}
+				return reply(202);
+			}
 			if (message.method === "initialize")
 				return answer({
 					protocolVersion: PROTOCOL_VERSION,
@@ -244,12 +265,32 @@ export async function startLoopbackMcp(input: {
 					name?: unknown;
 					arguments?: unknown;
 				};
+				let settled = false;
+				const finish = (result: unknown) => {
+					if (settled) return;
+					settled = true;
+					clearTimeout(timer);
+					pending.delete(message.id);
+					answer(result);
+				};
+				const timer = setTimeout(
+					() => finish(errorResult("The browser took too long to answer.")),
+					input.callTimeoutMs ?? CALL_TIMEOUT_MS,
+				);
+				timer.unref?.();
+				pending.set(message.id, finish);
+				// The CLI went away: nothing is left to answer.
+				response.on("close", () => {
+					settled = true;
+					clearTimeout(timer);
+					pending.delete(message.id);
+				});
 				void callTool(
 					tools,
 					String(params.name),
 					params.arguments,
 					input.onCall,
-				).then(answer);
+				).then(finish);
 				return;
 			}
 			reply(200, {
@@ -288,6 +329,9 @@ export async function startLoopbackMcp(input: {
 		),
 		close: () =>
 			new Promise<void>((resolve) => {
+				// Calls still waiting end with the turn: answered, never left open.
+				for (const finish of [...pending.values()])
+					finish(errorResult("This turn is over."));
 				fs.rmSync(configFile, { force: true });
 				server.closeAllConnections();
 				server.close(() => resolve());

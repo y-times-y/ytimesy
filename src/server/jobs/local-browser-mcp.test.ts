@@ -14,11 +14,19 @@ afterEach(async () => {
 	running = undefined;
 });
 
-async function start(calls: BrowserCall[] = []) {
+async function start(
+	calls: BrowserCall[] = [],
+	options: {
+		callTimeoutMs?: number;
+		hang?: (call: BrowserCall) => boolean;
+	} = {},
+) {
 	running = await startLocalBrowserMcp({
+		...(options.callTimeoutMs ? { callTimeoutMs: options.callTimeoutMs } : {}),
 		browser: {
 			call: async (call) => {
 				calls.push(call);
+				if (options.hang?.(call)) return new Promise(() => undefined);
 				if (call.action === "screenshot") return { base64: "iVBORw0KGgo=" };
 				if (call.action === "tool" && call.tool === "browser_scroll")
 					throw new Error("The user took control.");
@@ -183,5 +191,81 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 				body: "{}",
 			}),
 		).rejects.toThrow();
+	});
+
+	it("answers a call that never settles with a plain tool error, quickly", async () => {
+		const { rpc } = await start([], {
+			callTimeoutMs: 80,
+			hang: (call) => call.action === "open",
+		});
+		const started = Date.now();
+		const answer = await (
+			await rpc({
+				jsonrpc: "2.0",
+				id: 20,
+				method: "tools/call",
+				params: {
+					name: "browser_open",
+					arguments: { url: "http://localhost:3000/" },
+				},
+			})
+		).json();
+		expect(Date.now() - started).toBeLessThan(2000);
+		expect(answer.result.isError).toBe(true);
+		expect(answer.result.content[0].text).toMatch(/too long/);
+	});
+
+	it("answers a cancelled call and one still pending when the turn ends", async () => {
+		const { rpc } = await start([], { hang: () => true });
+		const call = (id: number) =>
+			rpc({
+				jsonrpc: "2.0",
+				id,
+				method: "tools/call",
+				params: {
+					name: "browser_open",
+					arguments: { url: "http://localhost:3000/" },
+				},
+			}).then((response) => response.json());
+		const cancelled = call(21);
+		const ended = call(22);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		await rpc({
+			jsonrpc: "2.0",
+			method: "notifications/cancelled",
+			params: { requestId: 21 },
+		});
+		const first = await cancelled;
+		expect(first.result.isError).toBe(true);
+		expect(first.result.content[0].text).toMatch(/cancelled/);
+		await running?.close();
+		running = undefined;
+		const second = await ended.catch(() => null);
+		// Closed with the turn: answered as an error or the connection ended; never left open.
+		if (second) expect(second.result.isError).toBe(true);
+	});
+
+	it("keeps serving after a call timed out", async () => {
+		let first = true;
+		const { rpc } = await start([], {
+			callTimeoutMs: 60,
+			hang: () => {
+				const hang = first;
+				first = false;
+				return hang;
+			},
+		});
+		const open = (id: number) =>
+			rpc({
+				jsonrpc: "2.0",
+				id,
+				method: "tools/call",
+				params: {
+					name: "browser_open",
+					arguments: { url: "http://localhost:3000/" },
+				},
+			}).then((response) => response.json());
+		expect((await open(30)).result.isError).toBe(true);
+		expect((await open(31)).result.isError).toBeUndefined();
 	});
 });

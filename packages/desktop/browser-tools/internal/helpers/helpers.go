@@ -433,7 +433,13 @@ func (h *H) CaptureScreenshot(path string, full bool, maxDim int) (string, error
 	if full {
 		timeout = fullScreenshotTimeout
 	}
-	r, err := h.cdpTimeout("Page.captureScreenshot", M{"format": "png", "captureBeyondViewport": full}, "", timeout)
+	params := M{"format": "png", "captureBeyondViewport": full}
+	// The picture is in page (CSS) pixels at scale 1, so a position read off it is the position
+	// browser_click takes. Without a clip a 2x display gives a picture twice as wide as the page.
+	if clip := h.captureClip(full); clip != nil {
+		params["clip"] = clip
+	}
+	r, err := h.cdpTimeout("Page.captureScreenshot", params, "", timeout)
 	if err != nil {
 		if strings.Contains(err.Error(), "timed out") {
 			return "", fmt.Errorf("Page.captureScreenshot timed out after %gs", timeout.Seconds())
@@ -450,6 +456,44 @@ func (h *H) CaptureScreenshot(path string, full bool, maxDim int) (string, error
 		}
 	}
 	return path, os.WriteFile(path, raw, 0o644)
+}
+
+// captureClip is the capture area in CSS pixels, scaled so the picture is one pixel per CSS pixel
+// (a clip is cut in CSS pixels, but the picture comes out in device pixels: on a 2x display scale 0.5
+// gives the page's own size). Nil when the page cannot say.
+func (h *H) captureClip(full bool) M {
+	m, err := h.cdpTimeout("Page.getLayoutMetrics", M{}, "", callTimeout)
+	if err != nil {
+		return nil
+	}
+	num := func(v M, key string) (float64, bool) {
+		f, ok := v[key].(float64)
+		return f, ok
+	}
+	vv, _ := m["cssVisualViewport"].(M)
+	cw, okW := num(vv, "clientWidth")
+	ch, okH := num(vv, "clientHeight")
+	if !okW || !okH || cw <= 0 || ch <= 0 {
+		return nil
+	}
+	scale := 1.0
+	if dev, _ := m["visualViewport"].(M); dev != nil {
+		if dw, ok := num(dev, "clientWidth"); ok && dw > cw {
+			scale = cw / dw
+		}
+	}
+	if full {
+		content, _ := m["cssContentSize"].(M)
+		w, okW := num(content, "width")
+		hh, okH := num(content, "height")
+		if !okW || !okH || w <= 0 || hh <= 0 {
+			return nil
+		}
+		return M{"x": 0, "y": 0, "width": w, "height": hh, "scale": scale}
+	}
+	x, _ := num(vv, "pageX")
+	y, _ := num(vv, "pageY")
+	return M{"x": x, "y": y, "width": cw, "height": ch, "scale": scale}
 }
 
 func downscale(raw []byte, maxDim int) ([]byte, error) {

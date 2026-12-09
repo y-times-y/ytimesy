@@ -7,6 +7,7 @@
  * run by the app's own pages, and the view never gets a preload.
  */
 import dns from "node:dns/promises";
+import fs from "node:fs";
 import {
 	BrowserWindow,
 	dialog,
@@ -79,6 +80,22 @@ const MAX_ADDRESS = 2048;
 const IDLE_CLOSE_MS = 10 * 60_000;
 /** A page's size before (or without) a panel to show it. */
 const DETACHED_SIZE = { width: 1100, height: 760 } as const;
+
+/** Debug only: appends each browser call to a file (bounded), when YTIMESY_DEBUG_BROWSER names one. */
+function debugTrace(file: string | undefined) {
+	if (!file) return undefined;
+	let bytes = 0;
+	return (entry: Record<string, unknown>) => {
+		const line = `${JSON.stringify(entry)}\n`;
+		bytes += line.length;
+		if (bytes > 2_000_000) return;
+		try {
+			fs.appendFileSync(file, line);
+		} catch {
+			// Not written: debugging only.
+		}
+	};
+}
 
 export function createBrowserController(deps: {
 	appOrigin: string;
@@ -214,14 +231,24 @@ export function createBrowserController(deps: {
 				},
 			});
 			try {
-				return await startPageTools({ binary, bridge });
+				return await startPageTools({
+					binary,
+					bridge,
+					...(process.env.YTIMESY_DEBUG_BROWSER
+						? { debugLog: process.env.YTIMESY_DEBUG_BROWSER }
+						: {}),
+				});
 			} catch (error) {
 				await bridge.close().catch(() => undefined);
 				throw error;
 			}
 		},
 	};
-	service = createBrowserService(host, approvedHosts);
+	service = createBrowserService(
+		host,
+		approvedHosts,
+		debugTrace(process.env.YTIMESY_DEBUG_BROWSER),
+	);
 
 	/** A main-frame move the page asked for (a link, a redirect, a script): checked, then loaded here. */
 	async function checkedLoad(entry: Entry, url: string) {

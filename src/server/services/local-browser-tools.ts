@@ -185,7 +185,7 @@ export function localBrowserTools(input: {
 	if (input.readOnly) return tools;
 	tools.browser_click = tool({
 		description:
-			"Click at page coordinates (x, y), read from a screenshot or found with browser_js. The user sees the page and may take over.",
+			"Click at page coordinates (x, y), read from a screenshot (its pixels are page pixels) or found with browser_js. The user sees the page and may take over.",
 		inputSchema: browserClickInput,
 		execute: (args, options) =>
 			once(options.toolCallId, () => page("browser_click", args)),

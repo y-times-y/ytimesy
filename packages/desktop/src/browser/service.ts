@@ -71,6 +71,8 @@ type Chat = {
 	/** This turn's helper, once a call needed it. */
 	tools: PageTools | null;
 	starting: Promise<PageTools> | null;
+	/** Helpers started in this turn (a helper that keeps stopping ends the browser for the turn). */
+	starts: number;
 	/** Calls run one at a time per chat. */
 	queue: Promise<unknown>;
 	/** The last time the agent or the panel used the page (epoch ms). */
@@ -105,6 +107,76 @@ function pngSize(base64: string) {
 		: { width: 0, height: 0 };
 }
 
+/** What page a result is about: the address (no query string) and the title. */
+function pageOf(page: PageSurface) {
+	return { url: redactedUrl(page.url()), title: page.title().slice(0, 300) };
+}
+
+/** A tool's result with the page it acted on, so a model cannot believe a stale page. */
+function withPage(value: unknown, page: PageSurface) {
+	const info = pageOf(page);
+	if (value && typeof value === "object" && !Array.isArray(value))
+		return { ...(value as Record<string, unknown>), page: info };
+	return { result: value, page: info };
+}
+
+const WAIT_TOOLS: Readonly<Record<string, number>> = {
+	browser_wait: 1,
+	browser_wait_for_load: 15,
+	browser_wait_for_element: 10,
+	browser_wait_for_network_idle: 10,
+};
+
+/** How long a call may take: its own length (waits) plus a margin, never less than the default. */
+export function callTimeoutMs(call: BrowserCall): number {
+	if (call.action === "open" || call.action === "screenshot")
+		return BROWSER_LIMITS.openTimeoutMs;
+	if (call.action === "tool") {
+		const fallback = WAIT_TOOLS[call.tool];
+		if (fallback !== undefined) {
+			const args = call.args as { seconds?: unknown; timeout?: unknown };
+			const asked = Number(
+				call.tool === "browser_wait" ? args.seconds : args.timeout,
+			);
+			const seconds =
+				Number.isFinite(asked) && asked >= 0 ? Math.min(asked, 25) : fallback;
+			return seconds * 1000 + BROWSER_LIMITS.waitMarginMs;
+		}
+	}
+	return BROWSER_LIMITS.callTimeoutMs;
+}
+
+class BrowserTimeout extends Error {}
+
+/** Loads an address in the page and returns only once it is there, or says why not. */
+async function openPage(page: PageSurface, url: string, signal: AbortSignal) {
+	const loading = page.load(url);
+	loading.catch(() => undefined);
+	let timer: NodeJS.Timeout | undefined;
+	const slow = new Promise<"slow">((resolve) => {
+		timer = setTimeout(() => resolve("slow"), BROWSER_LIMITS.openLoadMs);
+	});
+	let outcome: "loaded" | "slow";
+	try {
+		outcome = await Promise.race([loading.then(() => "loaded" as const), slow]);
+	} finally {
+		clearTimeout(timer);
+	}
+	signal.throwIfAborted();
+	if (outcome === "slow") page.stopLoading?.();
+	const at = page.url();
+	if (!at || at === "about:blank")
+		throw new Error(
+			outcome === "slow"
+				? `The page did not open: ${redactedUrl(url)} sent nothing in ${Math.round(BROWSER_LIMITS.openLoadMs / 1000)} seconds.`
+				: "The page did not open: it is still blank. Check the address.",
+		);
+	return {
+		...pageOf(page),
+		status: outcome === "loaded" ? "loaded" : "stopped while loading",
+	};
+}
+
 function fail(error: string): BrowserAnswer {
 	return { ok: false, error };
 }
@@ -113,6 +185,8 @@ export function createBrowserService(
 	host: BrowserHost,
 	/** Private hosts the user said yes to, until the app quits (shared with the request filter). */
 	approved: Set<string> = new Set(),
+	/** Debug only (YTIMESY_DEBUG_BROWSER): hears each call and what it answered, never page content beyond a short excerpt. */
+	trace?: (entry: Record<string, unknown>) => void,
 ) {
 	const chats = new Map<string, Chat>();
 
@@ -128,6 +202,7 @@ export function createBrowserService(
 				abort: null,
 				tools: null,
 				starting: null,
+				starts: 0,
 				queue: Promise.resolve(),
 				lastUsed: Date.now(),
 			};
@@ -189,21 +264,33 @@ export function createBrowserService(
 		return { ok: true, url: first.url };
 	}
 
-	/** This turn's helper: started by the first call that needs it. */
+	/** This turn's helper: started by the first call that needs it, replaced when it is gone. */
 	async function toolsOf(chatId: string, state: Chat): Promise<PageTools> {
 		if (state.tools) return state.tools;
 		if (!host.startTools)
 			throw new Error("The browser tools are not part of this build.");
-		state.starting ??= host.startTools(chatId).finally(() => {
-			state.starting = null;
-		});
+		if (!state.starting) {
+			if (state.starts >= BROWSER_LIMITS.helperStartsPerTurn)
+				throw new Error(
+					"The browser tools stopped too many times in this turn. Continue without the browser, or ask the user.",
+				);
+			state.starts++;
+			state.starting = host.startTools(chatId).finally(() => {
+				state.starting = null;
+			});
+		}
 		const tools = await state.starting;
 		// Stopped, taken over, or the turn ended while it started: it is not wanted.
 		if (state.userControl || state.turnId === null || state.page === null) {
 			await tools.close();
 			throw new Error("The browser is no longer available to this turn.");
 		}
+		if (state.tools && state.tools !== tools) return state.tools;
 		state.tools = tools;
+		// A helper that ends by itself is dropped: the next call starts a new one.
+		tools.onExit(() => {
+			if (state.tools === tools) state.tools = null;
+		});
 		return tools;
 	}
 
@@ -226,14 +313,9 @@ export function createBrowserService(
 			case "open": {
 				const target = await allowedAddress(call.url);
 				if (!target.ok) throw new Error(target.error);
-				const tools = await toolsOf(chatId, state);
-				await tools.call("browser_goto", { url: target.url }, signal);
-				await tools.call("browser_wait_for_load", { timeout: 8 }, signal);
-				return {
-					url: redactedUrl(page.url()),
-					title: page.title().slice(0, 300),
-					status: "loaded",
-				};
+				// The helper (and its bridge) is up before the page loads, so the next call can drive it.
+				await toolsOf(chatId, state);
+				return openPage(page, target.url, signal);
 			}
 			case "screenshot": {
 				const tools = await toolsOf(chatId, state);
@@ -258,8 +340,13 @@ export function createBrowserService(
 				)
 					throw new Error("Unknown browser request.");
 				const tools = await toolsOf(chatId, state);
-				const answer = await tools.call(call.tool, { ...call.args }, signal);
-				return parsedText(answer.text);
+				const answer = await tools.call(
+					call.tool,
+					{ ...call.args },
+					signal,
+					callTimeoutMs(call) - 1000,
+				);
+				return withPage(parsedText(answer.text), page);
 			}
 			case "inspect":
 				return inspect(page, call);
@@ -302,13 +389,39 @@ export function createBrowserService(
 		const abort = new AbortController();
 		state.abort = abort;
 		let timer: NodeJS.Timeout | undefined;
+		const startedAt = Date.now();
+		const traced = (answer: BrowserAnswer): BrowserAnswer => {
+			trace?.({
+				at: new Date().toISOString(),
+				chat: chatId.slice(0, 8),
+				turn: turnId.slice(0, 8),
+				call:
+					call.action === "tool"
+						? `${call.tool} ${JSON.stringify(call.args).slice(0, 160)}`
+						: call.action === "open"
+							? `open ${redactedUrl(call.url)}`
+							: call.action,
+				ms: Date.now() - startedAt,
+				ok: answer.ok,
+				answer: answer.ok
+					? JSON.stringify(answer.result, (key, value) =>
+							key === "base64" ? "[image]" : value,
+						)?.slice(0, 300)
+					: answer.error,
+				pageAfter: state.page ? redactedUrl(state.page.url()) : null,
+			});
+			return answer;
+		};
 		try {
 			const result = await Promise.race([
 				run(chatId, state, state.page, call, abort.signal),
 				new Promise<never>((_, reject) => {
 					timer = setTimeout(
-						() => reject(new Error("The browser took too long to answer.")),
-						BROWSER_LIMITS.callTimeoutMs,
+						() =>
+							reject(
+								new BrowserTimeout("The browser took too long to answer."),
+							),
+						callTimeoutMs(call),
 					);
 					abort.signal.addEventListener("abort", () =>
 						reject(
@@ -317,12 +430,20 @@ export function createBrowserService(
 					);
 				}),
 			]);
-			return { ok: true, result };
+			return traced({ ok: true, result });
 		} catch (error) {
-			return fail(
-				error instanceof Error
-					? error.message.slice(0, 600)
-					: "The browser failed.",
+			if (error instanceof BrowserTimeout) {
+				// A helper that did not answer is not trusted again: the next call starts a new one.
+				abort.abort();
+				state.page?.stopLoading?.();
+				closeTools(state);
+			}
+			return traced(
+				fail(
+					error instanceof Error
+						? error.message.slice(0, 600)
+						: "The browser failed.",
+				),
 			);
 		} finally {
 			clearTimeout(timer);
@@ -342,6 +463,7 @@ export function createBrowserService(
 			const state = chat(chatId);
 			if (state.turnId !== turnId) closeTools(state);
 			state.turnId = turnId;
+			state.starts = 0;
 			state.calls = 0;
 			state.actions = 0;
 			publish(chatId);

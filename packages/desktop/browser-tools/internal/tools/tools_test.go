@@ -31,6 +31,8 @@ type fakeBrowser struct {
 	mu          sync.Mutex
 	methods     []string
 	focusedType string
+	// captureParams is the last Page.captureScreenshot request's params.
+	captureParams map[string]any
 }
 
 func (f *fakeBrowser) handler(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +71,17 @@ func (f *fakeBrowser) handler(w http.ResponseWriter, r *http.Request) {
 				value = "complete"
 			}
 			result = map[string]any{"result": map[string]any{"type": "string", "value": value}}
+		case "Page.getLayoutMetrics":
+			// A 2x display: the device viewport is twice the CSS one.
+			result = map[string]any{
+				"cssVisualViewport": map[string]any{"pageX": 0, "pageY": 40, "clientWidth": 824, "clientHeight": 750},
+				"visualViewport":    map[string]any{"clientWidth": 1648, "clientHeight": 1500},
+				"cssContentSize":    map[string]any{"width": 824, "height": 2000},
+			}
 		case "Page.captureScreenshot":
+			f.mu.Lock()
+			f.captureParams = req.Params
+			f.mu.Unlock()
 			result = map[string]any{"data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="}
 		}
 		b, _ := json.Marshal(map[string]any{"id": req.ID, "result": result})
@@ -146,6 +158,30 @@ func TestGotoPageInfoAndJS(t *testing.T) {
 	}
 	if r := call(t, list, "browser_js", `{"expression":""}`); !r.IsError {
 		t.Fatal("empty script must fail")
+	}
+}
+
+// A screenshot is in page (CSS) pixels, so the coordinates a model reads off it are the ones browser_click takes.
+func TestScreenshotIsInPageCoordinates(t *testing.T) {
+	f := &fakeBrowser{}
+	list := start(t, f)
+	if r := call(t, list, "browser_screenshot", `{}`); r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	f.mu.Lock()
+	clip, _ := f.captureParams["clip"].(map[string]any)
+	f.mu.Unlock()
+	if clip == nil || clip["scale"] != float64(0.5) || clip["width"] != float64(824) || clip["height"] != float64(750) || clip["y"] != float64(40) {
+		t.Fatalf("the capture must be the CSS viewport at 1/devicePixelRatio: %+v", clip)
+	}
+	if r := call(t, list, "browser_screenshot", `{"full":true}`); r.IsError {
+		t.Fatalf("%+v", r)
+	}
+	f.mu.Lock()
+	clip, _ = f.captureParams["clip"].(map[string]any)
+	f.mu.Unlock()
+	if clip == nil || clip["scale"] != float64(0.5) || clip["height"] != float64(2000) || clip["y"] != float64(0) {
+		t.Fatalf("a full capture is the whole content at 1/devicePixelRatio: %+v", clip)
 	}
 }
 

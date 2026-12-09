@@ -57,7 +57,10 @@ export type PageTools = {
 		name: string,
 		args: Record<string, unknown>,
 		signal?: AbortSignal,
+		timeoutMs?: number,
 	): Promise<PageToolAnswer>;
+	/** Runs once when the helper process is gone (ended by itself, killed, or closed): its calls in flight have already failed. */
+	onExit(callback: () => void): void;
 	/** Ends the helper process and closes the bridge. Safe to call twice. */
 	close(): Promise<void>;
 };
@@ -75,6 +78,8 @@ export async function startPageTools(input: {
 	bridge: SessionBridge;
 	/** Where the private folder goes (default: the OS temp folder). */
 	tmp?: string;
+	/** Debug only: a file the helper's own log is appended to when it ends. */
+	debugLog?: string;
 	/** A test replaces the process start. */
 	spawnProcess?: typeof spawn;
 }): Promise<PageTools> {
@@ -88,6 +93,21 @@ export async function startPageTools(input: {
 	let onClose: () => void = () => undefined;
 	const exitWaiters: (() => void)[] = [];
 	const cleanup = async () => {
+		// Debug only (YTIMESY_DEBUG_BROWSER): the helper's own log goes into the trace before its folder is removed.
+		const traceFile = input.debugLog;
+		if (traceFile) {
+			try {
+				const log = fs
+					.readFileSync(path.join(home, "t", "daemon.log"), "utf8")
+					.slice(-4000);
+				fs.appendFileSync(
+					traceFile,
+					`${JSON.stringify({ helperLog: log, stderr: stderr.slice(-1000) })}\n`,
+				);
+			} catch {
+				// No log written.
+			}
+		}
 		try {
 			await input.bridge.close();
 		} catch {
@@ -130,10 +150,12 @@ export async function startPageTools(input: {
 			),
 		);
 	});
+	const exitCallbacks: (() => void)[] = [];
 	child.once("exit", () => {
 		exited = true;
 		onClose();
 		for (const waiter of exitWaiters) waiter();
+		for (const callback of exitCallbacks.splice(0)) callback();
 	});
 	const transport: LineTransport = {
 		send: (line) => {
@@ -177,12 +199,16 @@ export async function startPageTools(input: {
 				);
 	}
 	return {
-		async call(name, args, signal) {
+		onExit(callback) {
+			if (exited) callback();
+			else exitCallbacks.push(callback);
+		},
+		async call(name, args, signal, timeoutMs) {
 			if (closed || exited)
 				throw new Error("The browser tools stopped. Try again.");
 			const result = await client.callTool(name, args, {
 				...(signal ? { signal } : {}),
-				timeoutMs: 40_000,
+				timeoutMs: timeoutMs ?? 40_000,
 			});
 			const parts = result.content;
 			return {

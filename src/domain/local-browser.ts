@@ -76,8 +76,15 @@ export const BROWSER_LIMITS = {
 	callsPerTurn: 400,
 	/** Most page-changing calls (open, click, type, key, page) in one turn. */
 	actionsPerTurn: 200,
-	/** One call may take this long before it fails. */
+	/** One call may take this long before it fails (waits add their own length). */
 	callTimeoutMs: 30_000,
+	/** Opening a page: how long it may load before it is stopped, and the whole call's limit. */
+	openLoadMs: 25_000,
+	openTimeoutMs: 45_000,
+	/** Slack added to a wait tool's own length. */
+	waitMarginMs: 10_000,
+	/** Helpers the app starts for one turn (a helper that keeps stopping ends the browser for the turn). */
+	helperStartsPerTurn: 4,
 	/** A screenshot's longest side and encoded size. */
 	screenshotSide: 1280,
 	screenshotBytes: 1_500_000,

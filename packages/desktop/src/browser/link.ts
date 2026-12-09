@@ -67,7 +67,7 @@ export function workerBrowserLink(channel: {
 						const timer = setTimeout(() => {
 							pending.delete(id);
 							reject(new Error("The browser took too long to answer."));
-						}, channel.timeoutMs ?? 45_000);
+						}, channel.timeoutMs ?? 75_000);
 						timer.unref?.();
 						const done = () => {
 							clearTimeout(timer);

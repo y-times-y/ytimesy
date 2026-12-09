@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { BROWSER_LIMITS } from "../../../../src/domain/local-browser.ts";
 import { handleWorkerBrowserMessage, workerBrowserLink } from "./link.ts";
 import type { PageEvent, PageSurface } from "./page.ts";
@@ -17,6 +17,8 @@ function fakePage(start = "about:blank") {
 		sent: Sent[];
 		destroyed: boolean;
 		stopped: number;
+		setUrl: (url: string) => void;
+		loadHandler: ((url: string) => Promise<void>) | undefined;
 		emit: (event: PageEvent) => void;
 	} = {
 		sent,
@@ -27,9 +29,14 @@ function fakePage(start = "about:blank") {
 		},
 		url: () => current,
 		title: () => "Fake page",
-		load: async (url) => {
+		setUrl: (url: string) => {
 			current = url;
 		},
+		load: async (url) => {
+			if (page.loadHandler) return page.loadHandler(url);
+			current = url;
+		},
+		loadHandler: undefined,
 		observe: (listener) => {
 			listeners.add(listener);
 			return () => listeners.delete(listener);
@@ -68,9 +75,14 @@ function fakePage(start = "about:blank") {
 
 /** A fake helper for one chat: records every call it is asked to make. */
 function fakeTools(page: () => PageSurface | undefined) {
+	const pendingRejects: ((error: Error) => void)[] = [];
+	const exitCallbacks: (() => void)[] = [];
 	const tools: PageTools & {
 		calls: { name: string; args: Record<string, unknown> }[];
 		closed: number;
+		exit: () => void;
+		exited: boolean;
+		timeouts: (number | undefined)[];
 		handler: (
 			name: string,
 			args: Record<string, unknown>,
@@ -82,6 +94,14 @@ function fakeTools(page: () => PageSurface | undefined) {
 	} = {
 		calls: [],
 		closed: 0,
+		exited: false,
+		timeouts: [],
+		exit: () => {
+			tools.exited = true;
+			for (const reject of pendingRejects.splice(0))
+				reject(new Error("The browser helper stopped."));
+			for (const callback of exitCallbacks.splice(0)) callback();
+		},
 		handler: async (name) => {
 			if (name === "browser_screenshot")
 				return {
@@ -90,13 +110,20 @@ function fakeTools(page: () => PageSurface | undefined) {
 				};
 			return { text: JSON.stringify({ ok: true }), images: [] };
 		},
-		async call(name, args, signal) {
+		onExit(callback) {
+			if (tools.exited) callback();
+			else exitCallbacks.push(callback);
+		},
+		async call(name, args, signal, timeoutMs) {
 			tools.calls.push({ name, args });
-			if (name === "browser_goto") {
-				const target = page();
-				await target?.load(String(args.url));
-			}
-			return tools.handler(name, args, signal);
+			tools.timeouts.push(timeoutMs);
+			if (tools.exited)
+				throw new Error("The browser tools stopped. Try again.");
+			void page;
+			return new Promise((resolve, reject) => {
+				pendingRejects.push(reject);
+				tools.handler(name, args, signal).then(resolve, reject);
+			});
 		},
 		async close() {
 			tools.closed++;
@@ -229,14 +256,17 @@ describe("the browser service", () => {
 		service.beginTurn("c", "t");
 		expect(await service.call("c", "t", info)).toEqual({
 			ok: true,
-			result: { ok: true },
+			result: { ok: true, page: { url: "about:blank", title: "Fake page" } },
 		});
 		await service.call("c", "t", info);
 		const tools = h.helpers[0] as ReturnType<typeof fakeTools>;
 		tools.handler = async () => ({ text: "plain words", images: [] });
 		expect(await service.call("c", "t", info)).toEqual({
 			ok: true,
-			result: "plain words",
+			result: {
+				result: "plain words",
+				page: { url: "about:blank", title: "Fake page" },
+			},
 		});
 	});
 
@@ -282,11 +312,8 @@ describe("the browser service", () => {
 			service.call("c", "t", { action: "open", url });
 		expect((await open("http://localhost:3000/")).ok).toBe(true);
 		expect((await open("https://example.com/x?token=abc")).ok).toBe(true);
-		const gotos = () =>
-			h.helpers
-				.flatMap((tools) => tools.calls)
-				.filter((call) => call.name === "browser_goto").length;
-		const before = gotos();
+		const at = () => h.pages[0]?.url();
+		const before = at();
 		for (const url of [
 			"file:///etc/passwd",
 			"chrome://gpu",
@@ -295,7 +322,7 @@ describe("the browser service", () => {
 			"https://user:pw@example.com/",
 		])
 			expect((await open(url)).ok, url).toBe(false);
-		expect(gotos()).toBe(before);
+		expect(at()).toBe(before);
 		expect(ask).not.toHaveBeenCalled();
 		// The answer carries no query string.
 		const answer = (await open("https://example.com/x?token=abc")) as {
@@ -552,6 +579,265 @@ describe("the browser service", () => {
 	});
 });
 
+describe("a browser call never hangs or lies", () => {
+	const at = (url: string) => ({ action: "open", url }) as never;
+
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("says which page every tool result acted on, url without a query string and title", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", at("https://example.com/a?token=x"));
+		const click = await service.call(
+			"c",
+			"t",
+			tool("browser_click", { x: 1, y: 2 }),
+		);
+		expect(click).toEqual({
+			ok: true,
+			result: {
+				ok: true,
+				page: { url: "https://example.com/a", title: "Fake page" },
+			},
+		});
+		const js = h.helpers[0] as ReturnType<typeof fakeTools>;
+		js.handler = async () => ({ text: JSON.stringify([1, 2]), images: [] });
+		expect(
+			await service.call("c", "t", tool("browser_js", { expression: "x" })),
+		).toEqual({
+			ok: true,
+			result: {
+				result: [1, 2],
+				page: { url: "https://example.com/a", title: "Fake page" },
+			},
+		});
+	});
+
+	it("open returns only after the page loaded, and names what loaded", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		const answer = await service.call("c", "t", at("http://localhost:3000/x"));
+		expect(answer).toEqual({
+			ok: true,
+			result: {
+				url: "http://localhost:3000/x",
+				title: "Fake page",
+				status: "loaded",
+			},
+		});
+	});
+
+	it("open fails loudly when the page could not load", async () => {
+		const h = host({
+			createPage: () => {
+				const page = fakePage();
+				page.loadHandler = async () => {
+					throw new Error(
+						"The page could not be loaded (ERR_CONNECTION_REFUSED).",
+					);
+				};
+				h.pages.push(page);
+				return page;
+			},
+		});
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		expect(await service.call("c", "t", at("http://localhost:9/"))).toEqual({
+			ok: false,
+			error: "The page could not be loaded (ERR_CONNECTION_REFUSED).",
+		});
+	});
+
+	it("open fails loudly when the load finished but the page is still blank", async () => {
+		const h = host({
+			createPage: () => {
+				const page = fakePage();
+				page.loadHandler = async () => undefined;
+				h.pages.push(page);
+				return page;
+			},
+		});
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		const answer = (await service.call(
+			"c",
+			"t",
+			at("http://localhost:3000/"),
+		)) as { ok: false; error: string };
+		expect(answer.ok).toBe(false);
+		expect(answer.error).toMatch(/did not open/i);
+	});
+
+	it("open stops a navigation that never finishes and says so, quickly", async () => {
+		vi.useFakeTimers();
+		const h = host({
+			createPage: () => {
+				const page = fakePage();
+				page.loadHandler = () => new Promise<void>(() => undefined);
+				h.pages.push(page);
+				return page;
+			},
+		});
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		const call = service.call("c", "t", at("http://localhost:3000/slow"));
+		await vi.advanceTimersByTimeAsync(26_000);
+		const answer = (await call) as { ok: false; error: string };
+		expect(answer.ok).toBe(false);
+		expect(answer.error).toMatch(/did not (open|respond|finish)/i);
+		expect(h.pages[0]?.stopped).toBeGreaterThanOrEqual(1);
+	});
+
+	it("a refusal by the address policy is the call's error, with its reason", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		const answer = (await service.call(
+			"c",
+			"t",
+			at("http://169.254.169.254/"),
+		)) as { ok: false; error: string };
+		expect(answer.ok).toBe(false);
+		expect(answer.error.length).toBeGreaterThan(10);
+		expect(h.pages[0]?.url()).toBe("about:blank");
+	});
+
+	it("a tool that never answers fails with a plain error, the helper is replaced for the next call", async () => {
+		vi.useFakeTimers();
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		(h.helpers[0] as ReturnType<typeof fakeTools>).handler = () =>
+			new Promise(() => undefined);
+		const call = service.call("c", "t", tool("browser_click", { x: 1, y: 1 }));
+		await vi.advanceTimersByTimeAsync(31_000);
+		expect(await call).toEqual({
+			ok: false,
+			error: "The browser took too long to answer.",
+		});
+		expect(
+			(h.helpers[0] as ReturnType<typeof fakeTools>).closed,
+		).toBeGreaterThanOrEqual(1);
+		const next = await service.call("c", "t", info);
+		expect(next.ok).toBe(true);
+		expect(h.helpers.length).toBe(2);
+	});
+
+	it("a wait tool may take its own length plus a margin, and no longer", async () => {
+		vi.useFakeTimers();
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		(h.helpers[0] as ReturnType<typeof fakeTools>).handler = () =>
+			new Promise((resolve) =>
+				setTimeout(() => resolve({ text: '{"ok":true}', images: [] }), 24_000),
+			);
+		const call = service.call("c", "t", tool("browser_wait", { seconds: 24 }));
+		await vi.advanceTimersByTimeAsync(25_000);
+		expect((await call).ok).toBe(true);
+		const tools = h.helpers[0] as ReturnType<typeof fakeTools>;
+		expect(tools.timeouts.at(-1)).toBeGreaterThan(24_000);
+	});
+
+	it("a helper that exits mid-call fails the call at once and the next call starts a new helper", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		const first = h.helpers[0] as ReturnType<typeof fakeTools>;
+		first.handler = () => new Promise(() => undefined);
+		const call = service.call("c", "t", tool("browser_click", { x: 1, y: 1 }));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		first.exit();
+		expect(await call).toEqual({
+			ok: false,
+			error: "The browser helper stopped.",
+		});
+		const next = await service.call("c", "t", info);
+		expect(next.ok).toBe(true);
+		expect(h.helpers.length).toBe(2);
+	});
+
+	it("a helper that exits between calls is replaced by the next call", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		(h.helpers[0] as ReturnType<typeof fakeTools>).exit();
+		expect((await service.call("c", "t", info)).ok).toBe(true);
+		expect(h.helpers.length).toBe(2);
+	});
+
+	it("a helper that keeps stopping ends the browser for the turn with a plain message", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		let last: unknown;
+		for (let i = 0; i < 8; i++) {
+			last = await service.call("c", "t", info);
+			(h.helpers.at(-1) as ReturnType<typeof fakeTools>).exit();
+		}
+		expect(last).toMatchObject({ ok: false });
+		expect((last as { error: string }).error).toMatch(
+			/stopped too many times/i,
+		);
+		expect(h.helpers.length).toBeLessThanOrEqual(4);
+		// A new turn gets a fresh allowance.
+		service.beginTurn("c", "t2");
+		expect((await service.call("c", "t2", info)).ok).toBe(true);
+	});
+
+	it("two calls in flight at once run one after the other and both get an answer", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		const order: string[] = [];
+		(h.helpers[0] as ReturnType<typeof fakeTools>).handler = async (
+			name,
+			args,
+		) => {
+			order.push(`${name}:start`);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			order.push(`${name}:end`);
+			return { text: JSON.stringify({ ok: true, x: args.x }), images: [] };
+		};
+		const [a, b] = await Promise.all([
+			service.call("c", "t", tool("browser_click", { x: 1, y: 1 })),
+			service.call("c", "t", tool("browser_click", { x: 2, y: 2 })),
+		]);
+		expect(a.ok && b.ok).toBe(true);
+		expect(order).toEqual([
+			"browser_click:start",
+			"browser_click:end",
+			"browser_click:start",
+			"browser_click:end",
+		]);
+	});
+
+	it("Stop during a hanging call answers it at once", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		(h.helpers[0] as ReturnType<typeof fakeTools>).handler = () =>
+			new Promise(() => undefined);
+		const call = service.call("c", "t", tool("browser_click", { x: 1, y: 1 }));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		service.takeControl("c");
+		expect(await call).toEqual({
+			ok: false,
+			error: "The user stopped the agent's use of the browser.",
+		});
+	});
+});
+
 describe("the runner to main route", () => {
 	function wired() {
 		const h = host();
@@ -571,7 +857,10 @@ describe("the runner to main route", () => {
 		const { service, link } = wired();
 		const turn = link.turn("chat", "turn");
 		const result = await turn.call(info);
-		expect(result).toEqual({ ok: true });
+		expect(result).toEqual({
+			ok: true,
+			page: { url: "about:blank", title: "Fake page" },
+		});
 		expect(service.hasPage("chat")).toBe(true);
 		turn.end();
 		await expect(turn.call(info)).rejects.toThrow(/over/);
