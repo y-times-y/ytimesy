@@ -132,7 +132,13 @@ const call = (name: string, input: unknown) => ({
 	delayMs: 0,
 });
 const model = await startScriptedModel({
-	decide: ({ text, toolsSince = 0, lastToolResult = "", allUserText = "" }) => {
+	decide: ({
+		text,
+		toolsSince = 0,
+		totalTools = 0,
+		lastToolResult = "",
+		allUserText = "",
+	}) => {
 		const note = (who: string, call: string) =>
 			log.push({
 				who,
@@ -143,11 +149,11 @@ const model = await startScriptedModel({
 		// ---- helpers
 		if (allUserText.includes("ALPHA-BRIEF") || allUserText.includes("BETA-BRIEF")) {
 			const who = allUserText.includes("ALPHA-BRIEF") ? "Alpha" : "Beta";
-			if (toolsSince === 0) return call("bash", { command: "sleep 9" });
+			if (totalTools === 0) return call("bash", { command: "sleep 9" });
 			return { text: `${who.toUpperCase()}-OK` };
 		}
 		if (allUserText.includes("SLOW-BRIEF")) {
-			if (toolsSince === 0) return call("bash", { command: "sleep 30" });
+			if (totalTools === 0) return call("bash", { command: "sleep 30" });
 			note("Slow", "text");
 			return {
 				text: allUserText.includes("PINEAPPLE")
@@ -156,7 +162,7 @@ const model = await startScriptedModel({
 			};
 		}
 		if (allUserText.includes("NESTER-BRIEF")) {
-			if (toolsSince === 0)
+			if (totalTools === 0)
 				return call("agent", {
 					role: "writer",
 					title: "Inner",
@@ -166,11 +172,11 @@ const model = await startScriptedModel({
 			return { text: `NESTER-SAYS:${lastToolResult.slice(0, 300)}` };
 		}
 		if (allUserText.includes("SLEEPER-BRIEF")) {
-			if (toolsSince === 0) return call("bash", { command: "sleep 117" });
+			if (totalTools === 0) return call("bash", { command: "sleep 117" });
 			return { text: "SLEPT" };
 		}
 		if (allUserText.includes("DOOMED-BRIEF")) {
-			if (toolsSince === 0) return call("bash", { command: "sleep 118" });
+			if (totalTools === 0) return call("bash", { command: "sleep 118" });
 			return { text: "DOOMED" };
 		}
 		// ---- leads
@@ -385,7 +391,7 @@ const listed = (c: Cdp) =>
 	);
 const helperText = (c: Cdp, chatId: string) =>
 	c.eval<string>(
-		`window.ytimesyDesktop.chats.page({ chatId: ${JSON.stringify(chatId)} }).then(p => JSON.stringify((p.items || []).map(i => i.text || i.message || i.command || i.output || '')).slice(0, 4000))`,
+		`window.ytimesyDesktop.chats.page({ chatId: ${JSON.stringify(chatId)} }).then(p => JSON.stringify((p.items || []).map(i => i.text || i.message || i.command || i.output || '')).slice(0, 30000))`,
 	);
 const pgrep = (needle: string) => {
 	try {
@@ -404,6 +410,8 @@ const snapshot = async (c: Cdp) => {
 };
 const fresh = (helpers: Helper[]) =>
 	helpers.filter((h) => h.role === "researcher" && !knownIds.has(h.id));
+const isRunning = (h?: Helper) =>
+	!!h && (h.taskState === "running" || h.taskState === "working");
 const state = (h?: Helper) =>
 	h ? `${h.role}:${h.taskState}${h.interrupted ? ":interrupted" : ""}` : "none";
 const poll = async <T>(
@@ -514,9 +522,9 @@ try {
 			if (l) {
 				const [a, b] = fresh(l.helpers);
 				seenStates.push(`${state(a)}|${state(b)}`);
-				if (a && b && a.taskState === "running" && b.taskState === "running")
+				if (a && b && isRunning(a) && isRunning(b))
 					bothRunning = true;
-				if (a && b && a.taskState !== "running" && b.taskState !== "running")
+				if (a && b && !isRunning(a) && !isRunning(b))
 					break;
 			}
 			await delay(500);
@@ -524,7 +532,16 @@ try {
 		results.parallelBothRunningAtOnce = bothRunning;
 		results.parallelStateTrace = [...new Set(seenStates)].slice(0, 12);
 		results.parallelReportsInChat = await pageHas("ALPHA-OK", 60_000);
-		results.parallelBetaReport = await pageHas("BETA-OK", 30_000);
+		results.parallelBetaReport = await pageHas("BETA-OK", 90_000);
+		if (!results.parallelBetaReport) {
+			// Both reports should reach the lead; wait longer and say which one is missing.
+			results.parallelLateBetaReport = await pageHas("BETA-OK", 180_000);
+			results.parallelLateAlphaReport = await pageHas("ALPHA-OK", 5_000);
+		}
+		results.parallelLeadItems = await helperText(c, leadId).catch(() => "");
+		results.parallelPageTail = (
+			await c.eval<string>("document.body.innerText", false)
+		).slice(-900);
 		const l = await listed(c);
 		results.parallelHelpers = l.helpers.map(state);
 		results.parallelChatsHoldNoHelper = !l.chats.some((e) =>
@@ -540,7 +557,7 @@ try {
 		results.sendLeadSaid = await pageHas("SENT", 90_000);
 		const done = await poll(
 			async () => fresh((await listed(c)).helpers)[0],
-			(h) => !!h && h.taskState !== "running",
+			(h) => !!h && !isRunning(h),
 			90_000,
 		);
 		results.sendHelperState = state(done.value);
@@ -560,7 +577,7 @@ try {
 		results.nestSent = await lead("RUN-NEST start a helper that starts a helper");
 		const done = await poll(
 			async () => fresh((await listed(c)).helpers)[0],
-			(h) => !!h && h.taskState !== "running",
+			(h) => !!h && !isRunning(h),
 			90_000,
 		);
 		results.nestHelperState = state(done.value);
@@ -599,7 +616,7 @@ try {
 		const l = await listed(c);
 		const sleeper = fresh(l.helpers)[0];
 		results.stopHelperState = state(sleeper);
-		results.stopHelperNotRunning = !!sleeper && sleeper.taskState !== "running";
+		results.stopHelperNotRunning = !!sleeper && !isRunning(sleeper);
 		await shot(c, "4b-after-stop");
 		results.stopLeadAnswersNext = await (async () => {
 			await sendText(c, "STOPCHECK are you still there");

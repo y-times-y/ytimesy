@@ -143,6 +143,8 @@ function lastUserText(body: string) {
 /** What a script needs to know about one request: tool calls since the newest user text, and the newest tool result. */
 export function requestFacts(body: string): {
 	toolsSince: number;
+	/** Tool calls in the whole request (a steered message resets toolsSince, not this). */
+	totalTools: number;
 	lastToolResult: string;
 	allUserText: string;
 } {
@@ -151,7 +153,7 @@ export function requestFacts(body: string): {
 	try {
 		messages = (JSON.parse(body) as { messages?: Item[] }).messages ?? [];
 	} catch {
-		return { toolsSince: 0, lastToolResult: "", allUserText: "" };
+		return { toolsSince: 0, totalTools: 0, lastToolResult: "", allUserText: "" };
 	}
 	const plain = (m: Item) =>
 		typeof m.content === "string"
@@ -169,6 +171,10 @@ export function requestFacts(body: string): {
 		.filter((m) => m.role === "assistant" && typeof m.content !== "string")
 		.flatMap((m) => m.content as Block[])
 		.filter((b) => b.type === "tool_use").length;
+	const totalTools = messages
+		.filter((m) => m.role === "assistant" && typeof m.content !== "string")
+		.flatMap((m) => m.content as Block[])
+		.filter((b) => b.type === "tool_use").length;
 	let lastToolResult = "";
 	for (const message of messages) {
 		if (typeof message.content === "string") continue;
@@ -183,7 +189,12 @@ export function requestFacts(body: string): {
 						: JSON.stringify(raw ?? "");
 		}
 	}
-	return { toolsSince, lastToolResult, allUserText: allUserTexts(body) };
+	return {
+		toolsSince,
+		totalTools,
+		lastToolResult,
+		allUserText: allUserTexts(body),
+	};
 }
 
 export async function startScriptedModel(
@@ -202,6 +213,8 @@ export async function startScriptedModel(
 			body?: string;
 			/** The tool calls the model already made since the newest plain user message. */
 			toolsSince?: number;
+			/** Tool calls in the whole request. */
+			totalTools?: number;
 			/** The text of the newest tool result in the request ('' when none). */
 			lastToolResult?: string;
 			/** Every user text in the request, joined. */
