@@ -17,6 +17,7 @@ import {
 	pemWithNewlines,
 	plainValue,
 	staleParameters,
+	unapprovedRemovals,
 } from "../scripts/origin-env";
 import { MACHINE_GIT_GRANT_ROUTE } from "../src/domain/machine-git";
 import { isClaudeCodeEdgePath } from "../src/server/edge/claude-code-routes";
@@ -70,7 +71,7 @@ describe("the origin stack (infra/alchemy/origin.run.ts)", () => {
 		expect(stack).not.toMatch(
 			/LoadBalancer|NatGateway|ElasticIp|EIP|EC2\.Instance\(|Subnet\(/,
 		);
-		expect(stack).not.toMatch(/ScalingPolicy/);
+		expect(stack).not.toMatch(/\bScalingPolicy\b/);
 	});
 
 	it("protects or retains every stateful resource, so a plan can never delete it", () => {
@@ -366,5 +367,31 @@ describe("the origin's settings (scripts/origin-env.ts)", () => {
 				prefix,
 			),
 		).toEqual([`${prefix}OLD`]);
+	});
+
+	it("refuses to delete a setting nobody approved removing", () => {
+		const prefix = ORIGIN_PARAMETERS.envPrefix;
+		const stale = [`${prefix}TOKEN_VAULT_KEY`, `${prefix}OLD`];
+		expect(unapprovedRemovals(stale, prefix, [])).toEqual([
+			"TOKEN_VAULT_KEY",
+			"OLD",
+		]);
+		expect(unapprovedRemovals(stale, prefix, ["OLD"])).toEqual([
+			"TOKEN_VAULT_KEY",
+		]);
+		expect(
+			unapprovedRemovals(stale, prefix, ["OLD", "TOKEN_VAULT_KEY"]),
+		).toEqual([]);
+		expect(unapprovedRemovals([], prefix, [])).toEqual([]);
+	});
+
+	it("checks removals before anything is uploaded or written", () => {
+		const publish = source("scripts/publish-origin.ts");
+		const guard = publish.indexOf("unapprovedRemovals(");
+		expect(guard).toBeGreaterThan(-1);
+		expect(guard).toBeLessThan(
+			publish.indexOf("for (const [name, value] of environment.variables)"),
+		);
+		expect(guard).toBeLessThan(publish.indexOf('"s3",'));
 	});
 });

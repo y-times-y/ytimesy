@@ -1,0 +1,75 @@
+name: Production deploy
+# Deploys main to production by hand, from GitHub, and records the release:
+# a deploy-YYYY-MM-DD-<build> tag and a GitHub release whose notes list the
+# pull requests since the previous deploy (scripts/release-notes.ts).
+#
+# Needs the "production" environment (add required reviewers there) and these
+# secrets in it: PRODUCTION_ENV_FILE, SUPABASE_CA_CERT, CLOUDFLARE_DEPLOY_TOKEN,
+# AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, and ORIGIN_SETTINGS (the
+# YTIMESY_ORIGIN_SET_NAME=value lines the origin takes from outside the env
+# file). allow_origin_removals names origin settings a publish may delete;
+# without it a publish that would delete one stops (scripts/publish-origin.ts).
+on:
+  workflow_dispatch:
+    inputs:
+      allow_origin_removals:
+        description: "Origin settings this deploy may delete (comma separated); normally empty"
+        required: false
+        default: ""
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile
+      - name: Tests
+        run: pnpm test
+      - name: Previous deploy
+        id: previous
+        run: |
+          previous=$(git tag --list 'deploy-*' --sort=-creatordate | head -n 1)
+          echo "tag=${previous:-$(git tag --list 'v*' --sort=-v:refname | head -n 1)}" >> "$GITHUB_OUTPUT"
+      - name: Deploy
+        env:
+          PRODUCTION_ENV_FILE: ${{ secrets.PRODUCTION_ENV_FILE }}
+          SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
+          CLOUDFLARE_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+          YTIMESY_ORIGIN_PUBLISH: "1"
+          YTIMESY_WORKSPACE_HOST_TUNNELS: "true"
+          YTIMESY_ORIGIN_ALLOW_REMOVE: ${{ inputs.allow_origin_removals }}
+          ORIGIN_SETTINGS: ${{ secrets.ORIGIN_SETTINGS }}
+        run: |
+          while IFS= read -r line; do
+            case "$line" in YTIMESY_ORIGIN_SET_*=*) export "$line" ;; esac
+          done <<< "$ORIGIN_SETTINGS"
+          node --import tsx scripts/deploy-production-from-secret.ts --confirm-production
+      - name: Tag and release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=$(curl -fsS https://ytimesy.com/api/version | jq -r .build)
+          tag="deploy-$(date -u +%F)-${build}"
+          node --import tsx scripts/release-notes.ts "${{ steps.previous.outputs.tag }}" HEAD \
+            --repo "$GITHUB_REPOSITORY" --build "$build" --title "Production deploy $(date -u +%F)" > notes.md
+          git tag "$tag" HEAD
+          git push origin "$tag"
+          gh release create "$tag" --title "$tag" --notes-file notes.md --prerelease=false --latest=false

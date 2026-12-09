@@ -129,3 +129,20 @@ export function staleParameters(
 ): string[] {
 	return existing.filter((name) => !wanted.has(name.slice(prefix.length)));
 }
+
+/**
+ * The settings a publish would delete that nobody approved deleting. A publish
+ * rewrites the origin's settings from the env it computed, so a setting that
+ * env lacks is deleted from SSM for good (no history is kept). That once
+ * removed the token vault key; a publish now stops until each removal is named
+ * (YTIMESY_ORIGIN_ALLOW_REMOVE=NAME,NAME).
+ */
+export function unapprovedRemovals(
+	stale: readonly string[],
+	prefix: string,
+	allowed: readonly string[],
+): string[] {
+	return stale
+		.map((name) => name.slice(prefix.length))
+		.filter((name) => !allowed.includes(name));
+}

@@ -1,0 +1,37 @@
+name: CI
+# Every pull request and every push to main: formatting of the files the change
+# touches, types, and the test suite. No secrets. The repository is public, so
+# standard runners are free; the older PR workflows were removed on 2026-11-15
+# while it was private and Actions billing was failing (git show 0e55ee7b).
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # main is not yet clean under biome as a whole, so a change is held to the
+      # files it touches. Drop --changed once `pnpm lint` passes on main.
+      - name: Lint the changed files
+        run: pnpm exec biome check --changed --since=origin/main --no-errors-on-unmatched
+      - name: Types
+        run: pnpm typecheck
+      - name: Tests
+        run: pnpm test

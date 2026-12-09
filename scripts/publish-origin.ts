@@ -38,7 +38,11 @@ import {
 	ORIGIN_REGION,
 } from "../infra/alchemy/src/origin-fleet";
 import { buildOrigin } from "./build-origin";
-import { originEnvironment, staleParameters } from "./origin-env";
+import {
+	originEnvironment,
+	staleParameters,
+	unapprovedRemovals,
+} from "./origin-env";
 
 const root = resolve(import.meta.dirname, "..");
 const flag = (name: string) => process.argv.includes(name);
@@ -162,6 +166,35 @@ try {
 		process.exit(0);
 	}
 
+	const existing = aws([
+		"ssm",
+		"get-parameters-by-path",
+		"--path",
+		ORIGIN_PARAMETERS.envPrefix,
+		"--recursive",
+		"--query",
+		"Parameters[].Name",
+		"--output",
+		"json",
+	]);
+	const stale = staleParameters(
+		existing ? (JSON.parse(existing) as string[]) : [],
+		environment.variables,
+		ORIGIN_PARAMETERS.envPrefix,
+	);
+	const blocked = unapprovedRemovals(
+		stale,
+		ORIGIN_PARAMETERS.envPrefix,
+		(process.env.YTIMESY_ORIGIN_ALLOW_REMOVE ?? "")
+			.split(",")
+			.map((name) => name.trim())
+			.filter(Boolean),
+	);
+	if (blocked.length)
+		throw new Error(
+			`Publishing would delete ${blocked.length} origin setting(s) that the computed env lacks, and SSM keeps no history of a deleted value: ${blocked.join(", ")}. Add them to the env, or approve the removal with YTIMESY_ORIGIN_ALLOW_REMOVE=${blocked.join(",")}. Nothing was uploaded or written.`,
+		);
+
 	if (release) {
 		aws([
 			"s3",
@@ -178,25 +211,6 @@ try {
 			value,
 			"SecureString",
 		);
-	const existing = aws(
-		[
-			"ssm",
-			"get-parameters-by-path",
-			"--path",
-			ORIGIN_PARAMETERS.envPrefix,
-			"--recursive",
-			"--query",
-			"Parameters[].Name",
-			"--output",
-			"json",
-		],
-		{ allowFailure: true },
-	);
-	const stale = staleParameters(
-		existing ? (JSON.parse(existing) as string[]) : [],
-		environment.variables,
-		ORIGIN_PARAMETERS.envPrefix,
-	);
 	for (let at = 0; at < stale.length; at += 10)
 		aws(["ssm", "delete-parameters", "--names", ...stale.slice(at, at + 10)]);
 
