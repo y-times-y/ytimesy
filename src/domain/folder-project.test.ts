@@ -4,6 +4,7 @@ import {
 	folderForProject,
 	folderProjectName,
 	folderProjectRefusal,
+	localFolderChoice,
 	parseFolderProjects,
 	projectForFolder,
 	withFolderProject,
@@ -101,4 +102,39 @@ it("refuses a folder project the server would hold only where the app keeps it i
 			localOnly: true,
 		}),
 	).toMatch(/stay on this computer/);
+});
+
+it("a folder picked in the chip wins over the selected folder project's own folder, until the project changes", () => {
+	const allowed = ["/a/alpha", "/a/bravo"];
+	const input = {
+		projectFolder: "/a/alpha",
+		projectId: "p-alpha",
+		deviceId: "d1",
+		allowed,
+	};
+	// Nothing picked: the project's folder.
+	expect(localFolderChoice({ ...input, pick: null })).toBe("/a/alpha");
+	// Bravo picked while Alpha's project is selected: Bravo, not Alpha again.
+	const pick = { deviceId: "d1", folder: "/a/bravo", projectId: "p-alpha" };
+	expect(localFolderChoice({ ...input, pick })).toBe("/a/bravo");
+	// Another project selected afterwards: the pick belongs to the old one.
+	expect(
+		localFolderChoice({
+			...input,
+			projectId: "p-charlie",
+			projectFolder: "/a/alpha",
+			pick,
+		}),
+	).toBe("/a/alpha");
+	// A pick on another computer, or a folder no longer allowed, is not used.
+	expect(
+		localFolderChoice({ ...input, pick: { ...pick, deviceId: "d2" } }),
+	).toBe("/a/alpha");
+	expect(
+		localFolderChoice({ ...input, pick: { ...pick, folder: "/gone" } }),
+	).toBe("/a/alpha");
+	// No project folder: the first allowed one.
+	expect(localFolderChoice({ ...input, projectFolder: null, pick: null })).toBe(
+		"/a/alpha",
+	);
 });

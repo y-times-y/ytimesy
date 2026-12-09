@@ -75,6 +75,35 @@ export function folderForProject(
 }
 
 /**
+ * The folder a new local chat works in: the one picked in the folder chip
+ * (for this computer, still allowed, and made while this project was selected),
+ * else the selected folder project's own folder, else the first allowed one.
+ * A project's folder must not undo a pick: that kept the chip on the first
+ * added folder whichever other folder was chosen.
+ */
+export function localFolderChoice(input: {
+	readonly projectFolder: string | null;
+	readonly projectId: string | undefined;
+	readonly deviceId: string | undefined;
+	readonly allowed: readonly string[];
+	readonly pick: {
+		readonly deviceId: string;
+		readonly folder: string;
+		readonly projectId: string | undefined;
+	} | null;
+}): string | null {
+	const { pick } = input;
+	if (
+		pick &&
+		pick.deviceId === input.deviceId &&
+		pick.projectId === input.projectId &&
+		input.allowed.includes(pick.folder)
+	)
+		return pick.folder;
+	return input.projectFolder ?? input.allowed[0] ?? null;
+}
+
+/**
  * The project of a folder, made once: the one this computer saved for it when
  * the server still lists it (`exists` null: the list is not at hand, so the
  * saved one is trusted), else a new folder project named after the folder.
