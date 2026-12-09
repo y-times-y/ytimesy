@@ -4,6 +4,7 @@ import { BUILD_ID } from "#/lib/build-id";
 import { withAfterResponse } from "../adapters/after-response";
 import { deleteExpiredJobs } from "../adapters/background-job-store";
 import { closeDatabase } from "../adapters/database";
+import { registerAuthEmailForwarder } from "../adapters/email";
 import { liveWorkspaceHostScaler } from "../adapters/ec2-workspace/host-scaling-live";
 import { registerMemoryRepos } from "../adapters/memory-repos";
 import { artifactsOverShim } from "./artifacts-shim";
@@ -64,7 +65,18 @@ export async function startOrigin(options: {
 					secret: settings.YTIMESY_ORIGIN_SIGNING_SECRET,
 				})
 			: undefined);
-	if (shim) registerMemoryRepos(artifactsOverShim(shim));
+	if (shim) {
+		registerMemoryRepos(artifactsOverShim(shim));
+		// No send_email binding on Node: auth email and owner alerts go through the edge Worker's.
+		registerAuthEmailForwarder(async (message) => {
+			await shim.call({
+				class: "email",
+				id: "auth",
+				method: "send",
+				body: message,
+			});
+		});
+	}
 
 	const app = {
 		fetch: (request: Request) =>

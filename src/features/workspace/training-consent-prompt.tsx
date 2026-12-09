@@ -111,7 +111,12 @@ export function useTrainingPromptPending(): boolean {
  * no consent (it stays off) and only remembers that the card was seen. Waits
  * for the Terms notice, so one prompt shows at a time.
  */
-export function TrainingConsentPrompt() {
+export function TrainingConsentPrompt({
+	hold = false,
+}: {
+	/** Wait (show nothing yet): the setup card is still asking for GitHub or a model. */
+	readonly hold?: boolean;
+}) {
 	const { userId, prompt } = useTrainingPrompt();
 	const legalPending = useLegalPromptPending();
 	const queryClient = useQueryClient();
@@ -127,7 +132,7 @@ export function TrainingConsentPrompt() {
 	const desktop = useInDesktopApp();
 	const telemetryPending = useUsageChoicePending();
 	const trainingDue = prompt.data?.due === true;
-	if (!userId || legalPending || prompt.isPending) return null;
+	if (!userId || legalPending || hold || prompt.isPending) return null;
 	if (desktop) {
 		if (!trainingDue && !telemetryPending) return null;
 		return (
@@ -168,7 +173,7 @@ export function TrainingConsentCard(props: {
 		<section
 			role="dialog"
 			aria-labelledby="training-prompt-title"
-			className="training-card fixed right-4 bottom-4 z-[250] flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
+			className="training-card fixed left-1/2 top-1/2 z-[250] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">

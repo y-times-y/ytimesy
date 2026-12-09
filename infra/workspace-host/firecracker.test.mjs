@@ -91,13 +91,30 @@ describe("create", () => {
 	it("grows a disk that is smaller than asked, and never shrinks one that is bigger", async () => {
 		const { backend, commands } = setup();
 		await backend.create(spec(ID, { diskMiB: 20480 }));
-		assert.deepEqual(commands("truncate"), [["-s", "20480M", `/fc/vms/${ID}/rootfs.ext4`]]);
-		assert.deepEqual(commands("e2fsck"), [["-fp", `/fc/vms/${ID}/rootfs.ext4`]]);
-		assert.deepEqual(commands("resize2fs"), [[`/fc/vms/${ID}/rootfs.ext4`]]);
+		const grown = commands("truncate")[0][2];
+		assert.match(grown, /^\/fc\/grown\/base-20480m-\d+-\d+\.ext4\.partial$/, "grown once, beside the images, then reflinked");
+		assert.deepEqual(commands("truncate"), [["-s", "20480M", grown]]);
+		assert.deepEqual(commands("e2fsck"), [["-fp", grown]]);
+		assert.deepEqual(commands("resize2fs"), [[grown]]);
+		assert.deepEqual(commands("cp").at(-1).slice(-2), [grown.replace(/\.partial$/, ""), `/fc/vms/${ID}/rootfs.ext4`]);
 
 		const same = setup();
 		await same.backend.create(spec(ID, { diskMiB: 8192 }));
 		assert.deepEqual(same.commands("truncate"), [], "the base image is already 16 GiB: nothing to grow, nothing shrunk");
+	});
+
+	it("grows a disk once per size however many machines are created at once, then clones the grown copy", async () => {
+		const { world, backend, commands } = setup();
+		await Promise.all([backend.create(spec(ID, { diskMiB: 20480 })), backend.create(spec(ID2, { diskMiB: 20480 }))]);
+		await backend.create(spec("ws-aaaaaaaa03", { diskMiB: 20480 }));
+		assert.equal(commands("truncate").length, 1, "one grow for three machines");
+		assert.equal(commands("e2fsck").length, 1);
+		const grown = world.fs.entries.keys().find?.((key) => key.startsWith("/fc/grown/")) ?? [...world.fs.entries.keys()].find((key) => key.startsWith("/fc/grown/"));
+		assert.ok(grown && !grown.endsWith(".partial"));
+		const sources = commands("cp").map((args) => args.at(-2));
+		assert.equal(sources.filter((source) => source === grown).length, 3, "every machine's disk is a clone of the grown copy");
+		await backend.create(spec("ws-aaaaaaaa04", { diskMiB: 24576 }));
+		assert.equal(commands("truncate").length, 2, "another size, another grown copy");
 	});
 
 	it("makes /workspace the agent's, as the Docker backend does", async () => {

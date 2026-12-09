@@ -60,6 +60,12 @@ describe("the decision", () => {
 		assert.deepEqual(scaleDecision({ fleet: fleet({ freeSlots: 3 }), self: self(), asg: asg({ desired: 8, inService: 8 }) }), { action: "none" });
 	});
 
+	it("never asks for hosts while the group is being scaled in or is at zero (the origin retiring it)", () => {
+		// The origin set desired 0 while this host is still shutting down: the fleet looks full, but nothing may ask for more.
+		assert.deepEqual(scaleDecision({ fleet: fleet({ freeSlots: 0 }), self: self(), asg: asg({ desired: 0, inService: 1 }) }), { action: "none" });
+		assert.deepEqual(scaleDecision({ fleet: fleet({ freeSlots: 0 }), self: self(), asg: asg({ desired: 1, inService: 3 }) }), { action: "none" });
+	});
+
 	it("waits while a host it asked for is still starting", () => {
 		assert.deepEqual(scaleDecision({ fleet: fleet({ freeSlots: 3 }), self: self(), asg: asg({ desired: 3, inService: 2 }) }), { action: "none" });
 	});

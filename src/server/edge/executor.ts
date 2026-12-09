@@ -122,7 +122,12 @@ import { readChatCrewScope } from "../adapters/crew-facts";
 import { database } from "../adapters/database";
 import { withDatabaseScope } from "../adapters/database-scope";
 import { withEc2Workspaces } from "../adapters/ec2-workspace/live";
-import { registerAuthEmailBinding } from "../adapters/email";
+import {
+	type AuthEmailBinding,
+	type OutgoingAuthEmail,
+	registerAuthEmailBinding,
+	sendWithBinding,
+} from "../adapters/email";
 import { withExecutorBinding } from "../adapters/executor-fetch";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
 import {
@@ -2860,6 +2865,23 @@ const edgeExecutorWorker = {
 };
 const originShimReplay = new TurnBoxReplayGuard();
 
+/** The origin's email calls: signed, this Worker's sender only, and at most 60 a minute per isolate. */
+const originEmailWindow: number[] = [];
+async function sendOriginEmail(
+	binding: AuthEmailBinding | undefined,
+	message: OutgoingAuthEmail,
+) {
+	const from = process.env.AUTH_EMAIL_FROM;
+	if (!binding || !from) throw new Error("This Worker cannot send email.");
+	const now = Date.now();
+	while (originEmailWindow.length && originEmailWindow[0] < now - 60_000)
+		originEmailWindow.shift();
+	if (originEmailWindow.length >= 60)
+		throw new Error("Origin email rate limit.");
+	originEmailWindow.push(now);
+	await sendWithBinding(binding, from, message);
+}
+
 /** What the Node web origin's `/do/v1/*` calls reach (origin-do-shim-route.ts). */
 function originDoShimBindings(
 	env: EdgeExecutorEnvironment,
@@ -2871,6 +2893,7 @@ function originDoShimBindings(
 		environment: (name) =>
 			env.PROJECT_ENVIRONMENTS.getByName(name, durableObjectLocation()),
 		artifacts: env.ARTIFACTS,
+		sendEmail: (message) => sendOriginEmail(env.EMAIL, message),
 		tick: ({ scheduledTime }) =>
 			edgeExecutorWorker.scheduled(
 				{ scheduledTime, cron: "* * * * *", noRetry() {} },

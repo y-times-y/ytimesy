@@ -158,12 +158,21 @@ export type ScalingInput = {
 	readonly lastScaleDownAt: number | null;
 	/** An owner-trial user has a chat running or written to lately. */
 	readonly ownerActive: boolean;
+	/**
+	 * Freestyle's disk is full by a fresh fleet observation: it refuses every new machine, so new chats can only go to
+	 * EC2, and a chat queues until a host is up (2026-12-08: a day of queued chats with both groups at 0).
+	 */
+	readonly storageFull?: boolean;
 };
 
 export type ScalingDecision =
 	| {
 			readonly action: "wake";
-			readonly reason: "freestyle-count" | "new-chat-rate" | "owner-trial";
+			readonly reason:
+				| "freestyle-count"
+				| "new-chat-rate"
+				| "owner-trial"
+				| "freestyle-storage-full";
 	  }
 	| { readonly action: "scale-down-check"; readonly reason: "freestyle-quiet" }
 	| { readonly action: "hold" | "skip"; readonly reason: string };
@@ -202,12 +211,14 @@ export function decideHostScaling(input: ScalingInput): ScalingDecision {
 		// Only ever 0 to 1: a host that is up scales itself out (infra/workspace-host/scaler.mjs).
 		const reason = wantsHost
 			? "owner-trial"
-			: count !== null && count >= config.wakeAt
-				? "freestyle-count"
-				: input.newChatsInWindow != null &&
-						input.newChatsInWindow >= config.wakeAtNewChats
-					? "new-chat-rate"
-					: null;
+			: input.storageFull
+				? "freestyle-storage-full"
+				: count !== null && count >= config.wakeAt
+					? "freestyle-count"
+					: input.newChatsInWindow != null &&
+							input.newChatsInWindow >= config.wakeAtNewChats
+						? "new-chat-rate"
+						: null;
 		if (!reason)
 			return {
 				action: "hold",
@@ -223,6 +234,9 @@ export function decideHostScaling(input: ScalingInput): ScalingDecision {
 			action: "hold",
 			reason: input.ownerActive ? "owner-trial-active" : "ec2-first",
 		};
+	// Retiring the host would queue every new chat again until storage frees up.
+	if (input.storageFull)
+		return { action: "hold", reason: "freestyle-storage-full" };
 	if (count === null) return { action: "hold", reason: "count-stale" };
 	if (count >= config.lowBelow)
 		return { action: "hold", reason: "freestyle-above-low" };

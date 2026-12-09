@@ -55,7 +55,10 @@ finish() {
 	say "collecting results"
 	run sh -c "journalctl -k --no-pager 2>/dev/null | grep -iE 'out of memory|oom-kill|killed process' > /var/log/kernel-oom.txt || true"
 	run sh -c "{ for f in memory.peak memory.current memory.events; do echo \"== \$f\"; cat /sys/fs/cgroup/ytimesy-vms.slice/\$f 2>&1; done; free -m; } > /var/log/slice.txt"
-	run tar -czf /var/log/soak-results.tgz --ignore-failed-read -C /var/log soak.csv soak.jsonl soak.err kernel-oom.txt slice.txt fcsoak.log
+	# What the host's kernel and systemd say about the VMs that went (a signal, a cgroup limit, a KVM error), for the exit lines' causes.
+	run sh -c "journalctl -k --no-pager 2>/dev/null | tail -400 > /var/log/kernel-tail.txt || true"
+	run sh -c "journalctl --no-pager -o short-precise 2>/dev/null | grep -E 'ytimesy-vm-.*\\.scope' | grep -E 'Deactivated|Failed|killed|exit|signal|oom' | tail -200 > /var/log/scopes.txt || true"
+	run tar -czf /var/log/soak-results.tgz --ignore-failed-read -C /var/log soak.csv soak.jsonl soak.err kernel-oom.txt kernel-tail.txt scopes.txt slice.txt clonebench.txt fcsoak.log
 	if [ -n "${RESULT_PUT_URL:-}" ]; then
 		run curl -fsS -T /var/log/soak-results.tgz "$RESULT_PUT_URL" || say "the results upload failed (the verdict is in the console log)"
 	fi
@@ -178,6 +181,54 @@ run sysctl -qw net.ipv4.ip_forward=1
 run curl -fsSL -o "$FC_KERNEL" "$KERNEL_URL"
 run curl -fsSL -o "$FC_IMAGES/base.ext4.zst" "$IMAGE_URL"
 run sh -c "zstd -d --sparse -f -o $FC_IMAGES/base.ext4 $FC_IMAGES/base.ext4.zst && rm -f $FC_IMAGES/base.ext4.zst"
+
+# 7b. Clone benchmark (CLONE_BENCH=1): N parallel reflink clones of the base image, the burst a create stampede makes, timed
+# one by one; then the same from a base that was fully copied once (fresh extents). CLONE_BENCH_ONLY=1 stops after it.
+if [ -n "${CLONE_BENCH:-}" ] && [ -z "$DRY" ]; then
+	say "clone benchmark"
+	CB=/var/log/clonebench.txt
+	N=${CLONE_BENCH_N:-128}
+	{
+		echo "== host $(nproc) vCPU, data volume $(lsblk -no SIZE "$DISK" | head -1), N=$N"
+		echo "== base extents: $(filefrag "$FC_IMAGES/base.ext4" 2>&1 | tail -1)"
+		echo "== xfs: $(xfs_info "$FC_ROOT" 2>&1 | grep -E 'reflink|logbsize|log ' | tr '\n' ' ')"
+	} > "$CB"
+	bench() { # label base
+		mkdir -p "$FC_MACHINES/bench"
+		rm -f "$FC_MACHINES"/bench/*.ext4
+		for i in $(seq 1 "$N"); do echo "$i"; done | BASE="$2" DIR="$FC_MACHINES/bench" xargs -P "$N" -I{} sh -c 's=$(date +%s%N); cp --reflink=always --sparse=always -- "$BASE" "$DIR/c{}.ext4"; e=$(date +%s%N); echo $(( (e - s) / 1000000 ))' | sort -n > /tmp/bench.ms
+		echo "== $1: n=$(wc -l < /tmp/bench.ms) p50=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.5)||(n<2&&NR==1)' /tmp/bench.ms | head -1)ms p90=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.9)' /tmp/bench.ms | head -1)ms max=$(tail -1 /tmp/bench.ms)ms" >> "$CB"
+		echo "   io pressure: $(cat /proc/pressure/io | head -1)" >> "$CB"
+		rm -f "$FC_MACHINES"/bench/*.ext4
+	}
+	bench "reflink clones of the base as shipped (all at once)" "$FC_IMAGES/base.ext4"
+	bench "same again (warm)" "$FC_IMAGES/base.ext4"
+	cp --reflink=never --sparse=always -- "$FC_IMAGES/base.ext4" "$FC_IMAGES/base-fresh.ext4"
+	echo "== fresh base extents: $(filefrag "$FC_IMAGES/base-fresh.ext4" 2>&1 | tail -1)" >> "$CB"
+	bench "reflink clones of a freshly copied base" "$FC_IMAGES/base-fresh.ext4"
+	# Staggered: 16 at a time, the shape a concurrency limit would give.
+	mkdir -p "$FC_MACHINES/bench"
+	for i in $(seq 1 "$N"); do echo "$i"; done | BASE="$FC_IMAGES/base.ext4" DIR="$FC_MACHINES/bench" xargs -P 16 -I{} sh -c 's=$(date +%s%N); cp --reflink=always --sparse=always -- "$BASE" "$DIR/c{}.ext4"; e=$(date +%s%N); echo $(( (e - s) / 1000000 ))' | sort -n > /tmp/bench.ms
+	echo "== 16 at a time: n=$(wc -l < /tmp/bench.ms) p50=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.5)' /tmp/bench.ms)ms p90=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.9)' /tmp/bench.ms)ms max=$(tail -1 /tmp/bench.ms)ms" >> "$CB"
+	rm -rf "$FC_MACHINES/bench"
+	# What a create does with the clone: grow it to the workspace size (truncate, e2fsck, resize2fs), all at once.
+	mkdir -p "$FC_MACHINES/bench"
+	for i in $(seq 1 "$N"); do echo "$i"; done | BASE="$FC_IMAGES/base.ext4" DIR="$FC_MACHINES/bench" xargs -P "$N" -I{} sh -c 's=$(date +%s%N); cp --reflink=always --sparse=always -- "$BASE" "$DIR/g{}.ext4"; truncate -s 16384M "$DIR/g{}.ext4"; e2fsck -fp "$DIR/g{}.ext4" >/dev/null 2>&1; resize2fs "$DIR/g{}.ext4" >/dev/null 2>&1; e=$(date +%s%N); echo $(( (e - s) / 1000000 ))' | sort -n > /tmp/bench.ms
+	echo "== clone + grow to 16 GiB (as a create does), all at once: n=$(wc -l < /tmp/bench.ms) p50=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.5)' /tmp/bench.ms)ms p90=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.9)' /tmp/bench.ms)ms max=$(tail -1 /tmp/bench.ms)ms" >> "$CB"
+	rm -rf "$FC_MACHINES/bench"
+	# The fix: grow once into a template at that size, then reflink it.
+	cp --reflink=always --sparse=always -- "$FC_IMAGES/base.ext4" "$FC_IMAGES/base-16g.ext4"; truncate -s 16384M "$FC_IMAGES/base-16g.ext4"; e2fsck -fp "$FC_IMAGES/base-16g.ext4" >/dev/null 2>&1; resize2fs "$FC_IMAGES/base-16g.ext4" >/dev/null 2>&1
+	mkdir -p "$FC_MACHINES/bench"
+	for i in $(seq 1 "$N"); do echo "$i"; done | BASE="$FC_IMAGES/base-16g.ext4" DIR="$FC_MACHINES/bench" xargs -P "$N" -I{} sh -c 's=$(date +%s%N); cp --reflink=always --sparse=always -- "$BASE" "$DIR/t{}.ext4"; e=$(date +%s%N); echo $(( (e - s) / 1000000 ))' | sort -n > /tmp/bench.ms
+	echo "== clone of the pre-grown 16 GiB template, all at once: n=$(wc -l < /tmp/bench.ms) p50=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.5)' /tmp/bench.ms)ms p90=$(awk -v n="$(wc -l < /tmp/bench.ms)" 'NR==int(n*0.9)' /tmp/bench.ms)ms max=$(tail -1 /tmp/bench.ms)ms" >> "$CB"
+	rm -rf "$FC_MACHINES/bench"
+	cat "$CB"
+	if [ -n "${CLONE_BENCH_ONLY:-}" ]; then
+		say "clone benchmark only: skipping the soak"
+		cp "$CB" /var/log/soak.err
+		exit 0
+	fi
+fi
 
 # 8. The soak, as a transient service shaped like the agent's unit; the verdict is in its output and its exit code.
 say "running the soak: $SOAK_ARGS"

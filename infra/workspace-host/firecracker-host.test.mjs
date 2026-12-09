@@ -131,6 +131,29 @@ describe("firecrackerApi", () => {
 		}
 	});
 
+	it("answers the caller at the timeout but keeps the connection open for the late reply: closing it killed the VMM with SIGPIPE", async () => {
+		let closedBeforeReply = null;
+		const api = await serve((request, response) => {
+			request.resume();
+			request.on("end", () => {
+				let closed = false;
+				request.socket.on("close", () => (closed = true));
+				setTimeout(() => {
+					closedBeforeReply = closed;
+					response.writeHead(204);
+					response.end();
+				}, 300);
+			});
+		});
+		try {
+			await assert.rejects(firecrackerApi(api.socketPath, "PATCH", "/vm", { state: "Paused" }, { timeoutMs: 100 }), /timed out/);
+			await sleep(500);
+			assert.equal(closedBeforeReply, false);
+		} finally {
+			await api.close();
+		}
+	});
+
 	it("rejects when nothing listens, and when the answer is too slow", async () => {
 		await assert.rejects(firecrackerApi(join(tmpdir(), "fc-no-such.sock"), "GET", "/"), (error) => error.code === "ENOENT");
 		const api = await serve(() => {});

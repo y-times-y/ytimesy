@@ -98,3 +98,12 @@ it("records Settings changes as settings and the card's choice as onboarding", (
 		}),
 	).toThrow();
 });
+
+it("sits in the middle of the screen, not at the top over the setup card", () => {
+	const html = renderToStaticMarkup(
+		<TrainingConsentCard onContinue={vi.fn()} onDismiss={vi.fn()} />,
+	);
+	expect(html).toContain("top-1/2");
+	expect(html).toContain("-translate-y-1/2");
+	expect(html).not.toContain("top-14");
+});
