@@ -148,6 +148,40 @@ export function callTimeoutMs(call: BrowserCall): number {
 
 class BrowserTimeout extends Error {}
 
+type Under = { tag: string; id: string; text: string; clickable: boolean };
+
+/** What is at a point of the page, read just before a click. Never fails the click. */
+async function elementUnder(
+	tools: PageTools,
+	args: Record<string, unknown>,
+	signal: AbortSignal,
+): Promise<Under | null> {
+	const x = Number(args.x);
+	const y = Number(args.y);
+	if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+	try {
+		const answer = await tools.call(
+			"browser_js",
+			{
+				expression: `(() => { const e = document.elementFromPoint(${x}, ${y}); if (!e) return { tag: "none", id: "", text: "", clickable: false }; return { tag: e.tagName, id: e.id || "", text: (e.innerText || e.value || "").trim().slice(0, 40), clickable: !!e.closest('a,button,input,select,textarea,summary,label,[onclick],[role=button],[role=link],[tabindex]') || getComputedStyle(e).cursor === "pointer" }; })()`,
+			},
+			signal,
+			5000,
+		);
+		const value = JSON.parse(answer.text) as Partial<Under>;
+		return typeof value.tag === "string"
+			? {
+					tag: value.tag,
+					id: String(value.id ?? ""),
+					text: String(value.text ?? ""),
+					clickable: value.clickable === true,
+				}
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 /** Loads an address in the page and returns only once it is there, or says why not. */
 async function openPage(page: PageSurface, url: string, signal: AbortSignal) {
 	const loading = page.load(url);
@@ -340,13 +374,31 @@ export function createBrowserService(
 				)
 					throw new Error("Unknown browser request.");
 				const tools = await toolsOf(chatId, state);
+				// A click says what it landed on: "ok" alone cannot tell a hit from a miss.
+				const under =
+					call.tool === "browser_click"
+						? await elementUnder(tools, call.args, signal)
+						: null;
 				const answer = await tools.call(
 					call.tool,
 					{ ...call.args },
 					signal,
 					callTimeoutMs(call) - 1000,
 				);
-				return withPage(parsedText(answer.text), page);
+				const parsed = withPage(parsedText(answer.text), page) as Record<
+					string,
+					unknown
+				>;
+				if (!under) return parsed;
+				return {
+					...parsed,
+					hit: { tag: under.tag, id: under.id, text: under.text },
+					...(under.clickable
+						? {}
+						: {
+								warning: `Nothing clickable (no button, link or input) is at that point: the click landed on ${under.tag.toLowerCase()}. Check the position on a screenshot, whose pixels are page pixels.`,
+							}),
+				};
 			}
 			case "inspect":
 				return inspect(page, call);

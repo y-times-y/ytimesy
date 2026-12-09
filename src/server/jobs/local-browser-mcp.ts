@@ -8,6 +8,7 @@ import { z } from "zod";
 import { CLAUDE_CODE_MCP_SERVER } from "#/domain/claude-code-stream";
 import type { LocalBrowserPort } from "#/domain/local-browser";
 import { localBrowserTools } from "../services/local-browser-tools";
+import { debugStep } from "./debug-trace";
 
 /**
  * The built-in browser for a local Claude Code chat (docs/local-execution.md).
@@ -118,10 +119,20 @@ async function callTool(
 			{ toolCallId: id, messages: [], context: {} } as never,
 		);
 		const value = output as { base64?: unknown };
-		if (name === "browser_screenshot" && typeof value?.base64 === "string")
+		if (name === "browser_screenshot" && typeof value?.base64 === "string") {
+			// The chat's item for the call ends too (the picture itself is not kept in it).
+			onCall?.({
+				id,
+				name,
+				input,
+				output: { screenshot: true },
+				failed: false,
+				phase: "end",
+			});
 			return {
 				content: [{ type: "image", data: value.base64, mimeType: "image/png" }],
 			};
+		}
 		onCall?.({ id, name, input, output, failed: false, phase: "end" });
 		const shaped = definition.toModelOutput
 			? modelContent(
@@ -266,9 +277,21 @@ export async function startLoopbackMcp(input: {
 					arguments?: unknown;
 				};
 				let settled = false;
+				const startedAt = Date.now();
+				debugStep("mcp:call", {
+					id: String(message.id),
+					name: String(params.name),
+				});
 				const finish = (result: unknown) => {
 					if (settled) return;
 					settled = true;
+					debugStep("mcp:answer", {
+						id: String(message.id),
+						name: String(params.name),
+						ms: Date.now() - startedAt,
+						isError: Boolean((result as { isError?: boolean })?.isError),
+						bytes: JSON.stringify(result ?? null).length,
+					});
 					clearTimeout(timer);
 					pending.delete(message.id);
 					answer(result);
@@ -281,6 +304,8 @@ export async function startLoopbackMcp(input: {
 				pending.set(message.id, finish);
 				// The CLI went away: nothing is left to answer.
 				response.on("close", () => {
+					if (!settled)
+						debugStep("mcp:client-left", { id: String(message.id) });
 					settled = true;
 					clearTimeout(timer);
 					pending.delete(message.id);

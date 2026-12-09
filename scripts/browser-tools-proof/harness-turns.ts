@@ -386,6 +386,28 @@ async function toolNamesOf(c: Cdp, label: string) {
 	for (const n of names) counts[n] = (counts[n] ?? 0) + 1;
 	return counts;
 }
+/** A turn the page still shows as running: is the page asleep or behind? Reload it and read what the app holds. */
+async function diagnoseStall(c: Cdp) {
+	report.stall = {
+		visibility: await c.eval<string>("document.visibilityState", false),
+		before: (await lastAssistant(c)).slice(0, 120),
+	};
+	try {
+		await c.send("Page.reload", {});
+		await delay(12_000);
+		await waitFor(c, COMPOSER, 30_000);
+		(report.stall as Record<string, unknown>).afterReload = (
+			await c.eval<string>(`document.querySelector("main").innerText`, false)
+		)
+			.replace(/\n+/g, " | ")
+			.slice(0, 500);
+	} catch (error) {
+		(report.stall as Record<string, unknown>).reloadError = String(error).slice(
+			0,
+			120,
+		);
+	}
+}
 const finish = async (code: number) => {
 	clearInterval(sampler);
 	if (scenario !== "stress")
@@ -540,6 +562,7 @@ try {
 			240_000,
 		);
 		report.seconds = Math.round((Date.now() - t0) / 1000);
+		if (!report.answered) await diagnoseStall(c);
 		await delay(1500);
 		report.assistantText = (await lastAssistant(c)).slice(0, 400);
 		report.timeline = (
@@ -1067,6 +1090,21 @@ try {
 			.filter((l) => l.call)
 			.map((l) => `${l.call} ok=${l.ok}`);
 		await finish(report.leadDone ? 0 : 1);
+	}
+
+	if (scenario === "hello") {
+		report.model = await newChat(c, folders[0] as string);
+		report.sent = await sendText(c, "Reply with exactly: ok");
+		const t0 = Date.now();
+		report.answered = await waitFor(
+			c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => /^\\s*ok[.!]?\\s*$/i.test(e.innerText.trim())) && !document.querySelector('button[aria-label="Stop"]')`,
+			90_000,
+		);
+		report.seconds = Math.round((Date.now() - t0) / 1000);
+		if (!report.answered) await diagnoseStall(c);
+		report.assistantText = (await lastAssistant(c)).slice(0, 200);
+		await finish(report.answered ? 0 : 1);
 	}
 
 	throw new Error(`unknown scenario ${scenario}`);

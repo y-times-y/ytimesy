@@ -211,6 +211,7 @@ describe("the browser service", () => {
 		expect(h.helpers).toHaveLength(1);
 		expect(h.helpers[0]?.calls.map((call) => call.name)).toEqual([
 			"browser_page_info",
+			"browser_js",
 			"browser_click",
 		]);
 		service.endTurn("c", "t");
@@ -752,7 +753,7 @@ describe("a browser call never hangs or lies", () => {
 		await service.call("c", "t", info);
 		const first = h.helpers[0] as ReturnType<typeof fakeTools>;
 		first.handler = () => new Promise(() => undefined);
-		const call = service.call("c", "t", tool("browser_click", { x: 1, y: 1 }));
+		const call = service.call("c", "t", tool("browser_press", { key: "a" }));
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		first.exit();
 		expect(await call).toEqual({
@@ -803,6 +804,7 @@ describe("a browser call never hangs or lies", () => {
 			name,
 			args,
 		) => {
+			if (name === "browser_js") return { text: "null", images: [] };
 			order.push(`${name}:start`);
 			await new Promise((resolve) => setTimeout(resolve, 20));
 			order.push(`${name}:end`);
@@ -819,6 +821,50 @@ describe("a browser call never hangs or lies", () => {
 			"browser_click:start",
 			"browser_click:end",
 		]);
+	});
+
+	it("a click says what was under it and warns when nothing clickable was", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		const tools = h.helpers[0] as ReturnType<typeof fakeTools>;
+		let under = { tag: "BUTTON", id: "go", text: "Submit", clickable: true };
+		tools.handler = async (name) =>
+			name === "browser_js"
+				? { text: JSON.stringify(under), images: [] }
+				: { text: '{"ok":true}', images: [] };
+		const hit = (await service.call(
+			"c",
+			"t",
+			tool("browser_click", { x: 10, y: 20 }),
+		)) as {
+			ok: true;
+			result: { hit: unknown; warning?: string };
+		};
+		expect(hit.result.hit).toMatchObject({ tag: "BUTTON", text: "Submit" });
+		expect(hit.result.warning).toBeUndefined();
+		under = { tag: "BODY", id: "", text: "Greeter", clickable: false };
+		const miss = (await service.call(
+			"c",
+			"t",
+			tool("browser_click", { x: 153, y: 100 }),
+		)) as {
+			ok: true;
+			result: { warning?: string };
+		};
+		expect(miss.result.warning).toMatch(/nothing clickable|no button/i);
+		// A probe that fails never fails the click.
+		tools.handler = async (name) => {
+			if (name === "browser_js") throw new Error("The browser helper stopped.");
+			return { text: '{"ok":true}', images: [] };
+		};
+		const plain = await service.call(
+			"c",
+			"t",
+			tool("browser_click", { x: 1, y: 1 }),
+		);
+		expect(plain.ok).toBe(true);
 	});
 
 	it("Stop during a hanging call answers it at once", async () => {

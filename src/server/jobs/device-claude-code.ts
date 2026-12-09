@@ -32,6 +32,7 @@ import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
+import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
 	ClaudeYSquaredRefused,
@@ -677,6 +678,7 @@ async function runClaudeCodeTurn(
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	child.stdin?.end(prompt);
+	debugStep("claude:spawned", { turn: turn.id.slice(0, 8) });
 
 	const tools = new Map<string, string>();
 	let offset = 0;
@@ -698,11 +700,18 @@ async function runClaudeCodeTurn(
 			if (effect.kind === "session")
 				saveSessionId(baseEnv, turn.session_id, effect.sessionId);
 			else if (effect.kind === "event") {
+				debugStep("claude:event", {
+					type: effect.event.type,
+					...(effect.event.type === "tool-call"
+						? { name: effect.event.name }
+						: {}),
+				});
 				if (effect.event.type === "tool-call")
 					tools.set(effect.event.id, effect.event.name);
 				items = applyApiProgress(items, turn.id, effect.event);
 				dirty = true;
 			} else if (effect.kind === "result") {
+				debugStep("claude:result", { ok: effect.result.ok });
 				result = { ok: effect.result.ok, text: effect.result.text };
 				if (effect.result.sessionId)
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
@@ -759,6 +768,7 @@ async function runClaudeCodeTurn(
 		}
 	}, options.pollMs ?? 1_000);
 	const code = await exited;
+	debugStep("claude:exited", { code, stderr: stderr.slice(-300) });
 	clearInterval(watch);
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
@@ -796,6 +806,7 @@ async function runClaudeCodeTurn(
 	// The turn's work, committed on the chat's branch here, as for any local
 	// turn. Y² has no worktree: it changes nothing.
 	const tree = worktree;
+	debugStep("claude:commit-start");
 	const committed = tree
 		? await localTurnCommit(
 				baseEnv,
@@ -832,7 +843,9 @@ async function runClaudeCodeTurn(
 		];
 	}
 	// A helper's report goes with finalize (a lead's own turn files none).
+	debugStep("claude:finalize-start");
 	await fileHelperReport(session, "completed", answer.text);
 	const saved = await session.finalize("completed", items, messages);
+	debugStep("claude:finalize-end", { saved: String(saved) });
 	return saved ?? "failed";
 }
