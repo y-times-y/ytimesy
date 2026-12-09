@@ -40,8 +40,10 @@ let db: PGlite;
 let chat: string;
 beforeEach(async () => {
 	db = new PGlite();
-	await db.exec(`create table agent_session(id uuid primary key,user_id text,items jsonb not null default '[]',turn_status text default 'idle');
-	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default clock_timestamp());`);
+	// A strictly increasing created_at: the in-process clock can repeat a value, and a tie falls back to the random id, which is not arrival order.
+	await db.exec(`create sequence inbox_clock;
+	 create table agent_session(id uuid primary key,user_id text,items jsonb not null default '[]',turn_status text default 'idle');
+	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default timestamptz '2030-01-01' + nextval('inbox_clock') * interval '1 millisecond');`);
 	await db.exec(LOCAL_DEVICE_COLUMNS_SQL);
 	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
