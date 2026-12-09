@@ -178,4 +178,29 @@ describe("the person's message comes first", () => {
 		});
 		expect(hooks.delivering).toEqual([]);
 	});
+
+	it("shows a local helper's report read mid-turn as its own message of the transcript, in order", () => {
+		const report = (id: string, n: number) => ({
+			id,
+			message: `Agent ${n} (researcher) finished:\n\n${id}-OK`,
+			queued_send: null,
+		});
+		const plan = planPeerInjection(
+			[report("ALPHA", 1), report("BETA", 2)],
+			history,
+			options,
+		);
+		expect(plan.users.map((item) => item.text)).toEqual([
+			"Agent 1 (researcher) finished:\n\nALPHA-OK",
+			"Agent 2 (researcher) finished:\n\nBETA-OK",
+		]);
+		expect(new Set(plan.users.map((item) => item.id)).size).toBe(2);
+		// The model still reads each once, and a report already in the transcript is not added twice.
+		expect(plan.injected.map((m) => m.content)).toHaveLength(3);
+		const again = planPeerInjection([report("ALPHA", 1)], history, {
+			...options,
+			delivered: (id) => plan.users.some((item) => item.id === id),
+		});
+		expect(again.users).toEqual([]);
+	});
 });
