@@ -14,6 +14,7 @@ import {
 import {
 	ReferralInviteCard,
 	referralOfferText,
+	UseResetButton,
 	useReferral,
 } from "./referral-invite";
 import {
@@ -134,6 +135,11 @@ export function UsageWarningBanner({
 			/>
 		);
 	if (!warning || dismissed === step) return null;
+	// A full window with a reset banked: the person chooses to use it.
+	const resetButton =
+		warning.level === "exhausted" && (referral?.readyResets ?? 0) > 0 ? (
+			<UseResetButton />
+		) : null;
 	const dismiss = () => {
 		if (showInvite) closeInvite();
 		setDismissed(step);
@@ -156,6 +162,7 @@ export function UsageWarningBanner({
 				message={`${warning.message} ${referralOfferText(referral.rewardsInPeriod >= referral.rewardsCap)}`}
 				link={referral.link}
 				onDismiss={dismiss}
+				action={resetButton}
 			/>
 		);
 	return (
@@ -165,6 +172,7 @@ export function UsageWarningBanner({
 			role="status"
 		>
 			<p>{warning.message}</p>
+			{resetButton}
 			<button type="button" onClick={dismiss}>
 				Dismiss
 			</button>

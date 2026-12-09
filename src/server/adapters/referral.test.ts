@@ -23,9 +23,10 @@ vi.mock("./infrastructure-usage", () => ({
 			throw error;
 		}
 	},
-	redeemReferralResetIfBlocked: async (_client: unknown, userId: string) => {
+	// Referral never redeems by itself: any call here fails the test.
+	spendReferralResetNow: async (_client: unknown, userId: string) => {
 		redeemed.push(userId);
-		return false;
+		return { used: false, reason: "not_blocked" };
 	},
 }));
 
@@ -176,7 +177,8 @@ it("rewards both only after a verified address, a completed turn and the delay",
 		status: "granted",
 		reason: "granted",
 	});
-	expect(redeemed.sort()).toEqual(["alice", "bob"]);
+	// Granting only banks the rewards: nothing is redeemed automatically.
+	expect(redeemed).toEqual([]);
 	// A second pass never grants again.
 	expect(await settleReferrals(after(200))).toMatchObject({
 		granted: 0,

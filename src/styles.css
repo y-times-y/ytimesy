@@ -4983,6 +4983,17 @@ html:not([data-desktop]) .inspector-tab-desktop-only {
 	cursor: pointer;
 }
 
+.usage-warning-banner .referral-use-reset {
+	border-color: #ededed;
+	background: #ededed;
+	color: #0a0a0a;
+	font-weight: 500;
+}
+.usage-warning-banner .referral-use-reset:disabled {
+	cursor: not-allowed;
+	opacity: 0.5;
+}
+
 .usage-warning-banner.referral-invite {
 	flex-direction: column;
 	align-items: stretch;

@@ -3,6 +3,7 @@ import { usageCapFailureMessage } from "./failure-message";
 import {
 	blockingUsageWindow,
 	USAGE_WINDOW_REFUSAL_PATTERN,
+	UsageWindowExhausted,
 	usageCeilingRefusal,
 	usageWindowCeiling,
 	usageWindowExpired,
@@ -120,6 +121,22 @@ it("picks the window that reopens last and words its refusal with the time", () 
 	const refusal = usageWindowRefusal(fiveHour);
 	expect(refusal).toContain("until 2026-10-20 16:00 UTC");
 	expect(USAGE_WINDOW_REFUSAL_PATTERN.test(`Error: ${refusal}`)).toBe(true);
+});
+
+it("adds one short line to the refusal when a reset is ready, and keeps it in the user's message", () => {
+	const fiveHour = usageWindowState(
+		"five_hour",
+		[settled(1, 1000)],
+		1000,
+		now - hour,
+		now,
+	);
+	const plain = new UsageWindowExhausted(fiveHour).message;
+	const ready = new UsageWindowExhausted(fiveHour, true).message;
+	expect(plain).not.toContain("reset ready");
+	expect(ready).toBe(`${plain} You have a reset ready.`);
+	expect(usageCapFailureMessage(`Error: ${ready}`)).toBe(ready);
+	expect(usageCapFailureMessage(`Error: ${plain}`)).toBe(plain);
 });
 
 it("treats a zero limit as exhausted and refuses invalid amounts", () => {

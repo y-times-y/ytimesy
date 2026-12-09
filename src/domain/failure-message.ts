@@ -1,5 +1,6 @@
 import {
 	USAGE_CEILING_REFUSAL_PATTERN,
+	USAGE_RESET_READY_NOTE,
 	USAGE_WINDOW_REFUSAL_PATTERN,
 } from "./infrastructure-usage";
 
@@ -70,7 +71,10 @@ export const FLEET_LIFETIME_CAP_MESSAGE =
  */
 export function usageCapFailureMessage(message: string): string | null {
 	const window = USAGE_WINDOW_REFUSAL_PATTERN.exec(message);
-	if (window) return window[0];
+	if (window)
+		return message.includes(USAGE_RESET_READY_NOTE)
+			? `${window[0]} ${USAGE_RESET_READY_NOTE}`
+			: window[0];
 	const ceiling = USAGE_CEILING_REFUSAL_PATTERN.exec(message);
 	if (ceiling) return ceiling[0];
 	if (/lifetime fleet cloud execution budget is exhausted/i.test(message))
