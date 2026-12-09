@@ -86,18 +86,20 @@
 .artifact-stats {
 	display: grid;
 	grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-	margin: 0;
-	border-bottom: 1px solid var(--menu-border, #ffffff17);
+	/* The hairlines are inset shadows on each cell; the extra pixel off the right
+	   (and, when nothing follows, the bottom) edge hides the ones that would
+	   double the card's own border. */
+	margin: 0 -1px 0 0;
+}
+
+.artifact-stats:last-child {
+	margin-bottom: -1px;
 }
 
 .artifact-stats > div {
 	padding: 10px 12px;
-	border-right: 1px solid var(--menu-border, #ffffff17);
+	box-shadow: inset -1px -1px 0 var(--menu-border, #ffffff17);
 	min-width: 0;
-}
-
-.artifact-stats > div:last-child {
-	border-right: 0;
 }
 
 .artifact-stats dt {
@@ -121,6 +123,7 @@
 	font-size: 11px;
 	font-weight: 500;
 	letter-spacing: 0;
+	white-space: nowrap;
 	color: var(--accent-blue, #3b82f6);
 }
 
@@ -401,15 +404,43 @@
 	}
 }
 
-@media (max-width: 480px) {
-	.artifact-axis {
-		font-size: 13px;
+/* The chat's list styles (.session-markdown ul, ol: padding, markers, text size)
+   are more specific than the card's own classes; the card's lists restate theirs. */
+.artifact :is(ol, ul) {
+	list-style: none;
+	padding-inline-start: 0;
+}
+
+.artifact :is(ol, ul).artifact-body {
+	padding: 8px 12px 12px;
+}
+
+.artifact :is(ol, ul).artifact-legend {
+	margin: 6px 0 0;
+	padding: 0;
+}
+
+.artifact :is(ol, ul) li {
+	font-size: inherit;
+	line-height: inherit;
+	color: inherit;
+}
+
+@container (max-width: 440px) {
+	.artifact-stats {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
 	.artifact-stats > div:nth-child(odd):last-child {
 		grid-column: 1 / -1;
 	}
 	.artifact-stats dd {
 		font-size: 19px;
+	}
+}
+
+@media (max-width: 480px) {
+	.artifact-axis {
+		font-size: 13px;
 	}
 }
 
