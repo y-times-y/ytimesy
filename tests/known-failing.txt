@@ -54,3 +54,4 @@ src/server/services/lean-helpers.test.ts
 src/server/services/lean-tools.test.ts
 src/server/services/repository-guidance.test.ts
 tests/rigkit-engine.test.ts
+src/server/services/automatic-repository-context.test.ts
