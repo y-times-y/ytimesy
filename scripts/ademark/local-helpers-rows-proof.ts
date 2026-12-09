@@ -544,11 +544,11 @@ try {
 		}
 		results.parallelBothRunningAtOnce = bothRunning;
 		results.parallelStateTrace = [...new Set(seenStates)].slice(0, 12);
-		results.parallelReportsInChat = await pageHas("ALPHA-OK", 60_000);
-		results.parallelBetaReport = await pageHas("BETA-OK", 90_000);
+		results.parallelReportsInChat = await pageHas("ALPHA-OK", 40_000);
+		results.parallelBetaReport = await pageHas("BETA-OK", 40_000);
 		if (!results.parallelBetaReport) {
 			// Both reports should reach the lead; wait longer and say which one is missing.
-			results.parallelLateBetaReport = await pageHas("BETA-OK", 180_000);
+			results.parallelLateBetaReport = await pageHas("BETA-OK", 40_000);
 			results.parallelLateAlphaReport = await pageHas("ALPHA-OK", 5_000);
 		}
 		results.parallelLeadItems = await helperText(c, leadId).catch(() => "");
