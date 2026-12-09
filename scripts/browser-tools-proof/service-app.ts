@@ -23,7 +23,16 @@ app.whenReady().then(async () => {
 	const controller = createBrowserController({
 		appOrigin: "http://127.0.0.1:1",
 		push: () => undefined,
-		toolsBinary: () => (browserToolsPath({ platform: "darwin", resourcesPath: undefined, packaged: false, sourceDir: path.dirname(BIN), exists: () => true }) ? BIN : null),
+		toolsBinary: () =>
+			browserToolsPath({
+				platform: "darwin",
+				resourcesPath: undefined,
+				packaged: false,
+				sourceDir: path.dirname(BIN),
+				exists: () => true,
+			})
+				? BIN
+				: null,
 	});
 	const s = controller.service;
 	const log: unknown[] = [];
@@ -31,14 +40,37 @@ app.whenReady().then(async () => {
 	const call = async (chat: string, turn: string, c: unknown) => {
 		const start = Date.now();
 		const a = await s.call(chat, turn, c as never);
-		log.push({ chat, ms: Date.now() - start, c: JSON.stringify(c).slice(0, 80), a: JSON.stringify(a).slice(0, 200) });
-		fs.writeFileSync(path.join(OUT, "service.json"), JSON.stringify({ base, log }, null, 1));
+		log.push({
+			chat,
+			ms: Date.now() - start,
+			c: JSON.stringify(c).slice(0, 80),
+			a: JSON.stringify(a).slice(0, 200),
+		});
+		fs.writeFileSync(
+			path.join(OUT, "service.json"),
+			JSON.stringify({ base, log }, null, 1),
+		);
 	};
 	s.beginTurn("A", "1");
 	await call("A", "1", { action: "open", url: base });
-	await call("A", "1", { action: "tool", tool: "browser_fill", args: { selector: "#name", text: "Ada" } });
-	await call("A", "1", { action: "tool", tool: "browser_js", args: { expression: "(() => { const r = document.getElementById('submit').getBoundingClientRect(); return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2) }; })()" } });
-	await call("A", "1", { action: "tool", tool: "browser_js", args: { expression: "document.getElementById('result').textContent" } });
+	await call("A", "1", {
+		action: "tool",
+		tool: "browser_fill",
+		args: { selector: "#name", text: "Ada" },
+	});
+	await call("A", "1", {
+		action: "tool",
+		tool: "browser_js",
+		args: {
+			expression:
+				"(() => { const r = document.getElementById('submit').getBoundingClientRect(); return { x: Math.round(r.x + r.width/2), y: Math.round(r.y + r.height/2) }; })()",
+		},
+	});
+	await call("A", "1", {
+		action: "tool",
+		tool: "browser_js",
+		args: { expression: "document.getElementById('result').textContent" },
+	});
 	await call("A", "1", { action: "screenshot" });
 	fs.writeFileSync(path.join(OUT, "done"), String(Date.now() - t0));
 	app.quit();

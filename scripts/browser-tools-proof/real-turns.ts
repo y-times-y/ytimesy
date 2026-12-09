@@ -29,6 +29,8 @@ const { values } = parseArgs({
 	options: {
 		out: { type: "string" },
 		route: { type: "string", default: "claude" },
+		// "greet" (the form turn) or "stop" (Stop in the middle of a slow page, then a call while the person holds the page).
+		scenario: { type: "string", default: "greet" },
 		port: { type: "string", default: "9777" },
 	},
 });
@@ -65,6 +67,15 @@ document.getElementById('submit').addEventListener('click', async () => {
 </script></body></html>`;
 pageServer = http.createServer((request, response) => {
 	const url = new URL(request.url ?? "/", "http://x");
+	if (url.pathname === "/slow") {
+		hits.push("slow");
+		const timer = setTimeout(() => {
+			response.setHeader("content-type", "text/html");
+			response.end("<title>Slow</title><h1>Slow page</h1>");
+		}, 25_000);
+		request.on("close", () => clearTimeout(timer));
+		return;
+	}
 	if (url.pathname === "/submit") {
 		const name = url.searchParams.get("name") ?? "";
 		hits.push(name);
@@ -155,6 +166,17 @@ async function chooseModel(c: Cdp) {
 		c,
 		`document.querySelector('[data-local-source] [data-model-option]')`,
 	);
+	// The catalog may still be loading: look for this route's model for up to a minute.
+	for (let i = 0; i < 12 && route === "codex"; i++) {
+		if (
+			await c.eval<boolean>(
+				`[...document.querySelectorAll('[data-local-source] [data-model-option]')].some(e => !/claude/i.test(e.closest('[data-local-source]').getAttribute('data-local-source')))`,
+				false,
+			)
+		)
+			break;
+		await delay(5000);
+	}
 	report.modelOptions = await c.eval<string[]>(
 		`[...document.querySelectorAll('[data-local-source] [data-model-option]')].map(e => e.closest('[data-local-source]').getAttribute('data-local-source') + ' | ' + e.textContent.trim().slice(0, 60))`,
 		false,
@@ -267,15 +289,88 @@ try {
 		providers?: string[];
 		claudeCode?: string | null;
 	}>(`window.ytimesyDesktop.local.status()`);
+	if (route === "codex")
+		report.useLogin = JSON.stringify(
+			await c.eval(`window.ytimesyDesktop.local.useLogin('codex-cli')`, false),
+		).slice(0, 200);
 	report.providers = status.providers;
 	report.claudeCode = status.claudeCode ?? null;
 
-	await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+	// The new-chat shortcut is ignored until the page has settled: press it until the picker shows.
+	for (let attempt = 0; attempt < 10; attempt++) {
+		await delay(2000);
+		await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+		if (
+			await waitFor(
+				c,
+				`document.querySelector('[data-kind=where-it-runs]')`,
+				4000,
+			)
+		)
+			break;
+	}
+	await shot(c, "before-picker");
 	report.picked = await chooseModel(c);
 	if (!report.picked) throw new Error("no model option for this route");
-	const prompt = `Open ${base} in the browser, type Ada into the name box, click Submit and tell me the page's result text. Use the browser tools.`;
+	const stopScenario = values.scenario === "stop";
+	const prompt = stopScenario
+		? `Open ${base}slow in the browser and tell me its title. Use the browser tools.`
+		: `Open ${base} in the browser, type Ada into the name box, click Submit and tell me the page's result text. Use the browser tools.`;
 	report.sent = await sendText(c, prompt);
 	const t0 = Date.now();
+	if (stopScenario) {
+		// The call is in flight once the page server has the request and a helper is running.
+		for (
+			let i = 0;
+			i < 600 && !(hits.includes("slow") && helpers().length > 0);
+			i++
+		)
+			await delay(200);
+		report.helpersBeforeStop = helpers().length;
+		report.slowRequested = hits.includes("slow");
+		await waitFor(
+			c,
+			`document.querySelector('.browser-banner[data-kind=agent] button')`,
+			20_000,
+		);
+		await shot(c, "stop-before");
+		report.stopClicked = await c.eval<boolean>(
+			`(() => { const b = document.querySelector('.browser-banner[data-kind=agent] button'); if (!b) return false; b.click(); return true; })()`,
+			false,
+		);
+		const stoppedAt = Date.now();
+		for (let i = 0; i < 100 && helpers().length > 0; i++) await delay(100);
+		report.helpersAfterStop = helpers().length;
+		report.helperEndedMs = Date.now() - stoppedAt;
+		await waitFor(
+			c,
+			`!document.querySelector('button[aria-label="Stop"]')`,
+			60_000,
+		);
+		await delay(1500);
+		await shot(c, "stop-after");
+		// The person still holds the page: the next call must fail with the plain message.
+		report.followUpSent = await sendText(
+			c,
+			`Open ${base} in the browser and tell me its title. Use the browser tools.`,
+		);
+		report.followUpAnswered = await waitFor(
+			c,
+			`!document.querySelector('button[aria-label="Stop"]') && [...document.querySelectorAll('[data-role=assistant]')].length >= 2`,
+			120_000,
+		);
+		await delay(1500);
+		report.assistantText = (
+			await c.eval<string>(
+				`(() => { const a = [...document.querySelectorAll('[data-role=assistant]')]; return a.length ? a[a.length-1].innerText : ''; })()`,
+				false,
+			)
+		).slice(0, 500);
+		report.helpersDuringHold = helpers().length;
+		report.pageServerHits = hits;
+		await shot(c, "takeover-after");
+		await finish(0);
+	}
 	report.answered = await waitFor(
 		c,
 		`document.body.innerText.includes('code 3110')`,

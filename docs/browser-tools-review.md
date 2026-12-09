@@ -116,3 +116,27 @@ page tools it lists, by name. The model sees the names in
   text is data.
 - The helper's ad-hoc signature is not a release signature: the Developer ID
   signing and notarization of the release build are an owner step.
+
+## Proof runs
+
+Hidden throwaway instances only (own ports, own profile, own database; page
+screenshots over the DevTools protocol only).
+
+- `scripts/browser-tools-proof/proof.mjs`: the helper against the real bridge,
+  all 14 tools on a real page, the address policy (`file:` and metadata
+  addresses refused), the removed tools absent, sampled `lsof` (only the
+  loopback socket to the bridge), the same run under a loopback-only sandbox
+  profile, and the helper exiting by itself 0.2 s after the bridge closes.
+- `scripts/browser-tools-proof/real-turns.ts`: a real local Claude Code turn
+  (this Mac's `claude` login) asked to open a throwaway page, type a name, click
+  Submit and report the result text. It answered correctly in 19 s; the page
+  server received the typed name; the chat showed Opened, Ran page script,
+  Filled, Clicked in the browser; one helper process (child of the app, private
+  folder) ran during the turn and none after it or after the app quit. A second
+  real turn opened a page that holds the request open and the person pressed
+  Stop in the panel: the helper ended 72 ms later, a follow-up in the same chat
+  was refused with the plain take-over message (the model relayed it), and no
+  helper was started for it.
+- Not proven live: a real turn on the lean harness route (the model picker of
+  the throwaway stack offered no Codex or API model), and two chats running at
+  once (unit-tested: separate helper, separate private folder).
