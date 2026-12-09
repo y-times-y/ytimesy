@@ -27,7 +27,11 @@ const service = (
 		home: world.home,
 		discover: async (tool) => discoverTool(world.home, tool),
 		read: async (ref) => buildImportedHistory(ref, { home: world.home }),
-		folderExists: (folder) => fs.existsSync(folder),
+		planFolder: (folder) => ({
+			kind: fs.existsSync(folder) ? "exists" : "create",
+			folder,
+			fallback: false,
+		}),
 		...overrides,
 	});
 
@@ -253,6 +257,7 @@ describe("preparing one session to continue", () => {
 			messages: expect.any(Number),
 			folder: world.repo,
 			folderGone: false,
+			folderNote: null,
 			trimmed: false,
 		});
 		// No history rides on the preview.
@@ -273,11 +278,47 @@ describe("preparing one session to continue", () => {
 		expect(sessions.take(second.prepared.importId)).toBeDefined();
 	});
 
-	it("says the folder is gone, and refuses unknown ids and unreadable sessions", async () => {
-		const sessions = service({ folderExists: () => false });
-		const row = await claudeRow(sessions);
-		const gone = await sessions.prepare(row?.id);
+	it("marks a gone folder as one the first message creates, uses the planned place with a one-line note, and refuses an unusable folder", async () => {
+		const prepareWith = async (
+			planFolder: NonNullable<
+				Parameters<typeof createAgentSessionService>[0]["planFolder"]
+			>,
+		) => {
+			const sessions = service({ planFolder });
+			return sessions.prepare((await claudeRow(sessions))?.id);
+		};
+		const gone = await prepareWith((folder) => ({
+			kind: "create",
+			folder,
+			fallback: false,
+		}));
 		expect(gone.ok && gone.prepared.folderGone).toBe(true);
+		expect(gone.ok && gone.prepared.folderNote).toBeNull();
+		const elsewhere = await prepareWith(() => ({
+			kind: "create",
+			folder: `${world.home}/ytimesy/app`,
+			fallback: true,
+		}));
+		expect(elsewhere.ok && elsewhere.prepared.folder).toBe(
+			`${world.home}/ytimesy/app`,
+		);
+		expect(elsewhere.ok && elsewhere.prepared.folderNote).toBe(
+			"Works in ~/ytimesy/app.",
+		);
+		const refused = await prepareWith(() => ({
+			kind: "refused",
+			message: "System folders are off limits.",
+		}));
+		expect(refused).toEqual({
+			ok: false,
+			reason: "unreadable",
+			message: "System folders are off limits.",
+		});
+	});
+
+	it("refuses unknown ids and unreadable sessions", async () => {
+		const sessions = service();
+		await claudeRow(sessions);
 		for (const bad of ["../../etc/passwd", 7, undefined])
 			expect(await sessions.prepare(bad)).toMatchObject({
 				ok: false,

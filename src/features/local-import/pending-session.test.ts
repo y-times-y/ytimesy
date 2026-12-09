@@ -10,6 +10,7 @@ const prepared: PreparedImportView = {
 	folder: "/a",
 	display: "~/a",
 	folderGone: false,
+	folderNote: null,
 	leftOut: false,
 	trimmed: false,
 };
