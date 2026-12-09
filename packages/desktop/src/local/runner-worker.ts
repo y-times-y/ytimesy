@@ -31,7 +31,7 @@ import {
 } from "../browser/link.ts";
 import {
 	type ComputerToMain,
-	type ComputerToWorker,
+	isComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
 import { computerOptions } from "./computer-ops.ts";
@@ -206,8 +206,7 @@ const computer = workerComputerLink({
 	post: (message: ComputerToMain) => parentPort?.postMessage(message),
 	onAnswer: (listener) =>
 		parentPort?.on("message", (message: unknown) => {
-			if ((message as ComputerToWorker | null)?.type === "computer-answer")
-				listener(message as ComputerToWorker);
+			if (isComputerToWorker(message)) listener(message);
 		}),
 });
 

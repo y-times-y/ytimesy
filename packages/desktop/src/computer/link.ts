@@ -42,6 +42,14 @@ export type ComputerToWorker =
 			readonly enabled: boolean;
 	  };
 
+/** Every message the worker must hear from main: the answers and the switch (the switch was once dropped, leaving the tools off for good). */
+export function isComputerToWorker(
+	message: unknown,
+): message is ComputerToWorker {
+	const type = (message as { type?: unknown } | null)?.type;
+	return type === "computer-answer" || type === "computer-enabled";
+}
+
 /** The worker's half: a LocalComputerLink whose calls travel as messages. */
 export function workerComputerLink(channel: {
 	post(message: ComputerToMain): void;
