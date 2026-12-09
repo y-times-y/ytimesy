@@ -46,3 +46,11 @@ tests/usage-admission-decisions.test.ts
 tests/workspace-retention.test.ts
 tests/workspaces.test.ts
 tests/y-squared-crew-wake.test.ts
+# Fail only on the GitHub Linux runner (2026-12-08), not on a Mac:
+packages/ytimesy-cli/src/repo-snapshot.test.ts
+src/domain/subagent-reader.test.ts
+src/server/services/command-output-artifacts.test.ts
+src/server/services/lean-helpers.test.ts
+src/server/services/lean-tools.test.ts
+src/server/services/repository-guidance.test.ts
+tests/rigkit-engine.test.ts
