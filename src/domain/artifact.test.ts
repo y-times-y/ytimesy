@@ -279,6 +279,8 @@ describe("agent guidance", () => {
 		const text = artifactInstructions();
 		expect(text).toContain(ARTIFACT_VS_CANVAS);
 		expect(ARTIFACT_VS_CANVAS).toMatch(/never call an artifact a canvas/);
+		// The person decides when they name one.
+		expect(ARTIFACT_VS_CANVAS).toMatch(/asks for one by name/);
 		expect(text).toMatch(/closing ``` on its own line/);
 		expect(text).not.toMatch(/expand/i);
 	});
