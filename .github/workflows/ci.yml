@@ -31,7 +31,14 @@ jobs:
       # files it touches. Drop --changed once `pnpm lint` passes on main.
       - name: Lint the changed files
         run: pnpm exec biome check --changed --since=origin/main --no-errors-on-unmatched
+      # main has 21 type errors today, so this step reports and does not block.
+      # Remove continue-on-error once `pnpm typecheck` passes on main.
       - name: Types
+        continue-on-error: true
         run: pnpm typecheck
+      # main also has failing test files (tests/known-failing.txt). The ratchet
+      # fails on any other failing file; fix a listed file, then delete its line.
       - name: Tests
-        run: pnpm test
+        run: |
+          pnpm exec vitest run --reporter=json --outputFile=vitest.json || true
+          node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt

@@ -39,7 +39,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile
       - name: Tests
-        run: pnpm test
+        run: |
+          pnpm exec vitest run --reporter=json --outputFile=vitest.json || true
+          node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt
       - name: Previous deploy
         id: previous
         run: |

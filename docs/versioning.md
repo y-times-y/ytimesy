@@ -75,7 +75,7 @@ Production deploys:
 - A deploy from a laptop (`scripts/deploy-production-from-secret.ts`) still works, but then tag and release it by hand with `scripts/release-notes.ts`.
 - A publish of the AWS origin stops if it would delete any origin setting that the computed env lacks. SSM keeps no history of a deleted value. Name the removal on purpose with `YTIMESY_ORIGIN_ALLOW_REMOVE=NAME,NAME` (the workflow's `allow_origin_removals` input).
 
-CI (`.github/workflows/ci.yml`) runs on every pull request and push to `main`: lint of the touched files, types, tests.
+CI (`.github/workflows/ci.yml`) runs on every pull request and push to `main`: lint of the touched files, types (reported, not blocking while main has 21 type errors), and tests through `scripts/test-ratchet.ts`, which fails on any failing test file not listed in `tests/known-failing.txt`.
 
 Rules for people and agents:
 
