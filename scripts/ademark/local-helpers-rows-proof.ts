@@ -69,6 +69,16 @@ const launched: Launched[] = [];
 
 const finish = (code: number) => {
 	results.modelRequests = model.requests.length;
+	try {
+		const counts: Record<string, number> = {};
+		for (const line of readFileSync(join(work, "helpers-trace.jsonl"), "utf8")
+			.split("\n")
+			.filter(Boolean))
+			counts[JSON.parse(line).event] = (counts[JSON.parse(line).event] ?? 0) + 1;
+		results.helperTraceEvents = counts;
+	} catch {
+		// no trace
+	}
 	writeFileSync(join(shots, "report.json"), JSON.stringify(results, null, 2));
 	console.log(JSON.stringify(results, null, 1));
 	for (const app of launched) app.kill();
@@ -373,6 +383,7 @@ const start = () => {
 			...(on ? { YTIMESY_LOCAL_ONLY: "*" } : {}),
 			YTIMESY_DEV_AUTO_RECOVERY_FILE: join(work, "recovery.txt"),
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			YTIMESY_DEBUG_HELPERS: join(work, "helpers-trace.jsonl"),
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 		},
 	});
