@@ -94,6 +94,7 @@ import {
 	startUtilityReader,
 } from "./agent-sessions-run.ts";
 import { allowChatFolder } from "./allow-chat-folder.ts";
+import { autoSources, readAutoRecord, writeAutoRecord } from "./auto-logins.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { checkChatFolder } from "./chat-folder.ts";
 import { createChatsCall } from "./chats-bridge.ts";
@@ -497,6 +498,40 @@ export async function startLocalChats(input: {
 			...(codexSignIn ? { codexSignIn } : {}),
 		};
 	};
+	/** Takes a login found on this computer into use: read now, kept in the keychain, never sent. */
+	const useLogin = async (source: unknown) => {
+		if (source === "codex-cli") {
+			await store.setKey(
+				"codex",
+				JSON.stringify(
+					adoptCodexCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
+				),
+			);
+			updateRunner();
+			await refreshCodexModels();
+		} else if (source === "grok-cli") {
+			await store.setKey(
+				"xai",
+				await adoptGrokCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
+			);
+			updateRunner();
+		} else if (source === "xai-env") {
+			await store.setKey("xai", adoptXaiEnvKey(env));
+			updateRunner();
+		} else throw new Error("Unknown login.");
+	};
+	/** A Codex or Grok login already signed in here is taken into use at once, once (auto-logins.ts). */
+	const useFoundLogins = async () => {
+		if (!logins) return;
+		const record = readAutoRecord(input.userData);
+		const sources = autoSources(logins, store.state(runner).providers, record);
+		if (!sources.length) return;
+		writeAutoRecord(input.userData, {
+			...record,
+			...Object.fromEntries(sources.map((source) => [source, true])),
+		});
+		for (const source of sources) await useLogin(source).catch(() => undefined);
+	};
 	/** What local chats need here: looked for at start and on "Check again". */
 	const lookForRequirements = async () => {
 		[claudeCode, git, logins] = await Promise.all([
@@ -505,6 +540,7 @@ export async function startLocalChats(input: {
 			detectLogins({ env }),
 		]);
 		gitBash = process.platform !== "win32" || localShell("win32", env) !== null;
+		await useFoundLogins();
 		// Claude Code found (or gone) changes what the web list may offer.
 		if (worker) updateRunner();
 		else broadcast();
@@ -1596,25 +1632,7 @@ export async function startLocalChats(input: {
 	// "Use it" on a login found here: read now, kept in the keychain, never sent.
 	handle(CHANNELS.localUseLogin, async (_event, value) => {
 		const { source } = (value ?? {}) as { source?: unknown };
-		if (source === "codex-cli") {
-			await store.setKey(
-				"codex",
-				JSON.stringify(
-					adoptCodexCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
-				),
-			);
-			updateRunner();
-			await refreshCodexModels();
-		} else if (source === "grok-cli") {
-			await store.setKey(
-				"xai",
-				await adoptGrokCliLogin(env.HOME ?? env.USERPROFILE ?? os.homedir()),
-			);
-			updateRunner();
-		} else if (source === "xai-env") {
-			await store.setKey("xai", adoptXaiEnvKey(env));
-			updateRunner();
-		} else throw new Error("Unknown login.");
+		await useLogin(source);
 		return state();
 	});
 	void lookForRequirements();
