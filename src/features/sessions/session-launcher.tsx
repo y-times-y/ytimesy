@@ -160,7 +160,11 @@ import {
 	type SlashCommand,
 	slashMenuCommands,
 } from "#/domain/slash-command";
-import { turnSavingChanges } from "#/domain/turn-saving";
+import {
+	displayTurnStatus,
+	queuedMessagesShownAsSent,
+	turnSavingChanges,
+} from "#/domain/turn-saving";
 import { hubTopic } from "#/domain/user-hub";
 import { questionActionsState } from "#/domain/user-question";
 import type { SettingsSection } from "#/domain/workspace-settings";
@@ -1170,12 +1174,15 @@ export function SessionLauncher({
 	// The message held for setup shows in the setup block (with its own
 	// Edit and Remove), not again as a queued message.
 	const heldMessageId = setupHold?.messageId;
+	const commitOnly = turnSavingChanges(items, session.turnStatus);
 	const timelineItems = useMemo(() => {
-		const shown = heldMessageId
+		const unheld = heldMessageId
 			? items.filter(
 					(item) => !(item.id === heldMessageId && isQueuedUserMessage(item)),
 				)
 			: items;
+		// Only the commit remains: a message sent meanwhile looks like any sent one.
+		const shown = commitOnly ? queuedMessagesShownAsSent(unheld) : unheld;
 		// An old stored welcome is drawn without the "turn me off" sentence.
 		return shown.map((item) =>
 			item.kind === "agentMessage" &&
@@ -1184,8 +1191,11 @@ export function SessionLauncher({
 				? { ...item, text: displayWelcome(item.text) }
 				: item,
 		);
-	}, [items, heldMessageId]);
-	const turnStatus = session.turnStatus;
+	}, [items, heldMessageId, commitOnly]);
+	// While only the commit remains the chat reads as settled everywhere
+	// (composer, agents list, timeline); the server still holds the turn
+	// until the commit ends, and a send meanwhile waits for it there.
+	const turnStatus = displayTurnStatus(items, session.turnStatus);
 	// The agent can move this chat to the cloud mid-turn (move_to_cloud): the
 	// place read would stay 'This computer' for its 30 s staleness, so a
 	// finished move_to_cloud call reads the place again at once.
@@ -1223,10 +1233,9 @@ export function SessionLauncher({
 	}, [movedToCloudCount]);
 	// Goal mode (the model started it): the composer says so while it runs.
 	const goal = activeGoal(items, turnStatus);
-	// The turn answered and only commits its changes: Send (which waits for
-	// the commit) instead of Stop.
-	const stoppable =
-		turnStatus === "running" && !turnSavingChanges(items, turnStatus);
+	// The turn answered and only commits its changes: Send, not Stop
+	// (turnStatus already reads as settled then).
+	const stoppable = turnStatus === "running";
 	// No reload onto a new deploy mid-send or while this chat's turn streams.
 	useHoldNewBuildReload("send", busy);
 	useHoldNewBuildReload("turn", turnStatus === "running");
@@ -1804,8 +1813,9 @@ export function SessionLauncher({
 				kind: "userMessage",
 				id: SessionItemId(userMessageId),
 				text,
-				// Sent during a run, it waits for the turn to end.
-				...(turnStatus === "running" ? { queued: true as const } : {}),
+				// Sent during a run (the commit included), the server holds it for the
+				// turn's end; while only the commit remains it shows as sent.
+				...(session.turnStatus === "running" ? { queued: true as const } : {}),
 				...(files.length
 					? {
 							attachments: files.map((file) => {
@@ -2763,9 +2773,7 @@ export function SessionLauncher({
 										sendBlock
 											? sendBlock.message
 											: turnStatus === "running"
-												? stoppable
-													? "Queue in this chat"
-													: "Sends once the changes are saved"
+												? "Queue in this chat"
 												: canResumeFollowUp
 													? "Resume and send"
 													: harnessReady

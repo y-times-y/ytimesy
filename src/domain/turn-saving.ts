@@ -80,12 +80,14 @@ export function turnMayHaveChangedWorkspace(
 
 const SAVING_CHANGES_SUFFIX = ":saving-changes";
 
-export const SAVING_CHANGES_TEXT = "Saving changes…";
+export const SAVING_CHANGES_TEXT = "Saving changes";
 
 /**
- * Shown after the final answer while the turn commits its changes: the
- * answer is done, so the composer offers Send (it waits for the commit)
- * instead of Stop. Removed before the turn is marked done.
+ * Shown after the final answer while the turn commits its changes: a quiet,
+ * static line (no spinner; it appears only if the commit takes a moment). The
+ * answer is done, so the chat reads as settled and a follow-up is sent like
+ * any other (the server starts it right after the commit). Removed before
+ * the turn is marked done.
  */
 export function savingChangesItem(turnId: string): NoticeSessionItem {
 	return {
@@ -118,4 +120,33 @@ export function turnSavingChanges(
 		return false;
 	}
 	return false;
+}
+
+/**
+ * The status the chat shows. While only the commit remains the answer is
+ * done, so the chat reads as settled (no working spinner, clock or Stop)
+ * even though the turn is still `running` in the database.
+ */
+export function displayTurnStatus(
+	items: readonly SessionItem[],
+	turnStatus: SessionTurnStatus,
+): SessionTurnStatus {
+	return turnSavingChanges(items, turnStatus) ? "completed" : turnStatus;
+}
+
+/**
+ * While the commit runs, a message sent meanwhile is shown like any sent
+ * message: the server holds it for the instant between the commit and the
+ * next turn, which the person need not see as a queue. Messages held for
+ * setup keep their own note.
+ */
+export function queuedMessagesShownAsSent(
+	items: readonly SessionItem[],
+): SessionItem[] {
+	return items.map((item) => {
+		if (item.kind !== "userMessage" || !item.queued || item.heldForSetup)
+			return item;
+		const { queued: _queued, ...sent } = item;
+		return sent;
+	});
 }

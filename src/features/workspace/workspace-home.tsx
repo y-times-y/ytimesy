@@ -223,6 +223,7 @@ import {
 	withoutDistantPages,
 } from "#/domain/transcript-page";
 import { sessionStoppedByUser } from "#/domain/turn-end";
+import { displayTurnStatus } from "#/domain/turn-saving";
 import type { HubStateMessage } from "#/domain/user-hub";
 import { replyStartedAfter } from "#/domain/web-vitals";
 import { connectedRepositories, waitingCount } from "#/domain/work-items";
@@ -2218,7 +2219,10 @@ export function WorkspaceHome({
 		openChatId: activeSessionId,
 		busyChatIds,
 	});
-	const openTurnStatus = session.turnStatus;
+	// Only the commit remains after the answer: the sidebar row, tab title and
+	// finish alert treat the open chat as settled (listed chats carry no such
+	// signal, so a chat that is not open reads as running until the commit ends).
+	const openTurnStatus = displayTurnStatus(session.items, session.turnStatus);
 	const listedTitle = listedChatTitle(activeSessionId, {
 		open: sidebarChats,
 		projects: projectChats,
