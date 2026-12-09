@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { localRevision } from "#/domain/local-route";
 import { createLocalHelpers } from "./local-helper-runner";
 import { memoryHelperStorage } from "./local-helpers";
@@ -28,13 +28,18 @@ const sessionFor = (sessionId: string, turnId: string) =>
 		},
 	});
 
-function setup() {
+function setup(
+	submit: (request: LocalSendRequest, call: number) => unknown = () => ({
+		started: true,
+	}),
+) {
 	const storage = memoryHelperStorage();
 	const ran: TurnBoxTurnSession[] = [];
 	const submitted: LocalSendRequest[] = [];
 	const stopped: string[] = [];
 	let link: ReturnType<typeof createLocalHelpers>;
 	link = createLocalHelpers({
+		retryMs: 5,
 		userId: "u1",
 		storage,
 		items: () => [],
@@ -45,14 +50,17 @@ function setup() {
 			// What runDeviceTurn does around the turn.
 			await link.attach(session);
 			session.reportAtFinalize = {
-				summary: "There are 2 entries.",
+				summary:
+					storage.get(session.turn.session_id)?.title === "Beta"
+						? "BETA-OK"
+						: "There are 2 entries.",
 				eventType: "completed",
 			};
 			link.detach(session);
 		},
 		submitLead: async (request) => {
 			submitted.push(request);
-			return { started: true };
+			return submit(request, submitted.length);
 		},
 		stopChat: (chatId) => {
 			stopped.push(chatId);
@@ -106,7 +114,7 @@ describe("the helper link of a local turn", () => {
 			args: [{ userId: "u1", sessionId: "lead-1" }, child.id],
 		} as never);
 		await new Promise((resolve) => setTimeout(resolve, 20));
-	// The helper's turn ran as a standalone turn of its own chat, seeded with its brief.
+		// The helper's turn ran as a standalone turn of its own chat, seeded with its brief.
 		expect(s.ran).toHaveLength(1);
 		const helperSession = s.ran[0] as TurnBoxTurnSession;
 		expect(helperSession.turn.session_id).toBe(child.id);
@@ -161,5 +169,83 @@ describe("the helper link of a local turn", () => {
 		s.link.detach(lead);
 		expect(s.submitted).toEqual([]);
 		void child;
+	});
+
+	async function twoHelpers(s: ReturnType<typeof setup>) {
+		const lead = sessionFor("lead-1", "turn-1");
+		await s.link.attach(lead);
+		const ids: string[] = [];
+		for (const title of ["Alpha", "Beta"]) {
+			const child = (await lead.port("subagent", {
+				dep: "openTask",
+				args: [
+					{
+						userId: "u1",
+						projectId: "p1",
+						parentSessionId: "lead-1",
+						title,
+						harness: "api",
+						modelId: "local/codex/gpt-test",
+						prompt: "x",
+						placement: "shared",
+						access: "read_only",
+					},
+				],
+			} as never)) as { id: string };
+			await lead.port("subagent", {
+				dep: "saveSpec",
+				args: [
+					"u1",
+					child.id,
+					{
+						role: "researcher",
+						budget: { steps: 40, minutes: 20, tokens: 100 },
+					},
+				],
+			} as never);
+			ids.push(child.id);
+		}
+		return { lead, ids };
+	}
+
+	it("delivers both reports of two helpers that end together while the lead is at rest, though the first wake is declined", async () => {
+		// The lead's own turn is over; the app's send first declines (its queue is
+		// still closing the lead's last turn), then takes the next.
+		const s = setup((_request, call) =>
+			call === 1 ? { started: false, reason: "off" } : { started: true },
+		);
+		const { lead, ids } = await twoHelpers(s);
+		s.link.detach(lead);
+		for (const id of ids)
+			await lead.port("subagent", {
+				dep: "start",
+				args: [{ userId: "u1", sessionId: "lead-1" }, id],
+			} as never);
+		await vi.waitFor(() => {
+			const taken = s.submitted.filter((_, index) => index > 0);
+			expect(taken.map((request) => request.text).join("\n")).toContain(
+				"There are 2 entries.",
+			);
+			expect(taken.map((request) => request.text).join("\n")).toContain(
+				"BETA-OK",
+			);
+		});
+		s.link.close();
+	});
+
+	it("keeps a report stored from the moment it is filed until the lead's turn started with it", async () => {
+		const s = setup(() => ({ started: false, reason: "off" }));
+		const { lead, ids } = await twoHelpers(s);
+		s.link.detach(lead);
+		await lead.port("subagent", {
+			dep: "start",
+			args: [{ userId: "u1", sessionId: "lead-1" }, ids[0]],
+		} as never);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		// Never taken: still stored, and a relaunch's recovery offers it again.
+		expect(s.storage.get(ids[0] as string)?.pendingReport?.summary).toBe(
+			"There are 2 entries.",
+		);
+		s.link.close();
 	});
 });
