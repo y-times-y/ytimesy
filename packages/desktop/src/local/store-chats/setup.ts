@@ -4,7 +4,9 @@
  * The dialogs are injected (dialogs.ts has the native ones); the flow here is
  * what the tests drive.
  */
+import fs from "node:fs";
 import path from "node:path";
+import { PLAIN_KEY } from "./crypto.ts";
 import {
 	createKeyring,
 	discardKeyring,
@@ -14,6 +16,9 @@ import {
 	replaceRecoveryKey,
 	unlockWithRecoveryKey,
 } from "./keyring.ts";
+
+/** Present in a plain store's folder. */
+const PLAIN_MARKER = "plain-store.txt";
 
 /**
  * `YTIMESY_LOCAL_FIRST`, like `YTIMESY_LOCAL_DEVICES`: `*` for everyone, or a
@@ -77,14 +82,21 @@ export async function openStoreKey(input: {
 	readonly directory: string;
 	readonly keychain: KeyWrap;
 	readonly dialogs: RecoveryDialogs;
+	/** A new store is encrypted with a recovery key. Default false: a new store is plain. */
+	readonly encrypt?: boolean;
 }): Promise<Buffer | null> {
 	const { directory, keychain, dialogs } = input;
+	// A plain store (the default for a new one): chats are kept as readable
+	// text, like Claude Code's and Codex's, so there is no key, no keychain
+	// prompt and no recovery key. A store that was encrypted before has its
+	// keys.json and opens the way it always did.
+	if (fs.existsSync(path.join(directory, PLAIN_MARKER))) return PLAIN_KEY;
 	const state = await loadKeyring(directory, keychain);
 	if (state.status === "lost") {
 		await dialogs.showKeyLost?.(state.reason).catch(() => undefined);
 		return null;
 	}
-	if (state.status === "new") {
+	if (state.status === "new" && input.encrypt) {
 		const created = await createKeyring(directory, keychain);
 		if (!(await dialogs.showNewKey(created.recoveryKeyText))) {
 			discardKeyring(directory);
@@ -92,6 +104,14 @@ export async function openStoreKey(input: {
 		}
 		markRecoverySaved(directory);
 		return created.dataKey;
+	}
+	if (state.status === "new") {
+		fs.mkdirSync(directory, { recursive: true });
+		fs.writeFileSync(
+			path.join(directory, PLAIN_MARKER),
+			"Chats in this folder are stored as plain text, not encrypted.\n",
+		);
+		return PLAIN_KEY;
 	}
 	if (state.status === "ready") {
 		if (state.recoverySaved) return state.dataKey;

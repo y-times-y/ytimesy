@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PLAIN_KEY, Sealer } from "./crypto.ts";
 import { type DialogSurface, recoveryDialogs } from "./dialogs.ts";
 import type { KeyWrap } from "./keyring.ts";
 import { createKeyring, loadKeyring } from "./keyring.ts";
@@ -74,6 +75,7 @@ describe("the first-run recovery key flow", () => {
 		};
 		expect(
 			await openStoreKey({
+				encrypt: true,
 				directory: dir,
 				keychain: keychain(crypto.randomBytes(32)),
 				dialogs,
@@ -93,6 +95,7 @@ describe("the first-run recovery key flow", () => {
 			askRecoveryKey: async () => null,
 		};
 		const key = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(secret),
 			dialogs,
@@ -103,6 +106,7 @@ describe("the first-run recovery key flow", () => {
 		expect(
 			(
 				await openStoreKey({
+					encrypt: true,
 					directory: dir,
 					keychain: keychain(secret),
 					dialogs,
@@ -133,7 +137,12 @@ describe("the first-run recovery key flow", () => {
 			askRecoveryKey: async () => null,
 		};
 		// First launch: one prompt, then the flag is on disk.
-		await openStoreKey({ directory: dir, keychain: keychain(secret), dialogs });
+		await openStoreKey({
+			encrypt: true,
+			directory: dir,
+			keychain: keychain(secret),
+			dialogs,
+		});
 		expect(shows).toBe(1);
 		const state = await loadKeyring(dir, keychain(secret));
 		expect(state.status === "ready" && state.recoverySaved).toBe(true);
@@ -141,6 +150,7 @@ describe("the first-run recovery key flow", () => {
 		for (let launch = 0; launch < 5; launch++)
 			expect(
 				await openStoreKey({
+					encrypt: true,
 					directory: dir,
 					keychain: keychain(secret),
 					dialogs,
@@ -152,6 +162,7 @@ describe("the first-run recovery key flow", () => {
 	it("a quit before the key was confirmed makes a new recovery key for the same data", async () => {
 		const secret = crypto.randomBytes(32);
 		const first = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(secret),
 			// The app is quit while the dialog is open: the promise never settles; model it as a throw.
@@ -168,6 +179,7 @@ describe("the first-run recovery key flow", () => {
 		});
 		let shown = "";
 		const again = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(secret),
 			dialogs: {
@@ -188,6 +200,7 @@ describe("the first-run recovery key flow", () => {
 	it("a reset keychain asks for the recovery key, rejects wrong ones, and re-wraps on the right one", async () => {
 		let recovery = "";
 		const created = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(crypto.randomBytes(32)),
 			dialogs: {
@@ -208,6 +221,7 @@ describe("the first-run recovery key flow", () => {
 		];
 		const problems: (string | undefined)[] = [];
 		const key = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: reset,
 			dialogs: {
@@ -228,6 +242,7 @@ describe("the first-run recovery key flow", () => {
 
 	it("declining to enter the key keeps the store off and the key file as it was", async () => {
 		await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(crypto.randomBytes(32)),
 			dialogs: {
@@ -237,6 +252,7 @@ describe("the first-run recovery key flow", () => {
 		});
 		const before = fs.readFileSync(path.join(dir, "keys.json"), "utf8");
 		const result = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(crypto.randomBytes(32)),
 			dialogs: {
@@ -252,6 +268,7 @@ describe("the first-run recovery key flow", () => {
 describe("a lost key file never starts a new key over existing chats", () => {
 	const make = async (secret: Buffer) => {
 		await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(secret),
 			dialogs: {
@@ -280,6 +297,7 @@ describe("a lost key file never starts a new key over existing chats", () => {
 		const seen: string[] = [];
 		expect(
 			await openStoreKey({
+				encrypt: true,
 				directory: dir,
 				keychain: keychain(secret),
 				dialogs: refusing(seen),
@@ -300,6 +318,7 @@ describe("a lost key file never starts a new key over existing chats", () => {
 		const seen: string[] = [];
 		expect(
 			await openStoreKey({
+				encrypt: true,
 				directory: dir,
 				keychain: keychain(secret),
 				dialogs: refusing(seen),
@@ -317,6 +336,7 @@ describe("a lost key file never starts a new key over existing chats", () => {
 		fs.writeFileSync(path.join(dir, "keys.json"), "");
 		const seen: string[] = [];
 		const key = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(secret),
 			dialogs: refusing(seen),
@@ -334,6 +354,7 @@ describe("a lost key file never starts a new key over existing chats", () => {
 		const seen: string[] = [];
 		expect(
 			await openStoreKey({
+				encrypt: true,
 				directory: dir,
 				keychain: keychain(crypto.randomBytes(32)),
 				dialogs: refusing(seen),
@@ -345,6 +366,7 @@ describe("a lost key file never starts a new key over existing chats", () => {
 	it("with no chats at all a new key is still made", async () => {
 		const seen: string[] = [];
 		const key = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain: keychain(crypto.randomBytes(32)),
 			dialogs: refusing(seen),
@@ -425,6 +447,7 @@ describe("the native dialogs' proof that the key was saved", () => {
 	const real = async () => {
 		let key = "";
 		await openStoreKey({
+			encrypt: true,
 			directory: fs.mkdtempSync(path.join(os.tmpdir(), "yt-real-")),
 			keychain: keychain(crypto.randomBytes(32)),
 			dialogs: {
@@ -495,5 +518,57 @@ describe("the native dialogs' proof that the key was saved", () => {
 		expect(
 			await recoveryDialogs(surface({ message: [2] }).s).askRecoveryKey(),
 		).toBeNull();
+	});
+});
+
+describe("a plain store (the default)", () => {
+	const never: RecoveryDialogs = {
+		showNewKey: async () => {
+			throw new Error("no dialog for a plain store");
+		},
+		askRecoveryKey: async () => {
+			throw new Error("no dialog for a plain store");
+		},
+	};
+	it("opens a new store with no key, no dialog and no keychain use, and again on the next launch", async () => {
+		const wrap = keychain(crypto.randomBytes(32));
+		const used = vi.fn();
+		const kc: KeyWrap = {
+			wrap: async (d) => (used(), wrap.wrap(d)),
+			unwrap: async (d) => (used(), wrap.unwrap(d)),
+		};
+		expect(
+			await openStoreKey({ directory: dir, keychain: kc, dialogs: never }),
+		).toEqual(PLAIN_KEY);
+		fs.writeFileSync(path.join(dir, "chats.db"), "x");
+		expect(
+			await openStoreKey({ directory: dir, keychain: kc, dialogs: never }),
+		).toEqual(PLAIN_KEY);
+		expect(used).not.toHaveBeenCalled();
+		expect(fs.existsSync(path.join(dir, "keys.json"))).toBe(false);
+	});
+	it("writes readable text, and still opens records an encrypted store wrote", () => {
+		const plain = new Sealer(PLAIN_KEY);
+		const record = plain.seal("hello there", "a");
+		expect(record.toString("utf8")).toContain("hello there");
+		expect(plain.open(record, "a")).toBe("hello there");
+		const key = crypto.randomBytes(32);
+		const old = new Sealer(key).seal("kept", "b");
+		expect(old.toString("utf8")).not.toContain("kept");
+		expect(new Sealer(key).open(old, "b")).toBe("kept");
+		expect(new Sealer(key).open(record, "a")).toBe("hello there");
+	});
+	it("leaves an encrypted store encrypted", async () => {
+		const kc = keychain(crypto.randomBytes(32));
+		const created = await createKeyring(dir, kc);
+		const { markRecoverySaved } = await import("./keyring.ts");
+		markRecoverySaved(dir);
+		const key = await openStoreKey({
+			directory: dir,
+			keychain: kc,
+			dialogs: never,
+		});
+		expect(key).toEqual(created.dataKey);
+		expect(key?.equals(PLAIN_KEY)).toBe(false);
 	});
 });

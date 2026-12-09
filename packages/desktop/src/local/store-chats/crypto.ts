@@ -6,10 +6,19 @@
  * row or column. Pure `node:crypto`: no Electron, loads in a worker.
  *
  * Record layout: 0x01 | nonce(12) | ciphertext | tag(16).
+ *
+ * A plain store (the default for new stores: chats are kept as readable text,
+ * like Claude Code's and Codex's session files) uses PLAIN_KEY, which writes
+ * 0x00 | text. A sealer opens both layouts, so a store that was encrypted
+ * before keeps opening with its own key.
  */
 import crypto from "node:crypto";
 
 const VERSION = 1;
+const PLAIN_VERSION = 0;
+
+/** The data key of a plain store: no secret, records are written as text. */
+export const PLAIN_KEY = Buffer.alloc(32);
 
 export function seal(key: Buffer, plaintext: Buffer, aad: string): Buffer {
 	const nonce = crypto.randomBytes(12);
@@ -72,11 +81,21 @@ export class Sealer {
 			),
 		);
 	}
+	private get plain() {
+		return this.dataKey.equals(PLAIN_KEY);
+	}
 	seal(text: string, aad: string) {
+		if (this.plain)
+			return Buffer.concat([
+				Buffer.from([PLAIN_VERSION]),
+				Buffer.from(text, "utf8"),
+			]);
 		return seal(this.dataKey, Buffer.from(text, "utf8"), aad);
 	}
 	open(record: Uint8Array, aad: string) {
-		return open(this.dataKey, Buffer.from(record), aad).toString("utf8");
+		const bytes = Buffer.from(record);
+		if (bytes[0] === PLAIN_VERSION) return bytes.subarray(1).toString("utf8");
+		return open(this.dataKey, bytes, aad).toString("utf8");
 	}
 	/** Keyed hash of raw bytes (a blob's content address). */
 	digest(bytes: Uint8Array): Buffer {

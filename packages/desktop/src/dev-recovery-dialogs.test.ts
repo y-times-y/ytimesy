@@ -43,6 +43,7 @@ it("an installed build gets the native dialogs untouched", () => {
 it("a new store is confirmed at once, with no native dialog and the key in a 0600 file", async () => {
 	const fallback = native();
 	const key = await openStoreKey({
+		encrypt: true,
 		directory: dir,
 		keychain,
 		dialogs: devRecoveryDialogs(
@@ -69,6 +70,7 @@ it("a store never confirmed (the owner's case) is confirmed silently once and th
 	for (let launch = 0; launch < 3; launch++) {
 		const fallback = native();
 		const key = await openStoreKey({
+			encrypt: true,
 			directory: dir,
 			keychain,
 			dialogs: devRecoveryDialogs(
