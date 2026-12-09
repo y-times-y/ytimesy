@@ -127,6 +127,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 
 	const host: LocalHelperHost = new LocalHelperHost({
 		storage: input.storage,
+		trace,
 		items: input.items,
 		...(input.now ? { now: input.now } : {}),
 		stopTurn: (chatId) => void input.stopChat(chatId),

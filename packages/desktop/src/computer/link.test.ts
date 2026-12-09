@@ -5,6 +5,7 @@ import {
 	type ComputerToWorker,
 	handleWorkerComputerMessage,
 	isComputerToMain,
+	isComputerToWorker,
 	workerComputerLink,
 } from "./link.ts";
 import type { ComputerService } from "./service.ts";
@@ -115,5 +116,22 @@ describe("computer link", () => {
 		});
 		expect(isComputerToMain({ type: "computer-call" })).toBe(true);
 		expect(isComputerToMain({ type: "browser-call" })).toBe(false);
+	});
+});
+
+describe("isComputerToWorker (what the runner worker lets through)", () => {
+	it("passes the answer and the switch message, nothing else", () => {
+		expect(
+			isComputerToWorker({ type: "computer-enabled", enabled: true }),
+		).toBe(true);
+		expect(
+			isComputerToWorker({
+				type: "computer-answer",
+				id: 1,
+				answer: { ok: true, value: null },
+			}),
+		).toBe(true);
+		expect(isComputerToWorker({ type: "browser-answer" })).toBe(false);
+		expect(isComputerToWorker(null)).toBe(false);
 	});
 });
