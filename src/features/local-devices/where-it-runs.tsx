@@ -82,8 +82,8 @@ export function WhereItRuns({
 								<span className="where-row">
 									<Dot online={choice.online} />
 									{choice.name}
-									{choice.here ? (
-										<span className="where-note">This computer</span>
+									{choice.here && choice.hostname ? (
+										<span className="where-note">{choice.hostname}</span>
 									) : null}
 									{choice.note ? (
 										<span className="where-note">

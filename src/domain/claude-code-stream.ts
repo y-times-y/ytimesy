@@ -47,7 +47,11 @@ export type ClaudeCodeEffect =
 	/** The context one model call used (its whole input and output), from an assistant line's usage. */
 	| { readonly kind: "context"; readonly totalTokens: number }
 	/** Claude Code's own API error, written as an assistant line: never the agent's reply. */
-	| { readonly kind: "api-error"; readonly text: string };
+	| {
+			readonly kind: "api-error";
+			readonly text: string;
+			readonly signedOut?: true;
+	  };
 
 type Block = Record<string, unknown> & { type?: unknown };
 
@@ -149,6 +153,39 @@ export function claudeCodeContextWindow(modelUsage: unknown): number | null {
 	return windows.length ? Math.max(...windows) : null;
 }
 
+/** What the CLI says (stream error field and text) when no one is signed in. */
+const SIGNED_OUT_TEXT =
+	/^\s*(?:Not logged in\b|Please run \/login\b|Invalid API key\b.*\/login)|Not logged in\s*[·-]\s*Please run \/login/i;
+
+/**
+ * Claude Code has no login: the CLI's own "Not logged in · Please run
+ * /login" (its stream marks it error "authentication_failed"). A signed-in
+ * CLI whose token expired says "OAuth token has expired" and is not this.
+ */
+export function isClaudeCodeSignedOut(text: string, errorField?: unknown) {
+	if (SIGNED_OUT_TEXT.test(text.trim())) return true;
+	return errorField === "authentication_failed" && /\/login/i.test(text);
+}
+
+/** The one line a chat shows when Claude Code is not signed in. */
+export const CLAUDE_CODE_SIGNED_OUT_MESSAGE = "Claude Code is not signed in.";
+
+/**
+ * Reads `claude auth status --json` output: true or false
+ * when it says so, null when it cannot be told (an older CLI, odd output).
+ * Only the boolean is kept.
+ */
+export function claudeAuthFromStatus(stdout: string): boolean | null {
+	try {
+		const parsed: unknown = JSON.parse(stdout);
+		const loggedIn = record(parsed)?.loggedIn;
+		if (typeof loggedIn === "boolean") return loggedIn;
+	} catch {
+		// Not JSON: an older CLI.
+	}
+	return null;
+}
+
 /** Why a finished run failed, from its result text (never shown verbatim). */
 export function claudeCodeFailure(text: string): {
 	failure: ClaudeCodeFailure;
@@ -191,7 +228,7 @@ export function claudeCodeFailure(text: string): {
  * agent's reply.
  */
 const API_ERROR_TEXT =
-	/^\s*(?:Failed to authenticate\.|API Error(?: \(|:\s*\d{3}\b)|Invalid API key\b|OAuth token (?:has )?expired|Credit balance is too low\b|Please run \/login\b)/i;
+	/^\s*(?:Failed to authenticate\.|API Error(?: \(|:\s*\d{3}\b)|Invalid API key\b|OAuth token (?:has )?expired|Credit balance is too low\b|Please run \/login\b|Not logged in\b)/i;
 
 export function isClaudeCodeApiErrorText(text: string) {
 	return API_ERROR_TEXT.test(text);
@@ -287,7 +324,16 @@ export function claudeCodeEffects(
 	if (event.parent_tool_use_id) return [];
 	if (event.type === "assistant") {
 		const failed = apiErrorText(event);
-		if (failed) return [{ kind: "api-error", text: failed.slice(0, 2000) }];
+		if (failed)
+			return [
+				{
+					kind: "api-error",
+					text: failed.slice(0, 2000),
+					...(isClaudeCodeSignedOut(failed, event.error)
+						? { signedOut: true as const }
+						: {}),
+				},
+			];
 		const effects: ClaudeCodeEffect[] = [];
 		blocks(event.message).forEach((block, index) => {
 			const id = `cc-${lineKey}-${index}`;
