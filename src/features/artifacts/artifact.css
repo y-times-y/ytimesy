@@ -683,6 +683,9 @@
 		display: block;
 		width: 100%;
 	}
+	.artifact-table td:empty {
+		display: none;
+	}
 	.artifact-scroll {
 		max-height: none;
 	}
