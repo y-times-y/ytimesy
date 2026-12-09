@@ -609,6 +609,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 									() => store.runningHelpers(),
 									[],
 								),
+							all: () =>
+								safe("helper-all", undefined, () => store.allHelpers(), []),
 						},
 						items: (chatId) =>
 							safe(

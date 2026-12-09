@@ -28,11 +28,15 @@ function setup() {
 	const woken: string[] = [];
 	const stopped: string[] = [];
 	let n = 0;
+	let wakeAnswer: "started" | "queued" | "declined" = "started";
 	const host = new LocalHelperHost({
 		storage,
 		items: () => [],
 		runTurn: (helper, text) => void started.push({ helper, text }),
-		wakeLead: (_root, text) => void woken.push(text),
+		wakeLead: (_root, text, ack) => {
+			woken.push(text);
+			ack(wakeAnswer);
+		},
 		stopTurn: (id) => void stopped.push(id),
 		randomId: () => `id-${++n}`,
 	});
@@ -82,6 +86,9 @@ function setup() {
 		toolsFor((await treeOf())[0] as AgentSessionRecord, root.id, fork);
 	return {
 		host,
+		answerWakes: (answer: "started" | "queued" | "declined") => {
+			wakeAnswer = answer;
+		},
 		storage,
 		started,
 		woken,
@@ -374,5 +381,123 @@ describe("the helper store's ports", () => {
 			async () => ({ folder: "x" }),
 		);
 		expect(answer).toBe(NOT_HELPER_OP);
+	});
+
+	async function twoRunning(s: ReturnType<typeof setup>) {
+		const tools = await s.tools();
+		await exec(tools.agent, { role: "researcher", title: "A", brief: "a" });
+		await exec(tools.agent, { role: "researcher", title: "B", brief: "b" });
+		return s.started.map((entry) => entry.helper);
+	}
+	const finish = (
+		s: ReturnType<typeof setup>,
+		helper: LocalHelperRecord,
+		summary: string,
+	) =>
+		s.host.turnEnded(helper.id, {
+			stopped: false,
+			report: { summary, eventType: "completed" },
+		});
+
+	it("delivers both reports of two helpers that end together while the lead is idle", async () => {
+		const s = setup();
+		const [a, b] = await twoRunning(s);
+		s.host.turnEnded(root.id, { stopped: false });
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		finish(s, b as LocalHelperRecord, "BETA-OK");
+		// The first report woke the lead; the second waits for that turn's end.
+		expect(s.woken).toHaveLength(1);
+		s.host.turnStarted(root.id);
+		s.host.turnEnded(root.id, { stopped: false });
+		expect(s.woken.join("\n")).toContain("ALPHA-OK");
+		expect(s.woken.join("\n")).toContain("BETA-OK");
+	});
+
+	it("delivers both reports when the lead is mid-turn, once, at its turn's end", async () => {
+		const s = setup();
+		const [a, b] = await twoRunning(s);
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		finish(s, b as LocalHelperRecord, "BETA-OK");
+		expect(s.woken).toEqual([]);
+		s.host.turnEnded(root.id, { stopped: false });
+		expect(s.woken).toHaveLength(1);
+		expect(s.woken[0]).toContain("ALPHA-OK");
+		expect(s.woken[0]).toContain("BETA-OK");
+	});
+
+	it("does not deliver a report again when the app's queue holds the wake", async () => {
+		const s = setup();
+		const [a, b] = await twoRunning(s);
+		s.answerWakes("queued");
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		s.host.turnEnded(root.id, { stopped: false });
+		// The queue's turn runs and ends; nothing is re-sent from the inbox.
+		s.host.turnStarted(root.id);
+		s.host.turnEnded(root.id, { stopped: false });
+		finish(s, b as LocalHelperRecord, "BETA-OK");
+		expect(s.woken.filter((text) => text.includes("ALPHA-OK"))).toHaveLength(1);
+		expect(s.woken.filter((text) => text.includes("BETA-OK"))).toHaveLength(1);
+	});
+
+	it("keeps a declined wake's report and sends it on the next try", async () => {
+		const s = setup();
+		const [a] = await twoRunning(s);
+		s.host.turnEnded(root.id, { stopped: false });
+		s.answerWakes("declined");
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		expect(s.woken).toHaveLength(1);
+		expect(s.host.hasWaiting(root.id)).toBe(true);
+		s.answerWakes("started");
+		s.host.retryWakes();
+		expect(s.woken).toHaveLength(2);
+		expect(s.woken[1]).toContain("ALPHA-OK");
+		expect(s.host.hasWaiting(root.id)).toBe(false);
+	});
+
+	it("stores a report before delivering it and re-delivers it after a relaunch", async () => {
+		const s = setup();
+		const [a, b] = await twoRunning(s);
+		// The lead is mid-turn: both reports are stored, none taken.
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		finish(s, b as LocalHelperRecord, "BETA-OK");
+		expect(
+			s.storage.get((a as LocalHelperRecord).id)?.pendingReport,
+		).toBeTruthy();
+		// The app is closed and opened again: a new host over the same store.
+		const wokenAgain: string[] = [];
+		const again = new LocalHelperHost({
+			storage: s.storage,
+			items: () => [],
+			runTurn: () => undefined,
+			wakeLead: (_root, text, ack) => {
+				wokenAgain.push(text);
+				ack("started");
+			},
+			stopTurn: () => undefined,
+		});
+		expect(again.recoverPending()).toBe(1);
+		expect(wokenAgain).toHaveLength(1);
+		expect(wokenAgain[0]).toContain("ALPHA-OK");
+		expect(wokenAgain[0]).toContain("BETA-OK");
+		// Taken by the started turn: nothing is stored any more.
+		expect(
+			s.storage.get((a as LocalHelperRecord).id)?.pendingReport,
+		).toBeUndefined();
+		expect(
+			s.storage.get((b as LocalHelperRecord).id)?.pendingReport,
+		).toBeUndefined();
+	});
+
+	it("clears a stored report when the lead's wait takes it", async () => {
+		const s = setup();
+		const [a] = await twoRunning(s);
+		finish(s, a as LocalHelperRecord, "ALPHA-OK");
+		expect(
+			s.storage.get((a as LocalHelperRecord).id)?.pendingReport,
+		).toBeTruthy();
+		await s.host.subagent(root.id, "takeReport", [(a as LocalHelperRecord).id]);
+		expect(
+			s.storage.get((a as LocalHelperRecord).id)?.pendingReport,
+		).toBeUndefined();
 	});
 });

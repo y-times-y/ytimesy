@@ -50,6 +50,16 @@ export type LocalHelperRecord = {
 	readonly steps: number;
 	/** The app was closed while its turn ran: it never restarts by itself, a message resumes it. */
 	readonly interrupted?: boolean;
+	/**
+	 * The helper's final report, kept here from the moment it is filed until its
+	 * lead has taken it (a wake turn started with it, a wait took it, the lead read
+	 * it mid-turn). It is the durable copy: a relaunch re-delivers what is still set.
+	 */
+	readonly pendingReport?: {
+		readonly outcome: "completed" | "failed";
+		readonly summary: string;
+		readonly filedAt: string;
+	};
 	readonly createdAt: string;
 	readonly updatedAt: string;
 };
@@ -62,7 +72,12 @@ export type LocalHelperStorage = {
 	family(rootId: string): readonly LocalHelperRecord[];
 	/** Every helper that is not at rest (a turn was running when the app closed). */
 	running(): readonly LocalHelperRecord[];
+	/** Every helper of every root (a launch looks for reports no lead has taken yet). */
+	all?(): readonly LocalHelperRecord[];
 };
+
+/** How a lead's wake ended: a turn started or the queue holds it, or it could not be started now. */
+export type WakeResult = "started" | "queued" | "declined";
 
 /** What the host knows of a lead chat (a chat the person talks to), from its turn. */
 export type LocalHelperRoot = {
@@ -87,7 +102,12 @@ export type LocalHelperEnv = {
 		options?: { readonly reasoning?: string },
 	) => void;
 	/** Runs one turn of a lead chat with this text (a report woke it). */
-	readonly wakeLead: (root: LocalHelperRoot, text: string) => void;
+	readonly wakeLead: (
+		root: LocalHelperRoot,
+		text: string,
+		/** Tells the host how the wake ended; until then the reports stay stored. */
+		ack: (result: WakeResult) => void,
+	) => void;
 	/** Tells a chat's running turn to stop, now. */
 	readonly stopTurn: (chatId: string) => void;
 	readonly now?: () => number;
@@ -144,6 +164,84 @@ export class LocalHelperHost {
 	/** A lead's turn started: the host learns what a helper inherits from it. */
 	registerRoot(root: LocalHelperRoot) {
 		this.roots.set(root.id, root);
+		// Reports a closed app left stored are the lead's to read at its turn's end.
+		this.restoreReports(root.id);
+	}
+
+	/** Puts stored, untaken reports of a lead's helpers back in its inbox (once each). */
+	private restoreReports(rootId: string) {
+		for (const helper of this.env.storage.family(rootId)) {
+			const pending = helper.pendingReport;
+			if (!pending || helper.parentId !== rootId) continue;
+			const list = this.inbox.get(rootId) ?? [];
+			if (list.some((entry) => entry.reportOf === helper.id)) continue;
+			list.push({
+				id: this.randomId(),
+				text: this.reportText(helper, pending),
+				afterTurn: false,
+				reportOf: helper.id,
+			});
+			this.inbox.set(rootId, list);
+		}
+	}
+
+	/**
+	 * At launch: reports stored but never taken (the app closed first) are
+	 * delivered to their leads, which are rebuilt from what a helper inherited.
+	 */
+	recoverPending(): number {
+		const all = this.env.storage.all?.() ?? [];
+		const leads = new Set<string>();
+		for (const helper of all)
+			if (helper.pendingReport && !this.env.storage.get(helper.parentId))
+				leads.add(helper.parentId);
+		for (const leadId of leads) {
+			const sample = all.find(
+				(helper) => helper.parentId === leadId && helper.pendingReport,
+			) as LocalHelperRecord;
+			if (!this.roots.has(leadId))
+				this.roots.set(leadId, {
+					id: leadId,
+					userId: sample.userId,
+					projectId: sample.projectId,
+					title: "ytimesy local chat",
+					harness: sample.harness,
+					listedModelId: sample.listedModelId ?? "",
+					folder: null,
+				});
+			this.restoreReports(leadId);
+			this.drain(leadId);
+		}
+		return leads.size;
+	}
+
+	/** Nothing is stored for a report any more: it was taken, or a Stop dropped it. */
+	private clearReport(helperId: string) {
+		const record = this.env.storage.get(helperId);
+		if (record?.pendingReport) {
+			const { pendingReport: _gone, ...rest } = record;
+			this.save(rest as LocalHelperRecord, {});
+		}
+	}
+
+	/** Forgets a chat's waiting messages; a helper report among them is dropped for good. */
+	private dropInbox(chatId: string) {
+		for (const entry of this.inbox.get(chatId) ?? [])
+			if (entry.reportOf) this.clearReport(entry.reportOf);
+		this.inbox.delete(chatId);
+	}
+
+	/** A helper report's text to its lead. */
+	private reportText(
+		helper: LocalHelperRecord,
+		report: {
+			readonly outcome: "completed" | "failed";
+			readonly summary: string;
+		},
+	) {
+		return `Agent ${this.labelOf(helper)} (${helper.role}) ${
+			report.outcome === "completed" ? "finished" : "failed"
+		}:\n\n${report.summary}`;
 	}
 
 	isHelper(chatId: string) {
@@ -313,7 +411,7 @@ export class LocalHelperHost {
 			if (outcome.report && !stopped) this.fileReport(helper, outcome.report);
 		}
 		if (stopped && !interrupting) {
-			this.inbox.delete(chatId);
+			this.dropInbox(chatId);
 			return;
 		}
 		this.drain(chatId);
@@ -329,14 +427,54 @@ export class LocalHelperHost {
 		const helper = this.env.storage.get(chatId);
 		if (helper) {
 			this.running.add(chatId);
+			// A helper's inbox holds messages, never reports (a helper's helpers report to it:
+			// those are stored as well, and cleared when its turn is started with them).
 			this.env.runTurn(helper, text);
+			for (const entry of waiting)
+				if (entry.reportOf) this.clearReport(entry.reportOf);
 			return;
 		}
 		const root = this.roots.get(chatId);
-		if (root) {
-			this.running.add(chatId);
-			this.env.wakeLead(root, text);
+		if (!root) {
+			this.inbox.set(chatId, waiting);
+			return;
 		}
+		this.running.add(chatId);
+		let acked = false;
+		this.env.wakeLead(root, text, (result) => {
+			if (acked) return;
+			acked = true;
+			if (result === "declined") {
+				// Nothing took it: it is still stored, and waits in the inbox for the next try.
+				this.running.delete(chatId);
+				const back = this.inbox.get(chatId) ?? [];
+				this.inbox.set(
+					chatId,
+					[...waiting, ...back].map((entry) => ({
+						...entry,
+						afterTurn: false,
+					})),
+				);
+				return;
+			}
+			// A turn started with the text, or the app's queue (sealed) holds it.
+			for (const entry of waiting)
+				if (entry.reportOf) this.clearReport(entry.reportOf);
+			if (result === "queued") this.running.delete(chatId);
+		});
+	}
+
+	/** Tries again the wakes that could not start (the runner calls it on a timer). */
+	retryWakes(): number {
+		let tried = 0;
+		for (const chatId of [...this.inbox.keys()]) {
+			if (this.running.has(chatId) || !this.roots.has(chatId)) continue;
+			if (!(this.inbox.get(chatId) ?? []).some((entry) => !entry.afterTurn))
+				continue;
+			tried++;
+			this.drain(chatId);
+		}
+		return tried;
 	}
 
 	/** A lead's turn the runner started for a wake: `turnStarted` ran when the runner began it. */
@@ -347,10 +485,18 @@ export class LocalHelperHost {
 			readonly eventType: "completed" | "failed";
 		},
 	) {
-		const label = this.labelOf(helper);
-		const text = `Agent ${label} (${helper.role}) ${
-			report.eventType === "completed" ? "finished" : "failed"
-		}:\n\n${report.summary}`;
+		// Stored first: the report survives a relaunch until the lead has taken it.
+		const stored = this.save(this.env.storage.get(helper.id) ?? helper, {
+			pendingReport: {
+				outcome: report.eventType,
+				summary: report.summary,
+				filedAt: iso(this.now()),
+			},
+		});
+		const text = this.reportText(stored, {
+			outcome: report.eventType,
+			summary: report.summary,
+		});
 		this.reports.set(helper.id, {
 			outcome: report.eventType,
 			report: report.summary,
@@ -381,11 +527,11 @@ export class LocalHelperHost {
 
 	/** The person stopped this chat: its helpers stop with it, and nothing they say wakes it. */
 	stopTree(chatId: string) {
-		this.inbox.delete(chatId);
+		this.dropInbox(chatId);
 		this.stopped.add(chatId);
 		for (const helper of this.descendants(chatId)) {
 			this.stopped.add(helper.id);
-			this.inbox.delete(helper.id);
+			this.dropInbox(helper.id);
 			if (this.running.has(helper.id)) this.env.stopTurn(helper.id);
 			else if (helper.turnStatus === "running")
 				this.save(helper, { turnStatus: "idle", taskState: "idle" });
@@ -399,10 +545,10 @@ export class LocalHelperHost {
 	stopHelper(helperId: string): boolean {
 		const record = this.env.storage.get(helperId);
 		if (!record) return false;
-		this.inbox.delete(helperId);
+		this.dropInbox(helperId);
 		for (const helper of [record, ...this.descendants(helperId)]) {
 			this.stopped.add(helper.id);
-			this.inbox.delete(helper.id);
+			this.dropInbox(helper.id);
 			if (this.running.has(helper.id)) this.env.stopTurn(helper.id);
 			else if (helper.turnStatus === "running")
 				this.save(helper, { turnStatus: "idle", taskState: "idle" });
@@ -422,12 +568,6 @@ export class LocalHelperHost {
 			marked++;
 		}
 		return marked;
-	}
-
-	/** A woken lead could not start (a turn runs): its text waits for that turn's end. */
-	hold(chatId: string, text: string) {
-		this.running.delete(chatId);
-		this.push(chatId, text, true);
 	}
 
 	hasWaiting(chatId: string) {
@@ -465,6 +605,10 @@ export class LocalHelperHost {
 				case "peerInboxAccept": {
 					const ids = new Set((args as { ids: string[] }).ids);
 					const list = this.inbox.get(chatId) ?? [];
+					// The lead has read them: only now is a report no longer stored.
+					for (const entry of list)
+						if (ids.has(entry.id) && entry.reportOf)
+							this.clearReport(entry.reportOf);
 					this.inbox.set(
 						chatId,
 						list.filter((entry) => !ids.has(entry.id)),
@@ -631,9 +775,15 @@ export class LocalHelperHost {
 			}
 			case "takeReport": {
 				const id = String(args[0]);
-				const report = this.reports.get(id);
+				const stored = storage.get(id)?.pendingReport;
+				const report =
+					this.reports.get(id) ??
+					(stored
+						? { outcome: stored.outcome, report: stored.summary }
+						: undefined);
 				if (!report) return null;
 				this.reports.delete(id);
+				this.clearReport(id);
 				// The wait took it: it is not delivered again as a message.
 				const record = storage.get(id);
 				if (record) {
@@ -720,5 +870,6 @@ export function memoryHelperStorage(): LocalHelperStorage {
 			[...records.values()].filter((record) => record.rootId === rootId),
 		running: () =>
 			[...records.values()].filter((record) => record.turnStatus === "running"),
+		all: () => [...records.values()],
 	};
 }
