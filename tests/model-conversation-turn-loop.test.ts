@@ -7,6 +7,8 @@ const mocks = vi.hoisted(() => ({
 	startJob: vi.fn(),
 }));
 vi.mock("cloudflare:workers", () => ({
+	// edge-diagnostics.ts (imported by the edge executor) reads its bindings from env.
+	env: {},
 	WorkflowEntrypoint: class {},
 	DurableObject: class {
 		constructor(
@@ -17,6 +19,10 @@ vi.mock("cloudflare:workers", () => ({
 }));
 vi.mock("../src/server/adapters/database-scope", () => ({
 	withDatabaseScope: async (_url: string, run: () => Promise<unknown>) => run(),
+}));
+// The chat object reads its crew scope by chat before a turn; these tests script the turn queries only.
+vi.mock("../src/server/adapters/crew-facts", () => ({
+	readChatCrewScope: async () => null,
 }));
 vi.mock("../src/server/adapters/database", () => ({
 	database: () => ({ query: mocks.query }),
