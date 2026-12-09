@@ -29,6 +29,12 @@ const placeMigration = readFileSync(
 	"utf8",
 );
 
+// Folder projects: project.kind (the chat-creation SQL filters on it).
+const folderMigration = readFileSync(
+	"supabase/migrations/20261205000000_local_folder_project.sql",
+	"utf8",
+);
+
 beforeEach(async () => {
 	db = new PGlite();
 	// The schema before this migration: y_enabled defaults to false.
@@ -53,6 +59,7 @@ beforeEach(async () => {
 	await db.exec(migration);
 	// Y² per place replaces the one-per-project index.
 	await db.exec(placeMigration);
+	await db.exec(folderMigration);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };
