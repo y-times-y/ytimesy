@@ -7054,7 +7054,7 @@ body:has([data-new-version]) .usage-warning-banner {
 	opacity: 0.12;
 }
 
-/* Lite rendering (Settings → Display diagnostics, ?lite=1): nothing that asks the GPU or compositor for more than flat painting. */
+/* Lite rendering (?lite=1, for support): nothing that asks the GPU or compositor for more than flat painting. */
 html[data-lite] *,
 html[data-lite] *::before,
 html[data-lite] *::after {
