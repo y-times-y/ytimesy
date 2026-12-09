@@ -670,6 +670,8 @@
 .project-picker-actions {
 	display: flex;
 	flex-shrink: 0;
+	/* Wraps instead of clipping: a narrow menu shows every label, never icons alone. */
+	flex-wrap: wrap;
 	gap: 2px;
 	padding: var(--menu-pad);
 	border-top: 1px solid var(--menu-divider);
@@ -677,7 +679,7 @@
 .project-picker-actions a,
 .project-picker-actions button {
 	display: inline-flex;
-	flex: 1;
+	flex: 1 1 auto;
 	align-items: center;
 	justify-content: center;
 	gap: 8px;

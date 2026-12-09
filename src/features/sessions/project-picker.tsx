@@ -8,6 +8,7 @@ import {
 	Check,
 	ChevronDown,
 	ExternalLink,
+	Folder,
 	GitBranch,
 	Layers,
 	Plus,
@@ -28,6 +29,7 @@ import {
 	scratchRepositoryName,
 } from "#/domain/add-project";
 import type { Project, RepositoryChoice } from "#/domain/projects";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { AddProjectForm } from "../projects/add-project-form";
 import {
 	isUnreachableRead,
@@ -36,7 +38,6 @@ import {
 	transientReadRetryDelay,
 } from "../projects/api";
 import { useGithubConnectionNotice } from "../projects/github-connection-notice";
-import { useInDesktopApp } from "../analytics/usage-choice";
 import { refreshAfterProjectAdded } from "../workspace/live-freshness";
 
 // The desktop app's folder step loads only there (it is not part of the entry).
@@ -228,10 +229,10 @@ export function ProjectPicker({
 							<Search size={16} aria-hidden="true" />
 							<input
 								type="search"
-								placeholder="Search repositories"
+								placeholder="Search projects and repositories"
 								value={query}
 								onChange={(event) => setQuery(event.target.value)}
-								aria-label="Search repositories"
+								aria-label="Search projects and repositories"
 							/>
 						</label>
 						<div
@@ -411,21 +412,35 @@ export function ProjectPicker({
 }
 
 /** One repository row: name first, owner as secondary text, like the model picker. */
-function PickerRow({
+export function PickerRow({
 	row,
 	disabled,
 	adding = false,
 	onChoose,
 }: {
-	row: { fullName: string; selected: boolean };
+	row: {
+		fullName: string;
+		selected: boolean;
+		project?: { localFolderId?: string | null };
+	};
 	disabled: boolean;
 	/** The server is making this repository a project. */
 	adding?: boolean;
 	onChoose: () => void;
 }) {
 	const slash = row.fullName.indexOf("/");
-	const name = slash > 0 ? row.fullName.slice(slash + 1) : row.fullName;
-	const owner = slash > 0 ? row.fullName.slice(0, slash) : undefined;
+	const name =
+		slash > 0 && !row.project?.localFolderId
+			? row.fullName.slice(slash + 1)
+			: row.fullName;
+	// A folder on this computer is not a GitHub repository: its own icon, and
+	// "Folder" where a repository shows its owner.
+	const folder = Boolean(row.project?.localFolderId);
+	const owner = folder
+		? "Folder"
+		: slash > 0
+			? row.fullName.slice(0, slash)
+			: undefined;
 	return (
 		<button
 			type="button"
@@ -438,7 +453,11 @@ function PickerRow({
 			onClick={onChoose}
 			title={row.fullName}
 		>
-			<GitBranch size={16} aria-hidden="true" />
+			{folder ? (
+				<Folder size={16} aria-hidden="true" />
+			) : (
+				<GitBranch size={16} aria-hidden="true" />
+			)}
 			<span className="project-picker-name">
 				<strong>{name}</strong>
 				{owner ? <small>{owner}</small> : null}
