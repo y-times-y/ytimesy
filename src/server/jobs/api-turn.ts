@@ -3761,7 +3761,9 @@ async function runApiTurnAttempt(
 		failureStage = commits ? "commit" : "saving";
 		// The answer is done: the chat shows "Saving changes…" (the composer
 		// offers Send, which waits for the commit, instead of Stop).
-		if (commits) {
+		// A chat that runs in place (no git) commits nothing: "Saving changes…"
+		// would only spin over a step that does no work.
+		if (commits && !execution?.inPlace) {
 			items = [...withoutSavingChanges(items), savingChangesItem(turn.id)];
 			progress.offer(items);
 		}
