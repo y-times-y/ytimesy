@@ -5,11 +5,11 @@
 //   node --import tsx scripts/ademark/browser-proof.ts --out <dir> --shots <dir> [--port 19741]
 //
 // Needs stack.ts and `measure.ts --tests setup` in the same --out. A scripted model (the stack's
-// <out>/model-script.json) calls browser_open, browser_snapshot, browser_screenshot, browser_type
+// <out>/model-script.json) calls browser_open, browser_js, browser_screenshot, browser_fill, browser_type
 // and browser_click in a chat on this computer; the stack logs what each tool answered
 // (<out>/tool-results.jsonl). Proves: (1) the Browser tab opens by itself when the agent first uses
 // the browser and shows the page, the results reach the model, the tool cards show in the
-// transcript; (2) click and type through refs; (3) Stop ends the call in flight and later calls fail
+// transcript; (2) click at coordinates, type and fill through the browser helper; (3) Stop ends the call in flight and later calls fail
 // with a readable reason until Hand back; (4) a page the person is not looking at is still driven;
 // (5) file:, ftp: and javascript: addresses are refused. Page screenshots only (CDP
 // Page.captureScreenshot: the app window; the page itself is checked through the tool's own
@@ -85,32 +85,46 @@ const base = `http://127.0.0.1:${(pages.address() as { port: number }).port}`;
 
 // ---- the scripted model ---------------------------------------------------------
 const open = (url: string) => ({ tool: "browser_open", input: { url } });
-const snapshot = { tool: "browser_snapshot", input: {} };
+/** The page's text, state and the centre of a control (as {x, y}), through browser_js. */
+const read = {
+	tool: "browser_js",
+	input: {
+		expression:
+			"({ typed: document.getElementById('typed').textContent, out: document.getElementById('out').textContent, name: document.getElementById('name').value })",
+	},
+};
+const centre = (selector: string) => ({
+	tool: "browser_js",
+	input: {
+		expression: `(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()`,
+	},
+});
+const click = { tool: "browser_click", input: { x: "$JS[x]", y: "$JS[y]" } };
 const SCRIPT = {
 	BP1: [
 		open(`${base}/`),
-		snapshot,
+		{ tool: "browser_page_info", input: {} },
 		{ tool: "browser_screenshot", input: {} },
 		{ text: "Opened the proof page." },
 	],
 	BP2: [
 		open(`${base}/`),
-		snapshot,
-		{
-			tool: "browser_type",
-			input: { ref: "$REF[Your name]", text: "Ada Lovelace", submit: false },
-		},
-		{ tool: "browser_click", input: { ref: "$REF[Reveal]" } },
-		snapshot,
+		centre("#name"),
+		click,
+		{ tool: "browser_type", input: { text: "Ada Lovelace" } },
+		centre("#go"),
+		click,
+		read,
 		{ text: "Filled the form." },
 	],
-	BP3: [open(`${base}/slow`), snapshot, { text: "After stop." }],
+	BP3: [open(`${base}/slow`), read, { text: "After stop." }],
 	BP4: [open(`${base}/`), { text: "Tried while the person had control." }],
 	BP5: [
 		open(`${base}/`),
-		snapshot,
-		{ tool: "browser_click", input: { ref: "$REF[Reveal]" } },
-		snapshot,
+		{ tool: "browser_fill", input: { selector: "#name", text: "Grace" } },
+		centre("#go"),
+		click,
+		read,
 		{ text: "Drove the page that was not on screen." },
 	],
 	BP6: [
@@ -119,7 +133,7 @@ const SCRIPT = {
 		open("javascript:alert(1)"),
 		{ text: "Refused the addresses." },
 	],
-	BP7: [open(`${base}/`), snapshot, { text: "Back in use after hand back." }],
+	BP7: [open(`${base}/`), read, { text: "Back in use after hand back." }],
 };
 writeFileSync(join(out, "model-script.json"), JSON.stringify(SCRIPT));
 
@@ -217,8 +231,13 @@ async function chooseLocal(c: Cdp) {
 		c,
 		`document.querySelector('[data-local-source] [data-model-option]')`,
 	);
+	// The scripted model answers as an API model: never a Claude Code option (that one is the CLI's own login).
+	report.modelOptions = await c.eval<string[]>(
+		`[...document.querySelectorAll('[data-local-source] [data-model-option]')].map(e => e.closest('[data-local-source]').getAttribute('data-local-source') + ' | ' + e.textContent.trim().slice(0, 40))`,
+		false,
+	);
 	await c.eval(
-		`document.querySelector('[data-local-source] [data-model-option]').click()`,
+		`(() => { const all = [...document.querySelectorAll('[data-local-source] [data-model-option]')]; const src = (e) => e.closest('[data-local-source]').getAttribute('data-local-source'); (all.find(e => !/claude/i.test(src(e) + e.textContent)) || all[0]).click(); })()`,
 		false,
 	);
 	await waitFor(c, `document.querySelector('[data-kind=local-folder]')`);
@@ -352,7 +371,7 @@ try {
 	const results2 = toolResults(since);
 	const lastSnap = [...results2]
 		.reverse()
-		.find((r) => r.name === "browser_snapshot");
+		.find((r) => r.name === "browser_js" && r.text.includes('"typed"'));
 	report.item2 = {
 		answered: answered2,
 		tools: results2.map(short),
@@ -382,7 +401,7 @@ try {
 	const results5 = toolResults(since);
 	const snap5 = [...results5]
 		.reverse()
-		.find((r) => r.name === "browser_snapshot");
+		.find((r) => r.name === "browser_js" && r.text.includes('"typed"'));
 	report.item4 = {
 		tabShownBeforeSend: (hiddenState as { tab: boolean }).tab,
 		answered: answered5,

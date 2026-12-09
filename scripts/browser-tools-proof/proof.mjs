@@ -35,7 +35,7 @@ const profile =
 	'(version 1)(allow default)(deny network*)(allow network* (remote ip "localhost:*"))(allow network* (local ip "localhost:*"))(allow network* (remote unix-socket))(allow network* (local unix-socket))';
 const argv = sandboxed ? ["/usr/bin/sandbox-exec", "-p", profile, HELPER, "mcp"] : [HELPER, "mcp"];
 const mcp = spawn(argv[0], argv.slice(1), {
-	env: { PATH: process.env.PATH, HOME: process.env.HOME, BU_CDP_WS: bridge.wsUrl, BH_HOME: path.join(WORK, "bh") },
+	env: { BU_CDP_WS: bridge.wsUrl, BH_HOME: path.join(WORK, "bh") },
 	stdio: ["pipe", "pipe", "pipe"],
 });
 started.push(mcp);

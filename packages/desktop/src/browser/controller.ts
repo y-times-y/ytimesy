@@ -198,6 +198,8 @@ export function createBrowserController(deps: {
 			if (!entry || entry.view.webContents.isDestroyed())
 				throw new Error("The browser page is not open.");
 			const contents = entry.view.webContents;
+			// A page that never loaded has no renderer yet, and its debugger would not answer.
+			if (!contents.getURL()) await contents.loadURL("about:blank");
 			const bridge = await startCdpBridge({
 				debugger: contents.debugger,
 				page: {

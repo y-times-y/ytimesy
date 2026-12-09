@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"ytimesy-browser-tools/internal/daemon"
 	"ytimesy-browser-tools/internal/helpers"
@@ -46,7 +47,10 @@ func run() int {
 	}
 	_ = paths.TmpDir()
 	d := daemon.New(ipc.Name(), logf)
-	startErr := d.Start(ctx)
+	// A page that does not answer must not hold the helper's start for ever.
+	startCtx, cancelStart := context.WithTimeout(ctx, 15*time.Second)
+	startErr := d.Start(startCtx)
+	cancelStart()
 	if startErr == nil {
 		go func() { _ = d.Serve(ctx) }()
 		defer d.Stop()

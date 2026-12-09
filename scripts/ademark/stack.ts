@@ -102,9 +102,7 @@ async function seed() {
 		"ademark",
 		// ADEMARK_VARIANT="subagents=on,..." seeds the user with those flags.
 		harnessVariantFromFlags(
-			process.env.ADEMARK_VARIANT
-				? process.env.ADEMARK_VARIANT.split(";")
-				: [],
+			process.env.ADEMARK_VARIANT ? process.env.ADEMARK_VARIANT.split(";") : [],
 		),
 	);
 	await recordLegalAcceptance(user.userId, "signup");
@@ -611,28 +609,26 @@ function logToolResults(results: { id: string; name: string; text: string }[]) {
 		);
 	}
 }
-/** "$REF[Reveal]" in a step: the ref of the control named so in the newest browser_snapshot result. */
+/** "$JS[x]" (quoted) in a step: the number `x` of the newest browser_js result that is a JSON object. */
 function refsIn(
 	text: string,
 	results: { name: string; text: string }[],
 ): string {
-	if (!text.includes("$REF[")) return text;
-	let elements: { ref: string; name: string }[] = [];
+	if (!text.includes("$JS[")) return text;
+	let found: Record<string, unknown> = {};
 	for (const result of results) {
-		if (result.name !== "browser_snapshot") continue;
+		if (result.name !== "browser_js") continue;
 		try {
-			const parsed = JSON.parse(result.text) as {
-				elements?: { ref: string; name: string }[];
-			};
-			if (parsed.elements) elements = parsed.elements;
+			const parsed = JSON.parse(result.text) as unknown;
+			if (parsed && typeof parsed === "object")
+				found = parsed as Record<string, unknown>;
 		} catch {
-			// not JSON: keep the earlier snapshot
+			// not JSON: keep the earlier result
 		}
 	}
-	return text.replace(/\$REF\[([^\]]+)\]/g, (_all, label: string) => {
-		const hit = elements.find((element) => element.name === label);
-		return hit ? hit.ref : "e0";
-	});
+	return text.replace(/"\$JS\[([^\]]+)\]"/g, (_all, key: string) =>
+		JSON.stringify(found[key] ?? 0),
+	);
 }
 const toolUse = (id: string, step: { tool: string; input: unknown }) =>
 	sse("message_start", {

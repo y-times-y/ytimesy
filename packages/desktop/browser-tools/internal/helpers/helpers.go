@@ -29,6 +29,7 @@ const (
 	screenshotTimeout     = 10 * time.Second
 	fullScreenshotTimeout = 60 * time.Second // long pages take several seconds to capture
 	wheelTimeout          = 3 * time.Second
+	navigateTimeout       = 25 * time.Second // a slow server holds the navigation open
 )
 
 // M is a JSON object.
@@ -201,7 +202,7 @@ func (h *H) GotoURL(url string) (M, error) { return h.gotoOn(url, "") }
 
 // gotoOn navigates session ("" is the attached page).
 func (h *H) gotoOn(url, session string) (M, error) {
-	return h.CDP("Page.navigate", M{"url": url}, session)
+	return h.cdpTimeout("Page.navigate", M{"url": url}, session, navigateTimeout)
 }
 
 // PageInfo is viewport, scroll and page size; or the open native dialog, which freezes the page.

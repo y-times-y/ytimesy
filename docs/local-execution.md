@@ -512,24 +512,39 @@ How it runs:
   asks the window to open the tab (`want` event).
 - **The agent's tools** are `browser_open`, `browser_screenshot` and
   `browser_inspect` (same names, input shapes and result shapes as the cloud
-  machine's, `browser-tool-schemas.ts`), plus `browser_snapshot` (page text and
-  its controls with refs from the accessibility tree: `e<backend node id>`,
-  stable while the element exists; input values are never included),
-  `browser_click`, `browser_type`, `browser_key` and `browser_page` (scroll,
-  wait for text, back, forward, reload). There is no Python tool (the cloud's
-  `browser_execute` runs Browser Use). They are offered on every surface of a
-  local chat, including the lean one, and named in the system prompt
-  (`localVisualQaInstructions`). The page is driven through the page's
-  debugger (CDP: Accessibility, DOM, Input, Page, Runtime); no Chromium,
-  Playwright or npm package ships or installs for it. An unseen page (no panel
-  yet) is clicked in script, since it paints no frames to hit-test; a shown
-  page gets real mouse and key events.
+  machine's, `browser-tool-schemas.ts`), plus the page tools of the browser
+  helper: `browser_page_info`, `browser_click` (page coordinates, from a
+  screenshot or from `browser_js` with `getBoundingClientRect`), `browser_type`
+  (the focused element), `browser_fill` (an input by CSS selector),
+  `browser_press`, `browser_dispatch_key`, `browser_scroll`, `browser_js`
+  (JavaScript in the page, the value back as JSON), `browser_wait`,
+  `browser_wait_for_load`, `browser_wait_for_element` and
+  `browser_wait_for_network_idle`. There are no element refs and no Python tool
+  (the cloud's `browser_execute` runs Browser Use). The set is one list
+  (`local-browser-tools.ts`) mounted on every surface of a local chat, the lean
+  one included, and on the Claude Code server below, and named in the system
+  prompt (`localVisualQaInstructions`). `browser_open` is the helper's goto plus
+  a wait for the load; `browser_inspect` only reads the open page.
+- **The browser helper** is `ytimesy Browser Tools`
+  (`packages/desktop/browser-tools/`, one static Go program, macOS builds only;
+  provenance, what was removed and the checks are in
+  [browser-tools-review.md](browser-tools-review.md)). When a turn first needs
+  the page, the main process opens a loopback DevTools address for that chat's
+  page only (`browser/cdp-bridge.ts`: `127.0.0.1`, a random token in the path, a
+  `Host` check, no `Origin`, one connection, a method allow-list, the address
+  policy on every move) and starts the helper with that address and a private
+  folder. The helper serves the tools over MCP on its standard input and
+  output. Stop, the end of the turn, closing the page and quitting the app end
+  the helper and close the address; each chat has its own. While the person
+  holds the page the calls fail and no helper is started. A missing or crashing
+  helper is a plain error to that one call.
 - **From the runner to the page**: the runner is a worker, the page is in the
   main process. A tool call is one message worker to main
   (`browser/link.ts`), one answer back. The main process (`browser/service.ts`)
   runs a chat's calls one at a time, only while that chat has a running turn
   (the runner announces turn start and end), each with a 30 s timeout, at most
-  400 calls and 200 page-changing actions per turn. If the person presses
+  400 calls and 200 page-changing actions per turn (open, click, type, fill,
+  press, dispatch key, scroll and page script). If the person presses
   *Stop* in the panel (*Agent is using this page*), the call in flight ends
   and every call fails with a reason the model can read until the person
   presses *Hand back*.
