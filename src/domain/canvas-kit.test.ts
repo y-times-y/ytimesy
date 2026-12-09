@@ -84,6 +84,7 @@ describe("inline cards", () => {
 		const inline = canvasKitHead(undefined, { inline: true });
 		expect(inline).toContain("ytimesy-canvas:height");
 		expect(inline).toContain("ResizeObserver");
+		expect(inline).toContain(":where(body){padding:16px");
 		expect(canvasKitHead()).toContain(".yt-pill");
 		expect(canvasKitHead()).toContain("--yt-info");
 		expect(canvasKitHead()).toContain("window.yt={chart:chart,spark:spark");

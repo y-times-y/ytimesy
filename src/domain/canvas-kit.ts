@@ -199,8 +199,8 @@ if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",
 })();
 `;
 
-/** What an inline card changes in the kit: tighter page padding. */
-const INLINE_CSS = `.yt-page{max-width:none;padding:18px;gap:16px}`;
+/** What an inline card changes in the kit: a default page padding (any rule of the document wins), and no extra padding on yt-page. */
+const INLINE_CSS = `:where(body){padding:16px;box-sizing:border-box}.yt-page{max-width:none;padding:0;gap:16px}`;
 
 /** Applies the app's theme to a canvas, now and on every later message. */
 const THEME_SCRIPT = `
