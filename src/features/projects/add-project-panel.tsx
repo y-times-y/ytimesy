@@ -1,4 +1,4 @@
-import "./add-project-dialog.css";
+import "./add-project-panel.css";
 import {
 	keepPreviousData,
 	useMutation,
@@ -6,15 +6,14 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import {
+	ChevronLeft,
 	ExternalLink,
 	Folder,
 	Layers,
 	Plus,
 	RefreshCw,
 	Search,
-	X,
 } from "lucide-react";
-import { Dialog } from "radix-ui";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
 	addedProjectBranch,
@@ -46,50 +45,21 @@ const OpenFolderButton = lazy(() =>
 const NEW_REPOSITORY_URL = "https://github.com/new?visibility=private";
 
 /**
- * Every way to add a project, in one place: a folder on this computer (the
- * desktop app), a GitHub repository (Connect GitHub first when GitHub is not
- * connected), a new repository, or several repositories as one project. The
- * sidebar's New project and the project picker's New project both open it.
+ * Every way to add a project, inline in the composer's project picker: a
+ * folder on this computer (the desktop app), a GitHub repository (Connect
+ * GitHub first when GitHub is not connected), a new repository, or several
+ * repositories as one project. The picker's New project opens it.
  */
-export function AddProjectDialog({
-	open,
-	onOpenChange,
+export function AddProjectPanel({
 	projects,
 	onAdded,
+	onBack,
 }: {
-	open: boolean;
-	onOpenChange: (open: boolean) => void;
 	projects: readonly Project[];
 	/** The project that was added (already in the list): the page selects it. */
 	onAdded: (project: Project) => void;
-}) {
-	return (
-		<Dialog.Root open={open} onOpenChange={onOpenChange}>
-			<Dialog.Portal>
-				<Dialog.Overlay className="add-project-dialog-overlay" />
-				<Dialog.Content
-					className="add-project-dialog"
-					aria-describedby={undefined}
-				>
-					<AddProjectDialogBody
-						projects={projects}
-						onAdded={onAdded}
-						onClose={() => onOpenChange(false)}
-					/>
-				</Dialog.Content>
-			</Dialog.Portal>
-		</Dialog.Root>
-	);
-}
-
-function AddProjectDialogBody({
-	projects,
-	onAdded,
-	onClose,
-}: {
-	projects: readonly Project[];
-	onAdded: (project: Project) => void;
-	onClose: () => void;
+	/** Back to the project list; absent when there is no list to go back to. */
+	onBack?: () => void;
 }) {
 	const queryClient = useQueryClient();
 	const desktop = useInDesktopApp();
@@ -190,13 +160,20 @@ function AddProjectDialogBody({
 	}
 	return (
 		<>
-			<header className="add-project-dialog-header">
-				<Dialog.Title>New project</Dialog.Title>
-				<Dialog.Close className="add-project-dialog-close" aria-label="Close">
-					<X size={16} aria-hidden="true" />
-				</Dialog.Close>
+			<header className="add-project-panel-header">
+				{onBack ? (
+					<button
+						type="button"
+						className="add-project-panel-back"
+						aria-label="Back to projects"
+						onClick={onBack}
+					>
+						<ChevronLeft size={16} aria-hidden="true" />
+					</button>
+				) : null}
+				<h2>New project</h2>
 			</header>
-			<div className="project-picker-actions add-project-dialog-actions">
+			<div className="add-project-panel-actions">
 				{desktop ? (
 					<Suspense fallback={null}>
 						<OpenFolderButton
@@ -310,7 +287,7 @@ function AddProjectDialogBody({
 				</button>
 			</div>
 			<div
-				className="project-picker-list add-project-dialog-list"
+				className="project-picker-list add-project-panel-list"
 				role="listbox"
 				aria-label="GitHub repositories"
 			>
@@ -383,13 +360,6 @@ function AddProjectDialogBody({
 						GITHUB_LIST_UNREACHABLE}
 				</p>
 			) : null}
-			<button
-				type="button"
-				className="add-project-dialog-done"
-				onClick={onClose}
-			>
-				Cancel
-			</button>
 		</>
 	);
 }

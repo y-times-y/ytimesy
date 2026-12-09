@@ -1,0 +1,73 @@
+/* The add-project flow inside the composer's project picker (add-project-panel.tsx). */
+.project-picker .add-project-panel-header {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 4px 6px;
+}
+.add-project-panel-header h2 {
+	margin: 0;
+	font-size: var(--list-font-size);
+	font-weight: 600;
+	color: var(--list-text-strong);
+}
+.add-project-panel-back {
+	display: grid;
+	place-items: center;
+	width: 28px;
+	height: 28px;
+	border: 0;
+	border-radius: var(--list-row-radius);
+	background: transparent;
+	color: var(--list-text-muted);
+	cursor: pointer;
+}
+.add-project-panel-back:hover {
+	background: var(--list-hover-bg);
+	color: var(--list-text-strong);
+}
+/* One action per row: the same height, icon column and left edge as the project rows. */
+.add-project-panel-actions {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 0;
+}
+.add-project-panel-actions :is(a, button) {
+	display: flex;
+	align-items: center;
+	justify-content: flex-start;
+	gap: 10px;
+	width: 100%;
+	min-height: var(--list-row-height);
+	padding: var(--list-row-pad);
+	border: 0;
+	border-radius: var(--list-row-radius);
+	background: transparent;
+	color: var(--list-text);
+	font-size: var(--list-font-size);
+	text-align: left;
+	text-decoration: none;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.add-project-panel-actions :is(a, button) svg {
+	flex-shrink: 0;
+	color: var(--list-icon-color);
+}
+.add-project-panel-actions :is(a, button):hover {
+	background: var(--list-hover-bg);
+	color: var(--list-text-strong);
+}
+.add-project-panel-actions :is(a, button):hover svg {
+	color: var(--list-icon-color-active);
+}
+.add-project-panel-actions :is(a, button):disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.add-project-panel-list {
+	min-height: 0;
+	max-height: 220px;
+	padding: 0;
+}

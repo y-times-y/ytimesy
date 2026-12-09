@@ -524,13 +524,6 @@ const ProjectSettings = lazy(() =>
 	loadProjectSettings().then((module) => ({ default: module.ProjectSettings })),
 );
 
-// Only loads when New project is opened.
-const AddProjectDialog = lazy(() =>
-	import("../projects/add-project-dialog").then((module) => ({
-		default: module.AddProjectDialog,
-	})),
-);
-
 /**
  * The desktop app's fallback before a first cloud send for an account that
  * never answered the cloud question (the same card as onboarding, cloud part
@@ -1133,8 +1126,8 @@ export function WorkspaceHome({
 		!openAtLoad && typedBeforeHydration !== "",
 	);
 	const [projectPickerOpen, setProjectPickerOpen] = useState(false);
-	// The add-project flow (folder, GitHub, new repository, several).
-	const [addProjectOpen, setAddProjectOpen] = useState(false);
+	// The composer's project picker shows the add-project flow (folder, GitHub, new repository, several).
+	const [projectPickerAdding, setProjectPickerAdding] = useState(false);
 	const composerDraftRef = useRef(false);
 	composerDraftRef.current = composerDraft;
 	/** Set from a draft send until its new chat's first view arrives. */
@@ -2274,7 +2267,8 @@ export function WorkspaceHome({
 		const params = new URLSearchParams(window.location.search);
 		if (params.get("addProject") !== "1") return;
 		setComposerDraft(true);
-		setAddProjectOpen(true);
+		setProjectPickerOpen(true);
+		setProjectPickerAdding(true);
 		params.delete("addProject");
 		const query = params.toString();
 		window.history.replaceState(
@@ -3514,7 +3508,8 @@ export function WorkspaceHome({
 			turnStatus: "idle",
 		}));
 		setComposerDraft(true);
-		setAddProjectOpen(true);
+		setProjectPickerOpen(true);
+		setProjectPickerAdding(true);
 		if (compact) setProjectsOpen(false);
 	}
 
@@ -4928,19 +4923,6 @@ export function WorkspaceHome({
 							open={shortcutsOpen}
 							onOpenChange={setShortcutsOpen}
 						/>
-						{addProjectOpen ? (
-							<Suspense fallback={null}>
-								<AddProjectDialog
-									open
-									onOpenChange={setAddProjectOpen}
-									projects={projects.data ?? []}
-									onAdded={(project) => {
-										selectProject(project.id);
-										setAddProjectOpen(false);
-									}}
-								/>
-							</Suspense>
-						) : null}
 						<ProjectSidebar
 							projects={projects.data ?? []}
 							projectsLoading={projects.isPending}
@@ -5628,7 +5610,8 @@ export function WorkspaceHome({
 												}}
 												projectPickerOpen={projectPickerOpen}
 												onProjectPickerOpenChange={setProjectPickerOpen}
-												onAddProject={openAddProject}
+												projectPickerAdding={projectPickerAdding}
+												onProjectPickerAddingChange={setProjectPickerAdding}
 											/>
 											{projects.error && !projects.data && (
 												<p role="alert">

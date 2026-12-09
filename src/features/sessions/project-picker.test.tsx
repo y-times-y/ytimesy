@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import type { Project } from "#/domain/projects";
+import { AddProjectPanel } from "../projects/add-project-panel";
 import { ProjectPicker, ProjectRow } from "./project-picker";
 
 // The popover renders inline so its rows can be checked without a browser.
@@ -53,7 +54,6 @@ it("is search, one list of projects, and New project: nothing else", () => {
 			projects={projects}
 			selectedProject={projects[0]}
 			onSelectProject={() => {}}
-			onAddProject={() => {}}
 		/>,
 	);
 	expect(html).toContain('placeholder="Search projects"');
@@ -82,7 +82,6 @@ it("marks the selected project and names the trigger after it", () => {
 			projects={projects}
 			selectedProject={projects[0]}
 			onSelectProject={() => {}}
-			onAddProject={() => {}}
 		/>,
 	);
 	expect(html).toContain('aria-selected="true"');
@@ -92,20 +91,12 @@ it("marks the selected project and names the trigger after it", () => {
 
 it("says Choose project with projects and none selected, Add repository with none at all", () => {
 	const some = render(
-		<ProjectPicker
-			projects={projects}
-			onSelectProject={() => {}}
-			onAddProject={() => {}}
-		/>,
+		<ProjectPicker projects={projects} onSelectProject={() => {}} />,
 	);
 	expect(some).toContain("<span>Choose project</span>");
 	expect(some).not.toContain("data-empty");
 	const none = render(
-		<ProjectPicker
-			projects={[]}
-			onSelectProject={() => {}}
-			onAddProject={() => {}}
-		/>,
+		<ProjectPicker projects={[]} onSelectProject={() => {}} />,
 	);
 	expect(none).toContain("<span>Add repository</span>");
 	expect(none).toContain("data-empty");
@@ -119,4 +110,25 @@ it("a row shows a folder icon, the name and the owner as small text", () => {
 	expect(html).toContain("<strong>api</strong>");
 	expect(html).toContain("<small>acme</small>");
 	expect(html).toContain('role="option"');
+});
+
+it("adds a project inline: one action per row, no popup", () => {
+	const html = render(
+		<AddProjectPanel
+			projects={projects}
+			onAdded={() => {}}
+			onBack={() => {}}
+		/>,
+	);
+	expect(html).toContain("New project");
+	expect(html).toContain('aria-label="Back to projects"');
+	expect(html).toContain("add-project-panel-actions");
+	for (const action of ["New repo", "Multi-repo", "Connect GitHub"])
+		expect(html).toContain(action);
+	expect(html).not.toContain('role="dialog"');
+});
+
+it("has no back button when there is no list to go back to", () => {
+	const html = render(<AddProjectPanel projects={[]} onAdded={() => {}} />);
+	expect(html).not.toContain("Back to projects");
 });
