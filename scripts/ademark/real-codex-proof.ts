@@ -33,6 +33,8 @@ const { values } = parseArgs({
 		model: { type: "string", default: "GPT-6.2 Sol" },
 		// One real turn only: Fast chosen before the first message (no standard turn, no Stop turn).
 		"fast-only": { type: "boolean", default: false },
+		// One standard real turn ("Reply with exactly: ok") and nothing else.
+		"ok-only": { type: "boolean", default: false },
 		// Delegation (docs/local-helpers.md): a reader helper awaited, then a writer helper whose report arrives as a message.
 		delegate: { type: "boolean", default: false },
 	},
@@ -239,6 +241,7 @@ try {
 	await delay(1500);
 	results.tier1 = tierLines().slice(before1);
 	await shot("1-standard");
+	if (values["ok-only"]) finish(0);
 	if (values["fast-only"]) {
 		results.boltShown = await c.eval<boolean>(
 			`Boolean(document.querySelector('.harness-select-speed'))`,
