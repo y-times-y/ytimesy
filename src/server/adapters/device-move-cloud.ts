@@ -105,15 +105,15 @@ export async function commitMove(input: {
 			await client.query("rollback");
 			return { ok: false, reason: "incomplete" };
 		}
-		const existing = await client.query<{ user_id: string; items: string }>(
-			`select s.user_id, (select count(*)::text from agent_session_item i where i.session_id=s.id) items
+		const existing = await client.query<{ user_id: string; item_rows: string }>(
+			`select s.user_id, (select count(*)::text from agent_session_item i where i.session_id=s.id) item_rows
 			 from agent_session s where s.id=$1 for update`,
 			[input.chatId],
 		);
 		const row = existing.rows[0];
 		if (row) {
 			// Only this user's own empty leftover may be replaced.
-			if (row.user_id !== input.userId || Number(row.items) > 0) {
+			if (row.user_id !== input.userId || Number(row.item_rows) > 0) {
 				await client.query("rollback");
 				return { ok: false, reason: "chat-exists" };
 			}
