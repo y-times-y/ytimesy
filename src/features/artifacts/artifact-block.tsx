@@ -252,31 +252,35 @@ function Dashboard({
 	return (
 		<>
 			{artifact.stats?.length ? <Stats stats={artifact.stats} /> : null}
-			<div className="artifact-tabs" role="tablist" aria-label="Views">
-				{tabs.map((tab, index) => (
-					<button
-						// biome-ignore lint/suspicious/noArrayIndexKey: tabs are a fixed list for this render.
-						key={index}
-						ref={(element) => {
-							buttons.current[index] = element;
-						}}
-						type="button"
-						role="tab"
-						id={`${id}-tab-${index}`}
-						aria-selected={tab === current}
-						aria-controls={`${id}-panel`}
-						tabIndex={tab === current ? 0 : -1}
-						onClick={() => setSelected(index)}
-						onKeyDown={(event) => move(event, index)}
-					>
-						{tab.name || `View ${index + 1}`}
-					</button>
-				))}
-			</div>
+			{tabs.length > 1 ? (
+				<div className="artifact-tabs" role="tablist" aria-label="Views">
+					{tabs.map((tab, index) => (
+						<button
+							// biome-ignore lint/suspicious/noArrayIndexKey: tabs are a fixed list for this render.
+							key={index}
+							ref={(element) => {
+								buttons.current[index] = element;
+							}}
+							type="button"
+							role="tab"
+							id={`${id}-tab-${index}`}
+							aria-selected={tab === current}
+							aria-controls={`${id}-panel`}
+							tabIndex={tab === current ? 0 : -1}
+							onClick={() => setSelected(index)}
+							onKeyDown={(event) => move(event, index)}
+						>
+							{tab.name || `View ${index + 1}`}
+						</button>
+					))}
+				</div>
+			) : null}
 			<div
 				role="tabpanel"
 				id={`${id}-panel`}
-				aria-labelledby={`${id}-tab-${tabs.indexOf(current)}`}
+				aria-labelledby={
+					tabs.length > 1 ? `${id}-tab-${tabs.indexOf(current)}` : undefined
+				}
 				className="artifact-body"
 			>
 				<Panel panel={current} title={artifact.title} />

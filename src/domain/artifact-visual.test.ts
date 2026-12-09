@@ -19,6 +19,12 @@ describe("statusTone", () => {
 		expect(statusTone("in_progress")).toBe("info");
 		expect(statusTone("Queued")).toBe("neutral");
 		expect(statusTone("closed")).toBe("neutral");
+		expect(statusTone("Needs decision")).toBe("attention");
+		expect(statusTone("Waiting on legal")).toBe("attention");
+		expect(statusTone("Blocked by CI")).toBe("danger");
+		expect(
+			statusTone("Needs a very long explanation that is plainly a sentence"),
+		).toBeNull();
 	});
 	it("is null for anything else", () => {
 		expect(statusTone("Checkout validation")).toBeNull();
