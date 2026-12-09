@@ -1,13 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check, Copy, Share2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { postOnXUrl, REFERRAL_SHARE_TEXT } from "#/domain/referral";
+import {
+	postOnXUrl,
+	REFERRAL_SHARE_TEXT,
+	referralResetMessage,
+} from "#/domain/referral";
+import { infrastructureUsageFn } from "./infrastructure-usage.fn";
 import {
 	referralCountsFn,
 	referralFn,
 	setReferralEnabledFn,
+	spendReferralResetFn,
 } from "./referral.fn";
 
 /** The account's referral code, link and counts. Undefined while loading or where referral is off. */
@@ -20,6 +26,54 @@ export function useReferral() {
 		retry: false,
 	});
 	return query.data?.enabled ? query.data : undefined;
+}
+
+/** Whether a cloud usage window is full right now (the same read the banner uses). */
+export function useUsageWindowFull() {
+	const read = useServerFn(infrastructureUsageFn);
+	const usage = useQuery({
+		queryKey: ["infrastructure-usage"],
+		queryFn: () => read(),
+		staleTime: 30_000,
+		retry: false,
+	});
+	return usage.data?.windows.some((window) => window.exhausted) ?? false;
+}
+
+/** "Use reset now": the person's click spends one banked reset, then every view of it is read again. */
+export function useSpendReferralReset() {
+	const spend = useServerFn(spendReferralResetFn);
+	const cache = useQueryClient();
+	return useMutation({
+		mutationFn: () => spend({ data: {} }),
+		onSuccess: (result) => {
+			if (result.used) toast.success("Usage window reset.");
+			else toast(referralResetMessage(result));
+			void cache.invalidateQueries({ queryKey: ["infrastructure-usage"] });
+			void cache.invalidateQueries({ queryKey: ["referral"] });
+		},
+		onError: (error) =>
+			toast.error(
+				error instanceof Error && error.message
+					? error.message
+					: "Couldn't use the reset.",
+			),
+	});
+}
+
+/** The primary button of a full window with a reset ready. */
+export function UseResetButton({ className }: { className?: string }) {
+	const spend = useSpendReferralReset();
+	return (
+		<button
+			type="button"
+			className={className ?? "referral-use-reset"}
+			disabled={spend.isPending}
+			onClick={() => spend.mutate()}
+		>
+			Use reset now
+		</button>
+	);
 }
 
 const COPIED_MS = 2000;
@@ -113,11 +167,13 @@ export function ReferralInviteCard({
 	message,
 	link,
 	onDismiss,
+	action,
 }: {
 	title: string;
 	message: string;
 	link: string;
 	onDismiss: () => void;
+	action?: ReactNode;
 }) {
 	return (
 		<div className="usage-warning-banner referral-invite" role="status">
@@ -133,6 +189,7 @@ export function ReferralInviteCard({
 				</button>
 			</div>
 			<p>{message}</p>
+			{action}
 			<ReferralLinkField link={link} />
 		</div>
 	);
@@ -152,9 +209,26 @@ export function referralOfferText(capped: boolean) {
 		: "When a friend joins with your link and finishes their first task, you both get a fresh usage window.";
 }
 
+/** The Settings row's button: enabled only while a window is actually full. */
+export function SettingsUseReset({ enabled }: { enabled: boolean }) {
+	const spend = useSpendReferralReset();
+	return (
+		<button
+			type="button"
+			className="settings-secondary"
+			disabled={!enabled || spend.isPending}
+			title={enabled ? undefined : "Available when you reach a usage limit"}
+			onClick={() => spend.mutate()}
+		>
+			Use reset now
+		</button>
+	);
+}
+
 /** Settings → Referral. */
 export function ReferralSection({ admin }: { admin: boolean }) {
 	const referral = useReferral();
+	const windowFull = useUsageWindowFull();
 	const capped = referral
 		? referral.rewardsInPeriod >= referral.rewardsCap
 		: false;
@@ -201,9 +275,10 @@ export function ReferralSection({ admin }: { admin: boolean }) {
 											: `${referral.readyResets} resets ready`}
 									</span>
 									<span className="settings-row-meta">
-										It applies by itself when you reach your usage limit.
+										Use it when you reach your usage limit.
 									</span>
 								</div>
+								<SettingsUseReset enabled={windowFull} />
 							</div>
 						) : null}
 					</div>

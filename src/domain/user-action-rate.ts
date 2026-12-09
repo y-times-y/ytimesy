@@ -3,7 +3,8 @@ export type UserAction =
 	| "project-create"
 	| "vm-create"
 	| "local-import-code"
-	| "local-import-call";
+	| "local-import-call"
+	| "referral-reset";
 
 /**
  * Per-user abuse limits, fixed windows. Generous for real use: a person
@@ -37,6 +38,11 @@ export const USER_ACTION_LIMITS: Readonly<
 		windowSeconds: 3600,
 		message:
 			"This import made too many requests in the last hour. Wait, then run the command again.",
+	},
+	"referral-reset": {
+		limit: 20,
+		windowSeconds: 3600,
+		message: "Too many reset attempts. Try again later.",
 	},
 	"vm-create": {
 		limit: 60,
