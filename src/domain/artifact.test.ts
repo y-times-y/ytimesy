@@ -364,13 +364,16 @@ describe("artifact guidance is the default for what fits in a message", () => {
 		expect(text).toMatch(/belong in the message/);
 		expect(text).toMatch(/standalone document or page/);
 	});
-	it("gives short concrete examples, including a small diagram as an html card with inline SVG", () => {
+	it("gives short concrete examples, including a request flow as a rich html card", () => {
 		expect(text).toMatch(/chart of weekly signups/);
 		expect(text).toMatch(/table/);
-		expect(text).toMatch(/diagram[\s\S]*"html"[\s\S]*SVG|SVG[\s\S]*diagram/i);
+		expect(text).toMatch(/request flows[\s\S]*rich "html"/);
+		expect(text).toMatch(
+			/--yt-accent[\s\S]*yt-pill[\s\S]*no external requests/,
+		);
 	});
-	it("stays cheap: under 3,600 characters", () => {
-		expect(text.length).toBeLessThan(3_600);
+	it("stays cheap: under 3,800 characters", () => {
+		expect(text.length).toBeLessThan(3_800);
 	});
 });
 
