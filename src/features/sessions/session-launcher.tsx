@@ -1442,6 +1442,10 @@ export function SessionLauncher({
 			(!newChat && modelPlaces.chatIsLocal));
 	// Set once the person picks a place; the desktop default then stays out.
 	const explicitWhere = useRef(false);
+	// Opening or sending in a chat ends that draft: the next new chat starts from the default again.
+	useEffect(() => {
+		if (!newChat) explicitWhere.current = false;
+	}, [newChat]);
 	/** "Where it runs": Cloud, or a computer and one of its models. */
 	function chooseWhere(where: string) {
 		setAttachmentError(null);
