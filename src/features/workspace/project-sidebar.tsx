@@ -1706,7 +1706,7 @@ export function ProjectSidebar({
 						) : null}
 					</div>
 					{projects.length || projectsLoading ? null : (
-						<p className="sidebar-empty">No repositories connected.</p>
+						<p className="sidebar-empty">No projects yet.</p>
 					)}
 					{onOpenSettings ? (
 						<SidebarAccountButton onOpen={onOpenSettings} initial={account} />
