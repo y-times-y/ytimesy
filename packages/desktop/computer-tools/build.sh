@@ -15,6 +15,9 @@ exe="ytimesy-computer-tools"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/Info.plist"
+# The upstream MIT notice travels with the helper (it must be included in copies).
+mkdir -p "$app/Contents/Resources"
+cp LICENSE NOTICE.md "$app/Contents/Resources/"
 
 build_one() {
 	goarch="$1"
