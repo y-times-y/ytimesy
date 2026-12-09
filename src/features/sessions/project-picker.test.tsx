@@ -123,8 +123,10 @@ it("adds a project inline: one action per row, no popup", () => {
 	expect(html).toContain("New project");
 	expect(html).toContain('aria-label="Back to projects"');
 	expect(html).toContain("add-project-panel-actions");
-	for (const action of ["New repo", "Multi-repo", "Connect GitHub"])
-		expect(html).toContain(action);
+	// Not connected to GitHub: only what works without it.
+	expect(html).toContain("Connect GitHub");
+	expect(html).not.toContain("New repo");
+	expect(html).not.toContain("Multi-repo");
 	expect(html).not.toContain('role="dialog"');
 });
 

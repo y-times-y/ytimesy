@@ -182,12 +182,12 @@ export function AddProjectPanel({
 						/>
 					</Suspense>
 				) : null}
-				{creating ? null : (
+				{connected && !creating ? (
 					<button type="button" onClick={() => setCreating(true)}>
 						<Plus size={16} />
 						New repo
 					</button>
-				)}
+				) : null}
 				{connected && repositories.data?.installationUrl ? (
 					<a
 						href={repositories.data.installationUrl}
@@ -219,10 +219,12 @@ export function AddProjectPanel({
 						{connection.isPending ? "Opening GitHub…" : "Connect GitHub"}
 					</button>
 				)}
-				<button type="button" onClick={() => setMulti(true)}>
-					<Layers size={16} />
-					Multi-repo
-				</button>
+				{connected ? (
+					<button type="button" onClick={() => setMulti(true)}>
+						<Layers size={16} />
+						Multi-repo
+					</button>
+				) : null}
 			</div>
 			{creating && !canCreate ? (
 				<p className="project-picker-create-elsewhere" role="status">
