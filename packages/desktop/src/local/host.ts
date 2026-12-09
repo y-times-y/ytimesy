@@ -1262,9 +1262,11 @@ export async function startLocalChats(input: {
 		const picked = await (window
 			? dialog.showOpenDialog(window, {
 					title: "Choose a project folder for local chats",
-					properties: ["openDirectory"],
+					properties: ["openDirectory", "createDirectory"],
 				})
-			: dialog.showOpenDialog({ properties: ["openDirectory"] }));
+			: dialog.showOpenDialog({
+					properties: ["openDirectory", "createDirectory"],
+				}));
 		const chosen = picked.canceled ? undefined : picked.filePaths[0];
 		if (!chosen) return { folder: null, state: state() };
 		const folder = store.addFolder(chosen);
@@ -1338,7 +1340,7 @@ export async function startLocalChats(input: {
 				if (devPick) return devPick();
 				const options = {
 					title: "Choose this chat's project folder",
-					properties: ["openDirectory" as const],
+					properties: ["openDirectory" as const, "createDirectory" as const],
 					...(startAt ? { defaultPath: startAt } : {}),
 				};
 				const picked = await (window
