@@ -49,7 +49,8 @@ const { values } = parseArgs({
 });
 if (!values.out) throw new Error("--out <dir> is required");
 const out = resolve(values.out);
-const on = values.mode !== "off";
+const server = values.mode === "server";
+const on = values.mode === "on";
 const rows = new Set(String(values.rows).split(","));
 const port = Number(values.port);
 const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
@@ -367,7 +368,8 @@ const start = () => {
 		home,
 		modelUrl: model.url,
 		extraEnv: {
-			YTIMESY_LOCAL_FIRST: "*",
+			// --mode server: neither flag; the chat and its helpers are the server's (regression).
+			...(server ? {} : { YTIMESY_LOCAL_FIRST: "*" }),
 			...(on ? { YTIMESY_LOCAL_ONLY: "*" } : {}),
 			YTIMESY_DEV_AUTO_RECOVERY_FILE: join(work, "recovery.txt"),
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
