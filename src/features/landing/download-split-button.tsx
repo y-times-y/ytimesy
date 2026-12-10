@@ -49,9 +49,7 @@ export function HeroDownloadButtons() {
 						sideOffset={8}
 						className="landing-split-menu"
 					>
-						<p className="landing-split-note">
-							For Mac. Windows and Linux are not available yet.
-						</p>
+						<p className="landing-split-note">Mac only for now.</p>
 						<a href={DESKTOP_RELEASE_URL} rel="noreferrer">
 							Release notes
 						</a>
