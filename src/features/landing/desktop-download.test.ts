@@ -41,3 +41,14 @@ it("sends the release page and the list of releases to this repository's GitHub"
 		"https://github.com/y-times-y/ytimesy/releases",
 	);
 });
+
+it("is the link the README offers too, so the README cannot name an older installer", () => {
+	const readme = readFileSync(
+		new URL("../../../README.md", import.meta.url),
+		"utf8",
+	);
+	expect(readme).toContain(DESKTOP_MAC_DMG_URL);
+	// No other desktop version's installer is linked.
+	const links = readme.match(/desktop-v[0-9][^/\s)]*/g) ?? [];
+	expect(new Set(links)).toEqual(new Set([`desktop-v${DESKTOP_VERSION}`]));
+});
