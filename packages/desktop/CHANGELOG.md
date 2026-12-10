@@ -7,7 +7,7 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
-## [Unreleased]
+## [0.2.0-beta.1] - 2026-12-09
 
 ### Added
 - Chats that run on your computer, with your own Claude Code, ChatGPT or key logins. Each chat works in its own git worktree and commits on its own branch.
@@ -26,7 +26,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - A new chat on this computer starts on This computer with a ready model; choosing Cloud sticks for that chat.
 - When no model works yet, a short setup card on this computer lists what to do: install or sign in to Claude Code, sign in with ChatGPT, or add an API key. Claude Code signed out shows "Claude Code: sign in" and a Check again button, not a raw error.
 - The folder pickers have a New Folder button, so a folder can be picked or made in the Finder window.
-- Continue a session: choosing a session allows its folder at once (no Finder step), and a folder that no longer exists is made when you send.
+- Continue a session: choosing a session imports it at once and opens it as an ordinary chat, scrolled to the latest message with the composer ready. Choosing it again opens the same chat. Its folder is allowed at once (no Finder step), and a folder that no longer exists is made when you send.
 - A chat in a big folder, or in Downloads, Desktop or Documents, works in place with no git, and says so once. A real project folder gets git by itself, with no phrase to type.
 - A project picker with search, one list (folders and repositories each marked) and "+ New project", which opens the ways to add a project inside the composer.
 - Referral rewards are used with a "Use reset now" button when you reach a usage limit, not applied silently. Referral and the cloud usage windows show only for accounts that use the cloud.
@@ -50,6 +50,9 @@ To release: rename `Unreleased` to the version and date, then tag
 - Using the built-in browser no longer switches the panel to the cloud desktop.
 - Files named like secrets (`.env`, keys) are never committed by a chat's turn.
 - Picking another project in the folder chip no longer snaps back to the first one.
+- A new chat sent right after the app opens no longer stays on the old thread while its answer is stored elsewhere.
+- The model picker shows a model's Speed while you browse it, even when another model is the chosen one.
+- The rain animation is white and gray only.
 - Settings > Import > Browse opens above Settings.
 - When several helpers of a chat finish, every report reaches the lead chat.
 - An unreachable model address now fails in a couple of seconds with a plain message.
