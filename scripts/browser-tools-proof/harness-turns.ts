@@ -447,6 +447,7 @@ async function diagnoseStall(c: Cdp) {
 		)
 			?.replace(/\n+/g, " | ")
 			.slice(0, 300),
+		diag: await c.eval<string>(`localStorage.getItem('__diag')`, false),
 		storedChats: await c.eval<string>(
 			`window.ytimesyDesktop.chats.list().then(r => JSON.stringify(r.chats.map(x => [x.id, x.state, x.itemsRev])))`,
 		),
@@ -612,7 +613,7 @@ try {
 			},
 		};
 		const v = variants[variant] as (typeof variants)[string];
-		report.model = await newChat(c, folders[0] as string);
+		report.model = await newChat(c, folders[0] as string, process.env.NO_SETTLE !== "1");
 		if (process.env.PICK_ONLY === "1") await finish(0);
 		report.sent = await sendText(c, v.prompt);
 		const t0 = Date.now();

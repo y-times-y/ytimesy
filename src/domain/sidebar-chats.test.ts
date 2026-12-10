@@ -21,6 +21,8 @@ import {
 	type SidebarChat,
 	selectedChatIdAfterDelete,
 	sessionViewAppliesToOpenChat,
+	sessionViewHeldWhileCreatingChat,
+	sessionViewUpdateIsCurrent,
 	sessionWithoutOpenChat,
 	sidebarChatIsRunning,
 	sidebarChatsEmptyCopy,
@@ -355,6 +357,48 @@ describe("background turn poll", () => {
 				agentSessionId: "a",
 			}),
 		).toBe(true);
+	});
+});
+
+describe("a view that arrives while a new chat is being made", () => {
+	it("is dropped when it names a chat: it is the old chat's, the new one has no id yet", () => {
+		// startNewChat cleared the selection; a read of the chat that was open
+		// lands before the new chat's id does. Applied, it re-selected the old
+		// chat over the new one (the page stayed on it, showing "Sending...").
+		expect(
+			sessionViewHeldWhileCreatingChat({
+				creatingChat: true,
+				agentSessionId: "old-thread",
+			}),
+		).toBe(true);
+	});
+	it("keeps the account-only view (no chat) and every view once nothing is being made", () => {
+		expect(
+			sessionViewHeldWhileCreatingChat({
+				creatingChat: true,
+				agentSessionId: null,
+			}),
+		).toBe(false);
+		expect(
+			sessionViewHeldWhileCreatingChat({
+				creatingChat: false,
+				agentSessionId: "old-thread",
+			}),
+		).toBe(false);
+	});
+});
+
+describe("a queued view update that runs after the page moved on", () => {
+	it("is stale once the epoch moved: it must not select its chat again", () => {
+		// applySessionView queues a state update that runs when React next
+		// renders, possibly after New chat cleared the selection (and again when
+		// React rebases it). Run then, it selected the old chat over the new one.
+		expect(sessionViewUpdateIsCurrent({ epoch: 0, currentEpoch: 1 })).toBe(
+			false,
+		);
+		expect(sessionViewUpdateIsCurrent({ epoch: 1, currentEpoch: 1 })).toBe(
+			true,
+		);
 	});
 });
 

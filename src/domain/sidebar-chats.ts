@@ -458,6 +458,33 @@ export function sessionViewAppliesToOpenChat(input: {
 }
 
 /**
+ * Whether a server view is held back because a new chat is being made. New
+ * chat clears the selection and asks for the chat's id; until it lands, any
+ * view that names a chat is the previously open one's (the new chat has no
+ * id yet). Applied, it re-selected that old chat after the new one was
+ * selected, so a first message stored in the new chat never showed.
+ */
+export function sessionViewHeldWhileCreatingChat(input: {
+	readonly creatingChat: boolean;
+	readonly agentSessionId: string | null;
+}): boolean {
+	return input.creatingChat && Boolean(input.agentSessionId);
+}
+
+/**
+ * Whether a server view's queued state update still applies when it runs.
+ * It runs during a later render (and again if React rebases it), so by then
+ * the page may have opened another chat or started a new one; an update from
+ * an older epoch must change nothing, or it re-selects the chat it came from.
+ */
+export function sessionViewUpdateIsCurrent(input: {
+	readonly epoch: number;
+	readonly currentEpoch: number;
+}): boolean {
+	return input.epoch === input.currentEpoch;
+}
+
+/**
  * Whether an unsent message returns to the composer on screen. It returns
  * only to the chat that sent it: a chat opened since (or a newer new-chat
  * draft, which shares the empty composer) must not receive it.

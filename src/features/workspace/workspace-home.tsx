@@ -186,6 +186,8 @@ import {
 	type SidebarChat,
 	selectedChatIdAfterDelete,
 	sessionViewAppliesToOpenChat,
+	sessionViewHeldWhileCreatingChat,
+	sessionViewUpdateIsCurrent,
 	sessionWithoutOpenChat,
 	sidebarChatIsRunning,
 	sidebarPinnedStorageValue,
@@ -1450,6 +1452,14 @@ export function WorkspaceHome({
 				pendingNewChatRef.current = false;
 				selectedSessionIdRef.current = next.agentSessionId;
 			}
+			// New chat is asking for its id: a view naming a chat is the old one's.
+			if (
+				sessionViewHeldWhileCreatingChat({
+					creatingChat: creatingChatEpoch.current === sessionEpoch.current,
+					agentSessionId: next.agentSessionId,
+				})
+			)
+				return;
 			const openChatId = selectedSessionIdRef.current;
 			if (
 				openChatId &&
@@ -1464,6 +1474,15 @@ export function WorkspaceHome({
 			serverViewEpoch.current = epoch;
 			setLoadingChatId(null);
 			setSession((current) => {
+				// This runs at a later render, and again when React rebases it: after
+				// New chat or another chat's open it must not select this view's chat.
+				if (
+					!sessionViewUpdateIsCurrent({
+						epoch,
+						currentEpoch: sessionEpoch.current,
+					})
+				)
+					return current;
 				// Confirmed by what the server's view held (not by what is shown).
 				const serverItems = next.items;
 				const reconciled = reconcileOpenView({
