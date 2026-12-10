@@ -135,10 +135,13 @@ describe("chatPlaceToggleView", () => {
 		expect(local.cloud.disabled).toMatch(/turn is running/);
 	});
 
-	it("a project without a GitHub repository cannot move either way", () => {
+	it("a cloud chat of a project without a GitHub repository cannot move to a computer", () => {
 		const cloud = chatPlaceToggleView({ ...base, repository: null });
 		if (!cloud.show) throw new Error("expected shown");
 		expect(cloud.device.disabled).toMatch(/no GitHub repository/);
+	});
+
+	it("a chat on this computer with no repository can still ask to move to the cloud, with a hint instead of a refusal", () => {
 		const local = chatPlaceToggleView({
 			...base,
 			place: "device",
@@ -146,7 +149,38 @@ describe("chatPlaceToggleView", () => {
 			repository: null,
 		});
 		if (!local.show) throw new Error("expected shown");
-		expect(local.cloud.disabled).toMatch(/no GitHub repository/);
+		expect(local.cloud.disabled).toBeUndefined();
+		expect(local.cloud.hint).toMatch(/new private repository/i);
+		expect(local.cloud.hint).toMatch(/nothing is sent until you say yes/i);
+		// With a repository there is nothing to hint.
+		const withRepo = chatPlaceToggleView({
+			...base,
+			place: "device",
+			chatDeviceId: "a",
+			repository: "acme/demo-app",
+		});
+		if (!withRepo.show) throw new Error("expected shown");
+		expect(withRepo.cloud.hint).toBeUndefined();
+	});
+
+	it("a running turn, or another computer, still disables the move for a chat with no repository", () => {
+		const busy = chatPlaceToggleView({
+			...base,
+			place: "device",
+			chatDeviceId: "a",
+			repository: null,
+			busy: true,
+		});
+		if (!busy.show) throw new Error("expected shown");
+		expect(busy.cloud.disabled).toMatch(/turn is running/i);
+		const elsewhere = chatPlaceToggleView({
+			...base,
+			place: "device",
+			chatDeviceId: "b",
+			repository: null,
+		});
+		if (!elsewhere.show) throw new Error("expected shown");
+		expect(elsewhere.cloud.disabled).toMatch(/Open ytimesy on/);
 	});
 
 	it("a chat on this computer is active here and moves to the cloud", () => {

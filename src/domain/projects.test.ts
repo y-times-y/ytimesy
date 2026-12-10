@@ -3,6 +3,7 @@ import {
 	projectDisplayName,
 	projectFolderName,
 	projectMachineRefsToDestroy,
+	projectRepositoryName,
 	selectedProjectIdAfterDelete,
 } from "./projects";
 
@@ -71,5 +72,33 @@ describe("projectMachineRefsToDestroy", () => {
 				templateProviderRef: null,
 			}),
 		).toEqual([]);
+	});
+});
+
+describe("projectRepositoryName", () => {
+	const base = {
+		id: "p",
+		repositoryId: 1,
+		installationId: 1,
+		branch: "main",
+	};
+	it("is owner/name for a repository project", () => {
+		expect(projectRepositoryName({ ...base, fullName: "acme/api" })).toBe(
+			"acme/api",
+		);
+	});
+	it("is null for a folder on a computer, whose fullName is only the folder's name", () => {
+		expect(
+			projectRepositoryName({
+				...base,
+				fullName: "my-notes",
+				localFolderId: "f1",
+			}),
+		).toBeNull();
+		expect(projectRepositoryName({ ...base, fullName: "my-notes" })).toBeNull();
+	});
+	it("is null when there is no project", () => {
+		expect(projectRepositoryName(undefined)).toBeNull();
+		expect(projectRepositoryName(null)).toBeNull();
 	});
 });

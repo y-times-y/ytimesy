@@ -68,6 +68,18 @@ export interface Project {
 	branch: string;
 }
 
+/**
+ * The project's GitHub repository as `owner/name`, or null for a folder on a
+ * computer: a folder project keeps its folder's name in `fullName`, which is
+ * not a repository.
+ */
+export function projectRepositoryName(
+	project: Project | undefined | null,
+): string | null {
+	if (!project || project.localFolderId) return null;
+	return project.fullName.includes("/") ? project.fullName : null;
+}
+
 export function repositoriesForProject(project: Project): ProjectRepository[] {
 	if (project.localFolderId) return [];
 	return project.repositories?.length

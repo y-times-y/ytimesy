@@ -262,7 +262,9 @@ it("prices and sizes EC2 placement as the host fleet and host agent are built", 
 describe("the EC2 daily budget is a setting", () => {
 	const ready = { enabled: true, userAllowed: true, healthy: true };
 	it("blocks at the default budget and not at a raised one", () => {
-		expect(ec2Blocker({ ...ready, spentTodayUsd: 135 })).toBe("ec2-over-budget");
+		expect(ec2Blocker({ ...ready, spentTodayUsd: 135 })).toBe(
+			"ec2-over-budget",
+		);
 		// A metal host awake 24 hours (~$120) is within the default budget.
 		expect(ec2Blocker({ ...ready, spentTodayUsd: 121 })).toBeNull();
 		expect(

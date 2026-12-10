@@ -38,7 +38,8 @@ export type ChatPlaceView =
 				readonly disabled?: string;
 				readonly targets: readonly PlaceTarget[];
 			};
-			readonly cloud: { readonly disabled?: string };
+			/** `hint`: what choosing Cloud will do when that is not the plain move (shown as its tooltip). */
+			readonly cloud: { readonly disabled?: string; readonly hint?: string };
 	  };
 
 export type ChatPlacementRead =
@@ -111,6 +112,8 @@ export function localOnlySendPlace(
 
 const TURN_RUNNING = "A turn is running. Wait for it to finish.";
 const NO_REPOSITORY = "This project has no GitHub repository.";
+const NO_REPOSITORY_HINT =
+	"No GitHub repository yet. The agent will propose a new private repository (and set up git if needed); nothing is sent until you say yes.";
 
 /** The repository as `owner/name`, compared without case. */
 export function sameRepository(a: string, b: string) {
@@ -145,18 +148,23 @@ export function chatPlaceToggleView(input: {
 			input.canPushFromHere &&
 			input.chatDeviceId !== null &&
 			input.chatDeviceId === input.hereDeviceId;
+		// No repository is not a refusal: the agent plans first, proposes a new
+		// private repository (and git, if the folder has none) and the person
+		// answers in the chat, so the two can work it out together.
 		const cloudDisabled = input.busy
 			? TURN_RUNNING
-			: !input.repository
-				? NO_REPOSITORY
-				: !onThisWindow
-					? `Open ytimesy on ${nameOf(input.chatDeviceId)} to move this chat to the cloud.`
-					: undefined;
+			: !onThisWindow
+				? `Open ytimesy on ${nameOf(input.chatDeviceId)} to move this chat to the cloud.`
+				: undefined;
 		return {
 			show: true,
 			active: "device",
 			device: { targets: [] },
-			cloud: cloudDisabled ? { disabled: cloudDisabled } : {},
+			cloud: cloudDisabled
+				? { disabled: cloudDisabled }
+				: input.repository
+					? {}
+					: { hint: NO_REPOSITORY_HINT },
 		};
 	}
 	const online = input.devices.filter((device) => device.online);

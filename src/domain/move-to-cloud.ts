@@ -178,6 +178,14 @@ export const MOVE_REQUESTED_NOTE =
 export const MOVE_ASK_TEXT =
 	"Move this chat to the cloud. Show me the plan first: nothing is sent until I say yes.";
 
+/**
+ * The same, for a chat whose folder has no GitHub repository: the agent sets
+ * git up if the folder has none, proposes a new private repository, and the
+ * person and the agent work out the rest in the chat.
+ */
+export const MOVE_ASK_NO_REPOSITORY_TEXT =
+	"Move this chat to the cloud. This folder has no GitHub repository yet: if it needs git, set that up, and propose a new private repository. Show me the plan first: nothing is sent until I say yes.";
+
 /** The one line shown after the Cloud option was chosen. */
 export const MOVE_ASKED_TOAST =
 	"Asked the agent to move this chat. Review its plan, then say yes.";

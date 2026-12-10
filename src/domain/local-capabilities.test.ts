@@ -10,8 +10,8 @@ import {
 	parseDeviceCapabilities,
 	storedCapabilities,
 	unlessStalePairing,
-	withLiveFolders,
 	whereItRunsView,
+	withLiveFolders,
 } from "./local-capabilities";
 import { localRouteId } from "./local-route";
 

@@ -15,8 +15,8 @@ import {
 import { isOpaqueFolderId } from "#/domain/content-home";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import { desktopErrorView } from "#/domain/desktop-errors";
-import { localChats, localOnlyActive } from "#/domain/local-first-active";
 import type { ListedComputer } from "#/domain/local-capabilities";
+import { localChats, localOnlyActive } from "#/domain/local-first-active";
 import { MOVE_ASKED_TOAST } from "#/domain/move-to-cloud";
 import {
 	computerChatDeviceId,

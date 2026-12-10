@@ -43,6 +43,7 @@ export function ChatPlaceToggle({
 		readonly id: Option;
 		readonly label: string;
 		readonly disabled?: string;
+		readonly hint?: string;
 	}[] = [
 		{
 			id: "device",
@@ -53,6 +54,7 @@ export function ChatPlaceToggle({
 			id: "cloud",
 			label: "Cloud",
 			...(view.cloud.disabled ? { disabled: view.cloud.disabled } : {}),
+			...(view.cloud.hint ? { hint: view.cloud.hint } : {}),
 		},
 	];
 
@@ -107,7 +109,7 @@ export function ChatPlaceToggle({
 								(active
 									? undefined
 									: option.id === "cloud"
-										? "Move this chat to the cloud"
+										? (option.hint ?? "Move this chat to the cloud")
 										: "Move this chat to a computer")
 							}
 							onClick={() => {
