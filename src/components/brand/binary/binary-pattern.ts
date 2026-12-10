@@ -24,7 +24,7 @@ export function binaryDigits(seed: number, length: number): string {
 	return out;
 }
 
-export type RainMark = "lit" | "accent";
+export type RainMark = "lit";
 
 export type RainColumn = {
 	/** Where the column sits across the width, 0 to 100. */
@@ -40,7 +40,7 @@ export type RainColumn = {
 	tint: 0 | 1 | 2;
 	/** One half of the column: the digits, one per line. */
 	bits: string;
-	/** Digits that catch the light (white) and the rare accent, by index. */
+	/** Digits that catch the light (white), by index. */
 	marks: ReadonlyMap<number, RainMark>;
 };
 
@@ -90,10 +90,10 @@ export function rainColumns(
 		const marks = new Map<number, RainMark>();
 		for (let k = 0; k < 3; k++)
 			marks.set(Math.floor(next() * RAIN_LINES), "lit");
-		// A rare accent: about one column in four has one digit of blue.
-		const accented = next() < 0.25;
-		const accentAt = Math.floor(next() * RAIN_LINES);
-		if (accented) marks.set(accentAt, "accent");
+		// The rain is white only. These two draws stay so every other column
+		// keeps the place it has always had.
+		next();
+		next();
 		const speed = SPEEDS[Math.floor(next() * SPEEDS.length)] as number;
 		const layered = layout.layers > 0;
 		const seconds = RAIN_LINES * layout.beat * (layered ? 1 : speed);
