@@ -95,7 +95,7 @@ it("checks after launch and every few hours, downloads, and installs only when a
 	vi.useRealTimers();
 });
 
-it("says so when an update fails, and checks again from the menu", () => {
+it("keeps the menu saying Check for Updates after a failed check, and checks again from it", () => {
 	vi.useFakeTimers();
 	const updater = fakeUpdater();
 	const report = vi.fn();
@@ -106,10 +106,34 @@ it("says so when an update fails, and checks again from the menu", () => {
 	});
 	updater.emit("error", new Error("feed unreachable"));
 	expect(report).toHaveBeenCalledWith("update_failed");
-	expect(updateMenuLabel(updates.state())).toBe("Update Failed. Try Again…");
+	// A failed background check is not shown in the menu (a manual one says so
+	// in its own dialog, manualCheckResult).
+	expect(updateMenuLabel(updates.state())).toBe("Check for Updates…");
 	expect(updates.view()).toEqual({ kind: "failed" });
 	updates.menuAction();
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.useRealTimers();
+});
+
+it("treats a channel with no published feed as nothing newer, not as a failure", () => {
+	vi.useFakeTimers();
+	const updater = fakeUpdater();
+	const report = vi.fn();
+	const updates = startUpdates({
+		updater: updater as never,
+		onState: () => {},
+		report,
+	});
+	const noFeed = Object.assign(
+		new Error(
+			'Cannot find channel "latest-mac.yml" update info: HttpError: 404',
+		),
+		{ code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND" },
+	);
+	updater.emit("error", noFeed);
+	expect(updates.view()).toEqual({ kind: "current" });
+	expect(report).not.toHaveBeenCalled();
+	expect(updateMenuLabel(updates.state())).toBe("Check for Updates…");
 	vi.useRealTimers();
 });
 

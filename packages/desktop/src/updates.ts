@@ -79,8 +79,8 @@ export function updateMenuLabel(state: UpdateState) {
 			return `Downloading ${state.version}…`;
 		case "checking":
 			return "Checking for Updates…";
-		case "failed":
-			return "Update Failed. Try Again…";
+		// A failed check is not shown here: the person who pressed the item is told
+		// by its own dialog (manualCheckResult), and a background failure is noise.
 		default:
 			return "Check for Updates…";
 	}
@@ -225,9 +225,18 @@ export function startUpdates(input: {
 		set({ kind: "ready", version: info.version });
 		input.report("update_ready");
 	});
-	// Quiet: reported, and shown only in the menu and Settings; the next
-	// interval tries again.
+	// Quiet: reported, and a manual check says so in its own dialog; the next
+	// interval tries again. A channel with no feed published yet (electron-updater
+	// answers 404 as ERR_UPDATER_CHANNEL_FILE_NOT_FOUND) has nothing newer to
+	// offer: that is "up to date", not a failure, and not reported.
 	updater.on("error", (error) => {
+		if (
+			(error as { code?: string } | undefined)?.code ===
+			"ERR_UPDATER_CHANNEL_FILE_NOT_FOUND"
+		) {
+			set({ kind: "current" });
+			return;
+		}
 		set({ kind: "failed", message: error?.message ?? "update failed" });
 		input.report("update_failed");
 	});
