@@ -57,6 +57,7 @@ import {
 	SetupChecklistBar,
 	SetupChecklistView,
 	SetupSlotFrame,
+	sessionsStepOffered,
 } from "./setup-checklist";
 
 function render(options: {
@@ -285,5 +286,21 @@ describe("the coding sessions step (desktop)", () => {
 		expect(
 			render({ ...done, sessionsOffered: true, sessionsSkipped: true }),
 		).toBe("");
+	});
+});
+
+describe("the coding sessions step while a session is being continued", () => {
+	it("is not offered: a session chosen in Settings or the folder chip must not leave a modal over the composer", () => {
+		const base = {
+			hasSessionImport: true,
+			supported: true,
+			hasSessionsToBring: true,
+			importRunning: false,
+		};
+		expect(sessionsStepOffered({ ...base, continuing: false })).toBe(true);
+		expect(sessionsStepOffered({ ...base, continuing: true })).toBe(false);
+		expect(
+			sessionsStepOffered({ ...base, continuing: true, importRunning: true }),
+		).toBe(false);
 	});
 });

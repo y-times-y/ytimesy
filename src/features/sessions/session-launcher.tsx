@@ -2483,6 +2483,7 @@ export function SessionLauncher({
 											currentFolder: localFolder,
 											allowedFolders: target.folders.map((entry) => entry.path),
 											onReady: adoptSession,
+											continuing: Boolean(continuing),
 										},
 									}
 								: {})}
