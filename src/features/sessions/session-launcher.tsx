@@ -1519,11 +1519,14 @@ export function SessionLauncher({
 	const defaultLocalModelId = defaultLocalModel({
 		desktop: desktopBridge() !== null,
 		// A new chat, or a chat that runs on this computer (a computer's Super
-		// agent included) with no model chosen yet: it opens on a ready model
+		// agent included) with no model of this computer chosen yet: it opens on a ready model
 		// instead of asking the person to set one up.
+		// A cloud project's Super agent runs in the cloud: no default here.
 		newChat:
-			newChat ||
-			(!modelId && (ySquaredKind === "computer" || modelPlaces.chatIsLocal)),
+			ySquaredKind !== "cloud" &&
+			(newChat ||
+				(!localModelChosen &&
+					(ySquaredKind === "computer" || modelPlaces.chatIsLocal))),
 		explicitCloud: explicitWhere.current,
 		localModelChosen,
 		target: target ?? null,
@@ -2500,6 +2503,7 @@ export function SessionLauncher({
 							onUseCloud={() => chooseWhere(WHERE_CLOUD)}
 							onComputer={
 								Boolean(target) &&
+								ySquaredKind !== "cloud" &&
 								(sideOnComputer ||
 									localModelChosen ||
 									placePick === target?.id ||
