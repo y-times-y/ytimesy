@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { preloadSessionDialogCode } from "./lazy-session-dialog";
 import { agentSessionsQuery } from "./use-session-scan";
 
 /**
@@ -15,15 +16,12 @@ export function idleWarmAllowed(input: {
 	return input.visible && input.charging !== false;
 }
 
-/** Loads the dialog's code (it is a separate chunk) ahead of the click. */
-export function preloadSessionDialogCode() {
-	void import("./continue-agent-session-dialog").catch(() => undefined);
-}
+export { preloadSessionDialogCode };
 
 /** Brings the dialog's code and the sessions list in before the dialog is opened. Cheap when both are fresh. */
 export function warmSessionDialog(queryClient: QueryClient, active: boolean) {
 	if (!active || !desktopBridge()?.local?.agentSessions) return;
-	preloadSessionDialogCode();
+	void preloadSessionDialogCode();
 	void queryClient.prefetchQuery(agentSessionsQuery(true));
 }
 
@@ -39,7 +37,7 @@ export function warmSessionDialogWhenIdle(
 	const run = async () => {
 		if (cancelled) return;
 		// The code is a small file: always fetched. The read of the machine waits for the rules below.
-		preloadSessionDialogCode();
+		void preloadSessionDialogCode();
 		let charging: boolean | null = null;
 		try {
 			const battery = await (

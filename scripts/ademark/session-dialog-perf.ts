@@ -471,7 +471,12 @@ try {
 			`({ nodes: document.querySelectorAll('.agent-session-dialog *').length, rows: document.querySelectorAll('.agent-sessions-row').length, rowEls: document.querySelectorAll('.agent-sessions-row').length, panelTextLen: (document.querySelector('.agent-session-dialog')?.innerText || '').length })`,
 			false,
 		);
+		const resources = await c.eval<unknown[]>(
+			`performance.getEntriesByType('resource').filter((e) => e.startTime > ${t0} - 1500).map((e) => [e.name.split('/').pop().slice(0, 40), Math.round(e.startTime - ${t0}), Math.round(e.duration), e.transferSize])`,
+			false,
+		);
 		return {
+			domMs: m.dialog === undefined ? null : round(m.dialog - t0),
 			firstPaintMs:
 				m.dialogPaint === undefined ? null : round(m.dialogPaint - t0),
 			listInteractiveMs:
