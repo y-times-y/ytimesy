@@ -167,7 +167,7 @@ export default Alchemy.Stack(
 			name: settings.diagnostics,
 			migrations: path("d1/diagnostics/migrations"),
 		}).pipe(RemovalPolicy.protect());
-		const diagnosticsBucket = yield* Cloudflare.R2.Bucket("Diagnostics", {
+		const diagnosticsBucket = yield* Cloudflare.R2.Bucket("DiagnosticsBucket", {
 			name: settings.diagnostics,
 			lifecycleRules: [
 				{
