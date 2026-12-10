@@ -14,17 +14,11 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
-import type { PreparedImportView } from "#/domain/agent-sessions-view";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
 const ComputerUseBanner = lazy(
 	() => import("../local-devices/computer-use-banner"),
-);
-// Shown only while a draft continues a coding agent's session (desktop app).
-const ContinuingChip = lazy(() =>
-	import("../local-import/continuing-chip").then((module) => ({
-		default: module.ContinuingChip,
-	})),
 );
 
 import {
@@ -210,10 +204,6 @@ import type { PublicCodexSession } from "#/server/services/codex-workspace-sessi
 import type { OpenChatSide } from "#/server/services/open-chat-side";
 import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
-import {
-	takePendingSession,
-	usePendingSession,
-} from "../local-import/pending-session";
 import { SetupChecklist } from "../onboarding/setup-checklist";
 import { listProjectCommandsFn } from "../workspace/explorer.fn";
 import { saveProjectSecretFn } from "../workspace/project-secrets.fn";
@@ -342,6 +332,7 @@ export function SessionLauncher({
 	onSendQueued,
 	backgroundRuns,
 	onDraftStarted,
+	onOpenImportedChat,
 	olderItems,
 	onReaderAtEnd,
 	olderHelperItems,
@@ -411,6 +402,8 @@ export function SessionLauncher({
 	loadedCatalog?: OpenChatSide["catalog"];
 	/** The draft went from empty to some text (a new chat starts its machine then). */
 	onDraftStarted?: () => void;
+	/** A session chosen in the Continue dialog was imported: open its chat. */
+	onOpenImportedChat?: (chatId: string) => void;
 	/** Background commands this chat started (their read model), shown as list rows. */
 	backgroundRuns?: readonly BackgroundRun[];
 	/** Memory lines recalled or saved by this chat's turns: open, undo, check. */
@@ -446,8 +439,6 @@ export function SessionLauncher({
 			readonly localPlace?: {
 				readonly deviceId: string;
 				readonly folder: string;
-				/** A prepared coding agent session this chat continues (once). */
-				readonly importId?: string;
 				/** A chat only this computer holds, on its first message: the folder's project it becomes part of. */
 				readonly projectId?: string;
 			};
@@ -725,11 +716,6 @@ export function SessionLauncher({
 			modelPlaces.local && target ? sessionModelsFromListed(target.models) : [],
 		[modelPlaces.local, target],
 	);
-	// A coding agent's session this draft continues: its history joins the chat
-	// with the first message (on this computer only).
-	const [continuing, setContinuing] = useState<PreparedImportView | null>(null);
-	// The imported thread, shown read-only above the composer until the first message opens the chat.
-	const [previewItems, setPreviewItems] = useState<readonly SessionItem[]>([]);
 	const [localFolderPick, setLocalFolderPick] = useState<{
 		deviceId: string;
 		folder: string;
@@ -754,31 +740,11 @@ export function SessionLauncher({
 		allowed: target?.folders.map((folder) => folder.path) ?? [],
 		pick: localFolderPick,
 	});
-	// A session chosen in the dialog (here, in the setup card or in Settings):
-	// the draft continues it, on this computer, with its thread shown above.
-	function adoptSession(prepared: PreparedImportView) {
-		if (!target) return;
-		if (!localModelChosen) chooseWhere(target.id);
-		setLocalFolderPick({
-			deviceId: target.id,
-			folder: prepared.folder,
-			projectId: selectedProject?.id,
-		});
-		setContinuing(prepared);
-		setAttachmentError(null);
-		void desktopBridge()
-			?.local?.agentSessions?.preview(prepared.importId)
-			.then(setPreviewItems)
-			.catch(() => setPreviewItems([]));
+	// A session chosen in the dialog (here or in the setup card) is imported
+	// when it is chosen: it opens as the chat it became.
+	function openImported(opened: OpenedSessionView) {
+		onOpenImportedChat?.(opened.chatId);
 	}
-	// Chosen in Settings: it waits for this composer.
-	const pendingSession = usePendingSession();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: takes the waiting session once, when one arrives and the composer can use it.
-	useEffect(() => {
-		if (!pendingSession || !newChat || !target?.here) return;
-		const taken = takePendingSession();
-		if (taken) adoptSession(taken);
-	}, [pendingSession, newChat, target?.here]);
 	const whereView = whereItRunsView({
 		serverEnabled: computersQuery.data?.enabled,
 		choices: computers,
@@ -1445,10 +1411,6 @@ export function SessionLauncher({
 			listedTitle,
 		});
 	// A draft that continues a session looks like that chat already: its thread above the composer.
-	const previewing = previewItems.length > 0 && !followUpLayout;
-	useEffect(() => {
-		if (followUpLayout && previewItems.length > 0) setPreviewItems([]);
-	}, [followUpLayout, previewItems.length]);
 	// The runtime's live model list; null while it is unknown.
 	const cloudModelIds =
 		catalog.data && !catalog.isError
@@ -1877,22 +1839,11 @@ export function SessionLauncher({
 			setAttachmentError("Choose a folder for this chat.");
 			return;
 		}
-		// Continuing a session needs its own folder: the chat works there.
-		if (continuing && localPlace && localPlace.folder !== continuing.folder) {
-			unsend(true);
-			setAttachmentError(
-				`Choose the session's folder to continue it: ${continuing.display}`,
-			);
-			return;
-		}
-		const importId = continuing && localPlace ? continuing.importId : undefined;
 		// A chat only this computer holds: its first message makes its record on
 		// the server (under the folder's project) and runs here, in the folder.
 		const firstSendPlace = placement.data
 			? localOnlySendPlace(placement.data)
 			: null;
-		// The prepared session is used once, by this send.
-		if (importId) setContinuing(null);
 		// The server places the chat on the computer with this send: the
 		// placement read while it was a new cloud draft must not outlive it (it
 		// dropped the local models and reset the model for 30 s).
@@ -1950,7 +1901,7 @@ export function SessionLauncher({
 			}
 			return onSend(text, modelId, {
 				...(localPlace
-					? { localPlace: { ...localPlace, ...(importId ? { importId } : {}) } }
+					? { localPlace }
 					: sendPlace && folderProjectId
 						? { localPlace: { ...sendPlace, projectId: folderProjectId } }
 						: {}),
@@ -2097,7 +2048,7 @@ export function SessionLauncher({
 		<section
 			className="session-launcher"
 			aria-labelledby="session-title"
-			data-layout={followUpLayout || previewing ? "chat" : "empty"}
+			data-layout={followUpLayout ? "chat" : "empty"}
 		>
 			<h1 id="session-title" className="sr-only">
 				Session
@@ -2165,7 +2116,6 @@ export function SessionLauncher({
 				</>
 			) : emptyState &&
 				!setupHold &&
-				!previewing &&
 				(timelineItems.length === 0 || welcomeOnlyText(timelineItems)) &&
 				turnStatus !== "running" ? (
 				<div className="session-empty-state">
@@ -2183,10 +2133,10 @@ export function SessionLauncher({
 					tasks={childTasks}
 					helperLines={helperLines}
 					memoryActions={memoryActions}
-					items={previewing ? previewItems : timelineItems}
-					turnStatus={previewing ? "idle" : turnStatus}
+					items={timelineItems}
+					turnStatus={turnStatus}
 					turnPhase={session.turnPhase}
-					fill={followUpLayout || previewing}
+					fill={followUpLayout}
 					onOpenFile={onOpenFile}
 					onOpenCanvas={onOpenCanvas}
 					secretActions={
@@ -2348,19 +2298,8 @@ export function SessionLauncher({
 										});
 									setAttachmentError(null);
 								}}
-								onSessionReady={adoptSession}
+								onSessionReady={openImported}
 							/>
-						) : null}
-						{continuing && !followUpLayout ? (
-							<Suspense fallback={null}>
-								<ContinuingChip
-									prepared={continuing}
-									onClear={() => {
-										setContinuing(null);
-										setPreviewItems([]);
-									}}
-								/>
-							</Suspense>
 						) : null}
 					</ProjectContext>
 				) : null}
@@ -2490,8 +2429,7 @@ export function SessionLauncher({
 										sessionImport: {
 											currentFolder: localFolder,
 											allowedFolders: target.folders.map((entry) => entry.path),
-											onReady: adoptSession,
-											continuing: Boolean(continuing),
+											onReady: openImported,
 										},
 									}
 								: {})}

@@ -283,7 +283,6 @@ import {
 import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
-import { setPendingSession } from "../local-import/pending-session";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
 import { requestJson, retryTransientRead } from "../projects/api";
@@ -493,8 +492,6 @@ type PendingSend = {
 	readonly localPlace?: {
 		readonly deviceId: string;
 		readonly folder: string;
-		/** A prepared coding agent session this chat continues (once, on this computer only). */
-		readonly importId?: string;
 		/** A chat only this computer holds, on its first message: the folder's project it joins. */
 		readonly projectId?: string;
 	};
@@ -3780,6 +3777,11 @@ export function WorkspaceHome({
 		});
 	}
 
+	function openImportedChat(id: string) {
+		void chats.refetch();
+		openChat(id);
+	}
+
 	function openChat(id: string) {
 		startInteraction("chat_switch");
 		closeFullPages();
@@ -4242,9 +4244,6 @@ export function WorkspaceHome({
 								folder: pending.localPlace.folder,
 							},
 						}
-					: {}),
-				...(pending.localPlace?.importId
-					? { importId: pending.localPlace.importId }
 					: {}),
 				viaServer: () =>
 					liveStart
@@ -5053,11 +5052,10 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
-									onSessionReady={(prepared) => {
-										// The composer of a new chat takes it (session-launcher).
-										setPendingSession(prepared);
+									onSessionReady={(opened) => {
+										// The session is a chat already: it opens like any other.
 										setSettingsOpen(false);
-										startNewChat();
+										openImportedChat(opened.chatId);
 									}}
 									codexUsage={session.usage}
 									open={settingsOpen}
@@ -5271,6 +5269,7 @@ export function WorkspaceHome({
 												/>
 											)}
 											<SessionLauncher
+												onOpenImportedChat={openImportedChat}
 												onOpenSettings={(section) => {
 													setSettingsSection(section);
 													setSettingsOpen(true);

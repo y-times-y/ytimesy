@@ -136,6 +136,11 @@ export type TakenImport = {
 	readonly title: string | null;
 	readonly source: string;
 	readonly folder: string;
+	/** The listed session's opaque id: the chat id of its import comes from it. */
+	readonly sessionKey: string;
+	/** When the original was last written. */
+	readonly originalUpdatedAt: number;
+	readonly model?: string | null;
 };
 
 export type AgentSessionService = {
@@ -166,6 +171,7 @@ export function createAgentSessionService(
 	let inflight: Promise<AgentSessionsAnswer> | null = null;
 	let refs = new Map<string, SessionRef>();
 	let folders = new Map<string, string>();
+	let updated = new Map<string, number>();
 
 	async function load(): Promise<AgentSessionsAnswer> {
 		// A few workers at a time: each is a thread with its own memory.
@@ -237,6 +243,7 @@ export function createAgentSessionService(
 		const kept = rows.slice(0, AGENT_SESSIONS_LISTED);
 		refs = new Map(kept.map((row) => [row.id, row.ref]));
 		folders = new Map(kept.map((row) => [row.id, row.folder]));
+		updated = new Map(kept.map((row) => [row.id, row.updatedAt]));
 		return {
 			sessions: kept.map(({ ref: _ref, ...row }) => row),
 			problems: [...problems.values()],
@@ -295,6 +302,9 @@ export function createAgentSessionService(
 					title: history.title,
 					source: LOCAL_AGENT_NAMES[agent],
 					folder,
+					sessionKey: String(id),
+					originalUpdatedAt: updated.get(String(id)) ?? now(),
+					model: history.model ?? null,
 				},
 			};
 			return {

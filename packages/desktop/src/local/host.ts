@@ -980,29 +980,18 @@ export async function startLocalChats(input: {
 			!chatsGate().newChats
 		)
 			return { started: false, reason: "rollout-off" };
-		// A session to continue comes from the one this app prepared, by its
-		// one-time id: whatever the page sent as `imported` is dropped.
+		// Whatever the page sent as `imported` or `importId` is dropped: a
+		// session becomes a chat only through the adopt call.
 		const {
-			importId,
+			importId: _id,
 			imported: _dropped,
 			...rest
 		} = object(value) as Record<string, unknown>;
-		const taken =
-			typeof importId === "string" ? agentSessions.take(importId) : undefined;
-		if (typeof importId === "string" && !taken)
-			return { started: false, reason: "off" };
-		// The session's folder may be gone from this computer: the first message
-		// makes it (only where that is safe; see ensure-chat-folder.ts).
-		if (taken) {
-			const made = ensureChatFolder(taken.folder);
-			if (!made.ok) throw new Error(made.message);
-		}
 		// A chat the bulk import listed continues with its history: read it first.
 		await historyFirst(rest, AGENT_READ_BUDGET_MS);
 		const answer = await chats({
 			...rest,
 			op: "send",
-			...(taken ? { imported: taken } : {}),
 		});
 		// Why a send did not start here (a name from a fixed list, no content).
 		const reason = (answer as { started?: boolean; reason?: unknown } | null)
@@ -1082,10 +1071,58 @@ export async function startLocalChats(input: {
 			return answer;
 		});
 	});
-	handle(CHANNELS.localAgentSessionsPreview, (_event, value) => {
+	// A chosen session becomes a chat now: the bulk import's chat id and store
+	// writes (a stub, then the history), so one already imported is the same
+	// chat and nothing is written twice.
+	handle(CHANNELS.localAgentSessionsAdopt, async (_event, value) => {
 		if (!chatsGate().active)
 			throw new Error("Turn on local storage to continue sessions here.");
-		return agentSessions.peek(value);
+		const taken =
+			typeof value === "string" ? agentSessions.take(value) : undefined;
+		if (!taken)
+			return {
+				ok: false,
+				message: "That session is not ready any more. Choose it again.",
+			};
+		const made = ensureChatFolder(taken.folder);
+		if (!made.ok) return { ok: false, message: made.message };
+		const chatId = importedChatId(taken.sessionKey);
+		const states = await chats({ op: "import-states", ids: [chatId] });
+		const state =
+			states && typeof states === "object"
+				? (states as Record<string, string>)[chatId]
+				: undefined;
+		if (state !== "ready") {
+			if (!state)
+				await chats({
+					op: "import-stubs",
+					stubs: [
+						{
+							chatId,
+							sessionKey: taken.sessionKey,
+							title: taken.title,
+							source: taken.source,
+							folder: taken.folder,
+							originalUpdatedAt: taken.originalUpdatedAt,
+						},
+					],
+				});
+			const written = await chats({
+				op: "import-history",
+				chatId,
+				turnId: crypto.randomUUID(),
+				items: taken.items,
+				messages: taken.messages,
+				title: taken.title,
+				model: taken.model ?? null,
+			});
+			if (written !== "written" && written !== "exists")
+				return {
+					ok: false,
+					message: "Could not import that session. Try again.",
+				};
+		}
+		return { ok: true, chatId, folder: taken.folder };
 	});
 	// The bulk import of every listed session as local chats: a background job
 	// (one session at a time, a reader process each, yielding between), content

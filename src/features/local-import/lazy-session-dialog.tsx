@@ -1,5 +1,5 @@
 import { type ComponentType, lazy, Suspense } from "react";
-import type { PreparedImportView } from "#/domain/agent-sessions-view";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { LocalAgent } from "#/domain/local-import-view";
 import "./agent-session-list.css";
 
@@ -67,7 +67,7 @@ export function LazySessionDialog(props: {
 	readonly allowedFolders: readonly string[];
 	/** Only this agent's sessions (Settings > Coding sessions > Browse). */
 	readonly agent?: LocalAgent;
-	readonly onReady: (prepared: PreparedImportView) => void;
+	readonly onReady: (opened: OpenedSessionView) => void;
 }) {
 	if (loaded) {
 		const Ready = loaded;

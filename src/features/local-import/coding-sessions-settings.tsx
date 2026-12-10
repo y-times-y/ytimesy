@@ -6,7 +6,7 @@ import {
 	type SessionScan,
 	sessionPlacesLine,
 } from "#/domain/agent-session-counts";
-import type { PreparedImportView } from "#/domain/agent-sessions-view";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import {
 	LOCAL_STORAGE_OFF_IMPORT_LINE,
 	LOCAL_STORAGE_OFF_WHY,
@@ -236,7 +236,7 @@ function Row({
 export function CodingSessionsSettings({
 	onSessionReady,
 }: {
-	readonly onSessionReady: (prepared: PreparedImportView) => void;
+	readonly onSessionReady: (opened: OpenedSessionView) => void;
 }) {
 	const { scan, refetch, fetching } = useSessionScan();
 	const bulk = useSessionImport(scan.kind !== "off", scan.kind);

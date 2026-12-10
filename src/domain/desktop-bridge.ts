@@ -11,6 +11,7 @@
  */
 
 import type {
+	AdoptImportAnswer,
 	AgentSessionsAnswer,
 	AgentSessionsRequest,
 	PrepareImportAnswer,
@@ -43,7 +44,6 @@ import type {
 import type { LocalAgent } from "./local-import-view";
 import type { LocalPlanModel, LocalProvider } from "./local-route";
 import type { SessionImportStatus } from "./session-import-view";
-import type { SessionItem } from "./session-item";
 import type { SessionSyncStatus } from "./session-sync-view";
 
 export const DESKTOP_BRIDGE_VERSION = 1;
@@ -254,8 +254,6 @@ export type LocalChatSendInput = {
 	 * on the server with an opaque folder id, never the path.
 	 */
 	readonly newChat?: { readonly projectId: string; readonly folder: string };
-	/** A prepared coding agent session this chat continues (`agentSessions.prepare`); used once. */
-	readonly importId?: string;
 	/** Files attached to the message: they become files on this computer, never sent to the server. */
 	readonly attachments?: readonly {
 		readonly name: string;
@@ -711,13 +709,15 @@ export interface LocalChatsBridge {
 		list(request?: AgentSessionsRequest): Promise<AgentSessionsAnswer>;
 		/**
 		 * Reads one listed session in full (one at a time) and keeps it in the
-		 * app: pass the answer's `importId` with the chat's first send
-		 * (`chats.send`) and the history becomes that chat's, on this computer
-		 * only. Needs local storage.
+		 * app until `adopt` makes it a chat. Needs local storage.
 		 */
 		prepare(id: string): Promise<PrepareImportAnswer>;
-		/** The prepared session's items (not consumed), to show the thread before the first message. */
-		preview(importId: string): Promise<readonly SessionItem[]>;
+		/**
+		 * Makes the prepared session a chat on this computer now (the bulk
+		 * import's own chat id and store writes, so a session already imported
+		 * opens its existing chat) and answers the chat's id.
+		 */
+		adopt(importId: string): Promise<AdoptImportAnswer>;
 		/**
 		 * The bulk import: every listed session (the newest 300) as a local chat,
 		 * one at a time in the background, content only into the local store.

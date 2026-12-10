@@ -54,7 +54,7 @@ export const CHANNELS = {
 	/** Reads one listed session to continue it (one at a time); the history stays in the app until the first send. */
 	localAgentSessionsPrepare: "ytimesy:local-agent-sessions-prepare",
 	/** The prepared session's items, to show the thread before the first message (app pages only). */
-	localAgentSessionsPreview: "ytimesy:local-agent-sessions-preview",
+	localAgentSessionsAdopt: "ytimesy:local-agent-sessions-adopt",
 	/** Bulk import of the listed sessions as local chats: status, start, cancel and a progress push (app pages only; counts, never content). */
 	localAgentSessionsImportStatus: "ytimesy:local-agent-sessions-import-status",
 	localAgentSessionsImportStart: "ytimesy:local-agent-sessions-import-start",

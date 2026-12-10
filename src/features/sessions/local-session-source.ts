@@ -398,7 +398,6 @@ export function createLocalSessionSource(options: {
 			attachments?: LocalChatSendInput["attachments"];
 			/** The first message of a new chat on this computer (local-first phase 3). */
 			newChat?: LocalChatSendInput["newChat"];
-			importId?: string | undefined;
 		}): Promise<
 			| { readonly view: PublicCodexSession }
 			| { readonly declined: string }
@@ -415,7 +414,6 @@ export function createLocalSessionSource(options: {
 				const answer = await bridge.send({
 					chatId: input.chatId,
 					...(input.newChat ? { newChat: input.newChat } : {}),
-					...(input.importId ? { importId: input.importId } : {}),
 					text: input.text,
 					modelId: input.modelId,
 					...(input.variant ? { variant: input.variant } : {}),

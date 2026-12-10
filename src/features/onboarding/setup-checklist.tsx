@@ -14,7 +14,7 @@ import {
 	hasSessionsToBring,
 	type SessionScan,
 } from "#/domain/agent-session-counts";
-import type { PreparedImportView } from "#/domain/agent-sessions-view";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { FirstRunState } from "#/domain/first-run";
 import type { RepositoryChoice } from "#/domain/projects";
 import type { SessionImportStatus } from "#/domain/session-import-view";
@@ -181,7 +181,7 @@ export function SetupChecklist({
 	sessionImport?: {
 		readonly currentFolder: string | null;
 		readonly allowedFolders: readonly string[];
-		readonly onReady: (prepared: PreparedImportView) => void;
+		readonly onReady: (opened: OpenedSessionView) => void;
 		/** A session is already chosen for this draft (Settings, the folder chip): the step is done. */
 		readonly continuing?: boolean;
 	};
@@ -340,9 +340,9 @@ export function SetupChecklist({
 					onOpenChange={setChoosing}
 					currentFolder={sessionImport.currentFolder}
 					allowedFolders={sessionImport.allowedFolders}
-					onReady={(prepared) => {
+					onReady={(opened) => {
 						update({ ...prefs, sessionsImported: true });
-						sessionImport.onReady(prepared);
+						sessionImport.onReady(opened);
 					}}
 				/>
 			) : null}

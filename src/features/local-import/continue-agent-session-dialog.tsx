@@ -4,6 +4,7 @@ import { Dialog } from "radix-ui";
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type {
 	AgentSessionRow,
+	OpenedSessionView,
 	PreparedImportView,
 } from "#/domain/agent-sessions-view";
 import { desktopBridge } from "#/domain/desktop-bridge";
@@ -24,8 +25,13 @@ export const READ_LIMIT_MS = 15_000;
 const SKELETON_ROWS = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const READ_FAILED = "Could not read that session. Try again.";
 
+/** Shown once a read or import has taken a while. */
+export const IMPORTING_LONG_LINE = "Importing, this can take a minute.";
+const LONG_AFTER_MS = 3_000;
+
 type Step =
 	| { readonly phase: "reading" }
+	| { readonly phase: "importing" }
 	| {
 			readonly phase: "error";
 			readonly message: string;
@@ -61,8 +67,8 @@ export function ContinueAgentSessionDialog({
 	readonly allowedFolders: readonly string[];
 	/** Only this agent's sessions (Settings > Coding sessions). */
 	readonly agent?: LocalAgent;
-	/** A session is read and its folder is allowed: the draft continues it. */
-	readonly onReady: (prepared: PreparedImportView) => void;
+	/** A session is imported as a chat: open it. */
+	readonly onReady: (opened: OpenedSessionView) => void;
 }) {
 	const [query, setQuery] = useState("");
 	const [step, setStep] = useState<Step | null>(null);
@@ -97,7 +103,16 @@ export function ContinueAgentSessionDialog({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: a new answer is a new moment.
 	const now = useMemo(() => Date.now(), [answer]);
 
-	function ready(prepared: PreparedImportView, folder: string) {
+	const [longWait, setLongWait] = useState(false);
+	const waiting = step?.phase === "reading" || step?.phase === "importing";
+	useEffect(() => {
+		setLongWait(false);
+		if (!waiting) return;
+		const timer = setTimeout(() => setLongWait(true), LONG_AFTER_MS);
+		return () => clearTimeout(timer);
+	}, [waiting]);
+
+	async function ready(prepared: PreparedImportView, folder: string) {
 		if (folder !== prepared.folder) {
 			setStep({
 				phase: "folder",
@@ -106,8 +121,22 @@ export function ContinueAgentSessionDialog({
 			});
 			return;
 		}
-		onReady(prepared);
-		onOpenChange(false);
+		// The chat is made now, by the app (the bulk import's own writes); the
+		// page opens it. The wait is shown, never a blank page.
+		setStep({ phase: "importing" });
+		try {
+			const answer = await desktopBridge()?.local?.agentSessions?.adopt(
+				prepared.importId,
+			);
+			if (!answer?.ok) {
+				setStep({ phase: "error", message: answer?.message ?? READ_FAILED });
+				return;
+			}
+			onReady({ chatId: answer.chatId, folder: answer.folder });
+			onOpenChange(false);
+		} catch {
+			setStep({ phase: "error", message: READ_FAILED });
+		}
 	}
 
 	async function choose(session: AgentSessionRow) {
@@ -138,7 +167,7 @@ export function ContinueAgentSessionDialog({
 				setStep({ phase: "folder", prepared, message: null });
 				return;
 			}
-			ready(prepared, prepared.folder);
+			await ready(prepared, prepared.folder);
 		} catch {
 			setStep({ phase: "error", message: READ_FAILED, retry: session });
 		}
@@ -148,7 +177,7 @@ export function ContinueAgentSessionDialog({
 		const local = desktopBridge()?.local;
 		const picked = await local?.addFolder().catch(() => null);
 		if (!picked?.folder) return;
-		ready(prepared, picked.folder);
+		void ready(prepared, picked.folder);
 	}
 
 	return (
@@ -195,8 +224,14 @@ export function ContinueAgentSessionDialog({
 						>
 							{LOCAL_STORAGE_OFF_LINE}
 						</p>
-					) : step?.phase === "reading" ? (
-						<p className="agent-session-dialog-status">Reading the session…</p>
+					) : step?.phase === "reading" || step?.phase === "importing" ? (
+						<p className="agent-session-dialog-status" role="status">
+							{longWait
+								? IMPORTING_LONG_LINE
+								: step.phase === "reading"
+									? "Reading the session…"
+									: "Importing the session…"}
+						</p>
 					) : step?.phase === "error" ? (
 						<>
 							<p className="agent-session-dialog-status" role="alert">

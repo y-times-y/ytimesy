@@ -25,7 +25,7 @@ import {
 	accountDeletionConfirmed,
 	accountDeletionPhrase,
 } from "#/domain/account-deletion";
-import type { PreparedImportView } from "#/domain/agent-sessions-view";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { CodexUsage } from "#/domain/codex-usage";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { useLocalOnlyActive } from "#/domain/local-first-active";
@@ -171,7 +171,7 @@ export function ProjectSettings({
 	/** Starts a new chat in that project with the environment setup request. */
 	onSetUpEnvironment?: (projectId: string) => void;
 	/** The desktop app: a coding session chosen in Settings > Import goes to a new chat. */
-	onSessionReady?: (prepared: PreparedImportView) => void;
+	onSessionReady?: (opened: OpenedSessionView) => void;
 	onClose: () => void;
 }) {
 	const [pickedSection, setSection] = useState<SettingsSection>("account");

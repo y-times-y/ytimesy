@@ -22,7 +22,7 @@ it("is registered once, through handle() which checks the sender", () => {
 	for (const name of [
 		"localAgentSessions",
 		"localAgentSessionsPrepare",
-		"localAgentSessionsPreview",
+		"localAgentSessionsAdopt",
 	]) {
 		expect(host.match(new RegExp(`CHANNELS\\.${name}\\b`, "g"))?.length).toBe(
 			1,

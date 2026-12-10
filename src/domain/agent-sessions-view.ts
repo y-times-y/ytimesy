@@ -64,6 +64,16 @@ export type PreparedImportView = {
 	readonly trimmed: boolean;
 };
 
+/** A chosen session, imported: the chat it became. */
+export type OpenedSessionView = {
+	readonly chatId: string;
+	readonly folder: string;
+};
+
+export type AdoptImportAnswer =
+	| ({ readonly ok: true } & OpenedSessionView)
+	| { readonly ok: false; readonly message: string };
+
 export type PrepareImportAnswer =
 	| { readonly ok: true; readonly prepared: PreparedImportView }
 	| {

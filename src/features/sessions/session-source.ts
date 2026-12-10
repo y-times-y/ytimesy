@@ -206,11 +206,9 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	 * row with an opaque folder id.
 	 */
 	newChat?: { projectId: string; folder: string } | undefined;
-	/** A prepared coding agent session this chat continues: only the computer may take it, never the server's send. */
-	importId?: string | undefined;
 	viaServer: () => Promise<Server>;
 }) {
-	const { viaServer, serverOnly, newChat, importId, ...send } = input;
+	const { viaServer, serverOnly, newChat, ...send } = input;
 	// A browser's send to a chat that lives on a computer goes sealed through the live source.
 	const local = onComputer.has(send.chatId as string)
 		? liveSource()
@@ -224,7 +222,6 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 			...send,
 			chatId: send.chatId ?? crypto.randomUUID(),
 			...(newChat ? { newChat } : {}),
-			...(importId ? { importId } : {}),
 		});
 		if ("view" in answer) return answer.view;
 		if ("refused" in answer) throw new Error(answer.refused);
@@ -233,7 +230,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	// A chat only this computer's store holds (the server has no record of it,
 	// so no history there) is never sent the server's way: a send that could
 	// not start here sends nothing.
-	if (importId || (await heldOnlyHere(send.chatId))) {
+	if (await heldOnlyHere(send.chatId)) {
 		if (declined) console.info(`[local-send] declined: ${declined}`);
 		throw new Error(
 			"This chat could not be continued on this computer. Nothing was sent.",

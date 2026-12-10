@@ -174,7 +174,7 @@ const INSTRUMENT = `(() => {
 			hiddenRoots: [...document.body.children].filter((e) => e.getAttribute('aria-hidden') === 'true' || e.hasAttribute('inert')).length,
 			focus: a ? a.tagName + (a === document.body ? '' : '.' + String(a.className).slice(0, 30)) : null,
 			composer: ta ? { disabled: ta.disabled, readOnly: ta.readOnly } : null,
-			chip: Boolean(document.querySelector('.continuing-chip')),
+			chip: Boolean(document.querySelector('.continuing-chip')), path: location.pathname, dialog: Boolean(document.querySelector('.agent-session-dialog')),
 			reading: /Reading the session/.test(document.body.innerText),
 			vis: document.visibilityState,
 		};
@@ -639,6 +639,129 @@ try {
 			};
 			if (!done) row.state = await c.eval(`__dom()`, false);
 			results.choose[name] = row;
+		}
+	}
+
+	if (mode === "big") {
+		// Pick the largest Claude Code and Codex sessions and a short one; for 90 s after the choice sample the layout every second.
+		const sizes = await sessionSizes();
+		const listed = await c.eval<{ id: string; agent: string }[]>(
+			`window.ytimesyDesktop.local.agentSessions.list().then((r) => r.sessions.map((s) => ({ id: s.id, agent: s.agent })))`,
+		);
+		const withSize = listed
+			.map((s) => ({ ...s, bytes: sizes.get(s.id)?.bytes ?? null }))
+			.filter(
+				(s): s is { id: string; agent: string; bytes: number } =>
+					s.bytes !== null && s.bytes > 0,
+			)
+			.sort((a, b) => a.bytes - b.bytes);
+		const largest = (agent: string) =>
+			withSize.filter((s) => s.agent === agent).at(-1);
+		const only = process.env.BIG_ONLY;
+		const picks = [
+			["short", withSize.find((s) => s.bytes > 8_000)],
+			["claudeLargest", largest("claude")],
+			["codexLargest", largest("codex")],
+		].filter(([n]) => !only || only === n) as [
+			string,
+			(typeof withSize)[number] | undefined,
+		][];
+		results.big = {};
+		for (const [name, pick] of picks) {
+			if (!pick) continue;
+			await openFromChip();
+			await waitFor(c, `__perf.marks.rowsPaint !== undefined`, 60_000);
+			await delay(300);
+			await c.eval(
+				`(async () => {
+					const r = await window.ytimesyDesktop.local.agentSessions.list();
+					const s = r.sessions.find((x) => x.id === ${JSON.stringify(pick.id)});
+					const input = document.querySelector('.agent-session-dialog-search');
+					Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, s.title || s.folder);
+					input.dispatchEvent(new Event('input', { bubbles: true }));
+				})()`,
+			);
+			await waitFor(
+				c,
+				`document.querySelector('[data-session-id="${pick.id}"]')`,
+				10_000,
+			);
+			await delay(300);
+			const SAMPLER = `window.__samp = []; window.__sampT = performance.now();
+				 window.__sample = () => { const p = document.querySelector('.welcome-panel'); const ta = document.querySelector('textarea'); const r = ta ? ta.getBoundingClientRect() : null; const tl = document.querySelector('.session-timeline');
+				 return { t: Math.round(performance.now() - window.__sampT), layout: p ? p.dataset.layout : null, scrollH: p ? p.scrollHeight : null, rows: document.querySelectorAll('li[data-index]').length, domNodes: document.querySelectorAll('*').length, composerInView: Boolean(r && r.top >= 0 && r.bottom <= innerHeight), composerY: r ? Math.round(r.top) : null, chip: Boolean(document.querySelector('.continuing-chip')), path: location.pathname, dialog: Boolean(document.querySelector('.agent-session-dialog')), focused: document.activeElement === ta, textLen: (p ? p.innerText : '').length, reading: /Reading the session/.test(document.body.innerText) }; };`;
+			await c.send("Page.addScriptToEvaluateOnNewDocument", {
+				source: SAMPLER,
+			});
+			await c.eval(SAMPLER, false);
+			await mainProbe.eval(MAIN_READ);
+			await realClick(c, `[data-session-id="${pick.id}"]`);
+			const c0 = await c.eval<number>(`__perf.click`, false);
+			const samples: any[] = [];
+			const until = Date.now() + 90_000;
+			let settled = 0;
+			while (Date.now() < until && settled < 6) {
+				const sm = await c.eval<any>(`__sample()`, false).catch(() => null);
+				if (sm) {
+					samples.push(sm);
+					const done =
+						(sm.chip || sm.path.startsWith("/thread")) &&
+						!sm.dialog &&
+						sm.composerInView &&
+						sm.rows > 0;
+					settled = done ? settled + 1 : 0;
+				}
+				await delay(1000);
+			}
+			const win = await getWin(c);
+			const main = await mainProbe.eval<any>(MAIN_READ);
+			const long = inWindow(win, c0, c0 + 95_000).longtasks;
+			const shotAt = samples.find((x) => x.textLen < 20 && !x.reading);
+			let blankShot: string | null = null;
+			if (shotAt) {
+				const shot = await c.send("Page.captureScreenshot", { format: "png" });
+				blankShot = join(out, `big-${label}-${name}-blank.png`);
+				writeFileSync(blankShot, Buffer.from((shot as any).data, "base64"));
+			}
+			// Scroll up: load earlier items; rows stay bounded?
+			await c.eval(
+				`(() => { const l = document.querySelector('.session-timeline'); if (l) l.scrollTop = 0; })()`,
+				false,
+			);
+			await delay(2500);
+			const afterUp = await c.eval<any>(`__sample()`, false);
+			results.big[name] = {
+				agent: pick.agent,
+				bytes: pick.bytes,
+				sampleCount: samples.length,
+				timeline: samples
+					.filter(
+						(x, i) =>
+							i === 0 ||
+							i === samples.length - 1 ||
+							JSON.stringify({ ...x, t: 0 }) !==
+								JSON.stringify({ ...samples[i - 1], t: 0 }),
+					)
+					.slice(0, 40),
+				maxRows: Math.max(0, ...samples.map((x) => x.rows)),
+				maxScrollH: Math.max(0, ...samples.map((x) => x.scrollH ?? 0)),
+				firstComposerInViewMs:
+					samples.find(
+						(x) =>
+							(x.chip || x.path.startsWith("/thread")) &&
+							!x.dialog &&
+							x.composerInView &&
+							x.rows > 0,
+					)?.t ?? null,
+				blankSamples: samples.filter((x) => x.textLen < 20 && !x.reading)
+					.length,
+				blankShot,
+				longtasks: long.filter((d) => d > 50),
+				maxLongMs: Math.max(0, ...long),
+				afterScrollUp: afterUp,
+				mainLoopMaxMs: round(main.loopMaxMs),
+			};
+			void c0;
 		}
 	}
 

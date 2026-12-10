@@ -4,7 +4,7 @@ import { Folder } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { MenuSelect } from "#/components/ui/menu-select";
-import type { PreparedImportView } from "#/domain/agent-sessions-view";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { useLocalFirstActive } from "#/domain/local-first-active";
 import { LazySessionDialog } from "../local-import/lazy-session-dialog";
@@ -55,7 +55,7 @@ export function LocalFolderChip({
 	 * Offers "Continue a session…" (the coding agents' sessions on this
 	 * computer) and receives the one read and ready. Only in the desktop app.
 	 */
-	onSessionReady?: (prepared: PreparedImportView) => void;
+	onSessionReady?: (opened: OpenedSessionView) => void;
 }) {
 	const [continueOpen, setContinueOpen] = useState(false);
 	async function addFolder() {

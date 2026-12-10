@@ -282,6 +282,19 @@ describe("preparing one session to continue", () => {
 		expect(sessions.take(answer.prepared.importId)).toBeUndefined();
 	});
 
+	it("hands over the session's key and time, so its chat id is the bulk import's (a second choice is the same chat)", async () => {
+		const sessions = service();
+		const row = await claudeRow(sessions);
+		const answer = await sessions.prepare(row?.id);
+		if (!answer.ok || !row) throw new Error("not ok");
+		const taken = sessions.take(answer.prepared.importId);
+		expect(taken?.sessionKey).toBe(row.id);
+		expect(taken?.originalUpdatedAt).toBe(row.updatedAt);
+		const again = await sessions.prepare(row.id);
+		if (!again.ok) throw new Error("not ok");
+		expect(sessions.take(again.prepared.importId)?.sessionKey).toBe(row.id);
+	});
+
 	it("keeps one prepared session: choosing another replaces the first", async () => {
 		const sessions = service();
 		const list = (await sessions.list()).sessions;
