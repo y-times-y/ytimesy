@@ -82,7 +82,15 @@ BUCKET='__RELEASE_BUCKET__'
 PREFIX='__SSM_PREFIX__'
 ROOT=/opt/ytimesy
 KEEP='__KEEP_RELEASES__'
-log() { echo "ytimesy-origin-update: $*"; }
+# This server's own instance id (IMDSv2), so a rolling release can name it and
+# the log says which server a line is about.
+imds() {
+	local token
+	token=$(curl -fsS -m 2 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token 2>/dev/null || true)
+	curl -fsS -m 2 ${token:+-H "X-aws-ec2-metadata-token: $token"} "http://169.254.169.254/latest/meta-data/$1" 2>/dev/null || true
+}
+INSTANCE_ID=$(imds instance-id)
+log() { echo "ytimesy-origin-update: $* [${INSTANCE_ID:-unknown}]"; }
 param() { aws ssm get-parameter --name "$PREFIX/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null || true; }
 
 key=$(param release)
@@ -91,6 +99,52 @@ rev=$(param env-rev)
 want="$key $rev"
 [ "$want" != "$(cat "$ROOT/bad" 2>/dev/null || true)" ] || exit 0
 if [ "$want" = "$(cat "$ROOT/applied" 2>/dev/null || true)" ] && [ -f /run/ytimesy-origin.env ]; then exit 0; fi
+
+# A blue/green swap (scripts/publish-origin.ts --rolling) writes $PREFIX/rollout:
+# comma-separated instance=state pairs. "out" leaves the tunnel, applies the
+# release and stays out; every other server keeps serving what it runs and
+# waits. When the deploy changes the list (it moves the traffic from one server
+# to the other in one step, then writes "*") the waiting servers act at once.
+# "*", no parameter, a hold untouched for 30 minutes (a deploy that died) and a
+# fresh server (nothing applied yet) all mean: apply now, as before.
+rollout=$(param rollout)
+if [ -n "$rollout" ] && [ "$rollout" != "*" ]; then
+	if [ ! -f "$ROOT/applied" ]; then
+		rollout=""
+	else
+		changed=$(aws ssm get-parameter --name "$PREFIX/rollout" --query Parameter.LastModifiedDate --output text 2>/dev/null || true)
+		age=$(node -e 'const t=Date.parse(process.argv[1]);console.log(Number.isNaN(t)?0:Math.floor((Date.now()-t)/1000))' "$changed")
+		[ "$age" -le 1800 ] || rollout=""
+	fi
+fi
+# This server's part: out, serve (keep serving what it runs), or all (apply now).
+role() {
+	local r=$1 item
+	if [ -z "$r" ] || [ "$r" = "*" ]; then echo all; return; fi
+	for item in ${r//,/ }; do
+		if [ "${item%%=*}" = "$INSTANCE_ID" ]; then
+			case "${item#*=}" in out | prepare) echo out ;; *) echo serve ;; esac
+			return
+		fi
+	done
+	echo serve
+}
+# Waits (up to 30 minutes) until this server's part is no longer $1.
+wait_role_not() {
+	local _
+	for _ in $(seq 1 900); do
+		rollout=$(param rollout)
+		[ "$(role "$rollout")" != "$1" ] && return 0
+		sleep 2
+	done
+	return 1
+}
+part=$(role "$rollout")
+if [ "$part" = serve ]; then
+	log "keeping the current release while the other server switches"
+	wait_role_not serve || { log "gave up waiting for the switch"; exit 0; }
+	part=$(role "$rollout")
+fi
 
 # Content addressed: releases/<first 32 hex of the tarball's sha256>.tgz
 id=$(basename "$key" .tgz)
@@ -122,8 +176,38 @@ const lines = Parameters.map((p) => {
 process.stdout.write(lines.join("\n") + "\n");
 ' "$PREFIX/env/" > /run/ytimesy-origin.env.new
 mv /run/ytimesy-origin.env.new /run/ytimesy-origin.env
-printf 'BUILD_ID=%s\n' "$id" > /run/ytimesy-origin-build.env
+# Earlier releases' client files, newest first, for a page that is still on the
+# build the users just left (or already on the next one) during a switch.
+fallback=""
+for old_release in $(ls -1dt "$ROOT"/releases/*/ 2>/dev/null); do
+	[ "${old_release%/}" = "$dir" ] && continue
+	[ -d "${old_release}output/public" ] && fallback="${fallback:+$fallback:}${old_release}output/public"
+done
+{
+	printf 'BUILD_ID=%s\n' "$id"
+	printf 'YTIMESY_PUBLIC_FALLBACK_DIRS=%s\n' "$fallback"
+} > /run/ytimesy-origin-build.env
 umask 022
+
+# Both servers share one tunnel, which spreads requests across them. A server
+# told to go "out" steps out of the tunnel first (cloudflared finishes what it
+# is serving), so the other takes every request while this one restarts, and it
+# rejoins when the deploy says so (or at once if the release fails). Never
+# otherwise: with one server, leaving the tunnel would take the site down.
+drained=0
+rejoin() {
+	if [ "$drained" = 1 ]; then
+		systemctl start ytimesy-origin-cloudflared || true
+		drained=0
+		log "rejoined the tunnel"
+	fi
+}
+trap rejoin EXIT
+if [ "$part" = out ]; then
+	systemctl stop ytimesy-origin-cloudflared && drained=1
+	log "left the tunnel for the restart"
+	sleep 5
+fi
 
 previous=$(readlink "$ROOT/current" 2>/dev/null || true)
 ln -sfn "$dir" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$ROOT/current"
@@ -140,6 +224,10 @@ healthy() {
 if healthy; then
 	echo "$want" > "$ROOT/applied"
 	log "release $id is healthy"
+	if [ "$part" = out ]; then
+		wait_role_not out || log "gave up waiting; rejoining"
+	fi
+	rejoin
 	ls -1dt "$ROOT"/releases/*/ | tail -n +$((KEEP + 1)) | while read -r old; do
 		[ "${old%/}" = "$(readlink "$ROOT/current")" ] || rm -rf "$old"
 	done
@@ -153,6 +241,7 @@ if [ -n "$previous" ] && [ "$previous" != "$dir" ] && [ -d "$previous" ]; then
 	systemctl restart ytimesy-origin-edge ytimesy-origin-web
 	log "rolled back to $(basename "$previous")"
 fi
+rejoin
 exit 1
 SCRIPT
 chmod 755 /usr/local/sbin/ytimesy-origin-update

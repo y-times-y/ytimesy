@@ -217,3 +217,50 @@ Roll back to the Worker (the Worker is still deployed): delete the `ytimesy.com`
 `PUT /accounts/<id>/workers/domains` `{ "hostname": "ytimesy.com", "service": "ytimesy-web-production", "environment": "production", "zone_id": "<zone>" }`.
 Deploys notice the change by themselves (the record is an AAAA again) and stop publishing the origin.
 
+## Blue/green releases (no dropped requests, no mixed builds)
+
+Without this, both servers apply a new release within seconds of each other and
+restart together (on 23% of earlier releases they were within 10 seconds), so
+nothing serves for a few seconds; and both share one tunnel, so even a lone
+restart fails the requests the tunnel still sends it.
+
+How `scripts/publish-origin.ts --rolling` does it (update script in
+`infra/origin/user-data.sh`, tested in `tests/origin-update-script.test.ts`;
+steps in `scripts/origin-rollout.ts`). It writes `/ytimesy/origin/rollout`, a
+list like `i-a=out,i-b=serve`, and each server polls it every 2 seconds while
+it waits:
+
+1. `a=out,b=serve`: a leaves the tunnel, applies the release and stays out; b
+   keeps serving the old build to everyone.
+2. a reports healthy. `a=serve,b=serve`: a rejoins the tunnel (the deploy waits
+   10 seconds for it to connect).
+3. `a=serve,b=out`: b leaves, so every request goes to a (new build); b applies
+   the release and stays out until healthy.
+4. `*`: b rejoins. A hold nobody touched for 30 minutes (a deploy that died) is
+   ignored, and a fresh server never waits.
+
+A server that rejects the release rolls back, rejoins and the deploy stops with
+the other server still on the old build; `--rollback` clears the hold.
+
+Each server also serves the earlier releases' hashed files under `/assets/`
+(`YTIMESY_PUBLIC_FALLBACK_DIRS`, set by the update script), so a page from
+either build finds its files whichever server answers during the switch.
+
+**Not on yet.** The servers currently running read none of this; they have the
+old update script. To get it onto them:
+
+1. Merge, then deploy the AWS origin stack (`node --import tsx scripts/infra.ts
+   deploy aws-origin`), which publishes a new launch template version.
+2. Replace the servers one at a time: `aws autoscaling start-instance-refresh
+   --auto-scaling-group-name ytimesy-origin --preferences
+   MinHealthyPercentage=50,InstanceWarmup=300`. Do it in a quiet window: for a
+   few minutes one server carries the traffic.
+3. Check the next release's log lines end with `[i-...]` on both servers.
+4. Give the GitHub deploy user `autoscaling:DescribeAutoScalingGroups` (resource
+   `*`), then set the `ORIGIN_ROLLING` variable to `true` on the `production`
+   environment. The Deploy origin workflow then passes `--rolling`.
+
+Turning `--rolling` on while a server still has the old script is not worse than
+today (it applies at once) but the deploy waits eight minutes for a log line that
+never comes and fails.
+
