@@ -5,7 +5,6 @@ import {
 	Camera,
 	Check,
 	CornerDownRight,
-	Download,
 	Terminal,
 	X,
 } from "lucide-react";
@@ -23,6 +22,7 @@ import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
+import { HeroDownloadButtons } from "./download-split-button";
 import { DEMO_AGENTS as SHOT_HELPERS } from "./landing-demo";
 import {
 	BENCH_COLUMNS,
@@ -145,17 +145,7 @@ export function LandingPage() {
 				<section className="landing-hero" aria-labelledby="landing-title">
 					<h1 id="landing-title">AI Software Engineer in the Cloud</h1>
 					<div className="landing-actions">
-						<SignUp
-							className="landing-button landing-button-large"
-							label="Start building"
-						/>
-						<Link
-							className="landing-button landing-button-large landing-button-ghost"
-							to="/download"
-						>
-							<Download size={16} aria-hidden="true" />
-							Download for Mac
-						</Link>
+						<HeroDownloadButtons />
 					</div>
 					<div className="landing-shot-frame">
 						<AppPreview />

@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { DISCORD_URL } from "./community-links";
+import { DISCORD_URL, GITHUB_URL } from "./community-links";
 
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({
@@ -136,4 +136,20 @@ it("draws the preview in the app's open desktop layout whatever the visitor's wi
 	expect(css).toMatch(
 		/\.landing-preview \.workspace-shell \.project-sidebar \{\s*opacity: 1;/,
 	);
+});
+
+it("the hero has a Download split button and a View on GitHub button, with no client-only state", () => {
+	const html = renderToStaticMarkup(<LandingPage />);
+	const hero = html.slice(
+		html.indexOf("landing-hero"),
+		html.indexOf("landing-shot-frame"),
+	);
+	// The main part goes to the download page; the chevron opens more choices.
+	expect(hero).toMatch(/<a[^>]*href="\/download"[^>]*>[\s\S]*Download<\/a>/);
+	expect(hero).toContain('aria-label="More download options"');
+	// The GitHub button goes to the repository.
+	expect(hero).toContain(`href="${GITHUB_URL}"`);
+	expect(hero).toContain("View on GitHub");
+	// Nothing that depends on the visitor's system is drawn (no snap when it hydrates).
+	expect(hero).not.toContain("Download for Mac");
 });
