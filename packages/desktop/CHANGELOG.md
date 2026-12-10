@@ -25,12 +25,12 @@ To release: rename `Unreleased` to the version and date, then tag
 - Continue your earlier Claude Code, Codex and Gemini sessions as ordinary chats. They import fast, stay in sync by themselves, and you can search and archive them like any chat.
 - A built-in browser tab for the agent: it opens your local app or a docs page, looks, clicks, types and takes screenshots while you watch. Stop takes the page back.
 - Fast mode for GPT models on this computer, from the model picker's Speed row.
-- A Super agent (Y2) for each project on this computer, which follows that project's threads.
+- A Super agent for each project: one agent that keeps watch over the project's threads for you. It tells you which need you, which are working and which have finished, and it can start, message and stop threads. The one on this computer manages the threads on this computer.
 - Memory kept in plain files on this computer.
 - Visuals in local chats: charts and diagrams drawn in the chat.
 - Move to cloud: ask the agent to move a chat to the cloud. It shows its plan, you approve it, and only then is anything uploaded. Secrets move by name, never by value.
 - Chat search in the sidebar, and a Threads menu to group and sort by status or project.
-- Local-only mode (off by default for now): chats and projects on this computer have no record on our servers. The web app reads them live, only while the computer is online.
+- Local-only mode (off by default for now): chats and projects on this computer have no record on our servers. The web app reads them live from your Mac, so you can open and continue them from a browser while the Mac is online. ytimesy also works entirely in the cloud with no Mac needed: cloud chats run on cloud machines at any time, from any browser.
 - Updates: Stable and Beta channels in Help > Updates, a downloaded update installs when you quit and never cuts off a running chat, and the app says clearly when an update is required.
 - Version, channel and build in Settings and in the app menu's About panel, copyable.
 - A ChatGPT (Codex) or Grok login that is already signed in on your Mac is used right away: it is in the model picker with no setup step. Signing out of it keeps it out.
