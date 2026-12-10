@@ -10,11 +10,35 @@
 	padding: 0;
 	list-style: none;
 }
+.agent-sessions-window {
+	position: relative;
+	width: 100%;
+}
+.agent-sessions-slot {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	contain: layout paint style;
+}
+.agent-sessions-skeleton {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.agent-sessions-skel {
+	display: block;
+	height: 30px;
+	border-radius: 8px;
+	background: #ffffff0a;
+}
 .agent-sessions-folder {
 	display: flex;
-	align-items: center;
-	gap: 8px;
-	margin: 0 0 4px;
+	align-items: flex-end;
+	height: 100%;
+	box-sizing: border-box;
+	padding-bottom: 4px;
+	margin: 0;
 	color: #8a8a8a;
 	font-size: 12px;
 	font-weight: 500;
@@ -36,6 +60,8 @@
 	align-items: center;
 	gap: 10px;
 	width: 100%;
+	height: 34px;
+	box-sizing: border-box;
 	padding: 7px 8px;
 	border: 0;
 	border-radius: 8px;

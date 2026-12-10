@@ -8,12 +8,15 @@ import { useHydrated } from "../app/first-paint";
 /** The one cache of the sessions list: the dialog, the onboarding step and Settings share it. */
 export const AGENT_SESSIONS_KEY = ["agent-sessions"] as const;
 
+/** The last answer stays this long: the dialog paints it at once and reads again behind it. */
+export const AGENT_SESSIONS_KEEP_MS = 30 * 60_000;
+
 export function agentSessionsQuery(enabled: boolean) {
 	return {
 		queryKey: AGENT_SESSIONS_KEY,
 		enabled,
 		staleTime: 20_000,
-		gcTime: 60_000,
+		gcTime: AGENT_SESSIONS_KEEP_MS,
 		retry: false,
 		queryFn: () => {
 			const list = desktopBridge()?.local?.agentSessions?.list;

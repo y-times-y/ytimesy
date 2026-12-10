@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw, X } from "lucide-react";
 import { Dialog } from "radix-ui";
-import { useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type {
 	AgentSessionRow,
 	PreparedImportView,
@@ -16,11 +16,22 @@ import { LOCAL_AGENT_NAMES, type LocalAgent } from "#/domain/local-import-view";
 import { AgentSessionList } from "./agent-session-list";
 import "./agent-session-list.css";
 import "./import-primary.css";
+import { releaseModalLocks, withinTime } from "./modal-release";
 import { agentSessionsQuery, refreshSessions } from "./use-session-scan";
+
+/** Reading one session never sits longer than this on "Reading the session…". */
+export const READ_LIMIT_MS = 15_000;
+const SKELETON_ROWS = ["a", "b", "c", "d", "e", "f", "g", "h"];
+const READ_FAILED = "Could not read that session. Try again.";
 
 type Step =
 	| { readonly phase: "reading" }
-	| { readonly phase: "error"; readonly message: string }
+	| {
+			readonly phase: "error";
+			readonly message: string;
+			/** The session to read again. */
+			readonly retry?: AgentSessionRow;
+	  }
 	| {
 			readonly phase: "folder";
 			readonly prepared: PreparedImportView;
@@ -55,6 +66,16 @@ export function ContinueAgentSessionDialog({
 }) {
 	const [query, setQuery] = useState("");
 	const [step, setStep] = useState<Step | null>(null);
+	// The search box answers each key at once; the list follows a moment behind.
+	const deferredQuery = useDeferredValue(query);
+	const [bodyElement, setBodyElement] = useState<HTMLElement | null>(null);
+	// Closed by any route (a parent closing with it too): leave no lock on the page.
+	useEffect(
+		() => () => {
+			setTimeout(() => releaseModalLocks(), 80);
+		},
+		[],
+	);
 	const active = useLocalFirstActive();
 	const queryClient = useQueryClient();
 	const sessions = useQuery(agentSessionsQuery(open && active));
@@ -71,6 +92,10 @@ export function ContinueAgentSessionDialog({
 				: sessions.data,
 		[sessions.data, agent],
 	);
+
+	// One clock per answer, not one per render.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: a new answer is a new moment.
+	const now = useMemo(() => Date.now(), [answer]);
 
 	function ready(prepared: PreparedImportView, folder: string) {
 		if (folder !== prepared.folder) {
@@ -90,7 +115,15 @@ export function ContinueAgentSessionDialog({
 		if (!prepare) return;
 		setStep({ phase: "reading" });
 		try {
-			const answer = await prepare(session.id);
+			const answer = await withinTime(
+				prepare(session.id),
+				READ_LIMIT_MS,
+				"late" as const,
+			);
+			if (answer === "late") {
+				setStep({ phase: "error", message: READ_FAILED, retry: session });
+				return;
+			}
 			if (!answer.ok) {
 				setStep({ phase: "error", message: answer.message });
 				return;
@@ -107,7 +140,7 @@ export function ContinueAgentSessionDialog({
 			}
 			ready(prepared, prepared.folder);
 		} catch {
-			setStep({ phase: "error", message: "Could not read that session." });
+			setStep({ phase: "error", message: READ_FAILED, retry: session });
 		}
 	}
 
@@ -173,6 +206,15 @@ export function ContinueAgentSessionDialog({
 								<button type="button" onClick={() => setStep(null)}>
 									Back
 								</button>
+								{step.retry ? (
+									<button
+										type="button"
+										data-primary
+										onClick={() => void choose(step.retry as AgentSessionRow)}
+									>
+										Try again
+									</button>
+								) : null}
 							</div>
 						</>
 					) : step?.phase === "folder" ? (
@@ -204,14 +246,15 @@ export function ContinueAgentSessionDialog({
 								value={query}
 								onChange={(event) => setQuery(event.target.value)}
 							/>
-							<div className="agent-session-dialog-body">
+							<div className="agent-session-dialog-body" ref={setBodyElement}>
 								{answer ? (
 									<AgentSessionList
 										answer={answer}
 										agents={agent ? [agent] : undefined}
-										query={query}
+										query={deferredQuery}
 										currentFolder={currentFolder ?? null}
-										now={Date.now()}
+										now={now}
+										scrollElement={bodyElement}
 										onChoose={(session) => void choose(session)}
 									/>
 								) : sessions.isError ? (
@@ -219,7 +262,15 @@ export function ContinueAgentSessionDialog({
 										Could not read the sessions on this computer.
 									</p>
 								) : (
-									<p className="agent-session-dialog-status">Looking…</p>
+									<div
+										className="agent-sessions-skeleton"
+										role="status"
+										aria-label="Looking for sessions"
+									>
+										{SKELETON_ROWS.map((key) => (
+											<span key={key} className="agent-sessions-skel" />
+										))}
+									</div>
 								)}
 							</div>
 						</>

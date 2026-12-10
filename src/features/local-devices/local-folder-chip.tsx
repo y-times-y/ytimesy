@@ -1,11 +1,17 @@
 import "./local-devices.css";
+import { useQueryClient } from "@tanstack/react-query";
 import { Folder } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { MenuSelect } from "#/components/ui/menu-select";
 import type { PreparedImportView } from "#/domain/agent-sessions-view";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { useLocalFirstActive } from "#/domain/local-first-active";
 import { LazySessionDialog } from "../local-import/lazy-session-dialog";
+import {
+	warmSessionDialog,
+	warmSessionDialogWhenIdle,
+} from "../local-import/session-warm";
 
 const ADD_FOLDER = "\u0000add";
 const CONTINUE_SESSION = "\u0000continue";
@@ -62,8 +68,27 @@ export function LocalFolderChip({
 	const canContinue = Boolean(
 		canAdd && onSessionReady && desktopBridge()?.local?.agentSessions,
 	);
+	const queryClient = useQueryClient();
+	const active = useLocalFirstActive();
+	// The list is read once the page is idle, and again as the pointer or focus nears the chip.
+	useEffect(
+		() =>
+			canContinue
+				? warmSessionDialogWhenIdle(queryClient, active)
+				: () => undefined,
+		[canContinue, active, queryClient],
+	);
 	return (
-		<div className="local-folder-chip" data-kind="local-folder">
+		<div
+			className="local-folder-chip"
+			data-kind="local-folder"
+			onPointerEnter={() =>
+				canContinue && warmSessionDialog(queryClient, active)
+			}
+			onFocusCapture={() =>
+				canContinue && warmSessionDialog(queryClient, active)
+			}
+		>
 			<Folder className="size-3.5" aria-hidden />
 			<MenuSelect
 				value={folder ?? ""}
