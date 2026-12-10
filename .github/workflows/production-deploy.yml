@@ -1,0 +1,97 @@
+name: Production deploy
+# Deploys main to production by hand, from GitHub, so no one needs production
+# secrets on a laptop or in a chat. Run it from the Actions tab (Run workflow,
+# branch main). It builds and checks the release first (a release that cannot
+# start on the origin fails before anything is uploaded, scripts/origin-boot-check.ts),
+# deploys the Workers and publishes the AWS origin, waits for the new build to
+# answer, then tags deploy-YYYY-MM-DD-<build> and creates a GitHub release that
+# lists the pull requests since the previous deploy.
+#
+# Setup once: docs/github-deploy.md (the "production" environment and its secrets).
+# "Preflight only" builds and checks everything and deploys nothing: use it to
+# test the secrets.
+on:
+  workflow_dispatch:
+    inputs:
+      preflight_only:
+        description: "Build and check only; deploy nothing"
+        type: boolean
+        default: false
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile
+      - name: Checks that guard the deploy
+        run: pnpm exec vitest run tests/origin-boot-check tests/production-settings tests/aws-origin tests/release-notes
+      - name: Previous deploy
+        id: previous
+        run: |
+          previous=$(git tag --list 'deploy-*' --sort=-creatordate | head -n 1)
+          echo "tag=${previous:-$(git tag --list 'v*' --sort=-v:refname | head -n 1)}" >> "$GITHUB_OUTPUT"
+      - name: Deploy
+        env:
+          PRODUCTION_ENV_FILE: ${{ secrets.PRODUCTION_ENV_FILE }}
+          SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
+          CLOUDFLARE_DEPLOY_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+          YTIMESY_ORIGIN_PUBLISH: "1"
+          YTIMESY_WORKSPACE_HOST_TUNNELS: "true"
+          ORIGIN_SETTINGS: ${{ secrets.ORIGIN_SETTINGS }}
+          PREFLIGHT_ONLY: ${{ inputs.preflight_only }}
+        run: |
+          # The settings the origin takes from outside the env file (scripts/origin-env.ts).
+          while IFS= read -r line; do
+            case "$line" in YTIMESY_ORIGIN_SET_*=*) export "$line" ;; esac
+          done <<< "$ORIGIN_SETTINGS"
+          if [ "$PREFLIGHT_ONLY" = "true" ]; then
+            node --import tsx scripts/deploy-production-from-secret.ts --preflight-only
+          else
+            node --import tsx scripts/deploy-production-from-secret.ts --confirm-production
+          fi
+      - name: Wait for the new build
+        if: ${{ !inputs.preflight_only }}
+        run: |
+          # The origin applies a release within a minute and rolls back by itself if it
+          # fails its health check; the build the site reports then differs from main's.
+          want=$(git rev-parse --short=12 HEAD)
+          for i in $(seq 1 30); do
+            build=$(curl -fsS https://ytimesy.com/api/version | jq -r .build || true)
+            origin=$(curl -fsS https://origin.ytimesy.com/healthz | jq -r .build || true)
+            echo "site=$build origin=$origin"
+            case "$build" in "$want"*) [ "$origin" = "$build" ] && exit 0 ;; esac
+            sleep 10
+          done
+          echo "::error::The new build ($want) is not serving after 5 minutes; the origin may have rolled back."
+          exit 1
+      - name: Tag and release
+        if: ${{ !inputs.preflight_only }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build=$(curl -fsS https://ytimesy.com/api/version | jq -r .build)
+          tag="deploy-$(date -u +%F)-${build}"
+          node --import tsx scripts/release-notes.ts "${{ steps.previous.outputs.tag }}" HEAD \
+            --repo "$GITHUB_REPOSITORY" --build "$build" --title "Production deploy $(date -u +%F)" > notes.md
+          git tag "$tag" HEAD
+          git push origin "$tag"
+          gh release create "$tag" --title "$tag" --notes-file notes.md --prerelease=false --latest=false
