@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { expect, it } from "vitest";
 
@@ -65,9 +66,14 @@ it("exits 1 with no output for a missing version when run as a script", () => {
 	expect(status).toBe(1);
 });
 
-it("prints the Unreleased-free section of the real changelog once a version has one", () => {
-	// The shipped changelog keeps Unreleased on top; a release moves it under its version.
-	const out = execFileSync("node", [script, "Unreleased"], {
+it("prints the newest section of the real changelog as release notes (Unreleased while one is open, else the latest version)", () => {
+	const changelog = fs.readFileSync(
+		path.resolve(import.meta.dirname, "../CHANGELOG.md"),
+		"utf8",
+	);
+	const top = changelog.match(/^##\s+\[?([^\]\s]+)\]?/m)?.[1];
+	expect(top).toBeTruthy();
+	const out = execFileSync("node", [script, String(top)], {
 		stdio: "pipe",
 	}).toString();
 	expect(out.length).toBeGreaterThan(20);
