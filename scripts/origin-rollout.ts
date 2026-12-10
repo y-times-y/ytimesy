@@ -1,15 +1,38 @@
 /**
- * A rolling origin release: the servers take a new release one at a time, so
- * the others keep serving. publish-origin.ts --rolling writes the instance ids
- * allowed to apply it into the rollout parameter, adds one server per wave
- * and waits for each to report the release healthy before the next (the update
- * script on each server reads that parameter: infra/origin/user-data.sh).
+ * A blue/green origin release: publish-origin.ts --rolling walks the servers
+ * through the rollout parameter (the update script on each server reads it:
+ * infra/origin/user-data.sh), waiting for each to report the release healthy.
  */
 
-/** The rollout parameter's values in order: one more server each time, then "*". */
-export function rolloutWaves(instanceIds: readonly string[]): string[] {
+export type SwapStep = {
+	/** The rollout parameter's value for this step. */
+	readonly rollout: string;
+	/** A server that must report the release healthy before the next step. */
+	readonly waitFor?: string;
+	/** Seconds to let the tunnel settle before the next step. */
+	readonly settleSeconds?: number;
+};
+
+/**
+ * Blue/green across the servers: each takes the release while out of the
+ * tunnel (the others serve what they run), then the traffic moves to it before
+ * the next server leaves. For servers a and b: a out, then both in the tunnel
+ * for a moment (a has rejoined), then b out, then "*" (b rejoins). Everyone is
+ * on one build or the other at any time, never half a deploy.
+ */
+export function swapSteps(instanceIds: readonly string[]): SwapStep[] {
 	const ids = [...instanceIds].sort();
-	return [...ids.map((_, index) => ids.slice(0, index + 1).join(",")), "*"];
+	const state = (out?: string) =>
+		ids.map((id) => `${id}=${id === out ? "out" : "serve"}`).join(",");
+	const steps: SwapStep[] = [];
+	for (const [index, id] of ids.entries()) {
+		steps.push({ rollout: state(id), waitFor: id });
+		// A server that finished rejoins when the next step stops naming it "out".
+		if (index < ids.length - 1)
+			steps.push({ rollout: state(), settleSeconds: 10 });
+	}
+	steps.push({ rollout: "*" });
+	return steps;
 }
 
 /**

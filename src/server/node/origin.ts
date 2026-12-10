@@ -4,8 +4,8 @@ import { BUILD_ID } from "#/lib/build-id";
 import { withAfterResponse } from "../adapters/after-response";
 import { deleteExpiredJobs } from "../adapters/background-job-store";
 import { closeDatabase } from "../adapters/database";
-import { registerAuthEmailForwarder } from "../adapters/email";
 import { liveWorkspaceHostScaler } from "../adapters/ec2-workspace/host-scaling-live";
+import { registerAuthEmailForwarder } from "../adapters/email";
 import { registerMemoryRepos } from "../adapters/memory-repos";
 import { artifactsOverShim } from "./artifacts-shim";
 import { claimCronTick, startMinuteCron } from "./cron";
@@ -28,6 +28,8 @@ export const originSettings = z.object({
 	HOST: z.string().default("0.0.0.0"),
 	/** Built client files, served with long cache headers. */
 	YTIMESY_PUBLIC_DIR: z.string().optional(),
+	/** Colon-separated client folders of earlier releases (the update script sets it). */
+	YTIMESY_PUBLIC_FALLBACK_DIRS: z.string().optional(),
 	/** The edge Worker that holds the Durable Objects (its public base URL). */
 	YTIMESY_ORIGIN_SHIM_URL: z.url().optional(),
 	/** HMAC secret shared with that Worker's shim route (32+ characters). */
@@ -91,6 +93,13 @@ export async function startOrigin(options: {
 		build: BUILD_ID,
 		...(settings.YTIMESY_PUBLIC_DIR
 			? { publicDir: resolve(settings.YTIMESY_PUBLIC_DIR) }
+			: {}),
+		...(settings.YTIMESY_PUBLIC_FALLBACK_DIRS
+			? {
+					publicFallbackDirs: settings.YTIMESY_PUBLIC_FALLBACK_DIRS.split(":")
+						.filter(Boolean)
+						.map((directory) => resolve(directory)),
+				}
 			: {}),
 	});
 	const address = await http.listen(settings.PORT, settings.HOST);

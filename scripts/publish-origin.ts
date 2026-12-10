@@ -43,7 +43,7 @@ import {
 import { buildOrigin } from "./build-origin";
 import { bootCheck } from "./origin-boot-check";
 import { originEnvironment, staleParameters } from "./origin-env";
-import { acceptedBy, rolloutWaves } from "./origin-rollout";
+import { acceptedBy, swapSteps } from "./origin-rollout";
 
 const root = resolve(import.meta.dirname, "..");
 const flag = (name: string) => process.argv.includes(name);
@@ -285,13 +285,13 @@ try {
 	// A rolling release holds every server but the first before the pointer moves.
 	const rolling = flag("--rolling") && release !== null;
 	const servers = rolling ? originInstances().sort() : [];
-	const waves = rolloutWaves(servers);
+	const steps = swapSteps(servers);
 	const started = Date.now();
 	if (rolling && servers.length >= 2)
 		putParameter(
 			folder,
 			ORIGIN_PARAMETERS.rollout,
-			waves[0] as string,
+			(steps[0] as { rollout: string }).rollout,
 			"String",
 		);
 	if (release) {
@@ -316,18 +316,18 @@ try {
 		const releaseId = release.key
 			.replace(/^releases\//, "")
 			.replace(/\.tgz$/, "");
-		for (const [index, server] of servers.entries()) {
+		for (const [index, step] of steps.entries()) {
 			if (index > 0)
-				putParameter(
-					folder,
-					ORIGIN_PARAMETERS.rollout,
-					waves[index] as string,
-					"String",
+				putParameter(folder, ORIGIN_PARAMETERS.rollout, step.rollout, "String");
+			if (step.waitFor) {
+				await waitHealthy(step.waitFor, releaseId, started);
+				console.log(`${step.waitFor} runs ${releaseId}.`);
+			}
+			if (step.settleSeconds)
+				await new Promise((resolve) =>
+					setTimeout(resolve, (step.settleSeconds as number) * 1000),
 				);
-			await waitHealthy(server, releaseId, started);
-			console.log(`${server} serves ${releaseId}.`);
 		}
-		putParameter(folder, ORIGIN_PARAMETERS.rollout, "*", "String");
 	} else if (rolling) {
 		console.log(
 			"Fewer than two servers in service: nothing to roll, published as usual.",

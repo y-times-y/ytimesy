@@ -1,21 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { acceptedBy, rolloutWaves } from "../scripts/origin-rollout";
+import { acceptedBy, swapSteps } from "../scripts/origin-rollout";
 
 const RELEASE = "b".repeat(32);
 
-describe("the order servers take a release in", () => {
-	it("adds one server per wave, in a fixed order, and ends with everyone", () => {
-		expect(rolloutWaves(["i-b", "i-a", "i-c"])).toEqual([
-			"i-a",
-			"i-a,i-b",
-			"i-a,i-b,i-c",
-			"*",
+describe("the steps of a blue/green switch", () => {
+	it("takes each server out in turn, lets the tunnel settle, and ends with everyone", () => {
+		expect(swapSteps(["i-b", "i-a"])).toEqual([
+			{ rollout: "i-a=out,i-b=serve", waitFor: "i-a" },
+			{ rollout: "i-a=serve,i-b=serve", settleSeconds: 10 },
+			{ rollout: "i-a=serve,i-b=out", waitFor: "i-b" },
+			{ rollout: "*" },
 		]);
 	});
 
-	it("is a single wave for one server, and nothing to roll for none", () => {
-		expect(rolloutWaves(["i-a"])).toEqual(["i-a", "*"]);
-		expect(rolloutWaves([])).toEqual(["*"]);
+	it("is one step for a single server, and nothing for none", () => {
+		expect(swapSteps(["i-a"])).toEqual([
+			{ rollout: "i-a=out", waitFor: "i-a" },
+			{ rollout: "*" },
+		]);
+		expect(swapSteps([])).toEqual([{ rollout: "*" }]);
 	});
 });
 

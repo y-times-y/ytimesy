@@ -1,5 +1,4 @@
 import { createReadStream } from "node:fs";
-import { slowRequest } from "./runtime-stats";
 import { stat } from "node:fs/promises";
 import {
 	createServer,
@@ -12,6 +11,7 @@ import { extname, join, normalize, sep } from "node:path";
 import { Readable } from "node:stream";
 import { WebSocketServer } from "ws";
 import { nodeClientSocket } from "../sockets/node-sockets";
+import { slowRequest } from "./runtime-stats";
 import type { UpgradeOutcome } from "./upgrade";
 
 /** The application the HTTP server fronts: the built TanStack handler and the socket router. */
@@ -24,6 +24,13 @@ export type OriginHttpOptions = {
 	app: OriginApp;
 	/** Built client files (`.output/public`); absent means no static serving. */
 	publicDir?: string;
+	/**
+	 * Earlier releases' client files. A hashed file under /assets/ that this
+	 * release does not have is looked for here, so a page from the build users
+	 * just left (or are about to reach) still finds its files across a release
+	 * switch.
+	 */
+	publicFallbackDirs?: readonly string[];
 	/** Reported by /healthz. */
 	build?: string;
 };
@@ -92,6 +99,9 @@ export function createOriginHttpServer(options: OriginHttpOptions) {
 		if (url.pathname === "/healthz") return healthz(req, res);
 		if ((req.method === "GET" || req.method === "HEAD") && options.publicDir) {
 			if (await serveStatic(options.publicDir, url.pathname, req, res)) return;
+			if (url.pathname.startsWith("/assets/"))
+				for (const fallback of options.publicFallbackDirs ?? [])
+					if (await serveStatic(fallback, url.pathname, req, res)) return;
 		}
 		const startedAt = performance.now();
 		const response = await options.app.fetch(toRequest(req, url, res));

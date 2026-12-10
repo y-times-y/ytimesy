@@ -217,27 +217,34 @@ Roll back to the Worker (the Worker is still deployed): delete the `ytimesy.com`
 `PUT /accounts/<id>/workers/domains` `{ "hostname": "ytimesy.com", "service": "ytimesy-web-production", "environment": "production", "zone_id": "<zone>" }`.
 Deploys notice the change by themselves (the record is an AAAA again) and stop publishing the origin.
 
-## Rolling releases (one server at a time)
+## Blue/green releases (no dropped requests, no mixed builds)
 
 Without this, both servers apply a new release within seconds of each other and
-restart together, so for a few seconds nothing serves and everyone gets 502s
-(a bad release: about a minute). Both servers also share one tunnel, so even a
-lone restart fails the requests the tunnel still sends it.
+restart together (on 23% of earlier releases they were within 10 seconds), so
+nothing serves for a few seconds; and both share one tunnel, so even a lone
+restart fails the requests the tunnel still sends it.
 
-How a rolling release works (`scripts/publish-origin.ts --rolling`, the update
-script in `infra/origin/user-data.sh`, tested in `tests/origin-update-script.test.ts`):
+How `scripts/publish-origin.ts --rolling` does it (update script in
+`infra/origin/user-data.sh`, tested in `tests/origin-update-script.test.ts`;
+steps in `scripts/origin-rollout.ts`). It writes `/ytimesy/origin/rollout`, a
+list like `i-a=out,i-b=serve`, and each server polls it every 2 seconds while
+it waits:
 
-1. The deploy writes the first server's instance id into `/ytimesy/origin/rollout`,
-   then moves the release pointer. A server not in that list leaves the release
-   alone (a fresh server with nothing applied always applies).
-2. The listed server steps out of the tunnel (`ytimesy-origin-cloudflared`
-   finishes what it is serving), restarts, and rejoins when healthy (or after
-   rolling back). Outside a rolling release it never touches the tunnel.
-3. The deploy reads the origin log until that server (named in brackets at the
-   end of each line) reports the release healthy, adds the next server to the
-   list, and so on; then writes `*`. A server that reports the release failed
-   stops the rollout: the others were held and keep serving the old release.
-   `--rollback` clears the hold.
+1. `a=out,b=serve`: a leaves the tunnel, applies the release and stays out; b
+   keeps serving the old build to everyone.
+2. a reports healthy. `a=serve,b=serve`: a rejoins the tunnel (the deploy waits
+   10 seconds for it to connect).
+3. `a=serve,b=out`: b leaves, so every request goes to a (new build); b applies
+   the release and stays out until healthy.
+4. `*`: b rejoins. A hold nobody touched for 30 minutes (a deploy that died) is
+   ignored, and a fresh server never waits.
+
+A server that rejects the release rolls back, rejoins and the deploy stops with
+the other server still on the old build; `--rollback` clears the hold.
+
+Each server also serves the earlier releases' hashed files under `/assets/`
+(`YTIMESY_PUBLIC_FALLBACK_DIRS`, set by the update script), so a page from
+either build finds its files whichever server answers during the switch.
 
 **Not on yet.** The servers currently running read none of this; they have the
 old update script. To get it onto them:

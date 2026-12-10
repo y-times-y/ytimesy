@@ -36,6 +36,8 @@ function updateScript(): string {
 
 const RELEASE_OLD = "a".repeat(32);
 const RELEASE_NEW = "b".repeat(32);
+const RELEASE_OLDER = "c".repeat(32);
+const TUNNEL = "ytimesy-origin-cloudflared";
 const folders: string[] = [];
 afterEach(() => {
 	for (const folder of folders.splice(0))
@@ -44,8 +46,13 @@ afterEach(() => {
 
 type Setup = {
 	readonly instance?: string;
-	/** The rollout parameter, or undefined when none exists. */
-	readonly rollout?: string;
+	/**
+	 * The rollout parameter on each read, in order (the last value repeats):
+	 * a string for one value, an array for a sequence. Undefined: no parameter.
+	 */
+	readonly rollout?: string | readonly string[];
+	/** How long ago the rollout parameter was written, in seconds. */
+	readonly rolloutAgeSeconds?: number;
 	/** Whether this server already runs RELEASE_OLD. */
 	readonly applied?: boolean;
 	readonly healthy?: boolean;
@@ -57,8 +64,10 @@ function run(setup: Setup) {
 	folders.push(dir);
 	for (const name of ["bin", "ssm", "run", "root/releases"])
 		mkdirSync(join(dir, name), { recursive: true });
-	for (const id of [RELEASE_OLD, RELEASE_NEW])
-		mkdirSync(join(dir, "root/releases", id), { recursive: true });
+	for (const id of [RELEASE_OLD, RELEASE_NEW, RELEASE_OLDER])
+		mkdirSync(join(dir, "root/releases", id, "output/public"), {
+			recursive: true,
+		});
 	const script = updateScript()
 		.replaceAll("/opt/ytimesy", join(dir, "root"))
 		.replaceAll("/run/", `${join(dir, "run")}/`)
@@ -73,7 +82,12 @@ function run(setup: Setup) {
 		writeFileSync(join(dir, "ssm", name), value);
 	ssm("release", setup.pointer ?? `releases/${RELEASE_NEW}.tgz`);
 	ssm("env-rev", "rev-1");
-	if (setup.rollout !== undefined) ssm("rollout", setup.rollout);
+	if (setup.rollout !== undefined) {
+		const values =
+			typeof setup.rollout === "string" ? [setup.rollout] : setup.rollout;
+		ssm("rollout.seq", `${values.join("\n")}\n`);
+		ssm("rollout.age", String(setup.rolloutAgeSeconds ?? 5));
+	}
 	if (setup.applied) {
 		writeFileSync(
 			join(dir, "root/applied"),
@@ -86,18 +100,41 @@ function run(setup: Setup) {
 			join(dir, "root/current"),
 		]);
 	}
+	writeFileSync(join(dir, "tunnel.state"), "active\n");
 	const stub = (name: string, text: string) => {
 		writeFileSync(join(dir, "bin", name), `#!/bin/bash\n${text}\n`);
 		chmodSync(join(dir, "bin", name), 0o755);
 	};
-	// aws ssm get-parameter --name /p/<n> ... prints the stored value, else fails.
+	// aws ssm get-parameter --name /p/<n> ...: the stored value, else a failure.
+	// rollout reads pop the sequence (the last value repeats); a read that asks
+	// for LastModifiedDate answers how old the parameter is.
 	stub(
 		"aws",
-		`if [ "$2" = "get-parameter" ]; then n=$(basename "$4"); [ -f "${dir}/ssm/$n" ] && cat "${dir}/ssm/$n" || exit 255; exit 0; fi
+		`if [ "$2" = "get-parameter" ]; then
+  n=$(basename "$4")
+  if [ "$n" = rollout ]; then
+    [ -f "${dir}/ssm/rollout.seq" ] || exit 255
+    case "$*" in
+    *LastModifiedDate*) node -e 'console.log(new Date(Date.now()-process.argv[1]*1000).toISOString())' "$(cat "${dir}/ssm/rollout.age")" ;;
+    *) first=$(head -n 1 "${dir}/ssm/rollout.seq"); printf '%s\\n' "$first"; [ "$(wc -l < "${dir}/ssm/rollout.seq")" -gt 1 ] && tail -n +2 "${dir}/ssm/rollout.seq" > "${dir}/ssm/rollout.seq.next" && mv "${dir}/ssm/rollout.seq.next" "${dir}/ssm/rollout.seq" ;;
+    esac
+    exit 0
+  fi
+  [ -f "${dir}/ssm/$n" ] && cat "${dir}/ssm/$n" || exit 255; exit 0
+fi
 if [ "$2" = "get-parameters-by-path" ]; then echo '{"Parameters":[]}'; exit 0; fi
 exit 1`,
 	);
-	stub("systemctl", `echo "$@" >> "${dir}/systemctl.log"`);
+	// systemctl: logged; the tunnel's state is tracked so is-active/stop/start behave.
+	stub(
+		"systemctl",
+		`echo "$@" >> "${dir}/systemctl.log"
+case "$1 $2" in
+"is-active --quiet") [ "$(cat "${dir}/tunnel.state")" = active ] ;;
+"stop ${TUNNEL}") echo stopped > "${dir}/tunnel.state" ;;
+"start ${TUNNEL}") echo active > "${dir}/tunnel.state" ;;
+esac`,
+	);
 	stub("sleep", "exit 0");
 	// GNU mv -T (the instance's mv): the stub drops the flag for the test machine.
 	stub("mv", `[ "$1" = "-T" ] && shift; exec /bin/mv "$@"`);
@@ -115,17 +152,26 @@ esac`,
 		env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: dir },
 	});
 	const log = existsSync(join(dir, "systemctl.log"))
-		? readFileSync(join(dir, "systemctl.log"), "utf8").trim().split("\n")
+		? readFileSync(join(dir, "systemctl.log"), "utf8")
+				.trim()
+				.split("\n")
+				.filter((line) => !line.startsWith("is-active"))
 		: [];
+	const buildEnv = existsSync(join(dir, "run/ytimesy-origin-build.env"))
+		? readFileSync(join(dir, "run/ytimesy-origin-build.env"), "utf8")
+		: "";
 	return {
 		status: result.status,
 		output: `${result.stdout}${result.stderr}`,
 		calls: log,
 		restarts: log.filter((line) => line.startsWith("restart")).length,
+		tunnel: readFileSync(join(dir, "tunnel.state"), "utf8").trim(),
 		applied: existsSync(join(dir, "root/applied"))
 			? readFileSync(join(dir, "root/applied"), "utf8").trim()
 			: null,
 		bad: existsSync(join(dir, "root/bad")),
+		buildEnv,
+		dir,
 	};
 }
 
@@ -161,49 +207,65 @@ describe("a server applying the release the pointer names", () => {
 		for (const line of result.output.split("\n").filter(Boolean))
 			expect(line).toContain("[i-0abc]");
 	});
+
+	it("gives the server the earlier releases' client files to fall back on, never its own", () => {
+		const result = run({ applied: true });
+		const line = result.buildEnv
+			.split("\n")
+			.find((entry) => entry.startsWith("YTIMESY_PUBLIC_FALLBACK_DIRS="));
+		expect(line).toBeDefined();
+		expect(line).toContain(`releases/${RELEASE_OLD}/output/public`);
+		expect(line).toContain(`releases/${RELEASE_OLDER}/output/public`);
+		expect(line).not.toContain(`releases/${RELEASE_NEW}/`);
+	});
 });
 
-describe("a rolling release (the rollout parameter)", () => {
-	it("waits its turn: a server not in the list keeps the release it runs", () => {
-		const result = run({ applied: true, instance: "i-me", rollout: "i-other" });
-		expect(result.status).toBe(0);
-		expect(result.restarts).toBe(0);
-		expect(result.applied).toBe(`releases/${RELEASE_OLD}.tgz rev-1`);
-	});
-
-	it("applies when its instance is in the list", () => {
-		for (const rollout of ["i-me", "i-other,i-me", "i-me,i-other"]) {
-			const result = run({ applied: true, instance: "i-me", rollout });
-			expect(result.restarts).toBe(1);
-		}
-	});
-
-	it("applies when the list is * (the end of a rollout) or there is none", () => {
-		expect(run({ applied: true, rollout: "*" }).restarts).toBe(1);
-		expect(run({ applied: true }).restarts).toBe(1);
-	});
-
-	it("does not match a longer instance id that merely contains its own", () => {
+describe("a blue/green swap (the rollout parameter)", () => {
+	it("serve: keeps serving the release it runs, then applies when the swap ends", () => {
 		const result = run({
 			applied: true,
-			instance: "i-me",
-			rollout: "i-me2,i-xme",
+			rollout: ["i-me=serve,i-other=prepare", "i-me=serve,i-other=out", "*"],
 		});
-		expect(result.restarts).toBe(0);
-	});
-
-	it("never waits when nothing is applied yet (a fresh server)", () => {
-		const result = run({ applied: false, rollout: "i-other" });
+		expect(result.status).toBe(0);
 		expect(result.restarts).toBe(1);
-		expect(result.output).toContain(`release ${RELEASE_NEW} is healthy`);
+		expect(result.applied).toBe(`releases/${RELEASE_NEW}.tgz rev-1`);
+		// It never left the tunnel, so it never touches it.
+		expect(result.calls.some((call) => call.includes(TUNNEL))).toBe(false);
 	});
-});
 
-describe("stepping out of the tunnel during a rolling release", () => {
-	const TUNNEL = "ytimesy-origin-cloudflared";
+	it("prepare: leaves the tunnel, applies the release, and stays out until the swap ends", () => {
+		const result = run({
+			applied: true,
+			rollout: [
+				"i-me=prepare,i-other=serve",
+				"i-me=prepare,i-other=serve",
+				"*",
+			],
+		});
+		expect(result.calls).toEqual([
+			`stop ${TUNNEL}`,
+			"restart ytimesy-origin-edge ytimesy-origin-web",
+			`start ${TUNNEL}`,
+		]);
+		expect(result.tunnel).toBe("active");
+		expect(result.applied).toBe(`releases/${RELEASE_NEW}.tgz rev-1`);
+	});
 
-	it("leaves the tunnel before restarting and rejoins it when healthy", () => {
-		const result = run({ applied: true, instance: "i-me", rollout: "i-me" });
+	it("prepare: gives up after 30 minutes and rejoins rather than stay out for good", () => {
+		const result = run({
+			applied: true,
+			rollout: "i-me=prepare,i-other=serve",
+		});
+		// The hold never ends: the script gives up after its time limit and rejoins.
+		expect(result.tunnel).toBe("active");
+		expect(result.restarts).toBe(1);
+	}, 60_000);
+
+	it("out: leaves the tunnel, applies the release, and rejoins when the swap ends", () => {
+		const result = run({
+			applied: true,
+			rollout: ["i-me=out,i-other=serve", "i-me=out,i-other=serve", "*"],
+		});
 		expect(result.calls).toEqual([
 			`stop ${TUNNEL}`,
 			"restart ytimesy-origin-edge ytimesy-origin-web",
@@ -211,24 +273,58 @@ describe("stepping out of the tunnel during a rolling release", () => {
 		]);
 	});
 
-	it("rejoins the tunnel after rolling back a release that failed its health check", () => {
+	it("a server the swap does not name keeps serving", () => {
 		const result = run({
 			applied: true,
 			instance: "i-me",
-			rollout: "i-me",
-			healthy: false,
+			rollout: ["i-other=prepare,i-third=serve", "*"],
 		});
-		expect(result.calls[0]).toBe(`stop ${TUNNEL}`);
-		expect(result.calls.at(-1)).toBe(`start ${TUNNEL}`);
-		expect(result.restarts).toBe(2);
+		expect(result.calls.some((call) => call.includes(TUNNEL))).toBe(false);
+		expect(result.restarts).toBe(1);
 	});
 
-	it("never touches the tunnel outside a rolling release (one server would go dark)", () => {
-		for (const rollout of [undefined, "*"]) {
-			const result = run({ applied: true, rollout });
-			expect(result.calls.some((call) => call.includes(TUNNEL))).toBe(false);
-		}
-		const fresh = run({ applied: false, rollout: "i-other" });
-		expect(fresh.calls.some((call) => call.includes(TUNNEL))).toBe(false);
+	it("does not mistake a longer instance id for its own", () => {
+		const result = run({
+			applied: true,
+			instance: "i-me",
+			rollout: ["i-me2=out,i-xme=out", "*"],
+		});
+		expect(result.calls.some((call) => call.includes(TUNNEL))).toBe(false);
+	});
+
+	it("a fresh server never waits and never leaves the tunnel", () => {
+		const result = run({ applied: false, rollout: "i-me=out,i-other=prepare" });
+		expect(result.restarts).toBe(1);
+		expect(result.calls.some((call) => call.includes(TUNNEL))).toBe(false);
+	});
+
+	it("ignores a hold nobody has touched for 30 minutes (a deploy that died)", () => {
+		const result = run({
+			applied: true,
+			rollout: "i-me=out,i-other=prepare",
+			rolloutAgeSeconds: 31 * 60,
+		});
+		expect(result.restarts).toBe(1);
+		expect(result.calls.some((call) => call.includes(TUNNEL))).toBe(false);
+	});
+
+	it("prepare: a release that fails its health check rolls back and stays out of the tunnel", () => {
+		const result = run({
+			applied: true,
+			healthy: false,
+			rollout: [
+				"i-me=prepare,i-other=serve",
+				"i-me=prepare,i-other=serve",
+				"*",
+			],
+		});
+		expect(result.output).toContain(
+			`release ${RELEASE_NEW} failed its health check`,
+		);
+		expect(result.bad).toBe(true);
+		expect(result.restarts).toBe(2);
+		// Out while it failed, back only when the hold ends.
+		expect(result.calls[0]).toBe(`stop ${TUNNEL}`);
+		expect(result.calls.at(-1)).toBe(`start ${TUNNEL}`);
 	});
 });

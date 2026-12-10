@@ -100,16 +100,50 @@ want="$key $rev"
 [ "$want" != "$(cat "$ROOT/bad" 2>/dev/null || true)" ] || exit 0
 if [ "$want" = "$(cat "$ROOT/applied" 2>/dev/null || true)" ] && [ -f /run/ytimesy-origin.env ]; then exit 0; fi
 
-# A rolling release (scripts/publish-origin.ts) names the servers allowed to
-# apply the new release now, one at a time, so the others keep serving: a
-# comma-separated list of instance ids in $PREFIX/rollout. "*", or no parameter,
-# means every server. A server with nothing applied yet (a fresh boot) never waits.
+# A blue/green swap (scripts/publish-origin.ts --rolling) writes $PREFIX/rollout:
+# comma-separated instance=state pairs. "out" leaves the tunnel, applies the
+# release and stays out; every other server keeps serving what it runs and
+# waits. When the deploy changes the list (it moves the traffic from one server
+# to the other in one step, then writes "*") the waiting servers act at once.
+# "*", no parameter, a hold untouched for 30 minutes (a deploy that died) and a
+# fresh server (nothing applied yet) all mean: apply now, as before.
 rollout=$(param rollout)
-if [ -f "$ROOT/applied" ] && [ -n "$rollout" ] && [ "$rollout" != "*" ]; then
-	case ",$rollout," in
-	*",$INSTANCE_ID,"*) ;;
-	*) exit 0 ;;
-	esac
+if [ -n "$rollout" ] && [ "$rollout" != "*" ]; then
+	if [ ! -f "$ROOT/applied" ]; then
+		rollout=""
+	else
+		changed=$(aws ssm get-parameter --name "$PREFIX/rollout" --query Parameter.LastModifiedDate --output text 2>/dev/null || true)
+		age=$(node -e 'const t=Date.parse(process.argv[1]);console.log(Number.isNaN(t)?0:Math.floor((Date.now()-t)/1000))' "$changed")
+		[ "$age" -le 1800 ] || rollout=""
+	fi
+fi
+# This server's part: out, serve (keep serving what it runs), or all (apply now).
+role() {
+	local r=$1 item
+	if [ -z "$r" ] || [ "$r" = "*" ]; then echo all; return; fi
+	for item in ${r//,/ }; do
+		if [ "${item%%=*}" = "$INSTANCE_ID" ]; then
+			case "${item#*=}" in out | prepare) echo out ;; *) echo serve ;; esac
+			return
+		fi
+	done
+	echo serve
+}
+# Waits (up to 30 minutes) until this server's part is no longer $1.
+wait_role_not() {
+	local _
+	for _ in $(seq 1 900); do
+		rollout=$(param rollout)
+		[ "$(role "$rollout")" != "$1" ] && return 0
+		sleep 2
+	done
+	return 1
+}
+part=$(role "$rollout")
+if [ "$part" = serve ]; then
+	log "keeping the current release while the other server switches"
+	wait_role_not serve || { log "gave up waiting for the switch"; exit 0; }
+	part=$(role "$rollout")
 fi
 
 # Content addressed: releases/<first 32 hex of the tarball's sha256>.tgz
@@ -142,15 +176,24 @@ const lines = Parameters.map((p) => {
 process.stdout.write(lines.join("\n") + "\n");
 ' "$PREFIX/env/" > /run/ytimesy-origin.env.new
 mv /run/ytimesy-origin.env.new /run/ytimesy-origin.env
-printf 'BUILD_ID=%s\n' "$id" > /run/ytimesy-origin-build.env
+# Earlier releases' client files, newest first, for a page that is still on the
+# build the users just left (or already on the next one) during a switch.
+fallback=""
+for old_release in $(ls -1dt "$ROOT"/releases/*/ 2>/dev/null); do
+	[ "${old_release%/}" = "$dir" ] && continue
+	[ -d "${old_release}output/public" ] && fallback="${fallback:+$fallback:}${old_release}output/public"
+done
+{
+	printf 'BUILD_ID=%s\n' "$id"
+	printf 'YTIMESY_PUBLIC_FALLBACK_DIRS=%s\n' "$fallback"
+} > /run/ytimesy-origin-build.env
 umask 022
 
-# Both servers share one tunnel, which spreads requests across them. In a
-# rolling release this server steps out of the tunnel first (cloudflared
-# finishes what it is serving), so the other takes every request while this one
-# restarts, and it rejoins when healthy or rolled back. Never outside a rolling
-# release: with one server, leaving the tunnel would take the site down. A
-# fresh server serves nothing yet and does not wait either.
+# Both servers share one tunnel, which spreads requests across them. A server
+# told to go "out" steps out of the tunnel first (cloudflared finishes what it
+# is serving), so the other takes every request while this one restarts, and it
+# rejoins when the deploy says so (or at once if the release fails). Never
+# otherwise: with one server, leaving the tunnel would take the site down.
 drained=0
 rejoin() {
 	if [ "$drained" = 1 ]; then
@@ -160,7 +203,7 @@ rejoin() {
 	fi
 }
 trap rejoin EXIT
-if [ -f "$ROOT/applied" ] && [ -n "$rollout" ] && [ "$rollout" != "*" ]; then
+if [ "$part" = out ]; then
 	systemctl stop ytimesy-origin-cloudflared && drained=1
 	log "left the tunnel for the restart"
 	sleep 5
@@ -181,6 +224,9 @@ healthy() {
 if healthy; then
 	echo "$want" > "$ROOT/applied"
 	log "release $id is healthy"
+	if [ "$part" = out ]; then
+		wait_role_not out || log "gave up waiting; rejoining"
+	fi
 	rejoin
 	ls -1dt "$ROOT"/releases/*/ | tail -n +$((KEEP + 1)) | while read -r old; do
 		[ "${old%/}" = "$(readlink "$ROOT/current")" ] || rm -rf "$old"
