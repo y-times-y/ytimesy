@@ -147,3 +147,13 @@ screenshots over the DevTools protocol only).
   of a turn could fail with "no such file"); a Stop on a page still loading kept the page busy so the next
   helper could not start (the page now stops loading when the person takes control, and the MCP handshake no
   longer waits for the page).
+
+## Final-build real turns (merged with the send fix, 22247124e)
+
+Hidden throwaway instance (stack with hub, wake, sweep and local-only; unpackaged app; this Mac's plan logins), 16 real turns:
+
+- Codex route (GPT-6 Luna): form, type, click and read turns all passed (22 to 24 s); two chats at once passed (two helpers, two private folders, no cross-talk); Stop mid-call passed (helper ended in 125 ms; the follow-up was refused with the plain take-over message).
+- Claude Code route (Sonnet): form and read passed; two chats at once passed; Stop mid-call passed (helper ended in 149 ms). The type and click turns did every browser call correctly (the field held the text; the page server recorded the click) but the page showed the thread the app reopened at start-up (`/thread/<Y² chat>`) with "Sending..." while the computer held the chat under another id: a send/render fault outside the browser layer.
+- No `ytimesy-browser-tools` process was left after any run or after quitting the app.
+- A chat in a local folder is never a Y chat (Y applies to a project's chats): the Y-on rule is pinned by `y-tools.test.ts` (no browser tool for Y) and the scripted run (the builder it starts has all 15 page tools).
+- `harness-turns.ts` waits for the page address to settle before a new chat, offers the folder list again until it loads, and records the page address and the computer's chat ids when a turn stalls.

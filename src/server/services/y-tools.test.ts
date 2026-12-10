@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { BROWSER_ACTION_TOOLS, BROWSER_READ_TOOLS } from "#/domain/local-browser";
 import { yTools } from "./y-tools";
 
 const stub = () =>
@@ -29,6 +30,21 @@ describe("yTools", () => {
 			"agent_send",
 			"ask_user",
 			"request_project_secret",
+		]);
+	});
+
+	it("has no browser tool, whether the page tools are the cloud's or this computer's: only its builders drive a page", () => {
+		const browser = Object.fromEntries(
+			[
+				"browser_open",
+				"browser_screenshot",
+				"browser_inspect",
+				...BROWSER_READ_TOOLS,
+				...BROWSER_ACTION_TOOLS,
+			].map((name) => [name, stub()]),
+		);
+		expect(Object.keys(yTools({ ...browser, agent: stub() }))).toEqual([
+			"agent",
 		]);
 	});
 });

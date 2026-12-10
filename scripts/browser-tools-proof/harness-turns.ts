@@ -196,8 +196,24 @@ async function sendText(c: Cdp, message: string) {
 	}
 	return false;
 }
+/** Waits until the page's address has not changed for `quietMs`: the app's own start-up navigation (it reopens the last thread) must be over before a new chat starts. */
+async function waitUrlStable(c: Cdp, quietMs = 6000, maxMs = 60_000) {
+	const end = Date.now() + maxMs;
+	let last = "";
+	let since = Date.now();
+	while (Date.now() < end) {
+		const now = await c.eval<string>("location.href", false).catch(() => "");
+		if (now !== last) {
+			last = now;
+			since = Date.now();
+		} else if (Date.now() - since >= quietMs) return last;
+		await delay(500);
+	}
+	return last;
+}
 /** A new chat on this computer: where, model, folder. Returns the label of the model picked. */
-async function newChat(c: Cdp, folderPath: string) {
+async function newChat(c: Cdp, folderPath: string, settle = true) {
+	if (settle) report.urlBeforeNewChat = await waitUrlStable(c);
 	for (let attempt = 0; attempt < 10; attempt++) {
 		await delay(1500);
 		await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
@@ -210,6 +226,13 @@ async function newChat(c: Cdp, folderPath: string) {
 		)
 			break;
 	}
+	if (!(await c.eval<boolean>(`Boolean(document.querySelector('[data-kind=where-it-runs] button'))`, false))) {
+		report.noPicker = {
+			url: await c.eval<string>("location.href", false),
+			main: (await c.eval<string>(`document.body.innerText`, false)).replace(/\n+/g, " | ").slice(0, 400),
+		};
+		throw new Error("the new-chat picker never showed");
+	}
 	await c.eval(
 		`document.querySelector('[data-kind=where-it-runs] button').click()`,
 		false,
@@ -218,6 +241,13 @@ async function newChat(c: Cdp, folderPath: string) {
 		c,
 		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
 	);
+	if (!(await c.eval<boolean>(`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`, false))) {
+		report.noComputerOption = await c.eval<string[]>(
+			`[...document.querySelectorAll('[role=option]')].map(e => e.textContent.trim().slice(0, 60))`,
+			false,
+		);
+		throw new Error("This computer was not offered");
+	}
 	await c.eval(
 		`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer')).click()`,
 		false,
@@ -230,20 +260,36 @@ async function newChat(c: Cdp, folderPath: string) {
 	);
 	// The folder first (it can reset the model), then the model, then check what the chip says.
 	const name = folderPath.split("/").pop() as string;
-	await c.eval(
-		`document.querySelector('[data-kind=local-folder] button, [data-kind=local-folder] [role=combobox]').click()`,
-		false,
-	);
-	await waitFor(
-		c,
-		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.trim()===${JSON.stringify(name)})`,
-		8000,
-	);
-	const folderClicked = await c.eval<boolean>(
-		`(() => { const o=[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.trim()===${JSON.stringify(name)}); if(!o) return false; o.click(); return true; })()`,
-		false,
-	);
-	if (!folderClicked) throw new Error(`folder ${name} not offered`);
+	// The folder list loads after the picker shows: open it again until the folder is offered.
+	let folderClicked = false;
+	for (let attempt = 0; attempt < 5 && !folderClicked; attempt++) {
+		await c.eval(
+			`document.querySelector('[data-kind=local-folder] button, [data-kind=local-folder] [role=combobox]').click()`,
+			false,
+		);
+		await waitFor(
+			c,
+			`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.trim()===${JSON.stringify(name)})`,
+			8000,
+		);
+		folderClicked = await c.eval<boolean>(
+			`(() => { const o=[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.trim()===${JSON.stringify(name)}); if(!o) return false; o.click(); return true; })()`,
+			false,
+		);
+		if (!folderClicked) {
+			await press(c, { key: "Escape", code: "Escape", vk: 27 });
+			await delay(2000);
+		}
+	}
+	if (!folderClicked) {
+		const offered = await c.eval<string[]>(
+			`[...document.querySelectorAll('[role=option]')].map(e => e.textContent.trim().slice(0, 60))`,
+			false,
+		);
+		throw new Error(
+			`folder ${name} not offered; options: ${JSON.stringify(offered)}`,
+		);
+	}
 	await delay(1500);
 	const want =
 		route === "claude" ? "Claude" : route === "scripted" ? "Sonnet" : "Luna";
@@ -283,8 +329,11 @@ async function newChat(c: Cdp, folderPath: string) {
 				`[...document.querySelectorAll('[data-local-source] [data-model-option]')].map(e => e.closest('[data-local-source]').getAttribute('data-local-source') + ' | ' + e.textContent.trim().slice(0, 60))`,
 				false,
 			);
+		// The Claude route is Claude Code on this computer (the owner's plan login), never the API-key provider.
 		await c.eval(
-			`(() => { const o = [...document.querySelectorAll('[data-model-option]')].find(e => /${want}/i.test(e.textContent)${route === "claude" ? " && /Sonnet|Haiku/i.test(e.textContent)" : ""}); if (o) o.click(); })()`,
+			route === "claude"
+				? `(() => { const o = [...document.querySelectorAll('[data-local-source^="claude-code"] [data-model-option]')].find(e => /Sonnet|Haiku/i.test(e.textContent)); if (o) o.click(); })()`
+				: `(() => { const o = [...document.querySelectorAll('[data-model-option]')].find(e => /${want}/i.test(e.textContent)); if (o) o.click(); })()`,
 			false,
 		);
 		await delay(2500);
@@ -391,6 +440,16 @@ async function diagnoseStall(c: Cdp) {
 	report.stall = {
 		visibility: await c.eval<string>("document.visibilityState", false),
 		before: (await lastAssistant(c)).slice(0, 120),
+		// Where the page is and which chats this computer holds: a page on another thread than the stored chat is a send/render fault, not a tool fault.
+		url: await c.eval<string>("location.href", false),
+		main: (
+			await c.eval<string>(`document.querySelector("main")?.innerText`, false)
+		)
+			?.replace(/\n+/g, " | ")
+			.slice(0, 300),
+		storedChats: await c.eval<string>(
+			`window.ytimesyDesktop.chats.list().then(r => JSON.stringify(r.chats.map(x => [x.id, x.state, x.itemsRev])))`,
+		),
 	};
 	try {
 		await c.send("Page.reload", {});
@@ -554,12 +613,13 @@ try {
 		};
 		const v = variants[variant] as (typeof variants)[string];
 		report.model = await newChat(c, folders[0] as string);
+		if (process.env.PICK_ONLY === "1") await finish(0);
 		report.sent = await sendText(c, v.prompt);
 		const t0 = Date.now();
 		report.answered = await waitFor(
 			c,
 			`[...document.querySelectorAll('[data-role=assistant]')].some(e => e.innerText.includes(${JSON.stringify(v.expect)})) && !document.querySelector('button[aria-label="Stop"]')`,
-			240_000,
+			Number(process.env.WAIT_MS ?? 240_000),
 		);
 		report.seconds = Math.round((Date.now() - t0) / 1000);
 		if (!report.answered) await diagnoseStall(c);
@@ -596,7 +656,7 @@ try {
 		const tA = Date.now();
 		await waitFor(c, `location.pathname.includes('/thread/')`, 20_000);
 		report.urlA = await c.eval<string>("location.pathname", false);
-		report.modelB = await newChat(c, folders[1] as string);
+		report.modelB = await newChat(c, folders[1] as string, false);
 		report.sentB = await sendText(
 			c,
 			prompt("/b", "tell me the marker text in the big heading, exactly."),
