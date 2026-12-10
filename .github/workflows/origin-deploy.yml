@@ -11,7 +11,9 @@ name: Deploy origin
 # failed its health check (the instance has already rolled itself back), and
 # then puts the shared pointer back on the previous release.
 #
-# Full deploys (Workers too) are the "Production deploy" workflow.
+# Only for changes the Workers do not depend on (the website, the app's pages,
+# server code the origin runs). A change to the edge or web Worker, their
+# bindings or the contracts between them needs the full "Production deploy".
 on:
   workflow_dispatch:
 concurrency:
@@ -47,9 +49,14 @@ jobs:
       - name: Publish the release
         id: publish
         run: |
-          # The build id the site and the origin report names this commit.
-          export YTIMESY_BUILD_ID="$(git rev-parse --short=12 HEAD)-o${GITHUB_RUN_NUMBER}"
-          echo "Build id: $YTIMESY_BUILD_ID"
+          # The app reloads whenever its page's build id differs from the one the
+          # real-time hub reports, and the hub runs on the edge Worker, which this
+          # workflow does not deploy. So the release keeps the edge's build id: a new
+          # one would put every open tab in a reload loop (2026-12-10).
+          edge=$(curl -fsS https://edge.ytimesy.com/health | jq -r .build)
+          test -n "$edge" && test "$edge" != "null"
+          export YTIMESY_BUILD_ID="$edge"
+          echo "Build id (the edge's): $YTIMESY_BUILD_ID"
           started=$(($(date +%s) * 1000))
           echo "started=$started" >> "$GITHUB_OUTPUT"
           node --import tsx scripts/publish-origin.ts --release-only | tee publish.log
