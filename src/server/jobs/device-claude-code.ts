@@ -686,6 +686,8 @@ async function runClaudeCodeTurn(
 	let result: { ok: boolean; text: string } | null = null;
 	let apiError = "";
 	let signedOut = false;
+	let contextTokens: number | null = null;
+	let contextWindow: number | null = null;
 	let stderr = "";
 	const spawnedAt = Date.now();
 	const startBound = options.startBoundMs ?? CLAUDE_CODE_START_BOUND_MS;
@@ -710,8 +712,34 @@ async function runClaudeCodeTurn(
 					tools.set(effect.event.id, effect.event.name);
 				items = applyApiProgress(items, turn.id, effect.event);
 				dirty = true;
+			} else if (effect.kind === "context") {
+				// The composer's context ring: how full the window is after this
+				// message (the window itself comes from the picked model).
+				contextTokens = effect.totalTokens;
+				items = applyApiProgress(items, turn.id, {
+					type: "context",
+					compacting: false,
+					context: {
+						last: { totalTokens: effect.totalTokens },
+						modelContextWindow: contextWindow,
+					},
+				});
+				dirty = true;
 			} else if (effect.kind === "result") {
 				debugStep("claude:result", { ok: effect.result.ok });
+				// The run's own window, when the CLI names it, sizes the ring.
+				if (effect.result.contextWindow && contextTokens !== null) {
+					contextWindow = effect.result.contextWindow;
+					items = applyApiProgress(items, turn.id, {
+						type: "context",
+						compacting: false,
+						context: {
+							last: { totalTokens: contextTokens },
+							modelContextWindow: contextWindow,
+						},
+					});
+					dirty = true;
+				}
 				result = { ok: effect.result.ok, text: effect.result.text };
 				if (effect.result.sessionId)
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);

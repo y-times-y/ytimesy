@@ -1,8 +1,4 @@
 import { createHash } from "node:crypto";
-import {
-	type HttpErrorDetail,
-	httpErrorDetail,
-} from "#/domain/http-error-detail";
 import type { AssistantModelMessage, LanguageModelUsage } from "ai";
 import {
 	asSchema,
@@ -52,6 +48,10 @@ import {
 	toolMetricCategory,
 } from "#/domain/harness-performance";
 import type { InstructionVariant } from "#/domain/harness-variant";
+import {
+	type HttpErrorDetail,
+	httpErrorDetail,
+} from "#/domain/http-error-detail";
 import {
 	IMAGE_VIEWING_TOOLS,
 	NO_IMAGE_INPUT_INSTRUCTIONS,
@@ -1428,8 +1428,10 @@ async function executeModelSteps(
 					? history
 					: undefined;
 				await recordUsage(step.usage);
+				// The reading counts without the window too (a model on this
+				// computer lists none): the composer sizes it against the picked
+				// model's window.
 				if (
-					runtime.contextWindow &&
 					step.usage.inputTokens !== undefined &&
 					step.usage.outputTokens !== undefined
 				) {
@@ -1440,7 +1442,7 @@ async function executeModelSteps(
 							last: {
 								totalTokens: step.usage.inputTokens + step.usage.outputTokens,
 							},
-							modelContextWindow: runtime.contextWindow,
+							modelContextWindow: runtime.contextWindow ?? null,
 						},
 					});
 				}

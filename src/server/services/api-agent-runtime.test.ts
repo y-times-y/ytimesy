@@ -515,6 +515,46 @@ it.each([
 	},
 );
 
+it("reports how full the window is even when the model's window is not known (a model on this computer), so the composer's ring has a reading", async () => {
+	const model = new MockLanguageModelV4({
+		doStream: async () =>
+			stream([
+				{ type: "stream-start", warnings: [] },
+				{ type: "text-start", id: "reply" },
+				{ type: "text-delta", id: "reply", delta: "Done" },
+				{ type: "text-end", id: "reply" },
+				finish,
+			]),
+	});
+	const events: ApiAgentEvent[] = [];
+	await runModelAgent(
+		{
+			userId: "alice",
+			modelId: "gpt-6.1-sol",
+			instructions: "Answer",
+			messages: [{ role: "user" as const, content: "hi" }],
+			tools: {},
+			signal: new AbortController().signal,
+			onEvent: async (event: ApiAgentEvent) => {
+				events.push(event);
+			},
+			onStep: async () => {},
+		},
+		{ model },
+	);
+	const reading = events.find(
+		(event) => event.type === "context" && event.context,
+	);
+	expect(reading).toMatchObject({
+		compacting: false,
+		context: { modelContextWindow: null },
+	});
+	expect(
+		(reading as { context: { last: { totalTokens: number } } }).context.last
+			.totalTokens,
+	).toBeGreaterThan(0);
+});
+
 it("durable one-step execution checkpoints a tool result without starting a second inference", async () => {
 	const inference = vi.fn(async () =>
 		stream([
