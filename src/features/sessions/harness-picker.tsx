@@ -493,7 +493,8 @@ export function HarnessPicker({
 							model={model}
 							speed={speed}
 							// The computer's runner takes the plan's Fast speed (a model that
-							// has none lists none, so no row shows) but no context choice: the
+							// has none shows "Standard only", so the row never disappears) but
+							// no context choice: the
 							// window is shown (when the catalog knows it), nothing is set.
 							onSpeedChange={onSpeedChange}
 							alternateContext={alternateContext}
