@@ -1,7 +1,20 @@
 # Deploying production from GitHub
 
-Production is deployed by one GitHub workflow, so no production secret has to
-live on a laptop or in a chat: **Actions > Production deploy > Run workflow**
+Two workflows, so no production secret has to live on a laptop or in a chat.
+Both run from **Actions > Run workflow** on `main` and wait for your approval
+(the `production` environment).
+
+- **Deploy origin** publishes main to the AWS origin, which serves the app and
+  the website. It needs only the AWS user below: no production env file, no
+  Cloudflare token, and it writes and deletes no origin setting. Use it for
+  anything that is not a Worker change (the website, the app's pages, server
+  code the origin runs).
+- **Production deploy** (below) deploys the Workers as well. It also needs
+  `PRODUCTION_ENV_FILE` and `CLOUDFLARE_DEPLOY_TOKEN` in the environment.
+
+## Production deploy (Workers and origin)
+
+**Actions > Production deploy > Run workflow**
 (branch `main`). It checks the release (a release that cannot start on the
 origin fails before anything is uploaded: `scripts/origin-boot-check.ts`),
 deploys the Workers, publishes the AWS origin, waits until the new build
@@ -27,6 +40,10 @@ secrets to that environment (not to the repository):
 
 Never print these values. `gh secret set` reads them from standard input.
 
+"Deploy origin" also needs two public values as environment **variables** (not
+secrets), the analytics project token and host the web build embeds:
+`VITE_POSTHOG_PROJECT_TOKEN` and `VITE_POSTHOG_HOST`.
+
 ### The AWS user
 
 Create an IAM user (for example `ytimesy-github-deploy`) with this policy, and
@@ -48,7 +65,12 @@ nothing else (account id in the ARN below):
       "Action": ["s3:PutObject", "s3:GetObject"],
       "Resource": "arn:aws:s3:::ytimesy-origin-releases/releases/*"
     },
-    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::ytimesy-origin-releases" }
+    { "Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::ytimesy-origin-releases" },
+    {
+      "Effect": "Allow",
+      "Action": ["logs:FilterLogEvents", "logs:DescribeLogStreams", "logs:GetLogEvents"],
+      "Resource": ["arn:aws:logs:us-east-1:ACCOUNT_ID:log-group:/ytimesy/origin", "arn:aws:logs:us-east-1:ACCOUNT_ID:log-group:/ytimesy/origin:*"]
+    }
   ]
 }
 ```

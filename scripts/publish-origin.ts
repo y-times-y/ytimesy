@@ -6,6 +6,7 @@
  *   node --import tsx scripts/publish-origin.ts --rollback   # point back at the previous release
  *   node --import tsx scripts/publish-origin.ts --prune      # also delete settings the env file does not name (kept by default)
  *   node --import tsx scripts/publish-origin.ts --dry-run    # build and list what would be written; no AWS call
+ *   node --import tsx scripts/publish-origin.ts --release-only  # build, check, upload and move the pointer; writes and deletes no setting (needs only AWS access)
  *
  * Needs the AWS CLI and AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (the keys
  * scripts/infra.ts uses), the stack from `infra.ts deploy aws-origin`, and
@@ -140,19 +141,28 @@ try {
 	}
 
 	const envOnly = flag("--env-only");
-	const environment = originEnvironment({
-		productionEnvFile: process.env.PRODUCTION_ENV_FILE ?? "",
-		supabaseCaCertificate: process.env.SUPABASE_CA_CERT,
-		processEnv: process.env,
-		// The deploy hands over the web Worker's computed runtime (never written to a file).
-		...(process.env.YTIMESY_ORIGIN_RUNTIME_JSON
-			? {
-					runtime: JSON.parse(
-						process.env.YTIMESY_ORIGIN_RUNTIME_JSON,
-					) as Record<string, string>,
-				}
-			: {}),
-	});
+	// A release alone: every setting stays exactly as it is, so no production
+	// env file is needed (the GitHub "Deploy origin" workflow uses this).
+	const releaseOnly = flag("--release-only");
+	if (releaseOnly && (envOnly || prune))
+		throw new Error(
+			"--release-only cannot be combined with --env-only or --prune.",
+		);
+	const environment = releaseOnly
+		? { variables: new Map<string, string>(), problems: [] as string[] }
+		: originEnvironment({
+				productionEnvFile: process.env.PRODUCTION_ENV_FILE ?? "",
+				supabaseCaCertificate: process.env.SUPABASE_CA_CERT,
+				processEnv: process.env,
+				// The deploy hands over the web Worker's computed runtime (never written to a file).
+				...(process.env.YTIMESY_ORIGIN_RUNTIME_JSON
+					? {
+							runtime: JSON.parse(
+								process.env.YTIMESY_ORIGIN_RUNTIME_JSON,
+							) as Record<string, string>,
+						}
+					: {}),
+			});
 	if (environment.problems.length)
 		throw new Error(
 			`The origin settings are not ready:\n- ${environment.problems.join("\n- ")}`,
@@ -185,26 +195,30 @@ try {
 			value,
 			"SecureString",
 		);
-	const existing = aws(
-		[
-			"ssm",
-			"get-parameters-by-path",
-			"--path",
-			ORIGIN_PARAMETERS.envPrefix,
-			"--recursive",
-			"--query",
-			"Parameters[].Name",
-			"--output",
-			"json",
-		],
-		{ allowFailure: true },
-	);
+	const existing = releaseOnly
+		? ""
+		: aws(
+				[
+					"ssm",
+					"get-parameters-by-path",
+					"--path",
+					ORIGIN_PARAMETERS.envPrefix,
+					"--recursive",
+					"--query",
+					"Parameters[].Name",
+					"--output",
+					"json",
+				],
+				{ allowFailure: true },
+			);
 	const stale = staleParameters(
 		existing ? (JSON.parse(existing) as string[]) : [],
 		environment.variables,
 		ORIGIN_PARAMETERS.envPrefix,
 	);
-	if (stale.length > 0 && !prune)
+	if (releaseOnly) {
+		// Settings were not touched: nothing to keep and nothing to delete.
+	} else if (stale.length > 0 && !prune)
 		console.warn(
 			`Kept ${stale.length} origin setting(s) the env file does not name (pass --prune to delete): ${stale.map((n) => n.slice(ORIGIN_PARAMETERS.envPrefix.length)).join(", ")}`,
 		);
