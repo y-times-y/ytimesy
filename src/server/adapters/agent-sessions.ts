@@ -106,6 +106,11 @@ export async function reusableEmptyChat(
 	projectId: string,
 	harness: AgentProviderId,
 	claimTitle?: string,
+	/**
+	 * Chats the person's computer holds (its content never reaches the server,
+	 * so their rows stay empty): never handed out as a new chat.
+	 */
+	avoidSessionIds: readonly string[] = [],
 ): Promise<AgentSessionRecord | null> {
 	const result = await database().query(
 		`/* reusableEmptyChat */ update agent_session set harness=$3,title=coalesce($4,title),updated_at=now()
@@ -114,6 +119,7 @@ export async function reusableEmptyChat(
 			select s.id from agent_session s
 			where s.user_id=$1 and s.project_id=$2 and s.parent_session_id is null
 				and s.title='New session' and s.turn_status <> 'running'
+				and not (s.id::text = any($5::text[]))
 				and s.provider_ref is null
 				and not exists(select 1 from agent_session_item e where e.session_id=s.id)
 				and not exists (select 1 from api_turn t where t.session_id=s.id)
@@ -123,7 +129,7 @@ export async function reusableEmptyChat(
 			order by s.updated_at desc limit 1
 		 )
 		 returning ${SESSION_COLUMNS.replace(",items,", ",'[]'::jsonb as items,")}`,
-		[userId, projectId, harness, claimTitle ?? null],
+		[userId, projectId, harness, claimTitle ?? null, [...avoidSessionIds]],
 	);
 	if (result.rows[0]) noteSessionsChanged(userId, projectId);
 	return result.rows[0] ? toSession(result.rows[0]) : null;

@@ -49,6 +49,12 @@ export type UserMessageItem = {
 	 * it yet after a while; shown with a subtle "Sending…" until one does.
 	 */
 	readonly sending?: true;
+	/**
+	 * Client only: still held by no server view after SEND_STALLED_AFTER_MS. The
+	 * page says so plainly instead of showing "Sending…" for minutes; the message
+	 * stays shown and a send of the same text again is the retry.
+	 */
+	readonly sendStalled?: true;
 	/** Sent while a turn ran; it waits in this chat until Send or the turn's end. */
 	readonly queued?: true;
 	/** Send was pressed; the next model step takes it. Only set on a waiting message. */
@@ -804,6 +810,8 @@ export type SendRecord = {
 
 /** An unconfirmed send shows a subtle "Sending…" after this long (the send confirmer reads again: send-confirmer.ts). */
 export const SENDING_AFTER_MS = 2_000;
+/** An unconfirmed send is reported as not started after this long (a start takes seconds). */
+export const SEND_STALLED_AFTER_MS = 30_000;
 /** A send no view ever held is shown this long (the person's own words are never dropped quietly). */
 export const UNCONFIRMED_SEND_GRACE_MS = 5 * 60_000;
 /** A confirmed send is still protected from a stale view this long. */
@@ -894,7 +902,9 @@ export function itemsKeepingSends(
 		if (!shown || shown.kind !== "userMessage") continue;
 		const item: SessionItem =
 			send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
-				? { ...shown, sending: true }
+				? now - send.sentAt >= SEND_STALLED_AFTER_MS
+					? { ...shown, sending: true, sendStalled: true }
+					: { ...shown, sending: true }
 				: shown;
 		// Before any send made after this one that the view already holds.
 		const later = new Set(live.slice(index + 1).map((other) => other.id));

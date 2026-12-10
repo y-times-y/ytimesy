@@ -268,6 +268,8 @@ export async function openAgentSession(input: {
 	/** Opened to send this message: the chat is claimed for it in the same step. */
 	readonly firstMessage?: string;
 	readonly machineSize?: MachineSizeId;
+	/** Chats a computer holds: their empty server rows are not reopened as a new chat. */
+	readonly avoidSessionIds?: readonly string[];
 }) {
 	const claimTitle =
 		input.firstMessage === undefined
@@ -279,6 +281,7 @@ export async function openAgentSession(input: {
 			input.projectId,
 			input.harness,
 			claimTitle,
+			input.avoidSessionIds,
 		);
 		if (empty) {
 			if (input.machineSize)
