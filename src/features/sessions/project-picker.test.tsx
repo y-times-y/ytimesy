@@ -71,9 +71,10 @@ it("is search, one list of projects, and New project: nothing else", () => {
 		"Add from GitHub",
 	])
 		expect(html).not.toContain(gone);
-	// Every row is a folder; the trigger too.
-	expect(html).not.toContain("lucide-git-branch");
-	expect(html.match(/lucide-folder/g)?.length).toBeGreaterThanOrEqual(3);
+	// A repository (cloud) row has the branch icon, a folder on this computer the
+	// folder icon, so the two are never mistaken for each other; the trigger is a folder.
+	expect(html.match(/lucide-git-branch/g)?.length).toBe(1);
+	expect(html.match(/lucide-folder/g)?.length).toBe(2);
 });
 
 it("marks the selected project and names the trigger after it", () => {
@@ -102,11 +103,17 @@ it("says Choose project with projects and none selected, Add repository with non
 	expect(none).toContain("data-empty");
 });
 
-it("a row shows a folder icon, the name and the owner as small text", () => {
+it("a repository row shows the branch icon, a folder row the folder icon, with the name and owner as small text", () => {
 	const html = render(
 		<ProjectRow name="api" owner="acme" selected={false} onChoose={() => {}} />,
 	);
-	expect(html).toContain("lucide-folder");
+	expect(html).toContain("lucide-git-branch");
+	expect(html).not.toContain("lucide-folder");
+	expect(
+		render(
+			<ProjectRow name="notes" local selected={false} onChoose={() => {}} />,
+		),
+	).toContain("lucide-folder");
 	expect(html).toContain("<strong>api</strong>");
 	expect(html).toContain("<small>acme</small>");
 	expect(html).toContain('role="option"');

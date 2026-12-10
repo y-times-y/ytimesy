@@ -1,4 +1,4 @@
-import { ChevronDown, Folder, Plus, Search } from "lucide-react";
+import { ChevronDown, Folder, GitBranch, Plus, Search } from "lucide-react";
 import { useId, useMemo, useRef, useState } from "react";
 import {
 	Popover,
@@ -159,6 +159,7 @@ export function ProjectPicker({
 									id={`${listId}-${index}`}
 									name={row.name}
 									owner={row.owner}
+									local={Boolean(row.project.localFolderId)}
 									selected={row.selected}
 									active={index === active}
 									onChoose={() => choose(row.project.id)}
@@ -187,11 +188,16 @@ export function ProjectPicker({
 	);
 }
 
-/** One project: a folder icon and its name, the owner small beside it for a repository. */
+/**
+ * One project: its name, the owner small beside it for a repository. A
+ * repository (kept in the cloud) has the branch icon, a folder on this
+ * computer the folder icon, so the two read differently.
+ */
 export function ProjectRow({
 	id,
 	name,
 	owner,
+	local = false,
 	selected,
 	active = false,
 	onChoose,
@@ -200,6 +206,8 @@ export function ProjectRow({
 	id?: string;
 	name: string;
 	owner?: string;
+	/** A folder on this computer (not a repository). */
+	local?: boolean;
 	selected: boolean;
 	active?: boolean;
 	onChoose: () => void;
@@ -219,7 +227,11 @@ export function ProjectRow({
 			onMouseMove={onHover}
 			title={owner ? `${owner}/${name}` : name}
 		>
-			<Folder size={16} aria-hidden="true" />
+			{local ? (
+				<Folder size={16} aria-hidden="true" />
+			) : (
+				<GitBranch size={16} aria-hidden="true" />
+			)}
 			<span className="project-picker-name">
 				<strong>{name}</strong>
 				{owner ? <small>{owner}</small> : null}
