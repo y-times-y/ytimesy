@@ -3534,7 +3534,27 @@ export function WorkspaceHome({
 		});
 	}
 
+	const leftUsedChats = useRef(new Set<string>());
+	/**
+	 * Chats this computer holds. Their server rows stay empty (the content never
+	 * reaches the server), so the server must not reopen one as a new chat.
+	 */
+	async function heldLocalChatIds(): Promise<string[]> {
+		// Chats the page left with a message in them count too: the computer's list
+		// may not hold a chat sent a moment ago yet.
+		const ids = new Set(leftUsedChats.current);
+		try {
+			const list = await desktopBridge()?.chats?.list();
+			if (list?.available) for (const chat of list.chats) ids.add(chat.id);
+		} catch {
+			// the page's own record still applies
+		}
+		return [...ids];
+	}
+
 	function startNewChat(projectId?: string) {
+		if (session.agentSessionId && session.items.length > 0)
+			leftUsedChats.current.add(session.agentSessionId);
 		closeFullPages();
 		const targetProjectId = projectId ?? selectedProject?.id;
 		if (!targetProjectId) {
@@ -3574,9 +3594,15 @@ export function WorkspaceHome({
 		// store holds it from the first message (local-only mode).
 		(isLocalProjectId(targetProjectId)
 			? Promise.resolve({ id: crypto.randomUUID(), listedModelId: "" })
-			: startSession({
-					data: { projectId: targetProjectId, harnessId: newChatHarnessId },
-				})
+			: heldLocalChatIds().then((avoidSessionIds) =>
+					startSession({
+						data: {
+							projectId: targetProjectId,
+							harnessId: newChatHarnessId,
+							avoidSessionIds,
+						},
+					}),
+				)
 		)
 			.then((created) => {
 				if (epoch !== sessionEpoch.current) {

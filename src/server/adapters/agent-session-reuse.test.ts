@@ -158,3 +158,28 @@ it("finds the chat a new chat's first send landed in by its message id", async (
 	expect(await chatHoldingSend("alice", randomUUID(), message)).toBeNull();
 	expect(await chatHoldingSend("alice", project, randomUUID())).toBeNull();
 });
+
+it("does not hand out an empty row whose chat lives on a computer", async () => {
+	// A chat that stays on a computer leaves the server row empty and titled
+	// 'New session'; New chat must not reopen it (it would continue that chat).
+	const onComputer = await chat({});
+	const fresh = await chat({});
+	await db.query(
+		"update agent_session set updated_at=now() + interval '1 minute' where id=$1",
+		[onComputer],
+	);
+	const reopened = await reusableEmptyChat(
+		"alice",
+		project,
+		"codex",
+		undefined,
+		[onComputer],
+	);
+	expect(reopened?.id).toBe(fresh);
+	expect(
+		await reusableEmptyChat("alice", project, "codex", undefined, [
+			onComputer,
+			fresh,
+		]),
+	).toBeNull();
+});
