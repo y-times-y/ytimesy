@@ -1,8 +1,5 @@
 import { expect, it } from "vitest";
-import type {
-	LocalChatListEntry,
-	LocalProjectEntry,
-} from "./local-chat-reads";
+import type { LocalChatListEntry, LocalProjectEntry } from "./local-chat-reads";
 import { withLocalChats } from "./local-chat-reads";
 import { localProjectToProject } from "./local-projects";
 import { recentY2Chats } from "./sidebar-chats";

@@ -6,10 +6,10 @@ import {
 	isEdgeOutage,
 	isTransientInfrastructureFailure,
 	MAX_TRANSIENT_ATTEMPTS,
+	ownHoldMessage,
 	shouldRetryStep,
 	stepRetryDelayMs,
 	TRANSIENT_RETRY_WINDOW_MS,
-	ownHoldMessage,
 } from "./turn-interruption";
 
 describe("machine start trouble is absorbed", () => {

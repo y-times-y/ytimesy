@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import {
 	isLoadUserId,
-	loadFreestyleRefusal,
 	isTestAccountId,
 	isTestAddress,
+	loadFreestyleRefusal,
 	loadUserEmail,
 	loadUserId,
 	normalizeCaller,

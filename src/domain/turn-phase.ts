@@ -11,7 +11,5 @@ export type TurnPhase = z.infer<typeof turnPhaseSchema>;
 
 /** The first line of a turn, before any reply. */
 export function startingTurnLabel(phase: TurnPhase | undefined): string {
-	return phase === "workspace"
-		? "Preparing your workspace…"
-		: "Working on it…";
+	return phase === "workspace" ? "Preparing your workspace…" : "Working on it…";
 }

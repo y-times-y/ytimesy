@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	approvalError,
+	MOVE_ASK_NO_REPOSITORY_TEXT,
 	MOVE_ASK_TEXT,
 	MOVE_ASKED_TOAST,
 	MOVE_KEYS_LINE,
@@ -194,6 +195,16 @@ describe("the Cloud option on a chat on this computer", () => {
 		expect(MOVE_ASK_TEXT).toMatch(/plan/i);
 		expect(MOVE_ASK_TEXT).toMatch(/nothing/i);
 		expect(MOVE_ASK_TEXT.length).toBeLessThan(200);
+	});
+	it("for a folder with no repository, asks the agent to set up git and propose a new private repository, plan first", () => {
+		expect(MOVE_ASK_NO_REPOSITORY_TEXT).toMatch(/move this chat to the cloud/i);
+		expect(MOVE_ASK_NO_REPOSITORY_TEXT).toMatch(/no GitHub repository/i);
+		expect(MOVE_ASK_NO_REPOSITORY_TEXT).toMatch(/git/i);
+		expect(MOVE_ASK_NO_REPOSITORY_TEXT).toMatch(/new private repository/i);
+		expect(MOVE_ASK_NO_REPOSITORY_TEXT).toMatch(/plan/i);
+		expect(MOVE_ASK_NO_REPOSITORY_TEXT).toMatch(
+			/nothing is sent until I say yes/i,
+		);
 	});
 	it("tells the person in one short line what happens next", () => {
 		expect(MOVE_ASKED_TOAST).toMatch(/plan/i);

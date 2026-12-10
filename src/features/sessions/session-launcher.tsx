@@ -114,6 +114,7 @@ import {
 } from "#/domain/message-attachment";
 import { FAILOVER_CONTINUE_TEXT } from "#/domain/model-failover";
 import {
+	MOVE_ASK_NO_REPOSITORY_TEXT,
 	MOVE_ASK_TEXT,
 	moveCallMovedTheChat,
 	movedToCloudToast,
@@ -123,7 +124,7 @@ import {
 	isPastedText,
 	nextPastedTextNumber,
 } from "#/domain/pasted-text";
-import type { Project } from "#/domain/projects";
+import { type Project, projectRepositoryName } from "#/domain/projects";
 import { keepsRetiredChatModel } from "#/domain/retired-model";
 import { secretsAnsweredText } from "#/domain/secret-request";
 import {
@@ -2356,7 +2357,7 @@ export function SessionLauncher({
 								: []
 						}
 						local={here}
-						repository={selectedProject?.fullName ?? null}
+						repository={projectRepositoryName(selectedProject)}
 						busy={busy || turnStatus === "running"}
 						cloudBranch={session.selectedBranch ?? null}
 						// After a move to a computer the composer holds that computer's
@@ -2377,7 +2378,13 @@ export function SessionLauncher({
 						}}
 						// The Cloud option asks the agent to plan the move; the person's
 						// yes and the computer's confirmation come before anything moves.
-						onAskAgentToMove={() => sendText(MOVE_ASK_TEXT)}
+						onAskAgentToMove={() =>
+							sendText(
+								projectRepositoryName(selectedProject)
+									? MOVE_ASK_TEXT
+									: MOVE_ASK_NO_REPOSITORY_TEXT,
+							)
+						}
 					/>
 				) : null}
 				<div className="composer-shell">

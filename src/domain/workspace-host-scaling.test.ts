@@ -1,16 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { WORKSPACE_OVERFLOW } from "./workspace-placement";
 import {
 	type BurstInput,
 	burstWanted,
 	decideBurstScaleOut,
 	decideHostScaling,
-	hostScalingConfig,
 	HOST_SCALING,
+	hostScalingConfig,
 	hostUpElsewhere,
 	nextLowSince,
 	type ScalingInput,
 } from "./workspace-host-scaling";
+import { WORKSPACE_OVERFLOW } from "./workspace-placement";
 
 const NOW = Date.UTC(2026, 11, 4, 12, 0, 0);
 const MIN = 60_000;
