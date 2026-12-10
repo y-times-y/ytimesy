@@ -30,59 +30,19 @@ const switches = (html: string) =>
 
 afterEach(() => resetLocalFirstActive());
 
-it("leads with the local section, then the cloud section, one Continue, every switch off", () => {
+it("is only the cloud question, with Cancel: usage and crash reports have no card", () => {
 	const html = renderToStaticMarkup(
-		<DesktopPrivacyCard
-			variant="onboarding"
-			telemetry
-			cloud
-			onContinue={vi.fn()}
-		/>,
-	);
-	const plain = text(html);
-	expect(plain.indexOf(LOCAL_PRIVACY_TITLE)).toBeGreaterThan(-1);
-	expect(plain.indexOf("Share usage and crash reports")).toBeGreaterThan(
-		plain.indexOf(LOCAL_PRIVACY_TITLE),
-	);
-	expect(plain.indexOf("If you use cloud agents")).toBeGreaterThan(
-		plain.indexOf("Share usage and crash reports"),
-	);
-	expect(plain).toContain(CLOUD_SWITCH_LABEL);
-	expect(switches(html)).toEqual(["false", "false"]);
-	expect(html.match(/>Continue</g)).toHaveLength(1);
-	expect(plain).not.toContain("Cancel");
-});
-
-it("never talks about cloud chats or training when only usage is asked", () => {
-	const html = renderToStaticMarkup(
-		<DesktopPrivacyCard
-			variant="onboarding"
-			telemetry
-			cloud={false}
-			onContinue={vi.fn()}
-		/>,
-	);
-	expect(text(html)).not.toMatch(/cloud|train/i);
-	expect(switches(html)).toEqual(["false"]);
-});
-
-it("is the cloud part only, with Cancel, as the fallback dialog", () => {
-	const html = renderToStaticMarkup(
-		<DesktopPrivacyCard
-			variant="dialog"
-			telemetry={false}
-			cloud
-			onContinue={vi.fn()}
-			onCancel={vi.fn()}
-		/>,
+		<DesktopPrivacyCard onContinue={vi.fn()} onCancel={vi.fn()} />,
 	);
 	const plain = text(html);
 	expect(plain).toContain(CLOUD_DIALOG_TITLE);
+	expect(plain).toContain(CLOUD_SWITCH_LABEL);
 	expect(plain).toContain("saved in your account");
 	expect(plain).toContain("Cancel");
 	expect(plain).not.toContain(LOCAL_PRIVACY_TITLE);
-	expect(plain).not.toContain("usage and crash");
+	expect(plain).not.toMatch(/usage and crash/i);
 	expect(switches(html)).toEqual(["false"]);
+	expect(html.match(/>Continue</g)).toHaveLength(1);
 });
 
 it("makes the strong local claim only in the local-only mode, and says what the server keeps otherwise", () => {
@@ -101,16 +61,10 @@ it("makes the strong local claim only in the local-only mode, and says what the 
 	expect(off).toContain("saved in your account");
 	expect(off).toContain("straight from this computer to the provider");
 	// Unknown (the app has not said yet) shows the non-active wording.
-	const html = renderToStaticMarkup(
-		<DesktopPrivacyCard
-			variant="onboarding"
-			telemetry
-			cloud={false}
-			onContinue={vi.fn()}
-		/>,
+	expect(localPrivacyLines(false).join(" ")).toContain("saved in your account");
+	expect(localPrivacyLines(false).join(" ")).not.toContain(
+		"never on ytimesy's servers",
 	);
-	expect(text(html)).toContain("saved in your account");
-	expect(text(html)).not.toContain("never on ytimesy's servers");
 });
 
 it("never claims the server does not see messages sent from another device", () => {

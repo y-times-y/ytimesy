@@ -2,14 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import "./training-consent-prompt.css";
 import { X } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
-import {
-	useInDesktopApp,
-	useUsageChoicePending,
-} from "../analytics/usage-choice";
+import { useInDesktopApp } from "../analytics/usage-choice";
 import { useTrainingChoiceDefault } from "../app/privacy-region";
 import { authClient } from "../auth/client";
 import { useLegalPromptPending } from "../auth/legal-acceptance-prompt";
@@ -127,24 +124,13 @@ export function TrainingConsentPrompt({
 			queryClient.setQueryData(PROMPT_KEY(userId), { due: false }),
 	});
 	const save = useTrainingChoiceSave(userId);
-	// The desktop app has its own single card (desktop-privacy-prompts.tsx):
-	// usage and crash reports on this computer, then the cloud choice.
+	// The desktop app shows no privacy card: usage and crash reports are on by
+	// default (turned off in Settings > Privacy), and the cloud question is
+	// asked before a first cloud send (desktop-privacy-prompts.tsx).
 	const desktop = useInDesktopApp();
-	const telemetryPending = useUsageChoicePending();
 	const trainingDue = prompt.data?.due === true;
 	if (!userId || legalPending || hold || prompt.isPending) return null;
-	if (desktop) {
-		if (!trainingDue && !telemetryPending) return null;
-		return (
-			<Suspense fallback={null}>
-				<DesktopPrivacyPrompt
-					userId={userId}
-					telemetry={telemetryPending}
-					cloud={trainingDue}
-				/>
-			</Suspense>
-		);
-	}
+	if (desktop) return null;
 	if (!trainingDue) return null;
 	return (
 		<TrainingConsentCard
@@ -155,12 +141,6 @@ export function TrainingConsentPrompt({
 		/>
 	);
 }
-
-const DesktopPrivacyPrompt = lazy(() =>
-	import("./desktop-privacy-prompts").then((module) => ({
-		default: module.DesktopPrivacyPrompt,
-	})),
-);
 
 export function TrainingConsentCard(props: {
 	readonly pending?: boolean;

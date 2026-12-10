@@ -3,6 +3,7 @@ import { useConsentTier } from "#/features/app/privacy-region";
 import { SettingsSwitch } from "#/features/workspace/settings-switch";
 import { setReplayChoice } from "./client";
 import type { ConsentTier } from "./consent-tier";
+import { desktopUsageSettingMeta } from "./default-usage-choice";
 import type { ReplayBrowserBlock, ReplayChoice } from "./replay-choice";
 import { USAGE_CHOICE_DETAILS, useInDesktopApp } from "./usage-choice";
 import { useReplayChoice } from "./use-replay-choice";
@@ -43,7 +44,8 @@ export function replaySwitchOn(tier: ConsentTier, choice: ReplayChoice | null) {
  */
 export function ReplayChoiceSetting({ id = "replay-choice" }: { id?: string }) {
 	const regionTier = useConsentTier();
-	// The app is opt-in everywhere: one plain switch, off until turned on.
+	// The app: one plain switch, on by default (off until turned on where the
+	// law asks first).
 	const desktop = useInDesktopApp();
 	const tier = desktop ? "analytics" : regionTier;
 	const state = useReplayChoice();
@@ -53,7 +55,7 @@ export function ReplayChoiceSetting({ id = "replay-choice" }: { id?: string }) {
 	const copy = desktop
 		? {
 				title: "Share usage and crash reports",
-				meta: "Off until you turn it on.",
+				meta: desktopUsageSettingMeta(regionTier),
 			}
 		: replaySettingCopy(tier);
 	return (
