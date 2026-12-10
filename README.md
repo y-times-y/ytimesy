@@ -9,10 +9,11 @@
 
 ### AI Software Engineer in the Cloud
 
+<a href="https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a>
+
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
-[![Download for Mac](https://img.shields.io/badge/Download-for%20Mac-black?logo=apple&logoColor=white)](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg)
 
 [**Website**](https://ytimesy.com) · [**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
