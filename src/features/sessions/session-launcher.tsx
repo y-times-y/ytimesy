@@ -1518,7 +1518,12 @@ export function SessionLauncher({
 	// The desktop app opens a new chat on this computer when it has a model.
 	const defaultLocalModelId = defaultLocalModel({
 		desktop: desktopBridge() !== null,
-		newChat,
+		// A new chat, or a chat that runs on this computer (a computer's Super
+		// agent included) with no model chosen yet: it opens on a ready model
+		// instead of asking the person to set one up.
+		newChat:
+			newChat ||
+			(!modelId && (ySquaredKind === "computer" || modelPlaces.chatIsLocal)),
 		explicitCloud: explicitWhere.current,
 		localModelChosen,
 		target: target ?? null,

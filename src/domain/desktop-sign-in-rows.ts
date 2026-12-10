@@ -16,6 +16,11 @@ export const CLAUDE_SIGN_IN_LABEL = "Claude Code: sign in";
 export const CLAUDE_SIGN_IN_HINT =
 	"Run claude in Terminal and sign in, then Check again.";
 
+/** This computer has a working login or key (Claude Code signed in, ChatGPT, Grok, or a key): it has models to choose from. */
+export function computerHasModels(state: LocalChatsState | null) {
+	return ((state?.providers as readonly string[] | undefined)?.length ?? 0) > 0;
+}
+
 /** Claude Code is installed here but signed out. */
 export function claudeCodeSignedOut(state: LocalChatsState | null) {
 	return Boolean(state?.claudeCode) && state?.claudeCodeAuth === "signed-out";
@@ -57,12 +62,15 @@ export function desktopSignInRows(
 			action: "Sign in",
 			does: "settings",
 		});
-	rows.push({
-		id: "key",
-		label: "API key",
-		hint: "OpenAI, Anthropic, Google, xAI or OpenRouter.",
-		action: "Add a key",
-		does: "settings",
-	});
+	// A key is offered only when nothing else works here: a computer with a
+	// working login or key has its models, and the person just has to pick one.
+	if (!computerHasModels(state))
+		rows.push({
+			id: "key",
+			label: "API key",
+			hint: "OpenAI, Anthropic, Google, xAI or OpenRouter.",
+			action: "Add a key",
+			does: "settings",
+		});
 	return rows;
 }

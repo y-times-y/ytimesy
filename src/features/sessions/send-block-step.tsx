@@ -35,6 +35,7 @@ export function SendBlockStep({
 			kind={block.kind}
 			onComputer={onComputer}
 			onUseCloud={onUseCloud}
+			onChooseModel={onFix ? () => onFix(block) : undefined}
 		/>
 	);
 }
@@ -43,10 +44,12 @@ function MissingStep({
 	kind,
 	onComputer,
 	onUseCloud,
+	onChooseModel,
 }: {
 	kind: "no_model" | "github";
 	onComputer: boolean;
 	onUseCloud?: () => void;
+	onChooseModel?: () => void;
 }) {
 	const desktop = useInDesktopApp();
 	const session = authClient.useSession();
@@ -91,7 +94,7 @@ function MissingStep({
 			) : desktop && onComputer ? (
 				// A chat on this computer: what this computer can do, nothing about the cloud.
 				<>
-					<DesktopSignInRows />
+					<DesktopSignInRows onChooseModel={onChooseModel} />
 					{onUseCloud ? (
 						<p className="flex justify-end text-muted-foreground">
 							<button
