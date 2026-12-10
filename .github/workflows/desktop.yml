@@ -157,6 +157,13 @@ jobs:
           WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
           # Without a certificate: an unsigned build, not a search of the keychain.
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_LINK != '' }}
+      # electron-builder wrote no latest-mac.yml in the CI build of 0.2.0-beta.1
+      # (the draft release then had nothing to point at). This writes it from the
+      # zip and the DMG when it is missing, in electron-builder's own format, and
+      # never replaces one it wrote.
+      - name: Update feed file (when electron-builder wrote none)
+        if: runner.os == 'macOS'
+        run: node scripts/desktop-update-info.mjs packages/desktop/release
       # The same smoke test against the packaged app electron-builder just made
       # (asar, unpacked node-pty, fuses): each OS runs the app it ships.
       - name: Smoke test (packaged app)
