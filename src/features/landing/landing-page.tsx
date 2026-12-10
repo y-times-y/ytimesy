@@ -5,6 +5,7 @@ import {
 	Camera,
 	Check,
 	CornerDownRight,
+	Download,
 	Terminal,
 	X,
 } from "lucide-react";
@@ -21,6 +22,7 @@ import { GrokMark } from "#/features/sessions/grok-mark";
 import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
+import { DESKTOP_MAC_DMG_URL } from "./desktop-download";
 import { DiscordMark } from "./discord-mark";
 import { DEMO_AGENTS as SHOT_HELPERS } from "./landing-demo";
 import {
@@ -82,6 +84,9 @@ export function LandingHeader({ signedIn = false }: { signedIn?: boolean }) {
 						<DiscordMark size={18} />
 						<span>Discord</span>
 					</a>
+					<Link className="landing-download-link" to="/download">
+						Download
+					</Link>
 					{signedIn ? (
 						<a className="landing-button" href="/">
 							Open ytimesy
@@ -140,10 +145,22 @@ export function LandingPage() {
 			<main>
 				<section className="landing-hero" aria-labelledby="landing-title">
 					<h1 id="landing-title">AI Software Engineer in the Cloud</h1>
-					<SignUp
-						className="landing-button landing-button-large"
-						label="Start building"
-					/>
+					<div className="landing-actions">
+						<SignUp
+							className="landing-button landing-button-large"
+							label="Start building"
+						/>
+						<Link
+							className="landing-button landing-button-large landing-button-ghost"
+							to="/download"
+						>
+							<Download size={16} aria-hidden="true" />
+							Download for Mac
+						</Link>
+					</div>
+					<a className="landing-direct-link" href={DESKTOP_MAC_DMG_URL}>
+						Direct .dmg from GitHub
+					</a>
 					<div className="landing-shot-frame">
 						<AppPreview />
 					</div>
@@ -171,7 +188,7 @@ export function LandingPage() {
  * data by `pnpm previews` (preview/preview-demo.tsx). Plain markup with no
  * app script on this page; inert, so none of it takes focus or clicks.
  */
-function AppPreview() {
+export function AppPreview() {
 	return (
 		<div
 			className="landing-preview"
