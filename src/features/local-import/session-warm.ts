@@ -38,6 +38,8 @@ export function warmSessionDialogWhenIdle(
 	let cancelled = false;
 	const run = async () => {
 		if (cancelled) return;
+		// The code is a small file: always fetched. The read of the machine waits for the rules below.
+		preloadSessionDialogCode();
 		let charging: boolean | null = null;
 		try {
 			const battery = await (

@@ -303,13 +303,16 @@ try {
 		workersStarted: startup.workers.map((w: any) => w[1]),
 	};
 	// The first look at the composer: the setup modal (if offered) is skipped once, so it never covers the chip later.
-	await c.send("Page.navigate", { url: `${stack.origin}/` });
-	await waitFor(c, `document.querySelector('textarea')`, 40_000);
-	await delay(4000);
-	await c.key("O", { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
-	if (await waitFor(c, `document.querySelector('.sic-modal')`, 15_000)) {
-		await c.key("Escape", { key: "Escape", code: "Escape", vk: 27 });
-		await delay(500);
+	// (The freeze mode skips nothing: the setup modal must not be there after a choice.)
+	if (mode !== "freeze") {
+		await c.send("Page.navigate", { url: `${stack.origin}/` });
+		await waitFor(c, `document.querySelector('textarea')`, 40_000);
+		await delay(4000);
+		await c.key("O", { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+		if (await waitFor(c, `document.querySelector('.sic-modal')`, 15_000)) {
+			await c.key("Escape", { key: "Escape", code: "Escape", vk: 27 });
+			await delay(500);
+		}
 	}
 	// Idle: CPU of the whole tree, in 2 s windows (a sync tick, a scan or a leak shows as a peak).
 	const idleMs = mode === "all" || mode === "idle" ? 130_000 : 10_000;
@@ -327,6 +330,8 @@ try {
 		seconds: idleMs / 1000,
 		treeCpuS: round(lastCpu - cpuStart),
 		peakTreeCpuPct: round(Math.max(...peaks) * 100),
+		peakAfter40sPct: round(Math.max(0, ...peaks.slice(20)) * 100),
+		treeCpuAfter40sS: round(peaks.slice(20).reduce((a, b) => a + b * 2, 0)),
 		mainCpuMs: Math.round(idle.cpuMs),
 		loopMaxMs: round(idle.loopMaxMs),
 		workersStarted: idle.workers.map((w: any) => w[1]),
@@ -450,6 +455,8 @@ try {
 		);
 		if (!seen.options.some((o: string) => o.includes("Continue a session")))
 			throw new Error(`no Continue a session option: ${JSON.stringify(seen)}`);
+		// A person takes a moment between opening the menu and choosing.
+		await delay(400);
 		await realClick(c, "[role=option]", "Continue a session");
 		const t0 = await c.eval<number>(`__perf.click`, false);
 		return t0;
@@ -478,7 +485,7 @@ try {
 		await waitFor(c, `!document.querySelector('.agent-session-dialog')`, 5000);
 	};
 
-	if (mode === "all" || mode === "open") {
+	if (mode === "all" || mode === "open" || mode === "cold") {
 		await mainProbe.eval(MAIN_READ);
 		const bridge = await c.eval<any>(
 			`(async () => { const l = window.ytimesyDesktop.local.agentSessions.list; const a = performance.now(); const r = await l({ refresh: true }); const b = performance.now(); const r2 = await l(); const c2 = performance.now(); return { refreshMs: b - a, warmMs: c2 - b, n: r.sessions.length, bytes: JSON.stringify(r).length }; })()`,
@@ -493,7 +500,7 @@ try {
 			scanLoopMaxMs: round(scanMain.loopMaxMs),
 		};
 		// Cold: the main process cache has expired (the TTL is 120 s); a page just loaded starts its own read.
-		await delay(mode === "all" ? 125_000 : 0);
+		await delay(mode === "all" || mode === "cold" ? 125_000 : 0);
 		await mainProbe.eval(MAIN_READ);
 		const t0 = await openFromChip(true);
 		results.coldOpen = await readOpen(t0);
@@ -515,6 +522,7 @@ try {
 			`[...document.querySelectorAll('[role=option]')].some((e) => e.textContent.includes('Continue a session'))`,
 			5000,
 		);
+		await delay(400);
 		await realClick(c, "[role=option]", "Continue a session");
 		const w0 = await c.eval<number>(`__perf.click`, false);
 		results.warmOpen = await readOpen(w0);
