@@ -9,6 +9,12 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ## [Unreleased]
 
+### Added
+- A system notification when an update has downloaded and the app is behind other windows: "ytimesy 0.2.0 is ready", click to come back and restart. With the app in front, the in-app prompt is shown as before.
+
+### Fixed
+- Help > Check for Updates no longer turns into "Update Failed. Try Again" when a channel has no update feed yet: the menu keeps saying Check for Updates and the app reports it is up to date.
+
 ### Changed
 - Usage and crash reports are on by default, with no privacy card at sign-in. Turn them off in Settings > Privacy. In the EU, EEA, UK, Switzerland, Turkey, South Korea and Quebec they stay off until you turn them on. The cloud question is asked before a first cloud send.
 
