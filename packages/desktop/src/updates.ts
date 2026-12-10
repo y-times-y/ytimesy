@@ -86,6 +86,32 @@ export function updateMenuLabel(state: UpdateState) {
 	}
 }
 
+/**
+ * What a manual "Check for Updates…" says once it has an answer: the person
+ * pressed it, so "nothing new" and a failure are said out loud. A found update
+ * is shown by the update note itself (null here), and a check still running
+ * says nothing yet.
+ */
+export function manualCheckResult(
+	state: UpdateState,
+	version: string,
+): { readonly message: string; readonly detail: string } | null {
+	switch (state.kind) {
+		case "current":
+			return {
+				message: "ytimesy is up to date.",
+				detail: `Version ${version}.`,
+			};
+		case "failed":
+			return {
+				message: "Could not check for updates.",
+				detail: "Check your connection and try again.",
+			};
+		default:
+			return null;
+	}
+}
+
 /** Whether this run should look for updates at all. */
 export function updatesEnabled(input: {
 	readonly packaged: boolean;

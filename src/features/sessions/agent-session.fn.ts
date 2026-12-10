@@ -150,7 +150,12 @@ export const readYSquaredCrewCard = createServerFn({ method: "GET" })
 
 export const startProjectAgentSession = createServerFn({ method: "POST" })
 	.validator(
-		(data: { projectId?: string; harnessId?: string; sessionId?: string }) => {
+		(data: {
+			projectId?: string;
+			harnessId?: string;
+			sessionId?: string;
+			avoidSessionIds?: readonly string[];
+		}) => {
 			const projectId = data.projectId?.trim() ?? "";
 			if (!projectId) throw new Error("Select a project to start a chat.");
 			return {
@@ -159,6 +164,9 @@ export const startProjectAgentSession = createServerFn({ method: "POST" })
 					? parseHarnessId(data.harnessId)
 					: DEFAULT_COMPOSER_HARNESS_ID,
 				sessionId: data.sessionId?.trim() || undefined,
+				avoidSessionIds: (data.avoidSessionIds ?? [])
+					.filter((id) => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id))
+					.slice(0, 500),
 			};
 		},
 	)
@@ -169,6 +177,7 @@ export const startProjectAgentSession = createServerFn({ method: "POST" })
 				userId: user.id,
 				projectId: data.projectId,
 				harness: data.harnessId as AgentProviderId,
+				avoidSessionIds: data.avoidSessionIds,
 			});
 			// A chat's first call to its conversation object creates it, which
 			// takes 1-3 s on the edge; delivering the new chat's (empty) view

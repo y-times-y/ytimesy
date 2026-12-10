@@ -115,6 +115,7 @@ import {
 } from "./update-health.ts";
 import {
 	DOWNLOAD_PAGE,
+	manualCheckResult,
 	startUpdates,
 	type UpdateChannel,
 	updateMenuLabel,
@@ -157,9 +158,9 @@ function configuredOrigin() {
 const APP_ORIGIN = configuredOrigin();
 const APP_VERSION = app.getVersion();
 const USER_DATA = app.getPath("userData");
-let preferences: Preferences = readPreferences(USER_DATA);
+let preferences: Preferences = readPreferences(USER_DATA, APP_VERSION);
 function setPreferences(change: Partial<Preferences>) {
-	preferences = writePreferences(USER_DATA, change);
+	preferences = writePreferences(USER_DATA, change, APP_VERSION);
 	refreshChrome();
 }
 /** Started by the login item: the tray only, until the person opens a window. */
@@ -1133,12 +1134,47 @@ function updateFeedOverride() {
 
 /** Auto-update (updates.ts); null where this run does not update itself. */
 let updates: ReturnType<typeof startUpdates> | null = null;
+/** "Check for Updates…" was pressed: its answer is said out loud once. */
+let manualCheckAsked = false;
+function checkForUpdatesFromMenu() {
+	manualCheckAsked = true;
+	updates?.menuAction();
+}
 
 function buildMenu() {
 	const mac = process.platform === "darwin";
 	const update = updates?.state();
 	const template: MenuItemConstructorOptions[] = [
-		...(mac ? [{ role: "appMenu" as const }] : []),
+		...(mac
+			? [
+					{
+						label: app.name,
+						submenu: [
+							{ role: "about" as const },
+							// The usual place on macOS, under the app's name.
+							...(updates && update
+								? [
+										{
+											label: updateMenuLabel(update),
+											enabled:
+												update.kind !== "checking" &&
+												update.kind !== "downloading",
+											click: checkForUpdatesFromMenu,
+										},
+									]
+								: []),
+							{ type: "separator" as const },
+							{ role: "services" as const },
+							{ type: "separator" as const },
+							{ role: "hide" as const },
+							{ role: "hideOthers" as const },
+							{ role: "unhide" as const },
+							{ type: "separator" as const },
+							{ role: "quit" as const },
+						],
+					},
+				]
+			: []),
 		{
 			label: "File",
 			submenu: [
@@ -1168,14 +1204,14 @@ function buildMenu() {
 					checked: preferences.launchAtLogin,
 					click: (item) => changeLaunchAtLogin(item.checked),
 				},
-				...(updates && update
+				...(!mac && updates && update
 					? [
 							{ type: "separator" as const },
 							{
 								label: updateMenuLabel(update),
 								enabled:
 									update.kind !== "checking" && update.kind !== "downloading",
-								click: () => updates?.menuAction(),
+								click: checkForUpdatesFromMenu,
 							},
 						]
 					: []),
@@ -1674,8 +1710,23 @@ void app.whenReady().then(async () => {
 				write: (value) => setPreferences({ updateSnooze: value }),
 			},
 			localBusy: () => fakeUpdate?.busy() || (local?.state().running ?? 0) > 0,
-			onState: () => {
+			onState: (state) => {
 				refreshChrome();
+				if (
+					manualCheckAsked &&
+					state.kind !== "checking" &&
+					state.kind !== "idle"
+				) {
+					manualCheckAsked = false;
+					const said = manualCheckResult(state, APP_VERSION);
+					if (said) {
+						const options = { type: "info" as const, buttons: ["OK"], ...said };
+						const parent = BrowserWindow.getFocusedWindow();
+						void (parent
+							? dialog.showMessageBox(parent, options)
+							: dialog.showMessageBox(options));
+					}
+				}
 				for (const window of BrowserWindow.getAllWindows())
 					if (!window.isDestroyed())
 						window.webContents.send(CHANNELS.updateEvent, updateView());

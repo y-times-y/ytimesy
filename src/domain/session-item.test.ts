@@ -12,6 +12,8 @@ import {
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
+	SEND_STALLED_AFTER_MS,
+	SENDING_AFTER_MS,
 	type SessionItem,
 	sendsAfterView,
 	sendWasQueued,
@@ -736,6 +738,22 @@ describe("a repeated message is matched by its client id, never by its words", (
 			now,
 		);
 		expect(kept.map((item) => item.id)).toEqual(["r0", "srv1", "m2"]);
+	});
+
+	it("a send no view holds is 'Sending' first, then reported as not started", () => {
+		const sent = person("m3", "ok", now);
+		const sends = [{ id: "m3", text: "ok", sentAt: now }];
+		const at = (ms: number) =>
+			itemsKeepingSends([sent], [], sends, now + ms).find(
+				(item) => item.id === "m3",
+			);
+		expect(at(1_000)).toEqual(sent);
+		expect(at(SENDING_AFTER_MS + 1)).toMatchObject({ sending: true });
+		expect(at(SENDING_AFTER_MS + 1)).not.toHaveProperty("sendStalled");
+		expect(at(SEND_STALLED_AFTER_MS + 1)).toMatchObject({
+			sending: true,
+			sendStalled: true,
+		});
 	});
 
 	it("a send is confirmed only by a view that holds its own id", () => {

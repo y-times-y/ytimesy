@@ -1331,7 +1331,11 @@ function SessionItemView({
 					<p>
 						<MentionText text={item.text} />
 					</p>
-					{item.sending ? (
+					{item.sendStalled ? (
+						<span className="session-message-sending" role="alert">
+							Could not start this chat. Try again.
+						</span>
+					) : item.sending ? (
 						<span className="session-message-sending" role="status">
 							Sending…
 						</span>
