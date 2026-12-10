@@ -50,8 +50,17 @@ function snoozeOf(value: unknown): Preferences["updateSnooze"] {
 
 const FILE = "preferences.json";
 
+/**
+ * The channel a build follows until the person picks one: a pre-release
+ * (0.2.0-beta.1) follows Beta, so the first public beta finds its own updates;
+ * a release follows Stable.
+ */
+export function defaultUpdateChannel(version: string): "stable" | "beta" {
+	return version.includes("-") ? "beta" : "stable";
+}
+
 /** The saved preferences, each unknown or missing one at its default. */
-export function readPreferences(folder: string): Preferences {
+export function readPreferences(folder: string, version = ""): Preferences {
 	let saved: Record<string, unknown> = {};
 	try {
 		const parsed = JSON.parse(
@@ -72,21 +81,45 @@ export function readPreferences(folder: string): Preferences {
 		trayNoticeShown: flag("trayNoticeShown"),
 		firstRunDone: flag("firstRunDone"),
 		computerUse: flag("computerUse"),
-		updateChannel: saved.updateChannel === "beta" ? "beta" : "stable",
+		updateChannel:
+			saved.updateChannel === "beta" || saved.updateChannel === "stable"
+				? saved.updateChannel
+				: defaultUpdateChannel(version),
 		updateSnooze: snoozeOf(saved.updateSnooze),
 	};
+}
+
+/** The channel the person saved, or null while they have not chosen. */
+function savedChannel(folder: string): "stable" | "beta" | null {
+	try {
+		const parsed = JSON.parse(
+			fs.readFileSync(path.join(folder, FILE), "utf8"),
+		) as Record<string, unknown>;
+		return parsed.updateChannel === "beta" || parsed.updateChannel === "stable"
+			? parsed.updateChannel
+			: null;
+	} catch {
+		return null;
+	}
 }
 
 export function writePreferences(
 	folder: string,
 	change: Partial<Preferences>,
+	version = "",
 ): Preferences {
-	const next = { ...readPreferences(folder), ...change };
+	const next = { ...readPreferences(folder, version), ...change };
 	try {
 		fs.mkdirSync(folder, { recursive: true });
 		const file = path.join(folder, FILE);
+		// The channel is saved only once the person chose it: the default for a
+		// build (its version) is not a choice, so a later release is not held to it.
+		const chose =
+			change.updateChannel !== undefined || savedChannel(folder) !== null;
+		const { updateChannel: _channel, ...rest } = next;
+		const toWrite = chose ? next : rest;
 		// Written whole, then renamed: a crash never leaves half a file.
-		fs.writeFileSync(`${file}.tmp`, JSON.stringify(next, null, "\t"));
+		fs.writeFileSync(`${file}.tmp`, JSON.stringify(toWrite, null, "\t"));
 		fs.renameSync(`${file}.tmp`, file);
 	} catch {
 		// A read-only data folder: the choice lasts until the app quits.

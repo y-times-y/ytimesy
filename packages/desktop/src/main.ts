@@ -156,9 +156,9 @@ function configuredOrigin() {
 const APP_ORIGIN = configuredOrigin();
 const APP_VERSION = app.getVersion();
 const USER_DATA = app.getPath("userData");
-let preferences: Preferences = readPreferences(USER_DATA);
+let preferences: Preferences = readPreferences(USER_DATA, APP_VERSION);
 function setPreferences(change: Partial<Preferences>) {
-	preferences = writePreferences(USER_DATA, change);
+	preferences = writePreferences(USER_DATA, change, APP_VERSION);
 	refreshChrome();
 }
 /** Started by the login item: the tray only, until the person opens a window. */
