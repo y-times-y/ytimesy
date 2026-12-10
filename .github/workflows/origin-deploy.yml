@@ -11,7 +11,9 @@ name: Deploy origin
 # failed its health check (the instance has already rolled itself back), and
 # then puts the shared pointer back on the previous release.
 #
-# Full deploys (Workers too) are the "Production deploy" workflow.
+# Only for changes the Workers do not depend on (the website, the app's pages,
+# server code the origin runs). A change to the edge or web Worker, their
+# bindings or the contracts between them needs the full "Production deploy".
 on:
   workflow_dispatch:
 concurrency:
@@ -47,6 +49,14 @@ jobs:
       - name: Publish the release
         id: publish
         run: |
+          # The app reloads whenever its page's build id differs from the one the
+          # real-time hub reports, and the hub runs on the edge Worker, which this
+          # workflow does not deploy. So the release keeps the edge's build id: a new
+          # one would put every open tab in a reload loop (2026-12-10).
+          edge=$(curl -fsS https://edge.ytimesy.com/health | jq -r .build)
+          test -n "$edge" && test "$edge" != "null"
+          export YTIMESY_BUILD_ID="$edge"
+          echo "Build id (the edge's): $YTIMESY_BUILD_ID"
           started=$(($(date +%s) * 1000))
           echo "started=$started" >> "$GITHUB_OUTPUT"
           node --import tsx scripts/publish-origin.ts --release-only | tee publish.log
@@ -81,6 +91,24 @@ jobs:
           done
           curl -fsS -o /dev/null https://ytimesy.com/
           curl -fsS https://origin.ytimesy.com/healthz
+          # The page, the origin and the real-time hub (edge Worker) must report one
+          # build, six reads in a row: when they differ every open tab reloads in a loop.
+          streak=0
+          for i in $(seq 1 30); do
+            site=$(curl -fsS https://ytimesy.com/api/version | jq -r .build || true)
+            origin=$(curl -fsS https://origin.ytimesy.com/healthz | jq -r .build || true)
+            edge=$(curl -fsS https://edge.ytimesy.com/health | jq -r .build || true)
+            echo "site=$site origin=$origin edge=$edge"
+            if [ -n "$edge" ] && [ "$site" = "$edge" ] && [ "$origin" = "$edge" ]; then
+              streak=$((streak + 1))
+            else
+              streak=0
+            fi
+            test "$streak" -ge 6 && exit 0
+            sleep 5
+          done
+          echo "::error::The site, the origin and the edge do not report one build; open tabs would reload in a loop."
+          exit 1
       - name: Put the pointer back if the release was rejected
         if: ${{ failure() && steps.publish.outcome == 'success' }}
         run: node --import tsx scripts/publish-origin.ts --rollback
