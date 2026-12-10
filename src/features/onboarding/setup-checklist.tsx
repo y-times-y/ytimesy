@@ -182,6 +182,8 @@ export function SetupChecklist({
 		readonly currentFolder: string | null;
 		readonly allowedFolders: readonly string[];
 		readonly onReady: (prepared: PreparedImportView) => void;
+		/** A session is already chosen for this draft (Settings, the folder chip): the step is done. */
+		readonly continuing?: boolean;
 	};
 } = {}) {
 	const hydrated = useHydrated();
@@ -217,10 +219,13 @@ export function SetupChecklist({
 			sessionScan.scan.kind !== "off",
 		sessionScan.scan.kind,
 	);
-	const offered =
-		Boolean(sessionImport) &&
-		sessionScan.supported &&
-		(hasSessionsToBring(sessionScan.scan) || bulk.status.phase === "running");
+	const offered = sessionsStepOffered({
+		hasSessionImport: Boolean(sessionImport),
+		supported: sessionScan.supported,
+		hasSessionsToBring: hasSessionsToBring(sessionScan.scan),
+		importRunning: bulk.status.phase === "running",
+		continuing: Boolean(sessionImport?.continuing),
+	});
 	// Not decided yet: the card's place stays held instead of opening late.
 	const sessionsPending =
 		Boolean(sessionImport) &&
@@ -233,6 +238,12 @@ export function SetupChecklist({
 	useEffect(() => {
 		if (userId) setPrefs(readSetupPrefs(window.localStorage, userId));
 	}, [userId]);
+	// A session chosen outside this step (Settings, the folder chip) finishes it too.
+	const continuingChosen = Boolean(sessionImport?.continuing);
+	useEffect(() => {
+		if (continuingChosen && prefs && !prefs.sessionsImported && userId)
+			update({ ...prefs, sessionsImported: true });
+	});
 	// The step is done once an import has finished with sessions in the store.
 	const importFinished =
 		bulk.status.phase === "idle" && bulk.status.imported > 0;
@@ -336,6 +347,26 @@ export function SetupChecklist({
 				/>
 			) : null}
 		</>
+	);
+}
+
+/**
+ * Whether the coding sessions step (a modal) is offered. Never while a session
+ * is being continued: it was chosen from Settings or the folder chip, and a
+ * modal over the composer then looks like a frozen app.
+ */
+export function sessionsStepOffered(input: {
+	readonly hasSessionImport: boolean;
+	readonly supported: boolean;
+	readonly hasSessionsToBring: boolean;
+	readonly importRunning: boolean;
+	readonly continuing: boolean;
+}) {
+	return (
+		input.hasSessionImport &&
+		input.supported &&
+		!input.continuing &&
+		(input.hasSessionsToBring || input.importRunning)
 	);
 }
 

@@ -20,7 +20,10 @@ import {
 	SYNC_TOOLTIP,
 } from "#/domain/session-sync-view";
 import { SettingsSwitch } from "../workspace/settings-switch";
-import { LazySessionDialog } from "./lazy-session-dialog";
+import {
+	LazySessionDialog,
+	preloadSessionDialogCode,
+} from "./lazy-session-dialog";
 import { LocalAgentMark } from "./local-agent-mark";
 import { SessionImportCard } from "./session-import-card";
 import { useSessionImport } from "./use-session-import";
@@ -214,6 +217,8 @@ function Row({
 						type="button"
 						className="settings-secondary"
 						onClick={onBrowse}
+						onPointerEnter={() => void preloadSessionDialogCode()}
+						onFocus={() => void preloadSessionDialogCode()}
 					>
 						Browse
 					</button>

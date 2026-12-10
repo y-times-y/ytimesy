@@ -129,21 +129,76 @@ export function groupSessionsByFolder(
 		);
 }
 
+const searchKeys = new WeakMap<AgentSessionRow, string>();
+
+/** The lowercase text a search looks in, built once per row (rows are replaced, never edited). */
+export function sessionSearchKey(row: AgentSessionRow) {
+	let key = searchKeys.get(row);
+	if (key === undefined) {
+		key = [
+			row.title ?? "",
+			row.folder,
+			row.display,
+			row.branch ?? "",
+			LOCAL_AGENT_NAMES[row.agent],
+		]
+			.join("\n")
+			.toLowerCase();
+		searchKeys.set(row, key);
+	}
+	return key;
+}
+
+/** The words of a search text: lowercase, split on spaces. */
+export function searchWords(query: string) {
+	return query.toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** The rows that match every word (all of them for no words). */
+export function filterSessions(
+	rows: readonly AgentSessionRow[],
+	query: string,
+): readonly AgentSessionRow[] {
+	const words = searchWords(query);
+	if (words.length === 0) return rows;
+	return rows.filter((row) => {
+		const key = sessionSearchKey(row);
+		return words.every((word) => key.includes(word));
+	});
+}
+
 /** Whether a row matches a search text (every word must appear). */
 export function sessionMatches(row: AgentSessionRow, query: string) {
-	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-	if (words.length === 0) return true;
-	const haystack = [
-		row.title ?? "",
-		row.folder,
-		row.display,
-		row.branch ?? "",
-		LOCAL_AGENT_NAMES[row.agent],
-	]
-		.join("\n")
-		.toLowerCase();
-	return words.every((word) => haystack.includes(word));
+	return filterSessions([row], query).length === 1;
 }
+
+/** A list row of the dialog: a folder's heading or one session, flat so the list can be windowed. */
+export type AgentSessionListItem =
+	| { readonly kind: "folder"; readonly group: AgentSessionFolderGroup }
+	| {
+			readonly kind: "session";
+			readonly session: AgentSessionRow;
+			readonly folder: string;
+	  };
+
+/** The groups as one flat list: each folder's heading, then its sessions. */
+export function flattenGroups(
+	groups: readonly AgentSessionFolderGroup[],
+): AgentSessionListItem[] {
+	const items: AgentSessionListItem[] = [];
+	for (const group of groups) {
+		items.push({ kind: "folder", group });
+		for (const session of group.sessions)
+			items.push({ kind: "session", session, folder: group.folder });
+	}
+	return items;
+}
+
+const OLD_DATE = new Intl.DateTimeFormat("en-US", {
+	month: "short",
+	day: "numeric",
+	year: "numeric",
+});
 
 /** "just now", "5 min ago", "3 h ago", "2 d ago", else the date. */
 export function sessionAge(updatedAt: number, now: number) {
@@ -152,9 +207,5 @@ export function sessionAge(updatedAt: number, now: number) {
 	if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
 	if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h ago`;
 	if (seconds < 30 * 86_400) return `${Math.floor(seconds / 86_400)} d ago`;
-	return new Date(updatedAt).toLocaleDateString("en-US", {
-		month: "short",
-		day: "numeric",
-		year: "numeric",
-	});
+	return OLD_DATE.format(updatedAt);
 }

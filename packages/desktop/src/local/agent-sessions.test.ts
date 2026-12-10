@@ -35,6 +35,20 @@ const service = (
 		...overrides,
 	});
 
+describe("the order agents are read in", () => {
+	it("starts with the slowest store, so the scan ends with it and not after it", async () => {
+		const started: string[] = [];
+		await service({
+			discover: async (tool) => {
+				started.push(tool);
+				return discoverTool(world.home, tool);
+			},
+		}).list();
+		expect(started[0]).toBe("cursor");
+		expect([...started].sort()).toEqual([...AGENT_TOOLS].sort());
+	});
+});
+
 describe("listing the sessions on this computer", () => {
 	it("finds a session for every supported agent, with the fields the list shows", async () => {
 		const answer = await service().list();
