@@ -538,11 +538,20 @@ export async function startLocalChats(input: {
 		const record = readAutoRecord(input.userData);
 		const sources = autoSources(logins, store.state(runner).providers, record);
 		if (!sources.length) return;
-		writeAutoRecord(input.userData, {
-			...record,
-			...Object.fromEntries(sources.map((source) => [source, true])),
-		});
-		for (const source of sources) await useLogin(source).catch(() => undefined);
+		// A source is remembered only once it is in use (so signing out keeps it
+		// out); one that could not be read (an expired sign-in) is tried again at
+		// the next check, and the person fixes it in the CLI.
+		for (const source of sources) {
+			const done = await useLogin(source).then(
+				() => true,
+				() => false,
+			);
+			if (done)
+				writeAutoRecord(input.userData, {
+					...readAutoRecord(input.userData),
+					[source]: true,
+				});
+		}
 	};
 	/** What local chats need here: looked for at start and on "Check again". */
 	const lookForRequirements = async () => {
@@ -1659,6 +1668,12 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.localUseLogin, async (_event, value) => {
 		const { source } = (value ?? {}) as { source?: unknown };
 		await useLogin(source);
+		// A login the person took into use stays out after they sign out of it.
+		if (source === "codex-cli" || source === "grok-cli")
+			writeAutoRecord(input.userData, {
+				...readAutoRecord(input.userData),
+				[source]: true,
+			});
 		return state();
 	});
 	void lookForRequirements();

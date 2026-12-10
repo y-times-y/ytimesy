@@ -29,7 +29,7 @@ const REFRESH_SKEW_MS = 2 * 60_000;
 export class XaiLoginExpired extends Error {
 	constructor() {
 		super(
-			"Your Grok sign-in expired. Run `grok login`, then use it again in Settings > This computer.",
+			"Your Grok sign-in expired. Run `grok login`, then press Check again in Settings > This computer.",
 		);
 		this.name = "XaiLoginExpired";
 	}
