@@ -6,6 +6,7 @@
  *   node --import tsx scripts/publish-origin.ts --rollback   # point back at the previous release
  *   node --import tsx scripts/publish-origin.ts --prune      # also delete settings the env file does not name (kept by default)
  *   node --import tsx scripts/publish-origin.ts --dry-run    # build and list what would be written; no AWS call
+ *   node --import tsx scripts/publish-origin.ts --rolling       # servers take the release one at a time (leave the tunnel, restart, rejoin); only once every server runs the rolling update script
  *   node --import tsx scripts/publish-origin.ts --release-only  # build, check, upload and move the pointer; writes and deletes no setting (needs only AWS access)
  *
  * Needs the AWS CLI and AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (the keys
@@ -42,6 +43,7 @@ import {
 import { buildOrigin } from "./build-origin";
 import { bootCheck } from "./origin-boot-check";
 import { originEnvironment, staleParameters } from "./origin-env";
+import { acceptedBy, rolloutWaves } from "./origin-rollout";
 
 const root = resolve(import.meta.dirname, "..");
 const flag = (name: string) => process.argv.includes(name);
@@ -121,6 +123,58 @@ function buildRelease(folder: string): { file: string; key: string } {
 	return { file, key: `releases/${hash.slice(0, 32)}.tgz` };
 }
 
+/** The servers in service now (the Auto Scaling group). */
+function originInstances(): string[] {
+	const out = aws([
+		"autoscaling",
+		"describe-auto-scaling-groups",
+		"--auto-scaling-group-names",
+		ORIGIN.group,
+		"--query",
+		"AutoScalingGroups[0].Instances[?LifecycleState=='InService'].InstanceId",
+		"--output",
+		"json",
+	]);
+	return JSON.parse(out || "[]") as string[];
+}
+
+/** Waits until `instance` reports the release healthy; throws if any server reports it failed. */
+async function waitHealthy(instance: string, releaseId: string, since: number) {
+	const deadline = Date.now() + 8 * 60_000;
+	while (Date.now() < deadline) {
+		const raw = aws(
+			[
+				"logs",
+				"filter-log-events",
+				"--log-group-name",
+				ORIGIN.logGroup,
+				"--start-time",
+				String(since),
+				"--filter-pattern",
+				`"${releaseId}"`,
+				"--query",
+				"events[].message",
+				"--output",
+				"json",
+			],
+			{ allowFailure: true },
+		);
+		const { healthy, failed } = acceptedBy(
+			raw ? (JSON.parse(raw) as string[]) : [],
+			releaseId,
+		);
+		if (failed.size)
+			throw new Error(
+				`${[...failed].join(", ")} rejected release ${releaseId} and rolled back. The servers still waiting were held and keep serving the previous release; run --rollback to clear the hold.`,
+			);
+		if (healthy.has(instance)) return;
+		await new Promise((resolve) => setTimeout(resolve, 10_000));
+	}
+	throw new Error(
+		`${instance} did not report release ${releaseId} healthy within 8 minutes. The servers still waiting were held; check the origin log, then run --rollback to clear the hold.`,
+	);
+}
+
 const folder = mkdtempSync(join(tmpdir(), "ytimesy-origin-"));
 try {
 	if (flag("--rollback")) {
@@ -134,6 +188,8 @@ try {
 			new Date().toISOString(),
 			"String",
 		);
+		// Last, so no held server applies the release being left in between.
+		putParameter(folder, ORIGIN_PARAMETERS.rollout, "*", "String");
 		console.log(
 			`The origin pointer is back on ${previous}; instances apply it within a minute.`,
 		);
@@ -226,6 +282,18 @@ try {
 		for (let at = 0; at < stale.length; at += 10)
 			aws(["ssm", "delete-parameters", "--names", ...stale.slice(at, at + 10)]);
 
+	// A rolling release holds every server but the first before the pointer moves.
+	const rolling = flag("--rolling") && release !== null;
+	const servers = rolling ? originInstances().sort() : [];
+	const waves = rolloutWaves(servers);
+	const started = Date.now();
+	if (rolling && servers.length >= 2)
+		putParameter(
+			folder,
+			ORIGIN_PARAMETERS.rollout,
+			waves[0] as string,
+			"String",
+		);
 	if (release) {
 		const current = getParameter(ORIGIN_PARAMETERS.release);
 		if (current && current !== release.key)
@@ -244,6 +312,27 @@ try {
 		new Date().toISOString(),
 		"String",
 	);
+	if (release && rolling && servers.length >= 2) {
+		const releaseId = release.key
+			.replace(/^releases\//, "")
+			.replace(/\.tgz$/, "");
+		for (const [index, server] of servers.entries()) {
+			if (index > 0)
+				putParameter(
+					folder,
+					ORIGIN_PARAMETERS.rollout,
+					waves[index] as string,
+					"String",
+				);
+			await waitHealthy(server, releaseId, started);
+			console.log(`${server} serves ${releaseId}.`);
+		}
+		putParameter(folder, ORIGIN_PARAMETERS.rollout, "*", "String");
+	} else if (rolling) {
+		console.log(
+			"Fewer than two servers in service: nothing to roll, published as usual.",
+		);
+	}
 	console.log(
 		`Published${release ? ` ${release.key}` : " the settings"}; instances apply it within a minute (watch /ytimesy/origin in CloudWatch Logs).`,
 	);

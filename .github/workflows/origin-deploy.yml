@@ -59,7 +59,11 @@ jobs:
           echo "Build id (the edge's): $YTIMESY_BUILD_ID"
           started=$(($(date +%s) * 1000))
           echo "started=$started" >> "$GITHUB_OUTPUT"
-          node --import tsx scripts/publish-origin.ts --release-only | tee publish.log
+          # One server at a time once the servers run the rolling update script
+          # (docs/aws-origin-runbook.md, "Rolling releases"): ORIGIN_ROLLING=true.
+          rolling=""
+          if [ "${{ vars.ORIGIN_ROLLING }}" = "true" ]; then rolling="--rolling"; fi
+          node --import tsx scripts/publish-origin.ts --release-only $rolling | tee publish.log
           key=$(grep -oE 'releases/[0-9a-f]{32}\.tgz' publish.log | tail -n 1)
           test -n "$key"
           hash="${key#releases/}"

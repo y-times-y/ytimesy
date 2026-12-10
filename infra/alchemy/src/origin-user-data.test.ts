@@ -49,7 +49,7 @@ test("runs the edge origin and the web server as separate systemd units on local
 	assert.ok(script.includes("ExecStart=/usr/bin/cloudflared --no-autoupdate tunnel run"));
 	assert.equal(script.match(/Environment=(HOST|ORIGIN_HOST)=127\.0\.0\.1/g)?.length, 2);
 	// The token and settings sit on tmpfs, never in the unit or the user data.
-	assert.ok(script.includes("EnvironmentFile=/run/ytimesy-cloudflared.env"));
+	assert.ok(script.includes("EnvironmentFile=-/run/ytimesy-cloudflared.env"));
 	assert.ok(script.includes("EnvironmentFile=/run/ytimesy-origin.env"));
 	// A graceful stop: SIGTERM, then time to drain.
 	assert.equal(script.match(/KillSignal=SIGTERM/g)?.length, 2);

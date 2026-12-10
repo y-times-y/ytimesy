@@ -82,7 +82,15 @@ BUCKET='__RELEASE_BUCKET__'
 PREFIX='__SSM_PREFIX__'
 ROOT=/opt/ytimesy
 KEEP='__KEEP_RELEASES__'
-log() { echo "ytimesy-origin-update: $*"; }
+# This server's own instance id (IMDSv2), so a rolling release can name it and
+# the log says which server a line is about.
+imds() {
+	local token
+	token=$(curl -fsS -m 2 -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token 2>/dev/null || true)
+	curl -fsS -m 2 ${token:+-H "X-aws-ec2-metadata-token: $token"} "http://169.254.169.254/latest/meta-data/$1" 2>/dev/null || true
+}
+INSTANCE_ID=$(imds instance-id)
+log() { echo "ytimesy-origin-update: $* [${INSTANCE_ID:-unknown}]"; }
 param() { aws ssm get-parameter --name "$PREFIX/$1" --with-decryption --query Parameter.Value --output text 2>/dev/null || true; }
 
 key=$(param release)
@@ -91,6 +99,18 @@ rev=$(param env-rev)
 want="$key $rev"
 [ "$want" != "$(cat "$ROOT/bad" 2>/dev/null || true)" ] || exit 0
 if [ "$want" = "$(cat "$ROOT/applied" 2>/dev/null || true)" ] && [ -f /run/ytimesy-origin.env ]; then exit 0; fi
+
+# A rolling release (scripts/publish-origin.ts) names the servers allowed to
+# apply the new release now, one at a time, so the others keep serving: a
+# comma-separated list of instance ids in $PREFIX/rollout. "*", or no parameter,
+# means every server. A server with nothing applied yet (a fresh boot) never waits.
+rollout=$(param rollout)
+if [ -f "$ROOT/applied" ] && [ -n "$rollout" ] && [ "$rollout" != "*" ]; then
+	case ",$rollout," in
+	*",$INSTANCE_ID,"*) ;;
+	*) exit 0 ;;
+	esac
+fi
 
 # Content addressed: releases/<first 32 hex of the tarball's sha256>.tgz
 id=$(basename "$key" .tgz)
@@ -125,6 +145,27 @@ mv /run/ytimesy-origin.env.new /run/ytimesy-origin.env
 printf 'BUILD_ID=%s\n' "$id" > /run/ytimesy-origin-build.env
 umask 022
 
+# Both servers share one tunnel, which spreads requests across them. In a
+# rolling release this server steps out of the tunnel first (cloudflared
+# finishes what it is serving), so the other takes every request while this one
+# restarts, and it rejoins when healthy or rolled back. Never outside a rolling
+# release: with one server, leaving the tunnel would take the site down. A
+# fresh server serves nothing yet and does not wait either.
+drained=0
+rejoin() {
+	if [ "$drained" = 1 ]; then
+		systemctl start ytimesy-origin-cloudflared || true
+		drained=0
+		log "rejoined the tunnel"
+	fi
+}
+trap rejoin EXIT
+if [ -f "$ROOT/applied" ] && [ -n "$rollout" ] && [ "$rollout" != "*" ]; then
+	systemctl stop ytimesy-origin-cloudflared && drained=1
+	log "left the tunnel for the restart"
+	sleep 5
+fi
+
 previous=$(readlink "$ROOT/current" 2>/dev/null || true)
 ln -sfn "$dir" "$ROOT/current.new" && mv -T "$ROOT/current.new" "$ROOT/current"
 log "restarting on $id"
@@ -140,6 +181,7 @@ healthy() {
 if healthy; then
 	echo "$want" > "$ROOT/applied"
 	log "release $id is healthy"
+	rejoin
 	ls -1dt "$ROOT"/releases/*/ | tail -n +$((KEEP + 1)) | while read -r old; do
 		[ "${old%/}" = "$(readlink "$ROOT/current")" ] || rm -rf "$old"
 	done
@@ -153,6 +195,7 @@ if [ -n "$previous" ] && [ "$previous" != "$dir" ] && [ -d "$previous" ]; then
 	systemctl restart ytimesy-origin-edge ytimesy-origin-web
 	log "rolled back to $(basename "$previous")"
 fi
+rejoin
 exit 1
 SCRIPT
 chmod 755 /usr/local/sbin/ytimesy-origin-update

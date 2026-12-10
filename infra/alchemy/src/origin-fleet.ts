@@ -90,6 +90,11 @@ export const ORIGIN_PARAMETERS = {
 	/** The release before the current one, for `publish-origin.ts --rollback`. */
 	releasePrevious: `${ORIGIN.ssmPrefix}/release-previous`,
 	envRevision: `${ORIGIN.ssmPrefix}/env-rev`,
+	/**
+	 * A rolling release's gate: the instance ids allowed to apply the new
+	 * release now ("*" or absent: all). Written by publish-origin.ts --rolling.
+	 */
+	rollout: `${ORIGIN.ssmPrefix}/rollout`,
 	envPrefix: `${ORIGIN.ssmPrefix}/env/`,
 } as const;
 

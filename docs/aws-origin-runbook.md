@@ -217,3 +217,43 @@ Roll back to the Worker (the Worker is still deployed): delete the `ytimesy.com`
 `PUT /accounts/<id>/workers/domains` `{ "hostname": "ytimesy.com", "service": "ytimesy-web-production", "environment": "production", "zone_id": "<zone>" }`.
 Deploys notice the change by themselves (the record is an AAAA again) and stop publishing the origin.
 
+## Rolling releases (one server at a time)
+
+Without this, both servers apply a new release within seconds of each other and
+restart together, so for a few seconds nothing serves and everyone gets 502s
+(a bad release: about a minute). Both servers also share one tunnel, so even a
+lone restart fails the requests the tunnel still sends it.
+
+How a rolling release works (`scripts/publish-origin.ts --rolling`, the update
+script in `infra/origin/user-data.sh`, tested in `tests/origin-update-script.test.ts`):
+
+1. The deploy writes the first server's instance id into `/ytimesy/origin/rollout`,
+   then moves the release pointer. A server not in that list leaves the release
+   alone (a fresh server with nothing applied always applies).
+2. The listed server steps out of the tunnel (`ytimesy-origin-cloudflared`
+   finishes what it is serving), restarts, and rejoins when healthy (or after
+   rolling back). Outside a rolling release it never touches the tunnel.
+3. The deploy reads the origin log until that server (named in brackets at the
+   end of each line) reports the release healthy, adds the next server to the
+   list, and so on; then writes `*`. A server that reports the release failed
+   stops the rollout: the others were held and keep serving the old release.
+   `--rollback` clears the hold.
+
+**Not on yet.** The servers currently running read none of this; they have the
+old update script. To get it onto them:
+
+1. Merge, then deploy the AWS origin stack (`node --import tsx scripts/infra.ts
+   deploy aws-origin`), which publishes a new launch template version.
+2. Replace the servers one at a time: `aws autoscaling start-instance-refresh
+   --auto-scaling-group-name ytimesy-origin --preferences
+   MinHealthyPercentage=50,InstanceWarmup=300`. Do it in a quiet window: for a
+   few minutes one server carries the traffic.
+3. Check the next release's log lines end with `[i-...]` on both servers.
+4. Give the GitHub deploy user `autoscaling:DescribeAutoScalingGroups` (resource
+   `*`), then set the `ORIGIN_ROLLING` variable to `true` on the `production`
+   environment. The Deploy origin workflow then passes `--rolling`.
+
+Turning `--rolling` on while a server still has the old script is not worse than
+today (it applies at once) but the deploy waits eight minutes for a log line that
+never comes and fails.
+
