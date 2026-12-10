@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { retentionTouchParams } from "#/server/adapters/freestyle/workspace-retention";
 import {
+	appHostOnTunnel,
 	assertEc2TrialUsersExist,
 	assertProductionBuildAnalytics,
 	assertProductionRoutes,
@@ -11,7 +12,6 @@ import {
 	PROJECT_FORWARDED_SETTINGS,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
-	appHostOnTunnel,
 } from "../scripts/production-settings";
 import {
 	PRODUCTION_TOOLS_IMAGE,
@@ -298,6 +298,23 @@ it("forwards YTIMESY_LOCAL_DEVICES as '*' or a user list, trimmed", () => {
 	expect(
 		localChatSettings({ YTIMESY_LOCAL_DEVICES: " user-a,user-b \n" }),
 	).toEqual({ YTIMESY_LOCAL_DEVICES: "user-a,user-b" });
+});
+
+it("forwards the local-first and local-only rollouts (the app asks the Workers for both), trimmed and only when set", () => {
+	expect(
+		localChatSettings({
+			YTIMESY_LOCAL_DEVICES: "*",
+			YTIMESY_LOCAL_FIRST: " * ",
+			YTIMESY_LOCAL_ONLY: "user-a,user-b",
+		}),
+	).toEqual({
+		YTIMESY_LOCAL_DEVICES: "*",
+		YTIMESY_LOCAL_FIRST: "*",
+		YTIMESY_LOCAL_ONLY: "user-a,user-b",
+	});
+	expect(
+		localChatSettings({ YTIMESY_LOCAL_FIRST: "", YTIMESY_LOCAL_ONLY: " " }),
+	).toEqual({});
 });
 
 it("forwards the device edge URL only when given, and never the box keys (main's list carries those)", () => {

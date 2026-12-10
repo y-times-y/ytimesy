@@ -92,6 +92,11 @@ export function assertEc2TrialUsersExist(
  */
 export const LOCAL_CHAT_SETTINGS = [
 	"YTIMESY_LOCAL_DEVICES",
+	// Whose chats stay on their computer, and whose computers the web lists
+	// live: the app asks the Workers for both ('*' or a list of user ids;
+	// local-only also needs local-first).
+	"YTIMESY_LOCAL_FIRST",
+	"YTIMESY_LOCAL_ONLY",
 	"YTIMESY_DEVICE_EDGE_URL",
 ] as const;
 
