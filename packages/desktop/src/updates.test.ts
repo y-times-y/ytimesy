@@ -299,3 +299,20 @@ it("a manual check ends in up to date, and a failure stays quiet", () => {
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
 	vi.useRealTimers();
 });
+
+it("tells the app once when an update has downloaded, and never for a failed or absent one", () => {
+	const updater = fakeUpdater();
+	const notifyReady = vi.fn();
+	startUpdates({
+		updater: updater as never,
+		onState: () => {},
+		report: vi.fn(),
+		notifyReady,
+	});
+	updater.emit("update-available", { version: "0.2.0" });
+	updater.emit("error", new Error("offline"));
+	expect(notifyReady).not.toHaveBeenCalled();
+	updater.emit("update-downloaded", { version: "0.2.0" });
+	expect(notifyReady).toHaveBeenCalledTimes(1);
+	expect(notifyReady).toHaveBeenCalledWith("0.2.0");
+});

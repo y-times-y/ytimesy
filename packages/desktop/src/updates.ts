@@ -130,6 +130,8 @@ export function startUpdates(input: {
 	readonly channel?: UpdateChannel;
 	readonly onState: (state: UpdateState) => void;
 	readonly report: (name: "update_ready" | "update_failed") => void;
+	/** Called once with the version when an update has downloaded (the app's native notification). */
+	readonly notifyReady?: (version: string) => void;
 	readonly feedUrl?: string;
 	/** This app's version: below MINIMUM_VERSION the update cannot be put off. */
 	readonly currentVersion?: string;
@@ -224,6 +226,7 @@ export function startUpdates(input: {
 	updater.on("update-downloaded", (info) => {
 		set({ kind: "ready", version: info.version });
 		input.report("update_ready");
+		input.notifyReady?.(info.version);
 	});
 	// Quiet: reported, and a manual check says so in its own dialog; the next
 	// interval tries again. A channel with no feed published yet (electron-updater

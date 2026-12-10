@@ -1732,6 +1732,19 @@ void app.whenReady().then(async () => {
 						window.webContents.send(CHANNELS.updateEvent, updateView());
 			},
 			report: reportAppEvent,
+			// The page asks "Install now / Remind me later" while the app is in
+			// front; with it behind, a system notice says an update is ready.
+			notifyReady: (version) => {
+				if (BrowserWindow.getFocusedWindow()) return;
+				if (!Notification.isSupported()) return;
+				const notice = new Notification({
+					title: `ytimesy ${version} is ready`,
+					body: "Restart to update. It also installs when you quit.",
+					silent: true,
+				});
+				notice.on("click", () => showWindow());
+				notice.show();
+			},
 			// Another feed: a local one (the update test) or a ytimesy host.
 			...(updateFeedOverride()
 				? { feedUrl: updateFeedOverride() as string }
