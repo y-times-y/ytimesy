@@ -52,6 +52,47 @@ export function startUtilityReader(file: string): JobProcess {
 	};
 }
 
+/**
+ * One reader process started ahead of the read it will serve (a utility
+ * process takes a few hundred milliseconds to come up): the next read takes it
+ * and finds it ready. One at a time, ended when nobody asks within `keepMs`.
+ */
+export function createSpareReader(launch: () => JobProcess, keepMs = 90_000) {
+	let spare: { process: JobProcess; timer: ReturnType<typeof setTimeout> } | null =
+		null;
+	return {
+		prewarm() {
+			if (spare) return;
+			let process: JobProcess;
+			try {
+				process = launch();
+			} catch {
+				return;
+			}
+			const timer = setTimeout(() => {
+				if (spare?.process !== process) return;
+				spare = null;
+				process.kill();
+			}, keepMs);
+			timer.unref?.();
+			process.onExit(() => {
+				if (spare?.process !== process) return;
+				clearTimeout(timer);
+				spare = null;
+			});
+			spare = { process, timer };
+		},
+		/** The spare process, else a new one. */
+		take(): JobProcess {
+			if (!spare) return launch();
+			const held = spare;
+			spare = null;
+			clearTimeout(held.timer);
+			return held.process;
+		},
+	};
+}
+
 export function runJob<T>(
 	launch: () => JobProcess,
 	job: SessionsJob,
@@ -110,9 +151,11 @@ export function readInWorker(input: {
 	readonly home: string;
 	readonly ref: SessionRef;
 	readonly budgetMs?: number;
+	/** A reader started ahead (createSpareReader), else one is started now. */
+	readonly launch?: () => JobProcess;
 }) {
 	return runJob<ImportedHistory>(
-		() => startUtilityReader(input.file),
+		input.launch ?? (() => startUtilityReader(input.file)),
 		{ kind: "read", home: input.home, ref: input.ref },
 		input.budgetMs ?? AGENT_READ_BUDGET_MS,
 	);

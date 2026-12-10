@@ -82,3 +82,36 @@ describe("runJob", () => {
 		).rejects.toThrow("spawn failed");
 	});
 });
+
+describe("createSpareReader", () => {
+	it("hands out the process started ahead, once, and starts a new one for the next read", async () => {
+		const { createSpareReader } = await import("./agent-sessions-run.ts");
+		const made: ReturnType<typeof fakeProcess>[] = [];
+		const spare = createSpareReader(() => {
+			const fake = fakeProcess();
+			made.push(fake);
+			return fake.process;
+		}, 1000);
+		spare.prewarm();
+		spare.prewarm();
+		expect(made).toHaveLength(1);
+		expect(spare.take()).toBe(made[0]?.process);
+		// Nothing spare any more: the next take starts one on the spot.
+		expect(spare.take()).toBe(made[1]?.process);
+		expect(made).toHaveLength(2);
+	});
+
+	it("ends a spare process nobody used", async () => {
+		vi.useFakeTimers();
+		try {
+			const { createSpareReader } = await import("./agent-sessions-run.ts");
+			const fake = fakeProcess();
+			const spare = createSpareReader(() => fake.process, 1000);
+			spare.prewarm();
+			await vi.advanceTimersByTimeAsync(1100);
+			expect(fake.killed).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
