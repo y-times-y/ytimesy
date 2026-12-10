@@ -1,0 +1,86 @@
+name: Deploy origin
+# Publishes main to the AWS origin, which serves the app and the website. It
+# needs only AWS access (the production environment's AWS_* secrets): no
+# production env file, no Cloudflare token, and it writes and deletes no origin
+# setting (publish-origin.ts --release-only). Run it from the Actions tab (Run
+# workflow, branch main); the production environment asks you to approve it.
+#
+# A release that cannot start fails its check here, before anything is
+# uploaded (scripts/origin-boot-check.ts). After the pointer moves, the workflow
+# reads the instances' update log, fails if any instance reports the release
+# failed its health check (the instance has already rolled itself back), and
+# then puts the shared pointer back on the previous release.
+#
+# Full deploys (Workers too) are the "Production deploy" workflow.
+on:
+  workflow_dispatch:
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  origin:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 30
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+      # Public values the web build embeds (the analytics project token and host).
+      VITE_POSTHOG_PROJECT_TOKEN: ${{ vars.VITE_POSTHOG_PROJECT_TOKEN }}
+      VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Checks that guard the release
+        run: pnpm exec vitest run tests/origin-boot-check tests/aws-origin
+      - name: Who is deploying
+        run: aws sts get-caller-identity --query Arn --output text
+      - name: Publish the release
+        id: publish
+        run: |
+          started=$(($(date +%s) * 1000))
+          echo "started=$started" >> "$GITHUB_OUTPUT"
+          node --import tsx scripts/publish-origin.ts --release-only | tee publish.log
+          key=$(grep -oE 'releases/[0-9a-f]{32}\.tgz' publish.log | tail -n 1)
+          test -n "$key"
+          hash="${key#releases/}"
+          echo "release=${hash%.tgz}" >> "$GITHUB_OUTPUT"
+      - name: Wait for the origin to accept it
+        run: |
+          release="${{ steps.publish.outputs.release }}"
+          started="${{ steps.publish.outputs.started }}"
+          for i in $(seq 1 36); do
+            events=$(aws logs filter-log-events --log-group-name /ytimesy/origin \
+              --start-time "$started" --filter-pattern "\"$release\"" \
+              --query 'events[].message' --output text 2>/dev/null || true)
+            if echo "$events" | grep -q "failed its health check"; then
+              echo "::error::The origin rejected release $release (an instance rolled back to the previous one)."
+              exit 1
+            fi
+            healthy=$(echo "$events" | grep -c "is healthy" || true)
+            echo "healthy reports so far: $healthy"
+            if [ "$healthy" -ge 2 ]; then break; fi
+            sleep 10
+          done
+          test "$healthy" -ge 1
+          # Two minutes of the site answering after the restart.
+          for i in $(seq 1 12); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' https://ytimesy.com/ || true)
+            echo "ytimesy.com: $code"
+            test "$code" = "200" || { sleep 10; continue; }
+            sleep 10
+          done
+          curl -fsS -o /dev/null https://ytimesy.com/
+          curl -fsS https://origin.ytimesy.com/healthz
+      - name: Put the pointer back if the release was rejected
+        if: ${{ failure() && steps.publish.outcome == 'success' }}
+        run: node --import tsx scripts/publish-origin.ts --rollback
