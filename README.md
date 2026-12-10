@@ -12,9 +12,9 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
-[![Download for Mac](https://img.shields.io/badge/Download-for%20Mac-black?logo=apple&logoColor=white)](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.1/ytimesy-0.2.0-beta.1-mac-universal.dmg)
+[![Download for Mac](https://img.shields.io/badge/Download-for%20Mac-black?logo=apple&logoColor=white)](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg)
 
-[**Website**](https://ytimesy.com) · [**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.1/ytimesy-0.2.0-beta.1-mac-universal.dmg) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
+[**Website**](https://ytimesy.com) · [**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
 <img src="docs/images/hero.png" alt="The ytimesy app: the Super agent above the Threads list grouped into Needs you, Working and Recently finished, the Super agent's chat, and an Overview of what needs you" width="900">
 
@@ -26,7 +26,7 @@
 
 Chats that run on your own computer, with your own Claude Code, ChatGPT or API key.
 
-[**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.1/ytimesy-0.2.0-beta.1-mac-universal.dmg) (beta 0.2.0-beta.1, one file for Apple silicon and Intel) · [All versions](https://github.com/y-times-y/ytimesy/releases)
+[**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg) (beta 0.2.0-beta.2, one file for Apple silicon and Intel) · [All versions](https://github.com/y-times-y/ytimesy/releases)
 
 Open the `.dmg`, drag ytimesy to Applications, open it and sign in. Windows and Linux are not available yet.
 

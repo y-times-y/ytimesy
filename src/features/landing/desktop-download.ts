@@ -4,7 +4,7 @@
  * version here is the changelog's newest release). The installer is the DMG the
  * release workflow attaches to the GitHub release desktop-v<version>.
  */
-export const DESKTOP_VERSION = "0.2.0-beta.1";
+export const DESKTOP_VERSION = "0.2.0-beta.2";
 
 const REPOSITORY = "https://github.com/y-times-y/ytimesy";
 

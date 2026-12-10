@@ -7,7 +7,7 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
-## [Unreleased]
+## [0.2.0-beta.2] - 2026-12-10
 
 ### Added
 - A system notification when an update has downloaded and the app is behind other windows: "ytimesy 0.2.0 is ready", click to come back and restart. With the app in front, the in-app prompt is shown as before.
