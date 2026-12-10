@@ -17,6 +17,8 @@
 
 [**Website**](https://ytimesy.com) · [**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
+**ytimesy is an AI software engineer.** Use it in the cloud from any browser, or in the desktop app for Mac to run chats on your own computer with your own Claude Code, ChatGPT or API key. Move a chat between the two when you like.
+
 <img src="docs/images/hero.png" alt="The ytimesy app: the Super agent above the Threads list grouped into Needs you, Working and Recently finished, the Super agent's chat, and an Overview of what needs you" width="900">
 
 </div>
@@ -25,11 +27,19 @@
 
 ## Download the desktop app
 
-Chats that run on your own computer, with your own Claude Code, ChatGPT or API key.
-
 [**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.2/ytimesy-0.2.0-beta.2-mac-universal.dmg) (beta 0.2.0-beta.2, one file for Apple silicon and Intel) · [All versions](https://github.com/y-times-y/ytimesy/releases)
 
-Open the `.dmg`, drag ytimesy to Applications, open it and sign in. Windows and Linux are not available yet.
+Open the `.dmg`, drag ytimesy to Applications, open it and sign in. Windows and Linux are not available yet. The app updates itself: when a new version has downloaded, a note at the bottom right offers **Install now** or **Remind me later**.
+
+What the desktop app adds to ytimesy:
+
+- **Chats on your own computer.** They run with your Claude Code, ChatGPT or API key logins, each in its own git worktree and on its own branch, so your working folder stays clean.
+- **Continue earlier sessions.** Bring in your Claude Code, Codex and Gemini sessions as ordinary chats, and search and archive them like any other.
+- **A built-in browser for the agent.** It opens your local app or a docs page, looks, clicks, types and takes screenshots while you watch.
+- **Memory in plain files** on your computer, and visuals (charts and diagrams) drawn in the chat.
+- **Your computer or the cloud.** Move a chat to the cloud by asking the agent: it makes a plan, you approve it, and only then is anything uploaded. ytimesy also works entirely in the cloud with no Mac at all: cloud chats run on cloud machines at any time, from any browser.
+
+The **Super agent** is one agent per project that keeps watch over its threads. It tells you which ones need you, which are working and which have finished, and it can start, message and stop threads for you.
 
 ## Why ytimesy
 
@@ -41,25 +51,11 @@ Open the `.dmg`, drag ytimesy to Applications, open it and sign in. Windows and 
 - **Keeps working when you leave.** Close the tab; the work continues and you reconnect later.
 - **Bring your own subscription or API key.** Use your ChatGPT, Claude or Grok subscription, or your own API keys, on one harness. Nothing silently falls back to paid inference.
 
-<div align="center">
-<img src="docs/images/app.png" alt="The Pull requests page beside the Super agent and the Threads list, with each pull request's thread, checks and review" width="900">
-<br>
-<sub>The workspace: the Super agent, threads grouped by what needs you, and pull requests in the app (Issues sit above them). Rendered from the app's own components with demo data by <code>pnpm previews</code>.</sub>
-</div>
+## What makes ytimesy different
 
-## How ytimesy differs from T3 Code and Orca
-
-<div align="center">
-<img src="docs/images/differs.png" alt="What makes ytimesy different from T3 Code and Orca, in three cards. Its own harness: they drive Claude Code or Codex, ytimesy is the agent, on your subscription or your API keys. Super agent: one agent that manages all your threads. Your Mac or the cloud: develop locally, or move a thread to the cloud with one toggle." width="900">
-</div>
-
-[T3 Code](https://github.com/pingdotgg/t3code) and [Orca](https://github.com/stablyai/orca) are control surfaces for other agents: they run the agent CLIs you have installed and signed in, such as Claude Code and Codex, and give them one interface. ytimesy is the agent.
-
-- **Its own harness.** The loop, tools, memory and checks that turn a model into a software engineer are ytimesy's own. They run on your ChatGPT or Grok subscription or your own API keys. A Claude subscription runs through Claude Code or the Claude Agent SDK, with ytimesy's tools added to it.
-- **Super agent.** One agent per project follows every thread, tells you what each one needs and lets you answer them all from one chat.
-- **Your computer or the cloud.** A thread runs on your Mac or on a cloud machine ytimesy provides, and moves between them with one toggle. Cloud threads keep working while your computer is off.
-
-If you want one interface over agents you already run, both are good choices. ytimesy is for when you want the agent, its supervision and its machines in one product. Compared from each project's README on 10 December 2026.
+- **Its own harness.** The loop, tools, memory and checks that turn a model into a software engineer are ytimesy's own, not a wrapper around another agent's command line. They run on your ChatGPT or Grok subscription or your own API keys. A Claude subscription runs through Claude Code or the Claude Agent SDK, with ytimesy's tools added to it.
+- **A Super agent.** One agent per project follows every thread and lets you answer them all from one chat.
+- **Your computer or the cloud.** A thread runs on your Mac or on a cloud machine ytimesy provides, and moves between them. Cloud threads keep working while your computer is off.
 
 ## What's inside
 
@@ -93,7 +89,7 @@ A chat is owned by a Durable Object that runs each turn one model step at a time
 |---|---|
 | `src/` | The web app (TanStack Start, React) and the server: harness loop, tools, adapters |
 | `packages/ytimesy-cli` | The `ytimesy` CLI, which moves your local agent sessions into ytimesy |
-| `packages/desktop` | The desktop app (macOS, Windows, Linux): the web app in its own window, plus your local sessions continued in the cloud in one click |
+| `packages/desktop` | The desktop app (macOS for now): the web app in its own window, with chats that run on your computer, your earlier sessions continued, and chats moved between your computer and the cloud |
 | `src/local-sessions` | Readers for local sessions: Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Pi, Grok |
 | `supabase/migrations` | Database schema |
 | `wrangler.*.jsonc`, `infra/` | Cloudflare Workers and deployment configuration |
