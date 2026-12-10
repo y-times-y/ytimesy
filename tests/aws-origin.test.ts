@@ -70,7 +70,9 @@ describe("the origin stack (infra/alchemy/origin.run.ts)", () => {
 		expect(stack).not.toMatch(
 			/LoadBalancer|NatGateway|ElasticIp|EIP|EC2\.Instance\(|Subnet\(/,
 		);
-		expect(stack).not.toMatch(/ScalingPolicy/);
+		// The ScalingPolicy resource, not the originHostScalingPolicy helper that
+		// builds the workspace host fleet's scaling configuration.
+		expect(stack).not.toMatch(/\bScalingPolicy\b/);
 	});
 
 	it("protects or retains every stateful resource, so a plan can never delete it", () => {
