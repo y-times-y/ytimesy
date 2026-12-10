@@ -68,7 +68,9 @@ export function makeSpawnHelperExecutable(
  * app (the runAsNode fuse is off): an unhandled rejection, and the shell's
  * process tree is left running. The bundled conpty.dll path does not fork.
  */
-export function windowsPtyOptions(platform: NodeJS.Platform = process.platform) {
+export function windowsPtyOptions(
+	platform: NodeJS.Platform = process.platform,
+) {
 	return platform === "win32" ? { useConptyDll: true } : {};
 }
 

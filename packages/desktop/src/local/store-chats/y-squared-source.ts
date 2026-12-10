@@ -7,11 +7,11 @@
  * server's to answer (null).
  */
 
+import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import type {
 	ThreadCanvas,
 	ThreadOutcomeItem,
 } from "../../../../../src/domain/thread-outcome.ts";
-import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import type {
 	LocalThread,
 	LocalThreadSource,
@@ -36,7 +36,7 @@ function tail(store: ChatStore, chatId: string, itemCount: number) {
 export function storeThreadSource(store: ChatStore): LocalThreadSource {
 	const whole = (id: string) => {
 		const info = store.chatInfo(id);
-		return info && info.fromStart && !info.incomplete ? info : null;
+		return info?.fromStart && !info.incomplete ? info : null;
 	};
 	return {
 		thread(id): LocalThread | null {

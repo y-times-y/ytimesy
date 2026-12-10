@@ -58,8 +58,10 @@ export function startUtilityReader(file: string): JobProcess {
  * and finds it ready. One at a time, ended when nobody asks within `keepMs`.
  */
 export function createSpareReader(launch: () => JobProcess, keepMs = 90_000) {
-	let spare: { process: JobProcess; timer: ReturnType<typeof setTimeout> } | null =
-		null;
+	let spare: {
+		process: JobProcess;
+		timer: ReturnType<typeof setTimeout>;
+	} | null = null;
 	return {
 		prewarm() {
 			if (spare) return;

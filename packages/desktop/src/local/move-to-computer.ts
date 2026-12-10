@@ -1,8 +1,8 @@
+import type { SessionItem } from "../../../../src/domain/session-item.ts";
 import type {
 	DeviceMoveAnswer,
 	DeviceMoveRequest,
 } from "../../../../src/domain/turn-box-protocol.ts";
-import type { SessionItem } from "../../../../src/domain/session-item.ts";
 import type { ChatStore } from "./store-chats/store.ts";
 
 /**
