@@ -9,7 +9,7 @@ import type { DetectedLogins } from "./logins.ts";
  * login and the Grok CLI's login (subscriptions the person already signed in
  * to). Each is tried once. After that, signing out of it in the app keeps it
  * out: it is not adopted again. An API key in the environment is never
- * adopted by itself (it bills per use); "Use it" in Settings still offers it.
+ * adopted by itself (it bills per use); Settings still offers it as "Use this key".
  */
 export type AutoSource = "codex-cli" | "grok-cli";
 

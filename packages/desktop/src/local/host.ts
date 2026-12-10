@@ -90,6 +90,7 @@ import {
 import { createReaderPool } from "./agent-sessions-pool.ts";
 import {
 	AGENT_READ_BUDGET_MS,
+	createSpareReader,
 	discoverInWorker,
 	readInWorker,
 	startUtilityReader,
@@ -538,11 +539,20 @@ export async function startLocalChats(input: {
 		const record = readAutoRecord(input.userData);
 		const sources = autoSources(logins, store.state(runner).providers, record);
 		if (!sources.length) return;
-		writeAutoRecord(input.userData, {
-			...record,
-			...Object.fromEntries(sources.map((source) => [source, true])),
-		});
-		for (const source of sources) await useLogin(source).catch(() => undefined);
+		// A source is remembered only once it is in use (so signing out keeps it
+		// out); one that could not be read (an expired sign-in) is tried again at
+		// the next check, and the person fixes it in the CLI.
+		for (const source of sources) {
+			const done = await useLogin(source).then(
+				() => true,
+				() => false,
+			);
+			if (done)
+				writeAutoRecord(input.userData, {
+					...readAutoRecord(input.userData),
+					[source]: true,
+				});
+		}
 	};
 	/** What local chats need here: looked for at start and on "Check again". */
 	const lookForRequirements = async () => {
@@ -1011,6 +1021,10 @@ export async function startLocalChats(input: {
 		!app.isPackaged && env.YTIMESY_AGENT_SESSIONS_HOME?.trim()
 			? env.YTIMESY_AGENT_SESSIONS_HOME.trim()
 			: os.homedir();
+	const readerFile = path.join(__dirname, "agent-sessions-worker.cjs");
+	// A reader process kept ready while the list is in use: choosing a session then
+	// does not wait for a process to start.
+	const spareReader = createSpareReader(() => startUtilityReader(readerFile));
 	const agentSessions = createAgentSessionService({
 		home: sessionsHome,
 		discover: (tool) =>
@@ -1021,7 +1035,8 @@ export async function startLocalChats(input: {
 			}),
 		read: (ref) =>
 			readInWorker({
-				file: path.join(__dirname, "agent-sessions-worker.cjs"),
+				file: readerFile,
+				launch: () => spareReader.take(),
 				home: sessionsHome,
 				ref,
 			}),
@@ -1035,7 +1050,9 @@ export async function startLocalChats(input: {
 		// never written to the server.
 		if (!chatsGate().active)
 			throw new Error("Turn on local storage to continue sessions here.");
-		return agentSessions.list(parseAgentSessionsRequest(value));
+		return agentSessions
+			.list(parseAgentSessionsRequest(value))
+			.finally(() => spareReader.prewarm());
 	});
 	handle(CHANNELS.localAgentSessionsPrepare, (_event, value) => {
 		if (!chatsGate().active)
@@ -1051,8 +1068,11 @@ export async function startLocalChats(input: {
 					(planChatFolder(folder).kind === "exists" &&
 						path.resolve(folder) !== path.resolve(os.homedir()));
 				if (safe) {
-					store.addFolder(folder);
-					updateRunner();
+					// Already allowed (the usual case: a session of a project): nothing to tell the runner.
+					if (!store.folders().includes(folder)) {
+						store.addFolder(folder);
+						updateRunner();
+					}
 					return {
 						...answer,
 						prepared: { ...answer.prepared, folderAllowed: true },
@@ -1659,6 +1679,12 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.localUseLogin, async (_event, value) => {
 		const { source } = (value ?? {}) as { source?: unknown };
 		await useLogin(source);
+		// A login the person took into use stays out after they sign out of it.
+		if (source === "codex-cli" || source === "grok-cli")
+			writeAutoRecord(input.userData, {
+				...readAutoRecord(input.userData),
+				[source]: true,
+			});
 		return state();
 	});
 	void lookForRequirements();

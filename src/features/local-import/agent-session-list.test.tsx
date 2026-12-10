@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
 	type AgentSessionRow,
 	type AgentSessionsAnswer,
+	filterSessions,
+	flattenGroups,
 	groupSessionsByFolder,
 	noSessionsLine,
 	sessionAge,
 	sessionMatches,
+	sessionSearchKey,
 } from "#/domain/agent-sessions-view";
 import { AgentSessionList } from "./agent-session-list";
 
@@ -109,5 +112,44 @@ describe("AgentSessionList", () => {
 
 	it("uses no emoji", () => {
 		expect(render()).not.toMatch(/\p{Extended_Pictographic}/u);
+	});
+});
+
+describe("search and flat list helpers", () => {
+	it("builds a row's search key once and filters by it", () => {
+		const rows = [
+			row({ id: "1", title: "Add rate limits" }),
+			row({ id: "2", title: "Fix login" }),
+		];
+		expect(sessionSearchKey(rows[0] as AgentSessionRow)).toBe(
+			sessionSearchKey(rows[0] as AgentSessionRow),
+		);
+		expect(filterSessions(rows, "rate").map((r) => r.id)).toEqual(["1"]);
+		expect(filterSessions(rows, "  ")).toBe(rows);
+		expect(filterSessions(rows, "zebra")).toEqual([]);
+	});
+
+	it("flattens groups into a heading then its sessions", () => {
+		const groups = groupSessionsByFolder(
+			[
+				row({ id: "1", folder: "/a", display: "~/a" }),
+				row({ id: "2", folder: "/a", display: "~/a", updatedAt: NOW - 9 }),
+				row({ id: "3", folder: "/b", display: "~/b", updatedAt: NOW - 99 }),
+			],
+			null,
+		);
+		expect(flattenGroups(groups).map((i) => i.kind)).toEqual([
+			"folder",
+			"session",
+			"session",
+			"folder",
+			"session",
+		]);
+	});
+
+	it("writes an old date without building a formatter per call", () => {
+		expect(sessionAge(NOW - 90 * 86_400_000, NOW)).toMatch(
+			/^[A-Z][a-z]{2} \d+, \d{4}$/,
+		);
 	});
 });

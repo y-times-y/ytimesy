@@ -35,7 +35,7 @@ export function accountUsesCloud(input: {
 }
 
 export function settingsNavItems(
-	options: { readonly usesCloud?: boolean } = {},
+	options: { readonly usesCloud?: boolean; readonly desktop?: boolean } = {},
 ): readonly {
 	readonly id: SettingsSection;
 	readonly label: string;
@@ -57,9 +57,24 @@ export function settingsNavItems(
 		{ id: "support", label: "Support" },
 	] as const;
 	// Referral earns a reset of a cloud usage window: nothing to offer without the cloud.
-	return options.usesCloud === false
-		? all.filter((item) => item.id !== "referral")
-		: all;
+	// In the desktop app, Agents holds the CLOUD sign-ins (ChatGPT, Claude and Grok
+	// plans, keys); the computer's own models are under This computer. So there it
+	// is called Cloud agents, and an account without the cloud has no use for it.
+	return all
+		.filter(
+			(item) =>
+				!(options.usesCloud === false && item.id === "referral") &&
+				!(
+					options.desktop &&
+					options.usesCloud === false &&
+					item.id === "agents"
+				),
+		)
+		.map((item) =>
+			options.desktop && item.id === "agents"
+				? { ...item, label: "Cloud agents" }
+				: item,
+		);
 }
 
 /** `?settings=import` (the desktop app's menu, shared links): the section to open. */

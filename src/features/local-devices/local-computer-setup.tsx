@@ -435,16 +435,17 @@ function ModelRows({ state }: { state: LocalChatsState }) {
 
 /** What a card says under its name, and the longer version for its tooltip. */
 function cardMeta(card: LocalSetupCard): { meta: string; title?: string } {
+	// A CLI login on this computer is taken into use by itself; a row that still
+	// asks means it could not be read (an expired sign-in), so it says what to do.
 	if (card.action === "use-codex-cli")
 		return {
-			meta: "Signed in with the Codex CLI here",
-			title: "Signed in with the Codex CLI on this computer.",
+			meta: "Found here, but not ready. Run codex login, then Check again.",
+			title: "The Codex sign-in on this computer could not be read.",
 		};
 	if (card.action === "use-grok-cli")
 		return {
-			meta: "Signed in with the Grok CLI here",
-			title:
-				"Uses the Grok sign-in on this computer. It stays in the keychain.",
+			meta: "Found here, but not ready. Run grok login, then Check again.",
+			title: "The Grok sign-in on this computer could not be read.",
 		};
 	if (card.action === "use-env-key")
 		return {
@@ -563,7 +564,11 @@ function ModelCard({
 		case "use-grok-cli":
 		case "use-env-key":
 			actions = button(
-				act.isPending ? "Using…" : "Use it",
+				act.isPending
+					? "Checking…"
+					: card.action === "use-env-key"
+						? "Use this key"
+						: "Check again",
 				() => {
 					const source = card.use;
 					if (source) act.mutate(() => takeLogin?.(source));

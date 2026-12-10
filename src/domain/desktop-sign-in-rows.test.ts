@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { LocalChatsState } from "./desktop-bridge";
-import { claudeCodeSignedOut, desktopSignInRows } from "./desktop-sign-in-rows";
+import {
+	claudeCodeSignedOut,
+	computerHasModels,
+	desktopSignInRows,
+} from "./desktop-sign-in-rows";
 
 const base = {
 	paired: true,
@@ -45,6 +49,18 @@ describe("desktopSignInRows", () => {
 		expect(desktopSignInRows(s).some((r) => r.id === "claude-code")).toBe(
 			false,
 		);
+	});
+	it("e: a computer with models offers no setup rows at all, not even a key", () => {
+		const rows = desktopSignInRows(
+			state({
+				claudeCode: "2.1.321",
+				claudeCodeAuth: "signed-in",
+				providers: ["claude-code", "codex"],
+			}),
+		);
+		expect(rows).toEqual([]);
+		expect(computerHasModels(state({ providers: ["codex"] }))).toBe(true);
+		expect(computerHasModels(state({ providers: [] }))).toBe(false);
 	});
 	it("d: a ChatGPT login drops the ChatGPT row", () => {
 		const rows = desktopSignInRows(

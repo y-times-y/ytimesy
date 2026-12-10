@@ -53,6 +53,7 @@ import {
 	xaiSubscriptionNeedsSignIn,
 } from "#/domain/xai-subscription";
 import { ReplayChoiceSection } from "#/features/analytics/replay-choice-setting";
+import { useInDesktopApp } from "#/features/analytics/usage-choice";
 import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
 import { DiscordMark } from "#/features/landing/discord-mark";
 import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
@@ -181,7 +182,8 @@ export function ProjectSettings({
 	// account with no cloud project sees neither.
 	const localOnly = useLocalOnlyActive();
 	const usesCloud = accountUsesCloud({ localOnly, projects });
-	const navItems = settingsNavItems({ usesCloud });
+	const inDesktop = useInDesktopApp();
+	const navItems = settingsNavItems({ usesCloud, desktop: inDesktop });
 	const section = navItems.some((item) => item.id === pickedSection)
 		? pickedSection
 		: "account";
@@ -1203,6 +1205,7 @@ function AgentsSection({
 		},
 	});
 	const claudeShown = useClaudeSubscriptionShown();
+	const desktop = useInDesktopApp();
 	const connected = account.status === "connected";
 	const meta =
 		account.status === "expired"
@@ -1210,6 +1213,12 @@ function AgentsSection({
 			: "Use your ChatGPT plan for Codex models.";
 	return (
 		<>
+			{desktop ? (
+				<p className="settings-copy">
+					For chats that run in the cloud. The models on your computer are under
+					This computer.
+				</p>
+			) : null}
 			<SubscriptionAccountsSection
 				connect={{
 					// A connected plan is an account row; these rows only sign in.

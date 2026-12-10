@@ -150,6 +150,13 @@ export type AgentSessionService = {
 	ref(id: unknown): SessionRef | undefined;
 };
 
+/**
+ * Measured on a real home (one big Cursor store, a few hundred Codex and Claude
+ * files): the stores that take longest start first, so the scan ends with the
+ * slowest one instead of starting it last.
+ */
+const SLOW_FIRST: readonly AgentTool[] = ["cursor", "codex", "claude"];
+
 export function createAgentSessionService(
 	deps: AgentSessionsDeps,
 ): AgentSessionService {
@@ -163,7 +170,11 @@ export function createAgentSessionService(
 	async function load(): Promise<AgentSessionsAnswer> {
 		// A few workers at a time: each is a thread with its own memory.
 		const found: ToolDiscovery[] = [];
-		const queue = [...AGENT_TOOLS];
+		const rank = (tool: AgentTool) => {
+			const at = SLOW_FIRST.indexOf(tool);
+			return at < 0 ? SLOW_FIRST.length : at;
+		};
+		const queue = [...AGENT_TOOLS].sort((a, b) => rank(a) - rank(b));
 		const work = async () => {
 			for (let tool = queue.shift(); tool; tool = queue.shift()) {
 				const current = tool;

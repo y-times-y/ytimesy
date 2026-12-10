@@ -3,7 +3,7 @@
  * Palette, all from public/brand/mark-light.svg (the facet fills) and the
  * app's dark tokens (src/styles.css :root):
  *   facet face    #F2F2F0   facet lower left  #A7A7A5   facet lower right #D0D0CE
- *   facet upper   #BCBCBA   facet highlight   #FFFFFF   accent (sparing)  #3b82f6
+ *   facet upper   #BCBCBA   facet highlight   #FFFFFF
  * Motion is CSS transform and opacity only; no script runs it.
  */
 
@@ -79,9 +79,6 @@
 	color: rgb(255 255 255 / 0.4);
 	/* A soft white glow, as the Y mark has: never a coloured one. */
 	text-shadow: 0 0 6px rgb(255 255 255 / 0.28);
-}
-.binary-rain-col i[data-mark="accent"] {
-	color: rgb(59 130 246 / 0.5);
 }
 @keyframes binary-rain-fall {
 	to {

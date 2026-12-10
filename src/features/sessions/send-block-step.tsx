@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { Check } from "lucide-react";
+import { computerHasModels } from "#/domain/desktop-sign-in-rows";
 import type { ComposerSendBlock } from "#/domain/send-blocked";
 import { useInDesktopApp } from "../analytics/usage-choice";
 import { authClient } from "../auth/client";
+import { useLocalChats } from "../local-devices/use-local-chats";
 import { GithubOptions, ModelOptions } from "../onboarding/setup-options";
 import { getSetupState } from "../onboarding/setup-state.fn";
 import { requestJson } from "../projects/api";
@@ -35,6 +37,7 @@ export function SendBlockStep({
 			kind={block.kind}
 			onComputer={onComputer}
 			onUseCloud={onUseCloud}
+			onChooseModel={onFix ? () => onFix(block) : undefined}
 		/>
 	);
 }
@@ -43,12 +46,15 @@ function MissingStep({
 	kind,
 	onComputer,
 	onUseCloud,
+	onChooseModel,
 }: {
 	kind: "no_model" | "github";
 	onComputer: boolean;
 	onUseCloud?: () => void;
+	onChooseModel?: () => void;
 }) {
 	const desktop = useInDesktopApp();
+	const local = useLocalChats();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
 	const readState = useServerFn(getSetupState);
@@ -73,7 +79,7 @@ function MissingStep({
 				<h2 className="text-[0.8125rem] font-semibold">
 					{kind === "github"
 						? "Connect GitHub to send"
-						: desktop && onComputer
+						: desktop && onComputer && !computerHasModels(local)
 							? "Set up a model on this computer"
 							: "Choose a model to send"}
 				</h2>
@@ -91,7 +97,7 @@ function MissingStep({
 			) : desktop && onComputer ? (
 				// A chat on this computer: what this computer can do, nothing about the cloud.
 				<>
-					<DesktopSignInRows />
+					<DesktopSignInRows onChooseModel={onChooseModel} />
 					{onUseCloud ? (
 						<p className="flex justify-end text-muted-foreground">
 							<button

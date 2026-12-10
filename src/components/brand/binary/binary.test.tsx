@@ -62,15 +62,13 @@ for (const [name, layout] of Object.entries(RAIN_LAYOUTS) as [
 		}
 	});
 
-	it(`${name}: a few lit digits, only a rare accent`, () => {
+	it(`${name}: a few lit digits, and no colour but white and grays`, () => {
 		const columns = rainColumns(layout);
 		const marks = columns.flatMap((c) => [...c.marks.values()]);
 		expect(marks.filter((m) => m === "lit").length).toBeGreaterThan(
 			columns.length,
 		);
-		const accents = marks.filter((m) => m === "accent").length;
-		expect(accents).toBeGreaterThan(0);
-		expect(accents).toBeLessThan(columns.length / 2);
+		expect(marks.every((m) => m === "lit")).toBe(true);
 		for (const column of columns) {
 			const text = rainSegments(column)
 				.map((s) => s.text)
@@ -108,7 +106,7 @@ it("the CSS moves smoothly, pauses when hidden, and sits still for reduced motio
 	expect(css).not.toMatch(/will-change|setInterval/);
 });
 
-it("uses only the brand's facet grays, white, the app's accent and the page black", () => {
+it("uses only the brand's facet grays, white and the page black", () => {
 	const css = read("binary-design.css");
 	const hex = new Set(
 		[...css.matchAll(/#[0-9a-fA-F]{3,8}\b/g)].map((m) => m[0].toLowerCase()),
@@ -120,16 +118,14 @@ it("uses only the brand's facet grays, white, the app's accent and the page blac
 		"#bcbcba",
 		"#ffffff",
 		"#050505",
-		"#3b82f6",
 	]);
 	for (const h of hex) expect(allowedHex.has(h)).toBe(true);
-	// The same palette written as rgb(): facet grays, white, the accent, black.
+	// The same palette written as rgb(): facet grays, white, black.
 	const allowedRgb = new Set([
 		"167 167 165",
 		"188 188 186",
 		"208 208 206",
 		"255 255 255",
-		"59 130 246",
 		"5 5 5",
 	]);
 	const rgbs = [...css.matchAll(/rgb\(\s*(\d+) (\d+) (\d+)/g)];
