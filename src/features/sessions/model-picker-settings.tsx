@@ -60,18 +60,6 @@ export function ModelPickerSettings({
 						aria-label="Speed"
 					/>
 				</div>
-			) : onSpeedChange ? (
-				// No faster mode for this model: the row stays, so the picker does not
-				// change shape when the model does.
-				<div
-					className="model-picker-setting"
-					data-kind="speed-unavailable"
-					title="This model has no faster mode."
-				>
-					<Zap size={16} aria-hidden="true" />
-					<span>Speed</span>
-					<span className="model-picker-setting-value">Standard only</span>
-				</div>
 			) : null}
 			{context ? (
 				<div className="model-picker-setting">

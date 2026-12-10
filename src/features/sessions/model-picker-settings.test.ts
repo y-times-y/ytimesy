@@ -69,38 +69,3 @@ describe("reasoning", () => {
 		expect(settings(undefined, false)).not.toMatch(/Reasoning/);
 	});
 });
-
-describe("speed row", () => {
-	function speedHtml(speeds: readonly { id: "fast" }[]) {
-		const [model] = sessionModelsFromListed([
-			{ id: "m", label: "Model", ...(speeds.length ? { speeds } : {}) },
-		]);
-		return renderToStaticMarkup(
-			createElement(ModelPickerSettings, {
-				model: model as NonNullable<typeof model>,
-				speed: "",
-				onSpeedChange: () => {},
-			}),
-		);
-	}
-	it("stays for a model with no faster mode, so the picker keeps its shape", () => {
-		const html = speedHtml([]);
-		expect(html).toContain("Speed");
-		expect(html).toContain("Standard only");
-	});
-	it("is a choice for a model that has one", () => {
-		const html = speedHtml([{ id: "fast" }]);
-		expect(html).toContain("Speed");
-		expect(html).not.toContain("Standard only");
-	});
-	it("is not shown where the route sets no speed at all", () => {
-		const [model] = sessionModelsFromListed([{ id: "m", label: "Model" }]);
-		const html = renderToStaticMarkup(
-			createElement(ModelPickerSettings, {
-				model: model as NonNullable<typeof model>,
-				speed: "",
-			}),
-		);
-		expect(html).not.toContain("Speed");
-	});
-});
