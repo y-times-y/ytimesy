@@ -47,6 +47,9 @@ jobs:
       - name: Publish the release
         id: publish
         run: |
+          # The build id the site and the origin report names this commit.
+          export YTIMESY_BUILD_ID="$(git rev-parse --short=12 HEAD)-o${GITHUB_RUN_NUMBER}"
+          echo "Build id: $YTIMESY_BUILD_ID"
           started=$(($(date +%s) * 1000))
           echo "started=$started" >> "$GITHUB_OUTPUT"
           node --import tsx scripts/publish-origin.ts --release-only | tee publish.log

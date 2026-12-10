@@ -143,14 +143,12 @@
 	justify-content: center;
 	gap: 12px;
 }
-.landing-direct-link,
 .landing-download-meta a {
 	color: #9a9a9a;
 	font-size: 13px;
 	text-decoration: underline;
 	text-underline-offset: 3px;
 }
-.landing-direct-link:hover,
 .landing-download-meta a:hover {
 	color: #ededed;
 }

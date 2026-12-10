@@ -22,7 +22,6 @@ import { GrokMark } from "#/features/sessions/grok-mark";
 import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
-import { DESKTOP_MAC_DMG_URL } from "./desktop-download";
 import { DiscordMark } from "./discord-mark";
 import { DEMO_AGENTS as SHOT_HELPERS } from "./landing-demo";
 import {
@@ -158,9 +157,6 @@ export function LandingPage() {
 							Download for Mac
 						</Link>
 					</div>
-					<a className="landing-direct-link" href={DESKTOP_MAC_DMG_URL}>
-						Direct .dmg from GitHub
-					</a>
 					<div className="landing-shot-frame">
 						<AppPreview />
 					</div>
