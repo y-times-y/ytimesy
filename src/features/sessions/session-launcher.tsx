@@ -1094,6 +1094,8 @@ export function SessionLauncher({
 	}, [drafting]);
 	const [reasoningId, setReasoningId] = useState("");
 	const [speed, setSpeed] = useState<ComposerSpeed>("");
+	// A speed picked for a model that was only browsed: applied once it is chosen.
+	const pendingSpeed = useRef<ComposerSpeed | null>(null);
 	const [alternateContext, setAlternateContext] = useState(false);
 	const [lastModelByHarness, setLastModelByHarness] = useState<
 		Partial<Record<AgentProviderId, string>>
@@ -1697,7 +1699,8 @@ export function SessionLauncher({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: Model changes must reset overrides even when their default reasoning levels match.
 	useEffect(() => {
 		setReasoningId(selectedModel?.reasoning?.defaultLevelId ?? "");
-		setSpeed("");
+		setSpeed(pendingSpeed.current ?? "");
+		pendingSpeed.current = null;
 		setAlternateContext(false);
 	}, [selectedModel?.id, selectedModel?.reasoning?.defaultLevelId]);
 
@@ -2685,7 +2688,17 @@ export function SessionLauncher({
 								reasoningId={reasoningId}
 								onReasoningIdChange={setReasoningId}
 								speed={speed}
-								onSpeedChange={setSpeed}
+								onSpeedChange={(next, forModelId) => {
+									// A speed chosen for another model than the chosen one takes
+									// that model first (the reset on a model change then keeps it).
+									if (forModelId && forModelId !== modelId) {
+										pendingSpeed.current = next;
+										setModelId(forModelId);
+										writeComposerChoice({ harnessId, modelId: forModelId });
+										return;
+									}
+									setSpeed(next);
+								}}
 								alternateContext={alternateContext}
 								onAlternateContextChange={setAlternateContext}
 								onAttachFiles={attachFiles}

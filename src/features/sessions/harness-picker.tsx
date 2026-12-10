@@ -209,7 +209,8 @@ export function HarnessPicker({
 	reasoningId?: string;
 	onReasoningIdChange?: (id: string) => void;
 	speed?: ComposerSpeed;
-	onSpeedChange?: (speed: ComposerSpeed) => void;
+	/** `forModelId`: the speed was set for another model than the chosen one (the one browsed in the picker); choosing it takes that model. */
+	onSpeedChange?: (speed: ComposerSpeed, forModelId?: string) => void;
 	alternateContext?: boolean;
 	onAlternateContextChange?: (alternate: boolean) => void;
 }) {
@@ -401,6 +402,14 @@ export function HarnessPicker({
 		shownDetail.provider === harnessId &&
 		shownDetail.id === modelId;
 	const detailModel = detailSelected ? model : undefined;
+	// The settings block follows the model being browsed, so a Codex model's
+	// Speed is there while Claude is the chosen one; choosing a speed for it
+	// takes that model.
+	const browsedModel =
+		shownDetail && shownDetail.provider === harnessId && !detailSelected
+			? models.find((candidate) => candidate.id === shownDetail.id)
+			: undefined;
+	const settingsModel = browsedModel ?? model;
 	const detailFavorite = shownDetail
 		? favorites.includes(favoriteModelKey(shownDetail.provider, shownDetail.id))
 		: false;
@@ -490,12 +499,22 @@ export function HarnessPicker({
 					</label>
 					{model ? (
 						<ModelPickerSettings
-							model={model}
-							speed={speed}
+							model={settingsModel ?? model}
+							speed={settingsModel && settingsModel.id !== modelId ? "" : speed}
 							// The computer's runner takes the plan's Fast speed (a model that
 							// has none lists none, so no row shows) but no context choice: the
 							// window is shown (when the catalog knows it), nothing is set.
-							onSpeedChange={onSpeedChange}
+							onSpeedChange={
+								onSpeedChange
+									? (next) =>
+											onSpeedChange(
+												next,
+												settingsModel && settingsModel.id !== modelId
+													? settingsModel.id
+													: undefined,
+											)
+									: undefined
+							}
 							alternateContext={alternateContext}
 							onAlternateContextChange={
 								localOnly ? undefined : onAlternateContextChange

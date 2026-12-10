@@ -28,7 +28,7 @@ interface SessionControlsProps {
 	reasoningId: string;
 	onReasoningIdChange: (id: string) => void;
 	speed: ComposerSpeed;
-	onSpeedChange: (speed: ComposerSpeed) => void;
+	onSpeedChange: (speed: ComposerSpeed, forModelId?: string) => void;
 	alternateContext: boolean;
 	onAlternateContextChange: (alternate: boolean) => void;
 	onConnect: () => void;
