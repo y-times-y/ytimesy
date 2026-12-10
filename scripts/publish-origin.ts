@@ -4,6 +4,7 @@
  *   node --import tsx scripts/publish-origin.ts              # build, upload, write settings, move the pointer
  *   node --import tsx scripts/publish-origin.ts --env-only   # rewrite the settings and restart, same release
  *   node --import tsx scripts/publish-origin.ts --rollback   # point back at the previous release
+ *   node --import tsx scripts/publish-origin.ts --prune      # also delete settings the env file does not name (kept by default)
  *   node --import tsx scripts/publish-origin.ts --dry-run    # build and list what would be written; no AWS call
  *
  * Needs the AWS CLI and AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY (the keys
@@ -43,6 +44,8 @@ import { originEnvironment, staleParameters } from "./origin-env";
 const root = resolve(import.meta.dirname, "..");
 const flag = (name: string) => process.argv.includes(name);
 const dryRun = flag("--dry-run");
+/** Deleting settings the env file does not name is opt-in: SSM keeps no history for a deleted parameter. */
+const prune = flag("--prune");
 
 /** The AWS CLI, with the region fixed and secrets only ever passed as files. */
 function aws(args: string[], options: { allowFailure?: boolean } = {}): string {
@@ -197,8 +200,13 @@ try {
 		environment.variables,
 		ORIGIN_PARAMETERS.envPrefix,
 	);
-	for (let at = 0; at < stale.length; at += 10)
-		aws(["ssm", "delete-parameters", "--names", ...stale.slice(at, at + 10)]);
+	if (stale.length > 0 && !prune)
+		console.warn(
+			`Kept ${stale.length} origin setting(s) the env file does not name (pass --prune to delete): ${stale.map((n) => n.slice(ORIGIN_PARAMETERS.envPrefix.length)).join(", ")}`,
+		);
+	else
+		for (let at = 0; at < stale.length; at += 10)
+			aws(["ssm", "delete-parameters", "--names", ...stale.slice(at, at + 10)]);
 
 	if (release) {
 		const current = getParameter(ORIGIN_PARAMETERS.release);
