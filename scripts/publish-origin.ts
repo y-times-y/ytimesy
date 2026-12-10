@@ -39,6 +39,7 @@ import {
 	ORIGIN_REGION,
 } from "../infra/alchemy/src/origin-fleet";
 import { buildOrigin } from "./build-origin";
+import { bootCheck } from "./origin-boot-check";
 import { originEnvironment, staleParameters } from "./origin-env";
 
 const root = resolve(import.meta.dirname, "..");
@@ -110,6 +111,9 @@ function buildRelease(folder: string): { file: string; key: string } {
 	);
 	for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"])
 		copyFileSync(join(root, name), join(stage, name));
+	// Before anything is uploaded: the release must start on the instance
+	// (every package its server files import is declared; see origin-boot-check.ts).
+	bootCheck(stage);
 	const file = join(folder, "release.tgz");
 	execFileSync("tar", ["-czf", file, "-C", stage, "."]);
 	const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
