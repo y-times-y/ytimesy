@@ -321,16 +321,23 @@ jobs:
           set -euo pipefail
           case "$VERSION" in ''|*[!0-9A-Za-z.-]*) echo "Give a version like 0.2.0"; exit 1 ;; esac
           source="desktop-v${VERSION}"
-          feed="desktop-${CHANNEL}"
+          # A pre-release (0.2.0-beta.2) goes to both feeds: a fresh install of
+          # one follows Beta, an app saved on Stable follows Stable, and a
+          # feed left behind would silently miss the release. Only a release
+          # without a suffix goes to the one channel asked for.
+          case "$VERSION" in *-*) channels="stable beta" ;; *) channels="$CHANNEL" ;; esac
           if [ "$(gh release view "$source" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != "false" ]; then
             echo "Publish the release $source first."; exit 1
           fi
           mkdir feed
           gh release download "$source" --repo "$GITHUB_REPOSITORY" --pattern 'latest*.yml' --dir feed
-          if ! gh release view "$feed" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$feed" --repo "$GITHUB_REPOSITORY" --prerelease \
-              --title "Desktop update feed: ${CHANNEL}" \
-              --notes "Installed ytimesy desktop apps on the ${CHANNEL} channel read their updates here. Do not edit by hand: run the Desktop workflow's promote."
-          fi
-          gh release upload "$feed" feed/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
-          echo "The ${CHANNEL} channel now serves ${VERSION}."
+          for channel in $channels; do
+            feed="desktop-${channel}"
+            if ! gh release view "$feed" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              gh release create "$feed" --repo "$GITHUB_REPOSITORY" --prerelease \
+                --title "Desktop update feed: ${channel}" \
+                --notes "Installed ytimesy desktop apps on the ${channel} channel read their updates here. Do not edit by hand: run the Desktop workflow's promote."
+            fi
+            gh release upload "$feed" feed/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
+          done
+          echo "${channels} now serve ${VERSION}."
