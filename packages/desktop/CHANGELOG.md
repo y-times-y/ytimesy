@@ -7,6 +7,11 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [Unreleased]
+
+### Changed
+- Usage and crash reports are on by default, with no privacy card at sign-in. Turn them off in Settings > Privacy. In the EU, EEA, UK, Switzerland, Turkey, South Korea and Quebec they stay off until you turn them on. The cloud question is asked before a first cloud send.
+
 ## [0.2.0-beta.1] - 2026-12-09
 
 ### Added

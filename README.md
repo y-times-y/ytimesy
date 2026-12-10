@@ -124,3 +124,7 @@ Small, focused pull requests are easiest to review. Read [CONTRIBUTING.md](CONTR
 ## Licence
 
 [MIT](LICENSE) © 2026 ytimesy
+
+## Usage and crash reports
+
+The desktop app shares usage counts and crash reports by default, to help us find and fix problems. Error reports leave out messages and file paths; a crash report can include a memory snapshot that may contain chat text. Turn it off any time in **Settings > Privacy**. In the EU, EEA, UK, Switzerland, Turkey, South Korea and Quebec it stays off until you turn it on. Details: [docs/diagnostics.md](docs/diagnostics.md).

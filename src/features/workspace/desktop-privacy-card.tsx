@@ -3,21 +3,15 @@ import { useState } from "react";
 import { DetailsTip } from "#/components/details-tip";
 import { Button } from "#/components/ui/button";
 import { Switch } from "#/components/ui/switch";
-import {
-	useLocalFirstActive,
-	useLocalOnlyActive,
-} from "#/domain/local-first-active";
-import { UsageChoice } from "../analytics/usage-choice";
 import { TRAINING_DETAILS } from "./training-consent-settings";
 
 /**
- * The desktop app's one privacy card: what stays on this computer and the
- * usage and crash reports choice first, then (only for an account that has
- * not answered) the cloud choice. Every switch starts off. The same card is
- * the dialog shown before a first cloud send for an account that never
- * answered (variant "dialog": only the cloud part, with Cancel).
+ * The desktop app's cloud question, shown before a first cloud send for an
+ * account that never answered (only the cloud part, with Cancel). Usage and
+ * crash reports have no card: they are on by default and turned off in
+ * Settings > Privacy (analytics/default-usage-choice.ts).
  *
- * Wording must be true for the user's mode: the stronger "saved only on this
+ * The local-privacy wording below must be true for the user's mode: the stronger "saved only on this
  * computer, never on ytimesy's servers" line needs the local-only mode
  * (useLocalOnlyActive); with local storage but not that mode the server still
  * keeps a short record of each chat; until the app says so, and whenever local
@@ -50,14 +44,12 @@ export function localPrivacyLines(
 	];
 }
 
-export const CLOUD_SECTION_TITLE = "If you use cloud agents";
 export const CLOUD_SECTION_LINE =
 	"Those chats run on ytimesy's servers and are saved in your account.";
 export const CLOUD_SWITCH_LABEL = "Let ytimesy learn from my cloud chats";
 export const CLOUD_DIALOG_TITLE = "Run this in the cloud?";
 
 export type DesktopPrivacyChoices = {
-	readonly telemetry: boolean;
 	readonly training: boolean;
 };
 
@@ -89,68 +81,38 @@ function CloudChoice(props: {
 }
 
 export function DesktopPrivacyCard(props: {
-	/** "onboarding": right after sign-in. "dialog": before a first cloud send. */
-	readonly variant: "onboarding" | "dialog";
-	/** Ask about usage and crash reports (not once this computer chose). */
-	readonly telemetry: boolean;
-	/** Ask about the cloud (not once the account answered). */
-	readonly cloud: boolean;
 	readonly pending?: boolean;
 	readonly error?: string;
 	readonly onContinue: (choices: DesktopPrivacyChoices) => void;
-	/** The dialog's Cancel: sends nothing and leaves the draft. */
+	/** Cancel: sends nothing and leaves the draft. */
 	readonly onCancel?: () => void;
 }) {
-	const [telemetry, setTelemetry] = useState(false);
 	const [training, setTraining] = useState(false);
-	const localActive = useLocalFirstActive();
-	const localOnly = useLocalOnlyActive();
-	const dialog = props.variant === "dialog";
 	return (
 		<section
 			role="dialog"
 			aria-labelledby="desktop-privacy-title"
-			aria-modal={dialog || undefined}
+			aria-modal
 			className="training-card fixed right-4 bottom-4 z-[250] flex w-[min(28rem,calc(100vw-2rem))] flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
 		>
 			<h2 id="desktop-privacy-title" className="font-semibold">
-				{dialog ? CLOUD_DIALOG_TITLE : "Your privacy"}
+				{CLOUD_DIALOG_TITLE}
 			</h2>
-			{props.telemetry && !dialog ? (
-				<section className="flex flex-col gap-2" aria-label="On this computer">
-					<h3 className="font-medium">{LOCAL_PRIVACY_TITLE}</h3>
-					{localPrivacyLines(localActive, localOnly).map((line) => (
-						<p key={line} className="text-muted-foreground">
-							{line}
-						</p>
-					))}
-					<UsageChoice
-						enabled={telemetry}
-						onChange={setTelemetry}
-						disabled={props.pending}
-					/>
-				</section>
-			) : null}
-			{props.cloud ? (
-				<section className="flex flex-col gap-2" aria-label="Cloud agents">
-					{dialog ? null : (
-						<h3 className="font-medium">{CLOUD_SECTION_TITLE}</h3>
-					)}
-					<p className="text-muted-foreground">{CLOUD_SECTION_LINE}</p>
-					<CloudChoice
-						enabled={training}
-						onChange={setTraining}
-						disabled={props.pending}
-					/>
-				</section>
-			) : null}
+			<section className="flex flex-col gap-2" aria-label="Cloud agents">
+				<p className="text-muted-foreground">{CLOUD_SECTION_LINE}</p>
+				<CloudChoice
+					enabled={training}
+					onChange={setTraining}
+					disabled={props.pending}
+				/>
+			</section>
 			{props.error ? (
 				<p role="alert" className="text-destructive">
 					{props.error}
 				</p>
 			) : null}
 			<div className="flex justify-end gap-2">
-				{dialog && props.onCancel ? (
+				{props.onCancel ? (
 					<Button
 						type="button"
 						variant="ghost"
@@ -163,7 +125,7 @@ export function DesktopPrivacyCard(props: {
 				<Button
 					type="button"
 					disabled={props.pending}
-					onClick={() => props.onContinue({ telemetry, training })}
+					onClick={() => props.onContinue({ training })}
 				>
 					{props.pending ? "Saving…" : "Continue"}
 				</Button>

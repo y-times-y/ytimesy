@@ -12,6 +12,7 @@ import {
 	setReplayChoice,
 } from "./client";
 import { ConsentBanner, consentBannerVisible } from "./consent-banner";
+import { defaultUsageChoice } from "./default-usage-choice";
 import {
 	captureFirstTouch,
 	captureReferralCode,
@@ -31,12 +32,25 @@ export function Analytics() {
 	const replay = userId === null || legalAccepted;
 	const saved = useReplayChoice();
 	const choice = saved?.choice ?? null;
-	// The desktop app asks in its one privacy step (usage-choice.tsx), not here.
+	// The desktop app has no banner or card for this: it is on by default.
 	const desktop = useInDesktopApp();
-	// The app is opt-in everywhere (client.ts currentTier): nothing is
-	// collected, and no first-touch cookie is set, before the person says yes.
+	// The app counts as an opt-in place (client.ts currentTier) until the choice
+	// is recorded: on by default outside the regions that ask first.
 	const inApp = typeof window !== "undefined" && desktopBridge() !== null;
 	const tier = inApp ? "analytics" : regionTier;
+	// The app shares usage and crash reports unless turned off in Settings:
+	// recorded here at the first run, with no card (default-usage-choice.ts).
+	const automaticChoice = saved
+		? defaultUsageChoice({
+				desktop: inApp,
+				regionTier,
+				choice: saved.choice,
+				block: saved.block,
+			})
+		: null;
+	useEffect(() => {
+		if (automaticChoice) setReplayChoice(automaticChoice);
+	}, [automaticChoice]);
 	// Before any effect below can start the client.
 	setConsentTier(tier);
 	// The first-touch cookie is non-essential: not before an Accept in the
