@@ -1,0 +1,356 @@
+/**
+ * Auto-update (electron-updater): installed builds look at their channel's
+ * feed (stable or beta, docs/desktop-release.md) shortly after launch and
+ * every few hours, and download what it names in the background. A
+ * downloaded update is offered once ("Install now" / "Remind me later", the
+ * page's prompt); Install now quits, installs and starts the new version by
+ * itself. Remind me later snoozes it (SNOOZE_MS, saved, so a relaunch does
+ * not ask again at once) and it still installs when the person quits. It is
+ * never installed on its own while a local chat runs here: it waits for the
+ * last turn (installWhenIdle), and every quit asks first (main.ts). Only an
+ * app below MINIMUM_VERSION cannot put the question off.
+ *
+ * The feed is the source of truth, downgrades included: pointing a channel
+ * back at the previous release rolls every app on it back (allowDowngrade),
+ * and its `stagingPercentage` rolls a release out to part of them first.
+ * Development runs and unpackaged builds never check.
+ */
+import type { AppUpdater } from "electron-updater";
+import type { AppUpdateView } from "../../../src/domain/desktop-update.ts";
+import {
+	atLeast,
+	type DesktopVersionPolicy,
+	requiredDesktopUpdate,
+} from "../../../src/domain/desktop-version.ts";
+
+export { atLeast };
+
+export type UpdateChannel = "stable" | "beta";
+
+/**
+ * No feed takes an app below this version, a rollback included: raise it
+ * when a release fixes a security problem, so a rolled-back or tampered feed
+ * cannot bring the problem back. An app below it cannot put the update off.
+ */
+export const MINIMUM_VERSION = "0.1.0";
+
+/**
+ * Each channel's feed: a GitHub release that only holds the latest*.yml of
+ * the version promoted to it (their URLs point at that version's release).
+ */
+export const UPDATE_FEEDS: Record<UpdateChannel, string> = {
+	stable:
+		"https://github.com/y-times-y/ytimesy/releases/download/desktop-stable",
+	beta: "https://github.com/y-times-y/ytimesy/releases/download/desktop-beta",
+};
+
+/**
+ * Where a person gets a new version by hand: an unsigned macOS build cannot
+ * install updates (macOS accepts only signed ones), so it only says one is out.
+ */
+export const DOWNLOAD_PAGE = "https://ytimesy.com";
+
+export const FIRST_CHECK_DELAY_MS = 30_000;
+export const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+/** How long "Remind me later" is quiet. */
+export const SNOOZE_MS = 4 * 60 * 60 * 1000;
+
+/** The saved "Remind me later": for this version, until this time. */
+export type Snooze = { readonly version: string; readonly until: number };
+
+export type UpdateState =
+	| { readonly kind: "idle" }
+	| { readonly kind: "current" }
+	| { readonly kind: "checking" }
+	| { readonly kind: "downloading"; readonly version: string }
+	| { readonly kind: "ready"; readonly version: string }
+	/** A new version exists but this build cannot install it (unsigned on macOS): download it. */
+	| { readonly kind: "manual"; readonly version: string }
+	| { readonly kind: "failed"; readonly message: string };
+
+/** What the menu says about updates, from the updater's state. */
+export function updateMenuLabel(state: UpdateState) {
+	switch (state.kind) {
+		case "ready":
+			return `Restart to Update (${state.version})`;
+		case "manual":
+			return `Version ${state.version} Is Available…`;
+		case "downloading":
+			return `Downloading ${state.version}…`;
+		case "checking":
+			return "Checking for Updates…";
+		case "failed":
+			return "Update Failed. Try Again…";
+		default:
+			return "Check for Updates…";
+	}
+}
+
+/**
+ * What a manual "Check for Updates…" says once it has an answer: the person
+ * pressed it, so "nothing new" and a failure are said out loud. A found update
+ * is shown by the update note itself (null here), and a check still running
+ * says nothing yet.
+ */
+export function manualCheckResult(
+	state: UpdateState,
+	version: string,
+): { readonly message: string; readonly detail: string } | null {
+	switch (state.kind) {
+		case "current":
+			return {
+				message: "ytimesy is up to date.",
+				detail: `Version ${version}.`,
+			};
+		case "failed":
+			return {
+				message: "Could not check for updates.",
+				detail: "Check your connection and try again.",
+			};
+		default:
+			return null;
+	}
+}
+
+/** Whether this run should look for updates at all. */
+export function updatesEnabled(input: {
+	readonly packaged: boolean;
+	readonly env: NodeJS.ProcessEnv;
+	readonly platform: NodeJS.Platform;
+}) {
+	if (!input.packaged) return false;
+	if (input.env.YTIMESY_DISABLE_UPDATES === "1") return false;
+	// A Linux .deb is updated by its package manager; AppImage updates itself.
+	if (input.platform === "linux" && !input.env.APPIMAGE) return false;
+	return true;
+}
+
+export function startUpdates(input: {
+	readonly updater: AppUpdater;
+	readonly channel?: UpdateChannel;
+	readonly onState: (state: UpdateState) => void;
+	readonly report: (name: "update_ready" | "update_failed") => void;
+	readonly feedUrl?: string;
+	/** This app's version: below MINIMUM_VERSION the update cannot be put off. */
+	readonly currentVersion?: string;
+	/** Where "Remind me later" is kept between launches. */
+	readonly snooze?: {
+		readonly read: () => Snooze | null;
+		readonly write: (value: Snooze | null) => void;
+	};
+	/** Whether a local chat is running on this computer. */
+	readonly localBusy?: () => boolean;
+	/**
+	 * False for a build that cannot install updates (macOS accepts only signed
+	 * ones): it still looks at the feed, but only says a new version exists.
+	 */
+	readonly installable?: boolean;
+	/** Opens the place to download a new version by hand (the website). */
+	readonly openDownload?: () => void;
+	/**
+	 * The server's version policy (the oldest supported app, /api/version);
+	 * asked with every check. null (unreachable, unreadable): no change, so
+	 * a down server never locks anyone out.
+	 */
+	readonly versionPolicy?: () => Promise<DesktopVersionPolicy | null>;
+	readonly firstCheckDelayMs?: number;
+	readonly timers?: {
+		readonly setTimeout: typeof setTimeout;
+		readonly setInterval: typeof setInterval;
+	};
+}) {
+	const { updater } = input;
+	const timers = input.timers ?? { setTimeout, setInterval };
+	const forced = !atLeast(
+		input.currentVersion ?? MINIMUM_VERSION,
+		MINIMUM_VERSION,
+	);
+	const busy = () => input.localBusy?.() ?? false;
+	const installable = input.installable !== false;
+	const current = input.currentVersion ?? MINIMUM_VERSION;
+	let channel: UpdateChannel = input.channel ?? "stable";
+	/** Set while the server says this app is below the oldest supported version. */
+	let required: { minimum: string; latest: string } | null = null;
+	let state: UpdateState = { kind: "idle" };
+	let waitForIdle = false;
+	let snooze: Snooze | null = input.snooze?.read() ?? null;
+	let snoozeTimer: ReturnType<typeof setTimeout> | undefined;
+	const snoozed = () =>
+		!forced &&
+		!required &&
+		(state.kind === "ready" || state.kind === "manual") &&
+		snooze?.version === state.version &&
+		snooze.until > Date.now();
+	/** Tells the page again when the snooze ends. */
+	const armSnoozeTimer = () => {
+		clearTimeout(snoozeTimer);
+		if (!snoozed() || !snooze) return;
+		snoozeTimer = timers.setTimeout(
+			() => input.onState(state),
+			snooze.until - Date.now() + 1,
+		);
+		(snoozeTimer as { unref?: () => void }).unref?.();
+	};
+	const set = (next: UpdateState) => {
+		state = next;
+		if (next.kind !== "ready") waitForIdle = false;
+		armSnoozeTimer();
+		input.onState(next);
+	};
+	// Not silent; the new version starts again by itself.
+	const installNow = () => updater.quitAndInstall(false, true);
+	// An unsigned build cannot install on macOS: it only learns that a new
+	// version exists (the "manual" state) and sends the person to download it.
+	updater.autoDownload = installable;
+	updater.autoInstallOnAppQuit = installable;
+	// The channel's feed decides the version, an older one too (a rollback,
+	// or leaving beta for stable).
+	updater.allowDowngrade = true;
+	updater.isUpdateSupported = (info) => atLeast(info.version, MINIMUM_VERSION);
+	updater.allowPrerelease = false;
+	updater.setFeedURL({
+		provider: "generic",
+		url: input.feedUrl ?? UPDATE_FEEDS[input.channel ?? "stable"],
+	});
+	updater.on("checking-for-update", () => set({ kind: "checking" }));
+	updater.on("update-available", (info) =>
+		set(
+			installable
+				? { kind: "downloading", version: info.version }
+				: { kind: "manual", version: info.version },
+		),
+	);
+	updater.on("update-not-available", () => set({ kind: "current" }));
+	updater.on("update-downloaded", (info) => {
+		set({ kind: "ready", version: info.version });
+		input.report("update_ready");
+	});
+	// Quiet: reported, and shown only in the menu and Settings; the next
+	// interval tries again.
+	updater.on("error", (error) => {
+		set({ kind: "failed", message: error?.message ?? "update failed" });
+		input.report("update_failed");
+	});
+	/** Asks the server which app versions it still supports (fail open). */
+	const checkPolicy = async () => {
+		const policy = await input.versionPolicy?.().catch(() => null);
+		if (!policy) return;
+		const next = requiredDesktopUpdate(current, policy, channel);
+		if (JSON.stringify(next) === JSON.stringify(required)) return;
+		required = next;
+		armSnoozeTimer();
+		input.onState(state);
+	};
+	const check = () => {
+		void checkPolicy();
+		if (
+			state.kind === "ready" ||
+			state.kind === "downloading" ||
+			state.kind === "manual"
+		)
+			return;
+		void updater.checkForUpdates().catch(() => undefined);
+	};
+	const first = timers.setTimeout(
+		check,
+		input.firstCheckDelayMs ?? FIRST_CHECK_DELAY_MS,
+	);
+	const every = timers.setInterval(check, CHECK_EVERY_MS);
+	// The server's minimum is asked at start too, not only with the first feed check.
+	void checkPolicy();
+	(first as { unref?: () => void }).unref?.();
+	(every as { unref?: () => void }).unref?.();
+	return {
+		state: () => state,
+		/** The state as the page sees it (no message text). */
+		view(): AppUpdateView {
+			if (required)
+				return {
+					kind: "required",
+					version:
+						state.kind === "manual" || state.kind === "ready"
+							? state.version
+							: required.latest,
+					minimum: required.minimum,
+					ready: state.kind === "ready",
+					downloading: state.kind === "downloading",
+					manual: !installable || state.kind === "manual",
+					chatRunning: busy(),
+					installWhenIdle: waitForIdle,
+				};
+			if (state.kind === "failed") return { kind: "failed" };
+			if (state.kind === "manual")
+				return { kind: "manual", version: state.version, snoozed: snoozed() };
+			if (state.kind !== "ready") return state;
+			return {
+				kind: "ready",
+				version: state.version,
+				forced,
+				snoozed: snoozed(),
+				chatRunning: busy(),
+				installWhenIdle: waitForIdle,
+			};
+		},
+		/** The menu's item: check now, or install the downloaded version. */
+		menuAction() {
+			if (state.kind === "manual") input.openDownload?.();
+			else if (state.kind === "ready") installNow();
+			else check();
+		},
+		/** "Install now": never while a local chat runs ("busy": ask first). */
+		install(): "installing" | "busy" | "none" {
+			if (state.kind === "manual" || (!installable && required)) {
+				input.openDownload?.();
+				return "none";
+			}
+			// A required update that is not downloaded yet: start it.
+			if (required && state.kind !== "ready") {
+				check();
+				return "none";
+			}
+			if (state.kind !== "ready") return "none";
+			if (busy()) return "busy";
+			installNow();
+			return "installing";
+		},
+		/** "Remind me later": quiet for SNOOZE_MS (never below the minimum version). */
+		remindLater() {
+			if (
+				(state.kind !== "ready" && state.kind !== "manual") ||
+				forced ||
+				required
+			)
+				return;
+			snooze = { version: state.version, until: Date.now() + SNOOZE_MS };
+			input.snooze?.write(snooze);
+			armSnoozeTimer();
+			input.onState(state);
+		},
+		/** "Install when it finishes": installs when the last local chat ends. */
+		installWhenIdle() {
+			if (state.kind !== "ready") return;
+			if (!busy()) return void installNow();
+			waitForIdle = true;
+			input.onState(state);
+		},
+		cancelWait() {
+			if (!waitForIdle) return;
+			waitForIdle = false;
+			input.onState(state);
+		},
+		/** The local chats changed: a waiting install goes ahead once none runs. */
+		localChanged() {
+			if (waitForIdle && state.kind === "ready" && !busy()) installNow();
+			else if (state.kind === "ready") input.onState(state);
+		},
+		/** Another channel: its feed from now on, checked at once. */
+		setChannel(next: UpdateChannel) {
+			channel = next;
+			updater.setFeedURL({ provider: "generic", url: UPDATE_FEEDS[next] });
+			set({ kind: "idle" });
+			check();
+		},
+		/** Now, not at the next timer (a version that does not start well). */
+		checkNow: check,
+	};
+}

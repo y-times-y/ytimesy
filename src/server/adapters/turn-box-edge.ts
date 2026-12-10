@@ -1,3 +1,7 @@
+import {
+	DEVICE_CONTENT_PORTS,
+	deviceContentPortAnswer,
+} from "#/domain/device-content-ports";
 import { progressWake } from "./turn-box-progress-wake";
 import { permittedLoadModelOrigin } from "#/domain/load-model-origin";
 import { isXaiDirectEndpoint } from "#/domain/model-connection";
@@ -6,7 +10,11 @@ import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import type { TurnBoxGrant } from "#/domain/turn-box-grant";
 import type { TurnBoxModelAuthorization } from "#/domain/turn-box-model-proxy";
-import type { BoxPortArgs } from "#/domain/turn-box-protocol";
+import {
+	type BoxPortArgs,
+	type BoxPortOp,
+	TurnBoxPortForbidden,
+} from "#/domain/turn-box-protocol";
 import { settledHubTurnStatus } from "#/domain/user-hub";
 import { xaiSubscriptionFetch } from "../auth/xai-subscription";
 import type { TurnBoxEdgeOps } from "../edge/turn-box-routes";
@@ -20,6 +28,7 @@ import {
 	apiTurnLeaseFreshSql,
 	checkpointApiTurn,
 	claimApiTurn,
+	claimDeviceTurn,
 	finalizeApiTurn,
 	handClaimedApiTurnToObject,
 	publishApiTurnProgress,
@@ -32,9 +41,17 @@ import {
 import { reserveApiTokens } from "./api-usage-budget";
 import { CODEX_BACKEND } from "./codex-subscription-runtime";
 import { subscriptionFetch } from "./codex-subscription-transport";
+import {
+	finalizeContentFreeTurn,
+	touchContentFreeTurn,
+} from "./content-free-turns";
 import { database } from "./database";
+import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
-import { afterBoxTurnSettled } from "./turn-box-edge-work";
+import {
+	afterBoxTurnSettled,
+	afterDeviceTurnSettled,
+} from "./turn-box-edge-work";
 import { turnBoxPort } from "./turn-box-port-handlers";
 import {
 	registerTurnRunnerBox,
@@ -74,6 +91,35 @@ export function boxWriteTurn(
  * `scope` opens the request's database scope (withDatabaseScope) around each
  * call, as the Claude Code routes do.
  */
+/**
+ * Ports that act on the chat's cloud machine. A local chat's device does
+ * these itself, in its worktree (docs/local-execution.md); the edge refuses
+ * them for a device's turn.
+ */
+export const DEVICE_LOCAL_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
+	"otherRunningTurnOnMachine",
+	"writeSecretsToVm",
+	"commitTurn",
+	"ensureCodePoint",
+]);
+
+/** Ports only a device holding the turn may call (its own chat's secrets). */
+export const DEVICE_ONLY_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
+	"deviceProjectSecrets",
+	"deviceSaveSecret",
+	"deviceAdopted",
+	"deviceCommitAuthor",
+	"deviceModels",
+	"deviceRefusedPush",
+	"deviceMarkPushRequested",
+	"deviceMoveState",
+	"deviceMoveHistory",
+	"deviceMoveAbort",
+	"deviceMoveCommit",
+]);
+
+export { DEVICE_CONTENT_PORTS };
+
 export function createTurnBoxEdgeOps(
 	scope: <T>(run: () => Promise<T>) => Promise<T>,
 	options: {
@@ -124,6 +170,46 @@ export function createTurnBoxEdgeOps(
 			await noteChat(turn, "running", items);
 		},
 		boxActive: (boxId) => scope(() => turnRunnerBoxActive(boxId)),
+		deviceActive: (userId, deviceId) =>
+			scope(() => localDeviceActive(userId, deviceId)),
+		registerDevice: (userId, deviceId, input) =>
+			scope(() => touchLocalDevice(userId, deviceId, input)),
+		// Moving a local-only chat (docs/design/local-only-chats.md, 4.6).
+		deviceMove: async (userId, _deviceId, request) => {
+			const [{ deviceMove }, { liveDeviceMovePorts }] = await Promise.all([
+				import("../services/device-move-cloud"),
+				import("../services/device-move-cloud-live"),
+			]);
+			return scope(() => deviceMove(liveDeviceMovePorts(), userId, request));
+		},
+		claimDevice: (userId, deviceId) =>
+			scope(() => claimDeviceTurn(userId, deviceId)),
+		// A computer's own send (local-first phase 2): the web's send, run as that
+		// computer with the turn it named. Loaded on first use (the send is heavy).
+		...(options.machines
+			? {
+					startDeviceSend: async (
+						userId: string,
+						deviceId: string,
+						request: Parameters<
+							NonNullable<TurnBoxEdgeOps["startDeviceSend"]>
+						>[2],
+					) => {
+						const machines = options.machines as () => WorkspaceMachines;
+						const [{ startDeviceSend }, { liveDeviceStartPorts }] =
+							await Promise.all([
+								import("../services/device-send-start"),
+								import("../services/device-send-start-live"),
+							]);
+						return scope(() =>
+							startDeviceSend(
+								{ userId, deviceId, request },
+								liveDeviceStartPorts(machines),
+							),
+						);
+					},
+				}
+			: {}),
 		register: (boxId, input) =>
 			scope(() => registerTurnRunnerBox({ id: boxId, ...input })),
 		restartApproved: (boxId, latest) =>
@@ -200,15 +286,21 @@ export function createTurnBoxEdgeOps(
 		renew: (turn) => scope(() => renewApiTurn(turn)),
 		checkpoint: (turn, input) =>
 			scope(() =>
-				checkpointApiTurn(
-					boxWriteTurn(turn, input.items),
-					input.messages,
-					input.items,
-					input.failover,
-					input.messagesFrom,
-				),
+				turn.content_home === "device"
+					? touchContentFreeTurn(turn)
+					: checkpointApiTurn(
+							boxWriteTurn(turn, input.items),
+							input.messages,
+							input.items,
+							input.failover,
+							input.messagesFrom,
+						),
 			),
 		progress: async (turn, items) => {
+			if (turn.content_home === "device") {
+				await scope(() => touchContentFreeTurn(turn));
+				return;
+			}
 			await scope(async () => {
 				await publishApiTurnProgress(boxWriteTurn(turn, items), items);
 			});
@@ -216,6 +308,13 @@ export function createTurnBoxEdgeOps(
 		},
 		finalize: (turn, input) =>
 			scope(async () => {
+				if (turn.content_home === "device") {
+					// State only: no items, messages or report are stored, and the
+					// computer files its own helper reports and starts its own queue.
+					const settled = await finalizeContentFreeTurn(turn, input.state);
+					if (settled) await noteChat(turn, settledHubTurnStatus(settled), []);
+					return settled;
+				}
 				const saved = await finalizeApiTurn(
 					boxWriteTurn(turn, input.items),
 					input.state,
@@ -229,8 +328,11 @@ export function createTurnBoxEdgeOps(
 				// What the Durable Object's turn does after it is settled and needs
 				// the account key (the push, the queued message): the edge does it.
 				const machines = options.machines;
+				// A local chat's work stays in its worktree on the user's
+				// computer: nothing to push from here (docs/local-execution.md).
 				if (
 					machines &&
+					turn.executor !== "device" &&
 					(saved === "completed" || (saved === "cancelled" && input.publish))
 				)
 					await afterBoxTurnSettled(
@@ -242,6 +344,15 @@ export function createTurnBoxEdgeOps(
 							publish: input.publish === true,
 						},
 						{ machines },
+					);
+				if (saved && turn.executor === "device")
+					await afterDeviceTurnSettled(
+						turn,
+						{
+							state: saved,
+							...(input.report ? { report: input.report } : {}),
+						},
+						machines ? { machines } : {},
 					);
 				return saved;
 			}),
@@ -261,14 +372,20 @@ export function createTurnBoxEdgeOps(
 			}),
 		authorizeModel: (grant) => scope(() => authorizeTurnBoxModel(grant, scope)),
 		port: (turn, op, args) =>
-			scope(() =>
-				turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
-					machines: options.machines,
-					...(options.claudePlacement
-						? { claudePlacement: options.claudePlacement }
-						: {}),
-				}),
-			),
+			turn.content_home === "device" && DEVICE_CONTENT_PORTS.has(op)
+				? Promise.resolve(deviceContentPortAnswer(op, args))
+				: // A device has no cloud machine: the ports that act on one are its own.
+					(turn.executor === "device" && DEVICE_LOCAL_PORTS.has(op)) ||
+						(turn.executor !== "device" && DEVICE_ONLY_PORTS.has(op))
+					? Promise.reject(new TurnBoxPortForbidden("machine"))
+					: scope(() =>
+							turnBoxPort(turn, op, args as BoxPortArgs<typeof op>, {
+								machines: options.machines,
+								...(options.claudePlacement
+									? { claudePlacement: options.claudePlacement }
+									: {}),
+							}),
+						),
 	};
 }
 

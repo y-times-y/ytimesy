@@ -1,10 +1,14 @@
-import type { Ref } from "react";
+import { type Ref, useCallback, useEffect, useMemo, useRef } from "react";
 import { CANVAS_SANDBOX, canvasDocument } from "#/domain/canvas";
+import { frameReport } from "#/domain/canvas-kit";
+import { followCanvasTheme, sendCanvasTheme } from "./canvas-theme";
 
 /**
  * One canvas document, rendered in a sandboxed frame: its scripts run in an
  * opaque origin with the offline policy at the top (CANVAS_CSP), so it can
- * never reach the app's cookies, storage, API or page.
+ * never reach the app's cookies, storage, API or page. The document starts
+ * with the kit's dark tokens (what the server and the first paint use) and is
+ * told the app's active theme when it loads and whenever that changes.
  */
 export function CanvasFrame({
 	html,
@@ -15,6 +19,8 @@ export function CanvasFrame({
 	onLoad,
 	fixed,
 	lazy,
+	inline,
+	onHeight,
 }: {
 	html: string;
 	title: string;
@@ -27,15 +33,49 @@ export function CanvasFrame({
 	fixed?: boolean;
 	/** Loaded when it nears the screen (an inline artifact far up a long chat). */
 	lazy?: boolean;
+	/** An inline card: the document reports its content height through `onHeight`. */
+	inline?: boolean;
+	onHeight?: (height: number, overflow: boolean) => void;
 }) {
+	const own = useRef<HTMLIFrameElement | null>(null);
+	const attach = useCallback(
+		(node: HTMLIFrameElement | null) => {
+			own.current = node;
+			if (typeof frameRef === "function") frameRef(node);
+			else if (frameRef)
+				(frameRef as { current: HTMLIFrameElement | null }).current = node;
+		},
+		[frameRef],
+	);
+	useEffect(() => {
+		const frame = own.current;
+		return frame ? followCanvasTheme(frame) : undefined;
+	}, []);
+	useEffect(() => {
+		if (!onHeight) return;
+		const listen = (event: MessageEvent) => {
+			if (event.source !== own.current?.contentWindow) return;
+			const report = frameReport(event.data);
+			if (report) onHeight(report.height, report.overflow);
+		};
+		window.addEventListener("message", listen);
+		return () => window.removeEventListener("message", listen);
+	}, [onHeight]);
+	const document = useMemo(
+		() => canvasDocument(html, undefined, { inline }),
+		[html, inline],
+	);
 	return (
 		<iframe
-			ref={frameRef}
-			onLoad={onLoad}
+			ref={attach}
+			onLoad={() => {
+				if (own.current) sendCanvasTheme(own.current);
+				onLoad?.();
+			}}
 			className={className}
 			title={title}
 			sandbox={CANVAS_SANDBOX}
-			srcDoc={canvasDocument(html)}
+			srcDoc={document}
 			referrerPolicy="no-referrer"
 			{...(fixed ? { scrolling: "no" } : {})}
 			{...(lazy ? { loading: "lazy" as const } : {})}

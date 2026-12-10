@@ -2,6 +2,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import { claimApiTurn } from "./api-turns";
+import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 
 const holder = vi.hoisted(() => ({ query: vi.fn(), exec: vi.fn() }));
 vi.mock("./database", () => ({
@@ -36,6 +37,7 @@ beforeEach(async () => {
 	  items jsonb default '[]', executor text default 'durable-object', cancel_requested boolean default false,
 	  heartbeat_at timestamptz, updated_at timestamptz default now(), created_at timestamptz default now());
 	 create index api_turn_worker on api_turn(state,created_at);`);
+	await db.exec(LOCAL_DEVICE_COLUMNS_SQL);
 	holder.exec.mockImplementation(async (sql: string) => db.exec(sql));
 });
 afterEach(() => db.close());

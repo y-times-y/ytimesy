@@ -72,6 +72,8 @@ describe("PostHog client", () => {
 			}).properties,
 		).toEqual({
 			surface: "workspace",
+			// Every event says where it came from: the web, or the desktop app.
+			client: "web",
 			distinct_id: "anonymous",
 			token: "phc_test",
 			$process_person_profile: undefined,
@@ -290,5 +292,47 @@ describe("PostHog client", () => {
 		).not.toThrow();
 		await Promise.resolve();
 		expect(sdk.capture).not.toHaveBeenCalled();
+	});
+
+	describe("in the desktop app (opt-in everywhere)", () => {
+		beforeEach(() => {
+			vi.stubGlobal("window", { ytimesyDesktop: { version: 1 } });
+		});
+		it("starts nothing, in the default region, before the person chooses", async () => {
+			vi.stubGlobal("localStorage", storage());
+			const client = await import("./client");
+			client.setConsentTier("notice");
+			client.captureAnalytics("app_viewed", { surface: "workspace" });
+			client.setAnalyticsUser("user-1", { replay: true });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(sdk.init).not.toHaveBeenCalled();
+			expect(sdk.capture).not.toHaveBeenCalled();
+			expect(sdk.identify).not.toHaveBeenCalled();
+		});
+		it("sends nothing after the person says no", async () => {
+			vi.stubGlobal(
+				"localStorage",
+				storage({ "ytimesy.replay-consent": "declined" }),
+			);
+			const client = await import("./client");
+			client.setConsentTier("notice");
+			client.captureAnalytics("app_viewed", { surface: "workspace" });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(sdk.init).not.toHaveBeenCalled();
+			expect(sdk.capture).not.toHaveBeenCalled();
+		});
+		it("sends only after an explicit yes, and never records the session", async () => {
+			vi.stubGlobal(
+				"localStorage",
+				storage({ "ytimesy.replay-consent": "allowed" }),
+			);
+			const client = await import("./client");
+			client.setConsentTier("notice");
+			client.captureAnalytics("app_viewed", { surface: "workspace" });
+			await vi.waitFor(() => expect(sdk.capture).toHaveBeenCalledTimes(1));
+			client.setAnalyticsUser("user-1", { replay: true });
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect(sdk.startSessionRecording).not.toHaveBeenCalled();
+		});
 	});
 });

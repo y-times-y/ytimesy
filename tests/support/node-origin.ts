@@ -6,6 +6,8 @@ import { join, resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 
+import { applyMigrationSql } from "./apply-migrations";
+
 export const REPOSITORY = resolve(import.meta.dirname, "../..");
 
 /** Builds `.output/` unless a build of this checkout's sources already exists. */
@@ -40,7 +42,7 @@ export async function startTestDatabase() {
 	for (const file of readdirSync(directory)
 		.filter((entry) => /^\d{14}_.+\.sql$/.test(entry))
 		.sort())
-		await db.exec(readFileSync(join(directory, file), "utf8"));
+		await applyMigrationSql(db, readFileSync(join(directory, file), "utf8"));
 	const port = await freePort();
 	const server = new PGLiteSocketServer({
 		db,

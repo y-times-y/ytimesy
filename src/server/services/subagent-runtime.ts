@@ -6,6 +6,7 @@ import {
 	checkerWrapUpLeadMs,
 	hasCheckerFinalNotice,
 } from "#/domain/checker-brief";
+import { isComputerWorkspace } from "#/domain/computer-workspace";
 import { WorkspaceId } from "#/domain/ids";
 import { sessionBilling } from "#/domain/model-pricing";
 import type { RoleModels } from "#/domain/role-models";
@@ -57,6 +58,7 @@ import {
 	budgetUsageTokens,
 	sessionTokenUsage,
 } from "#/domain/subagent-usage";
+import { appliedWriterPatchBlock } from "#/domain/writer-integration";
 import { appliedBuilderPatchBlock } from "#/domain/y-agent";
 import {
 	type AgentSessionRecord,
@@ -87,6 +89,7 @@ import {
 	type SidekickRoundChanges,
 	sidekickRoundChanges,
 } from "./sidekick-workspace";
+import type { SubagentToolDeps } from "./subagent-tools";
 import {
 	applyWriterPatchToParent,
 	transferWriterPatch,
@@ -232,6 +235,14 @@ export async function subagentReport(input: {
 	 */
 	readonly applyToThread?: boolean;
 	/**
+	 * A chat on a computer: a writer directly under the chat's own agent has
+	 * its patch applied to that agent's checkout by the runtime, so its work
+	 * is in the chat's worktree for the agent's turn commit (the agent
+	 * integrates nothing by hand). A patch that does not apply changes
+	 * nothing and is reported with how to resolve it.
+	 */
+	readonly applyToLead?: boolean;
+	/**
 	 * Stops the round's classifier early. Not the finished turn's own signal:
 	 * the report is written after the turn ended, when that signal is spent.
 	 */
@@ -241,12 +252,17 @@ export async function subagentReport(input: {
 	const role = session.agentRole;
 	if (!role) return input.text;
 	const now = input.now ?? Date.now();
-	const ancestors = await subagentAncestors(session.userId, session.id);
+	const ancestors = await (input.deps?.ancestors ?? subagentAncestors)(
+		session.userId,
+		session.id,
+	);
 	const root = ancestors.at(-1);
 	const tree = root
 		? subagentTree(
 				root.id,
-				(await loadSubagentTree(session.userId, root.id)).map((entry) =>
+				(
+					await (input.deps?.tree ?? loadSubagentTree)(session.userId, root.id)
+				).map((entry) =>
 					entry.id === session.id ? { ...entry, items: input.items } : entry,
 				),
 				now,
@@ -369,7 +385,10 @@ export async function subagentReport(input: {
 			})),
 		);
 		const threadRoot =
-			input.applyToThread && parent && !parent.parentSessionId && !sidekick;
+			(input.applyToThread || input.applyToLead) &&
+			parent &&
+			!parent.parentSessionId &&
+			!sidekick;
 		const applied =
 			threadRoot && patch && parent?.providerRef
 				? await (input.deps?.applyPatch ?? applyWriterPatchToParent)({
@@ -383,14 +402,25 @@ export async function subagentReport(input: {
 				: null;
 		parts.push(
 			applied && patch
-				? appliedBuilderPatchBlock({
-						label,
-						files: patch.files.length,
-						added: patch.added,
-						removed: patch.removed,
-						path: patch.path,
-						...(applied.applied ? {} : { failure: applied.reason }),
-					})
+				? input.applyToThread
+					? appliedBuilderPatchBlock({
+							label,
+							files: patch.files.length,
+							added: patch.added,
+							removed: patch.removed,
+							path: patch.path,
+							...(applied.applied ? {} : { failure: applied.reason }),
+						})
+					: appliedWriterPatchBlock({
+							label,
+							files: patch.files.length,
+							added: patch.added,
+							removed: patch.removed,
+							path: patch.path,
+							base: patch.base,
+							ref: patch.ref,
+							...(applied.applied ? {} : { failure: applied.reason }),
+						})
 				: writerPatchBlock(
 						patch,
 						patch ? overlappingWriters(patch.files, siblingFiles) : [],
@@ -441,6 +471,10 @@ export function sidekickChangesBlock(
 /** What the sidekick functions touch outside themselves; tests pass fakes. */
 export type SidekickRuntimeDeps = {
 	readonly session?: typeof agentSessionMetadataForOwner;
+	/** The helper's parents, nearest first (a computer reads them through its edge). */
+	readonly ancestors?: SubagentToolDeps["ancestors"];
+	/** The lead's tree of helpers, for the report's label and spend. */
+	readonly tree?: SubagentToolDeps["tree"];
 	readonly transfer?: typeof transferWriterPatch;
 	readonly applyPatch?: typeof applyWriterPatchToParent;
 	readonly roundChanges?: typeof sidekickRoundChanges;
@@ -738,6 +772,8 @@ export async function teardownSubagentForks(
 		graceMinutes,
 	)) {
 		if (helperForkReleaseBlocker(fork, now, graceMinutes)) continue;
+		// A fork on the user's computer is the computer's to clean up.
+		if (isComputerWorkspace(fork.vmId)) continue;
 		try {
 			if (
 				!fork.fork.releasingAt &&

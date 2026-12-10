@@ -25,4 +25,6 @@ export const VIEW_ICONS = {
 	memory: BookMarked,
 	side: MessagesSquare,
 	canvas: AppWindow,
+	// The built-in browser is offered only where the cloud Desktop is not (chats on a computer): same screen icon, and no icon the first load lacks.
+	browser: Monitor,
 } as const satisfies Record<string, LucideIcon>;

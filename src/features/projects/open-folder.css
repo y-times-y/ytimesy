@@ -1,0 +1,35 @@
+/* "Open a folder on this computer" (open-folder.tsx) exists only in the
+   desktop app; <html data-desktop> is set before the first paint, so there is
+   no jump. */
+.open-folder {
+	display: none;
+}
+html[data-desktop] .open-folder {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	cursor: pointer;
+}
+html[data-desktop] .open-folder:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+/* Under the first-project heading: a quiet pill like the picker's actions. */
+html[data-desktop] .open-folder-hero {
+	align-self: center;
+	margin-top: 4px;
+	padding: 8px 14px;
+	border: 1px solid #ffffff1f;
+	border-radius: 999px;
+	background: #ffffff0a;
+	color: #ededed;
+	font-size: 13px;
+}
+html[data-desktop] .open-folder-hero:hover:not(:disabled) {
+	background: #ffffff14;
+}
+.open-folder-error {
+	margin: 6px 0 0;
+	color: var(--destructive, #f87171);
+	font-size: 12px;
+}

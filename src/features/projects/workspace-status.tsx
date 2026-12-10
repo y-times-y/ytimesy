@@ -9,6 +9,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import type { EnvironmentBuildView } from "#/domain/environment-build-progress";
 import type { RepositorySetup } from "#/domain/environment-detection";
 import type { EnvironmentModelRequest } from "#/domain/environment-model";
+import { isLocalProjectId } from "#/domain/local-chat-reads";
 import { firstBuildRunning } from "#/domain/project-setup-start";
 import {
 	workspacePrepareShowsStatus,
@@ -132,10 +133,13 @@ export function useLiveWorkspaceStatus(
 export function workspaceStatusQuery(projectId: string) {
 	return queryOptions({
 		queryKey: ["workspace", projectId],
+		// A project of this computer has no cloud environment: nothing to ask the server.
 		queryFn: () =>
-			requestJson<WorkspaceView | null>(
-				`/api/workspaces?projectId=${projectId}`,
-			),
+			isLocalProjectId(projectId)
+				? Promise.resolve(null)
+				: requestJson<WorkspaceView | null>(
+						`/api/workspaces?projectId=${projectId}`,
+					),
 	});
 }
 

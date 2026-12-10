@@ -23,7 +23,12 @@ export function clampInspectorSplit(ratio: number): number {
 }
 
 export function inspectorPaneIsWide(view: string): boolean {
-	return view === "desktop" || view === "files" || view === "canvas";
+	return (
+		view === "desktop" ||
+		view === "files" ||
+		view === "canvas" ||
+		view === "browser"
+	);
 }
 
 export function inspectorPaneWidth(input: {

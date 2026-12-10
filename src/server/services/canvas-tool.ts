@@ -11,6 +11,8 @@ import {
 	canvasTitle,
 	latestCanvasRevision,
 } from "#/domain/canvas";
+import { canvasProblems } from "#/domain/canvas-check";
+import { CANVAS_KIT_GUIDE } from "#/domain/canvas-kit";
 import type { SessionItem } from "#/domain/session-item";
 import { redactToolText } from "#/domain/tool-detail";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
@@ -25,6 +27,9 @@ Iterating:
 - Keep the same title for the same design: each call adds the next revision, the user steps between and compares them. Use a new title only for a different artifact. Keep titles short and stable, e.g. "Pricing page".
 - The user's pinned notes arrive as one message starting "Canvas feedback on "<title>" (revision N)", each note with the element it is on (tag, text and CSS selector). Apply every note, then call this tool again with the same title; in your reply, say briefly what changed per note.
 - To let the user choose with one click, add buttons with data-ytimesy-prompt="Go with option B" (at most 500 characters): clicking one puts that text in the user's message box (they still press send). Use them for picking an option or a next step.
+Also use it when the user asks to see something that needs a full page: a dashboard of several metrics, a diagram or flow, an interactive explorer. Not for a single chart or table, a plain question or a code change.
+Style kit: ${CANVAS_KIT_GUIDE}
+The result lists any problems a static check found (a script that does not parse, a remote URL, markup left open): fix them and call again with the same title.
 Rules:
 - One complete document (<!doctype html>…) with all CSS, JavaScript, fonts and images inline (images as data: URIs or inline SVG). The preview is offline and sandboxed: it cannot load any URL (no CDN scripts or stylesheets, web fonts, remote images, fetch or forms), and has no cookies or storage. Bundle a framework build into one file (for example vite-plugin-singlefile) before showing it.
 - Pass html for a short document; for anything larger, or to show what you built, write the file and pass path (a .html file in the workspace), which keeps the document out of the conversation.
@@ -99,6 +104,7 @@ export function canvasTools(input: {
 						saved,
 					) + 1;
 				issued.set(name, revision);
+				const problems = canvasProblems(source.html);
 				return {
 					shown: true,
 					title: name,
@@ -106,6 +112,7 @@ export function canvasTools(input: {
 					// Project secret values are redacted by the turn's wrapper.
 					html: redactToolText(source.html),
 					...(source.path ? { path: source.path } : {}),
+					...(problems.length ? { problems } : {}),
 				};
 			},
 			// The model wrote the document; it needs only the confirmation.

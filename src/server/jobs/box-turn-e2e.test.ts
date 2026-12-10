@@ -1066,6 +1066,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"edit",
 				"bash",
 				"agent",
+				// subagentModel=on (the product default): lists the models a helper may use; a list that cannot be read on a box is empty, never wider.
+				"agent_models",
 				"agent_send",
 				"request_project_secret",
 				"ask_user",

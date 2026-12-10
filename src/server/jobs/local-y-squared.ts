@@ -1,0 +1,260 @@
+import { THIS_COMPUTER_ID } from "#/domain/local-chat-reads";
+import type { ProjectYMode } from "#/domain/project-y-mode";
+import type { YSquaredPortDep } from "#/domain/turn-box-protocol";
+import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
+import type { CrewRow } from "#/domain/y-squared-crew";
+
+/**
+ * The computer Y² of a project of this computer (docs/design/local-only-chats.md,
+ * phase 4): the Super agent's tools read the app's own store, through the same
+ * `ySquared` port a box reaches the edge with, answered here. Nothing reaches
+ * the server: the threads, their words and their state are the computer's.
+ *
+ * What it cannot do yet, and says so when a tool asks: start, message, stop or
+ * archive another thread, and schedule a wake. Those need the computer's own
+ * send path behind the port (the page's Stop and send run in the app window);
+ * a tool that reaches one gets a short reason it can tell the person.
+ */
+
+/** One thread of the project, as the store holds it (the app fills it; nothing here reads a database). */
+export type LocalThread = {
+	readonly id: string;
+	readonly title: string;
+	/** The chat's run state: idle, running, failed. */
+	readonly state: string;
+	readonly createdAt: number;
+	readonly updatedAt: number;
+	readonly folder?: string | null;
+	readonly branch?: string | null;
+	/** The route of its last turn, when it has run here. */
+	readonly modelId?: string | null;
+	/** What the person last asked it (cut), and what it last answered (cut). */
+	readonly lastRequest?: string | null;
+	readonly lastReply?: string | null;
+	readonly itemCount?: number;
+	/** Set for a helper chat: the chat it works for, and its role (never listed as a thread). */
+	readonly parentId?: string | null;
+	readonly role?: string | null;
+};
+
+/** What the Y² of one project reads: the threads of the project on this computer, never the Y² itself. */
+export type LocalYSquaredSource = {
+	readonly projectId: string;
+	readonly projectName: string;
+	/** The Y²'s own chat id. */
+	readonly y2ChatId: string;
+	threads(): readonly LocalThread[];
+	thread(chatId: string): LocalThread | null;
+};
+
+export const LOCAL_Y_SQUARED_UNAVAILABLE =
+	"The Super agent on this computer cannot start, message, stop or archive threads, or schedule wake-ups, yet. Tell the person, and say they can do it themselves in the thread.";
+
+const iso = (at: number) => new Date(at).toISOString();
+
+/** The project's mode as a turn reads it for the Y²'s own chat: it is the project's computer Y². */
+export function localProjectYMode(source: LocalYSquaredSource): ProjectYMode {
+	return {
+		enabled: true,
+		ySquaredId: null,
+		computers: [{ id: source.y2ChatId, deviceId: THIS_COMPUTER_ID }],
+	};
+}
+
+function sidebarRow(thread: LocalThread) {
+	const running = thread.state === "running";
+	return {
+		id: thread.id,
+		title: thread.title,
+		turnStatus: running
+			? "running"
+			: thread.state === "failed"
+				? "failed"
+				: "completed",
+		updatedAt: iso(thread.updatedAt),
+		createdAt: iso(thread.createdAt),
+		...(running ? { workingSince: iso(thread.updatedAt) } : {}),
+		waitingOn: thread.state === "failed" ? "failed" : null,
+		executionPlace: "device" as const,
+		deviceId: THIS_COMPUTER_ID,
+		listedModelId: thread.modelId ?? null,
+		workingBranch: thread.branch ?? null,
+		unused: false,
+	};
+}
+
+function metadataOf(
+	source: LocalYSquaredSource,
+	userId: string,
+	thread: LocalThread,
+) {
+	return {
+		id: thread.id,
+		userId,
+		projectId: source.projectId,
+		workspaceId: null,
+		harness: "api",
+		providerRef: null,
+		parentSessionId: thread.parentId ?? null,
+		...(thread.role ? { agentRole: thread.role } : {}),
+		title: thread.title,
+		briefing: null,
+		items: [],
+		listedModelId: thread.modelId ?? null,
+		turnStatus:
+			thread.state === "running"
+				? "running"
+				: thread.state === "failed"
+					? "failed"
+					: "completed",
+		status: "ready",
+		executionPlace: "device",
+		taskPrompt: null,
+		taskState: null,
+		taskPlacement: null,
+		taskAccess: null,
+		taskSummary: null,
+		taskReviewState: null,
+		taskBranch: null,
+		createdAt: iso(thread.createdAt),
+		updatedAt: iso(thread.updatedAt),
+	};
+}
+
+function crewRow(thread: LocalThread): CrewRow {
+	const working = thread.state === "running";
+	return {
+		sessionId: thread.id,
+		title: thread.title,
+		state: working
+			? "working"
+			: thread.state === "failed"
+				? "failed"
+				: "finished",
+		waitingOn: thread.state === "failed" ? "failed" : null,
+		prUrl: null,
+		lastReply: thread.lastReply ?? null,
+		lastRequest: thread.lastRequest ?? null,
+		updatedAt: thread.updatedAt,
+		createdAt: thread.createdAt,
+		lastActiveAt: thread.updatedAt,
+		workingSince: working ? thread.updatedAt : null,
+	};
+}
+
+function text(value: unknown, dep: string) {
+	if (typeof value !== "string" || !value || value.length > 128)
+		throw new TurnBoxPortForbidden(`y2:${dep}`);
+	return value;
+}
+
+/**
+ * Answers the `ySquared` port's operations from the store. `args` are what the
+ * Y² tools pass (the box's wire shape: `dep(userId, ...)`); a thread named must
+ * be one of this project's, never the Y² itself.
+ */
+export function localYSquaredPort(
+	source: LocalYSquaredSource,
+	userId: string,
+): (dep: YSquaredPortDep, args: readonly unknown[]) => Promise<unknown> {
+	const own = (value: unknown, dep: string) => {
+		const id = text(value, dep);
+		const thread = id === source.y2ChatId ? null : source.thread(id);
+		if (!thread) throw new TurnBoxPortForbidden(`y2:${dep}:thread`);
+		return thread;
+	};
+	return async (dep, args) => {
+		switch (dep) {
+			case "list":
+				return source.threads().map(sidebarRow);
+			case "metadata": {
+				const id = text(args[1], dep);
+				if (id === source.y2ChatId)
+					return metadataOf(source, userId, {
+						id,
+						title: source.projectName,
+						state: "idle",
+						createdAt: 0,
+						updatedAt: 0,
+					});
+				const thread = source.thread(id);
+				return thread ? metadataOf(source, userId, thread) : null;
+			}
+			case "outcome": {
+				const thread = own(args[1], dep);
+				return thread.lastReply
+					? {
+							items: [
+								{
+									kind: "agentMessage",
+									text: thread.lastReply,
+									phase: "final",
+								},
+							],
+							canvases: [],
+						}
+					: { items: [], canvases: [] };
+			}
+			case "canvas":
+			case "download":
+			case "prOpen":
+				return null;
+			case "crewList":
+				return { rows: source.threads().map(crewRow), reconciled: true };
+			case "crewThread": {
+				const thread = source.thread(text(args[0], dep));
+				return thread ? crewRow(thread) : null;
+			}
+			case "crewReconcile":
+			case "crewNoteY2Sent":
+			case "logDecisions":
+				return undefined;
+			case "models":
+				// Choosing a thread's model is the person's here: nothing for the Y² to pick from.
+				return { enabled: false, failover: false, models: [] };
+			case "setModel":
+				return { found: false, lineWritten: false };
+			case "place":
+				return { place: "device", deviceId: THIS_COMPUTER_ID };
+			case "deviceChats": {
+				const known = new Set(source.threads().map((thread) => thread.id));
+				const ids = Array.isArray(args[1]) ? (args[1] as unknown[]) : [];
+				return ids.filter(
+					(id): id is string => typeof id === "string" && known.has(id),
+				);
+			}
+			case "isYSquared":
+				return args[1] === source.y2ChatId;
+			case "threadExtras": {
+				const ids = Array.isArray(args[2]) ? (args[2] as unknown[]) : [];
+				return ids.flatMap((id) => {
+					const thread = typeof id === "string" ? source.thread(id) : null;
+					return thread
+						? [
+								{
+									id: thread.id,
+									lastUserAt: thread.lastRequest ? thread.updatedAt : null,
+									unpushed: false,
+									pendingPush: false,
+									prUrl: null,
+									mayHaveChanged: false,
+									itemCount: thread.itemCount ?? 0,
+									workspaceAlive: false,
+									modelId: thread.modelId ?? null,
+									areas: [],
+									updatedAt: thread.updatedAt,
+								},
+							]
+						: [];
+				});
+			}
+			case "send":
+			case "stop":
+			case "archive":
+			case "crewSchedule":
+				throw new Error(LOCAL_Y_SQUARED_UNAVAILABLE);
+			default:
+				throw new TurnBoxPortForbidden(`y2:${String(dep)}`);
+		}
+	};
+}

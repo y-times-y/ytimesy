@@ -228,6 +228,8 @@ export function addMemoryLine(
 		always: boolean;
 		topic?: string | null;
 		today: string;
+		/** Where the line says it came from (default: the Memory view's own edit). */
+		source?: string;
 	},
 ): MemoryEditResult {
 	const text = memoryEntryText(input.text);
@@ -245,7 +247,7 @@ export function addMemoryLine(
 	if (!topic) return { ok: false, error: "That topic cannot be used." };
 	const bullet = memoryBullet(text, {
 		...(input.always ? { [SCOPE_KEY]: ALWAYS_SCOPE } : {}),
-		source: MANUAL_SOURCE,
+		source: input.source ?? MANUAL_SOURCE,
 		added: input.today,
 	});
 	const changes = appendMemoryEntry(files, topic, bullet);

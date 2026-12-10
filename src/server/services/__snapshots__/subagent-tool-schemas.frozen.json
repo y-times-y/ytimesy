@@ -1,0 +1,318 @@
+{
+	"builder": {
+		"agent": {
+			"description": "Start a subagent in the background; it sees only your brief (never this conversation), works within its own budget and reports back as a message while you keep working. Use it for research, exploration, review and large reads (researcher/reviewer: share your VM read-only, start at once, use freely; one per file, area or question, together in one step) and for independent edits that can be built apart (writer: gets a fork of your VM, uncommitted work included, and returns a patch and git ref to review and apply; one per part, together). Do a small lookup or one quick edit yourself. Returns its id and budget.",
+			"schema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"type": "object",
+				"properties": {
+					"role": {
+						"type": "string",
+						"enum": [
+							"writer",
+							"researcher",
+							"reviewer",
+							"checker"
+						],
+						"description": "writer: edits code on a fork of your VM and returns a patch; researcher, reviewer: read-only on your VM; checker: independent pass/fail of your current work against the user's task"
+					},
+					"title": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 80,
+						"description": "Its task in a few plain words, e.g. \"Read package metadata\"; not a slug or a name (the chat names it, e.g. \"research-1\")"
+					},
+					"brief": {
+						"description": "Self-contained: goal, context (paths, findings, working commands), constraints, what not to touch, report format. Required except for checker, which takes none.",
+						"type": "string",
+						"maxLength": 12000
+					},
+					"wait": {
+						"description": "Readers only: block until the report (default false: keep working, the report arrives as a message)",
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"role",
+					"title"
+				],
+				"additionalProperties": false
+			}
+		},
+		"agent_send": {
+			"description": "Message one of your running subagents or stop it (it wraps up and reports what is done). Mode: steer (default): delivered at the agent's next step, no extra turn; queue: delivered after its current turn ends, as its next turn (several may wait, in order); interrupt: stops its running turn, then this message starts its next turn before any queued ones. Steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work. An idle agent starts its next round with the message in every mode. A finished agent resumes with the message.",
+			"schema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 20,
+						"description": "The agent id, e.g. \"1.2\""
+					},
+					"message": {
+						"description": "The message. Delivered per mode (default steer: at the agent's next step).",
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 8000
+					},
+					"mode": {
+						"description": "steer (default): delivered at the agent's next step, no extra turn; queue: delivered after its current turn ends, as its next turn (several may wait, in order); interrupt: stops its running turn, then this message starts its next turn before any queued ones. Steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work. An idle agent starts its next round with the message in every mode.",
+						"type": "string",
+						"enum": [
+							"steer",
+							"queue",
+							"interrupt"
+						]
+					},
+					"stop": {
+						"description": "Wrap up now and report what is done",
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"id"
+				],
+				"additionalProperties": false
+			}
+		}
+	},
+	"fusionLead": {
+		"agent": {
+			"description": "Start a subagent. It sees only your brief (never this conversation), works within its own budget and reports back as a message. Your writer persists for this chat and works directly in your checkout: while it works your edits and commands are refused, its report wakes you, and you review its changes in place with git diff. Readers share your VM read-only and run in the background. Returns its id and budget.",
+			"schema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"type": "object",
+				"properties": {
+					"role": {
+						"type": "string",
+						"enum": [
+							"writer",
+							"researcher",
+							"reviewer",
+							"checker"
+						],
+						"description": "writer: your writer, which works in your own checkout while your edits and commands are paused (its changes stay uncommitted in your working tree for you to review); researcher, reviewer: read-only on your VM; checker: independent pass/fail of your current work against the user's task"
+					},
+					"title": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 80,
+						"description": "Its task in a few plain words, e.g. \"Read package metadata\"; not a slug or a name (the chat names it, e.g. \"research-1\")"
+					},
+					"brief": {
+						"description": "Self-contained: goal, context (paths, findings, working commands), constraints, what not to touch, report format. Required except for checker, which takes none.",
+						"type": "string",
+						"maxLength": 12000
+					},
+					"wait": {
+						"description": "Readers only: block until the report (default false: keep working, the report arrives as a message)",
+						"type": "boolean"
+					},
+					"explore": {
+						"description": "Writer only: an exploration round. It changes no files and returns the relevant file paths, key snippets with line ranges, the check commands and open questions for you to plan from.",
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"role",
+					"title"
+				],
+				"additionalProperties": false
+			}
+		},
+		"agent_send": {
+			"description": "Message one of your subagents or stop it (it wraps up and reports what is done). Mode: steer (default): delivered at the agent's next step, no extra turn; queue: delivered after its current turn ends, as its next turn (several may wait, in order); interrupt: stops its running turn, then this message starts its next turn before any queued ones. Steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work. An idle agent starts its next round with the message in every mode. A message to your idle writer starts its next round in your checkout; its report wakes you. A finished reader resumes with the message. Your writer takes only steer while it works.",
+			"schema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 20,
+						"description": "The agent id, e.g. \"1.2\""
+					},
+					"message": {
+						"description": "The message. Delivered per mode (default steer: at the agent's next step).",
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 8000
+					},
+					"mode": {
+						"description": "steer (default): delivered at the agent's next step, no extra turn; queue: delivered after its current turn ends, as its next turn (several may wait, in order); interrupt: stops its running turn, then this message starts its next turn before any queued ones. Steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work. An idle agent starts its next round with the message in every mode.",
+						"type": "string",
+						"enum": [
+							"steer",
+							"queue",
+							"interrupt"
+						]
+					},
+					"stop": {
+						"description": "Wrap up now and report what is done",
+						"type": "boolean"
+					},
+					"explore": {
+						"description": "Writer only: an exploration round. It changes no files and returns the relevant file paths, key snippets with line ranges, the check commands and open questions for you to plan from.",
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"id"
+				],
+				"additionalProperties": false
+			}
+		}
+	},
+	"y": {
+		"agent": {
+			"description": "Start a builder (role writer) or a reader in the background. It sees only your brief, never this conversation, and reports back as a message that wakes you. A builder works on its own copy of this thread's workspace; its finished changes are applied to the thread's checkout for you. A reader (researcher, reviewer) answers questions about the code; pass wait to block until it reports. Returns its id and budget.",
+			"schema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"type": "object",
+				"properties": {
+					"role": {
+						"type": "string",
+						"enum": [
+							"writer",
+							"researcher",
+							"reviewer",
+							"checker"
+						],
+						"description": "writer: edits code on a fork of your VM and returns a patch; researcher, reviewer: read-only on your VM; checker: independent pass/fail of your current work against the user's task"
+					},
+					"title": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 80,
+						"description": "Its task in a few plain words, e.g. \"Read package metadata\"; not a slug or a name (the chat names it, e.g. \"research-1\")"
+					},
+					"brief": {
+						"description": "Self-contained: goal, context (paths, findings, working commands), constraints, what not to touch, report format. Required except for checker, which takes none.",
+						"type": "string",
+						"maxLength": 12000
+					},
+					"wait": {
+						"description": "Readers only: block until the report (default false: keep working, the report arrives as a message)",
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"role",
+					"title"
+				],
+				"additionalProperties": false
+			}
+		},
+		"agent_send": {
+			"description": "Message one of your running subagents or stop it (it wraps up and reports what is done). Mode: steer (default): delivered at the agent's next step, no extra turn; queue: delivered after its current turn ends, as its next turn (several may wait, in order); interrupt: stops its running turn, then this message starts its next turn before any queued ones. Steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work. An idle agent starts its next round with the message in every mode. A finished agent resumes with the message.",
+			"schema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"type": "object",
+				"properties": {
+					"id": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 20,
+						"description": "The agent id, e.g. \"1.2\""
+					},
+					"message": {
+						"description": "The message. Delivered per mode (default steer: at the agent's next step).",
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 8000
+					},
+					"mode": {
+						"description": "steer (default): delivered at the agent's next step, no extra turn; queue: delivered after its current turn ends, as its next turn (several may wait, in order); interrupt: stops its running turn, then this message starts its next turn before any queued ones. Steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work. An idle agent starts its next round with the message in every mode.",
+						"type": "string",
+						"enum": [
+							"steer",
+							"queue",
+							"interrupt"
+						]
+					},
+					"stop": {
+						"description": "Wrap up now and report what is done",
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"id"
+				],
+				"additionalProperties": false
+			}
+		}
+	},
+	"checkerWorker": {
+		"checker_worker": {
+			"description": "Hand reading, test writing and test runs to workers: cheaper read-only agents on this VM that see only your brief and report compact evidence (commands with exit status and output, file:line excerpts, test results). Pass brief for one worker, or workers (up to 3) to run independent groups in parallel; waits for every report. model \"strong\" uses your own model for one hard investigation. Pass id with brief to brief a worker that already reported again.",
+			"schema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"type": "object",
+				"properties": {
+					"brief": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 10000,
+						"description": "Self-contained: what to read and summarize, the copy to make, the tests and probes to write under your scratch and run, the existing tests to run, and the evidence to return. The worker sees only this."
+					},
+					"title": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 80
+					},
+					"model": {
+						"description": "\"strong\" runs this worker on your own model, for one hard investigation (at most 1 per check); default \"cheap\".",
+						"type": "string",
+						"enum": [
+							"cheap",
+							"strong"
+						]
+					},
+					"workers": {
+						"description": "Instead of brief: start up to 3 workers at once on independent requirement groups (each its own scratch subdirectory) and wait for all their reports.",
+						"minItems": 1,
+						"maxItems": 3,
+						"type": "array",
+						"items": {
+							"type": "object",
+							"properties": {
+								"brief": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 10000,
+									"description": "Self-contained: what to read and summarize, the copy to make, the tests and probes to write under your scratch and run, the existing tests to run, and the evidence to return. The worker sees only this."
+								},
+								"title": {
+									"type": "string",
+									"minLength": 1,
+									"maxLength": 80
+								},
+								"model": {
+									"description": "\"strong\" runs this worker on your own model, for one hard investigation (at most 1 per check); default \"cheap\".",
+									"type": "string",
+									"enum": [
+										"cheap",
+										"strong"
+									]
+								}
+							},
+							"required": [
+								"brief"
+							],
+							"additionalProperties": false
+						}
+					},
+					"id": {
+						"description": "A worker of yours that already reported (e.g. \"1.1\"): send it this brief as a follow-up; it keeps its context",
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 20
+					}
+				},
+				"additionalProperties": false
+			}
+		}
+	}
+}

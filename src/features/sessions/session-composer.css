@@ -381,6 +381,8 @@
 .harness-select {
 	padding-inline: 8px;
 	cursor: pointer;
+	/* Room for "Claude Opus 5.5" / "GPT-6.1 Sol" whole (9.5rem cut them). */
+	max-width: 15rem;
 }
 .harness-select span {
 	overflow: hidden;
@@ -492,24 +494,6 @@
 	color: var(--list-text);
 	box-shadow: var(--menu-shadow);
 }
-.project-picker[data-creating] {
-	display: flex;
-	overflow: hidden;
-	width: min(420px, calc(100vw - 24px));
-	padding: 0;
-	gap: 0;
-}
-.project-picker[data-creating] .add-project {
-	width: 100%;
-	max-height: inherit;
-}
-.project-picker[data-creating] .add-project > * {
-	flex-shrink: 0;
-}
-.project-picker[data-creating] .add-project > .add-project-repos {
-	flex-shrink: 1;
-	min-height: 44px;
-}
 .project-picker-search {
 	flex-shrink: 0;
 }
@@ -614,8 +598,40 @@
 .project-picker-choice:hover {
 	--row-icon: var(--list-icon-color-active);
 }
-.project-picker-choice[data-selected="true"] {
+.project-picker-choice[data-selected="true"],
+.project-picker-choice[data-active="true"] {
 	background: var(--list-selected-bg);
+}
+.project-picker-divider {
+	flex-shrink: 0;
+	height: 0;
+	margin: 0;
+	border: 0;
+	border-top: 1px solid var(--menu-divider);
+}
+.project-picker-new {
+	display: flex;
+	flex-shrink: 0;
+	align-items: center;
+	gap: var(--list-row-gap);
+	margin: var(--menu-pad);
+	min-height: var(--list-row-height);
+	padding: var(--list-row-pad);
+	border: 0;
+	border-radius: var(--list-row-radius);
+	background: transparent;
+	color: var(--list-text-secondary);
+	font-size: var(--list-font-size);
+	text-align: left;
+	cursor: pointer;
+}
+.project-picker-new svg {
+	color: var(--list-icon-color);
+}
+.project-picker-new:hover,
+.project-picker-new:focus-visible {
+	background: var(--list-hover-bg);
+	color: var(--list-text-strong);
 }
 .project-picker-choice:disabled {
 	opacity: 0.45;
@@ -668,6 +684,8 @@
 .project-picker-actions {
 	display: flex;
 	flex-shrink: 0;
+	/* Wraps instead of clipping: a narrow menu shows every label, never icons alone. */
+	flex-wrap: wrap;
 	gap: 2px;
 	padding: var(--menu-pad);
 	border-top: 1px solid var(--menu-divider);
@@ -675,7 +693,7 @@
 .project-picker-actions a,
 .project-picker-actions button {
 	display: inline-flex;
-	flex: 1;
+	flex: 1 1 auto;
 	align-items: center;
 	justify-content: center;
 	gap: 8px;
@@ -2142,7 +2160,7 @@ details[open] > summary .session-activity-chevron {
 }
 .session-launcher[data-layout="chat"] .harness-select {
 	grid-area: harness;
-	max-width: 13rem;
+	max-width: 15rem;
 }
 .session-launcher[data-layout="chat"] .composer-model-controls {
 	grid-area: harness;
@@ -2889,6 +2907,50 @@ code.session-tool-target {
 	margin: 0;
 	padding: 0;
 	list-style: none;
+}
+/* A helper of a chat on this computer that works: its row and a Stop button side by side. */
+.agent-panel-item-stoppable {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+.agent-panel-item-stoppable > .agent-row {
+	flex: 1 1 auto;
+	width: auto;
+}
+.agent-row-stop {
+	display: grid;
+	flex: 0 0 auto;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: #d6d6d6;
+	/* A quiet icon: shown while the row is hovered or has focus (a touch screen has no hover: always there). */
+	opacity: 0;
+	transition: opacity 120ms ease;
+}
+.agent-panel-item-stoppable:hover .agent-row-stop,
+.agent-panel-item-stoppable:focus-within .agent-row-stop,
+.agent-row-stop:focus-visible {
+	opacity: 1;
+}
+@media (hover: none) {
+	.agent-row-stop {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.agent-row-stop {
+		transition: none;
+	}
+}
+.agent-row-stop:hover {
+	background: #ffffff14;
+	color: #f2f2f2;
 }
 .agent-row {
 	display: flex;

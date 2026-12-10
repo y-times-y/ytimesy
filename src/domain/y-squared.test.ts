@@ -131,6 +131,19 @@ describe("Y² surface", () => {
 		]);
 	});
 
+	it("always gives a compare request one card, however few the items", () => {
+		const text = ySquaredInstructions();
+		expect(text).toContain("which always gets one card however few the items");
+		expect(text).toContain("up to about 4 items");
+	});
+
+	it("says it cannot make a canvas, offers to start a thread, and puts no card in its place", () => {
+		const text = ySquaredInstructions();
+		expect(text).toContain("You cannot make a canvas yourself");
+		expect(text).toContain("`start_thread`");
+		expect(text).toContain("do not put a card in its place");
+	});
+
 	it("routes canvas feedback to the owning thread and re-shows the new revision", () => {
 		const text = ySquaredInstructions();
 		expect(text).toContain("[thread:<id>]");
@@ -509,6 +522,15 @@ describe("openChatIsSuperAgent", () => {
 	it("knows the Super agent from the project while the list has not arrived", () => {
 		expect(openChatIsSuperAgent({ activeSessionId: "super-1", project })).toBe(
 			true,
+		);
+	});
+	it("knows a computer's Super agent from the project's list of them", () => {
+		const both = { ySquaredId: "super-1", ySquaredIds: ["super-1", "mac-1"] };
+		expect(
+			openChatIsSuperAgent({ activeSessionId: "mac-1", project: both }),
+		).toBe(true);
+		expect(openChatIsSuperAgent({ activeSessionId: "t", project: both })).toBe(
+			false,
 		);
 	});
 	it("never takes another chat, or a project without one, for the Super agent", () => {

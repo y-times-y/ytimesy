@@ -1,4 +1,3 @@
-import { readdir, readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import {
 	afterAll,
@@ -22,6 +21,7 @@ import {
 	insertCapturingEvidence,
 	supersededEvidence,
 } from "../src/server/adapters/pr-evidence-records";
+import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
 vi.mock("../src/server/adapters/database", () => ({
@@ -44,8 +44,7 @@ const sha = "c3c0528b5e6e62912fb34a066cf13a9fb81eb770";
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
-	for (const file of (await readdir("supabase/migrations")).sort())
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+	await applyAllMigrations(db);
 });
 afterAll(() => db.close());
 beforeEach(async () => {

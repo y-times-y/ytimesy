@@ -3,6 +3,12 @@
  * has not recorded, in order, each in its own transaction, recording them in
  * supabase_migrations.schema_migrations exactly as the Supabase CLI does.
  *
+ * A file whose first line is `-- migrate:no-transaction` runs OUTSIDE a
+ * transaction, one statement at a time (needed for CREATE INDEX CONCURRENTLY,
+ * which cannot run in a transaction block). It is recorded only after every
+ * statement succeeded; a failure stops there and the file stays unrecorded, so
+ * such files must be safe to re-run (drop-if-exists, then create).
+ *
  *   pnpm db:migrate            # show what would be applied
  *   pnpm db:migrate --apply    # apply
  *   pnpm db:migrate --apply --only 2026..._name.sql   # apply only that file
@@ -12,6 +18,7 @@
  */
 import { readdirSync, readFileSync } from "node:fs";
 import pg from "pg";
+import { migrationPlan } from "./db-migrate-plan";
 import { supabaseCertificate } from "./supabase-certificate";
 
 const apply = process.argv.includes("--apply");
@@ -59,6 +66,17 @@ try {
 	if (apply)
 		for (const file of pending) {
 			const sql = readFileSync(`supabase/migrations/${file}`, "utf8");
+			const plan = migrationPlan(sql);
+			if (!plan.transactional) {
+				for (const statement of plan.statements)
+					await client.query(statement);
+				await client.query(
+					"insert into supabase_migrations.schema_migrations (version, statements, name) values ($1, $2, $3)",
+					[file.slice(0, 14), plan.statements, file.slice(15, -4)],
+				);
+				console.log(`applied ${file} (no transaction)`);
+				continue;
+			}
 			await client.query("begin");
 			try {
 				await client.query(sql);

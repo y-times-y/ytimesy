@@ -1,3 +1,4 @@
+import "./setup-checklist.css";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -9,8 +10,14 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Button } from "#/components/ui/button";
+import {
+	hasSessionsToBring,
+	type SessionScan,
+} from "#/domain/agent-session-counts";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { FirstRunState } from "#/domain/first-run";
 import type { RepositoryChoice } from "#/domain/projects";
+import type { SessionImportStatus } from "#/domain/session-import-view";
 import {
 	type SetupProgress,
 	type SetupStepId,
@@ -18,11 +25,25 @@ import {
 	setupProgress,
 } from "#/domain/setup-steps";
 import { cn } from "#/lib/utils";
+import { useHydrated } from "../app/first-paint";
 import { authClient } from "../auth/client";
+import { LazySessionDialog } from "../local-import/lazy-session-dialog";
+import { LazySessionImportModal } from "../local-import/lazy-session-import-modal";
+import { useSessionImport } from "../local-import/use-session-import";
+import { useSessionScan } from "../local-import/use-session-scan";
 import { requestJson } from "../projects/api";
 import { GithubMark } from "../workspace/github-mark";
 import { ModelOptions } from "./setup-options";
-import { readSetupPrefs, writeSetupPrefs } from "./setup-prefs";
+import {
+	readSetupPrefs,
+	type SetupPrefs,
+	writeSetupPrefs,
+} from "./setup-prefs";
+import {
+	SETUP_SLOT_SCRIPT,
+	type SetupSlot,
+	writeSetupSlot,
+} from "./setup-slot";
 import { getSetupState } from "./setup-state.fn";
 
 const COPY: Record<
@@ -40,9 +61,9 @@ const COPY: Record<
 		action: "Choose",
 	},
 	sessions: {
-		title: "Bring your agent sessions",
+		title: "Bring your coding sessions",
 		blurb: "Continue a local agent's work here.",
-		action: "Import",
+		action: "Choose sessions",
 	},
 };
 
@@ -150,7 +171,22 @@ export function useSetupOpen(): boolean {
  * local sessions, each opening in place. It shows only while something is
  * left, never blocks the composer, and the person can hide it.
  */
-export function SetupChecklist() {
+export function SetupChecklist({
+	sessionImport,
+}: {
+	/**
+	 * The desktop app's coding-session import (the composer's folders and the
+	 * handler for a chosen session). Absent in a browser: no sessions step.
+	 */
+	sessionImport?: {
+		readonly currentFolder: string | null;
+		readonly allowedFolders: readonly string[];
+		readonly onReady: (opened: OpenedSessionView) => void;
+		/** A session is already chosen for this draft (Settings, the folder chip): the step is done. */
+		readonly continuing?: boolean;
+	};
+} = {}) {
+	const hydrated = useHydrated();
 	const session = authClient.useSession();
 	const userId = session.data?.user.id;
 	const readState = useServerFn(getSetupState);
@@ -172,58 +208,226 @@ export function SetupChecklist() {
 		refetchOnWindowFocus: true,
 		enabled: Boolean(userId),
 	});
-	const [prefs, setPrefs] = useState<{
-		hidden: boolean;
-		sessionsSkipped: boolean;
-	} | null>(null);
+	const [prefs, setPrefs] = useState<SetupPrefs | null>(null);
 	const [open, setOpen] = useState<SetupStepId | null>(null);
+	const [choosing, setChoosing] = useState(false);
+	// Counts only, read in the background from the app on this computer.
+	const sessionScan = useSessionScan({ enabled: Boolean(sessionImport) });
+	const bulk = useSessionImport(
+		Boolean(sessionImport) &&
+			sessionScan.supported &&
+			sessionScan.scan.kind !== "off",
+		sessionScan.scan.kind,
+	);
+	const offered = sessionsStepOffered({
+		hasSessionImport: Boolean(sessionImport),
+		supported: sessionScan.supported,
+		hasSessionsToBring: hasSessionsToBring(sessionScan.scan),
+		importRunning: bulk.status.phase === "running",
+		continuing: Boolean(sessionImport?.continuing),
+	});
+	// Not decided yet: the card's place stays held instead of opening late.
+	const sessionsPending =
+		Boolean(sessionImport) &&
+		sessionScan.supported &&
+		sessionScan.scan.kind === "scanning" &&
+		Boolean(prefs) &&
+		!prefs?.sessionsSkipped &&
+		!prefs?.sessionsImported;
 	// Read after hydration: the server cannot know this browser's choices.
 	useEffect(() => {
 		if (userId) setPrefs(readSetupPrefs(window.localStorage, userId));
 	}, [userId]);
+	// A session chosen outside this step (Settings, the folder chip) finishes it too.
+	const continuingChosen = Boolean(sessionImport?.continuing);
+	useEffect(() => {
+		if (continuingChosen && prefs && !prefs.sessionsImported && userId)
+			update({ ...prefs, sessionsImported: true });
+	});
+	// The step is done once an import has finished with sessions in the store.
+	const importFinished =
+		bulk.status.phase === "idle" && bulk.status.imported > 0;
+	useEffect(() => {
+		if (importFinished && prefs && !prefs.sessionsImported && userId)
+			update({ ...prefs, sessionsImported: true });
+	});
 	// Nothing until every answer is in: GitHub only counts as done once the
 	// repository list has loaded, so deciding earlier flashes the card at
 	// someone who finished setup long ago.
-	if (!userId || !prefs || !state.data || repositories.isPending) return null;
+	const data: FirstRunState | undefined = state.data;
+	const progress =
+		userId && prefs && data && !repositories.isPending
+			? setupProgress({
+					state: data,
+					// A failed lookup says nothing about the install: do not ask a signed-in person for it.
+					repositoryCount: repositories.data
+						? repositories.data.repositories.length
+						: repositories.isError && data.githubConnected
+							? 1
+							: null,
+					sessionsSkipped: prefs.sessionsSkipped,
+					sessionsImported: prefs.sessionsImported,
+					sessionsOffered: offered,
+				})
+			: null;
+	// What this card takes up now; null while its answers are on their way.
+	const slot: SetupSlot | null =
+		// Signed out, or the answers cannot be read: no card is coming.
+		(session.isPending === false && !userId) || state.isError
+			? "none"
+			: !progress
+				? null
+				: progress.complete
+					? sessionsPending
+						? null
+						: "none"
+					: prefs?.hidden
+						? "bar"
+						: "row";
+	useEffect(() => {
+		if (slot) writeSetupSlot(slot);
+	}, [slot]);
 
-	const data: FirstRunState = state.data;
-	const progress = setupProgress({
-		state: data,
-		// A failed lookup says nothing about the install: do not ask a signed-in person for it.
-		repositoryCount: repositories.data
-			? repositories.data.repositories.length
-			: repositories.isError && data.githubConnected
-				? 1
-				: null,
-		sessionsSkipped: prefs.sessionsSkipped,
-	});
-	if (progress.complete) return null;
-
-	function update(next: { hidden: boolean; sessionsSkipped: boolean }) {
+	function update(next: SetupPrefs) {
 		setPrefs(next);
 		if (userId) writeSetupPrefs(window.localStorage, userId, next);
 	}
-	// Hiding folds the card into one line instead of losing it for good.
-	if (prefs.hidden)
+	function shown() {
+		if (!progress || !prefs || !data || slot === "none") return null;
+		// Hiding folds the card into one line instead of losing it for good.
+		if (prefs.hidden)
+			return (
+				<SetupChecklistBar
+					progress={progress}
+					onShow={() => update({ ...prefs, hidden: false })}
+				/>
+			);
 		return (
-			<SetupChecklistBar
+			<SetupChecklistView
 				progress={progress}
-				onShow={() => update({ ...prefs, hidden: false })}
+				state={data}
+				installationUrl={repositories.data?.installationUrl}
+				open={open}
+				onToggle={(id) => setOpen((current) => (current === id ? null : id))}
+				onHide={() => update({ ...prefs, hidden: true })}
+				onModelDone={() => {
+					setOpen(null);
+					void state.refetch();
+				}}
+				{...(sessionImport && offered
+					? {
+							sessions: {
+								scan: sessionScan.scan,
+								status: bulk.status,
+								onImport: bulk.start,
+								onCancel: bulk.cancel,
+								onChoose: () => setChoosing(true),
+								onSkip: () => update({ ...prefs, sessionsSkipped: true }),
+								choosing,
+							},
+						}
+					: {})}
 			/>
 		);
+	}
 	return (
-		<SetupChecklistView
-			progress={progress}
-			state={data}
-			installationUrl={repositories.data?.installationUrl}
-			open={open}
-			onToggle={(id) => setOpen((current) => (current === id ? null : id))}
-			onHide={() => update({ ...prefs, hidden: true })}
-			onModelDone={() => {
-				setOpen(null);
-				void state.refetch();
-			}}
-		/>
+		<>
+			<SetupSlotFrame hydrated={hydrated} waiting={slot === null}>
+				{shown()}
+			</SetupSlotFrame>
+			{choosing && sessionImport && prefs ? (
+				<LazySessionDialog
+					onOpenChange={setChoosing}
+					currentFolder={sessionImport.currentFolder}
+					allowedFolders={sessionImport.allowedFolders}
+					onReady={(opened) => {
+						update({ ...prefs, sessionsImported: true });
+						sessionImport.onReady(opened);
+					}}
+				/>
+			) : null}
+		</>
+	);
+}
+
+/**
+ * Whether the coding sessions step (a modal) is offered. Never while a session
+ * is being continued: it was chosen from Settings or the folder chip, and a
+ * modal over the composer then looks like a frozen app.
+ */
+export function sessionsStepOffered(input: {
+	readonly hasSessionImport: boolean;
+	readonly supported: boolean;
+	readonly hasSessionsToBring: boolean;
+	readonly importRunning: boolean;
+	readonly continuing: boolean;
+}) {
+	return (
+		input.hasSessionImport &&
+		input.supported &&
+		!input.continuing &&
+		(input.hasSessionsToBring || input.importRunning)
+	);
+}
+
+/**
+ * The card's place from the first paint (setup-slot.ts). The new chat centers
+ * its content and the card's answers arrive late, so while they are on their
+ * way the slot holds invisible stand-ins of the flat row and of the folded
+ * line; this device's saved choice (set by the inline script before the first
+ * paint) shows the matching one, or neither.
+ */
+export function SetupSlotFrame({
+	hydrated,
+	waiting,
+	children,
+}: {
+	hydrated: boolean;
+	waiting: boolean;
+	children: React.ReactNode;
+}) {
+	return (
+		<>
+			<div className="setup-slot" data-slot="row" suppressHydrationWarning>
+				{waiting ? <SetupStandIns /> : children}
+			</div>
+			{!hydrated ? (
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: SETUP_SLOT_SCRIPT }}
+					suppressHydrationWarning
+				/>
+			) : null}
+		</>
+	);
+}
+
+/** The row and the folded line, invisible, so the composer already sits where it will. */
+function SetupStandIns() {
+	const state = { githubConnected: false, modelReady: false };
+	const progress = setupProgress({
+		state,
+		repositoryCount: null,
+		sessionsSkipped: false,
+	});
+	const nothing = () => undefined;
+	return (
+		<>
+			<div className="setup-standin" data-standin="row" aria-hidden inert>
+				<SetupChecklistView
+					progress={progress}
+					state={state}
+					installationUrl={undefined}
+					open={null}
+					onToggle={nothing}
+					onHide={nothing}
+					onModelDone={nothing}
+				/>
+			</div>
+			<div className="setup-standin" data-standin="bar" aria-hidden inert>
+				<SetupChecklistBar progress={progress} onShow={nothing} />
+			</div>
+		</>
 	);
 }
 
@@ -274,8 +478,9 @@ function GithubAction({
 
 /**
  * The card itself, from plain props: one flat row for the one thing still
- * missing (GitHub, then a model), with a button that does it. Importing local
- * sessions is not here: it lives in Settings.
+ * missing (GitHub, then a model, then on the desktop app the coding sessions
+ * found on this computer), with a button that does it. Settings > Coding
+ * sessions holds the same import for later.
  */
 export function SetupChecklistView({
 	progress,
@@ -285,6 +490,7 @@ export function SetupChecklistView({
 	onToggle,
 	onHide,
 	onModelDone,
+	sessions,
 }: {
 	progress: SetupProgress;
 	state: FirstRunState;
@@ -294,8 +500,31 @@ export function SetupChecklistView({
 	onToggle: (id: SetupStepId) => void;
 	onHide: () => void;
 	onModelDone: () => void;
-	onSessionsDone?: () => void;
+	/** The desktop app's coding sessions step, once GitHub and a model are done. */
+	sessions?: {
+		readonly scan: SessionScan;
+		readonly status: SessionImportStatus;
+		readonly onImport: () => void;
+		readonly onCancel: () => void;
+		readonly onChoose: () => void;
+		readonly onSkip: () => void;
+		/** The per-session dialog is open: the modal steps aside. */
+		readonly choosing?: boolean;
+	};
 }) {
+	// Found sessions open as a modal first (setupProgress puts them first).
+	if (sessions && progress.current === "sessions")
+		return (
+			<LazySessionImportModal
+				scan={sessions.scan}
+				status={sessions.status}
+				onImport={sessions.onImport}
+				onCancel={sessions.onCancel}
+				onChoose={sessions.onChoose}
+				onSkip={sessions.onSkip}
+				open={!sessions.choosing}
+			/>
+		);
 	const step = progress.steps.find(
 		(candidate) => !candidate.optional && candidate.status !== "done",
 	);
@@ -373,7 +602,9 @@ export function SetupChecklistBar({
 		>
 			<span className="font-medium">Finish setup</span>
 			<span className="text-muted-foreground">
-				{progress.settled} of {progress.total} done
+				{progress.current && progress.current !== "sessions"
+					? `Step ${progress.settled + 1} of ${progress.total}: ${COPY[progress.current].title}`
+					: `${progress.settled} of ${progress.total} done`}
 			</span>
 			<span
 				role="progressbar"

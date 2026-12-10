@@ -13,6 +13,10 @@ import {
 	utcUsageMonth,
 	validUsageAmount,
 } from "#/domain/infrastructure-usage";
+import {
+	decideReferralReset,
+	type UseReferralResetResult,
+} from "#/domain/referral";
 import { requireInfrastructureAdmin } from "../auth/infrastructure-admin";
 import { ADVISORY_LOCKS } from "./advisory-locks";
 import { database } from "./database";
@@ -174,13 +178,13 @@ export async function assertUsageWindowsOpen(
 	const usage = await readWindows(client, userId, limits);
 	const blocking = blockingUsageWindow(usage.windows);
 	if (!blocking) return;
-	if (!usage.autoReset) {
-		const redeemed = await usageTransaction((locked) =>
-			redeemReferralResetIfBlocked(locked, userId),
+	// A banked referral reset is never spent here: the person chooses it
+	// ("Use reset now"); the refusal only tells them it is ready.
+	if (!usage.autoReset)
+		throw new UsageWindowExhausted(
+			blocking,
+			(await readyReferralResets(client, userId)) > 0,
 		);
-		if (!redeemed) throw new UsageWindowExhausted(blocking);
-		return;
-	}
 	// Read again under the budget lock: a concurrent admission may have
 	// reset the window already.
 	await usageTransaction(async (locked) => {
@@ -315,27 +319,63 @@ async function redeemReferralCredit(
 }
 
 /**
- * When the user is held back by an exhausted window and has an unspent
- * referral reward, spends it and restarts the exhausted windows. True when it
- * did. Call inside withUsageLock.
+ * Unspent referral rewards that "Use reset now" could spend: 0 where referral
+ * is off or the ledger cannot be read (the refusal then just says nothing).
  */
-export async function redeemReferralResetIfBlocked(
-	client: PoolClient,
+export async function readyReferralResets(
+	client: Pick<PoolClient, "query">,
 	userId: string,
 ) {
-	const current = await readWindows(
-		client,
-		userId,
-		infrastructureUsageLimits(),
-	);
-	const exhausted = current.windows.filter((window) => window.exhausted);
-	if (!exhausted.length || !(await redeemReferralCredit(client, userId)))
-		return false;
+	if (process.env.YTIMESY_REFERRAL_DISABLED === "1") return 0;
+	try {
+		const result = await client.query<{ ready: string }>(
+			`select count(*) as ready from referral_reward r
+			 where r.user_id=$1 and r.redeemed_at is null
+			  and coalesce((select enabled from referral_config where singleton), true)`,
+			[userId],
+		);
+		return Number(result.rows[0]?.ready ?? 0);
+	} catch {
+		return 0;
+	}
+}
+
+/**
+ * The person's own choice ("Use reset now"), inside the caller's budget lock
+ * (withUsageLock): when a window is exhausted and a reward is banked, spends
+ * exactly one reward (the oldest) and restarts the exhausted windows,
+ * audited as a referral reset. Nothing is changed otherwise, so a double
+ * click or a concurrent call finds nothing exhausted or nothing banked.
+ * `enabled` is whether referral is on (the caller reads it).
+ */
+export async function spendReferralResetNow(
+	client: PoolClient,
+	userId: string,
+	enabled: boolean,
+): Promise<UseReferralResetResult> {
+	const exhausted = enabled
+		? (
+				await readWindows(client, userId, infrastructureUsageLimits())
+			).windows.filter((window) => window.exhausted)
+		: [];
+	const decision = decideReferralReset({
+		enabled,
+		exhaustedWindows: exhausted.length,
+		readyRewards: exhausted.length
+			? await readyReferralResets(client, userId)
+			: 0,
+	});
+	if (decision.action === "none")
+		return { used: false, reason: decision.reason };
+	// The reward is spent with skip locked: a reward another call holds is
+	// not spent twice, and this call then reports nothing ready.
+	if (!(await redeemReferralCredit(client, userId)))
+		return { used: false, reason: "none_ready" };
 	await resetUsageWindows(client, userId, exhausted, {
 		actor: REFERRAL_RESET_ACTOR,
 		reason: REFERRAL_RESET_REASON,
 	});
-	return true;
+	return { used: true };
 }
 
 /**
@@ -512,13 +552,11 @@ export async function reserveInfrastructureUsage(
 				if (!running.rows.length) {
 					const exhausted = windows.filter((window) => window.exhausted);
 					if (autoReset) await resetInstead(exhausted);
-					else if (await redeemReferralCredit(client, input.userId)) {
-						await resetUsageWindows(client, input.userId, exhausted, {
-							actor: REFERRAL_RESET_ACTOR,
-							reason: REFERRAL_RESET_REASON,
-						});
-						({ windows } = await readWindows(client, input.userId, limits));
-					} else throw new UsageWindowExhausted(blocking);
+					else
+						throw new UsageWindowExhausted(
+							blocking,
+							(await readyReferralResets(client, input.userId)) > 0,
+						);
 				}
 			}
 		}

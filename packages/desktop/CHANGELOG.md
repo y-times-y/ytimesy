@@ -1,0 +1,55 @@
+# Changelog
+
+What changed in the ytimesy desktop app, newest first. The window is the live
+web app, so most web changes reach everyone with a deploy and are not listed
+here; this file is for the app itself (its shell, local chats and updates).
+Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versioning.md).
+To release: rename `Unreleased` to the version and date, then tag
+`desktop-v<version>`; the draft release uses that section as its notes.
+
+## [Unreleased]
+
+### Added
+- Chats that run on your computer, with your own Claude Code, ChatGPT or key logins. Each chat works in its own git worktree and commits on its own branch.
+- Continue your earlier Claude Code, Codex and Gemini sessions as ordinary chats. They import fast, stay in sync by themselves, and you can search and archive them like any chat.
+- A built-in browser tab for the agent: it opens your local app or a docs page, looks, clicks, types and takes screenshots while you watch. Stop takes the page back.
+- Fast mode for GPT models on this computer, from the model picker's Speed row.
+- A Super agent (Y2) for each project on this computer, which follows that project's threads.
+- Memory kept in plain files on this computer.
+- Visuals in local chats: charts and diagrams drawn in the chat.
+- Move to cloud: ask the agent to move a chat to the cloud. It shows its plan, you approve it, and only then is anything uploaded. Secrets move by name, never by value.
+- Chat search in the sidebar, and a Threads menu to group and sort by status or project.
+- Local-only mode (off by default for now): chats and projects on this computer have no record on our servers. The web app reads them live, only while the computer is online.
+- Updates: Stable and Beta channels in Help > Updates, a downloaded update installs when you quit and never cuts off a running chat, and the app says clearly when an update is required.
+- Version, channel and build in Settings and in the app menu's About panel, copyable.
+- A ChatGPT (Codex) or Grok login that is already signed in on your Mac is used right away: it is in the model picker with no setup step. Signing out of it keeps it out.
+- A new chat on this computer starts on This computer with a ready model; choosing Cloud sticks for that chat.
+- When no model works yet, a short setup card on this computer lists what to do: install or sign in to Claude Code, sign in with ChatGPT, or add an API key. Claude Code signed out shows "Claude Code: sign in" and a Check again button, not a raw error.
+- The folder pickers have a New Folder button, so a folder can be picked or made in the Finder window.
+- Continue a session: choosing a session allows its folder at once (no Finder step), and a folder that no longer exists is made when you send.
+- A chat in a big folder, or in Downloads, Desktop or Documents, works in place with no git, and says so once. A real project folder gets git by itself, with no phrase to type.
+- A project picker with search, one list (folders and repositories each marked) and "+ New project", which opens the ways to add a project inside the composer.
+- Referral rewards are used with a "Use reset now" button when you reach a usage limit, not applied silently. Referral and the cloud usage windows show only for accounts that use the cloud.
+- Helpers of a chat on this computer have a small Stop icon on hover.
+- The installer window shows the 1/0 rain with an arrow from the app to Applications.
+- Rename a chat on this computer from the sidebar.
+
+### Changed
+- Sign-in, the offline page and the first paint of the app were reworked so nothing jumps while the page loads.
+- Switching between threads paints the chosen thread once, in place.
+- A chat on a computer shows "This computer" on its hover card.
+- New local chat stores are plain text, like other coding agents' session files: no recovery key and no key prompt. A store made before stays encrypted.
+- After the last answer, "Saving changes" is quiet and appears only if the commit takes more than a second. You can send a follow-up while it saves, and the chat reads as done.
+- This computer is called "This computer" from the first paint, instead of switching to the Mac's name.
+- The sidebar says "No projects yet." when empty. Settings > Privacy no longer lists display diagnostics.
+
+### Fixed
+- Stopping a run no longer brings the stopped command back with your next message.
+- A message waiting behind a run you stopped is dropped with a clear line instead of starting by itself later.
+- The first message of a new chat stays in that chat.
+- Using the built-in browser no longer switches the panel to the cloud desktop.
+- Files named like secrets (`.env`, keys) are never committed by a chat's turn.
+- Picking another project in the folder chip no longer snaps back to the first one.
+- Settings > Import > Browse opens above Settings.
+- When several helpers of a chat finish, every report reaches the lead chat.
+- An unreachable model address now fails in a couple of seconds with a plain message.

@@ -1,0 +1,336 @@
+/**
+ * The few settings that exist only for development and the end-to-end
+ * harness. Each one is decided here, from `packaged`, so an installed app can
+ * never be steered by an environment variable: main.ts and local/host.ts read
+ * none of the YTIMESY_DEV_* names themselves (dev-hooks.test.ts checks).
+ */
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import {
+	LOCAL_PROVIDERS,
+	type LocalProvider,
+} from "../../../src/domain/local-route.ts";
+import type { RecoveryDialogs } from "./local/store-chats/setup.ts";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Start signed in on a local web app (scripts/desktop-dev.ts). Never in an installed build. */
+export function devSessionCookie(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_SESSION_COOKIE || undefined;
+}
+
+/** A project folder added without the native dialog (a driven run). Never in an installed build. */
+export function devAddFolder(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_ADD_FOLDER || undefined;
+}
+
+/**
+ * The folder a driven run "picks" in the choose-this-chat's-folder dialog: the
+ * first line of this file, read at each pick (so a run can pick a different
+ * folder each time), no dialog. A missing or empty file answers "canceled".
+ * Never in an installed build.
+ */
+export function devPickChatFolder(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const file = input.env.YTIMESY_DEV_PICK_FOLDER_FILE || undefined;
+	if (!file) return undefined;
+	return (): string | undefined => {
+		try {
+			return fs.readFileSync(file, "utf8").split("\n")[0]?.trim() || undefined;
+		} catch {
+			return undefined;
+		}
+	};
+}
+
+/**
+ * Chromium's mock keychain: a development run never asks macOS for the
+ * Keychain (each rebuilt or reinstalled dev Electron is a new binary, and
+ * "Always Allow" belongs to one binary). Keys are then not protected by the
+ * OS, so never in an installed build.
+ */
+export function devMockKeychain(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_MOCK_KEYCHAIN === "1";
+}
+
+/**
+ * Run with no visible window and no focus theft (proof scripts, driven runs):
+ * windows are created hidden, never shown or focused, and the macOS dock icon
+ * is hidden. Never in an installed build.
+ */
+export function devHideWindow(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_HIDE_WINDOW === "1";
+}
+
+/**
+ * A hidden run (devHideWindow) has no one to answer a native dialog, and a
+ * native box is drawn on the owner's screen even when every window is hidden
+ * (a driven run's recovery-key or confirm box popped up over his work). So in
+ * a hidden run nothing native is ever shown: message boxes answer with their
+ * cancel button (or the last one) and file dialogs answer "canceled". The
+ * dev answer hooks (devAutoConfirm, devAutoRecoveryFile) do not use a dialog.
+ * Never in a packaged build. Returns whether it applied.
+ */
+export function suppressNativeDialogs(
+	dialog: Record<string, unknown>,
+	input: { packaged: boolean; env: Env },
+) {
+	if (!devHideWindow(input)) return false;
+	const pick = (args: unknown[]) => {
+		const options = (args.find(
+			(arg) => arg && typeof arg === "object" && "buttons" in (arg as object),
+		) ?? {}) as { cancelId?: number; buttons?: unknown[] };
+		const last = Math.max(0, (options.buttons?.length ?? 1) - 1);
+		return options.cancelId ?? last;
+	};
+	dialog.showMessageBox = async (...args: unknown[]) => ({
+		response: pick(args),
+		checkboxChecked: false,
+	});
+	dialog.showMessageBoxSync = (...args: unknown[]) => pick(args);
+	dialog.showErrorBox = () => undefined;
+	dialog.showOpenDialog = async () => ({ canceled: true, filePaths: [] });
+	dialog.showOpenDialogSync = () => undefined;
+	dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
+	dialog.showSaveDialogSync = () => undefined;
+	return true;
+}
+
+/**
+ * Answer the native "push / send / pair / move to the cloud" confirmations without a dialog (a
+ * driven run has no one to click it). Never in an installed build.
+ */
+export function devAutoConfirm(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_AUTO_CONFIRM === "1";
+}
+
+/**
+ * Answer the local store's first-run recovery-key dialogs from a file (a
+ * driven run has no one to click them): the key is written there and read back
+ * when asked. Never in an installed build.
+ */
+export function devAutoRecoveryFile(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_AUTO_RECOVERY_FILE || undefined;
+}
+
+/** What the approval dialog is asked (the same fields confirmComputerUse shows). */
+export type DevComputerQuestion = {
+	readonly app: string;
+	readonly tier: "normal" | "sensitive";
+	readonly remote: boolean;
+	readonly action: string;
+};
+
+/**
+ * Answer the native "let the agent use this app?" question from a list (a
+ * driven run has no one to click it): YTIMESY_DEV_COMPUTER_ANSWERS="once,deny,chat"
+ * is read one answer per question, and "deny" once it runs out. With
+ * YTIMESY_DEV_COMPUTER_LOG=<file> each question and the answer given is also
+ * written there, one JSON line each, so a run can show what was asked. Never
+ * in an installed build.
+ */
+export function devComputerAnswers(input: {
+	packaged: boolean;
+	env: Env;
+}):
+	| ((
+			question?: DevComputerQuestion,
+	  ) => "once" | "chat" | "deny" | Promise<"once" | "chat" | "deny">)
+	| undefined {
+	if (input.packaged) return undefined;
+	const list = input.env.YTIMESY_DEV_COMPUTER_ANSWERS;
+	if (!list) return undefined;
+	const queue = list
+		.split(",")
+		.map((entry) => entry.trim())
+		.filter((entry): entry is "once" | "chat" | "deny" =>
+			["once", "chat", "deny"].includes(entry),
+		);
+	const log = input.env.YTIMESY_DEV_COMPUTER_LOG;
+	// YTIMESY_DEV_COMPUTER_DELAY_MS: the answer comes this much later, as when a person takes
+	// their time (the call stays in flight and the chat's banner shows meanwhile).
+	const delay = Math.max(
+		0,
+		Number(input.env.YTIMESY_DEV_COMPUTER_DELAY_MS) || 0,
+	);
+	return (question) => {
+		const answer = queue.shift() ?? "deny";
+		if (log && question)
+			fs.appendFileSync(log, `${JSON.stringify({ ...question, answer })}\n`);
+		return delay
+			? new Promise((resolve) => setTimeout(() => resolve(answer), delay))
+			: answer;
+	};
+}
+
+/**
+ * Write an address to a file instead of opening it (a driven run must not put
+ * System Settings or a browser on the owner's screen): YTIMESY_DEV_OPEN_LOG=<file>
+ * gets one address per line. Never in an installed build.
+ */
+export function devOpenExternal(input: {
+	packaged: boolean;
+	env: Env;
+}): ((url: string) => void) | undefined {
+	if (input.packaged) return undefined;
+	const log = input.env.YTIMESY_DEV_OPEN_LOG;
+	if (!log) return undefined;
+	return (url) => fs.appendFileSync(log, `${url}\n`);
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * A provider's model at another base URL: a proxy on this computer (the
+ * end-to-end harness runs a packaged app against one). The user's API keys go
+ * to this URL, so anything that is not this computer is ignored: a variable
+ * in the app's environment must never be able to send keys elsewhere.
+ */
+export function localModelBaseUrl(env: Env) {
+	const value = env.YTIMESY_LOCAL_MODEL_BASE_URL?.trim();
+	if (!value) return undefined;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return undefined;
+	}
+	if (
+		(url.protocol !== "http:" && url.protocol !== "https:") ||
+		!LOOPBACK_HOSTS.has(url.hostname)
+	)
+		return undefined;
+	return Object.fromEntries(
+		LOCAL_PROVIDERS.map((provider) => [provider, url.toString()]),
+	) as Partial<Record<LocalProvider, string>>;
+}
+
+/**
+ * A development run (mock keychain: keys are not OS-protected anyway) saves the
+ * local store's recovery key itself, to a 0600 file in the store's directory,
+ * instead of asking at every launch the person did not confirm. The store's
+ * key is confirmed saved at once and the dialog never comes back. A locked
+ * store opens from that file when it has the key, else the real dialog asks.
+ * Never in an installed build: `fallback` is returned as is.
+ */
+export function devRecoveryDialogs(
+	input: { packaged: boolean; env: Env; directory: string },
+	fallback: RecoveryDialogs,
+): RecoveryDialogs {
+	if (!devMockKeychain(input)) return fallback;
+	const file = path.join(input.directory, "dev-recovery-key.txt");
+	return {
+		showNewKey: async (key) => {
+			fs.mkdirSync(input.directory, { recursive: true, mode: 0o700 });
+			fs.writeFileSync(file, `${key}\n`, { mode: 0o600 });
+			fs.chmodSync(file, 0o600);
+			return true;
+		},
+		askRecoveryKey: async (problem) => {
+			if (!problem) {
+				try {
+					return fs.readFileSync(file, "utf8");
+				} catch {
+					// No saved key here: ask the person.
+				}
+			}
+			return fallback.askRecoveryKey(problem);
+		},
+		...(fallback.showKeyLost ? { showKeyLost: fallback.showKeyLost } : {}),
+	};
+}
+
+/**
+ * Where the CLI manager reads the newest CLI versions (npm's public registry
+ * by default): a registry on this computer for a driven run. Only loopback,
+ * and never in an installed build; nothing else can redirect that request.
+ */
+export function devCliRegistry(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const value = input.env.YTIMESY_DEV_CLI_REGISTRY?.trim();
+	if (!value) return undefined;
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return undefined;
+	}
+	if (
+		(url.protocol !== "http:" && url.protocol !== "https:") ||
+		!LOOPBACK_HOSTS.has(url.hostname)
+	)
+		return undefined;
+	return url.toString().replace(/\/+$/, "");
+}
+
+/**
+ * An update without a feed (a driven run of the update prompt): the first check
+ * "downloads" the version named by YTIMESY_DEV_UPDATE_READY, and installing
+ * only appends how it was asked to YTIMESY_DEV_UPDATE_LOG, never replacing the
+ * app. YTIMESY_DEV_UPDATE_CURRENT_VERSION stands in for the app's version (to
+ * try the below-the-minimum case); YTIMESY_DEV_UPDATE_BUSY_FILE stands in for
+ * a running local chat while that file exists. Never in an installed build.
+ */
+export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const version = input.env.YTIMESY_DEV_UPDATE_READY?.trim();
+	if (!version) return undefined;
+	const log = input.env.YTIMESY_DEV_UPDATE_LOG || undefined;
+	const busyFile = input.env.YTIMESY_DEV_UPDATE_BUSY_FILE || undefined;
+	const emitter = new EventEmitter();
+	/** YTIMESY_DEV_UPDATE_UNSIGNED=1: this build cannot install updates (unsigned macOS). */
+	const installable = input.env.YTIMESY_DEV_UPDATE_UNSIGNED !== "1";
+	const record = (entry: Record<string, unknown>) => {
+		if (!log) return;
+		try {
+			fs.appendFileSync(log, `${JSON.stringify(entry)}\n`);
+		} catch {
+			// A log that cannot be written is not worth failing the run for.
+		}
+	};
+	const updater = Object.assign(emitter, {
+		autoDownload: false,
+		autoInstallOnAppQuit: false,
+		allowDowngrade: false,
+		allowPrerelease: false,
+		isUpdateSupported: (_info: { version: string }) => true,
+		setFeedURL: (_options: unknown) => {},
+		checkForUpdates: async () => {
+			emitter.emit("checking-for-update");
+			emitter.emit("update-available", { version });
+			// An unsigned build only learns the version exists: nothing downloads.
+			if (installable) emitter.emit("update-downloaded", { version });
+			return null;
+		},
+		quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) =>
+			record({ call: "quitAndInstall", isSilent, isForceRunAfter }),
+	});
+	return {
+		updater,
+		version,
+		installable,
+		currentVersion: input.env.YTIMESY_DEV_UPDATE_CURRENT_VERSION || undefined,
+		firstCheckDelayMs: 1_000,
+		/** A local chat "runs" while YTIMESY_DEV_UPDATE_BUSY_FILE exists. */
+		busy: () => (busyFile ? fs.existsSync(busyFile) : false),
+		/** Calls `changed` whenever that file appears or goes away. */
+		watchBusy(changed: () => void) {
+			if (!busyFile) return;
+			let last = fs.existsSync(busyFile);
+			const timer = setInterval(() => {
+				const now = fs.existsSync(busyFile);
+				if (now === last) return;
+				last = now;
+				changed();
+			}, 200);
+			timer.unref();
+		},
+	};
+}

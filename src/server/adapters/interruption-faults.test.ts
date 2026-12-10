@@ -27,6 +27,7 @@ import {
 	restoreQueuedUserMessages,
 	takeNextQueuedUserMessages,
 } from "./queued-user-messages";
+import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 /**
@@ -107,14 +108,15 @@ beforeEach(async () => {
 	tail = Promise.resolve();
 	db = new PGlite();
 	await db.exec(`
-	 create table agent_session(id uuid primary key,user_id text,project_id uuid,parent_session_id uuid,task_state text,task_access text,chat_role text,archived_at timestamptz,harness text,listed_model_id text,items jsonb not null default '[]',turn_status text default 'idle',items_rev bigint not null default 0,updated_at timestamptz default now());
+	 create table agent_session(content_home text not null default 'account', id uuid primary key,user_id text,project_id uuid,parent_session_id uuid,task_state text,task_access text,chat_role text,archived_at timestamptz,harness text,listed_model_id text,items jsonb not null default '[]',turn_status text default 'idle',items_rev bigint not null default 0,updated_at timestamptz default now());
 	 create table project(id uuid primary key,user_id text,y_enabled boolean);
 	 create table workspace(id uuid primary key,user_id text,project_id uuid,status text,provider_ref text,template_snapshot_id text);
 	 create table model_connection(id uuid primary key,user_id text,revision text);
 	 create table agent_task_command_receipt(parent_session_id uuid,request_id text,status text,response jsonb);
 	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default clock_timestamp());
-	 create table api_turn(id uuid primary key,session_id uuid not null,user_id text not null,connection_id uuid,model_id text not null,connection_revision text not null,state text not null,messages jsonb not null default '[]',items jsonb not null default '[]',cancel_requested boolean not null default false,lease_id uuid,heartbeat_at timestamptz,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default now(),idempotency_key text,executor text not null default 'node',settings jsonb,failover jsonb,training_eligible boolean not null default false,base_turn_id uuid,base_version text,base_count int,run_attempts int not null default 0,box_tool_identity text);
+	 create table api_turn(content_home text not null default 'account', id uuid primary key,session_id uuid not null,user_id text not null,connection_id uuid,model_id text not null,connection_revision text not null,state text not null,messages jsonb not null default '[]',items jsonb not null default '[]',cancel_requested boolean not null default false,lease_id uuid,heartbeat_at timestamptz,created_at timestamptz not null default clock_timestamp(),updated_at timestamptz not null default now(),idempotency_key text,executor text not null default 'node',settings jsonb,failover jsonb,training_eligible boolean not null default false,base_turn_id uuid,base_version text,base_count int,run_attempts int not null default 0,box_tool_identity text);
 	 create unique index api_turn_one_active on api_turn(session_id) where state in ('queued','running');`);
+	await db.exec(LOCAL_DEVICE_COLUMNS_SQL);
 	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values?: unknown[]) => {
 		const release = await acquire();

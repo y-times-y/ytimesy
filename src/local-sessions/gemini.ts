@@ -51,6 +51,7 @@ import {
 	parseJsonObject,
 	readFirstLine,
 	readHeadText,
+	sharedRead,
 } from "./io.ts";
 import { exitCodeFromText, stringifyValue } from "./tool-calls.ts";
 import { titleFromPrompt } from "./transcript.ts";
@@ -467,6 +468,10 @@ function readJsonFile(file: string): unknown {
 }
 
 export function parseGeminiSession(ref: SessionRef): GeminiParsed {
+	return sharedRead(`gemini:${ref.location}`, () => readGeminiParsed(ref));
+}
+
+function readGeminiParsed(ref: SessionRef): GeminiParsed {
 	const file = ref.location;
 	const base = path.basename(file);
 	if (base === "logs.json") {

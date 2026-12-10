@@ -1,0 +1,64 @@
+import type { IpcMainInvokeEvent } from "electron";
+import { CHANNELS } from "../channels.ts";
+import {
+	listChatFiles,
+	readChatChanges,
+	readChatFile,
+	writeChatFile,
+} from "./chat-files.ts";
+
+/**
+ * The Files tab's calls for a chat on this computer: list, read, save, and
+ * the worktree's uncommitted changes (for Diffs).
+ * Each is answered only for the app's own page (`fromApp` throws for any
+ * other sender), and the page names only a picked folder, the chat and a
+ * repo-relative path: the worktree directory is worked out in chat-files.ts.
+ */
+export function registerChatFilesIpc(input: {
+	ipc: {
+		handle: (
+			channel: string,
+			listener: (event: IpcMainInvokeEvent, value: unknown) => unknown,
+		) => void;
+	};
+	fromApp: (event: IpcMainInvokeEvent) => void;
+	allows: (folder: string) => boolean;
+	/**
+	 * The picked folder a chat's recorded folder stands for (another spelling,
+	 * or the folder the person chose in its place): the work is done there, never
+	 * on the string the page sent.
+	 */
+	allowedFolder?: (folder: string) => string | null;
+}) {
+	const { ipc, fromApp, allows } = input;
+	const object = (value: unknown) => {
+		const fields = (value && typeof value === "object" ? value : {}) as Record<
+			string,
+			unknown
+		>;
+		const named = fields.folder;
+		const allowed =
+			typeof named === "string" ? input.allowedFolder?.(named) : null;
+		return allowed ? { ...fields, folder: allowed } : fields;
+	};
+	ipc.handle(CHANNELS.localListChatFiles, (event, value) => {
+		fromApp(event);
+		const { folder, sessionId } = object(value);
+		return listChatFiles(folder, sessionId, allows);
+	});
+	ipc.handle(CHANNELS.localReadChatFile, (event, value) => {
+		fromApp(event);
+		const { folder, sessionId, relativePath } = object(value);
+		return readChatFile(folder, sessionId, relativePath, allows);
+	});
+	ipc.handle(CHANNELS.localReadChatChanges, (event, value) => {
+		fromApp(event);
+		const { folder, sessionId } = object(value);
+		return readChatChanges(folder, sessionId, allows);
+	});
+	ipc.handle(CHANNELS.localWriteChatFile, (event, value) => {
+		fromApp(event);
+		const { folder, sessionId, relativePath, text, base } = object(value);
+		return writeChatFile(folder, sessionId, relativePath, text, base, allows);
+	});
+}

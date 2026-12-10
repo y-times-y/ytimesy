@@ -17,8 +17,8 @@
 # Secrets are copied, never printed.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
-STATE="${TB4S_STATE:-/private/tmp/claude-501/-Users-hetpatel-Documents-ChatGPT-cloud/9b852ab4-1c67-4bf3-8800-e4d8d401cdab/scratchpad/sample}"
-PY="${TB4S_PY:-/private/tmp/claude-501/-Users-hetpatel-Documents-ChatGPT-cloud/9b852ab4-1c67-4bf3-8800-e4d8d401cdab/scratchpad/awsenv/bin/python}"
+STATE="${TB4S_STATE:-${TMPDIR:-/tmp}/tb4-sample}"
+PY="${TB4S_PY:-${TMPDIR:-/tmp}/tb4-sample-awsenv/bin/python}"
 SOURCE_REPO="${TB4S_SOURCE_REPO:-/path/to/cloud}"
 PREFLIGHT="${TB4S_PREFLIGHT:-$STATE/preflight.json}"   # 2026-10-21 oracle/nop preflight (tb4-preflight 77e1b5c)
 VARIANT='lead=fusion,review=on,checkerMode=single,rigor=on,codeMode=primary,roleModels.checker=bedrock:openai.gpt-6.1-sol,roleModels.writer=bedrock:openai.gpt-6-luna,roleModels.classifier=bedrock:openai.gpt-6-luna@low'

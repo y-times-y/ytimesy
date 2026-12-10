@@ -1,4 +1,4 @@
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Square } from "lucide-react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
 import { useEffect, useState } from "react";
 import {
@@ -23,12 +23,17 @@ export function AgentPanel({
 	background = [],
 	selectedId,
 	onSelect,
+	stoppable,
+	onStop,
 }: {
 	lead: AgentPanelRow;
 	helpers: readonly AgentPanelRow[];
 	background?: readonly AgentPanelRow[];
 	selectedId: string;
 	onSelect: (id: string) => void;
+	/** Helpers of a chat on this computer: a working one shows a Stop button (the app stops it). */
+	stoppable?: ReadonlySet<string>;
+	onStop?: (id: string) => void;
 }) {
 	const [expanded, setExpanded] = useState(false);
 	const [showFinished, setShowFinished] = useState(false);
@@ -101,16 +106,36 @@ export function AgentPanel({
 					/>
 				</button>
 				<ul className="agent-panel-list">
-					{rows.map((row) => (
-						<li key={row.id}>
-							<AgentRow
-								row={row}
-								now={now}
-								selected={row.id === selectedId}
-								onSelect={() => onSelect(row.id)}
-							/>
-						</li>
-					))}
+					{rows.map((row) => {
+						const stoppableRow =
+							onStop && stoppable?.has(row.id) && row.status === "working";
+						return (
+							<li
+								key={row.id}
+								className={
+									stoppableRow ? "agent-panel-item-stoppable" : undefined
+								}
+							>
+								<AgentRow
+									row={row}
+									now={now}
+									selected={row.id === selectedId}
+									onSelect={() => onSelect(row.id)}
+								/>
+								{stoppableRow ? (
+									<button
+										type="button"
+										className="agent-row-stop"
+										aria-label={`Stop ${row.name}`}
+										title={`Stop ${row.name}`}
+										onClick={() => onStop(row.id)}
+									>
+										<Square size={10} fill="currentColor" aria-hidden="true" />
+									</button>
+								) : null}
+							</li>
+						);
+					})}
 					{folded.length ? (
 						<li>
 							<button

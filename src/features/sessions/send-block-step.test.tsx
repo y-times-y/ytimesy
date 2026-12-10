@@ -19,10 +19,13 @@ vi.mock("../projects/api", () => ({ requestJson: vi.fn() }));
 
 import { SendBlockStep } from "./send-block-step";
 
-const render = (block: NonNullable<ReturnType<typeof composerSendBlock>>) =>
+const render = (
+	block: NonNullable<ReturnType<typeof composerSendBlock>>,
+	onComputer = false,
+) =>
 	renderToStaticMarkup(
 		<QueryClientProvider client={new QueryClient()}>
-			<SendBlockStep block={block} onFix={() => {}} />
+			<SendBlockStep block={block} onFix={() => {}} onComputer={onComputer} />
 		</QueryClientProvider>,
 	);
 
@@ -69,4 +72,16 @@ it("keeps the plain notice for reasons with no in-place step", () => {
 	const html = render(claude);
 	expect(html).toContain('role="alert"');
 	expect(html).toContain("Claude subscription needs a new token.");
+});
+
+it("a cloud chat shows the cloud's model step only, never this computer's rows", () => {
+	if (!noModel) throw new Error("expected a block");
+	const html = render(noModel, false);
+	expect(html).toContain("MODEL STEP");
+	expect(html).not.toContain('aria-label="This computer"');
+});
+
+it("outside the desktop app the computer flag changes nothing: the cloud's model step", () => {
+	if (!noModel) throw new Error("expected a block");
+	expect(render(noModel, true)).toContain("MODEL STEP");
 });

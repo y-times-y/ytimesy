@@ -12,6 +12,8 @@ import {
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
+	SEND_STALLED_AFTER_MS,
+	SENDING_AFTER_MS,
 	type SessionItem,
 	sendsAfterView,
 	sendWasQueued,
@@ -530,6 +532,27 @@ describe("composer submit target", () => {
 			}),
 		).toEqual({ startsNewChat: false, waitForChat: true });
 	});
+	it("holds a first message while the new chat's own id is still being made", () => {
+		// The send would make a chat of its own, and the draft that lands a moment
+		// later would take the screen from it (the next message then made a second).
+		expect(
+			composerSubmitTarget({
+				newChatDraft: false,
+				chatBeingCreated: true,
+				turnStatus: "idle",
+			}),
+		).toEqual({ startsNewChat: false, waitForChat: true });
+	});
+	it("does not hold a send for a chat that already has its id", () => {
+		expect(
+			composerSubmitTarget({
+				newChatDraft: false,
+				chatBeingCreated: true,
+				openChatId: "chat",
+				turnStatus: "idle",
+			}),
+		).toEqual({ startsNewChat: false, sessionId: "chat" });
+	});
 	it("starts a chat from the new-chat draft once nothing is running", () => {
 		expect(
 			composerSubmitTarget({
@@ -715,6 +738,22 @@ describe("a repeated message is matched by its client id, never by its words", (
 			now,
 		);
 		expect(kept.map((item) => item.id)).toEqual(["r0", "srv1", "m2"]);
+	});
+
+	it("a send no view holds is 'Sending' first, then reported as not started", () => {
+		const sent = person("m3", "ok", now);
+		const sends = [{ id: "m3", text: "ok", sentAt: now }];
+		const at = (ms: number) =>
+			itemsKeepingSends([sent], [], sends, now + ms).find(
+				(item) => item.id === "m3",
+			);
+		expect(at(1_000)).toEqual(sent);
+		expect(at(SENDING_AFTER_MS + 1)).toMatchObject({ sending: true });
+		expect(at(SENDING_AFTER_MS + 1)).not.toHaveProperty("sendStalled");
+		expect(at(SEND_STALLED_AFTER_MS + 1)).toMatchObject({
+			sending: true,
+			sendStalled: true,
+		});
 	});
 
 	it("a send is confirmed only by a view that holds its own id", () => {

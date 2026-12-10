@@ -5,6 +5,7 @@ import {
 	githubConnectionCopy,
 	harnessSettingsCopy,
 	settingsNavItems,
+	settingsSectionFromSearch,
 } from "./workspace-settings";
 
 describe("workspace settings", () => {
@@ -15,6 +16,7 @@ describe("workspace settings", () => {
 			"memory",
 			"github",
 			"import",
+			"computer",
 			"project",
 			"agents",
 			"plugins",
@@ -57,5 +59,14 @@ describe("workspace settings", () => {
 			}),
 		).toMatch(/het@openai.test/);
 		expect(githubConnectionCopy(false)).toMatch(/Connect GitHub/);
+	});
+});
+
+describe("settingsSectionFromSearch", () => {
+	it("opens a known section from ?settings=", () => {
+		expect(settingsSectionFromSearch("?settings=import")).toBe("import");
+		expect(settingsSectionFromSearch("?chat=1&settings=mcp")).toBe("mcp");
+		expect(settingsSectionFromSearch("?settings=nope")).toBeNull();
+		expect(settingsSectionFromSearch("")).toBeNull();
 	});
 });

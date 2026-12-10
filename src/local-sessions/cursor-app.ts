@@ -51,6 +51,7 @@ import {
 	type JsonObject,
 	listDirectory,
 	parseJsonObject,
+	sharedRead,
 } from "./io.ts";
 import { stringifyValue } from "./tool-calls.ts";
 import { titleFromPrompt } from "./transcript.ts";
@@ -549,6 +550,15 @@ function bubblesFor(
 
 /** Events of one composer; `unsupported` names a shape this reader does not recognize. */
 export function cursorComposerConversation(
+	stateFile: string,
+	composerId: string,
+): CursorComposerConversation {
+	return sharedRead(`cursor:${stateFile}:${composerId}`, () =>
+		readComposerConversation(stateFile, composerId),
+	);
+}
+
+function readComposerConversation(
 	stateFile: string,
 	composerId: string,
 ): CursorComposerConversation {

@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Freestyle, FreestyleApiError, type VmData } from "freestyle";
 import { nextAgentSessionMachineSlug } from "#/domain/agent-session";
+import { withoutComputerWorkspaces } from "#/domain/computer-workspace";
 import { type AuthSnapshotId, WorkspaceId } from "#/domain/ids";
 import {
 	effectiveMachineResources,
@@ -760,7 +761,7 @@ export function createFreestyleWorkspaceMachines(
 		machines,
 		(vm, port) => machines.exposeHttp(vm, port, guestServiceHostname(vm, port)),
 	);
-	return {
+	return withoutComputerWorkspaces({
 		...machines,
 		runCapability: async (vm, request, signal) => {
 			signal.throwIfAborted();
@@ -768,7 +769,7 @@ export function createFreestyleWorkspaceMachines(
 				invokeCapability(vm, request, signal),
 			);
 		},
-	};
+	});
 }
 
 /** A failed resize must not become a silently undersized workspace on retry. Legacy VMs keep their existing shape. */

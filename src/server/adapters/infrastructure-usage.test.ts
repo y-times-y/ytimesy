@@ -9,6 +9,7 @@ import { usageNotice } from "#/domain/usage-warning";
 import {
 	assertUsageWindowsOpen,
 	reserveInfrastructureUsage,
+	spendReferralResetNow,
 	userInfrastructureUsage,
 } from "./infrastructure-usage";
 
@@ -33,6 +34,8 @@ type State = {
 	adjustments: unknown[][];
 	otherFleetMicroUsd: number;
 	runningTurn: boolean;
+	/** Referral rewards: redeemed_at is null while banked. */
+	rewards: { id: number; redeemedAt: number | null }[];
 };
 
 const USER = "owner";
@@ -161,6 +164,20 @@ async function query(sql: string, params: unknown[] = []) {
 		};
 		return { rows: [] };
 	}
+	if (sql.startsWith("savepoint") || sql.startsWith("release savepoint"))
+		return { rows: [] };
+	if (sql.includes("select count(*) as ready from referral_reward"))
+		return {
+			rows: [
+				{ ready: String(state.rewards.filter((r) => !r.redeemedAt).length) },
+			],
+		};
+	if (sql.includes("update referral_reward set redeemed_at=now()")) {
+		const next = state.rewards.find((r) => !r.redeemedAt);
+		if (!next) return { rows: [] };
+		next.redeemedAt = Date.now();
+		return { rows: [{ id: next.id }] };
+	}
 	if (sql.startsWith("insert into infrastructure_usage_adjustment")) {
 		state.adjustments.push(params);
 		return { rows: [] };
@@ -221,6 +238,7 @@ beforeEach(() => {
 		adjustments: [],
 		otherFleetMicroUsd: 0,
 		runningTurn: false,
+		rewards: [],
 	};
 });
 afterEach(() => {
@@ -370,4 +388,79 @@ it("never bypasses the fleet cap: the work is refused and the reset rolled back"
 		carried: null,
 		waived: null,
 	});
+});
+
+const banked = (count: number) =>
+	Array.from({ length: count }, (_, id) => ({ id, redeemedAt: null }));
+const spend = (enabled = true) => spendReferralResetNow(client, USER, enabled);
+
+it("never spends a banked referral reset by itself: the refusal only says one is ready", async () => {
+	state.rewards = banked(1);
+	const refused = await assertUsageWindowsOpen(USER, client).catch((e) => e);
+	expect(refused).toBeInstanceOf(UsageWindowExhausted);
+	expect(refused.message).toContain("You have a reset ready.");
+	const admission = await create(100_000).catch((e) => e);
+	expect(admission).toBeInstanceOf(UsageWindowExhausted);
+	expect(admission.message).toContain("You have a reset ready.");
+	expect(state.rewards[0].redeemedAt).toBeNull();
+	expect(state.adjustments).toEqual([]);
+	expect(state.windows.five_hour.start).toBe(now - 2 * hour);
+});
+
+it("keeps the refusal as it was when nothing is banked", async () => {
+	const refused = await assertUsageWindowsOpen(USER, client).catch((e) => e);
+	expect(refused.message).not.toContain("reset ready");
+});
+
+it("Use reset now: spends exactly one reward, restarts the full window, audits it as a referral reset", async () => {
+	state.rewards = banked(2);
+	await expect(spend()).resolves.toEqual({ used: true });
+	expect(state.rewards.map((r) => r.redeemedAt !== null)).toEqual([
+		true,
+		false,
+	]);
+	expect(state.windows.five_hour.start).toBe(now);
+	expect(state.adjustments).toEqual([
+		[
+			expect.any(String),
+			"referral",
+			USER,
+			"2026-11-01",
+			5_000_000,
+			"referral reset",
+		],
+	]);
+	await expect(assertUsageWindowsOpen(USER, client)).resolves.toBeUndefined();
+});
+
+it("Use reset now: a second call finds nothing full and spends nothing", async () => {
+	state.rewards = banked(2);
+	await spend();
+	await expect(spend()).resolves.toEqual({
+		used: false,
+		reason: "not_blocked",
+	});
+	expect(state.rewards.filter((r) => r.redeemedAt).length).toBe(1);
+	expect(state.adjustments).toHaveLength(1);
+});
+
+it("Use reset now: nothing is spent when no window is full", async () => {
+	state.rewards = banked(1);
+	state.reservations = [];
+	await expect(spend()).resolves.toEqual({
+		used: false,
+		reason: "not_blocked",
+	});
+	expect(state.rewards[0].redeemedAt).toBeNull();
+});
+
+it("Use reset now: none banked, or referral paused, changes nothing", async () => {
+	await expect(spend()).resolves.toEqual({ used: false, reason: "none_ready" });
+	state.rewards = banked(1);
+	await expect(spend(false)).resolves.toEqual({
+		used: false,
+		reason: "disabled",
+	});
+	expect(state.rewards[0].redeemedAt).toBeNull();
+	expect(state.adjustments).toEqual([]);
 });

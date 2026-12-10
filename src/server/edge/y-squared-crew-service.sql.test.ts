@@ -82,6 +82,9 @@ const env = new Proxy(
 let db: PGlite;
 beforeAll(async () => {
 	db = await crewHubDb();
+	await db.exec(`create table agent_session(id uuid primary key,user_id text,execution_place text not null default 'cloud',
+	project_id text,device_id uuid,chat_role text,archived_at timestamptz);
+	create table api_turn(id uuid primary key default gen_random_uuid(),session_id uuid,executor text);`);
 }, 60_000);
 let n = 0;
 let project: string;
@@ -126,6 +129,77 @@ const events = async () =>
 			[project],
 		)
 	).rows;
+
+it("a local chat reaches Y² as state only: no reply, request, ask or pull request", async () => {
+	const local = "11111111-1111-4111-8111-111111111111";
+	await db.query(
+		"insert into agent_session(id,user_id,execution_place) values($1,'u','device') on conflict do nothing",
+		[local],
+	);
+	await noteCrewThread(
+		env,
+		note({
+			sessionId: local,
+			lastReply: "SECRET-REPLY",
+			result: "SECRET-RESULT",
+			prUrl: "https://github.com/a/b/pull/9",
+		}),
+	);
+	const body = String(world.deliver.mock.calls[0]?.[1]?.body ?? "");
+	expect(body).toContain("Fix sign-up");
+	expect(body).not.toMatch(/SECRET|pull\/9/);
+	const stored = await db.query("select * from ysq_crew where project_id=$1", [
+		project,
+	]);
+	expect(JSON.stringify(stored.rows)).not.toMatch(/SECRET|pull\/9/);
+});
+
+it("a thread on a computer also reaches that computer's Y² in full, in its own crew, and wakes it", async () => {
+	const device = "22222222-2222-4222-8222-222222222222";
+	const thread = "33333333-3333-4333-8333-333333333333";
+	const computerY2 = "44444444-4444-4444-8444-444444444444";
+	await db.query(
+		`insert into agent_session(id,user_id,execution_place,project_id,device_id,chat_role) values
+		 ($1,'u','device','proj',$3,null),($2,'u','device','proj',$3,'y2')`,
+		[thread, computerY2, device],
+	);
+	await noteCrewThread(
+		env,
+		note({ sessionId: thread, lastReply: "FULL-REPLY", result: "FULL-RESULT" }),
+	);
+	// The cloud crew (keyed by the project) holds state only.
+	const cloud = await db.query("select * from ysq_crew where project_id=$1", [
+		project,
+	]);
+	expect(JSON.stringify(cloud.rows)).not.toMatch(/FULL-/);
+	// The computer's crew (keyed by its Y² chat) holds the words and woke that Y².
+	const mine = await db.query("select * from ysq_crew where project_id=$1", [
+		computerY2,
+	]);
+	expect(JSON.stringify(mine.rows)).toMatch(/FULL-REPLY/);
+	const targets = world.deliver.mock.calls.map(
+		(call) => call[1]?.target?.sessionId,
+	);
+	expect(targets).toContain(computerY2);
+});
+
+it("a thread on a computer with no Y² there reaches only the cloud crew, as state", async () => {
+	const device = "55555555-5555-4555-8555-555555555555";
+	const thread = "66666666-6666-4666-8666-666666666666";
+	await db.query(
+		"insert into agent_session(id,user_id,execution_place,project_id,device_id) values($1,'u','device','proj',$2)",
+		[thread, device],
+	);
+	await noteCrewThread(
+		env,
+		note({ sessionId: thread, lastReply: "FULL-REPLY" }),
+	);
+	const all = await db.query("select * from ysq_crew where session_id=$1", [
+		thread,
+	]);
+	expect(all.rows).toHaveLength(1);
+	expect(JSON.stringify(all.rows)).not.toMatch(/FULL-REPLY/);
+});
 
 it("a settled thread arms the alarm and the due crew wakes Y² once", async () => {
 	await noteCrewThread(env, note());

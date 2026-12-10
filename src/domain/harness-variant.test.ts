@@ -7,6 +7,7 @@ import {
 	harnessVariantLabel,
 	leadReasoningEffort,
 	outputCapCharacters,
+	PRODUCT_HARNESS_VARIANT,
 	promptCacheScopeId,
 } from "./harness-variant";
 
@@ -41,6 +42,7 @@ describe("harness variants", () => {
 			search: "hosted",
 			checks: "full",
 			y: "off",
+			subagentModel: "off",
 			roleModels: {},
 		});
 	});
@@ -80,6 +82,7 @@ describe("harness variants", () => {
 			search: "hosted",
 			checks: "full",
 			y: "off",
+			subagentModel: "off",
 			roleModels: {},
 		});
 		expect(
@@ -113,6 +116,7 @@ describe("harness variants", () => {
 			search: "hosted",
 			checks: "full",
 			y: "off",
+			subagentModel: "off",
 			roleModels: {},
 		});
 		expect(
@@ -166,6 +170,7 @@ describe("harness variants", () => {
 			search: "hosted",
 			checks: "full",
 			y: "off",
+			subagentModel: "off",
 			roleModels: {},
 		});
 		expect(harnessVariantFromUnknown({ memoryWriter: "agent" })).toEqual({
@@ -294,5 +299,20 @@ describe("harness variants", () => {
 		expect(leadReasoningEffort("minimal", "high")).toBe("minimal");
 		expect(leadReasoningEffort("max", "inherit")).toBe("max");
 		expect(leadReasoningEffort(undefined, "high")).toBeUndefined();
+	});
+});
+
+describe("subagentModel", () => {
+	it("is off for the default and every eval, on for the product", () => {
+		expect(DEFAULT_HARNESS_VARIANT.subagentModel).toBe("off");
+		expect(harnessVariantFromFlags([]).subagentModel).toBe("off");
+		expect(harnessVariantFromUnknown({ subagents: "on" }).subagentModel).toBe(
+			"off",
+		);
+		expect(PRODUCT_HARNESS_VARIANT.subagentModel).toBe("on");
+		expect(harnessVariantFromFlags(["subagentModel=on"]).subagentModel).toBe(
+			"on",
+		);
+		expect(() => harnessVariantFromFlags(["subagentModel=maybe"])).toThrow();
 	});
 });

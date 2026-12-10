@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useServerFn } from "@tanstack/react-start";
 import {
 	FolderInput,
 	MessageSquare,
@@ -35,7 +34,6 @@ import {
 import { memoryRows } from "#/domain/memory-overview";
 import { saveErrorMessage } from "#/lib/optimistic-mutation";
 import { useAutoGrow } from "../app/use-auto-grow";
-import { editMemoryFn, readMemoryFn, readMemoryGraphFn } from "./memory.fn";
 import { editorToReopen, memoryEditSave } from "./memory-edit-save";
 import {
 	formatMemoryDate,
@@ -44,6 +42,7 @@ import {
 	useMemoryScopeNames,
 } from "./memory-inspector";
 import { MemoryScopeMenu } from "./memory-menu";
+import { memoryKey, useMemoryApi } from "./memory-source";
 import "./memory-inspector.css";
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -169,17 +168,16 @@ export function MemoryGraphPage({
 	onOpenChat: (chatId: string) => boolean;
 	projects?: readonly MemoryViewProject[];
 }) {
-	const readMemory = useServerFn(readMemoryFn);
-	const readGraph = useServerFn(readMemoryGraphFn);
-	const editMemory = useServerFn(editMemoryFn);
+	const { source, api } = useMemoryApi();
+	const { readMemory, readGraph, editMemory } = api;
 	const queryClient = useQueryClient();
 	const memory = useQuery({
-		queryKey: ["memory"],
+		queryKey: memoryKey(source),
 		queryFn: () => readMemory(),
 		enabled: active,
 	});
 	const graphData = useQuery({
-		queryKey: ["memory-graph", memory.data?.files],
+		queryKey: ["memory-graph", source, memory.data?.files],
 		queryFn: () => readGraph(),
 		enabled: active && Boolean(memory.data?.available),
 		staleTime: 60_000,
@@ -360,7 +358,7 @@ export function MemoryGraphPage({
 		if (pointers.current.size === 0) gesture.current = null;
 	};
 
-	const editSave = memoryEditSave(queryClient, editMemory);
+	const editSave = memoryEditSave(queryClient, editMemory, memoryKey(source));
 	/** A text edit the server refused: its editor reopens with what was typed. */
 	const [retryDraft, setRetryDraft] = useState<{
 		key: string;

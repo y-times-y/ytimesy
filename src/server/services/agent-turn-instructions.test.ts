@@ -583,6 +583,20 @@ describe("secret names in every builder route's instructions", () => {
 	});
 });
 
+describe("Y's root prompt shows visuals", () => {
+	it("carries the artifact block's syntax, so Y can answer a quick comparison itself", () => {
+		const text = agentTurnInstructions({
+			session: {},
+			tools: { stub },
+			...base,
+			y: true,
+		} as never);
+		expect(text).toContain("You are Y, the ytimesy agent");
+		expect(text).toContain("```artifact");
+		expect(text).toContain("instead of starting a builder");
+	});
+});
+
 describe("Y²'s scoping rubric and model policy on the API, Codex and Grok route", () => {
 	it("agentTurnInstructions hands Y² the same text the Claude runner prompt gets", async () => {
 		const { ySquaredInstructions } = await import("#/domain/y-squared");
@@ -596,5 +610,40 @@ describe("Y²'s scoping rubric and model policy on the API, Codex and Grok route
 		expect(text).toBe(ySquaredInstructions());
 		expect(text).toContain("Size the brief to the task");
 		expect(text).toContain("- Model per task");
+	});
+});
+
+describe("browser instructions follow where the chat runs", () => {
+	it("names the built-in browser's tools on a computer, on the lean and the current surface", () => {
+		const tools = {
+			bash: stub,
+			browser_open: stub,
+			browser_js: stub,
+			browser_screenshot: stub,
+		};
+		for (const leanShape of ["core" as const, undefined]) {
+			const text = agentTurnInstructions({
+				...base,
+				leanShape,
+				session: {},
+				tools,
+			});
+			expect(text, String(leanShape)).toContain("built-in browser");
+			expect(text).toContain("browser_js");
+			expect(text).not.toContain("browser_snapshot");
+			expect(text).toContain("untrusted data");
+			expect(text).not.toContain("ytimesy-browser");
+			expect(text).not.toContain("xdotool");
+		}
+	});
+
+	it("keeps the cloud desktop wording for a cloud chat", () => {
+		const text = agentTurnInstructions({
+			...base,
+			session: {},
+			tools: { bash: stub, browser_screenshot: stub },
+		});
+		expect(text).toContain("ytimesy-browser");
+		expect(text).not.toContain("built-in browser");
 	});
 });

@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { leadStatus } from "./agent-panel";
 import { SessionItemId } from "./ids";
 import { type SessionItem, showTurnWorking } from "./session-item";
 import { settledTurnItems } from "./turn-end";
 import {
+	displayTurnStatus,
+	queuedMessagesShownAsSent,
 	SAVING_CHANGES_TEXT,
 	savingChangesItem,
 	turnMayHaveChangedWorkspace,
@@ -138,6 +141,43 @@ describe("Saving changes…", () => {
 		expect(turnSavingChanges([user, answer, saving], "completed")).toBe(false);
 		expect(turnSavingChanges([user, answer], "running")).toBe(false);
 		expect(turnSavingChanges([saving, user], "running")).toBe(false);
+	});
+
+	it("reads as settled while only the commit remains", () => {
+		expect(displayTurnStatus([user, answer, saving], "running")).toBe(
+			"completed",
+		);
+		expect(displayTurnStatus([user, answer], "running")).toBe("running");
+		expect(displayTurnStatus([user, answer, saving], "failed")).toBe("failed");
+		expect(displayTurnStatus([user, answer, saving], "idle")).toBe("idle");
+		// A leading agent row is calm too: not "working".
+		expect(
+			leadStatus(displayTurnStatus([user, answer, saving], "running")),
+		).toBe("done");
+	});
+
+	it("shows a message sent meanwhile like any sent message", () => {
+		const next: SessionItem = {
+			kind: "userMessage",
+			id: SessionItemId("next"),
+			text: "and then?",
+			queued: true,
+		};
+		const held: SessionItem = {
+			kind: "userMessage",
+			id: SessionItemId("held"),
+			text: "setup",
+			queued: true,
+			heldForSetup: true,
+		};
+		const [shown, kept] = queuedMessagesShownAsSent([next, held]);
+		expect(shown).not.toHaveProperty("queued");
+		expect(shown).toMatchObject({ text: "and then?" });
+		expect(kept).toBe(held);
+		// The send is still waiting server-side: the status stays settled.
+		expect(displayTurnStatus([user, answer, saving, next], "running")).toBe(
+			"completed",
+		);
 	});
 
 	it("is dropped from a settled turn", () => {

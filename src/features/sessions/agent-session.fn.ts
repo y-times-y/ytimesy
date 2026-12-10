@@ -11,13 +11,15 @@ import { chatsFromAgentSessions, pinnedYSquared } from "#/domain/agent-session";
 import { HELPER_MESSAGE_MAX } from "#/domain/agent-steering";
 import type { AgentTaskActivity } from "#/domain/child-task-activity";
 import { publicRecoveryFailure } from "#/domain/conversation-recovery-failure";
+import { isDesktopUserAgent } from "#/domain/desktop-bridge";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import type { ChatWaitingOn } from "#/domain/sidebar-chats";
+import { localOnlyEnabledFor } from "#/domain/turn-executor";
 import { startAfterResponse } from "#/server/adapters/after-response";
 import { listSidebarAgentSessions } from "#/server/adapters/agent-sessions";
 import { FreestyleWorkspaceMachinesLive } from "#/server/adapters/freestyle/live";
-import { ensureYSquaredChat, projectYMode } from "#/server/adapters/y-mode";
+import { projectYMode } from "#/server/adapters/y-mode";
 import { ySquaredCrewFor } from "#/server/adapters/y-squared-crew-client";
 import { requireUser } from "#/server/auth/auth";
 import { requireSameOrigin } from "#/server/http";
@@ -31,6 +33,7 @@ import {
 import { WorkspaceMachineService } from "#/server/services/capabilities";
 import { prewarmChatMachine } from "#/server/services/machine-prewarm";
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
+import { projectYSquaredSet } from "#/server/services/y-squared-places";
 
 type PublicAgentChat = {
 	readonly id: string;
@@ -39,6 +42,7 @@ type PublicAgentChat = {
 	readonly listedModelId?: string | null;
 	readonly harnessId?: AgentProviderId | null;
 	readonly updatedAt?: string | null;
+	readonly createdAt?: string | null;
 	readonly workspaceId?: string | null;
 	readonly workingBranch?: string | null;
 	readonly waitingOn?: ChatWaitingOn | null;
@@ -85,18 +89,21 @@ export const listProjectAgentSessions = createServerFn({ method: "GET" })
 		try {
 			// A Y project gets its Y² chat on first listing (after a thread
 			// exists to stand beside), pinned first.
-			const yMode = await projectYMode(user.id, data.projectId);
-			const ySquaredId = yMode?.enabled
-				? (yMode.ySquaredId ??
-					(await ensureYSquaredChat(user.id, data.projectId).catch(
-						(error: unknown) => {
-							console.error("y_squared.ensure_failed", error);
-							return null;
-						},
-					)))
-				: null;
+			// The project's Super agents: its cloud one and one per computer that
+			// runs its threads (which are listed depends on the app; see
+			// projectYSquaredSet).
+			const ySquared = await projectYSquaredSet(user.id, data.projectId, {
+				desktop: isDesktopUserAgent(getRequest().headers.get("user-agent")),
+				localOnly: localOnlyEnabledFor(user.id),
+			}).catch((error: unknown) => {
+				console.error("y_squared.ensure_failed", error);
+				return null;
+			});
 			const sessions = await listSidebarAgentSessions(user.id, data.projectId);
-			return pinnedYSquared(chatsFromAgentSessions(sessions), ySquaredId);
+			return pinnedYSquared(
+				chatsFromAgentSessions(sessions),
+				ySquared?.ids ?? [],
+			);
 		} catch (error) {
 			console.error("agent_sessions.list_failed", error);
 			throw error;
@@ -143,7 +150,12 @@ export const readYSquaredCrewCard = createServerFn({ method: "GET" })
 
 export const startProjectAgentSession = createServerFn({ method: "POST" })
 	.validator(
-		(data: { projectId?: string; harnessId?: string; sessionId?: string }) => {
+		(data: {
+			projectId?: string;
+			harnessId?: string;
+			sessionId?: string;
+			avoidSessionIds?: readonly string[];
+		}) => {
 			const projectId = data.projectId?.trim() ?? "";
 			if (!projectId) throw new Error("Select a project to start a chat.");
 			return {
@@ -152,6 +164,9 @@ export const startProjectAgentSession = createServerFn({ method: "POST" })
 					? parseHarnessId(data.harnessId)
 					: DEFAULT_COMPOSER_HARNESS_ID,
 				sessionId: data.sessionId?.trim() || undefined,
+				avoidSessionIds: (data.avoidSessionIds ?? [])
+					.filter((id) => typeof id === "string" && /^[0-9a-f-]{36}$/i.test(id))
+					.slice(0, 500),
 			};
 		},
 	)
@@ -162,6 +177,7 @@ export const startProjectAgentSession = createServerFn({ method: "POST" })
 				userId: user.id,
 				projectId: data.projectId,
 				harness: data.harnessId as AgentProviderId,
+				avoidSessionIds: data.avoidSessionIds,
 			});
 			// A chat's first call to its conversation object creates it, which
 			// takes 1-3 s on the edge; delivering the new chat's (empty) view

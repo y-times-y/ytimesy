@@ -8,6 +8,7 @@ import {
 	artifactSvg,
 	artifactText,
 	chartLayout,
+	clampFrameHeight,
 	hasArtifactFence,
 	normalizeArtifactFences,
 	parseArtifact,
@@ -117,7 +118,7 @@ describe("parseArtifact: valid specs", () => {
 	it("clamps the HTML card height", () => {
 		const high = ready({ type: "html", html: "x", height: 5000 });
 		const low = ready({ type: "html", html: "x", height: 1 });
-		expect(high.type === "html" && high.height).toBe(600);
+		expect(high.type === "html" && high.height).toBe(640);
 		expect(low.type === "html" && low.height).toBe(120);
 	});
 });
@@ -279,6 +280,8 @@ describe("agent guidance", () => {
 		const text = artifactInstructions();
 		expect(text).toContain(ARTIFACT_VS_CANVAS);
 		expect(ARTIFACT_VS_CANVAS).toMatch(/never call an artifact a canvas/);
+		// The person decides when they name one.
+		expect(ARTIFACT_VS_CANVAS).toMatch(/asks for one by name/);
 		expect(text).toMatch(/closing ``` on its own line/);
 		expect(text).not.toMatch(/expand/i);
 	});
@@ -361,12 +364,23 @@ describe("artifact guidance is the default for what fits in a message", () => {
 		expect(text).toMatch(/belong in the message/);
 		expect(text).toMatch(/standalone document or page/);
 	});
-	it("gives short concrete examples, including a small diagram as an html card with inline SVG", () => {
+	it("gives short concrete examples, including a request flow as a rich html card", () => {
 		expect(text).toMatch(/chart of weekly signups/);
 		expect(text).toMatch(/table/);
-		expect(text).toMatch(/diagram[\s\S]*"html"[\s\S]*SVG|SVG[\s\S]*diagram/i);
+		expect(text).toMatch(/request flows[\s\S]*rich "html"/);
+		expect(text).toMatch(
+			/--yt-accent[\s\S]*yt-pill[\s\S]*no external requests/,
+		);
 	});
-	it("stays cheap: under 3,600 characters", () => {
-		expect(text.length).toBeLessThan(3_600);
+	it("stays cheap: under 4,000 characters", () => {
+		expect(text.length).toBeLessThan(4_000);
+	});
+});
+
+describe("clampFrameHeight", () => {
+	it("fits the content up to the maximum, never collapsing", () => {
+		expect(clampFrameHeight(311.4)).toBe(312);
+		expect(clampFrameHeight(2000)).toBe(640);
+		expect(clampFrameHeight(0)).toBe(40);
 	});
 });

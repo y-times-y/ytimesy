@@ -181,3 +181,39 @@ export function projectPickerSections(input: {
 		repositories: rows.filter((row) => !row.project),
 	};
 }
+
+type ProjectChoice = {
+	readonly project: Project;
+	readonly name: string;
+	/** The repository's owner, so two same-named repositories can be told apart. */
+	readonly owner?: string;
+	readonly selected: boolean;
+};
+
+/** The picker's one flat list: the person's projects matching the query (name,
+ * owner/repo), by name, the selected one pinned on top. */
+export function projectChoices(input: {
+	readonly projects: readonly Project[];
+	readonly query: string;
+	readonly selectedProjectId?: string;
+}): ProjectChoice[] {
+	const rows = filterProjects(input.projects, input.query).map((project) => {
+		const repositories = repositoriesForProject(project);
+		const slash = project.fullName.indexOf("/");
+		return {
+			project,
+			name: project.name || project.fullName,
+			owner:
+				repositories.length === 1 && slash > 0
+					? project.fullName.slice(0, slash)
+					: undefined,
+			selected: project.id === input.selectedProjectId,
+		};
+	});
+	return rows.sort(
+		(left, right) =>
+			Number(right.selected) - Number(left.selected) ||
+			left.name.localeCompare(right.name) ||
+			left.project.fullName.localeCompare(right.project.fullName),
+	);
+}

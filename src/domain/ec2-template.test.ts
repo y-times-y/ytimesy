@@ -4,8 +4,8 @@ import {
 	ec2TemplateName,
 	ec2TemplateSnapshotId,
 	freestyleSnapshotId,
-	isEc2TemplateRef,
 	isEc2TemplateOfProject,
+	isEc2TemplateRef,
 	TEMPLATE_STALE_AFTER_MS,
 	templateIsStale,
 } from "./ec2-template";

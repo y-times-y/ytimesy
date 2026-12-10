@@ -1,0 +1,329 @@
+# The desktop app's installers and update feeds (docs/desktop-release.md).
+#
+# - A `desktop-v<version>` tag builds macOS (universal dmg + zip), Windows
+#   (NSIS) and Linux (AppImage, deb), and makes a DRAFT GitHub release
+#   `desktop-v<version>` with them. Nothing reaches anyone until a person
+#   publishes the draft and promotes it.
+# - Run by hand with `promote`: copies a published version's update files
+#   (latest*.yml, whose URLs point at that version's release) to the channel's
+#   feed release (`desktop-stable` or `desktop-beta`). Installed apps on that
+#   channel update to it. Promoting an older version rolls the channel back.
+# - Run by hand with `build`: the installers as workflow artifacts only.
+#
+# Installers are unsigned unless the signing secrets exist (the list is in
+# docs/desktop-release.md). Unsigned macOS apps cannot update themselves.
+name: Desktop
+
+#
+# - A pull request (or a push to a desktop branch) that touches the desktop or
+#   what it shares runs the same job on macOS, Windows and Linux with no
+#   secrets: install, typecheck, tests, build, unsigned installers (kept as
+#   artifacts), then a smoke test in a real Electron process, from the sources
+#   and from the packaged app (packages/desktop/smoke, docs/desktop-platform-matrix.md).
+on:
+  push:
+    tags: ["desktop-v*"]
+    branches: ["desktop-try", "desktop-platforms"]
+    paths:
+      - "packages/desktop/**"
+      - "src/local-sessions/**"
+      - "src/domain/**"
+      - "src/server/jobs/**"
+      - "src/server/edge/turn-box-fake-edge.ts"
+      - ".github/workflows/desktop.yml"
+  pull_request:
+    paths:
+      - "packages/desktop/**"
+      - "src/local-sessions/**"
+      - "src/domain/**"
+      - "src/server/jobs/**"
+      - "src/server/edge/turn-box-fake-edge.ts"
+      - ".github/workflows/desktop.yml"
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "build: installers only; promote: point a channel at a published version"
+        type: choice
+        options: [build, promote]
+        default: build
+      version:
+        description: "promote: the version, e.g. 0.2.0 (its release desktop-v0.2.0 must be published)"
+        required: false
+      channel:
+        description: "promote: the channel"
+        type: choice
+        options: [stable, beta]
+        default: stable
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}-${{ inputs.action || 'tag' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    if: github.event_name != 'workflow_dispatch' || inputs.action == 'build'
+    strategy:
+      fail-fast: false
+      matrix:
+        # macOS only for the first public release. Windows and Linux builds are off
+        # until their own launch: add windows-latest and ubuntu-latest back here.
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The tag names the version: the app reports it and the feeds use it.
+      - name: Version from the tag
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+          node -e 'const f="packages/desktop/package.json";const p=require("./"+f);p.version=process.argv[1];require("fs").writeFileSync(f,JSON.stringify(p,null,"\t")+"\n")' "$version"
+      # The desktop bundle compiles the app's local-session readers and the
+      # CLI's import with the repository's own esbuild.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      # The tests make commits in throwaway repositories; a runner has no git
+      # identity to guess one from (a developer's computer does).
+      - name: Git identity for the tests
+        shell: bash
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      # The local runner's sources reach the edge's Cloudflare types.
+      - name: Cloudflare types for the typecheck
+        run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
+      - name: Typecheck
+        run: pnpm typecheck
+        working-directory: packages/desktop
+      - name: Build
+        run: pnpm build
+        working-directory: packages/desktop
+      # Opt-in computer use (docs/computer-use-review.md): the macOS helper app the
+      # installer carries. Built before the installers; the installer signs it with
+      # the app's identity when signing is on, and an unsigned build keeps its own
+      # ad-hoc signature. No other system builds or ships it.
+      - uses: actions/setup-go@v5
+        if: runner.os == 'macOS'
+        with:
+          go-version: "1.26"
+      - name: Build the computer helper (macOS)
+        if: runner.os == 'macOS'
+        run: sh computer-tools/build.sh
+        working-directory: packages/desktop
+      - name: Build the browser tools (macOS)
+        if: runner.os == 'macOS'
+        run: sh browser-tools/build.sh
+        working-directory: packages/desktop
+      # A real Electron process from the sources, on every OS (packages/desktop/smoke).
+      - name: Smoke test (sources)
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node --import tsx packages/desktop/smoke/smoke.mts
+          else
+            node --import tsx packages/desktop/smoke/smoke.mts
+          fi
+      # Pull requests and branch pushes: unsigned, and no secret is read.
+      - name: Build installers (unsigned)
+        if: github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/desktop-v')
+        run: pnpm exec electron-builder --publish never
+        working-directory: packages/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Build installers
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/desktop-v')
+        run: pnpm exec electron-builder --publish never
+        working-directory: packages/desktop
+        env:
+          # macOS: a Developer ID Application certificate and notarization.
+          CSC_LINK: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ secrets.DESKTOP_APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.DESKTOP_APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.DESKTOP_APPLE_TEAM_ID }}
+          # Windows: a code-signing certificate (.pfx, base64) and its password.
+          WIN_CSC_LINK: ${{ secrets.DESKTOP_WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
+          # Without a certificate: an unsigned build, not a search of the keychain.
+          CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_LINK != '' }}
+      # The same smoke test against the packaged app electron-builder just made
+      # (asar, unpacked node-pty, fuses): each OS runs the app it ships.
+      - name: Smoke test (packaged app)
+        shell: bash
+        env:
+          SMOKE_APP_LOG: "1"
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              ls packages/desktop/release/linux-unpacked | head -30
+              app="$PWD/packages/desktop/release/linux-unpacked/ytimesy"
+              [ -x "$app" ] || app="$PWD/packages/desktop/release/linux-unpacked/ytimesy-desktop" ;;
+            Windows) app="$PWD/packages/desktop/release/win-unpacked/ytimesy.exe" ;;
+            macOS) app="$PWD/packages/desktop/release/mac-universal/ytimesy.app/Contents/MacOS/ytimesy" ;;
+          esac
+          ls -la "$app"
+          export SMOKE_APP="$app"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a node --import tsx packages/desktop/smoke/smoke.mts
+          else
+            node --import tsx packages/desktop/smoke/smoke.mts
+          fi
+      # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's
+      # sandbox needs when chrome-sandbox is not setuid (an AppImage, an unpacked
+      # build): this says whether the packaged app starts there with its sandbox
+      # on (the smoke test passes --no-sandbox). Informational: docs/desktop-platform-matrix.md.
+      - name: Linux sandbox probe (informational)
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: |
+          app="$PWD/packages/desktop/release/linux-unpacked/ytimesy"
+          [ -x "$app" ] || app="$PWD/packages/desktop/release/linux-unpacked/ytimesy-desktop"
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          xvfb-run -a bash -c '"$0" --user-data-dir="$(mktemp -d)" --remote-debugging-port=9555 --app-url=http://localhost:1 >/tmp/sandbox-probe.log 2>&1 & pid=$!; for i in $(seq 1 40); do if curl -sf http://127.0.0.1:9555/json/version >/dev/null; then echo "started with the sandbox on"; kill $pid; exit 0; fi; sleep 1; done; echo "did not start with the sandbox on"; tail -5 /tmp/sandbox-probe.log; kill $pid; exit 1' "$app"
+      - name: Say whether this build is signed
+        shell: bash
+        env:
+          MAC: ${{ secrets.DESKTOP_MAC_CSC_LINK != '' }}
+          WIN: ${{ secrets.DESKTOP_WIN_CSC_LINK != '' }}
+        run: |
+          signed=false
+          [ "$RUNNER_OS" = macOS ] && [ "$MAC" = true ] && signed=true
+          [ "$RUNNER_OS" = Windows ] && [ "$WIN" = true ] && signed=true
+          [ "$RUNNER_OS" = Linux ] && signed=n/a
+          if [ "$signed" = false ]; then
+            echo "::warning title=UNSIGNED ${RUNNER_OS} build::No signing secrets for ${RUNNER_OS}: these installers are unsigned (macOS cannot auto-update them, Windows shows SmartScreen). See docs/desktop-release.md."
+            echo "### ${RUNNER_OS}: UNSIGNED build" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytimesy-desktop-${{ runner.os }}
+          path: |
+            packages/desktop/release/*.dmg
+            packages/desktop/release/*.zip
+            packages/desktop/release/*.exe
+            packages/desktop/release/*.AppImage
+            packages/desktop/release/*.deb
+            packages/desktop/release/latest*.yml
+            packages/desktop/release/*.blockmap
+          if-no-files-found: error
+      # Last, so a failing test does not hide the build and the smoke tests above:
+      # the desktop's own tests, and the shared code whose behaviour differs by
+      # operating system (paths, git, shells, session files), on every OS.
+      # Files that fail on one OS only for reasons that are not the app's yet
+      # (tests that write POSIX shell scripts or assume /tmp paths, session
+      # fixtures the Linux runner does not find): listed in
+      # docs/desktop-platform-matrix.md under "Known test gaps", never silently.
+      - name: Test the desktop and what it shares
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          exclude=()
+          if [ "$RUNNER_OS" = Linux ]; then
+            exclude+=(--exclude '**/src/local-sessions/import-items.test.ts' --exclude '**/packages/desktop/src/local/agent-sessions.test.ts')
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            for f in local-sessions/handoff local-sessions/import-items local-sessions/readers local-sessions/stores \
+              server/jobs/device-commit-attribution server/jobs/device-git-setup server/jobs/device-workspace server/jobs/local-command-environment \
+              ../packages/desktop/src/local/agent-sessions ../packages/desktop/src/local/chat-files-ipc ../packages/desktop/src/local/chat-files \
+              ../packages/desktop/src/local/handoff ../packages/desktop/src/local/logins ../packages/desktop/src/local/reveal \
+              ../packages/desktop/src/local/cli-tools/detect ../packages/desktop/src/local/cli-tools/latest ../packages/desktop/src/local/cli-tools/update \
+              ../packages/desktop/src/local/store-chats/inbox ../packages/desktop/src/local/store-chats/crash ../packages/desktop/src/local/store-chats/store-import ../packages/desktop/src/local/store-chats/store \
+              ../packages/desktop/src/dev-recovery-dialogs ../packages/desktop/src/shell-path; do
+              exclude+=(--exclude "**/${f#../}.test.ts")
+            done
+          fi
+          pnpm vitest run --testTimeout=30000 "${exclude[@]}" \
+            packages/desktop src/local-sessions \
+            src/domain/desktop- src/domain/local- \
+            src/server/auth/desktop-sign-in.test.ts \
+            src/server/jobs/device-workspace.test.ts \
+            src/server/jobs/device-git-setup.test.ts \
+            src/server/jobs/device-commit-attribution.test.ts \
+            src/server/jobs/local-command-environment.test.ts
+      # Local chats on Windows: the agent's commands in Git Bash, with the
+      # user's Python and ytimesy's tmux stand-in (src/server/jobs/local-windows.test.ts).
+      - name: Local chats on Windows (Git Bash) (known gap, informational)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        continue-on-error: true
+        run: pnpm vitest run src/server/jobs/local-windows.test.ts
+
+  # A draft release for the tag: a person checks it, then publishes it.
+  draft-release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The release notes come from packages/desktop/CHANGELOG.md (scripts/desktop-release-notes.mjs).
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      # The update files name their installers relative to the feed; the feed
+      # is another release, so they point at this version's release instead.
+      - name: Point the update files at this release
+        run: |
+          base="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
+          for file in artifacts/latest*.yml; do
+            sed -i -E "s#^(\s*-?\s*url: )([^h][^ ]*)\$#\1${base}/\2#; s#^(path: )([^h][^ ]*)\$#\1${base}/\2#" "$file"
+            cat "$file"
+          done
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#desktop-v}"
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          # The version's section of the changelog; the plain line when it has none.
+          notes="Desktop app $version. Installers below; see docs/desktop-release.md before promoting it to a channel."
+          if section="$(node scripts/desktop-release-notes.mjs "$version")" && [ -n "$section" ]; then
+            notes="$section"
+          fi
+          gh release create "$GITHUB_REF_NAME" artifacts/* \
+            --repo "$GITHUB_REPOSITORY" --draft $prerelease \
+            --title "ytimesy desktop $version" \
+            --notes "$notes"
+
+  # Points a channel's feed at a published version (or back at an older one).
+  promote:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Copy the version's update files to the channel's feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          set -euo pipefail
+          case "$VERSION" in ''|*[!0-9A-Za-z.-]*) echo "Give a version like 0.2.0"; exit 1 ;; esac
+          source="desktop-v${VERSION}"
+          feed="desktop-${CHANNEL}"
+          if [ "$(gh release view "$source" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" != "false" ]; then
+            echo "Publish the release $source first."; exit 1
+          fi
+          mkdir feed
+          gh release download "$source" --repo "$GITHUB_REPOSITORY" --pattern 'latest*.yml' --dir feed
+          if ! gh release view "$feed" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$feed" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "Desktop update feed: ${CHANNEL}" \
+              --notes "Installed ytimesy desktop apps on the ${CHANNEL} channel read their updates here. Do not edit by hand: run the Desktop workflow's promote."
+          fi
+          gh release upload "$feed" feed/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
+          echo "The ${CHANNEL} channel now serves ${VERSION}."

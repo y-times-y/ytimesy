@@ -1,7 +1,13 @@
 import { isDevelopmentEnvironment } from "./development-environment";
 import { TURN_BOX_HANDOFF_HISTORY_BYTES } from "./turn-box-protocol";
 
-export type TurnExecutor = "node" | "durable-object";
+/**
+ * Where a queued turn runs: a Node process (a turn runner box), its chat's
+ * Durable Object, or the user's own computer (`device`, a local chat:
+ * docs/local-execution.md). `device` is never configured: a chat placed on a
+ * device has all its turns routed there.
+ */
+export type TurnExecutor = "node" | "durable-object" | "device";
 
 export function configuredTurnExecutor(
 	value: string | undefined,
@@ -9,6 +15,54 @@ export function configuredTurnExecutor(
 	if (value === undefined || value === "node") return "node";
 	if (value === "durable-object") return value;
 	throw new Error("Invalid model turn executor selection.");
+}
+
+/**
+ * The users whose local chats may run on their own computers
+ * (YTIMESY_LOCAL_DEVICES: comma separated ids; "*" is everyone). Separate
+ * from the box flag: a device holds no fleet secret and runs only its user's
+ * turns.
+ */
+export function localDeviceUsers(value: string | undefined) {
+	return boxTurnUsers(value);
+}
+
+export function localDevicesEnabledFor(
+	userId: string,
+	value: string | undefined = process.env.YTIMESY_LOCAL_DEVICES,
+) {
+	const users = localDeviceUsers(value);
+	return users.has("*") || users.has(userId);
+}
+
+/**
+ * The users on the local-first rollout (YTIMESY_LOCAL_FIRST, the same flag the
+ * desktop app reads): `*` or comma separated user ids; unset or blank, nobody.
+ * On the server it gates what changes behaviour for chats: live reads from
+ * other devices, the sealed transit queue, the sidebar filter for computers
+ * that are off, and the plain refusal when such a chat is opened.
+ */
+export function localFirstEnabledFor(
+	userId: string,
+	value: string | undefined = process.env.YTIMESY_LOCAL_FIRST,
+) {
+	const users = boxTurnUsers(value);
+	return users.has("*") || users.has(userId);
+}
+
+/**
+ * The users on the local-only rollout (YTIMESY_LOCAL_ONLY,
+ * docs/design/local-only-chats.md): `*` or comma separated user ids; unset or
+ * blank, nobody. For these users a send from the app's own window runs its
+ * whole turn on the computer with no server record. It is an addition to
+ * local-first: the server answers on only for a user who is on both.
+ */
+export function localOnlyEnabledFor(
+	userId: string,
+	value: string | undefined = process.env.YTIMESY_LOCAL_ONLY,
+) {
+	const users = boxTurnUsers(value);
+	return users.has("*") || users.has(userId);
 }
 
 /** The users whose API turns may run on the turn runner boxes (comma separated ids; "*" is everyone). */
@@ -40,6 +94,40 @@ export function chooseTurnExecutor(input: {
 	return enabled && input.eligible && input.boxAlive
 		? "node"
 		: input.configured;
+}
+
+/** A helper's turn when its lead is on a computer but the helper itself is not. */
+export const HELPER_OF_LOCAL_CHAT_REFUSAL =
+	"This chat belongs to a chat on your computer, so it runs there with a model from This computer, never in the cloud.";
+
+/**
+ * Where a send's turn runs when local models or a computer are involved
+ * (docs/local-execution.md): a local model's turn runs only on the computer
+ * its chat is placed on, a chat on a computer takes only local models, and a
+ * local model is never queued for a chat's object or a box (no login there).
+ * Null for a cloud model in a cloud chat: the usual choice applies. Throws
+ * the sentence the person sees.
+ */
+export function localTurnExecutor(input: {
+	readonly local: boolean;
+	readonly place: {
+		readonly executionPlace: "cloud" | "device" | null;
+		readonly deviceId: string | null;
+	};
+}): { executor: "device"; deviceId: string } | null {
+	const onDevice = input.place.executionPlace === "device";
+	if (onDevice !== input.local)
+		throw new Error(
+			onDevice
+				? "This chat runs on your computer: pick a model from This computer."
+				: "Models on your computer run only in chats on that computer.",
+		);
+	if (!onDevice) return null;
+	if (!input.place.deviceId)
+		throw new Error(
+			"The computer this chat ran on was removed. Move the chat to the cloud to continue.",
+		);
+	return { executor: "device", deviceId: input.place.deviceId };
 }
 
 /**

@@ -13,7 +13,6 @@ import {
 	type ApiTurnFailureStage,
 	apiTurnFailureClassification,
 	apiTurnFailureMessage,
-	turnFailureCause,
 	ClaudeRunnerRequired,
 	ClaudeRunnerTransportFailure,
 	ClaudeSubscriptionRefused,
@@ -26,11 +25,16 @@ import {
 	machineFailureMessage,
 	SafeApiModelFailure,
 	TurnNotStarted,
+	turnFailureCause,
 	Y_SQUARED_NO_WORKSPACE,
 	YSquaredClaudeRunnerUnreachable,
 } from "#/domain/api-turn-failure";
-import type { ApiTurnSettings } from "#/domain/api-turn-settings";
+import {
+	type ApiTurnSettings,
+	localTurnUsesFast,
+} from "#/domain/api-turn-settings";
 import { attemptLimit } from "#/domain/attempt-loop";
+import { chatBranchLine } from "#/domain/chat-branch";
 import {
 	CHECKER_FORCED_FINAL_MARK,
 	hasCheckerFinalNotice,
@@ -48,6 +52,7 @@ import {
 	TURN_COORDINATION_RENEW_EVERY_MS,
 	type TurnControl,
 } from "#/domain/conversation-turn-control";
+import { userForbidsDelegation } from "#/domain/delegation-policy";
 import { isDevelopmentEnvironment } from "#/domain/development-environment";
 import { SETUP_CAUGHT_UP_NOTICE } from "#/domain/fresh-machine-setup";
 import { fusionPairFor } from "#/domain/fusion-pairs";
@@ -98,6 +103,7 @@ import {
 } from "#/domain/model-failover-reason";
 import { modelBilling } from "#/domain/model-pricing";
 import { modelStepLimit } from "#/domain/model-workflow";
+import { MOVE_TO_CLOUD_TOOL } from "#/domain/move-to-cloud";
 import { posixShellCommand, posixShellQuoted } from "#/domain/posix-command";
 import {
 	agentSecretsEnvFile,
@@ -106,6 +112,7 @@ import {
 	sessionReceivesProjectSecrets,
 } from "#/domain/project-secret";
 import { publicFailureMessage } from "#/domain/project-workspace";
+import { isProjectYSquared } from "#/domain/project-y-mode";
 import {
 	openedPullRequestItem,
 	openingPullRequestItem,
@@ -116,10 +123,11 @@ import { REQUEST_PUSH_APPROVAL_TOOL } from "#/domain/push-approval";
 import type { RoleModels } from "#/domain/role-models";
 import { modelSwitchHistory } from "#/domain/runtime-handoff";
 import { REQUEST_PROJECT_SECRET_TOOL } from "#/domain/secret-request";
-import type {
-	ModelSwitchItem,
-	SessionItem,
-	UserMessageItem,
+import {
+	committedChangesItem,
+	type ModelSwitchItem,
+	type SessionItem,
+	type UserMessageItem,
 } from "#/domain/session-item";
 import { isSideChat, sideChatReadOnly } from "#/domain/side-chat";
 import { chatWaitingOn } from "#/domain/sidebar-chats";
@@ -135,6 +143,7 @@ import {
 	MAX_SUBAGENT_LEVEL,
 	writesOwnCheckout,
 } from "#/domain/subagent";
+import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import { isTemplateRebuilding } from "#/domain/template-rebuild";
 import { startedByPeerMessage } from "#/domain/thread-peer";
@@ -155,6 +164,7 @@ import {
 } from "#/domain/turn-saving";
 import { hubTopic } from "#/domain/user-hub";
 import { ASK_USER_TOOL } from "#/domain/user-question";
+import { WRITER_PATCH_APPLIED } from "#/domain/writer-integration";
 import { ySquaredInstructions } from "#/domain/y-squared";
 import { apiReasoningEffort } from "#/server/adapters/api-reasoning-effort";
 import {
@@ -181,7 +191,10 @@ import {
 	collectAgentCaptures,
 } from "../services/agent-captures";
 import { withMentionNote } from "../services/agent-mentions";
-import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
+import {
+	type AgentToolWorkspace,
+	turnCommitsWorkspace,
+} from "../services/agent-tool-workspace";
 import { agentTurnInstructions } from "../services/agent-turn-instructions";
 import { runApiAgent, runApiAgentStep } from "../services/api-agent-runtime";
 import { apiAgentTools } from "../services/api-agent-tools";
@@ -265,6 +278,7 @@ import {
 import { reportInterruption } from "../services/interruption-monitoring";
 import { journaledToolOperation } from "../services/journaled-tool-operation";
 import { registerLiveTurn } from "../services/live-turn-abort";
+import { localToolsOnEverySurface } from "../services/local-surface-tools";
 import { cancellableMachines } from "../services/machine-call-signal";
 import { type MachineGitStep, machineGitStep } from "../services/machine-git";
 import {
@@ -288,6 +302,7 @@ import {
 } from "../services/model-agent-loop";
 import { planModelFailover } from "../services/model-failover";
 import { modelRequestRecorder } from "../services/model-request-recorder";
+import { moveToCloudTools } from "../services/move-to-cloud-tool";
 import { planTool } from "../services/plan-tool";
 import { pluginSkillTools } from "../services/plugin-skill-tools";
 import {
@@ -355,6 +370,7 @@ import {
 import { ySquaredPromptMessages } from "../services/y-squared-text-attachments";
 import { ySquaredTools } from "../services/y-squared-tools";
 import { yTools } from "../services/y-tools";
+import { noteLocalTurnFailure } from "./local-failure-sink";
 import type { TurnPorts } from "./turn-ports";
 import { startSetupReads } from "./turn-setup-reads";
 
@@ -684,6 +700,21 @@ async function runApiTurnAttempt(
 		subagentMemory,
 		withPushResultNotices,
 	} = ports;
+	// A helper's report on a box reads its family and saves its fork record
+	// through the edge (the same operations as its agent tools).
+	const reportDeps = ports.subagentToolDeps
+		? {
+				...(ports.subagentToolDeps.ancestors
+					? { ancestors: ports.subagentToolDeps.ancestors }
+					: {}),
+				...(ports.subagentToolDeps.tree
+					? { tree: ports.subagentToolDeps.tree }
+					: {}),
+				...(ports.subagentToolDeps.mergeFork
+					? { mergeFork: ports.subagentToolDeps.mergeFork }
+					: {}),
+			}
+		: undefined;
 	const abort = new AbortController();
 	// The executor's step budget and turn deadline abort with a TimeoutError.
 	const stopForDeadline = () =>
@@ -890,12 +921,13 @@ async function runApiTurnAttempt(
 					},
 					Math.max(0, step.softDeadlineAt - Date.now()),
 				);
+	const pressure = ports.writePressure ?? writePressure;
 	const progress = turnProgressWriter(
 		async (snapshot) => {
 			const bytes = await publishApiTurnProgress(turn, snapshot);
 			// The database's write pressure is read here, at most every 30 s per
 			// isolate, inside a write that is happening anyway (never throws).
-			await writePressure.sampleIfDue();
+			await pressure.sampleIfDue();
 			return bytes;
 		},
 		(error) => {
@@ -922,7 +954,7 @@ async function runApiTurnAttempt(
 					: new Error("Turn progress could not be saved."),
 			);
 		},
-		{ pressure: writePressure.factor },
+		{ pressure: pressure.factor },
 	);
 	// History is replaced, never mutated, so an unchanged pair is already saved.
 	let checkpointed:
@@ -1149,6 +1181,8 @@ async function runApiTurnAttempt(
 		turn.id,
 		turn.user_id,
 		harnessVariantForUser,
+	).then((loaded) =>
+		ports.variantOverride ? { ...loaded, ...ports.variantOverride } : loaded,
 	);
 	const loadingRecordsRequests = turnRecordsRequests(
 		turn.id,
@@ -1310,8 +1344,7 @@ async function runApiTurnAttempt(
 		const ySquared =
 			variant.y === "on" &&
 			!owner.parentSessionId &&
-			!!projectY?.ySquaredId &&
-			owner.id === projectY.ySquaredId;
+			isProjectYSquared(projectY, owner.id);
 		// The synthetic canary's chat with YTIMESY_CANARY_TEXT_ONLY=on: text
 		// only, no tools. Like Y², it never prepares or wakes a machine.
 		const canaryTextOnly = await canaryTextOnlyTurn(owner, process.env);
@@ -1320,12 +1353,17 @@ async function runApiTurnAttempt(
 		// Builder subagents (harness variant subagents=on): the agent tools
 		// and per-level budgets. Children carry the role.
 		// Lead mode fusion implies them: the lead delegates to its sidekick.
+		// A chat whose content stays on its computer has no helper store at the
+		// edge (it serves no helper port for it): the agent tools are offered
+		// only when the app's own helper store serves the turn (localHelpers).
+		const contentStaysHere = ports.contentStaysHere?.() ?? false;
 		const subagentsOn =
-			variant.subagents !== "off" ||
-			variant.lead === "fusion" ||
-			// Y only delegates (src/domain/y-agent.ts).
-			variant.y === "on" ||
-			!!owner.agentRole;
+			(!contentStaysHere || (ports.localHelpers?.() ?? false)) &&
+			(variant.subagents !== "off" ||
+				variant.lead === "fusion" ||
+				// Y only delegates (src/domain/y-agent.ts).
+				variant.y === "on" ||
+				!!owner.agentRole);
 		if (variant.lead === "fusion" && !owner.parentSessionId)
 			fusionLead = { userId: owner.userId, id: owner.id };
 		fusionRoleModels = variant.roleModels;
@@ -1361,7 +1399,12 @@ async function runApiTurnAttempt(
 								},
 							),
 						),
-					).catch(() => null)
+					).catch((error) => {
+						console.warn("Memory could not be loaded for the turn.", {
+							error: error instanceof Error ? error.name : "unknown",
+						});
+						return null;
+					})
 				: Promise.resolve(null);
 		// Its subagents read the same project's memory, never write it: no
 		// save hook, no ~/memory clone; they get read-only search and read
@@ -1801,6 +1844,9 @@ async function runApiTurnAttempt(
 		// the command runner its shell surface is built on.
 		const reader = isReaderRole(owner.agentRole) || sideReadOnly;
 		const subagentMemoryTools = (await subagentMemoryLoading)?.tools;
+		// A chat on a computer has memory tools of its own (local-turn-memory.ts);
+		// the cloud's root chat edits its ~/memory clone with the file tools.
+		const rootMemoryTools = (await memoryLoading)?.tools;
 		const originalTools: ToolSet = {
 			...apiAgentTools({
 				machines,
@@ -1817,6 +1863,7 @@ async function runApiTurnAttempt(
 				repositoryWorkspace: checkout,
 			}),
 			...subagentMemoryTools,
+			...rootMemoryTools,
 		};
 		// Why the chat's hook configuration was not known without the
 		// workspace, for the step's timing line (knownConfig below).
@@ -1986,7 +2033,21 @@ async function runApiTurnAttempt(
 					: {}),
 			},
 		});
-		const surfaceTools = surface.tools;
+		// A chat on a computer with the desktop app's built-in browser gets its
+		// browser tools on every surface (a lean surface has no cloud desktop
+		// command to reach it by); so does opt-in computer use.
+		const surfaceTools =
+			machines.browser || machines.computer || rootMemoryTools
+				? {
+						...surface.tools,
+						...localToolsOnEverySurface(originalTools, {
+							browser: Boolean(machines.browser),
+							computer: Boolean(machines.computer),
+						}),
+						// A chat on a computer has memory tools of its own on every surface.
+						...rootMemoryTools,
+					}
+				: surface.tools;
 		// A lean surface names the repository's absolute path in its system
 		// prompt (Claude Code's tools take absolute paths). Later steps reuse
 		// the memo, so the prompt stays byte-stable for caching. An early first
@@ -2124,10 +2185,18 @@ async function runApiTurnAttempt(
 			("read_command" in surfaceTools ? "read_command" : "continue_command");
 		// The builder and subagents above the deepest level may delegate; a
 		// checker reviews the deliverable itself, on the smallest surface.
+		// The person's own "do not delegate" is honored by not offering the
+		// tools (Y and lead mode fusion exist to delegate, so they are exempt).
+		const delegationRefused =
+			!owner.agentRole &&
+			variant.y !== "on" &&
+			variant.lead !== "fusion" &&
+			userForbidsDelegation(latestUserRequestText(items));
 		const delegates =
 			subagentsOn &&
 			!!surface.lean &&
 			!isSideChat(owner) &&
+			!delegationRefused &&
 			(owner.agentRole
 				? owner.agentRole !== "checker" &&
 					// A sidekick does the work itself (lead mode fusion).
@@ -2160,6 +2229,7 @@ async function runApiTurnAttempt(
 			signal: abort.signal,
 			waitDeadlineAt: step?.waitDeadlineAt,
 			roleModels: variant.roleModels,
+			modelChoice: variant.subagentModel === "on",
 			lead: variant.lead,
 			y: variant.y === "on",
 			parentReasoning: turnReasoning,
@@ -2344,6 +2414,10 @@ async function runApiTurnAttempt(
 							async () => (await workspace()).cwd,
 						)
 					: {},
+			moveToCloud:
+				rootChat && ports.moveToCloud
+					? moveToCloudTools({ turnId: turn.id, ports: ports.moveToCloud })
+					: {},
 		});
 		// Harness variant plan (on in the product): the root builder's
 		// update_plan, as the benchmark bridge's plan=on gives it; subagents
@@ -2411,6 +2485,8 @@ async function runApiTurnAttempt(
 						modelId: owner.listedModelId,
 						harnessId: owner.harness,
 						turnId: turn.id,
+						// Y² on a computer: reads every thread, sends only there.
+						...(ports.ySquaredComputer ? { onComputer: true } : {}),
 						// To see which canvas revisions Y² already shows (show_canvas).
 						items: () => items,
 						// On a box: its reads and sends go through the edge.
@@ -2473,7 +2549,7 @@ async function runApiTurnAttempt(
 		const allTools = withWorkspaceNote(
 			withOutputCap(
 				withCodeMode(
-					baseTools,
+					withoutHiddenTools(baseTools, ports.hiddenTools),
 					codeMode
 						? {
 								signal: abort.signal,
@@ -2618,6 +2694,14 @@ async function runApiTurnAttempt(
 				}
 			}
 		}
+		// The chat's branch for the system prompt: worked out where the workspace
+		// is known, then the same for every step of the turn (a later step has no
+		// workspace in hand, and a prompt that differs by step breaks its cache).
+		const branchContext = await turnMemo(
+			`${turn.id}:chat-branch`,
+			async () => chatBranchContext(owner, execution),
+			(known) => known !== null,
+		);
 		let metricIndex = 0;
 		failureStage = "model";
 		if (step && (step.limitReached || step.index > modelStepLimit()))
@@ -2774,7 +2858,9 @@ async function runApiTurnAttempt(
 					},
 				);
 			},
-			fast: subscription?.fast,
+			fast:
+				subscription?.fast ??
+				(localTurnUsesFast(route.connectionRevision, apiSettings) || undefined),
 			modelId: route.modelId,
 			onAttemptFailed: (state) => {
 				failedAttempt = state;
@@ -2838,7 +2924,7 @@ async function runApiTurnAttempt(
 					lead: variant.lead,
 					leadTools: thinLead ? "thin" : "full",
 					rigor: variant.rigor === "on",
-					forceDelegation: variant.subagents === "force",
+					forceDelegation: variant.subagents === "force" && delegates,
 					y: yAgent,
 					ySquared,
 					fusionPair:
@@ -2849,6 +2935,7 @@ async function runApiTurnAttempt(
 				memory,
 				handoffSessions.length > 0,
 				pullRequestNote(items),
+				branchContext,
 			),
 			tools: earlyPromptCheck
 				? withPromptCheckGate(tools, earlyPromptCheck)
@@ -3649,11 +3736,34 @@ async function runApiTurnAttempt(
 		// Y changes no files itself, but builders' patches were applied to its
 		// checkout since its last commit (src/domain/y-agent.ts): it commits
 		// whatever is there; an empty commit is skipped.
-		const commits = !owner.agentRole && (changedWorkspace || yAgent);
+		// A computer's lead that started helpers commits too: a writer's patch
+		// was applied to its checkout by the runtime, whether or not the lead
+		// changed a file itself (an empty commit is skipped).
+		// A woken turn's own items start at the helper's report, and the call that
+		// started the helper is in an earlier turn: the report is the last thing
+		// the model was told.
+		const lastToldText = JSON.stringify(
+			messages.findLast((message) => message.role === "user")?.content ?? "",
+		);
+		const startedHelpers =
+			!!ports.integrateHelperPatches &&
+			(items.some(
+				(item) => item.kind === "dynamicToolCall" && item.tool === AGENT_TOOL,
+			) ||
+				lastToldText.includes(WRITER_PATCH_APPLIED));
+		const commits = turnCommitsWorkspace({
+			agentRole: Boolean(owner.agentRole),
+			changedWorkspace,
+			yAgent: Boolean(yAgent),
+			startedHelpers,
+			gitSetupNotice: execution?.gitSetupNotice,
+		});
 		failureStage = commits ? "commit" : "saving";
 		// The answer is done: the chat shows "Saving changes…" (the composer
 		// offers Send, which waits for the commit, instead of Stop).
-		if (commits) {
+		// A chat that runs in place (no git) commits nothing: "Saving changes…"
+		// would only spin over a step that does no work.
+		if (commits && !execution?.inPlace) {
 			items = [...withoutSavingChanges(items), savingChangesItem(turn.id)];
 			progress.offer(items);
 		}
@@ -3731,15 +3841,26 @@ async function runApiTurnAttempt(
 				)
 			: undefined;
 		if (commits) items = withoutSavingChanges(items);
-		if (committed?.notice)
+		if (committed?.notice) {
+			const changesItem = committedChangesItem(
+				turn.id,
+				committed.changes,
+				redact,
+			);
 			items = [
-				...items.filter((item) => item.id !== `${turn.id}:publication`),
+				...items.filter(
+					(item) =>
+						item.id !== `${turn.id}:publication` &&
+						item.id !== `${turn.id}:changes`,
+				),
 				{
 					kind: "notice",
 					id: SessionItemId(`${turn.id}:publication`),
 					message: committed.notice,
 				},
+				...(changesItem ? [changesItem] : []),
 			];
+		}
 		// "Opening pull request…" shows with the answer, until GitHub answers.
 		if (committed?.publish)
 			items = [
@@ -3775,6 +3896,57 @@ async function runApiTurnAttempt(
 				projectId: owner.projectId,
 				ySquaredId: projectY.ySquaredId,
 				waitingOn,
+			});
+		const helperReports = !!owner.parentSessionId && !isSideChat(owner);
+		const completedReport = async () => {
+			const finalText = items
+				.slice(lastUser + 1)
+				.filter((item) => item.kind === "agentMessage")
+				.map((item) => item.text)
+				.join("\n");
+			return await subagentReport({
+				machines: unscopedMachines,
+				session: owner as AgentSessionRecord,
+				items,
+				outcome: "finished",
+				text: `${finalText.slice(-9000) || "(no final report)"}${
+					owner.agentRole === "checker" && hasCheckerFinalNotice(messages)
+						? `\n${CHECKER_FORCED_FINAL_MARK}`
+						: ""
+				}`,
+				roleModels: fusionRoleModels,
+				thinLead: fusionThinLead,
+				applyToThread: yVariant,
+				applyToLead: !!ports.integrateHelperPatches,
+				...(evaluation || reportDeps
+					? {
+							deps: {
+								...reportDeps,
+								...(evaluation
+									? {
+											chargeUsage: (usage: ApiTokenUsage, key: string) =>
+												recordEvaluationUsage(
+													evaluation as EvaluationRun,
+													`${turn.id}:${key}`,
+													usage,
+												),
+										}
+									: {}),
+							},
+						}
+					: {}),
+			});
+		};
+		// A computer's port calls end with its turn: its helper's report
+		// (made from its own checkout) is saved before, and the edge files it
+		// once the turn is settled.
+		const reportedEarly = !!ports.reportBeforeFinalize && helperReports;
+		if (reportedEarly)
+			await saveAgentTaskResultAndEvent({
+				sessionId: owner.id,
+				turnId: turn.id,
+				eventType: "completed",
+				summary: await completedReport(),
 			});
 		const saved = await timed("turn:finalize", () =>
 			finalizeApiTurn(turn, "completed", items),
@@ -3818,47 +3990,13 @@ async function runApiTurnAttempt(
 			);
 		});
 		// On a box the edge writes and delivers it when the turn settles.
-		if (
-			owner.parentSessionId &&
-			!isSideChat(owner) &&
-			!ports.helperReportsAtSettle
-		) {
-			const finalText = items
-				.slice(lastUser + 1)
-				.filter((item) => item.kind === "agentMessage")
-				.map((item) => item.text)
-				.join("\n");
+		if (helperReports && !reportedEarly && !ports.helperReportsAtSettle) {
 			const eventId = await saveAgentTaskResultAndEvent({
 				sessionId: owner.id,
 				turnId: turn.id,
 				eventType: "completed",
 				// Only subagents reach here: a role-less child is refused above.
-				summary: await subagentReport({
-					machines: unscopedMachines,
-					session: owner as AgentSessionRecord,
-					items,
-					outcome: "finished",
-					text: `${finalText.slice(-9000) || "(no final report)"}${
-						owner.agentRole === "checker" && hasCheckerFinalNotice(messages)
-							? `\n${CHECKER_FORCED_FINAL_MARK}`
-							: ""
-					}`,
-					roleModels: fusionRoleModels,
-					thinLead: fusionThinLead,
-					applyToThread: yVariant,
-					...(evaluation
-						? {
-								deps: {
-									chargeUsage: (usage: ApiTokenUsage, key: string) =>
-										recordEvaluationUsage(
-											evaluation as EvaluationRun,
-											`${turn.id}:${key}`,
-											usage,
-										),
-								},
-							}
-						: {}),
-				}),
+				summary: await completedReport(),
 			});
 			if (eventId) await enqueueAgentTaskEvent(eventId).catch(() => {});
 		}
@@ -4109,6 +4247,8 @@ async function runApiTurnAttempt(
 		// and kept on the turn's error item, so the owner can see why it failed.
 		// The user-facing message stays the fixed wording.
 		const turnCause = failureCause(coordinationFailure ?? error);
+		if (!abort.signal.aborted || heartbeatFailed || progressFailed)
+			noteLocalTurnFailure(coordinationFailure ?? error);
 		if (!abort.signal.aborted || heartbeatFailed || progressFailed)
 			console.warn("API turn failed", {
 				stage: coordinationFailure ? "coordination" : failureStage,
@@ -4442,6 +4582,47 @@ async function runApiTurnAttempt(
 			(abort.signal.aborted && !timedOut && !heartbeatFailed && !progressFailed)
 				? "cancelled"
 				: "failed";
+		const failedReport = async () => {
+			return subagentSession
+				? await subagentReport({
+						machines: unscopedMachines,
+						session: subagentSession,
+						items,
+						outcome:
+							error instanceof SubagentBudgetExhausted
+								? "budget exhausted"
+								: "failed",
+						roleModels: fusionRoleModels,
+						thinLead: fusionThinLead,
+						applyToThread: yVariant,
+						applyToLead: !!ports.integrateHelperPatches,
+						...(reportDeps ? { deps: reportDeps } : {}),
+						text: [
+							failureMessage,
+							items
+								.filter((item) => item.kind === "agentMessage")
+								.map((item) => item.text)
+								.join("\n")
+								.slice(-6000),
+						]
+							.filter(Boolean)
+							.join("\n\n"),
+					}).catch(() => failureMessage)
+				: failureMessage;
+		};
+		const earlyFailure =
+			ports.reportBeforeFinalize &&
+			settledState === "failed" &&
+			!sideConversation
+				? await failedReport()
+				: undefined;
+		if (earlyFailure !== undefined)
+			await saveAgentTaskResultAndEvent({
+				sessionId: turn.session_id,
+				turnId: turn.id,
+				eventType: "failed",
+				summary: earlyFailure,
+			});
 		// The chat's lock goes before the turn is settled, as a completed turn's
 		// does: a box asks the edge for it, which serves only a running turn, so
 		// released after settling it was refused and the next turn in the chat
@@ -4474,34 +4655,12 @@ async function runApiTurnAttempt(
 		if (
 			saved === "failed" &&
 			!sideConversation &&
+			earlyFailure === undefined &&
 			!ports.helperReportsAtSettle
 		) {
 			// A subagent still reports: what it said so far and, for a writer,
 			// the partial patch (its work in progress is committed for it).
-			const summary = subagentSession
-				? await subagentReport({
-						machines: unscopedMachines,
-						session: subagentSession,
-						items,
-						outcome:
-							error instanceof SubagentBudgetExhausted
-								? "budget exhausted"
-								: "failed",
-						roleModels: fusionRoleModels,
-						thinLead: fusionThinLead,
-						applyToThread: yVariant,
-						text: [
-							failureMessage,
-							items
-								.filter((item) => item.kind === "agentMessage")
-								.map((item) => item.text)
-								.join("\n")
-								.slice(-6000),
-						]
-							.filter(Boolean)
-							.join("\n\n"),
-					}).catch(() => failureMessage)
-				: failureMessage;
+			const summary = await failedReport();
 			const eventId = await saveAgentTaskResultAndEvent({
 				sessionId: turn.session_id,
 				turnId: turn.id,
@@ -4619,6 +4778,17 @@ function turnRecordsRequests(
 		: Promise.resolve(false);
 }
 
+/** The tools a runner does not offer (TurnPorts.hiddenTools), left out of the turn's set. */
+function withoutHiddenTools(
+	tools: ToolSet,
+	hidden: readonly string[] | undefined,
+): ToolSet {
+	if (!hidden?.length) return tools;
+	return Object.fromEntries(
+		Object.entries(tools).filter(([name]) => !hidden.includes(name)),
+	);
+}
+
 function turnHarnessVariant(
 	turnId: string,
 	userId: string,
@@ -4656,6 +4826,8 @@ function turnTools(input: {
 	saveSecret: ToolSet;
 	/** describe_secret, in a person's root chats in a project that receives secrets. */
 	describeSecret: ToolSet;
+	/** move_to_cloud, in a root chat on a computer. */
+	moveToCloud: ToolSet;
 	/** canvas, in a person's root chats. */
 	canvas: ToolSet;
 }) {
@@ -4687,6 +4859,7 @@ function turnTools(input: {
 					...input.pushApproval,
 					...input.saveSecret,
 					...input.describeSecret,
+					...input.moveToCloud,
 				},
 				redact,
 			),
@@ -4716,10 +4889,12 @@ function inLeanToolOrder(
 		...groups.surface,
 		AGENT_TOOL,
 		AGENT_SEND_TOOL,
+		SUBAGENT_MODELS_TOOL,
 		...groups.webSearch,
 		REQUEST_PROJECT_SECRET_TOOL,
 		ASK_USER_TOOL,
 		REQUEST_PUSH_APPROVAL_TOOL,
+		MOVE_TO_CLOUD_TOOL,
 	].filter((name) => name in tools);
 	const names = [
 		...new Set([
@@ -4760,6 +4935,30 @@ function withCodeMode(
 	return primaryCodeModeTools(offered, tools);
 }
 
+/**
+ * The chat's branch exactly as recorded, and once what changed it (a switch
+ * the app found between turns). In the system prompt, not a message: the
+ * request stays the last thing the model was told. A helper never commits, so
+ * it is told neither (src/domain/chat-branch.ts).
+ */
+function chatBranchContext(
+	owner: {
+		readonly parentSessionId?: string | null;
+		readonly workingBranch?: string | null;
+	},
+	execution:
+		| { readonly branch?: string; readonly branchNote?: string }
+		| undefined,
+): string | null {
+	if (owner.parentSessionId) return null;
+	const branch = execution?.branch ?? owner.workingBranch ?? null;
+	const lines = [
+		branch ? chatBranchLine(branch) : null,
+		execution?.branchNote ?? null,
+	].filter((line): line is string => Boolean(line));
+	return lines.length ? lines.join(" ") : null;
+}
+
 /** The system prompt: the builder's instructions, then memory's. */
 function turnInstructions(
 	agent: Parameters<typeof agentTurnInstructions>[0],
@@ -4768,8 +4967,10 @@ function turnInstructions(
 	handoffHistory = false,
 	/** The pull request the platform opened for this chat (pullRequestNote). */
 	pullRequest: string | null = null,
+	/** The chat's branch, and what changed it (chatBranchContext). */
+	branch: string | null = null,
 ) {
-	return `${agentTurnInstructions(agent)}${pullRequest ? `\n${pullRequest}` : ""}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}`;
+	return `${agentTurnInstructions(agent)}${pullRequest ? `\n${pullRequest}` : ""}${branch ? `\n${branch}` : ""}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}`;
 }
 
 function modelSwitchItem(

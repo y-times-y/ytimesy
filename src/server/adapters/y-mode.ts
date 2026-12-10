@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { claudeRunnerFor } from "#/domain/claude-runner";
+import { isProjectYSquared, type ProjectYMode } from "#/domain/project-y-mode";
 import { Y_SQUARED_WELCOME } from "#/domain/y-default";
 import { Y_SQUARED_TITLE } from "#/domain/y-squared";
 import { database } from "./database";
@@ -11,14 +12,12 @@ import { enableNeverChosenProjects } from "./y-backfill";
  * (agent_session.chat_role = 'y2'). Read apart from the session columns, so
  * a database without the column fails only these reads, never every chat.
  */
-export type ProjectYMode = {
-	readonly enabled: boolean;
-	readonly ySquaredId: string | null;
-};
+export type { ProjectYMode };
+export { isProjectYSquared };
 
 /**
- * Keeps a project's Y² chat out of its thread lists unless the project has Y²
- * on (`s` is the agent_session alias). The Y² chat is only ever drawn as the
+ * Keeps a project's Y² chats out of its thread lists unless the project has Y²
+ * on (`s` is the agent_session alias). A Y² chat is only ever drawn as a
  * Super agent row, which pins it by id for a Y project; with Y² off nothing
  * pins it, and without this it showed in Threads as a plain thread titled
  * "Y²" (2026-11-27).
@@ -34,29 +33,28 @@ export async function projectYMode(
 	const result = await database().query<{
 		y_enabled: boolean;
 		y_squared_id: string | null;
+		computers: { id: string; deviceId: string }[] | null;
 	}>(
 		`select p.y_enabled,
-		  (select s.id from agent_session s
+		  (select s.id::text from agent_session s
 		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2'
-		     and s.archived_at is null limit 1) as y_squared_id
+		     and s.archived_at is null and s.execution_place='cloud' limit 1) as y_squared_id,
+		  (select json_agg(json_build_object('id',s.id::text,'deviceId',s.device_id::text) order by s.created_at)
+		   from agent_session s
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2'
+		     and s.archived_at is null and s.execution_place='device'
+		     and s.device_id is not null) as computers
 		 from project p where p.id=$1 and p.user_id=$2`,
 		[projectId, userId],
 	);
 	const row = result.rows[0];
-	return row ? { enabled: row.y_enabled, ySquaredId: row.y_squared_id } : null;
-}
-
-/** Each of the user's Y projects' Y² chat, by project id (one read for a page's sidebar). */
-export async function ySquaredChatsByProject(
-	userId: string,
-): Promise<ReadonlyMap<string, string>> {
-	const result = await database().query<{ project_id: string; id: string }>(
-		`select s.project_id, s.id from agent_session s
-		 join project p on p.id=s.project_id and p.user_id=s.user_id
-		 where s.user_id=$1 and s.chat_role='y2' and s.archived_at is null and p.y_enabled`,
-		[userId],
-	);
-	return new Map(result.rows.map((row) => [row.project_id, row.id]));
+	return row
+		? {
+				enabled: row.y_enabled,
+				ySquaredId: row.y_squared_id,
+				computers: row.computers ?? [],
+			}
+		: null;
 }
 
 /**
@@ -71,7 +69,7 @@ export async function isActiveYSquaredChat(
 ): Promise<boolean> {
 	if (session.parentSessionId) return false;
 	const yMode = await projectYMode(userId, projectId).catch(() => null);
-	return !!yMode?.enabled && yMode.ySquaredId === session.id;
+	return isProjectYSquared(yMode, session.id);
 }
 
 /**
@@ -179,7 +177,7 @@ export async function consumeUserWake(
 }
 
 /**
- * The project's Y² chat, created on first need, never twice: the partial
+ * The project's cloud Y² chat, created on first need, never twice: the partial
  * unique index decides a race. It stands beside the project's newest thread
  * (same workspace, harness and model) or, when the project has none yet (it
  * was just added), beside the project's workspace row with the connected
@@ -204,6 +202,7 @@ export async function ensureYSquaredChat(
 		   select workspace_id, harness, listed_model_id from agent_session
 		   where user_id=$2 and project_id=$3 and parent_session_id is null
 		     and chat_role is null and archived_at is null
+		     and coalesce(listed_model_id,'') not like 'local/%'
 		   order by updated_at desc limit 1
 		 ), standing_beside as (
 		   select * from reference
@@ -213,13 +212,14 @@ export async function ensureYSquaredChat(
 		 ), inserted as (
 		   insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status,chat_role,items)
 		   select $1,$2,$3,workspace_id,harness,$4,listed_model_id,'starting','y2',$7::jsonb from standing_beside
-		   on conflict (user_id, project_id) where chat_role='y2' and archived_at is null do nothing
+		   on conflict (user_id, project_id) where chat_role='y2' and archived_at is null and execution_place='cloud' do nothing
 		   returning id
 		 )
 		 select id from inserted
 		 union all
 		 select id from agent_session
 		 where user_id=$2 and project_id=$3 and chat_role='y2' and archived_at is null
+		   and execution_place='cloud'
 		 limit 1`,
 		[
 			randomUUID(),
@@ -234,6 +234,81 @@ export async function ensureYSquaredChat(
 	// The Super agent row of a new project appears in every open tab.
 	if (result.rows[0]) noteSessionsChanged(userId, projectId);
 	return result.rows[0]?.id ?? null;
+}
+
+/**
+ * A computer's Y² for a project, created on first need, never twice (the
+ * partial unique index on project and device decides a race). It runs on that
+ * computer, in the given folder, on the given local model: never a cloud
+ * route, so it has no dormant "no model" state. Stands on the project's
+ * workspace row like the cloud Y². Null when the project has no workspace row
+ * or the computer is not the user's.
+ */
+export async function ensureComputerYSquaredChat(input: {
+	readonly userId: string;
+	readonly projectId: string;
+	readonly deviceId: string;
+	readonly folder: string;
+	readonly modelId: string;
+}): Promise<string | null> {
+	const welcome = [
+		{
+			kind: "agentMessage",
+			id: `welcome-${randomUUID()}`,
+			text: Y_SQUARED_WELCOME,
+			phase: "final_answer",
+		},
+	];
+	const result = await database().query<{ id: string; created: boolean }>(
+		`with inserted as (
+		   insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status,chat_role,items,
+		     execution_place,device_id,device_folder)
+		   select $1,$2,$3,w.id,'api',$4,$5,'starting','y2',$6::jsonb,'device',d.id,$7
+		   from workspace w, local_device d
+		   where w.project_id=$3 and w.user_id=$2 and d.id=$8 and d.user_id=$2 and d.revoked_at is null
+		   on conflict (user_id, project_id, device_id)
+		     where chat_role='y2' and archived_at is null and device_id is not null do nothing
+		   returning id
+		 )
+		 select id::text as id, true as created from inserted
+		 union all
+		 select id::text, false from agent_session
+		 where user_id=$2 and project_id=$3 and chat_role='y2' and archived_at is null
+		   and execution_place='device' and device_id=$8
+		 limit 1`,
+		[
+			randomUUID(),
+			input.userId,
+			input.projectId,
+			Y_SQUARED_TITLE,
+			input.modelId,
+			JSON.stringify(welcome),
+			input.folder,
+			input.deviceId,
+		],
+	);
+	const row = result.rows[0];
+	if (!row) return null;
+	// A device chat's turns are never training data (trainingEligibleAtTurnStart).
+	if (row.created) noteSessionsChanged(input.userId, input.projectId);
+	return row.id;
+}
+
+/** Whether the project has a cloud thread that has run (or queued) a turn: what makes its cloud Y² worth listing next to a computer's. */
+export async function projectHasCloudThread(
+	userId: string,
+	projectId: string,
+): Promise<boolean> {
+	const result = await database().query(
+		`select 1 from agent_session s
+		 where s.user_id=$1 and s.project_id::text=$2 and s.chat_role is null
+		   and s.parent_session_id is null and s.archived_at is null
+		   and s.execution_place='cloud'
+		   and exists(select 1 from api_turn t where t.session_id=s.id)
+		 limit 1`,
+		[userId, projectId],
+	);
+	return result.rows.length > 0;
 }
 
 /** Turns Y² on for this user's live projects that never chose (see enableNeverChosenProjects). */
@@ -255,7 +330,8 @@ export async function projectsMissingYSquared(
 		 where p.user_id=$1 and p.archived_at is null and p.y_enabled
 		   and exists(select 1 from workspace w where w.project_id=p.id and w.user_id=p.user_id)
 		   and not exists(select 1 from agent_session s
-		     where s.project_id=p.id and s.user_id=p.user_id and s.chat_role='y2' and s.archived_at is null)
+		     where s.project_id=p.id and s.user_id=p.user_id and s.chat_role='y2' and s.archived_at is null
+		       and s.execution_place='cloud')
 		 limit 50`,
 		[userId],
 	);

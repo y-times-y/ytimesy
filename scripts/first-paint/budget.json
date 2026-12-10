@@ -17,6 +17,14 @@
 			"cls": 0.0001,
 			"hydrationWarnings": 0
 		},
+		"home-sorted-desktop": {
+			"cls": 0,
+			"hydrationWarnings": 0
+		},
+		"home-sorted-phone": {
+			"cls": 0,
+			"hydrationWarnings": 0
+		},
 		"chat-rich-desktop": {
 			"cls": 0,
 			"hydrationWarnings": 0
@@ -42,6 +50,14 @@
 			"hydrationWarnings": 0
 		},
 		"signin-900x700": {
+			"cls": 0,
+			"hydrationWarnings": 0
+		},
+		"signin-desktop-desktop": {
+			"cls": 0,
+			"hydrationWarnings": 0
+		},
+		"signin-desktop-phone": {
 			"cls": 0,
 			"hydrationWarnings": 0
 		}

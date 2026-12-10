@@ -21,6 +21,7 @@ import { AGENT_TOOL_DESCRIPTION } from "#/domain/delegation-policy";
 import { fusionPairProfile } from "#/domain/fusion-pairs";
 import type { CheckerMode, LeadMode } from "#/domain/harness-variant";
 import { WorkspaceId } from "#/domain/ids";
+import { parseLocalRouteId } from "#/domain/local-route";
 import type { FailoverConnection } from "#/domain/model-failover";
 import { QUEUED_MESSAGES_PER_CHAT_LIMIT } from "#/domain/peer-inbox-injection";
 import { posixShellQuoted } from "#/domain/posix-command";
@@ -69,6 +70,15 @@ import {
 	type WriterPatch,
 } from "#/domain/subagent";
 import {
+	pickSubagentModel,
+	SUBAGENT_MODEL_TOOL_NOTE,
+	SUBAGENT_MODELS_DESCRIPTION,
+	SUBAGENT_MODELS_TOOL,
+	subagentModelFields,
+	subagentModelListText,
+	subagentModelPool,
+} from "#/domain/subagent-model-choice";
+import {
 	COULDNT_START_PREFIX,
 	couldntStartMessage,
 	hasInternalFailureText,
@@ -88,6 +98,7 @@ import {
 } from "#/domain/subagent-tree";
 import { budgetTokenWeight } from "#/domain/subagent-usage";
 import { Y_AGENT_TOOL_DESCRIPTION } from "#/domain/y-agent";
+import type { ThreadModel } from "#/domain/y-squared-models";
 import { releaseAgentTaskStart } from "../adapters/agent-capacity";
 import {
 	type AgentSessionRecord,
@@ -162,6 +173,17 @@ export type SubagentToolDeps = {
 		taskId: string,
 		options?: { readonly reasoning?: string },
 	) => Promise<unknown>;
+	/**
+	 * The models the lead may choose for a child (subagentModel=on): a cloud
+	 * lead's own routes, or, for a chat on a computer, that computer's models.
+	 * The tools filter it again by where the lead runs.
+	 */
+	readonly modelChoices: (
+		userId: string,
+		projectId: string,
+		/** The lead's model id: a `local/` route means the chat is on a computer. */
+		leadModelId: string,
+	) => Promise<readonly ThreadModel[]>;
 	/** Every route the user can use now (role models are checked against it). */
 	readonly routes: (userId: string) => Promise<readonly FailoverConnection[]>;
 	readonly markFailed: (sessionId: string) => Promise<unknown>;
@@ -225,6 +247,14 @@ export const subagentToolDefaultDeps: SubagentToolDeps = {
 		return result.success;
 	},
 	routes: (userId) => failoverConnections(userId),
+	modelChoices: async (userId, projectId) =>
+		// A cloud lead's routes; a computer's chat gets its own list from the
+		// device's turn ports.
+		(
+			await (
+				await import("./y-squared-models")
+			).ySquaredThreadModels(userId, projectId)
+		).models,
 	markFailed: (sessionId) => saveAgentTaskState(sessionId, "failed"),
 	releaseStart: (...args) => releaseAgentTaskStart(...args),
 	logStartFailure: (event) => logSubagentStartFailure(event),
@@ -274,6 +304,8 @@ export type SubagentToolContext = {
 	readonly waitDeadlineAt?: number;
 	/** A model per role (harness variant roleModels); children inherit the parent's model otherwise. */
 	readonly roleModels?: RoleModels;
+	/** Harness variant subagentModel=on: `agent` takes model and reasoning, and `agent_models` lists the choices. */
+	readonly modelChoice?: boolean;
 	/** Harness variant lead: fusion makes the root's first writer a persistent sidekick. */
 	readonly lead?: LeadMode;
 	/** Harness variant y=on: the root is Y, and its writers' patches are applied for it (src/domain/y-agent.ts). */
@@ -427,20 +459,33 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 	const requestKey = () =>
 		latestUserRequestId(sessionItemsFromUnknown(parent.items));
 	const isY = !!context.y && !parent.parentSessionId && !isLead;
+	// The lead's choice of a child's model (harness variant subagentModel=on).
+	// Off: the tool's text and schema are exactly what they were.
+	const choosesModel = !!context.modelChoice && !isY;
+	const agentDescription = isY
+		? Y_AGENT_TOOL_DESCRIPTION
+		: isLead
+			? "Start a subagent. It sees only your brief (never this conversation), works within its own budget and reports back as a message. Your writer persists for this chat and works directly in your checkout: while it works your edits and commands are refused, its report wakes you, and you review its changes in place with git diff. Readers share your VM read-only and run in the background. Returns its id and budget."
+			: AGENT_TOOL_DESCRIPTION;
+	const agentSchema = isLead
+		? agentInput.extend({
+				role: z.enum(SUBAGENT_ROLES).describe(LEAD_ROLE_TEXT),
+				explore: exploreField,
+			})
+		: agentInput;
 	const agent = tool({
-		description: isY
-			? Y_AGENT_TOOL_DESCRIPTION
-			: isLead
-				? "Start a subagent. It sees only your brief (never this conversation), works within its own budget and reports back as a message. Your writer persists for this chat and works directly in your checkout: while it works your edits and commands are refused, its report wakes you, and you review its changes in place with git diff. Readers share your VM read-only and run in the background. Returns its id and budget."
-				: AGENT_TOOL_DESCRIPTION,
-		inputSchema: isLead
-			? agentInput.extend({
-					role: z.enum(SUBAGENT_ROLES).describe(LEAD_ROLE_TEXT),
-					explore: exploreField,
-				})
-			: agentInput,
+		description: choosesModel
+			? `${agentDescription}${SUBAGENT_MODEL_TOOL_NOTE}`
+			: agentDescription,
+		inputSchema: choosesModel
+			? agentSchema.extend(subagentModelFields)
+			: agentSchema,
 		execute: async (
-			input: z.infer<typeof agentInput> & { explore?: boolean },
+			input: z.infer<typeof agentInput> & {
+				explore?: boolean;
+				model?: string;
+				reasoning?: string;
+			},
 		) => {
 			const role: SubagentRole = input.role;
 			// Before any await: a write in the same batch must already see the round.
@@ -461,6 +506,13 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				);
 			if (input.explore && !(isLead && role === "writer"))
 				throw new Error("explore applies only to your writer.");
+			const chosen = choosesModel
+				? await chooseChildModel(context, deps, role, {
+						model: input.model,
+						reasoning: input.reasoning,
+						persistent: isLead && role === "writer",
+					})
+				: undefined;
 			// Lead mode fusion: the root's writer is its one persistent sidekick.
 			const sidekick = isLead && role === "writer";
 			let handoff = (brief: string) => brief;
@@ -539,6 +591,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				{
 					role,
 					modelRole: role,
+					...(chosen ? { choice: chosen } : {}),
 					...(role === "checker" && context.checkerMode === "pair"
 						? { pair: "judge" as const }
 						: {}),
@@ -572,6 +625,13 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				model: model.label,
 				budget: publicBudget(budget, model.listedModelId),
 				...(notice ? { modelNotice: notice } : {}),
+				// Starting is not finishing: until its report arrives the work is not done.
+				...(!budget.sidekick && !input.wait
+					? {
+							status:
+								"running: not finished. Its report arrives as a message that wakes you; until then say what you started, never that the work is done.",
+						}
+					: {}),
 				...(budget.sidekick
 					? {
 							sidekick: `Your persistent writer for this chat: up to ${budget.sidekick.maxRounds} rounds per user request, steps and minutes per round. It works in your checkout; while it works your edits and commands are refused, so tell the user where things stand and end your turn. Its report wakes you; review its changes in place. Then send feedback or the next brief with ${AGENT_SEND_TOOL} (also on the user's later messages); it keeps its context.`,
@@ -747,7 +807,84 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 		},
 	});
 
-	return { [AGENT_TOOL]: agent, [AGENT_SEND_TOOL]: agentSend };
+	return {
+		[AGENT_TOOL]: agent,
+		[AGENT_SEND_TOOL]: agentSend,
+		...(choosesModel
+			? {
+					[SUBAGENT_MODELS_TOOL]: tool({
+						description: SUBAGENT_MODELS_DESCRIPTION,
+						inputSchema: z.object({}),
+						execute: async () =>
+							subagentModelListText(
+								await modelPool(context, deps),
+								isOnComputer(parent),
+							),
+					}),
+				}
+			: {}),
+	};
+}
+
+/** A chat on a computer runs a `local/` model: its helpers stay on that computer. */
+function isOnComputer(parent: Pick<AgentSessionRecord, "listedModelId">) {
+	return !!parent.listedModelId && !!parseLocalRouteId(parent.listedModelId);
+}
+
+/**
+ * What a lead may choose from: the deps' list, filtered by where the lead
+ * runs (a computer's chat only that computer's models, a cloud chat never one
+ * of them). A list that cannot be read refuses the choice; it never widens it.
+ */
+async function modelPool(context: SubagentToolContext, deps: SubagentToolDeps) {
+	const { parent } = context;
+	const leadModelId = parent.listedModelId ?? "";
+	let models: readonly ThreadModel[];
+	try {
+		models = await deps.modelChoices(
+			parent.userId,
+			parent.projectId,
+			leadModelId,
+		);
+	} catch {
+		models = [];
+	}
+	return subagentModelPool(models, leadModelId);
+}
+
+/**
+ * The lead's explicit model and reasoning for one child; undefined when it
+ * passed neither (roleModels or the parent's model applies as before). Checked
+ * before anything starts: a refusal is a one-line tool error.
+ */
+async function chooseChildModel(
+	context: SubagentToolContext,
+	deps: SubagentToolDeps,
+	role: SubagentRole,
+	input: {
+		readonly model?: string;
+		readonly reasoning?: string;
+		readonly persistent: boolean;
+	},
+): Promise<{ model: ResolvedChildModel; notice?: string } | undefined> {
+	if (input.model === undefined && input.reasoning === undefined)
+		return undefined;
+	if (input.model === undefined)
+		throw new Error("Pass model with reasoning (see agent_models).");
+	if (role === "checker")
+		throw new Error("A checker's model is the harness's choice.");
+	if (input.persistent)
+		throw new Error("Your persistent writer keeps its own model.");
+	const picked = pickSubagentModel({
+		request: input.model,
+		...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
+		pool: await modelPool(context, deps),
+		...(context.parentReasoning
+			? { parentEffort: context.parentReasoning }
+			: {}),
+	});
+	if (!picked.ok) throw new Error(picked.error);
+	return { model: picked.model, notice: picked.notice };
 }
 
 const workerBrief = z
@@ -1181,6 +1318,8 @@ async function spawnSubagent(
 		readonly role: SubagentRole;
 		/** Which roleModels entry applies (the judge is a reviewer with its own entry). */
 		readonly modelRole: ModelRole;
+		/** The lead's explicit model (subagentModel=on): overrides roleModels for this child only. */
+		readonly choice?: { model: ResolvedChildModel; notice?: string };
 		readonly title: string;
 		readonly brief: (tree: LoadedTree) => Promise<string>;
 		readonly cap?: Partial<SubagentBudget>;
@@ -1207,12 +1346,9 @@ async function spawnSubagent(
 		throw new Error("Your session has no model for a subagent to inherit.");
 	// A child is new work: no session, fork or turn starts past the limit.
 	await deps.usageWindowsOpen(parent.userId);
-	const { model, notice } = await childModel(
-		context,
-		deps,
-		input.modelRole,
-		parent.listedModelId,
-	);
+	const { model, notice } =
+		input.choice ??
+		(await childModel(context, deps, input.modelRole, parent.listedModelId));
 	const tree = await loadTreeFor(deps, parent);
 	const own = tree.nodes.find((node) => node.id === parent.id);
 	const parentRemaining = own ? subagentNodeRemaining(own) : builderRemaining();

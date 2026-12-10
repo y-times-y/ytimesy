@@ -2,16 +2,20 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { referralLink } from "#/domain/referral";
+import { UserActionRateLimited } from "#/domain/user-action-rate";
 import {
 	dismissReferralPrompt,
 	recordReferralPromptShown,
 	referralCounts,
 	referralSummary,
 	setReferralEnabled,
+	spendMyReferralReset,
 } from "#/server/adapters/referral";
+import { consumeUserAction } from "#/server/adapters/user-action-rate";
 import { readSession, requireUser } from "#/server/auth/auth";
 import { requireInfrastructureAdmin } from "#/server/auth/infrastructure-admin";
 import { serverConfig } from "#/server/config";
+import { requireSameOrigin } from "#/server/http";
 
 async function requireAdmin() {
 	const session = await readSession(getRequest().headers);
@@ -66,4 +70,21 @@ export const setReferralEnabledFn = createServerFn({ method: "POST" })
 		await requireAdmin();
 		await setReferralEnabled(data.enabled);
 		return referralCounts();
+	});
+
+/** "Use reset now": the person's own click spends one banked reset while a window is full. */
+export const spendReferralResetFn = createServerFn({ method: "POST" })
+	// An empty object, so the call has the JSON body requireSameOrigin needs.
+	.validator((data: unknown) => z.object({}).strict().parse(data))
+	.handler(async () => {
+		requireSameOrigin(getRequest());
+		const user = await requireUser(getRequest().headers);
+		try {
+			await consumeUserAction(user.id, "referral-reset");
+		} catch (error) {
+			if (error instanceof UserActionRateLimited)
+				throw new Error(error.message);
+			throw error;
+		}
+		return spendMyReferralReset(user.id);
 	});

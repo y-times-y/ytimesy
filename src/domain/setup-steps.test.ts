@@ -67,4 +67,65 @@ describe("setupProgress", () => {
 		});
 		expect(p.complete).toBe(false);
 	});
+
+	describe("the sessions step on the desktop app", () => {
+		const ready = { githubConnected: true, modelReady: true };
+		const base = { state: ready, repositoryCount: 1, sessionsSkipped: false };
+		it("comes first when sessions were found, before GitHub and a model", () => {
+			const p = setupProgress({
+				state: { githubConnected: false, modelReady: false },
+				repositoryCount: null,
+				sessionsSkipped: false,
+				sessionsOffered: true,
+			});
+			expect(p.current).toBe("sessions");
+			expect(p.steps.map((s) => s.status)).toEqual(["todo", "todo", "current"]);
+			const after = setupProgress({
+				state: { githubConnected: false, modelReady: false },
+				repositoryCount: null,
+				sessionsSkipped: true,
+				sessionsOffered: true,
+			});
+			expect(after.current).toBe("github");
+		});
+		it("is not offered unless sessions were found: setup completes as before", () => {
+			const p = setupProgress(base);
+			expect(p.complete).toBe(true);
+		});
+		it("keeps the card open on that step while sessions are offered", () => {
+			const p = setupProgress({ ...base, sessionsOffered: true });
+			expect(p.current).toBe("sessions");
+			expect(p.complete).toBe(false);
+			expect(p.settled).toBe(2);
+			expect(p.total).toBe(2);
+		});
+		it("is settled by skipping", () => {
+			const p = setupProgress({
+				...base,
+				sessionsOffered: true,
+				sessionsSkipped: true,
+			});
+			expect(p.complete).toBe(true);
+			expect(p.steps[2]?.status).toBe("skipped");
+		});
+		it("is done once a session was imported", () => {
+			const p = setupProgress({
+				...base,
+				sessionsOffered: true,
+				sessionsImported: true,
+			});
+			expect(p.complete).toBe(true);
+			expect(p.steps[2]).toMatchObject({ status: "done", optional: true });
+		});
+		it("keeps GitHub and a model required: not complete until they are done", () => {
+			const p = setupProgress({
+				state: { githubConnected: false, modelReady: true },
+				repositoryCount: null,
+				sessionsSkipped: false,
+				sessionsOffered: true,
+			});
+			expect(p.current).toBe("sessions");
+			expect(p.complete).toBe(false);
+		});
+	});
 });

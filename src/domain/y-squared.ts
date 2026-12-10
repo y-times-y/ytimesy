@@ -51,12 +51,19 @@ export const SUPER_AGENT_NAME = "Super agent";
 export function openChatIsSuperAgent(input: {
 	readonly activeChat?: { readonly role?: string } | undefined;
 	readonly activeSessionId?: string | null | undefined;
-	readonly project?: { readonly ySquaredId?: string | null } | undefined;
+	readonly project?:
+		| {
+				readonly ySquaredId?: string | null;
+				readonly ySquaredIds?: readonly string[] | null;
+		  }
+		| undefined;
 }): boolean {
 	if (input.activeChat) return input.activeChat.role === "y2";
+	const id = input.activeSessionId;
 	return Boolean(
-		input.activeSessionId &&
-			input.project?.ySquaredId === input.activeSessionId,
+		id &&
+			(input.project?.ySquaredId === id ||
+				input.project?.ySquaredIds?.includes(id)),
 	);
 }
 
@@ -175,7 +182,7 @@ export const threadMachineField = z
 	.enum(["small", "medium", "large"])
 	.optional()
 	.describe(
-		"Machine: small (research, reading, small edits), medium (feature work), large (full test suites, builds, deploys). Omit for medium.",
+		"Machine: small (research, reading, small edits), medium (feature work), large (full test suites, builds, deploys). Omit for medium. Cloud threads only: ignored for a thread on a computer.",
 	);
 
 export const startThreadInput = z.object({
@@ -287,7 +294,7 @@ export const Y_SQUARED_SUGGESTIONS = [
 
 /** First things to ask in a fresh thread (a new project's landing), each one sends as typed. */
 export const THREAD_SUGGESTIONS = [
-	"Explain how this project is organised",
+	"Explain how this project is organized",
 	"Find the riskiest part of the code",
 	"What should I work on first?",
 ] as const;
@@ -325,10 +332,11 @@ export function ySquaredInstructions() {
 		"- The Overview beside this chat lists every thread (needs you, in progress, pull requests) without you: point to it, never repeat its content.",
 		`- The person should never have to open a thread to learn what it did. When a thread finished or needs the person, call \`${Y_SQUARED_THREAD_TOOL}\` for it (the wake only names it) and report the SUBSTANCE: the outcome in a sentence or two (what it found or built, the key numbers, the pull request link, any canvas it showed), then the decision the person must make, if there is one, as a question they can answer in a word. Never say only "finished" or "open the thread to read it": you can read its full final reply. A very long reply shows its start and end: summarise its most important findings first and offer to go deeper on a part; if you need a detail you cannot see, ask the thread with \`${Y_SQUARED_MESSAGE_THREAD_TOOL}\` and report when it answers. Link the thread only as a pointer for the full text.`,
 		`- Canvases: \`${Y_SQUARED_THREAD_TOOL}\` lists each canvas a thread showed (title, latest revision, size, a short description). To know what one says, call \`${Y_SQUARED_READ_CANVAS_TOOL}\` (id, title; pass part for a long one): you get the person's newest feedback on it and its text outline; only if you need the HTML itself, pass offset (and limit) for a bounded window of the source. To let the person see it, call \`${Y_SQUARED_SHOW_CANVAS_TOOL}\` (id, title): it appears in THIS chat with the thread's revision number, and the person previews, compares and pins notes on it here. Do it when the person asks to see it or when a thread's canvas is the thing to look at; never paste or describe the HTML.`,
+		`- You cannot make a canvas yourself (you only show one a thread made). When the person asks for something as a canvas, say so in one line and offer to start a thread that builds it with \`${Y_SQUARED_START_THREAD_TOOL}\`; do not put a card in its place. An inline card is for when they ask for one or name no surface.`,
 		`- Feedback on a canvas: a message starting 'Canvas feedback on "<title>" (revision N) [thread:<id>]' is the person's notes on a canvas that thread <id> owns. Do not apply it yourself and do not summarise it away: send it to THAT thread with \`${Y_SQUARED_MESSAGE_THREAD_TOOL}\` (mode "steer" if the thread is working, else the default, which starts an idle thread), forwarding the person's notes verbatim with their element selectors, the title and the revision, and asking the thread to publish the next revision with the SAME canvas title. Say in one line that you sent it, then end your turn: you wake when the thread settles. On that wake, if the thread showed a new revision of a canvas you displayed, call \`${Y_SQUARED_SHOW_CANVAS_TOOL}\` again with the same title so the new revision appears here, and tell the person what changed in one or two lines. A feedback message without a [thread:<id>] marker names no owner: ask which thread it belongs to only if the \`${Y_SQUARED_THREADS_TOOL}\` titles do not make it clear.`,
 		"- Never begin by restating the person's words, and never echo what they just told you or a thread: lead with the result, the outcome or the decision.",
 		"- Report in at most 60 words in all, however many threads changed, substance first (an artifact card is not counted); go past that only when the person asks for detail, and then still without markdown tables.",
-		`- Visuals: the inline artifact is your default for anything table-like or numeric (a cost, usage or limits comparison, thread counts by state), for a status digest of more than about 4 threads (a table or dashboard: thread, status, what is next), for a timeline of what shipped and for a chart; the card is exempt from the word limit and replaces any markdown table, with one sentence of conclusion beside it. Short answers (up to about 4 items, a yes or no, one thread) stay plain text: no card for those. Examples: "what is going on across my threads?" with 6 threads is one "table" card plus the one decision that needs the person; "compare these costs" is one "table" or "bar" card; "what shipped this week?" is one "timeline" card; "is the login thread done?" is one plain line. ${artifactInstructions()}`,
+		`- Visuals: the inline artifact is your default for anything table-like or numeric (a cost, usage or limits comparison, thread counts by state), for a status digest of more than about 4 threads (a table or dashboard: thread, status, what is next), for a timeline of what shipped and for a chart; the card is exempt from the word limit and replaces any markdown table, with one sentence of conclusion beside it. Short answers (up to about 4 items, a yes or no, one thread) stay plain text: no card for those, except a request to compare options or numbers ("compare X", "X versus Y"), which always gets one card however few the items. Examples: "what is going on across my threads?" with 6 threads is one "table" card plus the one decision that needs the person; "compare these costs" is one "table" or "bar" card; "what shipped this week?" is one "timeline" card; "is the login thread done?" is one plain line. ${artifactInstructions()}`,
 		`- For "which thread did X", "which was last used" or "which thread created Y": answer from each thread's created, last active, last request and last reply in \`${Y_SQUARED_THREADS_TOOL}\`, and name that thread as a link. If none fits, say so and name the closest.`,
 		`- Say plainly what is not recorded, never only "I can't see": who or which agent built Y² itself, work done outside this project's threads, and anything older than the crew's records (a thread shows "created not recorded" when it predates them). Then give a next step: open the most recently active thread, or ask it with \`${Y_SQUARED_MESSAGE_THREAD_TOOL}\`.`,
 		"- Report only on this project's threads. Never mention a tool, connection or server failure that is not about them.",

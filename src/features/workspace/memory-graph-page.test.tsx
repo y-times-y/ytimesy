@@ -12,6 +12,8 @@ vi.mock("./memory.fn", () => ({
 	readMemoryHistoryFn: async () => [],
 	clearMemoryFn: async () => undefined,
 	editMemoryFn: async () => ({ ok: true }),
+	readMemoryModeFn: async () => ({ available: true, mode: "spec" }),
+	saveMemoryModeFn: async () => undefined,
 }));
 
 const { MemoryGraphPage, MemoryBlocksKey } = await import(

@@ -15,13 +15,21 @@ import {
 	isClaudeCodeRevision,
 } from "#/domain/claude-code-route";
 import { CLAUDE_TURN_LEASE_SECONDS } from "#/domain/claude-parked-turn";
+import { DEVICE_CONTENT_HOME_REFUSAL } from "#/domain/content-home";
 import { CONVERSATION_FORK_REQUEST_ID } from "#/domain/conversation-fork";
 import { jsonbText } from "#/domain/jsonb";
+import { isLocalRevision } from "#/domain/local-route";
 import {
 	type TurnFailover,
 	type TurnFailoverColumn,
 	turnFailover,
 } from "#/domain/model-failover";
+import {
+	FORK_ORIGIN_REQUEST_ID,
+	isExistingChatOnDevice,
+	REMOTE_STARTS_REFUSAL,
+	remoteStartAllowed,
+} from "#/domain/remote-starts";
 import { continuedTurnHistory, sameTransport } from "#/domain/runtime-handoff";
 import type { SessionItem } from "#/domain/session-item";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
@@ -31,7 +39,9 @@ import {
 	boxTurnUsers,
 	chooseTurnExecutor,
 	configuredTurnExecutor,
+	HELPER_OF_LOCAL_CHAT_REFUSAL,
 	historyFitsBox,
+	localTurnExecutor,
 	localTurnsEnabled,
 	type TurnExecutor,
 } from "#/domain/turn-executor";
@@ -51,6 +61,7 @@ import { startAfterResponse } from "./after-response";
 import { modelConcurrencyLimits } from "./agent-capacity";
 import { TURN_DEADLINE_REQUEST_ID } from "./attempt-loop-store";
 import { dispatchBackgroundJob } from "./background-job-dispatch";
+import { callerDeviceId, inQueuedDelivery } from "./caller-device";
 import { wakeConversationProgress } from "./conversation-progress-wake";
 import {
 	recordConversationPoint,
@@ -60,6 +71,8 @@ import {
 } from "./conversation-recovery";
 import { database } from "./database";
 import { harnessVariantForUser } from "./dev-eval-users";
+import { notifyDeviceHub } from "./device-hub-notify";
+import { currentDeviceStart } from "./device-start-scope";
 import {
 	CONNECT_RETRY_DELAYS_MS,
 	isConnectFailure,
@@ -109,6 +122,12 @@ export type ApiTurn = {
 	queued_at_ms?: number | null;
 	/** How many times a box lost this turn and another took it over. */
 	run_attempts?: number;
+	/** Where it runs (read with `select *`); `device` is a local chat's turn. */
+	executor?: string;
+	/** A local chat's device (docs/local-execution.md). */
+	device_id?: string | null;
+	/** `device`: the chat's content lives on its computer; the server holds no items or messages for it (local-first phase 3). */
+	content_home?: "account" | "device";
 	/**
 	 * A box claim's size of the history it did not read (messages plus items as
 	 * JSON text, counted in the database): the row's content stays in Postgres.
@@ -236,6 +255,27 @@ async function deleteDeliveredQueuedMessages(
 		);
 }
 
+/**
+ * Whether a queued turn's row names only its own first item (`items->>'from'`)
+ * and the chat holds the items: an object's turns, a box's and a computer's
+ * (it reads its history through the same edge route, which refuses a row that
+ * holds the whole transcript). Only the development in-process run keeps the
+ * whole array.
+ */
+export function turnKeepsOwnItems(
+	executor: string,
+	runsLocally: boolean,
+	configuredExecutor: string | undefined,
+) {
+	return (
+		executor === "durable-object" ||
+		executor === "device" ||
+		(executor === "node" &&
+			!runsLocally &&
+			configuredExecutor === "durable-object")
+	);
+}
+
 export async function enqueueApiTurn(input: {
 	sessionId: string;
 	userId: string;
@@ -293,13 +333,16 @@ export async function enqueueApiTurn(input: {
 		process.env.YTIMESY_MODEL_EXECUTION_TARGET,
 	);
 	const boxUsers = boxTurnUsers(process.env.YTIMESY_BOX_TURN_USERS);
+	// A local chat's turn runs on the user's own computer, with the model
+	// login there (docs/local-execution.md): never in a box or an object.
+	const local = isLocalRevision(input.revision);
 	// Codex and Grok subscription turns run on a box too (the edge holds
 	// their tokens, docs/turn-runner-boxes.md "Subscription routes"), and so
 	// does every Claude Code turn, helpers and side chats included
 	// (docs/turn-runner-boxes.md "Claude Code on a box"): a turn of any kind
 	// is eligible unless boxTurnBlock says otherwise below.
 	const claudeCode = isClaudeCodeRevision(input.revision);
-	let eligibleForBox = true;
+	let eligibleForBox = !local;
 	// Only read when the user may use boxes at all (flag off: no extra query,
 	// the Durable Object path is exactly as before). A routing read that fails
 	// keeps the turn in its object.
@@ -354,6 +397,8 @@ export async function enqueueApiTurn(input: {
 	let turnId: string | undefined;
 	let started: TurnAnalyticsSession | undefined;
 	let executor: TurnExecutor = chosenExecutor;
+	/** The device a local chat's turn is queued for. */
+	let deviceId: string | null = null;
 	// Development only: a Y² turn runs in this process (local-turn.ts).
 	let runsLocally = false;
 	// A connection that could not be had, or dropped, is tried again (250 ms,
@@ -370,8 +415,10 @@ export async function enqueueApiTurn(input: {
 			began = true;
 			const subscription = subscriptionTurnSettings(input.revision);
 			const claudeCode = isClaudeCodeRevision(input.revision);
-			if ((subscription || claudeCode) && input.connectionId !== null)
+			if ((subscription || claudeCode || local) && input.connectionId !== null)
 				throw new Error("Subscription turns cannot use an API connection.");
+			// Read with the gate below, so a send makes no extra round trip.
+			const ownLogin = subscription || claudeCode || local;
 			// One statement: the connection (or Codex sign-in) is share-locked,
 			// the chat row locked for update, and a turn this send already queued
 			// looked up, instead of three round trips.
@@ -385,21 +432,33 @@ export async function enqueueApiTurn(input: {
 				project_id: string | null;
 				existing: boolean;
 				y_squared: boolean;
+				execution_place: "cloud" | "device" | null;
+				device_id: string | null;
+				content_home: "account" | "device" | null;
+				chat_role: string | null;
+				parent_on_device: boolean;
+				forked_here: boolean;
 			}>(
 				`with connection as (${
 					subscription
 						? "select 1 from agent_account where user_id=$2 and provider='codex' and status='connected' and encrypted_codex_auth is not null for share"
 						: claudeCode
 							? "select 1 from claude_subscription where user_id=$2 and status in ('connected','limited') for share"
-							: "select 1 from model_connection where id=$4 and user_id=$2 and revision=$5 for share"
+							: local
+								? // The login is on the user's computer; the device is checked below.
+									"select 1"
+								: "select 1 from model_connection where id=$4 and user_id=$2 and revision=$5 for share"
 				}),
-			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at from agent_session where id=$1 and user_id=$2 for update)
+			 chat as (select id,turn_status,parent_session_id,task_state,task_access,project_id,chat_role,archived_at,execution_place,device_id,content_home from agent_session where id=$1 and user_id=$2 for update)
 			 select exists(select 1 from connection) as connected,chat.id is not null as found,
+			 chat.execution_place,chat.device_id,chat.content_home,chat.chat_role,
+			 exists(select 1 from agent_session pp where pp.id=chat.parent_session_id and pp.user_id=$2 and pp.execution_place='device') as parent_on_device,
+			 exists(select 1 from agent_task_command_receipt fo where fo.parent_session_id=chat.id and fo.request_id='${FORK_ORIGIN_REQUEST_ID}') as forked_here,
 			 chat.turn_status,chat.parent_session_id,chat.task_state,chat.task_access,chat.project_id,
 			 (chat.chat_role='y2' and chat.archived_at is null and exists(select 1 from project p where p.id=chat.project_id and p.user_id=$2 and p.y_enabled)) as y_squared,
 			 ($3::text is not null and exists(select 1 from api_turn t where t.session_id=$1 and t.user_id=$2 and t.idempotency_key=$3::text)) as existing
 			 from (select 1) one left join chat on true`,
-				subscription || claudeCode
+				ownLogin
 					? [input.sessionId, input.userId, input.idempotencyKey ?? null]
 					: [
 							input.sessionId,
@@ -419,6 +478,58 @@ export async function enqueueApiTurn(input: {
 				await client.query("commit");
 				client.release();
 				return;
+			}
+			// A chat whose content stays on its computer (local-first phase 3) takes no
+			// message through here: this path stores the message and the turn's
+			// history on the server. Its computer starts its own turns.
+			if (checked.found && checked.content_home === "device")
+				throw new Error(DEVICE_CONTENT_HOME_REFUSAL);
+			// A local chat runs only on its computer, and only local models run there.
+			if (checked.found) {
+				// A helper or side chat of a chat on a computer never runs in the
+				// cloud: its brief and its reads are that chat's own content.
+				if (checked.parent_on_device && checked.execution_place !== "device")
+					throw new Error(HELPER_OF_LOCAL_CHAT_REFUSAL);
+				const onComputer = localTurnExecutor({
+					local,
+					place: {
+						executionPlace: checked.execution_place,
+						deviceId: checked.device_id,
+					},
+				});
+				if (onComputer) {
+					executor = onComputer.executor;
+					deviceId = onComputer.deviceId;
+					// "Let my other devices start chats here" (remote-starts.ts):
+					// refused here, with the chat row locked, before any turn exists.
+					const facts = {
+						deviceId: onComputer.deviceId,
+						callerDeviceId: await callerDeviceId(input.userId),
+						queuedDelivery: inQueuedDelivery(),
+						// A follow-up into a chat that already lives on this computer
+						// (the locked row): only NEW chats need the setting.
+						existingChat: isExistingChatOnDevice(
+							{
+								found: Boolean(checked.found),
+								executionPlace: checked.execution_place,
+								chatDeviceId: checked.device_id,
+								chatRole: checked.chat_role,
+								parentSessionId: checked.parent_session_id,
+								forkedHere: checked.forked_here,
+							},
+							onComputer.deviceId,
+						),
+					};
+					// The setting is read only when the other facts do not allow it.
+					if (!remoteStartAllowed({ ...facts, remoteStarts: false })) {
+						const target = await client.query<{ remote_starts: boolean }>(
+							"select remote_starts from local_device where id=$1 and user_id=$2 and revoked_at is null",
+							[onComputer.deviceId, input.userId],
+						);
+						if (target.rows[0] && !target.rows[0].remote_starts)
+							throw new Error(REMOTE_STARTS_REFUSAL);
+					}
+				}
 			}
 			// Y² has no machine: its Claude Code turns need a Claude runner box.
 			// Refuse before any turn row exists (the send paths check first; this
@@ -465,8 +576,11 @@ export async function enqueueApiTurn(input: {
 				messagesUnknown: Boolean(input.base),
 			});
 			// Development only: Y² (no machine) runs in this process (local-turn.ts).
+			// A Y² placed on a computer is never taken into this process: its turn
+			// stays queued for that computer.
 			if (
 				localTurnsEnabled() &&
+				executor !== "device" &&
 				checked.project_id &&
 				(await isActiveYSquaredChat(input.userId, checked.project_id, {
 					id: input.sessionId,
@@ -476,16 +590,32 @@ export async function enqueueApiTurn(input: {
 				executor = "node";
 				runsLocally = true;
 			}
-			turnId = randomUUID();
+			// The last gate: a local model's turn is never queued for an object,
+			// a box or this process, whatever chose them above.
+			if (local && executor !== "device")
+				throw new Error(
+					"Models on your computer run only in chats on that computer.",
+				);
+			// A computer's own send names its turn (device-start-scope.ts): that
+			// turn is created already running under the computer's lease.
+			const deviceStart = currentDeviceStart();
+			if (deviceStart && executor !== "device")
+				throw new Error("A computer can start only its own chat's turn.");
+			turnId = deviceStart?.turnId ?? randomUUID();
 			started = {
 				userId: input.userId,
 				harness: subscription ? "codex" : "api",
 				parentSessionId: checked.parent_session_id ?? null,
 				taskAccess: checked.task_access ?? null,
+				executor,
 			};
 			// The turn and the chat's running state in one statement.
 			const append = input.appendItems !== undefined;
-			const written = append ? (input.appendItems ?? []) : input.items;
+			const written = withComputerStart(
+				append ? (input.appendItems ?? []) : input.items,
+				deviceStart?.startedAt,
+				input.idempotencyKey,
+			);
 			// Appending: the stored transcript plus this send's items (the row is
 			// locked above); a turn row keeping whole items gets the same.
 			const whole = append
@@ -497,8 +627,8 @@ export async function enqueueApiTurn(input: {
 				? "(select api_turn_effective_messages(b) from api_turn b where b.id=$16::uuid)||$7::jsonb"
 				: "$7";
 			await client.query(
-				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count)
-			 values($1,$2,$3,$4,$5,$6,'queued',${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int))
+				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,heartbeat_at,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count,device_id)
+			 values($1,$2,$3,$4,$5,$6,case when $20::uuid is null then 'queued' else 'running' end,$20::uuid,case when $20::uuid is null then null else now() end,${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
 			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
@@ -519,15 +649,14 @@ export async function enqueueApiTurn(input: {
 					// the turn's first item and the chat holds the items, so a box is
 					// sent and sends back only the turn's own (readBoxTurnHistory).
 					// Only the development in-process run claims the whole array.
-					executor === "durable-object" ||
-					(executor === "node" &&
-						!runsLocally &&
-						configuredExecutor === "durable-object")
+					turnKeepsOwnItems(executor, runsLocally, configuredExecutor)
 						? newTurnItemsColumn(written)
 						: null,
 					input.base?.turnId ?? null,
 					input.base?.version ?? null,
 					input.base?.count ?? null,
+					deviceId,
+					deviceStart?.leaseId ?? null,
 				],
 			);
 			// The send's message is a row after the chat's last item: nothing of the
@@ -559,6 +688,7 @@ export async function enqueueApiTurn(input: {
 			turnId = undefined;
 			started = undefined;
 			executor = chosenExecutor;
+			deviceId = null;
 			runsLocally = false;
 			await new Promise((resolve) =>
 				setTimeout(resolve, CONNECT_RETRY_DELAYS_MS[attempt - 1]),
@@ -566,6 +696,14 @@ export async function enqueueApiTurn(input: {
 		}
 	}
 	if (turnId && started) void captureTurnStarted(started, turnId, new Date());
+	// A turn queued for a computer: tell its standing connection to claim
+	// (device-hub-notify.ts). No database read; a missed push is covered by the
+	// computer's claim at its next connect and by its fallback poll.
+	if (turnId && executor === "device" && deviceId) {
+		const device = deviceId;
+		const push = () => notifyDeviceHub(device, "turn").then(() => undefined);
+		if (!startAfterResponse(push)) void push();
+	}
 
 	if (turnId && executor === "node" && runsLocally) {
 		const { runQueuedLocalTurn } = await import("../jobs/local-turn");
@@ -617,6 +755,23 @@ export async function enqueueApiTurn(input: {
 		// A failed relay keeps its durable receipt for the step to deliver.
 		startAfterResponse(() => relayConversationDeliveriesOnce(input.sessionId));
 	}
+}
+
+/**
+ * A computer's own send keeps the start time the computer stamped on the
+ * message (the computer owns its stamps), so both copies hold one value.
+ */
+function withComputerStart(
+	items: readonly SessionItem[],
+	startedAt: number | undefined,
+	messageId: string | undefined,
+): readonly SessionItem[] {
+	if (startedAt === undefined || !messageId) return items;
+	return items.map((item) =>
+		item.kind === "userMessage" && item.id === messageId && item.timing
+			? { ...item, timing: { ...item.timing, startedAt } }
+			: item,
+	);
 }
 
 /** The history changed between planning a send on it and queueing the send. */
@@ -800,7 +955,8 @@ export async function previousTurnMessages(
  * it returns identities only rather than the whole conversation.
  */
 const CLAIM_IDENTITY_COLUMNS =
-	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,'[]'::jsonb as messages,'[]'::jsonb as items";
+	// executor and device_id: a computer's port calls (devicePlacement) check them.
+	"id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,executor,device_id,content_home,'[]'::jsonb as messages,'[]'::jsonb as items";
 
 /**
  * What a turn runner box's claim returns: the turn's identity and its history
@@ -815,7 +971,7 @@ const CLAIM_IDENTITY_COLUMNS =
  * turn's first item and `items_whole` marks a row that still holds the whole
  * transcript as an array (the claim hands that one to the chat's object).
  */
-const BOX_CLAIM_COLUMNS = `id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,'[]'::jsonb as messages,'[]'::jsonb as items,items->>'from' as items_from,jsonb_typeof(items)='array' as items_whole,
+const BOX_CLAIM_COLUMNS = `id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,settings,failover,run_attempts,updated_at,content_home,'[]'::jsonb as messages,'[]'::jsonb as items,items->>'from' as items_from,jsonb_typeof(items)='array' as items_whole,
  case when starts_with(connection_revision,'${CLAUDE_CODE_REVISION_PREFIX}') then 0 else octet_length(api_turn_effective_messages(api_turn)::text) end as history_bytes,(extract(epoch from now()-created_at)*1000)::int as queue_wait_ms`;
 
 export async function claimApiTurn(
@@ -1367,7 +1523,7 @@ export async function finalizeApiTurn(
 	>(
 		`with ${sql ? `${sql.diff},` : ""}saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,items=${write.apiTurn},${sql ? `${sql.set},` : ""}
 		 base_turn_id=case when $5::jsonb is null then base_turn_id end,updated_at=now()
-		 where id=$1 and lease_id=$2 and state='running' ${sql?.guard ?? ""} and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at)${
+		 where id=$1 and lease_id=$2 and state='running' ${sql?.guard ?? ""} and ${apiTurnLeaseFreshSql()} returning id,session_id,state,created_at,updated_at,executor)${
 				sql ? `,\n\t\t ${sql.rows}` : ""
 }${from !== null ? `,\n\t\t ${turnRowsCtes("$6", "$4", Boolean(sql))}` : ""}
 		 update agent_session s set ${
@@ -1456,7 +1612,7 @@ export async function cancelApiTurn(userId: string, sessionId: string) {
 		{ id: string; lease_id: string | null } & Partial<SettledTurnRow>
 	>(
 		`with cancelled as (update api_turn set cancel_requested=true,state=case when state='queued' then 'cancelled' else state end
-		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at),
+		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at,executor),
 		 updated as (update agent_session s set turn_status='idle',updated_at=now() from cancelled c where s.id=c.session_id and c.state='cancelled'
 		  returning ${SETTLED_TURN_COLUMNS.replaceAll("saved.", "c.")})
 		 select c.id,c.lease_id,u.* from cancelled c left join updated u on u.turn_id=c.id`,
@@ -1648,7 +1804,7 @@ export async function cancelWaitingApiTurn(turnId: string, leaseId: string) {
 	const result = await database().query<SettledTurnRow>(
 		`with saved as (update api_turn set state='cancelled',updated_at=now()
 		 where id=$1 and lease_id=$2 and state='running' and cancel_requested and executor='durable-object'
-		 returning id,session_id,state,created_at),
+		 returning id,session_id,state,created_at,executor),
 		 busy as (select exists (select 1 from api_turn o join saved on o.session_id=saved.session_id
 		  where o.id<>saved.id and o.state in ('queued','running')) as running)
 		 update agent_session s set
@@ -1672,9 +1828,10 @@ type SettledTurnRow = {
 	harness: string;
 	parent_session_id: string | null;
 	task_access: string | null;
+	executor?: string | null;
 };
 const SETTLED_TURN_COLUMNS =
-	"saved.id as turn_id,saved.session_id,saved.state,saved.created_at as started_at,s.user_id,s.harness,s.parent_session_id,s.task_access";
+	"saved.id as turn_id,saved.session_id,saved.state,saved.created_at as started_at,saved.executor,s.user_id,s.harness,s.parent_session_id,s.task_access";
 
 function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 	const endedAt = new Date();
@@ -1685,6 +1842,7 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 				harness: row.harness,
 				parentSessionId: row.parent_session_id,
 				taskAccess: row.task_access,
+				executor: row.executor ?? null,
 			},
 			row.turn_id,
 			row.state,
@@ -1720,7 +1878,7 @@ export async function abandonApiTurn(
 		`with saved as (
 	 update api_turn set state='failed',updated_at=now()
 	 where id=$1 and lease_id=$2 and state='running'
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='failed',
 	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
@@ -1812,6 +1970,55 @@ export async function readRunningApiTurn(
 }
 
 /**
+ * Claims the oldest queued turn of a user's local chats on one device
+ * (docs/local-execution.md), under a new lease; null when none waits. The
+ * edge calls it for a verified, unrevoked device identity only. Unlike a
+ * box claim there is no fleet limit: the turn runs on the user's computer.
+ */
+export async function claimDeviceTurn(
+	userId: string,
+	deviceId: string,
+): Promise<ApiTurn | null> {
+	if (!UUID.test(deviceId)) throw new Error("Invalid device id.");
+	const result = await database().query<ApiTurn>(
+		`update api_turn set state='running',lease_id=$3,heartbeat_at=now(),updated_at=now()
+		 where id=(select q.id from api_turn q where q.state='queued' and q.executor='device'
+		 and q.device_id=$2::uuid and q.user_id=$1 and not q.cancel_requested
+		 and not exists(select 1 from agent_task_command_receipt f where f.parent_session_id=q.session_id and f.request_id=$4)
+		 order by q.created_at for update skip locked limit 1)
+		 and state='queued'
+		 returning ${BOX_CLAIM_COLUMNS}`,
+		[userId, deviceId, randomUUID(), CONVERSATION_FORK_REQUEST_ID],
+	);
+	return result.rows[0] ?? null;
+}
+
+/**
+ * A turn of the user's by id, as a claim returns it (identity, no history),
+ * with its device and its saved message count: what a computer's own send
+ * registers against (device-send-start.ts). Null when there is none.
+ */
+export async function readDeviceStartTurn(userId: string, turnId: string) {
+	if (!UUID.test(turnId)) return null;
+	const result = await database().query<
+		ApiTurn & { device_id: string | null; message_count: number }
+	>(
+		`select ${BOX_CLAIM_COLUMNS},device_id,api_turn_message_count(api_turn) as message_count
+		 from api_turn where id=$1::uuid and user_id=$2`,
+		[turnId, userId],
+	);
+	const row = result.rows[0];
+	if (!row) return null;
+	const { device_id: deviceId, message_count: messageCount, ...turn } = row;
+	return {
+		turn: turn as ApiTurn,
+		sessionId: turn.session_id,
+		deviceId,
+		messageCount: Number(messageCount),
+	};
+}
+
+/**
  * The running turn's identity only (no messages or items): what a box
  * socket's renewal and progress need. A long chat's full row is megabytes,
  * and progress arrives twice a second. `items_from` is the turn's first item
@@ -1889,8 +2096,12 @@ export async function reassignStrandedBoxTurns() {
 }
 
 /** A box turn whose box stopped renewing goes back to the queue (with its saved progress) while it has takeovers left. */
+// A device's turn (a local chat) waits for its own computer to come back
+// (asleep, offline); it is never handed to anyone else.
 const REQUEUE_STALE_BOX_TURNS_SQL = `update api_turn set state='queued',run_attempts=run_attempts+1,updated_at=now()
-		 where state='running' and executor='node' and not cancel_requested
+		 where state='running' and executor in ('node','device') and not cancel_requested
+		 -- A chat whose content stays on its computer (local-first phase 3) has no progress here to resume from: the computer reconciles when it is back.
+		 and content_home <> 'device'
 		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds' returning id,session_id`;
 
 /** A stopped turn whose executor died settles as stopped (see settleStoppedAbandonedTurns). */
@@ -1898,7 +2109,7 @@ const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 	 update api_turn set state='cancelled',updated_at=now()
 	 where state='running' and cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='idle',updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 
@@ -1907,9 +2118,10 @@ const FAIL_STALE_TURNS_SQL = () => `with saved as (
 	 update api_turn set state='failed',updated_at=now()
 	 where state='running' and not cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
-	 returning session_id,id,state,created_at
+	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='failed',
-	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')),
+	 -- The error item is the chat's content: a chat whose content stays on its computer gets only the state, and the computer writes its own error item when it is back (local-first phase 3).
+	 items=case when s.content_home='device' then s.items else ${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')) end,
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 

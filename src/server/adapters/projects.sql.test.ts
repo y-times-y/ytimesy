@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { listProjects, saveProject } from "./projects";
+import { listProjects, saveFolderProject, saveProject } from "./projects";
 
 const holder = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));
@@ -10,13 +10,14 @@ let db: PGlite;
 beforeEach(async () => {
 	db = new PGlite();
 	await db.exec(`create table project(id uuid primary key, user_id text not null,
-	 repository_id bigint not null, installation_id bigint not null, full_name text not null,
+	 repository_id bigint, installation_id bigint, full_name text not null,
 	 branch text not null, name text, machine_size text, y_enabled boolean not null default false, repository_set_key text not null default '',
 	 archived_at timestamptz, created_at timestamptz default now(),
+	 kind text not null default 'repository', local_folder_id text,
 	 unique(user_id,repository_id,repository_set_key));
 	 create table project_repository(project_id uuid, repository_id bigint, installation_id bigint,
 	 full_name text, branch text, position integer);
-	 create table agent_session(id text primary key, user_id text, project_id uuid, chat_role text, archived_at timestamptz);
+	 create table agent_session(id text primary key, user_id text, project_id uuid, chat_role text, archived_at timestamptz, created_at timestamptz default now(), execution_place text not null default 'cloud');
 	 create table user_y_setting(user_id text primary key, enabled boolean not null default true);`);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
@@ -94,11 +95,43 @@ it("lists a Y project's Super agent chat id with the project, and none for other
 	await db.query(
 		"update agent_session set archived_at=now() where id='old-super'",
 	);
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,chat_role,execution_place) values('mac-super','u',$1,'y2','device')",
+		[y.id],
+	);
 	const byName = Object.fromEntries(
 		(await listProjects("u")).map((p) => [p.fullName, p.ySquaredId]),
 	);
-	// The live Super agent chat of the Y project; not an archived one, not a thread.
+	// The live cloud Super agent chat of the Y project; not an archived one, not a thread.
 	expect(byName["me/yproject"]).toBe("super-1");
+	// Every live Super agent (the cloud one and a computer's) comes with it.
+	expect(
+		(await listProjects("u")).find((p) => p.fullName === "me/yproject")
+			?.ySquaredIds,
+	).toEqual(expect.arrayContaining(["super-1", "mac-super"]));
 	// A plain project has none, even if a stray y2 row exists for it.
 	expect(byName["me/plain"] ?? null).toBeNull();
 });
+
+it("a folder on the computer is a project with no repository, an opaque handle and no Y²", async () => {
+	const folder = await saveFolderProject("u", "shop-app");
+	expect(folder).toMatchObject({ name: "shop-app", repositoryId: 0 });
+	expect(folder.localFolderId).toMatch(/^folder:[0-9a-f]{24}$/);
+	const repo = await saveProject("u", repo10() as never, "main");
+	const listed = await listProjects("u");
+	expect(listed.map((project) => project.id)).toEqual([folder.id, repo.id]);
+	const row = (
+		await db.query(
+			"select kind,y_enabled,repository_set_key from project where id=$1",
+			[folder.id],
+		)
+	).rows[0];
+	expect(row).toMatchObject({
+		kind: "folder",
+		y_enabled: false,
+		repository_set_key: `folder:${folder.id}`,
+	});
+	// A repository project never carries a folder handle.
+	expect("localFolderId" in listed[1]!).toBe(false);
+});
+const repo10 = () => repo(10, "web");

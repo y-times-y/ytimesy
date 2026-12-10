@@ -49,6 +49,12 @@ export type UserMessageItem = {
 	 * it yet after a while; shown with a subtle "Sending…" until one does.
 	 */
 	readonly sending?: true;
+	/**
+	 * Client only: still held by no server view after SEND_STALLED_AFTER_MS. The
+	 * page says so plainly instead of showing "Sending…" for minutes; the message
+	 * stays shown and a send of the same text again is the retry.
+	 */
+	readonly sendStalled?: true;
 	/** Sent while a turn ran; it waits in this chat until Send or the turn's end. */
 	readonly queued?: true;
 	/** Send was pressed; the next model step takes it. Only set on a waiting message. */
@@ -219,6 +225,8 @@ export type ErrorSessionItem = {
 	readonly message: string;
 	/** Why, for the owner: a machine failure's raw cause, redacted. Not shown in the chat. */
 	readonly cause?: string;
+	/** The fix the chat offers next to the message (Claude Code is signed out). */
+	readonly needs?: "claude-code-sign-in";
 };
 
 /**
@@ -370,6 +378,12 @@ export function composerSubmitTarget(input: {
 	readonly newChatDraft: boolean;
 	readonly openChatId?: string;
 	readonly turnStatus: SessionTurnStatus;
+	/**
+	 * A new chat's own id is still being made (the page asked for it a moment
+	 * ago): a message sent now would make a chat of its own, then the id that
+	 * lands takes the screen from it and the next message makes a second one.
+	 */
+	readonly chatBeingCreated?: boolean;
 }): {
 	readonly startsNewChat: boolean;
 	readonly sessionId?: string;
@@ -379,6 +393,9 @@ export function composerSubmitTarget(input: {
 		return { startsNewChat: false, sessionId: input.openChatId };
 	}
 	if (isTurnRunning(input.turnStatus)) {
+		return { startsNewChat: false, waitForChat: true };
+	}
+	if (input.chatBeingCreated && !input.openChatId && !input.newChatDraft) {
 		return { startsNewChat: false, waitForChat: true };
 	}
 	if (input.newChatDraft) return { startsNewChat: true };
@@ -403,6 +420,35 @@ export function liveActivityStatus(
 		return "inProgress";
 	}
 	return null;
+}
+
+/** The item that shows what a computer's turn committed (its diff); null when nothing changed. */
+export function committedChangesItem(
+	turnId: string,
+	changes: readonly FileChangeEntry[] | undefined,
+	/** Secret values the diffs must not carry (a file the agent wrote one into). */
+	redact: readonly string[] = [],
+): FileChangeItem | null {
+	if (!changes || changes.length === 0) return null;
+	const secrets = redact.filter((value) => value.length > 0);
+	return {
+		kind: "fileChange",
+		id: SessionItemId(`${turnId}:changes`),
+		status: "completed",
+		changes:
+			secrets.length === 0
+				? changes
+				: changes.map((change) => ({
+						...change,
+						preview:
+							change.preview === null
+								? null
+								: secrets.reduce(
+										(text, value) => text.split(value).join("[REDACTED]"),
+										change.preview,
+									),
+					})),
+	};
 }
 
 export function fileChangesFromSessionItems(
@@ -764,6 +810,8 @@ export type SendRecord = {
 
 /** An unconfirmed send shows a subtle "Sending…" after this long (the send confirmer reads again: send-confirmer.ts). */
 export const SENDING_AFTER_MS = 2_000;
+/** An unconfirmed send is reported as not started after this long (a start takes seconds). */
+export const SEND_STALLED_AFTER_MS = 30_000;
 /** A send no view ever held is shown this long (the person's own words are never dropped quietly). */
 export const UNCONFIRMED_SEND_GRACE_MS = 5 * 60_000;
 /** A confirmed send is still protected from a stale view this long. */
@@ -854,7 +902,9 @@ export function itemsKeepingSends(
 		if (!shown || shown.kind !== "userMessage") continue;
 		const item: SessionItem =
 			send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
-				? { ...shown, sending: true }
+				? now - send.sentAt >= SEND_STALLED_AFTER_MS
+					? { ...shown, sending: true, sendStalled: true }
+					: { ...shown, sending: true }
 				: shown;
 		// Before any send made after this one that the view already holds.
 		const later = new Set(live.slice(index + 1).map((other) => other.id));

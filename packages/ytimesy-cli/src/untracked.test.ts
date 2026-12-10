@@ -98,14 +98,41 @@ describe("filterUntrackedFiles", () => {
 		expect(result.included.map((file) => file.path)).toEqual([
 			"notes.md",
 			"src/new.ts",
-			"link",
 		]);
 		expect(result.skipped.map((file) => [file.path, file.reason])).toEqual([
 			[".env.local", "secret-like name"],
 			["big.bin", "larger than 5 MB"],
 			["keys.txt", "contains an AWS key (AKIA…)"],
 			["deploy.pem", "secret-like name"],
+			["link", "symbolic link"],
 			["gone.txt", "could not be read"],
 		]);
+	});
+
+	it("never includes a symlink, whatever it points at, and never a path that resolves outside", () => {
+		const outside = fs.mkdtempSync(path.join(os.tmpdir(), "ytimesy-outside-"));
+		try {
+			fs.writeFileSync(path.join(outside, "stolen"), "private bytes");
+			fs.writeFileSync(path.join(root, "inside.txt"), "ok");
+			fs.symlinkSync(path.join(outside, "stolen"), path.join(root, "notes"));
+			fs.symlinkSync("inside.txt", path.join(root, "alias.txt"));
+			fs.symlinkSync(outside, path.join(root, "dir"));
+			const result = filterUntrackedFiles(root, [
+				"notes",
+				"alias.txt",
+				"dir",
+				"dir/stolen",
+				"inside.txt",
+			]);
+			expect(result.included.map((file) => file.path)).toEqual(["inside.txt"]);
+			const reason = (name: string) =>
+				result.skipped.find((file) => file.path === name)?.reason;
+			expect(reason("notes")).toBe("symbolic link");
+			expect(reason("alias.txt")).toBe("symbolic link");
+			expect(reason("dir")).toBe("symbolic link");
+			expect(reason("dir/stolen")).toMatch(/outside/);
+		} finally {
+			fs.rmSync(outside, { recursive: true, force: true });
+		}
 	});
 });

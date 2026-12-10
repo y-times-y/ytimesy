@@ -133,6 +133,24 @@
 	color: #6f6f6f;
 	font-size: 12px;
 }
+/* The commit after the answer: a still, muted line that appears only if it takes a moment. */
+.session-system-notice[data-kind="saving-changes"] {
+	opacity: 0;
+	animation: saving-changes-reveal 0.3s ease 1.5s forwards;
+}
+.session-system-notice[data-kind="saving-changes"] .session-activity-title {
+	color: #8a8a8a;
+}
+@keyframes saving-changes-reveal {
+	to {
+		opacity: 1;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.session-system-notice[data-kind="saving-changes"] {
+		animation-duration: 1ms;
+	}
+}
 /* A chat continued from a local agent session: one compact line, its mark first. */
 .session-handoff {
 	margin-bottom: 8px;

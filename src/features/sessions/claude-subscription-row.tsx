@@ -4,27 +4,31 @@ import {
 	claudeSubscriptionUsable,
 	useClaudeSubscription,
 } from "./claude-subscription-settings";
-import { ModelProviderLogo } from "./model-provider-logo";
 import { SubscriptionConnectionRow } from "./subscription-connection-row";
 
-/** Settings > Agents: the Claude plan, as a row beside Codex and Grok. */
+/** Whether Settings > Agents lists Claude at all (the plan route is on). */
+export function useClaudeSubscriptionShown() {
+	const { view } = useClaudeSubscription();
+	return view.data?.enabled === true;
+}
+
+/**
+ * Settings > Agents: the Claude group's sign-in row. It shows only while the
+ * plan is not usable; a connected plan is an account row in the group.
+ */
 export function ClaudeSubscriptionRow() {
 	const { view, removing } = useClaudeSubscription();
 	const data = view.data;
-	if (!data?.enabled) return null;
+	if (!data?.enabled || claudeSubscriptionUsable(data)) return null;
 	const meta = claudeSubscriptionMeta(data);
 	return (
 		<SubscriptionConnectionRow
-			name="Claude subscription"
-			mark={<ModelProviderLogo provider="anthropic" size={18} />}
+			name="Sign in to Claude"
+			mark={null}
 			meta={meta.text}
 			metaTitle={meta.tooltip}
-			signedIn={claudeSubscriptionUsable(data)}
-			badge={
-				data.status === "connected"
-					? { text: "Connected", ok: true }
-					: { text: "Limited" }
-			}
+			signedIn={false}
+			badge={{ text: "Limited" }}
 			signIn={<ClaudeSetupTokenSignIn />}
 			onSignOut={() => removing.mutateAsync()}
 		/>

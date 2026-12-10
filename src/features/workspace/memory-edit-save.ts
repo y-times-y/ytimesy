@@ -44,6 +44,7 @@ export function memoryAfterEdit(
 export function memoryEditSave<TResult extends SavedEdit>(
 	queryClient: QueryClient,
 	edit: (input: { data: MemoryEdit }) => Promise<TResult>,
+	key: readonly string[] = MEMORY_KEY,
 ) {
 	return {
 		mutationFn: async (data: MemoryEdit) => {
@@ -58,11 +59,11 @@ export function memoryEditSave<TResult extends SavedEdit>(
 				data.op === "add"
 					? []
 					: [
-							cacheWrite<MemoryOverview>(MEMORY_KEY, (memory) =>
+							cacheWrite<MemoryOverview>([...key], (memory) =>
 								memoryAfterEdit(memory, data, memoryToday()),
 							),
 						],
-			invalidate: [MEMORY_KEY],
+			invalidate: [[...key]],
 		}),
 	};
 }
@@ -80,6 +81,7 @@ export function editorToReopen(
 export function memoryClear(
 	queryClient: QueryClient,
 	clear: (input: { data: Record<string, never> }) => Promise<unknown>,
+	key: readonly string[] = MEMORY_KEY,
 ) {
 	return {
 		mutationFn: () => clear({ data: {} }),
@@ -87,7 +89,7 @@ export function memoryClear(
 			queryClient,
 			scope: SCOPE,
 			writes: () => [
-				cacheWrite<MemoryOverview>(MEMORY_KEY, (memory) => ({
+				cacheWrite<MemoryOverview>([...key], (memory) => ({
 					...memory,
 					files: [],
 				})),

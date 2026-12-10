@@ -13,6 +13,7 @@ import { USER_MESSAGE_BULK_KEYS } from "#/domain/session-item-projection";
 import {
 	SIDE_CHAT_PARENT_ITEM_KINDS,
 	sideChatBudget,
+	sideChatModelRefusal,
 	sideChatModelText,
 	sideChatSendTarget,
 } from "#/domain/side-chat";
@@ -25,6 +26,11 @@ import {
 	saveAgentTaskState,
 	sideChatForParent,
 } from "../adapters/agent-sessions";
+import {
+	assertLocalPlaceAllowed,
+	chatPlacement,
+	followParentPlacement,
+} from "../adapters/local-devices";
 import { queueUserMessageWhileRunning } from "../adapters/queued-user-messages";
 import { saveSubagentSpec } from "../adapters/subagents";
 import {
@@ -64,6 +70,32 @@ export async function sendSideChatMessage(
 	);
 	if (!parent || parent.projectId !== input.projectId || parent.parentSessionId)
 		throw new Error("Open a chat before starting a side chat.");
+	// A side chat runs where Main does (docs/local-execution.md): on Main's
+	// computer with that computer's models, or in the cloud with cloud models.
+	// Refused before anything is created, so a local chat's context never
+	// reaches a cloud model.
+	const place = (await chatPlacement(input.userId, parent.id)) ?? {
+		place: "cloud" as const,
+	};
+	const refusal = sideChatModelRefusal({
+		parent:
+			place.place === "device"
+				? { place: "device", deviceId: place.deviceId }
+				: { place: "cloud" },
+		modelId: input.modelId,
+	});
+	if (refusal) throw new Error(refusal);
+	if (place.place === "device") {
+		if (!place.deviceId || !place.folder)
+			throw new Error(
+				"The computer this chat ran on was removed. Move the chat to the cloud to continue.",
+			);
+		await assertLocalPlaceAllowed(
+			input.userId,
+			{ deviceId: place.deviceId, folder: place.folder },
+			input.modelId,
+		);
+	}
 	// Only the item kinds the snapshot shows, not the whole transcript.
 	const parentItems =
 		(
@@ -76,6 +108,8 @@ export async function sendSideChatMessage(
 			)
 		).get(parent.id) ?? [];
 	const side = await ensureSideChat(parent, input.harnessId, input.modelId);
+	// Its place follows Main's, whether it was just made or Main moved since.
+	await followParentPlacement(input.userId, side.id, parent.id);
 	const target = sideChatSendTarget({
 		parentSessionId: parent.id,
 		sideSessionId: side.id,

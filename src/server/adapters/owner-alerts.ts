@@ -72,6 +72,7 @@ const OWN_ROW_KINDS = new Set([
 	"traffic-provider-failure",
 	"traffic-queue-wait",
 	"traffic-stuck",
+	"diagnostics",
 ]);
 function storedAlertClaim(alert: OwnerAlert): [string, string] {
 	return OWN_ROW_KINDS.has(alert.kind)

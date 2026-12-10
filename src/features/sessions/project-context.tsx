@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { EnvironmentModelRequest } from "#/domain/environment-model";
 import type { Project } from "../../domain/projects";
 import { WorkspaceStatus } from "../projects/workspace-status";
@@ -8,6 +9,8 @@ export function ProjectContext({
 	projects,
 	selectedProject,
 	onSelectProject,
+	projectPickerAdding,
+	onProjectPickerAddingChange,
 	projectLocked = false,
 	projectPickerOpen,
 	onProjectPickerOpenChange,
@@ -17,10 +20,15 @@ export function ProjectContext({
 	onBaseBranchChange,
 	currentBranch,
 	branchless = false,
+	children,
+	onComputer = false,
 }: {
 	projects: Project[];
 	selectedProject?: Project;
 	onSelectProject: (id: string) => void;
+	/** The picker shows the add-project flow. */
+	projectPickerAdding?: boolean;
+	onProjectPickerAddingChange?: (adding: boolean) => void;
 	projectLocked?: boolean;
 	/** Reruns project setup; shown on a new chat until a setup is saved. */
 	onSetUpEnvironment?: () => void;
@@ -35,6 +43,14 @@ export function ProjectContext({
 	currentBranch?: string | null;
 	/** The chat has no branch of its own (Y²): neither picker nor branch. */
 	branchless?: boolean;
+	/** More chips for the end of the row (Where it runs). */
+	children?: ReactNode;
+	/**
+	 * The new chat runs on a computer: its project is a folder there, so the
+	 * cloud repository and branch pickers (and the cloud setup status) are not
+	 * offered; the row is "Where it runs" and the folder.
+	 */
+	onComputer?: boolean;
 }) {
 	return (
 		<div
@@ -42,16 +58,19 @@ export function ProjectContext({
 			// No project yet: the picker's pill sits alone, centered over the composer.
 			data-empty={(!selectedProject && projects.length === 0) || undefined}
 		>
-			{projectLocked ? null : (
+			{/* A computer draft hides the picker, except while New project asks for it. */}
+			{projectLocked || (onComputer && !projectPickerOpen) ? null : (
 				<ProjectPicker
 					projects={projects}
 					selectedProject={selectedProject}
 					onSelectProject={onSelectProject}
+					adding={projectPickerAdding}
+					onAddingChange={onProjectPickerAddingChange}
 					open={projectPickerOpen}
 					onOpenChange={onProjectPickerOpenChange}
 				/>
 			)}
-			{branchless ? null : (
+			{branchless || onComputer ? null : (
 				<BaseBranchPicker
 					project={selectedProject}
 					value={baseBranch}
@@ -61,13 +80,14 @@ export function ProjectContext({
 				/>
 			)}
 			{/* Rerun setup lives in Settings > Environment, not in every chat. */}
-			{selectedProject && (
+			{selectedProject && !onComputer && (
 				<WorkspaceStatus
 					projectId={selectedProject.id}
 					repairModel={repairModel}
 					repairModelLabel={repairModelLabel}
 				/>
 			)}
+			{children}
 		</div>
 	);
 }

@@ -1,0 +1,635 @@
+/**
+ * `LocalTurnSession`: the claimed turn's session with the local store beside
+ * it (docs/design/local-first-chats.md, phase 1). It has the same surface as
+ * `TurnBoxTurnSession` and forwards every call to it exactly as before; it
+ * ALSO writes the same items and messages into the local store.
+ *
+ * Order (spike section 6): the local commit comes first, then the call that
+ * emits the window's relay event and posts to the server, so the window never
+ * shows something the store does not hold.
+ *
+ * A local write that fails never fails the turn: a content-free warning is
+ * logged, the chat's local copy is marked incomplete, and the next durable
+ * write (a checkpoint or the finalize writes the whole turn again) backfills it
+ * and clears the mark.
+ */
+
+import nodePath from "node:path";
+import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
+import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { settledTurnItems } from "../../../../../src/domain/turn-end.ts";
+import {
+	type CommandJournal,
+	memoryCommandJournal,
+} from "../../../../../src/server/adapters/agent-task-command-receipts.ts";
+import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
+import {
+	createPortCache,
+	type LocalRoute,
+} from "../../../../../src/server/jobs/local-send.ts";
+import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
+import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
+import { localY2Source } from "./local-y2-source.ts";
+import { compareChat } from "./parity.ts";
+import type { ChatStore } from "./store.ts";
+import { storeThreadSource } from "./y-squared-source.ts";
+
+export type LocalHooksOptions = {
+	readonly store: ChatStore;
+	/** One id per launch of the app: turns left running by another launch are orphans. */
+	readonly epoch: string;
+	/**
+	 * Development: after each checkpoint, read the server's copy back and
+	 * compare (one more history read per step). Results are kept in the store.
+	 */
+	readonly verify?: boolean;
+	/** Content-free warnings (operation and error class only). */
+	readonly warn?: (line: string) => void;
+	/** The account's user id: with it the hooks also carry what a local send needs (phase 2). */
+	readonly userId?: string;
+	/** Phase 3: sends are registered without their text; chats keep their content on this computer. */
+	readonly contentFree?: boolean;
+	/**
+	 * Local-only chats (YTIMESY_LOCAL_ONLY): a send for a chat the server holds
+	 * nothing of runs as a standalone turn, and the store is the chat's only record.
+	 */
+	readonly localOnly?: boolean;
+	/**
+	 * A local store call failed and the turn went on without it: the operation
+	 * and the error's class name only (the app records it in its diagnostics log).
+	 */
+	readonly onWriteFailure?: (operation: string, errorClass: string) => void;
+};
+
+const OVERRIDDEN = new Set([
+	"history",
+	"checkpoint",
+	"publishProgress",
+	"finalize",
+	"adapters",
+]);
+
+export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
+	const { store, epoch } = options;
+	const warn =
+		options.warn ??
+		((line: string) => console.warn(JSON.stringify({ ytimesy: line })));
+
+	// Operations already reported outside a turn's own session.
+	const reported = new Set<string>();
+	/**
+	 * A store call failed: one content-free warning per operation (class only),
+	 * the chat's copy marked incomplete when it can be, and the diagnostics
+	 * note. Never throws: the turn goes on, on the server's copy.
+	 */
+	const failed = (
+		operation: string,
+		error: unknown,
+		chatId?: string,
+		seen: Set<string> = reported,
+	) => {
+		if (!seen.has(operation)) {
+			seen.add(operation);
+			const errorClass = error instanceof Error ? error.name : "unknown";
+			try {
+				warn(`local-store-warning op=${operation} error=${errorClass}`);
+			} catch {
+				// A broken log is no reason to fail a turn.
+			}
+			try {
+				options.onWriteFailure?.(operation, errorClass);
+			} catch {
+				// Diagnostics are best effort.
+			}
+		}
+		if (!chatId) return;
+		try {
+			store.setIncomplete(chatId, `write failed: ${operation}`);
+		} catch {
+			// The store is gone; the turn goes on without it.
+		}
+	};
+	/** A store call that never throws: the fallback is what a store without the answer means. */
+	const safe = <T>(
+		operation: string,
+		chatId: string | undefined,
+		run: () => T,
+		fallback: T,
+	): T => {
+		try {
+			return run();
+		} catch (error) {
+			failed(operation, error, chatId);
+			return fallback;
+		}
+	};
+
+	// What each chat's last turn ran on (this launch), and the reads that do not
+	// change between its turns: a local send starts from them (local-send.ts).
+	const routes = new Map<string, LocalRoute>();
+	const portCache = createPortCache();
+
+	// Each chat's branch (src/domain/chat-branch.ts): kept here for the turns of
+	// this launch and in the chat's sealed meta. A chat's row appears with its
+	// first checkpoint, so a name decided before that is written again then.
+	const branches = new Map<string, { branch: string; note?: string }>();
+	const chatBranch: NonNullable<LocalTurnHooks["chatBranch"]> = {
+		recorded: (chatId) => {
+			const held = branches.get(chatId)?.branch;
+			if (held) return held;
+			try {
+				return store.chatInfo(chatId)?.meta?.recordedBranch ?? null;
+			} catch {
+				// The store is gone: the worktree itself is the record.
+				return null;
+			}
+		},
+		record: (chatId, branch, pendingNote) => {
+			const note = pendingNote ?? branches.get(chatId)?.note;
+			branches.set(chatId, { branch, ...(note ? { note } : {}) });
+			try {
+				store.setChatMeta(chatId, {
+					recordedBranch: branch,
+					...(pendingNote ? { branchNote: pendingNote } : {}),
+				});
+			} catch {
+				// The store is behind; the name is still held for this launch.
+			}
+		},
+		takeNote: (chatId) => {
+			const held = branches.get(chatId);
+			let note = held?.note ?? null;
+			if (!note) {
+				try {
+					note = store.chatInfo(chatId)?.meta?.branchNote ?? null;
+				} catch {
+					note = null;
+				}
+			}
+			if (!note) return null;
+			if (held) branches.set(chatId, { branch: held.branch });
+			try {
+				store.setChatMeta(chatId, { branchNote: undefined });
+			} catch {
+				// Kept in memory only: it was cleared above.
+			}
+			return note;
+		},
+	};
+
+	// A new local-only chat's placement (its project and folder), named by the
+	// send before the chat's row exists; written with the turn's first receipt.
+	const placements = new Map<
+		string,
+		{ readonly projectId: string; readonly folder: string }
+	>();
+	/** What a local-only turn knows about its chat: the send's placement, else the store's. */
+	const localOnlyFacts = (
+		chatId: string,
+		placement?: { readonly projectId: string; readonly folder: string },
+	): LocalOnlyChatFacts => {
+		if (placement) placements.set(chatId, placement);
+		const held = placements.get(chatId);
+		let meta: ReturnType<ChatStore["chatInfo"]> = null;
+		try {
+			meta = store.chatInfo(chatId);
+		} catch {
+			// A store that cannot answer: what the send named is all there is.
+		}
+		// The computer Y² of a project of this computer: its tools read the project's threads here.
+		let y2: ReturnType<typeof localY2Source> = null;
+		let y2Folder: string | null = null;
+		try {
+			const project = store.localY2Project(chatId);
+			if (project) {
+				y2 = localY2Source(store, project.id);
+				y2Folder = project.folder;
+			}
+		} catch {
+			// A store that cannot answer: the chat is an ordinary one.
+		}
+		return {
+			folder: held?.folder ?? meta?.meta?.folder ?? y2Folder ?? null,
+			projectId: held?.projectId ?? meta?.meta?.placedProject ?? null,
+			title: meta?.title ?? null,
+			...(y2 ? { y2 } : {}),
+		};
+	};
+
+	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
+		const chatId = inner.turn.session_id;
+		const turnId = inner.turn.id;
+		routes.set(chatId, {
+			modelId: inner.turn.model_id,
+			revision: inner.turn.connection_revision,
+		});
+		// A claimed turn only warms the cache; a send the window started reads it.
+		inner.portCache ??= portCache(chatId, false);
+		let received = false;
+		let lastVersion: string | null = null;
+		let behind = false;
+		const warned = new Set<string>();
+		const fromId = (items: readonly SessionItem[]) =>
+			inner.itemsFrom ?? items[0]?.id ?? null;
+
+		/** Runs a local write; never throws. Returns whether it landed. */
+		const local = (operation: string, run: () => void) => {
+			try {
+				run();
+				return true;
+			} catch (error) {
+				failed(operation, error, chatId, warned);
+				behind = true;
+				return false;
+			}
+		};
+		/** After a durable write landed: a copy that fell behind is whole again. */
+		const caughtUp = () => {
+			if (!behind) return;
+			behind = false;
+			local("clear-incomplete", () => store.setIncomplete(chatId, null));
+		};
+
+		const history = async () => {
+			const result = await inner.history();
+			if (result.version === lastVersion) return result;
+			lastVersion = result.version;
+			const wrote = local("receipt", () => {
+				const input = {
+					chatId,
+					turnId,
+					fromId: inner.itemsFrom ?? null,
+					items: result.items,
+					messages: result.messages,
+					messagesFrom: inner.messagesFrom,
+				};
+				if (!received) {
+					store.receiveTurn({ ...input, epoch });
+					// What the chat runs on outlives this launch: a message another device
+					// sends after a restart continues it (a send needs the same route).
+					store.setChatMeta(chatId, {
+						route: {
+							modelId: inner.turn.model_id,
+							revision: inner.turn.connection_revision,
+						},
+						...(branches.get(chatId)
+							? { recordedBranch: branches.get(chatId)?.branch }
+							: {}),
+						// A turn that ran here alone: the store is the chat's only record,
+						// and where it belongs is written with its row.
+						...(inner.isStandalone
+							? {
+									localOnly: true,
+									...(placements.get(chatId)
+										? {
+												folder: placements.get(chatId)?.folder as string,
+												// Not `projectId`: that is "the server lists this chat under it", and the
+												// server lists no local-only chat (the sidebar then keeps it under its folder).
+												placedProject: placements.get(chatId)
+													?.projectId as string,
+											}
+										: {}),
+								}
+							: {}),
+					});
+				} else store.checkpoint(input);
+			});
+			if (wrote) {
+				received = true;
+				caughtUp();
+			}
+			return result;
+		};
+
+		const verify = async (from: string | null) => {
+			if (!options.verify || from === null) return;
+			try {
+				const served = await inner.history();
+				const report = compareChat(
+					store,
+					chatId,
+					served.items.map((item) => ({ item })),
+					{ fromId: from, allowServerAhead: false },
+				);
+				store.recordParity({
+					chatId,
+					ok: report.ok,
+					serverItems: report.serverItems,
+					localItems: report.localItems,
+					mismatches:
+						report.idMismatches +
+						report.contentMismatches +
+						report.missingLocal +
+						report.extraLocal,
+				});
+			} catch {
+				// A read that failed says nothing about parity.
+			}
+		};
+
+		const checkpoint = async (
+			messages: Parameters<TurnBoxTurnSession["checkpoint"]>[0],
+			items: readonly SessionItem[],
+			failover?: Parameters<TurnBoxTurnSession["checkpoint"]>[2],
+		) => {
+			if (
+				local("checkpoint", () =>
+					store.checkpoint({
+						chatId,
+						turnId,
+						fromId: fromId(items),
+						items,
+						messages,
+						messagesFrom: inner.messagesFrom,
+					}),
+				)
+			)
+				caughtUp();
+			await inner.checkpoint(messages, items, failover);
+			await verify(fromId(items));
+		};
+
+		const publishProgress = (items: readonly SessionItem[]) => {
+			local("progress", () =>
+				store.appendProgress(chatId, turnId, fromId(items), items),
+			);
+			inner.publishProgress(items);
+		};
+
+		const finalize = async (
+			state: "completed" | "failed" | "cancelled",
+			items: readonly SessionItem[],
+			messages?: Parameters<TurnBoxTurnSession["finalize"]>[2],
+		) => {
+			// The computer settles the items (turn-end.ts: the end time on the user
+			// message, "Saving changes" removed) and its stamp is canonical.
+			const settled = settledTurnItems(items, Date.now());
+			if (
+				local("finalize", () =>
+					store.finalizeTurn({
+						chatId,
+						turnId,
+						state,
+						fromId: fromId(settled),
+						items: settled,
+						...(messages ? { messages, messagesFrom: inner.messagesFrom } : {}),
+					}),
+				)
+			)
+				caughtUp();
+			// The computer's settled copy (its own stamp) is what the server gets and
+			// keeps: both hold the same completedAt (turn-end.ts is idempotent).
+			// The computer's own count of its local-only turns: nothing is metered on
+			// the server (local turns never were), so this is where one is kept.
+			if (inner.isStandalone)
+				local("turn-count", () =>
+					store.setChatMeta(chatId, {
+						turnCount: (store.chatInfo(chatId)?.meta?.turnCount ?? 0) + 1,
+					}),
+				);
+			return inner.finalize(state, settled, messages);
+		};
+
+		const adapters = () => {
+			const base = inner.adapters();
+			return {
+				...base,
+				checkpointApiTurn: (
+					_turn: unknown,
+					messages: Parameters<typeof checkpoint>[0],
+					items: readonly SessionItem[],
+					failover?: Parameters<typeof checkpoint>[2],
+				) => checkpoint(messages, items, failover),
+				publishApiTurnProgress: async (
+					_turn: unknown,
+					items: readonly SessionItem[],
+				) => {
+					publishProgress(items);
+					return 0;
+				},
+				finalizeApiTurn: (
+					_turn: unknown,
+					state: "completed" | "failed" | "cancelled",
+					items: readonly SessionItem[],
+					messages?: Parameters<typeof finalize>[2],
+				) => finalize(state, items, messages),
+			};
+		};
+
+		const overrides: Record<string, unknown> = {
+			history,
+			checkpoint,
+			publishProgress,
+			finalize,
+			adapters,
+		};
+		return new Proxy(inner, {
+			get(target, property) {
+				if (typeof property === "string" && OVERRIDDEN.has(property))
+					return overrides[property];
+				const value = Reflect.get(target, property, target);
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+			set(target, property, value) {
+				Reflect.set(target, property, value, target);
+				return true;
+			},
+		});
+	}
+
+	function journal(inner: TurnBoxTurnSession): CommandJournal {
+		void inner;
+		// A store that fails falls back to memory for the rest of the turn: a
+		// tool call is never blocked by the local copy.
+		const memory = memoryCommandJournal();
+		let broken = false;
+		const guard = <T>(use: () => T, fallback: () => T): T => {
+			if (!broken) {
+				try {
+					return use();
+				} catch (error) {
+					broken = true;
+					failed("journal", error);
+				}
+			}
+			return fallback();
+		};
+		return {
+			claim: async (sessionId, requestId) =>
+				guard(
+					() => store.claimCall(sessionId, requestId, epoch),
+					() => memory.claim(sessionId, requestId) as never,
+				),
+			complete: async (sessionId, response: AgentTaskToolResponse) =>
+				guard(
+					() => store.completeCall(sessionId, response),
+					() => memory.complete(sessionId, response) as never,
+				),
+			renew: async (sessionId, requestId) => {
+				const processing = guard(
+					() => store.callIsProcessing(sessionId, requestId, epoch),
+					() => true,
+				);
+				if (!processing)
+					throw new Error("The command journal claim is no longer processing.");
+			},
+		};
+	}
+
+	const send: LocalTurnHooks["send"] = options.userId
+		? {
+				userId: options.userId,
+				lastRoute: (chatId) =>
+					routes.get(chatId) ??
+					safe(
+						"route",
+						chatId,
+						() => store.chatInfo(chatId)?.meta?.route,
+						undefined,
+					),
+				portCache,
+				...(options.contentFree
+					? {
+							contentFree: {
+								folderId: (folder: string) =>
+									store.folderId(nodePath.resolve(folder)),
+							},
+						}
+					: {}),
+				// Always there: a chat only this computer holds (an imported session, a
+				// chat a standalone turn ran) has no server to go on with, whatever the
+				// mode says. The mode decides which other sends use it.
+				localOnly: { facts: localOnlyFacts, mode: Boolean(options.localOnly) },
+				outgoing: store,
+				chatState: (chatId) =>
+					safe(
+						"send-state",
+						chatId,
+						() => store.sendState(chatId)?.state ?? null,
+						null,
+					),
+				// A store that cannot answer means "no local copy": the send goes the server's way.
+				store: {
+					chat: (chatId) =>
+						safe("send-chat", chatId, () => store.sendState(chatId), null),
+					messages: (chatId) =>
+						safe(
+							"send-messages",
+							chatId,
+							() => {
+								const saved = store.messages(chatId);
+								// Whole from the first message, or the server's own build differs.
+								return saved.every((entry, index) => entry.position === index)
+									? saved.map((entry) => entry.message)
+									: null;
+							},
+							null,
+						),
+					localOnly: (chatId) =>
+						safe(
+							"send-local-only",
+							chatId,
+							() => Boolean(store.chatInfo(chatId)?.meta?.localOnly),
+							false,
+						),
+					imported: (chatId) =>
+						safe(
+							"send-imported",
+							chatId,
+							() => Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
+							false,
+						),
+					lastTurn: (chatId) =>
+						safe(
+							"send-last-turn",
+							chatId,
+							() => {
+								const state = store.lastTurnState(chatId);
+								return state ? { state } : null;
+							},
+							null,
+						),
+					discardTurn: (chatId, turnId) =>
+						safe(
+							"send-discard",
+							chatId,
+							() => store.discardTurn(chatId, turnId),
+							undefined,
+						),
+				},
+			}
+		: undefined;
+	// move_to_cloud reads a chat's history from here, for this chat only.
+	const history = {
+		items: (chatId: string) =>
+			store.items(chatId).map(({ position, item }) => ({ position, item })),
+		// After the move this copy is a snapshot: reads go to the server.
+		markMoved: (chatId: string) =>
+			safe(
+				"mark-moved",
+				undefined,
+				() => store.setChatMeta(chatId, { movedToCloud: true }),
+				undefined,
+			),
+	};
+	return {
+		session,
+		journal,
+		history,
+		// A store that cannot answer: not an imported chat (no carried work), the turn goes on.
+		importedChat: (chatId: string) =>
+			safe(
+				"imported",
+				chatId,
+				() => Boolean(store.chatInfo(chatId)?.meta?.importedFrom),
+				false,
+			),
+		chatBranch,
+		...(options.contentFree ? { threads: storeThreadSource(store) } : {}),
+		...(send ? { send } : {}),
+		// Helpers of chats whose content stays on this computer live in this store.
+		...(send
+			? {
+					helperStore: {
+						storage: {
+							put: (record) => store.putHelper(record),
+							get: (id) =>
+								safe("helper-get", undefined, () => store.getHelper(id), null),
+							family: (rootId) =>
+								safe(
+									"helper-family",
+									undefined,
+									() => store.helpersOfRoot(rootId),
+									[],
+								),
+							running: () =>
+								safe(
+									"helper-running",
+									undefined,
+									() => store.runningHelpers(),
+									[],
+								),
+							all: () =>
+								safe("helper-all", undefined, () => store.allHelpers(), []),
+						},
+						items: (chatId) =>
+							safe(
+								"helper-items",
+								undefined,
+								() => store.items(chatId).map((entry) => entry.item),
+								[],
+							),
+						messages: (chatId) =>
+							safe(
+								"helper-messages",
+								undefined,
+								() =>
+									store.messages(chatId).map((entry) => entry.message as never),
+								[],
+							),
+						facts: localOnlyFacts,
+					},
+				}
+			: {}),
+	};
+}

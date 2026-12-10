@@ -31,7 +31,10 @@ import {
 	LEAD_ROW_ID,
 	steeringSender,
 } from "#/domain/agent-panel";
-import { visibleErrorMessage } from "#/domain/api-turn-failure";
+import {
+	visibleErrorDetail,
+	visibleErrorMessage,
+} from "#/domain/api-turn-failure";
 import {
 	type BackgroundCommandRecord,
 	backgroundCommandStateText,
@@ -133,6 +136,7 @@ import {
 	PastedTextReader,
 	PastedTextTile,
 } from "./attachment-tile";
+import { ClaudeSignedOutActions } from "./desktop-sign-in";
 import { FileChangeCounts } from "./file-change-counts";
 import { FileMentionButton } from "./file-mention";
 import { InlineMarkdown } from "./inline-markdown";
@@ -207,9 +211,15 @@ export function SessionTimeline({
 	queuedSteering = [],
 	readPastedText,
 	olderItems,
+	onReaderAtEnd,
 	trailing,
 	setupProjectId,
 }: {
+	/**
+	 * The reader is at the end of the list (or has left it): the owner may let
+	 * go of older pages only while they are (transcript-page.ts withoutDistantPages).
+	 */
+	onReaderAtEnd?: (atEnd: boolean) => void;
 	/**
 	 * Shown after everything else: a message waiting for the project's setup,
 	 * with the setup's progress (workspace-home.tsx).
@@ -620,6 +630,7 @@ export function SessionTimeline({
 						onNearStart={
 							olderItems && !olderItems.loading ? olderItems.onLoad : undefined
 						}
+						onAtEnd={onReaderAtEnd}
 					/>
 				</AgentMentionContext.Provider>
 			</SenderContext.Provider>
@@ -1320,7 +1331,11 @@ function SessionItemView({
 					<p>
 						<MentionText text={item.text} />
 					</p>
-					{item.sending ? (
+					{item.sendStalled ? (
+						<span className="session-message-sending" role="alert">
+							Could not start this chat. Try again.
+						</span>
+					) : item.sending ? (
 						<span className="session-message-sending" role="status">
 							Sending…
 						</span>
@@ -1726,9 +1741,15 @@ function SessionItemView({
 				<div className="session-activity" data-kind="error" role="alert">
 					<p>
 						<ActivityIcon glyph="error" />
-						<span className="session-activity-title">
+						<span
+							className="session-activity-title"
+							title={visibleErrorDetail(item)}
+						>
 							{visibleErrorMessage(item)}
 						</span>
+						{item.needs === "claude-code-sign-in" ? (
+							<ClaudeSignedOutActions />
+						) : null}
 					</p>
 				</div>
 			);
@@ -1792,14 +1813,8 @@ function SessionItemView({
 					<div
 						className="session-activity session-system-notice"
 						data-kind="saving-changes"
-						role="status"
 					>
 						<p>
-							<LoaderCircle
-								size={14}
-								className="workspace-status-spin"
-								aria-hidden="true"
-							/>
 							<span className="session-activity-title">{item.message}</span>
 						</p>
 					</div>

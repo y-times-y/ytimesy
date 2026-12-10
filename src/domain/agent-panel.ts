@@ -6,6 +6,7 @@ import {
 	type AgentTaskActivity,
 	childTaskPromptId,
 	isInternalChildTaskMessage,
+	isLocalHelperReportMessage,
 	withoutWakeTurnStarts,
 } from "./child-task-activity";
 import { commandActivityTitle } from "./command-activity-title";
@@ -293,7 +294,11 @@ export function agentDoing(input: {
 function latestPrompt(items: readonly SessionItem[]) {
 	for (let index = items.length - 1; index >= 0; index--) {
 		const item = items[index];
-		if (item?.kind === "userMessage" && !isInternalChildTaskMessage(item.text))
+		if (
+			item?.kind === "userMessage" &&
+			!isInternalChildTaskMessage(item.text) &&
+			!isLocalHelperReportMessage(item.text)
+		)
 			return item;
 	}
 	return null;
@@ -574,7 +579,8 @@ export function agentPanelRows(input: {
 				queued: queuedSteeringFor(task).length,
 				title: task.title,
 				metric: helperMetric(task),
-				messageable: status === "working" || restingSidekick,
+				// A helper of a chat on this computer is read-only here: no server holds it to send to.
+				messageable: !task.local && (status === "working" || restingSidekick),
 			};
 		});
 	const background = backgroundRows(input.background ?? []);

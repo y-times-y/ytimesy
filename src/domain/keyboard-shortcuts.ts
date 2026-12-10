@@ -27,6 +27,7 @@ export type ShortcutGroup = "General" | "Chats" | "Panels" | "Composer";
 
 export type ShortcutId =
 	| "commandPalette"
+	| "searchSidebar"
 	| "shortcuts"
 	| "toggleSidebar"
 	| "toggleInspector"
@@ -72,6 +73,14 @@ export const SHORTCUTS: readonly ShortcutDefinition[] = [
 		label: "Search chats and actions",
 		group: "General",
 		chords: [{ key: "k", mod: true }],
+		inTextFields: "always",
+		scope: "global",
+	},
+	{
+		id: "searchSidebar",
+		label: "Search chats in the sidebar",
+		group: "Chats",
+		chords: [{ key: "f", mod: true, shift: true }],
 		inTextFields: "always",
 		scope: "global",
 	},

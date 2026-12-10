@@ -22,6 +22,18 @@
   "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@ytimesy.com"] }],
   // The Memory tab reads, and Clear memory deletes, the user's memory repo.
   "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ytimesy-memory-development" }],
+  // Crash and error diagnostics (docs/diagnostics.md): issues in D1, minidumps
+  // and source maps in R2 (30-day lifecycle on minidumps/). STAGED, NOT DEPLOYED:
+  // the ids are placeholders until `scripts/infra.ts plan` creates the resources.
+  "d1_databases": [
+    {
+      "binding": "DIAGNOSTICS_DB",
+      "database_name": "ytimesy-diagnostics-development",
+      "database_id": "00000000-0000-0000-0000-000000000002",
+      "migrations_dir": "d1/diagnostics/migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "DIAGNOSTICS_BUCKET", "bucket_name": "ytimesy-diagnostics-development" }],
   "workers_dev": false,
   "preview_urls": false,
   "env": {
@@ -37,6 +49,15 @@
       "vars": { "YTIMESY_DATABASE_VIA_HYPERDRIVE": "1", "YTIMESY_ENVIRONMENT": "production", "YTIMESY_LIVE_WS_USERS": "CPQWwchV9x9OPhNaa9qKqv1kZnFAVKjU", "YTIMESY_USER_HUB_USERS": "*" },
       "send_email": [{ "name": "EMAIL", "allowed_sender_addresses": ["noreply@ytimesy.com"] }],
       "artifacts": [{ "binding": "ARTIFACTS", "namespace": "ytimesy-memory-production" }],
+      "d1_databases": [
+        {
+          "binding": "DIAGNOSTICS_DB",
+          "database_name": "ytimesy-diagnostics-production",
+          "database_id": "00000000-0000-0000-0000-000000000003",
+          "migrations_dir": "d1/diagnostics/migrations"
+        }
+      ],
+      "r2_buckets": [{ "binding": "DIAGNOSTICS_BUCKET", "bucket_name": "ytimesy-diagnostics-production" }],
       // No route: the app host is served by the AWS origin (a CNAME to its tunnel,
       // docs/aws-origin-runbook.md step 5). A route here would make a deploy take the domain back.
       "workers_dev": false,

@@ -39,6 +39,8 @@ export type AgentTaskActivity = AgentTask & {
 	 * until the next full read).
 	 */
 	readonly itemsDelta?: ItemsDelta;
+	/** A helper of a chat that stays on this computer: read from the app's own store, stopped by the app. */
+	readonly local?: true;
 	/**
 	 * The transcript did not change since the `itemsRev` the browser sent:
 	 * `items`, `contextUsage` and `subagent` are left out (the browser keeps
@@ -349,6 +351,14 @@ export const INTERNAL_INPUT_OPENINGS = [
 ] as const;
 /** The marker's name, with or without the invisible character in front of it. */
 export const INTERNAL_EVENT_NAME = INTERNAL_EVENT_PREFIX.slice(1);
+
+/**
+ * The message a local helper's report wakes its lead with ("Agent 1 (researcher)
+ * finished:", src/server/jobs/local-helpers.ts): not something the person typed.
+ */
+export function isLocalHelperReportMessage(text: string): boolean {
+	return /^Agent [^\n(]+ \([a-z_-]+\) (finished|failed):\n\n/.test(text);
+}
 
 export function isInternalChildTaskMessage(text: string): boolean {
 	return (

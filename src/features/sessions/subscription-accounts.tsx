@@ -9,7 +9,7 @@ import {
 	Trash2,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, type ReactNode, useState } from "react";
 import {
 	accountChip,
 	lastUsedLabel,
@@ -35,9 +35,9 @@ import { XaiSubscriptionSignIn } from "./xai-subscription-sign-in";
 export const SUBSCRIPTION_ACCOUNTS_KEY = ["subscription-accounts"];
 
 const PROVIDER_NAME: Record<"codex" | "claude" | "grok", string> = {
-	codex: "ChatGPT (Codex)",
+	codex: "Codex",
 	claude: "Claude",
-	grok: "Grok (xAI)",
+	grok: "Grok",
 };
 
 /** The accounts, and every change to them; one list is shared by Settings and the picker. */
@@ -119,25 +119,30 @@ const formatClock = (epochMs: number) =>
 		minute: "2-digit",
 	});
 
+type PlanProvider = "codex" | "claude" | "grok";
+
 /**
- * Settings > Models: the accounts of each plan provider. One quiet card per
- * provider, one row per account; a provider shows once it has an account (the
- * first is connected in the rows above).
+ * Settings > Agents: each plan provider once, with its accounts. `connect`
+ * lists the providers to show even without an account, each with the rows
+ * that sign in (or sign in again); a provider with accounts always shows.
  */
-export function SubscriptionAccountsSection() {
+export function SubscriptionAccountsSection({
+	connect = {},
+}: {
+	connect?: Partial<Record<PlanProvider, ReactNode>>;
+}) {
 	const hub = useSubscriptionAccounts();
 	const all = hub.accounts.data ?? [];
-	const providers = (["codex", "claude", "grok"] as const).filter((provider) =>
-		all.some((a) => a.provider === provider),
+	const has = (provider: PlanProvider) =>
+		all.some((a) => a.provider === provider);
+	const providers = (["codex", "claude", "grok"] as const).filter(
+		(provider) => provider in connect || has(provider),
 	);
 	// The account in use is read live where the provider allows it for free
 	// (account-scoped usage endpoints with the stored token; never a new
 	// sign-in). Other accounts keep their last reading or wait to be opened.
-	const codexLive = usePlanUsageLine(providers.includes("codex"));
-	const grokLive = useGrokPlanUsageLine(
-		providers.includes("grok"),
-		providers.includes("grok"),
-	);
+	const codexLive = usePlanUsageLine(has("codex"));
+	const grokLive = useGrokPlanUsageLine(has("grok"), has("grok"));
 	const live = { codex: codexLive, grok: grokLive };
 	if (!providers.length) return null;
 	const now = Date.now();
@@ -145,10 +150,9 @@ export function SubscriptionAccountsSection() {
 		<section className="settings-section" aria-label="Subscription accounts">
 			<header className="settings-section-head">
 				<div>
-					<h3>Accounts</h3>
-					<p>
-						Chats use your accounts in this order and move to the next one when
-						a plan is used up.
+					<h3>Subscriptions</h3>
+					<p title="Chats use your accounts in this order and move to the next one when a plan is used up.">
+						Chats use them in this order, then move on.
 					</p>
 				</div>
 			</header>
@@ -159,6 +163,7 @@ export function SubscriptionAccountsSection() {
 					accounts={all.filter((a) => a.provider === provider)}
 					hub={hub}
 					now={now}
+					connect={connect[provider]}
 					live={
 						provider === "codex"
 							? live.codex
@@ -181,11 +186,14 @@ function ProviderAccounts({
 	hub,
 	now,
 	live,
+	connect,
 }: {
-	provider: "codex" | "claude" | "grok";
+	provider: PlanProvider;
 	accounts: PublicSubscriptionAccount[];
 	hub: ReturnType<typeof useSubscriptionAccounts>;
 	now: number;
+	/** The sign-in rows, while not connected or after the sign-in expired. */
+	connect?: ReactNode;
 	/** The account in use, read live (Codex, Grok). */
 	live?: PlanUsageLine;
 }) {
@@ -210,7 +218,9 @@ function ProviderAccounts({
 					<CodexMark size={16} />
 				)}
 				<span>{PROVIDER_NAME[provider]}</span>
-				<span className="account-count">{accounts.length}</span>
+				{accounts.length > 1 ? (
+					<span className="account-count">{accounts.length}</span>
+				) : null}
 			</div>
 			<ul className="settings-group account-list">
 				{accounts.map((account, index) => (
@@ -225,7 +235,8 @@ function ProviderAccounts({
 						live={account.active ? live : undefined}
 					/>
 				))}
-				<AddAccount provider={provider} hub={hub} />
+				{connect}
+				{accounts.length ? <AddAccount provider={provider} hub={hub} /> : null}
 			</ul>
 			{hub.reorder.error ? (
 				<p role="alert" className="account-error">

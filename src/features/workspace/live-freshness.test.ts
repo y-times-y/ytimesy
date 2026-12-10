@@ -1,6 +1,10 @@
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it } from "vitest";
-import { hubStateMessage, parseHubStateMessage } from "#/domain/user-hub";
+import {
+	hubStateMessage,
+	hubTopic,
+	parseHubStateMessage,
+} from "#/domain/user-hub";
 import {
 	followListChanges,
 	listQueryKeysToInvalidate,
@@ -132,6 +136,15 @@ describe("a pushed list event reaches the lists (socket message to invalidation)
 describe("openChatReadOn", () => {
 	it("a resync (reconnect or a skipped event version) re-reads the open chat", () => {
 		expect(openChatReadOn({ kind: "resync" })).toBe(true);
+	});
+	it("the computer's notice for the open chat reads it, another chat's does not", () => {
+		const change = {
+			kind: "topics" as const,
+			topics: new Set([hubTopic.local("c1")]),
+		};
+		expect(openChatReadOn(change, "c1")).toBe(true);
+		expect(openChatReadOn(change, "c2")).toBe(false);
+		expect(openChatReadOn(change)).toBe(false);
 	});
 	it("a change to other topics does not (turn status has its own check)", () => {
 		expect(

@@ -568,9 +568,37 @@ function harnessToolActivity(
 				code: true,
 			};
 		case "browser_click":
-			return { verb: "Clicked", target: text("selector") ?? text("text") };
+			return { verb: "Clicked in the browser" };
 		case "browser_type":
 			return { verb: "Typed into page" };
+		case "browser_fill":
+			return { verb: "Filled", target: text("selector"), code: true };
+		case "browser_press":
+			return { verb: "Pressed", target: text("key"), code: true };
+		case "browser_dispatch_key":
+			return { verb: "Sent key", target: text("key"), code: true };
+		case "browser_scroll":
+			return { verb: "Scrolled the browser page" };
+		case "browser_js":
+			return {
+				verb: "Ran page script",
+				target: text("expression")
+					? clip(text("expression") as string, 60)
+					: undefined,
+				code: true,
+			};
+		case "browser_page_info":
+			return { verb: "Read the browser page" };
+		case "browser_wait":
+		case "browser_wait_for_load":
+		case "browser_wait_for_element":
+		case "browser_wait_for_network_idle":
+			return { verb: "Waited for the page" };
+		// Retired local names, in chats recorded before the page tools changed.
+		case "browser_snapshot":
+			return { verb: "Read the browser page" };
+		case "browser_page":
+			return { verb: "Moved in the browser", target: text("do") };
 		case "browser_key":
 			return { verb: "Pressed", target: text("key"), code: true };
 		case "report_task_blocked":

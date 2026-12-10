@@ -1,10 +1,21 @@
 import { Paperclip } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
+import type { LocalPickerModel } from "./harness-picker";
 import { HarnessPicker } from "./harness-picker";
 import type { ComposerSpeed, SessionModel } from "./model-capabilities";
 
 interface SessionControlsProps {
+	/** Models this computer runs (the desktop app): the picker's "This computer". */
+	localModels?: readonly LocalPickerModel[];
+	localName?: string;
+	localComputerName?: string;
+	/** The chat runs on a computer: the picker lists only its models. */
+	localOnly?: boolean;
+	/** The computer is online (the picker footer's dot). */
+	localOnline?: boolean;
+	/** Opens Settings to this computer's API keys (only when it is this one). */
+	onAddLocalKey?: () => void;
 	contextIndicator?: ReactNode;
 	connectionContent?: ReactNode;
 	harnessId: AgentProviderId;
@@ -17,7 +28,7 @@ interface SessionControlsProps {
 	reasoningId: string;
 	onReasoningIdChange: (id: string) => void;
 	speed: ComposerSpeed;
-	onSpeedChange: (speed: ComposerSpeed) => void;
+	onSpeedChange: (speed: ComposerSpeed, forModelId?: string) => void;
 	alternateContext: boolean;
 	onAlternateContextChange: (alternate: boolean) => void;
 	onConnect: () => void;
@@ -49,6 +60,12 @@ export function SessionControls({
 	catalogStatus,
 	providerConnected,
 	withoutClaudeCode,
+	localModels,
+	localName,
+	localComputerName,
+	localOnly,
+	localOnline,
+	onAddLocalKey,
 	agentSessionId,
 }: SessionControlsProps) {
 	const fileInput = useRef<HTMLInputElement>(null);
@@ -89,6 +106,12 @@ export function SessionControls({
 					catalogStatus={catalogStatus}
 					providerConnected={providerConnected}
 					withoutClaudeCode={withoutClaudeCode}
+					localModels={localModels}
+					localName={localName}
+					localComputerName={localComputerName}
+					localOnly={localOnly}
+					localOnline={localOnline}
+					onAddLocalKey={onAddLocalKey}
 					agentSessionId={agentSessionId}
 					reasoningId={reasoningId}
 					onReasoningIdChange={onReasoningIdChange}

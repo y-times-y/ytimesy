@@ -1,0 +1,408 @@
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import { PGlite } from "@electric-sql/pglite";
+import { beforeEach, expect, it, vi } from "vitest";
+
+/**
+ * The SQL of moving a local-only chat to the cloud, on a real Postgres engine
+ * (PGlite) with the migration as written (20261208000000_device_move_staging):
+ * the history is staged where nothing reads it, the commit makes the chat whole
+ * in one transaction, and anything short of that leaves nothing behind.
+ */
+const holder = vi.hoisted(() => ({ db: null as unknown }));
+vi.mock("./database", () => ({
+	database: () => {
+		const run = (sql: string, values?: unknown[]) =>
+			(holder.db as PGlite)
+				.query(sql, values)
+				.then((r) => ({ ...r, rowCount: r.affectedRows ?? r.rows.length }));
+		return {
+			query: run,
+			connect: async () => ({ query: run, release: () => {} }),
+		};
+	},
+}));
+
+const move = await import("./device-move-cloud");
+
+let db: PGlite;
+const chat = randomUUID();
+const moveId = randomUUID();
+const user = (id: string, text: string) => ({ kind: "userMessage", id, text });
+const agent = (id: string, text: string) => ({
+	kind: "agentMessage",
+	id,
+	text,
+	phase: "final_answer",
+});
+
+beforeEach(async () => {
+	db = new PGlite();
+	holder.db = db;
+	await db.exec(`
+	create role anon; create role authenticated;
+	create table public.auth_user(id text primary key);
+	insert into auth_user values ('alice'),('bob');
+	create table project(id uuid primary key,user_id text,full_name text);
+	create table agent_session(id uuid primary key,user_id text,project_id uuid,workspace_id uuid,
+	 harness text,title text not null default 'New session',status text,turn_status text default 'idle',
+	 execution_place text not null default 'cloud',selected_branch text,working_branch text,
+	 machine_provider text,items_rev bigint not null default 0,parent_session_id uuid);
+	create table agent_session_item(session_id uuid not null references agent_session(id) on delete cascade,
+	 position integer not null,kind text,item_id text,starts_turn boolean not null,item jsonb not null,
+	 rev bigint not null default 0,primary key(session_id,position));
+	create function agent_session_item_starts_turn(it jsonb) returns boolean language sql immutable as $$
+	 select coalesce(it->>'kind'='userMessage',false) $$;`);
+	await db.exec(
+		fs.readFileSync(
+			"supabase/migrations/20261208000000_device_move_staging.sql",
+			"utf8",
+		),
+	);
+});
+
+const project = "11111111-1111-4111-8111-111111111111";
+const workspace = "22222222-2222-4222-8222-222222222222";
+const base = {
+	userId: "alice",
+	moveId,
+	chatId: chat,
+	projectId: project,
+	workspaceId: workspace,
+	branch: "ytimesy/local-1",
+	title: "Fix the redirect",
+};
+
+const staged = async () =>
+	Number(
+		(
+			await db.query<{ n: string }>(
+				"select count(*)::text n from device_move_staging",
+			)
+		).rows[0]?.n,
+	);
+const chatsOf = async () =>
+	(await db.query<{ id: string }>("select id from agent_session")).rows;
+
+it("stages pieces where no chat or item exists, and a repeat rewrites rather than doubles", async () => {
+	const pieces = [user("u1", "hi"), agent("a1", "hello")];
+	expect(
+		await move.stageMoveItems({
+			userId: "alice",
+			moveId,
+			chatId: chat,
+			from: 0,
+			items: pieces,
+		}),
+	).toBe(2);
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: pieces,
+	});
+	expect(await staged()).toBe(2);
+	expect(await chatsOf()).toEqual([]);
+	expect((await db.query("select 1 from agent_session_item")).rows.length).toBe(
+		0,
+	);
+});
+
+it("commits the chat whole, with the computer's chat id, its branch and its items in order", async () => {
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "hi"), agent("a1", "hello")],
+	});
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 2,
+		items: [user("u2", "again")],
+	});
+	expect(await move.commitMove({ ...base, count: 3 })).toEqual({ ok: true });
+	const row = (
+		await db.query<{
+			id: string;
+			user_id: string;
+			execution_place: string;
+			working_branch: string;
+			title: string;
+			project_id: string;
+		}>("select * from agent_session")
+	).rows;
+	expect(row).toHaveLength(1);
+	expect(row[0]).toMatchObject({
+		id: chat,
+		user_id: "alice",
+		execution_place: "cloud",
+		working_branch: "ytimesy/local-1",
+		title: "Fix the redirect",
+		project_id: project,
+	});
+	const items = (
+		await db.query<{ position: number; item_id: string; starts_turn: boolean }>(
+			"select position,item_id,starts_turn from agent_session_item order by position",
+		)
+	).rows;
+	expect(items.map((i) => [i.position, i.item_id, i.starts_turn])).toEqual([
+		[0, "u1", true],
+		[1, "a1", false],
+		[2, "u2", true],
+	]);
+	// The staged copy is gone: nothing of the move is kept beside the chat.
+	expect(await staged()).toBe(0);
+});
+
+it("refuses an incomplete upload and leaves no chat, no item, and the staging as it was", async () => {
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "hi")],
+	});
+	// Three were announced; one arrived.
+	expect(await move.commitMove({ ...base, count: 3 })).toEqual({
+		ok: false,
+		reason: "incomplete",
+	});
+	expect(await chatsOf()).toEqual([]);
+	expect(
+		(await db.query("select 1 from agent_session_item")).rows,
+	).toHaveLength(0);
+	// A gap (position 0 and 2 only) is incomplete too.
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 2,
+		items: [agent("a2", "late")],
+	});
+	expect(await move.commitMove({ ...base, count: 2 })).toEqual({
+		ok: false,
+		reason: "incomplete",
+	});
+	expect(await chatsOf()).toEqual([]);
+});
+
+it("refuses a commit with nothing staged", async () => {
+	expect(await move.commitMove({ ...base, count: 2 })).toEqual({
+		ok: false,
+		reason: "no-staged-history",
+	});
+	expect(await chatsOf()).toEqual([]);
+});
+
+it("abort removes what was staged, only for its own user", async () => {
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "hi")],
+	});
+	expect(await move.abortMove("bob", moveId)).toBe(false);
+	expect(await staged()).toBe(1);
+	expect(await move.abortMove("alice", moveId)).toBe(true);
+	expect(await staged()).toBe(0);
+});
+
+it("will not stage into, or commit, another user's move", async () => {
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "hi")],
+	});
+	// Bob names alice's move id: nothing of alice's is rewritten, and his commit finds nothing.
+	await move.stageMoveItems({
+		userId: "bob",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "STOLEN")],
+	});
+	expect(
+		(
+			await db.query<{ item: { text: string } }>(
+				"select item from device_move_staging",
+			)
+		).rows.map((r) => r.item.text),
+	).toEqual(["hi"]);
+	expect(
+		await move.commitMove({ ...base, userId: "bob", count: 1 }),
+	).toMatchObject({ ok: false });
+	expect(await chatsOf()).toEqual([]);
+});
+
+it("keeps a chat that already holds content and refuses the move; an empty leftover of the user's own is replaced", async () => {
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,title) values($1,'alice',$2,'Old')",
+		[chat, project],
+	);
+	await db.query(
+		'insert into agent_session_item(session_id,position,kind,item_id,starts_turn,item) values($1,0,\'userMessage\',\'x\',true,\'{"kind":"userMessage","id":"x"}\')',
+		[chat],
+	);
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "hi")],
+	});
+	expect(await move.commitMove({ ...base, count: 1 })).toEqual({
+		ok: false,
+		reason: "chat-exists",
+	});
+	expect(
+		(await db.query<{ title: string }>("select title from agent_session")).rows,
+	).toEqual([{ title: "Old" }]);
+	// Empty leftover: replaced.
+	await db.query("delete from agent_session_item");
+	expect(await move.commitMove({ ...base, count: 1 })).toEqual({ ok: true });
+	expect(
+		(await db.query<{ title: string }>("select title from agent_session")).rows,
+	).toEqual([{ title: "Fix the redirect" }]);
+	// Another user's chat of that id is never replaced.
+	const second = randomUUID();
+	const secondMove = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,title) values($1,'bob',$2,'Bobs')",
+		[second, project],
+	);
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId: secondMove,
+		chatId: second,
+		from: 0,
+		items: [user("u1", "hi")],
+	});
+	expect(
+		await move.commitMove({
+			...base,
+			moveId: secondMove,
+			chatId: second,
+			count: 1,
+		}),
+	).toEqual({ ok: false, reason: "chat-exists" });
+	expect(
+		(
+			await db.query<{ user_id: string }>(
+				"select user_id from agent_session where id=$1",
+				[second],
+			)
+		).rows,
+	).toEqual([{ user_id: "bob" }]);
+});
+
+it("sweeps an abandoned stage when a new one arrives", async () => {
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "hi")],
+	});
+	await db.query(
+		"update device_move_staging set created_at = now() - interval '2 hours'",
+	);
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId: randomUUID(),
+		chatId: randomUUID(),
+		from: 0,
+		items: [user("u9", "new")],
+	});
+	expect(
+		(
+			await db.query<{ item: { id: string } }>(
+				"select item from device_move_staging",
+			)
+		).rows.map((r) => r.item.id),
+	).toEqual(["u9"]);
+});
+
+it("reads a cloud chat for the computer that will copy it, only for its owner", async () => {
+	await db.query(
+		"insert into project(id,user_id,full_name) values($1,'alice','alice/app')",
+		[project],
+	);
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,title,working_branch) values($1,'alice',$2,'In cloud','ytimesy/c1')",
+		[chat, project],
+	);
+	for (const [i, item] of [
+		user("u1", "a"),
+		agent("a1", "b"),
+		user("u2", "c"),
+	].entries())
+		await db.query(
+			"insert into agent_session_item(session_id,position,kind,item_id,starts_turn,item) values($1,$2,$3,$4,$5,$6)",
+			[chat, i, item.kind, item.id, item.kind === "userMessage", item],
+		);
+	const page = await move.cloudChatForComputer({
+		userId: "alice",
+		chatId: chat,
+		from: 1,
+		limit: 1,
+	});
+	expect(page).toMatchObject({
+		title: "In cloud",
+		branch: "ytimesy/c1",
+		repository: "alice/app",
+		total: 3,
+		inCloud: true,
+		running: false,
+	});
+	expect(page?.items.map((i) => i.position)).toEqual([1]);
+	expect(
+		await move.cloudChatForComputer({
+			userId: "bob",
+			chatId: chat,
+			from: 0,
+			limit: 10,
+		}),
+	).toBeNull();
+});
+
+it("finds the user's own project of a repository, in any case, and never another user's or a folder's", async () => {
+	await db.exec(
+		"alter table project add column repository_id bigint, add column created_at timestamptz default now()",
+	);
+	await db.query(
+		"insert into project(id,user_id,full_name,repository_id) values($1,'alice','Alice/App',7),($2,'bob','alice/app',8),($3,'alice','alice/folder',null)",
+		[project, randomUUID(), randomUUID()],
+	);
+	expect(await move.projectOfRepository("alice", "alice/app")).toBe(project);
+	expect(await move.projectOfRepository("alice", "alice/other")).toBeNull();
+	// A folder project (no repository) is never the target.
+	expect(await move.projectOfRepository("alice", "alice/folder")).toBeNull();
+	// Bob's project of the same name is Bob's.
+	expect(await move.projectOfRepository("bob", "alice/app")).not.toBe(project);
+});
+
+it("deletes the cloud chat after the copy: its items go with it, a running or another user's chat is kept", async () => {
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,title,turn_status) values($1,'alice',$2,'x','running')",
+		[chat, project],
+	);
+	await db.query(
+		"insert into agent_session_item(session_id,position,kind,item_id,starts_turn,item) values($1,0,'userMessage','u',true,'{}')",
+		[chat],
+	);
+	expect(await move.deleteCloudChatAfterCopy("alice", chat)).toBe(false);
+	await db.query("update agent_session set turn_status='idle'");
+	expect(await move.deleteCloudChatAfterCopy("bob", chat)).toBe(false);
+	expect(await move.deleteCloudChatAfterCopy("alice", chat)).toBe(true);
+	expect(await chatsOf()).toEqual([]);
+	expect(
+		(await db.query("select 1 from agent_session_item")).rows,
+	).toHaveLength(0);
+});

@@ -1,6 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -12,6 +11,7 @@ import {
 	MANAGED_GIT_TRAILER,
 } from "../src/server/adapters/managed-git-identity";
 import { claimGitProxyGrant } from "../src/server/edge/github-git-authorization";
+import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
 vi.mock("../src/server/adapters/database", () => ({
@@ -22,8 +22,7 @@ vi.mock("../src/server/adapters/database", () => ({
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
-	for (const file of (await readdir("supabase/migrations")).sort())
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+	await applyAllMigrations(db);
 });
 afterAll(() => db.close());
 

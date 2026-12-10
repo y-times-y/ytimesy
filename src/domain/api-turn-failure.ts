@@ -7,8 +7,15 @@ import { CoordinationFailure } from "./conversation-turn-control";
 import {
 	isWorkspaceAtCapacity,
 	isWorkspaceComputeAllowanceExhausted,
+	plainServerMessage,
 	usageCapFailureMessage,
 } from "./failure-message";
+import {
+	FOLDER_ACCESS_DETAIL,
+	FOLDER_ACCESS_ERROR,
+	FOLDER_ACCESS_MESSAGE,
+} from "./folder-access";
+import { ModelConnectionFailure } from "./model-connection-failure";
 import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
 	ProjectSecretsPreparationFailure,
@@ -81,6 +88,7 @@ const FAILURE_NAMES = new Set([
 	"TypeError",
 	"TimeoutError",
 	"AbortError",
+	"ModelConnectionFailure",
 	"SafeApiModelFailure",
 	"ApiModelPreparationFailure",
 	"UnsupportedEdgeModelEndpoint",
@@ -993,7 +1001,8 @@ export function visibleErrorMessage(item: {
 	readonly message: string;
 	readonly cause?: string;
 }) {
-	if (item.message !== UNKNOWN_MODEL_FAILURE) return item.message;
+	if (item.message !== UNKNOWN_MODEL_FAILURE)
+		return plainServerMessage(item.message);
 	const cause = item.cause ?? "";
 	if (
 		cause.includes(PROJECT_SECRETS_PREPARATION_FAILED) ||
@@ -1002,6 +1011,9 @@ export function visibleErrorMessage(item: {
 		return projectSecretsUserMessage(/\btimeout\b/.test(cause));
 	if (cause === `Error: ${Y_SQUARED_NO_WORKSPACE}`)
 		return Y_SQUARED_NO_WORKSPACE_MESSAGE;
+	// A turn stored before the reason was worded keeps the old headline.
+	if (/^RangeError: Request payload too large/i.test(cause))
+		return REQUEST_TOO_LARGE_MESSAGE;
 	if (/^Error: The runner box answered \d{3}\.$/.test(cause))
 		return "The Claude runner could not be reached. This is infrastructure, not a model provider error. Your work is saved; retry the turn.";
 	return item.message;
@@ -1038,6 +1050,8 @@ export function apiModelFailureMessage(error: unknown): string {
 		const known = inner === undefined ? null : apiModelFailureMessage(inner);
 		return known && known !== UNKNOWN_MODEL_FAILURE ? known : error.message;
 	}
+	if (error instanceof ModelConnectionFailure)
+		return "Couldn't reach your model provider. Check your connection, then retry.";
 	if (error instanceof ContextWindowExhausted)
 		return "This chat is too long for the model, even after compacting it. Start a new chat with a summary of this one.";
 	if (
@@ -1147,7 +1161,54 @@ export function apiModelFailureMessage(error: unknown): string {
 		// step read as "the provider didn't say why" (2026-11-30).
 		if (error.name === "Ec2WorkspaceHostError") return EC2_HOST_FAILURE;
 	}
+	if (requestPayloadTooLarge(error)) return REQUEST_TOO_LARGE_MESSAGE;
 	return UNKNOWN_MODEL_FAILURE;
+}
+
+/**
+ * A request body over a size bound (bounded-request-body.ts throws a
+ * RangeError "Request payload too large."): looked for through the error and
+ * its inner causes, since the model call wraps what it was given.
+ */
+function requestPayloadTooLarge(error: unknown) {
+	let current: unknown = error;
+	for (let depth = 0; depth < 4 && current instanceof Error; depth++) {
+		if (
+			current instanceof RangeError &&
+			/payload too large/i.test(current.message)
+		)
+			return true;
+		current =
+			(current as { providerError?: unknown }).providerError ??
+			(current as { lastError?: unknown }).lastError ??
+			current.cause;
+	}
+	return false;
+}
+
+const REQUEST_TOO_LARGE_MESSAGE =
+	"This request was too large to send. Start a new chat with a summary of this one.";
+
+/**
+ * A short tooltip for an error item: the error class a turn recorded, or the
+ * way out for a blocked folder. Never the error's text (it may hold content).
+ */
+export function visibleErrorDetail(item: {
+	readonly message: string;
+	readonly cause?: string;
+}): string | undefined {
+	const cause = item.cause ?? "";
+	if (
+		cause.startsWith(`${FOLDER_ACCESS_ERROR}`) ||
+		item.message === FOLDER_ACCESS_MESSAGE
+	)
+		return FOLDER_ACCESS_DETAIL;
+	if (/^RangeError: Request payload too large/i.test(cause))
+		return "RangeError: the request body went over its size limit. Nothing was lost; your work is saved.";
+	const name = /^((?:[A-Z][A-Za-z0-9]{0,38})?(?:Error|Exception))\b/.exec(
+		cause,
+	)?.[1];
+	return name ? `Reason: ${name}` : undefined;
 }
 
 const EC2_HOST_FAILURE =
@@ -1197,6 +1258,7 @@ export function apiTurnFailureMessage(
 	if (error instanceof LifecycleHookRefusal) return error.message;
 	if (error instanceof MachineNotResponding) return error.message;
 	if (error instanceof ClaudeCodeRunInterrupted) return error.message;
+	if (error instanceof DeviceWorkspaceFailure) return error.message;
 	const reconnect = reconnectCause(error);
 	if (reconnect) return reconnect.message;
 	const machine = machineFailureMessage(error);
@@ -1242,6 +1304,18 @@ export function apiTurnFailureMessage(
 	}
 }
 
+/**
+ * A local chat's workspace on the user's computer could not be used
+ * (docs/local-execution.md): a folder this computer did not pick, no git
+ * repository, or a feature only a cloud machine has. Its message is written
+ * for the person and shown as is.
+ */
+export class DeviceWorkspaceFailure extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "DeviceWorkspaceFailure";
+	}
+}
 /** A send found its chat's turn already running (a Y² wake, say, started it a moment before). */
 export const TURN_ALREADY_RUNNING =
 	"Finish or stop the current turn before sending another prompt.";

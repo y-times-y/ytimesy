@@ -1,0 +1,16 @@
+{
+	"name": "ytimesy-spike",
+	"productName": "ytimesy-spike",
+	"version": "0.0.1",
+	"private": true,
+	"main": "main.cjs",
+	"build": {
+		"appId": "com.ytimesy.spike",
+		"electronVersion": "45.4.1",
+		"directories": { "output": "../out" },
+		"files": ["main.cjs", "child.cjs", "store-worker.cjs", "preload.cjs", "page.html", "lib/**", "fixture.db", "fixture-unpacked.db", "package.json"],
+		"asar": true,
+		"asarUnpack": ["fixture-unpacked.db"],
+		"mac": { "target": "dir", "identity": null }
+	}
+}

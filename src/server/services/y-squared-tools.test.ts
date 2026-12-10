@@ -5,6 +5,14 @@ import { crewTestDb } from "../edge/crew-test-store";
 import type { YSquaredCrewStore } from "../edge/y-squared-crew-pg";
 import { ySquaredTools } from "./y-squared-tools";
 
+// Which chats are local for privacy: a test sets `local.ids`.
+const local = vi.hoisted(() => ({ ids: new Set<string>() }));
+vi.mock("../adapters/local-devices", async (importOriginal) => ({
+	...(await importOriginal<typeof import("../adapters/local-devices")>()),
+	localChatIds: async (_user: string, ids: readonly string[]) =>
+		new Set(ids.filter((id) => local.ids.has(id))),
+}));
+
 const run = (
 	tools: ReturnType<typeof ySquaredTools>,
 	name: string,
@@ -223,6 +231,68 @@ describe("ySquaredTools", () => {
 		// The root list is read each time (to drop helper chats); the crew is filled once.
 		expect(list).toHaveBeenCalledTimes(2);
 		expect(requests.reconcile).toBe(1);
+	});
+
+	it("a crew that answers nothing (no crew store behind the edge) reads sidebar metadata, not a raw TypeError", async () => {
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				list: (async () => [
+					{
+						id: "t1",
+						title: "Verbose flag",
+						waitingOn: "question",
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				// The device's crew client answers null when the edge holds no crew store.
+				crew: () =>
+					({
+						list: async () => null,
+						thread: async () => null,
+						reconcile: async () => undefined,
+					}) as never,
+				now: () => NOW,
+			},
+		});
+		const text = await run(tools, "threads", {});
+		expect(text).toContain("needs your answer to a question");
+		expect(text).not.toContain("Cannot read properties");
+	});
+
+	it("a tool that takes a thread id also takes its name as the page shows it (ytimesy-8)", async () => {
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				list: (async () => [
+					{
+						id: "11111111-1111-4111-8111-111111111111",
+						title: "Wait 90s and create delta.txt",
+						threadNumber: 8,
+						waitingOn: null,
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				crew: () => null,
+				now: () => NOW,
+			},
+		});
+		// The model is told that a name works wherever an id does.
+		expect(
+			(tools.threads as unknown as { description: string }).description,
+		).toContain("ytimesy-8");
+		const byName = await run(tools, "thread", { id: "ytimesy-8" });
+		expect(byName).toContain("Wait 90s and create delta.txt");
+		expect(byName).not.toContain("No such thread");
+		expect(await run(tools, "thread", { id: "ytimesy-99" })).toContain(
+			"No such thread",
+		);
 	});
 
 	it("without a crew (local development) it reads sidebar metadata only", async () => {
@@ -1014,5 +1084,112 @@ describe("a thread Y² just started can be found and linked", () => {
 		expect(await run(tools, "thread", { id: "nope" })).toBe(
 			"No such thread in this project.",
 		);
+	});
+});
+
+describe("a thread on the person's computer is metadata only for Y² (a cloud model)", () => {
+	const crewWith = (rows: Record<string, unknown>[]) =>
+		({
+			list: async () => ({ reconciled: true, rows }),
+			thread: async (id: string) => rows.find((row) => row.sessionId === id),
+		}) as never;
+	const row = {
+		sessionId: "t9",
+		title: "Port billing",
+		state: "finished",
+		waitingOn: null,
+		prUrl: "https://github.com/a/b/pull/77",
+		lastReply: "SECRET-REPLY",
+		lastRequest: "SECRET-REQUEST",
+		updatedAt: NOW - 60_000,
+		createdAt: NOW - 120_000,
+		lastActiveAt: NOW - 60_000,
+		workingSince: null,
+	};
+	const build = (outcome = vi.fn(async () => null as never)) => {
+		const canvas = vi.fn(async () => null as never);
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				list: (async () => [
+					{
+						id: "t9",
+						title: "Port billing",
+						waitingOn: null,
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				crew: () => crewWith([row]),
+				now: () => NOW,
+				outcome,
+				canvas,
+				metadata: (async () => ({
+					id: "t9",
+					projectId: "p",
+					title: "Port billing",
+					turnStatus: "idle",
+					createdAt: "2026-11-12T11:00:00Z",
+					updatedAt: "2026-11-12T11:30:00Z",
+				})) as never,
+			},
+		});
+		return { tools, outcome, canvas };
+	};
+
+	it("shows the words of a cloud thread but only title and state of a local one", async () => {
+		local.ids = new Set();
+		const cloud = build();
+		expect(await run(cloud.tools, "threads", {})).toContain("SECRET-REPLY");
+		local.ids = new Set(["t9"]);
+		const hidden = build();
+		const listed = await run(hidden.tools, "threads", {});
+		expect(listed).toContain("Port billing");
+		expect(listed).not.toMatch(/SECRET|pull\/77/);
+		const one = await run(hidden.tools, "thread", { id: "t9" });
+		expect(one).toContain("Port billing");
+		expect(one).toContain("runs on the person's computer");
+		expect(one).not.toMatch(/SECRET|pull\/77/);
+		// Its outcome (the full reply) is never even read.
+		expect(hidden.outcome).not.toHaveBeenCalled();
+		local.ids = new Set();
+	});
+
+	it("refuses to read a local thread's canvas", async () => {
+		local.ids = new Set(["t9"]);
+		const { tools, canvas } = build();
+		expect(
+			await run(tools, "read_canvas", { id: "t9", title: "Plan" }),
+		).toContain("runs on the person's computer");
+		expect(canvas).not.toHaveBeenCalled();
+		local.ids = new Set();
+	});
+
+	it("a failed privacy lookup hides the words rather than leak them", async () => {
+		local.ids = new Set();
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			deps: {
+				list: (async () => [
+					{
+						id: "t9",
+						title: "Port billing",
+						waitingOn: null,
+						workingSince: null,
+						updatedAt: null,
+					},
+				]) as never,
+				crew: () => crewWith([row]),
+				now: () => NOW,
+				localChats: async () => {
+					throw new Error("db down");
+				},
+			},
+		});
+		expect(await run(tools, "threads", {})).not.toContain("SECRET");
 	});
 });

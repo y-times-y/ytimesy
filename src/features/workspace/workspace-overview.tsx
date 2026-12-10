@@ -7,11 +7,13 @@ import {
 	sidebarChatPrNeedFromPullRequest,
 	sidebarChatPrNeedLabel,
 } from "#/domain/sidebar-pr";
+import { folderLabel } from "#/domain/local-setup-view";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
 import { AgentMarkdown } from "../sessions/agent-markdown";
 import { TaskPanel } from "../sessions/task-panel";
 import { TodoList } from "../sessions/todo-list";
 import { VIEW_ICONS } from "./view-icons";
+import { type ChatPlace, WhereItRunsCard } from "./where-it-runs-card";
 import type { ToolsView } from "./workspace-inspector";
 
 export function WorkspaceOverview({
@@ -24,7 +26,13 @@ export function WorkspaceOverview({
 	turnRunning = false,
 	onOpen,
 	onIntent,
+	onComputer = false,
+	place,
 }: {
+	/** Where a chat on a computer runs (the card at the top). */
+	place?: ChatPlace;
+	/** The chat runs on a computer: no cloud desktop or terminal. */
+	onComputer?: boolean;
 	/** The pointer or focus reached a view's card: it may open next. */
 	onIntent?: (view: ToolsView) => void;
 	tasks: readonly AgentTask[];
@@ -45,14 +53,20 @@ export function WorkspaceOverview({
 	const cards = [
 		{
 			view: "diff",
-			title: "Diffs",
+			title: "Diff",
 			detail: `${changes.length} ${changes.length === 1 ? "file" : "files"} changed`,
 			icon: VIEW_ICONS.diff,
 		},
 		{
 			view: "files",
 			title: "Files",
-			detail: repository ?? "Workspace files",
+			// A chat on a computer browses that computer's folder, not the cloud repository.
+			detail: onComputer
+				? place?.folder
+					? folderLabel(place.folder)
+					: "Workspace files"
+				: (repository ?? "Workspace files"),
+			tip: onComputer ? (place?.folder ?? undefined) : undefined,
 			icon: VIEW_ICONS.files,
 		},
 		{
@@ -71,12 +85,19 @@ export function WorkspaceOverview({
 		{
 			view: "terminal",
 			title: "Terminal",
-			detail: "Workspace shell",
+			// A chat on a computer opens a shell in its own folder.
+			detail: onComputer ? "Shell in this folder" : "Workspace shell",
 			icon: VIEW_ICONS.terminal,
 		},
 	] as const;
+	// A chat on a computer has no cloud desktop; its Terminal is the desktop app's
+	// (the same tab rule: hidden unless html[data-desktop]).
+	const shownCards = onComputer
+		? cards.filter((card) => card.view !== "desktop")
+		: cards;
 	return (
 		<section className="workspace-overview" aria-label="Overview">
+			{onComputer && place ? <WhereItRunsCard place={place} /> : null}
 			{/* The pull request first: it stays in view however long the lists get. */}
 			{pullRequests.length > 0 ? (
 				<section className="overview-section">
@@ -115,11 +136,16 @@ export function WorkspaceOverview({
 			) : null}
 			{tasks.length ? <TaskPanel tasks={tasks} /> : null}
 			<div className="overview-cards">
-				{cards.map((card) => (
+				{shownCards.map((card) => (
 					<button
 						key={card.view}
-						className="overview-card"
+						className={
+							onComputer && card.view === "terminal"
+								? "overview-card inspector-tab-desktop-only"
+								: "overview-card"
+						}
 						type="button"
+						title={"tip" in card ? card.tip : undefined}
 						onPointerEnter={() => onIntent?.(card.view)}
 						onFocus={() => onIntent?.(card.view)}
 						onClick={() => onOpen(card.view)}

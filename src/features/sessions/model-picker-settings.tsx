@@ -20,12 +20,15 @@ export function ModelPickerSettings({
 	onSpeedChange,
 	alternateContext = false,
 	onAlternateContextChange,
+	context,
 }: {
 	model: SessionModel;
 	speed: ComposerSpeed;
 	onSpeedChange?: (speed: ComposerSpeed) => void;
 	alternateContext?: boolean;
 	onAlternateContextChange?: (alternate: boolean) => void;
+	/** A fixed context window to show, not a choice (a computer's runner has none). */
+	context?: string | null;
 }) {
 	const selectedSpeed = model.speeds.find((option) => option.id === speed);
 	const window = model.contextWindow;
@@ -56,6 +59,13 @@ export function ModelPickerSettings({
 						side="right"
 						aria-label="Speed"
 					/>
+				</div>
+			) : null}
+			{context ? (
+				<div className="model-picker-setting">
+					<Layers size={16} aria-hidden="true" />
+					<span>Context</span>
+					<span className="model-picker-setting-value">{context}</span>
 				</div>
 			) : null}
 			{onAlternateContextChange && window ? (

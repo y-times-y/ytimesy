@@ -23,6 +23,12 @@ import {
 	SIDEBAR_PINNED_STORAGE_KEY,
 	sidebarIsPinnedInStorage,
 } from "#/domain/sidebar-chats";
+import {
+	DEFAULT_SIDEBAR_VIEW,
+	parseSidebarView,
+	SIDEBAR_VIEW_STORAGE_KEY,
+	type SidebarView,
+} from "#/domain/sidebar-view";
 import { fitDraftHeight } from "../sessions/fit-draft-height";
 
 /**
@@ -40,6 +46,8 @@ export type FirstPaintChoices = {
 	readonly sidebarOpen: boolean;
 	readonly collapsedProjectIds: readonly string[];
 	readonly pinnedChatIds: readonly string[];
+	/** How the Threads list is grouped and sorted (the server renders the default). */
+	readonly sidebarView: SidebarView;
 };
 
 declare global {
@@ -61,12 +69,14 @@ export const SERVER_FIRST_PAINT: FirstPaintChoices = {
 	sidebarOpen: false,
 	collapsedProjectIds: [],
 	pinnedChatIds: [],
+	sidebarView: DEFAULT_SIDEBAR_VIEW,
 };
 
 const STORAGE_KEYS = {
 	sidebarPinned: SIDEBAR_PINNED_STORAGE_KEY,
 	collapsedProjects: SIDEBAR_COLLAPSED_PROJECTS_KEY,
 	pinnedChats: SIDEBAR_PINNED_CHATS_KEY,
+	sidebarView: SIDEBAR_VIEW_STORAGE_KEY,
 };
 
 /** Self-contained: inlined into the page, so it may use only its arguments and globals. */
@@ -75,6 +85,7 @@ export function readFirstPaintChoices(
 	compactQuery: string,
 	parsePinned: (raw: string | null) => boolean,
 	parseIds: (raw: string | null) => readonly string[],
+	parseView: (raw: string | null) => SidebarView,
 ): FirstPaintChoices {
 	function stored(key: string) {
 		try {
@@ -94,6 +105,7 @@ export function readFirstPaintChoices(
 		sidebarOpen: !compact && parsePinned(stored(keys.sidebarPinned)),
 		collapsedProjectIds: parseIds(stored(keys.collapsedProjects)),
 		pinnedChatIds: parseIds(stored(keys.pinnedChats)),
+		sidebarView: parseView(stored(keys.sidebarView)),
 	};
 }
 
@@ -106,6 +118,16 @@ export function showFirstPaintChoices(choices: FirstPaintChoices) {
 	window.__YT_BOOT__ = choices;
 	const root = document.documentElement;
 	root.dataset.sidebar = choices.sidebarOpen ? "open" : "closed";
+	// A saved Threads arrangement other than the server's: the Threads rows
+	// stay hidden (their space kept) until React draws them in that
+	// arrangement, so the default order never paints and then moves.
+	const view = choices.sidebarView;
+	if (
+		view.groupBy !== "status" ||
+		view.threadSort !== "activity" ||
+		view.projectSort !== "activity"
+	)
+		root.dataset.threadView = "custom";
 	const plain = (id: string) => /^[\w-]+$/.test(id);
 	const rules = choices.pinnedChatIds
 		.filter(plain)
@@ -237,7 +259,7 @@ export function markFirstPaintRows(
 	}
 }
 
-export const FIRST_PAINT_SCRIPT = `(${showFirstPaintChoices})((${readFirstPaintChoices})(${JSON.stringify(STORAGE_KEYS)},${JSON.stringify(COMPACT_LAYOUT_QUERY)},${sidebarIsPinnedInStorage},${parsePinnedChatIds}))`;
+export const FIRST_PAINT_SCRIPT = `(${showFirstPaintChoices})((${readFirstPaintChoices})(${JSON.stringify(STORAGE_KEYS)},${JSON.stringify(COMPACT_LAYOUT_QUERY)},${sidebarIsPinnedInStorage},${parsePinnedChatIds},${parseSidebarView}))`;
 
 export const FIRST_PAINT_ROWS_SCRIPT = `(${markFirstPaintRows})(${JSON.stringify({ seen: CHAT_SEEN_STORAGE_KEY, seenSince: CHAT_SEEN_SINCE_STORAGE_KEY })},${parseSeenChatKeys},${parseSeenSince},${sidebarChatUnread},${chatsWithPinnedFirst})`;
 
@@ -338,6 +360,7 @@ export function readSavedChoices(): FirstPaintChoices {
 		COMPACT_LAYOUT_QUERY,
 		sidebarIsPinnedInStorage,
 		parsePinnedChatIds,
+		parseSidebarView,
 	);
 }
 
@@ -348,6 +371,7 @@ export function showSidebarOpen(open: boolean) {
 
 /** React now renders the saved pins, folds and unread marks itself. */
 export function dropFirstPaintStyles() {
+	delete document.documentElement.dataset.threadView;
 	const sheets = window.__YT_BOOT_STYLES__;
 	if (!sheets) return;
 	document.adoptedStyleSheets = document.adoptedStyleSheets.filter(

@@ -3,6 +3,7 @@ import {
 	Component,
 	type KeyboardEvent,
 	type ReactNode,
+	useCallback,
 	useId,
 	useMemo,
 	useRef,
@@ -10,9 +11,7 @@ import {
 } from "react";
 import {
 	ARTIFACT_LIMITS,
-	ARTIFACT_SERIES_COLORS,
 	type Artifact,
-	type ArtifactChart,
 	type ArtifactPanel,
 	type ArtifactStat,
 	type ArtifactTab,
@@ -20,12 +19,17 @@ import {
 	artifactSvg,
 	artifactText,
 	cellText,
-	chartLayout,
-	formatNumber,
+	clampFrameHeight,
 	parseArtifact,
 	statValue,
 } from "#/domain/artifact";
+import {
+	parseDelta,
+	statusColumns,
+	statusTone,
+} from "#/domain/artifact-visual";
 import { CanvasFrame } from "../canvas/canvas-frame";
+import { Chart } from "./artifact-chart";
 import { artifactPngBlob, downloadPng } from "./artifact-image";
 import "./artifact.css";
 
@@ -157,25 +161,65 @@ function ArtifactCard({ artifact }: { artifact: Artifact }) {
 				</span>
 			</figcaption>
 			{artifact.type === "html" ? (
-				<div
-					className="artifact-frame-box"
-					style={{
-						height: artifact.height ?? ARTIFACT_LIMITS.htmlHeight.fallback,
-					}}
-				>
-					<CanvasFrame
-						html={artifact.html}
-						title={heading}
-						className="artifact-frame"
-						lazy
-					/>
-				</div>
+				<HtmlCard
+					html={artifact.html}
+					title={heading}
+					hint={artifact.height ?? ARTIFACT_LIMITS.htmlHeight.fallback}
+				/>
 			) : artifact.type === "dashboard" ? (
 				<Dashboard artifact={artifact} />
 			) : (
 				<Panel panel={artifact} />
 			)}
 		</figure>
+	);
+}
+
+/** Heights measured before, by document, so a re-mounted card does not jump. */
+const measured = new Map<string, number>();
+function documentKey(html: string) {
+	let hash = 2166136261;
+	for (let i = 0; i < html.length; i++)
+		hash = Math.imul(hash ^ html.charCodeAt(i), 16777619);
+	return `${html.length}:${hash >>> 0}`;
+}
+
+/**
+ * The sandboxed frame of an html artifact. It starts at the model's height
+ * hint (or the remembered height of this document), then fits its content:
+ * the document reports it (canvas-kit.ts), never beyond the maximum.
+ */
+function HtmlCard({
+	html,
+	title,
+	hint,
+}: {
+	html: string;
+	title: string;
+	hint: number;
+}) {
+	const key = useMemo(() => documentKey(html), [html]);
+	const [height, setHeight] = useState(measured.get(key) ?? hint);
+	const onHeight = useCallback(
+		(value: number, overflow: boolean) => {
+			// A document wider than the frame scrolls sideways; room for that bar.
+			const next = clampFrameHeight(value + (overflow ? 16 : 0));
+			measured.set(key, next);
+			setHeight(next);
+		},
+		[key],
+	);
+	return (
+		<div className="artifact-frame-box" style={{ height: `${height}px` }}>
+			<CanvasFrame
+				html={html}
+				title={title}
+				className="artifact-frame"
+				lazy
+				inline
+				onHeight={onHeight}
+			/>
+		</div>
 	);
 }
 
@@ -208,46 +252,56 @@ function Dashboard({
 	return (
 		<>
 			{artifact.stats?.length ? <Stats stats={artifact.stats} /> : null}
-			<div className="artifact-tabs" role="tablist" aria-label="Views">
-				{tabs.map((tab, index) => (
-					<button
-						// biome-ignore lint/suspicious/noArrayIndexKey: tabs are a fixed list for this render.
-						key={index}
-						ref={(element) => {
-							buttons.current[index] = element;
-						}}
-						type="button"
-						role="tab"
-						id={`${id}-tab-${index}`}
-						aria-selected={tab === current}
-						aria-controls={`${id}-panel`}
-						tabIndex={tab === current ? 0 : -1}
-						onClick={() => setSelected(index)}
-						onKeyDown={(event) => move(event, index)}
-					>
-						{tab.name || `View ${index + 1}`}
-					</button>
-				))}
-			</div>
+			{tabs.length > 1 ? (
+				<div className="artifact-tabs" role="tablist" aria-label="Views">
+					{tabs.map((tab, index) => (
+						<button
+							// biome-ignore lint/suspicious/noArrayIndexKey: tabs are a fixed list for this render.
+							key={index}
+							ref={(element) => {
+								buttons.current[index] = element;
+							}}
+							type="button"
+							role="tab"
+							id={`${id}-tab-${index}`}
+							aria-selected={tab === current}
+							aria-controls={`${id}-panel`}
+							tabIndex={tab === current ? 0 : -1}
+							onClick={() => setSelected(index)}
+							onKeyDown={(event) => move(event, index)}
+						>
+							{tab.name || `View ${index + 1}`}
+						</button>
+					))}
+				</div>
+			) : null}
 			<div
 				role="tabpanel"
 				id={`${id}-panel`}
-				aria-labelledby={`${id}-tab-${tabs.indexOf(current)}`}
+				aria-labelledby={
+					tabs.length > 1 ? `${id}-tab-${tabs.indexOf(current)}` : undefined
+				}
 				className="artifact-body"
 			>
-				<Panel panel={current} />
+				<Panel panel={current} title={artifact.title} />
 			</div>
 		</>
 	);
 }
 
-function Panel({ panel }: { panel: ArtifactPanel | ArtifactTab }) {
+function Panel({
+	panel,
+	title,
+}: {
+	panel: ArtifactPanel | ArtifactTab;
+	title?: string;
+}) {
 	switch (panel.type) {
 		case "stat":
 			return <Stats stats={panel.stats} />;
 		case "bar":
 		case "line":
-			return <Chart chart={panel} />;
+			return <Chart chart={panel} title={title} />;
 		case "table":
 			return <Table panel={panel} />;
 		case "timeline":
@@ -256,12 +310,12 @@ function Panel({ panel }: { panel: ArtifactPanel | ArtifactTab }) {
 					{panel.events.map((event, index) => (
 						// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
 						<li key={index} data-status={event.status ?? "todo"}>
+							<time>{event.at ?? ""}</time>
 							<span className="artifact-dot" aria-hidden="true" />
 							<span className="artifact-event">
 								<span>{event.label}</span>
 								{event.detail ? <small>{event.detail}</small> : null}
 							</span>
-							{event.at ? <time>{event.at}</time> : null}
 							{event.status ? (
 								<span className="sr-only"> ({event.status})</span>
 							) : null}
@@ -289,6 +343,37 @@ function Panel({ panel }: { panel: ArtifactPanel | ArtifactTab }) {
 	}
 }
 
+function Delta({ delta }: { delta: string }) {
+	const { tone, text } = parseDelta(delta);
+	return (
+		<small className="artifact-delta" data-tone={tone}>
+			{tone === "flat" ? null : (
+				<svg
+					viewBox="0 0 10 10"
+					width="9"
+					height="9"
+					aria-hidden="true"
+					fill="none"
+					stroke="currentColor"
+					strokeWidth="1.6"
+					strokeLinecap="round"
+					strokeLinejoin="round"
+				>
+					{tone === "up" ? (
+						<path d="M5 8.5V1.5M2 4.5l3-3 3 3" />
+					) : (
+						<path d="M5 1.5v7M2 5.5l3 3 3-3" />
+					)}
+				</svg>
+			)}
+			{text}
+			<span className="sr-only">
+				{tone === "up" ? " (up)" : tone === "down" ? " (down)" : ""}
+			</span>
+		</small>
+	);
+}
+
 function Stats({ stats }: { stats: readonly ArtifactStat[] }) {
 	return (
 		<dl className="artifact-stats">
@@ -296,10 +381,12 @@ function Stats({ stats }: { stats: readonly ArtifactStat[] }) {
 				// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
 				<div key={index}>
 					<dt>{stat.label}</dt>
-					<dd>
-						{statValue(stat)}
-						{stat.delta ? <small>{stat.delta}</small> : null}
-					</dd>
+					<dd className="artifact-fig">{statValue(stat)}</dd>
+					{stat.delta ? (
+						<dd className="artifact-delta-cell">
+							<Delta delta={stat.delta} />
+						</dd>
+					) : null}
 					{stat.note ? <dd className="artifact-note">{stat.note}</dd> : null}
 				</div>
 			))}
@@ -307,128 +394,30 @@ function Stats({ stats }: { stats: readonly ArtifactStat[] }) {
 	);
 }
 
-const CHART = { width: 440, height: 172 } as const;
+const LONG_CELL = 70;
 
-function Chart({ chart }: { chart: ArtifactChart }) {
-	const layout = chartLayout(chart, CHART.width, CHART.height);
-	const summary =
-		`${chart.type === "bar" ? "Bar" : "Line"} chart: ${chart.series
-			.map(
-				(series) =>
-					`${series.name}: ${chart.x.map((x, i) => `${x} ${formatNumber(series.y[i])}`).join(", ")}`,
-			)
-			.join("; ")}`.slice(0, 400);
-	return (
-		<div className="artifact-body">
-			<svg
-				className="artifact-chart"
-				viewBox={`0 0 ${CHART.width} ${CHART.height}`}
-				role="img"
-				aria-label={summary}
-			>
-				{layout.ticks.map((tick) => (
-					<g key={tick.y}>
-						<line
-							x1={layout.plot.left}
-							x2={CHART.width}
-							y1={tick.y}
-							y2={tick.y}
-							className="artifact-grid"
-						/>
-						<text
-							x={layout.plot.left - 6}
-							y={tick.y + 3}
-							textAnchor="end"
-							className="artifact-axis"
-						>
-							{tick.label}
-						</text>
-					</g>
-				))}
-				{layout.bars.map((bar) => (
-					<rect
-						key={`${bar.series}:${bar.x}`}
-						x={bar.x}
-						y={bar.y}
-						width={bar.width}
-						height={bar.height}
-						rx={2}
-						fill={ARTIFACT_SERIES_COLORS[bar.series]}
-					/>
-				))}
-				{layout.lines.map((line) => (
-					<g key={line.series}>
-						<path
-							d={line.path}
-							fill="none"
-							stroke={ARTIFACT_SERIES_COLORS[line.series]}
-							strokeWidth={2}
-							strokeLinejoin="round"
-						/>
-						{line.points.length <= 40
-							? line.points.map(([x, y]) => (
-									<circle
-										key={x}
-										cx={x}
-										cy={y}
-										r={2.5}
-										fill={ARTIFACT_SERIES_COLORS[line.series]}
-									/>
-								))
-							: null}
-					</g>
-				))}
-				{layout.xLabels.map((tick) => (
-					<text
-						key={tick.x}
-						x={tick.x}
-						y={CHART.height - 8}
-						textAnchor="middle"
-						className="artifact-axis"
-					>
-						{tick.label.length > 10 ? `${tick.label.slice(0, 9)}…` : tick.label}
-					</text>
-				))}
-			</svg>
-			{chart.series.length > 1 ? (
-				<ul className="artifact-legend">
-					{chart.series.map((series, index) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
-						<li key={index}>
-							<i style={{ background: ARTIFACT_SERIES_COLORS[index] }} />
-							{series.name}
-						</li>
-					))}
-				</ul>
-			) : null}
-			<table className="sr-only">
-				<caption>{summary.split(":")[0]} data</caption>
-				<thead>
-					<tr>
-						<th scope="col">Label</th>
-						{chart.series.map((series, index) => (
-							// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
-							<th key={index} scope="col">
-								{series.name}
-							</th>
-						))}
-					</tr>
-				</thead>
-				<tbody>
-					{chart.x.map((x, row) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
-						<tr key={row}>
-							<th scope="row">{x}</th>
-							{chart.series.map((series, index) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: a fixed list for this render.
-								<td key={index}>{formatNumber(series.y[row])}</td>
-							))}
-						</tr>
-					))}
-				</tbody>
-			</table>
-		</div>
-	);
+function CellValue({
+	cell,
+	status,
+}: {
+	cell: string | number | null;
+	status: boolean;
+}) {
+	const value = cellText(cell);
+	const tone = status ? statusTone(value) : null;
+	if (tone)
+		return (
+			<span className="artifact-pill" data-tone={tone}>
+				{value}
+			</span>
+		);
+	if (typeof cell === "string" && cell.length > LONG_CELL)
+		return (
+			<span className="artifact-clamp" title={cell}>
+				{cell}
+			</span>
+		);
+	return <>{value}</>;
 }
 
 function Table({
@@ -437,6 +426,7 @@ function Table({
 	panel: Extract<ArtifactPanel, { type: "table" }>;
 }) {
 	// A column of numbers lines up on the right, header included.
+	const status = statusColumns(panel.columns, panel.rows);
 	const numeric = panel.columns.map(
 		(_, c) =>
 			panel.rows.length > 0 &&
@@ -458,6 +448,7 @@ function Table({
 								key={index}
 								scope="col"
 								data-number={numeric[index] || undefined}
+								data-status={status[index] || undefined}
 							>
 								{column}
 							</th>
@@ -474,8 +465,9 @@ function Table({
 									key={c}
 									data-label={panel.columns[c]}
 									data-number={typeof cell === "number" || undefined}
+									data-status={status[c] || undefined}
 								>
-									{cellText(cell)}
+									<CellValue cell={cell} status={Boolean(status[c])} />
 								</td>
 							))}
 						</tr>

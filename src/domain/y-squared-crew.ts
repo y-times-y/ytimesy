@@ -577,6 +577,35 @@ export type CrewRow = {
 	readonly personMessageAt?: number;
 };
 
+/**
+ * What Y² (a cloud model) may know of a local chat: its title, state and what
+ * it waits on, like the sidebar row. Never its words, pull request, canvases
+ * or failure text (docs/local-execution.md, "Y² and local chats").
+ */
+export function metadataOnlyCrewNote<T extends CrewNote>(note: T): T {
+	return {
+		...note,
+		prUrl: null,
+		lastReply: null,
+		lastRequest: null,
+		canvas: null,
+		ask: null,
+		result: null,
+		failure: null,
+	};
+}
+
+/** The same for a stored row (rows noted before the chat was local, or by an older edge). */
+export function metadataOnlyCrewRow(row: CrewRow): CrewRow {
+	return {
+		...row,
+		prUrl: null,
+		lastReply: null,
+		lastRequest: null,
+		personMessage: null,
+	};
+}
+
 /** A crew row as the digest the threads tool prints. */
 export function crewDigest(row: CrewRow, now: number): ThreadDigest {
 	const needs = row.state === "waiting" || row.state === "failed";

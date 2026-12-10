@@ -1,4 +1,6 @@
 import type { AuthSnapshotId, WorkspaceId } from "#/domain/ids";
+import type { LocalBrowserPort } from "#/domain/local-browser";
+import type { LocalComputerPort } from "#/domain/local-computer";
 import type { MachineSizeId } from "#/domain/machine-size";
 import type { VmEdgeRoute, VmEdgeRouteKind } from "#/domain/vm-edge-routes";
 import type { VmNetworkPolicy } from "#/domain/vm-network-policy";
@@ -41,6 +43,17 @@ export interface WorkspaceMachines {
 	 * model thinks (thinking-pause.ts). Providers without it never pause early.
 	 */
 	readonly pause?: (workspaceId: WorkspaceId) => Promise<void>;
+	/**
+	 * This computer's built-in browser (the desktop app, docs/local-execution.md),
+	 * for the chat's turn: the browser tools drive it instead of a cloud
+	 * machine's shared desktop. Only a local chat's machines have it.
+	 */
+	readonly browser?: LocalBrowserPort;
+	/**
+	 * This Mac's other apps (opt-in computer use in the desktop app, docs/computer-use-review.md),
+	 * for the chat's turn. Only a local chat's machines have it.
+	 */
+	readonly computer?: LocalComputerPort;
 	readonly runCapability?: (
 		workspaceId: WorkspaceId,
 		request: {

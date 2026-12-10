@@ -1,6 +1,7 @@
 import type { ToolSet } from "ai";
 import {
 	leanVisualQaInstructions,
+	localVisualQaInstructions,
 	visualQaInstructions,
 } from "#/domain/agent-desktop";
 import { cloudAgentRoleInstructions } from "#/domain/agent-orchestration";
@@ -19,6 +20,7 @@ import {
 	leanToolInstructions,
 	primaryCodeModeInstructions,
 } from "#/domain/lean-tool-instructions";
+import { computerUseInstructions } from "#/domain/local-computer";
 import {
 	BUILDER_PROJECT_KNOWLEDGE_INSTRUCTIONS,
 	PROJECT_KNOWLEDGE_INSTRUCTIONS,
@@ -107,7 +109,7 @@ export function agentTurnInstructions(input: {
 	if (input.leanShape)
 		return leanTurnInstructions({ ...input, leanShape: input.leanShape });
 	const { session, tools, plugins, projectKnowledge, secretNames } = input;
-	return `You are the ytimesy coding agent. Repository tools operate in this task's prepared checkout; paths are relative to that repository. Repository instructions (AGENTS.md/CLAUDE.md), nested instruction file locations and skills are provided in the conversation. Before working in a folder listed with its own AGENTS.md or CLAUDE.md, read that file with cat; read a matching skill's SKILL.md completely. ${BUILDER_ENVIRONMENT_INSTRUCTIONS} ${roleInstructions(session, AGENT_TOOL in tools)}${"browser_screenshot" in tools ? ` ${visualQaInstructions()}` : ""}${session.agentRole ? "" : `\n${PULL_REQUEST_INSTRUCTIONS}`}${CANVAS_TOOL in tools ? `\n${canvasInstructions()}` : ""}\n${artifactInstructions()}\n${pluginSkillsInstructions(plugins)}${secretNames?.length ? `\n${projectSecretsInstructions(secretNames, { describeTool: DESCRIBE_SECRET_TOOL in tools })}` : ""}${rigorApplies(input) ? `\n${rigorBlock(input)}` : ""}${projectKnowledge === null ? "" : `\n${PROJECT_KNOWLEDGE_INSTRUCTIONS}\nShared project knowledge (historical data, verify against this checkout):\n${JSON.stringify(projectKnowledge)}`}`;
+	return `You are the ytimesy coding agent. Repository tools operate in this task's prepared checkout; paths are relative to that repository. Repository instructions (AGENTS.md/CLAUDE.md), nested instruction file locations and skills are provided in the conversation. Before working in a folder listed with its own AGENTS.md or CLAUDE.md, read that file with cat; read a matching skill's SKILL.md completely. ${BUILDER_ENVIRONMENT_INSTRUCTIONS} ${roleInstructions(session, AGENT_TOOL in tools)}${"browser_js" in tools ? ` ${localVisualQaInstructions()}` : "browser_screenshot" in tools ? ` ${visualQaInstructions()}` : ""}${session.agentRole ? "" : `\n${PULL_REQUEST_INSTRUCTIONS}`}${CANVAS_TOOL in tools ? `\n${canvasInstructions()}` : ""}\n${artifactInstructions()}\n${pluginSkillsInstructions(plugins)}${secretNames?.length ? `\n${projectSecretsInstructions(secretNames, { describeTool: DESCRIBE_SECRET_TOOL in tools })}` : ""}${rigorApplies(input) ? `\n${rigorBlock(input)}` : ""}${projectKnowledge === null ? "" : `\n${PROJECT_KNOWLEDGE_INSTRUCTIONS}\nShared project knowledge (historical data, verify against this checkout):\n${JSON.stringify(projectKnowledge)}`}`;
 }
 
 /** Y's system prompt: its role and the project's secret names, never the builder's tool guidance. */
@@ -115,7 +117,9 @@ function yTurnInstructions(input: Parameters<typeof agentTurnInstructions>[0]) {
 	const secrets = input.secretNames?.length
 		? projectSecretsInstructions(input.secretNames)
 		: "";
-	return secrets ? `${yInstructions()}\n${secrets}` : yInstructions();
+	// Y answers a quick comparison itself, as an inline artifact: it needs the block's syntax.
+	const base = `${yInstructions()}\n${artifactInstructions()}`;
+	return secrets ? `${base}\n${secrets}` : base;
 }
 
 /** The rigor block goes to the root builder and writers, never to readers. */
@@ -168,9 +172,12 @@ function leanTurnInstructions(
 					readOnly,
 					codeMode,
 					unattended: input.unattended,
+					// A computer's built-in browser is driven by tools, not the cloud desktop command.
+					localBrowser: "browser_js" in input.tools,
 					// A subagent's work reaches GitHub only through its parent.
 					gitRemote: !input.session.agentRole,
 				}),
+		"computer_list_apps" in input.tools ? computerUseInstructions() : "",
 		codeMode === "primary"
 			? primaryCodeModeInstructions(input.leanShape, { readOnly })
 			: codeMode
@@ -219,9 +226,12 @@ function leanTurnInstructions(
 		// The desktop browser runs as the builder's user; readers do not drive it.
 		readOnly || thinLead || input.unattended
 			? ""
-			: leanVisualQaInstructions(LEAN_SHAPE_TOOLS[input.leanShape], {
-					prEvidence: input.prEvidence,
-				}),
+			: // A chat on a computer drives the desktop app's built-in browser by tools.
+				"browser_js" in input.tools
+				? localVisualQaInstructions()
+				: leanVisualQaInstructions(LEAN_SHAPE_TOOLS[input.leanShape], {
+						prEvidence: input.prEvidence,
+					}),
 		CANVAS_TOOL in input.tools ? canvasInstructions() : "",
 		artifactInstructions(),
 		pluginSkillsInstructions(input.plugins),

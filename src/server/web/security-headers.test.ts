@@ -48,3 +48,42 @@ it("does not override a route's own robots header", () => {
 	);
 	expect(response.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
 });
+
+it("forbids plugins and a rewritten base URL on every page", () => {
+	const policy = withSecurityHeaders(new Response(null)).headers.get(
+		"Content-Security-Policy",
+	);
+	expect(policy).toContain("frame-ancestors 'self'");
+	expect(policy).toContain("object-src 'none'");
+	expect(policy).toContain("base-uri 'none'");
+	// Not yet: a nonce policy would also bind the canvas frame (srcdoc inherits it).
+	expect(policy).not.toContain("script-src");
+});
+
+it("also pins form targets to the app when the desktop app asks", () => {
+	const ask = (userAgent: string) =>
+		withSecurityHeaders(
+			new Response(null),
+			new Request("https://ytimesy.com/", {
+				headers: { "user-agent": userAgent },
+			}),
+		).headers.get("Content-Security-Policy");
+	expect(ask("Mozilla/5.0 Electron/40 ytimesy-desktop/1.2.3")).toContain(
+		"form-action 'self'",
+	);
+	expect(ask("Mozilla/5.0 Chrome/140")).not.toContain("form-action");
+});
+
+it("leaves a route's own policy alone, desktop or not", () => {
+	const response = withSecurityHeaders(
+		new Response(null, {
+			headers: { "Content-Security-Policy": "default-src 'none'; sandbox" },
+		}),
+		new Request("https://ytimesy.com/", {
+			headers: { "user-agent": "ytimesy-desktop/1" },
+		}),
+	);
+	expect(response.headers.get("Content-Security-Policy")).toBe(
+		"default-src 'none'; sandbox",
+	);
+});
