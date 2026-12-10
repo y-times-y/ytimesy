@@ -138,15 +138,16 @@ it("draws the preview in the app's open desktop layout whatever the visitor's wi
 	);
 });
 
-it("the hero has a Download split button and a View on GitHub button, with no client-only state", () => {
+it("the hero has a plain Download button and a View on GitHub button, with no menu and no client-only state", () => {
 	const html = renderToStaticMarkup(<LandingPage />);
 	const hero = html.slice(
 		html.indexOf("landing-hero"),
 		html.indexOf("landing-shot-frame"),
 	);
-	// The main part goes to the download page; the chevron opens more choices.
+	// One button to the download page: no chevron, no menu.
 	expect(hero).toMatch(/<a[^>]*href="\/download"[^>]*>[\s\S]*Download<\/a>/);
-	expect(hero).toContain('aria-label="More download options"');
+	expect(hero).not.toContain("More download options");
+	expect(hero).not.toContain("landing-split");
 	// The GitHub button goes to the repository.
 	expect(hero).toContain(`href="${GITHUB_URL}"`);
 	expect(hero).toContain("View on GitHub");
