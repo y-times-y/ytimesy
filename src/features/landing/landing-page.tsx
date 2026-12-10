@@ -22,7 +22,7 @@ import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
-import { HeroDownloadButtons } from "./download-split-button";
+import { HeroDownloadButtons } from "./hero-download-buttons";
 import { DEMO_AGENTS as SHOT_HELPERS } from "./landing-demo";
 import {
 	BENCH_COLUMNS,

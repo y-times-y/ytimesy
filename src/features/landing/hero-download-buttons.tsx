@@ -1,13 +1,6 @@
 import { Link } from "@tanstack/react-router";
-import { ChevronDown } from "lucide-react";
-import {
-	Popover,
-	PopoverContent,
-	PopoverTrigger,
-} from "#/components/ui/popover";
 import { GithubMark } from "../workspace/github-mark";
 import { GITHUB_URL } from "./community-links";
-import { DESKTOP_RELEASE_URL, DESKTOP_RELEASES_URL } from "./desktop-download";
 
 /** The Apple mark (a brand glyph, the same one the README's badge draws). */
 function AppleMark({ size = 18 }: { size?: number }) {
@@ -25,40 +18,17 @@ function AppleMark({ size = 18 }: { size?: number }) {
 }
 
 /**
- * The hero's two buttons: Download (the main part opens the download page,
- * the chevron lists the release notes and all releases) and View on GitHub.
- * Nothing here depends on the visitor's system, so the first paint is final.
+ * The hero's two buttons: Download (opens the download page) and View on
+ * GitHub. Nothing here depends on the visitor's system, so the first paint is
+ * final.
  */
 export function HeroDownloadButtons() {
 	return (
 		<>
-			<div className="landing-split">
-				<Link className="landing-split-main" to="/download">
-					<AppleMark />
-					Download
-				</Link>
-				<Popover>
-					<PopoverTrigger
-						className="landing-split-chevron"
-						aria-label="More download options"
-					>
-						<ChevronDown size={16} aria-hidden="true" />
-					</PopoverTrigger>
-					<PopoverContent
-						align="end"
-						sideOffset={8}
-						className="landing-split-menu"
-					>
-						<p className="landing-split-note">Mac only for now.</p>
-						<a href={DESKTOP_RELEASE_URL} rel="noreferrer">
-							Release notes
-						</a>
-						<a href={DESKTOP_RELEASES_URL} rel="noreferrer">
-							All releases
-						</a>
-					</PopoverContent>
-				</Popover>
-			</div>
+			<Link className="landing-button landing-button-large" to="/download">
+				<AppleMark />
+				Download
+			</Link>
 			<a
 				className="landing-button landing-button-large landing-button-ghost"
 				href={GITHUB_URL}
