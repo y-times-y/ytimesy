@@ -175,6 +175,28 @@ describe("the main process's call to the worker", () => {
 		});
 	});
 
+	it("reports a send the worker never answered, by the route's provider only", async () => {
+		const worker = fakeWorker(() => "silent");
+		const stalled: string[] = [];
+		const call = createChatsCall(() => worker, {
+			timeoutMs: 20,
+			onSendStalled: (errorClass) => stalled.push(errorClass),
+		});
+		expect(
+			await call({
+				op: "send",
+				chatId: "11111111-1111-4111-8111-111111111111",
+				clientTurnId: "22222222-2222-4222-8222-222222222222",
+				text: "secret words",
+				modelId: "local/codex/gpt-x",
+			}),
+		).toEqual({ started: false, reason: "off" });
+		expect(stalled).toEqual(["CodexSendStalledError"]);
+		// A read that times out is not a stalled send.
+		await call({ op: "page", chatId: "c" });
+		expect(stalled).toHaveLength(1);
+	});
+
 	it("matches each answer to its own request", async () => {
 		const worker = fakeWorker((request) => ({
 			echo: (request as { chatId?: string }).chatId,

@@ -73,6 +73,9 @@ How each field is kept content-free:
 - **installId**: a random UUID made on the first run and stored in the data
   folder. Not the account id, not the computer's name.
 - Size: at most 8 KB per event, 10 events and 40 KB per request.
+- **A stalled send**: a send the app's runner did not answer within 10 seconds
+  (the page then sends through the server) is one `runner-failed` event with the
+  class `<Provider>SendStalledError`: the route's provider, no id and no text.
 
 **Never collected:** an error or exception message (it can carry chat content),
 a URL with a query or credentials, a request or response body, page text or

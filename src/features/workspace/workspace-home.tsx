@@ -4245,7 +4245,7 @@ export function WorkspaceHome({
 							},
 						}
 					: {}),
-				viaServer: () =>
+				viaServer: (held) =>
 					liveStart
 						? Promise.reject(
 								new Error(
@@ -4256,6 +4256,8 @@ export function WorkspaceHome({
 								sendTask({
 									data: {
 										...scope,
+										// The chat's own project, as this computer holds it.
+										...(held?.projectId ? { projectId: held.projectId } : {}),
 										sessionId:
 											scope.sessionId ?? view.agentSessionId ?? undefined,
 										text: pending.text,

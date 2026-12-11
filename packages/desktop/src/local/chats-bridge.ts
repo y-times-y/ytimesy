@@ -45,9 +45,28 @@ function miss(request: ChatsRequest | null) {
 	return { local: false, reason: "off" };
 }
 
+/** `local/<provider>/<model>` as a class name: the provider only, letters and digits. */
+function stalledSendClass(modelId: string) {
+	const provider = (modelId.split("/")[1] ?? "")
+		.split(/[^A-Za-z0-9]+/)
+		.filter(Boolean)
+		.map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+		.join("")
+		.slice(0, 20);
+	return `${modelId.startsWith("local/") && provider ? provider : "Local"}SendStalledError`;
+}
+
 export function createChatsCall(
 	getWorker: () => ChatsWorker | null,
-	options: { readonly timeoutMs?: number } = {},
+	options: {
+		readonly timeoutMs?: number;
+		/**
+		 * A send the worker did not answer in time (the page then sends the
+		 * server's way): a class name for the diagnostics log, made of the
+		 * route's provider only (`CodexSendStalledError`). No id, no text.
+		 */
+		readonly onSendStalled?: (errorClass: string) => void;
+	} = {},
 ): ChatsCall {
 	let next = 0;
 	return (value) => {
@@ -70,10 +89,16 @@ export function createChatsCall(
 				if (reply?.type === "chats-reply" && reply.id === id)
 					done(reply.answer);
 			};
-			const timer = setTimeout(
-				() => done(miss(request)),
-				options.timeoutMs ?? CHATS_ANSWER_TIMEOUT_MS,
-			);
+			const timer = setTimeout(() => {
+				if (request.op === "send") {
+					try {
+						options.onSendStalled?.(stalledSendClass(request.modelId));
+					} catch {
+						// Diagnostics are best effort.
+					}
+				}
+				done(miss(request));
+			}, options.timeoutMs ?? CHATS_ANSWER_TIMEOUT_MS);
 			worker.on("message", listener);
 			worker.postMessage({ type: "chats-request", id, request });
 		});

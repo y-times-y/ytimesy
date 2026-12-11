@@ -289,6 +289,14 @@ export function createLocalSessionSource(options: {
 		noteServerSend(chatId: string, messageId: string) {
 			serverSends.set(chatId, messageId);
 		},
+		/** That server send failed: the message is in no copy, so the chat is read and sent here again. */
+		forgetServerSend(chatId: string, messageId: string) {
+			if (serverSends.get(chatId) === messageId) serverSends.delete(chatId);
+		},
+		/** The project this computer holds the chat under, when it knows one. */
+		async projectOf(chatId: string) {
+			return (await chats()).get(chatId)?.projectId;
+		},
 		/** `getCodexSessionDelta`: a delta over the local store, or the server's. */
 		async delta(input: DeltaInput) {
 			const chatId = input.sessionId;
