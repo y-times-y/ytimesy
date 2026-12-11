@@ -81,6 +81,20 @@ const REMEMBERED = [
 	"usage",
 ] as const;
 
+/**
+ * Whether the local copy holds what the server said about the chat (its send
+ * permission among it). A copy that only has the chat's model on record (saved
+ * here at a send) is not described yet: it is read whole, and the server is
+ * still asked once.
+ */
+function describedByServer(fields: unknown): boolean {
+	return (
+		Boolean(fields) &&
+		typeof fields === "object" &&
+		"canSend" in (fields as object)
+	);
+}
+
 function rememberedFields(view: Partial<PublicCodexSession>): LocalViewFields {
 	const out: Record<string, unknown> = {};
 	for (const key of REMEMBERED)
@@ -185,7 +199,7 @@ export function createLocalSessionSource(options: {
 		queued: readonly UserMessageItem[],
 	): PublicCodexSession {
 		const fields = (page.fields ?? {}) as Partial<PublicCodexSession>;
-		const known = page.fields !== null;
+		const known = describedByServer(page.fields);
 		const shown = queued.filter(
 			(item) => !page.items.some((held) => held.id === item.id),
 		);
@@ -255,7 +269,7 @@ export function createLocalSessionSource(options: {
 		page: Extract<LocalChatPage, { local: true }>,
 		input?: SessionRead,
 	): Promise<SessionReadFull<PublicCodexSession>> {
-		if (page.fields === null && input) askForFields(input);
+		if (!describedByServer(page.fields) && input) askForFields(input);
 		const queued = await queuedFor(chatId, page.turnStatus);
 		const view = viewOf(page, queued);
 		local.add(chatId);
@@ -325,7 +339,8 @@ export function createLocalSessionSource(options: {
 					const since = await bridge.since({ chatId, ...input.since });
 					if (!since.local) throw new Error(since.reason);
 					const usable =
-						since.change !== undefined && (!input.fields || since.fields);
+						since.change !== undefined &&
+						(!input.fields || describedByServer(since.fields));
 					if (usable && since.change !== undefined) {
 						const fields = (since.fields ?? {}) as Partial<PublicCodexSession>;
 						const queued = await queuedFor(chatId, since.turnStatus);
@@ -561,10 +576,24 @@ export function createLocalSessionSource(options: {
 	};
 }
 
+/**
+ * The view fields a local delta carries. The page removes any of them a delta
+ * leaves out (withViewFields), so the ones the local copy does not hold are
+ * given the same values a whole local read gives (viewOf): a chat that only
+ * has its model on record must not lose its connection, its models or its
+ * send permission to a delta.
+ */
 function pickViewFields(fields: LocalViewFields | null): SessionViewFields {
-	const out: Record<string, unknown> = {};
+	const held = (fields ?? {}) as Partial<PublicCodexSession>;
+	const out: Record<string, unknown> = {
+		snapshotAvailable: held.snapshotAvailable ?? false,
+		connection: held.connection ?? { status: "disconnected" },
+		models: held.models ?? [],
+		blockedListedModelIds: held.blockedListedModelIds ?? [],
+		canSend: held.canSend === true,
+	};
 	for (const key of VIEW_FIELD_KEYS)
-		if (fields && key in fields) out[key] = fields[key];
+		if (fields && key in fields && !(key in out)) out[key] = fields[key];
 	return out as SessionViewFields;
 }
 
