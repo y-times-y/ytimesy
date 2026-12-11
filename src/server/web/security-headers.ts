@@ -38,6 +38,15 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 
 /** Pages reachable from the app but not for search engines (the page also says so in its own head). */
 const NOINDEX_PATHS: ReadonlySet<string> = new Set(["/training"]);
+/** A chat's own page is private; its address must not end up in search results. */
+const NOINDEX_PREFIXES = ["/thread/"];
+
+function isNoindexPath(pathname: string): boolean {
+	return (
+		NOINDEX_PATHS.has(pathname.replace(/\/+$/, "")) ||
+		NOINDEX_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+	);
+}
 
 /**
  * Adds missing baseline headers; a route's own value wins. Upgrades pass
@@ -61,7 +70,7 @@ export function withSecurityHeaders(
 		);
 	if (
 		request &&
-		NOINDEX_PATHS.has(new URL(request.url).pathname.replace(/\/+$/, "")) &&
+		isNoindexPath(new URL(request.url).pathname) &&
 		!secured.headers.has("X-Robots-Tag")
 	)
 		secured.headers.set("X-Robots-Tag", "noindex");
