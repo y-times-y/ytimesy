@@ -17,11 +17,16 @@ on:
         description: "Build and check only; deploy nothing"
         type: boolean
         default: false
+      skip_ci:
+        description: "Deploy without waiting for green CI on this commit (emergencies only)"
+        type: boolean
+        default: false
 concurrency:
   group: production-deploy
   cancel-in-progress: false
 permissions:
   contents: write
+  checks: read
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
@@ -39,6 +44,12 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --dir infra/alchemy install --ignore-workspace --frozen-lockfile
+      # Nothing is deployed from a commit CI has not passed (docs/releases.md).
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SKIP_CI: ${{ inputs.skip_ci }}
+        run: node --import tsx scripts/release-preflight.ts web
       - name: Checks that guard the deploy
         run: pnpm exec vitest run tests/origin-boot-check tests/production-settings tests/aws-origin tests/release-notes
       - name: Previous deploy

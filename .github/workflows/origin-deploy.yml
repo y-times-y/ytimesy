@@ -16,11 +16,17 @@ name: Deploy origin
 # bindings or the contracts between them needs the full "Production deploy".
 on:
   workflow_dispatch:
+    inputs:
+      skip_ci:
+        description: "Deploy without waiting for green CI on this commit (emergencies only)"
+        type: boolean
+        default: false
 concurrency:
   group: production-deploy
   cancel-in-progress: false
 permissions:
   contents: read
+  checks: read
 jobs:
   origin:
     if: github.ref == 'refs/heads/main'
@@ -42,6 +48,12 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Nothing is deployed from a commit CI has not passed (docs/releases.md).
+      - name: CI passed on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SKIP_CI: ${{ inputs.skip_ci }}
+        run: node --import tsx scripts/release-preflight.ts web
       - name: Checks that guard the release
         run: pnpm exec vitest run tests/origin-boot-check tests/aws-origin
       - name: Who is deploying

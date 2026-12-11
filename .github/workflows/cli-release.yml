@@ -1,0 +1,89 @@
+name: CLI release
+# Publishes the `ytimesy` npm package (packages/ytimesy-cli) from a tag
+# (docs/releases.md):
+#
+#   1. A pull request sets "version" in packages/ytimesy-cli/package.json.
+#   2. After it merges and CI is green: git tag cli-v<version> on main, push it.
+#   3. This workflow checks the release, tests, packs and runs the packed CLI,
+#      then waits for approval (the `npm` environment) before it publishes.
+#
+# A published version is never replaced: a mistake is fixed by the next one
+# (and `npm deprecate` for the bad one).
+#
+# One-time setup: Settings > Environments > `npm`, with yourself as a required
+# reviewer and the secret NPM_TOKEN (an npm automation token that may publish
+# `ytimesy`).
+on:
+  push:
+    tags: ["cli-v*"]
+permissions:
+  contents: read
+concurrency:
+  group: cli-release
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Ready to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --import tsx scripts/release-preflight.ts cli --tag "$GITHUB_REF_NAME"
+      - name: Tests
+        run: pnpm exec vitest run packages/ytimesy-cli
+      - name: Pack, install and run the packed CLI
+        id: pack
+        run: |
+          bash scripts/cli-pack-smoke.sh | tee pack.log
+          cp "$(tail -n 1 pack.log)" ytimesy-cli.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytimesy-cli
+          path: ytimesy-cli.tgz
+          if-no-files-found: error
+  # Publishes the exact tarball the verify job tested, after an approval.
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: npm
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ytimesy-cli
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish ytimesy-cli.tgz --access public --provenance
+      - name: The registry serves it
+        run: |
+          version="${GITHUB_REF_NAME#cli-v}"
+          for attempt in $(seq 1 12); do
+            if [ "$(npm view ytimesy@"$version" version 2>/dev/null)" = "$version" ]; then
+              echo "ytimesy@$version is published."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "npm does not list ytimesy@$version yet." >&2
+          exit 1
