@@ -65,6 +65,21 @@ export const KNOWN_MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
 			cacheWrite: 5,
 		},
 	},
+	// GPT-6.3 Astra: developers.openai.com/api/docs/pricing (2026-12-11), the
+	// same rates as GPT-6.2 Astra; cache write is the listed 30-minute price.
+	"openai/gpt-6.3-astra": {
+		input: 8,
+		output: 40,
+		cacheRead: 0.4,
+		cacheWrite: 10,
+		longContext: {
+			aboveInputTokens: 272_000,
+			input: 16,
+			output: 60,
+			cacheRead: 0.8,
+			cacheWrite: 20,
+		},
+	},
 	"openai/gpt-6.2-astra": {
 		input: 8,
 		output: 40,

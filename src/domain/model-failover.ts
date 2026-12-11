@@ -198,6 +198,7 @@ export function orderedFailoverConnections<
  */
 export const SUBSCRIPTION_MODEL_EQUIVALENTS: Readonly<Record<string, string>> =
 	{
+		"gpt-6.3-astra": "openai/gpt-6.3-astra",
 		"gpt-6.2-sol": "openai/gpt-6.2-sol",
 		"gpt-6.2-astra": "openai/gpt-6.2-astra",
 		"gpt-6.1-sol": "openai/gpt-6.1-sol",
@@ -221,6 +222,7 @@ export const MODEL_TIERS: Readonly<Record<ModelTier, readonly string[]>> = {
 		"google/gemini-4-carbon",
 		"google/gemini-4-neon",
 		"google/gemini-4-argon",
+		"openai/gpt-6.3-astra",
 		"openai/gpt-6.2-astra",
 		"openai/gpt-6-astra",
 		"x-ai/grok-4.7",
