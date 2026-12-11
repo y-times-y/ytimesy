@@ -211,6 +211,15 @@ export interface DesktopBridge {
 	/** The Terminal tab of a chat on this computer: a real shell in its worktree; absent in older apps. */
 	readonly terminal?: TerminalPanelBridge;
 	/**
+	 * The page's own problems for the app's diagnostics (docs/diagnostics.md): a
+	 * caught render error, a window error or a blank chat. The app scrubs it,
+	 * always keeps it in its local log, and sends it only while the person's
+	 * sharing choice is on. Absent in older apps.
+	 */
+	readonly diagnostics?: {
+		report(report: import("./renderer-report").RendererReport): void;
+	};
+	/**
 	 * Reads of the local chat store on this computer (docs/design/local-first-chats.md,
 	 * phase 2). Absent unless the app runs with YTIMESY_LOCAL_FIRST, and in older apps.
 	 */
@@ -403,9 +412,15 @@ export interface LocalChatsReadBridge {
 	 * turn and removed the message from its copy. Never sent from a web page.
 	 */
 	send(input: LocalChatSendInput): Promise<LocalChatSendAnswer>;
-	/** The chat's messages the computer keeps behind a running turn, oldest first, as queued user messages. */
+	/**
+	 * The chat's messages the computer keeps behind a running turn, oldest first,
+	 * as queued user messages. With `remove` (a message id), that message is
+	 * taken out of the chat's queue first and never starts; the answer is what
+	 * still waits. An older app ignores `remove` (the message is still listed).
+	 */
 	queued(input: {
 		readonly chatId: string;
+		readonly remove?: string;
 	}): Promise<readonly import("./session-item").UserMessageItem[]>;
 	/**
 	 * Stop for a chat whose turn runs on this computer alone (local-only chats):

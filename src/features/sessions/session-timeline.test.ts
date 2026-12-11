@@ -234,6 +234,30 @@ describe("session timeline live collapse", () => {
 		expect(html).toContain("Edit");
 		expect(html).toContain("Send");
 	});
+	it("offers only Remove on a message that waits in this computer's own queue", () => {
+		const html = renderToString(
+			createElement(SessionTimeline, {
+				turnStatus: "failed",
+				items: [
+					{
+						kind: "userMessage",
+						id: SessionItemId("queued-on-computer"),
+						text: "Also update the README",
+						queued: true,
+						onComputer: true,
+					},
+				],
+				onEditQueued: () => undefined,
+				onSendQueued: () => undefined,
+				onRemoveQueued: () => undefined,
+			}),
+		);
+		expect(html).toContain("Queued in this chat");
+		expect(html).toContain("Remove queued message");
+		// Neither reaches the computer's queue: a button that did nothing is not shown.
+		expect(html).not.toContain("Edit queued message");
+		expect(html).not.toContain("Send queued message");
+	});
 	it("shows a helper's own conversation with senders and steering still queued", () => {
 		const html = renderToString(
 			createElement(SessionTimeline, {

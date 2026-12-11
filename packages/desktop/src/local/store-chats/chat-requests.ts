@@ -110,9 +110,14 @@ export type ChatsRequest =
 			readonly op: "import-refresh";
 	  } & BulkImportHistory & { readonly originalUpdatedAt: number })
 	| {
-			/** The chat's messages waiting on this computer behind a running turn. */
+			/**
+			 * The chat's messages waiting on this computer behind a running turn.
+			 * With `remove`, that message is taken out of the chat's queue first
+			 * (the person's Remove): it never starts.
+			 */
 			readonly op: "queued";
 			readonly chatId: string;
+			readonly remove?: string;
 	  }
 	| {
 			/**
@@ -344,7 +349,10 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 		}
 		case "queued": {
 			const chatId = id(raw.chatId);
-			return chatId ? { op: "queued", chatId } : null;
+			const remove = id(raw.remove);
+			return chatId
+				? { op: "queued", chatId, ...(remove ? { remove } : {}) }
+				: null;
 		}
 		case "stop": {
 			const chatId = id(raw.chatId);
@@ -643,8 +651,18 @@ export function answerChatsRequest(
 				return store.removeLocalProject(request.id);
 			case "set-project-y2":
 				return store.setLocalProjectY2(request.id, request.on);
-			case "queued":
+			case "queued": {
+				// Only a message of this chat's own queue: an id from elsewhere removes nothing.
+				const taken = request.remove;
+				if (
+					taken &&
+					store
+						.queueList(request.chatId)
+						.some((entry) => entry.messageId === taken)
+				)
+					store.queueRemove(taken);
 				return queuedItems(store, request.chatId);
+			}
 			case "import-states":
 				return store.importStates(request.ids);
 			case "import-stubs":

@@ -344,5 +344,10 @@ if (
 		...(process.platform === "darwin" ? { computer } : {}),
 		terminal,
 		chats,
+		// The page's own problems (a render error, a blank chat), for the app's diagnostics.
+		diagnostics: {
+			report: (report: unknown) =>
+				ipcRenderer.send(CHANNELS.diagnosticsReport, report),
+		},
 	});
 }

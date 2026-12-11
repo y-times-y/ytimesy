@@ -64,6 +64,11 @@ export type UserMessageItem = {
 	 * by itself once the environment is ready. Only set on a waiting message.
 	 */
 	readonly heldForSetup?: true;
+	/**
+	 * Client only: waits in this computer's own queue (a chat that runs here),
+	 * not the server's. It can be taken back; it cannot be edited or sent early.
+	 */
+	readonly onComputer?: true;
 	readonly timing?: {
 		readonly startedAt: number;
 		readonly completedAt?: number;
