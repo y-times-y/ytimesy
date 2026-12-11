@@ -12,6 +12,7 @@ import {
 	SubscriptionUsageLimitReached,
 	XaiSubscriptionUnavailable,
 } from "./api-turn-failure";
+import { exampleModel } from "./example-models";
 import {
 	canonicalModelId,
 	chosenRoute,
@@ -233,6 +234,8 @@ const openRouter: FailoverConnection = {
 		{ id: "anthropic/claude-haiku-5.5", label: "Claude Haiku 5.5" },
 	],
 };
+/** The OpenAI key's second frontier model, whichever is current today. */
+const NEIGHBOUR = exampleModel("openai", "frontier", ["gpt-6.1-sol"]);
 const openAiKey: FailoverConnection = {
 	key: OPENAI_KEY,
 	label: "OpenAI",
@@ -242,7 +245,7 @@ const openAiKey: FailoverConnection = {
 	revision: "oa-rev",
 	models: [
 		{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
-		{ id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
+		{ id: NEIGHBOUR.directId, label: NEIGHBOUR.label },
 	],
 };
 const anthropicKey: FailoverConnection = {
@@ -354,7 +357,7 @@ describe("candidate order", () => {
 			["OpenRouter", "GPT-6.1 Sol", true],
 			["Company gateway", "openai/gpt-6.1-sol", true],
 			// Same maker first, then the tier's order.
-			["OpenAI", "GPT-6.2 Astra", false],
+			["OpenAI", NEIGHBOUR.label, false],
 			["Anthropic", "Claude Opus 5.5", false],
 			["OpenRouter", "Claude Opus 5.5", false],
 		]);
@@ -416,7 +419,7 @@ describe("candidate order", () => {
 			tried,
 			allowCustom: false,
 		});
-		expect(first.modelLabel).toBe("GPT-6.2 Astra");
+		expect(first.modelLabel).toBe(NEIGHBOUR.label);
 	});
 
 	it("still maps the chosen model when its own catalog is down", () => {

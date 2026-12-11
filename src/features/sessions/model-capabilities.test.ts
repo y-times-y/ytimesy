@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { exampleModel } from "#/domain/example-models";
 import {
 	composerListedModels,
 	preferredSessionModelId,
@@ -6,10 +7,13 @@ import {
 	sessionModelsFromListed,
 } from "./model-capabilities";
 
+/** A current model, whichever that is today. */
+const CURRENT = exampleModel("openai", "frontier");
+
 describe("composerListedModels", () => {
 	const remembered = [{ id: "gpt-6-luna", label: "gpt-6-luna" }];
 	const catalog = [
-		{ id: "gpt-6-sol", label: "GPT-6-Sol" },
+		{ id: CURRENT.directId, label: CURRENT.label },
 		{ id: "gpt-6-luna", label: "GPT-6-Luna", supportsFastMode: true },
 	];
 	it("does not let a disconnected chat's single-model fallback hide the catalog", () => {
@@ -138,16 +142,16 @@ describe("preferredSessionModelId", () => {
 	it("never offers or defaults to a retired model, even a former favourite", () => {
 		const listed = [
 			{ id: "gpt-5.3-codex-spark", label: "GPT-5.3-Codex-Spark" },
-			{ id: "gpt-6-sol", label: "GPT-6-Sol" },
+			{ id: CURRENT.directId, label: CURRENT.label },
 		];
 		expect(sessionModelsFromListed(listed).map((model) => model.id)).toEqual([
-			"gpt-6-sol",
+			CURRENT.directId,
 		]);
 		expect(preferredSessionModelId(sessionModelsFromListed(listed))).toBe(
-			"gpt-6-sol",
+			CURRENT.directId,
 		);
 		// Unfiltered input (a stale saved catalog) still defaults to a current model.
-		expect(preferredSessionModelId(listed as never)).toBe("gpt-6-sol");
+		expect(preferredSessionModelId(listed as never)).toBe(CURRENT.directId);
 	});
 
 	it("prefers listed Zen spark 1.3 over other connected Zen models", () => {
