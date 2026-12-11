@@ -26,7 +26,7 @@ it("names the build that answered", () => {
 	).toBe(BUILD_ID);
 });
 
-it("keeps /training out of search results with a header, and nothing else", () => {
+it("keeps /training and chat threads out of search results with a header, and nothing else", () => {
 	const ask = (path: string) =>
 		withSecurityHeaders(
 			new Response(null),
@@ -34,6 +34,10 @@ it("keeps /training out of search results with a header, and nothing else", () =
 		);
 	expect(ask("/training").headers.get("X-Robots-Tag")).toBe("noindex");
 	expect(ask("/training/").headers.get("X-Robots-Tag")).toBe("noindex");
+	expect(ask("/thread/9e0d8aef-8da6").headers.get("X-Robots-Tag")).toBe(
+		"noindex",
+	);
+	expect(ask("/threads").headers.get("X-Robots-Tag")).toBeNull();
 	expect(ask("/").headers.get("X-Robots-Tag")).toBeNull();
 	expect(ask("/terms").headers.get("X-Robots-Tag")).toBeNull();
 	expect(
