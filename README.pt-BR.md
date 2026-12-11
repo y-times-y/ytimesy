@@ -1,0 +1,151 @@
+<div align="center">
+
+[English](README.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md) · **Português (Brasil)**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="public/brand/mark-light.svg">
+  <img src="public/brand/mark-dark.svg" alt="ytimesy" width="72">
+</picture>
+
+# ytimesy
+
+### Engenheiro de software de IA na nuvem
+
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a>
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
+[![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
+
+[**Site**](https://ytimesy.com) · [**Baixar para Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Arquitetura**](docs/architecture.md) · [**Como contribuir**](CONTRIBUTING.md)
+
+**O ytimesy é um engenheiro de software de IA.** Use na nuvem, em qualquer navegador, ou no app desktop para Mac, para rodar chats no seu próprio computador com o seu Claude Code, ChatGPT ou chave de API. Mova um chat de um para o outro quando quiser.
+
+<img src="docs/images/hero.png" alt="O app do ytimesy: o Super agent acima da lista de threads agrupadas em Needs you (precisam de você), Working (em andamento) e Recently finished (concluídas recentemente), o chat do Super agent e uma Overview (visão geral) do que precisa de você" width="900">
+
+</div>
+
+---
+
+## Baixe o app desktop
+
+[**Baixar para Mac**](https://ytimesy.com/download/mac) (beta, um único arquivo para Apple Silicon e Intel) · [Todas as versões](https://github.com/y-times-y/ytimesy/releases)
+
+Abra o `.dmg`, arraste o ytimesy para a pasta Aplicativos, abra o app e faça login. Windows e Linux ainda não estão disponíveis. O app se atualiza sozinho: quando uma nova versão termina de baixar, um aviso no canto inferior direito oferece **Install now** (instalar agora) ou **Remind me later** (lembrar depois).
+
+O que o app desktop acrescenta ao ytimesy:
+
+- **Chats no seu próprio computador.** Eles rodam com os seus logins do Claude Code, do ChatGPT ou com a sua chave de API, cada um em seu próprio git worktree e em sua própria branch, para que a sua pasta de trabalho continue limpa.
+- **Continue sessões anteriores.** Traga as suas sessões do Claude Code, do Codex e do Gemini como chats comuns, e pesquise e arquive como qualquer outro.
+- **Um navegador integrado para o agente.** Ele abre o seu app local ou uma página de documentação, olha, clica, digita e tira capturas de tela enquanto você acompanha.
+- **Memória em arquivos simples** no seu computador, e elementos visuais (gráficos e diagramas) desenhados no próprio chat.
+- **Seu computador ou a nuvem.** Para mover um chat para a nuvem, basta pedir ao agente: ele monta um plano, você aprova, e só então algo é enviado. O ytimesy também funciona inteiramente na nuvem, sem Mac nenhum: os chats na nuvem rodam em máquinas na nuvem a qualquer hora, de qualquer navegador.
+
+O **Super agent** (superagente) é um agente por projeto que fica de olho nas threads dele. Ele avisa quais precisam de você, quais estão trabalhando e quais terminaram, e pode iniciar threads, enviar mensagens a elas e interrompê-las por você.
+
+## Por que o ytimesy
+
+- **Agentes em paralelo, máquinas separadas.** Um agente líder planeja e divide o trabalho. Os builders escrevem código em paralelo, cada um em sua própria máquina na nuvem, com sua própria working tree, terminal e preview, então nunca colidem.
+- **Testado em um navegador de verdade.** Agentes verificadores abrem o app em execução, navegam por ele clicando e registram capturas de tela e uma gravação de tela.
+- **Provas, não promessas.** Capturas de tela, uma gravação de tela e resultados de testes acompanham o trabalho, e cada turno concluído é salvo em sua própria branch para que você possa revisar, redirecionar ou reverter.
+- **Corrige as próprias verificações que falham.** Quando um teste falha, o chat assume o problema e segue em frente.
+- **Lembra como você trabalha.** "Use pnpm, não npm" é aprendido uma vez e não se perde.
+- **Continua trabalhando quando você sai.** Feche a aba; o trabalho continua e você se reconecta depois.
+- **Traga a sua própria assinatura ou chave de API.** Use a sua assinatura do ChatGPT, do Claude ou do Grok, ou as suas próprias chaves de API, em um único harness. Nada recorre silenciosamente a inferência paga.
+
+## Como o ytimesy difere do T3 Code e do Orca
+
+<div align="center">
+<img src="docs/images/differs.png" alt="O que torna o ytimesy diferente do T3 Code e do Orca, em três cartões. Harness próprio: eles controlam o Claude Code ou o Codex; o ytimesy é o agente, com a sua assinatura ou as suas chaves de API. Super agent: um único agente que gerencia todas as suas threads. Seu Mac ou a nuvem: desenvolva localmente ou mova uma thread para a nuvem com um único toggle." width="900">
+</div>
+
+O [T3 Code](https://github.com/pingdotgg/t3code) e o [Orca](https://github.com/stablyai/orca) são superfícies de controle para outros agentes: eles executam as CLIs de agentes que você já instalou e nas quais já fez login, como o Claude Code e o Codex, e dão a elas uma interface única. O ytimesy é o agente.
+
+- **Harness próprio.** O loop, as ferramentas, a memória e as verificações que transformam um modelo em um engenheiro de software são do próprio ytimesy. Eles rodam com a sua assinatura do ChatGPT ou do Grok, ou com as suas próprias chaves de API. Uma assinatura do Claude roda pelo Claude Code ou pelo Claude Agent SDK, com as ferramentas do ytimesy adicionadas.
+- **Super agent.** Um agente por projeto acompanha todas as threads, diz o que cada uma precisa e permite responder a todas a partir de um único chat.
+- **Seu computador ou a nuvem.** Uma thread roda no seu Mac ou em uma máquina na nuvem fornecida pelo ytimesy, e passa de um para o outro com um único toggle. As threads na nuvem continuam trabalhando com o seu computador desligado.
+
+Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas. O ytimesy é para quando você quer o agente, a supervisão dele e as máquinas dele em um só produto. Comparação feita a partir do README de cada projeto em 10 de dezembro de 2026.
+
+## O que tem dentro
+
+<div align="center">
+<img src="docs/images/features.png" alt="Agentes em paralelo, testes em um navegador de verdade, correção de verificações que falham, memória, e capturas de tela e vídeo como prova" width="900">
+</div>
+
+## Traga o seu próprio modelo
+
+<div align="center">
+<img src="docs/images/models.png" alt="Use a sua assinatura do ChatGPT, do Claude ou do Grok, ou as suas próprias chaves de API" width="900">
+</div>
+
+## Como funciona
+
+```mermaid
+flowchart LR
+  You(["Você"]) --> UI["App web"]
+  UI --> Edge["Cloudflare<br/>um Durable Object por chat"]
+  Edge --> Models["Seu modelo<br/>assinatura ou chave de API"]
+  Edge --> VMs["Máquinas na nuvem<br/>uma por agente"]
+  VMs --> Out["Software funcionando<br/>com capturas de tela e vídeo"]
+  Edge --> DB[("Postgres")]
+```
+
+Cada chat pertence a um Durable Object, que executa cada turno um passo do modelo por vez e retoma depois de um deploy em vez de falhar. Cada agente recebe a sua própria máquina, copiada do snapshot preparado do seu projeto. O panorama completo, com diagramas de sequência e um mapa do código, está em **[docs/architecture.md](docs/architecture.md)**.
+
+## Estrutura do repositório
+
+| Caminho | O que é |
+|---|---|
+| `src/` | O app web (TanStack Start, React) e o servidor: loop do harness, ferramentas, adaptadores |
+| `packages/ytimesy-cli` | A CLI `ytimesy`, que leva as suas sessões locais de agentes para o ytimesy |
+| `packages/desktop` | O app desktop (por enquanto, macOS): o app web em janela própria, com chats que rodam no seu computador, continuação das suas sessões anteriores e chats que se movem entre o seu computador e a nuvem |
+| `src/local-sessions` | Leitores de sessões locais: Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Pi, Grok |
+| `supabase/migrations` | Esquema do banco de dados |
+| `wrangler.*.jsonc`, `infra/` | Configuração do Cloudflare Workers e de deploy |
+| `benchmarks/`, `evals/` | Harnesses de benchmark e de avaliação |
+| `docs/` | Notas de arquitetura e de design |
+| [`PLAN.md`](PLAN.md) | Escopo do produto, stack e limites entre módulos |
+
+## Primeiros passos
+
+**Para usar:** o produto hospedado é gratuito durante o beta em **[ytimesy.com](https://ytimesy.com)**.
+
+**Para levar uma sessão local para ele:**
+
+```sh
+npx -y ytimesy@latest --help
+```
+
+Veja o [README da CLI](packages/ytimesy-cli/README.md). Requer Node.js 22.13 ou mais recente e funciona em macOS, Linux e Windows. O [app desktop](packages/desktop/README.md) faz o mesmo a partir de uma lista das sessões no seu computador, sem terminal.
+
+**Para trabalhar no código:**
+
+```sh
+git clone <this repository> ytimesy && cd ytimesy
+corepack enable
+pnpm install --frozen-lockfile
+pnpm test        # vitest
+pnpm lint        # biome
+pnpm typecheck
+```
+
+> **Self-hosting ainda não é suportado.** O app completo precisa de um banco de dados Postgres, Cloudflare Workers e Durable Objects, uma conta na Freestyle e um GitHub App; o `.env.example` lista as configurações. O servidor de desenvolvimento está, por enquanto, ligado ao ambiente de desenvolvimento dos mantenedores. Torná-lo executável a partir de um clone novo está no roadmap, e ajuda é bem-vinda (veja [CONTRIBUTING.md](CONTRIBUTING.md)).
+
+## Comunidade
+
+Dúvidas, ideias, mostrar o que você fez e ajuda com a configuração: **[entre no Discord do ytimesy](https://discord.gg/8rhTdsrtGw)**.
+
+Encontrou um bug? [Abra uma issue](../../issues). Encontrou um problema de segurança? Siga o [SECURITY.md](SECURITY.md) e não publique abertamente.
+
+## Como contribuir
+
+Pull requests pequenos e focados são os mais fáceis de revisar. Leia primeiro o [CONTRIBUTING.md](CONTRIBUTING.md) e o [PLAN.md](PLAN.md), e dê um oi no Discord antes de começar qualquer coisa grande.
+
+## Licença
+
+[MIT](LICENSE) © 2026 ytimesy
+
+## Uso e relatórios de falhas
+
+O app desktop compartilha contagens de uso e relatórios de falhas por padrão, para nos ajudar a encontrar e corrigir problemas. Os relatórios de erro não incluem mensagens nem caminhos de arquivo; um relatório de falha pode incluir um snapshot de memória, que pode conter texto de chats. Desative quando quiser em **Settings > Privacy** (Configurações > Privacidade). Na UE, no EEE, no Reino Unido, na Suíça, na Turquia, na Coreia do Sul e no Quebec, isso fica desativado até você ativar. Detalhes: [docs/diagnostics.md](docs/diagnostics.md).

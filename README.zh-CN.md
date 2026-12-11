@@ -1,0 +1,151 @@
+<div align="center">
+
+[English](README.md) · [日本語](README.ja.md) · **简体中文** · [한국어](README.ko.md) · [Português (Brasil)](README.pt-BR.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="public/brand/mark-light.svg">
+  <img src="public/brand/mark-dark.svg" alt="ytimesy" width="72">
+</picture>
+
+# ytimesy
+
+### 云端的 AI 软件工程师
+
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用" width="180"></a>
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
+[![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
+
+[**官网**](https://ytimesy.com) · [**下载 Mac 版**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**架构**](docs/architecture.md) · [**参与贡献**](CONTRIBUTING.md)
+
+**ytimesy 是一名 AI 软件工程师。** 你可以在任意浏览器里通过云端使用它，也可以用 Mac 桌面应用，凭自己的 Claude Code、ChatGPT 或 API 密钥在自己的电脑上运行对话。两边的对话可以随时互相迁移。
+
+<img src="docs/images/hero.png" alt="ytimesy 应用界面：Super agent 位于线程列表上方，列表分为 Needs you（需要你处理）、Working（进行中）和 Recently finished（最近完成）三组；旁边是 Super agent 的对话，以及汇总待处理事项的 Overview（概览）" width="900">
+
+</div>
+
+---
+
+## 下载桌面应用
+
+[**下载 Mac 版**](https://ytimesy.com/download/mac)（测试版，一个文件同时支持 Apple 芯片和 Intel）· [所有版本](https://github.com/y-times-y/ytimesy/releases)
+
+打开 `.dmg`，把 ytimesy 拖到“应用程序”文件夹，打开后登录即可。暂不支持 Windows 和 Linux。应用会自动更新：新版本下载完成后，右下角会出现提示，可以选择 **Install now**（立即安装）或 **Remind me later**（稍后提醒）。
+
+桌面应用为 ytimesy 增加的能力：
+
+- **在自己电脑上运行的对话。** 它们使用你已登录的 Claude Code、ChatGPT 或 API 密钥，每个对话都有独立的 git worktree 和分支，工作目录始终保持干净。
+- **接着之前的会话继续。** 把 Claude Code、Codex 和 Gemini 的会话导入为普通对话，和其他对话一样可以搜索、归档。
+- **供智能体使用的内置浏览器。** 它会打开你的本地应用或文档页面，查看、点击、输入并截图，全程你都能看到。
+- **记忆以普通文件的形式**保存在你的电脑上，图表和示意图等可视化内容直接绘制在对话里。
+- **本机或云端，随你选择。** 想把对话迁到云端，跟智能体说一声就行：它先制定计划，你批准之后才会上传任何内容。ytimesy 也可以完全在云端使用，根本不需要 Mac：云端对话运行在云端机器上，随时可用，任意浏览器都能访问。
+
+**Super agent**（超级智能体）是每个项目一个的智能体，负责照看该项目的所有线程。它会告诉你哪些线程在等你处理、哪些正在运行、哪些已经完成，还能替你启动线程、给线程发消息和停止线程。
+
+## 为什么选择 ytimesy
+
+- **并行智能体，各用各的机器。** 主导智能体负责规划并拆分工作。多个构建智能体并行写代码，每个都在自己的云端机器上，拥有独立的工作树、终端和预览，互不干扰。
+- **在真实浏览器中测试。** 验证智能体会打开运行中的应用，逐一点击操作，并留下截图和录屏。
+- **拿证据说话，而不是口头保证。** 截图、录屏和测试结果随工作成果一并交付；每个完成的轮次都会保存到独立的分支，方便你审查、调整方向或回滚。
+- **自己修复未通过的检查。** 测试失败时，对话会接手处理并继续推进。
+- **记住你的工作习惯。** “用 pnpm，不用 npm”这类约定，学一次就会一直记住。
+- **你离开后照常工作。** 关掉标签页，工作仍在继续，之后再连回来即可。
+- **自带订阅或 API 密钥。** 在同一套 harness（智能体运行框架）上使用你的 ChatGPT、Claude 或 Grok 订阅，或者你自己的 API 密钥。绝不会悄悄回退到付费推理。
+
+## ytimesy 与 T3 Code、Orca 的区别
+
+<div align="center">
+<img src="docs/images/differs.png" alt="用三张卡片说明 ytimesy 与 T3 Code、Orca 的不同之处。自有 harness：它们驱动的是 Claude Code 或 Codex，而 ytimesy 本身就是智能体，使用你的订阅或 API 密钥。Super agent：一个智能体管理你的所有线程。你的 Mac 或云端：在本地开发，或者用一个开关把线程迁到云端。" width="900">
+</div>
+
+[T3 Code](https://github.com/pingdotgg/t3code) 和 [Orca](https://github.com/stablyai/orca) 是其他智能体的控制界面：它们运行你已安装并登录的智能体 CLI（例如 Claude Code 和 Codex），并为这些工具提供统一的界面。ytimesy 则本身就是智能体。
+
+- **自有 harness。** 把模型变成软件工程师的循环、工具、记忆和检查，都是 ytimesy 自己的。它们运行在你的 ChatGPT 或 Grok 订阅，或者你自己的 API 密钥之上。Claude 订阅则通过 Claude Code 或 Claude Agent SDK 运行，并额外接入 ytimesy 的工具。
+- **Super agent。** 每个项目一个智能体，跟进每一个线程，告诉你各自需要什么，让你在一个对话里回复所有线程。
+- **本机或云端，随你选择。** 线程可以运行在你的 Mac 上，也可以运行在 ytimesy 提供的云端机器上，一个开关即可在两者之间切换。电脑关机时，云端线程照常工作。
+
+如果你想要的是给已经在用的智能体套上一个统一界面，这两个项目都是不错的选择。ytimesy 适合希望把智能体、对它的监管以及运行它的机器集于一个产品的场景。以上比较依据各项目 2026 年 12 月 10 日的 README。
+
+## 功能一览
+
+<div align="center">
+<img src="docs/images/features.png" alt="并行智能体、在真实浏览器中测试、修复未通过的检查、记忆，以及作为证据的截图和视频" width="900">
+</div>
+
+## 自带模型
+
+<div align="center">
+<img src="docs/images/models.png" alt="使用你的 ChatGPT、Claude 或 Grok 订阅，或者你自己的 API 密钥" width="900">
+</div>
+
+## 工作原理
+
+```mermaid
+flowchart LR
+  You(["你"]) --> UI["Web 应用"]
+  UI --> Edge["Cloudflare<br/>每个对话一个 Durable Object"]
+  Edge --> Models["你的模型<br/>订阅或 API 密钥"]
+  Edge --> VMs["云端机器<br/>每个智能体一台"]
+  VMs --> Out["可运行的软件<br/>附带截图和视频"]
+  Edge --> DB[("Postgres")]
+```
+
+每个对话由一个 Durable Object 负责，它按模型步骤逐步执行每个轮次，遇到部署时会恢复运行而不是失败。每个智能体都有自己的机器，从你项目预先准备好的快照复制而来。完整说明（包括时序图和代码地图）见 **[docs/architecture.md](docs/architecture.md)**。
+
+## 仓库结构
+
+| 路径 | 说明 |
+|---|---|
+| `src/` | Web 应用（TanStack Start、React）和服务端：harness 循环、工具、适配器 |
+| `packages/ytimesy-cli` | `ytimesy` CLI，用于把本地的智能体会话迁移到 ytimesy |
+| `packages/desktop` | 桌面应用（目前仅支持 macOS）：在独立窗口中运行 Web 应用，支持在本机运行对话、继续之前的会话，以及在本机和云端之间迁移对话 |
+| `src/local-sessions` | 本地会话读取器：Claude Code、Codex、Cursor、Gemini CLI、OpenCode、Pi、Grok |
+| `supabase/migrations` | 数据库 schema |
+| `wrangler.*.jsonc`, `infra/` | Cloudflare Workers 与部署配置 |
+| `benchmarks/`, `evals/` | 基准测试和评测用的 harness |
+| `docs/` | 架构与设计笔记 |
+| [`PLAN.md`](PLAN.md) | 产品范围、技术栈和模块边界 |
+
+## 快速开始
+
+**直接使用：** 托管版在测试期间免费，访问 **[ytimesy.com](https://ytimesy.com)** 即可。
+
+**把本地会话迁移过来：**
+
+```sh
+npx -y ytimesy@latest --help
+```
+
+详见 [CLI README](packages/ytimesy-cli/README.md)。需要 Node.js 22.13 或更高版本，支持 macOS、Linux 和 Windows。[桌面应用](packages/desktop/README.md) 也能做同样的事：从你电脑上的会话列表中选择即可，无需终端。
+
+**参与代码开发：**
+
+```sh
+git clone <this repository> ytimesy && cd ytimesy
+corepack enable
+pnpm install --frozen-lockfile
+pnpm test        # vitest
+pnpm lint        # biome
+pnpm typecheck
+```
+
+> **暂不支持自托管。** 完整应用需要 Postgres 数据库、Cloudflare Workers 和 Durable Objects、Freestyle 账号以及 GitHub App；`.env.example` 列出了相关配置项。开发服务器目前绑定的是维护者的开发环境。让项目在全新克隆后即可运行已列入路线图，欢迎参与（见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
+
+## 社区
+
+提问、分享想法、展示作品、寻求配置方面的帮助：**[加入 ytimesy 的 Discord](https://discord.gg/8rhTdsrtGw)**。
+
+发现了 bug？[提交 issue](../../issues)。发现了安全问题？请按照 [SECURITY.md](SECURITY.md) 处理，不要公开发布。
+
+## 参与贡献
+
+小而聚焦的 pull request 最容易审查。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [PLAN.md](PLAN.md)，在动手做较大的改动之前，先到 Discord 上打个招呼。
+
+## 许可证
+
+[MIT](LICENSE) © 2026 ytimesy
+
+## 使用数据与崩溃报告
+
+桌面应用默认会共享使用次数统计和崩溃报告，帮助我们发现并修复问题。错误报告不包含消息内容和文件路径；崩溃报告可能包含内存快照，其中可能带有对话文本。你可以随时在 **Settings > Privacy**（设置 > 隐私）中关闭。在欧盟、欧洲经济区、英国、瑞士、土耳其、韩国和魁北克，该功能默认关闭，直到你手动开启。详情见 [docs/diagnostics.md](docs/diagnostics.md)。
