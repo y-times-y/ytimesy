@@ -26,6 +26,7 @@ import { Route as BlogHarnessRouteImport } from './routes/blog/harness'
 import { Route as BlogHarness10RouteImport } from './routes/blog/harness-1-0'
 import { Route as DevelopersIndexRouteImport } from './routes/developers/index'
 import { Route as DevelopersSplatRouteImport } from './routes/developers/$'
+import { Route as DownloadMacRouteImport } from './routes/download_.mac'
 import { Route as ApiAgentAccountRouteImport } from './routes/api/agent/account'
 import { Route as ApiAgentProgressRouteImport } from './routes/api/agent/progress'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -142,6 +143,11 @@ const DevelopersIndexRoute = DevelopersIndexRouteImport.update({
 const DevelopersSplatRoute = DevelopersSplatRouteImport.update({
   id: '/developers/$',
   path: '/developers/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DownloadMacRoute = DownloadMacRouteImport.update({
+  id: '/download_/mac',
+  path: '/download/mac',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAgentAccountRoute = ApiAgentAccountRouteImport.update({
@@ -328,6 +334,7 @@ export interface FileRoutesByFullPath {
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
+  '/download/mac': typeof DownloadMacRoute
   '/blog/': typeof BlogIndexRoute
   '/developers/': typeof DevelopersIndexRoute
   '/api/agent/account': typeof ApiAgentAccountRoute
@@ -379,6 +386,7 @@ export interface FileRoutesByTo {
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
+  '/download/mac': typeof DownloadMacRoute
   '/blog': typeof BlogIndexRoute
   '/developers': typeof DevelopersIndexRoute
   '/api/agent/account': typeof ApiAgentAccountRoute
@@ -431,6 +439,7 @@ export interface FileRoutesById {
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
+  '/download_/mac': typeof DownloadMacRoute
   '/blog/': typeof BlogIndexRoute
   '/developers/': typeof DevelopersIndexRoute
   '/api/agent/account': typeof ApiAgentAccountRoute
@@ -484,6 +493,7 @@ export interface FileRouteTypes {
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
+    | '/download/mac'
     | '/blog/'
     | '/developers/'
     | '/api/agent/account'
@@ -535,6 +545,7 @@ export interface FileRouteTypes {
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
+    | '/download/mac'
     | '/blog'
     | '/developers'
     | '/api/agent/account'
@@ -586,6 +597,7 @@ export interface FileRouteTypes {
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
+    | '/download_/mac'
     | '/blog/'
     | '/developers/'
     | '/api/agent/account'
@@ -638,6 +650,7 @@ export interface RootRouteChildren {
   BlogHarnessRoute: typeof BlogHarnessRoute
   BlogHarness10Route: typeof BlogHarness10Route
   DevelopersSplatRoute: typeof DevelopersSplatRoute
+  DownloadMacRoute: typeof DownloadMacRoute
   BlogIndexRoute: typeof BlogIndexRoute
   DevelopersIndexRoute: typeof DevelopersIndexRoute
   ApiAgentAccountRoute: typeof ApiAgentAccountRoute
@@ -790,6 +803,13 @@ declare module '@tanstack/react-router' {
       path: '/developers/$'
       fullPath: '/developers/$'
       preLoaderRoute: typeof DevelopersSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/download_/mac': {
+      id: '/download_/mac'
+      path: '/download/mac'
+      fullPath: '/download/mac'
+      preLoaderRoute: typeof DownloadMacRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/agent/account': {
@@ -1062,6 +1082,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogHarnessRoute: BlogHarnessRoute,
   BlogHarness10Route: BlogHarness10Route,
   DevelopersSplatRoute: DevelopersSplatRoute,
+  DownloadMacRoute: DownloadMacRoute,
   BlogIndexRoute: BlogIndexRoute,
   DevelopersIndexRoute: DevelopersIndexRoute,
   ApiAgentAccountRoute: ApiAgentAccountRoute,
@@ -1098,13 +1119,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

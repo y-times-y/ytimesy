@@ -9,13 +9,13 @@
 
 ### AI Software Engineer in the Cloud
 
-<a href="https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.3/ytimesy-0.2.0-beta.3-mac-universal.dmg"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a>
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
 [![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
 
-[**Website**](https://ytimesy.com) · [**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.3/ytimesy-0.2.0-beta.3-mac-universal.dmg) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
+[**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
 **ytimesy is an AI software engineer.** Use it in the cloud from any browser, or in the desktop app for Mac to run chats on your own computer with your own Claude Code, ChatGPT or API key. Move a chat between the two when you like.
 
@@ -27,7 +27,7 @@
 
 ## Download the desktop app
 
-[**Download for Mac**](https://github.com/y-times-y/ytimesy/releases/download/desktop-v0.2.0-beta.3/ytimesy-0.2.0-beta.3-mac-universal.dmg) (beta 0.2.0-beta.3, one file for Apple silicon and Intel) · [All versions](https://github.com/y-times-y/ytimesy/releases)
+[**Download for Mac**](https://ytimesy.com/download/mac) (beta, one file for Apple silicon and Intel) · [All versions](https://github.com/y-times-y/ytimesy/releases)
 
 Open the `.dmg`, drag ytimesy to Applications, open it and sign in. Windows and Linux are not available yet. The app updates itself: when a new version has downloaded, a note at the bottom right offers **Install now** or **Remind me later**.
 

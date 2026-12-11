@@ -238,3 +238,13 @@ Mac: `HARNESS_DRIVE=1 HARNESS_MOCK_KEYCHAIN=1 HARNESS_PORT=<free> HARNESS_DEBUG_
 TMPDIR=/private/tmp/c HARNESS_APP=<…/ytimesy.app/Contents/MacOS/ytimesy> node --import tsx packages/desktop/harness/local-serve.mts`
 (a short `TMPDIR`: tmux's socket path is limited to about 104 characters;
 `HARNESS_MOCK_KEYCHAIN` avoids the Keychain prompt of an unattended run).
+
+## The download link needs no bump
+
+The site's Download button and the README link `https://ytimesy.com/download/mac`.
+That address redirects to the DMG of the version the `desktop-stable` feed names
+(`src/domain/desktop-latest.ts`, read at most every five minutes), so promoting
+a release is what moves the link. `DESKTOP_VERSION` in
+`src/features/landing/desktop-download.ts` is only the fallback while the feed
+cannot be read; it must be a version that was released and may lag.
+
