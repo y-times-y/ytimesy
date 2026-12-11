@@ -248,6 +248,8 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 		);
 	}
 	if (declined) console.info(`[local-send] declined: ${declined}`);
+	// A send that goes the server's way still sets this chat's model here.
+	await noteChatModel(send.chatId, send.modelId).catch(() => undefined);
 	noteSentViaServer(send.chatId, send.messageId);
 	const heldProject = await projectHeldHere(send.chatId);
 	try {
@@ -425,6 +427,21 @@ export function noteLocalChatProjects(
 	void local.then(async (read) => {
 		for (const chatId of chatIds) await read.noteProject(chatId, projectId);
 	});
+}
+
+/**
+ * The model chosen for a chat (a pick in its composer, or a send): kept with
+ * this computer's copy of the chat, so the chat opens on its own model.
+ */
+export function noteChatModel(
+	chatId: string | null | undefined,
+	modelId: string,
+) {
+	if (!chatId || !modelId) return Promise.resolve();
+	return (
+		localSource()?.then((read) => read.noteChatModel(chatId, modelId)) ??
+		Promise.resolve()
+	);
 }
 
 /** A turn started on this computer: the local source looks again for the chat. */

@@ -383,6 +383,45 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(bridge.page).toHaveBeenCalled();
 	});
 
+	it("a chat keeps the model it was last sent on: the send records it before the chat is read again", async () => {
+		const { source, bridge } = setup();
+		const order: string[] = [];
+		bridge.rememberView.mockImplementation(async () => {
+			order.push("remember");
+			return undefined;
+		});
+		bridge.send.mockImplementation(async () => {
+			order.push("send");
+			return { started: false as const, reason: "off" };
+		});
+		await source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text: "hi",
+			modelId: "local/claude-code/sonnet",
+			messageId: "m1",
+		});
+		expect(bridge.rememberView).toHaveBeenCalledWith({
+			chatId: CHAT,
+			fields: { listedModelId: "local/claude-code/sonnet" },
+		});
+		// Recorded first, so the view read after the send already names it.
+		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
+	});
+
+	it("records a model picked for a chat this computer holds, and nothing for a chat it does not hold", async () => {
+		const { source, bridge } = setup();
+		await source.noteChatModel(CHAT, "local/codex/gpt");
+		expect(bridge.rememberView).toHaveBeenCalledWith({
+			chatId: CHAT,
+			fields: { listedModelId: "local/codex/gpt" },
+		});
+		bridge.rememberView.mockClear();
+		await source.noteChatModel("not-held", "local/codex/gpt");
+		await source.noteChatModel(CHAT, "");
+		expect(bridge.rememberView).not.toHaveBeenCalled();
+	});
+
 	it("does not invent send permission when the page never learned it", async () => {
 		const { source } = setup({
 			page: {

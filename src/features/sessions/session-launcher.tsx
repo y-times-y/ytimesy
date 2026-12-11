@@ -270,7 +270,11 @@ import {
 } from "./push-approval.fn";
 import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
-import { computerChatDeviceId, isLiveComputer } from "./session-source";
+import {
+	computerChatDeviceId,
+	isLiveComputer,
+	noteChatModel,
+} from "./session-source";
 import { SessionTimeline } from "./session-timeline";
 import { SideChatFrame, useSideChat } from "./side-chat-panel";
 import { SlashCommandPalette } from "./slash-command-palette";
@@ -2707,6 +2711,8 @@ export function SessionLauncher({
 									personPick.current = { harnessId, modelId: id };
 									setModelId(id);
 									writeComposerChoice({ harnessId, modelId: id });
+									// A chat on this computer keeps this pick with its own copy.
+									void noteChatModel(session.agentSessionId, id);
 								}}
 								reasoningId={reasoningId}
 								onReasoningIdChange={setReasoningId}
