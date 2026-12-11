@@ -48,7 +48,7 @@ export const UPDATE_FEEDS: Record<UpdateChannel, string> = {
  * Where a person gets a new version by hand: an unsigned macOS build cannot
  * install updates (macOS accepts only signed ones), so it only says one is out.
  */
-export const DOWNLOAD_PAGE = "https://ytimesy.com";
+export const DOWNLOAD_PAGE = "https://ytimesy.com/download";
 
 export const FIRST_CHECK_DELAY_MS = 30_000;
 export const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;

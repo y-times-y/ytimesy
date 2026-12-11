@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import {
 	atLeast,
 	CHECK_EVERY_MS,
+	DOWNLOAD_PAGE,
 	FIRST_CHECK_DELAY_MS,
 	MINIMUM_VERSION,
 	SNOOZE_MS,
@@ -315,4 +316,9 @@ it("tells the app once when an update has downloaded, and never for a failed or 
 	updater.emit("update-downloaded", { version: "0.2.0" });
 	expect(notifyReady).toHaveBeenCalledTimes(1);
 	expect(notifyReady).toHaveBeenCalledWith("0.2.0");
+});
+
+it("sends a build that cannot install updates to the download page, not to the web app's front door", () => {
+	// ytimesy.com opens the web app for a signed-in person: no download there.
+	expect(DOWNLOAD_PAGE).toBe("https://ytimesy.com/download");
 });
