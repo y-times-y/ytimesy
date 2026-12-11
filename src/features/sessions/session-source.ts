@@ -1,3 +1,4 @@
+import { DEVICE_CONTENT_HOME_REFUSAL } from "#/domain/content-home";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { localChats } from "#/domain/local-first-active";
 import type { IncomingAttachment } from "#/domain/message-attachment";
@@ -155,6 +156,10 @@ export const readSessionItemDetail = reader("detail", (o) =>
 	getSessionItemDetail(o),
 );
 
+/** Shown when a chat that keeps its messages on this computer is sent on Claude Code after another model ran it. */
+export const CLAUDE_CODE_DEVICE_CHAT_REFUSAL =
+	"Claude Code cannot continue this chat yet. Pick another model, or start a new chat with Claude Code. Nothing was sent.";
+
 /** What only the server can do in a send (a name for the decline log), or undefined for a plain one. */
 export function serverOnlySendReason(pending: {
 	attachments?: readonly unknown[] | undefined;
@@ -206,7 +211,13 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	 * row with an opaque folder id.
 	 */
 	newChat?: { projectId: string; folder: string } | undefined;
-	viaServer: () => Promise<Server>;
+	/**
+	 * The server send. It is handed the project this computer holds the chat
+	 * under, when it knows one: the server refuses a chat named under another
+	 * project, and the page may still show the project it was on before the
+	 * chat joined its folder's project.
+	 */
+	viaServer: (held?: { projectId?: string }) => Promise<Server>;
 }) {
 	const { viaServer, serverOnly, newChat, ...send } = input;
 	// A browser's send to a chat that lives on a computer goes sealed through the live source.
@@ -238,7 +249,44 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	}
 	if (declined) console.info(`[local-send] declined: ${declined}`);
 	noteSentViaServer(send.chatId, send.messageId);
-	return viaServer();
+	const heldProject = await projectHeldHere(send.chatId);
+	try {
+		return await viaServer(
+			heldProject ? { projectId: heldProject } : undefined,
+		);
+	} catch (error) {
+		// The message reached no copy: the mark would decline every later send
+		// here ("server-send-pending") until the page is loaded again.
+		forgetServerSend(send.chatId, send.messageId);
+		// This computer declined a Claude Code turn and the server takes no
+		// message for a chat whose content stays here: say that, not the
+		// server's line (it tells the person to send from the computer they are on).
+		if (
+			declined === "app-declined:claude-code" &&
+			error instanceof Error &&
+			error.message.includes(DEVICE_CONTENT_HOME_REFUSAL)
+		)
+			throw new Error(CLAUDE_CODE_DEVICE_CHAT_REFUSAL);
+		throw error;
+	}
+}
+
+/** The project this computer's store holds the chat under, if any. */
+async function projectHeldHere(chatId: string | null | undefined) {
+	if (!chatId) return undefined;
+	const local = localSource();
+	if (!local) return undefined;
+	return (await local).projectOf(chatId).catch(() => undefined);
+}
+
+function forgetServerSend(
+	chatId: string | null | undefined,
+	messageId: string,
+) {
+	if (chatId)
+		void localSource()?.then((read) =>
+			read.forgetServerSend(chatId, messageId),
+		);
 }
 
 /** Whether this computer's store holds the chat and the server has no record of it. */

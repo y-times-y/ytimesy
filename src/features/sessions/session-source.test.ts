@@ -129,6 +129,65 @@ describe("a send from the desktop on this computer", () => {
 		expect(line).not.toContain(CHAT);
 	});
 
+	it("forgets a server send that failed, so the next send can start on this computer again", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		let answer: unknown = { started: false, reason: "claude-code" };
+		const calls = wiredBridge(async () => answer);
+		const source = await import("./session-source");
+		const other = "55555555-5555-4555-8555-555555555555";
+		await expect(
+			source.sendOnThisComputerOrServer({
+				...SEND,
+				messageId: other,
+				viaServer: async () => {
+					throw new Error("Session is not available.");
+				},
+			}),
+		).rejects.toThrow("Session is not available.");
+		// The failed message is in no copy: it must not pin the chat to the server.
+		answer = { started: true };
+		const viaServer = vi.fn(async () => ({ via: "server" }));
+		const view = await source.sendOnThisComputerOrServer({
+			...SEND,
+			viaServer,
+		});
+		expect(calls).toEqual(["send", "send"]);
+		expect(viaServer).not.toHaveBeenCalled();
+		expect(view).toMatchObject({ agentSessionId: CHAT });
+	});
+
+	it("names the chat's own project to the server send (the page may still show another project)", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		wiredBridge(async () => ({ started: false, reason: "claude-code" }), {
+			projectId: "chat-project",
+			folder: "/code/app",
+		});
+		const source = await import("./session-source");
+		const viaServer = vi.fn(async (_held?: { projectId?: string }) => ({
+			via: "server",
+		}));
+		await source.sendOnThisComputerOrServer({ ...SEND, viaServer });
+		expect(viaServer).toHaveBeenCalledWith({ projectId: "chat-project" });
+	});
+
+	it("says plainly that Claude Code cannot continue a chat whose messages stay on this computer (the server's refusal names another computer)", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		wiredBridge(async () => ({ started: false, reason: "claude-code" }));
+		const source = await import("./session-source");
+		const { DEVICE_CONTENT_HOME_REFUSAL } = await import(
+			"#/domain/content-home"
+		);
+		await expect(
+			source.sendOnThisComputerOrServer({
+				...SEND,
+				modelId: localRouteId("claude-code", "opus"),
+				viaServer: async () => {
+					throw new Error(DEVICE_CONTENT_HOME_REFUSAL);
+				},
+			}),
+		).rejects.toThrow(source.CLAUDE_CODE_DEVICE_CHAT_REFUSAL);
+	});
+
 	it("hands the app the files of a send, and the server never sees them", async () => {
 		const seen: unknown[] = [];
 		wiredBridge(async (input) => {

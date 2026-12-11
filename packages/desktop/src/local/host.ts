@@ -898,7 +898,9 @@ export async function startLocalChats(input: {
 	// The runner answers only while the store is open for this user (the server
 	// has them on the rollout, or a development flag forces it, or the store is
 	// already here); otherwise every read is a miss and the page reads the server.
-	const chats = createChatsCall(() => (chatsGate().active ? worker : null));
+	const chats = createChatsCall(() => (chatsGate().active ? worker : null), {
+		onSendStalled: (errorClass) => input.reportFailure?.(undefined, errorClass),
+	});
 	const object = (value: unknown) =>
 		value && typeof value === "object" ? value : {};
 	handle(CHANNELS.chatsList, () => chats({ op: "list" }));

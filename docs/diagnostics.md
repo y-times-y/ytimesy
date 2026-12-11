@@ -58,7 +58,9 @@ How each field is kept content-free:
 
 - **errorClass**: the error's class name only, and only if it is `Error`,
   `NonError`, or a name ending in `Error` or `Exception`. A message, a key or a
-  sentence put in `name` becomes `Error`.
+  sentence put in `name` becomes `Error`. A send the app's runner did not
+  answer within 10 seconds (the page then sends through the server) reports
+  `<Provider>SendStalledError`: the route's provider, no id and no text.
 - **frames**: only our own code. The home folder becomes `~` and any frame that
   is not inside our bundle (an absolute path with no `app.asar`, `/dist/`,
   `/src/` or `/assets/` marker, `node_modules`, Node internals, other origins)
