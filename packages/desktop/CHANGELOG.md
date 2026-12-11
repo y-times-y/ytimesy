@@ -7,6 +7,15 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0-beta.4] - 2026-12-10
+
+### Fixed
+- After a turn failed in a chat on this computer, every later message stayed on "Working on it" and was never sent. The chat now takes the next message, and one that was left waiting is sent.
+- A chat on this computer opens on the model it was last sent on, instead of switching to another model after a reply or when you come back to the thread.
+
+### Changed
+- Continuing a session gives its project a Super agent, like any other project.
+
 ## [0.2.0-beta.3] - 2026-12-10
 
 ### Fixed
