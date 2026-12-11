@@ -187,8 +187,16 @@ async function turn(
 	let answered = false;
 	const end = Date.now() + WAIT;
 	while (sent && Date.now() < end) {
-		for (const line of await c.eval<string[]>(`[...document.querySelectorAll('[data-sonner-toast]')].map(e => e.textContent.trim().slice(0, 200))`, false).catch(() => [] as string[])) seen.add(line);
-		answered = await c.eval<boolean>(`Boolean(${done})`, false).catch(() => false);
+		for (const line of await c
+			.eval<string[]>(
+				`[...document.querySelectorAll('[data-sonner-toast]')].map(e => e.textContent.trim().slice(0, 200))`,
+				false,
+			)
+			.catch(() => [] as string[]))
+			seen.add(line);
+		answered = await c
+			.eval<boolean>(`Boolean(${done})`, false)
+			.catch(() => false);
 		if (answered) break;
 		// A refused send puts the text back: no point waiting on.
 		if (seen.size && Date.now() - t > 8000) break;
@@ -247,7 +255,9 @@ async function turn(
 try {
 	makeRepo(env, repo);
 	mkdirSync(fixtureHome, { recursive: true });
-	if (values.fixture === "codex") {
+	if (values.fixture === "fresh") {
+		// nothing to import
+	} else if (values.fixture === "codex") {
 		const dir = join(fixtureHome, ".codex", "sessions", "2026", "12", "04");
 		mkdirSync(dir, { recursive: true });
 		const source = join(homedir(), ".codex", "sessions", "2026", "12", "04");
@@ -301,41 +311,60 @@ try {
 	results.status = await c.eval(
 		`window.ytimesyDesktop.local.status().then(s => ({ providers: s.providers, runner: s.runner, claudeCode: s.claudeCode, auth: s.claudeCodeAuth }))`,
 	);
-	await c.eval(`window.ytimesyDesktop.local.agentSessions.importStart()`);
-	const t0 = Date.now();
-	for (;;) {
-		const st = await c.eval<{
-			phase: string;
-			imported: number;
-			loading: number;
-		}>(`window.ytimesyDesktop.local.agentSessions.importStatus()`);
-		if (st.phase !== "running" && st.imported >= 1 && st.loading === 0) break;
-		if (Date.now() - t0 > 120_000) throw new Error("import too slow");
-		await delay(800);
-	}
-	const list = await c.eval<{ id: string }[]>(
-		`window.ytimesyDesktop.chats.list().then(r => r.chats.map(x => ({ id: x.id })))`,
-	);
-	const chat = list[0];
-	if (!chat) throw new Error("nothing imported");
-	const open = async () => {
-		await waitFor(
-			c,
-			`document.querySelector('li.sidebar-chat-row[data-chat-id="${chat.id}"]')`,
-			60_000,
-		);
+	if (values.fixture === "fresh") {
+		// A new chat on this computer (no imported session).
+		await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 12 });
+		await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
 		await c.eval(
-			`(() => { const li = document.querySelector('li.sidebar-chat-row[data-chat-id="${chat.id}"]'); li?.scrollIntoView(); li?.querySelector('button.sidebar-chat')?.click(); })()`,
+			`document.querySelector('[data-kind=where-it-runs] button').click()`,
 			false,
 		);
-		return waitFor(
+		await waitFor(
 			c,
-			`location.pathname.includes('/thread/') && !/Super agent/.test(document.querySelector('.session-title-copy')?.textContent || '')`,
-			60_000,
+			`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
 		);
-	};
-	results.opened = await open();
-	await delay(2500);
+		await c.eval(
+			`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer')).click()`,
+			false,
+		);
+		await delay(1500);
+	} else {
+		await c.eval(`window.ytimesyDesktop.local.agentSessions.importStart()`);
+		const t0 = Date.now();
+		for (;;) {
+			const st = await c.eval<{
+				phase: string;
+				imported: number;
+				loading: number;
+			}>(`window.ytimesyDesktop.local.agentSessions.importStatus()`);
+			if (st.phase !== "running" && st.imported >= 1 && st.loading === 0) break;
+			if (Date.now() - t0 > 120_000) throw new Error("import too slow");
+			await delay(800);
+		}
+		const list = await c.eval<{ id: string }[]>(
+			`window.ytimesyDesktop.chats.list().then(r => r.chats.map(x => ({ id: x.id })))`,
+		);
+		const chat = list[0];
+		if (!chat) throw new Error("nothing imported");
+		const open = async () => {
+			await waitFor(
+				c,
+				`document.querySelector('li.sidebar-chat-row[data-chat-id="${chat.id}"]')`,
+				60_000,
+			);
+			await c.eval(
+				`(() => { const li = document.querySelector('li.sidebar-chat-row[data-chat-id="${chat.id}"]'); li?.scrollIntoView(); li?.querySelector('button.sidebar-chat')?.click(); })()`,
+				false,
+			);
+			return waitFor(
+				c,
+				`location.pathname.includes('/thread/') && !/Super agent/.test(document.querySelector('.session-title-copy')?.textContent || '')`,
+				60_000,
+			);
+		};
+		results.opened = await open();
+		await delay(2500);
+	}
 	const seq = String(values.seq).split(",");
 	const turns: unknown[] = [];
 	let n = 1;
