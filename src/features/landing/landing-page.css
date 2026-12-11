@@ -79,8 +79,9 @@
 	outline-offset: 2px;
 	border-radius: 4px;
 }
-/* Phones: Sign in and Get started come first. GitHub shrinks to its icon and
-   Discord leaves the header (the footer still links to it). */
+/* Phones: the web app comes first, drawn as the button, and Download leaves
+   the header (the app is for a Mac; the hero still links to it). GitHub
+   shrinks to its icon and Discord leaves too (the footer links to it). */
 @media (max-width: 560px) {
 	.landing-header-inner {
 		padding: 12px 16px;
@@ -96,8 +97,19 @@
 		display: none;
 	}
 	.landing-discord-link,
-	.landing-download-link {
+	.landing-download-link,
+	.landing-nav > .landing-header-download {
 		display: none;
+	}
+	.landing-nav > a.landing-web-link {
+		display: inline-flex;
+		align-items: center;
+		min-height: 32px;
+		padding: 0 14px;
+		border-radius: 999px;
+		background: #ededed;
+		color: #0a0a0a;
+		font-weight: 550;
 	}
 }
 
@@ -938,6 +950,20 @@
 	gap: 32px;
 	padding-bottom: 168px;
 	text-align: center;
+}
+
+.landing-close-actions {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 16px;
+}
+.landing-close-web {
+	color: #a3a3a3;
+	font-size: 14px;
+}
+.landing-close-web:hover {
+	color: #fff;
 }
 
 /* Footer */
