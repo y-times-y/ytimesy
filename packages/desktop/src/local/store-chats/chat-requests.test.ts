@@ -121,6 +121,48 @@ describe("the waiting messages read", () => {
 		);
 		store.close();
 	});
+
+	it("takes a waiting message back (the person's Remove): it leaves the queue and never starts", () => {
+		expect(
+			parseChatsRequest({ op: "queued", chatId: CHAT, remove: "m0" }),
+		).toEqual({ op: "queued", chatId: CHAT, remove: "m0" });
+		const store = ChatStore.open(dir, crypto.randomBytes(32));
+		const put = (chatId: string, messageId: string) =>
+			store.queuePut({
+				chatId,
+				messageId,
+				clientTurnId: `t-${messageId}`,
+				text: messageId,
+				modelId: "local/anthropic/x",
+				queuedAt: 100,
+			});
+		put(CHAT, "m0");
+		put(CHAT, "m1");
+		put(TURN, "other");
+		// A message of another chat's queue is not this chat's to remove.
+		expect(
+			answerChatsRequest(store, {
+				op: "queued",
+				chatId: CHAT,
+				remove: "other",
+			}),
+		).toHaveLength(2);
+		expect(store.queueList(TURN).map((entry) => entry.messageId)).toEqual([
+			"other",
+		]);
+		// Its own: gone from the store (what the queue starts from), the rest still waits.
+		expect(
+			answerChatsRequest(store, { op: "queued", chatId: CHAT, remove: "m0" }),
+		).toEqual([expect.objectContaining({ id: "m1", queued: true })]);
+		expect(store.queueList(CHAT).map((entry) => entry.messageId)).toEqual([
+			"m1",
+		]);
+		// One a turn already took: nothing to remove, not an error.
+		expect(
+			answerChatsRequest(store, { op: "queued", chatId: CHAT, remove: "m0" }),
+		).toHaveLength(1);
+		store.close();
+	});
 });
 
 describe("a text search", () => {

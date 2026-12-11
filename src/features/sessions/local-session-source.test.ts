@@ -98,7 +98,10 @@ function setup(
 		rememberView: vi.fn(async () => undefined),
 		send: vi.fn(async () => ({ started: false as const, reason: "off" })),
 		queued: vi.fn(
-			async (): Promise<readonly UserMessageItem[]> => options.queued ?? [],
+			async (_input?: {
+				chatId: string;
+				remove?: string;
+			}): Promise<readonly UserMessageItem[]> => options.queued ?? [],
 		),
 	} satisfies LocalChatsReadBridge;
 	const down = () => Promise.reject(new Error("offline"));
@@ -181,6 +184,37 @@ describe("the page's data source for a chat on this computer", () => {
 		if (read.mode !== "full") return;
 		expect(read.view.items.map((item) => item.id)).toEqual(["u1", "a1", "q1"]);
 		expect(read.queuedCount).toBe(1);
+	});
+
+	it("marks the computer's own waiting messages, and takes one back through the app", async () => {
+		const waiting = {
+			kind: "userMessage",
+			id: "q1",
+			text: "later",
+			queued: true,
+		} as unknown as UserMessageItem;
+		const { source, bridge } = setup({ queued: [waiting] });
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		if (read.mode !== "full") throw new Error("expected a whole read");
+		// Not running, and still listed: the row the person can only take back.
+		expect(read.view.items.at(-1)).toMatchObject({
+			id: "q1",
+			queued: true,
+			onComputer: true,
+		});
+		// An older app ignores `remove`: the message is still listed.
+		expect(await source.removeQueued(CHAT, "q1")).toBe("kept");
+		expect(bridge.queued).toHaveBeenLastCalledWith({
+			chatId: CHAT,
+			remove: "q1",
+		});
+		// Not the computer's (the server's queue, or already gone): the caller asks the server.
+		expect(await source.removeQueued(CHAT, "elsewhere")).toBe("not-here");
+		// An app that drops it answers what still waits.
+		bridge.queued.mockImplementation(async (input?: { remove?: string }) =>
+			input?.remove ? [] : [waiting],
+		);
+		expect(await source.removeQueued(CHAT, "q1")).toBe("removed");
 	});
 
 	it("lists this computer's chats for the sidebar, and tells the store which project lists each", async () => {

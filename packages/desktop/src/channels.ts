@@ -147,6 +147,8 @@ export const CHANNELS = {
 	terminalClose: "ytimesy:terminal-close",
 	/** Pushed to the page that holds the terminal: output, or the shell's exit. */
 	terminalEvent: "ytimesy:terminal-event",
+	/** A problem the app page saw (a render error, a blank chat): class, frames and fixed words only (docs/diagnostics.md). */
+	diagnosticsReport: "ytimesy:diagnostics-report",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */

@@ -38,6 +38,10 @@ import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts"
 import type { AppUpdateView } from "../../../src/domain/desktop-update.ts";
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import {
+	createReportLimiter,
+	parseRendererReport,
+} from "../../../src/domain/renderer-report.ts";
+import {
 	type BrowserController,
 	createBrowserController,
 } from "./browser/controller.ts";
@@ -243,6 +247,9 @@ const reporter = createDiagnosticsReporter({
 	origin: APP_ORIGIN,
 	consent: () => sharingAllowed,
 });
+
+/** A page that throws in a loop cannot fill the local log or the queue. */
+const rendererReportAllowed = createReportLimiter();
 
 let crashReporterStarted = false;
 
@@ -1025,6 +1032,19 @@ function registerBridge() {
 	ipcMain.handle(CHANNELS.updateState, (event) => {
 		fromApp(event);
 		return updateView();
+	});
+	// A problem the app page saw (a render error, a blank chat). App pages only;
+	// the report is reduced to fixed words and frame lines, then scrubbed like
+	// every other event. Sent only while the sharing choice is on (the reporter).
+	ipcMain.on(CHANNELS.diagnosticsReport, (event, value: unknown) => {
+		try {
+			fromApp(event);
+		} catch {
+			return;
+		}
+		if (!rendererReportAllowed(Date.now())) return;
+		const report = parseRendererReport(value);
+		if (report) reporter.record("desktop-renderer", report);
 	});
 	// Version, channel and build for Settings (app pages only).
 	ipcMain.handle(CHANNELS.appInfo, (event) => {

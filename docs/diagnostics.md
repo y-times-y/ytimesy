@@ -15,7 +15,7 @@ config is staged (see "Deploying").
 | Surface | What it reports | Needs the person's choice |
 |---|---|---|
 | `desktop-main` | uncaught exceptions and unhandled rejections in the main process, `child-process-gone` (GPU, utility), failed updates, native crash minidumps | yes |
-| `desktop-renderer` | `render-process-gone` (reason, exit code) | yes |
+| `desktop-renderer` | `render-process-gone` (reason, exit code); the app page's own problems: a caught render error, a window `error` or `unhandledrejection`, a blank chat (see "The page's reports") | yes |
 | `desktop-runner` | the local runner failing or stopping, failed local turns | yes |
 | `web-worker` | the web Worker's unhandled exceptions, 5xx responses, failed turns | no (nothing user-derived leaves the server) |
 | `edge` | the edge executor's caught exceptions, cron failures, failed turns | no |
@@ -49,10 +49,10 @@ and by the Worker, which rejects anything outside it
 unknown field is a 400).
 
 `surface`, `type` (`error`, `crash`, `child-process-gone`, `update-failed`,
-`runner-failed`), `appVersion` (the desktop version, or the Worker's build id),
+`runner-failed`, `chat-blank`), `appVersion` (the desktop version, or the Worker's build id),
 `os.family` and `os.version`, `arch`, `errorClass`, `frames` (at most 8: file,
 line, column, function name), `route`, `reason`, `exitCode`, `processType`,
-`installId`, `timestamp`, `count`.
+`chatKind`, `action`, `installId`, `timestamp`, `count`.
 
 How each field is kept content-free:
 
@@ -70,6 +70,11 @@ How each field is kept content-free:
   becomes `:x`; no query, no hash, at most 4 segments.
 - **reason** and **processType**: fixed lists (Electron's reasons); anything else
   becomes `other` or `unknown`.
+- **chatKind** (`cloud`, `local-first`, `local-only`, `imported`, `unknown`) and
+  **action** (the last thing done in the chat view, by name: `open-chat`,
+  `new-chat`, `send`, `stop`, `queued-remove`, `queued-edit`, `queued-send`,
+  `reload-chat`, `none`): fixed lists (`src/domain/renderer-report.ts`); a word
+  outside them is left out.
 - **installId**: a random UUID made on the first run and stored in the data
   folder. Not the account id, not the computer's name.
 - Size: at most 8 KB per event, 10 events and 40 KB per request.
@@ -85,7 +90,43 @@ only a hash of it, in a rate-limit counter that is deleted after about two hours
 
 Fingerprint: `hash(error class + top 3 own frames + surface + major version)`.
 A frame counts by file and function name (file and line when it has no name);
-an event with no frames uses its type, reason and process type instead.
+an event with no frames uses its type, reason and process type instead, and its
+chat kind and action when it has them (so a blank chat is one issue per kind
+and action).
+
+### The page's reports
+
+The app page (the renderer) reports three things through the desktop app
+(`ytimesyDesktop.diagnostics.report`, `src/features/app/renderer-diagnostics.ts`):
+
+- a render error caught by the chat view's own error boundary (the person sees
+  "This chat hit a problem. Reload chat" in the chat's place, never an empty
+  pane);
+- window `error` and `unhandledrejection` events;
+- a **blank chat** (`chat-blank`): a chat is selected and, for three seconds,
+  neither its transcript nor its composer is on the page, or the view shown is
+  not that chat's. One event per chat per page load, with the chat's kind and
+  the last action's name; the page then reads the chat again once.
+
+What leaves the page is an error class, the stack's frame lines (a stack's
+message line is dropped in the page already), the path, and the two words. The
+main process accepts it from app pages only, takes words from the fixed lists,
+cuts the stack to frame lines again, limits it to 20 a minute, and builds the
+event with the same scrubber as everything else: the path becomes a route name
+(`/thread/:x`) and only frames of our own bundle survive. Like every event it
+is always written to the local log and is queued and sent only while the choice
+is "allowed". The same problem is reported once per page load, at most 20 per
+page.
+
+An app older than this method has no `diagnostics` on its bridge: its pages
+report nothing. A plain browser reports nothing either (`web-browser` stays
+reserved): the ingest already accepts that surface, and what is missing is a
+browser reporter (an install id kept in the browser, the token and ingest
+calls, the same choice read from `ytimesy.replay-consent`); see "What reports".
+
+Deploy order: the Worker's schema is strict, so the web Worker must be deployed
+with `chat-blank`, `chatKind` and `action` before a desktop release reports
+them; an older Worker answers 400 and the app drops those events.
 
 ### Minidumps are the exception
 
@@ -234,6 +275,11 @@ counting.
   spend guard, minidump storage, alerts, owner gate, source map lookup.
 - Consent gate and local log (`packages/desktop/src/diagnostics-reporter.test.ts`):
   no network call when sharing is off, the log is still written.
+- The page's reports (`src/domain/renderer-report.test.ts`,
+  `src/features/app/renderer-diagnostics.test.tsx`): a message, a path on the
+  person's disk and a chat id never reach the report or the event; words
+  outside the lists are dropped; the blank-chat check tells once per chat after
+  three seconds; the boundary shows its card and reports.
 - A real Electron against a local stand-in server: a renderer crash produced an
   event and a minidump (87 KB) in the stored tables when sharing was on, and no
   request at all (only the local log) when it was off.

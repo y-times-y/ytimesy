@@ -20,6 +20,7 @@ import {
 	useState,
 } from "react";
 import { toast } from "sonner";
+import { settleActionAnswer } from "#/domain/action-answer";
 import { connectedProviderId } from "#/domain/agent-connection";
 import {
 	backgroundPollMs,
@@ -247,7 +248,16 @@ import {
 	interactionTag,
 	startInteraction,
 } from "#/features/analytics/web-vitals";
+import {
+	chatViewMounted,
+	createBlankChatWatch,
+} from "#/features/app/blank-chat-watch";
 import { diagnosticSwitchOn } from "#/features/app/diagnostic-switches";
+import {
+	chatKindOf,
+	noteUiAction,
+	reportBlankChat,
+} from "#/features/app/renderer-diagnostics";
 import { chooseChatFolderAgain } from "#/features/local-devices/chat-folder-recovery";
 import {
 	chatPlacementKey,
@@ -334,6 +344,7 @@ import {
 	stopCodexSessionTurn,
 	updateQueuedSessionMessage,
 } from "../sessions/codex-session.fn";
+import { GuardedSessionLauncher } from "../sessions/guarded-session-launcher";
 import { MODEL_PICKER_ID } from "../sessions/harness-picker";
 import {
 	LOCAL_ENTRIES_CHANGED,
@@ -356,7 +367,6 @@ import { createSessionDeltaReader } from "../sessions/session-delta-reader";
 import {
 	COMPOSER_INPUT_ID,
 	type ComposerSendResult,
-	SessionLauncher,
 	SideChat,
 } from "../sessions/session-launcher";
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
@@ -370,6 +380,7 @@ import {
 	readOlderSessionItems,
 	readSession,
 	readSessionDelta,
+	removeQueuedOnThisComputer,
 	renameLocalChat,
 	sendOnThisComputerOrServer,
 	serverOnlySendReason,
@@ -2540,6 +2551,39 @@ export function WorkspaceHome({
 		refetchOnWindowFocus: true,
 	});
 	refetchOpenSession.current = () => void sessionRead.refetch();
+	// The blank-chat check (docs/diagnostics.md): a chat is selected and, for
+	// three seconds, its view is not on the page (no transcript and no
+	// composer, or a view that is not this chat's). Reported once per chat
+	// (kind and last action only), and the chat is read again once.
+	// A full page (Memory, Issues, Pull requests) stands in the chat's place: nothing to check.
+	const blankChatId = memoryPageOpen || workPage ? undefined : activeSessionId;
+	const blankLook = useRef({ chatId: blankChatId, viewIsChats: true });
+	blankLook.current = {
+		chatId: blankChatId,
+		viewIsChats:
+			!activeSessionId ||
+			session.agentSessionId === activeSessionId ||
+			loadingChatId === activeSessionId,
+	};
+	const localEntriesRef = useRef(localEntries);
+	localEntriesRef.current = localEntries;
+	useEffect(() => {
+		const watch = createBlankChatWatch();
+		const timer = window.setInterval(() => {
+			const blank = watch.look(
+				{ ...blankLook.current, ...chatViewMounted() },
+				Date.now(),
+			);
+			if (!blank) return;
+			reportBlankChat(
+				chatKindOf(
+					localEntriesRef.current?.find((entry) => entry.id === blank),
+				),
+			);
+			refetchOpenSession.current();
+		}, 1000);
+		return () => window.clearInterval(timer);
+	}, []);
 	// The chat the server rendered open is empty there when this computer holds
 	// it (its content stays here): read it from the app's own store now.
 	// The app says its store is open a moment after the page starts: the first
@@ -3235,18 +3279,56 @@ export function WorkspaceHome({
 		onError: (cause) => toast.error(publicFailureMessage(cause)),
 	});
 	/** Takes back a message still waiting in the open chat (queued, or held for setup). */
+	/**
+	 * A server function's answer to an action on the open chat (a waiting
+	 * message's Remove, Edit or Send): applied only when it is that chat's own
+	 * view (action-answer.ts). The empty draft the server answers for a chat
+	 * only this computer holds never replaces the chat: it is read again.
+	 */
+	function applyActionAnswer(
+		epoch: number,
+		chatId: string | undefined,
+		next: PublicCodexSession,
+	) {
+		settleActionAnswer({
+			openChatId: chatId,
+			answer: next,
+			apply: (view) => applySessionView(epoch, view),
+			reread: () => {
+				if (epoch === sessionEpoch.current) refetchOpenSession.current();
+			},
+		});
+	}
+
 	function removeQueuedMessage(messageId: string) {
+		noteUiAction("queued-remove");
 		const epoch = sessionEpoch.current;
+		const chatId = activeSessionId;
+		const scope = sessionScope();
 		const index = session.items.findIndex((item) => item.id === messageId);
 		const removed = session.items[index];
 		setSession((current) => ({
 			...current,
 			items: current.items.filter((item) => item.id !== messageId),
 		}));
-		void removeQueued({
-			data: { ...sessionScope(), messageId },
-		})
-			.then((next) => applySessionView(epoch, next))
+		// A message this computer keeps in its own queue is taken back here (the
+		// server holds no queue for it); any other is the server's to remove.
+		void (
+			chatId
+				? removeQueuedOnThisComputer(chatId, messageId)
+				: Promise.resolve("not-here" as const)
+		)
+			.then((here) => {
+				if (here === "kept")
+					throw new Error("Update the app to remove a waiting message.");
+				if (here === "removed") {
+					if (epoch === sessionEpoch.current) refetchOpenSession.current();
+					return;
+				}
+				return removeQueued({ data: { ...scope, messageId } }).then((next) =>
+					applyActionAnswer(epoch, chatId, next),
+				);
+			})
 			.catch((cause) => {
 				toast.error(publicFailureMessage(cause));
 				// Put the queued message back where it was, in the same chat.
@@ -3272,7 +3354,9 @@ export function WorkspaceHome({
 		text: string,
 		environmentSetup = false,
 	) {
+		noteUiAction("queued-edit");
 		const epoch = sessionEpoch.current;
+		const chatId = activeSessionId;
 		const previous = session.items.find((item) => item.id === messageId);
 		setSession((current) => ({
 			...current,
@@ -3290,7 +3374,7 @@ export function WorkspaceHome({
 				...(environmentSetup ? { environmentSetup: true } : {}),
 			},
 		})
-			.then((next) => applySessionView(epoch, next))
+			.then((next) => applyActionAnswer(epoch, chatId, next))
 			.catch((cause) => {
 				toast.error(publicFailureMessage(cause));
 				if (!previous || epoch !== sessionEpoch.current) return;
@@ -3569,6 +3653,7 @@ export function WorkspaceHome({
 	}
 
 	function startNewChat(projectId?: string) {
+		noteUiAction("new-chat");
 		if (session.agentSessionId && session.items.length > 0)
 			leftUsedChats.current.add(session.agentSessionId);
 		closeFullPages();
@@ -3783,6 +3868,7 @@ export function WorkspaceHome({
 	}
 
 	function openChat(id: string) {
+		noteUiAction("open-chat");
 		startInteraction("chat_switch");
 		closeFullPages();
 		setComposerDraft(false);
@@ -4155,6 +4241,7 @@ export function WorkspaceHome({
 	}
 
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
+		noteUiAction("send");
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		const { epoch, scope, chatId } = pending;
 		setBusyChatIds((ids) => withBusyChat(ids, chatId));
@@ -4720,6 +4807,7 @@ export function WorkspaceHome({
 	}
 
 	function stopOpenTurn() {
+		noteUiAction("stop");
 		const chatId = activeSessionId;
 		const epoch = sessionEpoch.current;
 		// The stopped turn ends idle; accept that view even if the
@@ -5270,7 +5358,9 @@ export function WorkspaceHome({
 													}
 												/>
 											)}
-											<SessionLauncher
+											<GuardedSessionLauncher
+												chatKey={activeSessionId ?? "new-session"}
+												onReloadChat={() => refetchOpenSession.current()}
 												onOpenImportedChat={openImportedChat}
 												onOpenSettings={(section) => {
 													setSettingsSection(section);
@@ -5612,7 +5702,9 @@ export function WorkspaceHome({
 												onRemoveQueued={removeQueuedMessage}
 												onEditQueued={editQueuedMessage}
 												onSendQueued={(messageId, text) => {
+													noteUiAction("queued-send");
 													const epoch = sessionEpoch.current;
+													const chatId = activeSessionId;
 													const previous = session.items.find(
 														(item) => item.id === messageId,
 													);
@@ -5636,7 +5728,9 @@ export function WorkspaceHome({
 															...(text ? { text } : {}),
 														},
 													})
-														.then((next) => applySessionView(epoch, next))
+														.then((next) =>
+															applyActionAnswer(epoch, chatId, next),
+														)
 														.catch((cause) => {
 															toast.error(publicFailureMessage(cause));
 															if (!previous || epoch !== sessionEpoch.current)

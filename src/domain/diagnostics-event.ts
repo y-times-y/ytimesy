@@ -10,6 +10,10 @@
  * and our own bundle's paths. docs/diagnostics.md lists every field.
  */
 import { z } from "zod";
+import {
+	DIAGNOSTIC_CHAT_KINDS,
+	DIAGNOSTIC_UI_ACTIONS,
+} from "./renderer-report";
 
 export const DIAGNOSTIC_SURFACES = [
 	"desktop-main",
@@ -28,6 +32,8 @@ export const DIAGNOSTIC_EVENT_TYPES = [
 	"child-process-gone",
 	"update-failed",
 	"runner-failed",
+	/** A chat is selected and neither its transcript nor its composer shows (the page's own check). */
+	"chat-blank",
 ] as const;
 export type DiagnosticEventType = (typeof DIAGNOSTIC_EVENT_TYPES)[number];
 
@@ -111,6 +117,10 @@ export const diagnosticEvent = z.strictObject({
 	exitCode: z.number().int().min(-2_147_483_648).max(2_147_483_647).optional(),
 	/** Electron's process type for child-process-gone ("GPU", "Utility"). */
 	processType: z.enum(DIAGNOSTIC_PROCESS_TYPES).optional(),
+	/** Where the chat lives ("imported", "local-only"), for a page's report. */
+	chatKind: z.enum(DIAGNOSTIC_CHAT_KINDS).optional(),
+	/** The last thing the person did in the chat view, by name ("queued-remove"). */
+	action: z.enum(DIAGNOSTIC_UI_ACTIONS).optional(),
 	/** A random per-install id (never the account id or the computer's name). */
 	installId: z
 		.string()
@@ -154,6 +164,7 @@ const ROUTE_WORDS = new Set([
 	"privacy",
 	"projects",
 	"terms",
+	"thread",
 	"token",
 	"training",
 	"version",
@@ -323,6 +334,8 @@ export type DiagnosticInput = {
 	readonly exitCode?: number;
 	readonly processType?: string;
 	readonly errorClass?: string;
+	readonly chatKind?: string;
+	readonly action?: string;
 	readonly count?: number;
 };
 
@@ -333,6 +346,7 @@ const TYPE_CLASS: Record<DiagnosticEventType, string> = {
 	"child-process-gone": "ChildProcessGoneError",
 	"update-failed": "UpdateFailedError",
 	"runner-failed": "RunnerFailedError",
+	"chat-blank": "ChatBlankError",
 };
 
 const OS_FAMILIES = {
@@ -405,6 +419,17 @@ export function buildDiagnosticEvent(
 				? type
 				: "unknown";
 		}
+		// Words from fixed lists only; anything else is left out.
+		if (
+			(DIAGNOSTIC_CHAT_KINDS as readonly string[]).includes(
+				input.chatKind ?? "",
+			)
+		)
+			draft.chatKind = input.chatKind;
+		if (
+			(DIAGNOSTIC_UI_ACTIONS as readonly string[]).includes(input.action ?? "")
+		)
+			draft.action = input.action;
 		const parsed = diagnosticEvent.safeParse(draft);
 		if (parsed.success && eventBytes(parsed.data) <= DIAGNOSTIC_EVENT_MAX_BYTES)
 			return parsed.data;
@@ -462,7 +487,14 @@ export async function fingerprintOf(event: DiagnosticEvent) {
 		event.errorClass,
 		...top,
 		...(top.length === 0
-			? [event.type, event.reason ?? "", event.processType ?? ""]
+			? [
+					event.type,
+					event.reason ?? "",
+					event.processType ?? "",
+					// A blank chat counts per chat kind and action (older events have neither: unchanged).
+					...(event.chatKind ? [event.chatKind] : []),
+					...(event.action ? [event.action] : []),
+				]
 			: []),
 		event.surface,
 		majorVersion(event.appVersion),

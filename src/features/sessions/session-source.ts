@@ -328,6 +328,22 @@ export async function stopLocalOnlyTurn(chatId: string) {
 }
 
 /**
+ * Takes back a waiting message this computer keeps in its own queue (a chat
+ * that runs here): "removed", "kept" (an older app cannot drop one) or
+ * "not-here" (the server's queue holds it, a browser, or no local store): the
+ * caller then removes it the server's way.
+ */
+export async function removeQueuedOnThisComputer(
+	chatId: string,
+	messageId: string,
+) {
+	const local = localSource();
+	return local
+		? (await local).removeQueued(chatId, messageId)
+		: ("not-here" as const);
+}
+
+/**
  * A browser learned from a computer's own list that a chat lives there (a
  * local-only user: the server has no record of it). The page then reads it
  * live from that computer, sends to it and stops it there. Not in the desktop

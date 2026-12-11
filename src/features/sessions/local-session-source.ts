@@ -222,7 +222,13 @@ export function createLocalSessionSource(options: {
 			status === "running" ? await server.queued(chatId).catch(() => []) : [];
 		if (!mine.length) return theirs;
 		const known = new Set(theirs.map((item) => item.id));
-		return [...theirs, ...mine.filter((item) => !known.has(item.id))];
+		return [
+			...theirs,
+			...mine
+				.filter((item) => !known.has(item.id))
+				// The computer's own: Remove reaches it, Edit and Send do not.
+				.map((item) => ({ ...item, onComputer: true as const })),
+		];
 	}
 
 	/** Chats whose display fields were asked of the server once (so a chat the store holds learns its send permission). */
@@ -450,6 +456,26 @@ export function createLocalSessionSource(options: {
 					return { refused: error.message };
 				return { declined: "send-error" };
 			}
+		},
+		/**
+		 * Takes back a message this computer keeps in its own queue. "removed": the
+		 * app dropped it (or a turn took it first); "kept": the app still holds it
+		 * (an older app cannot drop one); "not-here": it is not the computer's (the
+		 * server's queue, or nothing): the caller asks the server.
+		 */
+		async removeQueued(
+			chatId: string,
+			messageId: string,
+		): Promise<"removed" | "kept" | "not-here"> {
+			if (typeof bridge.queued !== "function") return "not-here";
+			const holds = (items: readonly UserMessageItem[]) =>
+				items.some((item) => item.id === messageId);
+			const before = await bridge.queued({ chatId }).catch(() => []);
+			if (!holds(before)) return "not-here";
+			const after = await bridge
+				.queued({ chatId, remove: messageId })
+				.catch(() => before);
+			return holds(after) ? "kept" : "removed";
 		},
 		/**
 		 * A folder as the server holds it for a chat on this computer is an opaque
