@@ -1,54 +1,44 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { macDmgUrl } from "#/domain/desktop-latest";
 import {
-	DESKTOP_MAC_DMG_URL,
-	DESKTOP_RELEASE_URL,
+	DESKTOP_MAC_DOWNLOAD_PATH,
+	DESKTOP_MAC_DOWNLOAD_URL,
 	DESKTOP_RELEASES_URL,
 	DESKTOP_VERSION,
 } from "./desktop-download";
 
-const changelog = readFileSync(
-	new URL("../../../packages/desktop/CHANGELOG.md", import.meta.url),
-	"utf8",
-);
 const installerName = readFileSync(
 	new URL("../../../packages/desktop/electron-builder.yml", import.meta.url),
 	"utf8",
 ).match(/^dmg:\s*\n\s+artifactName: (.+)$/m)?.[1];
+const changelog = readFileSync(
+	new URL("../../../packages/desktop/CHANGELOG.md", import.meta.url),
+	"utf8",
+);
 
-it("names the newest released version of the desktop app, so a release that forgets the site fails here", () => {
-	const newest = changelog.match(/^##\s+\[([^\]\s]+)\]/m)?.[1];
-	// An open Unreleased section sits above the newest release.
-	const released = [...changelog.matchAll(/^##\s+\[([^\]\s]+)\]/gm)]
-		.map((match) => match[1])
-		.find((version) => version !== "Unreleased");
-	expect(newest).toBeTruthy();
-	expect(DESKTOP_VERSION).toBe(released);
-});
-
-it("links the installer the release workflow publishes (the DMG's own name from electron-builder)", () => {
-	expect(installerName).toBe("ytimesy-${version}-mac-universal.${ext}");
-	expect(DESKTOP_MAC_DMG_URL).toBe(
-		`https://github.com/y-times-y/ytimesy/releases/download/desktop-v${DESKTOP_VERSION}/ytimesy-${DESKTOP_VERSION}-mac-universal.dmg`,
-	);
-});
-
-it("sends the release page and the list of releases to this repository's GitHub", () => {
-	expect(DESKTOP_RELEASE_URL).toBe(
-		`https://github.com/y-times-y/ytimesy/releases/tag/desktop-v${DESKTOP_VERSION}`,
-	);
-	expect(DESKTOP_RELEASES_URL).toBe(
-		"https://github.com/y-times-y/ytimesy/releases",
-	);
-});
-
-it("is the link the README offers too, so the README cannot name an older installer", () => {
+it("offers one permanent address for the Mac installer, the same on the site and in the README", () => {
+	expect(DESKTOP_MAC_DOWNLOAD_PATH).toBe("/download/mac");
+	expect(DESKTOP_MAC_DOWNLOAD_URL).toBe("https://ytimesy.com/download/mac");
 	const readme = readFileSync(
 		new URL("../../../README.md", import.meta.url),
 		"utf8",
 	);
-	expect(readme).toContain(DESKTOP_MAC_DMG_URL);
-	// No other desktop version's installer is linked.
-	const links = readme.match(/desktop-v[0-9][^/\s)]*/g) ?? [];
-	expect(new Set(links)).toEqual(new Set([`desktop-v${DESKTOP_VERSION}`]));
+	expect(readme).toContain(DESKTOP_MAC_DOWNLOAD_URL);
+	// No installer of a particular version is linked: nothing to bump per release.
+	expect(readme.match(/desktop-v[0-9][^/\s)]*/g) ?? []).toEqual([]);
+});
+
+it("redirects to the installer the release workflow publishes (the DMG's own name from electron-builder)", () => {
+	expect(installerName).toBe("ytimesy-${version}-mac-universal.${ext}");
+	expect(macDmgUrl("1.2.3")).toBe(
+		`${DESKTOP_RELEASES_URL}/download/desktop-v1.2.3/ytimesy-1.2.3-mac-universal.dmg`,
+	);
+});
+
+it("falls back to a version that was really released (it may lag, it must exist)", () => {
+	const released = [...changelog.matchAll(/^##\s+\[([^\]\s]+)\]/gm)].map(
+		(match) => match[1],
+	);
+	expect(released).toContain(DESKTOP_VERSION);
 });
