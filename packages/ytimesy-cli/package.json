@@ -12,6 +12,11 @@
 	},
 	"license": "MIT",
 	"homepage": "https://ytimesy.com",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/y-times-y/ytimesy.git",
+		"directory": "packages/ytimesy-cli"
+	},
 	"scripts": {
 		"build": "node build.mjs",
 		"prepack": "node build.mjs"
