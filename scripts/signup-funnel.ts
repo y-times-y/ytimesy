@@ -13,7 +13,8 @@ import pg from "pg";
 
 const days = Math.max(1, Number(process.argv[2] ?? 7) || 7);
 const url = process.env.DATABASE_URL;
-if (!url) throw new Error("Set DATABASE_URL (a read-only connection is enough).");
+if (!url)
+	throw new Error("Set DATABASE_URL (a read-only connection is enough).");
 const ca = process.env.SUPABASE_CA_CERT;
 const client = new pg.Client({
 	connectionString: url,
