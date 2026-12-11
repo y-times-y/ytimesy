@@ -1,0 +1,50 @@
+name: CI
+# Every pull request and every push to main: formatting of the files the change
+# touches, types, the test suite, and the CLI packed and run as npm would ship
+# it. No secrets. Its `check` job is what every release waits for
+# (scripts/release-preflight.ts, docs/releases.md): keep the job's name.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # main is not yet clean under biome as a whole, so a change is held to the
+      # files it touches. Drop --changed once `pnpm lint` passes on main.
+      - name: Lint the changed files
+        run: pnpm exec biome check --changed --since=origin/main --no-errors-on-unmatched
+      # main has 21 type errors today, so this step reports and does not block.
+      # Remove continue-on-error once `pnpm typecheck` passes on main.
+      - name: Types
+        continue-on-error: true
+        run: pnpm typecheck
+      # main also has failing test files (tests/known-failing.txt). The ratchet
+      # fails on any other failing file; fix a listed file, then delete its line.
+      - name: Tests
+        run: |
+          pnpm exec vitest run --reporter=json --outputFile=vitest.json || true
+          if ! node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt new-failures.txt; then
+            echo "Running the new failures once more to tell a flaky file from a broken one"
+            pnpm exec vitest run $(cat new-failures.txt)
+          fi
+      # What `npx ytimesy` would install, built from this commit.
+      - name: The packed CLI installs and runs
+        run: bash scripts/cli-pack-smoke.sh

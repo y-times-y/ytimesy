@@ -1,0 +1,57 @@
+# Test files that fail on main in CI (Linux), as of 2026-12-11.
+# scripts/test-ratchet.ts fails CI on any other failing file. Fix a file, then delete its line;
+# never add a line to make a pull request pass.
+#
+# Added 2026-12-11 (failing on main when CI was switched on, not looked into yet):
+#   packages/desktop/src/local/agent-sessions.test.ts, src/local-sessions/import-items.test.ts:
+#     the Cursor fixture sessions are not found on Linux (they pass on macOS).
+#   src/server/adapters/turn-cost-invariant.sql.test.ts: a migration runs
+#     DROP INDEX CONCURRENTLY inside the test's transaction.
+#   tests/infrastructure-usage.test.ts: the two referral-reset cases.
+packages/desktop/src/local/agent-sessions.test.ts
+packages/ytimesy-cli/src/repo-snapshot.test.ts
+src/domain/subagent-reader.test.ts
+src/features/landing/preview/preview-drift.test.tsx
+src/features/sessions/tool-mapping.test.ts
+src/features/workspace/environment-settings.test.tsx
+src/local-sessions/import-items.test.ts
+src/no-native-controls.test.ts
+src/server/adapters/agent-session-egress.test.ts
+src/server/adapters/agent-session-items.test.ts
+src/server/adapters/agent-session-pages.test.ts
+src/server/adapters/held-for-setup.test.ts
+src/server/adapters/turn-cost-invariant.sql.test.ts
+src/server/claude-box-tools/server.test.ts
+src/server/jobs/api-turn-y-squared-matrix.test.ts
+src/server/jobs/api-turn.test.ts
+src/server/jobs/box-claude-turn-e2e.test.ts
+src/server/jobs/box-subscription-turn-e2e.test.ts
+src/server/jobs/box-turn-e2e.test.ts
+src/server/jobs/turn-box-bundle-imports.test.ts
+src/server/services/command-output-artifacts.test.ts
+src/server/services/lean-helpers.test.ts
+src/server/services/lean-tools.test.ts
+src/server/services/repository-guidance.test.ts
+src/server/sockets/desktop-session.test.ts
+tests/agent-session-delete.test.ts
+tests/api-send-idempotency.test.ts
+tests/api-turns.test.ts
+tests/background-command-exits.test.ts
+tests/claude-code-send.test.ts
+tests/environment-build-progress.test.ts
+tests/environment-build.test.ts
+tests/identity-projects.test.ts
+tests/infrastructure-usage.test.ts
+tests/model-conversation-turn-loop.test.ts
+tests/peer-threads.test.ts
+tests/project-environment.test.ts
+tests/project-environments.test.ts
+tests/rigkit-engine.test.ts
+tests/runtime-switch-send.test.ts
+tests/send-blockers.test.ts
+tests/subscription-send-response.test.ts
+tests/turn-history-version.test.ts
+tests/usage-admission-decisions.test.ts
+tests/workspace-retention.test.ts
+tests/workspaces.test.ts
+tests/y-squared-crew-wake.test.ts
