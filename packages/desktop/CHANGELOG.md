@@ -7,6 +7,18 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0-beta.3] - 2026-12-10
+
+### Fixed
+- A message waiting in a chat on this computer: Remove takes it out for good, and Remove or Send no longer leaves an imported chat empty.
+- Settings and the model picker list a ChatGPT login as connected only when the app can use it. A login it could not read used to show Connected and then fail with "not signed in" at send; it is now picked up again from the Codex login on this Mac.
+- Switching an imported chat from a ChatGPT model to Claude Code no longer fails with "Session is not available" and then blocks every later message. Claude Code cannot continue a chat that started on another model here yet, and the app says so at once.
+- The model you chose is never swapped for another one by itself. If it stops being available, the composer asks you to pick another.
+
+### Added
+- If a chat cannot be drawn, a short card offers "Reload chat" instead of an empty page.
+- Problems on the page, lost logins and stalled sends are reported (type and app version only, never chat content), following Settings > Privacy.
+
 ## [0.2.0-beta.2] - 2026-12-10
 
 ### Added
