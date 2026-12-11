@@ -3,7 +3,7 @@ import { GithubMark } from "../workspace/github-mark";
 import { GITHUB_URL } from "./community-links";
 
 /** The Apple mark (a brand glyph, the same one the README's badge draws). */
-function AppleMark({ size = 18 }: { size?: number }) {
+export function AppleMark({ size = 18 }: { size?: number }) {
 	return (
 		<svg
 			aria-hidden="true"

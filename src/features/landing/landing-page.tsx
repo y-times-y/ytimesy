@@ -22,7 +22,7 @@ import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
-import { HeroDownloadButtons } from "./hero-download-buttons";
+import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
 import { DEMO_AGENTS as SHOT_HELPERS } from "./landing-demo";
 import {
 	BENCH_COLUMNS,
@@ -52,8 +52,11 @@ function SignUp({ className, label }: { className: string; label: string }) {
 }
 
 /**
- * The site's top bar: the landing page, 404 and evidence page. A signed-in
- * viewer gets a way into the app instead of Sign in / Get started.
+ * The site's top bar: the landing page, 404 and evidence page. Download is
+ * the one filled button, with the web app as a plain link beside it; a
+ * signed-in viewer gets a way into the app instead. On a phone the web app
+ * link is the button and Download leaves the bar (landing-page.css): the app
+ * is for a Mac.
  */
 export function LandingHeader({ signedIn = false }: { signedIn?: boolean }) {
 	return (
@@ -83,23 +86,32 @@ export function LandingHeader({ signedIn = false }: { signedIn?: boolean }) {
 						<DiscordMark size={18} />
 						<span>Discord</span>
 					</a>
-					<Link className="landing-download-link" to="/download">
-						Download
-					</Link>
 					{signedIn ? (
-						<a className="landing-button" href="/">
-							Open ytimesy
-						</a>
+						<>
+							<Link className="landing-download-link" to="/download">
+								Download
+							</Link>
+							<a className="landing-button" href="/">
+								Open ytimesy
+							</a>
+						</>
 					) : (
 						<>
 							<Link
+								className="landing-web-link"
 								to="/auth/$path"
 								params={{ path: "sign-in" }}
 								search={NO_SEARCH}
 							>
-								Sign in
+								Web app
 							</Link>
-							<SignUp className="landing-button" label="Get started" />
+							<Link
+								className="landing-button landing-header-download"
+								to="/download"
+							>
+								<AppleMark size={14} />
+								Download
+							</Link>
 						</>
 					)}
 				</nav>
@@ -158,10 +170,16 @@ export function LandingPage() {
 				<Features />
 				<section className="landing-close" aria-labelledby="landing-close">
 					<h2 id="landing-close">Build Ambitious Software</h2>
-					<SignUp
-						className="landing-button landing-button-large"
-						label="Start building"
-					/>
+					<div className="landing-close-actions">
+						<Link
+							className="landing-button landing-button-large"
+							to="/download"
+						>
+							<AppleMark />
+							Download
+						</Link>
+						<SignUp className="landing-close-web" label="Or use the web app" />
+					</div>
 				</section>
 			</main>
 			<SiteFooter />

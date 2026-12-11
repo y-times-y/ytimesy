@@ -24,7 +24,7 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 import { LANDING_HERO_END } from "./landing-first-paint";
-import { LandingPage } from "./landing-page";
+import { LandingHeader, LandingPage } from "./landing-page";
 
 it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and support", () => {
 	const html = renderToStaticMarkup(<LandingPage />);
@@ -153,4 +153,37 @@ it("the hero has a plain Download button and a View on GitHub button, with no me
 	expect(hero).toContain("View on GitHub");
 	// Nothing that depends on the visitor's system is drawn (no snap when it hydrates).
 	expect(hero).not.toContain("Download for Mac");
+});
+
+it("the header leads with Download and still offers the web app", () => {
+	const html = renderToStaticMarkup(<LandingPage />);
+	const header = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+	// The one filled button goes to the download page.
+	expect(header).toMatch(
+		/<a[^>]*href="\/download"[^>]*class="landing-button[^"]*"[^>]*>[\s\S]*?Download<\/a>|<a[^>]*class="landing-button[^"]*"[^>]*href="\/download"[^>]*>[\s\S]*?Download<\/a>/,
+	);
+	expect(header.match(/class="landing-button/g)).toHaveLength(1);
+	// The web app stays one click away, as a plain link.
+	expect(header).toMatch(/<a[^>]*href="\/auth\/sign-in"[^>]*>Web app<\/a>/);
+	expect(header).not.toContain("Get started");
+});
+
+it("a signed-in visitor's header opens the app and keeps a Download link", () => {
+	const header = renderToStaticMarkup(<LandingHeader signedIn />);
+	expect(header).toContain("Open ytimesy");
+	expect(header).toContain('href="/download"');
+	expect(header).not.toContain("Web app");
+});
+
+it("the page closes on Download, with the web app as the quiet second choice", () => {
+	const html = renderToStaticMarkup(<LandingPage />);
+	const close = html.slice(
+		html.indexOf('class="landing-close"'),
+		html.indexOf("<footer"),
+	);
+	expect(close).toMatch(/<a[^>]*href="\/download"[^>]*>[\s\S]*?Download<\/a>/);
+	expect(close).toMatch(
+		/<a[^>]*href="\/auth\/sign-up"[^>]*>Or use the web app<\/a>/,
+	);
+	expect(close).not.toContain("Start building");
 });
