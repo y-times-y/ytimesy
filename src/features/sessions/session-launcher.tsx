@@ -1496,6 +1496,7 @@ export function SessionLauncher({
 		localModelChosen,
 		target: target ?? null,
 		rememberedModelId: rememberedChoice?.modelId ?? null,
+		keepModelId: session.items.length > 0 ? modelId : null,
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the default appears, not on every render.
 	useEffect(() => {
@@ -1648,6 +1649,10 @@ export function SessionLauncher({
 	// A model picked from another harness's section switches the harness
 	// first; until that harness's own catalog arrives, the list above is a
 	// stand-in that may not hold the pick, so the pick is kept, not replaced.
+	/** The model the person picked in this composer (and for which harness). */
+	const personPick = useRef<{ harnessId: string; modelId: string } | null>(
+		null,
+	);
 	const catalogSettled =
 		connectedProviderId(session.connection) === harnessId ||
 		(catalog.isFetched && !catalog.isPlaceholderData);
@@ -1672,6 +1677,16 @@ export function SessionLauncher({
 				catalog: models,
 				lastUsedForCatalog,
 				excludedIds: session.blockedListedModelIds,
+				// The person's own pick for this harness, and the model of a chat
+				// that has messages, are never swapped for another model.
+				keepIds: [
+					personPick.current?.harnessId === harnessId
+						? personPick.current.modelId
+						: "",
+					session.items.length > 0 && connectedHarness === harnessId
+						? (session.listedModelId ?? "")
+						: "",
+				],
 			});
 			return next === current ? current : next;
 		});
@@ -2689,6 +2704,7 @@ export function SessionLauncher({
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}
 								onModelIdChange={(id) => {
+									personPick.current = { harnessId, modelId: id };
 									setModelId(id);
 									writeComposerChoice({ harnessId, modelId: id });
 								}}
@@ -2700,6 +2716,7 @@ export function SessionLauncher({
 									// that model first (the reset on a model change then keeps it).
 									if (forModelId && forModelId !== modelId) {
 										pendingSpeed.current = next;
+										personPick.current = { harnessId, modelId: forModelId };
 										setModelId(forModelId);
 										writeComposerChoice({ harnessId, modelId: forModelId });
 										return;
