@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { LocalProjectEntry } from "./local-chat-reads";
 import {
 	localProjectToProject,
 	openLocalProject,
+	projectsWithSuperAgents,
 	withLocalProjects,
 } from "./local-projects";
 import type { Project } from "./projects";
@@ -76,5 +77,38 @@ describe("a project of this computer, as the page lists projects", () => {
 		// Without local projects the very same list comes back (no re-render churn).
 		const list = [server];
 		expect(withLocalProjects(list, [])).toBe(list);
+	});
+});
+
+describe("every project of this computer has a Super agent", () => {
+	const entry = (id: string, y2: boolean) =>
+		({ id, y2 }) as unknown as LocalProjectEntry;
+
+	it("turns it on for a project that has none, and reads the list again", async () => {
+		const setProjectY2 = vi.fn(async () => true);
+		let reads = 0;
+		const projects = vi.fn(async () => {
+			reads += 1;
+			return {
+				projects: [entry("a", true), entry("b", reads > 1)],
+			} as never;
+		});
+		const listed = await projectsWithSuperAgents({ projects, setProjectY2 });
+		expect(setProjectY2).toHaveBeenCalledTimes(1);
+		expect(setProjectY2).toHaveBeenCalledWith({ id: "b", on: true });
+		expect(projects).toHaveBeenCalledTimes(2);
+		expect(listed.every((project) => project.y2)).toBe(true);
+	});
+
+	it("changes nothing when all have one, in an older app, or in a browser", async () => {
+		const setProjectY2 = vi.fn(async () => true);
+		const all = vi.fn(async () => ({ projects: [entry("a", true)] }) as never);
+		await projectsWithSuperAgents({ projects: all, setProjectY2 });
+		expect(setProjectY2).not.toHaveBeenCalled();
+		expect(all).toHaveBeenCalledTimes(1);
+		// An older app cannot switch it: the list is returned as it is.
+		const off = vi.fn(async () => ({ projects: [entry("b", false)] }) as never);
+		expect(await projectsWithSuperAgents({ projects: off })).toHaveLength(1);
+		expect(await projectsWithSuperAgents(undefined)).toEqual([]);
 	});
 });
