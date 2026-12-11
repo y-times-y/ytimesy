@@ -155,6 +155,7 @@ import {
 	type SlashCommand,
 	slashMenuCommands,
 } from "#/domain/slash-command";
+import { messageCountStorage, recordMessageSent } from "#/domain/star-prompt";
 import {
 	displayTurnStatus,
 	queuedMessagesShownAsSent,
@@ -1805,6 +1806,8 @@ export function SessionLauncher({
 			runtime: harnessId,
 			attempts: 1,
 		});
+		// Every send counts toward the "Star on GitHub" card, cloud or on this computer.
+		recordMessageSent(messageCountStorage());
 		const retry = unsentSend.current;
 		const userMessageId =
 			messageId ??

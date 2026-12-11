@@ -1,5 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { type ReactNode, Suspense, use } from "react";
+import {
+	lazy,
+	type ReactNode,
+	Suspense,
+	use,
+	useEffect,
+	useState,
+} from "react";
 import setiFont from "../assets/fonts/seti.woff?url";
 import { WORKSPACE_PANES_END } from "../features/app/first-paint";
 import {
@@ -15,12 +22,12 @@ import {
 } from "../features/blog/posts";
 import { landingHeadLinks } from "../features/landing/landing-first-paint";
 import { LandingPage } from "../features/landing/landing-page";
+import { useSetupOpen } from "../features/onboarding/setup-checklist";
 import {
 	getWorkspaceBootstrap,
 	type OpenChatView,
 	type StreamedChatView,
 } from "../features/sessions/codex-session.fn";
-import { useSetupOpen } from "../features/onboarding/setup-checklist";
 import { TrainingConsentPrompt } from "../features/workspace/training-consent-prompt";
 import { WorkspaceHome } from "../features/workspace/workspace-home";
 
@@ -146,6 +153,7 @@ function HomePage() {
 		>
 			{/* Accounts that never set training consent see its card once. */}
 			<TrainingPromptAfterSetup />
+			<StarPromptAfterHydration />
 			{openChatView instanceof Promise ? (
 				// A slow read of the chat: the page streams with the chat open
 				// but its transcript still empty (title, composer, sidebar in
@@ -181,6 +189,20 @@ function WithOpenChat({
 	children: (openChat?: OpenChatView) => ReactNode;
 }) {
 	return children(use(view));
+}
+
+const StarPrompt = lazy(() => import("../features/workspace/star-prompt"));
+
+/** The "Star on GitHub" card is client-only: nothing of it is in the server HTML. */
+function StarPromptAfterHydration() {
+	const [hydrated, setHydrated] = useState(false);
+	useEffect(() => setHydrated(true), []);
+	if (!hydrated) return null;
+	return (
+		<Suspense fallback={null}>
+			<StarPrompt />
+		</Suspense>
+	);
 }
 
 /** The privacy card waits until the setup card has nothing left to ask: one thing at a time. */
