@@ -5,7 +5,10 @@ import type {
 	LocalChatPage,
 	LocalChatSince,
 } from "#/domain/local-chat-reads";
-import { SESSION_VIEW_FIELD_KEYS } from "#/domain/session-delta";
+import {
+	SESSION_VIEW_FIELD_KEYS,
+	withViewFields,
+} from "#/domain/session-delta";
 import type { SessionItem, UserMessageItem } from "#/domain/session-item";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -437,6 +440,76 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		const read = await source.delta({ projectId: "p", sessionId: CHAT });
 		expect(read.mode === "full" && read.view.canSend).toBe(false);
+	});
+
+	it("a delta for a chat that only has its model on record still names a connection, models and send permission (the page removes any view field a delta leaves out)", async () => {
+		const { source } = setup({
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1"), reply("a1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 4, count: 2 },
+				turnStatus: "completed",
+				// What a chat the server never described holds once its model is saved.
+				fields: { listedModelId: "local/codex/gpt" },
+			},
+			since: {
+				local: true,
+				token: { rev: 6, count: 3 },
+				turnStatus: "completed",
+				change: { anchorId: "a1", tail: [user("u2")] },
+				fields: { listedModelId: "local/codex/gpt" },
+			},
+		});
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		const delta = await source.delta({
+			projectId: "p",
+			sessionId: CHAT,
+			since: { rev: 4, count: 2 },
+			fields: true,
+		});
+		// Not described by the server yet: read whole, with every field a view needs.
+		expect(delta.mode).toBe("full");
+		if (delta.mode !== "full") return;
+		expect(delta.view.connection).toEqual({ status: "disconnected" });
+		expect(delta.view.models).toEqual([]);
+		expect(delta.view.listedModelId).toBe("local/codex/gpt");
+	});
+
+	it("a local delta always carries every view field, with the same defaults as a whole read", async () => {
+		const { source } = setup({
+			since: {
+				local: true,
+				token: { rev: 6, count: 3 },
+				turnStatus: "completed",
+				change: { anchorId: "a1", tail: [user("u2")] },
+				// The server's description without a connection or models.
+				fields: { canSend: true, listedModelId: "m1" },
+			},
+		});
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		const delta = await source.delta({
+			projectId: "p",
+			sessionId: CHAT,
+			since: { rev: 4, count: 2 },
+			fields: true,
+		});
+		expect(delta.mode).toBe("delta");
+		if (delta.mode !== "delta") return;
+		expect(delta.fields).toMatchObject({
+			connection: { status: "disconnected" },
+			models: [],
+			blockedListedModelIds: [],
+			canSend: true,
+			snapshotAvailable: false,
+		});
+		const view = withViewFields(
+			{ connection: { status: "disconnected" }, items: [] } as never,
+			delta.fields ?? {},
+		) as { connection?: unknown };
+		expect(view.connection).toEqual({ status: "disconnected" });
 	});
 
 	it("asks the server once for the fields a chat's local copy lacks, and keeps what it says", async () => {

@@ -34,8 +34,10 @@ export function canStartAgentTurn(connection: AgentConnection): boolean {
 }
 
 export function connectedProviderId(
-	connection: AgentConnection,
+	connection: AgentConnection | null | undefined,
 ): AgentProviderId | null {
+	// A view that lost its connection is not connected (never a crash of the page).
+	if (!connection) return null;
 	if (connection.status === "disconnected") return null;
 	if (connection.status === "authenticated") return connection.provider;
 	return null;
