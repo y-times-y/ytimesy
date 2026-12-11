@@ -106,6 +106,20 @@ it("offers faster speeds only through an OpenRouter key", () => {
 	expect(direct?.speeds).toBeUndefined();
 });
 
+it("lists GPT-6.3 Astra first among OpenAI models, with Fast and no Ultrafast", () => {
+	const openai = API_MODEL_LIST.filter((model) => model.author === "openai");
+	const astra = openai.find((model) => model.directId === "gpt-6.3-astra");
+	expect(astra).toMatchObject({
+		label: "GPT-6.3 Astra",
+		openRouterId: "openai/gpt-6.3-astra",
+	});
+	expect(astra?.speeds?.map((speed) => speed.id)).toEqual(["fast"]);
+	expect(astra?.longContext).toBeDefined();
+	expect(openai.indexOf(astra as (typeof openai)[number])).toBeLessThan(
+		openai.findIndex((model) => model.directId === "gpt-6.2-astra"),
+	);
+});
+
 it("lists the Claude 5.2 models with ids that match their routes", () => {
 	const anthropic = API_MODEL_LIST.filter(
 		(model) => model.author === "anthropic",

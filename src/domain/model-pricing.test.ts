@@ -127,6 +127,22 @@ describe("price table", () => {
 		});
 		expect(modelPrice("gpt-6.2-sol")).toBe(sol62);
 		expect(modelPrice("codex:gpt-6.2-sol")).toBe(sol62);
+		const astra63 = modelPrice("openai/gpt-6.3-astra");
+		expect(astra63).toMatchObject({
+			input: 8,
+			cacheRead: 0.4,
+			cacheWrite: 10,
+			output: 40,
+			longContext: {
+				aboveInputTokens: 272_000,
+				input: 16,
+				output: 60,
+				cacheRead: 0.8,
+				cacheWrite: 20,
+			},
+		});
+		expect(modelPrice("gpt-6.3-astra")).toBe(astra63);
+		expect(modelPrice("codex:gpt-6.3-astra")).toBe(astra63);
 		const astra62 = modelPrice("openai/gpt-6.2-astra");
 		expect(astra62).toMatchObject({
 			input: 8,

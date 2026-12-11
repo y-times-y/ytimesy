@@ -90,6 +90,17 @@ const XAI_PRIORITY: ApiModelSpeed = {
 };
 
 export const API_MODEL_LIST: readonly ListedApiModel[] = [
+	// GPT-6.3 Astra (2026-12-11): Fast mode only, no Ultrafast
+	// (developers.openai.com/api/docs/models/gpt-6.3-astra). Its OpenRouter id
+	// is unverified (assumed to follow the GPT-6.1 naming pattern).
+	{
+		author: "openai",
+		label: "GPT-6.3 Astra",
+		openRouterId: "openai/gpt-6.3-astra",
+		directId: "gpt-6.3-astra",
+		speeds: [OPENAI_FAST],
+		longContext: OPENAI_LONG_CONTEXT,
+	},
 	// OpenRouter ids for the two GPT-6.2 models are unverified (assumed to
 	// follow the GPT-6.1 naming pattern).
 	{
