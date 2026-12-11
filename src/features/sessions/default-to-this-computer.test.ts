@@ -66,3 +66,29 @@ describe("defaultLocalModel", () => {
 		expect(defaultLocalModel({ ...base, localModelChosen: true })).toBeNull();
 	});
 });
+
+it("leaves a chat's own local model alone when this computer does not list it right now (never the last model of another chat)", () => {
+	const target = {
+		here: true,
+		disabled: false,
+		models: [{ id: "local/codex/gpt-x" }],
+	};
+	const base = {
+		desktop: true,
+		newChat: true,
+		explicitCloud: false,
+		localModelChosen: false,
+		target,
+		rememberedModelId: "local/codex/gpt-x",
+	};
+	expect(
+		defaultLocalModel({ ...base, keepModelId: "local/claude-code/sonnet" }),
+	).toBeNull();
+	// A cloud model id, or none, is still replaced by a ready local model.
+	expect(defaultLocalModel({ ...base, keepModelId: "openai/gpt-x" })).toBe(
+		"local/codex/gpt-x",
+	);
+	expect(defaultLocalModel({ ...base, keepModelId: null })).toBe(
+		"local/codex/gpt-x",
+	);
+});

@@ -361,6 +361,13 @@ export function composerModelIdForCatalog(input: {
 	readonly catalog: readonly { readonly id: string }[];
 	readonly lastUsedForCatalog?: string;
 	readonly excludedIds?: readonly string[];
+	/**
+	 * Ids the person chose (their pick in this composer, or the chat's own
+	 * model): kept even while the catalog does not list them, so a model is
+	 * never swapped for another behind the person's back. The composer then
+	 * says "Pick another model" at send. A blocked id is never kept.
+	 */
+	readonly keepIds?: readonly string[];
 }): string {
 	const excluded = new Set(input.excludedIds ?? []);
 	const listed = input.catalog.filter(
@@ -370,6 +377,12 @@ export function composerModelIdForCatalog(input: {
 	if (requested && listed.some((model) => model.id === requested)) {
 		return requested;
 	}
+	if (
+		requested &&
+		!excluded.has(requested) &&
+		(input.keepIds ?? []).includes(requested)
+	)
+		return requested;
 	const remembered = input.lastUsedForCatalog?.trim() ?? "";
 	if (remembered && listed.some((model) => model.id === remembered)) {
 		return remembered;

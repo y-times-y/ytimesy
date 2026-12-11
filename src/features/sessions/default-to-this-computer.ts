@@ -19,8 +19,15 @@ export function defaultLocalModel(input: {
 	} | null;
 	/** The model chosen last time, if any. */
 	readonly rememberedModelId?: string | null;
+	/**
+	 * The model of a chat that already has messages. When it is a model of a
+	 * computer that is only not listed right now, it is left alone: the last
+	 * model of another chat must never take its place.
+	 */
+	readonly keepModelId?: string | null;
 }): string | null {
 	const { target } = input;
+	if (input.keepModelId && parseLocalRouteId(input.keepModelId)) return null;
 	if (!input.desktop || !input.newChat || input.explicitCloud) return null;
 	if (input.localModelChosen || !target?.here || target.disabled) return null;
 	if (target.models.length === 0) return null;

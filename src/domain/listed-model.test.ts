@@ -270,3 +270,37 @@ describe("listedModelDisplayName", () => {
 		).toBe("Claude Opus 5.5");
 	});
 });
+
+describe("a chosen model is never replaced silently", () => {
+	const catalog = [{ id: "gpt-a" }, { id: "gpt-b" }];
+	it("keeps a kept id that the catalog does not list right now, instead of the last used or the preferred one", () => {
+		expect(
+			composerModelIdForCatalog({
+				requestedId: "claude-sonnet",
+				catalog,
+				lastUsedForCatalog: "gpt-b",
+				keepIds: ["claude-sonnet"],
+			}),
+		).toBe("claude-sonnet");
+	});
+	it("still replaces an id nobody chose, and ignores empty kept ids", () => {
+		expect(
+			composerModelIdForCatalog({
+				requestedId: "claude-sonnet",
+				catalog,
+				lastUsedForCatalog: "gpt-b",
+				keepIds: ["", "other"],
+			}),
+		).toBe("gpt-b");
+	});
+	it("never keeps an excluded (blocked) id", () => {
+		expect(
+			composerModelIdForCatalog({
+				requestedId: "claude-sonnet",
+				catalog,
+				keepIds: ["claude-sonnet"],
+				excludedIds: ["claude-sonnet"],
+			}),
+		).not.toBe("claude-sonnet");
+	});
+});
