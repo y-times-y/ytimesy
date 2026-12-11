@@ -282,6 +282,23 @@ describe("preparing one session to continue", () => {
 		expect(sessions.take(answer.prepared.importId)).toBeUndefined();
 	});
 
+	it("hands over the moment the read began: what was written before it is in the history, whatever the list said", async () => {
+		let clock = 5_000;
+		const sessions = service({
+			now: () => clock,
+			read: async (ref) => {
+				// The read takes a while; the moment is taken before it.
+				clock += 900;
+				return buildImportedHistory(ref, { home: world.home });
+			},
+		});
+		const row = await claudeRow(sessions);
+		clock = 9_000;
+		const answer = await sessions.prepare(row?.id);
+		if (!answer.ok) throw new Error("not ok");
+		expect(sessions.take(answer.prepared.importId)?.readAt).toBe(9_000);
+	});
+
 	it("hands over the session's key and time, so its chat id is the bulk import's (a second choice is the same chat)", async () => {
 		const sessions = service();
 		const row = await claudeRow(sessions);

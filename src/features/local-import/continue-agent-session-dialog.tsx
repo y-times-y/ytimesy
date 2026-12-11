@@ -14,6 +14,7 @@ import {
 	useLocalFirstActive,
 } from "#/domain/local-first-active";
 import { LOCAL_AGENT_NAMES, type LocalAgent } from "#/domain/local-import-view";
+import { adoptSession, wantsNewChat } from "./adopt-session";
 import { AgentSessionList } from "./agent-session-list";
 import "./agent-session-list.css";
 import "./import-primary.css";
@@ -137,9 +138,10 @@ export function ContinueAgentSessionDialog({
 		// page opens it. The wait is shown, never a blank page.
 		setStep({ phase: "importing" });
 		try {
-			const answer = await desktopBridge()?.local?.agentSessions?.adopt(
+			const answer = await adoptSession(
+				desktopBridge()?.local?.agentSessions,
 				prepared.importId,
-				asNew ? { asNew: true } : undefined,
+				asNew,
 			);
 			if (!answer?.ok) {
 				setStep({ phase: "error", message: answer?.message ?? READ_FAILED });
@@ -314,7 +316,9 @@ export function ContinueAgentSessionDialog({
 										now={now}
 										scrollElement={bodyElement}
 										onChoose={(session) => void choose(session)}
-										onImportAsNew={(session) => void choose(session, true)}
+										onImportAsNew={(session) =>
+											void choose(session, wantsNewChat(session, true))
+										}
 									/>
 								) : sessions.isError ? (
 									<p className="agent-session-dialog-status" role="alert">

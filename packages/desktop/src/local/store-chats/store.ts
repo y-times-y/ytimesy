@@ -270,6 +270,13 @@ export type ChatMeta = {
 		 */
 		readonly history?: "pending" | "missing";
 		/**
+		 * The moment the read of the history began: everything the original held
+		 * by then is in this chat. The sync and the "newer" line compare with the
+		 * later of this and `originalUpdatedAt` (the list can be older than the
+		 * read), so a chat is never behind its own content.
+		 */
+		readonly readAt?: number;
+		/**
 		 * A second chat of the same session, made when the person asked ("Import
 		 * as new chat"): its id is its own, and it never stands for the session
 		 * when the sync decides what is new or removed.
@@ -318,6 +325,9 @@ export function localY2ChatId(projectId: string): string {
 	const hex = createHash("sha256").update(`y2|${projectId}`).digest("hex");
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+
+/** From this many chats on, their turns are counted in one pass instead of once per chat. */
+const MANY_CHATS = 8;
 
 /** Where an imported chat stands for the sync: its history, the original's time as of the last copy, and whether nothing was said to it here. */
 export type ImportSyncInfo = {
@@ -1123,59 +1133,126 @@ export class ChatStore {
 	 */
 	importSyncInfo(ids: readonly string[]): Record<string, ImportSyncInfo> {
 		const found: Record<string, ImportSyncInfo> = {};
-		const row = this.prepare("select meta from chat where id=?");
+		// Many chats (a whole session list): the turns are counted in one pass, not once per chat.
+		const counts = ids.length > MANY_CHATS ? this.ownTurnCounts() : undefined;
 		for (const id of ids) {
-			const saved = row.get(id) as { meta: Uint8Array | null } | undefined;
-			if (!saved?.meta) continue;
-			const meta = JSON.parse(
-				this.sealer.open(saved.meta, `chat-meta|${id}`),
-			) as ChatMeta;
-			if (!meta.bulkImport) continue;
-			found[id] = this.syncInfoOf(id, meta);
+			const meta = this.importMetaOf(id);
+			if (meta?.bulkImport) found[id] = this.syncInfoOf(id, meta, counts);
 		}
 		return found;
 	}
 
-	private syncInfoOf(id: string, meta: ChatMeta): ImportSyncInfo {
-		const turns = Number(
+	/** A chat's small record, for the import's own reads (counted by `onMetaRead`). */
+	private importMetaOf(id: string): ChatMeta | undefined {
+		const saved = this.prepare("select meta from chat where id=?").get(id) as
+			| { meta: Uint8Array | null }
+			| undefined;
+		if (!saved?.meta) return undefined;
+		for (const listener of this.metaReadListeners) listener();
+		return JSON.parse(
+			this.sealer.open(saved.meta, `chat-meta|${id}`),
+		) as ChatMeta;
+	}
+
+	private readonly metaReadListeners = new Set<() => void>();
+	/** Tests and measurements: told each time the import's reads open a chat's record. Returns how to stop. */
+	onMetaRead(listener: () => void): () => void {
+		this.metaReadListeners.add(listener);
+		return () => {
+			this.metaReadListeners.delete(listener);
+		};
+	}
+
+	/** How many turns of its own (not the import's) each chat has: one pass over the turns. */
+	private ownTurnCounts(): Map<string, number> {
+		return new Map(
 			(
 				this.prepare(
-					"select count(*) n from turn where chat_id=? and owner_epoch<>'import'",
-				).get(id) as { n: number }
-			).n,
+					"select chat_id, count(*) n from turn where owner_epoch<>'import' group by chat_id",
+				).all() as { chat_id: string; n: number }[]
+			).map((row) => [row.chat_id, Number(row.n)]),
 		);
+	}
+
+	private syncInfoOf(
+		id: string,
+		meta: ChatMeta,
+		counts?: ReadonlyMap<string, number>,
+	): ImportSyncInfo {
+		const turns = counts
+			? (counts.get(id) ?? 0)
+			: Number(
+					(
+						this.prepare(
+							"select count(*) n from turn where chat_id=? and owner_epoch<>'import'",
+						).get(id) as { n: number }
+					).n,
+				);
 		return {
 			state: meta.bulkImport?.history ?? "ready",
-			originalUpdatedAt: meta.bulkImport?.originalUpdatedAt ?? 0,
+			originalUpdatedAt: Math.max(
+				meta.bulkImport?.originalUpdatedAt ?? 0,
+				meta.bulkImport?.readAt ?? 0,
+			),
 			untouched: turns === 0 && !meta.route && !meta.projectId,
 		};
 	}
 
 	/**
-	 * The newest second chat of each session that has one ("Import as new
-	 * chat"), by session key, as the sync sees a chat. A hidden one is left
-	 * out: the person put it away, so it neither follows the original nor
-	 * stands for the session's newest copy. Reads every chat's small record
-	 * (the sidebar's list does the same).
+	 * The ids of the second chats, found once per open store (one look at
+	 * every chat's small record) and added to as each is made: a later look
+	 * reads only those chats. A chat never stops being a second chat.
 	 */
-	importCopies(): Record<string, ImportSyncInfo & { chatId: string }> {
-		const found: Record<string, ImportSyncInfo & { chatId: string }> = {};
+	private copyIds: string[] | null = null;
+	private secondChatIds(): readonly string[] {
+		if (this.copyIds) return this.copyIds;
 		const rows = this.prepare(
 			"select id, meta from chat where meta is not null order by created_at, id",
 		).all() as { id: string; meta: Uint8Array }[];
-		for (const row of rows) {
-			const meta = JSON.parse(
-				this.sealer.open(row.meta, `chat-meta|${row.id}`),
-			) as ChatMeta;
-			if (!meta.bulkImport?.copy || meta.hiddenAt) continue;
+		this.copyIds = rows
+			.filter(
+				(row) =>
+					(
+						JSON.parse(
+							this.sealer.open(row.meta, `chat-meta|${row.id}`),
+						) as ChatMeta
+					).bulkImport?.copy,
+			)
+			.map((row) => row.id);
+		return this.copyIds;
+	}
+
+	/**
+	 * The second chats ("Import as new chat") of each session that has any, by
+	 * session key, as the sync sees a chat: `made` is the newest ever made
+	 * (one the person put away is `hidden`: it still counts as brought in, and
+	 * is never read again), `shown` the newest that is still listed. Reads
+	 * only the second chats' records (see `secondChatIds`).
+	 */
+	importCopies(): Record<
+		string,
+		{
+			made: ImportSyncInfo & { chatId: string; hidden: boolean };
+			shown?: ImportSyncInfo & { chatId: string };
+		}
+	> {
+		const found: ReturnType<ChatStore["importCopies"]> = {};
+		const ids = this.secondChatIds();
+		const counts = ids.length > MANY_CHATS ? this.ownTurnCounts() : undefined;
+		// In the order they were made.
+		for (const id of ids) {
+			const meta = this.importMetaOf(id);
+			if (!meta?.bulkImport?.copy) continue;
+			const copy = { chatId: id, ...this.syncInfoOf(id, meta, counts) };
+			const hidden = Boolean(meta.hiddenAt);
 			const held = found[meta.bulkImport.key];
 			// Of two as new as each other, the one made later.
-			if (held && held.originalUpdatedAt > meta.bulkImport.originalUpdatedAt)
-				continue;
-			found[meta.bulkImport.key] = {
-				chatId: row.id,
-				...this.syncInfoOf(row.id, meta),
-			};
+			const newer = (than: ImportSyncInfo | undefined) =>
+				!than || copy.originalUpdatedAt >= than.originalUpdatedAt;
+			const made = newer(held?.made) ? { ...copy, hidden } : held?.made;
+			const shown = !hidden && newer(held?.shown) ? copy : held?.shown;
+			if (made)
+				found[meta.bulkImport.key] = { made, ...(shown ? { shown } : {}) };
 		}
 		return found;
 	}
@@ -1198,9 +1275,12 @@ export class ChatStore {
 		readonly folder: string;
 		readonly model?: string;
 		readonly originalUpdatedAt: number;
+		readonly readAt?: number;
 	}): "written" | "exists" {
 		return this.write("import-copy", true, () => {
 			if (this.existingChats([input.chatId]).size > 0) return "exists";
+			// Known before the write, so the new one is added to what was found.
+			const known = this.secondChatIds();
 			this.writeImportedHistory(input);
 			this.mergeMeta(input.chatId, {
 				importedFrom: input.source,
@@ -1208,11 +1288,13 @@ export class ChatStore {
 				bulkImport: {
 					key: input.sessionKey,
 					originalUpdatedAt: input.originalUpdatedAt,
+					...(input.readAt ? { readAt: input.readAt } : {}),
 					copy: true,
 				},
 				...(input.model ? { model: input.model } : {}),
 			});
 			this.forgetCaches(input.chatId);
+			this.copyIds = [...known, input.chatId];
 			return "written";
 		});
 	}
@@ -1273,6 +1355,7 @@ export class ChatStore {
 		readonly title: string | null;
 		readonly model?: string;
 		readonly originalUpdatedAt: number;
+		readonly readAt?: number;
 	}): "written" | "unchanged" | "continued" | "absent" {
 		return this.write("import-refresh", false, () => {
 			const info = this.importSyncInfo([input.chatId])[input.chatId];
@@ -1287,6 +1370,7 @@ export class ChatStore {
 					bulkImport: {
 						...current.bulkImport,
 						originalUpdatedAt: input.originalUpdatedAt,
+						...(input.readAt ? { readAt: input.readAt } : {}),
 					},
 					...(input.model ? { model: input.model } : {}),
 				});
@@ -1309,6 +1393,7 @@ export class ChatStore {
 		readonly messages: readonly unknown[];
 		readonly title: string | null;
 		readonly model?: string;
+		readonly readAt?: number;
 	}): "written" | "exists" | "absent" {
 		return this.write("import-history", false, () => {
 			const state = this.importStates([input.chatId])[input.chatId];
@@ -1319,7 +1404,10 @@ export class ChatStore {
 			if (current?.bulkImport) {
 				const { history: _pending, ...rest } = current.bulkImport;
 				this.mergeMeta(input.chatId, {
-					bulkImport: rest,
+					bulkImport: {
+						...rest,
+						...(input.readAt ? { readAt: input.readAt } : {}),
+					},
 					...(input.model ? { model: input.model } : {}),
 				});
 			}

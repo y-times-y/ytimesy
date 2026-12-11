@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentSessionsAnswer } from "../../../../src/domain/agent-sessions-view.ts";
-import type { SessionCopy } from "./session-copies-core.ts";
+import type { SessionCopies } from "./session-copies-core.ts";
 import { createSessionSync } from "./session-sync.ts";
 import {
 	CHECK_EVERY_MS,
@@ -26,7 +26,7 @@ function setup(
 		sessions?: { id: string; updatedAt: number }[];
 		chats?: Record<string, Partial<SyncChatInfo>>;
 		/** Second chats, by session key. */
-		copies?: Record<string, SessionCopy>;
+		copies?: Record<string, SessionCopies>;
 		conditions?: Partial<{
 			localActive: boolean;
 			onBattery: boolean;
@@ -204,10 +204,12 @@ describe("a check", () => {
 			chats: { s: { untouched: false } },
 			copies: {
 				s: {
-					chatId: "second",
-					state: "ready",
-					originalUpdatedAt: 500,
-					untouched: true,
+					made: {
+						chatId: "second",
+						state: "ready",
+						originalUpdatedAt: 500,
+						untouched: true,
+					},
 				},
 			},
 		});

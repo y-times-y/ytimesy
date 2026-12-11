@@ -14,7 +14,7 @@
 import type { AgentSessionsAnswer } from "../../../../src/domain/agent-sessions-view.ts";
 import type { SessionSyncStatus } from "../../../../src/domain/session-sync-view.ts";
 import type { SyncRunResult } from "./agent-session-import.ts";
-import type { SessionCopy } from "./session-copies-core.ts";
+import type { SessionCopies } from "./session-copies-core.ts";
 import {
 	type CheckTrigger,
 	diffIndex,
@@ -38,8 +38,8 @@ export type SessionSyncDeps = {
 	readonly syncInfo: (
 		chatIds: readonly string[],
 	) => Promise<Map<string, SyncChatInfo>>;
-	/** The newest second chat of each session ("Import as new chat"), by session key. Absent: there are none. */
-	readonly copies?: () => Promise<ReadonlyMap<string, SessionCopy>>;
+	/** The second chats of each session that has any ("Import as new chat"), by session key. Absent: there are none. */
+	readonly copies?: () => Promise<ReadonlyMap<string, SessionCopies>>;
 	readonly run: (scope: {
 		readonly add: readonly string[];
 		readonly refresh: readonly string[];

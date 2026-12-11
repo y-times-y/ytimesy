@@ -128,7 +128,7 @@ import {
 	type CopyInfo,
 	markNewer,
 	planAdopt,
-	type SessionCopy,
+	type SessionCopies,
 } from "./session-copies-core.ts";
 import { createSessionSync } from "./session-sync.ts";
 import { snapshotTargets } from "./session-sync-files.ts";
@@ -1053,7 +1053,7 @@ export async function startLocalChats(input: {
 		const answer = await chats({ op: "import-copies" });
 		if (!answer || typeof answer !== "object" || "local" in answer)
 			throw new Error("store off");
-		return new Map(Object.entries(answer as Record<string, SessionCopy>));
+		return new Map(Object.entries(answer as Record<string, SessionCopies>));
 	};
 	handle(CHANNELS.localAgentSessions, (_event, value) => {
 		// Sessions are continued only with local storage on: their history is
@@ -1154,7 +1154,7 @@ export async function startLocalChats(input: {
 			originalUpdatedAt: taken.originalUpdatedAt,
 			...(primary ? { primary: { ...primary, chatId: ownId } } : {}),
 			...(copies.has(taken.sessionKey)
-				? { copy: copies.get(taken.sessionKey) }
+				? { copies: copies.get(taken.sessionKey) }
 				: {}),
 		});
 		if (plan.do === "open")
@@ -1165,6 +1165,8 @@ export async function startLocalChats(input: {
 			messages: taken.messages,
 			title: taken.title,
 			model: taken.model ?? null,
+			// The moment the read began: the chat is never behind its own content.
+			readAt: taken.readAt,
 		};
 		if (plan.do === "refresh") {
 			// Untouched: read again in place (the store checks that once more itself).
@@ -1225,6 +1227,7 @@ export async function startLocalChats(input: {
 				messages: taken.messages,
 				title: taken.title,
 				model: taken.model ?? null,
+				readAt: taken.readAt,
 			});
 			if (written !== "written" && written !== "exists")
 				return {

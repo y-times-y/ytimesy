@@ -56,6 +56,35 @@ describe("a second chat from the same session", () => {
 		expect(parseChatsRequest({ ...copy, originalUpdatedAt: "x" })).toBeNull();
 		expect(parseChatsRequest({ ...copy, source: 1 })).toBeNull();
 	});
+	it("keeps the moment the history was read, when it is a number", () => {
+		expect(parseChatsRequest({ ...copy, readAt: 2600 })).toMatchObject({
+			readAt: 2600,
+		});
+		expect(parseChatsRequest({ ...copy, readAt: "x" })).not.toHaveProperty(
+			"readAt",
+		);
+		expect(
+			parseChatsRequest({
+				op: "import-history",
+				chatId: CHAT,
+				turnId: TURN,
+				items: [],
+				messages: [],
+				readAt: 5,
+			}),
+		).toMatchObject({ readAt: 5 });
+		expect(
+			parseChatsRequest({
+				op: "import-refresh",
+				chatId: CHAT,
+				turnId: TURN,
+				items: [],
+				messages: [],
+				originalUpdatedAt: 4,
+				readAt: 5,
+			}),
+		).toMatchObject({ readAt: 5 });
+	});
 	it("lists the second chats with no input", () => {
 		expect(parseChatsRequest({ op: "import-copies" })).toEqual({
 			op: "import-copies",

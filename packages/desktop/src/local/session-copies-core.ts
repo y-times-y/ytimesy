@@ -10,38 +10,55 @@
 /** The store's view of one chat made from a session. */
 export type CopyInfo = {
 	readonly state: "pending" | "missing" | "ready";
-	/** When the original was last active, as of the last copy. */
+	/**
+	 * The original as of this moment is all in the chat: when the original was
+	 * last active as of the last copy, or the moment that copy was read if later.
+	 */
 	readonly originalUpdatedAt: number;
 	/** Nothing was said to this chat here: it is still only the original's. */
 	readonly untouched: boolean;
 };
 export type SessionCopy = CopyInfo & { readonly chatId: string };
+/**
+ * A second chat as made: one the person put away (archived) is `hidden`. It
+ * still counts as what they brought in, and is never opened or read again.
+ */
+export type MadeCopy = SessionCopy & { readonly hidden?: boolean };
+/** The second chats of one session. */
+export type SessionCopies = {
+	/** The newest ever made, put away or not: the row never asks again for what it holds. */
+	readonly made: MadeCopy;
+	/** The newest that is still listed, if any: the one an ordinary choice opens. */
+	readonly shown?: SessionCopy;
+};
 
 /**
  * The chat that holds the most of the original: the session's own chat, or the
  * newest second chat once that one is as new or newer.
  */
-export function newestCopy(
+export function newestCopy<Copy extends SessionCopy>(
 	primary: SessionCopy | undefined,
-	copy: SessionCopy | undefined,
-): SessionCopy | undefined {
+	copy: Copy | undefined,
+): SessionCopy | Copy | undefined {
 	if (!copy) return primary;
 	if (!primary) return copy;
 	return copy.originalUpdatedAt >= primary.originalUpdatedAt ? copy : primary;
 }
 
 /**
- * The session's newest chat was continued here and the original has grown
- * since that copy: two histories, neither of which may replace the other.
+ * The original has grown past the newest chat ever made of it, and that chat
+ * will not follow by itself: it was continued here (two histories, neither of
+ * which may replace the other), or the person put it away. An untouched chat
+ * that is listed is read again in place instead.
  */
 export function isDiverged(
 	session: { readonly updatedAt: number },
-	newest: CopyInfo | undefined,
+	newest: (CopyInfo & { readonly hidden?: boolean }) | undefined,
 ): boolean {
 	return Boolean(
 		newest &&
 			newest.state === "ready" &&
-			!newest.untouched &&
+			(!newest.untouched || newest.hidden) &&
 			session.updatedAt > newest.originalUpdatedAt,
 	);
 }
@@ -54,15 +71,15 @@ export function markNewer<
 	readonly chatIdOf: (sessionKey: string) => string;
 	/** The sessions' own chats, by chat id. */
 	readonly info: ReadonlyMap<string, CopyInfo>;
-	/** The newest second chat of each session, by session key. */
-	readonly copies: ReadonlyMap<string, SessionCopy>;
+	/** The second chats of each session that has any, by session key. */
+	readonly copies: ReadonlyMap<string, SessionCopies>;
 }): (Row & { readonly newer?: true })[] {
 	return input.sessions.map((session) => {
 		const chatId = input.chatIdOf(session.id);
 		const own = input.info.get(chatId);
 		const newest = newestCopy(
 			own ? { ...own, chatId } : undefined,
-			input.copies.get(session.id),
+			input.copies.get(session.id)?.made,
 		);
 		return isDiverged(session, newest)
 			? { ...session, newer: true as const }
@@ -82,25 +99,33 @@ export type AdoptPlan =
 
 /**
  * What choosing a session does. An ordinary choice opens the newest chat that
- * is here. "Import as new chat" makes a second chat only when the newest one
- * was continued here and the original is newer than it: an untouched one is
- * read again in place, and a row that was stale opens what is here.
+ * is listed. "Import as new chat" makes a second chat only when the original
+ * is newer than the newest chat ever made of it and that chat was continued
+ * here or put away: an untouched listed one is read again in place, and a row
+ * that was stale opens what is here. A chat that was put away is never opened
+ * or written.
  */
 export function planAdopt(input: {
 	readonly asNew: boolean;
-	/** When the original was last active, as read just now. */
+	/** When the original was last active, as the list said. */
 	readonly originalUpdatedAt: number;
 	readonly primary?: SessionCopy;
-	readonly copy?: SessionCopy;
+	readonly copies?: SessionCopies;
 }): AdoptPlan {
-	const newest = newestCopy(input.primary, input.copy);
-	if (!newest) return { do: "import" };
-	const own = newest === input.primary;
-	if (!input.asNew)
-		return own ? { do: "import" } : { do: "open", chatId: newest.chatId };
-	if (newest.state !== "ready") return { do: "import" };
+	const listed = newestCopy(input.primary, input.copies?.shown);
+	const openListed: AdoptPlan =
+		listed && listed !== input.primary
+			? { do: "open", chatId: listed.chatId }
+			: { do: "import" };
+	if (!input.asNew) return openListed;
+	const made = input.copies?.made;
+	const newest = newestCopy(input.primary, made);
+	if (!newest || newest.state !== "ready") return { do: "import" };
 	if (input.originalUpdatedAt <= newest.originalUpdatedAt)
-		return { do: "open", chatId: newest.chatId };
+		return listed?.state === "ready"
+			? { do: "open", chatId: listed.chatId }
+			: openListed;
+	if (newest === made && made.hidden) return { do: "copy" };
 	return newest.untouched
 		? { do: "refresh", chatId: newest.chatId }
 		: { do: "copy" };

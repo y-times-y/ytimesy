@@ -44,7 +44,7 @@ const stub = {
 };
 const fill = (chatId: string, turns: number, updated: number) => ({
 	chatId,
-	turnId: `t-${chatId.slice(0, 2)}-${updated}`,
+	turnId: `t-${chatId}-${updated}`,
 	items: [
 		item("imp-0-header", "notice", "From Claude Code."),
 		...Array.from({ length: turns }, (_, i) =>
@@ -67,7 +67,7 @@ const copyOf = (chatId: string, turns: number, updated: number) => ({
 const say = (store: ChatStore, chatId: string) =>
 	store.receiveTurn({
 		chatId,
-		turnId: `mine-${chatId.slice(0, 2)}`,
+		turnId: `mine-${chatId}`,
 		epoch: "device-1",
 		fromId: "u-mine",
 		items: [item("u-mine", "userMessage", "my own message")],
@@ -121,32 +121,75 @@ it("never writes over a chat that is already there", () => {
 it("reports the second chat as untouched until something is said to it here", () => {
 	const store = continuedChat();
 	store.importCopy(copyOf(B, 6, 2000));
+	const second = {
+		chatId: B,
+		state: "ready",
+		originalUpdatedAt: 2000,
+		untouched: true,
+	};
 	expect(store.importCopies()).toEqual({
-		abc: {
-			chatId: B,
-			state: "ready",
-			originalUpdatedAt: 2000,
-			untouched: true,
-		},
+		abc: { made: { ...second, hidden: false }, shown: second },
 	});
 	say(store, B);
-	expect(store.importCopies().abc).toMatchObject({
+	expect(store.importCopies().abc?.made).toMatchObject({
 		chatId: B,
 		untouched: false,
 	});
 });
 
-it("lists only second chats, the newest per session, and none that is hidden", () => {
+it("lists only second chats: the newest ever made, and the newest that is not put away", () => {
 	const store = continuedChat();
 	// The session's own chat is not a second chat.
 	expect(store.importCopies()).toEqual({});
 	store.importCopy(copyOf(B, 6, 2000));
 	store.importCopy(copyOf(C, 8, 3000));
-	expect(store.importCopies().abc?.chatId).toBe(C);
+	expect(store.importCopies().abc?.made.chatId).toBe(C);
+	expect(store.importCopies().abc?.shown?.chatId).toBe(C);
+	// Put away: it still counts as made (the row must not ask again), and is not shown.
 	expect(store.hideImport(C, true)).toBe(true);
-	expect(store.importCopies().abc?.chatId).toBe(B);
+	expect(store.importCopies().abc?.made).toMatchObject({
+		chatId: C,
+		originalUpdatedAt: 3000,
+		hidden: true,
+	});
+	expect(store.importCopies().abc?.shown?.chatId).toBe(B);
 	expect(store.hideImport(B, true)).toBe(true);
-	expect(store.importCopies()).toEqual({});
+	expect(store.importCopies().abc?.made.chatId).toBe(C);
+	expect(store.importCopies().abc).not.toHaveProperty("shown");
+	// Undo brings it back as it was.
+	expect(store.hideImport(C, false)).toBe(true);
+	expect(store.importCopies().abc?.made).toMatchObject({
+		chatId: C,
+		hidden: false,
+	});
+	expect(store.importCopies().abc?.shown?.chatId).toBe(C);
+});
+
+it("a copy is never behind its own content: the moment it was read counts, the list's older time does not", () => {
+	const store = continuedChat();
+	// The list said 2000; the history was read at 2600 and holds everything up to then.
+	store.importCopy({ ...copyOf(B, 6, 2000), readAt: 2600 });
+	expect(store.importCopies().abc?.made.originalUpdatedAt).toBe(2600);
+	expect(store.importSyncInfo([B])[B]?.originalUpdatedAt).toBe(2600);
+	// The sidebar still orders by when the session was last active.
+	expect(store.chatInfo(B)?.meta?.bulkImport).toMatchObject({
+		originalUpdatedAt: 2000,
+		readAt: 2600,
+	});
+	// A write the copy already holds is not newer; a later one is.
+	expect(store.refreshImport(fill(B, 6, 2500))).toBe("unchanged");
+	expect(store.refreshImport({ ...fill(B, 8, 2700), readAt: 2900 })).toBe(
+		"written",
+	);
+	expect(store.importSyncInfo([B])[B]?.originalUpdatedAt).toBe(2900);
+});
+
+it("records the moment of the read on a session's own chat too", () => {
+	const store = openStore();
+	store.importStubs([stub]);
+	store.hydrateImport({ ...fill(A, 2, 1000), readAt: 1400 });
+	expect(store.importSyncInfo([A])[A]?.originalUpdatedAt).toBe(1400);
+	expect(store.chatInfo(A)?.meta?.bulkImport?.originalUpdatedAt).toBe(1000);
 });
 
 it("refreshes an untouched second chat in place like any imported chat", () => {
@@ -154,7 +197,7 @@ it("refreshes an untouched second chat in place like any imported chat", () => {
 	store.importCopy(copyOf(B, 6, 2000));
 	expect(store.refreshImport(fill(B, 8, 3000))).toBe("written");
 	expect(store.items(B)).toHaveLength(9);
-	expect(store.importCopies().abc).toMatchObject({
+	expect(store.importCopies().abc?.made).toMatchObject({
 		chatId: B,
 		originalUpdatedAt: 3000,
 		untouched: true,
@@ -170,6 +213,62 @@ it("keeps both chats across a restart of the store", () => {
 	const again = openStore();
 	expect(JSON.stringify(again.items(A))).toBe(firstBefore);
 	expect(again.items(B)).toHaveLength(7);
-	expect(again.importCopies().abc?.chatId).toBe(B);
+	expect(again.importCopies().abc?.made.chatId).toBe(B);
 	expect(again.importStates([A, B])).toEqual({ [A]: "ready", [B]: "ready" });
+});
+
+it("finds second chats without reading every chat again: the same answer, a new one included, and after a restart", () => {
+	const store = continuedChat();
+	// Other chats, which are never second chats.
+	for (let n = 0; n < 12; n++) {
+		const id = `44444444-4444-4444-8444-${String(n).padStart(12, "0")}`;
+		store.importStubs([{ ...stub, chatId: id, sessionKey: `other-${n}` }]);
+		store.hydrateImport(fill(id, 2, 1000));
+	}
+	const metaReads = () => {
+		let reads = 0;
+		const stop = store.onMetaRead(() => reads++);
+		const answer = store.importCopies();
+		stop();
+		return { reads, answer };
+	};
+	expect(metaReads().answer).toEqual({});
+	// Known now: a later look reads no chat that is not a second chat.
+	expect(metaReads().reads).toBe(0);
+	store.importCopy(copyOf(B, 6, 2000));
+	const one = metaReads();
+	expect(one.reads).toBe(1);
+	expect(one.answer.abc?.made.chatId).toBe(B);
+	store.importCopy(copyOf(C, 8, 3000));
+	say(store, C);
+	store.hideImport(B, true);
+	const two = metaReads();
+	expect(two.reads).toBe(2);
+	expect(two.answer.abc).toMatchObject({
+		made: { chatId: C, untouched: false, hidden: false },
+		shown: { chatId: C },
+	});
+	store.close();
+	const again = openStore();
+	expect(again.importCopies()).toEqual(two.answer);
+});
+
+it("says the same of many chats at once as of each alone (one pass over the turns)", () => {
+	const store = continuedChat();
+	const ids = [A];
+	for (let n = 0; n < 12; n++) {
+		const id = `55555555-5555-4555-8555-${String(n).padStart(12, "0")}`;
+		ids.push(id);
+		store.importStubs([{ ...stub, chatId: id, sessionKey: `many-${n}` }]);
+		if (n % 4) store.hydrateImport(fill(id, 2, 1000));
+		if (n % 3 === 1) say(store, id);
+	}
+	const together = store.importSyncInfo([...ids, "not-here"]);
+	for (const id of ids)
+		expect(together[id]).toEqual(store.importSyncInfo([id])[id]);
+	expect(Object.keys(together)).toHaveLength(ids.length);
+	expect(together[A]?.untouched).toBe(false);
+	expect(
+		Object.values(together).filter((info) => !info.untouched),
+	).toHaveLength(1 + 4);
 });

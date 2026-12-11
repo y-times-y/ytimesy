@@ -5,7 +5,7 @@
  * grown or left alone. Nothing here touches a file, the store or the network.
  */
 import crypto from "node:crypto";
-import type { SessionCopy } from "./session-copies-core.ts";
+import type { SessionCopies } from "./session-copies-core.ts";
 
 /** Chats the automatic sync may bring in over the life of this computer's store. */
 export const AUTO_IMPORT_CAP = 1000;
@@ -216,10 +216,11 @@ export function planSync(input: {
 	readonly chatIdOf: (sessionKey: string) => string;
 	readonly info: ReadonlyMap<string, SyncChatInfo>;
 	/**
-	 * The newest second chat of each session, by session key. It never decides
-	 * whether a session is new, seen or removed: only the session's own chat does.
+	 * The second chats of each session that has any, by session key. They never
+	 * decide whether a session is new, seen or removed: only the session's own
+	 * chat does.
 	 */
-	readonly copies?: ReadonlyMap<string, SessionCopy>;
+	readonly copies?: ReadonlyMap<string, SessionCopies>;
 	readonly seen: ReadonlySet<string>;
 	readonly tombstones: ReadonlySet<string>;
 	readonly autoImported: number;
@@ -249,9 +250,11 @@ export function planSync(input: {
 			session.updatedAt > info.originalUpdatedAt
 		)
 			refresh.push(session.id);
-		const copy = input.copies?.get(session.id);
+		const copy = input.copies?.get(session.id)?.made;
 		if (
 			copy &&
+			// Put away by the person: never read again.
+			!copy.hidden &&
 			copy.originalUpdatedAt >= info.originalUpdatedAt &&
 			copy.state === "ready" &&
 			copy.untouched &&

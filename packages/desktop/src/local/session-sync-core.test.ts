@@ -240,30 +240,36 @@ describe("planSync", () => {
 				[
 					"a",
 					{
-						chatId: "second-a",
-						state: "ready",
-						originalUpdatedAt: 500,
-						untouched: true,
+						made: {
+							chatId: "second-a",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: true,
+						},
 					},
 				],
 				// Continued too: the person's, left as it is.
 				[
 					"b",
 					{
-						chatId: "second-b",
-						state: "ready",
-						originalUpdatedAt: 500,
-						untouched: false,
+						made: {
+							chatId: "second-b",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: false,
+						},
 					},
 				],
 				// As new as the original: nothing to read.
 				[
 					"c",
 					{
-						chatId: "second-c",
-						state: "ready",
-						originalUpdatedAt: 500,
-						untouched: true,
+						made: {
+							chatId: "second-c",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: true,
+						},
 					},
 				],
 			]),
@@ -271,6 +277,28 @@ describe("planSync", () => {
 		expect(plan.refreshCopies).toEqual([{ session: "a", chatId: "second-a" }]);
 		expect(plan.refresh).toEqual([]);
 		expect(plan.add).toEqual([]);
+	});
+	it("never reads a second chat again once the person put it away", () => {
+		const plan = planSync({
+			...base,
+			sessions: [{ id: "a", updatedAt: 900 }],
+			info: info({ a: { untouched: false } }),
+			copies: new Map([
+				[
+					"a",
+					{
+						made: {
+							chatId: "second-a",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: true,
+							hidden: true,
+						},
+					},
+				],
+			]),
+		});
+		expect(plan.refreshCopies).toEqual([]);
 	});
 	it("a second chat never decides whether its session is new, removed or seen", () => {
 		const second = {
@@ -289,8 +317,8 @@ describe("planSync", () => {
 			],
 			info: info({}),
 			copies: new Map([
-				["gone", second],
-				["dead", second],
+				["gone", { made: second }],
+				["dead", { made: second }],
 			]),
 		});
 		expect(plan).toMatchObject({

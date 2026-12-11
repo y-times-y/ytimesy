@@ -60,6 +60,8 @@ export type ImportHistoryWrite = {
 	readonly title: string | null;
 	/** The session's model as its source names it, when it does. */
 	readonly model?: string | null;
+	/** The moment the read of this history began: the original as of then is all in it. */
+	readonly readAt?: number;
 };
 
 export type ImportChatState = "pending" | "missing" | "ready";
@@ -101,6 +103,8 @@ export type SessionImporterDeps = {
 		readonly save: (running: boolean) => void;
 	};
 	readonly onStatus?: (status: SessionImportStatus) => void;
+	/** The clock (default: the system's). */
+	readonly now?: () => number;
 	/** A run ended: the sync's own pass or a manual import, and whether it was cancelled. */
 	readonly onRunEnd?: (info: {
 		readonly scoped: boolean;
@@ -172,6 +176,7 @@ export function createSessionImporter(
 	deps: SessionImporterDeps,
 ): SessionImporter {
 	const concurrency = Math.max(1, deps.concurrency ?? 3);
+	const now = deps.now ?? Date.now;
 	let run: Run | null = null;
 	let interrupted = deps.persist.load();
 	let progress = { done: 0, runTotal: 0, failed: 0 };
@@ -237,6 +242,7 @@ export function createSessionImporter(
 			try {
 				const ref = deps.ref(entry.session.id);
 				if (!ref) throw new Error("gone");
+				const readAt = now();
 				// A second try: a store that was busy or a file being written is not a lost session.
 				const history = await deps.read(ref).catch(async () => {
 					await deps.yieldNow();
@@ -249,6 +255,7 @@ export function createSessionImporter(
 					messages: history.messages,
 					title: history.title ?? entry.session.title,
 					model: history.model,
+					readAt,
 				});
 				if (answer === "absent") {
 					entry.state = undefined;
@@ -276,6 +283,7 @@ export function createSessionImporter(
 		try {
 			const ref = deps.ref(entry.session.id);
 			if (!ref) throw new Error("gone");
+			const readAt = now();
 			const history = await deps.read(ref).catch(async () => {
 				await deps.yieldNow();
 				return deps.read(ref);
@@ -288,6 +296,7 @@ export function createSessionImporter(
 				title: history.title ?? entry.session.title,
 				model: history.model,
 				originalUpdatedAt: entry.session.updatedAt,
+				readAt,
 			});
 			if (answer === "written") refreshed++;
 		} catch {

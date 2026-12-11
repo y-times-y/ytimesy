@@ -228,7 +228,16 @@ export type BulkImportHistory = {
 	readonly items: readonly SessionItem[];
 	readonly messages: readonly unknown[];
 	readonly title: string | null;
+	/** The moment the read of this history began. */
+	readonly readAt?: number;
 };
+
+/** The moment a history was read: a number, or nothing. */
+function readAtField(value: unknown): { readAt?: number } {
+	return typeof value === "number" && Number.isFinite(value) && value > 0
+		? { readAt: value }
+		: {};
+}
 
 const OFF = { local: false, reason: "off" } as const;
 /** The longest search query taken. */
@@ -424,6 +433,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				messages: raw.messages,
 				title: typeof raw.title === "string" ? raw.title : null,
 				...modelField(raw.model),
+				...readAtField(raw.readAt),
 			};
 		}
 		case "import-missing": {
@@ -463,6 +473,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				messages: raw.messages,
 				title: typeof raw.title === "string" ? raw.title : null,
 				...modelField(raw.model),
+				...readAtField(raw.readAt),
 				source: raw.source,
 				folder: raw.folder,
 				originalUpdatedAt: raw.originalUpdatedAt,
@@ -487,6 +498,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				messages: raw.messages,
 				title: typeof raw.title === "string" ? raw.title : null,
 				...modelField(raw.model),
+				...readAtField(raw.readAt),
 				originalUpdatedAt: raw.originalUpdatedAt,
 			};
 		}
@@ -630,6 +642,7 @@ export function answerChatsRequest(
 				untouched: boolean;
 			}
 	  >
+	| ReturnType<ChatStore["importCopies"]>
 	| readonly string[]
 	| string {
 	if (!store) {

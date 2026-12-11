@@ -4,6 +4,7 @@ import {
 	markNewer,
 	newestCopy,
 	planAdopt,
+	type SessionCopies,
 	type SessionCopy,
 } from "./session-copies-core.ts";
 
@@ -77,9 +78,14 @@ describe("markNewer", () => {
 			},
 		]),
 	);
-	const copies = new Map([
-		["copied", copy({ chatId: "c1", originalUpdatedAt: 500, untouched: true })],
-		["again", copy({ chatId: "c2", originalUpdatedAt: 500 })],
+	const copies = new Map<string, SessionCopies>([
+		[
+			"copied",
+			{
+				made: copy({ chatId: "c1", originalUpdatedAt: 500, untouched: true }),
+			},
+		],
+		["again", { made: copy({ chatId: "c2", originalUpdatedAt: 500 }) }],
 	]);
 	const marked = markNewer({ sessions, chatIdOf, info, copies });
 
@@ -102,6 +108,8 @@ describe("markNewer", () => {
 
 describe("planAdopt", () => {
 	const own = copy();
+	/** A second chat that is listed: the newest ever made and the newest shown are the same. */
+	const both = (made: SessionCopy): SessionCopies => ({ made, shown: made });
 	it("imports a session that is not a chat yet, and one still loading", () => {
 		expect(planAdopt({ asNew: false, originalUpdatedAt: 500 })).toEqual({
 			do: "import",
@@ -125,7 +133,7 @@ describe("planAdopt", () => {
 				asNew: false,
 				originalUpdatedAt: 500,
 				primary: own,
-				copy: copy({ chatId: "second", originalUpdatedAt: 300 }),
+				copies: both(copy({ chatId: "second", originalUpdatedAt: 300 })),
 			}),
 		).toEqual({ do: "open", chatId: "second" });
 	});
@@ -138,7 +146,7 @@ describe("planAdopt", () => {
 				asNew: true,
 				originalUpdatedAt: 900,
 				primary: own,
-				copy: copy({ chatId: "second", originalUpdatedAt: 500 }),
+				copies: both(copy({ chatId: "second", originalUpdatedAt: 500 })),
 			}),
 		).toEqual({ do: "copy" });
 	});
@@ -148,11 +156,9 @@ describe("planAdopt", () => {
 				asNew: true,
 				originalUpdatedAt: 900,
 				primary: own,
-				copy: copy({
-					chatId: "second",
-					originalUpdatedAt: 500,
-					untouched: true,
-				}),
+				copies: both(
+					copy({ chatId: "second", originalUpdatedAt: 500, untouched: true }),
+				),
 			}),
 		).toEqual({ do: "refresh", chatId: "second" });
 	});
@@ -162,11 +168,80 @@ describe("planAdopt", () => {
 				asNew: true,
 				originalUpdatedAt: 500,
 				primary: own,
-				copy: copy({ chatId: "second", originalUpdatedAt: 500 }),
+				copies: both(copy({ chatId: "second", originalUpdatedAt: 500 })),
 			}),
 		).toEqual({ do: "open", chatId: "second" });
 		expect(
 			planAdopt({ asNew: true, originalUpdatedAt: 100, primary: own }),
 		).toEqual({ do: "open", chatId: "own" });
+	});
+});
+
+describe("a second chat the person put away (archived)", () => {
+	const session = { id: "s", updatedAt: 500 };
+	const own = copy();
+	const hidden = (over: Partial<SessionCopy> = {}) => ({
+		...copy({ chatId: "put-away", originalUpdatedAt: 500, ...over }),
+		hidden: true,
+	});
+
+	it("still counts as brought in: the row does not ask again for the same turns", () => {
+		expect(isDiverged(session, newestCopy(own, hidden()))).toBe(false);
+		expect(
+			isDiverged(session, newestCopy(own, hidden({ untouched: true }))),
+		).toBe(false);
+		const marked = markNewer({
+			sessions: [session],
+			chatIdOf: () => "own",
+			info: new Map([["own", own]]),
+			copies: new Map([["s", { made: hidden() }]]),
+		});
+		expect(marked[0]).not.toHaveProperty("newer");
+	});
+	it("is not followed: once the original grows past it the row says newer, even if it was untouched", () => {
+		const grown = { id: "s", updatedAt: 900 };
+		expect(
+			isDiverged(grown, newestCopy(own, hidden({ untouched: true }))),
+		).toBe(true);
+		expect(isDiverged(grown, newestCopy(own, hidden()))).toBe(true);
+	});
+	it("is never opened or read again: a new chat is made, and an ordinary choice opens what is listed", () => {
+		expect(
+			planAdopt({
+				asNew: true,
+				originalUpdatedAt: 900,
+				primary: own,
+				copies: { made: hidden({ untouched: true }) },
+			}),
+		).toEqual({ do: "copy" });
+		// Nothing newer than what was put away: the chat that is listed opens.
+		expect(
+			planAdopt({
+				asNew: true,
+				originalUpdatedAt: 500,
+				primary: own,
+				copies: { made: hidden() },
+			}),
+		).toEqual({ do: "open", chatId: "own" });
+		expect(
+			planAdopt({
+				asNew: false,
+				originalUpdatedAt: 900,
+				primary: own,
+				copies: { made: hidden() },
+			}),
+		).toEqual({ do: "import" });
+		// An older second chat that is still listed is the one an ordinary choice opens.
+		expect(
+			planAdopt({
+				asNew: false,
+				originalUpdatedAt: 900,
+				primary: own,
+				copies: {
+					made: hidden({ originalUpdatedAt: 700 }),
+					shown: copy({ chatId: "listed", originalUpdatedAt: 300 }),
+				},
+			}),
+		).toEqual({ do: "open", chatId: "listed" });
 	});
 });
