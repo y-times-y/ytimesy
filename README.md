@@ -1,5 +1,7 @@
 <div align="center">
 
+**English** · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · [한국어](README.ko.md) · [Português (Brasil)](README.pt-BR.md)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="public/brand/mark-light.svg">
   <img src="public/brand/mark-dark.svg" alt="ytimesy" width="72">

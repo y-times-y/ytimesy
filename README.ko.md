@@ -1,0 +1,151 @@
+<div align="center">
+
+[English](README.md) · [日本語](README.ja.md) · [简体中文](README.zh-CN.md) · **한국어** · [Português (Brasil)](README.pt-BR.md)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="public/brand/mark-light.svg">
+  <img src="public/brand/mark-dark.svg" alt="ytimesy" width="72">
+</picture>
+
+# ytimesy
+
+### 클라우드의 AI 소프트웨어 엔지니어
+
+<a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="macOS용 앱 다운로드" width="180"></a>
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white)](https://discord.gg/8rhTdsrtGw)
+[![Website](https://img.shields.io/badge/ytimesy.com-try%20it-black)](https://ytimesy.com)
+
+[**웹사이트**](https://ytimesy.com) · [**Mac용 다운로드**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**아키텍처**](docs/architecture.md) · [**기여하기**](CONTRIBUTING.md)
+
+**ytimesy는 AI 소프트웨어 엔지니어입니다.** 어떤 브라우저에서든 클라우드로 사용할 수 있고, Mac용 데스크톱 앱에서는 내 Claude Code, ChatGPT 또는 API 키로 내 컴퓨터에서 채팅을 실행할 수 있습니다. 채팅은 원할 때 둘 사이를 오갈 수 있습니다.
+
+<img src="docs/images/hero.png" alt="ytimesy 앱 화면: Needs you(확인 필요), Working(작업 중), Recently finished(최근 완료)로 묶인 스레드 목록 위의 Super agent, Super agent의 채팅, 그리고 확인이 필요한 항목을 모아 보여 주는 Overview(개요)" width="900">
+
+</div>
+
+---
+
+## 데스크톱 앱 다운로드
+
+[**Mac용 다운로드**](https://ytimesy.com/download/mac) (베타, Apple 실리콘과 Intel을 모두 지원하는 단일 파일) · [모든 버전](https://github.com/y-times-y/ytimesy/releases)
+
+`.dmg`를 열고 ytimesy를 응용 프로그램 폴더로 드래그한 다음, 실행해서 로그인하세요. Windows와 Linux는 아직 지원하지 않습니다. 앱은 스스로 업데이트됩니다. 새 버전 다운로드가 끝나면 오른쪽 아래에 알림이 나타나 **Install now**(지금 설치) 또는 **Remind me later**(나중에 알림)를 선택할 수 있습니다.
+
+데스크톱 앱이 ytimesy에 더해 주는 기능:
+
+- **내 컴퓨터에서 실행되는 채팅.** 내 Claude Code, ChatGPT 또는 API 키 로그인으로 실행되며, 채팅마다 별도의 git worktree와 브랜치를 사용하므로 작업 폴더가 깔끔하게 유지됩니다.
+- **이전 세션 이어서 하기.** Claude Code, Codex, Gemini 세션을 일반 채팅으로 가져와, 다른 채팅처럼 검색하고 보관할 수 있습니다.
+- **에이전트를 위한 내장 브라우저.** 로컬 앱이나 문서 페이지를 열어 살펴보고, 클릭하고, 입력하고, 스크린샷을 찍습니다. 그 과정을 그대로 지켜볼 수 있습니다.
+- **메모리는 일반 파일로** 내 컴퓨터에 저장되고, 시각 자료(차트와 다이어그램)는 채팅 안에 그려집니다.
+- **내 컴퓨터든 클라우드든.** 채팅을 클라우드로 옮기려면 에이전트에게 요청하면 됩니다. 에이전트가 계획을 세우고, 사용자가 승인한 뒤에야 업로드가 시작됩니다. ytimesy는 Mac 없이 클라우드만으로도 완전히 동작합니다. 클라우드 채팅은 클라우드 머신에서 실행되며, 언제든 어떤 브라우저에서든 사용할 수 있습니다.
+
+**Super agent**(슈퍼 에이전트)는 프로젝트마다 하나씩 있는 에이전트로, 해당 프로젝트의 스레드를 지켜봅니다. 어떤 스레드가 사용자의 확인을 기다리는지, 어떤 스레드가 작업 중이고 어떤 스레드가 끝났는지 알려 주며, 사용자를 대신해 스레드를 시작하고, 메시지를 보내고, 중지할 수도 있습니다.
+
+## 왜 ytimesy인가
+
+- **병렬 에이전트, 각자의 머신.** 리드 에이전트가 계획을 세우고 작업을 나눕니다. 빌더들은 병렬로 코드를 작성하며, 각자 자신만의 작업 트리, 터미널, 미리보기를 갖춘 별도의 클라우드 머신에서 동작하므로 서로 충돌하지 않습니다.
+- **실제 브라우저에서 테스트.** 검증 에이전트가 실행 중인 앱을 열어 직접 클릭해 보고, 스크린샷과 화면 녹화를 남깁니다.
+- **약속이 아닌 증거.** 스크린샷, 화면 녹화, 테스트 결과가 작업물과 함께 제공되며, 완료된 턴은 각각 별도의 브랜치에 저장되므로 검토하거나, 방향을 바꾸거나, 롤백할 수 있습니다.
+- **실패한 체크를 스스로 고칩니다.** 테스트가 실패하면 채팅이 이를 이어받아 계속 진행합니다.
+- **작업 방식을 기억합니다.** "npm 말고 pnpm을 써"는 한 번 배우면 계속 기억합니다.
+- **자리를 비워도 계속 일합니다.** 탭을 닫아도 작업은 계속되고, 나중에 다시 연결하면 됩니다.
+- **내 구독이나 API 키를 그대로.** ChatGPT, Claude, Grok 구독 또는 내 API 키를 하나의 하네스(harness)에서 사용할 수 있습니다. 유료 추론으로 몰래 넘어가는 일은 없습니다.
+
+## ytimesy가 T3 Code, Orca와 다른 점
+
+<div align="center">
+<img src="docs/images/differs.png" alt="ytimesy가 T3 Code, Orca와 다른 점을 보여 주는 카드 세 장. 자체 하네스: 두 도구는 Claude Code나 Codex를 구동하지만, ytimesy는 그 자체가 에이전트이며 내 구독이나 API 키로 동작합니다. Super agent: 모든 스레드를 관리하는 하나의 에이전트. 내 Mac 또는 클라우드: 로컬에서 개발하거나, 토글 하나로 스레드를 클라우드로 옮깁니다." width="900">
+</div>
+
+[T3 Code](https://github.com/pingdotgg/t3code)와 [Orca](https://github.com/stablyai/orca)는 다른 에이전트를 다루기 위한 컨트롤 화면입니다. Claude Code나 Codex처럼 사용자가 설치하고 로그인해 둔 에이전트 CLI를 실행하고, 이를 하나의 인터페이스로 묶어 줍니다. ytimesy는 그 자체가 에이전트입니다.
+
+- **자체 하네스.** 모델을 소프트웨어 엔지니어로 만들어 주는 루프, 도구, 메모리, 체크는 모두 ytimesy 자체의 것입니다. 이들은 ChatGPT 또는 Grok 구독이나 내 API 키로 동작합니다. Claude 구독은 Claude Code 또는 Claude Agent SDK를 통해 실행되며, 여기에 ytimesy의 도구가 추가됩니다.
+- **Super agent.** 프로젝트마다 하나의 에이전트가 모든 스레드를 따라가며, 각 스레드에 무엇이 필요한지 알려 주고, 하나의 채팅에서 모두에 답할 수 있게 해 줍니다.
+- **내 컴퓨터든 클라우드든.** 스레드는 내 Mac 또는 ytimesy가 제공하는 클라우드 머신에서 실행되며, 토글 하나로 둘 사이를 오갑니다. 클라우드 스레드는 컴퓨터가 꺼져 있어도 계속 작업합니다.
+
+이미 쓰고 있는 에이전트들을 하나의 인터페이스로 묶고 싶다면 두 도구 모두 좋은 선택입니다. ytimesy는 에이전트와 그 감독, 그리고 실행 머신까지 하나의 제품으로 쓰고 싶을 때를 위한 것입니다. 2026년 12월 10일 기준 각 프로젝트의 README를 바탕으로 비교했습니다.
+
+## 주요 구성
+
+<div align="center">
+<img src="docs/images/features.png" alt="병렬 에이전트, 실제 브라우저에서의 테스트, 실패한 체크 수정, 메모리, 증거로 남는 스크린샷과 동영상" width="900">
+</div>
+
+## 내 모델 그대로 사용하기
+
+<div align="center">
+<img src="docs/images/models.png" alt="ChatGPT, Claude, Grok 구독 또는 내 API 키를 사용하세요" width="900">
+</div>
+
+## 동작 방식
+
+```mermaid
+flowchart LR
+  You(["나"]) --> UI["웹 앱"]
+  UI --> Edge["Cloudflare<br/>채팅당 Durable Object 하나"]
+  Edge --> Models["내 모델<br/>구독 또는 API 키"]
+  Edge --> VMs["클라우드 머신<br/>에이전트당 한 대"]
+  VMs --> Out["동작하는 소프트웨어<br/>스크린샷과 동영상 포함"]
+  Edge --> DB[("Postgres")]
+```
+
+채팅 하나는 Durable Object 하나가 소유합니다. Durable Object는 각 턴을 모델 스텝 단위로 하나씩 실행하고, 배포가 일어나도 실패하지 않고 이어서 진행합니다. 모든 에이전트는 프로젝트의 준비된 스냅샷에서 복사한 자신만의 머신을 받습니다. 시퀀스 다이어그램과 코드 맵을 포함한 전체 그림은 **[docs/architecture.md](docs/architecture.md)** 문서에 있습니다.
+
+## 저장소 구조
+
+| 경로 | 설명 |
+|---|---|
+| `src/` | 웹 앱(TanStack Start, React)과 서버: 하네스 루프, 도구, 어댑터 |
+| `packages/ytimesy-cli` | `ytimesy` CLI. 로컬 에이전트 세션을 ytimesy로 옮깁니다 |
+| `packages/desktop` | 데스크톱 앱(현재는 macOS만 지원): 웹 앱을 전용 창에서 띄우고, 내 컴퓨터에서 실행되는 채팅, 이전 세션 이어서 하기, 내 컴퓨터와 클라우드 사이의 채팅 이동을 지원합니다 |
+| `src/local-sessions` | 로컬 세션 리더: Claude Code, Codex, Cursor, Gemini CLI, OpenCode, Pi, Grok |
+| `supabase/migrations` | 데이터베이스 스키마 |
+| `wrangler.*.jsonc`, `infra/` | Cloudflare Workers 및 배포 설정 |
+| `benchmarks/`, `evals/` | 벤치마크 및 평가 하네스 |
+| `docs/` | 아키텍처와 설계 노트 |
+| [`PLAN.md`](PLAN.md) | 제품 범위, 스택, 모듈 경계 |
+
+## 시작하기
+
+**사용해 보기:** 호스팅 버전은 베타 기간 동안 무료입니다: **[ytimesy.com](https://ytimesy.com)**.
+
+**로컬 세션 옮기기:**
+
+```sh
+npx -y ytimesy@latest --help
+```
+
+[CLI README](packages/ytimesy-cli/README.md)를 참고하세요. Node.js 22.13 이상이 필요하며 macOS, Linux, Windows에서 동작합니다. [데스크톱 앱](packages/desktop/README.md)에서는 터미널 없이, 내 컴퓨터에 있는 세션 목록에서 같은 작업을 할 수 있습니다.
+
+**코드 작업하기:**
+
+```sh
+git clone <this repository> ytimesy && cd ytimesy
+corepack enable
+pnpm install --frozen-lockfile
+pnpm test        # vitest
+pnpm lint        # biome
+pnpm typecheck
+```
+
+> **셀프 호스팅은 아직 지원하지 않습니다.** 전체 앱을 실행하려면 Postgres 데이터베이스, Cloudflare Workers와 Durable Objects, Freestyle 계정, GitHub App이 필요하며, 설정 항목은 `.env.example`에 나와 있습니다. 개발 서버는 현재 메인테이너의 개발 환경에 연결되도록 되어 있습니다. 새로 클론한 상태에서 바로 실행할 수 있게 만드는 작업은 로드맵에 있으며, 도움을 환영합니다([CONTRIBUTING.md](CONTRIBUTING.md) 참고).
+
+## 커뮤니티
+
+질문, 아이디어, 만든 것 자랑, 설정 도움 요청은 여기에서: **[ytimesy Discord 참여하기](https://discord.gg/8rhTdsrtGw)**.
+
+버그를 발견했나요? [이슈를 등록해 주세요](../../issues). 보안 문제를 발견했다면 공개적으로 올리지 말고 [SECURITY.md](SECURITY.md)의 안내를 따라 주세요.
+
+## 기여하기
+
+작고 범위가 분명한 풀 리퀘스트가 리뷰하기 가장 쉽습니다. 먼저 [CONTRIBUTING.md](CONTRIBUTING.md)와 [PLAN.md](PLAN.md)를 읽고, 큰 작업을 시작하기 전에 Discord에서 먼저 인사해 주세요.
+
+## 라이선스
+
+[MIT](LICENSE) © 2026 ytimesy
+
+## 사용 통계와 크래시 리포트
+
+데스크톱 앱은 문제를 찾고 고치는 데 도움이 되도록 기본적으로 사용 횟수 통계와 크래시 리포트를 공유합니다. 오류 리포트에는 메시지와 파일 경로가 포함되지 않습니다. 크래시 리포트에는 메모리 스냅샷이 포함될 수 있고, 여기에 채팅 텍스트가 들어 있을 수 있습니다. **Settings > Privacy**(설정 > 개인정보 보호)에서 언제든 끌 수 있습니다. EU, EEA, 영국, 스위스, 튀르키예, 대한민국, 퀘벡에서는 사용자가 직접 켜기 전까지 꺼진 상태로 유지됩니다. 자세한 내용: [docs/diagnostics.md](docs/diagnostics.md).

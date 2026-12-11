@@ -19,6 +19,7 @@ Node.js 22.13+ and pnpm 10. Changes must work on macOS, Linux and Windows: no sh
 3. Add or update tests, and run `pnpm test`, `pnpm lint` and `pnpm typecheck`.
 4. Keep commits focused. Describe what changed and why.
 5. Never commit secrets, `.env` files or real customer data. Use placeholders such as `example.com`.
+6. A change to `README.md` should update the translations (`README.ja.md`, `README.zh-CN.md`, `README.ko.md`, `README.pt-BR.md`) in the same pull request, or note in the pull request that they are now behind.
 
 ## Licence
 
