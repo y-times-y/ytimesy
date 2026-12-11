@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { errorClassOf } from "#/domain/diagnostics-event";
 import { localRevision } from "#/domain/local-route";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
-import { localTurn } from "./device-runner";
+import { localTurn, loginMissingFailure } from "./device-runner";
+import { LocalLoginMissing } from "./device-turn-ports";
 
 const session = (provider: "codex" | "anthropic") =>
 	({
@@ -39,5 +41,22 @@ describe("a local Codex turn becomes a plan turn with the composer's speed", () 
 		const run = localTurn(session("anthropic"), turn({ speed: "fast" }));
 		expect(run.connection_id).not.toBeNull();
 		expect(run.connection_revision).toBe("ignored");
+	});
+});
+
+describe("a turn that finds no login is reported by provider and by what the app believed, never by text", () => {
+	it("says the app listed the login as connected but the runner held none", () => {
+		const failure = loginMissingFailure(new LocalLoginMissing("codex"), [
+			"codex",
+			"anthropic",
+		]);
+		expect(errorClassOf(failure)).toBe("CodexLoginLostError");
+	});
+	it("says the app did not list it", () => {
+		const failure = loginMissingFailure(new LocalLoginMissing("codex"), []);
+		expect(errorClassOf(failure)).toBe("CodexLoginMissingError");
+		expect(
+			errorClassOf(loginMissingFailure(new LocalLoginMissing("xai"), [])),
+		).toBe("XaiLoginMissingError");
 	});
 });

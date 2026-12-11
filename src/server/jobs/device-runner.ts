@@ -43,6 +43,7 @@ import {
 	portCommitAuthor,
 } from "./device-workspace";
 import { createChangeNotice } from "./local-change-notice";
+import { noteLocalTurnFailure } from "./local-failure-sink";
 import { sweepHelperForks } from "./local-helper-forks";
 import {
 	createLocalHelpers,
@@ -226,6 +227,22 @@ function deviceHops(hops: {
 }
 
 /** A turn that could not start here is ended with the reason shown in the chat. */
+/**
+ * What a turn that found no login on this computer reports to the diagnostics
+ * log: a class name only (the provider, and whether the app listed that login
+ * as connected: "Lost" means it did, the runner still held none). No message.
+ */
+export function loginMissingFailure(
+	error: LocalLoginMissing,
+	offered: readonly string[],
+): Error {
+	const provider =
+		error.provider.charAt(0).toUpperCase() + error.provider.slice(1);
+	const reported = new Error("login missing");
+	reported.name = `${provider}Login${offered.includes(error.provider) ? "Lost" : "Missing"}Error`;
+	return reported;
+}
+
 async function failBeforeStart(session: TurnBoxTurnSession, message: string) {
 	const history = await session.history().catch(() => null);
 	const items = [
@@ -277,6 +294,7 @@ export async function runDeviceTurn(
 		| "fetch"
 		| "env"
 		| "memoryDir"
+		| "capabilities"
 		| "machines"
 		| "browser"
 		| "computer"
@@ -372,6 +390,10 @@ async function runDeviceTurnOnSession(
 				),
 			};
 	} catch (error) {
+		if (error instanceof LocalLoginMissing)
+			noteLocalTurnFailure(
+				loginMissingFailure(error, options.capabilities?.().providers ?? []),
+			);
 		await failBeforeStart(
 			session,
 			error instanceof LocalLoginMissing

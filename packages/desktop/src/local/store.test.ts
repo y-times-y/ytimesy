@@ -263,3 +263,23 @@ it("a saved connection that cannot be decrypted is not a connection", async () =
 	expect(state.deviceId).toBeNull();
 	expect(state.message).toContain("could not be read");
 });
+
+it("does not list a login this app cannot unseal as connected (the runner would hold no key for it)", async () => {
+	const store = await LocalChatsStore.open(directory, cipher);
+	await store.setKey("codex", '{"tokens":{}}');
+	await store.setKey("anthropic", "sk-ant-secret");
+	// The keychain item changed (an update, a copied profile): codex cannot be opened, anthropic can.
+	const changed: Cipher = {
+		encrypt: cipher.encrypt,
+		decrypt: async (sealed) => {
+			const plain = await cipher.decrypt(sealed);
+			if (plain.startsWith("{")) throw new Error("keychain item changed");
+			return plain;
+		},
+	};
+	const reopened = await LocalChatsStore.open(directory, changed);
+	expect(reopened.keys()).toEqual({ anthropic: "sk-ant-secret" });
+	expect(reopened.state({ status: "off", running: 0 }).providers).toEqual([
+		"anthropic",
+	]);
+});

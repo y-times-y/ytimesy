@@ -409,8 +409,10 @@ export class LocalChatsStore {
 			runner: runner.status,
 			running: runner.running,
 			...(runner.message ? { message: runner.message } : {}),
+			// Only a login this app could unseal: one the keychain cannot open is
+			// not connected (the runner holds no key for it, so a send would fail).
 			providers: LOCAL_PROVIDERS.filter((provider) =>
-				Boolean(this.saved.keys[provider]),
+				Boolean(this.plain.keys[provider]),
 			),
 			folders: this.folders(),
 			...(this.unguardedFolders().length
