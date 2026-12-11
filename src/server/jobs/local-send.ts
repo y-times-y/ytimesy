@@ -404,6 +404,15 @@ export function runsLocalOnly(
 }
 
 /** Whether this send can start on the computer now: the local copy is whole and the server's own build is reproducible from it. */
+/**
+ * Whether no turn runs in the chat. The store marks a chat "failed" when its
+ * last turn failed (endTurn): that turn is over, so the chat takes the next
+ * message. Treating it as mid-turn queued every later message for good.
+ */
+export function chatSettled(state: string) {
+	return state === "idle" || state === "failed";
+}
+
 export function localSendDeclined(
 	deps: LocalSendDeps,
 	request: LocalSendRequest,
@@ -418,7 +427,7 @@ export function localSendDeclined(
 	if (!chat && request.newChat && (deps.contentFree || alone)) return null;
 	if (!chat) return "no-local-copy";
 	if (chat.incomplete) return "incomplete-copy";
-	if (chat.state !== "idle") return "turn-running";
+	if (!chatSettled(chat.state)) return "turn-running";
 	const last = deps.store.lastTurn(request.chatId);
 	// A turn the person stopped or the app was killed in is continued like the
 	// server continues it: its unanswered tool calls are closed (startLocalSend).
@@ -575,14 +584,17 @@ export async function startLocalSend(
 		const identity = identityFor(deps, request, leaseId);
 		const standalone = deps.localOnly.session(identity, request.newChat);
 		standalone.seedHistory({ messages, items: [userItem] }, userItem.id, 0);
-		void deps.run(standalone).then(
-			() => undefined,
-			() => undefined,
-		).then(() =>
-			deps.ended?.(request.chatId, request.clientTurnId, {
-				stopped: standalone.wasStopped(),
-			}),
-		);
+		void deps
+			.run(standalone)
+			.then(
+				() => undefined,
+				() => undefined,
+			)
+			.then(() =>
+				deps.ended?.(request.chatId, request.clientTurnId, {
+					stopped: standalone.wasStopped(),
+				}),
+			);
 		return { started: true, turnId: request.clientTurnId, messageId };
 	}
 	const newChat =

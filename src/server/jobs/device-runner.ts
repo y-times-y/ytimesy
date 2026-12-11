@@ -52,6 +52,7 @@ import {
 import { localOnlyPorts } from "./local-only-ports";
 import { createLocalQueue } from "./local-queue";
 import {
+	chatSettled,
 	type LocalSendRequest,
 	resumeOutbox,
 	startLocalSend,
@@ -757,7 +758,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const localQueue = ownSend
 		? createLocalQueue({
 				store: ownSend.outgoing,
-				idle: (chatId) => ownSend.chatState(chatId) === "idle",
+				idle: (chatId) => chatSettled(ownSend.chatState(chatId) ?? ""),
 				start: (request) => {
 					// A Stop that arrives while the send registers still reaches its turn.
 					ownTurns.starting(request.chatId);

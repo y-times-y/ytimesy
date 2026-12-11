@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { localRouteId } from "../../domain/local-route";
 import { settledTurnItems } from "../../domain/turn-end";
 import {
+	chatSettled,
 	createPortCache,
 	localSendDeclined,
 	localTurnSettings,
@@ -124,7 +125,10 @@ describe("which sends run local-only (no server record, no server call)", () => 
 		const brandNew = { ...request, newChat: { projectId: "p", folder: "/f" } };
 		expect(runsLocalOnly(deps(store({}), false), brandNew)).toBe(false);
 		expect(
-			runsLocalOnly(deps(store({ chat: idle, localOnly: true }), false), request),
+			runsLocalOnly(
+				deps(store({ chat: idle, localOnly: true }), false),
+				request,
+			),
 		).toBe(false);
 	});
 
@@ -136,12 +140,18 @@ describe("which sends run local-only (no server record, no server call)", () => 
 				newChat: { projectId: "p", folder: "/f" },
 			}),
 		).toBe(true);
-		expect(runsLocalOnly(deps(store({ chat: idle, imported: true })), request)).toBe(
-			true,
-		);
+		expect(
+			runsLocalOnly(deps(store({ chat: idle, imported: true })), request),
+		).toBe(true);
 		expect(
 			runsLocalOnly(
-				deps(store({ chat: idle, lastTurn: { state: "completed" }, localOnly: true })),
+				deps(
+					store({
+						chat: idle,
+						lastTurn: { state: "completed" },
+						localOnly: true,
+					}),
+				),
 				request,
 			),
 		).toBe(true);
@@ -158,16 +168,22 @@ describe("which sends run local-only (no server record, no server call)", () => 
 		).toBe(false);
 		// An existing chat is not new just because the send names a placement.
 		expect(
-			runsLocalOnly(deps(store({ chat: idle, lastTurn: { state: "completed" } })), {
-				...request,
-				newChat: { projectId: "p", folder: "/f" },
-			}),
+			runsLocalOnly(
+				deps(store({ chat: idle, lastTurn: { state: "completed" } })),
+				{
+					...request,
+					newChat: { projectId: "p", folder: "/f" },
+				},
+			),
 		).toBe(false);
 	});
 
 	it("runs Claude Code too, and continues after a failed turn or another model, because no server can", () => {
 		const idle = { incomplete: false, state: "idle" };
-		const claude = { ...request, modelId: localRouteId("claude-code", "sonnet") };
+		const claude = {
+			...request,
+			modelId: localRouteId("claude-code", "sonnet"),
+		};
 		const only = deps(
 			store({ chat: idle, lastTurn: { state: "failed" }, localOnly: true }),
 		);
@@ -181,6 +197,19 @@ describe("which sends run local-only (no server record, no server call)", () => 
 		);
 		expect(localSendDeclined(without, claude)).toBe("claude-code");
 		expect(localSendDeclined(without, request)).toBe("no-local-copy");
+	});
+
+	it("a chat whose last turn failed is not mid-turn: the store marks the chat failed, and the next send still starts", () => {
+		// What the store really holds after a failed turn (endTurn sets the chat to "failed").
+		const failed = { incomplete: false, state: "failed" };
+		const only = deps(
+			store({ chat: failed, lastTurn: { state: "failed" }, localOnly: true }),
+		);
+		expect(localSendDeclined(only, request)).toBeNull();
+		expect(chatSettled("failed")).toBe(true);
+		expect(chatSettled("idle")).toBe(true);
+		expect(chatSettled("running")).toBe(false);
+		expect(chatSettled("interrupted")).toBe(false);
 	});
 
 	it("still declines a copy that is not whole or a chat that is mid-turn", () => {
