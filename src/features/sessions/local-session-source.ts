@@ -289,8 +289,21 @@ export function createLocalSessionSource(options: {
 		return result;
 	}
 
+	/**
+	 * The model a chat this computer holds was last set to (a send, or a pick in
+	 * its composer). The chat's view names it from then on, so opening the chat
+	 * again shows its own model, never the last model of another chat.
+	 */
+	async function noteChatModel(chatId: string, modelId: string) {
+		if (!modelId || !(await chats()).has(chatId)) return;
+		await bridge
+			.rememberView({ chatId, fields: { listedModelId: modelId } })
+			.catch(() => undefined);
+	}
+
 	return {
 		noteLocalTurn,
+		noteChatModel,
 		/** The page sent this message through the server: read from the server until the local copy has it. */
 		noteServerSend(chatId: string, messageId: string) {
 			serverSends.set(chatId, messageId);
@@ -424,6 +437,8 @@ export function createLocalSessionSource(options: {
 				return { declined: "not-a-local-route" };
 			if (!input.newChat && !(await reads(input.chatId)))
 				return { declined: await whyNotRead(input.chatId) };
+			// Before the send: the view read after it already names this model.
+			await noteChatModel(input.chatId, input.modelId);
 			try {
 				const answer = await bridge.send({
 					chatId: input.chatId,
