@@ -269,6 +269,12 @@ export type ChatMeta = {
 		 * `missing`: the original could not be read (moved or deleted).
 		 */
 		readonly history?: "pending" | "missing";
+		/**
+		 * A second chat of the same session, made when the person asked ("Import
+		 * as new chat"): its id is its own, and it never stands for the session
+		 * when the sync decides what is new or removed.
+		 */
+		readonly copy?: true;
 	};
 	/**
 	 * A turn ran this chat on this computer alone (local-only chats): the server
@@ -312,6 +318,13 @@ export function localY2ChatId(projectId: string): string {
 	const hex = createHash("sha256").update(`y2|${projectId}`).digest("hex");
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
+
+/** Where an imported chat stands for the sync: its history, the original's time as of the last copy, and whether nothing was said to it here. */
+export type ImportSyncInfo = {
+	state: "pending" | "missing" | "ready";
+	originalUpdatedAt: number;
+	untouched: boolean;
+};
 
 export type ChatInfo = {
 	readonly id: string;
@@ -1108,26 +1121,9 @@ export class ChatStore {
 	 * here: no turn of its own, no model route, no project the server lists it
 	 * under). A chat that is not an import, or not here, is left out.
 	 */
-	importSyncInfo(ids: readonly string[]): Record<
-		string,
-		{
-			state: "pending" | "missing" | "ready";
-			originalUpdatedAt: number;
-			untouched: boolean;
-		}
-	> {
-		const found: Record<
-			string,
-			{
-				state: "pending" | "missing" | "ready";
-				originalUpdatedAt: number;
-				untouched: boolean;
-			}
-		> = {};
+	importSyncInfo(ids: readonly string[]): Record<string, ImportSyncInfo> {
+		const found: Record<string, ImportSyncInfo> = {};
 		const row = this.prepare("select meta from chat where id=?");
-		const own = this.prepare(
-			"select count(*) n from turn where chat_id=? and owner_epoch<>'import'",
-		);
 		for (const id of ids) {
 			const saved = row.get(id) as { meta: Uint8Array | null } | undefined;
 			if (!saved?.meta) continue;
@@ -1135,14 +1131,130 @@ export class ChatStore {
 				this.sealer.open(saved.meta, `chat-meta|${id}`),
 			) as ChatMeta;
 			if (!meta.bulkImport) continue;
-			const turns = Number((own.get(id) as { n: number }).n);
-			found[id] = {
-				state: meta.bulkImport.history ?? "ready",
-				originalUpdatedAt: meta.bulkImport.originalUpdatedAt,
-				untouched: turns === 0 && !meta.route && !meta.projectId,
+			found[id] = this.syncInfoOf(id, meta);
+		}
+		return found;
+	}
+
+	private syncInfoOf(id: string, meta: ChatMeta): ImportSyncInfo {
+		const turns = Number(
+			(
+				this.prepare(
+					"select count(*) n from turn where chat_id=? and owner_epoch<>'import'",
+				).get(id) as { n: number }
+			).n,
+		);
+		return {
+			state: meta.bulkImport?.history ?? "ready",
+			originalUpdatedAt: meta.bulkImport?.originalUpdatedAt ?? 0,
+			untouched: turns === 0 && !meta.route && !meta.projectId,
+		};
+	}
+
+	/**
+	 * The newest second chat of each session that has one ("Import as new
+	 * chat"), by session key, as the sync sees a chat. A hidden one is left
+	 * out: the person put it away, so it neither follows the original nor
+	 * stands for the session's newest copy. Reads every chat's small record
+	 * (the sidebar's list does the same).
+	 */
+	importCopies(): Record<string, ImportSyncInfo & { chatId: string }> {
+		const found: Record<string, ImportSyncInfo & { chatId: string }> = {};
+		const rows = this.prepare(
+			"select id, meta from chat where meta is not null order by created_at, id",
+		).all() as { id: string; meta: Uint8Array }[];
+		for (const row of rows) {
+			const meta = JSON.parse(
+				this.sealer.open(row.meta, `chat-meta|${row.id}`),
+			) as ChatMeta;
+			if (!meta.bulkImport?.copy || meta.hiddenAt) continue;
+			const held = found[meta.bulkImport.key];
+			// Of two as new as each other, the one made later.
+			if (held && held.originalUpdatedAt > meta.bulkImport.originalUpdatedAt)
+				continue;
+			found[meta.bulkImport.key] = {
+				chatId: row.id,
+				...this.syncInfoOf(row.id, meta),
 			};
 		}
 		return found;
+	}
+
+	/**
+	 * "Import as new chat": a second chat of a session whose own chat was
+	 * continued here, holding the original's whole history as it is now. Its
+	 * id is its own, so the session's own chat (and any earlier second chat)
+	 * is not read, written or moved. One transaction: the chat is whole or not
+	 * there. `exists`: a chat with this id is here already, and nothing is written.
+	 */
+	importCopy(input: {
+		readonly chatId: string;
+		readonly sessionKey: string;
+		readonly turnId: string;
+		readonly items: readonly SessionItem[];
+		readonly messages: readonly unknown[];
+		readonly title: string | null;
+		readonly source: string;
+		readonly folder: string;
+		readonly model?: string;
+		readonly originalUpdatedAt: number;
+	}): "written" | "exists" {
+		return this.write("import-copy", true, () => {
+			if (this.existingChats([input.chatId]).size > 0) return "exists";
+			this.writeImportedHistory(input);
+			this.mergeMeta(input.chatId, {
+				importedFrom: input.source,
+				...(input.folder ? { folder: input.folder } : {}),
+				bulkImport: {
+					key: input.sessionKey,
+					originalUpdatedAt: input.originalUpdatedAt,
+					copy: true,
+				},
+				...(input.model ? { model: input.model } : {}),
+			});
+			this.forgetCaches(input.chatId);
+			return "written";
+		});
+	}
+
+	/** A session's history as the chat's whole content: its items and messages, one finished import turn, idle, and the title unless the person named the chat. */
+	private writeImportedHistory(input: {
+		readonly chatId: string;
+		readonly turnId: string;
+		readonly items: readonly SessionItem[];
+		readonly messages: readonly unknown[];
+		readonly title: string | null;
+	}) {
+		this.apply(input.chatId, input.turnId, {
+			fromId: input.items[0]?.id ?? IMPORT_HEADER_ID,
+			items: input.items,
+			messages: input.messages,
+			messagesFrom: 0,
+		});
+		this.prepare("delete from turn where chat_id=?").run(input.chatId);
+		this.prepare(
+			`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, ended_at)
+			 values(?,?,?,?,?,?,?)`,
+		).run(
+			input.turnId,
+			input.chatId,
+			"completed",
+			input.items[0]?.id ?? null,
+			"import",
+			this.now(),
+			this.now(),
+		);
+		this.prepare("update chat set state='idle', from_start=1 where id=?").run(
+			input.chatId,
+		);
+		if (input.title && !this.metaOf(input.chatId)?.userTitle)
+			this.prepare("update chat set title=? where id=?").run(
+				this.sealer.seal(
+					sessionTitleFromText(input.title),
+					`chat-title|${input.chatId}`,
+				),
+				input.chatId,
+			);
 	}
 
 	/**
@@ -1168,36 +1280,7 @@ export class ChatStore {
 			if (!info.untouched) return "continued";
 			if (info.state !== "ready") return "unchanged";
 			if (input.originalUpdatedAt <= info.originalUpdatedAt) return "unchanged";
-			this.apply(input.chatId, input.turnId, {
-				fromId: input.items[0]?.id ?? IMPORT_HEADER_ID,
-				items: input.items,
-				messages: input.messages,
-				messagesFrom: 0,
-			});
-			this.prepare("delete from turn where chat_id=?").run(input.chatId);
-			this.prepare(
-				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, ended_at)
-				 values(?,?,?,?,?,?,?)`,
-			).run(
-				input.turnId,
-				input.chatId,
-				"completed",
-				input.items[0]?.id ?? null,
-				"import",
-				this.now(),
-				this.now(),
-			);
-			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
-				input.chatId,
-			);
-			if (input.title && !this.metaOf(input.chatId)?.userTitle)
-				this.prepare("update chat set title=? where id=?").run(
-					this.sealer.seal(
-						sessionTitleFromText(input.title),
-						`chat-title|${input.chatId}`,
-					),
-					input.chatId,
-				);
+			this.writeImportedHistory(input);
 			const current = this.metaOf(input.chatId);
 			if (current?.bulkImport)
 				this.mergeMeta(input.chatId, {
@@ -1231,36 +1314,7 @@ export class ChatStore {
 			const state = this.importStates([input.chatId])[input.chatId];
 			if (state === undefined) return "absent";
 			if (state === "ready") return "exists";
-			this.apply(input.chatId, input.turnId, {
-				fromId: input.items[0]?.id ?? IMPORT_HEADER_ID,
-				items: input.items,
-				messages: input.messages,
-				messagesFrom: 0,
-			});
-			this.prepare("delete from turn where chat_id=?").run(input.chatId);
-			this.prepare(
-				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, ended_at)
-				 values(?,?,?,?,?,?,?)`,
-			).run(
-				input.turnId,
-				input.chatId,
-				"completed",
-				input.items[0]?.id ?? null,
-				"import",
-				this.now(),
-				this.now(),
-			);
-			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
-				input.chatId,
-			);
-			if (input.title && !this.metaOf(input.chatId)?.userTitle)
-				this.prepare("update chat set title=? where id=?").run(
-					this.sealer.seal(
-						sessionTitleFromText(input.title),
-						`chat-title|${input.chatId}`,
-					),
-					input.chatId,
-				);
+			this.writeImportedHistory(input);
 			const current = this.metaOf(input.chatId);
 			if (current?.bulkImport) {
 				const { history: _pending, ...rest } = current.bulkImport;

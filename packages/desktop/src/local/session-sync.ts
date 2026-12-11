@@ -14,6 +14,7 @@
 import type { AgentSessionsAnswer } from "../../../../src/domain/agent-sessions-view.ts";
 import type { SessionSyncStatus } from "../../../../src/domain/session-sync-view.ts";
 import type { SyncRunResult } from "./agent-session-import.ts";
+import type { SessionCopy } from "./session-copies-core.ts";
 import {
 	type CheckTrigger,
 	diffIndex,
@@ -37,9 +38,16 @@ export type SessionSyncDeps = {
 	readonly syncInfo: (
 		chatIds: readonly string[],
 	) => Promise<Map<string, SyncChatInfo>>;
+	/** The newest second chat of each session ("Import as new chat"), by session key. Absent: there are none. */
+	readonly copies?: () => Promise<ReadonlyMap<string, SessionCopy>>;
 	readonly run: (scope: {
 		readonly add: readonly string[];
 		readonly refresh: readonly string[];
+		/** Untouched second chats whose original grew (left out when there are none). */
+		readonly refreshCopies?: readonly {
+			readonly session: string;
+			readonly chatId: string;
+		}[];
 	}) => Promise<SyncRunResult>;
 	readonly now: () => number;
 	/** Local storage is on, the battery and heat state of the computer. */
@@ -115,10 +123,12 @@ export function createSessionSync(deps: SessionSyncDeps): SessionSync {
 		const info = await deps.syncInfo(
 			answer.sessions.map((session) => deps.chatIdOf(session.id)),
 		);
+		const copies = await deps.copies?.();
 		const plan = planSync({
 			sessions: answer.sessions,
 			chatIdOf: deps.chatIdOf,
 			info,
+			...(copies ? { copies } : {}),
 			seen: new Set(state.seen),
 			tombstones: new Set(state.tombstones),
 			autoImported: state.autoImported,
@@ -130,8 +140,14 @@ export function createSessionSync(deps: SessionSyncDeps): SessionSync {
 		};
 		removedKeys = new Set(state.tombstones);
 		const result =
-			plan.add.length + plan.refresh.length > 0
-				? await deps.run({ add: plan.add, refresh: plan.refresh })
+			plan.add.length + plan.refresh.length + plan.refreshCopies.length > 0
+				? await deps.run({
+						add: plan.add,
+						refresh: plan.refresh,
+						...(plan.refreshCopies.length > 0
+							? { refreshCopies: plan.refreshCopies }
+							: {}),
+					})
 				: { added: 0, refreshed: 0, skipped: 0 };
 		// What was brought in is remembered as seen, so removing it later sticks.
 		const nowSeen = new Set(state.seen);

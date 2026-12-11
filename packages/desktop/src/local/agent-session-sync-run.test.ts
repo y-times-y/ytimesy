@@ -145,6 +145,24 @@ describe("the automatic sync's pass", () => {
 		expect(t.stubbed).toEqual([]);
 		expect(result.refreshed).toBe(1);
 	});
+	it("refreshes a session's second chat from the same original, by its own chat id", async () => {
+		const t = setup({
+			count: 3,
+			ready: [0, 1, 2],
+			grown: new Map([[1, 2_000_000]]),
+		});
+		const result = await t.importer.sync({
+			add: [],
+			refresh: [],
+			refreshCopies: [{ session: key(1), chatId: "second-chat" }],
+		});
+		expect(t.refreshed).toEqual([
+			{ chatId: "second-chat", originalUpdatedAt: 2_000_000 },
+		]);
+		expect(t.reads).toEqual([1]);
+		expect(t.stubbed).toEqual([]);
+		expect(result.refreshed).toBe(1);
+	});
 	it("counts a chat the person continued as untouched, not refreshed", async () => {
 		const t = setup({ count: 2, ready: [0, 1], refreshAnswer: "continued" });
 		const result = await t.importer.sync({ add: [], refresh: [key(0)] });

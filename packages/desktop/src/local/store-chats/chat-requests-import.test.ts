@@ -29,3 +29,36 @@ describe("a send that continues a coding agent's session", () => {
 		expect(parseChatsRequest(send)).not.toHaveProperty("imported");
 	});
 });
+
+describe("a second chat from the same session", () => {
+	const copy = {
+		op: "import-copy",
+		chatId: CHAT,
+		sessionKey: "a".repeat(24),
+		turnId: TURN,
+		items: [{ kind: "notice", id: "i0", message: "Imported" }],
+		messages: [{ role: "user", content: "hi" }],
+		title: "T",
+		source: "Claude Code",
+		folder: "/work/app",
+		originalUpdatedAt: 2000,
+	};
+	it("takes the session, its history and the original's time", () => {
+		expect(parseChatsRequest(copy)).toEqual(copy);
+		expect(parseChatsRequest({ ...copy, title: 4 })).toMatchObject({
+			title: null,
+		});
+	});
+	it("refuses one without a chat id, a session, a history or a time", () => {
+		expect(parseChatsRequest({ ...copy, chatId: "" })).toBeNull();
+		expect(parseChatsRequest({ ...copy, sessionKey: 4 })).toBeNull();
+		expect(parseChatsRequest({ ...copy, items: "x" })).toBeNull();
+		expect(parseChatsRequest({ ...copy, originalUpdatedAt: "x" })).toBeNull();
+		expect(parseChatsRequest({ ...copy, source: 1 })).toBeNull();
+	});
+	it("lists the second chats with no input", () => {
+		expect(parseChatsRequest({ op: "import-copies" })).toEqual({
+			op: "import-copies",
+		});
+	});
+});

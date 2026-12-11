@@ -122,6 +122,11 @@ export type SessionImporter = {
 	sync(scope: {
 		readonly add: readonly string[];
 		readonly refresh: readonly string[];
+		/** Second chats of a session (their own chat ids), read again from the same original. */
+		readonly refreshCopies?: readonly {
+			readonly session: string;
+			readonly chatId: string;
+		}[];
 	}): Promise<SyncRunResult>;
 	/** Stops after the sessions being read; what is listed and filled stays. */
 	cancel(): Promise<SessionImportStatus>;
@@ -152,6 +157,8 @@ export type SyncRunResult = {
 type Scope = {
 	readonly add: ReadonlySet<string>;
 	readonly refresh: ReadonlySet<string>;
+	/** Second chats to read again: the chat, and the session's own chat id (how the list is keyed). */
+	readonly copies: readonly { readonly chatId: string; readonly of: string }[];
 };
 type Run = {
 	promise: Promise<void>;
@@ -264,8 +271,7 @@ export function createSessionImporter(
 	}
 
 	let refreshed = 0;
-	async function refreshOne(chatId: string) {
-		const entry = known.get(chatId);
+	async function refreshOne(chatId: string, entry = known.get(chatId)) {
 		if (!entry || !deps.refreshHistory) return;
 		try {
 			const ref = deps.ref(entry.session.id);
@@ -348,6 +354,12 @@ export function createSessionImporter(
 			}
 		};
 		await Promise.all(Array.from({ length: concurrency }, refresher));
+		// Step four (the sync only): second chats of a session, from the same original.
+		for (const copy of scope?.copies ?? []) {
+			if (self.cancelled) return;
+			await refreshOne(copy.chatId, known.get(copy.of));
+			await deps.yieldNow();
+		}
 	}
 
 	async function start() {
@@ -390,12 +402,20 @@ export function createSessionImporter(
 	async function sync(scope: {
 		readonly add: readonly string[];
 		readonly refresh: readonly string[];
+		readonly refreshCopies?: readonly {
+			readonly session: string;
+			readonly chatId: string;
+		}[];
 	}): Promise<SyncRunResult> {
 		while (run) await run.promise;
 		const { byChat } = await load();
 		const inScope: Scope = {
 			add: new Set(scope.add.map(importedChatId)),
 			refresh: new Set(scope.refresh.map(importedChatId)),
+			copies: (scope.refreshCopies ?? []).map((copy) => ({
+				chatId: copy.chatId,
+				of: importedChatId(copy.session),
+			})),
 		};
 		const toList = [...byChat.entries()].filter(
 			([chatId, entry]) => !entry.state && inScope.add.has(chatId),

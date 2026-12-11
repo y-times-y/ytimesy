@@ -109,6 +109,21 @@ export type ChatsRequest =
 			/** The automatic sync: an untouched chat read again from its grown original. */
 			readonly op: "import-refresh";
 	  } & BulkImportHistory & { readonly originalUpdatedAt: number })
+	| ({
+			/**
+			 * "Import as new chat" (from the app's own handler, never the page): a
+			 * second chat of a session whose own chat was continued here.
+			 */
+			readonly op: "import-copy";
+			readonly sessionKey: string;
+			readonly source: string;
+			readonly folder: string;
+			readonly originalUpdatedAt: number;
+	  } & BulkImportHistory)
+	| {
+			/** The newest second chat of each session that has one, by session key. */
+			readonly op: "import-copies";
+	  }
 	| {
 			/**
 			 * The chat's messages waiting on this computer behind a running turn.
@@ -422,6 +437,37 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				? { op: "import-sync-info", ids }
 				: null;
 		}
+		case "import-copies":
+			return { op: "import-copies" };
+		case "import-copy": {
+			const chatId = id(raw.chatId, 64);
+			const turnId = id(raw.turnId, 64);
+			const sessionKey = id(raw.sessionKey, 64);
+			if (
+				!chatId ||
+				!turnId ||
+				!sessionKey ||
+				!Array.isArray(raw.items) ||
+				!Array.isArray(raw.messages) ||
+				typeof raw.source !== "string" ||
+				typeof raw.folder !== "string" ||
+				typeof raw.originalUpdatedAt !== "number"
+			)
+				return null;
+			return {
+				op: "import-copy",
+				chatId,
+				sessionKey,
+				turnId,
+				items: raw.items as SessionItem[],
+				messages: raw.messages,
+				title: typeof raw.title === "string" ? raw.title : null,
+				...modelField(raw.model),
+				source: raw.source,
+				folder: raw.folder,
+				originalUpdatedAt: raw.originalUpdatedAt,
+			};
+		}
 		case "import-refresh": {
 			const chatId = id(raw.chatId, 64);
 			const turnId = id(raw.turnId, 64);
@@ -680,6 +726,12 @@ export function answerChatsRequest(
 				const { op: _op, ...input } = request;
 				return store.refreshImport(input);
 			}
+			case "import-copy": {
+				const { op: _op, ...input } = request;
+				return store.importCopy(input);
+			}
+			case "import-copies":
+				return store.importCopies();
 			default:
 				// Not a store read (a send is the runner's, not the store's).
 				return OFF;
