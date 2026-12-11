@@ -22,7 +22,7 @@ concurrency:
   group: cli-release
   cancel-in-progress: false
 jobs:
-  check:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -54,9 +54,9 @@ jobs:
           name: ytimesy-cli
           path: ytimesy-cli.tgz
           if-no-files-found: error
-  # Publishes the exact tarball the check job tested, after an approval.
+  # Publishes the exact tarball the verify job tested, after an approval.
   publish:
-    needs: check
+    needs: verify
     runs-on: ubuntu-latest
     environment: npm
     timeout-minutes: 10
