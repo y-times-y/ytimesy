@@ -224,7 +224,6 @@ export const MODEL_TIERS: Readonly<Record<ModelTier, readonly string[]>> = {
 		"google/gemini-4-argon",
 		"openai/gpt-6.3-astra",
 		"openai/gpt-6.2-astra",
-		"openai/gpt-6-astra",
 		"x-ai/grok-4.7",
 	],
 	balanced: [
