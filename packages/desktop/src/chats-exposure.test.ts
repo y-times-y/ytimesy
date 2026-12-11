@@ -60,7 +60,8 @@ it("answers the reads only through handle(), which checks the sender, and only w
 	// The runner is reachable for the page's reads only through the gate, which
 	// the main process computes from its own server query and store state.
 	expect(host).toMatch(
-		/createChatsCall\(\(\) => \(chatsGate\(\)\.active \? worker : null\)\)/,
+		// (A second argument, the stalled-send report, may follow the gate.)
+		/createChatsCall\(\(\) => \(chatsGate\(\)\.active \? worker : null\)[,)]/,
 	);
 	// The state the page reads is answered through handle() too, and the
 	// channel carries no argument the page could use to claim anything.
