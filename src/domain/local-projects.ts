@@ -58,3 +58,26 @@ export async function openLocalProject(
 		})
 		.catch(() => null);
 }
+
+/**
+ * This computer's projects, each with its Super agent. A project made by a
+ * chat's first message (a continued session) used to come without one and the
+ * page has no switch for it, so one that has none is given it here, once.
+ */
+export async function projectsWithSuperAgents(
+	chats:
+		| Pick<LocalChatsReadBridge, "projects" | "setProjectY2">
+		| null
+		| undefined,
+): Promise<readonly LocalProjectEntry[]> {
+	const read = async () => (await chats?.projects?.())?.projects ?? [];
+	const listed = await read();
+	const without = listed.filter((project) => !project.y2);
+	if (!without.length || !chats?.setProjectY2) return listed;
+	const switched = await Promise.all(
+		without.map((project) =>
+			chats.setProjectY2?.({ id: project.id, on: true }).catch(() => false),
+		),
+	);
+	return switched.some(Boolean) ? read() : listed;
+}

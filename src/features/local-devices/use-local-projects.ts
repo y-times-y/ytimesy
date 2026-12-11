@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { LocalProjectEntry } from "#/domain/local-chat-reads";
 import { useLocalOnlyActive } from "#/domain/local-first-active";
+import { projectsWithSuperAgents } from "#/domain/local-projects";
 
 export const LOCAL_PROJECTS_KEY = ["local-projects"] as const;
 
@@ -16,8 +17,7 @@ export function useLocalProjects(): readonly LocalProjectEntry[] {
 	const localOnly = useLocalOnlyActive();
 	const query = useQuery({
 		queryKey: LOCAL_PROJECTS_KEY,
-		queryFn: async () =>
-			(await desktopBridge()?.chats?.projects?.())?.projects ?? NONE,
+		queryFn: async () => projectsWithSuperAgents(desktopBridge()?.chats),
 		enabled: localOnly,
 		// The page changes this list itself (it invalidates the key); nothing else does.
 		staleTime: Number.POSITIVE_INFINITY,

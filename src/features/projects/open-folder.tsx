@@ -39,10 +39,8 @@ export function useEnsureFolderProject() {
 	return async (folder: string): Promise<string> => {
 		// Local-only mode: the folder's project is the app's own; the server hears of nothing.
 		if (localOnlyActive()) {
-			// A chat's first message makes it: the chat is the new entry, not a Super agent too.
-			const entry = await openLocalProject(desktopBridge()?.chats, folder, {
-				y2: false,
-			});
+			// A chat's first message makes it, with its Super agent like any project.
+			const entry = await openLocalProject(desktopBridge()?.chats, folder);
 			if (!entry) throw new Error("The app could not open this folder.");
 			await queryClient.invalidateQueries({ queryKey: LOCAL_PROJECTS_KEY });
 			return entry.id;

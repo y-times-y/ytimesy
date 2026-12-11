@@ -448,8 +448,7 @@ const runner = startDeviceRunner({
 														folders: () => [...folders],
 														folderId: (folder) => local.store.folderId(folder),
 														projectIdOf: (folder) =>
-															local.store.addLocalProject(folder, { y2: false })
-																.id,
+															local.store.addLocalProject(folder).id,
 														holds: (chatId, messageId) =>
 															local.store.positionOfItem(chatId, messageId) !==
 																null ||
