@@ -58,7 +58,10 @@ How each field is kept content-free:
 
 - **errorClass**: the error's class name only, and only if it is `Error`,
   `NonError`, or a name ending in `Error` or `Exception`. A message, a key or a
-  sentence put in `name` becomes `Error`.
+  sentence put in `name` becomes `Error`. A local turn that finds no login on
+  the computer reports `<Provider>LoginMissingError` (the app did not list that
+  login as connected) or `<Provider>LoginLostError` (the app listed it as
+  connected, yet the runner held none): the provider and that one fact, no text.
 - **frames**: only our own code. The home folder becomes `~` and any frame that
   is not inside our bundle (an absolute path with no `app.asar`, `/dist/`,
   `/src/` or `/assets/` marker, `node_modules`, Node internals, other origins)
