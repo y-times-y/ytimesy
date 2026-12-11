@@ -309,7 +309,6 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 				cacheWrite: 25,
 			},
 		},
-		fallback: { tier: "frontier", order: 90 },
 		planSlug: "gpt-6-astra",
 	},
 	{

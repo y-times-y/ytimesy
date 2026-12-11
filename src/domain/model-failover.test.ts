@@ -242,7 +242,7 @@ const openAiKey: FailoverConnection = {
 	revision: "oa-rev",
 	models: [
 		{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol" },
-		{ id: "gpt-6-astra", label: "GPT-6 Astra" },
+		{ id: "gpt-6.2-astra", label: "GPT-6.2 Astra" },
 	],
 };
 const anthropicKey: FailoverConnection = {
@@ -354,7 +354,7 @@ describe("candidate order", () => {
 			["OpenRouter", "GPT-6.1 Sol", true],
 			["Company gateway", "openai/gpt-6.1-sol", true],
 			// Same maker first, then the tier's order.
-			["OpenAI", "GPT-6 Astra", false],
+			["OpenAI", "GPT-6.2 Astra", false],
 			["Anthropic", "Claude Opus 5.5", false],
 			["OpenRouter", "Claude Opus 5.5", false],
 		]);
@@ -416,7 +416,7 @@ describe("candidate order", () => {
 			tried,
 			allowCustom: false,
 		});
-		expect(first.modelLabel).toBe("GPT-6 Astra");
+		expect(first.modelLabel).toBe("GPT-6.2 Astra");
 	});
 
 	it("still maps the chosen model when its own catalog is down", () => {

@@ -31,7 +31,7 @@ it("retains the latest three generations and all their variants", () => {
 		"openai/gpt-6-luna-pro",
 		"openai/gpt-6-luna",
 		"openai/gpt-6.1-sol",
-		"openai/gpt-6-astra",
+		"openai/gpt-6-sol",
 		"openai/gpt-5.6-sol",
 		"openai/gpt-5.5",
 	];
@@ -47,14 +47,14 @@ it("never lists retired models and does not let them use up a generation", () =>
 		"openai/gpt-5-mini",
 		"anthropic/claude-fable-5.1",
 		"anthropic/claude-fable-5.2",
-		"openai/gpt-6-astra",
+		"openai/gpt-6-sol",
 	];
 	expect(
 		recentModelGenerations(ids.map((id) => ({ id }))).map((m) => m.id),
 	).toEqual([
 		"openai/gpt-6.1-sol",
 		"anthropic/claude-fable-5.2",
-		"openai/gpt-6-astra",
+		"openai/gpt-6-sol",
 	]);
 	expect(
 		visibleModelChoices(
