@@ -214,6 +214,26 @@ describe("sending to a computer's chat", () => {
 		});
 	});
 
+	it("a message with files is refused with a plain line and nothing is sent (files do not travel to a computer; they were dropped silently)", async () => {
+		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
+		await w.source.session({ sessionId: CHAT });
+		const sent = w.source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text: "read the attached notes",
+			modelId: ROUTE,
+			messageId: "msg-0001",
+			attachments: [
+				{ kind: "file", name: "notes.txt", mime: "text/plain", data: "aGk=" },
+			] as never,
+		});
+		expect(await sent).toEqual({
+			refused:
+				"Files and images can't be sent to a chat on your computer from the browser yet. Text only.",
+		});
+		expect(w.sent).toEqual([]);
+	});
+
 	it("is busy while a sent message waits or the computer's turn runs, and idle (no polling) otherwise", async () => {
 		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
 		expect(w.live.busy(CHAT)).toBe(false);
