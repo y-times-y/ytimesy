@@ -80,3 +80,23 @@ export function composerFallbackModel(input: {
 		input.remembered
 	);
 }
+
+/**
+ * Whether the composer's chat id just appeared for the chat its draft became,
+ * so the draft's choice (a pick, the model of the first send) is that chat's.
+ * A new chat started from the sidebar is picked and sent while it has no id;
+ * its id comes after. Opening another chat from a draft is not that: a chat
+ * with messages that the draft did not send, or one whose read is landing.
+ */
+export function draftBecomesChat(input: {
+	readonly previousChatId: string | null;
+	readonly chatId: string | null;
+	readonly hasDraftChoice: boolean;
+	readonly draftSent: boolean;
+	readonly chatEmpty: boolean;
+	readonly opening: boolean;
+}): boolean {
+	if (input.previousChatId !== null || input.chatId === null) return false;
+	if (!input.hasDraftChoice) return false;
+	return input.draftSent || (input.chatEmpty && !input.opening);
+}

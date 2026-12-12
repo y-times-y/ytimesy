@@ -436,6 +436,42 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
 	});
 
+	it("a new chat's first send records its model once the store holds the chat (it held nothing before the send)", async () => {
+		const { source, bridge } = setup();
+		let made = false;
+		bridge.list.mockImplementation(async () => ({
+			available: true,
+			chats: made
+				? [
+						{
+							id: CHAT,
+							title: "t",
+							state: "running",
+							updatedAt: 1,
+							itemsRev: 1,
+							complete: true,
+						},
+					]
+				: [],
+		}));
+		bridge.send.mockImplementation(async () => {
+			made = true;
+			return { started: true as const } as never;
+		});
+		await source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text: "hi",
+			modelId: "local/anthropic/claude-opus-5-5",
+			messageId: "m1",
+			newChat: { folder: "/f" } as never,
+		});
+		expect(bridge.rememberView).toHaveBeenCalledWith({
+			chatId: CHAT,
+			fields: { listedModelId: "local/anthropic/claude-opus-5-5" },
+		});
+	});
+
 	it("records a model picked for a chat this computer holds, and nothing for a chat it does not hold", async () => {
 		const { source, bridge } = setup();
 		await source.noteChatModel(CHAT, "local/codex/gpt");
