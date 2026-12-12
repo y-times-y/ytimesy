@@ -197,4 +197,26 @@ describe("pasted text attachments", () => {
 			pastedTextContent("user", "session", attachment),
 		).rejects.toThrow();
 	});
+	it("names every file it could not restore and why, after trying them all", async () => {
+		const good = Buffer.from("fine");
+		const ids = [crypto.randomUUID(), crypto.randomUUID()];
+		const attachments = [
+			{ id: ids[0], name: "gone.png", mediaType: "image/png", size: 4 },
+			{ id: ids[1], name: "here.txt", mediaType: "text/plain", size: 4 },
+		];
+		stored.set(ids[1], good.toString("base64"));
+		const path = attachmentPath(attachments[1]);
+		written.push(path.slice(0, path.lastIndexOf("/")));
+		const error = await materializeMessageAttachments(
+			host,
+			WorkspaceId("vm"),
+			"user",
+			"session",
+			attachments,
+		).catch((caught) => caught as Error);
+		expect(String(error)).toContain(`gone.png (${ids[0]})`);
+		expect(String(error)).not.toContain("here.txt");
+		// The good file is still written.
+		expect(await readFile(path)).toEqual(good);
+	});
 });

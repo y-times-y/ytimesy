@@ -94,22 +94,35 @@ export async function materializeMessageAttachments(
 	if (listed.exitCode)
 		throw new Error("Could not prepare attached files in the workspace.");
 	const present = new Set(listed.stdout.split("\n").filter(Boolean));
+	// Every missing file is tried, so one bad file does not hide the others; the
+	// error names each failed file and why (the caller only logs it).
+	const failures: string[] = [];
 	for (const attachment of attachments) {
 		const path = attachmentPath(attachment);
 		if (present.has(path)) continue;
-		const base64 = await downloadMessageAttachment(
-			userId,
-			sessionId,
-			attachment.id,
-		);
-		const staged = `${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}.b64`;
-		await machines.writeTextFile(vm, staged, base64);
-		const written = await machines.exec(
-			vm,
-			`mkdir -p ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && base64 -d < ${quote(staged)} > ${quote(path)} && rm -f ${quote(staged)}`,
-			30_000,
-		);
-		if (written.exitCode)
-			throw new Error(`Could not write the attached file ${attachment.name}.`);
+		try {
+			const base64 = await downloadMessageAttachment(
+				userId,
+				sessionId,
+				attachment.id,
+			);
+			const staged = `${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}.b64`;
+			await machines.writeTextFile(vm, staged, base64);
+			const written = await machines.exec(
+				vm,
+				`mkdir -p ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && base64 -d < ${quote(staged)} > ${quote(path)} && rm -f ${quote(staged)}`,
+				30_000,
+			);
+			if (written.exitCode)
+				throw new Error(
+					`write exited ${written.exitCode}: ${written.stderr.trim().slice(0, 200)}`,
+				);
+		} catch (error) {
+			failures.push(
+				`${attachment.name} (${attachment.id}): ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
 	}
+	if (failures.length)
+		throw new Error(`Could not restore attached files: ${failures.join("; ")}`);
 }
