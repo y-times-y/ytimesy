@@ -107,9 +107,15 @@ export function listChats(
 	const homeOf = (info: ChatInfo) => {
 		const y2 = y2Of.get(info.id);
 		if (y2) return y2.id;
-		if (info.meta?.projectId) return info.meta.projectId;
-		if (!projectOfFolder.size || !info.meta?.folder) return undefined;
-		return projectOfFolder.get(folderKey(info.meta.folder));
+		const ofFolder =
+			projectOfFolder.size && info.meta?.folder
+				? projectOfFolder.get(folderKey(info.meta.folder))
+				: undefined;
+		// A chat that ran here alone belongs to its folder's project: the server
+		// holds no record of it, only maybe the empty draft row a page made under
+		// the project selected then (which `projectId` notes).
+		if (info.meta?.localOnly && ofFolder) return ofFolder;
+		return info.meta?.projectId ?? ofFolder;
 	};
 	// Helper chats are not threads: they are listed apart, for the agent panel.
 	const helperRecords = store.allHelpers();

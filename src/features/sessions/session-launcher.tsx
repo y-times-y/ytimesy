@@ -102,6 +102,8 @@ import {
 	whereItRunsView,
 	withLiveFolders,
 } from "#/domain/local-capabilities";
+import { localOnlyActive } from "#/domain/local-first-active";
+import { newChatFolderProject } from "#/domain/local-projects";
 import {
 	composerChatRanLocally,
 	composerModelPlaces,
@@ -1926,9 +1928,33 @@ export function SessionLauncher({
 					return;
 				}
 			}
+			// Local-only mode: a new chat here belongs to its folder's project (made
+			// now, with its Super agent), whatever project was selected; the server
+			// lists no chat that lives only on this computer.
+			const ownFolder = newChatFolderProject({
+				localOnly: localOnlyActive(),
+				here: target?.here === true,
+				place: localPlace,
+			});
+			let ownProjectId: string | undefined;
+			if (ownFolder) {
+				try {
+					ownProjectId = await ensureFolderProject(ownFolder);
+				} catch {
+					unsend(true);
+					setAttachmentError(
+						"Could not add this folder as a project. Try again.",
+					);
+					return;
+				}
+			}
 			return onSend(text, modelId, {
 				...(localPlace
-					? { localPlace }
+					? {
+							localPlace: ownProjectId
+								? { ...localPlace, projectId: ownProjectId }
+								: localPlace,
+						}
 					: sendPlace && folderProjectId
 						? { localPlace: { ...sendPlace, projectId: folderProjectId } }
 						: {}),
