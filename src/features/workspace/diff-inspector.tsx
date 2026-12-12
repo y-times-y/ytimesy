@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { Fragment, type ReactNode, useEffect, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { diffPreviewHunks } from "#/domain/diff-preview";
 import {
 	fileChangeDisplayPath,
@@ -12,6 +12,34 @@ import { fileChangeForPath } from "#/domain/workspace-file-tree";
 import { FileChangeCounts } from "../sessions/file-change-counts";
 import { DiffHunkPreview, type DiffLineComments } from "./diff-hunk-preview";
 import { PreviewModeSwitch, WorkspaceDiffPreview } from "./file-preview";
+
+/** Space left above a focused file when the panel scrolls to it. */
+const FOCUS_MARGIN_PX = 8;
+
+/**
+ * The panel's scrollTop that puts a file's header at its top: `target.top`
+ * and `panel.top` are where they are drawn now (getBoundingClientRect).
+ */
+export function focusedScrollTop(
+	panel: { top: number; scrollTop: number },
+	target: { top: number },
+	margin = FOCUS_MARGIN_PX,
+): number {
+	return Math.max(0, panel.scrollTop + target.top - panel.top - margin);
+}
+
+/** The nearest ancestor that scrolls vertically (the inspector's body). */
+function scrollingParent(element: HTMLElement): HTMLElement | null {
+	for (let node = element.parentElement; node; node = node.parentElement) {
+		const overflow = getComputedStyle(node).overflowY;
+		if (
+			(overflow === "auto" || overflow === "scroll") &&
+			node.scrollHeight > node.clientHeight
+		)
+			return node;
+	}
+	return null;
+}
 
 export function DiffInspector({
 	changes,
@@ -95,11 +123,26 @@ export function DiffFilePreview({
 	const [mode, setMode] = useState<"preview" | "code">("code");
 	const previewable =
 		renderedPreview && filePreviewKind(change.path) !== "code";
+	const element = useRef<HTMLDetailsElement>(null);
 	useEffect(() => {
-		if (selected) setOpen(true);
+		if (!selected) return;
+		setOpen(true);
+		// The focused file (an edit's, clicked in the chat) scrolls into view;
+		// its panel only, never the page around it.
+		const frame = requestAnimationFrame(() => {
+			const file = element.current;
+			const panel = file ? scrollingParent(file) : null;
+			if (!file || !panel) return;
+			panel.scrollTop = focusedScrollTop(
+				{ top: panel.getBoundingClientRect().top, scrollTop: panel.scrollTop },
+				file.getBoundingClientRect(),
+			);
+		});
+		return () => cancelAnimationFrame(frame);
 	}, [selected]);
 	return (
 		<details
+			ref={element}
 			className="diff-file"
 			data-selected={selected ? "true" : undefined}
 			open={open}

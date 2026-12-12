@@ -66,6 +66,10 @@ import {
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorView } from "#/domain/desktop-errors";
 import {
+	type FileClickOrigin,
+	panelForFileClick,
+} from "#/domain/edited-file-panel";
+import {
 	ENVIRONMENT_SETUP_PROMPT,
 	setupRequestKeeping,
 } from "#/domain/environment-setup";
@@ -3558,10 +3562,46 @@ export function WorkspaceHome({
 		return () => window.clearTimeout(timer);
 	}, [inspectorOpen, activeProjectId, activeSessionId]);
 
-	function openMentionedFile(path: string) {
-		setSelectedFilePath(path);
-		openInspector("files");
+	/**
+	 * A file named in the chat. An edit tool call's file opens its diff in
+	 * Changes while the chat's changes list it; anything else opens in Files.
+	 */
+	function openMentionedFile(path: string, from?: FileClickOrigin) {
+		const panel = panelForFileClick(path, from, fileChanges);
+		editFocus.current = panel.view === "diff" ? panel.path : undefined;
+		setSelectedFilePath(panel.path);
+		openInspector(panel.view);
 	}
+	// An edit opened in Changes from the chat's own list (the panel was
+	// closed, the workspace's diff unread): once the workspace's diff is read,
+	// a file it no longer lists (reverted, deleted) opens in Files instead.
+	const editFocus = useRef<string>(undefined);
+	useEffect(() => {
+		const path = editFocus.current;
+		if (!path) return;
+		if (!inspectorOpen || inspectorView !== "diff") {
+			editFocus.current = undefined;
+			return;
+		}
+		if (chatOnComputer || localFiles) {
+			if (localFiles && worktreeChanges.isFetching) return;
+		} else if (gitChanges.isFetching || !gitChanges.isFetched) return;
+		editFocus.current = undefined;
+		const panel = panelForFileClick(path, "edit", fileChanges);
+		if (panel.view === "files") {
+			setSelectedFilePath(panel.path);
+			setInspectorView("files");
+		}
+	}, [
+		inspectorOpen,
+		inspectorView,
+		chatOnComputer,
+		localFiles,
+		worktreeChanges.isFetching,
+		gitChanges.isFetching,
+		gitChanges.isFetched,
+		fileChanges,
+	]);
 
 	/** Opening another project leaves nothing of the previous project's chat on screen. */
 	function selectProject(projectId: string) {

@@ -45,6 +45,7 @@ it("describes tool calls as short sentences with the right icon", () => {
 		verb: "Edited",
 		target: "lsm_db.h",
 		code: true,
+		editPath: "src/a/lsm_db.h",
 		added: 2,
 		removed: 1,
 	});

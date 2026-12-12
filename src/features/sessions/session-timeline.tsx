@@ -58,6 +58,7 @@ import {
 import { commandActivityTitle } from "#/domain/command-activity-title";
 import { mcpServerLabel, mcpToolLabel } from "#/domain/connector-name";
 import { fileChangeTotals } from "#/domain/diff-preview";
+import type { OpenFile } from "#/domain/edited-file-panel";
 import { isSetupRequestMessage } from "#/domain/environment-setup";
 import {
 	fileChangeActivity,
@@ -272,7 +273,7 @@ export function SessionTimeline({
 	/** What the running turn waits on, when the server knows (turn-phase.ts). */
 	turnPhase?: TurnPhase;
 	fill?: boolean;
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 	/** Opens a canvas card's canvas in the right panel; cards have no Open without it. */
 	onOpenCanvas?: (focus: CanvasFocus) => void;
 	tasks?: readonly AgentTaskActivity[];
@@ -1159,7 +1160,7 @@ const TimelineRowView = memo(function TimelineRowView({
 	turnRunning: boolean;
 	isLastItem: boolean;
 	fileChanges: readonly FileChangeEntry[];
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 }) {
 	if (row.kind === "work") {
 		return (
@@ -1255,7 +1256,7 @@ function SessionItemView({
 	thoughtInProgress?: boolean;
 	turnRunning?: boolean;
 	fileChanges: readonly FileChangeEntry[];
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 }) {
 	const sender = useContext(SenderContext);
 	const live = activityTitleIsLive(item, turnRunning, thoughtInProgress);
@@ -1496,6 +1497,7 @@ function SessionItemView({
 										path={change.path}
 										name={activity.name}
 										change={change.change}
+										edit
 										onOpenFile={onOpenFile}
 									/>
 								) : (
@@ -1534,6 +1536,7 @@ function SessionItemView({
 								path={change.path}
 								name={fileBasename(change.path)}
 								change={change.change}
+								edit
 								onOpenFile={onOpenFile}
 							/>
 							<FileChangeCounts
@@ -1624,7 +1627,13 @@ function SessionItemView({
 								</span>
 							) : null}
 							{activity.target ? (
-								activity.code ? (
+								activity.editPath && onOpenFile ? (
+									<EditedFileTarget
+										path={activity.editPath}
+										name={activity.target}
+										onOpenFile={onOpenFile}
+									/>
+								) : activity.code ? (
 									<code className="session-tool-target">{activity.target}</code>
 								) : (
 									<span className="session-tool-target">{activity.target}</span>
@@ -1862,6 +1871,38 @@ function SessionItemView({
 	}
 }
 
+/**
+ * The file name on an edit tool call's card: opens that file's diff in
+ * Changes (Files when it has none). The rest of the card still opens the
+ * call's own detail.
+ */
+function EditedFileTarget({
+	path,
+	name,
+	onOpenFile,
+}: {
+	path: string;
+	name: string;
+	onOpenFile: OpenFile;
+}) {
+	return (
+		<button
+			type="button"
+			className="session-tool-target-open"
+			title={`Show changes to ${path}`}
+			data-path={path}
+			onClick={(event) => {
+				// Inside the card's summary: open the diff, not the card.
+				event.preventDefault();
+				event.stopPropagation();
+				onOpenFile(path, "edit");
+			}}
+		>
+			<code className="session-tool-target">{name}</code>
+		</button>
+	);
+}
+
 /** An agent's reply; while it streams, its text shows at a steady pace (useSmoothText). */
 function AgentReply({
 	id,
@@ -1874,7 +1915,7 @@ function AgentReply({
 	text: string;
 	streaming: boolean;
 	fileChanges: readonly FileChangeEntry[];
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 }) {
 	const shown = useSmoothText(text, streaming);
 	return (
@@ -2012,7 +2053,7 @@ const PlanMessage = memo(function PlanMessage({
 	onOpenFile,
 }: {
 	text: string;
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 }) {
 	return (
 		<div className="session-message" data-role="assistant" data-plan="true">
