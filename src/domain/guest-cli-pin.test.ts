@@ -24,3 +24,10 @@ it("installs exactly the pinned Codex CLI release", () => {
 		`curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release ${PINNED_CODEX_CLI_VERSION}`,
 	);
 });
+
+it("identifies as a Codex client new enough for GPT-6.3 Astra", () => {
+	// ChatGPT's plan catalog lists gpt-6.3-astra only for clients at 0.177.0 or
+	// newer (read live on 2026-12-11); an older pin hides it from the picker.
+	const [major, minor] = PINNED_CODEX_CLI_VERSION.split(".").map(Number);
+	expect(major === 0 && (minor ?? 0) >= 177).toBe(true);
+});

@@ -126,5 +126,5 @@ represented as a fully deployed production runtime.
 
 ## Pins
 
-- Codex CLI pin: `PINNED_CODEX_CLI_VERSION` is **0.169.0** (stable, released 2026-11-13; bumped 2026-11-17 from 0.167.1) in `src/domain/guest-cli-pin.ts`. It is the `client_version` of `codex/models` and the version native-Codex evaluations install. The bump is for GPT-6.2 Sol and GPT-6.2 Astra.
-- The live ChatGPT-plan model catalog for 0.169.0 was **not verified**: no credentials were available, so whether `gpt-6.2-sol` and `gpt-6.2-astra` appear in it is untested.
+- Codex CLI pin: `PINNED_CODEX_CLI_VERSION` is **0.177.3** (stable, released 2026-12-11; bumped 2026-12-11 from 0.169.0). It is the `client_version` of `codex/models` and the version native-Codex evaluations install. The bump is for GPT-6.3 Astra, which ChatGPT's plan catalog lists only for clients at 0.177.0 or newer.
+- The live ChatGPT-plan model catalog was read on 2026-12-11 with a real plan login: at 0.169.0 and 0.174.0 it lists gpt-6.2-sol and gpt-6.2-astra; at 0.177.1 and newer it also lists gpt-6.3-astra (minimal_client_version 0.177.0).
