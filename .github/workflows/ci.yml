@@ -3,8 +3,8 @@ name: CI
 # touches, types, the test suite, and the CLI packed and run as npm would ship
 # it. No secrets. Its `check` job is what every release waits for
 # (scripts/release-preflight.ts, docs/releases.md): keep the job's name.
-# The suite runs in parallel shards (`tests`); `check` joins their reports and
-# applies the ratchet, so a red shard still reaches one verdict.
+# The suite runs in 10 parallel shards (`tests`); `check` joins their reports
+# and applies the ratchet, so a red shard still reaches one verdict.
 on:
   pull_request:
   push:
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -33,9 +33,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Tests (shard ${{ matrix.shard }} of 6)
+      # The benchmark harness's two slow files run in their own job (below).
+      - name: Tests (shard ${{ matrix.shard }} of 10)
         run: |
-          pnpm exec vitest run --shard=${{ matrix.shard }}/6 --reporter=json --outputFile=vitest-${{ matrix.shard }}.json || true
+          pnpm exec vitest run --shard=${{ matrix.shard }}/10 --exclude tests/harbor-v2-trial.test.ts --exclude tests/evaluation-coordination.test.ts --reporter=json --outputFile=vitest-${{ matrix.shard }}.json || true
           test -s vitest-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4
         with:
@@ -43,6 +44,41 @@ jobs:
           path: vitest-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 3
+  # The benchmark harness's tests (evals/, benchmarks/): about 7 minutes of
+  # sequential trials, so they run on a pull request only when it touches the
+  # harness, and on every push to main. Not part of `check`.
+  benchmark-harness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        file: [tests/harbor-v2-trial.test.ts, tests/evaluation-coordination.test.ts]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Does this change touch the benchmark harness?
+        id: touched
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed=$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")
+          if echo "$changed" | grep -E -q '^(evals/|benchmarks/|scripts/tb4-run/|tests/harbor|tests/evaluation|\.github/workflows/ci\.yml)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "Not touched: skipped."
+          fi
+      - if: steps.touched.outputs.run == 'true'
+        uses: pnpm/action-setup@v4
+      - if: steps.touched.outputs.run == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - if: steps.touched.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.touched.outputs.run == 'true'
+        run: pnpm exec vitest run ${{ matrix.file }}
   # main has type errors today, so this reports and does not block. Make it
   # blocking (drop continue-on-error) once `pnpm typecheck` passes on main.
   types:
@@ -86,7 +122,7 @@ jobs:
       # fails on any other failing file; fix a listed file, then delete its line.
       - name: Tests
         run: |
-          node --import tsx scripts/merge-vitest-reports.ts vitest.json vitest-1.json vitest-2.json vitest-3.json vitest-4.json vitest-5.json vitest-6.json
+          node --import tsx scripts/merge-vitest-reports.ts vitest.json $(for n in 1 2 3 4 5 6 7 8 9 10; do echo vitest-$n.json; done)
           if ! node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt new-failures.txt; then
             echo "Running the new failures once more to tell a flaky file from a broken one"
             pnpm exec vitest run $(cat new-failures.txt)
