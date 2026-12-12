@@ -1,4 +1,4 @@
-import { Check, ListTodo, Plus, X } from "lucide-react";
+import { Check, ListTodo, MessageSquare, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
@@ -13,6 +13,7 @@ import type { LocalChatFiles } from "./local-chat-files";
 import type { PullRequestSummary } from "./pull-request-detail-query";
 import type { PullRequestRepository } from "./pull-request-inspector";
 import type { PullRequestChat } from "./pull-request-marks";
+import type { PanelReference } from "./reference-click";
 import { VIEW_ICONS } from "./view-icons";
 
 // The Files, Canvas and Terminal panels load when first opened (the tab bar
@@ -176,7 +177,19 @@ export function WorkspaceInspector({
 	local,
 	localPending = false,
 	onOpenView,
+	pullRequestReference,
+	issueReference,
+	onOpenReferenceChat,
+	onOpenIssuePullRequest,
 }: {
+	/** A pull request clicked in the chat, shown in the Pull request tab instead of the chat's own. */
+	pullRequestReference?: ShownReference;
+	/** An issue clicked in the chat, shown in the Issues tab. */
+	issueReference?: ShownReference;
+	/** "Open its chat": switch to the chat that owns the shown pull request. */
+	onOpenReferenceChat?: (chatId: string) => void;
+	/** A pull request linked from the shown issue was opened. */
+	onOpenIssuePullRequest?: (issue: PanelReference, number: number) => void;
 	/** Where the chat runs, or which computer this is, is still being read. */
 	localPending?: boolean;
 	/** Opens the panel on a view (the agent started using the browser). */
@@ -412,6 +425,36 @@ export function WorkspaceInspector({
 						sessionId={sessionId}
 					/>
 				</Suspense>
+			) : activeView === "pr" && pullRequestReference ? (
+				<Suspense fallback={panelLoading}>
+					<PullRequestInspector
+						key={`reference:${pullRequestReference.repositoryId}:${pullRequestReference.number}:${pullRequestReference.at}`}
+						repository={pullRequestReference}
+						projectId={projectId}
+						harnessId={harnessId}
+						modelId={modelId}
+						currentSessionId={sessionId}
+						onReviewStarted={onReviewStarted}
+						pullRequestChats={pullRequestChats}
+						onOpenChat={onOpenChat}
+						headerActions={
+							pullRequestReference.ownerChat ? (
+								<button
+									type="button"
+									className="pr-ghost"
+									title={pullRequestReference.ownerChat.title}
+									onClick={() => {
+										const owner = pullRequestReference.ownerChat;
+										if (owner) onOpenReferenceChat?.(owner.id);
+									}}
+								>
+									<MessageSquare size={14} aria-hidden="true" />
+									Open its chat
+								</button>
+							) : null
+						}
+					/>
+				</Suspense>
 			) : activeView === "pr" && pullRequest ? (
 				<Suspense fallback={panelLoading}>
 					<PullRequestInspector
@@ -428,6 +471,21 @@ export function WorkspaceInspector({
 						onReviewStarted={onReviewStarted}
 						pullRequestChats={pullRequestChats}
 						onOpenChat={onOpenChat}
+					/>
+				</Suspense>
+			) : activeView === "issues" && issueReference ? (
+				<Suspense fallback={panelLoading}>
+					<IssuesInspector
+						key={`reference:${issueReference.repositoryId}:${issueReference.number}:${issueReference.at}`}
+						repository={issueReference}
+						initialIssue={issueReference.number}
+						projectId={projectId}
+						harnessId={harnessId}
+						modelId={modelId}
+						onChatStarted={onReviewStarted}
+						onOpenPullRequest={(number) =>
+							onOpenIssuePullRequest?.(issueReference, number)
+						}
 					/>
 				</Suspense>
 			) : activeView === "issues" && pullRequest ? (
@@ -492,6 +550,9 @@ export function WorkspaceInspector({
 		</aside>
 	);
 }
+
+/** A clicked pull request or issue; `at` reopens it when clicked again. */
+export type ShownReference = PanelReference & { readonly at: number };
 
 function TabIcon({ view }: { view: ToolsView }) {
 	const Icon = views[view].icon;
