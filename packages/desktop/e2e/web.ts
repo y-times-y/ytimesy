@@ -44,8 +44,35 @@ export const SIDEBAR_ROW = (chatId: string) => `(() => {
 	};
 })()`;
 
+/** Records every toast's text and type into `window.__e2eToasts` (runs before the page's own scripts). */
+const TOAST_RECORDER = `(() => {
+	const seen = (window.__e2eToasts = []);
+	const known = new WeakSet();
+	const record = () => {
+		for (const toast of document.querySelectorAll('[data-sonner-toast]')) {
+			if (known.has(toast)) continue;
+			const text = (toast.textContent || '').trim();
+			if (!text) continue;
+			known.add(toast);
+			seen.push({ type: toast.getAttribute('data-type') || '', text: text.slice(0, 200), at: Date.now() });
+		}
+	};
+	new MutationObserver(record).observe(document, { childList: true, subtree: true, characterData: true });
+})()`;
+
+/** A toast that says something went wrong (sonner's error type, or the words of the page's plain error toasts). */
+const PROBLEM_TOAST =
+	/couldn'?t|could not|can'?t|cannot|failed|not sent|went wrong|error|try again|refused|not available|is off/i;
+
+export type PageProblems = {
+	readonly toasts: readonly string[];
+	readonly pageErrors: readonly string[];
+};
+
 export class WebPage {
 	readonly pageErrors: string[] = [];
+	/** Toasts of the pages before the last reload. */
+	private readonly earlierToasts: { type: string; text: string }[] = [];
 	private constructor(
 		readonly context: E2eContext,
 		private readonly browser: Browser,
@@ -71,6 +98,9 @@ export class WebPage {
 				httpOnly: true,
 			},
 		]);
+		// Every toast the page ever shows, kept after it fades (a toast lasts a
+		// few seconds; a journey's last look would miss one shown on the way).
+		await browserContext.addInitScript(TOAST_RECORDER);
 		const page = await browserContext.newPage();
 		const web = new WebPage(context, browser, page);
 		page.on("pageerror", (error) =>
@@ -102,6 +132,8 @@ export class WebPage {
 	}
 
 	async reload() {
+		// The recorder starts again with the new page: keep what it saw so far.
+		this.earlierToasts.push(...(await this.toasts()));
 		await this.page.reload({ waitUntil: "domcontentloaded" });
 		await this.settle();
 	}
@@ -193,6 +225,15 @@ export class WebPage {
 		);
 		await this.page.locator(COMPOSER).first().waitFor({ timeout: 30_000 });
 		await delay(1000);
+	}
+
+	/** The model the composer shows for the open chat. */
+	composerModel() {
+		return this.page.evaluate(() =>
+			(
+				document.querySelector("#session-harness-select")?.textContent ?? ""
+			).trim(),
+		);
 	}
 
 	/** Where the new chat runs, as the composer shows it, and its folder. */
@@ -300,6 +341,31 @@ export class WebPage {
 
 	path() {
 		return new URL(this.page.url()).pathname;
+	}
+
+	/** Every toast shown since the page (or its last reload) opened: type and text. */
+	async toasts() {
+		const now =
+			((await this.page
+				.evaluate(() => (window as { __e2eToasts?: unknown }).__e2eToasts)
+				.catch(() => [])) as { type: string; text: string }[] | undefined) ??
+			[];
+		return [...this.earlierToasts, ...now];
+	}
+
+	/**
+	 * What went wrong on the page so far: error toasts (a toast of the error
+	 * type or with an error's words) and uncaught page errors. A journey that
+	 * expects a refusal reads `toasts()` itself and passes what it expects.
+	 */
+	async problems(expected: readonly RegExp[] = []): Promise<PageProblems> {
+		const toasts = (await this.toasts())
+			.filter(
+				(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
+			)
+			.map((toast) => toast.text)
+			.filter((text) => !expected.some((pattern) => pattern.test(text)));
+		return { toasts, pageErrors: [...this.pageErrors] };
 	}
 
 	/** A screenshot of the page (E2E_ARTIFACTS, or the given folder). */

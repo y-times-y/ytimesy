@@ -176,3 +176,51 @@ test("a thread in a project on this computer fails: its Super agent is woken and
 		},
 		{ repos: ["shop-app"] },
 	));
+
+test("a thread finishes while the person talks to the Super agent: the wake waits behind its answer, never shows as a message, then runs", () =>
+	journey(
+		context,
+		"super-agent-wake-busy",
+		async (app) => {
+			const project = await app.addProjectFromFolder();
+			superAgentReadsWakes(app);
+			const releaseThread = app.model.hold("Write the release notes");
+			const thread = await app.startChat("Write the release notes", {
+				folder: "shop-app",
+			});
+			await app.waitForState(thread.chatId, "running", 30_000);
+			// The person asks the Super agent something; its answer takes a while.
+			const releaseAnswer = app.model.hold("Summarize today");
+			const y2Path = await app.openSuperAgent(project.id);
+			await app.send("Summarize today");
+			const y2 = y2Path.split("/thread/")[1] as string;
+			await app.waitForState(y2, "running", 30_000);
+			// The thread finishes meanwhile: its wake waits for the answer.
+			releaseThread();
+			await app.waitForState(thread.chatId, "idle", 30_000);
+			await delay(3000);
+			expect(
+				app.model.requests.filter(isWake),
+				"no wake while the Super agent answers",
+			).toEqual([]);
+			const text = await app.c.eval<string>("document.body.innerText", false);
+			expect(text, "the waiting wake is not shown").not.toContain(WAKE);
+			expect(text).not.toContain("ytimesy-child-event");
+			releaseAnswer();
+			const woken = await wakes(app);
+			expect(woken.length, "the wake ran after the answer").toBe(1);
+			const history = await superAgentChat(
+				app,
+				project.id,
+				"Super agent read:",
+			);
+			expect(
+				history.some((m) => m.role === "user" && m.text.includes(WAKE)),
+				`no wake text as a message: ${JSON.stringify(history)}`,
+			).toBe(false);
+			expect(
+				history.filter((m) => m.role === "user").map((m) => m.text),
+			).toEqual(["Summarize today"]);
+		},
+		{ repos: ["shop-app"] },
+	));

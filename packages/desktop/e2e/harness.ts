@@ -557,13 +557,20 @@ export class Desktop {
 		await this.openSidebar();
 		const row = `document.querySelector('.sidebar-y2-row[data-project-id="${projectId}"] button.sidebar-chat')`;
 		await must(this.c, row, "the Super agent row", 20_000);
-		await this.c.eval(`(${row}).click()`, false);
-		await must(
-			this.c,
-			`location.pathname.includes('/thread/')`,
-			"the Super agent to open",
-			20_000,
-		);
+		// Its own chat, not any chat: a thread open before has '/thread/' too.
+		const y2 = (await this.projects()).find(
+			(project) => project.id === projectId,
+		)?.y2ChatId;
+		const opened = y2
+			? `location.pathname.endsWith(${JSON.stringify(y2)})`
+			: `location.pathname.includes('/thread/')`;
+		let clicks = 0;
+		for (; clicks < 6; clicks++) {
+			await this.c.eval(`(${row})?.click()`, false);
+			if (await waitFor(this.c, opened, 4000)) break;
+		}
+		console.log(`[e2e] openSuperAgent: ${clicks + 1} click(s)`);
+		await must(this.c, opened, "the Super agent to open", 1000);
 		await waitFor(this.c, COMPOSER, 20_000);
 		await delay(1500);
 		return this.path();
