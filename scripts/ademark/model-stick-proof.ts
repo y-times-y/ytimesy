@@ -159,6 +159,11 @@ try {
 	results.pickedX = await pickModel(c, 0);
 	const X = await chip(c);
 	results.sentA1 = await sendText(c, "alpha one");
+	// The app's first send can land before the new chat takes sends: try once more.
+	if (!results.sentA1) {
+		await delay(3000);
+		results.sentA1 = await sendText(c, "alpha one");
+	}
 	await delay(1500);
 	await shot(c, env.shots, "a1-sent");
 	await waitFor(c, `location.pathname.includes('/thread/')`, 20_000);
