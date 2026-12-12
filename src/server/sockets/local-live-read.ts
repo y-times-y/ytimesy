@@ -1,3 +1,8 @@
+import {
+	createServerTiming,
+	type ServerTiming,
+	withServerTiming,
+} from "#/domain/server-timing";
 import { viewerLabel } from "#/domain/viewer-label";
 import { readSession } from "../auth/auth";
 import { computerDefaults, computerOp } from "../services/local-live-computer";
@@ -86,8 +91,27 @@ export async function handleLocalLiveRead(
 		!socketOriginAllowed(request.headers.get("origin"), deps.trustedOrigins())
 	)
 		return refuse(403, "origin");
-	const session = await deps.session(request.headers);
+	const timing = createServerTiming();
+	const session = await timing.time("auth", () =>
+		deps.session(request.headers),
+	);
 	if (!session) return refuse(401, "sign-in");
+	const answer = await serve(request, deps, path, session, timing);
+	// Where the time went, for the browser's network panel: this server's hops,
+	// then the edge's own (its Server-Timing, renamed). Durations only.
+	return withServerTiming(answer, timing, {
+		upstream: answer.headers.get("server-timing"),
+		prefix: "edge-",
+	});
+}
+
+async function serve(
+	request: Request,
+	deps: LocalLiveHandlerDeps,
+	path: string,
+	session: { userId: string; sessionId: string },
+	timing: ServerTiming,
+): Promise<Response> {
 	let body: Record<string, unknown>;
 	try {
 		body = (await request.json()) as Record<string, unknown>;
@@ -117,6 +141,7 @@ export async function handleLocalLiveRead(
 				? { messageId: body.messageId }
 				: {}),
 			viewer,
+			timing,
 		});
 	}
 	const sessionId = typeof body.sessionId === "string" ? body.sessionId : "";
@@ -136,5 +161,6 @@ export async function handleLocalLiveRead(
 		op: typeof body.op === "string" ? body.op : "",
 		args: body.args ?? {},
 		viewer,
+		timing,
 	});
 }

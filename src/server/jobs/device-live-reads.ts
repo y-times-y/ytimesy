@@ -194,6 +194,7 @@ export class LiveReadService {
 		send: (frame: DeviceToHub) => void,
 	) {
 		const { reqId } = frame;
+		const startedAt = this.now();
 		const state: Active = {
 			credits: frame.window,
 			waiters: [],
@@ -286,7 +287,12 @@ export class LiveReadService {
 			if (outcome === "cancelled") return;
 			if (outcome === "ok") {
 				log("served");
-				send({ t: "end", reqId });
+				// How long this computer took (milliseconds): the viewer sees it on the end line.
+				send({
+					t: "end",
+					reqId,
+					ms: Math.max(0, Math.round(this.now() - startedAt)),
+				});
 			} else {
 				log("error");
 				fail(outcome);

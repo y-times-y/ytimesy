@@ -278,10 +278,40 @@ describe("a live read", () => {
 			lines.push(line);
 		expect(lines).toEqual([
 			{ t: "result", data: { echoed: { turns: 4 } } },
-			{ t: "end" },
+			{ t: "end", ms: expect.any(Object) },
 		]);
 		const req = d.frames.find((f) => f.t === "req");
 		expect(req).toMatchObject({ window: 4 });
+	});
+
+	it("says where the time went: the edge's hops before the stream, the computer's on the end line", async () => {
+		await reset();
+		const d = await device();
+		d.hello();
+		d.socket.on("message", (data) => {
+			const text = data.toString();
+			if (text === "pong") return;
+			const frame = JSON.parse(text);
+			if (frame.t !== "req") return;
+			d.send({
+				t: "chunk",
+				reqId: frame.reqId,
+				data: `${JSON.stringify({ t: "result", data: {} })}\n`,
+			});
+			d.send({ t: "end", reqId: frame.reqId, ms: 7 });
+		});
+		await d.waitFor(() => harness.state.presence.length === 1);
+		const response = await harness.read({ op: "page" });
+		expect(response.headers.get("server-timing")).toMatch(
+			/^verify;dur=[\d.]+, hub;dur=[\d.]+$/,
+		);
+		const lines = [];
+		for await (const line of readLines(response.body as never))
+			lines.push(line);
+		expect(lines.at(-1)).toEqual({
+			t: "end",
+			ms: { computer: 7, first: expect.any(Number), total: expect.any(Number) },
+		});
 	});
 
 	it("answers 404 computer-off when the computer is not connected", async () => {
@@ -411,7 +441,10 @@ describe("a live read", () => {
 		const lines = [];
 		for await (const line of readLines(response.body as never))
 			lines.push(line);
-		expect(lines).toEqual([{ t: "result", data: "late" }, { t: "end" }]);
+		expect(lines).toEqual([
+			{ t: "result", data: "late" },
+			{ t: "end", ms: expect.any(Object) },
+		]);
 	});
 
 	it("passes the computer's error through as the last line (denied, not-found)", async () => {
@@ -475,7 +508,7 @@ describe("a live read", () => {
 			if (line.t === "delta") seen.push((line.data as { n: number }).n);
 			last = line;
 		}
-		expect(last).toEqual({ t: "end" });
+		expect(last).toEqual({ t: "end", ms: expect.any(Object) });
 		expect(seen).toEqual(Array.from({ length: total }, (_, index) => index));
 	}, 30_000);
 
@@ -549,7 +582,10 @@ describe("a live read", () => {
 		const lines = [];
 		for await (const line of readLines(response.body as never))
 			lines.push(line);
-		expect(lines).toEqual([{ t: "result", data: "after-wake" }, { t: "end" }]);
+		expect(lines).toEqual([
+			{ t: "result", data: "after-wake" },
+			{ t: "end", ms: expect.any(Object) },
+		]);
 		d.send("ping");
 		await d.waitFor(() => d.pongs.length === 1);
 		expect(CHAT).toBeTruthy();

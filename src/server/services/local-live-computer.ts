@@ -11,6 +11,7 @@ import {
 	toBase64Url,
 } from "#/domain/sealed-box";
 import { sealedMessage } from "#/domain/sealed-message";
+import type { ServerTiming } from "#/domain/server-timing";
 import {
 	localFirstEnabledFor,
 	localOnlyEnabledFor,
@@ -23,6 +24,7 @@ import {
 	liveReadDefaults,
 	relayRead,
 	SEND_MAX_PLAINTEXT_BYTES,
+	timedLookup,
 	userReadAllowed,
 } from "./local-live-read";
 
@@ -73,6 +75,8 @@ export async function computerOp(
 		payload?: unknown;
 		messageId?: string;
 		viewer: LiveReadViewer;
+		/** Where the time goes (the endpoint's Server-Timing). */
+		timing?: ServerTiming;
 	},
 	deps: ComputerDeps = computerDefaults,
 ): Promise<Response> {
@@ -93,7 +97,9 @@ export async function computerOp(
 	const allowed = ALLOWED_ARGS[input.op] ?? [];
 	if (Object.keys(args).some((key) => !allowed.includes(key)))
 		return json("bad-request", 400);
-	const device = await deps.device(input.userId, input.deviceId);
+	const device = await timedLookup(input.timing, () =>
+		deps.device(input.userId, input.deviceId),
+	);
 	if (!device) return json("computer-gone", 404);
 	// Fail closed: a computer that is off shows nothing and takes nothing.
 	if (!device.online) return json("computer-off", 404);
@@ -104,7 +110,9 @@ export async function computerOp(
 		return json("bad-request", 400);
 	if (isWriteOp(input.op) && input.op !== "stop")
 		args.starts =
-			(await deps.remoteStarts(input.userId, input.deviceId)) === true;
+			(await timedLookup(input.timing, () =>
+				deps.remoteStarts(input.userId, input.deviceId),
+			)) === true;
 	let chatId = input.chatId ?? COMPUTER_LIST_CHAT;
 	if (input.op === "send") {
 		if (!input.chatId) return json("bad-request", 400);
@@ -135,5 +143,6 @@ export async function computerOp(
 		op: input.op,
 		args,
 		viewer: input.viewer,
+		...(input.timing ? { timing: input.timing } : {}),
 	});
 }
