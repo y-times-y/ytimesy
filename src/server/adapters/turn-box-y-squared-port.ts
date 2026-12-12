@@ -146,6 +146,10 @@ export async function ySquaredPort(
 	};
 	// A computer's Y² has its own crew, keyed by its chat id; the cloud Y²'s is the project's.
 	const crew = () => run.crew(computer ? self.id : project);
+	// A Super agent the person added lists the project's crew like the primary,
+	// but its wakes, schedules and send marks are its own crew's (super-agents.ts).
+	const added = !computer && (mode?.added ?? []).includes(self.id);
+	const wakeCrew = () => (added ? run.crew(self.id) : crew());
 	switch (dep) {
 		case "list":
 			ownUser(args[0]);
@@ -376,10 +380,22 @@ export async function ySquaredPort(
 		case "crewNoteY2Sent": {
 			const id = args[0] == null ? null : (await thread(args[0])).id;
 			await crew()?.noteY2Sent?.(id);
+			if (added) await wakeCrew()?.noteY2Sent?.(id);
+			return null;
+		}
+		case "superAgents":
+			ownUser(args[0]);
+			return (await run.superAgents?.(user, ownProject(args[1]))) ?? [];
+		case "claimThread": {
+			ownUser(args[0]);
+			const target = await thread(args[1]);
+			// Only for itself, and only an added agent claims (the primary's are the project's).
+			if (args[2] !== self.id) throw new TurnBoxPortForbidden("y2:claim");
+			if (added) await run.claimThread?.(user, target.id, self.id);
 			return null;
 		}
 		case "crewSchedule": {
-			const client = crew();
+			const client = wakeCrew();
 			if (!client?.schedule) return null;
 			// Always this Y² chat's own schedule, whatever the box names.
 			return client.schedule(args[0], { userId: user, ySquaredId: self.id });

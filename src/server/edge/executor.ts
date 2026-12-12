@@ -48,6 +48,7 @@ import {
 import { claimConversationStep } from "../../domain/conversation-step-receipts";
 import { turnControlSchema } from "../../domain/conversation-turn-control";
 import { verifyDeliveryRequest } from "../../domain/delivery-auth";
+import { isDeviceHubPath } from "../../domain/device-hub-protocol";
 import { environmentWorkflowRequest } from "../../domain/environment-workflow";
 import { WorkspaceId } from "../../domain/ids";
 import { LIVE_SOCKET_PONG } from "../../domain/live-progress-socket";
@@ -112,6 +113,7 @@ import {
 	probeCodexEgress,
 	withCodexSubscriptionEgress,
 } from "../adapters/codex-subscription-transport";
+import { markConversationDelivery } from "../adapters/conversation-delivery";
 import {
 	wakeConversationProgress,
 	withConversationProgressWake,
@@ -140,7 +142,6 @@ import { registerMemoryRepos } from "../adapters/memory-repos";
 import { withConversationPublisher } from "../adapters/realtime-delivery";
 import { withTurnHistoryMirror } from "../adapters/turn-history-mirror";
 import { turnStartRequest } from "../adapters/turn-start";
-import { markConversationDelivery } from "../adapters/conversation-delivery";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
 import {
 	executeModelStep,
@@ -188,12 +189,11 @@ import {
 import { SqliteClaudeFeed } from "./claude-feed-storage";
 import { SqliteClaudeVmQuiet } from "./claude-vm-quiet-storage";
 import { SqliteConversationSteps } from "./conversation-step-storage";
+import { routeDeviceHubWorker } from "./device-hub/device-hub-worker";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { failureDetail } from "./failure-detail";
 import { isGitEdgePath, routeGitEdge } from "./git-routes";
-import { isDeviceHubPath } from "../../domain/device-hub-protocol";
-import { routeDeviceHubWorker } from "./device-hub/device-hub-worker";
 import { executorIngressRoute } from "./ingress-route";
 import { withEdgeModelEndpoints } from "./model-endpoint";
 import {
@@ -224,8 +224,8 @@ import { meteredUserId, UsageMeter } from "./usage-meter";
 import { routeWorkspaceHostWorker } from "./workspace-host-worker";
 
 export { BackgroundJobRunner } from "./background-jobs";
-export { ProjectEnvironment } from "./project-environment";
 export { DeviceHub } from "./device-hub/device-hub-worker";
+export { ProjectEnvironment } from "./project-environment";
 export { UserHub } from "./user-hub";
 
 import { SqliteCrewScope } from "./crew-scope-store";
@@ -306,7 +306,7 @@ async function resolveModelConversation(step: WorkflowStep) {
 		     case when s.chat_role='y2' then s.id::text else (select y.id::text from agent_session y
 		     where y.user_id=s.user_id and y.project_id=s.project_id
 		       and y.chat_role='y2' and y.archived_at is null
-		       and y.execution_place='cloud' limit 1) end end as "ySquaredId"
+		       and y.execution_place='cloud' and y.super_agent_rank=0 limit 1) end end as "ySquaredId"
 		 from api_turn t join agent_session s on s.id=t.session_id and s.user_id=t.user_id
 		 left join project p on p.id=s.project_id and p.user_id=s.user_id
 		 where t.id=$1 and t.lease_id=$2 and t.executor='durable-object'`,
