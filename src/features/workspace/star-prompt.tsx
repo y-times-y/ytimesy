@@ -116,18 +116,18 @@ export default function StarPrompt() {
 			leaving={leaving}
 			href={canStar ? undefined : STAR_REPOSITORY_URL}
 			onDismiss={() => {
-				void dismiss().catch(() => {});
+				void dismiss({ data: {} }).catch(() => {});
 				leave();
 			}}
 			onStar={() => {
 				if (!canStar) {
 					// The link opens the page itself; the visit counts as done.
-					void opened().catch(() => {});
+					void opened({ data: {} }).catch(() => {});
 					leave();
 					return;
 				}
 				setState("starring");
-				star()
+				star({ data: {} })
 					.then(({ result }) => {
 						if (result === "starred") {
 							setState("thanks");
