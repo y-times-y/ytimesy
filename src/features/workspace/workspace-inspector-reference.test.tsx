@@ -111,7 +111,11 @@ async function rendered(props: Props, wanted: string) {
 	return html;
 }
 
-describe("a pull request or issue clicked in a chat shows in the side panel", () => {
+// The first render loads the whole inspector (and its highlighter) cold: on a
+// CI machine running this file alone that takes longer than vitest's 5 s.
+describe("a pull request or issue clicked in a chat shows in the side panel", {
+	timeout: 30_000,
+}, () => {
 	it("another chat's pull request: its review, with Open its chat and Open on GitHub", async () => {
 		const html = await rendered(
 			{
