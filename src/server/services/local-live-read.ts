@@ -10,6 +10,7 @@ import {
 } from "#/domain/device-hub-protocol";
 import { sealedContext, sealToPublicKey } from "#/domain/sealed-box";
 import { sealedMessage } from "#/domain/sealed-message";
+import type { ServerTiming } from "#/domain/server-timing";
 import { issueReadRequest } from "#/domain/turn-box-grant";
 import { localFirstEnabledFor } from "#/domain/turn-executor";
 import {
@@ -55,6 +56,12 @@ export const json = (error: string, status: number, extra: object = {}) =>
 	);
 
 export type LiveReadViewer = { readonly id: string; readonly label: string };
+
+/** Times a database lookup as the hop `db` (nothing when no timing is kept). */
+export const timedLookup = <T>(
+	timing: ServerTiming | undefined,
+	work: () => Promise<T>,
+) => (timing ? timing.time("db", work) : work());
 
 export type LiveReadDeps = {
 	readonly enabled: (userId: string) => boolean;
@@ -120,6 +127,8 @@ export async function liveRead(
 		op: string;
 		args?: unknown;
 		viewer: LiveReadViewer;
+		/** Where the time goes (the endpoint's Server-Timing). */
+		timing?: ServerTiming;
 	},
 	deps: LiveReadDeps & {
 		readonly localOnly?: (userId: string) => boolean;
@@ -137,12 +146,17 @@ export async function liveRead(
 		if (!deps.localOnly?.(input.userId)) return json("unavailable", 404);
 		placed = { place: "device", deviceId: input.deviceId };
 	} else {
-		const found = await deps.placement(input.userId, input.sessionId);
+		const found = await timedLookup(input.timing, () =>
+			deps.placement(input.userId, input.sessionId),
+		);
 		if (!found || found.place !== "device") return json("not-local", 404);
 		placed = found;
 	}
 	if (!placed.deviceId) return json("computer-gone", 404);
-	const device = await deps.device(input.userId, placed.deviceId);
+	const deviceId = placed.deviceId;
+	const device = await timedLookup(input.timing, () =>
+		deps.device(input.userId, deviceId),
+	);
 	if (!device) return json("computer-gone", 404);
 	// Fail closed: a computer that is off shows nothing of its chats.
 	if (!device.online) return json("computer-off", 404);
@@ -157,7 +171,9 @@ export async function liveRead(
 		args.data.chatIds
 	) {
 		for (const chatId of args.data.chatIds) {
-			const other = await deps.placement(input.userId, chatId);
+			const other = await timedLookup(input.timing, () =>
+				deps.placement(input.userId, chatId),
+			);
 			if (
 				!other ||
 				other.place !== "device" ||
@@ -173,6 +189,7 @@ export async function liveRead(
 		op: op.data,
 		args: args.data,
 		viewer: input.viewer,
+		...(input.timing ? { timing: input.timing } : {}),
 	});
 }
 
@@ -190,11 +207,13 @@ export async function relayRead(
 		op: string;
 		args: ReadArgs;
 		viewer: LiveReadViewer;
+		timing?: ServerTiming;
 	},
 ): Promise<Response> {
 	const keys = deps.edgeKeys();
 	const delivery = deps.delivery();
 	if (!keys || !delivery) return json("unavailable", 503);
+	const signStarted = performance.now();
 	const envelope = await issueReadRequest(
 		keys.privateKey,
 		{
@@ -213,25 +232,30 @@ export async function relayRead(
 		envelope,
 		args: input.args satisfies ReadArgs,
 	});
+	const signed = await signDeliveryRequest(delivery.secret, "POST", url, body);
+	input.timing?.add("sign", performance.now() - signStarted);
+	const edgeStarted = performance.now();
 	let response: Response;
 	try {
 		response = await deps.fetch(url, {
 			method: "POST",
-			headers: {
-				...(await signDeliveryRequest(delivery.secret, "POST", url, body)),
-				"content-type": "application/json",
-			},
+			headers: { ...signed, "content-type": "application/json" },
 			body,
 		});
 	} catch {
 		return json("computer-off", 404);
+	} finally {
+		// Until the edge's answer starts: the computer's own time is in the stream's end line.
+		input.timing?.add("edge", performance.now() - edgeStarted);
 	}
+	const edgeTiming = response.headers.get("server-timing");
 	if (response.status === 200 && response.body)
 		return new Response(response.body, {
 			headers: {
 				"content-type": "application/x-ndjson",
 				"cache-control": "no-store",
 				"x-accel-buffering": "no",
+				...(edgeTiming ? { "server-timing": edgeTiming } : {}),
 			},
 		});
 	await response.body?.cancel().catch(() => undefined);

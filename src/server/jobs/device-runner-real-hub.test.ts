@@ -203,7 +203,7 @@ describe("the runner on the real hub", () => {
 		for await (const line of readLines(ok.body as never)) lines.push(line);
 		expect(lines).toEqual([
 			{ t: "result", data: { items: [{ id: "i1" }], hasOlderItems: false } },
-			{ t: "end" },
+			{ t: "end", ms: expect.any(Object) },
 		]);
 		// The edge signed it for another user: the computer refuses.
 		const other = await harness.read({ op: "page", userId: "someone-else" });
@@ -247,7 +247,7 @@ describe("the runner on the real hub", () => {
 		const slow = await harness.read({ op: "page" });
 		const served = [];
 		for await (const line of readLines(slow.body as never)) served.push(line);
-		expect(served.at(-1)).toEqual({ t: "end" });
+		expect(served.at(-1)).toEqual({ t: "end", ms: expect.any(Object) });
 		answer = "deny";
 		const denied = await harness.read({ op: "page" });
 		const lines = [];
@@ -332,6 +332,6 @@ describe("the runner on the real hub", () => {
 		const lines = [];
 		for await (const line of readLines(response.body as never))
 			lines.push(line);
-		expect(lines.at(-1)).toEqual({ t: "end" });
+		expect(lines.at(-1)).toEqual({ t: "end", ms: expect.any(Object) });
 	});
 });

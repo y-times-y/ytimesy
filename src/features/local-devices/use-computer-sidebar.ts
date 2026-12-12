@@ -10,7 +10,10 @@ import type { LocalThreadRow } from "#/domain/local-thread-list";
 import type { Project } from "#/domain/projects";
 import type { SidebarChat } from "#/domain/sidebar-chats";
 import { noteComputerChat } from "#/features/sessions/session-source";
-import { computerListQuery } from "./computer-list-query";
+import {
+	COMPUTER_LIST_REFRESH_MS,
+	computerListQuery,
+} from "./computer-list-query";
 
 type Devices =
 	| {
@@ -41,7 +44,12 @@ export function useComputerSidebar(devices: Devices) {
 		[devices],
 	);
 	const lists = useQueries({
-		queries: listed.map((device) => computerListQuery(device)),
+		queries: listed.map((device) =>
+			computerListQuery(device.id, {
+				enabled: device.online && device.remoteReads !== false,
+				refetchInterval: COMPUTER_LIST_REFRESH_MS,
+			}),
+		),
 	});
 	const signature = lists.map((list) => list.dataUpdatedAt).join(",");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt when a computer's list is read again.

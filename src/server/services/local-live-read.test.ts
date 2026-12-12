@@ -15,6 +15,7 @@ import {
 } from "../edge/device-hub/test-harness";
 import {
 	handleLocalLiveRead,
+	LIVE_COMPUTER_PATH,
 	LIVE_READ_PATH,
 	LIVE_SEND_PATH,
 	type LocalLiveHandlerDeps,
@@ -123,7 +124,7 @@ describe("the web Worker's live read", () => {
 			lines.push(line);
 		expect(lines).toEqual([
 			{ t: "result", data: { args: { turns: 4 } } },
-			{ t: "end" },
+			{ t: "end", ms: expect.any(Object) },
 		]);
 		const req = d.frames.find((frame) => frame.t === "req") as {
 			envelope: string;
@@ -141,6 +142,27 @@ describe("the web Worker's live read", () => {
 			viewerId: "viewer-session-1",
 			viewerLabel: "Safari on iPhone",
 		});
+		d.close();
+	});
+
+	it("times its own hops and passes the edge's on, before the stream starts", async () => {
+		const d = await serving(() => [
+			`${JSON.stringify({ t: "result", data: {} })}\n`,
+		]);
+		const { createServerTiming } = await import("#/domain/server-timing");
+		const timing = createServerTiming();
+		const response = await liveRead(
+			{ userId: USER, sessionId: CHAT, op: "page", args: {}, viewer, timing },
+			deps(),
+		);
+		expect(response.status).toBe(200);
+		expect(timing.header()).toMatch(
+			/db;dur=[\d.]+, sign;dur=[\d.]+, edge;dur=/,
+		);
+		expect(response.headers.get("server-timing")).toMatch(
+			/(^|, )verify;dur=[\d.]+, hub;dur=[\d.]+$/,
+		);
+		await response.text();
 		d.close();
 	});
 
@@ -549,6 +571,29 @@ describe("the endpoint", () => {
 			handlerDeps(),
 		);
 		expect(sent?.status).toBe(202);
+	});
+
+	it("tells the browser where the time went (Server-Timing), the edge's own hops renamed, and nothing else", async () => {
+		const response = await handleLocalLiveRead(
+			post({ sessionId: CHAT, op: "page" }),
+			handlerDeps({
+				read: async (input) => {
+					input.timing?.add("db", 4);
+					return new Response("{}", {
+						headers: { "server-timing": "verify;dur=1, hub;dur=2" },
+					});
+				},
+			}),
+		);
+		const header = response?.headers.get("server-timing") ?? "";
+		expect(header).toMatch(
+			/^auth;dur=[\d.]+, db;dur=4, edge-verify;dur=1, edge-hub;dur=2$/,
+		);
+		const computer = await handleLocalLiveRead(
+			post({ deviceId: DEVICE, op: "list" }, {}, LIVE_COMPUTER_PATH),
+			handlerDeps(),
+		);
+		expect(computer?.headers.get("server-timing")).toMatch(/^auth;dur=/);
 	});
 
 	it("labels browsers", () => {

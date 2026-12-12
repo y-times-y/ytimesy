@@ -39,6 +39,7 @@ function world(initial: Partial<Computer> = {}) {
 	const sent: { messageId: string; payload: Record<string, unknown> }[] = [];
 	const reads: { op: string; args: unknown }[] = [];
 	const notices: string[] = [];
+	const serverQueued = { count: 0 };
 	const fakeFetch = (async (url: string, init: RequestInit) => {
 		const body = JSON.parse(String(init.body));
 		if (url.endsWith("/read")) {
@@ -57,6 +58,23 @@ function world(initial: Partial<Computer> = {}) {
 					},
 					{ t: "end" },
 				);
+			if (body.op === "since") {
+				const newer = computer.items.filter(
+					(row) => row.rev > (body.args.rev ?? 0),
+				);
+				return lines(
+					{
+						t: "result",
+						data: {
+							items: newer,
+							more: false,
+							itemsRev: Math.max(0, ...computer.items.map((row) => row.rev)),
+							state: computer.state,
+						},
+					},
+					{ t: "end" },
+				);
+			}
 			if (body.op === "detail") {
 				const found = computer.items.find(
 					(row) => (row.item as { id: string }).id === body.args.itemId,
@@ -86,7 +104,10 @@ function world(initial: Partial<Computer> = {}) {
 		},
 		older: async () => ({ items: [], hasOlderItems: false, found: false }),
 		detail: async () => null,
-		queued: async () => [],
+		queued: async () => {
+			serverQueued.count++;
+			return [];
+		},
 	};
 	const live = createWebLiveSource({
 		server: server as never,
@@ -112,6 +133,7 @@ function world(initial: Partial<Computer> = {}) {
 		sent,
 		reads,
 		notices,
+		serverQueued,
 		advance: (ms: number) => {
 			clock += ms;
 		},
@@ -141,24 +163,61 @@ describe("reading a computer's chat live", () => {
 		expect(view.canSend).toBe(true);
 	});
 
-	it("reads the whole page again for a delta, and shows a running turn as it is", async () => {
+	it("reads only what is new while a turn runs (a delta from the computer), and shows the running turn", async () => {
 		const w = world({ items: [user("u1", "q")], state: "running" });
 		const first = await w.source.delta({ sessionId: CHAT });
 		expect(first.mode).toBe("full");
+		const token = (first as { token: { rev: number; count: number } }).token;
 		w.computer.items.push(agent("a1", "partial", 1));
 		const next = await w.source.delta({
 			sessionId: CHAT,
-			since: (first as { token: { rev: number; count: number } })
-				.token as never,
+			since: token as never,
+		});
+		expect(w.reads.map((read) => read.op)).toEqual(["page", "since"]);
+		expect(w.reads[1]?.args).toEqual({ rev: token.rev });
+		expect(next).toMatchObject({
+			mode: "delta",
+			row: { turnStatus: "running" },
+			change: { anchorId: "u1", tail: [{ id: "a1", text: "partial" }] },
+			token: { rev: 2, count: 2 },
+		});
+		// Nothing new: no change, and the chat is read as it is.
+		const same = await w.source.delta({
+			sessionId: CHAT,
+			since: (next as unknown as { token: never }).token,
+		});
+		expect(same).toMatchObject({ mode: "delta", change: null });
+	});
+
+	it("never asks the server for the queue of a chat only a computer holds (each read of a running turn did)", async () => {
+		const w = world({ items: [user("u1", "q")], state: "running" });
+		w.live.noteComputer(CHAT, "11111111-1111-4111-8111-111111111111", {
+			canSend: true,
+			sendBlockers: [],
+		});
+		const first = await w.source.delta({ sessionId: CHAT });
+		await w.source.delta({
+			sessionId: CHAT,
+			since: (first as unknown as { token: never }).token,
+		});
+		expect(w.serverQueued.count).toBe(0);
+	});
+
+	it("reads the page whole when a delta cannot say where it attaches", async () => {
+		const w = world({
+			items: [user("u1", "q"), agent("a1", "first", 1)],
+			state: "running",
+		});
+		const first = await w.source.delta({ sessionId: CHAT });
+		const token = (first as { token: { rev: number; count: number } }).token;
+		// An item rewritten before the end, with the rows after it unchanged: not a tail.
+		w.computer.items[0] = { ...user("u1", "q edited"), rev: 5 };
+		const next = await w.source.delta({
+			sessionId: CHAT,
+			since: token as never,
 		});
 		expect(next.mode).toBe("full");
-		expect(
-			(next as unknown as { view: { turnStatus: string; items: unknown[] } })
-				.view,
-		).toMatchObject({ turnStatus: "running" });
-		expect(
-			(next as unknown as { view: { items: unknown[] } }).view.items.length,
-		).toBe(2);
+		expect(w.reads.map((read) => read.op)).toEqual(["page", "since", "page"]);
 	});
 
 	it("fails closed while the computer is off: no cached content is shown", async () => {

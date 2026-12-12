@@ -138,7 +138,7 @@ describe("Codex catalog saved copy: request counts", () => {
 		).toBeNull();
 	});
 
-	it("a copy older than 48 hours: shown at once, then exactly 1 background request", async () => {
+	it("a copy older than an hour: shown at once, then exactly 1 background request", async () => {
 		const old = Date.now() - CODEX_CATALOG_REFRESH_AFTER_MS - HOUR;
 		storage.setItem(
 			codexCatalogStorageKey("u1"),
@@ -164,10 +164,10 @@ describe("Codex catalog saved copy: request counts", () => {
 		unsubscribe();
 	});
 
-	it("a copy under 48 hours old is not re-read", async () => {
+	it("a copy under an hour old is not re-read", async () => {
 		storage.setItem(
 			codexCatalogStorageKey("u1"),
-			JSON.stringify({ models, savedAt: Date.now() - 47 * HOUR }),
+			JSON.stringify({ models, savedAt: Date.now() - 50 * 60_000 }),
 		);
 		const load = loader();
 		await mount(load);

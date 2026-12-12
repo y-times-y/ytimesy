@@ -214,7 +214,7 @@ type Environment = {
 /**
  * The one query every Codex-catalog reader shares (the picker, its search,
  * the composer). A saved copy is placed in the cache with its own age, so a
- * copy under 48 h old is never re-read on mount, hover or focus, and an older
+ * copy under an hour old is never re-read on mount, hover or focus, and an older
  * one is re-read once in the background. Without a copy it is read once.
  */
 export function codexCatalogQueryOptions(

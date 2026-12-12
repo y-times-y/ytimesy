@@ -1,4 +1,5 @@
 import { latestTranscriptPage } from "#/domain/transcript-page";
+import { clearComputerLists } from "#/features/local-devices/computer-list-cache";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import { indexedDbChatCacheStore } from "./chat-cache-idb";
 
@@ -262,6 +263,8 @@ export function chatCacheFor(ownerId: string): ChatCache {
 export async function clearChatCache(): Promise<void> {
 	browserCache?.close();
 	browserCache = undefined;
+	// The last known lists of the user's computers go with it.
+	clearComputerLists();
 	if (typeof window === "undefined") return;
 	const store = chatCacheStore();
 	try {
