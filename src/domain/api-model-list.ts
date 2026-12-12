@@ -69,6 +69,7 @@ export const API_MODEL_LIST: readonly ListedApiModel[] = MODEL_REGISTRY.map(
 		scheduledPrices: _scheduledPrices,
 		fallback: _fallback,
 		planSlug: _planSlug,
+		planMinClientVersion: _planMinClientVersion,
 		...listed
 	}) => listed,
 );

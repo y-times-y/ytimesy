@@ -50,6 +50,14 @@ export type RegisteredModel = ListedApiModel & {
 	readonly fallback?: { readonly tier: ModelTier; readonly order: number };
 	/** The ChatGPT plan (Codex) slug that is this same model. Never guessed. */
 	readonly planSlug?: string;
+	/**
+	 * With planSlug: the oldest Codex client the plan's catalog lists this model
+	 * for (its `minimal_client_version`, published in the Codex repository's
+	 * models.json and in the live catalog). PINNED_CODEX_CLI_VERSION must be at
+	 * least this, or the model is hidden from the plan's picker
+	 * (client-version-minimums.test.ts).
+	 */
+	readonly planMinClientVersion?: string;
 };
 
 /** developers.openai.com/api/docs/pricing: "more than 272K input tokens are priced at 2x input and cache rates and 1.5x output for the full request". */
@@ -161,6 +169,7 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 		},
 		fallback: { tier: "frontier", order: 70 },
 		planSlug: "gpt-6.3-astra",
+		planMinClientVersion: "0.177.0",
 	},
 	{
 		author: "openai",
@@ -186,6 +195,7 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 		},
 		fallback: { tier: "frontier", order: 10 },
 		planSlug: "gpt-6.2-sol",
+		planMinClientVersion: "0.166.0",
 	},
 	{
 		author: "openai",
@@ -211,6 +221,7 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 		},
 		fallback: { tier: "frontier", order: 80 },
 		planSlug: "gpt-6.2-astra",
+		planMinClientVersion: "0.166.0",
 	},
 	{
 		author: "openai",
@@ -236,6 +247,7 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 		},
 		fallback: { tier: "frontier", order: 20 },
 		planSlug: "gpt-6.1-sol",
+		planMinClientVersion: "0.153.0",
 	},
 	{
 		author: "openai",
@@ -261,6 +273,7 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 		},
 		fallback: { tier: "balanced", order: 20 },
 		planSlug: "gpt-6.1-terra",
+		planMinClientVersion: "0.153.0",
 	},
 	{
 		author: "openai",
@@ -286,6 +299,7 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 		},
 		fallback: { tier: "fast", order: 10 },
 		planSlug: "gpt-6-luna",
+		planMinClientVersion: "0.155.0",
 	},
 	{
 		author: "openai",
@@ -310,6 +324,7 @@ export const MODEL_REGISTRY: readonly RegisteredModel[] = [
 			},
 		},
 		planSlug: "gpt-6-astra",
+		planMinClientVersion: "0.153.0",
 	},
 	{
 		author: "anthropic",
