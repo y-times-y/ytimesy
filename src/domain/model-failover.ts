@@ -14,6 +14,7 @@ import {
 	isCustomConnection,
 	type ModelProvider,
 } from "./model-connection";
+import { MODEL_REGISTRY } from "./model-registry";
 import type { ModelSwitchItem, SessionItem } from "./session-item";
 import {
 	subscriptionTurnRevision,
@@ -193,51 +194,35 @@ export function orderedFailoverConnections<
 }
 
 /**
- * Codex subscription slugs that are the same model as a listed API model.
- * Explicit: a slug is never matched by string similarity.
+ * Codex subscription slugs that are the same model as a listed API model,
+ * from the registry's `planSlug` (model-registry.ts). Explicit: a slug is
+ * never matched by string similarity.
  */
 export const SUBSCRIPTION_MODEL_EQUIVALENTS: Readonly<Record<string, string>> =
-	{
-		"gpt-6.3-astra": "openai/gpt-6.3-astra",
-		"gpt-6.2-sol": "openai/gpt-6.2-sol",
-		"gpt-6.2-astra": "openai/gpt-6.2-astra",
-		"gpt-6.1-sol": "openai/gpt-6.1-sol",
-		"gpt-6.1-terra": "openai/gpt-6.1-terra",
-		"gpt-6-astra": "openai/gpt-6-astra",
-		"gpt-6-luna": "openai/gpt-6-luna",
-	};
+	Object.fromEntries(
+		MODEL_REGISTRY.flatMap((model) =>
+			model.planSlug ? [[model.planSlug, model.openRouterId] as const] : [],
+		),
+	);
 
 export type ModelTier = "frontier" | "balanced" | "fast";
 
+function tierModels(tier: ModelTier): readonly string[] {
+	return MODEL_REGISTRY.filter((model) => model.fallback?.tier === tier)
+		.sort((a, b) => (a.fallback?.order ?? 0) - (b.fallback?.order ?? 0))
+		.map((model) => model.openRouterId);
+}
+
 /**
  * Comparable models by tier, keyed by their OpenRouter id (the canonical id),
- * in fallback preference order. A model absent from this table only fails
- * over to itself on another connection.
+ * in fallback preference order, from the registry's `fallback`
+ * (model-registry.ts). A model absent from this table only fails over to
+ * itself on another connection.
  */
 export const MODEL_TIERS: Readonly<Record<ModelTier, readonly string[]>> = {
-	frontier: [
-		"openai/gpt-6.2-sol",
-		"openai/gpt-6.1-sol",
-		"anthropic/claude-opus-5.5",
-		"google/gemini-4-carbon",
-		"google/gemini-4-neon",
-		"google/gemini-4-argon",
-		"openai/gpt-6.3-astra",
-		"openai/gpt-6.2-astra",
-		"x-ai/grok-4.7",
-	],
-	balanced: [
-		"anthropic/claude-sonnet-5.5",
-		"openai/gpt-6.1-terra",
-		"google/gemini-4-hydrogen",
-		"x-ai/grok-4.6",
-	],
-	fast: [
-		"openai/gpt-6-luna",
-		"anthropic/claude-haiku-5.5",
-		"google/gemini-3.8-flash",
-		"google/gemini-3.7-flash",
-	],
+	frontier: tierModels("frontier"),
+	balanced: tierModels("balanced"),
+	fast: tierModels("fast"),
 };
 
 export function modelTier(canonical: string): ModelTier | null {

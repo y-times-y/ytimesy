@@ -205,6 +205,8 @@ export default Alchemy.Stack(
 				PROJECT_ENVIRONMENTS: Cloudflare.Workers.DurableObject("ProjectEnvironment"),
 				USER_HUBS: Cloudflare.Workers.DurableObject("UserHub"),
 				Y_SQUARED_CREWS: Cloudflare.Workers.DurableObject("YSquaredCrew"),
+				// Each computer's standing connection and the web's live reads of its chats.
+				DEVICE_HUBS: Cloudflare.Workers.DurableObject("DeviceHub"),
 				HYPERDRIVE: hyperdrive,
 				CODEX_EGRESS: codexEgress,
 				EMAIL: email,

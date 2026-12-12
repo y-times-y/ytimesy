@@ -1,6 +1,7 @@
 import { listedOpenRouterId } from "./api-model-list";
 import type { ApiTokenUsage, LongContextUsage } from "./api-token-usage";
 import { parseModelRouteId } from "./model-connection";
+import { MODEL_REGISTRY, ROUTE_ONLY_MODELS } from "./model-registry";
 
 /** USD per million tokens. Cache prices default to the input price when unknown. */
 export type TokenPrices = {
@@ -23,239 +24,35 @@ export type ModelPrice = TokenPrices & {
 };
 
 /**
- * List prices we know (per million tokens, standard tier, accessed
- * 2026-10-19). A model missing here has no dollar estimate: its cost shows
- * as tokens only, never as a guess. Models served through OpenRouter report
- * their own cost, which wins over this.
- *
- * Sources:
- * - OpenAI: https://developers.openai.com/api/docs/pricing (standard tier;
- *   long context is >272K input tokens per request).
- * - Anthropic: https://platform.claude.com/docs/en/about-claude/pricing
- *   (cache write = 5-minute write; Sonnet/Opus 5.5 have no long-context
- *   premium; Haiku 5.5 has a higher tier above 100K prompt tokens).
- * - Google: https://ai.google.dev/gemini-api/docs/pricing (paid tier; no
- *   cache-write price, context-cache storage is billed per hour and not
- *   modelled here; scheduled increases in SCHEDULED_PRICE_CHANGES).
- * - DeepSeek V4.1 Flash: OpenRouter endpoints list for our pinned US hosts
- *   (https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash/endpoints):
- *   fireworks/us $0.45/$1.80/$0.009, together $0.30/$1.20/$0.006; the
- *   dearer host is used so an estimate never understates.
- * - DeepSeek V4 Pro: DeepSeek's official peak price
- *   (https://api-docs.deepseek.com/quick_start/pricing); OpenRouter's Together
- *   listing was not visible, so this is a reference price (low confidence).
- * - Kimi K3: https://platform.kimi.ai/docs/pricing/chat (5-minute cache write).
- * - GLM 5.3: https://docs.z.ai/guides/overview/pricing.
+ * List prices we know (per million tokens, standard tier), from the registry
+ * (model-registry.ts, with its sources): add or change a price there. A model
+ * missing here has no dollar estimate: its cost shows as tokens only, never
+ * as a guess. Models served through OpenRouter report their own cost, which
+ * wins over this.
  */
-export const KNOWN_MODEL_PRICES: Readonly<Record<string, ModelPrice>> = {
-	// GPT-6.2 Sol / Astra: developers.openai.com/api/docs/models/gpt-6.2-sol and
-	// .../gpt-6.2-astra. Over 272K input tokens the whole request reprices:
-	// input and cache x2, output x1.5. OpenRouter ids are unverified (same
-	// naming pattern as the GPT-6.1 entries).
-	"openai/gpt-6.2-sol": {
-		input: 2,
-		output: 10,
-		cacheRead: 0.1,
-		cacheWrite: 2.5,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 4,
-			output: 15,
-			cacheRead: 0.2,
-			cacheWrite: 5,
-		},
-	},
-	// GPT-6.3 Astra: developers.openai.com/api/docs/pricing (2026-12-11), the
-	// same rates as GPT-6.2 Astra; cache write is the listed 30-minute price.
-	"openai/gpt-6.3-astra": {
-		input: 8,
-		output: 40,
-		cacheRead: 0.4,
-		cacheWrite: 10,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 16,
-			output: 60,
-			cacheRead: 0.8,
-			cacheWrite: 20,
-		},
-	},
-	"openai/gpt-6.2-astra": {
-		input: 8,
-		output: 40,
-		cacheRead: 0.4,
-		// The model page lists no cache-write price for Astra; 1.25x input, as
-		// the other OpenAI entries.
-		cacheWrite: 10,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 16,
-			output: 60,
-			cacheRead: 0.8,
-			cacheWrite: 20,
-		},
-	},
-	"openai/gpt-6.1-sol": {
-		input: 2,
-		output: 10,
-		cacheRead: 0.1,
-		cacheWrite: 2.5,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 4,
-			output: 15,
-			cacheRead: 0.2,
-			cacheWrite: 5,
-		},
-	},
-	"openai/gpt-6.1-terra": {
-		input: 1,
-		output: 5,
-		cacheRead: 0.05,
-		// Cache write follows the other OpenAI entries (1.25x input); the model
-		// page lists no separate cache-write price.
-		cacheWrite: 1.25,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 2,
-			output: 7.5,
-			cacheRead: 0.1,
-			cacheWrite: 2.5,
-		},
-	},
-	"openai/gpt-6-sol": {
-		input: 2,
-		output: 10,
-		cacheRead: 0.2,
-		cacheWrite: 2.5,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 4,
-			output: 15,
-			cacheRead: 0.4,
-			cacheWrite: 5,
-		},
-	},
-	"openai/gpt-6-astra": {
-		input: 10,
-		output: 50,
-		cacheRead: 1,
-		cacheWrite: 12.5,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 20,
-			output: 75,
-			cacheRead: 2,
-			cacheWrite: 25,
-		},
-	},
-	"openai/gpt-6-luna": {
-		input: 0.1,
-		output: 0.5,
-		cacheRead: 0.01,
-		cacheWrite: 0.125,
-		longContext: {
-			aboveInputTokens: 272_000,
-			input: 0.2,
-			output: 0.75,
-			cacheRead: 0.02,
-			cacheWrite: 0.25,
-		},
-	},
-	"anthropic/claude-opus-5.5": {
-		input: 4,
-		output: 20,
-		cacheRead: 0.2,
-		cacheWrite: 5,
-	},
-	"anthropic/claude-sonnet-5.5": {
-		input: 2,
-		output: 10,
-		cacheRead: 0.1,
-		cacheWrite: 2.5,
-	},
-	// Fable and Mythos 5.2: platform.claude.com pricing tier 8/40; 5.1: tier 10/50.
-	// Cache reads are 1/40 of input, writes 1.25x (as the 5.5 models).
-	"anthropic/claude-fable-5.2": {
-		input: 8,
-		output: 40,
-		cacheRead: 0.2,
-		cacheWrite: 10,
-	},
-	"anthropic/claude-fable-5.1": {
-		input: 10,
-		output: 50,
-		cacheRead: 0.25,
-		cacheWrite: 12.5,
-	},
-	"anthropic/claude-mythos-5.2": {
-		input: 8,
-		output: 40,
-		cacheRead: 0.2,
-		cacheWrite: 10,
-	},
-	"anthropic/claude-haiku-5.5": {
-		input: 0.1,
-		output: 0.5,
-		cacheRead: 0.01,
-		cacheWrite: 0.125,
-		longContext: {
-			aboveInputTokens: 100_000,
-			input: 0.5,
-			output: 2.5,
-			cacheRead: 0.05,
-			cacheWrite: 0.625,
-		},
-	},
-	// Introductory prices; see SCHEDULED_PRICE_CHANGES.
-	"google/gemini-3.8-flash": { input: 0.75, output: 3.75, cacheRead: 0.075 },
-	"google/gemini-4-hydrogen": { input: 1.5, output: 7.5, cacheRead: 0.075 },
-	"google/gemini-4-argon": { input: 2, output: 10, cacheRead: 0.1 },
-	"google/gemini-4-carbon": { input: 2, output: 10, cacheRead: 0.1 },
-	// Google list price (aistudio.google.com/docs/models/gemini-4-neon, 2026-11).
-	"google/gemini-4-neon": { input: 3, output: 15, cacheRead: 0.15 },
-	"deepseek/deepseek-v4.1-flash": {
-		input: 0.45,
-		output: 1.8,
-		cacheRead: 0.009,
-	},
-	"deepseek/deepseek-v4-pro-0813": {
-		input: 1.32,
-		output: 3.96,
-		cacheRead: 0.044,
-	},
-	"moonshotai/kimi-k3": {
-		input: 3,
-		output: 15,
-		cacheRead: 0.3,
-		cacheWrite: 3,
-	},
-	"z-ai/glm-5.3": { input: 1.4, output: 4.4, cacheRead: 0.26 },
-};
+export const KNOWN_MODEL_PRICES: Readonly<Record<string, ModelPrice>> =
+	Object.fromEntries(
+		[...MODEL_REGISTRY, ...ROUTE_ONLY_MODELS].flatMap((model) =>
+			model.price ? [[model.openRouterId, model.price] as const] : [],
+		),
+	);
 
 /**
- * Announced list-price changes (same Google page): each applies from its
- * date (UTC) on, in place of KNOWN_MODEL_PRICES.
+ * Announced list-price changes: each applies from its date (UTC) on, in
+ * place of KNOWN_MODEL_PRICES.
  */
 export const SCHEDULED_PRICE_CHANGES: Readonly<
 	Record<
 		string,
 		readonly { readonly from: string; readonly price: ModelPrice }[]
 	>
-> = {
-	"google/gemini-3.8-flash": [
-		{
-			from: "2027-01-01",
-			price: { input: 1.5, output: 7.5, cacheRead: 0.15 },
-		},
-	],
-	"google/gemini-4-argon": [
-		{ from: "2026-12-01", price: { input: 4, output: 20, cacheRead: 0.2 } },
-	],
-	"google/gemini-4-carbon": [
-		{ from: "2026-12-01", price: { input: 4, output: 20, cacheRead: 0.2 } },
-	],
-};
+> = Object.fromEntries(
+	MODEL_REGISTRY.flatMap((model) =>
+		model.scheduledPrices
+			? [[model.openRouterId, model.scheduledPrices] as const]
+			: [],
+	),
+);
 
 function priceAt(id: string, at: number): ModelPrice | null {
 	const base = KNOWN_MODEL_PRICES[id];
