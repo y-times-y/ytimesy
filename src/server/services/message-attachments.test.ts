@@ -132,6 +132,31 @@ describe("message attachments on the machine", () => {
 		expect(await readFile(path)).toEqual(bytes);
 	});
 
+	it("leaves each file readable by a read-only helper whatever the machine's umask", async () => {
+		const [attachment] = await storeMessageAttachments("user", "session", [
+			{ name: "shot.png", mediaType: "", base64: "aGk=" },
+		]);
+		const path = attachmentPath(attachment);
+		const folder = path.slice(0, path.lastIndexOf("/"));
+		written.push(folder);
+		// A shell that creates private files (a restore or detached setup runs so).
+		const strict = {
+			...host,
+			exec: (vm: unknown, command: string, timeoutMs?: number) =>
+				host.exec(vm as never, `umask 077; ${command}`, timeoutMs),
+		} as typeof host;
+		await materializeMessageAttachments(
+			strict,
+			WorkspaceId("vm"),
+			"user",
+			"session",
+			[attachment],
+		);
+		// Opened by its path (the id is random); its folder is not listable.
+		expect((await stat(folder)).mode & 0o777).toBe(0o711);
+		expect((await stat(path)).mode & 0o777).toBe(0o644);
+	});
+
 	it("stores and writes an empty file", async () => {
 		const [attachment] = await storeMessageAttachments("user", "session", [
 			{ name: "empty.txt", mediaType: "text/plain", base64: "" },
