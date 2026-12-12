@@ -36,6 +36,7 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
+import { SIDEBAR_ROW, type SidebarRow } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -496,6 +497,19 @@ export class Desktop {
 		for (const [group, ids] of Object.entries(groups))
 			if (ids.includes(chatId)) return group;
 		return null;
+	}
+
+	/** A thread row of the sidebar as a person sees it (the same read as the browser's, web.ts). */
+	async row(chatId: string, timeoutMs = 20_000) {
+		await this.openSidebar();
+		const end = Date.now() + timeoutMs;
+		for (;;) {
+			const row = await this.c
+				.eval<SidebarRow | null>(SIDEBAR_ROW(chatId), false)
+				.catch(() => null);
+			if (row || Date.now() > end) return row;
+			await delay(300);
+		}
 	}
 
 	/** The id of the thread the sidebar lists with this title. */

@@ -16,15 +16,9 @@ const row = (id: string, title: string, group?: string) => ({
 });
 
 const render = (computers: Parameters<typeof ComputersView>[0]["computers"]) =>
-	renderToStaticMarkup(
-		<ComputersView
-			computers={computers}
-			selectedChatId="c2"
-			onOpen={() => {}}
-		/>,
-	);
+	renderToStaticMarkup(<ComputersView computers={computers} />);
 
-it("shows an online computer with its chats and their folder names", () => {
+it("shows an online computer by name and how many chats it has; the chats themselves are thread rows in Threads, not here", () => {
 	const html = render([
 		{
 			id: "d1",
@@ -39,11 +33,24 @@ it("shows an online computer with its chats and their folder names", () => {
 	]);
 	expect(html).toContain("Computers");
 	expect(html).toContain("Studio Mac");
-	expect(html).toContain("Fix the login");
-	expect(html).toContain("Write the docs");
-	expect(html).toContain(">app<");
-	// The open chat is marked.
-	expect(html).toMatch(/aria-current="page"[^>]*>[^]*Write the docs/);
+	expect(html).toContain("2 chats");
+	expect(html).not.toContain("Fix the login");
+	expect(html).not.toContain("<li");
+});
+
+it("says plainly that a computer is off", () => {
+	const html = render([
+		{
+			id: "d1",
+			name: "Studio Mac",
+			online: false,
+			remoteReads: true,
+			list: { status: "ok", rows: [row("c1", "Fix the login")] },
+		},
+	]);
+	expect(html).toContain("Studio Mac");
+	expect(html).toContain("offline");
+	expect(html).toContain('data-online="false"');
 });
 
 it("shows an offline computer by name with the word offline and none of its chats", () => {
@@ -111,23 +118,6 @@ it("says why a list could not be read, in a short line", () => {
 			list: { status: "ok", rows: [row("c1", "x")] },
 		}),
 	).toBe("1 chat");
-});
-
-it("shows a chat with no title as an untitled chat, never the id", () => {
-	const html = render([
-		{
-			id: "d1",
-			name: "Mac",
-			online: true,
-			remoteReads: true,
-			list: {
-				status: "ok",
-				rows: [row("abcdef12-0000-4000-8000-000000000000", "")],
-			},
-		},
-	]);
-	expect(html).toContain("Untitled chat");
-	expect(html).not.toContain("abcdef12");
 });
 
 it("renders nothing when no computer is paired", () => {

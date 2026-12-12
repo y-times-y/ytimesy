@@ -267,6 +267,7 @@ import {
 	chatPlacementKey,
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
+import { useComputerSidebar } from "#/features/local-devices/use-computer-sidebar";
 import {
 	useComputers,
 	useLocalOnlyComputers,
@@ -1648,6 +1649,17 @@ export function WorkspaceHome({
 		Boolean(
 			localOnlyComputers.data?.enabled && localOnlyComputers.data.localOnly,
 		);
+	// Their computers' chats as the same thread rows the app on each computer shows.
+	const computerSidebar = useComputerSidebar(
+		computersLive ? localOnlyComputers.data : null,
+	);
+	const sidebarLocalRows = useMemo(
+		() =>
+			computerSidebar.rows.length
+				? [...localRows, ...computerSidebar.rows]
+				: localRows,
+		[localRows, computerSidebar.rows],
+	);
 	const thisComputer = useLocalChats();
 	const chatPlace = useMemo((): ChatPlace | undefined => {
 		const sessionId = selectedSessionId;
@@ -5149,8 +5161,9 @@ export function WorkspaceHome({
 							expanded={shownProjectsOpen}
 							onToggle={() => setProjectsOpen((open) => !open)}
 							onAddProject={openAddProject}
-							localRows={localRows}
-							onArchiveLocal={archiveLocal}
+							localRows={sidebarLocalRows}
+							// A browser cannot archive a chat on a computer: no button for one.
+							onArchiveLocal={computersLive ? undefined : archiveLocal}
 							onRenameChat={renameLocal}
 							renameableChatIds={localHeldChatIds}
 							computersLive={computersLive}

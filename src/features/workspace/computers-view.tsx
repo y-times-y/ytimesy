@@ -2,9 +2,10 @@ import { Laptop } from "lucide-react";
 
 /**
  * The "Computers" section of the web sidebar for a local-only user (docs/
- * design/local-only-chats.md 3): each paired computer, online or not, and the
- * chats it lists of itself, read live. A computer that is off shows its name
- * and "offline" and nothing of its chats; one with reads off says so.
+ * design/local-only-chats.md 3): each paired computer, online or not, with one
+ * line on how it is (offline, reads off, how many chats). Its chats are the
+ * sidebar's own thread rows, listed with every other thread
+ * (use-computer-sidebar.ts), as the app on that computer lists them.
  */
 export type ComputerRow = {
 	readonly id: string;
@@ -54,12 +55,8 @@ export function computerLine(
 
 export function ComputersView({
 	computers,
-	selectedChatId,
-	onOpen,
 }: {
 	computers: readonly ComputerEntry[];
-	selectedChatId?: string | undefined;
-	onOpen: (chatId: string, deviceId: string) => void;
 }) {
 	if (!computers.length) return null;
 	return (
@@ -68,60 +65,22 @@ export function ComputersView({
 			aria-label="Computers"
 		>
 			<h4 className="sidebar-thread-group-title">Computers</h4>
-			{computers.map((computer) => {
-				const rows =
-					computer.online &&
-					computer.remoteReads &&
-					computer.list.status === "ok"
-						? computer.list.rows
-						: [];
-				return (
-					<div
-						key={computer.id}
-						className="sidebar-computer"
-						data-online={computer.online ? "true" : "false"}
-					>
-						<div className="sidebar-computer-head">
-							<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
-							<span className="sidebar-computer-name">{computer.name}</span>
-							<span className="sidebar-computer-status">
-								{computerLine(computer)}
-							</span>
-						</div>
-						{rows.length ? (
-							<ul className="sidebar-chats sidebar-threads">
-								{rows.map((row) => (
-									<li
-										key={row.id}
-										className="sidebar-chat-row"
-										data-selected={row.id === selectedChatId}
-									>
-										<button
-											type="button"
-											className="sidebar-chat"
-											data-selected={row.id === selectedChatId}
-											aria-current={
-												row.id === selectedChatId ? "page" : undefined
-											}
-											onClick={() => onOpen(row.id, computer.id)}
-										>
-											<span className="sidebar-chat-lead" aria-hidden="true" />
-											<span className="sidebar-chat-title">
-												{row.title?.trim() || "Untitled chat"}
-											</span>
-											{row.group ? (
-												<span className="sidebar-computer-group">
-													{row.group}
-												</span>
-											) : null}
-										</button>
-									</li>
-								))}
-							</ul>
-						) : null}
+			{computers.map((computer) => (
+				<div
+					key={computer.id}
+					className="sidebar-computer"
+					data-device-id={computer.id}
+					data-online={computer.online ? "true" : "false"}
+				>
+					<div className="sidebar-computer-head">
+						<Laptop size={12} strokeWidth={1.5} aria-hidden="true" />
+						<span className="sidebar-computer-name">{computer.name}</span>
+						<span className="sidebar-computer-status">
+							{computerLine(computer)}
+						</span>
 					</div>
-				);
-			})}
+				</div>
+			))}
 		</section>
 	);
 }
