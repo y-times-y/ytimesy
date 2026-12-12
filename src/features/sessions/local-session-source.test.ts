@@ -581,6 +581,39 @@ describe("the page's data source for a chat on this computer", () => {
 		);
 	});
 
+	it("a server view that names no model never erases the model the chat's copy holds", async () => {
+		const { source, bridge, server, tick } = setup({
+			list: {
+				available: true,
+				chats: [
+					{
+						id: CHAT,
+						title: "t",
+						state: "idle",
+						updatedAt: 1,
+						itemsRev: 1,
+						complete: false,
+					},
+				],
+			},
+		});
+		server.delta.mockResolvedValue({
+			mode: "full" as const,
+			view: { ...serverView([user("u1")]), listedModelId: "" },
+			token: { rev: 9, count: 1 },
+			queuedCount: 0,
+		});
+		await source.delta({ projectId: "p", sessionId: CHAT });
+		tick(LOCAL_LIST_TTL_MS + 1);
+		await Promise.resolve();
+		await vi.waitFor(() => expect(bridge.rememberView).toHaveBeenCalled());
+		const note = (bridge.rememberView.mock.calls as unknown[][])[0]?.[0] as {
+			fields: Record<string, unknown>;
+		};
+		expect(note.fields.canSend).toBe(true);
+		expect("listedModelId" in note.fields).toBe(false);
+	});
+
 	it("pages older items and reads whole items locally, else from the server", async () => {
 		const { source, server, bridge } = setup({
 			page: {
