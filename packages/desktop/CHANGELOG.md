@@ -7,6 +7,11 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [Unreleased]
+
+### Added
+- Continue a session: when you continued an imported chat here and also kept working in the original tool, its row says the original is newer and offers "Import as new chat". That makes a second chat with the original's current history and leaves your first chat as it was.
+
 ## [0.2.0-beta.4] - 2026-12-10
 
 ### Fixed

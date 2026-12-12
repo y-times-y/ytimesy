@@ -138,8 +138,13 @@ export type TakenImport = {
 	readonly folder: string;
 	/** The listed session's opaque id: the chat id of its import comes from it. */
 	readonly sessionKey: string;
-	/** When the original was last written. */
+	/** When the original was last written, as the list said (the sidebar's order). */
 	readonly originalUpdatedAt: number;
+	/**
+	 * The moment this read began: everything the original held by then is in
+	 * the history, even when the list is older than that.
+	 */
+	readonly readAt: number;
 	readonly model?: string | null;
 };
 
@@ -267,6 +272,7 @@ export function createAgentSessionService(
 					message: "That session is not in the list any more. Refresh it.",
 				};
 			prepared = null;
+			const readAt = now();
 			let history: ImportedHistory;
 			try {
 				history = await deps.read(ref);
@@ -304,6 +310,7 @@ export function createAgentSessionService(
 					folder,
 					sessionKey: String(id),
 					originalUpdatedAt: updated.get(String(id)) ?? now(),
+					readAt,
 					model: history.model ?? null,
 				},
 			};

@@ -258,6 +258,8 @@ type ReviewChat = {
 	readonly onBack?: () => void;
 	readonly pullRequestChats?: ReadonlyMap<string, PullRequestChat>;
 	readonly onOpenChat?: (chatId: string) => void;
+	/** Quiet extra actions in the review's header (a chat's side panel offers "Open its chat"). */
+	readonly headerActions?: ReactNode;
 };
 
 /** Review any open pull request of the project's repository without leaving ytimesy. */
@@ -272,6 +274,7 @@ export function PullRequestInspector({
 	onBack,
 	pullRequestChats,
 	onOpenChat,
+	headerActions,
 }: {
 	repository: PullRequestRepository;
 	/** What the Overview already knows about the chat's pull request (repository.number). */
@@ -386,6 +389,7 @@ export function PullRequestInspector({
 			}}
 			summary={known}
 			picker={picker}
+			headerActions={headerActions}
 			projectId={projectId}
 			harnessId={harnessId}
 			modelId={modelId}
@@ -404,6 +408,7 @@ function PullRequestReview({
 	modelId,
 	currentSessionId,
 	onReviewStarted,
+	headerActions,
 }: {
 	source: PullRequestSource;
 	summary: PullRequestSummary;
@@ -637,6 +642,7 @@ function PullRequestReview({
 							write={write}
 						/>
 					) : null}
+					{headerActions}
 					{picker}
 					{view.url ? (
 						<a

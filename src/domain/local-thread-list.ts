@@ -1,4 +1,4 @@
-import type { LocalChatListEntry } from "./local-chat-reads";
+import { type LocalChatListEntry, localTurnStatus } from "./local-chat-reads";
 import type { Project } from "./projects";
 import type { SidebarChat } from "./sidebar-chats";
 
@@ -87,6 +87,8 @@ function threadRow(entry: LocalChatListEntry, folder: string): LocalThreadRow {
 			createdAt: date,
 			executionPlace: "device",
 			localOnly: true,
+			// The store's own turn state: a chat working here lists as Working while another is open.
+			turnStatus: localTurnStatus(entry.state),
 			...(entry.imported ? { sourceLabel: entry.imported.from } : {}),
 			...(entry.imported?.history ? { history: entry.imported.history } : {}),
 			// Only a model the chat's source named: nothing is guessed for a row.

@@ -14,11 +14,16 @@ import {
 	useLocalFirstActive,
 } from "#/domain/local-first-active";
 import { LOCAL_AGENT_NAMES, type LocalAgent } from "#/domain/local-import-view";
+import { adoptSession, wantsNewChat } from "./adopt-session";
 import { AgentSessionList } from "./agent-session-list";
 import "./agent-session-list.css";
 import "./import-primary.css";
 import { releaseModalLocks, withinTime } from "./modal-release";
-import { agentSessionsQuery, refreshSessions } from "./use-session-scan";
+import {
+	AGENT_SESSIONS_KEY,
+	agentSessionsQuery,
+	refreshSessions,
+} from "./use-session-scan";
 
 /** Reading one session never sits longer than this on "Reading the session…". */
 export const READ_LIMIT_MS = 15_000;
@@ -37,11 +42,14 @@ type Step =
 			readonly message: string;
 			/** The session to read again. */
 			readonly retry?: AgentSessionRow;
+			readonly asNew?: boolean;
 	  }
 	| {
 			readonly phase: "folder";
 			readonly prepared: PreparedImportView;
 			readonly message: string | null;
+			/** The person asked for a second chat ("Import as new chat"). */
+			readonly asNew: boolean;
 	  };
 
 /**
@@ -112,12 +120,17 @@ export function ContinueAgentSessionDialog({
 		return () => clearTimeout(timer);
 	}, [waiting]);
 
-	async function ready(prepared: PreparedImportView, folder: string) {
+	async function ready(
+		prepared: PreparedImportView,
+		folder: string,
+		asNew: boolean,
+	) {
 		if (folder !== prepared.folder) {
 			setStep({
 				phase: "folder",
 				prepared,
 				message: `Pick the session's folder: ${prepared.display}`,
+				asNew,
 			});
 			return;
 		}
@@ -125,13 +138,18 @@ export function ContinueAgentSessionDialog({
 		// page opens it. The wait is shown, never a blank page.
 		setStep({ phase: "importing" });
 		try {
-			const answer = await desktopBridge()?.local?.agentSessions?.adopt(
+			const answer = await adoptSession(
+				desktopBridge()?.local?.agentSessions,
 				prepared.importId,
+				asNew,
 			);
 			if (!answer?.ok) {
 				setStep({ phase: "error", message: answer?.message ?? READ_FAILED });
 				return;
 			}
+			// The row stops saying the original is newer: the list is read again.
+			if (asNew)
+				void queryClient.invalidateQueries({ queryKey: AGENT_SESSIONS_KEY });
 			onReady({ chatId: answer.chatId, folder: answer.folder });
 			onOpenChange(false);
 		} catch {
@@ -139,7 +157,7 @@ export function ContinueAgentSessionDialog({
 		}
 	}
 
-	async function choose(session: AgentSessionRow) {
+	async function choose(session: AgentSessionRow, asNew = false) {
 		const prepare = desktopBridge()?.local?.agentSessions?.prepare;
 		if (!prepare) return;
 		setStep({ phase: "reading" });
@@ -150,7 +168,12 @@ export function ContinueAgentSessionDialog({
 				"late" as const,
 			);
 			if (answer === "late") {
-				setStep({ phase: "error", message: READ_FAILED, retry: session });
+				setStep({
+					phase: "error",
+					message: READ_FAILED,
+					retry: session,
+					asNew,
+				});
 				return;
 			}
 			if (!answer.ok) {
@@ -164,20 +187,20 @@ export function ContinueAgentSessionDialog({
 					queryKey: ["local-allowed-folders"],
 				});
 			} else if (!allowedFolders.includes(prepared.folder)) {
-				setStep({ phase: "folder", prepared, message: null });
+				setStep({ phase: "folder", prepared, message: null, asNew });
 				return;
 			}
-			await ready(prepared, prepared.folder);
+			await ready(prepared, prepared.folder, asNew);
 		} catch {
-			setStep({ phase: "error", message: READ_FAILED, retry: session });
+			setStep({ phase: "error", message: READ_FAILED, retry: session, asNew });
 		}
 	}
 
-	async function addFolder(prepared: PreparedImportView) {
+	async function addFolder(prepared: PreparedImportView, asNew: boolean) {
 		const local = desktopBridge()?.local;
 		const picked = await local?.addFolder().catch(() => null);
 		if (!picked?.folder) return;
-		void ready(prepared, picked.folder);
+		void ready(prepared, picked.folder, asNew);
 	}
 
 	return (
@@ -245,7 +268,9 @@ export function ContinueAgentSessionDialog({
 									<button
 										type="button"
 										data-primary
-										onClick={() => void choose(step.retry as AgentSessionRow)}
+										onClick={() =>
+											void choose(step.retry as AgentSessionRow, step.asNew)
+										}
 									>
 										Try again
 									</button>
@@ -265,7 +290,7 @@ export function ContinueAgentSessionDialog({
 								<button
 									type="button"
 									data-primary
-									onClick={() => void addFolder(step.prepared)}
+									onClick={() => void addFolder(step.prepared, step.asNew)}
 								>
 									Add folder
 								</button>
@@ -291,6 +316,9 @@ export function ContinueAgentSessionDialog({
 										now={now}
 										scrollElement={bodyElement}
 										onChoose={(session) => void choose(session)}
+										onImportAsNew={(session) =>
+											void choose(session, wantsNewChat(session, true))
+										}
 									/>
 								) : sessions.isError ? (
 									<p className="agent-session-dialog-status" role="alert">
