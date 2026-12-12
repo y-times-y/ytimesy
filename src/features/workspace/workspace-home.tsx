@@ -2590,6 +2590,7 @@ export function WorkspaceHome({
 	// read of the open chat went to the server (empty for such a chat), so it is
 	// read again once the store answers.
 	const localStoreOpen = useLocalFirstActive();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: for the chat the page loaded open, when the store opens.
 	useEffect(() => {
 		if (!openAtLoad || !localStoreOpen) return;
 		let live = true;
@@ -2600,7 +2601,6 @@ export function WorkspaceHome({
 		return () => {
 			live = false;
 		};
-		// biome-ignore lint/correctness/useExhaustiveDependencies: for the chat the page loaded open, when the store opens.
 	}, [localStoreOpen]);
 	useEffect(() => {
 		if (sessionRead.isFetched) setFirstChatRead(true);
