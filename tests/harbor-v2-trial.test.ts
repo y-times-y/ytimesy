@@ -1672,7 +1672,10 @@ describe("runHarborTrial rehearsal: the background-command completion gate", () 
 				],
 				[...text("t2", "never"), finish(1, 1)],
 			]);
-			const deadlineAt = Date.now() + 5_000;
+			// 10 s, so the unspent margin (10% of the time left) is about 1 s: wide
+			// enough that a busy CI runner finishing the trial's cleanup never
+			// runs past the deadline (with 5 s it overran by ~30 ms on CI).
+			const deadlineAt = Date.now() + 10_000;
 			const result = await runHarborTrial({
 				config: f.config,
 				trialId,
