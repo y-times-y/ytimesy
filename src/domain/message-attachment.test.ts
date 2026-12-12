@@ -9,6 +9,7 @@ import {
 	MESSAGE_ATTACHMENT_LIMITS,
 	messageAttachment,
 	safeAttachmentName,
+	withAttachmentImageTool,
 	withAttachmentNote,
 } from "./message-attachment";
 import { sessionItemsQueuedWithUser } from "./session-item";
@@ -108,6 +109,42 @@ describe("message attachments", () => {
 		expect(declaredMediaType("text/html; charset=utf-8")).toBe(
 			"application/octet-stream",
 		);
+	});
+});
+
+describe("the image tool an attachment note names", () => {
+	// 2026-12-12: a Claude Code thread was told to use view_image, which its
+	// surface does not offer (its read tool shows images).
+	it("names the surface's own image tool in every user message, text or parts", () => {
+		const note = withAttachmentNote("look", [image]);
+		expect(note).toContain("with view_image (pass the absolute path)");
+		const renamed = withAttachmentImageTool(
+			[
+				{ role: "user", content: note },
+				{ role: "user", content: [{ type: "text", text: note }] },
+				{ role: "assistant", content: note },
+			],
+			"read",
+		);
+		expect(renamed[0]?.content).toBe(
+			note.replace("with view_image (", "with read ("),
+		);
+		expect(renamed[1]?.content).toEqual([
+			{ type: "text", text: note.replace("with view_image (", "with read (") },
+		]);
+		// Only the person's messages carry the note.
+		expect(renamed[2]?.content).toBe(note);
+	});
+
+	it("leaves a surface with view_image, and messages without a note, as they are", () => {
+		const messages = [
+			{ role: "user", content: withAttachmentNote("look", [image]) },
+			{ role: "user", content: "use view_image on it" },
+		];
+		expect(withAttachmentImageTool(messages, "view_image")).toEqual(messages);
+		const renamed = withAttachmentImageTool(messages, "read");
+		expect(renamed[1]).toBe(messages[1]);
+		expect(withAttachmentImageTool(renamed, "read")).toEqual(renamed);
 	});
 });
 

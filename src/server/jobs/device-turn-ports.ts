@@ -13,6 +13,7 @@ import type { PublicModelConnection } from "#/domain/model-connection";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
+import { materializeMessageAttachments } from "../services/message-attachments";
 import { deviceCodexAccess } from "./device-codex";
 import { deviceMemoryPort, deviceNoSubagentMemory } from "./device-memory";
 import {
@@ -373,6 +374,10 @@ export async function deviceTurnPorts(
 		writeAgentProjectSecrets: async () => {
 			input.secrets?.activate();
 		},
+		// The app wrote the attached files on this computer when the message was
+		// sent (local-send.ts); the edge refuses to write them for a computer's
+		// turn, so the check stays here, as before turn boxes asked the edge.
+		materializeMessageAttachments,
 		// request_push_approval: the local git guard's refused push becomes
 		// the same row the cloud's proxy records, through the edge.
 		gitPushRequests: {

@@ -63,6 +63,7 @@ import {
 	turnToolCards,
 	withGoalNotice,
 } from "#/domain/goal-notice";
+import { LEAN_SHAPE_TOOLS } from "#/domain/harness-model-profile";
 import {
 	type HarnessVariant,
 	leadReasoningEffort,
@@ -76,6 +77,7 @@ import { MACHINE_START_FAILED_KIND } from "#/domain/interruption-report";
 import { HANDOFF_HISTORY_INSTRUCTIONS } from "#/domain/local-import";
 import { MACHINE_RECOVERING_NOTICE } from "#/domain/machine-health";
 import { withMemoryRecall } from "#/domain/memory-marker";
+import { withAttachmentImageTool } from "#/domain/message-attachment";
 import { officialProviderEndpoint } from "#/domain/model-connection";
 import {
 	failoverChainFailure,
@@ -292,10 +294,7 @@ import {
 	recallBudgetMs,
 	withRecallBudget,
 } from "../services/memory-recall-budget";
-import {
-	materializeMessageAttachments,
-	sessionAttachments,
-} from "../services/message-attachments";
+import { sessionAttachments } from "../services/message-attachments";
 import {
 	type ModelAgentInput,
 	ModelSwitchAtCompaction,
@@ -692,6 +691,7 @@ async function runApiTurnAttempt(
 		saveVisibleProjectSecret,
 		setSecretDescription,
 		writeAgentProjectSecrets,
+		materializeMessageAttachments,
 		startQueuedUserTurn,
 		commitSessionTurn,
 		ensureConversationCodePoint,
@@ -1684,7 +1684,10 @@ async function runApiTurnAttempt(
 				),
 			).catch((error) => {
 				// A missing file surfaces when the agent opens it; other tools keep working.
-				console.warn("Attached files could not be restored.", error);
+				console.warn(
+					"Attached files could not be restored.",
+					error instanceof Error ? error.message : error,
+				);
 			});
 			// ~/.ytimesy/handoff is outside the repository too.
 			if (handoffSessions.length)
@@ -1782,7 +1785,10 @@ async function runApiTurnAttempt(
 				owner.id,
 				attachments,
 			).catch((error) => {
-				console.warn("Attached files could not be restored.", error);
+				console.warn(
+					"Attached files could not be restored.",
+					error instanceof Error ? error.message : error,
+				);
 			});
 		};
 		machines = machinesForAgentSession(turnMachines, owner);
@@ -2593,6 +2599,19 @@ async function runApiTurnAttempt(
 				})
 			: null;
 		const tools = deferral?.tools ?? orderedTools;
+		// Attachment notes name view_image; a lean surface shows images with
+		// its own tool (Claude Code's read), so the notes name that one.
+		const leanImageTool = surface.lean
+			? LEAN_SHAPE_TOOLS[surface.lean.shape].image
+			: undefined;
+		const attachmentImageTool =
+			leanImageTool && !("view_image" in tools) && leanImageTool in surfaceTools
+				? leanImageTool
+				: undefined;
+		const withImageToolNotes = (history: ModelMessage[]) =>
+			attachmentImageTool
+				? withAttachmentImageTool(history, attachmentImageTool)
+				: history;
 		if (mcp.unavailable.length) {
 			const notice = `${MCP_UNAVAILABLE_PREFIX} ${mcp.unavailable.join(", ")}. Their tools are not offered; continue without them.`;
 			if (!messages.some((message) => message.content === notice))
@@ -3000,7 +3019,7 @@ async function runApiTurnAttempt(
 					});
 					failureStage = "model";
 				}
-				history = withCompactInstruction(history);
+				history = withImageToolNotes(withCompactInstruction(history));
 				// Y² reads attachments by name (view_image), never by a path.
 				if (ySquared)
 					history = await ySquaredPromptMessages(history, {
@@ -3399,7 +3418,7 @@ async function runApiTurnAttempt(
 							userId: owner.userId,
 							sessionId: owner.id,
 						})
-					: messages;
+					: withImageToolNotes(messages);
 				const claudeResult = await timed("turn:claudeCode", () =>
 					runClaudeCodeTurnStep({
 						...(ports.claudeBox ? { host: ports.claudeBox.host } : {}),

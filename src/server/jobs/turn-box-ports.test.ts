@@ -235,6 +235,35 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				null,
 			],
 			[
+				"writeAttachmentsToVm",
+				() =>
+					ports.materializeMessageAttachments(
+						{} as never,
+						"vm" as never,
+						USER,
+						SESSION,
+						[
+							{
+								id: "55555555-5555-4555-8555-555555555555",
+								name: "shot.png",
+								mediaType: "image/png",
+								size: 4,
+							},
+						],
+					),
+				{
+					attachments: [
+						{
+							id: "55555555-5555-4555-8555-555555555555",
+							name: "shot.png",
+							mediaType: "image/png",
+							size: 4,
+						},
+					],
+				},
+				null,
+			],
+			[
 				"ensureCodePoint",
 				() =>
 					ports.ensureConversationCodePoint(USER, SESSION, "m1", {

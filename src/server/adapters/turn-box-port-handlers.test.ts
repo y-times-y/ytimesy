@@ -12,6 +12,10 @@ const mocks = vi.hoisted(() => ({
 	readPeerInbox: vi.fn(),
 	captureServerAnalytics: vi.fn(async () => undefined),
 	noteCrewWaiting: vi.fn(),
+	materializeMessageAttachments: vi.fn(async () => undefined),
+}));
+vi.mock("../services/message-attachments", () => ({
+	materializeMessageAttachments: mocks.materializeMessageAttachments,
 }));
 vi.mock("./y-squared-crew-client", () => ({
 	noteCrewWaiting: mocks.noteCrewWaiting,
@@ -103,6 +107,45 @@ describe("the edge's turn port handlers", () => {
 		await expect(
 			turnBoxPort(turn, "commitTurn", { items: [] }),
 		).rejects.toBeInstanceOf(TurnBoxPortForbidden);
+	});
+
+	it("writes a box turn's attached files with the edge's machines, from the turn's own user and chat", async () => {
+		const edgeMachines = { exec: vi.fn() };
+		mocks.agentSessionMetadataForOwner.mockResolvedValue({
+			id: turn.session_id,
+			projectId: "p1",
+			providerRef: "vm-1",
+		});
+		const attachment = {
+			id: "55555555-5555-4555-8555-555555555555",
+			name: "screen shot.png",
+			mediaType: "image/png",
+			size: 4,
+		};
+		const done = await turnBoxPort(
+			turn,
+			"writeAttachmentsToVm",
+			{ attachments: [attachment] },
+			{ machines: () => edgeMachines } as never,
+		);
+		expect(done).toEqual({ served: true, result: null });
+		expect(mocks.materializeMessageAttachments).toHaveBeenCalledWith(
+			edgeMachines,
+			"vm-1",
+			"user-1",
+			turn.session_id,
+			[attachment],
+		);
+		// A name that is not one safe path segment is not one the app stored.
+		await expect(
+			turnBoxPort(
+				turn,
+				"writeAttachmentsToVm",
+				{ attachments: [{ ...attachment, name: "../../etc/passwd" }] },
+				{ machines: () => edgeMachines } as never,
+			),
+		).rejects.toBeInstanceOf(TurnBoxPortForbidden);
+		expect(mocks.materializeMessageAttachments).toHaveBeenCalledTimes(1);
 	});
 
 	it("takes the user and chat from the turn row, never from the call", async () => {

@@ -71,6 +71,7 @@ import type { ClaudeCodeTurnHost } from "../services/claude-code-turn";
 import type { ensureConversationCodePoint } from "../services/conversation-recovery";
 import type { MachineGitStep } from "../services/machine-git";
 import type { McpConnection } from "../services/mcp-tools";
+import type { materializeMessageAttachments } from "../services/message-attachments";
 import type { FailoverPlan } from "../services/model-failover";
 import type { recordCloudProjectReport } from "../services/project-knowledge";
 import type {
@@ -212,6 +213,8 @@ export interface TurnPorts {
 	readonly saveVisibleProjectSecret: typeof saveVisibleProjectSecret;
 	readonly setSecretDescription: typeof setSecretDescription;
 	readonly writeAgentProjectSecrets: typeof writeAgentProjectSecrets;
+	/** Writes attached files onto the chat's VM (from private storage). */
+	readonly materializeMessageAttachments: typeof materializeMessageAttachments;
 	readonly startQueuedUserTurn: typeof startQueuedUserTurn;
 	readonly commitSessionTurn: typeof commitSessionTurn;
 	readonly ensureConversationCodePoint: typeof ensureConversationCodePoint;

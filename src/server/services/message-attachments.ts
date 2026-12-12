@@ -77,7 +77,11 @@ export function sessionAttachments(items: readonly SessionItem[]) {
 	);
 }
 
-/** Write any attachment the machine lacks; a rebuilt VM gets every file back. */
+/**
+ * Write any attachment the machine lacks; a rebuilt VM gets every file back.
+ * The directory is 711: nobody else lists it, but a read-only helper (its own
+ * Linux user) opens a file by the path the lead passes on (the id is random).
+ */
 export async function materializeMessageAttachments(
 	machines: WorkspaceMachines,
 	vm: WorkspaceId,
@@ -88,28 +92,42 @@ export async function materializeMessageAttachments(
 	if (!attachments.length) return;
 	const listed = await machines.exec(
 		vm,
-		`mkdir -p ${quote(AGENT_ATTACHMENT_DIRECTORY)} && chmod 700 ${quote(AGENT_ATTACHMENT_DIRECTORY)} && for f in ${attachments.map((attachment) => quote(attachmentPath(attachment))).join(" ")}; do [ -f "$f" ] && printf '%s\\n' "$f"; done; true`,
+		`mkdir -p ${quote(AGENT_ATTACHMENT_DIRECTORY)} && chmod 711 ${quote(AGENT_ATTACHMENT_DIRECTORY)} && for f in ${attachments.map((attachment) => quote(attachmentPath(attachment))).join(" ")}; do [ -f "$f" ] && printf '%s\\n' "$f"; done; true`,
 		15_000,
 	);
 	if (listed.exitCode)
 		throw new Error("Could not prepare attached files in the workspace.");
 	const present = new Set(listed.stdout.split("\n").filter(Boolean));
+	// Every missing file is tried, so one bad file does not hide the others; the
+	// error names each failed file and why (the caller only logs it).
+	const failures: string[] = [];
 	for (const attachment of attachments) {
 		const path = attachmentPath(attachment);
 		if (present.has(path)) continue;
-		const base64 = await downloadMessageAttachment(
-			userId,
-			sessionId,
-			attachment.id,
-		);
-		const staged = `${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}.b64`;
-		await machines.writeTextFile(vm, staged, base64);
-		const written = await machines.exec(
-			vm,
-			`mkdir -p ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && base64 -d < ${quote(staged)} > ${quote(path)} && rm -f ${quote(staged)}`,
-			30_000,
-		);
-		if (written.exitCode)
-			throw new Error(`Could not write the attached file ${attachment.name}.`);
+		try {
+			const base64 = await downloadMessageAttachment(
+				userId,
+				sessionId,
+				attachment.id,
+			);
+			const staged = `${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}.b64`;
+			await machines.writeTextFile(vm, staged, base64);
+			const written = await machines.exec(
+				vm,
+				// Modes set outright: a shell with umask 077 would leave them private.
+				`mkdir -p ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && chmod 711 ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && base64 -d < ${quote(staged)} > ${quote(path)} && chmod 644 ${quote(path)} && rm -f ${quote(staged)}`,
+				30_000,
+			);
+			if (written.exitCode)
+				throw new Error(
+					`write exited ${written.exitCode}: ${written.stderr.trim().slice(0, 200)}`,
+				);
+		} catch (error) {
+			failures.push(
+				`${attachment.name} (${attachment.id}): ${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
 	}
+	if (failures.length)
+		throw new Error(`Could not restore attached files: ${failures.join("; ")}`);
 }

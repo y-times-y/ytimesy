@@ -1,9 +1,12 @@
 import { execFile } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
-import { attachmentPath } from "#/domain/message-attachment";
+import {
+	AGENT_ATTACHMENT_DIRECTORY,
+	attachmentPath,
+} from "#/domain/message-attachment";
 
 const stored = new Map<string, string>();
 vi.mock("../adapters/checkpoints/storage", () => ({
@@ -114,6 +117,8 @@ describe("message attachments on the machine", () => {
 			attachment,
 		]);
 		expect(await readFile(path)).toEqual(bytes);
+		// A read-only helper (another Linux user) opens it by path; no one lists it.
+		expect((await stat(AGENT_ATTACHMENT_DIRECTORY)).mode & 0o777).toBe(0o711);
 		stored.delete(attachment.id);
 		// Present files are not downloaded again.
 		await materializeMessageAttachments(host, vm, "user", "session", [
@@ -125,6 +130,31 @@ describe("message attachments on the machine", () => {
 			attachment,
 		]);
 		expect(await readFile(path)).toEqual(bytes);
+	});
+
+	it("leaves each file readable by a read-only helper whatever the machine's umask", async () => {
+		const [attachment] = await storeMessageAttachments("user", "session", [
+			{ name: "shot.png", mediaType: "", base64: "aGk=" },
+		]);
+		const path = attachmentPath(attachment);
+		const folder = path.slice(0, path.lastIndexOf("/"));
+		written.push(folder);
+		// A shell that creates private files (a restore or detached setup runs so).
+		const strict = {
+			...host,
+			exec: (vm: unknown, command: string, timeoutMs?: number) =>
+				host.exec(vm as never, `umask 077; ${command}`, timeoutMs),
+		} as typeof host;
+		await materializeMessageAttachments(
+			strict,
+			WorkspaceId("vm"),
+			"user",
+			"session",
+			[attachment],
+		);
+		// Opened by its path (the id is random); its folder is not listable.
+		expect((await stat(folder)).mode & 0o777).toBe(0o711);
+		expect((await stat(path)).mode & 0o777).toBe(0o644);
 	});
 
 	it("stores and writes an empty file", async () => {
@@ -196,5 +226,27 @@ describe("pasted text attachments", () => {
 		await expect(
 			pastedTextContent("user", "session", attachment),
 		).rejects.toThrow();
+	});
+	it("names every file it could not restore and why, after trying them all", async () => {
+		const good = Buffer.from("fine");
+		const ids = [crypto.randomUUID(), crypto.randomUUID()];
+		const attachments = [
+			{ id: ids[0], name: "gone.png", mediaType: "image/png", size: 4 },
+			{ id: ids[1], name: "here.txt", mediaType: "text/plain", size: 4 },
+		];
+		stored.set(ids[1], good.toString("base64"));
+		const path = attachmentPath(attachments[1]);
+		written.push(path.slice(0, path.lastIndexOf("/")));
+		const error = await materializeMessageAttachments(
+			host,
+			WorkspaceId("vm"),
+			"user",
+			"session",
+			attachments,
+		).catch((caught) => caught as Error);
+		expect(String(error)).toContain(`gone.png (${ids[0]})`);
+		expect(String(error)).not.toContain("here.txt");
+		// The good file is still written.
+		expect(await readFile(path)).toEqual(good);
 	});
 });
