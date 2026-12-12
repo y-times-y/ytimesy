@@ -8,6 +8,7 @@ import type {
 	LocalViewFields,
 	LocalViewNote,
 } from "#/domain/local-chat-reads";
+import { pageItem } from "#/domain/page-item-diet";
 import type { SessionReadToken } from "#/domain/session-delta";
 import type {
 	SessionItem,
@@ -221,6 +222,13 @@ type Pending = {
 	readonly at: number;
 };
 
+type SinceData = {
+	items?: { position: number; rev: number; item: unknown }[];
+	more?: boolean;
+	itemsRev?: number;
+	state?: string;
+};
+
 type PageData = {
 	items?: { position: number; rev: number; item: unknown }[];
 	hasOlderItems?: boolean;
@@ -263,6 +271,8 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 	const lastPage = new Map<string, Extract<LocalChatPage, { local: true }>>();
 	/** Chats whose last successful read said a turn runs (a failed read forgets it: no polling an unreachable computer). */
 	const running = new Set<string>();
+	/** The item id at each position of the pages this page read, per chat (a delta attaches after one of them). */
+	const positions = new Map<string, Map<number, string>>();
 
 	async function read(
 		chatId: string,
@@ -350,6 +360,15 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			}
 			const rows = data?.items ?? [];
 			const fields = known.get(input.chatId)?.fields ?? null;
+			// Which item sits at which position, so a later delta knows where it attaches.
+			if (!data?.restart) {
+				const shown = input.beforeId
+					? (positions.get(input.chatId) ?? new Map<number, string>())
+					: new Map<number, string>();
+				for (const row of rows)
+					shown.set(row.position, String((row.item as { id?: unknown }).id));
+				positions.set(input.chatId, shown);
+			}
 			const token: SessionReadToken = {
 				rev: data?.itemsRev ?? 0,
 				count: rows.reduce((top, row) => Math.max(top, row.position + 1), 0),
@@ -377,13 +396,65 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			return page;
 		},
 		async since(input) {
-			// A delta is not told over this road: the page reads the chat again.
-			return {
+			// Only what the computer wrote after the page's revision; the page is read
+			// whole only when the rows do not say where they attach.
+			const unknown = {
 				local: true as const,
 				token: { rev: input.rev, count: input.count },
 				turnStatus: "running" as const,
 				change: undefined,
 				fields: null,
+			};
+			const shown = positions.get(input.chatId);
+			if (!shown) return unknown;
+			let data: SinceData | undefined;
+			try {
+				data = (await read(input.chatId, "since", {
+					rev: input.rev,
+				})) as SinceData | undefined;
+			} catch (error) {
+				running.delete(input.chatId);
+				throw error;
+			}
+			if (!data || data.more) return unknown;
+			const rows = [...(data.items ?? [])].sort(
+				(a, b) => a.position - b.position,
+			);
+			const count = Math.max(
+				input.count,
+				...rows.map((row) => row.position + 1),
+			);
+			const turnStatus = turnStatusOf(data.state, count);
+			if (turnStatus === "running") running.add(input.chatId);
+			else running.delete(input.chatId);
+			const fields = known.get(input.chatId)?.fields ?? null;
+			const token = { rev: data.itemsRev ?? input.rev, count };
+			if (!rows.length)
+				return {
+					local: true as const,
+					token,
+					turnStatus,
+					change: null,
+					fields,
+				};
+			const from = rows[0]?.position ?? 0;
+			// The tail runs from its first row to the end with no gap, after an item the page holds.
+			const whole = rows.every((row, index) => row.position === from + index);
+			const anchorId = from === 0 ? null : shown.get(from - 1);
+			if (!whole || rows.length !== count - from || anchorId === undefined)
+				return unknown;
+			for (const row of rows)
+				shown.set(row.position, String((row.item as { id?: unknown }).id));
+			const tail = rows.map((row) =>
+				pageItem(row.item as SessionItem, input.chatId),
+			);
+			settle(input.chatId, new Set(tail.map((item) => String(item.id))));
+			return {
+				local: true as const,
+				token,
+				turnStatus,
+				change: { anchorId, tail },
+				fields,
 			};
 		},
 		async detail(input) {
@@ -537,6 +608,8 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			known.set(chatId, { fields: fields ?? held?.fields ?? null, deviceId });
 		},
 		has: (chatId: string) => known.has(chatId),
+		/** The computer the page named for a local-only chat (the server has no record of it), or undefined. */
+		computerOf: (chatId: string) => known.get(chatId)?.deviceId,
 		/**
 		 * Something is happening on the computer that this page should keep reading:
 		 * a message it sent has not reached the computer's copy of the chat yet (for
@@ -572,7 +645,15 @@ export function createWebLiveSource(input: {
 		live,
 		source: createLocalSessionSource({
 			bridge: live.bridge,
-			server: input.server,
+			server: {
+				...input.server,
+				// A chat only a computer holds (named by its list) has no queue on the
+				// server: asking would be one more round trip on every read of a running turn.
+				queued: (chatId: string) =>
+					live.computerOf(chatId)
+						? Promise.resolve([])
+						: input.server.queued(chatId),
+			},
 		}),
 	};
 }
