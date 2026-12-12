@@ -85,6 +85,20 @@ export type LocalTurnHooks = {
 				chatId: string,
 				placement?: { readonly projectId: string; readonly folder: string },
 			) => import("./local-only-ports").LocalOnlyChatFacts;
+			/**
+			 * A Super agent's request to another of its project's Super agents
+			 * (src/domain/agent-exchange.ts), sent into that chat with `submit`
+			 * (the app's own queue). Absent in an older app.
+			 */
+			readonly agentMessenger?: (
+				submit: (request: {
+					chatId: string;
+					text: string;
+					modelId: string;
+					/** The target's first message: opens its chat in this folder's project. */
+					newChat?: { projectId: string; folder: string };
+				}) => Promise<string>,
+			) => import("./local-only-ports").LocalAgentMessenger;
 		};
 	};
 };

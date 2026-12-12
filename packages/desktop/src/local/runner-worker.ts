@@ -5,6 +5,7 @@
  * and folders come from the main process when it starts; the main process
  * restarts it when they change. It reports its state back.
  */
+
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
@@ -37,6 +38,7 @@ import {
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
+import { localAgentReply } from "./store-chats/agent-replies.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
@@ -489,13 +491,15 @@ const runner = startDeviceRunner({
 						: {}),
 				},
 			}),
-	onLocalProgress: (event) =>
+	onLocalProgress: (event) => {
 		parentPort?.postMessage({
 			type: "turn-progress",
 			// The store committed these items before this event (local-turn-session.ts):
 			// `rev` is the chat's revision then, so the page can order it against its reads.
 			event: localRevision(event),
-		} satisfies RunnerWorkerMessage),
+		} satisfies RunnerWorkerMessage);
+		if (event.settled) replyToAsker(event.sessionId);
+	},
 	onState: (state) =>
 		parentPort?.postMessage({
 			type: "state",
@@ -504,6 +508,34 @@ const runner = startDeviceRunner({
 });
 
 runnerRef = runner;
+
+/**
+ * A Super agent's turn that another's request started has ended: its final
+ * reply goes back into the asker's chat, which wakes it (agent-replies.ts).
+ * Once per reply, however many settled events the turn sends.
+ */
+const repliesSent = new Set<string>();
+function replyToAsker(chatId: string) {
+	if (!local || !runner.startLocal) return;
+	let reply: ReturnType<typeof localAgentReply> = null;
+	try {
+		reply = localAgentReply(local.store, chatId);
+	} catch {
+		return;
+	}
+	if (!reply) return;
+	const key = `${reply.chatId}\u0000${reply.text}`;
+	if (repliesSent.has(key)) return;
+	repliesSent.add(key);
+	void runner
+		.startLocal({
+			chatId: reply.chatId,
+			text: reply.text,
+			modelId: reply.modelId,
+			clientTurnId: crypto.randomUUID(),
+		})
+		.catch(() => repliesSent.delete(key));
+}
 
 // A message another of the person's devices sent (stored in the inbox, sealed
 // under the store's key) becomes a started turn through the same queue and

@@ -111,6 +111,17 @@ function movedOrThrow(answer: DeviceMoveAnswer) {
 	return answer;
 }
 
+/** A Super agent's request to another of its project's (agent-replies.ts in the app); returns what the tool says. */
+export type LocalAgentMessenger = (
+	fromId: string,
+	message: {
+		readonly toId: string;
+		readonly text: string;
+		readonly exchangeId: string;
+		readonly hop: number;
+	},
+) => Promise<string>;
+
 /** The ports of one chat's local-only turn. */
 export function localOnlyPorts(input: {
 	readonly userId: string;
@@ -123,6 +134,8 @@ export function localOnlyPorts(input: {
 	 * stay unavailable.
 	 */
 	readonly move?: LocalOnlyMove;
+	/** Requests to the project's other Super agents on this computer; absent, they are refused. */
+	readonly messageAgent?: LocalAgentMessenger;
 }): StandalonePorts {
 	// The attempt now under way: its id, and how many history items it staged.
 	let attempt: { id: string; staged: number } | null = null;
@@ -209,6 +222,18 @@ export function localOnlyPorts(input: {
 				dep: Parameters<ReturnType<typeof localYSquaredPort>>[0];
 				args: readonly unknown[];
 			};
+			if (call.dep === "messageAgent") {
+				const message = call.args[0] as Record<string, unknown> | undefined;
+				if (!input.messageAgent || !message)
+					return "Other Super agents cannot be reached from here.";
+				// Always from this chat, whatever the tool names.
+				return input.messageAgent(input.chatId, {
+					toId: String(message.toId ?? ""),
+					text: String(message.text ?? ""),
+					exchangeId: String(message.exchangeId ?? ""),
+					hop: Number(message.hop ?? 1),
+				});
+			}
 			return localYSquaredPort(y2, input.userId)(call.dep, call.args);
 		}
 		if (op === "sessionMetadata") {
