@@ -4,6 +4,7 @@ import "./edge-diagnostics";
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
 import { z } from "zod";
+import { replyToDeliver } from "../../domain/agent-exchange";
 import {
 	BACKGROUND_EXIT_PATH,
 	BACKGROUND_EXIT_TOKEN_HEADER,
@@ -754,6 +755,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		/** The turn's items when it ran elsewhere (a box); else this object's copy. */
 		fromBox?: readonly SessionItem[],
 	) {
+		if (turnStatus !== "running") this.replyToAsker(scope, fromBox);
 		try {
 			const crew = this.crewScope();
 			const projectId = crewProjectFor(crew, scope.sessionId);
@@ -816,6 +818,41 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				cause: stepFailureCause(error),
 			});
 		}
+	}
+	/**
+	 * A settled turn that another agent's request started (a Super agent's or a
+	 * thread's): its final reply goes back into the asker's chat and wakes it
+	 * (src/domain/agent-exchange.ts). Any chat, Super agents included; nothing
+	 * for a turn the person or a reply started. Fire and forget.
+	 */
+	private replyToAsker(
+		scope: { userId: string; sessionId: string },
+		fromBox?: readonly SessionItem[],
+	) {
+		let items: readonly SessionItem[] = fromBox ?? [];
+		if (!fromBox)
+			try {
+				items = this.history.chatCopy()?.items ?? [];
+			} catch {}
+		if (!replyToDeliver(items)) return;
+		this.background(
+			inEdgeScope(this.env, async () => {
+				const [{ deliverAgentReply }, { agentMessageDeps }, machines] =
+					await Promise.all([
+						import("../services/agent-messages"),
+						import("../services/y-squared-tools"),
+						import("./agent-reply-machines").then((m) => m.replyMachines()),
+					]);
+				await deliverAgentReply(
+					{ userId: scope.userId, fromId: scope.sessionId, items },
+					await agentMessageDeps(machines),
+				);
+			}).catch((error: unknown) =>
+				console.warn("An agent's answer was not sent back.", {
+					cause: stepFailureCause(error),
+				}),
+			),
+		);
 	}
 	private activeTurn() {
 		return this.ctx.storage.sql

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ModelMessage, ToolSet } from "ai";
 import { boundActiveTurnItems } from "#/domain/active-turn-bound";
+import { exchangeOfTurn } from "#/domain/agent-exchange";
 import { applyPlanUpdate } from "#/domain/agent-todos";
 import {
 	assertApiContextFits,
@@ -148,7 +149,6 @@ import {
 import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import { isTemplateRebuilding } from "#/domain/template-rebuild";
-import { startedByPeerMessage } from "#/domain/thread-peer";
 import { withStoppedNotice } from "#/domain/turn-end";
 import {
 	isEdgeOutage,
@@ -2527,7 +2527,7 @@ async function runApiTurnAttempt(
 									selfId: owner.id,
 									id,
 								}),
-							send: ({ id, text, mode }) =>
+							send: ({ id, text, mode, exchangeId, hop }) =>
 								ports.peerThreadSend({
 									userId: owner.userId,
 									projectId: peerProject,
@@ -2535,10 +2535,12 @@ async function runApiTurnAttempt(
 									id,
 									text,
 									mode,
+									exchangeId,
+									hop,
 									turnId: turn.id,
 									machines: unscopedMachines,
 								}),
-							startedByPeer: () => startedByPeerMessage(items),
+							exchange: () => exchangeOfTurn(items),
 						}),
 					};
 		// The canary's text-only turn has no tools at all.
