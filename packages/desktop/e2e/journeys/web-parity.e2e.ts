@@ -230,6 +230,12 @@ test("from the web, a person starts a new chat in a project of the computer, on 
 		expect(used).toBeTruthy();
 		expect(used).not.toBe(first);
 		expect(web.path()).toBe(`/thread/${made?.id}`);
+		// Nothing went wrong on the way: no error toast (a computer's project has
+		// no server draft to remove; "Couldn't delete the chat." showed here once).
+		expect(
+			await web.shows("Couldn't delete the chat.", 3_000),
+			"no error toast after starting the chat",
+		).toBe(false);
 	}));
 
 test("a computer with 300 chats in one project: the web lists them, stays responsive, and opens a 300-turn chat", () =>

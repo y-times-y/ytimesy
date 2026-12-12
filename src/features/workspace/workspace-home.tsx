@@ -4510,9 +4510,17 @@ export function WorkspaceHome({
 			if (liveStart) {
 				// The chat lives on its computer only: this page's empty draft row on the
 				// server is not needed and is removed (a failure leaves an empty draft).
+				// A project that lives only on the computer has no server draft to remove
+				// (asking showed "Couldn't delete the chat." after every new chat).
 				const draftId = scope.sessionId ?? view.agentSessionId;
-				if (draftId && draftId !== sendChatId && scope.projectId) {
+				if (draftId && draftId !== sendChatId)
 					sessionViews.current.delete(draftId);
+				if (
+					draftId &&
+					draftId !== sendChatId &&
+					scope.projectId &&
+					!isLocalProjectId(scope.projectId)
+				) {
 					removeChat.mutate({
 						projectId: scope.projectId,
 						sessionId: draftId,
