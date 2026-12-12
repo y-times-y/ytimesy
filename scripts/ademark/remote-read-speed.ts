@@ -281,6 +281,7 @@ function seedStore(account: string) {
 		: encryptedKey(directory);
 	const store = ChatStore.open(directory, dataKey);
 	const ids: { short: string[]; long: string[] } = { short: [], long: [] };
+	const projectId = store.addLocalProject(repo).id;
 	const total = CHATS + 3;
 	for (let n = 0; n < total; n++) {
 		// The newest chats are listed first: the long ones and the opened one are among them.
@@ -307,7 +308,8 @@ function seedStore(account: string) {
 			fromId: first.id,
 			items: items as never,
 		});
-		store.setChatMeta(chatId, { folder: repo } as never);
+		// As the app keeps a chat it made: its folder and that folder's project.
+		store.setChatMeta(chatId, { folder: repo, projectId } as never);
 		(long ? ids.long : ids.short).push(chatId);
 	}
 	store.close();
@@ -469,18 +471,19 @@ try {
 	await delay(2000);
 
 	// One timed read from the page itself (same cookie and origin as the app's own calls).
-	const timed = (path: string, body: unknown) =>
+	const timed = (path: string, body: unknown): Promise<Timed> =>
 		page.evaluate(
 			async ({ path, body }) => {
 				const started = performance.now();
 				const response = await fetch(path, {
+					signal: AbortSignal.timeout(20_000),
 					method: "POST",
 					credentials: "same-origin",
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify(body),
 				});
 				const headersMs = performance.now() - started;
-				const text = await response.text();
+				const text = await response.text().catch(() => "timeout");
 				const lines = text.trim().split("\n");
 				return {
 					headersMs,
@@ -495,10 +498,19 @@ try {
 		);
 	const scenario = async (name: string, path: string, body: unknown) => {
 		// The first read by this browser is approved by the computer (auto-confirmed here): not timed.
-		await timed(path, body);
+		await timed(path, body).catch(() => undefined);
 		const runs: Timed[] = [];
 		for (let i = 0; i < RUNS; i++) {
-			runs.push(await timed(path, body));
+			runs.push(
+				await timed(path, body).catch(() => ({
+					headersMs: 20_000,
+					totalMs: 20_000,
+					bytes: 0,
+					status: 0,
+					serverTiming: null,
+					endLine: null,
+				})),
+			);
 			await delay(150);
 		}
 		results[name] = summary(runs);
@@ -600,53 +612,40 @@ try {
 	results.pageErrors = pageErrors;
 	{
 		const seen = countRequests(p);
-		const target = p
-			.locator(".sidebar-computers .sidebar-chat", {
-				hasText: `Turn 0 of chat ${CHATS - 2}:`,
-			})
-			.first();
-		const clickedAt = Date.now();
-		await target
-			.evaluate((row) => (row as HTMLElement).click(), undefined, {
-				timeout: 30_000,
-			})
-			.catch(() => undefined);
-		const answer = `SPEEDANSWER ${CHATS - 2}/`;
-		await p
-			.waitForFunction(
-				(needle) => document.body.innerText.includes(needle),
-				answer,
-				{ timeout: 60_000, polling: 25 },
-			)
-			.catch(() => undefined);
-		const shownAt = Date.now();
-		await delay(8000);
-		await p
-			.screenshot({ path: join(work, "open-chat.png") })
-			.catch(() => undefined);
-		results.openChat = {
-			clickToContentMs: shownAt - clickedAt,
-			requestsIn8s: tally(seen),
+		/** Clicks a Computers row and waits (at most a minute, even when the page hangs) for `needle`. */
+		const openRow = async (title: string, needle: string) => {
+			const clickedAt = Date.now();
+			const shown = (async () => {
+				await p
+					.locator(".sidebar-computers .sidebar-chat", { hasText: title })
+					.first()
+					.evaluate((row) => (row as HTMLElement).click());
+				await p.waitForFunction(
+					(text) => document.body.innerText.includes(text),
+					needle,
+					{ timeout: 60_000, polling: 25 },
+				);
+				return true;
+			})().catch(() => false);
+			const ok = await Promise.race([shown, delay(62_000).then(() => false)]);
+			return { clickToContentMs: Date.now() - clickedAt, shown: ok };
 		};
-		const longTarget = p
-			.locator(".sidebar-computers .sidebar-chat", {
-				hasText: `Turn 0 of chat ${CHATS + 2}:`,
-			})
-			.first();
-		const longAt = Date.now();
-		await longTarget
-			.evaluate((row) => (row as HTMLElement).click(), undefined, {
-				timeout: 30_000,
-			})
-			.catch(() => undefined);
-		await p
-			.waitForFunction(
-				(needle) => document.body.innerText.includes(needle),
-				`SPEEDANSWER ${CHATS + 2}/299`,
-				{ timeout: 60_000, polling: 25 },
-			)
-			.catch(() => undefined);
-		results.openLongChat = { clickToContentMs: Date.now() - longAt };
+		const opened = await openRow(
+			`Turn 0 of chat ${CHATS - 2}:`,
+			`SPEEDANSWER ${CHATS - 2}/`,
+		);
+		await delay(8000);
+		await Promise.race([
+			p
+				.screenshot({ path: join(work, "open-chat.png") })
+				.catch(() => undefined),
+			delay(5000),
+		]);
+		results.openChat = { ...opened, requestsIn8s: tally(seen) };
+		results.openLongChat = await openRow(
+			`Turn 0 of chat ${CHATS + 2}:`,
+			`SPEEDANSWER ${CHATS + 2}/299`,
+		);
 	}
 
 	log("open");
