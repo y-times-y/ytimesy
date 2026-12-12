@@ -113,12 +113,19 @@ export class WebPage {
 		ms = 30_000,
 	) {
 		const end = Date.now() + ms;
+		const passes = (value: T) => {
+			try {
+				return ok(value);
+			} catch {
+				return false;
+			}
+		};
 		let last = await read().catch(() => undefined as T);
-		while (!ok(last) && Date.now() < end) {
+		while (!passes(last) && Date.now() < end) {
 			await delay(300);
 			last = await read().catch(() => undefined as T);
 		}
-		return { ok: ok(last), last };
+		return { ok: passes(last), last };
 	}
 
 	/** The thread row of a chat, once the sidebar lists it (null after `ms`). */

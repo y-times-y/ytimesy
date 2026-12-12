@@ -96,3 +96,42 @@ test("the web opens a chat of the computer, sees its transcript, and a message s
 			),
 		).toBe(true);
 	}));
+
+test("the web lists the computer's projects with their Super agents, and each project's chats under it, as the app does", () =>
+	withWeb("web-projects", async (app, open) => {
+		const { project, chatId } = await projectWithChat(
+			app,
+			"Write the release notes",
+		);
+		const web = await open();
+		const superAgent = await web.until(
+			() => web.superAgentRows(),
+			(rows) =>
+				rows.some((row) => row.projectId === project.id && !row.pending),
+			60_000,
+		);
+		expect(
+			superAgent.ok,
+			`the project's Super agent row in the browser: ${JSON.stringify(superAgent.last)}`,
+		).toBe(true);
+		expect(
+			superAgent.last?.find((row) => row.projectId === project.id)?.text,
+		).toContain("shop-app");
+		// The chat is listed under the project (not only under its folder's name), as in the app.
+		const inWeb = await web.row(chatId);
+		const inApp = await app.row(chatId);
+		expect(inWeb?.project).toBe(inApp?.project);
+		expect(inWeb?.marks).toEqual(inApp?.marks);
+		const filter = await web.page
+			.locator(".sidebar-thread-filter")
+			.first()
+			.innerText()
+			.catch(() => "");
+		expect(filter).not.toBe("");
+		// The Super agent is never a thread row.
+		const y2ChatId = superAgent.last?.find(
+			(row) => row.projectId === project.id,
+		)?.chatId;
+		expect(y2ChatId).toBeTruthy();
+		expect(await web.row(y2ChatId as string, 2000)).toBeNull();
+	}));

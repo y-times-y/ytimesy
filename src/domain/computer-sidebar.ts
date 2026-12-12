@@ -1,5 +1,8 @@
-import type { LocalChatListEntry } from "./local-chat-reads";
+import { type LocalChatListEntry, withLocalChats } from "./local-chat-reads";
+import { localProjectToProject } from "./local-projects";
 import { type LocalThreadRow, localThreadRows } from "./local-thread-list";
+import type { Project } from "./projects";
+import type { SidebarChat } from "./sidebar-chats";
 
 /**
  * A local-only user's computer as the web sidebar shows it (docs/design/
@@ -18,13 +21,24 @@ export type ComputerListAnswer = {
 		readonly updatedAt: number;
 		/** The name of the chat's folder on that computer (its last segment). */
 		readonly group?: string;
+		/** The project of the computer the chat belongs to (as the app on it lists it). */
 		readonly projectId?: string;
+		/** The project's Super agent (Y²). */
+		readonly role?: "y2";
 		readonly model?: string;
 		readonly importedFrom?: string;
 		readonly incomplete?: boolean;
 	}[];
 	readonly groups: readonly { name: string; count: number }[];
 	readonly folders: readonly { id: string; name: string }[];
+	/** The computer's projects (absent from an older app): each with its Super agent and its folder's opaque id. */
+	readonly projects?: readonly {
+		readonly id: string;
+		readonly name: string;
+		readonly y2: boolean;
+		readonly y2ChatId: string;
+		readonly folderId?: string;
+	}[];
 	readonly next?: string;
 };
 
@@ -39,10 +53,18 @@ export function computerListEntries(
 	answer: ComputerListAnswer,
 	computerName = "",
 ): LocalChatListEntry[] {
+	// A chat belongs to a project the computer listed; any other is under its folder.
+	const listed = new Set((answer.projects ?? []).map((project) => project.id));
 	return answer.rows.map((row) => ({
 		id: row.id,
 		title: row.title,
 		folder: row.group ?? computerName,
+		...(row.projectId && listed.has(row.projectId)
+			? {
+					projectId: row.projectId,
+					...(row.role === "y2" ? { role: "y2" as const } : {}),
+				}
+			: {}),
 		state: row.state,
 		updatedAt: row.updatedAt,
 		itemsRev: 0,
@@ -75,4 +97,64 @@ export function computerThreadRows(
 			},
 		}),
 	);
+}
+
+/** Where a new chat in a computer's project starts: that computer, in the project's folder (its opaque id). */
+export type ComputerProjectPlace = {
+	readonly deviceId: string;
+	readonly folderId: string;
+};
+
+/**
+ * The computer's projects as the page lists projects (the desktop's own
+ * conversion), each project's chats as the desktop lists them (its Super agent
+ * among them), and where a new chat of each project starts.
+ */
+export function computerProjects(
+	computer: ListedComputer,
+	answer: ComputerListAnswer,
+): {
+	readonly projects: readonly Project[];
+	readonly chats: ReadonlyMap<string, readonly SidebarChat[]>;
+	readonly places: ReadonlyMap<string, ComputerProjectPlace>;
+} {
+	const listed = answer.projects ?? [];
+	const entries = computerListEntries(answer, computer.name);
+	const chats = new Map<string, readonly SidebarChat[]>();
+	const places = new Map<string, ComputerProjectPlace>();
+	for (const project of listed) {
+		chats.set(
+			project.id,
+			withLocalChats<SidebarChat>([], entries, project.id).map((chat) => ({
+				...chat,
+				deviceId: computer.id,
+				computerName: computer.name,
+			})),
+		);
+		if (project.folderId)
+			places.set(project.id, {
+				deviceId: computer.id,
+				folderId: project.folderId,
+			});
+	}
+	return {
+		projects: listed.map((project) =>
+			localProjectToProject({ ...project, folder: project.name }),
+		),
+		chats,
+		places,
+	};
+}
+
+/** The page's projects, then the computers' (the same list back when there are none). */
+export function withComputerProjects(
+	projects: readonly Project[],
+	computers: readonly Project[],
+): readonly Project[] {
+	if (!computers.length) return projects;
+	const known = new Set(projects.map((project) => project.id));
+	return [
+		...projects,
+		...computers.filter((project) => !known.has(project.id)),
+	];
 }
