@@ -68,6 +68,18 @@ export function openChatIsSuperAgent(input: {
 }
 
 /**
+ * The chat a project's Super agent row opens before the chat list has it: the
+ * cloud Super agent's id, else the computer's (a project of the computer has
+ * no cloud one, only its store's Super agent chat, unlisted until it runs).
+ */
+export function superAgentChatId(project: {
+	readonly ySquaredId?: string | null;
+	readonly ySquaredIds?: readonly string[] | null;
+}): string | null {
+	return project.ySquaredId || project.ySquaredIds?.[0] || null;
+}
+
+/**
  * Y² has no machine, and Claude Code (the user's Claude subscription) runs the
  * `claude` CLI on one, unless the user has a Claude runner box
  * (claude-runner.ts): there the CLI runs with no machine at all and only
