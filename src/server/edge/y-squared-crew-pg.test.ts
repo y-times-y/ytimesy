@@ -138,6 +138,23 @@ describe("crew rows", () => {
 	});
 });
 
+describe("a thread another Super agent started", () => {
+	it("a quiet note keeps the project's row current and wakes no one", async () => {
+		const db = await crewTestDb();
+		const crew = db.store;
+		await crew.noteThread(note(), T0, { quiet: true });
+		await crew.noteThread(
+			note({ state: "finished", lastReply: "Shipped." }),
+			T0 + 5_000,
+			{ quiet: true },
+		);
+		expect((await crew.thread("t1"))?.lastReply).toBe("Shipped.");
+		expect((await crew.wakeState()).pending).toBe(false);
+		expect(await crew.alarmAt()).toBeNull();
+		expect(await db.count("ysq_wake_event")).toBe(0);
+	});
+});
+
 describe("wakes", () => {
 	it("progress notes never wake; a note that matters sets pending and one alarm", async () => {
 		const crew = (await crewTestDb()).store;

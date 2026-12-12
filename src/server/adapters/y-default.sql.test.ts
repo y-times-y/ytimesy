@@ -60,6 +60,12 @@ beforeEach(async () => {
 	// Y² per place replaces the one-per-project index.
 	await db.exec(placeMigration);
 	await db.exec(folderMigration);
+	await db.exec(
+		readFileSync(
+			"supabase/migrations/20261212120000_several_super_agents.sql",
+			"utf8",
+		).replace(/set local [^;]+;/g, ""),
+	);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };

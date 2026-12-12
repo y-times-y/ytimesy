@@ -900,6 +900,10 @@ export function boxYSquaredToolDeps(
 			new Set(await dep<string[]>("deviceChats", userId, [...ids])),
 		isYSquared: (userId, sessionId) => dep("isYSquared", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
+		superAgents: (userId, projectId) => dep("superAgents", userId, projectId),
+		claimThread: async (userId, threadId, agentId) => {
+			await dep("claimThread", userId, threadId, agentId);
+		},
 		// A crew answers through the edge; one that is missing there answers null.
 		crew: () => crew,
 	};

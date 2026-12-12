@@ -98,12 +98,28 @@ export function listChats(
 	const projectOfFolder = new Map(
 		localProjects.map((project) => [folderKey(project.folder), project.id]),
 	);
-	// The computer's Y² of each project that has one (a chat id per project).
+	// The computer's Super agents of each project that has them (a chat id each).
 	const y2Of = new Map(
 		localProjects
 			.filter((project) => project.y2)
-			.map((project) => [project.y2ChatId, project]),
+			.flatMap((project) =>
+				project.superAgents.map((agent) => [agent.id, project] as const),
+			),
 	);
+	const agentOf = new Map(
+		localProjects.flatMap((project) =>
+			project.superAgents.map((agent) => [agent.id, agent] as const),
+		),
+	);
+	const agentFields = (chatId: string) => {
+		const agent = agentOf.get(chatId);
+		return {
+			...(agent?.name ? { superAgentName: agent.name } : {}),
+			...(agent?.role ? { superAgentRole: agent.role } : {}),
+		};
+	};
+	// A removed Super agent's chat is never listed again.
+	const removed = store.removedSuperAgentIds();
 	const homeOf = (info: ChatInfo) => {
 		const y2 = y2Of.get(info.id);
 		if (y2) return y2.id;
@@ -121,21 +137,24 @@ export function listChats(
 	const helperRecords = store.allHelpers();
 	const helperIds = new Set(helperRecords.map((record) => record.id));
 	const allInfos = store.chatInfos().filter((info) => !info.meta?.hiddenAt);
-	const infos = allInfos.filter((info) => !helperIds.has(info.id));
+	const infos = allInfos.filter(
+		(info) => !helperIds.has(info.id) && !removed.has(info.id),
+	);
 	const helperUpdated = new Map(
 		allInfos.map((info) => [info.id, info.updatedAt]),
 	);
 	const held = new Set(infos.map((info) => info.id));
 	// A Y² that has not run yet has no chat row: it is listed from its project, so it opens and takes its first message.
-	const unrun = [...y2Of.values()]
-		.filter((project) => !held.has(project.y2ChatId))
+	const unrun = [...y2Of.entries()]
+		.filter(([chatId]) => !held.has(chatId))
 		.map(
-			(project): LocalChatListEntry => ({
-				id: project.y2ChatId,
-				title: project.name,
+			([chatId, project]): LocalChatListEntry => ({
+				id: chatId,
+				title: agentOf.get(chatId)?.name ?? project.name,
 				folder: project.folder,
 				projectId: project.id,
 				role: "y2",
+				...agentFields(chatId),
 				localOnly: true,
 				state: "idle",
 				updatedAt: project.createdAt,
@@ -171,7 +190,9 @@ export function listChats(
 			...infos.map((info) => ({
 				id: info.id,
 				title: info.title,
-				...(y2Of.has(info.id) ? { role: "y2" as const } : {}),
+				...(y2Of.has(info.id)
+					? { role: "y2" as const, ...agentFields(info.id) }
+					: {}),
 				...(info.meta?.folder ? { folder: info.meta.folder } : {}),
 				...(info.meta?.branch ? { branch: info.meta.branch } : {}),
 				...(homeOf(info) ? { projectId: homeOf(info) } : {}),

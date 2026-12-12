@@ -27,6 +27,7 @@ import {
 import { harnessForModelId } from "#/domain/model-harness";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import type { SessionItem } from "#/domain/session-item";
+import { isPrimarySuperAgent, type SuperAgent } from "#/domain/super-agents";
 import { threadOutcomeLines } from "#/domain/thread-outcome";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import {
@@ -153,6 +154,17 @@ import type { WorkspaceMachines } from "./workspace-machines";
 export type YSquaredToolDeps = Deps;
 type Deps = {
 	readonly list: typeof listSidebarAgentSessions;
+	/** The project's cloud Super agents, the primary first (src/domain/super-agents.ts). */
+	readonly superAgents?: (
+		userId: string,
+		projectId: string,
+	) => Promise<readonly SuperAgent[]>;
+	/** Records that this Super agent started the thread: its wakes go to it. */
+	readonly claimThread?: (
+		userId: string,
+		threadId: string,
+		agentId: string,
+	) => Promise<void>;
 	/** The project's crew (one Durable Object request); null where there is none (local development). */
 	readonly crew: (projectId: string) => YSquaredCrewClient | null;
 	readonly now: () => number;
@@ -256,6 +268,17 @@ type Deps = {
 // Bound at call time, so a module that imports this file never reads them early.
 const defaultDeps: Deps = {
 	list: (...args) => listSidebarAgentSessions(...args),
+	superAgents: async (userId, projectId) =>
+		(await import("../adapters/super-agents")).listSuperAgents(
+			userId,
+			projectId,
+		),
+	claimThread: async (userId, threadId, agentId) =>
+		(await import("../adapters/super-agents")).setThreadSuperAgent(
+			userId,
+			threadId,
+			agentId,
+		),
 	crew: (projectId) => ySquaredCrewFor(projectId),
 	now: () => Date.now(),
 	download: (...args) => downloadMessageAttachment(...args),
@@ -449,6 +472,23 @@ export function ySquaredTools(input: {
 	 * computer wakes it, and a cloud thread never does).
 	 */
 	const crewKey = computer ? input.selfId : input.projectId;
+	/**
+	 * The project's Super agents, read once per turn (none: a server without
+	 * them, as before). An added one (rank above 0) lists the project's crew
+	 * like the primary but has its own crew for its wakes, its schedules and
+	 * its sends, keyed by its chat id like a computer's.
+	 */
+	let agentsRead: Promise<readonly SuperAgent[]> | undefined;
+	const agents = () =>
+		(agentsRead ??= (
+			deps.superAgents?.(input.userId, input.projectId) ?? Promise.resolve([])
+		).catch(() => []));
+	const isAdded = async () =>
+		!computer &&
+		(await agents()).some(
+			(agent) => agent.id === input.selfId && !isPrimarySuperAgent(agent),
+		);
+	const wakeKey = async () => ((await isAdded()) ? input.selfId : crewKey);
 	/** A computer's Y² manages only threads on its own computer; false for the cloud Y². */
 	const outsideDomain = async (chatId: string) => {
 		if (!computer) return false;
@@ -484,10 +524,14 @@ export function ySquaredTools(input: {
 		);
 	/** Tells the crew Y² is about to send (before it does), so that thread's start is not taken for the person's. */
 	const markSent = async (sessionId: string | null) => {
-		await deps
-			.crew(crewKey)
-			?.noteY2Sent?.(sessionId)
-			.catch(() => undefined);
+		// An added agent marks its own crew too: a thread it started reports
+		// there; one it messages may still report to the project's.
+		const keys = new Set([crewKey, await wakeKey()]);
+		for (const key of keys)
+			await deps
+				.crew(key)
+				?.noteY2Sent?.(sessionId)
+				.catch(() => undefined);
 	};
 	/** The user-message attachments of THIS chat only. */
 	const ownAttachments = (): MessageAttachment[] =>
@@ -1199,6 +1243,11 @@ export function ySquaredTools(input: {
 					),
 				);
 				if (sent.failed) return `Not started: ${sent.failed}`;
+				// A thread an added Super agent starts is its own: its wakes go to it.
+				if (sent.sessionId && (await isAdded()))
+					await deps
+						.claimThread?.(input.userId, sent.sessionId, input.selfId)
+						.catch(() => undefined);
 				// Its id, so Y² can open, message or link the thread at once.
 				const named = `"${crewTitle(title) || title}"${sent.sessionId ? ` (id ${sent.sessionId})` : ""}`;
 				const on = chosen
@@ -1412,7 +1461,7 @@ export function ySquaredTools(input: {
 			description: Y_SQUARED_SCHEDULE_DESCRIPTION,
 			inputSchema: scheduleInput,
 			execute: async (args) => {
-				const crew = deps.crew(crewKey);
+				const crew = deps.crew(await wakeKey());
 				if (!crew?.schedule)
 					return "Schedules need the project's crew, which is not available here.";
 				const now = deps.now();

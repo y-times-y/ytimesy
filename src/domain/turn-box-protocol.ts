@@ -570,6 +570,8 @@ export const Y_SQUARED_PORT_DEPS = [
 	"isYSquared",
 	"threadExtras",
 	"logDecisions",
+	"superAgents",
+	"claimThread",
 ] as const;
 export type YSquaredPortDep = (typeof Y_SQUARED_PORT_DEPS)[number];
 

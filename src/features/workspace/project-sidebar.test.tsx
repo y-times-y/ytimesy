@@ -690,6 +690,61 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(macRow).toContain("<span>Het&#x27;s Mac</span>");
 		});
 
+		it("several Super agents: each row shows its name and, under it, its role; the primary keeps the project's name", () => {
+			const scout: SidebarChat = {
+				id: "y2-scout",
+				title: "Y²",
+				role: "y2",
+				updatedAt: at,
+			};
+			const chats: SidebarChat[] = [...alphaChats, scout];
+			const project = {
+				...alpha,
+				yEnabled: true,
+				superAgents: [
+					{
+						id: "y2",
+						projectId: alpha.id,
+						name: null,
+						role: null,
+						rank: 0,
+						askFirst: false,
+					},
+					{
+						id: "y2-scout",
+						projectId: alpha.id,
+						name: "Scout",
+						role: "research",
+						rank: 1,
+						askFirst: false,
+					},
+				],
+			};
+			const html = view(true, {
+				projects: [project],
+				chats,
+				projectChats: [{ project, chats }],
+			});
+			const { y2 } = sections(html);
+			expect(y2.match(/data-role="y2"/g)).toHaveLength(2);
+			const scoutRow = y2.slice(y2.indexOf('data-chat-id="y2-scout"'));
+			expect(scoutRow).toContain('data-agent-name="Scout"');
+			expect(scoutRow).toContain(
+				'<span class="sidebar-chat-title">Scout</span>',
+			);
+			expect(scoutRow).toContain("<span>research</span>");
+			expect(scoutRow).toContain('aria-label="Settings of Scout"');
+			const primaryRow = y2.slice(
+				y2.indexOf('data-chat-id="y2"'),
+				y2.indexOf('data-chat-id="y2-scout"'),
+			);
+			expect(primaryRow).toContain(
+				'<span class="sidebar-chat-title">Alpha</span>',
+			);
+			// The section offers another one for the project.
+			expect(y2).toContain('aria-label="Add a Super agent to Alpha"');
+		});
+
 		it("lists the Y threads flat: title, then a grey line with project, model, machine and PR", () => {
 			const { threads } = sections(view());
 			expect(threads).toContain('class="sidebar-chats sidebar-threads"');

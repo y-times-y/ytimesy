@@ -202,7 +202,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		try {
 			const project = store.localY2Project(chatId);
 			if (project) {
-				y2 = localY2Source(store, project.id);
+				y2 = localY2Source(store, project.id, chatId);
 				y2Folder = project.folder;
 			}
 		} catch {
