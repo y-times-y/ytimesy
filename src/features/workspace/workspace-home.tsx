@@ -3980,7 +3980,8 @@ export function WorkspaceHome({
 			...current,
 			agentSessionId: id,
 			selectedBranch: undefined,
-			listedModelId: listedModelId || current.listedModelId,
+			// Never the chat open before: its model is not this chat's.
+			listedModelId,
 			items: [],
 			turnStatus: listedTurn,
 			connection: { status: "disconnected" },

@@ -1,0 +1,82 @@
+/**
+ * Which model the composer holds for the open chat. One rule, in this order:
+ *
+ * 1. the model this chat was last sent on or set to in this page (a send, a
+ *    pick in its composer, a move to the cloud or a computer);
+ * 2. else the chat's own model: what its view names for a chat that already
+ *    has messages (its last turn's model, or the one recorded for it);
+ * 3. else what the composer already holds (a new chat's draft);
+ *
+ * then checked against the models offered (composerModelIdForCatalog). The
+ * first two are kept even while they are not offered (this computer's models
+ * not read yet, a model no longer offered): a chat's model is never swapped
+ * for the last model of another chat behind the person's back.
+ */
+import { composerModelIdForCatalog } from "./listed-model";
+import { parseLocalRouteId } from "./local-route";
+
+/**
+ * The model a chat that has messages runs on, as its view names it, for the
+ * harness the composer is on; "" when there is none to follow. A new chat has
+ * none: the model a new chat's record names is the server's default, not a
+ * choice. A model of this computer runs on ytimesy's own harness ("api") and
+ * counts there whatever the chat's connection says (a chat on this computer
+ * has no cloud connection); a cloud model counts for the harness the chat is
+ * connected to.
+ */
+export function chatOwnModelId(input: {
+	readonly listedModelId: string | null | undefined;
+	readonly hasMessages: boolean;
+	readonly harnessId: string;
+	readonly connectedHarness: string | null;
+}): string {
+	const id = input.listedModelId?.trim() ?? "";
+	if (!id || !input.hasMessages) return "";
+	if (parseLocalRouteId(id)) return input.harnessId === "api" ? id : "";
+	return input.connectedHarness === input.harnessId ? id : "";
+}
+
+export function composerModelForChat(input: {
+	/** What the composer holds now. */
+	readonly current: string;
+	/** The model this chat was last sent on or set to in this page, for this harness. */
+	readonly choice: string;
+	/** The chat's own model (chatOwnModelId). */
+	readonly chatModelId: string;
+	readonly catalog: readonly { readonly id: string }[];
+	/** The catalog read is this harness's own, not a stand-in. */
+	readonly catalogSettled: boolean;
+	readonly lastUsedForCatalog?: string;
+	readonly excludedIds?: readonly string[];
+}): string {
+	const wanted = input.choice || input.chatModelId || input.current;
+	if (wanted && !input.catalogSettled) return wanted;
+	return composerModelIdForCatalog({
+		requestedId: wanted,
+		catalog: input.catalog,
+		lastUsedForCatalog: input.lastUsedForCatalog,
+		excludedIds: input.excludedIds,
+		keepIds: [input.choice, input.chatModelId],
+	});
+}
+
+/**
+ * The model the composer falls back to when the chat gives it none (the
+ * catalog's preference comes after it): the model last used in this composer
+ * for the same chat, else the chat's own, else the model chosen last time (the
+ * one a new chat opens on, and the desktop's default for a chat on this
+ * computer). A chat opened from another never takes the model used in the
+ * chat before it.
+ */
+export function composerFallbackModel(input: {
+	readonly lastUsedHere: string;
+	readonly chatModelId: string;
+	readonly remembered: string;
+	readonly openedFromAnotherChat: boolean;
+}): string {
+	return (
+		(input.openedFromAnotherChat ? "" : input.lastUsedHere) ||
+		input.chatModelId ||
+		input.remembered
+	);
+}

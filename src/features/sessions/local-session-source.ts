@@ -101,6 +101,10 @@ function rememberedFields(view: Partial<PublicCodexSession>): LocalViewFields {
 	for (const key of REMEMBERED)
 		if (view[key as keyof PublicCodexSession] !== undefined)
 			out[key] = view[key as keyof PublicCodexSession];
+	// A read that names no model never erases the model the copy holds (the
+	// model of its last send or pick here): the chat then opened on none, and
+	// the composer took another chat's model.
+	if (!out.listedModelId) delete out.listedModelId;
 	return out;
 }
 

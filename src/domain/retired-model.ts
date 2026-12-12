@@ -26,17 +26,6 @@ export function isRetiredModel(idOrLabel: string | null | undefined) {
 	);
 }
 
-/**
- * Whether the composer keeps sending on `current` though no picker lists it:
- * only the chat's own retired model, until the person picks another.
- */
-export function keepsRetiredChatModel(
-	current: string,
-	chatModelId: string | null | undefined,
-) {
-	return Boolean(current) && current === chatModelId && isRetiredModel(current);
-}
-
 /** The entries a picker may offer: retired ones (by id or label) left out. */
 export function withoutRetiredModels<
 	T extends { readonly id: string; readonly label?: string },
