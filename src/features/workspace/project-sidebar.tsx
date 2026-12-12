@@ -164,6 +164,8 @@ interface ProjectSidebarProps {
 	) => void;
 	onNewChat: (projectId?: string) => void;
 	onDeleteChat?: (id: string) => void;
+	/** Whether a listed chat can be archived here (a browser cannot archive a chat on a computer). */
+	canArchiveChat?: (chatId: string) => boolean;
 	onDeleteProject?: (id: string) => void;
 	onOpenSettings?: () => void;
 	/** Every project's chats, for the Recent list and ordering projects by activity. */
@@ -234,6 +236,7 @@ export function ProjectSidebar({
 	onOpenChatPullRequest,
 	onNewChat,
 	onDeleteChat,
+	canArchiveChat,
 	onDeleteProject,
 	onOpenSettings,
 	projectChats = NO_PROJECT_CHATS,
@@ -1426,7 +1429,7 @@ export function ProjectSidebar({
 								<Archive size={14} strokeWidth={1.5} />
 							</button>
 						) : null
-					) : onDeleteChat ? (
+					) : onDeleteChat && (canArchiveChat?.(chat.id) ?? true) ? (
 						<button
 							type="button"
 							className="sidebar-chat-archive"

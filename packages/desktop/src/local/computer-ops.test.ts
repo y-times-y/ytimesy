@@ -157,3 +157,53 @@ describe("a new chat from the web", () => {
 		});
 	});
 });
+
+describe("a send from the web to a project's Super agent", () => {
+	const Y2 = "55555555-5555-4555-8555-555555555555";
+	function withY2(exists: boolean) {
+		const requests: LocalSendRequest[] = [];
+		const options = computerOptions({
+			folders: () => [ALLOWED],
+			folderId: (folder) => `id:${folder}`,
+			holds: () => false,
+			startLocal: async (request) => {
+				requests.push(request);
+				return { started: true, turnId: "t1" } as never;
+			},
+			stopLocal: () => false,
+			newId: () => NEW,
+			y2Project: (chatId) =>
+				chatId === Y2
+					? {
+							projectId: "local-0123456789abcdef",
+							folder: "/Users/ada/code/shop",
+						}
+					: null,
+			exists: () => exists,
+		});
+		return { options, requests };
+	}
+
+	it("starts its first message in the project's own folder, as the app's window does", async () => {
+		const { options, requests } = withY2(false);
+		expect(
+			await options.send?.(Y2, { messageId: "message-0101", message }),
+		).toEqual({ ok: true, data: { status: "accepted" } });
+		expect(requests[0]?.newChat).toEqual({
+			projectId: "local-0123456789abcdef",
+			folder: "/Users/ada/code/shop",
+		});
+	});
+
+	it("sends a later message as to any chat", async () => {
+		const { options, requests } = withY2(true);
+		await options.send?.(Y2, { messageId: "message-0102", message });
+		expect(requests[0]?.newChat).toBeUndefined();
+	});
+
+	it("never takes a project or folder from the web for a chat that is not a Super agent", async () => {
+		const { options, requests } = withY2(false);
+		await options.send?.(CHAT, { messageId: "message-0103", message });
+		expect(requests[0]?.newChat).toBeUndefined();
+	});
+});

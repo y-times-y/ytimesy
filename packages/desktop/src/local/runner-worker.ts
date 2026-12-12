@@ -466,6 +466,18 @@ const runner = startDeviceRunner({
 																	}),
 														stopLocal: (chatId) =>
 															runnerRef?.stopLocal(chatId) === true,
+														y2Project: (chatId) => {
+															const project =
+																local.store.localY2Project(chatId);
+															return project
+																? {
+																		projectId: project.id,
+																		folder: project.folder,
+																	}
+																: null;
+														},
+														exists: (chatId) =>
+															local.store.chatInfo(chatId) !== null,
 													}),
 												}
 											: {}),

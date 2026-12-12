@@ -59,6 +59,7 @@ import {
 	sendRunsInCloud,
 	writeCloudConsentFlag,
 } from "#/domain/cloud-use-consent";
+import { withComputerProjects } from "#/domain/computer-sidebar";
 import {
 	NO_SAVED_DEFAULT_BRANCHES,
 	type SavedDefaultBranches,
@@ -267,6 +268,7 @@ import {
 	chatPlacementKey,
 	useChatPlacement,
 } from "#/features/local-devices/local-chat-place";
+import { useComputerSidebar } from "#/features/local-devices/use-computer-sidebar";
 import {
 	useComputers,
 	useLocalOnlyComputers,
@@ -376,6 +378,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	computerChatDeviceId,
 	isLiveComputer,
 	liveChatBusy,
 	needsLiveRead,
@@ -762,11 +765,28 @@ export function WorkspaceHome({
 	const sidebarRevalidateMs = sidebarRevalidateInterval(
 		hubDelivery(useHubConnection()),
 	);
-	// This computer's own projects (local-only mode): none anywhere else.
+	// A local-only user in a browser: their computers' chats are listed live (the sidebar's Computers section).
+	const localOnlyComputers = useLocalOnlyComputers(!desktopBridge()?.local);
+	const computersLive =
+		!desktopBridge()?.local &&
+		Boolean(
+			localOnlyComputers.data?.enabled && localOnlyComputers.data.localOnly,
+		);
+	// Their computers' chats as the same thread rows the app on each computer shows.
+	const computerSidebar = useComputerSidebar(
+		computersLive ? localOnlyComputers.data : null,
+	);
+	// This computer's own projects (local-only mode), and in a browser those of
+	// the person's computers: none anywhere else.
 	const localProjects = useLocalProjects();
 	const withThisComputer = useCallback(
-		(list: Project[]) => [...withLocalProjects(list, localProjects)],
-		[localProjects],
+		(list: Project[]) => [
+			...withComputerProjects(
+				withLocalProjects(list, localProjects),
+				computerSidebar.projects,
+			),
+		],
+		[localProjects, computerSidebar.projects],
 	);
 	const projects = useQuery({
 		queryKey: ["projects"],
@@ -901,21 +921,24 @@ export function WorkspaceHome({
 	);
 	const projectChats = (projects.data ?? []).map((project, index) => ({
 		project,
-		chats: withLocalChatTitles(
-			withLocalChats(
-				projectChatLists[index]?.data ?? [],
-				// Only while the server's list cannot be read: when it answers, it decides
-				// which chats exist (an archived or deleted chat must not come back).
-				// A project of this computer has no server list: this computer's chats are all of it.
-				(projectChatLists[index]?.isError || isLocalProjectId(project.id)) &&
-					localEntries
-					? localEntries
-					: null,
-				project.id,
+		// A project of one of the person's computers (a browser): its chats as that computer lists them.
+		chats:
+			computerSidebar.chats.get(project.id) ??
+			withLocalChatTitles(
+				withLocalChats(
+					projectChatLists[index]?.data ?? [],
+					// Only while the server's list cannot be read: when it answers, it decides
+					// which chats exist (an archived or deleted chat must not come back).
+					// A project of this computer has no server list: this computer's chats are all of it.
+					(projectChatLists[index]?.isError || isLocalProjectId(project.id)) &&
+						localEntries
+						? localEntries
+						: null,
+					project.id,
+				),
+				localChatTitleMap,
+				localNamedIds,
 			),
-			localChatTitleMap,
-			localNamedIds,
-		),
 	}));
 	useNoteLocalChatProjects(
 		(projects.data ?? []).map((project, index) => ({
@@ -1641,13 +1664,27 @@ export function WorkspaceHome({
 	// The chat's place once read stays (the model id the page holds can read blank between refreshes): the panel's Terminal and Files keep to this computer.
 	const computerChat = chatOnComputer || chatPlacement.data?.place === "device";
 	const chatComputers = useComputers(chatOnComputer && inspectorOpen);
-	// A local-only user in a browser: their computers' chats are listed live (the sidebar's Computers section).
-	const localOnlyComputers = useLocalOnlyComputers(!desktopBridge()?.local);
-	const computersLive =
-		!desktopBridge()?.local &&
-		Boolean(
-			localOnlyComputers.data?.enabled && localOnlyComputers.data.localOnly,
-		);
+	// A project of one of their computers: a new chat there starts on it, in the project's folder.
+	const projectComputerPlace = selectedProject
+		? computerSidebar.places.get(selectedProject.id)
+		: undefined;
+	const projectComputer = useMemo(
+		() =>
+			projectComputerPlace
+				? {
+						deviceId: projectComputerPlace.deviceId,
+						folder: projectComputerPlace.folderId,
+					}
+				: undefined,
+		[projectComputerPlace],
+	);
+	const sidebarLocalRows = useMemo(
+		() =>
+			computerSidebar.rows.length
+				? [...localRows, ...computerSidebar.rows]
+				: localRows,
+		[localRows, computerSidebar.rows],
+	);
 	const thisComputer = useLocalChats();
 	const chatPlace = useMemo((): ChatPlace | undefined => {
 		const sessionId = selectedSessionId;
@@ -1868,19 +1905,22 @@ export function WorkspaceHome({
 			repositoryPullRequests[index]?.data !== undefined ||
 			repositoryPullRequests[index]?.isError,
 	);
-	const sidebarChats = withLocalChatTitles(
-		selectedProject
-			? withLocalChats(
-					chats.data ?? [],
-					(chats.isError || isLocalProjectId(selectedProject.id)) &&
-						localEntries
-						? localEntries
-						: null,
-					selectedProject.id,
-				)
-			: (chats.data ?? []),
-		localChatTitleMap,
-		localNamedIds,
+	const sidebarChats = (
+		(selectedProject && computerSidebar.chats.get(selectedProject.id)) ??
+		withLocalChatTitles(
+			selectedProject
+				? withLocalChats(
+						chats.data ?? [],
+						(chats.isError || isLocalProjectId(selectedProject.id)) &&
+							localEntries
+							? localEntries
+							: null,
+						selectedProject.id,
+					)
+				: (chats.data ?? []),
+			localChatTitleMap,
+			localNamedIds,
+		)
 	).map((chat) => {
 		if (!pullRequestsRead)
 			return { ...chat, pr: savedSidebarPr(savedPullRequests, chat.id) };
@@ -5149,8 +5189,9 @@ export function WorkspaceHome({
 							expanded={shownProjectsOpen}
 							onToggle={() => setProjectsOpen((open) => !open)}
 							onAddProject={openAddProject}
-							localRows={localRows}
-							onArchiveLocal={archiveLocal}
+							localRows={sidebarLocalRows}
+							// A browser cannot archive a chat on a computer: no button for one.
+							onArchiveLocal={computersLive ? undefined : archiveLocal}
 							onRenameChat={renameLocal}
 							renameableChatIds={localHeldChatIds}
 							computersLive={computersLive}
@@ -5168,6 +5209,11 @@ export function WorkspaceHome({
 							}}
 							onNewChat={startNewChat}
 							onDeleteChat={deleteChat}
+							canArchiveChat={
+								computersLive
+									? (chatId) => !computerChatDeviceId(chatId)
+									: undefined
+							}
 							onDeleteProject={removeProject}
 							onOpenSettings={openSettings}
 							projectChats={projectChats.map((group) => ({
@@ -5448,6 +5494,7 @@ export function WorkspaceHome({
 												}}
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
+												projectComputer={projectComputer}
 												mentionThreads={mentionThreads}
 												emptyState={
 													ySquaredOpen
@@ -5941,6 +5988,15 @@ export function WorkspaceHome({
 												ySquaredOpen && selectedProject ? (
 													<YOverview
 														projectId={selectedProject.id}
+														// A computer's project: its chats as that computer lists them.
+														listed={
+															isLocalProjectId(selectedProject.id)
+																? projectChats.find(
+																		(group) =>
+																			group.project.id === selectedProject.id,
+																	)?.chats
+																: undefined
+														}
 														pullRequests={listedPullRequests}
 														projectName={labelProjectName ?? undefined}
 														onOpenPullRequest={(row) => {

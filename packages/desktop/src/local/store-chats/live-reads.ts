@@ -21,6 +21,7 @@ import type {
 	ComputerAnswer,
 	LiveReadHandler,
 } from "../../../../../src/server/jobs/device-live-reads.ts";
+import { listChats } from "./chat-reads.ts";
 import type { ChatStore } from "./store.ts";
 
 /**
@@ -87,9 +88,14 @@ export function storeLiveReadHandler(
 			state: summary(chatId)?.state ?? "idle",
 		};
 	};
+	/** A project's Super agent before its first message: listed, read as an empty chat of this computer. */
+	const unrunY2 = (chatId: string) =>
+		summary(chatId) === undefined && store.localY2Project(chatId) !== null;
 	const base: LiveReadHandler = {
-		has: (chatId) => summary(chatId) !== undefined,
+		has: (chatId) => summary(chatId) !== undefined || unrunY2(chatId),
 		async page(chatId, args) {
+			if (unrunY2(chatId))
+				return { items: [], hasOlderItems: false, itemsRev: 0, state: "idle" };
 			const entries = store.items(chatId);
 			const items = entries.map((entry) => entry.item);
 			const turns = args.turns ?? TRANSCRIPT_PAGE_TURNS;
@@ -193,40 +199,65 @@ export function storeLiveReadHandler(
 	return {
 		...base,
 		async list(args) {
+			// The app's own list decides where a chat belongs (its project, a
+			// project's Super agent, one that has not run yet), so the web lists
+			// each chat where the app on this computer does.
+			const own = listChats(store);
+			const listed = new Map(
+				(own.available ? own.chats : []).map((entry) => [entry.id, entry]),
+			);
 			const helpers = store.helperIds();
-			const visible = store
-				.chatInfos()
-				.filter((info) => !info.meta?.hiddenAt && !helpers.has(info.id))
+			const infos = new Map(
+				store
+					.chatInfos()
+					.filter((info) => !info.meta?.hiddenAt && !helpers.has(info.id))
+					.map((info) => [info.id, info]),
+			);
+			const visible = [...listed.values()]
+				.filter((entry) => infos.has(entry.id) || entry.role === "y2")
 				.sort((a, b) => b.updatedAt - a.updatedAt);
 			const query = args.query?.toLowerCase();
 			const matching = query
-				? visible.filter((info) =>
-						(info.title ?? "").toLowerCase().includes(query),
+				? visible.filter((entry) =>
+						(entry.title ?? "").toLowerCase().includes(query),
 					)
 				: visible;
 			const start = cursorStart(args.cursor);
 			const end = start + (args.limit ?? LIST_DEFAULT);
 			const groups = new Map<string, number>();
-			for (const info of visible) {
-				const name = info.meta?.folder ? groupName(info.meta.folder) : null;
+			for (const entry of visible) {
+				const name = entry.folder ? groupName(entry.folder) : null;
 				if (name) groups.set(name, (groups.get(name) ?? 0) + 1);
 			}
 			return {
 				// Display names only: a folder's path never leaves this computer.
-				rows: matching.slice(start, end).map((info) => ({
-					id: info.id,
-					title: info.title,
-					state: info.state,
-					updatedAt: info.updatedAt,
-					...(info.meta?.folder ? { group: groupName(info.meta.folder) } : {}),
-					...(info.meta?.projectId ? { projectId: info.meta.projectId } : {}),
-					...(info.meta?.model ? { model: info.meta.model } : {}),
-					...(info.meta?.importedFrom
-						? { importedFrom: info.meta.importedFrom }
-						: {}),
-					...(info.incomplete ? { incomplete: true } : {}),
-				})),
+				rows: matching.slice(start, end).map((entry) => {
+					const info = infos.get(entry.id);
+					return {
+						id: entry.id,
+						title: entry.title,
+						state: entry.state,
+						updatedAt: entry.updatedAt,
+						...(entry.folder ? { group: groupName(entry.folder) } : {}),
+						...(entry.projectId ? { projectId: entry.projectId } : {}),
+						...(entry.role ? { role: entry.role } : {}),
+						...(info?.meta?.model ? { model: info.meta.model } : {}),
+						...(info?.meta?.importedFrom
+							? { importedFrom: info.meta.importedFrom }
+							: {}),
+						...(info?.incomplete ? { incomplete: true } : {}),
+					};
+				}),
 				groups: [...groups].map(([name, count]) => ({ name, count })),
+				// The projects of this computer, each with its Super agent, and its
+				// folder by the opaque id a new chat there names (never the path).
+				projects: store.localProjects().map((project) => ({
+					id: project.id,
+					name: project.name,
+					y2: project.y2,
+					y2ChatId: project.y2ChatId,
+					folderId: store.folderId(project.folder),
+				})),
 				// The folders a new chat may start in: an opaque id each, which `place` takes back.
 				folders: computer.folders().map((folder) => ({
 					id: store.folderId(folder),

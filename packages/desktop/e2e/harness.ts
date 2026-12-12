@@ -36,6 +36,7 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
+import { SIDEBAR_ROW, type SidebarRow } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -498,6 +499,19 @@ export class Desktop {
 		return null;
 	}
 
+	/** A thread row of the sidebar as a person sees it (the same read as the browser's, web.ts). */
+	async row(chatId: string, timeoutMs = 20_000) {
+		await this.openSidebar();
+		const end = Date.now() + timeoutMs;
+		for (;;) {
+			const row = await this.c
+				.eval<SidebarRow | null>(SIDEBAR_ROW(chatId), false)
+				.catch(() => null);
+			if (row || Date.now() > end) return row;
+			await delay(300);
+		}
+	}
+
 	/** The id of the thread the sidebar lists with this title. */
 	async threadByTitle(title: string) {
 		await this.openSidebar();
@@ -740,7 +754,8 @@ export class Desktop {
 			this.c,
 			`${KEY_MODELS}.length`,
 			"the key's models in the picker",
-			15_000,
+			// A slow runner lists the key's models after its first capability read.
+			30_000,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
@@ -893,12 +908,34 @@ export class Desktop {
 		await this.ready();
 	}
 
+	/** Quits the app, runs `change` on its profile (the chat store, say), and starts it again. */
+	async whileClosed(change: () => void | Promise<void>) {
+		this.cdp?.close();
+		this.cdp = undefined;
+		await this.app?.quit();
+		await change();
+		await this.launch();
+	}
+
 	/** Quits the app normally and starts it again on the same profile. */
 	async restart() {
 		this.cdp?.close();
 		this.cdp = undefined;
 		await this.app?.quit();
 		await this.launch();
+	}
+
+	/** A picture of the app's window into `dir` (E2E_SHOTS: side-by-side pictures of a journey). */
+	async shot(label: string, dir = process.env.E2E_SHOTS) {
+		if (!dir || !this.cdp) return null;
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, `${label.replace(/[^\w.-]+/g, "_")}.png`);
+		const { data } = await this.c.send<{ data: string }>(
+			"Page.captureScreenshot",
+			{ format: "png" },
+		);
+		writeFileSync(file, Buffer.from(data, "base64"));
+		return file;
 	}
 
 	/** A screenshot and the page's text for a failed journey (E2E_ARTIFACTS, uploaded by CI). */

@@ -3,10 +3,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { chatIdInAddress } from "#/domain/chat-address";
 import { computerChatForAddress } from "#/domain/computer-chat-address";
 import { noteComputerChat } from "#/features/sessions/session-source";
-import {
-	listComputer,
-	WebLiveRefused,
-} from "#/features/sessions/web-live-source";
+import { WebLiveRefused } from "#/features/sessions/web-live-source";
+import { computerListQuery } from "../local-devices/computer-list-query";
 import { useComputers } from "../local-devices/use-computers";
 import {
 	type ComputerEntry,
@@ -16,11 +14,11 @@ import {
 
 /**
  * The web sidebar's "Computers" for a local-only user: the paired computers
- * from the account, and for each one that is online with reads on, its chats
- * read live from it (the server keeps no record of them). Loaded only for such
- * a user, never in the desktop app (it lists its own store).
+ * from the account, each with one line on how it is. Their chats are read live
+ * from each one (the server keeps no record of them) and listed as thread rows
+ * (use-computer-sidebar.ts, the same cached read). Loaded only for such a
+ * user, never in the desktop app (it lists its own store).
  */
-const REFRESH_MS = 20_000;
 
 export default function ComputersSection({
 	selectedChatId,
@@ -38,14 +36,7 @@ export default function ComputersSection({
 		[computers.data],
 	);
 	const lists = useQueries({
-		queries: devices.map((device) => ({
-			queryKey: ["computer-list", device.id],
-			queryFn: () => listComputer(device.id, { limit: 50 }),
-			enabled: device.online && device.remoteReads,
-			retry: false,
-			staleTime: REFRESH_MS / 2,
-			refetchInterval: REFRESH_MS,
-		})),
+		queries: devices.map((device) => computerListQuery(device)),
 	});
 	const entries: ComputerEntry[] = devices.map((device, index) => {
 		const result = lists[index];
@@ -91,14 +82,5 @@ export default function ComputersSection({
 			onOpen(wanted.chatId),
 		);
 	});
-	return (
-		<ComputersView
-			computers={entries}
-			selectedChatId={selectedChatId}
-			onOpen={(chatId, deviceId) => {
-				// The page learns which computer holds the chat, then opens it like any other.
-				void noteComputerChat(chatId, deviceId).then(() => onOpen(chatId));
-			}}
-		/>
-	);
+	return <ComputersView computers={entries} />;
 }

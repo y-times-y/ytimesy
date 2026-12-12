@@ -159,6 +159,79 @@ describe("the list", () => {
 	});
 });
 
+describe("the computer's projects (the web lists them as the app does)", () => {
+	type ProjectsAnswer = Omit<ListAnswer, "rows"> & {
+		rows: (ListAnswer["rows"][number] & {
+			projectId?: string;
+			role?: string;
+		})[];
+		projects?: {
+			id: string;
+			name: string;
+			y2: boolean;
+			y2ChatId: string;
+			folderId: string;
+		}[];
+	};
+
+	it("names each project with its Super agent and the folder's opaque id, never a path", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const answer = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(answer.projects).toEqual([
+			{
+				id: project.id,
+				name: "app",
+				y2: true,
+				y2ChatId: project.y2ChatId,
+				folderId: store.folderId("/Users/ada/code/app"),
+			},
+		]);
+		expect(JSON.stringify(answer)).not.toContain("/Users/ada");
+	});
+
+	it("lists a chat under the project of its folder, as the app's own list does", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		chat(A, "fix the login", "/Users/ada/code/app");
+		store.setChatMeta(A, { localOnly: true });
+		chat(B, "write the docs", "C:\\Users\\ada\\code\\site");
+		const answer = (await handlerWith().list?.({})) as ProjectsAnswer;
+		const byId = Object.fromEntries(answer.rows.map((row) => [row.id, row]));
+		expect(byId[A]?.projectId).toBe(project.id);
+		expect(byId[B]?.projectId).toBeUndefined();
+		expect(byId[B]?.group).toBe("site");
+	});
+
+	it("lists a project's Super agent as its role, before and after its first message", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const before = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(
+			before.rows.find((row) => row.id === project.y2ChatId),
+		).toMatchObject({ role: "y2", projectId: project.id, title: "app" });
+		chat(project.y2ChatId, "what is going on", "/Users/ada/code/app");
+		const after = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(
+			after.rows.filter((row) => row.id === project.y2ChatId),
+		).toHaveLength(1);
+		expect(after.rows.find((row) => row.id === project.y2ChatId)).toMatchObject(
+			{ role: "y2", projectId: project.id },
+		);
+	});
+
+	it("reads a Super agent that has not run yet as an empty chat of this computer", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const handler = handlerWith();
+		expect(await handler.has(project.y2ChatId)).toBe(true);
+		expect(await handler.page(project.y2ChatId, {})).toMatchObject({
+			items: [],
+			hasOlderItems: false,
+			state: "idle",
+		});
+		expect(await handler.has("99999999-9999-4999-8999-999999999999")).toBe(
+			false,
+		);
+	});
+});
+
 describe("the writes", () => {
 	it("hands a send to the computer's own send and passes its answer on", async () => {
 		const sent: unknown[] = [];
