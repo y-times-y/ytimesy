@@ -114,7 +114,8 @@ export async function materializeMessageAttachments(
 			await machines.writeTextFile(vm, staged, base64);
 			const written = await machines.exec(
 				vm,
-				`mkdir -p ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && base64 -d < ${quote(staged)} > ${quote(path)} && rm -f ${quote(staged)}`,
+				// Modes set outright: a shell with umask 077 would leave them private.
+				`mkdir -p ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && chmod 711 ${quote(`${AGENT_ATTACHMENT_DIRECTORY}/${attachment.id}`)} && base64 -d < ${quote(staged)} > ${quote(path)} && chmod 644 ${quote(path)} && rm -f ${quote(staged)}`,
 				30_000,
 			);
 			if (written.exitCode)
