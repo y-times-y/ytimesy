@@ -120,6 +120,28 @@ it("says why a list could not be read, in a short line", () => {
 	).toBe("1 chat");
 });
 
+it("counts the computer's chats, not its projects' Super agents, and says when the list goes on past what was read", () => {
+	const y2 = { ...row("y1", "shop-app"), role: "y2" as const };
+	expect(
+		computerLine({
+			online: true,
+			remoteReads: true,
+			list: { status: "ok", rows: [row("c1", "x"), row("c2", "y"), y2] },
+		}),
+	).toBe("2 chats");
+	expect(
+		computerLine({
+			online: true,
+			remoteReads: true,
+			list: {
+				status: "ok",
+				rows: [row("c1", "x"), row("c2", "y")],
+				more: true,
+			},
+		}),
+	).toBe("2+ chats");
+});
+
 it("renders nothing when no computer is paired", () => {
 	expect(render([])).toBe("");
 });

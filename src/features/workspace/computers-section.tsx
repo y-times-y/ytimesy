@@ -49,7 +49,12 @@ export default function ComputersSection({
 						? result.error.code
 						: "unavailable",
 			};
-		} else if (result?.data) list = { status: "ok", rows: result.data.rows };
+		} else if (result?.data)
+			list = {
+				status: "ok",
+				rows: result.data.rows,
+				...(result.data.next ? { more: true } : {}),
+			};
 		else if (result?.isFetching) list = { status: "loading" };
 		return {
 			id: device.id,

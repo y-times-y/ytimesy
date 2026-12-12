@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { ListedComputer } from "#/domain/local-capabilities";
 import { noteLiveComputers } from "#/features/sessions/session-source";
+import { computerListQuery } from "./computer-list-query";
 
 type Devices =
 	| {
@@ -32,18 +33,11 @@ export function useLiveComputerFolders(data: Devices) {
 	useEffect(() => {
 		noteLiveComputers(live ? devices.map((device) => device.id) : []);
 	}, [live, devices]);
+	// The same query as the sidebar's (one key, one reader): a second reader of
+	// the key that asked for one page of 50 replaced the sidebar's whole list,
+	// so a computer with 303 chats showed 50 and "50 chats".
 	const lists = useQueries({
-		queries: devices.map((device) => ({
-			queryKey: ["computer-list", device.id],
-			queryFn: async () =>
-				(await import("#/features/sessions/web-live-source")).listComputer(
-					device.id,
-					{ limit: 50 },
-				),
-			enabled: device.online && device.remoteReads !== false,
-			retry: false,
-			staleTime: 10_000,
-		})),
+		queries: devices.map((device) => computerListQuery(device)),
 	});
 	const signature = lists
 		.map((list) =>
