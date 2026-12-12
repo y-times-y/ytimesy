@@ -223,6 +223,112 @@ describe("planSync", () => {
 		});
 		expect(plan.refresh).toEqual([]);
 	});
+	it("refreshes an untouched second chat of a continued session, and never the continued one", () => {
+		const plan = planSync({
+			...base,
+			sessions: [
+				{ id: "a", updatedAt: 900 },
+				{ id: "b", updatedAt: 900 },
+				{ id: "c", updatedAt: 500 },
+			],
+			info: info({
+				a: { untouched: false },
+				b: { untouched: false },
+				c: { untouched: false },
+			}),
+			copies: new Map([
+				[
+					"a",
+					{
+						made: {
+							chatId: "second-a",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: true,
+						},
+					},
+				],
+				// Continued too: the person's, left as it is.
+				[
+					"b",
+					{
+						made: {
+							chatId: "second-b",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: false,
+						},
+					},
+				],
+				// As new as the original: nothing to read.
+				[
+					"c",
+					{
+						made: {
+							chatId: "second-c",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: true,
+						},
+					},
+				],
+			]),
+		});
+		expect(plan.refreshCopies).toEqual([{ session: "a", chatId: "second-a" }]);
+		expect(plan.refresh).toEqual([]);
+		expect(plan.add).toEqual([]);
+	});
+	it("never reads a second chat again once the person put it away", () => {
+		const plan = planSync({
+			...base,
+			sessions: [{ id: "a", updatedAt: 900 }],
+			info: info({ a: { untouched: false } }),
+			copies: new Map([
+				[
+					"a",
+					{
+						made: {
+							chatId: "second-a",
+							state: "ready",
+							originalUpdatedAt: 500,
+							untouched: true,
+							hidden: true,
+						},
+					},
+				],
+			]),
+		});
+		expect(plan.refreshCopies).toEqual([]);
+	});
+	it("a second chat never decides whether its session is new, removed or seen", () => {
+		const second = {
+			chatId: "second",
+			state: "ready" as const,
+			originalUpdatedAt: 100,
+			untouched: true,
+		};
+		const plan = planSync({
+			...base,
+			seen: new Set(["gone"]),
+			tombstones: new Set(["dead"]),
+			sessions: [
+				{ id: "gone", updatedAt: 900 },
+				{ id: "dead", updatedAt: 900 },
+			],
+			info: info({}),
+			copies: new Map([
+				["gone", { made: second }],
+				["dead", { made: second }],
+			]),
+		});
+		expect(plan).toMatchObject({
+			add: [],
+			refresh: [],
+			refreshCopies: [],
+			newTombstones: ["gone"],
+			nowSeen: [],
+		});
+	});
 	it("stops at the cap of automatically imported chats", () => {
 		const sessions = Array.from({ length: 5 }, (_, i) => ({
 			id: `n${i}`,

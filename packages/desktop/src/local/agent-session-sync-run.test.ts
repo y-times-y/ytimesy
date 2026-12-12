@@ -42,6 +42,8 @@ function setup(options: {
 	const stubbed: string[] = [];
 	const filled: string[] = [];
 	const refreshed: { chatId: string; originalUpdatedAt: number }[] = [];
+	/** The moment each write says its history was read. */
+	const readAts: (number | undefined)[] = [];
 	const reads: number[] = [];
 	let release: (() => void) | null = null;
 	let hold = false;
@@ -80,6 +82,7 @@ function setup(options: {
 			}
 		},
 		history: async (input) => {
+			readAts.push(input.readAt);
 			states.set(input.chatId, "ready");
 			filled.push(input.chatId);
 			return "written";
@@ -90,6 +93,7 @@ function setup(options: {
 		exclude: (sessionKey) =>
 			(options.excluded ?? []).some((n) => key(n) === sessionKey),
 		refreshHistory: async (input) => {
+			readAts.push(input.readAt);
 			refreshed.push({
 				chatId: input.chatId,
 				originalUpdatedAt: input.originalUpdatedAt,
@@ -99,9 +103,11 @@ function setup(options: {
 		concurrency: 2,
 		yieldNow: async () => undefined,
 		persist: { load: () => false, save: () => undefined },
+		now: () => 7_777,
 	});
 	return {
 		importer,
+		readAts,
 		states,
 		stubbed,
 		filled,
@@ -144,6 +150,33 @@ describe("the automatic sync's pass", () => {
 		]);
 		expect(t.stubbed).toEqual([]);
 		expect(result.refreshed).toBe(1);
+	});
+	it("refreshes a session's second chat from the same original, by its own chat id", async () => {
+		const t = setup({
+			count: 3,
+			ready: [0, 1, 2],
+			grown: new Map([[1, 2_000_000]]),
+		});
+		const result = await t.importer.sync({
+			add: [],
+			refresh: [],
+			refreshCopies: [{ session: key(1), chatId: "second-chat" }],
+		});
+		expect(t.refreshed).toEqual([
+			{ chatId: "second-chat", originalUpdatedAt: 2_000_000 },
+		]);
+		expect(t.reads).toEqual([1]);
+		expect(t.stubbed).toEqual([]);
+		expect(result.refreshed).toBe(1);
+	});
+	it("says when each history was read (taken before the read), so a chat is never behind its own content", async () => {
+		const t = setup({
+			count: 2,
+			ready: [1],
+			grown: new Map([[1, 2_000_000]]),
+		});
+		await t.importer.sync({ add: [key(0)], refresh: [key(1)] });
+		expect(t.readAts).toEqual([7_777, 7_777]);
 	});
 	it("counts a chat the person continued as untouched, not refreshed", async () => {
 		const t = setup({ count: 2, ready: [0, 1], refreshAnswer: "continued" });

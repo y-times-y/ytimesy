@@ -6,12 +6,17 @@ import {
 	filterSessions,
 	flattenGroups,
 	groupSessionsByFolder,
+	newerLine,
 	noSessionsLine,
 	sessionAge,
 	sessionMatches,
 	sessionSearchKey,
 } from "#/domain/agent-sessions-view";
-import { AgentSessionList } from "./agent-session-list";
+import {
+	AgentSessionList,
+	SESSION_NEWER_HEIGHT,
+	SESSION_ROW_HEIGHT,
+} from "./agent-session-list";
 
 const NOW = 1_800_000_000_000;
 const row = (over: Partial<AgentSessionRow>): AgentSessionRow => ({
@@ -112,6 +117,67 @@ describe("AgentSessionList", () => {
 
 	it("uses no emoji", () => {
 		expect(render()).not.toMatch(/\p{Extended_Pictographic}/u);
+	});
+});
+
+describe("a session with newer messages in its original", () => {
+	const answer: AgentSessionsAnswer = {
+		sessions: [
+			row({ id: "1", newer: true }),
+			row({ id: "2", agent: "codex", title: "Plain one" }),
+		],
+		problems: [],
+		withoutFolder: 0,
+		truncated: false,
+	};
+	const html = renderToStaticMarkup(
+		<AgentSessionList
+			answer={answer}
+			query=""
+			currentFolder={null}
+			now={NOW}
+			onChoose={() => undefined}
+			onImportAsNew={() => undefined}
+		/>,
+	);
+
+	it("says so in one short line that names the tool, with one action", () => {
+		expect(newerLine("claude")).toBe("Newer in Claude Code");
+		expect(html.match(/Newer in Claude Code/g)).toHaveLength(1);
+		expect(html.match(/Import as new chat/g)).toHaveLength(1);
+		expect(html).toContain('data-newer="1"');
+		expect(html).not.toContain("Newer in Codex");
+	});
+
+	it("keeps the action a button of its own, outside the row's button", () => {
+		expect(html).not.toMatch(/<button[^>]*>(?:(?!<\/button>).)*<button/s);
+		expect(html).toMatch(
+			/<button[^>]*class="agent-sessions-newer-action"[^>]*>Import as new chat<\/button>/,
+		);
+	});
+
+	it("gives that row its own fixed height and leaves the others at theirs", () => {
+		expect(html).toContain(`height:${SESSION_NEWER_HEIGHT}px`);
+		expect(html).toContain(`height:${SESSION_ROW_HEIGHT}px`);
+		expect(SESSION_NEWER_HEIGHT).toBeGreaterThan(SESSION_ROW_HEIGHT);
+	});
+
+	it("shows no line and no action without the action's handler (an older caller)", () => {
+		const plain = renderToStaticMarkup(
+			<AgentSessionList
+				answer={answer}
+				query=""
+				currentFolder={null}
+				now={NOW}
+				onChoose={() => undefined}
+			/>,
+		);
+		expect(plain).not.toContain("Import as new chat");
+		expect(plain).not.toContain("Newer in");
+	});
+
+	it("uses no emoji", () => {
+		expect(html).not.toMatch(/\p{Extended_Pictographic}/u);
 	});
 });
 

@@ -121,8 +121,11 @@ if (
 				ipcRenderer.invoke(CHANNELS.localAgentSessions, request),
 			prepare: (id) =>
 				ipcRenderer.invoke(CHANNELS.localAgentSessionsPrepare, id),
-			adopt: (importId) =>
-				ipcRenderer.invoke(CHANNELS.localAgentSessionsAdopt, importId),
+			adopt: (importId, options) =>
+				ipcRenderer.invoke(
+					CHANNELS.localAgentSessionsAdopt,
+					options?.asNew ? { importId, asNew: true } : importId,
+				),
 			importStatus: () =>
 				ipcRenderer.invoke(CHANNELS.localAgentSessionsImportStatus),
 			importStart: () =>

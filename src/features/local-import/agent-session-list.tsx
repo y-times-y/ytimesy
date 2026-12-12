@@ -8,6 +8,9 @@ import {
 	filterSessions,
 	flattenGroups,
 	groupSessionsByFolder,
+	IMPORT_AS_NEW,
+	IMPORT_AS_NEW_DETAIL,
+	newerLine,
 	noSessionsLine,
 	sessionAge,
 } from "#/domain/agent-sessions-view";
@@ -24,6 +27,8 @@ import "./import-primary.css";
 /** Fixed heights (agent-session-list.css): rows are windowed, so 300 sessions cost what 30 do. */
 export const SESSION_ROW_HEIGHT = 34;
 export const SESSION_FOLDER_HEIGHT = 34;
+/** A row whose original has newer messages: the row, then its one quiet line. */
+export const SESSION_NEWER_HEIGHT = 58;
 /** What shows before the list's scroll area is measured (and in a server render). */
 const FIRST_VIEWPORT = { width: 600, height: 560 };
 
@@ -35,6 +40,7 @@ export function AgentSessionList({
 	agents = LOCAL_AGENTS,
 	scrollElement = null,
 	onChoose,
+	onImportAsNew,
 }: {
 	readonly answer: AgentSessionsAnswer;
 	readonly query: string;
@@ -45,6 +51,8 @@ export function AgentSessionList({
 	/** The element that scrolls the list (the dialog's body). */
 	readonly scrollElement?: HTMLElement | null;
 	readonly onChoose: (session: AgentSessionRow) => void;
+	/** "Import as new chat" on a row whose original has newer messages. Absent: no such line shows. */
+	readonly onImportAsNew?: (session: AgentSessionRow) => void;
 }) {
 	const shown = useMemo(
 		() => filterSessions(answer.sessions, query),
@@ -57,10 +65,13 @@ export function AgentSessionList({
 	const virtual = useVirtualizer({
 		count: items.length,
 		getScrollElement: () => scrollElement,
-		estimateSize: (index) =>
-			items[index]?.kind === "folder"
-				? SESSION_FOLDER_HEIGHT
-				: SESSION_ROW_HEIGHT,
+		estimateSize: (index) => {
+			const item = items[index];
+			if (item?.kind === "folder") return SESSION_FOLDER_HEIGHT;
+			return item?.session.newer && onImportAsNew
+				? SESSION_NEWER_HEIGHT
+				: SESSION_ROW_HEIGHT;
+		},
 		getItemKey: (index) => {
 			const item = items[index];
 			return item?.kind === "session"
@@ -103,24 +114,39 @@ export function AgentSessionList({
 									) : null}
 								</h3>
 							) : (
-								<button
-									type="button"
-									className="agent-sessions-row"
-									data-agent={item.session.agent}
-									data-session-id={item.session.id}
-									onClick={() => onChoose(item.session)}
-								>
-									<LocalAgentMark agent={item.session.agent} size={16} />
-									<span className="agent-sessions-title">
-										{item.session.title ?? "Untitled session"}
-									</span>
-									<span className="agent-sessions-meta">
-										{item.session.messages} messages
-									</span>
-									<span className="agent-sessions-when">
-										{sessionAge(item.session.updatedAt, now)}
-									</span>
-								</button>
+								<>
+									<button
+										type="button"
+										className="agent-sessions-row"
+										data-agent={item.session.agent}
+										data-session-id={item.session.id}
+										onClick={() => onChoose(item.session)}
+									>
+										<LocalAgentMark agent={item.session.agent} size={16} />
+										<span className="agent-sessions-title">
+											{item.session.title ?? "Untitled session"}
+										</span>
+										<span className="agent-sessions-meta">
+											{item.session.messages} messages
+										</span>
+										<span className="agent-sessions-when">
+											{sessionAge(item.session.updatedAt, now)}
+										</span>
+									</button>
+									{item.session.newer && onImportAsNew ? (
+										<div className="agent-sessions-newer" data-newer="1">
+											<span>{newerLine(item.session.agent)}</span>
+											<button
+												type="button"
+												className="agent-sessions-newer-action"
+												title={IMPORT_AS_NEW_DETAIL}
+												onClick={() => onImportAsNew(item.session)}
+											>
+												{IMPORT_AS_NEW}
+											</button>
+										</div>
+									) : null}
+								</>
 							)}
 						</div>
 					);
