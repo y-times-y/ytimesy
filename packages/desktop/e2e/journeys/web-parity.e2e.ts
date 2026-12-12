@@ -135,3 +135,48 @@ test("the web lists the computer's projects with their Super agents, and each pr
 		expect(y2ChatId).toBeTruthy();
 		expect(await web.row(y2ChatId as string, 2000)).toBeNull();
 	}));
+
+test("from the web, a person opens a project's Super agent running on the computer and talks to it: its threads tool lists the project's threads", () =>
+	withWeb("web-super-agent", async (app, open) => {
+		const { project, chatId: done } = await projectWithChat(
+			app,
+			"Write the release notes",
+		);
+		const release = app.model.hold("Migrate the database");
+		const running = await app.startChat("Migrate the database", {
+			folder: "shop-app",
+		});
+		await app.waitForState(running.chatId, "running", 30_000);
+		// The Super agent's model asks its `threads` tool once, then answers.
+		app.model.script = (request) =>
+			request.lastUser.includes("What is going on")
+				? request.toolsSince === 0
+					? { tool: { name: "threads", input: {} } }
+					: { text: "Super agent: here is the project." }
+				: undefined;
+		const web = await open();
+		await web.openSuperAgent(project.id);
+		app.model.sent.add("What is going on in this project?");
+		await web.send("What is going on in this project?");
+		const answered = await web.shows("Super agent: here is the project.");
+		const listing =
+			app.model.requests.find(
+				(r) => r.lastUser.includes("What is going on") && r.sawToolResult,
+			)?.lastToolResult ?? "";
+		release();
+		expect(answered, "the Super agent's answer, live in the browser").toBe(
+			true,
+		);
+		const line = (id: string) =>
+			listing.split("\n").find((l) => l.includes(`(id ${id})`)) ?? "";
+		expect(
+			line(done),
+			`the listing names the finished thread: ${listing}`,
+		).not.toBe("");
+		expect(line(running.chatId)).toContain("[working]");
+		// It ran on the computer, as the project's Super agent.
+		const y2 = (await app.projects()).find(
+			(p) => p.id === project.id,
+		)?.y2ChatId;
+		expect(web.path()).toBe(`/thread/${y2}`);
+	}));

@@ -28,6 +28,12 @@ export function computerOptions(input: {
 	) => Promise<LocalQueueOutcome>;
 	readonly stopLocal: (chatId: string) => boolean;
 	readonly newId?: () => string;
+	/** The project a chat is the Super agent of, with its folder (null for any other chat). */
+	readonly y2Project?: (
+		chatId: string,
+	) => { readonly projectId: string; readonly folder: string } | null;
+	/** The chat has a row in this computer's store (a Super agent has none before its first message). */
+	readonly exists?: (chatId: string) => boolean;
 }): ComputerOptions {
 	const newId = input.newId ?? (() => crypto.randomUUID());
 	return {
@@ -36,6 +42,13 @@ export function computerOptions(input: {
 			// A message already in the chat (a retry of the same send) is taken once.
 			if (input.holds(chatId, request.messageId))
 				return { ok: true, data: { status: "accepted" } };
+			// A project's Super agent that has not run yet starts in its project's own
+			// folder, as its first message from the app's window does; nothing of that
+			// comes from the web.
+			const y2 =
+				!request.newChat && input.exists?.(chatId) === false
+					? (input.y2Project?.(chatId) ?? null)
+					: null;
 			let folder: string | undefined;
 			if (request.newChat) {
 				folder = input
@@ -54,6 +67,7 @@ export function computerOptions(input: {
 						: {}),
 					clientTurnId: newId(),
 					messageId: request.messageId,
+					...(y2 ? { newChat: y2 } : {}),
 					...(request.newChat && folder
 						? {
 								newChat: {

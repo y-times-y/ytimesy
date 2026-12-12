@@ -733,9 +733,15 @@ export function SessionLauncher({
 				: newChat
 					? (placePick ?? here?.deviceId ?? null)
 					: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
+	// A computer's Super agent is listed there before its first message: it is
+	// that computer's chat, not a new one (remote starts gate new chats only).
 	const target = localChatsOff
 		? undefined
-		: choiceForChat(computers, targetId, newChat);
+		: choiceForChat(
+				computers,
+				targetId,
+				newChat && ySquaredKind !== "computer",
+			);
 	const chatModelPlaces = composerModelPlaces({
 		localReady: Boolean(target),
 		listedModelId: session.listedModelId || null,
@@ -1544,6 +1550,7 @@ export function SessionLauncher({
 	// The desktop app opens a new chat on this computer when it has a model.
 	const defaultLocalModelId = defaultLocalModel({
 		desktop: desktopBridge() !== null,
+		computerSuperAgent: ySquaredKind === "computer",
 		// A new chat, or a chat that runs on this computer (a computer's Super
 		// agent included) with no model of this computer chosen yet: it opens on a ready model
 		// instead of asking the person to set one up.

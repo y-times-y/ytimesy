@@ -5973,6 +5973,15 @@ export function WorkspaceHome({
 												ySquaredOpen && selectedProject ? (
 													<YOverview
 														projectId={selectedProject.id}
+														// A computer's project: its chats as that computer lists them.
+														listed={
+															isLocalProjectId(selectedProject.id)
+																? projectChats.find(
+																		(group) =>
+																			group.project.id === selectedProject.id,
+																	)?.chats
+																: undefined
+														}
 														pullRequests={listedPullRequests}
 														projectName={labelProjectName ?? undefined}
 														onOpenPullRequest={(row) => {

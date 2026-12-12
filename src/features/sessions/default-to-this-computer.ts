@@ -25,11 +25,22 @@ export function defaultLocalModel(input: {
 	 * model of another chat must never take its place.
 	 */
 	readonly keepModelId?: string | null;
+	/**
+	 * A computer's Super agent, from any device: it runs on that computer only,
+	 * so it opens on one of that computer's models wherever it is opened.
+	 */
+	readonly computerSuperAgent?: boolean;
 }): string | null {
 	const { target } = input;
+	const anywhere = input.computerSuperAgent === true;
 	if (input.keepModelId && parseLocalRouteId(input.keepModelId)) return null;
-	if (!input.desktop || !input.newChat || input.explicitCloud) return null;
-	if (input.localModelChosen || !target?.here || target.disabled) return null;
+	if (!(input.desktop || anywhere) || !input.newChat || input.explicitCloud)
+		return null;
+	if (input.localModelChosen || !(target?.here || anywhere) || !target)
+		return null;
+	// A Super agent is that computer's own chat: a computer closed to new chats from
+	// other devices still answers it (an off one says so when it is sent to).
+	if (target.disabled && !anywhere) return null;
 	if (target.models.length === 0) return null;
 	const remembered = target.models.find(
 		(model) => model.id === input.rememberedModelId,

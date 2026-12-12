@@ -166,3 +166,27 @@ describe("YOverview while the thread list is not readable", () => {
 		expect(html).not.toContain("Couldn&#x27;t read the threads");
 	});
 });
+
+it("a computer's project: shows the chats the page lists for it, with no server read", () => {
+	const client = new QueryClient();
+	const html = renderToStaticMarkup(
+		<QueryClientProvider client={client}>
+			<YOverview
+				projectId="local-0123456789abcdef"
+				listed={chats as never}
+				pullRequests={[]}
+				live
+				renderedAtMs={NOW}
+				onOpenThread={() => {}}
+			/>
+		</QueryClientProvider>,
+	);
+	expect(html).toContain("Fix flaky login test");
+	expect(html).not.toContain("Reading threads");
+	const state = client.getQueryState([
+		"agent-sessions",
+		"local-0123456789abcdef",
+	]);
+	expect(state?.fetchStatus ?? "idle").toBe("idle");
+	expect(state?.dataUpdatedAt ?? 0).toBe(0);
+});
