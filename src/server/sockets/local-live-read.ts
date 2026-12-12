@@ -5,6 +5,7 @@ import {
 } from "#/domain/server-timing";
 import { viewerLabel } from "#/domain/viewer-label";
 import { readSession } from "../auth/auth";
+import { channelCall } from "../services/local-live-channel";
 import { computerDefaults, computerOp } from "../services/local-live-computer";
 import { liveRead, sendToLocalChat } from "../services/local-live-read";
 import { socketOriginAllowed, trustedSocketOrigins } from "./socket-origin";
@@ -26,12 +27,17 @@ import { socketOriginAllowed, trustedSocketOrigins } from "./socket-origin";
  *   payload?}: for a user on the local-only rollout, the computer as a whole:
  *   `list` its chats and project groups, `send` a message (live, nothing
  *   queued), `stop` a turn, `place` a new chat. Nothing is kept here.
+ * - `/api/local-live/channel`  {chatId, deviceId?, request}: one call of the
+ *   web's channel to the app for a chat on a computer (Files, Diff, ...:
+ *   src/domain/remote-channel.ts), sealed here to the computer's key; the
+ *   answer is the relayed stream, with Server-Timing.
  *
  * There is no web UI here: a client calls these when it needs them (lazily).
  */
 export const LIVE_READ_PATH = "/api/local-live/read";
 export const LIVE_SEND_PATH = "/api/local-live/send";
 export const LIVE_COMPUTER_PATH = "/api/local-live/computer";
+export const LIVE_CHANNEL_PATH = "/api/local-live/channel";
 
 export type LocalLiveHandlerDeps = {
 	trustedOrigins(): readonly string[];
@@ -41,6 +47,7 @@ export type LocalLiveHandlerDeps = {
 	read: typeof liveRead;
 	send: typeof sendToLocalChat;
 	computer: typeof computerOp;
+	channel: typeof channelCall;
 };
 
 export const localLiveDefaults: LocalLiveHandlerDeps = {
@@ -54,6 +61,7 @@ export const localLiveDefaults: LocalLiveHandlerDeps = {
 	read: (input) => liveRead(input, computerDefaults),
 	send: sendToLocalChat,
 	computer: computerOp,
+	channel: (input) => channelCall(input),
 };
 
 const UUID = /^[0-9a-f-]{36}$/i;
@@ -83,7 +91,8 @@ export async function handleLocalLiveRead(
 	if (
 		path !== LIVE_READ_PATH &&
 		path !== LIVE_SEND_PATH &&
-		path !== LIVE_COMPUTER_PATH
+		path !== LIVE_COMPUTER_PATH &&
+		path !== LIVE_CHANNEL_PATH
 	)
 		return null;
 	if (request.method !== "POST") return new Response(null, { status: 405 });
@@ -125,6 +134,18 @@ async function serve(
 	const deviceId = typeof body.deviceId === "string" ? body.deviceId : null;
 	if (deviceId !== null && !UUID.test(deviceId))
 		return refuse(400, "bad-request");
+	if (path === LIVE_CHANNEL_PATH) {
+		const chatId = typeof body.chatId === "string" ? body.chatId : "";
+		if (!UUID.test(chatId)) return refuse(400, "bad-request");
+		return deps.channel({
+			userId: session.userId,
+			chatId,
+			...(deviceId ? { deviceId } : {}),
+			request: body.request ?? null,
+			viewer,
+			timing,
+		});
+	}
 	if (path === LIVE_COMPUTER_PATH) {
 		if (deviceId === null) return refuse(400, "bad-request");
 		const chatId = typeof body.chatId === "string" ? body.chatId : null;

@@ -272,3 +272,16 @@
 .computer-audit-outcome {
 	opacity: 0.7;
 }
+
+/* Settings › Other devices: a browser's scope switches and Revoke on one line. */
+.remote-access-scopes {
+	flex-wrap: wrap;
+	gap: 12px;
+}
+.remote-access-scope {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-size: 12px;
+	color: var(--muted-foreground);
+}

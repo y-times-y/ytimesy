@@ -140,6 +140,12 @@ export const CHANNELS = {
 	computerBanner: "ytimesy:computer-banner",
 	/** Pushed to app pages: who holds the computer in a chat, and that the status changed. */
 	computerEvent: "ytimesy:computer-event",
+	// Settings: the browsers allowed to use this computer, their scopes and Revoke. App pages only.
+	remoteAccessList: "ytimesy:remote-access-list",
+	remoteAccessSetScope: "ytimesy:remote-access-set-scope",
+	remoteAccessRevoke: "ytimesy:remote-access-revoke",
+	/** Pushed to app pages: the list changed (a browser was allowed, used, granted or revoked). */
+	remoteAccessEvent: "ytimesy:remote-access-event",
 	// The Terminal tab of a chat on this computer: a real shell in its worktree. App pages only.
 	terminalOpen: "ytimesy:terminal-open",
 	terminalWrite: "ytimesy:terminal-write",

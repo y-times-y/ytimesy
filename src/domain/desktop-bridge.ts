@@ -210,6 +210,8 @@ export interface DesktopBridge {
 	readonly computer?: ComputerUseBridge;
 	/** The Terminal tab of a chat on this computer: a real shell in its worktree; absent in older apps. */
 	readonly terminal?: TerminalPanelBridge;
+	/** Settings: the browsers allowed to use this computer, their scopes and Revoke; absent in older apps. */
+	readonly remoteAccess?: RemoteAccessBridge;
 	/**
 	 * The page's own problems for the app's diagnostics (docs/diagnostics.md): a
 	 * caught render error, a window error or a blank chat. The app scrubs it,
@@ -539,6 +541,35 @@ export interface TerminalPanelBridge {
 	/** The tab closed: the shell goes. */
 	close(sessionId: string): void;
 	onEvent(listener: (event: TerminalPanelEvent) => void): () => void;
+}
+
+/** A browser allowed to use this computer from the web (read-approvals.ts). */
+export type RemoteAccessEntry = {
+	readonly id: string;
+	/** "Chrome on Mac": from the browser's own description, cleaned. */
+	readonly label: string;
+	/** When the allow ends (epoch ms). */
+	readonly until: number;
+	readonly scopes: readonly import("./remote-channel").RemoteScope[];
+	readonly lastUsed?: number;
+};
+
+/**
+ * The browsers allowed to use this computer from the web, as Settings shows
+ * them: each with its scopes (Read and Chat from Allow; Edit files, Terminal
+ * and Control browser granted one by one), when it was last used, and Revoke,
+ * which ends its live sessions at once. App pages only.
+ */
+export interface RemoteAccessBridge {
+	list(): Promise<readonly RemoteAccessEntry[]>;
+	setScope(
+		id: string,
+		scope: import("./remote-channel").RemoteScope,
+		on: boolean,
+	): Promise<readonly RemoteAccessEntry[]>;
+	revoke(id: string): Promise<readonly RemoteAccessEntry[]>;
+	/** The list changed: read it again. */
+	onChange(listener: () => void): () => void;
 }
 
 /** What the page gets from pairing (pairLocalDeviceFn) and hands to the app as is. */

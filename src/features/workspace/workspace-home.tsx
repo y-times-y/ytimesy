@@ -437,6 +437,7 @@ import {
 } from "./pull-request-detail-query";
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
+import { remoteChatFiles } from "./remote-chat-access";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { ThreadEmptyState } from "./thread-empty-state";
 import { readCloudConsentFn } from "./training-consent.fn";
@@ -1750,20 +1751,26 @@ export function WorkspaceHome({
 		chatComputers.data,
 		thisComputer?.deviceId,
 	]);
-	// Files reads the chat's worktree here only in the app on the computer it runs on.
+	const thisComputerRead = thisComputer !== null;
+	// Files reads the chat's worktree here in the app on the computer it runs
+	// on; anywhere else (a browser, another computer) through the app there,
+	// over the web's channel (remote-chat-access.ts).
 	const localFiles = useMemo((): LocalChatFiles | undefined => {
 		const local = desktopBridge()?.local;
 		const placed =
 			chatPlacement.data?.place === "device" ? chatPlacement.data : null;
-		if (
-			!computerChat ||
-			!selectedSessionId ||
-			!placed?.folder ||
-			!placed.deviceId ||
-			thisComputer?.deviceId !== placed.deviceId ||
-			!local?.listChatFiles ||
-			!local.readChatFile
-		)
+		if (!computerChat || !selectedSessionId || !placed?.deviceId)
+			return undefined;
+		if (thisComputer?.deviceId !== placed.deviceId) {
+			// This app is that computer's, still being read: not another computer yet.
+			if (desktopBridge() && !thisComputerRead) return undefined;
+			const named = computerChatDeviceId(selectedSessionId);
+			return remoteChatFiles({
+				chatId: selectedSessionId,
+				...(named ? { deviceId: named } : {}),
+			});
+		}
+		if (!placed.folder || !local?.listChatFiles || !local.readChatFile)
 			return undefined;
 		return { folder: placed.folder, sessionId: selectedSessionId };
 	}, [
@@ -1771,6 +1778,7 @@ export function WorkspaceHome({
 		selectedSessionId,
 		chatPlacement.data,
 		thisComputer?.deviceId,
+		thisComputerRead,
 	]);
 	const gitChanges = useQuery({
 		queryKey: ["workspace-changes", selectedProject?.id, selectedSessionId],

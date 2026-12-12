@@ -86,6 +86,7 @@ import {
 	saveChoice,
 } from "./diagnostics-reporter.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
+import { registerRemoteAccessIpc } from "./local/remote-access-ipc.ts";
 import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
@@ -1665,6 +1666,17 @@ void app.whenReady().then(async () => {
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
+		// Settings' list of allowed browsers reads again when one is allowed, granted or revoked.
+		onRemoteAccessChange: () => {
+			for (const window of BrowserWindow.getAllWindows())
+				if (!window.isDestroyed())
+					window.webContents.send(CHANNELS.remoteAccessEvent);
+		},
+	});
+	registerRemoteAccessIpc({
+		ipc: ipcMain,
+		fromApp,
+		access: () => local?.remoteAccess ?? null,
 	});
 	// The Terminal tab: a real shell per chat, in the chat's worktree on this
 	// computer. Its output goes only to the window that opened it.

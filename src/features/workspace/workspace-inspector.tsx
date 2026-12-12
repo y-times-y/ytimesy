@@ -253,7 +253,7 @@ export function WorkspaceInspector({
 	}, [activeView]);
 	const currentView = activeView === "overview" ? null : views[activeView];
 	// The built-in browser belongs to the app on the computer the chat runs on.
-	const browserOffered = Boolean(local && sessionId);
+	const browserOffered = Boolean(local && !local.access && sessionId);
 	const offered = (Object.keys(views) as ToolsView[]).filter(
 		(view) =>
 			(!onComputer || view !== "desktop") &&

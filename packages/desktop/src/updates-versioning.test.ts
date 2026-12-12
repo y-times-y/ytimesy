@@ -212,7 +212,10 @@ it("a required update never cuts off a running local chat: ask, wait, then insta
 	updater.emit("update-downloaded", { version: "0.3.0" });
 	expect(updates.install()).toBe("busy");
 	updates.installWhenIdle();
-	expect(updates.view()).toMatchObject({ kind: "required", installWhenIdle: true });
+	expect(updates.view()).toMatchObject({
+		kind: "required",
+		installWhenIdle: true,
+	});
 	expect(updater.quitAndInstall).not.toHaveBeenCalled();
 	running = false;
 	updates.localChanged();

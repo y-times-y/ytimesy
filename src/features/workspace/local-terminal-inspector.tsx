@@ -33,7 +33,8 @@ export default function ComputerTerminal({
 	const state = localTerminalState({
 		hydrated,
 		placementPending: pending,
-		hasLocal: Boolean(local),
+		// A computer reached over the web is not this app's to open a shell on.
+		hasLocal: Boolean(local && !local.access),
 		hasTerminalBridge: hydrated && Boolean(desktopBridge()?.terminal),
 	});
 	if (state === "waiting") return <TerminalPlaceholder />;

@@ -975,6 +975,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		refresh: () => {
 			if (!hub?.sendPresence()) void register();
 		},
+		/**
+		 * A browser was revoked on this computer: its live requests (reads,
+		 * channel calls and streams) end now with `revoked`. How many ended.
+		 */
+		revokeViewer: (viewerId: string) => live?.cancelViewer(viewerId) ?? 0,
 		/** Whether the standing connection is up (tests, diagnostics). */
 		hubConnected: () => hubUp,
 		hub,

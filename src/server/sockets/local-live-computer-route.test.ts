@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	handleLocalLiveRead,
+	LIVE_CHANNEL_PATH,
 	LIVE_COMPUTER_PATH,
 	LIVE_READ_PATH,
 	type LocalLiveHandlerDeps,
@@ -34,6 +35,10 @@ function harness() {
 			calls.push({ kind: "computer", input });
 			return new Response("{}");
 		}) as never,
+		channel: (async (input: Record<string, unknown>) => {
+			calls.push({ kind: "channel", input });
+			return new Response("{}");
+		}) as never,
 	};
 	const post = (path: string, body: unknown, headers: HeadersInit = {}) =>
 		handleLocalLiveRead(
@@ -51,6 +56,49 @@ function harness() {
 		);
 	return { calls, post, deps };
 }
+
+describe("the channel endpoint", () => {
+	it("hands a call to the service with the chat, the computer the page named, the signed-in user, this browser and the hops timed so far", async () => {
+		const { calls, post } = harness();
+		const response = await post(LIVE_CHANNEL_PATH, {
+			chatId: CHAT,
+			deviceId: DEVICE,
+			request: { v: 1, call: { m: "files.list" } },
+		});
+		expect(response?.status).toBe(200);
+		expect(calls).toHaveLength(1);
+		expect(calls[0]).toMatchObject({
+			kind: "channel",
+			input: {
+				userId: "user-1",
+				chatId: CHAT,
+				deviceId: DEVICE,
+				request: { v: 1, call: { m: "files.list" } },
+			},
+		});
+		const input = calls[0]?.input as {
+			viewer: { id: string };
+			timing: { header(): string };
+		};
+		expect(input.viewer.id).toMatch(/^[0-9a-f]{32}$/);
+		expect(input.timing.header()).toMatch(/^auth;dur=/);
+	});
+
+	it("refuses a call without a chat, or from another site", async () => {
+		const { calls, post } = harness();
+		expect((await post(LIVE_CHANNEL_PATH, { request: {} }))?.status).toBe(400);
+		expect(
+			(
+				await post(
+					LIVE_CHANNEL_PATH,
+					{ chatId: CHAT, request: {} },
+					{ origin: "https://evil.example" },
+				)
+			)?.status,
+		).toBe(403);
+		expect(calls).toEqual([]);
+	});
+});
 
 describe("the computer endpoint", () => {
 	it("hands a list to the service with the signed-in user and a viewer of this browser", async () => {

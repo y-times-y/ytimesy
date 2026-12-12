@@ -331,7 +331,7 @@ export function FilesInspector({
 					text={source.data?.text ?? null}
 					pending={source.isFetching || listingReadsActive}
 					local={local}
-					readOnly={Boolean(local) && !canEditLocalFiles()}
+					readOnly={Boolean(local) && !canEditLocalFiles(local)}
 					diskVersion={local ? localSource.data?.version : undefined}
 					startedVersion={activePath ? started[activePath] : undefined}
 					failure={local && source.error ? source.error.message : undefined}

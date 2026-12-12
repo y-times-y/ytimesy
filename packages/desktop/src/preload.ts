@@ -248,6 +248,19 @@ if (
 			};
 		},
 	};
+	const remoteAccess: NonNullable<DesktopBridge["remoteAccess"]> = {
+		list: () => ipcRenderer.invoke(CHANNELS.remoteAccessList),
+		setScope: (id, scope, on) =>
+			ipcRenderer.invoke(CHANNELS.remoteAccessSetScope, { id, scope, on }),
+		revoke: (id) => ipcRenderer.invoke(CHANNELS.remoteAccessRevoke, { id }),
+		onChange: (listener) => {
+			const forward = () => listener();
+			ipcRenderer.on(CHANNELS.remoteAccessEvent, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.remoteAccessEvent, forward);
+			};
+		},
+	};
 	const computer: NonNullable<DesktopBridge["computer"]> = {
 		status: () => ipcRenderer.invoke(CHANNELS.computerStatus),
 		refresh: () => ipcRenderer.invoke(CHANNELS.computerRefresh),
@@ -346,6 +359,7 @@ if (
 		// Computer use is a Mac feature: the page never sees it elsewhere.
 		...(process.platform === "darwin" ? { computer } : {}),
 		terminal,
+		remoteAccess,
 		chats,
 		// The page's own problems (a render error, a blank chat), for the app's diagnostics.
 		diagnostics: {
