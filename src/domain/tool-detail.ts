@@ -137,6 +137,8 @@ type ToolActivity = {
 	background?: true;
 	/** An MCP call: verb is the server, target the tool; the card shows the server's icon. */
 	mcpServer?: string;
+	/** The file an edit tool call changed, as the call named it: its name opens that file's diff. */
+	editPath?: string;
 };
 
 /** What a command mostly does, for its icon. */
@@ -297,13 +299,16 @@ export function toolActivity(item: DynamicToolCallItem): ToolActivity {
 				glyph: "read",
 			};
 		}
-		case "lean:write":
+		case "lean:write": {
+			const path = text("file_path") ?? text("path");
 			return {
 				verb: "Wrote",
-				target: basename(text("file_path") ?? text("path") ?? "file"),
+				target: basename(path ?? "file"),
 				code: true,
 				added: lineCount(text("content")),
+				...(path ? { editPath: path } : {}),
 			};
+		}
 		case "lean:edit": {
 			const edits = Array.isArray(input.edits)
 				? (input.edits as Record<string, unknown>[])
@@ -314,10 +319,12 @@ export function toolActivity(item: DynamicToolCallItem): ToolActivity {
 					const value = edit[key] ?? edit[legacy];
 					return typeof value === "string" ? value : "";
 				});
+			const path = text("file_path") ?? text("path");
 			return {
 				verb: "Edited",
-				target: basename(text("file_path") ?? text("path") ?? "file"),
+				target: basename(path ?? "file"),
 				code: true,
+				...(path ? { editPath: path } : {}),
 				added: strings("new_string", "newText").reduce(
 					(sum, value) => sum + lineCount(value),
 					0,
@@ -371,12 +378,14 @@ export function toolActivity(item: DynamicToolCallItem): ToolActivity {
 							? "Deleted"
 							: "Edited",
 				file: basename(file.trim()),
+				path: file.trim(),
 			}));
 			if (!text("path") && typeof operation.path !== "string" && files.length)
 				return {
 					verb: files[0].verb,
 					target: files[0].file,
 					code: true,
+					editPath: files[0].path,
 					...patchStats(patch),
 					...(files.length > 1
 						? {
@@ -398,6 +407,7 @@ export function toolActivity(item: DynamicToolCallItem): ToolActivity {
 				verb,
 				target: path ? basename(path) : undefined,
 				code: true,
+				...(path ? { editPath: path } : {}),
 				...patchStats(patch),
 			};
 		}
@@ -407,6 +417,7 @@ export function toolActivity(item: DynamicToolCallItem): ToolActivity {
 				verb: "Edited",
 				target: path ? basename(path) : undefined,
 				code: true,
+				...(path ? { editPath: path } : {}),
 			};
 		}
 		case "read_repository_guidance": {
@@ -694,6 +705,7 @@ function harnessToolActivity(
 				verb: "Created",
 				target: basename(text("path") ?? "file"),
 				code: true,
+				...(text("path") ? { editPath: text("path") } : {}),
 			};
 		case "apply_patches":
 			return { verb: "Edited files" };

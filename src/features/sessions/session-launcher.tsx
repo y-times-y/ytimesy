@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
+import type { OpenFile } from "#/domain/edited-file-panel";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
 const ComputerUseBanner = lazy(
@@ -453,7 +454,7 @@ export function SessionLauncher({
 	onConnect: () => void;
 	onStop: () => void;
 	onOpenInspector: (view: InspectorView) => void;
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 	/** Opens a canvas card's canvas in the right panel (Main's timeline only). */
 	onOpenCanvas?: (focus: CanvasFocus) => void;
 	onRecovered?: (
@@ -2870,7 +2871,7 @@ export function SideChat({
 	onHarnessIdChange: (id: AgentProviderId) => void;
 	onConnect: () => void;
 	onOpenInspector: (view: InspectorView) => void;
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 	projects: Project[];
 	selectedProject?: Project;
 	loadedCatalog?: OpenChatSide["catalog"];
