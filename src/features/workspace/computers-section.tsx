@@ -3,10 +3,8 @@ import { useEffect, useMemo, useRef } from "react";
 import { chatIdInAddress } from "#/domain/chat-address";
 import { computerChatForAddress } from "#/domain/computer-chat-address";
 import { noteComputerChat } from "#/features/sessions/session-source";
-import {
-	listComputer,
-	WebLiveRefused,
-} from "#/features/sessions/web-live-source";
+import { WebLiveRefused } from "#/features/sessions/web-live-source";
+import { computerListQuery } from "../local-devices/computer-list-query";
 import { useComputers } from "../local-devices/use-computers";
 import {
 	type ComputerEntry,
@@ -38,14 +36,13 @@ export default function ComputersSection({
 		[computers.data],
 	);
 	const lists = useQueries({
-		queries: devices.map((device) => ({
-			queryKey: ["computer-list", device.id],
-			queryFn: () => listComputer(device.id, { limit: 50 }),
-			enabled: device.online && device.remoteReads,
-			retry: false,
-			staleTime: REFRESH_MS / 2,
-			refetchInterval: REFRESH_MS,
-		})),
+		// The last known list shows at once (this browser's copy); the computer is read again behind it.
+		queries: devices.map((device) =>
+			computerListQuery(device.id, {
+				enabled: device.online && device.remoteReads,
+				refetchInterval: REFRESH_MS,
+			}),
+		),
 	});
 	const entries: ComputerEntry[] = devices.map((device, index) => {
 		const result = lists[index];

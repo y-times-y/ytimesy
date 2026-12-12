@@ -3,6 +3,7 @@ import { useEffect, useMemo } from "react";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { ListedComputer } from "#/domain/local-capabilities";
 import { noteLiveComputers } from "#/features/sessions/session-source";
+import { computerListQuery } from "./computer-list-query";
 
 type Devices =
 	| {
@@ -33,17 +34,14 @@ export function useLiveComputerFolders(data: Devices) {
 		noteLiveComputers(live ? devices.map((device) => device.id) : []);
 	}, [live, devices]);
 	const lists = useQueries({
-		queries: devices.map((device) => ({
-			queryKey: ["computer-list", device.id],
-			queryFn: async () =>
-				(await import("#/features/sessions/web-live-source")).listComputer(
-					device.id,
-					{ limit: 50 },
-				),
-			enabled: device.online && device.remoteReads !== false,
-			retry: false,
-			staleTime: 10_000,
-		})),
+		queries: devices.map((device) =>
+			computerListQuery(device.id, {
+				enabled: device.online && device.remoteReads !== false,
+				// The Computers section keeps the list fresh; a composer that mounts
+				// (each chat opened) does not read the computer again for its folders.
+				staleTime: 60_000,
+			}),
+		),
 	});
 	const signature = lists
 		.map((list) =>
