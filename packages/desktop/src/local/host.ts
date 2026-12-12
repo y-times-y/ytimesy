@@ -124,6 +124,12 @@ import type {
 	RunnerWorkerMessage,
 } from "./runner-worker.ts";
 import { SealingKeys } from "./sealing-key.ts";
+import {
+	type CopyInfo,
+	markNewer,
+	planAdopt,
+	type SessionCopies,
+} from "./session-copies-core.ts";
 import { createSessionSync } from "./session-sync.ts";
 import { snapshotTargets } from "./session-sync-files.ts";
 import { recoveryDialogs } from "./store-chats/dialogs.ts";
@@ -1036,6 +1042,19 @@ export async function startLocalChats(input: {
 		// home takes a couple of seconds); Refresh asks for a new one.
 		ttlMs: 120_000,
 	});
+	// What the store says of imported chats, as maps (a store that is off throws).
+	const importSyncInfo = async (ids: readonly string[]) => {
+		const answer = await chats({ op: "import-sync-info", ids });
+		if (!answer || typeof answer !== "object" || "local" in answer)
+			throw new Error("store off");
+		return new Map(Object.entries(answer as Record<string, CopyInfo>));
+	};
+	const importCopies = async () => {
+		const answer = await chats({ op: "import-copies" });
+		if (!answer || typeof answer !== "object" || "local" in answer)
+			throw new Error("store off");
+		return new Map(Object.entries(answer as Record<string, SessionCopies>));
+	};
 	handle(CHANNELS.localAgentSessions, (_event, value) => {
 		// Sessions are continued only with local storage on: their history is
 		// never written to the server.
@@ -1043,6 +1062,30 @@ export async function startLocalChats(input: {
 			throw new Error("Turn on local storage to continue sessions here.");
 		return agentSessions
 			.list(parseAgentSessionsRequest(value))
+			.then(async (answer) => {
+				// A session whose chat was continued here and whose original went on
+				// is marked, so its row can offer a second chat. Without the store's
+				// answer the list is as it was.
+				try {
+					const [info, copies] = await Promise.all([
+						importSyncInfo(
+							answer.sessions.map((session) => importedChatId(session.id)),
+						),
+						importCopies(),
+					]);
+					return {
+						...answer,
+						sessions: markNewer({
+							sessions: answer.sessions,
+							chatIdOf: importedChatId,
+							info,
+							copies,
+						}),
+					};
+				} catch {
+					return answer;
+				}
+			})
 			.finally(() => spareReader.prewarm());
 	});
 	handle(CHANNELS.localAgentSessionsPrepare, (_event, value) => {
@@ -1079,8 +1122,15 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.localAgentSessionsAdopt, async (_event, value) => {
 		if (!chatsGate().active)
 			throw new Error("Turn on local storage to continue sessions here.");
+		// A plain id, or the id with `asNew` ("Import as new chat").
+		const request =
+			value && typeof value === "object"
+				? (value as { importId?: unknown; asNew?: unknown })
+				: { importId: value };
 		const taken =
-			typeof value === "string" ? agentSessions.take(value) : undefined;
+			typeof request.importId === "string"
+				? agentSessions.take(request.importId)
+				: undefined;
 		if (!taken)
 			return {
 				ok: false,
@@ -1088,6 +1138,66 @@ export async function startLocalChats(input: {
 			};
 		const made = ensureChatFolder(taken.folder);
 		if (!made.ok) return { ok: false, message: made.message };
+		const failed = {
+			ok: false,
+			message: "Could not import that session. Try again.",
+		};
+		// The chats this session already is: its own, and the newest second one.
+		const ownId = importedChatId(taken.sessionKey);
+		const [own, copies] = await Promise.all([
+			importSyncInfo([ownId]),
+			importCopies(),
+		]);
+		const primary = own.get(ownId);
+		const plan = planAdopt({
+			asNew: request.asNew === true,
+			originalUpdatedAt: taken.originalUpdatedAt,
+			...(primary ? { primary: { ...primary, chatId: ownId } } : {}),
+			...(copies.has(taken.sessionKey)
+				? { copies: copies.get(taken.sessionKey) }
+				: {}),
+		});
+		if (plan.do === "open")
+			return { ok: true, chatId: plan.chatId, folder: taken.folder };
+		const history = {
+			turnId: crypto.randomUUID(),
+			items: taken.items,
+			messages: taken.messages,
+			title: taken.title,
+			model: taken.model ?? null,
+			// The moment the read began: the chat is never behind its own content.
+			readAt: taken.readAt,
+		};
+		if (plan.do === "refresh") {
+			// Untouched: read again in place (the store checks that once more itself).
+			const answer = await chats({
+				op: "import-refresh",
+				chatId: plan.chatId,
+				...history,
+				originalUpdatedAt: taken.originalUpdatedAt,
+			});
+			return answer === "written" ||
+				answer === "unchanged" ||
+				answer === "continued"
+				? { ok: true, chatId: plan.chatId, folder: taken.folder }
+				: failed;
+		}
+		if (plan.do === "copy") {
+			// A second chat with an id of its own: the first is not read or written.
+			const copyId = crypto.randomUUID();
+			const answer = await chats({
+				op: "import-copy",
+				chatId: copyId,
+				sessionKey: taken.sessionKey,
+				...history,
+				source: taken.source,
+				folder: taken.folder,
+				originalUpdatedAt: taken.originalUpdatedAt,
+			});
+			return answer === "written"
+				? { ok: true, chatId: copyId, folder: taken.folder }
+				: failed;
+		}
 		const chatId = importedChatId(taken.sessionKey);
 		const states = await chats({ op: "import-states", ids: [chatId] });
 		const state =
@@ -1117,6 +1227,7 @@ export async function startLocalChats(input: {
 				messages: taken.messages,
 				title: taken.title,
 				model: taken.model ?? null,
+				readAt: taken.readAt,
 			});
 			if (written !== "written" && written !== "exists")
 				return {
@@ -1246,23 +1357,8 @@ export async function startLocalChats(input: {
 		snapshot: () => snapshotTargets(syncTargets),
 		listFresh: () => agentSessions.list({ refresh: true }),
 		chatIdOf: importedChatId,
-		syncInfo: async (ids) => {
-			const answer = await chats({ op: "import-sync-info", ids });
-			if (!answer || typeof answer !== "object" || "local" in answer)
-				throw new Error("store off");
-			return new Map(
-				Object.entries(
-					answer as Record<
-						string,
-						{
-							state: "pending" | "missing" | "ready";
-							originalUpdatedAt: number;
-							untouched: boolean;
-						}
-					>,
-				),
-			);
-		},
+		syncInfo: importSyncInfo,
+		copies: importCopies,
 		run: (scope) => importer.sync(scope),
 		now: () => Date.now(),
 		conditions: () => ({

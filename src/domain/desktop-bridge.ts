@@ -730,9 +730,15 @@ export interface LocalChatsBridge {
 		/**
 		 * Makes the prepared session a chat on this computer now (the bulk
 		 * import's own chat id and store writes, so a session already imported
-		 * opens its existing chat) and answers the chat's id.
+		 * opens its existing chat) and answers the chat's id. `asNew` ("Import as
+		 * new chat"): when that chat was continued here and the original is newer,
+		 * a second chat of its own is made and the first is left as it was. An
+		 * older app ignores it (and never marks a row `newer`).
 		 */
-		adopt(importId: string): Promise<AdoptImportAnswer>;
+		adopt(
+			importId: string,
+			options?: { readonly asNew?: boolean },
+		): Promise<AdoptImportAnswer>;
 		/**
 		 * The bulk import: every listed session (the newest 300) as a local chat,
 		 * one at a time in the background, content only into the local store.

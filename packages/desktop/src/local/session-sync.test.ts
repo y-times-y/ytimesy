@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentSessionsAnswer } from "../../../../src/domain/agent-sessions-view.ts";
+import type { SessionCopies } from "./session-copies-core.ts";
 import { createSessionSync } from "./session-sync.ts";
 import {
 	CHECK_EVERY_MS,
@@ -24,6 +25,8 @@ function setup(
 		saved?: object;
 		sessions?: { id: string; updatedAt: number }[];
 		chats?: Record<string, Partial<SyncChatInfo>>;
+		/** Second chats, by session key. */
+		copies?: Record<string, SessionCopies>;
 		conditions?: Partial<{
 			localActive: boolean;
 			onBattery: boolean;
@@ -54,7 +57,11 @@ function setup(
 		constrained: false,
 		...options.conditions,
 	};
-	const runs: { add: readonly string[]; refresh: readonly string[] }[] = [];
+	const runs: {
+		add: readonly string[];
+		refresh: readonly string[];
+		refreshCopies?: readonly { session: string; chatId: string }[];
+	}[] = [];
 	const lists = vi.fn(
 		async (): Promise<AgentSessionsAnswer> => ({
 			sessions: sessions.map((s) => row(s.id, s.updatedAt)),
@@ -74,6 +81,9 @@ function setup(
 		snapshot,
 		listFresh: lists,
 		chatIdOf,
+		...(options.copies
+			? { copies: async () => new Map(Object.entries(options.copies ?? {})) }
+			: {}),
 		syncInfo: async (ids) => {
 			if (storeOff) throw new Error("store off");
 			return new Map(
@@ -91,7 +101,7 @@ function setup(
 				});
 			return {
 				added: scope.add.length,
-				refreshed: scope.refresh.length,
+				refreshed: scope.refresh.length + (scope.refreshCopies?.length ?? 0),
 				skipped: 0,
 			};
 		},
@@ -186,6 +196,34 @@ describe("a check", () => {
 		await t.sync.check("tick", true);
 		expect(t.runs).toHaveLength(1);
 		expect(t.lists).toHaveBeenCalledTimes(1);
+	});
+	it("refreshes an untouched second chat of a continued session and counts it", async () => {
+		const t = setup({
+			saved: ON,
+			sessions: [{ id: "s", updatedAt: 900 }],
+			chats: { s: { untouched: false } },
+			copies: {
+				s: {
+					made: {
+						chatId: "second",
+						state: "ready",
+						originalUpdatedAt: 500,
+						untouched: true,
+					},
+				},
+			},
+		});
+		t.setFiles({ a: [2, 2] });
+		await t.sync.check("manual", true);
+		expect(t.runs).toEqual([
+			{
+				add: [],
+				refresh: [],
+				refreshCopies: [{ session: "s", chatId: "second" }],
+			},
+		]);
+		expect(t.sync.status().lastRefreshed).toBe(1);
+		expect(t.saved().tombstones).toEqual([]);
 	});
 	it("refreshes a grown, never-continued chat and leaves a continued one alone", async () => {
 		const t = setup({
