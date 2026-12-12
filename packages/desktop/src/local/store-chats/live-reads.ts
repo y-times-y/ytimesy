@@ -13,9 +13,12 @@
 import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import {
-	latestTranscriptPage,
-	olderTranscriptPage,
+	OPEN_PAGE_FALLBACK_TURNS,
+	OPEN_PAGE_MIN_ITEMS,
+	OPEN_PAGE_MIN_TURNS,
+	OPEN_PAGE_TURNS,
 	TRANSCRIPT_PAGE_TURNS,
+	transcriptPageBefore,
 } from "../../../../../src/domain/transcript-page.ts";
 import type {
 	ComputerAnswer,
@@ -69,16 +72,54 @@ export type StoreLiveReadOptions = {
 };
 
 const SUBSCRIBE_BATCH_ITEMS = 200;
+/** The newest items read first for a page; widened while the page reaches the window's start. */
+const FIRST_WINDOW = 120;
+
+type Row = { position: number; rev: number; item: SessionItem };
+
+/**
+ * The page that ends before position `end`: its last `turns` turns, from a
+ * window of the newest rows (only those are read and opened), widened while
+ * the page reaches the window's first row.
+ */
+function pageBefore(
+	store: ChatStore,
+	chatId: string,
+	end: number,
+	turns: number,
+): { rows: Row[]; hasOlderItems: boolean } {
+	for (let width = FIRST_WINDOW; ; width *= 4) {
+		const start = Math.max(0, end - width);
+		const rows = store.itemsRange(chatId, start, end);
+		const page = transcriptPageBefore(
+			rows.map((row) => row.item),
+			rows.length,
+			turns,
+		);
+		if (start > 0 && page.items.length >= rows.length) continue;
+		return {
+			rows: rows.slice(rows.length - page.items.length),
+			hasOlderItems: start > 0 ? true : page.hasOlderItems,
+		};
+	}
+}
 
 export function storeLiveReadHandler(
 	store: ChatStore,
 	options: StoreLiveReadOptions = {},
 ): LiveReadHandler {
-	const summary = (chatId: string) =>
-		store.chats().find((chat) => chat.id === chatId);
+	// One chat's row (never the whole list: a computer holds hundreds).
+	const summary = (chatId: string) => store.chatInfo(chatId) ?? undefined;
 	const itemsRev = (chatId: string) => summary(chatId)?.itemsRev ?? 0;
 	const since = (chatId: string, rev: number) => {
-		const items = store.items(chatId).filter((entry) => entry.rev > rev);
+		// Only the rows from the first one written after `rev` are read and opened.
+		const from = store.firstChangedAfter(chatId, rev);
+		const items =
+			from === null
+				? []
+				: store
+						.itemsRange(chatId, from, Number.MAX_SAFE_INTEGER)
+						.filter((entry) => entry.rev > rev);
 		return {
 			items: items.slice(0, SUBSCRIBE_BATCH_ITEMS),
 			// More after this batch: the viewer asks again from the last rev it got.
@@ -90,27 +131,45 @@ export function storeLiveReadHandler(
 	const base: LiveReadHandler = {
 		has: (chatId) => summary(chatId) !== undefined,
 		async page(chatId, args) {
-			const entries = store.items(chatId);
-			const items = entries.map((entry) => entry.item);
-			const turns = args.turns ?? TRANSCRIPT_PAGE_TURNS;
-			const page = args.beforeId
-				? olderTranscriptPage(items, args.beforeId, turns)
-				: latestTranscriptPage(items, turns);
-			// A restore rewrote the history: the viewer reads the chat again.
-			if (!page) return { items: [], hasOlderItems: false, restart: true };
-			const wanted = new Set<SessionItem>(page.items);
+			const info = store.chatInfo(chatId);
+			const count = info?.itemCount ?? 0;
+			let page: { rows: Row[]; hasOlderItems: boolean };
+			if (args.beforeId) {
+				const at = store.positionOfItem(chatId, args.beforeId);
+				// A restore rewrote the history: the viewer reads the chat again.
+				if (at === null)
+					return { items: [], hasOlderItems: false, restart: true };
+				page = pageBefore(
+					store,
+					chatId,
+					at,
+					args.turns ?? TRANSCRIPT_PAGE_TURNS,
+				);
+			} else {
+				// The page a chat opens on, by the open page's rules: its last few
+				// turns, widened once when they are too short to fill a screen.
+				const asked = Math.max(
+					args.turns ?? OPEN_PAGE_TURNS,
+					OPEN_PAGE_MIN_TURNS,
+				);
+				page = pageBefore(store, chatId, count, asked);
+				if (
+					args.turns === undefined &&
+					page.hasOlderItems &&
+					page.rows.length < OPEN_PAGE_MIN_ITEMS
+				)
+					page = pageBefore(store, chatId, count, OPEN_PAGE_FALLBACK_TURNS);
+			}
 			return {
-				items: entries
-					.filter((entry) => wanted.has(entry.item))
-					.map((entry) => ({
-						position: entry.position,
-						rev: entry.rev,
-						// As a page carries an item: a tool's whole output is one `detail` read away.
-						item: pageItem(entry.item, chatId),
-					})),
+				items: page.rows.map((row) => ({
+					position: row.position,
+					rev: row.rev,
+					// As a page carries an item: a tool's whole output is one `detail` read away.
+					item: pageItem(row.item, chatId),
+				})),
 				hasOlderItems: page.hasOlderItems,
-				itemsRev: itemsRev(chatId),
-				state: summary(chatId)?.state ?? "idle",
+				itemsRev: info?.itemsRev ?? 0,
+				state: info?.state ?? "idle",
 			};
 		},
 		async since(chatId, rev) {
@@ -141,6 +200,12 @@ export function storeLiveReadHandler(
 			}
 		},
 		async detail(chatId, itemId) {
+			// By its indexed id first: one row read, not the whole chat.
+			const at = store.positionOfItem(chatId, itemId);
+			const row =
+				at === null ? undefined : store.itemsRange(chatId, at, at + 1)[0];
+			if (row && (row.item as { id?: unknown }).id === itemId)
+				return { position: row.position, rev: row.rev, item: row.item };
 			const entry = store.items(chatId).find((candidate) => {
 				const item = candidate.item as { id?: unknown };
 				return item.id === itemId;

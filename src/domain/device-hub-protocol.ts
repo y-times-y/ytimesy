@@ -246,7 +246,12 @@ export const deviceToHub = z.discriminatedUnion("t", [
 		ms: z.number().int().min(1).max(HUB_HOLD_MAX_MS),
 	}),
 	z.object({ t: z.literal("chunk"), reqId: z.string(), data: z.string() }),
-	z.object({ t: z.literal("end"), reqId: z.string() }),
+	z.object({
+		t: z.literal("end"),
+		reqId: z.string(),
+		/** How long the computer took to serve it (milliseconds): shown to the viewer on the end line. */
+		ms: z.number().int().min(0).max(3_600_000).optional(),
+	}),
 	z.object({
 		t: z.literal("err"),
 		reqId: z.string(),
@@ -333,7 +338,15 @@ export type ReadLine =
 	| { t: "delta"; data: unknown }
 	| { t: "blob"; b64: string; last?: boolean }
 	| { t: "ping" }
-	| { t: "end" }
+	| {
+			t: "end";
+			/**
+			 * Where the time went, from the hub: until the computer's first data
+			 * (`first`), until its end (`total`), and the computer's own time
+			 * serving it (`computer`, when it says). Milliseconds, nothing else.
+			 */
+			ms?: { first?: number; total?: number; computer?: number };
+	  }
 	| { t: "error"; code: ReadError | string };
 
 /**

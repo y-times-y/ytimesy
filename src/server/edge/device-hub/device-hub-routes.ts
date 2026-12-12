@@ -11,6 +11,10 @@ import {
 	readArgs,
 } from "../../../domain/device-hub-protocol";
 import {
+	createServerTiming,
+	withServerTiming,
+} from "../../../domain/server-timing";
+import {
 	presentedTurnBoxToken,
 	verifyDeviceIdentity,
 	verifyReadRequest,
@@ -139,6 +143,8 @@ export async function routeDeviceHub(
 		return new Response(null, { status: 404 });
 	if (request.method !== "POST") return new Response(null, { status: 405 });
 	if (!deps.deliverySecret) return new Response(null, { status: 503 });
+	const timing = createServerTiming();
+	const verifyStarted = performance.now();
 	let text: string;
 	try {
 		text = await request.text();
@@ -176,7 +182,9 @@ export async function routeDeviceHub(
 		// The arguments are the ones the edge signed for.
 		if ((await argsDigest(body.data.args)) !== envelope.argsDigest)
 			return refuse("forbidden", 403);
-		return deps.hub(envelope.deviceId).fetch(
+		timing.add("verify", performance.now() - verifyStarted);
+		const hubStarted = performance.now();
+		const answer = await deps.hub(envelope.deviceId).fetch(
 			new Request("https://hub.internal/read", {
 				method: "POST",
 				body: JSON.stringify({
@@ -187,6 +195,9 @@ export async function routeDeviceHub(
 				}),
 			}),
 		);
+		// Until the hub's answer starts (it starts before the computer answers): durations only.
+		timing.add("hub", performance.now() - hubStarted);
+		return withServerTiming(answer, timing);
 	}
 
 	const body = hubBody.safeParse(value);
