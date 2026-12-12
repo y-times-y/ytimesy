@@ -1684,7 +1684,10 @@ async function runApiTurnAttempt(
 				),
 			).catch((error) => {
 				// A missing file surfaces when the agent opens it; other tools keep working.
-				console.warn("Attached files could not be restored.", error);
+				console.warn(
+					"Attached files could not be restored.",
+					error instanceof Error ? error.message : error,
+				);
 			});
 			// ~/.ytimesy/handoff is outside the repository too.
 			if (handoffSessions.length)
@@ -1782,7 +1785,10 @@ async function runApiTurnAttempt(
 				owner.id,
 				attachments,
 			).catch((error) => {
-				console.warn("Attached files could not be restored.", error);
+				console.warn(
+					"Attached files could not be restored.",
+					error instanceof Error ? error.message : error,
+				);
 			});
 		};
 		machines = machinesForAgentSession(turnMachines, owner);
