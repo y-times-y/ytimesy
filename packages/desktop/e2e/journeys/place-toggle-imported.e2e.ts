@@ -55,8 +55,15 @@ async function expectOnThisComputer(
 	when: string,
 ) {
 	await app.openSidebar();
+	const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"]')`;
+	const rowEnd = Date.now() + 20_000;
+	while (!(await app.c.eval<boolean>(`Boolean(${row})`, false))) {
+		if (Date.now() > rowEnd)
+			throw new Error(`${when}: the chat's sidebar row never showed`);
+		await delay(200);
+	}
 	const mark = await app.c.eval<boolean>(
-		`Boolean(document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"] [data-meta=computer]'))`,
+		`Boolean((${row})?.querySelector('[data-meta=computer]'))`,
 		false,
 	);
 	expect(mark, `${when}: the row's computer mark`).toBe(true);
@@ -100,6 +107,9 @@ test("an imported session runs on this computer: its row and its place toggle ag
 		"place-toggle-imported",
 		async (app) => {
 			await watchToasts(app);
+			// The session's folder is one of their projects on this computer
+			// (local-only mode): the store lists the imported chat under it.
+			await app.addProjectFromFolder();
 			await app.importSessions(1);
 			const imported = (await app.chats()).find((chat) =>
 				chat.title?.includes("Wire the settings page"),
