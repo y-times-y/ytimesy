@@ -7,10 +7,17 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
-## [Unreleased]
+## [0.2.0-beta.5] - 2026-12-11
 
 ### Added
 - Continue a session: when you continued an imported chat here and also kept working in the original tool, its row says the original is newer and offers "Import as new chat". That makes a second chat with the original's current history and leaves your first chat as it was.
+
+### Fixed
+- Each chat keeps its own model when you switch threads, reload or restart, including chats started from the sidebar, and a message always goes out on its chat's model.
+- A chat that is working stays under Working while you open another chat.
+- A folder added from a new chat gets its Super agent, and the Super agent sees every thread in it, including the ones still working. Chats that were filed under a cloud project move to their folder's project.
+- The web app can read the chats on this computer again ("Not available yet" while the app was open).
+- "Check for updates" opens the download page when an update cannot be installed in place.
 
 ## [0.2.0-beta.4] - 2026-12-10
 
