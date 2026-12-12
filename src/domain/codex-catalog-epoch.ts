@@ -10,8 +10,13 @@ import { PINNED_CODEX_CLI_VERSION } from "./guest-cli-pin";
  */
 export const CODEX_CATALOG_EPOCH = 2;
 
-/** Safety net only: a saved copy this old is re-read once in the background. */
-export const CODEX_CATALOG_REFRESH_AFTER_MS = 48 * 3600_000;
+/**
+ * A saved copy this old is re-read once in the background when the picker
+ * mounts: a model a plan starts offering shows within the hour, with nothing
+ * to click (GPT-6.3 Astra needed "Refresh models" when this was 48 hours).
+ * The server shares one read per account per 15 minutes, so this is cheap.
+ */
+export const CODEX_CATALOG_REFRESH_AFTER_MS = 3600_000;
 
 /** The "Refresh models" button works once per this long. */
 export const CODEX_CATALOG_REFRESH_BUTTON_MS = 60_000;

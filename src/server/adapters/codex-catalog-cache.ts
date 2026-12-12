@@ -1,5 +1,27 @@
 import { type Catalog, catalogSchema } from "#/domain/codex-catalog";
+import { PINNED_CODEX_CLI_VERSION } from "#/domain/guest-cli-pin";
 import { database } from "./database";
+
+/**
+ * The shared copy as stored: the catalog with the client version it was read
+ * as. The catalog depends on that version (a model can need a newer client),
+ * so during a rollout an old server's read must never be served to a new one.
+ */
+export function sharedCatalogRow(catalog: Catalog, clientVersion: string) {
+	return { clientVersion, catalog };
+}
+
+/** The stored copy if it was read as this client version, else null. */
+export function sharedCatalogFromRow(
+	raw: unknown,
+	clientVersion: string,
+): Catalog | null {
+	if (!raw || typeof raw !== "object") return null;
+	const row = raw as { clientVersion?: unknown; catalog?: unknown };
+	if (row.clientVersion !== clientVersion) return null;
+	const parsed = catalogSchema.safeParse(row.catalog);
+	return parsed.success ? parsed.data : null;
+}
 
 /** One account's model catalog as last read, shared by every Worker instance and box. */
 export type SharedCatalog = { catalog: Catalog; fetchedAt: number };
@@ -21,9 +43,9 @@ export async function readSharedCatalog(
 		);
 		const row = result.rows[0];
 		if (!row) return null;
-		const parsed = catalogSchema.safeParse(row.catalog);
-		return parsed.success
-			? { catalog: parsed.data, fetchedAt: new Date(row.fetched_at).getTime() }
+		const catalog = sharedCatalogFromRow(row.catalog, PINNED_CODEX_CLI_VERSION);
+		return catalog
+			? { catalog, fetchedAt: new Date(row.fetched_at).getTime() }
 			: null;
 	} catch {
 		return null;
@@ -40,7 +62,10 @@ export async function writeSharedCatalog(
 			`insert into codex_catalog_cache (user_id, catalog, fetched_at)
 			 values ($1, $2::jsonb, now())
 			 on conflict (user_id) do update set catalog = excluded.catalog, fetched_at = excluded.fetched_at`,
-			[userId, JSON.stringify(catalog)],
+			[
+				userId,
+				JSON.stringify(sharedCatalogRow(catalog, PINNED_CODEX_CLI_VERSION)),
+			],
 		);
 	} catch {
 		// Optional: the in-memory copy still serves this instance.
