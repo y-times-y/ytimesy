@@ -1,16 +1,20 @@
 import { expect, it } from "vitest";
+import { exampleModel } from "./example-models";
 import { chooseSetupModel } from "./setup-model";
 
-const codex = [{ id: "gpt-6.1-sol" }, { id: "gpt-6.2-astra" }];
+/** A second current model of the plan, whichever that is today. */
+const OTHER = exampleModel("openai", "frontier", ["gpt-6.1-sol"]).directId;
+
+const codex = [{ id: "gpt-6.1-sol" }, { id: OTHER }];
 const api = [{ id: "openrouter|anthropic/claude-opus-5.5" }];
 
 it("runs setup on the model the person last used when its route still lists it", () => {
 	expect(
 		chooseSetupModel({
-			lastUsed: { harnessId: "codex", modelId: "gpt-6.2-astra" },
+			lastUsed: { harnessId: "codex", modelId: OTHER },
 			catalogs: { codex, api },
 		}),
-	).toEqual({ harnessId: "codex", modelId: "gpt-6.2-astra" });
+	).toEqual({ harnessId: "codex", modelId: OTHER });
 	expect(
 		chooseSetupModel({
 			lastUsed: {
