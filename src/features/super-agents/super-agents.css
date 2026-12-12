@@ -1,0 +1,134 @@
+.super-agent-popover {
+	width: 15rem;
+	padding: 0.625rem;
+}
+
+.super-agent-form {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+}
+
+.super-agent-form-title {
+	margin: 0;
+	font-weight: 500;
+}
+
+.super-agent-field {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+}
+
+.super-agent-field > span,
+.super-agent-switch > span {
+	color: var(--muted-foreground);
+}
+
+.super-agent-field input {
+	height: 1.75rem;
+	padding: 0 0.5rem;
+	border: 1px solid var(--border);
+	border-radius: 0.375rem;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+}
+
+.super-agent-field input:focus-visible {
+	outline: 2px solid color-mix(in oklab, var(--ring) 40%, transparent);
+	outline-offset: 0;
+}
+
+.super-agent-switch {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 0.125rem 0;
+}
+
+.super-agent-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.25rem;
+}
+
+.super-agent-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	border-radius: 0.375rem;
+	color: var(--muted-foreground);
+}
+
+.super-agent-icon:hover:not(:disabled) {
+	background: var(--accent);
+	color: var(--foreground);
+}
+
+.super-agent-icon:disabled {
+	opacity: 0.4;
+}
+
+.super-agent-remove:hover:not(:disabled) {
+	color: var(--destructive);
+}
+
+.super-agent-save {
+	margin-left: auto;
+	height: 1.75rem;
+	padding: 0 0.75rem;
+	border-radius: 0.375rem;
+	background: var(--primary);
+	color: var(--primary-foreground);
+	font-weight: 500;
+}
+
+.super-agent-save:disabled {
+	opacity: 0.5;
+}
+
+.super-agent-form > .super-agent-save {
+	align-self: flex-end;
+}
+
+.super-agent-add,
+.super-agent-settings {
+	display: grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--list-icon-color);
+}
+
+.super-agent-add:hover,
+.super-agent-add[data-state="open"],
+.super-agent-settings:hover,
+.super-agent-settings[data-state="open"] {
+	background: #ffffff14;
+	color: #f2f2f2;
+}
+
+.super-agent-add:focus-visible,
+.super-agent-settings:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: 1px;
+}
+
+/* A Super agent row's settings button shows on hover and focus, like a thread row's. */
+.sidebar-y2-row .super-agent-settings {
+	opacity: 0;
+}
+
+.sidebar-y2-row:hover .super-agent-settings,
+.sidebar-y2-row:focus-within .super-agent-settings,
+.sidebar-y2-row .super-agent-settings[data-state="open"] {
+	opacity: 1;
+}
