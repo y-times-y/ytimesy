@@ -17,8 +17,9 @@ const context = inject("e2e");
  * Runs a journey with the app and a browser tab of the same person; both are
  * kept as evidence on a failure. Every journey also ends with nothing wrong
  * on the page: no error toast on the way (it fades in seconds, so the tab
- * records each one) and no uncaught page error. A journey that expects a
- * refusal names its words in `expected`.
+ * records each one), no uncaught page error after load, and each chat opened
+ * shows the same composer model every time (web.ts; the app's own checks are
+ * harness.ts's). A journey that expects a refusal names its words in `expected`.
  */
 function withWeb(
 	name: string,
@@ -40,7 +41,7 @@ function withWeb(
 					expect(
 						await opened.problems(options.expected),
 						"nothing went wrong on the page",
-					).toEqual({ toasts: [], pageErrors: [] });
+					).toEqual({ toasts: [], pageErrors: [], models: [] });
 			} catch (error) {
 				await (web as WebPage | null)?.keepEvidence(name);
 				throw error;
@@ -412,6 +413,15 @@ test("the computer goes off while the web shows its chat, then comes back: the w
 		const web = await open();
 		await web.openThread(chatId);
 		expect(await web.shows("Echo: Write the release notes")).toBe(true);
+		const diag = async (label: string) =>
+			console.log(
+				`[diag] ${label} model=${await web.composerModel()} path=${web.path()} place=${JSON.stringify(await web.page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-kind=chat-place] [role=radio]')]; return r.map(e => e.getAttribute('aria-checked')).join(',') })()`))} status=${await web.page
+					.locator(".sidebar-computer-status")
+					.first()
+					.innerText({ timeout: 1000 })
+					.catch(() => "?")}`,
+			);
+		await diag("before off");
 		await app.whileClosed(async () => {
 			const off = await web.until(
 				() =>
@@ -422,6 +432,7 @@ test("the computer goes off while the web shows its chat, then comes back: the w
 				(text) => text === "offline",
 				90_000,
 			);
+			await diag("offline");
 			expect(off.last, "the Computers line says it is off").toBe("offline");
 		});
 		const back = await web.until(
@@ -434,6 +445,10 @@ test("the computer goes off while the web shows its chat, then comes back: the w
 			90_000,
 		);
 		expect(back.last, "the computer is read again").toMatch(/chats?$/);
+		for (let i = 0; i < 3; i++) {
+			await diag(`back ${i * 5}s`);
+			await delay(5000);
+		}
 		app.model.sent.add("Add a changelog");
 		await web.send("Add a changelog");
 		expect(await web.shows("Echo: Add a changelog")).toBe(true);
