@@ -386,6 +386,34 @@ export async function ySquaredPort(
 		case "superAgents":
 			ownUser(args[0]);
 			return (await run.superAgents?.(user, ownProject(args[1]))) ?? [];
+		case "messageAgent": {
+			const message = record(args[0], dep);
+			ownUser(message.userId);
+			ownProject(message.projectId);
+			// Always from this Super agent; the target is checked where the database is.
+			if (message.fromId !== self.id)
+				throw new TurnBoxPortForbidden("y2:messageAgent:from");
+			if (!run.messageAgent)
+				return "Other Super agents cannot be reached from here.";
+			return run.messageAgent({
+				machines: machines(),
+				userId: user,
+				projectId: project,
+				fromId: self.id,
+				toId: text(message.toId, "y2:messageAgent:to", 128),
+				text: text(message.text, "y2:messageAgent:text", 20_000),
+				exchangeId: text(message.exchangeId, "y2:messageAgent:exchange", 64),
+				hop:
+					typeof message.hop === "number" && Number.isInteger(message.hop)
+						? message.hop
+						: 1,
+				idempotencyKey: text(
+					message.idempotencyKey,
+					"y2:messageAgent:key",
+					256,
+				),
+			});
+		}
 		case "claimThread": {
 			ownUser(args[0]);
 			const target = await thread(args[1]);

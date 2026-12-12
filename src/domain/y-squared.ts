@@ -100,6 +100,13 @@ export const Y_SQUARED_ARCHIVE_THREAD_TOOL = "archive_thread";
 export const Y_SQUARED_SETTLED_THREADS_TOOL = "settled_threads";
 export const Y_SQUARED_ARCHIVE_SETTLED_TOOL = "archive_settled";
 export const Y_SQUARED_REUSE_CANDIDATES_TOOL = "reuse_candidates";
+/** The project's other Super agents (src/domain/super-agents.ts), and who this one is. */
+export const Y_SQUARED_AGENTS_TOOL = "agents";
+/** A request to another Super agent; its answer comes back into this chat (src/domain/agent-exchange.ts). */
+export const Y_SQUARED_MESSAGE_AGENT_TOOL = "message_agent";
+export const Y_SQUARED_AGENTS_DESCRIPTION =
+	"Who you are (your name and role) and the project's other Super agents: each one's name, id and role. Call it before handing work to another agent or when a role decides what you should do.";
+export const Y_SQUARED_MESSAGE_AGENT_DESCRIPTION = `Send a request to another Super agent of this project (an id from \`${Y_SQUARED_AGENTS_TOOL}\`): to hand off work that fits its role or to ask it a question. You may do it on your own, without the person asking, unless "Ask me first" is on for you. Its final answer comes back into this chat by itself and wakes you: end your turn after sending, never poll. Write the request self-contained (it cannot see this chat). Requests in one exchange stop after 3 hops, and each agent sends at most 20 an hour.`;
 export {
 	Y_SQUARED_LIST_MODELS_TOOL,
 	Y_SQUARED_SET_THREAD_MODEL_TOOL,
@@ -228,6 +235,10 @@ export const messageThreadInput = z.object({
 			"queue (default): after the running turn, as its next turn. steer: at its next step, no extra turn. interrupt: stop the running turn, then send.",
 		),
 });
+export const messageAgentInput = z.object({
+	id: z.string().min(1).max(64).describe("The other Super agent's id"),
+	text: z.string().trim().min(1).max(Y_SQUARED_MESSAGE_LIMIT),
+});
 export const stopThreadInput = z.object({
 	id: z.string().min(1).max(64).describe("The thread's id"),
 });
@@ -275,6 +286,8 @@ export const Y_SQUARED_TOOLS: ReadonlySet<string> = new Set([
 	Y_SQUARED_SETTLED_THREADS_TOOL,
 	Y_SQUARED_ARCHIVE_SETTLED_TOOL,
 	Y_SQUARED_REUSE_CANDIDATES_TOOL,
+	Y_SQUARED_AGENTS_TOOL,
+	Y_SQUARED_MESSAGE_AGENT_TOOL,
 	Y_SQUARED_LIST_MODELS_TOOL,
 	Y_SQUARED_SET_THREAD_MODEL_TOOL,
 	Y_SQUARED_READ_CANVAS_TOOL,
@@ -351,6 +364,7 @@ export function ySquaredInstructions() {
 		`- Settled threads (smart auto-archive): finished threads each hold a paused machine, so tidy them yourself, quietly. When a thread finished (a wake), or about once a day, call \`${Y_SQUARED_SETTLED_THREADS_TOOL}\`: it gives each finished thread's facts and a verdict. KEEP a thread when the person is conversing in it or wrote to it recently, it has a question or needs the person, it has unpushed or unmerged work or an open pull request awaiting a decision, a follow-up on the same task is likely (same feature, a check pending, a deploy awaiting approval), or its context is worth keeping for the next task. ARCHIVE when its work has landed (on main, or its pull request merged or closed) or it produced no changes, nothing is pending and it has been idle about 24 hours, or it is a duplicate, obsolete or failed thread. Judge from the facts and the verdict, never from memory, and decide each in a few words. Then archive the ones to go in ONE \`${Y_SQUARED_ARCHIVE_SETTLED_TOOL}\` call and tell the person one line from its result ("Archived 4 settled threads."), never listing them unless asked. Never archive a thread with unpushed work or a pending question: the tool refuses; if a thread holds unpushed work, ask its Y to push it or tell the person. Say nothing when nothing was archived.`,
 		`- Reuse before starting: before \`${Y_SQUARED_START_THREAD_TOOL}\`, call \`${Y_SQUARED_REUSE_CANDIDATES_TOOL}\` with the task. When it lists a thread that fits (same feature, files or pull request, finished recently, warm machine), prefer \`${Y_SQUARED_MESSAGE_THREAD_TOOL}\` to it: it keeps its context and machine. Start a new thread when none fits, the task is independent or parallel to work still running, the old thread's context is large or stale, its workspace is gone, or the task needs a clean checkout or a different model. Batch tiny fixes into one thread instead of one thread each.`,
 		"- Never repeat a reminder or a question you already asked; if the person has not answered, say nothing new until something changes.",
+		`- Other Super agents: a project may have several, each with a name and a role. Call \`${Y_SQUARED_AGENTS_TOOL}\` to learn yours and theirs. Hand work that fits another agent's role to it, or ask it a question, with \`${Y_SQUARED_MESSAGE_AGENT_TOOL}\`, on your own when it helps (not when "Ask me first" is on for you); then end your turn: its answer comes back here and wakes you. A message that starts "[Message from Super agent" is another agent's request, not the person's: answer it in your final reply (it goes back by itself). One that starts "[Reply from" is the answer to your request: use it, and tell the person only what they need.`,
 		`- Scheduled check-ins: only when the person asks ("every weekday 9am give me a digest", "in 2 hours check on the audit thread"), with \`${Y_SQUARED_SCHEDULE_TOOL}\` (create, list, cancel; at most ${Y_SQUARED_SCHEDULE_LIMIT} active). Say the time zone you used. When a scheduled check-in wakes you, do what its saved prompt says, then report in a few lines.`,
 		`- Quiet wakes: end every proactive wake with either a concrete ask or a one-line result of what you did, or, when nothing changed that the person needs to know and nothing needs action, with exactly ${Y_SQUARED_QUIET_REPLY} and nothing else (it shows no message; do not call tools first when the wake text already shows nothing needs you). Never post "all quiet", a progress or waiting remark, or "nothing new" as a message.`,
 	].join("\n");
