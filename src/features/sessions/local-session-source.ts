@@ -2,10 +2,11 @@ import type {
 	LocalChatSendInput,
 	LocalChatsReadBridge,
 } from "#/domain/desktop-bridge";
-import type {
-	LocalChatListEntry,
-	LocalChatPage,
-	LocalViewFields,
+import {
+	isLocalProjectId,
+	type LocalChatListEntry,
+	type LocalChatPage,
+	type LocalViewFields,
 } from "#/domain/local-chat-reads";
 import { parseLocalRouteId } from "#/domain/local-route";
 import type {
@@ -562,6 +563,10 @@ export function createLocalSessionSource(options: {
 		async noteProject(chatId: string, projectId: string) {
 			const held = (await chats()).get(chatId);
 			if (!held || held.projectId === projectId) return;
+			// A chat that runs on this computer alone belongs to its folder's project
+			// here: the server lists only the empty draft row it made for the
+			// composer, under whatever project was selected.
+			if (held.localOnly && !isLocalProjectId(projectId)) return;
 			await bridge.rememberView({ chatId, projectId }).catch(() => undefined);
 			// What the page holds of the list says it too, until the list is read again.
 			listed?.chats.set(chatId, { ...held, projectId });

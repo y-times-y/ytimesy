@@ -620,6 +620,16 @@ the database already holds (phase 6).
   by `startNewChat` for a repository project's new chat (the place, cloud or
   this computer, is chosen after the id exists). The web's view of all of this
   is phase 3.
+- **Fix (2026-12-11):** a new chat's first message on this computer made no
+  project when its folder had none (the composer's "Add project folder…"
+  only allows the folder): the chat went under the selected server project,
+  whose Super agent runs in the cloud and never sees it, and the folder got
+  no Super agent. Now the first message makes the folder's project (with its
+  Super agent) and the chat is sent under it; the page never notes a server
+  project for a chat that ran here alone; listing the projects makes the
+  project of a folder whose earlier chats have none; and the store lists such
+  a chat under its folder's project before a server project its empty draft
+  row was listed under (desktop). Proof: `scripts/ademark/super-agent-proof.ts`.
 
 ### Phase 5. Move to cloud and Move to computer on the new model
 

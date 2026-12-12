@@ -19,7 +19,10 @@ afterEach(() => {
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
-function chat(chatId: string, meta: { folder?: string; projectId?: string }) {
+function chat(
+	chatId: string,
+	meta: { folder?: string; projectId?: string; localOnly?: boolean },
+) {
 	const item = {
 		kind: "userMessage",
 		id: "u0",
@@ -58,6 +61,23 @@ it("never moves a chat the server lists under a project of its own", () => {
 	store.addLocalProject("/work/shop-app");
 	chat("c-cloud", { folder: "/work/shop-app", projectId: "server-project" });
 	expect(listed().get("c-cloud")?.projectId).toBe("server-project");
+});
+
+it("lists a chat that ran here alone under its folder's project, not the server project its empty draft row was listed under", () => {
+	const project = store.addLocalProject("/work/shop-app");
+	chat("c-local", {
+		folder: "/work/shop-app",
+		projectId: "server-project",
+		localOnly: true,
+	});
+	expect(listed().get("c-local")?.projectId).toBe(project.id);
+	// With no project of this computer for its folder, the server's stays.
+	chat("c-else", {
+		folder: "/work/elsewhere",
+		projectId: "server-project",
+		localOnly: true,
+	});
+	expect(listed().get("c-else")?.projectId).toBe("server-project");
 });
 
 it("lists nothing under a project that was removed", () => {

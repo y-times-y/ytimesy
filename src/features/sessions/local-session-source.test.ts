@@ -248,6 +248,30 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(bridge.rememberView).not.toHaveBeenCalled();
 	});
 
+	it("never notes a server project for a chat that runs on this computer alone", async () => {
+		const { source, bridge } = setup({
+			list: {
+				available: true,
+				chats: [
+					{
+						id: CHAT,
+						title: "local title",
+						state: "running",
+						updatedAt: 1,
+						itemsRev: 4,
+						complete: true,
+						localOnly: true,
+						folder: "/work/shop-app",
+					},
+				],
+			},
+		});
+		// The server lists only the empty draft row it made for the composer: the
+		// chat belongs to its folder's project on this computer, not to that one.
+		await source.noteProject(CHAT, "p1");
+		expect(bridge.rememberView).not.toHaveBeenCalled();
+	});
+
 	it("reads a chat the store does not hold, or holds only in part, from the server", async () => {
 		const missing = setup({ list: { available: true, chats: [] } });
 		await missing.source.delta({ projectId: "p", sessionId: CHAT });
