@@ -5,11 +5,7 @@ import { listedModelDisplayName } from "./listed-model";
 import { knownModelLimits } from "./model-context-windows";
 import { canonicalModelId, MODEL_TIERS } from "./model-failover";
 import { modelPrice } from "./model-pricing";
-import {
-	isRetiredModel,
-	keepsRetiredChatModel,
-	withoutRetiredModels,
-} from "./retired-model";
+import { isRetiredModel, withoutRetiredModels } from "./retired-model";
 import { composerSendBlock } from "./send-blocked";
 
 describe("isRetiredModel", () => {
@@ -134,16 +130,6 @@ describe("history keeps resolving", () => {
 				availableModelIds: [route],
 			})?.action,
 		).toBe("model_picker");
-	});
-});
-
-describe("keepsRetiredChatModel", () => {
-	it("keeps only the chat's own retired model", () => {
-		expect(keepsRetiredChatModel("gpt-5.5", "gpt-5.5")).toBe(true);
-		expect(keepsRetiredChatModel("gpt-5.5", "gpt-6-luna")).toBe(false);
-		expect(keepsRetiredChatModel("gpt-6-luna", "gpt-6-luna")).toBe(false);
-		expect(keepsRetiredChatModel("", "")).toBe(false);
-		expect(keepsRetiredChatModel("gpt-5.5", undefined)).toBe(false);
 	});
 });
 

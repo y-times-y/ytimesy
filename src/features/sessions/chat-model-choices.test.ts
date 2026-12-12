@@ -1,0 +1,35 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+	chatModelChoice,
+	forgetChatModelChoices,
+	noteChatModelChoice,
+} from "./chat-model-choices";
+
+describe("the model each chat was last sent on or set to in this page", () => {
+	beforeEach(() => forgetChatModelChoices());
+
+	it("is kept per chat, so a choice in one chat never shows in another", () => {
+		noteChatModelChoice("a", "api", "local/anthropic/claude-opus-5-5");
+		noteChatModelChoice("b", "api", "local/anthropic/claude-sonnet-5-5");
+		expect(chatModelChoice("a", "api")).toBe("local/anthropic/claude-opus-5-5");
+		expect(chatModelChoice("b", "api")).toBe(
+			"local/anthropic/claude-sonnet-5-5",
+		);
+		expect(chatModelChoice("c", "api")).toBe("");
+	});
+
+	it("names the model for the harness it was made on only", () => {
+		noteChatModelChoice("a", "codex", "gpt-6.2-sol");
+		expect(chatModelChoice("a", "api")).toBe("");
+		expect(chatModelChoice("a", "codex")).toBe("gpt-6.2-sol");
+	});
+
+	it("a later choice replaces the earlier one; an empty one is ignored", () => {
+		noteChatModelChoice("a", "api", "m1");
+		noteChatModelChoice("a", "api", "m2");
+		noteChatModelChoice("a", "api", "");
+		noteChatModelChoice(null, "api", "m3");
+		expect(chatModelChoice("a", "api")).toBe("m2");
+		expect(chatModelChoice(null, "api")).toBe("");
+	});
+});

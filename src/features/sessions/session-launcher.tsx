@@ -44,6 +44,11 @@ import {
 } from "#/domain/agent-provider";
 import { parseSteering } from "#/domain/agent-steering";
 import { recordedContextUsage } from "#/domain/api-progress";
+import {
+	chatOwnModelId,
+	composerFallbackModel,
+	composerModelForChat,
+} from "#/domain/chat-composer-model";
 import { localOnlySendPlace } from "#/domain/chat-place-toggle";
 import {
 	type AgentTaskActivity,
@@ -89,10 +94,7 @@ import {
 	titleWithShortcut,
 } from "#/domain/keyboard-shortcuts";
 import type { ListedModel } from "#/domain/listed-model";
-import {
-	composerModelIdForCatalog,
-	listedModelDisplayName,
-} from "#/domain/listed-model";
+import { listedModelDisplayName } from "#/domain/listed-model";
 import { computerAttachmentRefusal } from "#/domain/live-computer-send";
 import {
 	choiceForChat,
@@ -128,7 +130,6 @@ import {
 	nextPastedTextNumber,
 } from "#/domain/pasted-text";
 import { type Project, projectRepositoryName } from "#/domain/projects";
-import { keepsRetiredChatModel } from "#/domain/retired-model";
 import { secretsAnsweredText } from "#/domain/secret-request";
 import {
 	blockedSendAttempt,
@@ -234,6 +235,7 @@ import {
 	pastedTextFile,
 	sentFileFields,
 } from "./attachment-tile";
+import { chatModelChoice, noteChatModelChoice } from "./chat-model-choices";
 import { chatSideKeys } from "./chat-side-queries";
 import { getClaudeSubscription } from "./claude-subscription.fn";
 import { ContextUsage } from "./context-usage";
@@ -596,7 +598,29 @@ export function SessionLauncher({
 	// beside the cloud's to a new chat and alone to a chat that runs here.
 	const localChats = useLocalChats();
 	const ensureFolderProject = useEnsureFolderProject();
-	const [modelId, setModelId] = useState(session.listedModelId);
+	// The chat's model (chat-composer-model.ts): the one it was last sent on or
+	// set to in this page, else the one its view names.
+	const [modelId, setModelId] = useState(
+		() =>
+			chatModelChoice(session.agentSessionId, harnessId) ||
+			session.listedModelId,
+	);
+	/** A new chat's choice before it has an id (its draft). */
+	const draftChoice = useRef<{ harnessId: string; modelId: string } | null>(
+		null,
+	);
+	/**
+	 * Sets the composer's model as this chat's choice, kept when the chat opens
+	 * again. A model of this computer runs on ytimesy's own harness (a pick from
+	 * another harness's section switches the harness in the same click).
+	 */
+	function chooseModel(id: string, forHarness?: AgentProviderId) {
+		const harness = forHarness ?? (parseLocalRouteId(id) ? "api" : harnessId);
+		if (session.agentSessionId)
+			noteChatModelChoice(session.agentSessionId, harness, id);
+		else draftChoice.current = id ? { harnessId: harness, modelId: id } : null;
+		setModelId(id);
+	}
 	// The app opens a chat before its first message: "new" is no message yet.
 	const newChat =
 		!session.agentSessionId ||
@@ -608,6 +632,13 @@ export function SessionLauncher({
 			selectedModelId: modelId,
 			newChat,
 		});
+	// The model a chat with messages runs on, as its view names it.
+	const ownModelId = chatOwnModelId({
+		listedModelId: session.listedModelId,
+		hasMessages: !newChat,
+		harnessId,
+		connectedHarness: connectedProviderId(session.connection),
+	});
 	const sideOnComputer = variant === "side" && parentPlace?.place === "device";
 	// Where a new chat may run: Cloud or a paired computer (this one read from
 	// the app, the others as they last reported; any browser sees them).
@@ -1119,9 +1150,11 @@ export function SessionLauncher({
 	useEffect(() => {
 		const choice = readComposerChoice();
 		setRememberedChoice(choice);
+		// A chat whose read has not landed only looks empty: not a new chat.
 		if (
 			choice &&
 			session.items.length === 0 &&
+			!opening &&
 			!ySquaredKind &&
 			choice.harnessId !== harnessId
 		)
@@ -1204,7 +1237,7 @@ export function SessionLauncher({
 			(listed) => preferredSessionModelId(listed),
 		);
 		if (harnessId !== "api") onHarnessIdChange("api");
-		setModelId(cloud);
+		chooseModel(cloud, "api");
 		if (cloud) writeComposerChoice({ harnessId: "api", modelId: cloud });
 		toast(movedToCloudToast(cloud !== ""));
 	}, [movedToCloudCount]);
@@ -1466,7 +1499,7 @@ export function SessionLauncher({
 				return;
 			}
 			setPlacePick(null);
-			setModelId(cloud);
+			chooseModel(cloud);
 			if (cloud) writeComposerChoice({ harnessId, modelId: cloud });
 			return;
 		}
@@ -1477,7 +1510,7 @@ export function SessionLauncher({
 		if (harnessId !== "api") onHarnessIdChange("api");
 		const keep = computer.models.some((model) => model.id === modelId);
 		const next = keep ? modelId : (computer.models[0]?.id ?? "");
-		setModelId(next);
+		chooseModel(next, "api");
 		if (next) writeComposerChoice({ harnessId: "api", modelId: next });
 	}
 	// A folder project starts on this computer: it has no cloud to run in.
@@ -1495,8 +1528,10 @@ export function SessionLauncher({
 		// agent included) with no model of this computer chosen yet: it opens on a ready model
 		// instead of asking the person to set one up.
 		// A cloud project's Super agent runs in the cloud: no default here.
+		// A chat whose read has not landed only looks new.
 		newChat:
 			ySquaredKind !== "cloud" &&
+			!opening &&
 			(newChat ||
 				(!localModelChosen &&
 					(ySquaredKind === "computer" || modelPlaces.chatIsLocal))),
@@ -1504,7 +1539,11 @@ export function SessionLauncher({
 		localModelChosen,
 		target: target ?? null,
 		rememberedModelId: rememberedChoice?.modelId ?? null,
-		keepModelId: session.items.length > 0 ? modelId : null,
+		// The chat's model as its view names it, even before its messages land.
+		keepModelId:
+			ownModelId ||
+			session.listedModelId ||
+			(session.items.length > 0 ? modelId : null),
 	});
 	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the default appears, not on every render.
 	useEffect(() => {
@@ -1654,49 +1693,54 @@ export function SessionLauncher({
 		return false;
 	}
 
-	// A model picked from another harness's section switches the harness
-	// first; until that harness's own catalog arrives, the list above is a
-	// stand-in that may not hold the pick, so the pick is kept, not replaced.
-	/** The model the person picked in this composer (and for which harness). */
-	const personPick = useRef<{ harnessId: string; modelId: string } | null>(
-		null,
-	);
 	const catalogSettled =
 		connectedProviderId(session.connection) === harnessId ||
 		(catalog.isFetched && !catalog.isPlaceholderData);
+	/** The chat the composer's model was set for: another chat's never carries over. */
+	const modelChat = useRef(session.agentSessionId ?? null);
+	// One rule decides the composer's model (chat-composer-model.ts): this chat's
+	// choice in this page, else its own model, else what the composer holds.
+	// A pick from another harness's section switches the harness first; until
+	// that harness's own catalog arrives the list is a stand-in that may not
+	// hold the pick, so a choice is kept, not replaced.
 	useEffect(() => {
+		const chatId = session.agentSessionId ?? null;
+		// Opening another chat (not a new chat's draft getting its id): what the
+		// composer held was that chat's.
+		const carried = modelChat.current !== null && modelChat.current !== chatId;
+		modelChat.current = chatId;
 		const connectedHarness = connectedProviderId(session.connection);
-		const lastUsedForCatalog =
-			lastModelByHarness[harnessId] ||
-			(connectedHarness === harnessId ? session.listedModelId : "") ||
-			(session.items.length === 0 && !ySquaredKind
-				? (rememberedChoice?.modelId ?? "")
-				: "");
-		setModelId((current) => {
-			if (current && !catalogSettled) return current;
+		const lastUsedForCatalog = composerFallbackModel({
+			lastUsedHere: lastModelByHarness[harnessId] ?? "",
+			chatModelId:
+				connectedHarness === harnessId ? (session.listedModelId ?? "") : "",
+			// Read here too: the state is set by an effect of the same first commit.
+			remembered: ySquaredKind
+				? ""
+				: ((rememberedChoice ?? readComposerChoice())?.modelId ?? ""),
+			openedFromAnotherChat: carried,
+		});
+		const draft = draftChoice.current;
+		const choice = chatId
+			? chatModelChoice(chatId, harnessId)
+			: draft?.harnessId === harnessId
+				? draft.modelId
+				: "";
+		setModelId((held) => {
+			const current = carried ? "" : held;
+			const wanted = choice || ownModelId || current;
 			// A computer Y² keeps its own model while its computer's models load.
-			if (ySquaredKind === "computer" && models.length === 0 && current)
-				return current;
-			// The chat's own retired model is no longer listed: keep sending on
-			// it until the person picks another.
-			if (keepsRetiredChatModel(current, session.listedModelId)) return current;
-			const next = composerModelIdForCatalog({
-				requestedId: current,
+			if (ySquaredKind === "computer" && models.length === 0 && wanted)
+				return wanted;
+			return composerModelForChat({
+				current,
+				choice,
+				chatModelId: ownModelId,
 				catalog: models,
+				catalogSettled,
 				lastUsedForCatalog,
 				excludedIds: session.blockedListedModelIds,
-				// The person's own pick for this harness, and the model of a chat
-				// that has messages, are never swapped for another model.
-				keepIds: [
-					personPick.current?.harnessId === harnessId
-						? personPick.current.modelId
-						: "",
-					session.items.length > 0 && connectedHarness === harnessId
-						? (session.listedModelId ?? "")
-						: "",
-				],
 			});
-			return next === current ? current : next;
 		});
 	}, [
 		ySquaredKind,
@@ -1704,7 +1748,8 @@ export function SessionLauncher({
 		harnessId,
 		lastModelByHarness,
 		rememberedChoice,
-		session.items.length,
+		ownModelId,
+		session.agentSessionId,
 		session.blockedListedModelIds,
 		session.connection,
 		session.listedModelId,
@@ -1817,6 +1862,12 @@ export function SessionLauncher({
 			(retry && sameSend(retry, text, files) ? retry.id : crypto.randomUUID());
 		startInteraction("first_token", userMessageId);
 		unsentSend.current = null;
+		// The model of a send is the chat's from now on (kept when it opens again).
+		noteChatModelChoice(
+			session.agentSessionId,
+			parseLocalRouteId(modelId) ? "api" : harnessId,
+			modelId,
+		);
 		setOptimisticItems((current) => [
 			...current,
 			{
@@ -2420,7 +2471,7 @@ export function SessionLauncher({
 									? last
 									: computer?.models[0]?.id) ?? "";
 							if (harnessId !== "api") onHarnessIdChange("api");
-							setModelId(next);
+							chooseModel(next, "api");
 							if (next)
 								writeComposerChoice({ harnessId: "api", modelId: next });
 							return next !== "";
@@ -2738,8 +2789,7 @@ export function SessionLauncher({
 								modelId={modelId}
 								listedModelId={modelId || session.listedModelId}
 								onModelIdChange={(id) => {
-									personPick.current = { harnessId, modelId: id };
-									setModelId(id);
+									chooseModel(id);
 									writeComposerChoice({ harnessId, modelId: id });
 									// A chat on this computer keeps this pick with its own copy.
 									void noteChatModel(session.agentSessionId, id);
@@ -2752,8 +2802,7 @@ export function SessionLauncher({
 									// that model first (the reset on a model change then keeps it).
 									if (forModelId && forModelId !== modelId) {
 										pendingSpeed.current = next;
-										personPick.current = { harnessId, modelId: forModelId };
-										setModelId(forModelId);
+										chooseModel(forModelId);
 										writeComposerChoice({ harnessId, modelId: forModelId });
 										return;
 									}
