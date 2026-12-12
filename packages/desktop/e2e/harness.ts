@@ -872,7 +872,7 @@ export class Desktop {
 			`${KEY_MODELS}.length`,
 			"the key's models in the picker",
 			// A slow runner lists the key's models after its first capability read.
-			30_000,
+			60_000,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
