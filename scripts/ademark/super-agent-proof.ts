@@ -77,7 +77,8 @@ const gitEnv = {
 const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", args, { cwd, env: gitEnv, encoding: "utf8" }).trim();
 rmSync(work, { recursive: true, force: true });
-for (const dir of [shop, blog, home, shots]) mkdirSync(dir, { recursive: true });
+for (const dir of [shop, blog, home, shots])
+	mkdirSync(dir, { recursive: true });
 writeFileSync(join(home, ".gitconfig"), "");
 for (const repo of [shop, blog]) {
 	git(repo, "init", "--quiet", "-b", "main");
@@ -98,7 +99,9 @@ const model = await startScriptedModel({
 			if (!sawToolResult && threadsCalls++ === 0)
 				return { tool: { name: "threads", input: {} }, delayMs: 0 };
 			if (lastToolResult) toolResults.push(lastToolResult);
-			return { text: `Super agent saw: ${(lastToolResult ?? "").slice(0, 400)}` };
+			return {
+				text: `Super agent saw: ${(lastToolResult ?? "").slice(0, 400)}`,
+			};
 		}
 		if (/HOLDME/.test(text) && !sawToolResult)
 			// The running thread: its first model call waits until the proof lets it go.
@@ -275,7 +278,10 @@ async function newThread(
 	text: string,
 	folder: { add: boolean; name: string },
 ) {
-	await c.eval(`document.querySelector('.sidebar-section-add')?.click()`, false);
+	await c.eval(
+		`document.querySelector('.sidebar-section-add')?.click()`,
+		false,
+	);
 	await waitFor(c, COMPOSER, 20_000);
 	await delay(800);
 	const place = await c.eval<string>(
@@ -289,16 +295,29 @@ async function newThread(
 		);
 		await pickOption(c, "This computer");
 	}
-	await waitFor(c, `document.querySelector('[aria-label="Project folder"]')`, 15_000);
-	await c.eval(`document.querySelector('[aria-label="Project folder"]')?.click()`, false);
-	const picked = await pickOption(c, folder.add ? "Add project folder" : folder.name);
+	await waitFor(
+		c,
+		`document.querySelector('[aria-label="Project folder"]')`,
+		15_000,
+	);
+	await c.eval(
+		`document.querySelector('[aria-label="Project folder"]')?.click()`,
+		false,
+	);
+	const picked = await pickOption(
+		c,
+		folder.add ? "Add project folder" : folder.name,
+	);
 	await waitFor(
 		c,
 		`document.querySelector('[aria-label="Project folder"]')?.textContent?.includes(${JSON.stringify(folder.name)})`,
 		15_000,
 	);
 	await waitFor(c, `document.querySelector('#session-harness-select')`, 15_000);
-	await c.eval(`document.querySelector('#session-harness-select')?.click()`, false);
+	await c.eval(
+		`document.querySelector('#session-harness-select')?.click()`,
+		false,
+	);
 	if (
 		await waitFor(
 			c,
@@ -439,8 +458,11 @@ try {
 
 	// ---- 3. the Super agent of the folder's project, asked from its own composer ---------------
 	const shopProject = (
-		(results.storeProjects as { projects?: { name: string; y2ChatId: string }[] })
-			.projects ?? []
+		(
+			results.storeProjects as {
+				projects?: { name: string; y2ChatId: string }[];
+			}
+		).projects ?? []
 	).find((p) => p.name === "shop-app");
 	if (await waitFor(c, y2Row("shop-app"), 1000)) {
 		await c.eval(
@@ -450,7 +472,8 @@ try {
 		await delay(2500);
 		results.y2OpenedPath = await c.eval<string>("location.pathname", false);
 		results.y2OpenedIsY2 = Boolean(
-			shopProject && String(results.y2OpenedPath).includes(shopProject.y2ChatId),
+			shopProject &&
+				String(results.y2OpenedPath).includes(shopProject.y2ChatId),
 		);
 		await shot(c, "3a-y2-open");
 		results.y2Sent = await sendText(c, "LISTTHREADS what is going on here?");
