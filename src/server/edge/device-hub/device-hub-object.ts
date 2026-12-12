@@ -82,6 +82,9 @@ type Pending = {
 	bytes: number;
 	timer: ReturnType<typeof setTimeout> | undefined;
 	finished: boolean;
+	/** When the request went to the computer, and when its first data came back. */
+	sentAt: number;
+	firstAt?: number;
 };
 
 const encoder = new TextEncoder();
@@ -243,7 +246,17 @@ export abstract class DeviceHubObject<
 		if (!pending || pending.cid !== attached.cid) return;
 		if (frame.t === "hold") return this.arm(pending, frame.ms, "slow-computer");
 		if (frame.t === "chunk") return this.chunk(socket, pending, frame.data);
-		if (frame.t === "end") return this.finish(pending, { t: "end" });
+		if (frame.t === "end") {
+			const at = this.now();
+			return this.finish(pending, {
+				t: "end",
+				ms: {
+					...(frame.ms !== undefined ? { computer: frame.ms } : {}),
+					first: (pending.firstAt ?? at) - pending.sentAt,
+					total: at - pending.sentAt,
+				},
+			});
+		}
 		return this.finish(pending, { t: "error", code: frame.code });
 	}
 
@@ -512,6 +525,7 @@ export abstract class DeviceHubObject<
 			bytes: 0,
 			timer: undefined,
 			finished: false,
+			sentAt: now,
 		};
 		this.pending.set(reqId, pending);
 		this.arm(pending, this.timing.firstByteMs, "slow-computer");
@@ -570,6 +584,7 @@ export abstract class DeviceHubObject<
 	}
 
 	private async chunk(socket: WebSocket, pending: Pending, data: string) {
+		pending.firstAt ??= this.now();
 		const bytes = encoder.encode(data);
 		pending.bytes += bytes.length;
 		if (
@@ -615,7 +630,9 @@ export abstract class DeviceHubObject<
 	/** Writes the terminal line and closes the viewer's stream; always removes the request. */
 	private finish(
 		pending: Pending,
-		terminal: { t: "end" } | { t: "error"; code: string },
+		terminal:
+			| { t: "end"; ms?: Record<string, number> }
+			| { t: "error"; code: string },
 	) {
 		if (pending.finished) return;
 		this.forget(pending);
