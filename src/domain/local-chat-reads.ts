@@ -1,6 +1,16 @@
 import type { SessionDeltaChange, SessionReadToken } from "./session-delta";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 
+/** A store chat's state as the turn status the sidebar reads (running, failed, else completed). */
+export function localTurnStatus(
+	state: string,
+): "running" | "failed" | "completed" {
+	return state === "running"
+		? "running"
+		: state === "failed"
+			? "failed"
+			: "completed";
+}
 /**
  * What the desktop app's `ytimesyDesktop.chats` reads return: a chat's page
  * and deltas from the local store, in the shapes the page already uses for the
@@ -285,12 +295,7 @@ export function withLocalChats<
 			(entry): LocalListedChat => ({
 				id: entry.id,
 				title: entry.title?.trim() || "New chat",
-				turnStatus:
-					entry.state === "running"
-						? "running"
-						: entry.state === "failed"
-							? "failed"
-							: "completed",
+				turnStatus: localTurnStatus(entry.state),
 				updatedAt: new Date(entry.updatedAt).toISOString(),
 				...(here
 					? {

@@ -15,6 +15,7 @@ import {
 import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
+import type { OpenFile } from "#/domain/edited-file-panel";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
 const ComputerUseBanner = lazy(
@@ -103,6 +104,8 @@ import {
 	whereItRunsView,
 	withLiveFolders,
 } from "#/domain/local-capabilities";
+import { localOnlyActive } from "#/domain/local-first-active";
+import { newChatFolderProject } from "#/domain/local-projects";
 import {
 	composerChatRanLocally,
 	composerModelPlaces,
@@ -156,6 +159,7 @@ import {
 	type SlashCommand,
 	slashMenuCommands,
 } from "#/domain/slash-command";
+import { messageCountStorage, recordMessageSent } from "#/domain/star-prompt";
 import {
 	displayTurnStatus,
 	queuedMessagesShownAsSent,
@@ -454,7 +458,7 @@ export function SessionLauncher({
 	onConnect: () => void;
 	onStop: () => void;
 	onOpenInspector: (view: InspectorView) => void;
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 	/** Opens a canvas card's canvas in the right panel (Main's timeline only). */
 	onOpenCanvas?: (focus: CanvasFocus) => void;
 	onRecovered?: (
@@ -1850,6 +1854,8 @@ export function SessionLauncher({
 			runtime: harnessId,
 			attempts: 1,
 		});
+		// Every send counts toward the "Star on GitHub" card, cloud or on this computer.
+		recordMessageSent(messageCountStorage());
 		const retry = unsentSend.current;
 		const userMessageId =
 			messageId ??
@@ -1973,9 +1979,33 @@ export function SessionLauncher({
 					return;
 				}
 			}
+			// Local-only mode: a new chat here belongs to its folder's project (made
+			// now, with its Super agent), whatever project was selected; the server
+			// lists no chat that lives only on this computer.
+			const ownFolder = newChatFolderProject({
+				localOnly: localOnlyActive(),
+				here: target?.here === true,
+				place: localPlace,
+			});
+			let ownProjectId: string | undefined;
+			if (ownFolder) {
+				try {
+					ownProjectId = await ensureFolderProject(ownFolder);
+				} catch {
+					unsend(true);
+					setAttachmentError(
+						"Could not add this folder as a project. Try again.",
+					);
+					return;
+				}
+			}
 			return onSend(text, modelId, {
 				...(localPlace
-					? { localPlace }
+					? {
+							localPlace: ownProjectId
+								? { ...localPlace, projectId: ownProjectId }
+								: localPlace,
+						}
 					: sendPlace && folderProjectId
 						? { localPlace: { ...sendPlace, projectId: folderProjectId } }
 						: {}),
@@ -2916,7 +2946,7 @@ export function SideChat({
 	onHarnessIdChange: (id: AgentProviderId) => void;
 	onConnect: () => void;
 	onOpenInspector: (view: InspectorView) => void;
-	onOpenFile?: (path: string) => void;
+	onOpenFile?: OpenFile;
 	projects: Project[];
 	selectedProject?: Project;
 	loadedCatalog?: OpenChatSide["catalog"];

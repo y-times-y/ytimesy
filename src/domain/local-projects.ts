@@ -1,5 +1,9 @@
 import type { LocalChatsReadBridge } from "./desktop-bridge";
-import type { LocalProjectEntry } from "./local-chat-reads";
+import {
+	isLocalProjectId,
+	type LocalChatListEntry,
+	type LocalProjectEntry,
+} from "./local-chat-reads";
 import type { Project } from "./projects";
 
 /**
@@ -60,18 +64,77 @@ export async function openLocalProject(
 }
 
 /**
+ * The folder whose project a new chat's first message makes (local-only mode,
+ * this computer): a chat here belongs to its folder's project, whose Super
+ * agent reads it. Not the project that happened to be selected: a server
+ * project's Super agent runs in the cloud and never sees a chat that lives
+ * only on this computer. Null without the mode, for another computer and
+ * without a folder.
+ */
+export function newChatFolderProject(input: {
+	readonly localOnly: boolean;
+	/** The chat runs on the computer this app runs on. */
+	readonly here: boolean;
+	readonly place: { readonly folder: string } | null | undefined;
+}): string | null {
+	if (!input.localOnly || !input.here || !input.place?.folder) return null;
+	return input.place.folder;
+}
+
+const trimmed = (folder: string) => folder.replace(/[\\/]+$/, "") || folder;
+
+/**
+ * The folders of chats that ran on this computer alone and are in no project
+ * of it (made before their first message made one), once each: each becomes a
+ * project, so its Super agent sees them. Never an import that has not run
+ * here, a chat moved to the cloud, or a Super agent.
+ */
+export function foldersWithoutProject(
+	chats: readonly LocalChatListEntry[],
+	projects: readonly Pick<LocalProjectEntry, "folder">[],
+): readonly string[] {
+	const known = new Set(projects.map((project) => trimmed(project.folder)));
+	const folders: string[] = [];
+	for (const chat of chats) {
+		if (!chat.localOnly || chat.movedToCloud || chat.role === "y2") continue;
+		if (!chat.folder || isLocalProjectId(chat.projectId)) continue;
+		const folder = trimmed(chat.folder);
+		if (known.has(folder)) continue;
+		known.add(folder);
+		folders.push(folder);
+	}
+	return folders;
+}
+
+/**
  * This computer's projects, each with its Super agent. A project made by a
  * chat's first message (a continued session) used to come without one and the
- * page has no switch for it, so one that has none is given it here, once.
+ * page has no switch for it, so one that has none is given it here, once. A
+ * chat that ran here in a folder with no project (an earlier page placed it
+ * under the selected project) gets its folder's project here too.
  */
 export async function projectsWithSuperAgents(
 	chats:
-		| Pick<LocalChatsReadBridge, "projects" | "setProjectY2">
+		| (Pick<LocalChatsReadBridge, "projects" | "setProjectY2" | "addProject"> &
+				Partial<Pick<LocalChatsReadBridge, "list">>)
 		| null
 		| undefined,
 ): Promise<readonly LocalProjectEntry[]> {
 	const read = async () => (await chats?.projects?.())?.projects ?? [];
-	const listed = await read();
+	let listed = await read();
+	if (chats?.addProject && chats.list) {
+		const list = await chats.list().catch(() => null);
+		const folders =
+			list && "chats" in list && list.chats
+				? foldersWithoutProject(list.chats, listed)
+				: [];
+		if (folders.length) {
+			const made = await Promise.all(
+				folders.map((folder) => openLocalProject(chats, folder)),
+			);
+			if (made.some(Boolean)) listed = await read();
+		}
+	}
 	const without = listed.filter((project) => !project.y2);
 	if (!without.length || !chats?.setProjectY2) return listed;
 	const switched = await Promise.all(

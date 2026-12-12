@@ -5,6 +5,7 @@
  * grown or left alone. Nothing here touches a file, the store or the network.
  */
 import crypto from "node:crypto";
+import type { SessionCopies } from "./session-copies-core.ts";
 
 /** Chats the automatic sync may bring in over the life of this computer's store. */
 export const AUTO_IMPORT_CAP = 1000;
@@ -193,6 +194,14 @@ export type SyncPlan = {
 	readonly add: readonly string[];
 	/** Sessions whose chat is untouched and whose original grew. */
 	readonly refresh: readonly string[];
+	/**
+	 * Second chats ("Import as new chat") that are untouched and whose original
+	 * grew: read again in place, like any imported chat.
+	 */
+	readonly refreshCopies: readonly {
+		readonly session: string;
+		readonly chatId: string;
+	}[];
 	/** Sessions whose chat is gone from the store: never brought back. */
 	readonly newTombstones: readonly string[];
 	/** Sessions seen as chats now (to remember). */
@@ -206,6 +215,12 @@ export function planSync(input: {
 	readonly sessions: readonly SyncSession[];
 	readonly chatIdOf: (sessionKey: string) => string;
 	readonly info: ReadonlyMap<string, SyncChatInfo>;
+	/**
+	 * The second chats of each session that has any, by session key. They never
+	 * decide whether a session is new, seen or removed: only the session's own
+	 * chat does.
+	 */
+	readonly copies?: ReadonlyMap<string, SessionCopies>;
 	readonly seen: ReadonlySet<string>;
 	readonly tombstones: ReadonlySet<string>;
 	readonly autoImported: number;
@@ -214,6 +229,7 @@ export function planSync(input: {
 	const room = Math.max(0, (input.cap ?? AUTO_IMPORT_CAP) - input.autoImported);
 	const add: string[] = [];
 	const refresh: string[] = [];
+	const refreshCopies: { session: string; chatId: string }[] = [];
 	const newTombstones: string[] = [];
 	const nowSeen: string[] = [];
 	let overCap = 0;
@@ -234,6 +250,17 @@ export function planSync(input: {
 			session.updatedAt > info.originalUpdatedAt
 		)
 			refresh.push(session.id);
+		const copy = input.copies?.get(session.id)?.made;
+		if (
+			copy &&
+			// Put away by the person: never read again.
+			!copy.hidden &&
+			copy.originalUpdatedAt >= info.originalUpdatedAt &&
+			copy.state === "ready" &&
+			copy.untouched &&
+			session.updatedAt > copy.originalUpdatedAt
+		)
+			refreshCopies.push({ session: session.id, chatId: copy.chatId });
 	}
-	return { add, refresh, newTombstones, nowSeen, overCap };
+	return { add, refresh, refreshCopies, newTombstones, nowSeen, overCap };
 }

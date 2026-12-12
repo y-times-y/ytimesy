@@ -115,9 +115,18 @@ export function IssueStateIcon({
  */
 export function IssuesInspector({
 	repository,
+	initialIssue,
 	...chat
-}: { repository: GithubRepositoryRef } & ChatStart) {
-	const [screen, setScreen] = useState<Screen>({ kind: "list" });
+}: {
+	repository: GithubRepositoryRef;
+	/** Opens on this issue (one clicked in the chat); Back shows the list. */
+	initialIssue?: number;
+} & ChatStart) {
+	const [screen, setScreen] = useState<Screen>(
+		initialIssue === undefined
+			? { kind: "list" }
+			: { kind: "issue", number: initialIssue },
+	);
 	const [filter, setFilter] = useState<Filter>("open");
 	if (screen.kind === "issue")
 		return (

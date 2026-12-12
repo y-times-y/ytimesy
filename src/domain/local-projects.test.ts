@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import type { LocalProjectEntry } from "./local-chat-reads";
 import {
+	foldersWithoutProject,
 	localProjectToProject,
+	newChatFolderProject,
 	openLocalProject,
 	projectsWithSuperAgents,
 	withLocalProjects,
@@ -110,5 +112,106 @@ describe("every project of this computer has a Super agent", () => {
 		const off = vi.fn(async () => ({ projects: [entry("b", false)] }) as never);
 		expect(await projectsWithSuperAgents({ projects: off })).toHaveLength(1);
 		expect(await projectsWithSuperAgents(undefined)).toEqual([]);
+	});
+});
+
+describe("a chat on this computer belongs to its folder's project (local-only mode)", () => {
+	const place = { deviceId: "this-computer", folder: "/work/shop-app" };
+
+	it("a new chat's first message here makes its folder's project, whatever project was selected", () => {
+		expect(newChatFolderProject({ localOnly: true, here: true, place })).toBe(
+			"/work/shop-app",
+		);
+	});
+
+	it("not without the mode, not for another computer, not without a folder", () => {
+		expect(
+			newChatFolderProject({ localOnly: false, here: true, place }),
+		).toBeNull();
+		expect(
+			newChatFolderProject({ localOnly: true, here: false, place }),
+		).toBeNull();
+		expect(
+			newChatFolderProject({ localOnly: true, here: true, place: undefined }),
+		).toBeNull();
+	});
+
+	const chat = (
+		id: string,
+		fields: Partial<{
+			folder: string;
+			projectId: string;
+			localOnly: boolean;
+			role: "y2";
+			movedToCloud: boolean;
+		}>,
+	) => ({
+		id,
+		title: id,
+		state: "idle",
+		updatedAt: 1,
+		itemsRev: 1,
+		complete: true,
+		...fields,
+	});
+
+	it("finds the folders of chats that ran here with no project of this computer, once each", () => {
+		const folders = foldersWithoutProject(
+			[
+				chat("a", { localOnly: true, folder: "/work/blog" }),
+				chat("b", { localOnly: true, folder: "/work/blog/" }),
+				// Listed under a server project by its empty draft row: still no project here.
+				chat("c", {
+					localOnly: true,
+					folder: "/work/api",
+					projectId: "22222222-2222-4222-8222-222222222222",
+				}),
+				// Already in a project of this computer.
+				chat("d", {
+					localOnly: true,
+					folder: "/work/shop-app",
+					projectId: shop.id,
+				}),
+				// Not a chat that ran here alone: an import never run, a moved chat, a Super agent.
+				chat("e", { folder: "/work/imported" }),
+				chat("f", {
+					localOnly: true,
+					folder: "/work/moved",
+					movedToCloud: true,
+				}),
+				chat("g", { localOnly: true, folder: "/work/y2", role: "y2" }),
+				chat("h", { localOnly: true }),
+			],
+			[shop],
+		);
+		expect(folders).toEqual(["/work/blog", "/work/api"]);
+	});
+
+	it("makes those folders' projects (each with its Super agent) when the projects are listed", async () => {
+		let made = false;
+		const projects = vi.fn(async () => ({
+			projects: made
+				? [shop, { ...shop, id: "local-blog", folder: "/work/blog" }]
+				: [shop],
+		}));
+		const addProject = vi.fn(async (input: { folder: string }) => {
+			made = true;
+			return { ...shop, id: "local-blog", folder: input.folder };
+		});
+		const list = vi.fn(async () => ({
+			available: true as const,
+			chats: [chat("a", { localOnly: true, folder: "/work/blog" })],
+		}));
+		const listed = await projectsWithSuperAgents({
+			projects,
+			addProject,
+			list,
+		} as never);
+		expect(addProject).toHaveBeenCalledWith({ folder: "/work/blog" });
+		expect(addProject.mock.calls[0]?.[0]).not.toHaveProperty("y2");
+		expect(listed.map((project) => project.folder)).toEqual([
+			"/work/shop-app",
+			"/work/blog",
+		]);
 	});
 });

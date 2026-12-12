@@ -87,6 +87,34 @@
 	font-size: 12px;
 	white-space: nowrap;
 }
+/* A row whose original has newer messages: one quiet line under it, at a fixed height (SESSION_NEWER_HEIGHT). */
+.agent-sessions-newer {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	height: 24px;
+	box-sizing: border-box;
+	/* Under the title: the row's padding, its mark and its gap. */
+	padding: 0 8px 4px 34px;
+	color: #7a7a7a;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.agent-sessions-newer-action {
+	height: 20px;
+	padding: 0 8px;
+	border: 1px solid #2f2f2f;
+	border-radius: 6px;
+	background: transparent;
+	color: #cfcfcf;
+	font-size: 12px;
+	cursor: pointer;
+}
+.agent-sessions-newer-action:hover,
+.agent-sessions-newer-action:focus-visible {
+	background: #ffffff0f;
+	outline: none;
+}
 .agent-sessions-empty,
 .agent-sessions-note {
 	margin: 0;

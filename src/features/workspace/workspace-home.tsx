@@ -66,6 +66,10 @@ import {
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorView } from "#/domain/desktop-errors";
 import {
+	type FileClickOrigin,
+	panelForFileClick,
+} from "#/domain/edited-file-panel";
+import {
 	ENVIRONMENT_SETUP_PROMPT,
 	setupRequestKeeping,
 } from "#/domain/environment-setup";
@@ -429,6 +433,7 @@ import {
 	prefetchPullRequestDetail,
 } from "./pull-request-detail-query";
 import type { PullRequestChat } from "./pull-request-marks";
+import { referenceClick } from "./reference-click";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { ThreadEmptyState } from "./thread-empty-state";
 import { readCloudConsentFn } from "./training-consent.fn";
@@ -466,6 +471,7 @@ import {
 import {
 	type InspectorView,
 	preloadInspectorPanels,
+	type ShownReference,
 	type ToolsView,
 	WorkspaceInspector,
 } from "./workspace-inspector";
@@ -1027,6 +1033,12 @@ export function WorkspaceHome({
 	const [inspectorView, setInspectorView] = useState<InspectorView>(
 		savedInspector.view,
 	);
+	/** The pull request and issue last clicked in a chat, shown in its side panel. */
+	const [clickedReferences, setClickedReferences] = useState<{
+		chatId?: string;
+		pullRequest?: ShownReference;
+		issue?: ShownReference;
+	}>({});
 	const [selectedFilePath, setSelectedFilePath] = useState<string>();
 	/** The canvas the Canvas tab shows; the chat's latest when unset. */
 	const [canvasFocus, setCanvasFocus] = useState<CanvasFocus>();
@@ -1154,9 +1166,8 @@ export function WorkspaceHome({
 	} | null>(null);
 	// The composer's send of the latest render: a held first message sends through it once the chat exists.
 	// biome-ignore lint/suspicious/noExplicitAny: the composer's own send keeps the signature its component gives it.
-	const composerSendRef = useRef<
-		((...args: any[]) => Promise<ComposerSendResult>) | null
-	>(null);
+	type ComposerSend = (...args: any[]) => Promise<ComposerSendResult>;
+	const composerSendRef = useRef<ComposerSend | null>(null);
 	const rememberSend = <Send,>(send: Send): Send => {
 		composerSendRef.current = send as unknown as NonNullable<
 			typeof composerSendRef.current
@@ -3487,6 +3498,14 @@ export function WorkspaceHome({
 		);
 
 	function openInspector(view: ToolsView) {
+		// Opened for the chat's own pull request or issues: drop a clicked one.
+		if (view === "pr")
+			setClickedReferences((current) => ({
+				...current,
+				pullRequest: undefined,
+			}));
+		if (view === "issues")
+			setClickedReferences((current) => ({ ...current, issue: undefined }));
 		if (
 			view === "files" ||
 			view === "diff" ||
@@ -3558,10 +3577,46 @@ export function WorkspaceHome({
 		return () => window.clearTimeout(timer);
 	}, [inspectorOpen, activeProjectId, activeSessionId]);
 
-	function openMentionedFile(path: string) {
-		setSelectedFilePath(path);
-		openInspector("files");
+	/**
+	 * A file named in the chat. An edit tool call's file opens its diff in
+	 * Changes while the chat's changes list it; anything else opens in Files.
+	 */
+	function openMentionedFile(path: string, from?: FileClickOrigin) {
+		const panel = panelForFileClick(path, from, fileChanges);
+		editFocus.current = panel.view === "diff" ? panel.path : undefined;
+		setSelectedFilePath(panel.path);
+		openInspector(panel.view);
 	}
+	// An edit opened in Changes from the chat's own list (the panel was
+	// closed, the workspace's diff unread): once the workspace's diff is read,
+	// a file it no longer lists (reverted, deleted) opens in Files instead.
+	const editFocus = useRef<string>(undefined);
+	useEffect(() => {
+		const path = editFocus.current;
+		if (!path) return;
+		if (!inspectorOpen || inspectorView !== "diff") {
+			editFocus.current = undefined;
+			return;
+		}
+		if (chatOnComputer || localFiles) {
+			if (localFiles && worktreeChanges.isFetching) return;
+		} else if (gitChanges.isFetching || !gitChanges.isFetched) return;
+		editFocus.current = undefined;
+		const panel = panelForFileClick(path, "edit", fileChanges);
+		if (panel.view === "files") {
+			setSelectedFilePath(panel.path);
+			setInspectorView("files");
+		}
+	}, [
+		inspectorOpen,
+		inspectorView,
+		chatOnComputer,
+		localFiles,
+		worktreeChanges.isFetching,
+		gitChanges.isFetching,
+		gitChanges.isFetched,
+		fileChanges,
+	]);
 
 	/** Opening another project leaves nothing of the previous project's chat on screen. */
 	function selectProject(projectId: string) {
@@ -4627,9 +4682,9 @@ export function WorkspaceHome({
 		[labelProjectName, threadsKey],
 	);
 	/**
-	 * A pull request or issue chip was clicked: open it here when it is in
-	 * this project (its pull request in the thread that opened it, an issue
-	 * in the Issues view), else leave it to GitHub.
+	 * A pull request or issue chip was clicked: when it is in this project it
+	 * shows in the side panel beside the chat (never switching chat; the chat
+	 * that owns a pull request is offered there), else it opens on GitHub.
 	 */
 	function openReferenceInApp(detail: OpenReferenceDetail) {
 		const repository = `${detail.owner}/${detail.repo}`.toLowerCase();
@@ -4695,22 +4750,46 @@ export function WorkspaceHome({
 			setWorkFocus(target.focus);
 			setWorkPage(target.page);
 		};
-		if (!pullRequest) return openInWorkPage();
-		const owner = sidebarChats.find((chat) => {
-			if (chat.role === "y2") return false;
-			const head =
-				chat.workingBranch?.trim() ||
-				(chat.workspaceId ? workspacePublicationBranch(chat.workspaceId) : "");
-			return (
-				head !== "" &&
-				(pullRequest.head === head || pullRequest.head.endsWith(`:${head}`))
-			);
+		const owner = pullRequest
+			? sidebarChats.find((chat) => {
+					if (chat.role === "y2") return false;
+					const head =
+						chat.workingBranch?.trim() ||
+						(chat.workspaceId
+							? workspacePublicationBranch(chat.workspaceId)
+							: "");
+					return (
+						head !== "" &&
+						(pullRequest.head === head || pullRequest.head.endsWith(`:${head}`))
+					);
+				})
+			: undefined;
+		const click = referenceClick({
+			kind: detail.kind,
+			owner: detail.owner,
+			repo: detail.repo,
+			number: detail.number,
+			repository: connected,
+			chatShowing: !workPage && !memoryPageOpen,
+			activeChatId: activeSessionId,
+			chatPullRequest: sessionPullRequest,
+			ownerChat: owner ? { id: owner.id, title: owner.title } : undefined,
 		});
-		if (!owner) return openInWorkPage();
+		if (click.action === "github") return;
+		if (click.action === "work-page") return openInWorkPage();
 		detail.handled = true;
-		if (owner.id !== activeSessionId) openChat(owner.id);
-		openInspector("pr");
+		if (click.action === "own-pull-request") return openInspector("pr");
+		openInspector(click.view);
+		const shown = { ...click.item, at: Date.now() };
+		const chatId = activeSessionId;
+		setClickedReferences((current) => ({
+			...(current.chatId === chatId ? current : {}),
+			chatId,
+			...(click.view === "pr" ? { pullRequest: shown } : { issue: shown }),
+		}));
 	}
+	const chatReferences =
+		clickedReferences.chatId === activeSessionId ? clickedReferences : {};
 	const openReferenceRef = useRef(openReferenceInApp);
 	openReferenceRef.current = openReferenceInApp;
 	useEffect(() => {
@@ -5832,6 +5911,26 @@ export function WorkspaceHome({
 											pullRequest={chatPullRequestRepository}
 											pullRequestChats={pullRequestChats}
 											onOpenChat={openChat}
+											pullRequestReference={chatReferences.pullRequest}
+											issueReference={chatReferences.issue}
+											onOpenReferenceChat={(chatId) => {
+												// The old click, now asked for: that chat, on its pull request.
+												openChat(chatId);
+												openInspector("pr");
+											}}
+											onOpenIssuePullRequest={(issue, number) => {
+												const match = /github\.com\/([^/]+)\/([^/]+)\//.exec(
+													issue.url,
+												);
+												if (!match?.[1] || !match[2]) return;
+												openReferenceInApp({
+													kind: "pull-request",
+													owner: match[1],
+													repo: match[2],
+													number,
+													handled: false,
+												});
+											}}
 											pullRequestSummary={
 												sessionPullRequest
 													? listedPullRequestSummary(sessionPullRequest)

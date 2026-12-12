@@ -33,6 +33,11 @@ describe("isRetiredModel", () => {
 		"anthropic/claude-fable-5.1",
 		"claude-code/claude-fable-5-1",
 		"Claude Fable 5.1",
+		"gpt-6-astra",
+		"openai/gpt-6-astra",
+		"openai/gpt-6-astra:batch",
+		"GPT-6 Astra",
+		"api/12345678-1234-4123-8123-123456789012/openai%2Fgpt-6-astra",
 	])("retires %s", (id) => {
 		expect(isRetiredModel(id)).toBe(true);
 	});
@@ -41,7 +46,11 @@ describe("isRetiredModel", () => {
 		"gpt-6",
 		"gpt-6.1-sol",
 		"openai/gpt-6.1-sol",
-		"openai/gpt-6-astra",
+		"gpt-6.2-astra",
+		"openai/gpt-6.3-astra",
+		"GPT-6.3 Astra",
+		"GPT-6.2 Astra",
+		"gpt-6-astral",
 		"gpt-6-luna",
 		"GPT-6.1 Sol",
 		"o3",
@@ -85,6 +94,9 @@ describe("history keeps resolving", () => {
 		expect(knownModelLimits("gpt-5.6-sol")?.contextWindow).toBe(1_050_000);
 		expect(knownModelLimits("claude-fable-5.1")?.contextWindow).toBe(1_000_000);
 		expect(listedModelDisplayName("claude-fable-5-1")).toBe("Claude Fable 5.1");
+		expect(modelPrice("openai/gpt-6-astra")).not.toBeNull();
+		expect(knownModelLimits("gpt-6-astra")?.contextWindow).toBe(1_050_000);
+		expect(listedModelDisplayName("gpt-6-astra")).toBe("GPT-6 Astra");
 		expect(listedModelDisplayName("claude-code/claude-fable-5-1")).toBe(
 			"Claude Fable 5.1",
 		);
@@ -118,6 +130,30 @@ describe("history keeps resolving", () => {
 				availableModelIds: [route],
 			})?.action,
 		).toBe("model_picker");
+	});
+});
+
+describe("GPT-6 Astra, retired 2026-12-11", () => {
+	it("is no longer offered, and the newer Astra models are", () => {
+		const offered = OFFERED_API_MODELS.map((model) => model.directId);
+		expect(offered).not.toContain("gpt-6-astra");
+		expect(offered).toContain("gpt-6.3-astra");
+		expect(offered).toContain("gpt-6.2-astra");
+	});
+
+	it("is never chosen as a stand-in for another model", () => {
+		expect(Object.values(MODEL_TIERS).flat()).not.toContain(
+			"openai/gpt-6-astra",
+		);
+	});
+
+	it("still maps a chat that used it on a ChatGPT plan to the same model", () => {
+		expect(
+			canonicalModelId(
+				{ kind: "subscription", provider: undefined, baseUrl: undefined },
+				"gpt-6-astra",
+			),
+		).toBe("openai/gpt-6-astra");
 	});
 });
 

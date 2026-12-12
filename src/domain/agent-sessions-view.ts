@@ -18,7 +18,23 @@ export type AgentSessionRow = {
 	readonly messages: number;
 	/** Milliseconds since the epoch. */
 	readonly updatedAt: number;
+	/**
+	 * This session's chat was continued here and the original has newer
+	 * messages since: the row offers "Import as new chat". Absent in older apps.
+	 */
+	readonly newer?: true;
 };
+
+/** The one action of a row whose original has newer messages. */
+export const IMPORT_AS_NEW = "Import as new chat";
+/** What that action does, for its tooltip. */
+export const IMPORT_AS_NEW_DETAIL =
+	"Makes a second chat from the original. Your chat here stays as it is.";
+
+/** The quiet line of such a row. */
+export function newerLine(agent: LocalAgent) {
+	return `Newer in ${LOCAL_AGENT_NAMES[agent]}`;
+}
 
 export type AgentSessionsProblem = {
 	readonly agent: LocalAgent;

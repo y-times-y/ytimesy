@@ -9,7 +9,7 @@ import {
 describe("composerListedModels", () => {
 	const remembered = [{ id: "gpt-6-luna", label: "gpt-6-luna" }];
 	const catalog = [
-		{ id: "gpt-6-astra", label: "GPT-6-Astra" },
+		{ id: "gpt-6-sol", label: "GPT-6-Sol" },
 		{ id: "gpt-6-luna", label: "GPT-6-Luna", supportsFastMode: true },
 	];
 	it("does not let a disconnected chat's single-model fallback hide the catalog", () => {
@@ -138,16 +138,16 @@ describe("preferredSessionModelId", () => {
 	it("never offers or defaults to a retired model, even a former favourite", () => {
 		const listed = [
 			{ id: "gpt-5.3-codex-spark", label: "GPT-5.3-Codex-Spark" },
-			{ id: "gpt-6-astra", label: "GPT-6-Astra" },
+			{ id: "gpt-6-sol", label: "GPT-6-Sol" },
 		];
 		expect(sessionModelsFromListed(listed).map((model) => model.id)).toEqual([
-			"gpt-6-astra",
+			"gpt-6-sol",
 		]);
 		expect(preferredSessionModelId(sessionModelsFromListed(listed))).toBe(
-			"gpt-6-astra",
+			"gpt-6-sol",
 		);
 		// Unfiltered input (a stale saved catalog) still defaults to a current model.
-		expect(preferredSessionModelId(listed as never)).toBe("gpt-6-astra");
+		expect(preferredSessionModelId(listed as never)).toBe("gpt-6-sol");
 	});
 
 	it("prefers listed Zen spark 1.3 over other connected Zen models", () => {
