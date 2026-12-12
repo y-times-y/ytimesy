@@ -37,7 +37,14 @@ export function useLiveComputerFolders(data: Devices) {
 	// the key that asked for one page of 50 replaced the sidebar's whole list,
 	// so a computer with 303 chats showed 50 and "50 chats".
 	const lists = useQueries({
-		queries: devices.map((device) => computerListQuery(device)),
+		queries: devices.map((device) =>
+			computerListQuery(device.id, {
+				enabled: device.online && device.remoteReads !== false,
+				// The Computers section keeps the list fresh; a composer that mounts
+				// (each chat opened) does not read the computer again for its folders.
+				staleTime: 60_000,
+			}),
+		),
 	});
 	const signature = lists
 		.map((list) =>

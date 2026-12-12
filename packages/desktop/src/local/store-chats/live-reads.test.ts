@@ -101,6 +101,55 @@ describe("the store as a live read source", () => {
 		expect(gone.restart).toBe(true);
 	});
 
+	it("opens a long chat on its last turns (the open page's rules), reading only its newest items and this chat's row", async () => {
+		seed("long", 300);
+		seed("other", 2);
+		const handler = storeLiveReadHandler(store);
+		const reads = { items: 0, chats: 0 };
+		const items = store.items.bind(store);
+		const chats = store.chats.bind(store);
+		store.items = (chatId) => {
+			reads.items++;
+			return items(chatId);
+		};
+		store.chats = () => {
+			reads.chats++;
+			return chats();
+		};
+		expect(await handler.has("long")).toBe(true);
+		const page = (await handler.page("long", {})) as {
+			items: { item: { id: string }; position: number; rev: number }[];
+			hasOlderItems: boolean;
+			itemsRev: number;
+			state: string;
+		};
+		// Four turns are eight short items: under the open page's floor, so ten turns.
+		expect(page.items.map((entry) => entry.item.id)).toEqual(
+			Array.from({ length: 10 }, (_, k) => [
+				`u${291 + k}`,
+				`a${291 + k}`,
+			]).flat(),
+		);
+		expect(page.items[0]?.position).toBe(580);
+		expect(page.hasOlderItems).toBe(true);
+		expect(page.itemsRev).toBeGreaterThan(0);
+		expect(page.state).toBe("idle");
+		// An asked number of turns is kept.
+		const asked = (await handler.page("long", { turns: 4 })) as typeof page;
+		expect(asked.items).toHaveLength(8);
+		// A delta and one item in full read only what they answer with.
+		const since = (await handler.since("long", 0)) as { items: unknown[] };
+		expect(since.items).toHaveLength(200);
+		expect(await handler.since("long", page.itemsRev)).toMatchObject({
+			items: [],
+		});
+		expect(await handler.detail("long", "u5")).toMatchObject({
+			position: 8,
+			item: { id: "u5" },
+		});
+		expect(reads).toEqual({ items: 0, chats: 0 });
+	});
+
 	it("answers since(rev) with only the newer items and the chat's revision", async () => {
 		seed("c1", 3);
 		const handler = storeLiveReadHandler(store);

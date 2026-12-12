@@ -4,7 +4,10 @@ import { chatIdInAddress } from "#/domain/chat-address";
 import { computerChatForAddress } from "#/domain/computer-chat-address";
 import { noteComputerChat } from "#/features/sessions/session-source";
 import { WebLiveRefused } from "#/features/sessions/web-live-source";
-import { computerListQuery } from "../local-devices/computer-list-query";
+import {
+	COMPUTER_LIST_REFRESH_MS,
+	computerListQuery,
+} from "../local-devices/computer-list-query";
 import { useComputers } from "../local-devices/use-computers";
 import {
 	type ComputerEntry,
@@ -36,7 +39,13 @@ export default function ComputersSection({
 		[computers.data],
 	);
 	const lists = useQueries({
-		queries: devices.map((device) => computerListQuery(device)),
+		// The last known list shows at once (this browser's copy); the computer is read again behind it.
+		queries: devices.map((device) =>
+			computerListQuery(device.id, {
+				enabled: device.online && device.remoteReads !== false,
+				refetchInterval: COMPUTER_LIST_REFRESH_MS,
+			}),
+		),
 	});
 	const entries: ComputerEntry[] = devices.map((device, index) => {
 		const result = lists[index];

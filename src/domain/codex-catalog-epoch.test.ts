@@ -24,7 +24,9 @@ describe("Codex catalog saved-copy key", () => {
 		expect(codexCatalogStorageKey("u2")).not.toBe(before);
 	});
 
-	it("re-checks a saved copy after 48 hours as a safety net", () => {
-		expect(CODEX_CATALOG_REFRESH_AFTER_MS).toBe(48 * 3600_000);
+	it("re-checks a saved copy after an hour, so a plan's new model appears by itself", () => {
+		// A plan's new model shows within the hour with nothing to click (the
+		// server shares one read per 15 minutes, so this costs ChatGPT little).
+		expect(CODEX_CATALOG_REFRESH_AFTER_MS).toBe(3600_000);
 	});
 });
