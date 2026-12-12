@@ -17,7 +17,8 @@ afterEach(() => {
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
-const ask = (raw: unknown) => {
+/** The store's answer, read by each test as the shape that op returns. */
+const ask = (raw: unknown): unknown => {
 	const request = parseChatsRequest(raw);
 	if (!request) throw new Error("refused");
 	return answerChatsRequest(store, request);
