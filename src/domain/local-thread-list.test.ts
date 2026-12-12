@@ -51,7 +51,7 @@ describe("the local thread list", () => {
 		);
 		// Dated by the session's own last activity, not by when it was brought in.
 		expect(a?.chat.updatedAt).toBe(new Date(5000).toISOString());
-		expect(a?.chat.turnStatus).toBeUndefined();
+		expect(a?.chat.turnStatus).toBe("completed");
 	});
 
 	it("an imported chat and one made here look the same: a chat on this computer", () => {
@@ -131,5 +131,24 @@ describe("folder names and the history note", () => {
 		expect(historyNote("pending")).toMatchObject({ kind: "loading" });
 		expect(historyNote("missing")?.label).toContain("moved or deleted");
 		expect(historyNote(undefined)).toBeNull();
+	});
+
+	it("carries the chat's turn, so a chat working here stays Working when another chat is open", () => {
+		const [running] = localThreadRows([
+			entry("a", "/work/app", { state: "running" }),
+		]);
+		expect(running?.chat.turnStatus).toBe("running");
+		const [failed] = localThreadRows([
+			entry("a", "/work/app", { state: "failed" }),
+		]);
+		expect(failed?.chat.turnStatus).toBe("failed");
+		const [idle] = localThreadRows([
+			entry("a", "/work/app", { state: "idle" }),
+		]);
+		expect(idle?.chat.turnStatus).toBe("completed");
+		const [stopped] = localThreadRows([
+			entry("a", "/work/app", { state: "interrupted" }),
+		]);
+		expect(stopped?.chat.turnStatus).toBe("completed");
 	});
 });
