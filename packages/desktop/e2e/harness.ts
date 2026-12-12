@@ -564,13 +564,13 @@ export class Desktop {
 		const opened = y2
 			? `location.pathname.endsWith(${JSON.stringify(y2)})`
 			: `location.pathname.includes('/thread/')`;
-		let clicks = 0;
-		for (; clicks < 6; clicks++) {
-			await this.c.eval(`(${row})?.click()`, false);
-			if (await waitFor(this.c, opened, 4000)) break;
-		}
-		console.log(`[e2e] openSuperAgent: ${clicks + 1} click(s)`);
-		await must(this.c, opened, "the Super agent to open", 1000);
+		// One click, as a person expects: a row that needs a second click is a bug.
+		const before = await this.superAgentRows();
+		await this.c.eval(`(${row})?.click()`, false);
+		if (!(await waitFor(this.c, opened, 10_000)))
+			throw new Error(
+				`One click on the Super agent row did not open it (from ${await this.path()}; rows before the click: ${JSON.stringify(before)}; Super agent ${y2 ?? "unknown"})`,
+			);
 		await waitFor(this.c, COMPOSER, 20_000);
 		await delay(1500);
 		return this.path();
