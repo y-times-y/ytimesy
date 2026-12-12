@@ -4,7 +4,7 @@
  *
  *   node --import tsx scripts/test-session.ts mint
  *   node --import tsx scripts/test-session.ts shot --path / --out /tmp/a.png \
- *       [--step "fill:Message=hi"] [--step "click:Send"] [--step "clickaria:Options for Work"] [--step "wait:20000"]
+ *       [--step "fill:Message=hi"] [--step "click:Send"] [--step "clickaria:Options for Work"] [--step "upload:/tmp/shot.png"] [--step "wait:20000"]
  *   node --import tsx scripts/test-session.ts reset
  *
  * It takes no user id or email: the server fixes the target to the one
@@ -180,6 +180,9 @@ async function shot(
 			} else if (kind === "press") await page.keyboard.press(rest);
 			else if (kind === "eval")
 				console.error(JSON.stringify(await page.evaluate(rest)));
+			else if (kind === "upload")
+				// A file chosen on the composer's file input: "upload:/tmp/shot.png".
+				await page.locator('input[type="file"]').first().setInputFiles(rest);
 			else if (kind === "scroll") await page.mouse.wheel(0, Number(rest));
 			else if (kind === "wait") await page.waitForTimeout(Number(rest));
 			else throw new Error(`Unknown step ${kind}`);
