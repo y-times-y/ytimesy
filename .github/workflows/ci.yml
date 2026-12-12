@@ -48,7 +48,6 @@ jobs:
   types:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -57,7 +56,10 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm typecheck
+      # Report only: the errors show in the log and as annotations, the job stays green.
+      - name: Types (report only)
+        continue-on-error: true
+        run: pnpm typecheck
   check:
     needs: tests
     runs-on: ubuntu-latest
