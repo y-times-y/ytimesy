@@ -19,7 +19,7 @@
 
 [**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
-**ytimesy is an AI software engineer.** Use it in the cloud from any browser, or in the desktop app for Mac to run chats on your own computer with your own Claude Code, ChatGPT or API key. Move a chat between the two when you like.
+**ytimesy is an AI software engineer.** Use it in the cloud from any browser, or in the desktop app for Mac to run chats on your own computer with your own Claude Code, ChatGPT subscription or API key. Move a chat between the two when you like.
 
 <img src="docs/images/hero.png" alt="The ytimesy app: the Super agent above the Threads list grouped into Needs you, Working and Recently finished, the Super agent's chat, and an Overview of what needs you" width="900">
 
