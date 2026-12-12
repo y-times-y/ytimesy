@@ -64,7 +64,10 @@ export function computerListQuery(
 		// A computer that is off (or does not allow reads) shows nothing, not its last list.
 		initialData: (): ComputerListAnswer | undefined =>
 			options.enabled ? readComputerList(deviceId)?.list : undefined,
-		initialDataUpdatedAt: () => readComputerList(deviceId)?.savedAt,
+		// Stale from the moment it was saved: a reload reads the computer at once
+		// (dated by its save, a list kept seconds before counted as fresh, and a
+		// chat running there showed the saved state for up to a refresh).
+		initialDataUpdatedAt: 0,
 		enabled: options.enabled,
 		retry: false,
 		staleTime: options.staleTime ?? 10_000,

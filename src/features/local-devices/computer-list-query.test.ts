@@ -49,6 +49,19 @@ describe("a computer's list as the page reads it", () => {
 		stop();
 	});
 
+	it("reads the computer again at once after a reload, however recently the kept list was saved (a chat running there shows Working, not the saved state)", async () => {
+		saveComputerList(DEVICE, saved, Date.now() - 1_000);
+		const list = vi.fn(async () => fresh);
+		const observer = new QueryObserver(
+			new QueryClient(),
+			computerListQuery(DEVICE, { enabled: true, list }),
+		);
+		const stop = observer.subscribe(() => undefined);
+		expect(observer.getCurrentResult().data).toEqual(saved);
+		await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+		stop();
+	});
+
 	it("reads every page of a long list (303 chats), and says it goes on past five pages", async () => {
 		const rows = (from: number, count: number) =>
 			Array.from({ length: count }, (_, k) => ({
