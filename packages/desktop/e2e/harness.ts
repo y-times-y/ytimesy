@@ -1,0 +1,1013 @@
+/**
+ * The desktop app's end-to-end journeys: one harness for every journey
+ * (docs/releases.md, "Every reported bug gets a journey").
+ *
+ * The real app from these sources (the hidden development Electron, so no
+ * window, dock icon or focus on a working machine) runs against the local
+ * stack (global-setup.ts) with a throwaway profile, HOME, folders and a
+ * scripted model of its own. It is driven through its page over the Chrome
+ * DevTools protocol, the way a person uses it: the sidebar, the composer, the
+ * model picker. Where the page offers no control a person would use instead
+ * (starting the bulk import), the call is the one the page's own button makes.
+ *
+ * No real model is ever called: the app's model base URL is the scripted
+ * model on loopback, and the only key it holds is a fake one.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+	Cdp,
+	copyProfile,
+	type Launched,
+	launch,
+	pageTarget,
+} from "../../../scripts/ademark/lib";
+import {
+	type Decision,
+	requestFacts,
+	startScriptedModel,
+} from "../../../scripts/ademark/scripted-model";
+import {
+	claude21Records,
+	claudeFile,
+	setMtime,
+	writeJsonl,
+} from "../../../src/local-sessions/test-fixtures";
+
+export const REPO = resolve(import.meta.dirname, "../../..");
+export const APP_DIR = join(REPO, "packages/desktop");
+export const ELECTRON =
+	process.platform === "darwin"
+		? join(
+				APP_DIR,
+				"node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
+			)
+		: join(APP_DIR, "node_modules/electron/dist/electron");
+
+/** Ports of this suite (a developer's own app uses 9333, 3000 and 3100: never those). */
+export const E2E_WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 8917);
+export const E2E_CDP_BASE = Number(process.env.E2E_CDP_PORT ?? 19561);
+for (const port of [E2E_WEB_PORT, E2E_WEB_PORT + 100, E2E_CDP_BASE])
+	if ([9333, 3000, 3100].includes(port))
+		throw new Error(
+			`Port ${port} belongs to a developer's running app: pick another.`,
+		);
+
+/** What the global setup hands every journey. */
+export type E2eContext = {
+	root: string;
+	origin: string;
+	/** The signed-in person: a repository project and two threads in the cloud. */
+	cookie: string;
+	databaseUrl: string;
+	/** The paired profile of the app; every journey starts from a copy. */
+	baseProfile: string;
+	cdpPort: number;
+};
+
+const COMPOSER = `document.querySelector('textarea[placeholder^="What would you like"], textarea[placeholder^="Follow up"], textarea[placeholder^="Message"], textarea')`;
+const ROLLOUTS = {
+	YTIMESY_LOCAL_DEVICES: "*",
+	YTIMESY_LOCAL_FIRST: "*",
+	YTIMESY_LOCAL_ONLY: "*",
+};
+/** A fake key: the app's anthropic models are answered by the scripted model. */
+const FAKE_KEY = "sk-ant-e2e-scripted-key";
+
+async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
+	const end = Date.now() + timeoutMs;
+	for (;;) {
+		try {
+			if (await c.eval<boolean>(`Boolean(${expression})`, false)) return true;
+		} catch {
+			// navigating
+		}
+		if (Date.now() > end) return false;
+		await delay(100);
+	}
+}
+async function must(
+	c: Cdp,
+	expression: string,
+	what: string,
+	timeoutMs = 30_000,
+) {
+	if (!(await waitFor(c, expression, timeoutMs)))
+		throw new Error(
+			`Timed out after ${timeoutMs / 1000} s waiting for ${what}`,
+		);
+}
+async function press(
+	c: Cdp,
+	o: { key: string; code: string; vk: number; modifiers?: number },
+) {
+	for (const type of ["rawKeyDown", "keyUp"])
+		await c.send("Input.dispatchKeyEvent", {
+			type,
+			key: o.key,
+			code: o.code,
+			windowsVirtualKeyCode: o.vk,
+			modifiers: o.modifiers ?? 0,
+		});
+}
+const pressEscape = (c: Cdp) =>
+	press(c, { key: "Escape", code: "Escape", vk: 27 });
+
+/** A debugging port of this suite's range that nothing listens on. */
+async function freeCdpPort(base: number) {
+	for (let port = base; port < base + 200; port++) {
+		const free = await new Promise<boolean>((done) => {
+			const probe = createServer();
+			probe.once("error", () => done(false));
+			probe.listen(port, "127.0.0.1", () => probe.close(() => done(true)));
+		});
+		if (free) return port;
+	}
+	throw new Error(`No free debugging port in ${base}-${base + 199}`);
+}
+async function launchApp(
+	context: E2eContext,
+	input: {
+		profile: string;
+		home: string;
+		modelUrl?: string;
+		env?: Record<string, string>;
+	},
+) {
+	const port = await freeCdpPort(context.cdpPort);
+	return launch({
+		app: ELECTRON,
+		appDir: APP_DIR,
+		profile: input.profile,
+		origin: context.origin,
+		port,
+		home: input.home,
+		...(input.modelUrl ? { modelUrl: input.modelUrl } : {}),
+		extraEnv: {
+			...ROLLOUTS,
+			YTIMESY_DEV_HIDE_WINDOW: "1",
+			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			...input.env,
+		},
+	});
+}
+async function attach(context: E2eContext, app: Launched) {
+	const target = await pageTarget(app.port, 90_000, (url) =>
+		url.startsWith(context.origin),
+	);
+	const c = await Cdp.connect(target.webSocketDebuggerUrl);
+	await c.send("Runtime.enable");
+	return c;
+}
+async function storeOpen(c: Cdp) {
+	for (let i = 0; i < 120; i++) {
+		const open = await c
+			.eval<boolean>(
+				"window.ytimesyDesktop.chats.list().then(r => r.available)",
+			)
+			.catch(() => false);
+		if (open) return;
+		await delay(500);
+	}
+	throw new Error("The app's chat store never opened");
+}
+
+/** Signs a fresh profile in, pairs this computer and saves the fake model key; the app is closed again. */
+export async function pairBaseProfile(
+	context: E2eContext,
+	profile: string,
+	cookie: string,
+) {
+	const home = join(context.root, "base-home");
+	mkdirSync(home, { recursive: true });
+	const app = await launchApp(context, { profile, home });
+	try {
+		const c = await attach(context, app);
+		await c.send("Network.enable");
+		await c.send("Network.setCookie", {
+			name: "better-auth.session_token",
+			value: cookie,
+			url: context.origin,
+			httpOnly: true,
+			expires: Math.floor(Date.now() / 1000) + 7 * 86400,
+		});
+		await c.send("Page.navigate", { url: context.origin });
+		// The app pairs this computer by itself (an older flow asked for "Continue" first).
+		for (let i = 0; ; i++) {
+			const status = await c
+				.eval<{ paired: boolean }>("window.ytimesyDesktop.local.status()")
+				.catch(() => ({ paired: false }));
+			if (status.paired) break;
+			if (i > 180)
+				throw new Error("The app never paired itself with the stack");
+			await c
+				.eval(
+					`[...document.querySelectorAll('button')].find(e => e.textContent.trim() === 'Continue')?.click()`,
+					false,
+				)
+				.catch(() => undefined);
+			await delay(500);
+		}
+		await c.eval(
+			`window.ytimesyDesktop.local.setModelKey('anthropic', '${FAKE_KEY}')`,
+		);
+		await delay(1000);
+		c.close();
+	} finally {
+		await app.quit();
+	}
+}
+
+// ---- the scripted model -------------------------------------------------------------------------
+
+export type ModelRequest = {
+	/** The model the app asked for (the route's model id). */
+	model: string | null;
+	lastUser: string;
+	sawToolResult: boolean;
+	lastToolResult: string;
+};
+
+/**
+ * The model every journey's app talks to: "Echo: <last user text>" unless a
+ * journey scripts a request, holds a turn open, or answers a tool call.
+ */
+export class ScriptedModel {
+	readonly requests: ModelRequest[] = [];
+	/** Every message the journey typed (the reply to one is "Echo: <message>"). */
+	readonly sent = new Set<string>();
+	script?: (request: ModelRequest & { toolsSince: number }) => Decision;
+	private holds = new Map<
+		string,
+		{ release: () => void; promise: Promise<void> }
+	>();
+	private server?: Awaited<ReturnType<typeof startScriptedModel>>;
+
+	async start() {
+		this.server = await startScriptedModel({
+			decide: (info) => {
+				const body = info.body ?? "";
+				let model: string | null = null;
+				try {
+					model = (JSON.parse(body) as { model?: string }).model ?? null;
+				} catch {
+					// not JSON
+				}
+				const facts = requestFacts(body);
+				const request: ModelRequest = {
+					model,
+					lastUser: info.text,
+					sawToolResult: info.sawToolResult,
+					lastToolResult: facts.lastToolResult,
+				};
+				this.requests.push(request);
+				// The app puts the project's instructions before the person's words:
+				// the reply names the message the journey sent.
+				const said =
+					[...this.sent]
+						.filter((message) => info.text.includes(message))
+						.sort((a, b) => b.length - a.length)[0] ?? info.text.slice(-80);
+				const echo = `Echo: ${said}`;
+				for (const [needle, hold] of this.holds)
+					if (info.text.includes(needle) && !info.sawToolResult)
+						return { text: echo, until: hold.promise };
+				return (
+					this.script?.({ ...request, toolsSince: facts.toolsSince }) ?? {
+						text: echo,
+					}
+				);
+			},
+		});
+		return this.server.url;
+	}
+	/** Every turn whose message holds `needle` keeps running until the returned function is called. */
+	hold(needle: string) {
+		let release: () => void = () => undefined;
+		const promise = new Promise<void>((done) => {
+			release = done;
+		});
+		this.holds.set(needle, { release, promise });
+		return () => {
+			this.holds.delete(needle);
+			release();
+		};
+	}
+	/** The requests that carried this message (a turn's own request, not a title or other side call). */
+	requestsFor(message: string) {
+		return this.requests.filter((request) =>
+			request.lastUser.includes(message),
+		);
+	}
+	async stop() {
+		for (const hold of this.holds.values()) hold.release();
+		await this.server?.stop();
+	}
+}
+
+// ---- the app ------------------------------------------------------------------------------------
+
+export type DesktopOptions = {
+	/**
+	 * Coding-agent sessions (one agent's JSONL session format, synthetic content) the
+	 * app finds on this computer and can import: each in one of the journey's
+	 * repositories, opening with `firstMessage`.
+	 */
+	sessions?: { id: string; repo: string; firstMessage: string }[];
+	/**
+	 * Git repositories made in this journey's folder before the app starts. The
+	 * first is the folder the "Open a folder" dialog answers with (the dialog
+	 * is answered by a development hook read when the app starts).
+	 */
+	repos?: string[];
+};
+export type Project = {
+	id: string;
+	name: string;
+	y2ChatId?: string;
+	folder?: string;
+};
+export type SuperAgentRow = {
+	chatId: string | null;
+	projectId: string | null;
+	text: string;
+	pending: boolean;
+};
+
+/** One run of the app for one journey: its own profile, HOME, folders and model. */
+export class Desktop {
+	readonly model = new ScriptedModel();
+	readonly dir: string;
+	readonly home: string;
+	readonly profile: string;
+	private readonly sessionsHome: string;
+	private app?: Launched;
+	private cdp?: Cdp;
+	private modelUrl = "";
+	/** The journey's repositories by name. */
+	readonly repos: Record<string, string> = {};
+	readonly pageErrors: string[] = [];
+
+	private constructor(
+		readonly context: E2eContext,
+		readonly name: string,
+		private options: DesktopOptions,
+	) {
+		this.dir = join(context.root, "journeys", name);
+		rmSync(this.dir, { recursive: true, force: true });
+		this.home = join(this.dir, "home");
+		this.profile = join(this.dir, "profile");
+		mkdirSync(this.home, { recursive: true });
+		writeFileSync(join(this.home, ".gitconfig"), "");
+		copyProfile(context.baseProfile, this.profile);
+		for (const name of options.repos ?? [])
+			this.repos[name] = this.makeRepo(name);
+		this.sessionsHome = join(this.dir, "sessions-home");
+		mkdirSync(this.sessionsHome, { recursive: true });
+		for (const session of options.sessions ?? []) {
+			const cwd = this.repos[session.repo];
+			if (!cwd)
+				throw new Error(
+					`No repository ${session.repo} for session ${session.id}`,
+				);
+			const records = JSON.parse(
+				JSON.stringify(claude21Records(cwd))
+					.replaceAll("fix the parser please", session.firstMessage)
+					.replaceAll("Parser fix", session.firstMessage),
+			) as { sessionId?: string }[];
+			for (const record of records)
+				if (record.sessionId) record.sessionId = session.id;
+			const file = writeJsonl(
+				claudeFile(this.sessionsHome, cwd, session.id),
+				records,
+			);
+			setMtime(file, Date.now() - 3_600_000);
+		}
+	}
+
+	/** Starts the app on a copy of the paired profile and waits until a person could use it. */
+	static async open(
+		context: E2eContext,
+		name: string,
+		options: DesktopOptions = {},
+	) {
+		const desktop = new Desktop(context, name, options);
+		desktop.modelUrl = await desktop.model.start();
+		await desktop.launch();
+		return desktop;
+	}
+
+	get c() {
+		if (!this.cdp) throw new Error("The app is not running");
+		return this.cdp;
+	}
+
+	private async launch() {
+		this.app = await launchApp(this.context, {
+			profile: this.profile,
+			home: this.home,
+			modelUrl: this.modelUrl,
+			env: {
+				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
+				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
+				// The "Open a folder" dialog is answered with the first repository
+				// (development hook; an installed app has no such hook).
+				...(this.options.repos?.[0]
+					? {
+							YTIMESY_DEV_ADD_FOLDER: this.repos[
+								this.options.repos[0]
+							] as string,
+						}
+					: {}),
+			},
+		});
+		this.cdp = await attach(this.context, this.app);
+		this.cdp.on("Runtime.exceptionThrown", (p) =>
+			this.pageErrors.push(
+				String(
+					p.exceptionDetails?.exception?.description ??
+						p.exceptionDetails?.text ??
+						"",
+				).slice(0, 300),
+			),
+		);
+		await this.ready();
+	}
+
+	/** The page is loaded, its composer shows and the chat store is open. */
+	async ready() {
+		await must(this.c, COMPOSER, "the composer", 90_000);
+		await storeOpen(this.c);
+		await delay(1500);
+	}
+
+	/** A git repository in this journey's folder, as a person's project. */
+	private makeRepo(name: string) {
+		const dir = join(this.dir, "code", name);
+		mkdirSync(dir, { recursive: true });
+		const git = (...args: string[]) =>
+			execFileSync("git", args, {
+				cwd: dir,
+				env: {
+					...process.env,
+					HOME: this.home,
+					GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
+					GIT_AUTHOR_NAME: "E2E",
+					GIT_AUTHOR_EMAIL: "e2e@example.com",
+					GIT_COMMITTER_NAME: "E2E",
+					GIT_COMMITTER_EMAIL: "e2e@example.com",
+				},
+				stdio: "ignore",
+			});
+		git("init", "--quiet", "-b", "main");
+		writeFileSync(join(dir, "README.md"), `# ${name}\n`);
+		git("add", ".");
+		git("commit", "--quiet", "-m", "first");
+		return dir;
+	}
+
+	// ---- sidebar ----
+
+	async openSidebar() {
+		await this.c.eval(
+			`(() => { if (document.documentElement.dataset.sidebar !== 'open') document.querySelector('.left-sidebar-toggle')?.click(); })()`,
+			false,
+		);
+		await waitFor(
+			this.c,
+			`document.querySelector('.sidebar-section-add')`,
+			10_000,
+		);
+	}
+
+	/** The Threads list as a person sees it: each group's chat ids, in order. */
+	async sidebarGroups() {
+		await this.openSidebar();
+		return this.c.eval<Record<string, string[]>>(
+			`Object.fromEntries([...document.querySelectorAll('.sidebar-thread-group[data-group-name]')].map(g => [g.getAttribute('data-group-name'), [...g.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].map(r => r.getAttribute('data-chat-id'))]))`,
+			false,
+		);
+	}
+	/** The group a chat is listed under ("working", "done", "needs-you", ...), or null. */
+	async groupOf(chatId: string) {
+		const groups = await this.sidebarGroups();
+		for (const [group, ids] of Object.entries(groups))
+			if (ids.includes(chatId)) return group;
+		return null;
+	}
+
+	/** The id of the thread the sidebar lists with this title. */
+	async threadByTitle(title: string) {
+		await this.openSidebar();
+		const id = await this.c.eval<string | null>(
+			`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.trim() === ${JSON.stringify(title)})?.getAttribute('data-chat-id') ?? null`,
+			false,
+		);
+		if (!id) throw new Error(`No thread "${title}" in the sidebar`);
+		return id;
+	}
+
+	/** The Super agent rows of the sidebar. */
+	async superAgentRows() {
+		await this.openSidebar();
+		return this.c.eval<SuperAgentRow[]>(
+			`[...document.querySelectorAll('.sidebar-y2-row')].map(r => ({ chatId: r.getAttribute('data-chat-id'), projectId: r.getAttribute('data-project-id'), text: r.textContent.trim().slice(0, 120), pending: r.getAttribute('data-pending') === 'true' }))`,
+			false,
+		);
+	}
+
+	/** Opens a chat from its sidebar row, as a person clicks it. */
+	async openThread(chatId: string) {
+		await this.openSidebar();
+		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
+		await must(this.c, row, `the sidebar row of ${chatId}`, 20_000);
+		await this.c.eval(
+			`(${row}).scrollIntoView({ block: 'center' }); (${row}).click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`location.pathname.endsWith(${JSON.stringify(chatId)})`,
+			`chat ${chatId} to open`,
+			20_000,
+		);
+		await waitFor(this.c, COMPOSER, 20_000);
+		// The chat's view lands and its effects settle.
+		await delay(2000);
+	}
+
+	/** Opens the Super agent of a project from its sidebar row. */
+	async openSuperAgent(projectId: string) {
+		await this.openSidebar();
+		const row = `document.querySelector('.sidebar-y2-row[data-project-id="${projectId}"] button.sidebar-chat')`;
+		await must(this.c, row, "the Super agent row", 20_000);
+		await this.c.eval(`(${row}).click()`, false);
+		await must(
+			this.c,
+			`location.pathname.includes('/thread/')`,
+			"the Super agent to open",
+			20_000,
+		);
+		await waitFor(this.c, COMPOSER, 20_000);
+		await delay(1500);
+		return this.path();
+	}
+
+	// ---- projects and chats ----
+
+	/** "Open a folder" from the new chat's project picker; the dialog answers with the first repository. */
+	async addProjectFromFolder() {
+		const folder = this.options.repos?.[0];
+		if (!folder) throw new Error("This journey has no repository to open");
+		const before = await this.projects();
+		// The sidebar's "New project", then "Open a folder on this computer".
+		await this.openSidebar();
+		await this.c.eval(
+			`document.querySelector('.sidebar-new-project')?.click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`document.querySelector('.open-folder')?.getClientRects().length`,
+			`"Open a folder"`,
+			20_000,
+		);
+		await this.c.eval(`document.querySelector('.open-folder')?.click()`, false);
+		for (let i = 0; i < 60; i++) {
+			const now = await this.projects();
+			const added = now.find((p) => !before.some((b) => b.id === p.id));
+			if (added) return added;
+			await delay(500);
+		}
+		throw new Error(`No project was made for ${folder}`);
+	}
+
+	/** This computer's projects, as the app's store lists them. */
+	projects() {
+		return this.c
+			.eval<{ projects: Project[] }>("window.ytimesyDesktop.chats.projects()")
+			.then((r) => r.projects ?? []);
+	}
+
+	/** The app's own list of chats (id, title, state, project). */
+	chats() {
+		return this.c.eval<
+			{
+				id: string;
+				title: string | null;
+				state: string;
+				projectId?: string;
+				role?: string;
+				folder?: string | null;
+			}[]
+		>(
+			`window.ytimesyDesktop.chats.list().then(l => (l.chats || []).map(x => ({ id: x.id, title: x.title ?? null, state: x.state, projectId: x.projectId, role: x.role, folder: x.folder ?? null })))`,
+		);
+	}
+
+	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
+	async startChat(
+		text: string,
+		options: { model?: number; folder?: string } = {},
+	) {
+		await this.openSidebar();
+		const before = await this.path();
+		await this.c.eval(
+			`document.querySelector('.sidebar-section-add')?.click()`,
+			false,
+		);
+		await must(this.c, COMPOSER, "the new chat's composer", 20_000);
+		await delay(600);
+		await this.onThisComputer();
+		await this.inFolder(options.folder ?? this.options.repos?.[0]);
+		const model = await this.pickModel(options.model ?? 0);
+		await this.send(text);
+		await must(
+			this.c,
+			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
+			"the new chat to open",
+			30_000,
+		);
+		return { chatId: (await this.path()).split("/thread/")[1] ?? "", model };
+	}
+
+	/**
+	 * A new chat in a folder added from the composer's folder picker ("Add
+	 * project folder…", answered with the first repository), then a first message.
+	 */
+	async startChatInAddedFolder(text: string, options: { model?: number } = {}) {
+		const name = this.options.repos?.[0];
+		if (!name) throw new Error("This journey has no repository to add");
+		await this.openSidebar();
+		const before = await this.path();
+		await this.c.eval(
+			`document.querySelector('.sidebar-section-add')?.click()`,
+			false,
+		);
+		await must(this.c, COMPOSER, "the new chat's composer", 20_000);
+		await delay(600);
+		await this.onThisComputer();
+		const chip = `document.querySelector('[data-kind=local-folder] [aria-label="Project folder"]')`;
+		await must(this.c, chip, "the composer's folder picker", 15_000);
+		if (
+			!(await this.c.eval<string>(`${chip}.textContent`, false)).includes(name)
+		) {
+			await this.c.eval(`${chip}.click()`, false);
+			const add = `[...document.querySelectorAll('[role=option]')].find(e => e.textContent.includes('Add project folder'))`;
+			await must(this.c, add, `"Add project folder…"`, 10_000);
+			await this.c.eval(`${add}.click()`, false);
+			await must(
+				this.c,
+				`${chip}?.textContent.includes(${JSON.stringify(name)})`,
+				`the folder ${name} chosen`,
+				15_000,
+			);
+		}
+		const model = await this.pickModel(options.model ?? 0);
+		await this.send(text);
+		await must(
+			this.c,
+			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
+			"the new chat to open",
+			30_000,
+		);
+		return { chatId: (await this.path()).split("/thread/")[1] ?? "", model };
+	}
+
+	/** The new chat's project folder: chosen in the composer's folder picker when it shows another. */
+	private async inFolder(name: string | undefined) {
+		const chip = `document.querySelector('[data-kind=local-folder] [aria-label="Project folder"]')`;
+		if (!name || !(await waitFor(this.c, chip, 5000))) return;
+		if (
+			(await this.c.eval<string>(`${chip}.textContent`, false)).includes(name)
+		)
+			return;
+		await this.c.eval(`${chip}.click()`, false);
+		const option = `[...document.querySelectorAll('[role=option]')].find(e => e.textContent.trim() === ${JSON.stringify(name)})`;
+		await must(this.c, option, `the folder ${name} in the picker`, 10_000);
+		await this.c.eval(`${option}.click()`, false);
+		await delay(400);
+	}
+
+	private async onThisComputer() {
+		const place = await this.c.eval<string>(
+			`document.querySelector('[data-kind=where-it-runs] button')?.textContent ?? ''`,
+			false,
+		);
+		if (!place || place.includes("This computer")) return;
+		await this.c.eval(
+			`document.querySelector('[data-kind=where-it-runs] button')?.click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`[...document.querySelectorAll('[role=option]')].some(e => e.textContent.includes('This computer'))`,
+			`the "This computer" choice`,
+			10_000,
+		);
+		await this.c.eval(
+			`[...document.querySelectorAll('[role=option]')].find(e => e.textContent.includes('This computer'))?.click()`,
+			false,
+		);
+		await delay(400);
+	}
+
+	/** The models the picker offers for the fake key (not a plan login): their labels. */
+	async modelChoices() {
+		await this.openModelPicker();
+		const labels = await this.c.eval<string[]>(
+			`${KEY_MODELS}.map(e => e.title.split(' · ')[0].trim())`,
+			false,
+		);
+		await pressEscape(this.c);
+		await delay(300);
+		return labels;
+	}
+	private async openModelPicker() {
+		await must(
+			this.c,
+			`document.querySelector('#session-harness-select')`,
+			"the model picker",
+			20_000,
+		);
+		await this.c.eval(
+			`document.querySelector('#session-harness-select').click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`${KEY_MODELS}.length`,
+			"the key's models in the picker",
+			15_000,
+		);
+	}
+	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
+	async pickModel(index: number) {
+		await this.openModelPicker();
+		const label = await this.c.eval<string>(
+			`(() => { const o = ${KEY_MODELS}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+			false,
+		);
+		if (!label)
+			throw new Error(`The model picker has no model ${index} for the key`);
+		await delay(300);
+		await pressEscape(this.c);
+		await delay(400);
+		return label;
+	}
+	/** The model the composer shows for the open chat. */
+	composerModel() {
+		return this.c.eval<string>(
+			`(document.querySelector('#session-harness-select')?.textContent || '').trim()`,
+			false,
+		);
+	}
+
+	/** Types a message into the composer and presses Enter. */
+	async send(text: string) {
+		this.model.sent.add(text);
+		for (let attempt = 0; attempt < 8; attempt++) {
+			try {
+				await must(this.c, COMPOSER, "the composer", 15_000);
+				await this.c.eval(`${COMPOSER}.focus()`, false);
+				if ((await this.c.eval<string>(`${COMPOSER}.value`, false)) !== text) {
+					await this.c.eval(`${COMPOSER}.select()`, false);
+					await this.c.send("Input.insertText", { text });
+					await delay(250);
+					if ((await this.c.eval<string>(`${COMPOSER}.value`, false)) !== text)
+						continue;
+				}
+				await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+				if (
+					await waitFor(
+						this.c,
+						`document.body.innerText.includes(${JSON.stringify(text)})`,
+						4000,
+					)
+				)
+					return;
+			} catch {
+				await delay(400);
+			}
+		}
+		throw new Error(`Could not send "${text}"`);
+	}
+
+	/** Waits until the open chat shows the scripted reply to `text` and the store says the turn ended. */
+	async waitForReply(chatId: string, text: string, timeoutMs = 60_000) {
+		await must(
+			this.c,
+			`[...document.querySelectorAll('[data-role=assistant]')].some(e => e.innerText.includes(${JSON.stringify(`Echo: ${text}`)}))`,
+			`the reply to "${text}"`,
+			timeoutMs,
+		);
+		await this.waitForState(chatId, "idle", timeoutMs);
+	}
+	/** Waits until the store lists the chat in this state ("idle", "running", ...). */
+	async waitForState(chatId: string, state: string, timeoutMs = 60_000) {
+		const end = Date.now() + timeoutMs;
+		for (;;) {
+			const found = (await this.chats().catch(() => [])).find(
+				(chat) => chat.id === chatId,
+			);
+			if (found?.state === state) return;
+			if (Date.now() > end)
+				throw new Error(
+					`Chat ${chatId} never reached "${state}" (last: ${found?.state ?? "not listed"})`,
+				);
+			await delay(300);
+		}
+	}
+
+	/** The open chat's messages as the page shows them. */
+	history() {
+		return this.c.eval<{ role: string; text: string }[]>(
+			`[...document.querySelectorAll('[data-role=user], [data-role=assistant]')].map(e => ({ role: e.getAttribute('data-role'), text: e.innerText.trim().slice(0, 200) }))`,
+			false,
+		);
+	}
+
+	path() {
+		return this.c.eval<string>("location.pathname", false);
+	}
+
+	// ---- the bulk import of coding-agent sessions ----
+
+	/** Starts the import the way Settings' button does, and waits until every session is in. */
+	async importSessions(count: number) {
+		await this.c.eval(
+			"window.ytimesyDesktop.local.agentSessions.importStart()",
+		);
+		const end = Date.now() + 120_000;
+		for (;;) {
+			const status = await this.c.eval<{
+				phase: string;
+				imported: number;
+				loading: number;
+			}>("window.ytimesyDesktop.local.agentSessions.importStatus()");
+			if (
+				status.phase !== "running" &&
+				status.imported >= count &&
+				status.loading === 0
+			)
+				return status;
+			if (Date.now() > end)
+				throw new Error(`The import did not finish: ${JSON.stringify(status)}`);
+			await delay(500);
+		}
+	}
+
+	// ---- problems ----
+
+	/** The app's error screens, if one shows: the route's, the chat's, or the whole app's. */
+	errorScreen() {
+		return this.c.eval<string | null>(
+			`(() => { const e = document.querySelector('[data-route-error], [data-chat-recover]'); if (e) return e.innerText.trim().slice(0, 200); return document.body.innerText.includes('Something went wrong') ? 'Something went wrong' : null; })()`,
+			false,
+		);
+	}
+	/** Problems the page reported to the app (render errors, blank chats), from the app's local log. */
+	rendererReports() {
+		try {
+			const events = JSON.parse(
+				readFileSync(join(this.profile, "diagnostics-log.json"), "utf8"),
+			) as {
+				surface: string;
+				type: string;
+				errorClass?: string;
+				frames?: unknown;
+			}[];
+			return events.filter((event) => event.surface === "desktop-renderer");
+		} catch {
+			return [];
+		}
+	}
+
+	// ---- reload, restart, close ----
+
+	async reload() {
+		await this.c.send("Page.reload");
+		await delay(1500);
+		await this.ready();
+	}
+
+	/** Quits the app normally and starts it again on the same profile. */
+	async restart() {
+		this.cdp?.close();
+		this.cdp = undefined;
+		await this.app?.quit();
+		await this.launch();
+	}
+
+	/** A screenshot and the page's text for a failed journey (E2E_ARTIFACTS, uploaded by CI). */
+	async keepEvidence(label: string) {
+		const dir = process.env.E2E_ARTIFACTS;
+		if (!dir || !this.cdp) return;
+		mkdirSync(dir, { recursive: true });
+		const base = join(dir, `${this.name}-${label}`.replace(/[^\w.-]+/g, "_"));
+		try {
+			const { data } = await Promise.race([
+				this.c.send<{ data: string }>("Page.captureScreenshot", {
+					format: "png",
+				}),
+				delay(8000).then(() => {
+					throw new Error("screenshot timed out");
+				}),
+			]);
+			writeFileSync(`${base}.png`, Buffer.from(data, "base64"));
+		} catch {
+			// no picture; the text below still helps
+		}
+		const text = await this.c
+			.eval<string>(
+				"location.pathname + '\\n\\n' + document.body.innerText.slice(0, 8000)",
+				false,
+			)
+			.catch(() => "");
+		writeFileSync(
+			`${base}.txt`,
+			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(this.model.requests, null, 1).slice(0, 20000)}\n`,
+		);
+	}
+
+	async close() {
+		this.cdp?.close();
+		this.app?.kill();
+		await this.model.stop();
+		await delay(300);
+		if (process.env.E2E_KEEP !== "1")
+			rmSync(this.dir, { recursive: true, force: true });
+	}
+}
+
+/** The model picker's choices of the fake key (a key's section, never a plan login's). */
+const KEY_MODELS = `[...document.querySelectorAll('[data-local-source="anthropic"] [data-model-option]')]`;
+
+/**
+ * Runs one journey on a fresh app and always closes it. On a failure the
+ * page's picture and text are kept (E2E_ARTIFACTS).
+ */
+export async function journey(
+	context: E2eContext,
+	name: string,
+	body: (app: Desktop) => Promise<void>,
+	options: DesktopOptions = {},
+) {
+	const app = await Desktop.open(context, name, options);
+	try {
+		await body(app);
+	} catch (error) {
+		await app.keepEvidence("failed");
+		throw error;
+	} finally {
+		await app.close();
+	}
+}
+
+/** Thrown by a known bug's own check: the bug is still there. */
+export class KnownBugStillThere extends Error {}
+
+/**
+ * A journey that fails today because of a bug being fixed elsewhere. Use it
+ * with `test.fails`: the bug's check throws KnownBugStillThere (the test is
+ * then an expected failure). Anything else that goes wrong (the harness, an
+ * earlier step) is NOT the expected failure: it is logged and the journey
+ * returns normally, so `test.fails` reports it red. Once the fix lands the
+ * check passes, the journey returns normally, and `test.fails` turns red:
+ * switch it to `test` then.
+ */
+export async function knownBugJourney(
+	context: E2eContext,
+	name: string,
+	bug: string,
+	body: (
+		app: Desktop,
+		bugCheck: (ok: boolean, detail: string) => void,
+	) => Promise<void>,
+	options: DesktopOptions = {},
+) {
+	let reached = false;
+	const bugCheck = (ok: boolean, detail: string) => {
+		reached = true;
+		if (!ok) throw new KnownBugStillThere(`${bug}: ${detail}`);
+	};
+	try {
+		await journey(context, name, (app) => body(app, bugCheck), options);
+	} catch (error) {
+		if (error instanceof KnownBugStillThere) {
+			console.error(
+				`[e2e] ${name}: expected failure, the bug is still there (${error.message})`,
+			);
+			throw error;
+		}
+		console.error(
+			`[e2e] ${name}: this journey broke ${reached ? "after" : "before"} reaching the bug's check, which is NOT the expected failure: ${String(error instanceof Error ? error.stack : error)}`,
+		);
+		return;
+	}
+	console.error(
+		`[e2e] ${name}: the bug's check passed. If the fix has landed, change test.fails to test for this journey.`,
+	);
+}

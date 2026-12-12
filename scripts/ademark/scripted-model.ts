@@ -23,7 +23,12 @@ export type ModelRequest = {
 export type Decision =
 	| { tool: { name: string; input: unknown }; delayMs?: number }
 	| { status: number }
-	| { text: string }
+	| {
+			text: string;
+			delayMs?: number;
+			/** The reply waits for this (a test releases a turn it keeps running). */
+			until?: Promise<unknown>;
+	  }
 	| undefined;
 
 const MODEL = "claude-sonnet-5-5";
@@ -153,7 +158,12 @@ export function requestFacts(body: string): {
 	try {
 		messages = (JSON.parse(body) as { messages?: Item[] }).messages ?? [];
 	} catch {
-		return { toolsSince: 0, totalTools: 0, lastToolResult: "", allUserText: "" };
+		return {
+			toolsSince: 0,
+			totalTools: 0,
+			lastToolResult: "",
+			allUserText: "",
+		};
 	}
 	const plain = (m: Item) =>
 		typeof m.content === "string"
@@ -268,6 +278,8 @@ export async function startScriptedModel(
 					});
 					if (decision && "delayMs" in decision && decision.delayMs)
 						await new Promise((r) => setTimeout(r, decision.delayMs));
+					if (decision && "until" in decision && decision.until)
+						await decision.until;
 					if (decision && "status" in decision) {
 						response.writeHead(decision.status, {
 							"content-type": "application/json",

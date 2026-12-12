@@ -293,10 +293,20 @@ jobs:
         continue-on-error: true
         run: pnpm vitest run src/server/jobs/local-windows.test.ts
 
+  # The user journeys (e2e.yml) on the tagged sources: no draft without them.
+  # They run the hidden development app, not the packaged one: an installed
+  # build ignores the hooks that hide its window and answer its native dialogs
+  # (packages/desktop/src/dev-hooks.ts). The packaged app gets the smoke test.
+  # Named apart from e2e.yml's `e2e` job, which is the pull request check.
+  release-e2e:
+    needs: preflight
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+    uses: ./.github/workflows/e2e.yml
+
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: build
+    needs: [build, release-e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: write

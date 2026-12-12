@@ -298,12 +298,15 @@ export function launch(input: {
 	modelUrl?: string;
 	extraEnv?: Record<string, string>;
 	extraArgs?: string[];
+	/** The executable (default ADEMARK_APP) and, for the unpackaged app, its folder (default ADEMARK_APP_DIR). */
+	app?: string;
+	appDir?: string;
 }): Launched {
 	const spawnedAt = now();
 	const child = spawn(
-		APP,
+		input.app ?? APP,
 		[
-			...APP_DIR_ARGS,
+			...(input.appDir ? [input.appDir] : input.app ? [] : APP_DIR_ARGS),
 			`--app-url=${input.origin}`,
 			`--user-data-dir=${input.profile}`,
 			`--remote-debugging-port=${input.port}`,
