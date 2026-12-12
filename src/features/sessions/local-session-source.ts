@@ -1,3 +1,4 @@
+import { isInternalChildTaskMessage } from "#/domain/child-task-activity";
 import type {
 	LocalChatSendInput,
 	LocalChatsReadBridge,
@@ -206,7 +207,11 @@ export function createLocalSessionSource(options: {
 		const fields = (page.fields ?? {}) as Partial<PublicCodexSession>;
 		const known = describedByServer(page.fields);
 		const shown = queued.filter(
-			(item) => !page.items.some((held) => held.id === item.id),
+			(item) =>
+				!page.items.some((held) => held.id === item.id) &&
+				// ytimesy's own note (a Super agent's wake waiting behind its
+				// answer) is never a message the person sees waiting.
+				!isInternalChildTaskMessage(item.text ?? ""),
 		);
 		return {
 			...fields,
