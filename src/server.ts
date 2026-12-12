@@ -1,11 +1,12 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { captureServerException } from "./server/adapters/analytics";
-import { handleDiagnosticsRequest } from "./server/diagnostics/diagnostics-routes";
-import { registerServerDiagnostics } from "./server/diagnostics/server-report";
-import { webDiagnosticsDeps } from "./server/diagnostics/web-diagnostics";
 import { withWebRequestDevice } from "./server/adapters/caller-device";
 import { registerAuthEmailBinding } from "./server/adapters/email";
 import { registerMemoryRepos } from "./server/adapters/memory-repos";
+import { withRequestMemo } from "./server/adapters/request-memo";
+import { handleDiagnosticsRequest } from "./server/diagnostics/diagnostics-routes";
+import { registerServerDiagnostics } from "./server/diagnostics/server-report";
+import { webDiagnosticsDeps } from "./server/diagnostics/web-diagnostics";
 import { handleLiveProgressSocket } from "./server/sockets/live-progress-socket";
 import { handleLocalLiveRead } from "./server/sockets/local-live-read";
 import { handleUserHubSocket } from "./server/sockets/user-hub-socket";
@@ -18,17 +19,18 @@ import {
 	serveLiveEc2Preview,
 } from "./server/web/ec2-preview";
 import type { WebWorkerEnvironment } from "./server/web/environment";
-import { withRequestMemo } from "./server/adapters/request-memo";
 import { withWebRequestScope } from "./server/web/request-scope";
 import { limitRequestBody } from "./server/web/request-size";
 import { withSecurityHeaders } from "./server/web/security-headers";
 import { serverFnOriginRejection } from "./server/web/server-fn-origin";
+import { routeWithoutBindings } from "./server/web/unbound-routes";
 
 type WorkerContext = { waitUntil(work: Promise<unknown>): void };
 
 /**
- * On Cloudflare every request gets its own database scope; on the local Node dev
- * server (no bindings) requests go straight to the TanStack handler.
+ * On Cloudflare every request gets its own database scope. Without bindings
+ * (the AWS origin, the local Node dev server) the routes that need none
+ * answer first (unbound-routes.ts), then the TanStack handler.
  */
 /**
  * Server errors go to PostHog error tracking: thrown errors, and 5xx
@@ -94,7 +96,9 @@ export default createServerEntry({
 		if (analytics) return analytics;
 		if (!env?.HYPERDRIVE || !context)
 			return withSecurityHeaders(
-				await monitored(request, () => renderPage(request)),
+				await monitored(request, () =>
+					routeWithoutBindings(request, renderPage),
+				),
 				request,
 			);
 		registerAuthEmailBinding(env.EMAIL);
