@@ -7,8 +7,6 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
-## [Unreleased]
-
 ## [0.2.0-beta.5] - 2026-12-11
 
 ### Added
