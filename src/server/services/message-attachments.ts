@@ -77,7 +77,11 @@ export function sessionAttachments(items: readonly SessionItem[]) {
 	);
 }
 
-/** Write any attachment the machine lacks; a rebuilt VM gets every file back. */
+/**
+ * Write any attachment the machine lacks; a rebuilt VM gets every file back.
+ * The directory is 711: nobody else lists it, but a read-only helper (its own
+ * Linux user) opens a file by the path the lead passes on (the id is random).
+ */
 export async function materializeMessageAttachments(
 	machines: WorkspaceMachines,
 	vm: WorkspaceId,
@@ -88,7 +92,7 @@ export async function materializeMessageAttachments(
 	if (!attachments.length) return;
 	const listed = await machines.exec(
 		vm,
-		`mkdir -p ${quote(AGENT_ATTACHMENT_DIRECTORY)} && chmod 700 ${quote(AGENT_ATTACHMENT_DIRECTORY)} && for f in ${attachments.map((attachment) => quote(attachmentPath(attachment))).join(" ")}; do [ -f "$f" ] && printf '%s\\n' "$f"; done; true`,
+		`mkdir -p ${quote(AGENT_ATTACHMENT_DIRECTORY)} && chmod 711 ${quote(AGENT_ATTACHMENT_DIRECTORY)} && for f in ${attachments.map((attachment) => quote(attachmentPath(attachment))).join(" ")}; do [ -f "$f" ] && printf '%s\\n' "$f"; done; true`,
 		15_000,
 	);
 	if (listed.exitCode)

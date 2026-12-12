@@ -62,6 +62,7 @@ import { noteCrewWaiting } from "../adapters/y-squared-crew-client";
 import { hasManagedCodexAuth } from "../auth/codex-managed-auth";
 import { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import { ensureConversationCodePoint } from "../services/conversation-recovery";
+import { materializeMessageAttachments } from "../services/message-attachments";
 import { recordCloudProjectReport } from "../services/project-knowledge";
 import {
 	loadAgentProjectSecrets,
@@ -174,6 +175,7 @@ export const localTurnPorts: TurnPorts = {
 	saveVisibleProjectSecret: lazy(() => saveVisibleProjectSecret),
 	setSecretDescription: lazy(() => setSecretDescription),
 	writeAgentProjectSecrets: lazy(() => writeAgentProjectSecrets),
+	materializeMessageAttachments: lazy(() => materializeMessageAttachments),
 	startQueuedUserTurn: lazy(() => startQueuedUserTurn),
 	commitSessionTurn: lazy(() => commitSessionTurn),
 	ensureConversationCodePoint: lazy(() => ensureConversationCodePoint),

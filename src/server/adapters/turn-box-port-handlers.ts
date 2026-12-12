@@ -1,5 +1,6 @@
 import { movableChatBranch } from "#/domain/chat-branch";
 import { WorkspaceId } from "#/domain/ids";
+import { safeAttachmentName } from "#/domain/message-attachment";
 import { sessionReceivesProjectSecrets } from "#/domain/project-secret";
 import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { localSubagentModels } from "#/domain/subagent-model-choice";
@@ -9,6 +10,7 @@ import { subscriptionRefusalOf } from "#/domain/turn-box-subscription";
 import { hasManagedCodexAuth } from "../auth/codex-managed-auth";
 import { ensureConversationCodePoint } from "../services/conversation-recovery";
 import { managedGitAuthorForUser } from "../services/managed-git-author";
+import { materializeMessageAttachments } from "../services/message-attachments";
 import { recordCloudProjectReport } from "../services/project-knowledge";
 import {
 	loadAgentProjectSecrets,
@@ -453,6 +455,21 @@ async function handle(
 			const { owner, machines, vm } = await ownVm(turn, deps);
 			const secrets = await loadAgentProjectSecrets(user, owner.projectId);
 			await writeAgentProjectSecrets(machines, vm, secrets);
+			return null;
+		}
+		case "writeAttachmentsToVm": {
+			// A name is one path segment, as stored; anything else is not ours.
+			for (const attachment of call.args.attachments)
+				if (safeAttachmentName(attachment.name) !== attachment.name)
+					throw new TurnBoxPortForbidden(call.op);
+			const { machines, vm } = await ownVm(turn, deps);
+			await materializeMessageAttachments(
+				machines,
+				vm,
+				user,
+				session,
+				call.args.attachments,
+			);
 			return null;
 		}
 		case "commitTurn": {

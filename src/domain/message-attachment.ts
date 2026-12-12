@@ -77,6 +77,50 @@ export function attachmentKindLabel(name: string, mediaType: string) {
 		: "File";
 }
 
+const DEFAULT_IMAGE_TOOL = "view_image";
+const imageToolSentence = (tool: string) =>
+	`\nLook at each attached image with ${tool} (pass the absolute path) before acting on it.`;
+
+/**
+ * The attachment notes in a conversation, naming the tool that shows the
+ * model an image on its surface: the note is written when the message is
+ * sent and names view_image, which a lean surface (Claude Code's `read`,
+ * for one) does not offer. Deterministic, so the same history always yields
+ * the same prompt.
+ */
+export function withAttachmentImageTool<
+	Message extends { role: string; content: unknown },
+>(messages: readonly Message[], tool: string): Message[] {
+	if (tool === DEFAULT_IMAGE_TOOL) return [...messages];
+	const from = imageToolSentence(DEFAULT_IMAGE_TOOL);
+	const to = imageToolSentence(tool);
+	const renamed = (text: string) =>
+		text.includes(from) ? text.split(from).join(to) : text;
+	return messages.map((message) => {
+		if (message.role !== "user") return message;
+		if (typeof message.content === "string") {
+			const content = renamed(message.content);
+			return content === message.content ? message : { ...message, content };
+		}
+		if (!Array.isArray(message.content)) return message;
+		let changed = false;
+		const content = message.content.map((part: unknown) => {
+			if (
+				!part ||
+				typeof part !== "object" ||
+				(part as { type?: unknown }).type !== "text" ||
+				typeof (part as { text?: unknown }).text !== "string"
+			)
+				return part;
+			const text = renamed((part as { text: string }).text);
+			if (text === (part as { text: string }).text) return part;
+			changed = true;
+			return { ...part, text };
+		});
+		return changed ? { ...message, content } : message;
+	});
+}
+
 /** What the model reads: where each attached file is and how to inspect it. */
 export function withAttachmentNote(
 	text: string,
@@ -92,7 +136,7 @@ export function withAttachmentNote(
 		isViewableImage(attachment.mediaType),
 	);
 	const pasted = attachments.some(isPastedText);
-	return `${text}\n\nThe user attached ${attachments.length === 1 ? "a file" : "files"}, saved on your machine:\n${lines.join("\n")}${images ? "\nLook at each attached image with view_image (pass the absolute path) before acting on it." : ""}${pasted ? "\nEach pasted text file holds text the user pasted into this message. Read it in full before acting on it." : ""}`;
+	return `${text}\n\nThe user attached ${attachments.length === 1 ? "a file" : "files"}, saved on your machine:\n${lines.join("\n")}${images ? imageToolSentence(DEFAULT_IMAGE_TOOL) : ""}${pasted ? "\nEach pasted text file holds text the user pasted into this message. Read it in full before acting on it." : ""}`;
 }
 
 /** Base64 file bytes as the browser sends them, before storage. */

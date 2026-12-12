@@ -5,6 +5,8 @@
  *   node --import tsx scripts/test-session.ts mint
  *   node --import tsx scripts/test-session.ts shot --path / --out /tmp/a.png \
  *       [--step "fill:Message=hi"] [--step "click:Send"] [--step "clickaria:Options for Work"] [--step "wait:20000"]
+ *       [--step "attach:/tmp/screenshot.png"] (the composer's file input, as a picked file)
+ *       [--step "type:ls -la"] (keys into the focused element, such as the workspace terminal)
  *   node --import tsx scripts/test-session.ts reset
  *
  * It takes no user id or email: the server fixes the target to the one
@@ -178,9 +180,13 @@ async function shot(
 					.first()
 					.fill(rest.slice(at + 1));
 			} else if (kind === "press") await page.keyboard.press(rest);
+			// Typed key by key into whatever has focus (a terminal, for one).
+			else if (kind === "type") await page.keyboard.type(rest);
 			else if (kind === "eval")
 				console.error(JSON.stringify(await page.evaluate(rest)));
 			else if (kind === "scroll") await page.mouse.wheel(0, Number(rest));
+			else if (kind === "attach")
+				await page.locator('input[type="file"]').first().setInputFiles(rest);
 			else if (kind === "wait") await page.waitForTimeout(Number(rest));
 			else throw new Error(`Unknown step ${kind}`);
 		}

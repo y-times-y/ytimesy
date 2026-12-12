@@ -2,6 +2,10 @@ import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { type ServerAnalyticsEvent, serverAnalyticsEvents } from "./analytics";
 import { deviceCapabilitiesSchema } from "./local-capabilities";
+import {
+	MESSAGE_ATTACHMENT_LIMITS,
+	messageAttachment,
+} from "./message-attachment";
 import type { TurnFailoverColumn } from "./model-failover";
 import type { SessionItem } from "./session-item";
 
@@ -745,6 +749,19 @@ export const boxPortArgs = {
 	 * no argument.
 	 */
 	writeSecretsToVm: z.object({}),
+	/**
+	 * The edge writes the chat's attached files onto its VM with its own
+	 * machines: a box holds no storage credential, so it cannot download
+	 * them. The files are read from the turn's own user and chat, never from
+	 * ids the box could point elsewhere (the sealed envelope binds both).
+	 */
+	writeAttachmentsToVm: z.object({
+		attachments: z
+			.array(messageAttachment)
+			.min(1)
+			// Every message's files: a long chat can hold many.
+			.max(MESSAGE_ATTACHMENT_LIMITS.files * 64),
+	}),
 	/**
 	 * The edge commits the turn's changes in the chat's checkout (the same
 	 * `commitSessionTurn` the Durable Object calls). Answers null (nothing to

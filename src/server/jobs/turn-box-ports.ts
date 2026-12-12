@@ -516,6 +516,20 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		writeAgentProjectSecrets: async () => {
 			await call("writeSecretsToVm", {});
 		},
+		// The edge downloads the files (a box holds no storage credential)
+		// and writes them onto the chat's VM; only their metadata passes here.
+		materializeMessageAttachments: async (
+			_machines,
+			_vm,
+			userId,
+			sessionId,
+			attachments,
+		) => {
+			ownUser(userId);
+			ownSession(sessionId);
+			if (!attachments.length) return;
+			await call("writeAttachmentsToVm", { attachments: [...attachments] });
+		},
 		saveAccountWideSecret: unavailable("saveAccountWideSecret"),
 		saveVisibleProjectSecret: unavailable("saveVisibleProjectSecret"),
 		setSecretDescription: unavailable("setSecretDescription"),

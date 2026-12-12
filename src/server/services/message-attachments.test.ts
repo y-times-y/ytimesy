@@ -1,9 +1,12 @@
 import { execFile } from "node:child_process";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm, stat, writeFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { WorkspaceId } from "#/domain/ids";
-import { attachmentPath } from "#/domain/message-attachment";
+import {
+	AGENT_ATTACHMENT_DIRECTORY,
+	attachmentPath,
+} from "#/domain/message-attachment";
 
 const stored = new Map<string, string>();
 vi.mock("../adapters/checkpoints/storage", () => ({
@@ -114,6 +117,8 @@ describe("message attachments on the machine", () => {
 			attachment,
 		]);
 		expect(await readFile(path)).toEqual(bytes);
+		// A read-only helper (another Linux user) opens it by path; no one lists it.
+		expect((await stat(AGENT_ATTACHMENT_DIRECTORY)).mode & 0o777).toBe(0o711);
 		stored.delete(attachment.id);
 		// Present files are not downloaded again.
 		await materializeMessageAttachments(host, vm, "user", "session", [

@@ -107,12 +107,19 @@ async function scenario(input: {
 	commit?: { notice?: string; publish: boolean } | null;
 	/** A real local shell as the VM: commands run with bash in this directory (its repo/). */
 	shell?: string;
+	/** Files the person attached to the turn's message. */
+	attachments?: readonly unknown[];
 }) {
 	const edge = await fakeEdge();
 	edge.row.messages = [{ role: "user", content: "add a file" }];
 	edge.row.items_from = "m1";
 	edge.row.items = [
-		{ kind: "userMessage", id: "m1", text: "add a file" } as never,
+		{
+			kind: "userMessage",
+			id: "m1",
+			text: "add a file",
+			...(input.attachments ? { attachments: input.attachments } : {}),
+		} as never,
 	];
 	edge.row.connection_id = "c1";
 	edge.row.model_id = "m1";
@@ -177,6 +184,7 @@ async function scenario(input: {
 		mcpListing: { catalog: [], purposes: {}, unavailable: [] },
 	};
 	const ports = edge.state.ports as Record<string, unknown>;
+	const portArgs: { op: string; args: unknown }[] = [];
 	for (const op of [
 		...Object.keys(defaults),
 		"projectYMode",
@@ -195,9 +203,13 @@ async function scenario(input: {
 		"userHubNote",
 		"crewWaiting",
 		"writeSecretsToVm",
+		"writeAttachmentsToVm",
 		"ensureCodePoint",
 	])
-		ports[op] = async () => defaults[op] ?? null;
+		ports[op] = async (args: unknown) => {
+			portArgs.push({ op, args });
+			return defaults[op] ?? null;
+		};
 
 	const vmWorld = {
 		ensures: 0,
@@ -337,6 +349,7 @@ async function scenario(input: {
 		reads,
 		modelCalls: () => modelCalls,
 		owner,
+		portArgs,
 	};
 }
 
@@ -388,6 +401,38 @@ describe("a coding turn on a box, claim to finalize", () => {
 		expect(s.finalizes).toHaveLength(1);
 		expect((s.finalizes[0] as { publish?: boolean }).publish).toBe(true);
 		expect(s.vmWorld.commands.length).toBeGreaterThan(1);
+	});
+});
+
+describe("attached files on a box", () => {
+	// 2026-12-12: a box holds no storage credential, so the box's own
+	// download failed after creating the directory, and the warning stayed in
+	// the box's log: the thread never got the screenshot.
+	it("asks the edge to write them onto the chat's VM, never downloading on the box", async () => {
+		const attachment = {
+			id: "55555555-5555-4555-8555-555555555555",
+			name: "screenshot.png",
+			mediaType: "image/png",
+			size: 4,
+		};
+		const s = await scenario({
+			model: [{ text: "Looked at it." }],
+			attachments: [attachment],
+		});
+		const warn = vi.spyOn(console, "warn");
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+		expect(
+			s.portArgs.filter(({ op }) => op === "writeAttachmentsToVm"),
+		).toEqual([
+			{ op: "writeAttachmentsToVm", args: { attachments: [attachment] } },
+		]);
+		expect(
+			warn.mock.calls.filter(([message]) =>
+				String(message).includes("Attached files could not be restored"),
+			),
+		).toEqual([]);
+		expect(s.reads).toEqual([]);
 	});
 });
 

@@ -2,7 +2,6 @@ import {
 	DEVICE_CONTENT_PORTS,
 	deviceContentPortAnswer,
 } from "#/domain/device-content-ports";
-import { progressWake } from "./turn-box-progress-wake";
 import { permittedLoadModelOrigin } from "#/domain/load-model-origin";
 import { isXaiDirectEndpoint } from "#/domain/model-connection";
 import { turnFailover } from "#/domain/model-failover";
@@ -53,6 +52,7 @@ import {
 	afterDeviceTurnSettled,
 } from "./turn-box-edge-work";
 import { turnBoxPort } from "./turn-box-port-handlers";
+import { progressWake } from "./turn-box-progress-wake";
 import {
 	registerTurnRunnerBox,
 	turnRunnerBoxActive,
@@ -99,6 +99,7 @@ export function boxWriteTurn(
 export const DEVICE_LOCAL_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"otherRunningTurnOnMachine",
 	"writeSecretsToVm",
+	"writeAttachmentsToVm",
 	"commitTurn",
 	"ensureCodePoint",
 ]);
