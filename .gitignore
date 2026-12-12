@@ -36,3 +36,5 @@ dist/
 
 # Local driver scripts for development runs
 scripts/.tmp-*
+
+client-version-watch.json
