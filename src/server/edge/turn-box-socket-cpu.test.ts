@@ -131,7 +131,11 @@ describe("the grant a box presents on every frame", () => {
 			string,
 			string,
 		];
-		const forged = `${prefix}.${body}.${signature.slice(0, -2)}AA`;
+		// Change a character in the middle: the last base64 characters carry
+		// padding bits, so replacing them sometimes left the bytes unchanged.
+		const middle = Math.floor(signature.length / 2);
+		const swapped = signature[middle] === "A" ? "B" : "A";
+		const forged = `${prefix}.${body}.${signature.slice(0, middle)}${swapped}${signature.slice(middle + 1)}`;
 		expect(await verifyTurnBoxGrant(keys.publicKey, forged, 2_000)).toBe(null);
 	});
 });
