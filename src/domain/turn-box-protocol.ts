@@ -572,6 +572,7 @@ export const Y_SQUARED_PORT_DEPS = [
 	"logDecisions",
 	"superAgents",
 	"claimThread",
+	"messageAgent",
 ] as const;
 export type YSquaredPortDep = (typeof Y_SQUARED_PORT_DEPS)[number];
 
@@ -863,6 +864,12 @@ export const boxPortArgs = {
 		id: portText,
 		text: z.string().min(1).max(8_000),
 		mode: z.enum(["queue", "steer"]),
+		/** Absent from an older box: a new exchange at hop 1. */
+		exchangeId: z
+			.string()
+			.regex(/^[\w-]{1,64}$/)
+			.optional(),
+		hop: z.number().int().min(1).max(10).optional(),
 	}),
 	/** A helper's step count and its own helpers' token use (guardSubagentStep). */
 	helperStep: z.object({ op: z.enum(["record", "descendantUsage"]) }),
