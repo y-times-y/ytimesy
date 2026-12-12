@@ -297,7 +297,8 @@ jobs:
   # They run the hidden development app, not the packaged one: an installed
   # build ignores the hooks that hide its window and answer its native dialogs
   # (packages/desktop/src/dev-hooks.ts). The packaged app gets the smoke test.
-  e2e:
+  # Named apart from e2e.yml's `e2e` job, which is the pull request check.
+  release-e2e:
     needs: preflight
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     uses: ./.github/workflows/e2e.yml
@@ -305,7 +306,7 @@ jobs:
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [build, e2e]
+    needs: [build, release-e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: write
