@@ -7,6 +7,12 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0-beta.6] - 2026-12-12
+
+### Fixed
+- GPT-6.3 Astra shows in your ChatGPT plan's models on this computer.
+- Screenshots attached to a chat on this computer reach the agent without a refused request behind the scenes.
+
 ## [0.2.0-beta.5] - 2026-12-11
 
 ### Added
