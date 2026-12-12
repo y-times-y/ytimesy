@@ -1158,9 +1158,8 @@ export function WorkspaceHome({
 	} | null>(null);
 	// The composer's send of the latest render: a held first message sends through it once the chat exists.
 	// biome-ignore lint/suspicious/noExplicitAny: the composer's own send keeps the signature its component gives it.
-	const composerSendRef = useRef<
-		((...args: any[]) => Promise<ComposerSendResult>) | null
-	>(null);
+	type ComposerSend = (...args: any[]) => Promise<ComposerSendResult>;
+	const composerSendRef = useRef<ComposerSend | null>(null);
 	const rememberSend = <Send,>(send: Send): Send => {
 		composerSendRef.current = send as unknown as NonNullable<
 			typeof composerSendRef.current
@@ -2594,6 +2593,7 @@ export function WorkspaceHome({
 	// read of the open chat went to the server (empty for such a chat), so it is
 	// read again once the store answers.
 	const localStoreOpen = useLocalFirstActive();
+	// biome-ignore lint/correctness/useExhaustiveDependencies: for the chat the page loaded open, when the store opens.
 	useEffect(() => {
 		if (!openAtLoad || !localStoreOpen) return;
 		let live = true;
@@ -2604,7 +2604,6 @@ export function WorkspaceHome({
 		return () => {
 			live = false;
 		};
-		// biome-ignore lint/correctness/useExhaustiveDependencies: for the chat the page loaded open, when the store opens.
 	}, [localStoreOpen]);
 	useEffect(() => {
 		if (sessionRead.isFetched) setFirstChatRead(true);
