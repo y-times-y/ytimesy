@@ -246,6 +246,38 @@ export class WebPage {
 			.waitFor({ timeout: 15_000 });
 	}
 
+	/**
+	 * Watches the page's main thread from now on (long tasks, across reloads by
+	 * a ping from outside): the returned call says the longest time the page
+	 * did not answer, and the total.
+	 */
+	async watchMainThread() {
+		let longestMs = 0;
+		let totalMs = 0;
+		let running = true;
+		const loop = (async () => {
+			while (running) {
+				const asked = Date.now();
+				await Promise.race([
+					this.page.evaluate(() => 1).catch(() => undefined),
+					delay(60_000),
+				]);
+				const took = Date.now() - asked;
+				// A navigation answers nothing for a moment: only real stalls count.
+				if (took > 200) {
+					totalMs += took;
+					longestMs = Math.max(longestMs, took);
+				}
+				await delay(100);
+			}
+		})();
+		return async () => {
+			running = false;
+			await loop;
+			return { longestMs, totalMs };
+		};
+	}
+
 	/** Whether the page shows this text within `ms`. */
 	async shows(text: string, ms = 60_000) {
 		return (

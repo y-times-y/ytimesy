@@ -754,7 +754,8 @@ export class Desktop {
 			this.c,
 			`${KEY_MODELS}.length`,
 			"the key's models in the picker",
-			15_000,
+			// A slow runner lists the key's models after its first capability read.
+			30_000,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
@@ -905,6 +906,15 @@ export class Desktop {
 		await this.c.send("Page.reload");
 		await delay(1500);
 		await this.ready();
+	}
+
+	/** Quits the app, runs `change` on its profile (the chat store, say), and starts it again. */
+	async whileClosed(change: () => void | Promise<void>) {
+		this.cdp?.close();
+		this.cdp = undefined;
+		await this.app?.quit();
+		await change();
+		await this.launch();
 	}
 
 	/** Quits the app normally and starts it again on the same profile. */

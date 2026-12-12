@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { expect, inject, test } from "vitest";
 import { type Desktop, journey } from "../harness";
+import { seedChats } from "../many-chats";
 import { WebPage } from "../web";
 
 const context = inject("e2e");
@@ -229,4 +230,44 @@ test("from the web, a person starts a new chat in a project of the computer, on 
 		expect(used).toBeTruthy();
 		expect(used).not.toBe(first);
 		expect(web.path()).toBe(`/thread/${made?.id}`);
+	}));
+
+test("a computer with 300 chats in one project: the web lists them, stays responsive, and opens a 300-turn chat", () =>
+	withWeb("web-many-chats", async (app, open) => {
+		const project = await app.addProjectFromFolder();
+		const folder = app.repos["shop-app"] as string;
+		let ids: string[] = [];
+		await app.whileClosed(() => {
+			ids = seedChats({
+				profile: app.profile,
+				projectFolder: folder,
+				count: 303,
+				long: 3,
+			});
+		});
+		const longest = ids.at(-1) as string;
+		const web = await open();
+		const responsive = await web.watchMainThread();
+		const listedAt = Date.now();
+		const row = await web.row(longest, 90_000);
+		expect(row, "the newest chat of 303 is listed").not.toBeNull();
+		const listMs = Date.now() - listedAt;
+		await web.reload();
+		expect(
+			await web.row(longest, 90_000),
+			"listed again on a second load",
+		).not.toBeNull();
+		const openedAt = Date.now();
+		await web.openThread(longest);
+		expect(
+			await web.shows("MANY 302/299", 90_000),
+			"the long chat's last answer",
+		).toBe(true);
+		const openMs = Date.now() - openedAt;
+		const blocked = await responsive();
+		console.log(
+			`[e2e] web-many-chats: listed in ${listMs} ms, opened in ${openMs} ms, longest main-thread block ${blocked.longestMs} ms, blocked ${blocked.totalMs} ms in all (project ${project.id})`,
+		);
+		// A person can still use the page: no single freeze of more than a few seconds.
+		expect(blocked.longestMs).toBeLessThan(5_000);
 	}));
