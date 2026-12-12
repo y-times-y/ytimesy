@@ -4,6 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpToolName } from "../../domain/mcp-tool-call";
+import {
+	type MessageAttachment,
+	withAttachmentNote,
+} from "../../domain/message-attachment";
 import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import { fakeEdge } from "../edge/turn-box-fake-edge";
@@ -111,7 +115,15 @@ async function scenario(input: {
 	attachments?: readonly unknown[];
 }) {
 	const edge = await fakeEdge();
-	edge.row.messages = [{ role: "user", content: "add a file" }];
+	edge.row.messages = [
+		{
+			role: "user",
+			content: withAttachmentNote(
+				"add a file",
+				input.attachments as MessageAttachment[] | undefined,
+			),
+		},
+	];
 	edge.row.items_from = "m1";
 	edge.row.items = [
 		{
@@ -132,8 +144,16 @@ async function scenario(input: {
 		return finalize(turn, body);
 	};
 	let modelCalls = 0;
-	(edge.deps as { upstream: unknown }).upstream = async () => {
+	const modelBodies: string[] = [];
+	(edge.deps as { upstream: unknown }).upstream = async (
+		target: unknown,
+		init?: RequestInit,
+	) => {
 		modelCalls += 1;
+		if (target instanceof Request)
+			modelBodies.push(await target.clone().text());
+		else if (init?.body !== undefined && init.body !== null)
+			modelBodies.push(await new Response(init.body).text());
 		input.onModel?.(modelCalls, edge);
 		const step = input.model[Math.min(modelCalls, input.model.length) - 1];
 		return sse(step as ModelStep);
@@ -348,6 +368,7 @@ async function scenario(input: {
 		vmWorld,
 		reads,
 		modelCalls: () => modelCalls,
+		modelBodies,
 		owner,
 		portArgs,
 	};
@@ -433,6 +454,10 @@ describe("attached files on a box", () => {
 			),
 		).toEqual([]);
 		expect(s.reads).toEqual([]);
+		// The note names the image tool this surface offers (read), not view_image.
+		const sent = s.modelBodies.join("\n");
+		expect(sent).toContain("attached image with read (pass the absolute path)");
+		expect(sent).not.toContain("with view_image");
 	});
 });
 
