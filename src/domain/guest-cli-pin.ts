@@ -19,6 +19,12 @@ export function pinnedCodexInstallCommand(): string {
  * stay off so a turn never changes version under itself.
  */
 export const PINNED_CLAUDE_AGENT_SDK_VERSION = "0.3.321";
+/**
+ * The Claude Code build that SDK bundles (0.3.N bundles 2.1.N). Every Claude
+ * Code model's minimum (cli-model-requirements.ts) must be at most this
+ * (client-version-minimums.test.ts).
+ */
+export const PINNED_CLAUDE_CODE_VERSION = "2.1.321";
 export const CLAUDE_AGENT_SDK_PREFIX = `/opt/ytimesy-claude-agent-sdk/${PINNED_CLAUDE_AGENT_SDK_VERSION}`;
 const SDK_PACKAGES = `${CLAUDE_AGENT_SDK_PREFIX}/node_modules/@anthropic-ai`;
 /** The SDK's entry module, which the runner imports by path. */
