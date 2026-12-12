@@ -1,14 +1,15 @@
 import "./local-devices.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
 	type ChatPlacementRead,
 	type ChatPlaceView,
 	chatPlaceToggleView,
+	chatRunsHere,
 	computerChatPlacement,
-	localOnlyPlacement,
+	hereDeviceOf,
 	type PlaceTarget,
 	realChatFolder,
 } from "#/domain/chat-place-toggle";
@@ -19,10 +20,17 @@ import type { ListedComputer } from "#/domain/local-capabilities";
 import { localChats, localOnlyActive } from "#/domain/local-first-active";
 import { MOVE_ASKED_TOAST } from "#/domain/move-to-cloud";
 import {
+	IMPORT_REREAD_MS,
+	LOCAL_ENTRIES_CHANGED,
+	useLocalChatEntries,
+} from "../sessions/local-titles";
+import {
+	COMPUTER_CHAT_NOTED,
 	computerChatDeviceId,
 	readLocalChatEntries,
 	resolveLocalFolder,
 } from "../sessions/session-source";
+import { trailingThrottle } from "../sessions/trailing-throttle";
 import {
 	chooseChatFolderAgain,
 	ensureChatFolder,
@@ -30,13 +38,61 @@ import {
 import { ChatPlaceToggle } from "./chat-place-toggle";
 import { chatPlacementFn, moveChatToComputerFn } from "./local-devices.fn";
 import { folderLabelFor, folderName } from "./local-folder-chip";
+import { useLocalChats } from "./use-local-chats";
 
 export function chatPlacementKey(sessionId: string | null) {
 	return ["chat-placement", sessionId] as const;
 }
 
-/** Where an open chat runs; read for any existing chat once local chats are on. */
+/**
+ * Where an open chat runs; read for any existing chat once local chats are on.
+ *
+ * A chat only this computer's store holds has no row on the server, whose
+ * answer is then its default (Cloud). The place is read again whenever the
+ * store's list changes under the page (an import's progress, a hide, a rename)
+ * and when the page learns which computer holds a chat; and a Cloud answer
+ * never stands for a chat the sidebar lists as a row on this computer: both
+ * read `chatRunsHere` against the same list.
+ */
 export function useChatPlacement(sessionId: string | null, enabled: boolean) {
+	const queryClient = useQueryClient();
+	const query = useChatPlacementRead(sessionId, enabled);
+	const entries = useLocalChatEntries();
+	const local = useLocalChats();
+	useEffect(() => {
+		if (!sessionId) return;
+		const again = () =>
+			void queryClient.invalidateQueries({
+				queryKey: chatPlacementKey(sessionId),
+			});
+		const noted = (event: Event) => {
+			const detail = (event as CustomEvent<{ chatId?: string }>).detail;
+			if (detail?.chatId === sessionId) again();
+		};
+		window.addEventListener(LOCAL_ENTRIES_CHANGED, again);
+		window.addEventListener(COMPUTER_CHAT_NOTED, noted);
+		// An import reports often: its progress reads the place again at most this often.
+		const progressed = trailingThrottle(again, IMPORT_REREAD_MS);
+		const stopProgress =
+			desktopBridge()?.local?.agentSessions?.onImportProgress?.(progressed);
+		return () => {
+			window.removeEventListener(LOCAL_ENTRIES_CHANGED, again);
+			window.removeEventListener(COMPUTER_CHAT_NOTED, noted);
+			progressed.cancel();
+			stopProgress?.();
+		};
+	}, [sessionId, queryClient]);
+	const held = entries?.find((entry) => entry.id === sessionId);
+	const hereDeviceId = hereDeviceOf(local);
+	const data = useMemo(
+		() =>
+			query.data ? chatRunsHere(query.data, held, hereDeviceId) : query.data,
+		[query.data, held, hereDeviceId],
+	);
+	return data === query.data ? query : { ...query, data };
+}
+
+function useChatPlacementRead(sessionId: string | null, enabled: boolean) {
 	const read = useServerFn(chatPlacementFn);
 	return useQuery({
 		queryKey: chatPlacementKey(sessionId),
@@ -65,10 +121,10 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 						?.local?.status()
 						.catch(() => null),
 				]);
-				return localOnlyPlacement(
+				return chatRunsHere(
 					placement,
 					entries?.find((entry) => entry.id === sessionId),
-					state?.paired ? state.deviceId : null,
+					hereDeviceOf(state),
 				);
 			}
 			return placement;
@@ -236,7 +292,9 @@ export function ChatPlace({
 	}
 	if (!view.show) return null;
 	const computerName =
-		view.active === "device" && chatDeviceId && chatDeviceId !== local?.deviceId
+		view.active === "device" &&
+		chatDeviceId &&
+		chatDeviceId !== hereDeviceOf(local)
 			? devices.find((device) => device.id === chatDeviceId)?.name
 			: undefined;
 	return (

@@ -1,5 +1,6 @@
 import { isOpaqueFolderId } from "./content-home";
 import type { ListedComputer } from "./local-capabilities";
+import { isLocalProjectId } from "./local-chat-reads";
 
 /**
  * The folder a chat on this computer works in. The server holds an opaque id
@@ -65,29 +66,70 @@ export function computerChatPlacement(
 	return { place: "device", deviceId, folder: null, localOnly: true };
 }
 
+/** What this computer's store says of a chat, as far as its place goes. */
+export type HeldChat = {
+	readonly folder?: string | undefined;
+	readonly projectId?: string | undefined;
+	/** A local-only turn ran it: no chat row on the server, whatever project it is noted under. */
+	readonly localOnly?: boolean | undefined;
+	/** The chat moved to the cloud: this computer's copy is a snapshot, the server's row is the place. */
+	readonly movedToCloud?: boolean | undefined;
+};
+
 /**
- * A chat only this computer's store holds (under a folder, with no project)
- * has no row on the server, so its place reads as the default (Cloud). It runs
- * on this computer, in its folder.
+ * Whether this computer's store holds the chat as one that runs here: under a
+ * folder, not moved to the cloud, and the server has no row of it: no project
+ * (an imported session, a chat made here), a project of this computer (the
+ * store lists an imported session under its folder's project in local-only
+ * mode, with no other flag), or run by a local-only turn. The sidebar's
+ * computer rows (local-thread-list.ts, `withLocalChats`) and the composer's
+ * place (`chatRunsHere`) both follow this, so they cannot disagree.
  */
-export function localOnlyPlacement(
-	placement: ChatPlacementRead,
-	entry:
+export function heldRunsHere(
+	entry: HeldChat | undefined,
+): entry is HeldChat & { readonly folder: string } {
+	if (!entry?.folder || entry.movedToCloud) return false;
+	return (
+		!entry.projectId ||
+		isLocalProjectId(entry.projectId) ||
+		entry.localOnly === true
+	);
+}
+
+/**
+ * This computer's id for a chat that runs here: its pairing, or while it is
+ * not paired (yet, or again) the id it was last paired as. Null in a browser
+ * and before the app answers.
+ */
+export function hereDeviceOf(
+	state:
 		| {
-				readonly folder?: string | undefined;
-				readonly projectId?: string | undefined;
-				/** A local-only turn ran it: no chat row on the server, whatever project it is noted under. */
-				readonly localOnly?: boolean | undefined;
-				/** The chat moved to the cloud: this computer's copy is a snapshot, the server's row is the place. */
-				readonly movedToCloud?: boolean | undefined;
+				readonly paired: boolean;
+				readonly deviceId: string | null;
+				readonly lastDeviceId?: string | null | undefined;
 		  }
+		| null
 		| undefined,
+): string | null {
+	if (!state) return null;
+	if (state.paired && state.deviceId) return state.deviceId;
+	return state.deviceId ?? state.lastDeviceId ?? null;
+}
+
+/**
+ * Where a chat runs, given the server's answer and this computer's store. A
+ * chat the store holds as running here (`heldRunsHere`) has no row on the
+ * server, so the server's answer is its default (Cloud): it runs on this
+ * computer, in its folder, paired or not. Every other chat is where the server
+ * says.
+ */
+export function chatRunsHere(
+	placement: ChatPlacementRead,
+	entry: HeldChat | undefined,
 	hereDeviceId: string | null,
 ): ChatPlacementRead {
 	if (placement.place !== "cloud") return placement;
-	if (entry?.movedToCloud) return placement;
-	if (!entry?.folder || !hereDeviceId) return placement;
-	if (entry.projectId && !entry.localOnly) return placement;
+	if (!heldRunsHere(entry)) return placement;
 	return {
 		place: "device",
 		deviceId: hereDeviceId,
