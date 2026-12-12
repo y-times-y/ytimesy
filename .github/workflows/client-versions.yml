@@ -1,0 +1,75 @@
+name: Client versions
+# Every day: are the client versions ytimesy identifies as still new enough
+# for every model the plans list (scripts/client-version-watch.ts)? When the
+# Codex pin hides a listed model, this opens a pull request that moves the pin
+# to the latest stable Codex release and starts CI and the journeys on it.
+# Nothing merges by itself. Models the registry lacks and a Claude Agent SDK
+# behind npm are reported in one issue, for a person.
+on:
+  schedule:
+    - cron: "17 15 * * *" # 07:17 Pacific (standard time)
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+concurrency:
+  group: client-versions
+  cancel-in-progress: false
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check
+        run: node --import tsx scripts/client-version-watch.ts --write
+      - name: Summary
+        run: |
+          node -e '
+            const r = require("./client-version-watch.json");
+            const lines = ["## Client versions", "",
+              `Codex pin ${r.codex.pin}, latest stable ${r.codex.latestStable}` + (r.codex.bumpTo ? `: moved to ${r.codex.bumpTo}` : ""),
+              ...r.codex.hiddenByPin.map((m) => `- hidden by the pin: ${m.slug} (needs ${m.needs})`),
+              ...r.codex.stillHiddenAfterBump.filter(() => r.codex.bumpTo).map((m) => `- still hidden after the move: ${m.slug} (needs ${m.needs})`),
+              ...r.codex.notInRegistry.map((s) => `- listed by the plan, not in the model registry: ${s}`),
+              `Claude Agent SDK pin ${r.claudeAgentSdk.pin}, latest ${r.claudeAgentSdk.latest}` + (r.claudeAgentSdk.behind ? " (behind)" : "")];
+            require("fs").appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+            require("fs").writeFileSync("summary.md", lines.join("\n") + "\n");'
+      - name: Pull request for the Codex pin
+        run: |
+          version=$(node -p 'require("./client-version-watch.json").codex.bumpTo || ""')
+          [ -n "$version" ] || { echo "Codex pin is new enough."; exit 0; }
+          branch="client-versions/codex-$version"
+          if gh pr list --head "$branch" --state open --json number --jq 'length' | grep -q '^[1-9]'; then
+            echo "A pull request for $branch is open."; exit 0
+          fi
+          git config user.name "ytimesy client versions"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git commit -am "Identify as Codex $version: a model the ChatGPT plan lists needs a newer client than the pin"
+          git push origin "$branch"
+          gh pr create --head "$branch" --base main \
+            --title "Codex client $version: a plan model needs a newer client" \
+            --body-file summary.md
+          # A pull request opened with this workflow's token starts no workflows by itself.
+          gh workflow run ci.yml --ref "$branch"
+          gh workflow run e2e.yml --ref "$branch"
+      - name: Issue for what a person decides
+        run: |
+          report=$(node -p 'const r=require("./client-version-watch.json"); (r.codex.notInRegistry.length || r.claudeAgentSdk.behind) ? "yes" : ""')
+          [ -n "$report" ] || exit 0
+          title="Client versions to review"
+          existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then gh issue comment "$existing" --body-file summary.md
+          else gh issue create --title "$title" --body-file summary.md; fi
