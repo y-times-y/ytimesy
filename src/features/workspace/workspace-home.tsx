@@ -1664,6 +1664,20 @@ export function WorkspaceHome({
 	// The chat's place once read stays (the model id the page holds can read blank between refreshes): the panel's Terminal and Files keep to this computer.
 	const computerChat = chatOnComputer || chatPlacement.data?.place === "device";
 	const chatComputers = useComputers(chatOnComputer && inspectorOpen);
+	// A project of one of their computers: a new chat there starts on it, in the project's folder.
+	const projectComputerPlace = selectedProject
+		? computerSidebar.places.get(selectedProject.id)
+		: undefined;
+	const projectComputer = useMemo(
+		() =>
+			projectComputerPlace
+				? {
+						deviceId: projectComputerPlace.deviceId,
+						folder: projectComputerPlace.folderId,
+					}
+				: undefined,
+		[projectComputerPlace],
+	);
 	const sidebarLocalRows = useMemo(
 		() =>
 			computerSidebar.rows.length
@@ -5480,6 +5494,7 @@ export function WorkspaceHome({
 												}}
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
+												projectComputer={projectComputer}
 												mentionThreads={mentionThreads}
 												emptyState={
 													ySquaredOpen

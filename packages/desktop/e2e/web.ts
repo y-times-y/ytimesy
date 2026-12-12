@@ -181,6 +181,71 @@ export class WebPage {
 		return new URL(this.page.url()).pathname;
 	}
 
+	/** "+" in Threads: a new chat in the open project (the one a row opened last). */
+	async newChat() {
+		await this.openSidebar();
+		const before = this.path();
+		await this.page.locator(".sidebar-section-add").first().click();
+		await this.until(
+			async () => this.path(),
+			(path) => path !== before,
+			20_000,
+		);
+		await this.page.locator(COMPOSER).first().waitFor({ timeout: 30_000 });
+		await delay(1000);
+	}
+
+	/** Where the new chat runs, as the composer shows it, and its folder. */
+	async composerPlace() {
+		return this.page.evaluate(() => ({
+			where: (
+				document.querySelector("[data-kind=where-it-runs]")?.textContent ?? ""
+			).trim(),
+			folder: (
+				document.querySelector("[data-kind=local-folder]")?.textContent ?? ""
+			).trim(),
+		}));
+	}
+
+	/** The models the picker offers for the app's key (a key's section, as the app's own picker lists them). */
+	async modelChoices() {
+		await this.openModelPicker();
+		const labels = await this.page.evaluate(() =>
+			[
+				...document.querySelectorAll(
+					'[data-local-source="anthropic"] [data-model-option]',
+				),
+			].map((e) => ((e as HTMLElement).title.split(" · ")[0] ?? "").trim()),
+		);
+		await this.page.keyboard.press("Escape");
+		await delay(300);
+		return labels;
+	}
+
+	/** Picks the n-th model of the app's key in the composer's picker; returns its label. */
+	async pickModel(index: number) {
+		await this.openModelPicker();
+		const option = this.page
+			.locator('[data-local-source="anthropic"] [data-model-option]')
+			.nth(index);
+		const label = ((await option.getAttribute("title")) ?? "")
+			.split(" · ")[0]
+			?.trim();
+		await option.click();
+		await delay(300);
+		await this.page.keyboard.press("Escape").catch(() => undefined);
+		await delay(300);
+		return label ?? "";
+	}
+
+	private async openModelPicker() {
+		await this.page.locator("#session-harness-select").first().click();
+		await this.page
+			.locator('[data-local-source="anthropic"] [data-model-option]')
+			.first()
+			.waitFor({ timeout: 15_000 });
+	}
+
 	/** Whether the page shows this text within `ms`. */
 	async shows(text: string, ms = 60_000) {
 		return (

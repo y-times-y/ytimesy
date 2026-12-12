@@ -915,6 +915,19 @@ export class Desktop {
 		await this.launch();
 	}
 
+	/** A picture of the app's window into `dir` (E2E_SHOTS: side-by-side pictures of a journey). */
+	async shot(label: string, dir = process.env.E2E_SHOTS) {
+		if (!dir || !this.cdp) return null;
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, `${label.replace(/[^\w.-]+/g, "_")}.png`);
+		const { data } = await this.c.send<{ data: string }>(
+			"Page.captureScreenshot",
+			{ format: "png" },
+		);
+		writeFileSync(file, Buffer.from(data, "base64"));
+		return file;
+	}
+
 	/** A screenshot and the page's text for a failed journey (E2E_ARTIFACTS, uploaded by CI). */
 	async keepEvidence(label: string) {
 		const dir = process.env.E2E_ARTIFACTS;

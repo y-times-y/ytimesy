@@ -109,3 +109,23 @@ it("a computer's Super agent opened in a browser opens on that computer's model,
 		null,
 	);
 });
+
+it("a new chat in a project of another computer opens on that computer's model, unless it is closed to new chats from other devices", () => {
+	const there = { here: false, disabled: false, models: [grok, codex] };
+	expect(
+		defaultLocalModel({
+			...base,
+			desktop: false,
+			target: there,
+			computerProject: true,
+		}),
+	).toBe(codex.id);
+	expect(
+		defaultLocalModel({
+			...base,
+			desktop: false,
+			target: { ...there, disabled: true },
+			computerProject: true,
+		}),
+	).toBe(null);
+});

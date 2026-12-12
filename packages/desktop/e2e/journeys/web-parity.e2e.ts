@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 import { expect, inject, test } from "vitest";
 import { type Desktop, journey } from "../harness";
 import { WebPage } from "../web";
@@ -134,6 +135,9 @@ test("the web lists the computer's projects with their Super agents, and each pr
 		)?.chatId;
 		expect(y2ChatId).toBeTruthy();
 		expect(await web.row(y2ChatId as string, 2000)).toBeNull();
+		// The two sidebars side by side, for a person to compare (E2E_SHOTS).
+		await app.shot("sidebar-desktop");
+		await web.shot("sidebar-web", process.env.E2E_SHOTS);
 	}));
 
 test("from the web, a person opens a project's Super agent running on the computer and talks to it: its threads tool lists the project's threads", () =>
@@ -179,4 +183,50 @@ test("from the web, a person opens a project's Super agent running on the comput
 			(p) => p.id === project.id,
 		)?.y2ChatId;
 		expect(web.path()).toBe(`/thread/${y2}`);
+	}));
+
+test("from the web, a person starts a new chat in a project of the computer, on a model of the computer's own list: it runs there and answers live", () =>
+	withWeb("web-new-chat", async (app, open) => {
+		const { project, chatId } = await projectWithChat(
+			app,
+			"Write the release notes",
+		);
+		const first = app.model.requestsFor("Write the release notes")[0]?.model;
+		const appModels = await app.modelChoices();
+		// The person lets their other devices start chats on this computer (Settings there).
+		const db = new pg.Client({ connectionString: context.databaseUrl });
+		await db.connect();
+		await db.query("update local_device set remote_starts = true");
+		await db.end();
+		const web = await open();
+		// They open a chat of the project, then "+": a new chat in that project.
+		await web.openThread(chatId);
+		await web.newChat();
+		const place = await web.until(
+			() => web.composerPlace(),
+			(shown) => shown.folder.includes("shop-app"),
+			30_000,
+		);
+		expect(
+			place.last?.folder,
+			`the new chat starts in the project's folder: ${JSON.stringify(place.last)}`,
+		).toContain("shop-app");
+		expect(await web.modelChoices()).toEqual(appModels);
+		const chosen = await web.pickModel(1);
+		expect(chosen).toBe(appModels[1]);
+		app.model.sent.add("Start the docs site");
+		await web.send("Start the docs site");
+		expect(
+			await web.shows("Echo: Start the docs site"),
+			"the reply, live in the browser",
+		).toBe(true);
+		// It is a chat of the project on the computer, on the model chosen in the browser.
+		const made = (await app.chats()).find((chat) =>
+			(chat.title ?? "").includes("Start the docs site"),
+		);
+		expect(made?.projectId).toBe(project.id);
+		const used = app.model.requestsFor("Start the docs site")[0]?.model;
+		expect(used).toBeTruthy();
+		expect(used).not.toBe(first);
+		expect(web.path()).toBe(`/thread/${made?.id}`);
 	}));
