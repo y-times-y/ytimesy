@@ -83,11 +83,11 @@ export async function addSuperAgent(
 	];
 	const result = await database().query<Row>(
 		`with live as (
-		   select * from agent_session
+		   select workspace_id,harness,listed_model_id,super_agent_rank from agent_session
 		   where user_id=$2 and project_id=$3 and chat_role='y2' and archived_at is null
 		     and execution_place='cloud'
 		 ), primary_row as (
-		   select * from live where super_agent_rank=0 limit 1
+		   select workspace_id,harness,listed_model_id from live where super_agent_rank=0 limit 1
 		 )
 		 insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status,
 		   chat_role,items,super_agent_name,super_agent_role,super_agent_rank)
