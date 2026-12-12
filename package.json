@@ -28,6 +28,7 @@
 		"rehearsal": "node --import tsx scripts/rehearsal/run.ts",
 		"check:bundle": "node --import tsx scripts/check-bundle-size.ts",
 		"check:desktop-perf": "node --import tsx scripts/ademark/perf-check.ts",
+		"e2e:desktop": "vitest run -c packages/desktop/e2e/vitest.config.ts",
 		"check:first-paint": "node --import tsx scripts/first-paint/run.ts"
 	},
 	"dependencies": {

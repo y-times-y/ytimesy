@@ -9,7 +9,7 @@ rules; the workflows below call it first.
 |---|---|---|---|
 | Started by | Actions > Deploy origin (or Production deploy) | tag `desktop-v<version>` | tag `cli-v<version>` |
 | Checked first | commit on main, CI green | the same, plus: version newer than the last published, changelog section written | the same, plus: version equals `package.json`, newer than npm's |
-| Tested | boot check and origin tests | unit tests, the app started from sources and again from the packed app | CLI tests, then the packed tarball installed and run |
+| Tested | boot check and origin tests | unit tests, the user journeys (`e2e`), the app started from sources and again from the packed app | CLI tests, then the packed tarball installed and run |
 | Approval | `production` environment | you publish the draft release, then run Desktop > promote | `npm` environment |
 | Reaches users | servers swap one at a time | when promoted: installed apps update themselves | `npx ytimesy` at once |
 | Undo | the workflow puts the pointer back if the release is rejected; a bad one: deploy the previous commit | Desktop > promote with the previous version | never replaced: publish the next version, `npm deprecate` the bad one |
@@ -25,6 +25,35 @@ add a line to make a pull request pass.
 
 Make the `check` job a required status check on `main` (Settings > Branches)
 so a red pull request cannot be merged.
+
+### User journeys (`e2e`)
+
+`.github/workflows/e2e.yml` runs the desktop app's user journeys
+(`packages/desktop/e2e/journeys`) on every pull request that touches `src/` or
+`packages/desktop/`, on pushes to main, and before a desktop release's draft is
+made. Each journey is a short test of what a person does and sees, in the real
+app built from the commit (hidden), against the local stack with a scripted
+model. Run them locally with `pnpm e2e:desktop` after
+`YTIMESY_TARGET=cloudflare pnpm build` and `(cd packages/desktop && pnpm build)`
+(Docker for the throwaway database; nothing is left behind).
+
+**The rule: every bug a person reports in the app gets a journey that fails
+first, then the fix. A fix is not done until its journey passes in CI.** A
+unit test or a one-off proof script is not enough on its own: it never runs
+again.
+
+- Write the journey before the fix and see it fail for the reported reason.
+- When the fix is in another pull request, mark the journey `test.fails` with
+  `knownBugJourney` (harness.ts), naming the bug and linking the pull request.
+  Only the bug's own check (`bugCheck`) counts as the expected failure; any
+  other error turns the run red. Once the fix lands the journey passes,
+  `test.fails` turns red, and the person who merged the fix switches it to
+  `test` in the same or the next pull request.
+- Never mark a journey `test.fails` for anything but a named, open bug, and
+  never retry a journey to make it pass: a flaky journey is a bug of the
+  journey or of the app.
+
+Make the `e2e` job a required status check on `main` too.
 
 ## Web app
 
@@ -47,7 +76,11 @@ broken for an unrelated reason; say why in the pull request.
    `packages/desktop/CHANGELOG.md`.
 2. After it merges and CI is green: `git tag desktop-v<version>` on main and
    push the tag. The preflight job runs before the signed build and fails
-   fast if anything is missing.
+   fast if anything is missing. The user journeys run on the tagged sources;
+   no draft release is made unless they pass. (They cannot run against the
+   packaged app itself: an installed build ignores the development hooks that
+   hide its window and answer its native recovery-key and folder dialogs. The
+   packaged app gets the smoke test.)
 3. Check the draft release: install it on a Mac, open a chat, read the notes.
    Nobody has it yet at this point.
 4. Publish the release, then Actions > Desktop > promote. Installed apps

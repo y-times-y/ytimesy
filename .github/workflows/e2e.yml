@@ -1,0 +1,99 @@
+# The desktop app's end-to-end journeys (packages/desktop/e2e, docs/releases.md).
+#
+# Real user journeys in the real app built from this commit: the hidden
+# development Electron against the local stack (the production web build in
+# `wrangler dev --local`, a throwaway Postgres, the edge's device API, the
+# DeviceHub) with a scripted model. No secret, no real model call.
+#
+# Runs on every pull request that touches the pages or the app, on pushes to
+# main, and (as a reusable workflow) before a desktop release's draft is made
+# (desktop.yml). A journey for a bug that another pull request is fixing is
+# marked `test.fails` with the bug and the pull request named; it fails loudly
+# once the fix makes it pass, so it gets switched on.
+#
+# Why not the packaged app: an installed build ignores every development hook
+# (packages/desktop/src/dev-hooks.ts), so it shows its window, draws the native
+# recovery-key box when local storage opens and the native folder dialog on
+# "Open a folder", and nobody is there to answer them. The packaged app is
+# covered by desktop.yml's smoke test; the journeys run on the same sources.
+name: E2E
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "packages/desktop/**"
+      - "scripts/ademark/**"
+      - "scripts/rehearsal/**"
+      - "supabase/migrations/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/e2e.yml"
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "packages/desktop/**"
+      - "scripts/ademark/**"
+      - "scripts/rehearsal/**"
+      - "supabase/migrations/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/e2e.yml"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}-${{ github.workflow }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  e2e:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The stack's throwaway database: macOS runners have no Docker, so a
+      # local Postgres on the rehearsal port and user (scripts/rehearsal/db.ts).
+      - name: Postgres
+        run: |
+          brew install postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
+          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Web build (what the stack serves)
+        run: YTIMESY_TARGET=cloudflare pnpm build
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: App build
+        run: pnpm build
+        working-directory: packages/desktop
+      # The journeys make projects from throwaway git repositories.
+      - name: Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      - name: Journeys
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+        run: pnpm e2e:desktop
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore
