@@ -3,6 +3,7 @@ import {
 	chatOwnModelId,
 	composerFallbackModel,
 	composerModelForChat,
+	draftBecomesChat,
 } from "./chat-composer-model";
 
 const OPUS = "local/anthropic/claude-opus-5-5";
@@ -227,5 +228,33 @@ describe("composerFallbackModel: the model for a chat that names none", () => {
 				openedFromAnotherChat: true,
 			}),
 		).toBe(CODEX);
+	});
+});
+
+describe("draftBecomesChat: a new chat's draft takes its real id", () => {
+	const base = {
+		previousChatId: null,
+		chatId: "b",
+		hasDraftChoice: true,
+		draftSent: false,
+		chatEmpty: true,
+		opening: false,
+	};
+	it("the model picked and sent in a new chat's draft is that chat's once it has its id", () => {
+		// Started from the sidebar "+" on a folder project: the pick and the first
+		// send happen while the composer has no chat id; the chat's id comes after.
+		expect(
+			draftBecomesChat({ ...base, draftSent: true, chatEmpty: false }),
+		).toBe(true);
+		expect(draftBecomesChat(base)).toBe(true);
+	});
+	it("opening an existing chat from a draft never gives it the draft's model", () => {
+		expect(draftBecomesChat({ ...base, chatEmpty: false })).toBe(false);
+		expect(draftBecomesChat({ ...base, opening: true })).toBe(false);
+	});
+	it("only a draft becomes a chat: switching between chats, or no choice, binds nothing", () => {
+		expect(draftBecomesChat({ ...base, previousChatId: "a" })).toBe(false);
+		expect(draftBecomesChat({ ...base, chatId: null })).toBe(false);
+		expect(draftBecomesChat({ ...base, hasDraftChoice: false })).toBe(false);
 	});
 });
