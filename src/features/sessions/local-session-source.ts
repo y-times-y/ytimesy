@@ -483,6 +483,9 @@ export function createLocalSessionSource(options: {
 				if (!answer.started)
 					return { declined: `app-declined:${answer.reason ?? "unknown"}` };
 				listed = null;
+				// A new chat exists in the store only now: the note before the send
+				// found nothing to keep the model with.
+				if (input.newChat) await noteChatModel(input.chatId, input.modelId);
 				const page = await bridge.page({ chatId: input.chatId });
 				if (!page.local) return { declined: "started-but-unreadable" };
 				return { view: (await full(input.chatId, page)).view };
