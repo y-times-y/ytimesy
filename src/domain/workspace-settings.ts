@@ -12,6 +12,7 @@ export type SettingsSection =
 	| "project"
 	| "agents"
 	| "plugins"
+	| "mods"
 	| "mcp"
 	| "usage"
 	| "referral"
@@ -50,6 +51,7 @@ export function settingsNavItems(
 		{ id: "project", label: "Project" },
 		{ id: "agents", label: "Agents" },
 		{ id: "plugins", label: "Plugins" },
+		{ id: "mods", label: "Mods" },
 		{ id: "mcp", label: "MCP servers" },
 		{ id: "usage", label: "Usage" },
 		{ id: "referral", label: "Referral" },

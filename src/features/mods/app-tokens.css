@@ -1,0 +1,58 @@
+/*
+ * The public theme tokens (src/domain/ui-regions.ts). Each falls back to the
+ * built-in value, so the app looks the same until a user style or a theme
+ * mod sets one, for example `:root { --app-sidebar-bg: #101820; }`. Linked
+ * after styles.css (src/routes/__root.tsx), so these rules win over it.
+ */
+:root {
+	font-family: var(
+		--app-font,
+		"Inter Variable",
+		"Inter Fallback",
+		ui-sans-serif,
+		sans-serif
+	);
+	color: var(--app-text, #ededed);
+	background: var(--app-bg, #080808);
+	--text-muted: var(--app-text-muted, #939393);
+	--accent-blue: var(--app-accent, #3b82f6);
+	--surface: var(--app-surface, #141414);
+	--list-row-height: var(--app-row-height, 34px);
+	--list-row-gap: var(--app-gap, 10px);
+	--list-row-radius: var(--app-radius, 8px);
+	--list-font-size: var(--app-font-size, 13px);
+	/* Tailwind's own default stack, unchanged until a style sets --app-font-mono. */
+	--font-mono: var(
+		--app-font-mono,
+		ui-monospace,
+		SFMono-Regular,
+		Menlo,
+		Monaco,
+		Consolas,
+		"Liberation Mono",
+		"Courier New",
+		monospace
+	);
+}
+.dark {
+	--border: var(--app-border, oklch(1 0 0 / 10%));
+	--sidebar-border: var(--app-border, oklch(1 0 0 / 10%));
+}
+[data-slot="sidebar"] {
+	background: var(--app-sidebar-bg, #0a0a0a);
+}
+[data-slot="right-panel"] {
+	background: var(--app-panel-bg, #0a0a0a);
+}
+[data-slot="composer"] .session-composer {
+	background: var(--app-composer-bg, #1a1a1a);
+}
+@media (max-width: 600px), (max-width: 900px) and (max-height: 500px) {
+	[data-slot="sidebar"] {
+		background: var(--app-sidebar-bg, #0c0c0c);
+	}
+}
+/* The Mac app's translucent sidebar keeps its look until a style sets the token. */
+html[data-desktop-platform="darwin"] [data-slot="sidebar"] {
+	background: var(--app-sidebar-bg, rgba(10, 10, 10, 0.55));
+}

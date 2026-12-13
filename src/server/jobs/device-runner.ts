@@ -110,6 +110,8 @@ export type DeviceRunnerOptions = {
 	 * app. Everything else keeps the guard; the edge's word counts for nothing.
 	 */
 	readonly allowDefaultPush?: (folder: string) => boolean;
+	/** Folders the app owns and edits live (deviceApiTurnWorkspace's worksInPlace). */
+	readonly worksInPlace?: (folder: string) => boolean;
 	readonly name?: string;
 	readonly platform?: string;
 	readonly version?: string;
@@ -298,6 +300,7 @@ export async function runDeviceTurn(
 		| "allowed"
 		| "resolveFolder"
 		| "allowDefaultPush"
+		| "worksInPlace"
 		| "fetch"
 		| "env"
 		| "memoryDir"
@@ -368,6 +371,7 @@ async function runDeviceTurnOnSession(
 				...(options.allowDefaultPush
 					? { allowDefaultPush: options.allowDefaultPush }
 					: {}),
+				...(options.worksInPlace ? { worksInPlace: options.worksInPlace } : {}),
 				...(options.local?.chatBranch
 					? { chatBranch: options.local.chatBranch }
 					: {}),

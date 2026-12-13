@@ -20,6 +20,7 @@ describe("workspace settings", () => {
 			"project",
 			"agents",
 			"plugins",
+			"mods",
 			"mcp",
 			"usage",
 			"referral",

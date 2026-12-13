@@ -1,0 +1,299 @@
+/**
+ * Helpers for the customization journeys (mods-*.e2e.ts): Settings, Mods as a
+ * person uses it, what the page shows, the problems it reported, and the web
+ * app in a browser signed in as the same person.
+ */
+import { existsSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { type Browser, chromium, type Page } from "playwright-core";
+import type { Desktop, E2eContext } from "./harness";
+
+const CHROME =
+	process.env.E2E_CHROME ??
+	(process.platform === "darwin"
+		? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+		: "/usr/bin/google-chrome");
+
+/** Records every toast's type and text into `window.__e2eToasts`, kept after it fades. */
+export const TOAST_RECORDER = `(() => {
+	if (window.__e2eToasts) return;
+	const seen = (window.__e2eToasts = []);
+	const known = new WeakSet();
+	const record = () => {
+		for (const toast of document.querySelectorAll('[data-sonner-toast]')) {
+			if (known.has(toast)) continue;
+			const text = (toast.textContent || '').trim();
+			if (!text) continue;
+			known.add(toast);
+			seen.push({ type: toast.getAttribute('data-type') || '', text: text.slice(0, 200) });
+		}
+	};
+	new MutationObserver(record).observe(document, { childList: true, subtree: true, characterData: true });
+})()`;
+
+/** A toast that says something went wrong. */
+export const PROBLEM_TOAST =
+	/couldn'?t|could not|can'?t|cannot|failed|went wrong|error|try again|refused|not available/i;
+
+/** React #418 (a hydration text mismatch) during load is known on main; set aside load-time only. */
+const KNOWN_LOAD_ERROR = /Minified React error #418/;
+
+export async function waitUntil(
+	read: () => Promise<boolean>,
+	what: string,
+	timeoutMs = 30_000,
+) {
+	const end = Date.now() + timeoutMs;
+	for (;;) {
+		if (await read().catch(() => false)) return;
+		if (Date.now() > end)
+			throw new Error(
+				`Timed out after ${timeoutMs / 1000} s waiting for ${what}`,
+			);
+		await delay(150);
+	}
+}
+
+/** The page's problems from now on: error toasts and page exceptions (React #418 at load set aside). */
+export async function watchProblems(app: Desktop) {
+	await app.c.send("Page.addScriptToEvaluateOnNewDocument", {
+		source: TOAST_RECORDER,
+	});
+	await app.c.eval(TOAST_RECORDER, false);
+	const start = app.pageErrors.length;
+	return async () => {
+		const toasts = await app.c
+			.eval<{ type: string; text: string }[]>("window.__e2eToasts || []", false)
+			.catch(() => []);
+		return {
+			toasts: toasts
+				.filter(
+					(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
+				)
+				.map((toast) => toast.text),
+			pageErrors: app.pageErrors
+				.slice(start)
+				.filter((error) => !KNOWN_LOAD_ERROR.test(error)),
+		};
+	};
+}
+
+/** The home composer set to this computer and the key's first model, as a person who uses it. */
+export async function useKeyModelHere(app: Desktop) {
+	await app.openSidebar();
+	await app.c.eval(
+		`document.querySelector('.sidebar-section-add')?.click()`,
+		false,
+	);
+	await delay(800);
+	const place = await app.c.eval<string>(
+		`document.querySelector('[data-kind=where-it-runs] button')?.textContent ?? ''`,
+		false,
+	);
+	if (place && !place.includes("This computer")) {
+		await app.c.eval(
+			`document.querySelector('[data-kind=where-it-runs] button')?.click()`,
+			false,
+		);
+		const option = `[...document.querySelectorAll('[role=option]')].find(e => e.textContent.includes('This computer'))`;
+		await waitUntil(
+			() => app.c.eval<boolean>(`Boolean(${option})`, false),
+			'"This computer"',
+		);
+		await app.c.eval(`${option}?.click()`, false);
+		await delay(400);
+	}
+	return app.pickModel(0);
+}
+
+/** Settings, then Mods, as a person clicks them (no reload: the composer keeps its model). */
+export async function openModsSettings(app: Desktop) {
+	await app.c.eval(TOAST_RECORDER, false);
+	const open = await app.c.eval<boolean>(
+		`Boolean(document.querySelector('[data-mods=settings]'))`,
+		false,
+	);
+	if (open) return;
+	await app.openSidebar();
+	await app.c.eval(
+		`document.querySelector('[data-slot=sidebar] button.sidebar-account')?.click()`,
+		false,
+	);
+	await waitUntil(
+		() =>
+			app.c.eval<boolean>(
+				`Boolean(document.querySelector('.settings-nav'))`,
+				false,
+			),
+		"Settings",
+	);
+	await app.c.eval(
+		`[...document.querySelectorAll('.settings-nav button')].find(b => b.textContent.trim() === 'Mods')?.click()`,
+		false,
+	);
+	await waitUntil(
+		() =>
+			app.c.eval<boolean>(
+				`Boolean(document.querySelector('[data-mods=settings]'))`,
+				false,
+			),
+		"Settings, Mods",
+	);
+}
+
+export async function closeSettings(app: Desktop) {
+	await app.c.send("Input.dispatchKeyEvent", {
+		type: "rawKeyDown",
+		key: "Escape",
+		code: "Escape",
+		windowsVirtualKeyCode: 27,
+	});
+	await app.c.send("Input.dispatchKeyEvent", {
+		type: "keyUp",
+		key: "Escape",
+		code: "Escape",
+		windowsVirtualKeyCode: 27,
+	});
+	await delay(400);
+}
+
+/** Types the request in "Describe what you want to change" and presses Customize. */
+export async function askCustomize(app: Desktop, text: string) {
+	app.model.sent.add(text);
+	const box = `document.querySelector('[data-mods=customize] textarea')`;
+	await waitUntil(
+		() => app.c.eval<boolean>(`Boolean(${box})`, false),
+		"the Customize box",
+	);
+	await app.c.eval(`${box}.focus()`, false);
+	await app.c.send("Input.insertText", { text });
+	await waitUntil(
+		() =>
+			app.c.eval<boolean>(`${box}.value === ${JSON.stringify(text)}`, false),
+		"the request typed",
+	);
+	await app.c.eval(
+		`[...document.querySelectorAll('[data-mods=customize] button')].find(b => b.textContent.trim() === 'Customize').click()`,
+		false,
+	);
+}
+
+/** Clicks a button of Settings, Mods by its text (or data-mods name). */
+export async function clickInMods(app: Desktop, label: string) {
+	const found = await app.c.eval<boolean>(
+		`(() => { const b = [...document.querySelectorAll('[data-mods=settings] button')].find(e => e.textContent.trim() === ${JSON.stringify(label)} || e.getAttribute('data-mods') === ${JSON.stringify(label)} || e.getAttribute('aria-label') === ${JSON.stringify(label)}); if (!b) return false; b.click(); return true; })()`,
+		false,
+	);
+	if (!found) throw new Error(`No "${label}" in Settings, Mods`);
+}
+
+export function computed(app: Desktop, selector: string, property: string) {
+	return app.c.eval<string | null>(
+		`(() => { const e = document.querySelector(${JSON.stringify(selector)}); return e ? getComputedStyle(e).getPropertyValue(${JSON.stringify(property)}).trim() : null; })()`,
+		false,
+	);
+}
+
+/** The web app in a headless Chrome, signed in as the journey's person. */
+export class WebTab {
+	readonly pageErrors: string[] = [];
+	private constructor(
+		private readonly browser: Browser,
+		readonly page: Page,
+	) {}
+	static async open(context: E2eContext, path = "/") {
+		if (!existsSync(CHROME))
+			throw new Error(`No Chrome at ${CHROME}: set E2E_CHROME`);
+		const browser = await chromium.launch({
+			executablePath: CHROME,
+			headless: true,
+		});
+		const browserContext = await browser.newContext({
+			viewport: { width: 1440, height: 900 },
+		});
+		await browserContext.addCookies([
+			{
+				name: "better-auth.session_token",
+				value: context.cookie,
+				url: context.origin,
+				httpOnly: true,
+			},
+		]);
+		await browserContext.addInitScript(TOAST_RECORDER);
+		const page = await browserContext.newPage();
+		const tab = new WebTab(browser, page);
+		page.on("pageerror", (error) =>
+			tab.pageErrors.push(String(error).slice(0, 300)),
+		);
+		await page.goto(`${context.origin}${path}`, {
+			waitUntil: "domcontentloaded",
+		});
+		await page
+			.getByRole("button", { name: "Reject all" })
+			.click({ timeout: 4000 })
+			.catch(() => undefined);
+		await page.evaluate(() => {
+			if (document.documentElement.dataset.sidebar !== "open")
+				(
+					document.querySelector(".left-sidebar-toggle") as HTMLElement | null
+				)?.click();
+		});
+		return tab;
+	}
+	computed(selector: string, property: string) {
+		return this.page.evaluate(
+			([s, p]) => {
+				const e = document.querySelector(s as string);
+				return e
+					? getComputedStyle(e)
+							.getPropertyValue(p as string)
+							.trim()
+					: null;
+			},
+			[selector, property],
+		);
+	}
+	async problems() {
+		const toasts = await this.page
+			.evaluate(
+				() =>
+					(
+						window as unknown as {
+							__e2eToasts?: { type: string; text: string }[];
+						}
+					).__e2eToasts ?? [],
+			)
+			.catch(() => []);
+		return {
+			toasts: toasts
+				.filter(
+					(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
+				)
+				.map((toast) => toast.text),
+			pageErrors: this.pageErrors.filter(
+				(error) => !KNOWN_LOAD_ERROR.test(error),
+			),
+		};
+	}
+	async screenshot(path: string) {
+		await this.page.screenshot({ path });
+	}
+	close() {
+		return this.browser.close();
+	}
+}
+
+/** A picture of the app's window for the proof folder (E2E_SHOTS), when set. */
+export async function shot(app: Desktop, name: string) {
+	const dir = process.env.E2E_SHOTS;
+	if (!dir) return;
+	const { mkdirSync, writeFileSync } = await import("node:fs");
+	mkdirSync(dir, { recursive: true });
+	const { data } = await app.c.send<{ data: string }>(
+		"Page.captureScreenshot",
+		{
+			format: "png",
+		},
+	);
+	writeFileSync(`${dir}/${name}.png`, Buffer.from(data, "base64"));
+}

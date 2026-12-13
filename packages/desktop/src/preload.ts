@@ -340,8 +340,27 @@ if (
 		installWhenIdle: () => ipcRenderer.send(CHANNELS.updateInstallWhenIdle),
 		cancelWait: () => ipcRenderer.send(CHANNELS.updateCancelWait),
 	};
+	const mods: NonNullable<DesktopBridge["mods"]> = {
+		read: () => ipcRenderer.invoke(CHANNELS.modsRead),
+		onChanged: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.modsChanged, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.modsChanged, forward);
+			};
+		},
+		prepareCustomize: () => ipcRenderer.invoke(CHANNELS.modsPrepareCustomize),
+		undo: () => ipcRenderer.invoke(CHANNELS.modsUndo),
+		history: (path) => ipcRenderer.invoke(CHANNELS.modsHistory, { path }),
+		restore: (path, hash) =>
+			ipcRenderer.invoke(CHANNELS.modsRestore, { path, hash }),
+		setSafeMode: (on) => ipcRenderer.invoke(CHANNELS.modsSetSafeMode, { on }),
+	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,
+		mods,
 		updates,
 		local,
 		browser,

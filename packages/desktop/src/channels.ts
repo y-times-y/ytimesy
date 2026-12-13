@@ -150,6 +150,15 @@ export const CHANNELS = {
 	terminalEvent: "ytimesy:terminal-event",
 	/** A problem the app page saw (a render error, a blank chat): class, frames and fixed words only (docs/diagnostics.md). */
 	diagnosticsReport: "ytimesy:diagnostics-report",
+	// Customizations (src/domain/mods-bridge.ts).
+	modsRead: "ytimesy:mods-read",
+	/** Pushed to the app's page when the mods folder or safe mode changes. */
+	modsChanged: "ytimesy:mods-changed",
+	modsPrepareCustomize: "ytimesy:mods-prepare-customize",
+	modsUndo: "ytimesy:mods-undo",
+	modsHistory: "ytimesy:mods-history",
+	modsRestore: "ytimesy:mods-restore",
+	modsSetSafeMode: "ytimesy:mods-set-safe-mode",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */
