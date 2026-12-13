@@ -196,6 +196,21 @@ describe("the mod runtime", () => {
 		);
 	});
 
+	it("a loaded frame registered again (another mod was added, its own files did not change) is still loaded", async () => {
+		const { runtime, services, frame, tick } = setup();
+		await runtime.handleMessage(frame, { ytimesyMod: 1, type: "ready" });
+		// The page re-renders with a new mod list: the same frame (same window,
+		// same document, so it never says "ready" again) is registered anew.
+		runtime.register(frame, {
+			folder: "demo",
+			manifest: manifest({}),
+			kind: "logic",
+		});
+		tick(LOAD_TIMEOUT_MS + 1);
+		runtime.checkLoadTimeouts();
+		expect(services.crashed).not.toHaveBeenCalled();
+	});
+
 	it("sends turn events only to mods that list them, and a slot's event only to its mod", () => {
 		const listening = setup({ events: ["turn.finished"] });
 		listening.runtime.emit("turn.finished", { chatId: "c" });
