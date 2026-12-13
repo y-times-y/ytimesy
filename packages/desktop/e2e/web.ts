@@ -324,6 +324,27 @@ export class WebPage {
 		);
 	}
 
+	/**
+	 * Opens a chat of the computer as a person finds it: its thread row, or its
+	 * line under the computer in the Computers section (by its title).
+	 */
+	async openComputerChat(chatId: string, title: string) {
+		await this.openSidebar();
+		const thread = this.page.locator(
+			`li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat`,
+		);
+		const computerLine = this.page
+			.locator(".sidebar-computers button.sidebar-chat")
+			.filter({ hasText: title });
+		await thread.or(computerLine).first().waitFor({ timeout: 60_000 });
+		if (await thread.count()) await thread.first().click();
+		else await computerLine.first().click();
+		await this.page.waitForURL((url) => url.pathname.endsWith(chatId), {
+			timeout: 20_000,
+		});
+		await this.noteChat(chatId);
+	}
+
 	/** Opens a project's Super agent from its sidebar row. */
 	async openSuperAgent(projectId: string) {
 		await this.openSidebar();
@@ -355,15 +376,6 @@ export class WebPage {
 		);
 		await this.page.locator(COMPOSER).first().waitFor({ timeout: 30_000 });
 		await delay(1000);
-	}
-
-	/** The model the composer shows for the open chat. */
-	composerModel() {
-		return this.page.evaluate(() =>
-			(
-				document.querySelector("#session-harness-select")?.textContent ?? ""
-			).trim(),
-		);
 	}
 
 	/** Where the new chat runs, as the composer shows it, and its folder. */
@@ -410,6 +422,17 @@ export class WebPage {
 		await this.page.keyboard.press("Escape").catch(() => undefined);
 		await delay(300);
 		return label ?? "";
+	}
+
+	/** The model the composer shows for the open chat. */
+	async composerModel() {
+		return (
+			(await this.page
+				.locator("#session-harness-select")
+				.first()
+				.textContent({ timeout: 15_000 })
+				.catch(() => "")) ?? ""
+		).trim();
 	}
 
 	private async openModelPicker() {

@@ -1,5 +1,6 @@
 import { THIS_COMPUTER_ID } from "#/domain/local-chat-reads";
 import type { ProjectYMode } from "#/domain/project-y-mode";
+import type { SuperAgent } from "#/domain/super-agents";
 import type { YSquaredPortDep } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import type { CrewRow } from "#/domain/y-squared-crew";
@@ -43,6 +44,8 @@ export type LocalYSquaredSource = {
 	readonly projectName: string;
 	/** The Y²'s own chat id. */
 	readonly y2ChatId: string;
+	/** The project's Super agents on this computer, the primary first (absent in an older app). */
+	superAgents?(): readonly SuperAgent[];
 	threads(): readonly LocalThread[];
 	thread(chatId: string): LocalThread | null;
 };
@@ -224,7 +227,14 @@ export function localYSquaredPort(
 				);
 			}
 			case "isYSquared":
-				return args[1] === source.y2ChatId;
+				return (
+					args[1] === source.y2ChatId ||
+					(source.superAgents?.() ?? []).some((agent) => agent.id === args[1])
+				);
+			case "superAgents":
+				return source.superAgents?.() ?? [];
+			case "claimThread":
+				return null;
 			case "threadExtras": {
 				const ids = Array.isArray(args[2]) ? (args[2] as unknown[]) : [];
 				return ids.flatMap((id) => {

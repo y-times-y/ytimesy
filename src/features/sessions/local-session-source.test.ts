@@ -450,7 +450,10 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/claude-code/sonnet" },
+			fields: {
+				listedModelId: "local/claude-code/sonnet",
+				listedModelAt: expect.any(Number),
+			},
 		});
 		// Recorded first, so the view read after the send already names it.
 		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
@@ -488,7 +491,10 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/anthropic/claude-opus-5-5" },
+			fields: {
+				listedModelId: "local/anthropic/claude-opus-5-5",
+				listedModelAt: expect.any(Number),
+			},
 		});
 	});
 
@@ -497,7 +503,10 @@ describe("the page's data source for a chat on this computer", () => {
 		await source.noteChatModel(CHAT, "local/codex/gpt");
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/codex/gpt" },
+			fields: {
+				listedModelId: "local/codex/gpt",
+				listedModelAt: expect.any(Number),
+			},
 		});
 		bridge.rememberView.mockClear();
 		await source.noteChatModel("not-held", "local/codex/gpt");

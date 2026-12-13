@@ -1,5 +1,6 @@
 import type { SessionDeltaChange, SessionReadToken } from "./session-delta";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
+import type { SuperAgent } from "./super-agents";
 
 /** A store chat's state as the turn status the sidebar reads (running, failed, else completed). */
 export function localTurnStatus(
@@ -45,6 +46,9 @@ export type LocalChatListEntry = {
 	readonly movedToCloud?: boolean;
 	/** The chat is the computer Y² (Super agent) of a project of this computer. */
 	readonly role?: "y2";
+	/** A Super agent's name and role (src/domain/super-agents.ts); absent for an unnamed primary. */
+	readonly superAgentName?: string;
+	readonly superAgentRole?: string;
 	/** The person gave the chat its title: nothing else replaces it. */
 	readonly named?: true;
 	readonly state: string;
@@ -103,6 +107,8 @@ export type LocalProjectEntry = {
 	readonly y2: boolean;
 	/** The project's Y² chat id on this computer (a UUID; the chat exists after its first message). */
 	readonly y2ChatId: string;
+	/** Its Super agents, the primary first (absent from an older app: the one primary). */
+	readonly superAgents?: readonly SuperAgent[];
 };
 
 export type LocalProjectList = {

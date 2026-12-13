@@ -5,6 +5,7 @@
  * and folders come from the main process when it starts; the main process
  * restarts it when they change. It reports its state back.
  */
+
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
@@ -37,6 +38,8 @@ import {
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
+import { localAgentReply } from "./store-chats/agent-replies.ts";
+import { rememberView } from "./store-chats/chat-reads.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
@@ -481,6 +484,15 @@ const runner = startDeviceRunner({
 														},
 														exists: (chatId) =>
 															local.store.chatInfo(chatId) !== null,
+														// As the window's own send keeps its model with the chat.
+														noteModel: (chatId, modelId) =>
+															void rememberView(local.store, {
+																chatId,
+																fields: {
+																	listedModelId: modelId,
+																	listedModelAt: Date.now(),
+																},
+															}),
 													}),
 												}
 											: {}),
@@ -518,6 +530,7 @@ const runner = startDeviceRunner({
 				turnId: event.turnId,
 				settled: event.settled,
 			});
+		if (event.settled) replyToAsker(event.sessionId);
 	},
 	onState: (state) =>
 		parentPort?.postMessage({
@@ -536,6 +549,34 @@ if (local && runner.startLocal && data.localStore?.localOnly) {
 		store: local.store,
 		submit: (request) => startLocal(request),
 	});
+}
+
+/**
+ * A Super agent's turn that another's request started has ended: its final
+ * reply goes back into the asker's chat, which wakes it (agent-replies.ts).
+ * Once per reply, however many settled events the turn sends.
+ */
+const repliesSent = new Set<string>();
+function replyToAsker(chatId: string) {
+	if (!local || !runner.startLocal) return;
+	let reply: ReturnType<typeof localAgentReply> = null;
+	try {
+		reply = localAgentReply(local.store, chatId);
+	} catch {
+		return;
+	}
+	if (!reply) return;
+	const key = `${reply.chatId}\u0000${reply.text}`;
+	if (repliesSent.has(key)) return;
+	repliesSent.add(key);
+	void runner
+		.startLocal({
+			chatId: reply.chatId,
+			text: reply.text,
+			modelId: reply.modelId,
+			clientTurnId: crypto.randomUUID(),
+		})
+		.catch(() => repliesSent.delete(key));
 }
 
 // A message another of the person's devices sent (stored in the inbox, sealed

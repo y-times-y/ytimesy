@@ -37,9 +37,16 @@ function wordsOf(store: ChatStore, chatId: string) {
 export function localY2Source(
 	store: ChatStore,
 	projectId: string,
+	/** Which of the project's Super agents reads (default: the primary). */
+	agentId?: string,
 ): LocalYSquaredSource | null {
 	const project = store.localProjects().find((entry) => entry.id === projectId);
 	if (!project?.y2) return null;
+	const self =
+		project.superAgents.find((agent) => agent.id === agentId) ??
+		project.superAgents[0];
+	if (!self) return null;
+	const agentIds = new Set(project.superAgents.map((agent) => agent.id));
 	const listed = (): LocalThread[] => {
 		const list = listChats(store);
 		if (!("chats" in list)) return [];
@@ -48,7 +55,7 @@ export function localY2Source(
 				(entry) =>
 					entry.projectId === project.id &&
 					entry.role !== "y2" &&
-					entry.id !== project.y2ChatId,
+					!agentIds.has(entry.id),
 			)
 			.sort((a, b) => b.updatedAt - a.updatedAt)
 			.slice(0, THREAD_LIMIT);
@@ -74,7 +81,10 @@ export function localY2Source(
 	return {
 		projectId: project.id,
 		projectName: project.name,
-		y2ChatId: project.y2ChatId,
+		y2ChatId: self.id,
+		superAgents: () =>
+			store.localProjects().find((entry) => entry.id === project.id)
+				?.superAgents ?? [],
 		threads: listed,
 		thread: (chatId) => {
 			const found = listed().find((thread) => thread.id === chatId);

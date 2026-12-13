@@ -755,6 +755,22 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				...(refusal.messageId ? { messageId: refusal.messageId } : {}),
 			},
 		});
+	// A Super agent's request to another of its project's Super agents: a
+	// message into that chat through this queue (agent-replies.ts in the app).
+	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(
+		async ({ chatId, text, modelId, newChat }) => {
+			const outcome = await localQueue?.submit({
+				chatId,
+				text,
+				modelId,
+				clientTurnId: crypto.randomUUID(),
+				...(newChat ? { newChat } : {}),
+			});
+			if (!outcome) return "this computer's queue is not ready";
+			if (outcome.started) return "started";
+			return "queued" in outcome ? "queued" : String(outcome.reason);
+		},
+	);
 	const localQueue = ownSend
 		? createLocalQueue({
 				store: ownSend.outgoing,
@@ -798,6 +814,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 															// Move to cloud creates the cloud chat, with this
 															// computer's own identity (no server session).
 															move: (step) => client.move(step),
+															...(agentMessenger
+																? { messageAgent: agentMessenger }
+																: {}),
 														}),
 														canMoveToCloud: true,
 														...(onLocalProgress ? { onLocalProgress } : {}),

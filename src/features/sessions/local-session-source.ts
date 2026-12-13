@@ -321,7 +321,10 @@ export function createLocalSessionSource(options: {
 	async function noteChatModel(chatId: string, modelId: string) {
 		if (!modelId || !(await chats()).has(chatId)) return;
 		await bridge
-			.rememberView({ chatId, fields: { listedModelId: modelId } })
+			.rememberView({
+				chatId,
+				fields: { listedModelId: modelId, listedModelAt: now() },
+			})
 			.catch(() => undefined);
 	}
 

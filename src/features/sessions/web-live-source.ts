@@ -237,6 +237,9 @@ type PageData = {
 	itemsRev?: number;
 	state?: string;
 	restart?: boolean;
+	/** The chat's own model on the computer (an app that names it), and when it was set there. */
+	model?: string;
+	modelAt?: number;
 };
 
 export type WebLiveOptions = {
@@ -361,7 +364,18 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 				throw error;
 			}
 			const rows = data?.items ?? [];
-			const fields = known.get(input.chatId)?.fields ?? null;
+			// The computer names the chat's own model: the server has no record of a
+			// computer's chat, so the composer showed the last model picked anywhere.
+			const held = known.get(input.chatId);
+			if (held && typeof data?.model === "string" && data.model)
+				held.fields = {
+					...held.fields,
+					listedModelId: data.model,
+					...(typeof data.modelAt === "number"
+						? { listedModelAt: data.modelAt }
+						: {}),
+				};
+			const fields = held?.fields ?? null;
 			// Which item sits at which position, so a later delta knows where it attaches.
 			if (!data?.restart) {
 				const shown = input.beforeId

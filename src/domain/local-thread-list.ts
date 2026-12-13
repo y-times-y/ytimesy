@@ -1,3 +1,4 @@
+import { heldRunsHere } from "./chat-place-toggle";
 import { type LocalChatListEntry, localTurnStatus } from "./local-chat-reads";
 import type { Project } from "./projects";
 import type { SidebarChat } from "./sidebar-chats";
@@ -103,8 +104,11 @@ export function localThreadRows(
 	entries: readonly LocalChatListEntry[],
 ): LocalThreadRow[] {
 	return entries.flatMap((entry) =>
-		// A chat that moved to the cloud is the server's now (same id): this copy is a snapshot.
-		entry.folder && !entry.projectId && !entry.movedToCloud
+		// The same rule as the composer's place (chatRunsHere): a row marked as on
+		// this computer is never shown as Cloud. A chat that moved to the cloud is
+		// the server's now (same id): this copy is a snapshot. One with a project
+		// is in that project's list.
+		heldRunsHere(entry) && !entry.projectId
 			? [threadRow(entry, entry.folder)]
 			: [],
 	);

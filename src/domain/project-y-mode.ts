@@ -12,6 +12,8 @@ export type ProjectYMode = {
 		readonly id: string;
 		readonly deviceId: string;
 	}[];
+	/** The cloud Super agents the person added beside the primary (src/domain/super-agents.ts). */
+	readonly added?: readonly string[];
 };
 
 /** Whether this chat is one of the project's live Y²s (the cloud one or a computer's). */
@@ -23,6 +25,7 @@ export function isProjectYSquared(
 		!!mode?.enabled &&
 		(mode.ySquaredId === chatId ||
 			// An older caller's mode (a test double, a cached edge reply) may lack the list.
-			(mode.computers ?? []).some((computer) => computer.id === chatId))
+			(mode.computers ?? []).some((computer) => computer.id === chatId) ||
+			(mode.added ?? []).includes(chatId))
 	);
 }

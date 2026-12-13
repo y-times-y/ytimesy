@@ -8,7 +8,7 @@ import { trailingThrottle } from "./trailing-throttle";
 /** How often the desktop app asks its store for its chat list. */
 const TITLES_EVERY_MS = 5_000;
 /** While the bulk import runs, the list is read again as it progresses, at most this often. */
-const IMPORT_REREAD_MS = 700;
+export const IMPORT_REREAD_MS = 700;
 /** Fired when the list changed under the page (a chat was hidden or brought back): it is read again at once. */
 export const LOCAL_ENTRIES_CHANGED = "ytimesy:local-entries-changed";
 

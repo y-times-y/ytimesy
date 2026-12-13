@@ -241,8 +241,11 @@ export type ModelRequest = {
 	/** The reasoning the request asks for (its effort or thinking field, as JSON), or null. */
 	effort: string | null;
 	lastUser: string;
+	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
 	lastToolResult: string;
+	/** Tool calls since the newest user text: above 0, `lastToolResult` is this turn's own. */
+	toolsSince: number;
 };
 
 /**
@@ -283,6 +286,7 @@ export class ScriptedModel {
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
+					toolsSince: facts.toolsSince,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:
@@ -296,7 +300,7 @@ export class ScriptedModel {
 					if (info.text.includes(needle) && !info.sawToolResult)
 						return { text: echo, until: hold.promise };
 				return (
-					this.script?.({ ...request, toolsSince: facts.toolsSince }) ?? {
+					this.script?.(request) ?? {
 						text: echo,
 					}
 				);
@@ -351,6 +355,13 @@ export type Project = {
 	name: string;
 	y2ChatId?: string;
 	folder?: string;
+	superAgents?: {
+		id: string;
+		name: string | null;
+		role: string | null;
+		rank: number;
+		askFirst: boolean;
+	}[];
 };
 export type SuperAgentRow = {
 	chatId: string | null;
@@ -374,8 +385,10 @@ export class Desktop {
 	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
 	/**
-	 * Uncaught errors while the page loads, set aside (React's hydration error
-	 * #418 is thrown during load on main today): logged, never failed on.
+	 * Errors thrown while the page was still loading (before `ready()`): main
+	 * throws a React hydration error (#418) at the app's first load today,
+	 * which no journey here causes. Kept apart so `problems()` can assert that
+	 * nothing is thrown once the page is up.
 	 */
 	readonly loadErrors: string[] = [];
 	private loading = true;
@@ -460,15 +473,16 @@ export class Desktop {
 		});
 		this.loading = true;
 		this.cdp = await attach(this.context, this.app);
-		this.cdp.on("Runtime.exceptionThrown", (p) =>
-			(this.loading ? this.loadErrors : this.pageErrors).push(
-				String(
-					p.exceptionDetails?.exception?.description ??
-						p.exceptionDetails?.text ??
-						"",
-				).slice(0, 300),
-			),
-		);
+		this.cdp.on("Runtime.exceptionThrown", (p) => {
+			const error = String(
+				p.exceptionDetails?.exception?.description ??
+					p.exceptionDetails?.text ??
+					"",
+			).slice(0, 300);
+			if (this.loading && error.includes("Minified React error #418"))
+				this.loadErrors.push(error);
+			else this.pageErrors.push(error);
+		});
 		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
 		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
 			source: TOAST_RECORDER,
@@ -535,9 +549,41 @@ export class Desktop {
 
 	/** The page is loaded, its composer shows and the chat store is open. */
 	async ready() {
+		this.loading = true;
 		await must(this.c, COMPOSER, "the composer", 90_000);
 		await storeOpen(this.c);
+		await this.recordErrorToasts();
 		await delay(1500);
+		this.loading = false;
+	}
+
+	/** Every error toast the page shows from now on, even one that leaves again (window.__e2eErrorToasts). */
+	private async recordErrorToasts() {
+		await this.c.eval(
+			`(() => {
+				if (window.__e2eErrorToasts) return;
+				window.__e2eErrorToasts = [];
+				const seen = new WeakSet();
+				const look = () => {
+					for (const toast of document.querySelectorAll('[data-sonner-toast][data-type="error"]')) {
+						if (seen.has(toast)) continue;
+						seen.add(toast);
+						window.__e2eErrorToasts.push(toast.innerText.trim().slice(0, 200));
+					}
+				};
+				new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+				look();
+			})()`,
+			false,
+		);
+	}
+
+	/** The error toasts shown since the page loaded, and the page's uncaught errors. */
+	async problems() {
+		const toasts = await this.c
+			.eval<string[]>("window.__e2eErrorToasts ?? []", false)
+			.catch(() => [] as string[]);
+		return { toasts, pageErrors: [...this.pageErrors] };
 	}
 
 	/** A git repository in this journey's folder, as a person's project. */
@@ -693,6 +739,140 @@ export class Desktop {
 		await waitFor(this.c, COMPOSER, 20_000);
 		await delay(1500);
 		return this.path();
+	}
+
+	// ---- Super agents ----
+
+	/** Types into a field of the page as a person does (focus, select what is there, type). */
+	private async typeInto(selector: string, text: string) {
+		const field = `document.querySelector(${JSON.stringify(selector)})`;
+		await must(this.c, field, selector, 10_000);
+		await this.c.eval(`(${field}).focus(); (${field}).select()`, false);
+		if (text) await this.c.send("Input.insertText", { text });
+		else
+			await press(this.c, {
+				key: "Backspace",
+				code: "Backspace",
+				vk: 8,
+			});
+		await delay(150);
+	}
+
+	/** The project's Super agents, as the app's store lists them. */
+	async superAgentsOf(projectId: string) {
+		return (await this.projects()).find((p) => p.id === projectId)?.superAgents;
+	}
+
+	/** The section's "+" for the open project: a new Super agent with this name and role. */
+	async addSuperAgent(projectId: string, name: string, role: string) {
+		await this.openSidebar();
+		const add = `document.querySelector('.super-agent-add[data-project-id="${projectId}"]')`;
+		await must(this.c, add, "the + of the Super agent section", 20_000);
+		await this.c.eval(`(${add}).click()`, false);
+		await this.typeInto(
+			'.super-agent-popover input[name="super-agent-name"]',
+			name,
+		);
+		await this.typeInto(
+			'.super-agent-popover input[name="super-agent-role"]',
+			role,
+		);
+		await this.c.eval(
+			`document.querySelector('.super-agent-popover button[type="submit"]').click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`document.querySelector('.sidebar-y2-row[data-agent-name=${JSON.stringify(name)}]')`,
+			`the Super agent row "${name}"`,
+			20_000,
+		);
+		// Its popover closes and gives focus back to the + before anything else is opened.
+		await must(
+			this.c,
+			`!document.querySelector('.super-agent-popover')`,
+			"the new Super agent's popover to close",
+			10_000,
+		);
+		await delay(500);
+		const agent = (await this.superAgentsOf(projectId))?.find(
+			(entry) => entry.name === name,
+		);
+		if (!agent) throw new Error(`The store has no Super agent "${name}"`);
+		return agent;
+	}
+
+	/** Opens a Super agent's settings from its row and saves a new name and role. */
+	async editSuperAgent(
+		label: string,
+		change: { name?: string; role?: string },
+	) {
+		await this.openSidebar();
+		const button = `document.querySelector('[aria-label=${JSON.stringify(`Settings of ${label}`)}]')`;
+		await must(this.c, button, `the settings of ${label}`, 20_000);
+		await this.c.eval(`(${button}).click()`, false);
+		if (change.name !== undefined)
+			await this.typeInto(
+				'.super-agent-popover input[name="super-agent-name"]',
+				change.name,
+			);
+		if (change.role !== undefined)
+			await this.typeInto(
+				'.super-agent-popover input[name="super-agent-role"]',
+				change.role,
+			);
+		await this.c.eval(
+			`document.querySelector('.super-agent-popover button[type="submit"]').click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`!document.querySelector('.super-agent-popover')`,
+			"the settings to close",
+			15_000,
+		);
+	}
+
+	/** Turns a Super agent's "Ask me first" on or off from its settings. */
+	async setAskFirst(label: string, on: boolean) {
+		await this.openSidebar();
+		const button = `document.querySelector('[aria-label=${JSON.stringify(`Settings of ${label}`)}]')`;
+		await must(this.c, button, `the settings of ${label}`, 20_000);
+		await this.c.eval(`(${button}).click()`, false);
+		const toggle = `document.querySelector('.super-agent-popover [role="switch"]')`;
+		await must(this.c, toggle, "the Ask me first switch", 10_000);
+		if (
+			(await this.c.eval<string>(
+				`(${toggle}).getAttribute('aria-checked')`,
+				false,
+			)) !== String(on)
+		)
+			await this.c.eval(`(${toggle}).click()`, false);
+		await must(
+			this.c,
+			`(${toggle})?.getAttribute('aria-checked') === ${JSON.stringify(String(on))}`,
+			"the switch to move",
+			10_000,
+		);
+		await delay(500);
+		await pressEscape(this.c);
+		await delay(300);
+	}
+
+	/** Opens a Super agent's chat from its row (by its chat id). */
+	async openSuperAgentChat(chatId: string) {
+		await this.openSidebar();
+		const row = `document.querySelector('.sidebar-y2-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
+		await must(this.c, row, `the Super agent row ${chatId}`, 20_000);
+		await this.c.eval(`(${row}).click()`, false);
+		await must(
+			this.c,
+			`location.pathname.endsWith(${JSON.stringify(chatId)})`,
+			`the Super agent ${chatId} to open`,
+			20_000,
+		);
+		await waitFor(this.c, COMPOSER, 20_000);
+		await delay(1500);
 	}
 
 	// ---- projects and chats ----

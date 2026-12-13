@@ -23,6 +23,9 @@ const failure = (error: string, status: number, extra: object = {}) =>
 
 type Computer = {
 	items: { position: number; rev: number; item: unknown }[];
+	/** The chat's model on the computer (its last send or pick there), and when it was set. */
+	model?: string;
+	modelAt?: number;
 	state: string;
 	online: boolean;
 	starts: boolean;
@@ -54,6 +57,8 @@ function world(initial: Partial<Computer> = {}) {
 							hasOlderItems: false,
 							itemsRev: computer.items.length,
 							state: computer.state,
+							...(computer.model ? { model: computer.model } : {}),
+							...(computer.modelAt ? { modelAt: computer.modelAt } : {}),
 						},
 					},
 					{ t: "end" },
@@ -161,6 +166,21 @@ describe("reading a computer's chat live", () => {
 		expect(view.turnStatus).toBe("completed");
 		expect(view.connection).toEqual({ status: "connected" });
 		expect(view.canSend).toBe(true);
+	});
+
+	it("names the chat's own model as the computer's page says it (a browser knows no other: the server has no record of the chat)", async () => {
+		const w = world({
+			items: [user("u1", "question"), agent("a1", "answer", 1)],
+			model: "local/anthropic/claude-b",
+			modelAt: 5_000,
+		});
+		const view = await w.source.session({ sessionId: CHAT });
+		expect(view.listedModelId).toBe("local/anthropic/claude-b");
+		expect(view.listedModelAt).toBe(5_000);
+		// A computer that names none (an older app) keeps what the page knew.
+		w.computer.model = undefined;
+		const again = await w.source.session({ sessionId: CHAT });
+		expect(again.listedModelId).toBe("local/anthropic/claude-b");
 	});
 
 	it("reads only what is new while a turn runs (a delta from the computer), and shows the running turn", async () => {

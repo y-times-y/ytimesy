@@ -18,6 +18,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { agentCall } from "#/domain/agent-call";
+import { parseAgentMessage } from "#/domain/agent-exchange";
 import {
 	MAIN_MENTION_ID,
 	type MentionAgent,
@@ -129,6 +130,7 @@ import {
 	AgentNameText,
 	MentionText,
 } from "./agent-chip";
+import { AgentExchangeLine } from "./agent-exchange-line";
 import { AgentIcon } from "./agent-icon";
 import { AgentMarkdown } from "./agent-markdown";
 import {
@@ -1311,6 +1313,9 @@ function SessionItemView({
 			}
 			// The setup's own request: one line and the build it ran after.
 			if (isSetupRequestMessage(item.text)) return <SetupRequestItem />;
+			// A request or answer between agents: one folded line.
+			const exchange = parseAgentMessage(item.text);
+			if (exchange) return <AgentExchangeLine message={exchange} />;
 			const peer = parsePeerMessage(item.text);
 			if (peer)
 				return (

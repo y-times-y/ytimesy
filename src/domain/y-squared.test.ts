@@ -112,10 +112,12 @@ describe("threadsOverview", () => {
 describe("Y² surface", () => {
 	it("keeps only its read tools and the person's questions", () => {
 		expect([...Y_SQUARED_TOOLS].sort()).toEqual([
+			"agents",
 			"archive_settled",
 			"archive_thread",
 			"ask_user",
 			"list_models",
+			"message_agent",
 			"message_thread",
 			"read_canvas",
 			"retry_thread",

@@ -304,6 +304,12 @@ export class YSquaredCrewStore {
 	async noteThread(
 		rawNote: CrewNote,
 		now: number,
+		/**
+		 * Quiet: keep the row current and nothing else (no event, no wake). The
+		 * project's crew hears a thread another Super agent started this way:
+		 * every agent lists it, only its owner is woken (super-agents.ts).
+		 */
+		options: { readonly quiet?: boolean } = {},
 	): Promise<{ alarmAt: number | null }> {
 		if (rawNote.ySquaredId && rawNote.sessionId === rawNote.ySquaredId)
 			return { alarmAt: null };
@@ -384,6 +390,7 @@ export class YSquaredCrewStore {
 				),
 				note.sessionId,
 			);
+		if (options.quiet) return { alarmAt: null };
 		const wake = await this.wakeRow();
 		const stale =
 			wake.user_id !== note.userId ||

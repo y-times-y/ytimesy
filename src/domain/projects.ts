@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MachineSizeId } from "./machine-size";
+import type { SuperAgent } from "./super-agents";
 export const projectSelection = z.object({
 	installationId: z.number().int().positive().safe(),
 	repositoryId: z.number().int().positive().safe(),
@@ -54,6 +55,12 @@ export interface Project {
 	 * chat list says so.
 	 */
 	readonly ySquaredIds?: readonly string[] | null;
+	/**
+	 * The project's cloud Super agents (src/domain/super-agents.ts): the
+	 * primary first, then the ones the person added. Absent (older servers,
+	 * a computer's project) reads as the one unnamed primary.
+	 */
+	readonly superAgents?: readonly SuperAgent[] | null;
 	/**
 	 * A folder on the user's computer (desktop app), not a GitHub repository:
 	 * its opaque handle (never the path). Absent on a repository project.
