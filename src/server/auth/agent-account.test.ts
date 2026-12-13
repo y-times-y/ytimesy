@@ -7,20 +7,28 @@ import { codexExternalTokens } from "./codex-managed-auth";
 vi.mock("../adapters/database", () => ({ database: vi.fn() }));
 vi.mock("./codex-managed-auth", () => ({ codexExternalTokens: vi.fn() }));
 
-const connected = {
+type Row = {
+	status: string;
+	encrypted_codex_auth: string | null;
+	plan_type: string | null;
+	email: string | null;
+	message: string | null;
+};
+
+const connected: Row = {
 	status: "connected",
 	encrypted_codex_auth: "sealed",
 	plan_type: "plus",
 	email: "a@b.c",
 	message: null,
 };
-const expired = {
+const expired: Row = {
 	...connected,
 	status: "expired",
 	message: "Your Codex login expired or was revoked. Reconnect Codex.",
 };
 
-function rows(...reads: Array<typeof connected>) {
+function rows(...reads: Row[]) {
 	const query = vi.fn();
 	for (const row of reads) query.mockResolvedValueOnce({ rows: [row] });
 	vi.mocked(database).mockReturnValue({ query } as never);
