@@ -523,13 +523,17 @@ const runner = startDeviceRunner({
 			// `rev` is the chat's revision then, so the page can order it against its reads.
 			event: localRevision(event),
 		} satisfies RunnerWorkerMessage);
-		// A thread of a project here settled: its Super agent here is woken (y2-wakes.ts).
-		if (event.settled && !event.refused)
-			y2Wakes?.settled({
-				chatId: event.sessionId,
-				turnId: event.turnId,
-				settled: event.settled,
-			});
+		// A thread of a project here started or settled: its Super agent here is woken (y2-wakes.ts).
+		if (!event.refused) {
+			if (!event.settled)
+				y2Wakes?.started({ chatId: event.sessionId, turnId: event.turnId });
+			else
+				y2Wakes?.settled({
+					chatId: event.sessionId,
+					turnId: event.turnId,
+					settled: event.settled,
+				});
+		}
 		if (event.settled) replyToAsker(event.sessionId);
 	},
 	onState: (state) =>

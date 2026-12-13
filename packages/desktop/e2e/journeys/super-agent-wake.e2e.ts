@@ -4,8 +4,8 @@ import { type Desktop, journey, type ModelRequest } from "../harness";
 
 const context = inject("e2e");
 
-// A thread in a project on this computer settles (finished, needs the
-// person, failed): the project's Super agent on the computer is woken at once,
+// A thread in a project on this computer starts or settles (finished, needs
+// the person, failed): the project's Super agent on the computer is woken at once,
 // without the person doing anything, and answers from what the thread said
 // (docs/design/local-first-chats.md, 3.7: "the wakes become local events").
 // The cloud's crew wakes a cloud project's Super agent; nothing woke the
@@ -17,11 +17,13 @@ const WAKE = "Something changed in this project's threads.";
 const isWake = (request: ModelRequest) =>
 	request.lastUser.includes(WAKE) && !request.sawToolResult;
 
-/** Waits up to `ms` for the scripted model to get a wake; the wakes so far. */
-async function wakes(app: Desktop, ms = 60_000) {
+/** Waits up to `ms` for the scripted model to get a wake that says `text` (any wake without); the wakes so far. */
+async function wakes(app: Desktop, text = "", ms = 60_000) {
 	const end = Date.now() + ms;
-	while (Date.now() < end && !app.model.requests.some(isWake)) await delay(300);
-	return app.model.requests.filter(isWake);
+	const says = (request: ModelRequest) =>
+		isWake(request) && request.lastUser.includes(text);
+	while (Date.now() < end && !app.model.requests.some(says)) await delay(300);
+	return app.model.requests.filter(says);
 }
 
 /**
@@ -70,7 +72,7 @@ test("a thread in a project on this computer finishes: its Super agent is woken 
 			});
 			await app.waitForReply(thread.chatId, "Write the release notes");
 			// Nobody opens the Super agent or types to it.
-			const woken = await wakes(app);
+			const woken = await wakes(app, "finished its turn");
 			expect(woken.length, "the Super agent was woken").toBeGreaterThan(0);
 			const wake = woken[0]?.lastUser ?? "";
 			expect(wake).toContain('"Write the release notes" finished its turn');
@@ -99,9 +101,12 @@ test("a thread in a project on this computer finishes: its Super agent is woken 
 				history.some((m) => m.role === "user" && m.text.includes(WAKE)),
 				`no wake text as a message: ${JSON.stringify(history)}`,
 			).toBe(false);
-			// One settle, one wake: the Super agent's own turn wakes nothing.
+			// The start and the settle wake it (one wake when they come within a
+			// second); the Super agent's own turns wake nothing.
+			const settledWakes = app.model.requests.filter(isWake).length;
+			expect(settledWakes).toBeLessThanOrEqual(2);
 			await delay(5000);
-			expect(app.model.requests.filter(isWake).length).toBe(1);
+			expect(app.model.requests.filter(isWake).length).toBe(settledWakes);
 		},
 		{ repos: ["shop-app"] },
 	));
@@ -137,7 +142,7 @@ test("a thread in a project on this computer asks the person a question: its Sup
 				folder: "shop-app",
 			});
 			await app.waitForState(thread.chatId, "idle", 60_000);
-			const woken = await wakes(app);
+			const woken = await wakes(app, "needs the person");
 			const wake = woken[0]?.lastUser ?? "";
 			expect(wake, "the Super agent was woken").not.toBe("");
 			expect(wake).toContain('"Pick the database" needs the person');
@@ -169,7 +174,7 @@ test("a thread in a project on this computer fails: its Super agent is woken and
 						?.state ?? "";
 				await delay(500);
 			}
-			const woken = await wakes(app);
+			const woken = await wakes(app, '" failed');
 			const wake = woken[0]?.lastUser ?? "";
 			expect(wake, `the Super agent was woken (thread ${state})`).not.toBe("");
 			expect(wake).toContain('"Deploy the preview" failed');
@@ -189,6 +194,9 @@ test("a thread finishes while the person talks to the Super agent: the wake wait
 				folder: "shop-app",
 			});
 			await app.waitForState(thread.chatId, "running", 30_000);
+			// The thread's start woke the Super agent already (its own journey below).
+			await wakes(app, "The person started");
+			await delay(1500);
 			// The person asks the Super agent something; its answer takes a while.
 			const releaseAnswer = app.model.hold("Summarize today");
 			const y2Path = await app.openSuperAgent(project.id);
@@ -200,14 +208,14 @@ test("a thread finishes while the person talks to the Super agent: the wake wait
 			await app.waitForState(thread.chatId, "idle", 30_000);
 			await delay(3000);
 			expect(
-				app.model.requests.filter(isWake),
+				(await wakes(app, "finished its turn", 0)).length,
 				"no wake while the Super agent answers",
-			).toEqual([]);
+			).toBe(0);
 			const text = await app.c.eval<string>("document.body.innerText", false);
 			expect(text, "the waiting wake is not shown").not.toContain(WAKE);
 			expect(text).not.toContain("ytimesy-child-event");
 			releaseAnswer();
-			const woken = await wakes(app);
+			const woken = await wakes(app, "finished its turn");
 			expect(woken.length, "the wake ran after the answer").toBe(1);
 			const history = await superAgentChat(
 				app,
@@ -221,6 +229,34 @@ test("a thread finishes while the person talks to the Super agent: the wake wait
 			expect(
 				history.filter((m) => m.role === "user").map((m) => m.text),
 			).toEqual(["Summarize today"]);
+		},
+		{ repos: ["shop-app"] },
+	));
+
+test("a thread starts in a project on this computer: its Super agent is woken at once, while the thread still works, without the person doing anything", () =>
+	journey(
+		context,
+		"super-agent-wake-started",
+		async (app) => {
+			await app.addProjectFromFolder();
+			superAgentReadsWakes(app);
+			const release = app.model.hold("Write the release notes");
+			const thread = await app.startChat("Write the release notes", {
+				folder: "shop-app",
+			});
+			await app.waitForState(thread.chatId, "running", 30_000);
+			const woken = await wakes(app, "The person started");
+			const wake = woken[0]?.lastUser ?? "";
+			expect(wake, "the Super agent was woken by the start").toContain(
+				'The person started "Write the release notes" themselves (Write the release notes).',
+			);
+			// The thread is still working: the wake came from its start, not its end.
+			expect(
+				(await app.chats()).find((chat) => chat.id === thread.chatId)?.state,
+			).toBe("running");
+			expect(woken.length, "one wake for one start").toBe(1);
+			release();
+			await app.waitForState(thread.chatId, "idle", 30_000);
 		},
 		{ repos: ["shop-app"] },
 	));
