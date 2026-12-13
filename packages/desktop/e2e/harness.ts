@@ -296,8 +296,11 @@ export class ScriptedModel {
 						.filter((message) => info.text.includes(message))
 						.sort((a, b) => b.length - a.length)[0] ?? info.text.slice(-80);
 				const echo = `Echo: ${said}`;
+				// A Super agent's wake quotes the thread it is about: a hold is for that
+				// thread's own turn, never the wake's.
+				const wake = info.text.includes("ytimesy-child-event:");
 				for (const [needle, hold] of this.holds)
-					if (info.text.includes(needle) && !info.sawToolResult)
+					if (info.text.includes(needle) && !info.sawToolResult && !wake)
 						return { text: echo, until: hold.promise };
 				return (
 					this.script?.(request) ?? {

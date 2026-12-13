@@ -72,7 +72,10 @@ test("a thread in a project on this computer finishes: its Super agent is woken 
 			});
 			await app.waitForReply(thread.chatId, "Write the release notes");
 			// Nobody opens the Super agent or types to it.
-			const woken = await wakes(app, "finished its turn");
+			const woken = await wakes(
+				app,
+				'"Write the release notes" finished its turn',
+			);
 			expect(woken.length, "the Super agent was woken").toBeGreaterThan(0);
 			const wake = woken[0]?.lastUser ?? "";
 			expect(wake).toContain('"Write the release notes" finished its turn');
@@ -86,10 +89,14 @@ test("a thread in a project on this computer finishes: its Super agent is woken 
 			const history = await superAgentChat(
 				app,
 				project.id,
-				"Super agent read:",
+				'Super agent read: "Write the release notes" finished',
 			);
 			const answer = history.find(
-				(m) => m.role === "assistant" && m.text.includes("Super agent read:"),
+				(m) =>
+					m.role === "assistant" &&
+					m.text.includes(
+						'Super agent read: "Write the release notes" finished',
+					),
 			);
 			expect(
 				answer?.text,
@@ -142,7 +149,7 @@ test("a thread in a project on this computer asks the person a question: its Sup
 				folder: "shop-app",
 			});
 			await app.waitForState(thread.chatId, "idle", 60_000);
-			const woken = await wakes(app, "needs the person");
+			const woken = await wakes(app, '"Pick the database" needs the person');
 			const wake = woken[0]?.lastUser ?? "";
 			expect(wake, "the Super agent was woken").not.toBe("");
 			expect(wake).toContain('"Pick the database" needs the person');
@@ -194,9 +201,12 @@ test("a thread finishes while the person talks to the Super agent: the wake wait
 				folder: "shop-app",
 			});
 			await app.waitForState(thread.chatId, "running", 30_000);
-			// The thread's start woke the Super agent already (its own journey below).
+			// The thread's start woke the Super agent already (its own journey
+			// below); its answer to that wake ends before the person asks.
 			await wakes(app, "The person started");
-			await delay(1500);
+			const y2Id = (await app.projects()).find((p) => p.id === project.id)
+				?.y2ChatId as string;
+			await app.waitForState(y2Id, "idle", 30_000);
 			// The person asks the Super agent something; its answer takes a while.
 			const releaseAnswer = app.model.hold("Summarize today");
 			const y2Path = await app.openSuperAgent(project.id);
@@ -208,14 +218,14 @@ test("a thread finishes while the person talks to the Super agent: the wake wait
 			await app.waitForState(thread.chatId, "idle", 30_000);
 			await delay(3000);
 			expect(
-				(await wakes(app, "finished its turn", 0)).length,
+				(await wakes(app, '" finished its turn', 0)).length,
 				"no wake while the Super agent answers",
 			).toBe(0);
 			const text = await app.c.eval<string>("document.body.innerText", false);
 			expect(text, "the waiting wake is not shown").not.toContain(WAKE);
 			expect(text).not.toContain("ytimesy-child-event");
 			releaseAnswer();
-			const woken = await wakes(app, "finished its turn");
+			const woken = await wakes(app, '" finished its turn');
 			expect(woken.length, "the wake ran after the answer").toBe(1);
 			const history = await superAgentChat(
 				app,
