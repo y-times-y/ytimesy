@@ -36,6 +36,7 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
+import { TRANSCRIPT_USER_MESSAGES } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -1013,6 +1014,11 @@ export class Desktop {
 			`[...document.querySelectorAll('[data-role=user], [data-role=assistant]')].map(e => ({ role: e.getAttribute('data-role'), text: e.innerText.trim().slice(0, 200) }))`,
 			false,
 		);
+	}
+
+	/** The person's messages in the open chat, scrolled up until nothing more loads. */
+	userMessages() {
+		return this.c.eval<string[]>(TRANSCRIPT_USER_MESSAGES, true);
 	}
 
 	path() {

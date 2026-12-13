@@ -14,6 +14,7 @@ import type {
 } from "#/domain/message-attachment";
 import type { MergedQueuedTurn } from "#/domain/queued-merge";
 import {
+	sendAppendedItems,
 	sendWasQueued,
 	sessionItemsFromUnknown,
 	sessionItemsQueuedWithUser,
@@ -389,7 +390,11 @@ export async function sendSubscriptionTask(
 			modelId: input.modelId,
 			routeId: input.modelId,
 			messages,
-			items,
+			// Appended after the stored transcript in the database: the send read
+			// at most the chat's latest page (usually only its row), so writing
+			// `items` whole replaced every earlier turn with this message.
+			items: [],
+			appendItems: sendAppendedItems(view.items, items),
 			preparedTask,
 			idempotencyKey: input.idempotencyKey,
 			failover,
@@ -405,13 +410,20 @@ export async function sendSubscriptionTask(
 			sessionTitleFromItems(items),
 		).catch(() => undefined);
 	if (!startAfterResponse(title)) await title();
-	// The chat as just committed: its transcript with the sent message and a
-	// running turn on the model it was sent to. Re-reading it would repeat
-	// the chat, account and catalog reads above.
-	const visible = childTaskPublicItems(items);
+	// The chat as just committed: its latest page (the sent message last, the
+	// older turns a scroll away) and a running turn on the model it was sent
+	// to. Only the page is read again, not the account or the catalog.
+	const page = await openPageForOwner(
+		scope.userId,
+		scope.sessionId as string,
+	).catch(() => null);
+	const visible = page
+		? childTaskPublicItems(sessionItemsFromUnknown(page.items))
+		: childTaskPublicItems(items);
 	return {
 		...view,
 		items: visible,
+		...(page?.hasOlderItems ? { hasOlderItems: true } : {}),
 		usage: recordedContextUsage(visible),
 		listedModelId: input.modelId,
 		turnStatus: "running",
