@@ -220,6 +220,26 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(await source.removeQueued(CHAT, "q1")).toBe("removed");
 	});
 
+	it("never shows ytimesy's own note to the Super agent (a wake waiting behind its answer) as a waiting message", async () => {
+		const wake = {
+			kind: "userMessage",
+			id: "w1",
+			text: "\u2063ytimesy-child-event:y2:1\nSomething changed in this project's threads.",
+			queued: true,
+		} as unknown as UserMessageItem;
+		const typed = {
+			kind: "userMessage",
+			id: "q1",
+			text: "later",
+			queued: true,
+		} as unknown as UserMessageItem;
+		const { source } = setup({ queued: [wake, typed] });
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		if (read.mode !== "full") throw new Error("expected a whole read");
+		expect(read.view.items.map((item) => item.id)).not.toContain("w1");
+		expect(read.view.items.at(-1)).toMatchObject({ id: "q1", queued: true });
+	});
+
 	it("lists this computer's chats for the sidebar, and tells the store which project lists each", async () => {
 		const { source, bridge } = setup({
 			list: {
@@ -430,7 +450,10 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/claude-code/sonnet" },
+			fields: {
+				listedModelId: "local/claude-code/sonnet",
+				listedModelAt: expect.any(Number),
+			},
 		});
 		// Recorded first, so the view read after the send already names it.
 		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
@@ -468,7 +491,10 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/anthropic/claude-opus-5-5" },
+			fields: {
+				listedModelId: "local/anthropic/claude-opus-5-5",
+				listedModelAt: expect.any(Number),
+			},
 		});
 	});
 
@@ -477,7 +503,10 @@ describe("the page's data source for a chat on this computer", () => {
 		await source.noteChatModel(CHAT, "local/codex/gpt");
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/codex/gpt" },
+			fields: {
+				listedModelId: "local/codex/gpt",
+				listedModelAt: expect.any(Number),
+			},
 		});
 		bridge.rememberView.mockClear();
 		await source.noteChatModel("not-held", "local/codex/gpt");

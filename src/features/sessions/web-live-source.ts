@@ -2,6 +2,7 @@ import type {
 	LocalChatSendAnswer,
 	LocalChatsReadBridge,
 } from "#/domain/desktop-bridge";
+import { TEXT_ONLY_LINE } from "#/domain/live-computer-send";
 import type {
 	LocalChatListEntry,
 	LocalChatPage,
@@ -88,6 +89,7 @@ export const WEB_LIVE_MESSAGES: Record<string, string> = {
 	"starts-off":
 		"New chats from other devices are off on this computer. Turn them on in the app's Settings.",
 	"no-key": "This computer is not ready yet.",
+	files: TEXT_ONLY_LINE,
 	busy: "Too many messages are waiting.",
 	"rate-limited": "Too many requests. Try again in a moment.",
 	"bad-request": "That message could not be sent.",
@@ -235,6 +237,9 @@ type PageData = {
 	itemsRev?: number;
 	state?: string;
 	restart?: boolean;
+	/** The chat's own model on the computer (an app that names it), and when it was set there. */
+	model?: string;
+	modelAt?: number;
 };
 
 export type WebLiveOptions = {
@@ -359,7 +364,18 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 				throw error;
 			}
 			const rows = data?.items ?? [];
-			const fields = known.get(input.chatId)?.fields ?? null;
+			// The computer names the chat's own model: the server has no record of a
+			// computer's chat, so the composer showed the last model picked anywhere.
+			const held = known.get(input.chatId);
+			if (held && typeof data?.model === "string" && data.model)
+				held.fields = {
+					...held.fields,
+					listedModelId: data.model,
+					...(typeof data.modelAt === "number"
+						? { listedModelAt: data.modelAt }
+						: {}),
+				};
+			const fields = held?.fields ?? null;
 			// Which item sits at which position, so a later delta knows where it attaches.
 			if (!data?.restart) {
 				const shown = input.beforeId
@@ -502,6 +518,9 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			return answer?.stopped === true;
 		},
 		async send(input): Promise<LocalChatSendAnswer> {
+			// Only the text and its model are sealed to the computer: files would be
+			// dropped on the way, so the person is told and nothing is sent.
+			if (input.attachments?.length) throw new WebLiveRefused("files");
 			const deviceId = known.get(input.chatId)?.deviceId;
 			if (deviceId) {
 				// Live, to the computer that holds the chat: nothing is queued or kept

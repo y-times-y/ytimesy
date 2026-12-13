@@ -16,6 +16,7 @@ import {
 	type CrewWaitingHint,
 	type CrewWakeEvent,
 	crewNoteMatters,
+	crewSettledDetail,
 	crewTitle,
 	crewWakeBody,
 	crewWakeDelayMs,
@@ -303,6 +304,12 @@ export class YSquaredCrewStore {
 	async noteThread(
 		rawNote: CrewNote,
 		now: number,
+		/**
+		 * Quiet: keep the row current and nothing else (no event, no wake). The
+		 * project's crew hears a thread another Super agent started this way:
+		 * every agent lists it, only its owner is woken (super-agents.ts).
+		 */
+		options: { readonly quiet?: boolean } = {},
 	): Promise<{ alarmAt: number | null }> {
 		if (rawNote.ySquaredId && rawNote.sessionId === rawNote.ySquaredId)
 			return { alarmAt: null };
@@ -383,6 +390,7 @@ export class YSquaredCrewStore {
 				),
 				note.sessionId,
 			);
+		if (options.quiet) return { alarmAt: null };
 		const wake = await this.wakeRow();
 		const stale =
 			wake.user_id !== note.userId ||
@@ -420,30 +428,7 @@ export class YSquaredCrewStore {
 		const settled = !unchanged && crewNoteMatters(note.state);
 		if (settled)
 			await this.addEvent(
-				{
-					kind: note.state,
-					title,
-					detail:
-						[
-							note.state === "waiting"
-								? note.waitingOn
-								: note.prUrl
-									? `pull request ${note.prUrl}`
-									: null,
-							// What it asks: the question and options, or the secrets' names.
-							note.ask,
-							// One line from titles and revisions the thread already held.
-							note.canvas,
-							// What the thread said (its result) or why it failed: Y² answers
-							// from the line, so it needs fewer `thread` calls.
-							note.state === "failed" && note.failure
-								? `failure: ${note.failure}`
-								: null,
-							note.result ? `said: "${note.result}"` : null,
-						]
-							.filter(Boolean)
-							.join("; ") || null,
-				},
+				{ kind: note.state, title, detail: crewSettledDetail(note) },
 				note.sessionId,
 				now,
 			);

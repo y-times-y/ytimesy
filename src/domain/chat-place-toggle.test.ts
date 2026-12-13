@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	chatPlaceToggleView,
+	chatRunsHere,
 	computerChatPlacement,
-	localOnlyPlacement,
+	hereDeviceOf,
 	localOnlySendPlace,
 	realChatFolder,
 } from "./chat-place-toggle";
@@ -209,29 +210,29 @@ describe("chatPlaceToggleView", () => {
 
 	it("a chat only this computer holds has this computer as its place: the server has no row for it, and the default must not be Cloud", () => {
 		const imported = { folder: "/p/demo-app" };
-		expect(localOnlyPlacement({ place: "cloud" }, imported, "dev-a")).toEqual({
+		expect(chatRunsHere({ place: "cloud" }, imported, "dev-a")).toEqual({
 			place: "device",
 			deviceId: "dev-a",
 			folder: "/p/demo-app",
 			localOnly: true,
 		});
 		const placed = { place: "device" as const, deviceId: "x", folder: "/f" };
-		expect(localOnlyPlacement(placed, imported, "dev-a")).toBe(placed);
+		expect(chatRunsHere(placed, imported, "dev-a")).toBe(placed);
 		// A chat the server also lists under a project is not local-only.
 		expect(
-			localOnlyPlacement(
+			chatRunsHere(
 				{ place: "cloud" },
 				{ folder: "/p", projectId: "p1" },
 				"dev-a",
 			),
 		).toEqual({ place: "cloud" });
-		expect(localOnlyPlacement({ place: "cloud" }, undefined, "dev-a")).toEqual({
+		expect(chatRunsHere({ place: "cloud" }, undefined, "dev-a")).toEqual({
 			place: "cloud",
 		});
 		// A chat a local-only turn ran stays on this computer even once its folder's project is
 		// noted on it (the server still has no chat row): the place is this computer, not Cloud.
 		expect(
-			localOnlyPlacement(
+			chatRunsHere(
 				{ place: "cloud" },
 				{ folder: "/p", projectId: "p1", localOnly: true },
 				"dev-a",
@@ -242,21 +243,36 @@ describe("chatPlaceToggleView", () => {
 			folder: "/p",
 			localOnly: true,
 		});
-		expect(localOnlyPlacement({ place: "cloud" }, imported, null)).toEqual({
-			place: "cloud",
+		// This computer not (yet) paired: the chat still runs here, never Cloud.
+		expect(chatRunsHere({ place: "cloud" }, imported, null)).toEqual({
+			place: "device",
+			deviceId: null,
+			folder: "/p/demo-app",
+			localOnly: true,
 		});
+	});
+
+	it("this computer's id while it is not paired yet is its last one: the chat's place does not fall to Cloud", () => {
+		expect(
+			hereDeviceOf({ paired: true, deviceId: "dev-a", lastDeviceId: "old" }),
+		).toBe("dev-a");
+		expect(
+			hereDeviceOf({ paired: false, deviceId: null, lastDeviceId: "dev-a" }),
+		).toBe("dev-a");
+		expect(hereDeviceOf({ paired: false, deviceId: null })).toBeNull();
+		expect(hereDeviceOf(null)).toBeNull();
 	});
 
 	it("a chat that moved to the cloud is in the cloud: the server's row is the place, whatever this computer's snapshot says", () => {
 		expect(
-			localOnlyPlacement(
+			chatRunsHere(
 				{ place: "cloud" },
 				{ folder: "/p", localOnly: true, movedToCloud: true },
 				"dev-a",
 			),
 		).toEqual({ place: "cloud" });
 		expect(
-			localOnlyPlacement(
+			chatRunsHere(
 				{ place: "cloud" },
 				{ folder: "/p", movedToCloud: true },
 				"dev-a",

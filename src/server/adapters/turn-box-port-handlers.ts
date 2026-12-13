@@ -546,6 +546,10 @@ async function handle(
 				id: call.args.id,
 				text: call.args.text,
 				mode: call.args.mode,
+				// An older box sends neither: a new exchange at hop 1.
+				exchangeId:
+					call.args.exchangeId ?? turn.id.replace(/-/g, "").slice(0, 10),
+				hop: call.args.hop ?? 1,
 				turnId: turn.id,
 				machines: deps.machines(),
 			});

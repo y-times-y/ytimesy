@@ -354,7 +354,14 @@ export async function removeQueuedOnThisComputer(
 export async function noteComputerChat(chatId: string, deviceId: string) {
 	if (desktopBridge()?.chats) return;
 	onComputer.add(chatId);
+	const known = computerOfChat.get(chatId) === deviceId;
 	computerOfChat.set(chatId, deviceId);
+	// A place read before the page knew this (a reload opens the chat before the
+	// computer's list arrives) said Cloud: it is read again.
+	if (!known && typeof window !== "undefined")
+		window.dispatchEvent(
+			new CustomEvent(COMPUTER_CHAT_NOTED, { detail: { chatId } }),
+		);
 	// The computer answers sends for its own chat; nothing on the server says otherwise, so the page may send.
 	(await liveSource()).noteComputer(chatId, deviceId, {
 		canSend: true,
@@ -389,6 +396,9 @@ export async function startChatOnLiveComputer(input: {
 	computerOfChat.set(chatId, input.deviceId);
 	return chatId;
 }
+
+/** Fired when the page learns which computer holds a chat (`detail.chatId`): its place is read again. */
+export const COMPUTER_CHAT_NOTED = "ytimesy:computer-chat-noted";
 
 /** The computer a local-only chat lives on, when the page learned it from that computer's list (else null). */
 export function computerChatDeviceId(chatId: string | null | undefined) {

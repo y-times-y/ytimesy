@@ -96,7 +96,10 @@ import {
 } from "#/domain/keyboard-shortcuts";
 import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
-import { computerAttachmentRefusal } from "#/domain/live-computer-send";
+import {
+	computerAttachmentRefusal,
+	folderProjectSendRefusal,
+} from "#/domain/live-computer-send";
 import {
 	choiceForChat,
 	cloudChoiceBlock,
@@ -255,6 +258,7 @@ import {
 	readComposerChoice,
 	writeComposerChoice,
 } from "./last-composer-choice";
+import { LOCAL_ENTRIES_CHANGED } from "./local-titles";
 import type { MemoryMarkerActions } from "./memory-markers";
 import { MentionPopover } from "./mention-popover";
 import {
@@ -611,8 +615,11 @@ export function SessionLauncher({
 	// set to in this page, else the one its view names.
 	const [modelId, setModelId] = useState(
 		() =>
-			chatModelChoice(session.agentSessionId, harnessId) ||
-			session.listedModelId,
+			chatModelChoice(
+				session.agentSessionId,
+				harnessId,
+				session.listedModelAt,
+			) || session.listedModelId,
 	);
 	/** A new chat's choice before it has an id (its draft). */
 	const draftChoice = useRef<{
@@ -1245,6 +1252,9 @@ export function SessionLauncher({
 			void queryClient.invalidateQueries({
 				queryKey: chatPlacementKey(session.agentSessionId),
 			});
+			// This computer's list now marks the chat moved: read it again, so its
+			// old copy does not keep the place on this computer.
+			window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
 			setMovedToCloudCount((count) => count + 1);
 		}
 		movesSeen.current = movesDone;
@@ -1782,7 +1792,7 @@ export function SessionLauncher({
 		});
 		const draft = draftChoice.current;
 		const choice = chatId
-			? chatModelChoice(chatId, harnessId)
+			? chatModelChoice(chatId, harnessId, session.listedModelAt)
 			: draft?.harnessId === harnessId
 				? draft.modelId
 				: "";
@@ -1815,6 +1825,7 @@ export function SessionLauncher({
 		session.blockedListedModelIds,
 		session.connection,
 		session.listedModelId,
+		session.listedModelAt,
 		models,
 	]);
 
@@ -1898,8 +1909,14 @@ export function SessionLauncher({
 		if (projectNotice) return;
 		// A folder project has no cloud: a chat in it runs on this computer.
 		if (folderProject && !(parseLocalRouteId(modelId) && target)) {
+			// Say why its computer cannot take it (new chats from other devices
+			// off there, or off), not to choose a computer that cannot be chosen.
 			setAttachmentError(
-				"This project is a folder on this computer. Choose this computer to chat.",
+				folderProjectSendRefusal(
+					computers.find(
+						(choice) => choice.id === (projectComputer?.deviceId ?? targetId),
+					),
+				),
 			);
 			return;
 		}

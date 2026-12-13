@@ -329,6 +329,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.chatsRemoveProject, input),
 		setProjectY2: (input) =>
 			ipcRenderer.invoke(CHANNELS.chatsSetProjectY2, input),
+		superAgent: (change) =>
+			ipcRenderer.invoke(CHANNELS.chatsSuperAgent, change),
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 		stop: (input) => ipcRenderer.invoke(CHANNELS.chatsStop, input),

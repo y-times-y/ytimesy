@@ -54,6 +54,14 @@ beforeEach(async () => {
 	])
 		await db.exec(fs.readFileSync(`supabase/migrations/${file}`, "utf8"));
 	await db.exec(fs.readFileSync(MIGRATION, "utf8"));
+	await db.exec(
+		fs
+			.readFileSync(
+				"supabase/migrations/20261212120000_several_super_agents.sql",
+				"utf8",
+			)
+			.replace(/set local [^;]+;/g, ""),
+	);
 	const workspace = randomUUID();
 	await db.query(
 		"insert into project(id,user_id,full_name) values($1,'alice','me/app')",

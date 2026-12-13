@@ -14,13 +14,20 @@ export type ComputerRow = {
 	readonly updatedAt: number;
 	/** The folder's name on that computer (never its path). */
 	readonly group?: string;
+	/** A project's Super agent: listed with the chats, never counted as one. */
+	readonly role?: string;
 };
 
 export type ComputerListState =
 	| { readonly status: "idle" }
 	| { readonly status: "loading" }
 	| { readonly status: "error"; readonly code: string }
-	| { readonly status: "ok"; readonly rows: readonly ComputerRow[] };
+	| {
+			readonly status: "ok";
+			readonly rows: readonly ComputerRow[];
+			/** The computer listed more than was read. */
+			readonly more?: boolean;
+	  };
 
 export type ComputerEntry = {
 	readonly id: string;
@@ -49,8 +56,9 @@ export function computerLine(
 	const { list } = entry;
 	if (list.status === "error") return REFUSALS[list.code] ?? "Could not read";
 	if (list.status === "idle" || list.status === "loading") return "Reading";
-	if (!list.rows.length) return "No chats yet";
-	return `${list.rows.length} chat${list.rows.length === 1 ? "" : "s"}`;
+	const chats = list.rows.filter((row) => row.role !== "y2").length;
+	if (!chats && !list.more) return "No chats yet";
+	return `${chats}${list.more ? "+" : ""} chat${chats === 1 && !list.more ? "" : "s"}`;
 }
 
 export function ComputersView({
