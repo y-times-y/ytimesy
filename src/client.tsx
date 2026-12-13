@@ -28,4 +28,10 @@ void hydrateStart().then(async (router) => {
 	void import("./features/app/heap-watch")
 		.then((watch) => watch.startHeapWatch())
 		.catch(() => {});
+	// Quiet failures (docs/quiet-failures.md): a control with no effect, an
+	// undelivered send, a shown model or place that differs, an error toast,
+	// a page error after load. Loaded after the first paint, like the above.
+	void import("./features/app/quiet-failure-page")
+		.then((page) => page.startQuietFailurePage())
+		.catch(() => {});
 });

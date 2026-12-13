@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { OpenFile } from "#/domain/edited-file-panel";
+import { modelMismatch } from "#/domain/quiet-failure";
+import { noteModelLook } from "#/features/app/quiet-model-look";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
 const ComputerUseBanner = lazy(
@@ -1260,6 +1262,31 @@ export function SessionLauncher({
 	// No reload onto a new deploy mid-send or while this chat's turn streams.
 	useHoldNewBuildReload("send", busy);
 	useHoldNewBuildReload("turn", turnStatus === "running");
+	// Quiet failures (docs/quiet-failures.md): the composer's model against the
+	// one the chat holds; only whether they differ leaves the page, never an id.
+	useEffect(() => {
+		const chatId = session.agentSessionId;
+		if (!chatId || variant === "side") return;
+		noteModelLook({
+			chatId,
+			mismatched: modelMismatch({
+				shown: modelId,
+				held: ownModelId,
+				pickedInPage: chatModelChoice(chatId, harnessId),
+				busy: busy || turnStatus === "running" || opening,
+			}),
+		});
+		return () => noteModelLook(null);
+	}, [
+		session.agentSessionId,
+		variant,
+		modelId,
+		ownModelId,
+		harnessId,
+		busy,
+		turnStatus,
+		opening,
+	]);
 	/** The agents list: the lead, then this request's helpers; one is open in the chat view. */
 	const agents = agentPanelRows({
 		tasks: childTasks,

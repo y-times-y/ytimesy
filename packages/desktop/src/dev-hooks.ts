@@ -47,6 +47,18 @@ export function devPickChatFolder(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * A driven run's broken link to the runner: while this file exists, the
+ * page's sends are not handed to the runner, so each one times out as with a
+ * stuck runner (journeys/quiet-failures.e2e.ts). Never in an installed build.
+ */
+export function devHoldSends(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const file = input.env.YTIMESY_DEV_HOLD_SENDS_FILE || undefined;
+	if (!file) return undefined;
+	return () => fs.existsSync(file);
+}
+
+/**
  * Chromium's mock keychain: a development run never asks macOS for the
  * Keychain (each rebuilt or reinstalled dev Electron is a new binary, and
  * "Always Allow" belongs to one binary). Keys are then not protected by the
