@@ -1,4 +1,4 @@
-import { Check, ListTodo, MessageSquare, Plus, X } from "lucide-react";
+import { Blocks, Check, ListTodo, MessageSquare, Plus, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
@@ -8,6 +8,7 @@ import { localTerminalTabHiddenOnWeb } from "#/domain/local-terminal";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
+import { ModPanelBody, useModSlots } from "../mods/mod-host";
 import { DesktopInspector } from "./desktop-inspector";
 import type { LocalChatFiles } from "./local-chat-files";
 import type { PullRequestSummary } from "./pull-request-detail-query";
@@ -254,6 +255,11 @@ export function WorkspaceInspector({
 	const currentView = activeView === "overview" ? null : views[activeView];
 	// The built-in browser belongs to the app on the computer the chat runs on.
 	const browserOffered = Boolean(local && sessionId);
+	// Mods' right-panel tabs: always offered; one shows instead of the built-in view while picked.
+	const modPanelTabs = useModSlots().panelTabs;
+	const [modTab, setModTab] = useState<string | null>(null);
+	const shownModTab =
+		modTab && modPanelTabs.some((tab) => tab.key === modTab) ? modTab : null;
 	const offered = (Object.keys(views) as ToolsView[]).filter(
 		(view) =>
 			(!onComputer || view !== "desktop") &&
@@ -272,8 +278,11 @@ export function WorkspaceInspector({
 				<div className="inspector-tabs" data-slot="right-panel-tabs">
 					<button
 						type="button"
-						aria-pressed={activeView === "overview"}
-						onClick={() => onActiveViewChange("overview")}
+						aria-pressed={!shownModTab && activeView === "overview"}
+						onClick={() => {
+							setModTab(null);
+							onActiveViewChange("overview");
+						}}
 					>
 						{overviewIcon ?? <ListTodo size={16} />}
 						Overview
@@ -289,14 +298,17 @@ export function WorkspaceInspector({
 								}
 								key={view}
 								data-slot="right-panel-tab"
-								data-active={activeView === view}
+								data-active={!shownModTab && activeView === view}
 							>
 								<button
 									type="button"
 									key={view}
-									aria-pressed={activeView === view}
+									aria-pressed={!shownModTab && activeView === view}
 									onPointerEnter={() => onViewIntent?.(view)}
-									onClick={() => onActiveViewChange(view)}
+									onClick={() => {
+										setModTab(null);
+										onActiveViewChange(view);
+									}}
 								>
 									<TabIcon view={view} />
 									{views[view].label}
@@ -322,6 +334,24 @@ export function WorkspaceInspector({
 								</button>
 							</div>
 						))}
+					{modPanelTabs.map(({ key, slot }) => (
+						<div
+							className="inspector-side-tab"
+							key={key}
+							data-slot="right-panel-tab"
+							data-mod-tab={key}
+							data-active={shownModTab === key}
+						>
+							<button
+								type="button"
+								aria-pressed={shownModTab === key}
+								onClick={() => setModTab(key)}
+							>
+								<Blocks size={16} strokeWidth={1.5} />
+								{slot.title}
+							</button>
+						</div>
+					))}
 					<DropdownMenu.Root
 						onOpenChange={(open) => {
 							// Most of the menu's views need the chat's machine: wake it now.
@@ -393,7 +423,9 @@ export function WorkspaceInspector({
 					/>
 				</Suspense>
 			) : null}
-			{activeView === "overview" ? (
+			{shownModTab ? (
+				<ModPanelBody slotKey={shownModTab} />
+			) : activeView === "overview" ? (
 				overview
 			) : activeView === "browser" && browserOffered ? null : activeView ===
 					"files" &&

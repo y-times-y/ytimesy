@@ -300,6 +300,9 @@ import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
+import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
+import { modRuntime } from "../mods/mod-host";
+import { modPage } from "../mods/mod-page";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
 	environmentProgressQuery,
@@ -1857,6 +1860,50 @@ export function WorkspaceHome({
 			}),
 	);
 	const sessionTitle = sessionTitleFromItems(session.items);
+	// Mods with "chat.read" read the open chat; mods that list turn events hear them.
+	const chatForMods = useRef({
+		id: session.agentSessionId,
+		title: "",
+		items: session.items,
+	});
+	chatForMods.current = {
+		id: session.agentSessionId,
+		title: sessionTitle ?? "",
+		items: session.items,
+	};
+	useEffect(() => {
+		modPage.setChat(() =>
+			modChatView(
+				chatForMods.current.id ?? null,
+				chatForMods.current.title,
+				chatForMods.current.items,
+			),
+		);
+		return () => modPage.setChat(null);
+	}, []);
+	const turnForMods = useRef({
+		status: session.turnStatus,
+		chatId: session.agentSessionId,
+		sent: session.items.filter((item) => item.kind === "userMessage").length,
+	});
+	useEffect(() => {
+		const before = turnForMods.current;
+		const chatId = session.agentSessionId ?? null;
+		const sent = session.items.filter(
+			(item) => item.kind === "userMessage",
+		).length;
+		turnForMods.current = { status: session.turnStatus, chatId, sent };
+		// Another chat opened: nothing happened in it.
+		if (before.chatId !== chatId) return;
+		if (sent > before.sent) modRuntime.emit("message.sent", { chatId });
+		if (before.status !== "running" && session.turnStatus === "running")
+			modRuntime.emit("turn.started", { chatId });
+		if (before.status === "running" && session.turnStatus !== "running")
+			modRuntime.emit("turn.finished", {
+				chatId,
+				usage: lastTurnUsage(session.items),
+			});
+	}, [session.turnStatus, session.items, session.agentSessionId]);
 	const hasUserMessage = Boolean(lastUserMessageText(session.items));
 	const listedPullRequests = pullRequestsAcrossRepositories(
 		projectRepositories.map((repository, index) => ({

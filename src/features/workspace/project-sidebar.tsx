@@ -112,6 +112,7 @@ import {
 	useFirstPaint,
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
+import { ModSidebarSections } from "../mods/mod-host";
 import { requestJson } from "../projects/api";
 import {
 	AddSuperAgentButton,
@@ -1753,6 +1754,7 @@ export function ProjectSidebar({
 								{searchState
 									? y2Section(searchState.y, searchState.pending)
 									: y2Section(yRows, yPending)}
+								<ModSidebarSections />
 								{threadsSection()}
 							</div>
 						) : null}

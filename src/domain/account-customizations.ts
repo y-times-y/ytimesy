@@ -1,13 +1,20 @@
+import { isModFilePath } from "./mod-manifest";
+import type { ModSource } from "./mod-registry";
 import type { UserStyleFile } from "./mods-bridge";
 
 /**
  * The customizations kept with the account (table `user_customizations`):
  * what the person's desktop app last uploaded, so the web and other
- * computers apply the same styles. Size-bounded and validated on the way in
- * and out; anything malformed is dropped, never applied.
+ * computers apply the same styles and run the same mods (in the same
+ * sandbox). Full-access plugins never leave the computer. Size-bounded and
+ * validated on the way in and out; anything malformed is dropped, never
+ * applied.
  */
 export type AccountCustomizations = {
 	readonly styles: readonly UserStyleFile[];
+	readonly mods?: readonly ModSource[];
+	/** Mods the person turned off (folder names). */
+	readonly off?: readonly string[];
 };
 
 export const EMPTY_CUSTOMIZATIONS: AccountCustomizations = { styles: [] };
@@ -34,13 +41,59 @@ function parseStyles(raw: unknown): UserStyleFile[] {
 	});
 }
 
+const MAX_MODS = 32;
+const MAX_MOD_FILES = 64;
+const MOD_FOLDER = /^[a-z0-9][a-z0-9-]{0,39}$/;
+
+function parseMods(raw: unknown): ModSource[] {
+	if (!Array.isArray(raw)) return [];
+	return raw.slice(0, MAX_MODS).flatMap((item) => {
+		const mod = (item && typeof item === "object" ? item : {}) as Record<
+			string,
+			unknown
+		>;
+		const files = (
+			mod.files && typeof mod.files === "object" ? mod.files : {}
+		) as Record<string, unknown>;
+		if (typeof mod.folder !== "string" || !MOD_FOLDER.test(mod.folder))
+			return [];
+		const kept = Object.entries(files)
+			.filter(([path, text]) => isModFilePath(path) && typeof text === "string")
+			.slice(0, MAX_MOD_FILES);
+		return kept.length
+			? [
+					{
+						folder: mod.folder,
+						files: Object.fromEntries(kept) as Record<string, string>,
+					},
+				]
+			: [];
+	});
+}
+
+function parseOff(raw: unknown): string[] {
+	return Array.isArray(raw)
+		? raw
+				.filter(
+					(item): item is string =>
+						typeof item === "string" && MOD_FOLDER.test(item),
+				)
+				.slice(0, MAX_MODS)
+		: [];
+}
+
 /** A bundle as stored or sent; null when it is not one or is too large. */
 export function parseCustomizations(
 	raw: unknown,
 ): AccountCustomizations | null {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-	const bundle = {
-		styles: parseStyles((raw as Record<string, unknown>).styles),
+	const input = raw as Record<string, unknown>;
+	const mods = parseMods(input.mods);
+	const off = parseOff(input.off);
+	const bundle: AccountCustomizations = {
+		styles: parseStyles(input.styles),
+		...(mods.length ? { mods } : {}),
+		...(off.length ? { off } : {}),
 	};
 	return JSON.stringify(bundle).length <= MAX_BUNDLE_CHARS ? bundle : null;
 }

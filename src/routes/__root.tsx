@@ -23,6 +23,7 @@ import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
 import { ThisComputerLoader } from "../features/local-devices/this-computer-loader";
 import appTokensCss from "../features/mods/app-tokens.css?url";
 import { CustomizationsHost } from "../features/mods/customizations-host";
+import { ModHost } from "../features/mods/mod-host";
 import { USER_STYLES_BOOT_SCRIPT } from "../features/mods/user-styles";
 import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
 import { followOtherTabSaves } from "../lib/optimistic-mutation";
@@ -182,6 +183,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 							<Analytics />
 							<ThisComputerLoader />
 							<CustomizationsHost />
+							<ModHost />
 							<LegalUpdateNotice />
 							<NewVersionNotice />
 							<ReconnectingNotice />

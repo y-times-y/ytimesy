@@ -1,3 +1,9 @@
+import {
+	MOD_API_VERSION,
+	MOD_CAPABILITY_LABELS,
+	MOD_EVENTS,
+	MOD_SLOT_TYPES,
+} from "./mod-manifest";
 import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 /**
@@ -91,3 +97,79 @@ ${sections}
 		{ path: SKILL_PATH, text: skill },
 	];
 }
+
+const SLOT_HELP: Record<(typeof MOD_SLOT_TYPES)[number], string> = {
+	"panel.tab": "A tab in the right panel showing `entry` (an HTML file).",
+	"sidebar.section":
+		"A titled section in the sidebar showing `entry`, sized to its content (400 px at most).",
+	"composer.action":
+		"A button next to the message box; a click is an `action` event `{ slot }` in `main`.",
+	"composer.command":
+		"A slash command `/name`; running it is a `command` event `{ name, argument }` in `main`.",
+	"message.action":
+		"A button on each finished reply; a click is an `action` event `{ slot, message: { id, text } }` in `main`.",
+	"status.item":
+		"Short text next to the model picker, set from `main` with `ytimesy.status.set(slotId, text)` (40 characters).",
+	theme:
+		"A CSS file (`entry`) added to the app's page: use the regions and tokens above.",
+};
+
+/** The mod API (tier B) for the guide: manifest, slots, capabilities, the frame API and an example. */
+export const MOD_API_SECTIONS: readonly GuideSection[] = [
+	{
+		title: "Mods",
+		body: `A mod is a folder here with a \`mod.json\`. Its pages and code run in a sandboxed frame with no network and no access to the app, except through \`window.ytimesy\`, and only for the capabilities its manifest lists. The folder name must equal the mod's \`id\`. Saving a file reloads the mod at once.
+
+### mod.json
+
+\`\`\`json
+{
+	"id": "pr-checklist",
+	"name": "PR checklist",
+	"version": "1.0.0",
+	"api": ${MOD_API_VERSION},
+	"description": "One line.",
+	"capabilities": ["storage"],
+	"net": [],
+	"main": "main.js",
+	"events": [],
+	"slots": [{ "type": "panel.tab", "id": "list", "title": "Checklist", "entry": "panel.html" }]
+}
+\`\`\`
+
+- \`api\` must be ${MOD_API_VERSION}. \`main\` is needed by actions, commands, status items and events.
+- Paths are relative to the mod's folder. A page may use \`<script src="x.js">\` and \`<link rel="stylesheet" href="x.css">\` for its own files; nothing loads from the web.
+
+### Slots
+
+| type | what it is |
+| --- | --- |
+${MOD_SLOT_TYPES.map((type) => `| \`${type}\` | ${SLOT_HELP[type]} |`).join("\n")}
+
+### Capabilities
+
+Ask only for what the mod needs; the person sees this list before installing.
+
+| capability | allows |
+| --- | --- |
+${Object.entries(MOD_CAPABILITY_LABELS)
+	.map(([name, label]) => `| \`${name}\` | ${label} |`)
+	.join("\n")}
+
+### window.ytimesy (every call returns a promise; a refused call rejects with the reason)
+
+- \`ytimesy.chat.read()\`: \`{ chatId, title, messages: [{ role, text, usage? }] }\` (chat.read)
+- \`ytimesy.composer.insert(text)\` (composer.insert)
+- \`ytimesy.chat.send(text)\`: asks the person first; \`{ sent }\` (chat.send)
+- \`ytimesy.storage.get(key)\`, \`.set(key, value)\`, \`.remove(key)\`: strings, 256 KB per mod (storage)
+- \`ytimesy.net.fetch(url, { method, headers, body })\`: https to a host in \`net\`, after the person allows it once; \`{ status, text }\` (net)
+- \`ytimesy.status.set(slotId, text)\`
+- \`ytimesy.on(name, handler)\`: in \`main\` only. Turn events, when listed in \`events\`: ${MOD_EVENTS.map((event) => `\`${event}\``).join(", ")} (\`turn.finished\` carries \`{ chatId, usage }\`). Always delivered: \`command\` and \`action\` for the mod's own slots.
+
+### Safety net
+
+- A mod that throws while loading, or three times in a minute, goes back to its last working version by itself.
+- Catch errors from refused calls; an uncaught one counts as a crash.
+- Keep pages light: they share the app's window.`,
+	},
+];

@@ -1,4 +1,5 @@
 import {
+	Blocks,
 	FileText,
 	type LucideIcon,
 	Minimize2,
@@ -19,6 +20,7 @@ const icons: Record<SlashCommandId, LucideIcon> = {
 	desktop: VIEW_ICONS.desktop,
 	side: VIEW_ICONS.side,
 	custom: FileText,
+	mod: Blocks,
 };
 
 export function SlashCommandPalette({

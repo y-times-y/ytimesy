@@ -54,13 +54,35 @@ export async function waitUntil(
 	}
 }
 
-/** The page's problems from now on: error toasts and page exceptions (React #418 at load set aside). */
+/**
+ * The page's problems from now on: error toasts and the app's own exceptions
+ * (React #418 at load set aside). A mod frame's errors (about:srcdoc) are the
+ * mod's, handled by going back to its last working version, not the app's.
+ */
 export async function watchProblems(app: Desktop) {
 	await app.c.send("Page.addScriptToEvaluateOnNewDocument", {
 		source: TOAST_RECORDER,
 	});
 	await app.c.eval(TOAST_RECORDER, false);
-	const start = app.pageErrors.length;
+	const pageErrors: string[] = [];
+	app.c.on(
+		"Runtime.exceptionThrown",
+		(p: {
+			exceptionDetails?: {
+				url?: string;
+				text?: string;
+				exception?: { description?: string };
+			};
+		}) => {
+			const details = p.exceptionDetails ?? {};
+			if ((details.url ?? "").startsWith("about:srcdoc")) return;
+			const text = String(
+				details.exception?.description ?? details.text ?? "",
+			).slice(0, 300);
+			if (/about:srcdoc/.test(text)) return;
+			pageErrors.push(text);
+		},
+	);
 	return async () => {
 		const toasts = await app.c
 			.eval<{ type: string; text: string }[]>("window.__e2eToasts || []", false)
@@ -71,11 +93,24 @@ export async function watchProblems(app: Desktop) {
 					(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
 				)
 				.map((toast) => toast.text),
-			pageErrors: app.pageErrors
-				.slice(start)
-				.filter((error) => !KNOWN_LOAD_ERROR.test(error)),
+			pageErrors: pageErrors.filter((error) => !KNOWN_LOAD_ERROR.test(error)),
 		};
 	};
+}
+
+/** Every toast so far (any type), for journeys that expect a calm notice. */
+export function toastsSoFar(app: Desktop) {
+	return app.c
+		.eval<{ type: string; text: string }[]>("window.__e2eToasts || []", false)
+		.then((toasts) => toasts.map((toast) => toast.text));
+}
+
+/** Whether a mod's frame for this slot is on the page and loaded. */
+export function modLoaded(app: Desktop, slotKey: string) {
+	return app.c.eval<boolean>(
+		`Boolean(document.querySelector('iframe[data-mod-slot=${JSON.stringify(slotKey)}][data-mod-loaded=true]'))`,
+		false,
+	);
 }
 
 /** The home composer set to this computer and the key's first model, as a person who uses it. */
