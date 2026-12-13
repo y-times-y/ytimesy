@@ -102,6 +102,8 @@ export function installSelfCheck(): () => void {
 	const onError = (event: ErrorEvent) => {
 		// A mod frame's errors are the mod's (it goes back by itself), not the page's.
 		if (event.filename?.startsWith("about:srcdoc")) return;
+		// Chromium's notice when a resize settles over two frames: not a fault (the narrow check resizes).
+		if (/ResizeObserver loop/.test(String(event.message))) return;
 		errors = [...errors, String(event.message || event.error)].slice(
 			-MAX_ERRORS,
 		);
@@ -136,6 +138,8 @@ export function installSelfCheck(): () => void {
 				inspect: narrow ? inspectNarrow : inspectPage,
 				pageErrors: narrow ? [] : errors,
 			});
+			// Each error counts once: a fix is judged by what happens after it.
+			if (!narrow) errors = [];
 			return result;
 		},
 		preview(before) {
