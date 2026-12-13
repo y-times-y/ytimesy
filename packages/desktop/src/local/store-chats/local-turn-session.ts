@@ -514,6 +514,37 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}),
 				},
 				outgoing: store,
+				openBackground: (chatId) =>
+					safe(
+						"open-background",
+						chatId,
+						() => {
+							const info = store.chatInfo(chatId);
+							const folder = info?.meta?.folder;
+							const modelId = localRouteOf(
+								routes.get(chatId) ?? info?.meta?.route,
+							);
+							if (!folder || !modelId) return null;
+							// Only the newest tool calls are opened (a command card is one).
+							const calls = store
+								.itemSummaries(chatId)
+								.filter((row) => row.kind === "dynamicToolCall" && row.itemId)
+								.slice(-40);
+							const ids = new Set<string>();
+							for (const row of calls) {
+								const item = store.itemDetail(chatId, row.itemId as string);
+								if (item?.kind !== "dynamicToolCall" || !item.background)
+									continue;
+								if (item.background.exitCode === undefined)
+									ids.add(item.background.id);
+								else ids.delete(item.background.id);
+							}
+							return ids.size
+								? { ids: [...ids].slice(-20), folder, modelId }
+								: null;
+						},
+						null,
+					),
 				chatState: (chatId) =>
 					safe(
 						"send-state",
