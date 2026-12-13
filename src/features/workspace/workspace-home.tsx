@@ -376,6 +376,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	computerChatDeviceId,
 	isLiveComputer,
 	liveChatBusy,
 	needsLiveRead,
@@ -2343,8 +2344,17 @@ export function WorkspaceHome({
 		const id = linkedChat.current;
 		// The server's list names it, or this computer's own (an imported session
 		// has no server record: a reload or a restart on its address showed an empty
-		// new chat there, and the next message went nowhere).
-		if (!id || !chatKnownHere(id, chats.data, localEntries)) return;
+		// new chat there, and the next message went nowhere), or a computer's list
+		// in a browser (a local-only chat: its address waited here for good, so
+		// opening another chat never moved the address bar).
+		if (
+			!id ||
+			!(
+				chatKnownHere(id, chats.data, localEntries) ||
+				computerChatDeviceId(id) !== null
+			)
+		)
+			return;
 		linkedChat.current = null;
 		if (activeSessionId !== id) openChat(id);
 	});

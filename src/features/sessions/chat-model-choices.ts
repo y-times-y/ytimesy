@@ -8,26 +8,33 @@
  */
 const choices = new Map<
 	string,
-	{ readonly harnessId: string; readonly modelId: string }
+	{ readonly harnessId: string; readonly modelId: string; readonly at: number }
 >();
 
 export function noteChatModelChoice(
 	chatId: string | null | undefined,
 	harnessId: string,
 	modelId: string,
+	at = Date.now(),
 ) {
 	if (!chatId || !modelId) return;
-	choices.set(chatId, { harnessId, modelId });
+	choices.set(chatId, { harnessId, modelId, at });
 }
 
-/** The chat's model in this page for that harness, or "". */
+/**
+ * The chat's model in this page for that harness, or "". `setAt`: when the
+ * computer that holds the chat last set its model (a send or a pick there or
+ * on another device); a choice made in this page before then has given way.
+ */
 export function chatModelChoice(
 	chatId: string | null | undefined,
 	harnessId: string,
+	setAt?: number | null,
 ): string {
 	if (!chatId) return "";
 	const choice = choices.get(chatId);
-	return choice?.harnessId === harnessId ? choice.modelId : "";
+	if (choice?.harnessId !== harnessId) return "";
+	return setAt && setAt > choice.at ? "" : choice.modelId;
 }
 
 /** Tests only: a fresh page. */
