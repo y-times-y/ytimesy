@@ -70,11 +70,53 @@ export function useEnsureFolderProject() {
  * for it (no GitHub), selected. A folder opened before is found again by the
  * map this computer keeps, so it is never added twice.
  */
+/**
+ * The project of a folder this computer already allows: in local-only mode
+ * the app's own store holds it (the server hears of nothing); otherwise a
+ * server project named after the folder, made once and remembered here.
+ */
+export function useProjectForFolder(
+	projects: readonly Project[],
+	options: { readonly superAgent?: false } = {},
+) {
+	const addFolderProject = useServerFn(addFolderProjectFn);
+	const queryClient = useQueryClient();
+	return async (folder: string): Promise<Project | null> => {
+		if (localOnlyActive()) {
+			const entry = await openLocalProject(
+				desktopBridge()?.chats,
+				folder,
+				options.superAgent === false ? { y2: false } : {},
+			);
+			if (!entry) throw new Error("The app could not open this folder.");
+			await queryClient.invalidateQueries({ queryKey: LOCAL_PROJECTS_KEY });
+			return localProjectToProject(entry);
+		}
+		// The page may not hold the list (the add-project page): the cache has it.
+		const list =
+			projects.length > 0
+				? projects
+				: (queryClient.getQueryData<readonly Project[]>(["projects"]) ?? []);
+		let created: Project | undefined;
+		const { projectId, map } = await ensureFolderProject({
+			folder,
+			map: readFolderProjects(),
+			exists: (id) => list.some((project) => project.id === id),
+			create: async (name) => {
+				created = (await addFolderProject({ data: { name } })) as Project;
+				return created;
+			},
+		});
+		if (created) saveFolderProjects(map);
+		return created ?? list.find((project) => project.id === projectId) ?? null;
+	};
+}
+
 export function useOpenFolder(
 	projects: readonly Project[],
 	onOpened: (project: Project) => void,
 ) {
-	const addFolderProject = useServerFn(addFolderProjectFn);
+	const projectForFolder = useProjectForFolder(projects);
 	const queryClient = useQueryClient();
 	return useMutation({
 		mutationFn: async (): Promise<Project | null> => {
@@ -83,35 +125,7 @@ export function useOpenFolder(
 			const picked = await local.addFolder().catch(() => null);
 			if (picked?.access) toast.error(picked.access.message);
 			if (!picked?.folder) return null;
-			// Local-only mode: the project lives in the app's store; the server hears of nothing.
-			if (localOnlyActive()) {
-				const entry = await openLocalProject(
-					desktopBridge()?.chats,
-					picked.folder,
-				);
-				if (!entry) throw new Error("The app could not open this folder.");
-				await queryClient.invalidateQueries({ queryKey: LOCAL_PROJECTS_KEY });
-				return localProjectToProject(entry);
-			}
-			// The page may not hold the list (the add-project page): the cache has it.
-			const list =
-				projects.length > 0
-					? projects
-					: (queryClient.getQueryData<readonly Project[]>(["projects"]) ?? []);
-			let created: Project | undefined;
-			const { projectId, map } = await ensureFolderProject({
-				folder: picked.folder,
-				map: readFolderProjects(),
-				exists: (id) => list.some((project) => project.id === id),
-				create: async (name) => {
-					created = (await addFolderProject({ data: { name } })) as Project;
-					return created;
-				},
-			});
-			if (created) saveFolderProjects(map);
-			return (
-				created ?? list.find((project) => project.id === projectId) ?? null
-			);
+			return projectForFolder(picked.folder);
 		},
 		onSuccess: async (project) => {
 			if (!project) return;

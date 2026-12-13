@@ -563,6 +563,7 @@ export function SessionTimeline({
 			content: (
 				<div
 					className="session-message"
+					data-slot="message"
 					data-role="user"
 					data-queued="true"
 					data-sender="true"
@@ -1051,7 +1052,12 @@ const QueuedMessage = memo(function QueuedMessage({
 	// The setup's request waiting its turn: one line, not its paragraph.
 	if (isSetupRequestMessage(item.text)) return <SetupRequestRow />;
 	return (
-		<div className="session-message" data-role="user" data-queued="true">
+		<div
+			className="session-message"
+			data-slot="message"
+			data-role="user"
+			data-queued="true"
+		>
 			<MessageAttachments attachments={item.attachments} />
 			{editing ? (
 				<textarea
@@ -1268,7 +1274,12 @@ function SessionItemView({
 			if (sender !== null) {
 				const message = steeringSender(item.text, sender);
 				return (
-					<div className="session-message" data-role="user" data-sender="true">
+					<div
+						className="session-message"
+						data-slot="message"
+						data-role="user"
+						data-sender="true"
+					>
 						<span className="session-message-sender">{message.from}</span>
 						{message.text.length > 600 ? (
 							<LazyDetails className="session-work child-task-instructions">
@@ -1314,7 +1325,12 @@ function SessionItemView({
 			const peer = parsePeerMessage(item.text);
 			if (peer)
 				return (
-					<div className="session-message" data-role="user" data-peer="true">
+					<div
+						className="session-message"
+						data-slot="message"
+						data-role="user"
+						data-peer="true"
+					>
 						<span className="session-message-sender">
 							From thread {peer.from}
 						</span>
@@ -1326,6 +1342,7 @@ function SessionItemView({
 			return (
 				<div
 					className="session-message"
+					data-slot="message"
 					data-role="user"
 					data-sending={item.sending ? "true" : undefined}
 				>
@@ -1921,6 +1938,7 @@ function AgentReply({
 	return (
 		<div
 			className="session-message"
+			data-slot="message"
 			data-role="assistant"
 			data-streaming={streaming ? "true" : undefined}
 		>

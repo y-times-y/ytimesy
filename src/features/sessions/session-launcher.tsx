@@ -2532,7 +2532,7 @@ export function SessionLauncher({
 						}
 					/>
 				) : null}
-				<div className="composer-shell">
+				<div className="composer-shell" data-slot="composer">
 					<ComposerSignIn
 						harnessReady={harnessReady || localModelChosen}
 						harnessId={harnessId}

@@ -642,6 +642,7 @@ export function ProjectSidebar({
 			<li
 				key={`pending-${project.id}`}
 				className="sidebar-chat-row sidebar-y2-row"
+				data-slot="super-agent-row"
 				data-project-id={project.id}
 				data-role="y2"
 				data-pending="true"
@@ -711,6 +712,7 @@ export function ProjectSidebar({
 			<li
 				key={chat.id}
 				className="sidebar-chat-row sidebar-y2-row"
+				data-slot="super-agent-row"
 				data-chat-id={chat.id}
 				data-project-id={project.id}
 				data-selected={selected}
@@ -1009,6 +1011,7 @@ export function ProjectSidebar({
 		return (
 			<section
 				className="sidebar-y-section sidebar-threads-section"
+				data-slot="thread-list"
 				data-section="threads"
 				aria-labelledby="sidebar-section-threads"
 			>
@@ -1173,6 +1176,7 @@ export function ProjectSidebar({
 			<li
 				key={chat.id}
 				className="sidebar-chat-row"
+				data-slot="thread-row"
 				data-search-active={search?.active ? "true" : undefined}
 				data-chat-id={chat.id}
 				data-selected={chat.id === selectedChatId}
@@ -1586,6 +1590,7 @@ export function ProjectSidebar({
 				/>
 				<aside
 					id="project-sidebar"
+					data-slot="sidebar"
 					className="project-sidebar"
 					aria-label="Projects and chats"
 					inert={!expanded}

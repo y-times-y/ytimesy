@@ -63,6 +63,8 @@ export type RunnerWorkerData = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** Where memory for chats on this computer lives (`<userData>/memory`). */
 	readonly memoryDir?: string;
+	/** The app's own folders a chat works in place (its mods folder). */
+	readonly worksInPlace?: readonly string[];
 	readonly pollMs?: number;
 	/**
 	 * The standing connection to the edge's DeviceHub (the server's push,
@@ -422,6 +424,10 @@ const runner = startDeviceRunner({
 				) ?? null)
 			: null,
 	allowDefaultPush: (folder) => unguarded.has(path.resolve(folder)),
+	worksInPlace: (folder) =>
+		(data.worksInPlace ?? []).some(
+			(owned) => path.resolve(owned) === path.resolve(folder),
+		),
 	capabilities: () => offer ?? { providers: [], folders: [] },
 	name: data.name,
 	platform: data.platform,

@@ -305,6 +305,7 @@ import {
 	HeldForSetupMessage,
 } from "../projects/environment-build-progress";
 import { FirstProjectHeading } from "../projects/first-project-heading";
+import { useProjectForFolder } from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
 import {
 	HeldForSetupContext,
@@ -1221,6 +1222,8 @@ export function WorkspaceHome({
 	 * flagged as a setup chat. Opening another chat moves the epoch on.
 	 */
 	const environmentSetupEpochRef = useRef<number | null>(null);
+	/** The chat view a request to send by itself was made for (project setup, Customize): only its box takes it. */
+	const autoSendEpochRef = useRef<number | null>(null);
 	// A message sent while the project's environment is still being set up
 	// shows in the chat with the setup's progress, then goes by itself. A
 	// failed setup keeps it there (Retry, Send anyway); it is never dropped.
@@ -3682,11 +3685,42 @@ export function WorkspaceHome({
 		setSettingsOpen(false);
 		startNewChat(projectId);
 		environmentSetupEpochRef.current = sessionEpoch.current;
+		autoSendEpochRef.current = sessionEpoch.current;
 		setComposerPrefill({
 			text: ENVIRONMENT_SETUP_PROMPT,
 			at: Date.now(),
 			send: true,
 		});
+	}
+
+	const projectForFolder = useProjectForFolder(projects.data ?? [], {
+		superAgent: false,
+	});
+	const listedProjects = useRef(projects.data);
+	listedProjects.current = projects.data;
+	/**
+	 * Settings, Mods: "Describe what you want to change". A new local chat in
+	 * the app's mods folder (worked in place, so every save shows live) that
+	 * sends the request by itself and opens, so the person watches it.
+	 */
+	async function startCustomizeChat(text: string) {
+		const mods = desktopBridge()?.mods;
+		if (!mods) return;
+		const { folder } = await mods.prepareCustomize();
+		const project = await projectForFolder(folder);
+		if (!project) throw new Error("The app could not open the mods folder.");
+		// A send before the project is listed has no project to go to: wait for it.
+		for (
+			let waited = 0;
+			waited < 5000 &&
+			!listedProjects.current?.some((listed) => listed.id === project.id);
+			waited += 100
+		)
+			await new Promise((done) => setTimeout(done, 100));
+		setSettingsOpen(false);
+		startNewChat(project.id);
+		autoSendEpochRef.current = sessionEpoch.current;
+		setComposerPrefill({ text, at: Date.now(), send: true });
 	}
 
 	const leftUsedChats = useRef(new Set<string>());
@@ -5222,6 +5256,9 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
+									{...(desktopBridge()?.mods
+										? { onCustomize: startCustomizeChat }
+										: {})}
 									onSessionReady={(opened) => {
 										// The session is a chat already: it opens like any other.
 										setSettingsOpen(false);
@@ -5359,7 +5396,7 @@ export function WorkspaceHome({
 										aria-hidden={singlePane && inspectorOpen}
 									>
 										{followUpLayout ? (
-											<div className="session-title-row">
+											<div className="session-title-row" data-slot="header">
 												<div className="session-title-copy">
 													<ChatHeaderTitle
 														superAgent={ySquaredOpen}
@@ -5511,8 +5548,7 @@ export function WorkspaceHome({
 												}
 												prefill={
 													composerPrefill?.send &&
-													environmentSetupEpochRef.current !==
-														sessionEpoch.current
+													autoSendEpochRef.current !== sessionEpoch.current
 														? undefined
 														: composerPrefill
 												}

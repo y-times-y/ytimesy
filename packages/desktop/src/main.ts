@@ -89,6 +89,8 @@ import { startLocalChats, systemKeychain } from "./local/host.ts";
 import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
+import { type ModsService, startMods } from "./mods/mods-ipc.ts";
+import { safeModeAfterCrash } from "./mods/safe-mode.ts";
 import {
 	allowedAppOrigin,
 	appOriginFrom,
@@ -414,7 +416,14 @@ function diagnostics() {
 		events: recentAppEvents,
 		crashes,
 		keychain: systemKeychain(),
+		...(mods ? { mods: modsLine() } : {}),
 	});
+}
+
+/** "Mods on: N" for Help and diagnostics (0 in safe mode). */
+function modsLine() {
+	const safeMode = mods?.safeMode().on ?? false;
+	return { on: safeMode ? 0 : (mods?.count() ?? 0), safeMode };
 }
 
 function copyDiagnostics() {
@@ -505,6 +514,18 @@ async function pageCrashed(
 	const now = Date.now();
 	crashes.push({ at: now, reason, exitCode });
 	if (crashes.length > 20) crashes.shift();
+	// A repeat crash with customizations on: turn them off and reload (safe-mode.ts).
+	if (
+		mods &&
+		safeModeAfterCrash(crashes, now, {
+			safeMode: mods.safeMode(),
+			customizations: mods.count(),
+		})
+	) {
+		mods.setSafeMode(true, "crashes");
+		if (!window.isDestroyed()) window.webContents.reload();
+		return;
+	}
 	const plan = crashPlan(crashes, now);
 	if (plan.action === "reload") {
 		window.webContents.reload();
@@ -1317,6 +1338,26 @@ function buildMenu() {
 						),
 				},
 				{ type: "separator" },
+				...(mods
+					? [
+							{
+								label: modsLine().safeMode
+									? "Mods off (safe mode)"
+									: `Mods on: ${modsLine().on}`,
+								enabled: false,
+							},
+							{
+								label: "Safe Mode (turn off all mods)",
+								type: "checkbox" as const,
+								checked: mods.safeMode().on,
+								click: () => {
+									mods?.setSafeMode(!mods.safeMode().on, "menu");
+									refreshChrome();
+								},
+							},
+							{ type: "separator" as const },
+						]
+					: []),
 				{ label: "Diagnostics…", click: () => void showDiagnostics() },
 				{ label: "Copy Diagnostics", click: () => copyDiagnostics() },
 				{ label: "Save Diagnostics…", click: () => void saveDiagnostics() },
@@ -1529,6 +1570,7 @@ function refreshChrome() {
 }
 
 let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
+let mods: ModsService | null = null;
 /** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
 let terminals: TerminalManager | null = null;
 
@@ -1568,6 +1610,28 @@ void app.whenReady().then(async () => {
 	);
 	registerBridge();
 	registerWindowDrag();
+	// Customizations (mods/): the mods folder, hot reload and safe mode, before the page asks.
+	mods = await startMods({
+		ipc: ipcMain,
+		fromApp,
+		userData: USER_DATA,
+		argv: process.argv,
+		sendToApp: (channel, value) => {
+			for (const window of BrowserWindow.getAllWindows()) {
+				const contents = window.webContents;
+				if (
+					!contents.isDestroyed() &&
+					appOriginFrom(contents.getURL()) === APP_ORIGIN
+				)
+					contents.send(channel, value);
+			}
+		},
+		allowModsFolder: () => local?.allowModsFolder() ?? null,
+		onChanged: () => refreshChrome(),
+	}).catch((error: unknown) => {
+		console.error("[mods] not started:", error);
+		return null;
+	});
 	// The built-in browser for local chats: made now, its page only on first use.
 	const builtInBrowser = createBrowserController({
 		appOrigin: APP_ORIGIN,
@@ -1665,6 +1729,7 @@ void app.whenReady().then(async () => {
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
+		onTurnSettled: (event) => void mods?.checkpointAfterTurn(event.items),
 	});
 	// The Terminal tab: a real shell per chat, in the chat's worktree on this
 	// computer. Its output goes only to the window that opened it.

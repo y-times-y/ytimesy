@@ -1,0 +1,49 @@
+/* Settings, Mods (mods-settings.tsx). */
+.mods-customize {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+}
+.mods-customize-input {
+	width: 100%;
+	resize: none;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: #ededed;
+	font: inherit;
+	font-size: 14px;
+	line-height: 20px;
+}
+.mods-customize-input::placeholder {
+	color: #6f6f6f;
+}
+.mods-customize-actions {
+	display: flex;
+	justify-content: flex-end;
+}
+.mods-empty {
+	padding: 12px 14px;
+	margin: 0;
+}
+.mods-versions {
+	margin: 0;
+	padding: 0 14px 10px;
+	list-style: none;
+}
+.mods-version {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 32px;
+	font-size: 13px;
+}
+.mods-version-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: #d6d6d6;
+}

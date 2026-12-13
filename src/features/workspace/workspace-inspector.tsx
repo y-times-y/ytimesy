@@ -263,12 +263,13 @@ export function WorkspaceInspector({
 		<aside
 			id="workspace-inspector"
 			className="workspace-inspector"
+			data-slot="right-panel"
 			aria-label="Workspace inspector"
 			inert={collapsed}
 			aria-hidden={collapsed}
 		>
 			<div className="inspector-toolbar">
-				<div className="inspector-tabs">
+				<div className="inspector-tabs" data-slot="right-panel-tabs">
 					<button
 						type="button"
 						aria-pressed={activeView === "overview"}
@@ -287,6 +288,7 @@ export function WorkspaceInspector({
 										: "inspector-side-tab"
 								}
 								key={view}
+								data-slot="right-panel-tab"
 								data-active={activeView === view}
 							>
 								<button

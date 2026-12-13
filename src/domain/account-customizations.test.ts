@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import {
+	customizationsSignature,
+	MAX_BUNDLE_CHARS,
+	parseCustomizations,
+} from "./account-customizations";
+
+describe("parseCustomizations", () => {
+	it("keeps well-formed styles and drops the rest", () => {
+		expect(
+			parseCustomizations({
+				styles: [
+					{ path: "styles/compact.css", css: ":root{}" },
+					{ path: "../etc/passwd.css", css: "x" },
+					{ path: "styles/a.css", css: 5 },
+					"nonsense",
+				],
+			}),
+		).toEqual({ styles: [{ path: "styles/compact.css", css: ":root{}" }] });
+	});
+
+	it("is null for something that is not a bundle", () => {
+		expect(parseCustomizations(null)).toBeNull();
+		expect(parseCustomizations([])).toBeNull();
+		expect(parseCustomizations("x")).toBeNull();
+	});
+
+	it("is null for a bundle over the size limit", () => {
+		const css = "x".repeat(200_000);
+		const styles = Array.from({ length: 20 }, (_, i) => ({
+			path: `styles/s${i}.css`,
+			css,
+		}));
+		expect(20 * css.length).toBeGreaterThan(MAX_BUNDLE_CHARS);
+		expect(parseCustomizations({ styles })).toBeNull();
+	});
+});
+
+describe("customizationsSignature", () => {
+	it("changes when the bundle changes and not otherwise", () => {
+		const a = { styles: [{ path: "styles/a.css", css: "a{}" }] };
+		expect(customizationsSignature(a)).toBe(
+			customizationsSignature({
+				styles: [{ path: "styles/a.css", css: "a{}" }],
+			}),
+		);
+		expect(customizationsSignature(a)).not.toBe(
+			customizationsSignature({
+				styles: [{ path: "styles/a.css", css: "b{}" }],
+			}),
+		);
+	});
+});
