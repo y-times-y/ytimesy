@@ -598,22 +598,15 @@ test.fails("archive on a Mac chat in the app takes it off the list, here and in 
 		{ repos: ["shop-app"], expectedToasts: [/^Archived/] },
 	));
 
-// From the web, after a reload on a Mac chat's address (and in the control
-// matrix after the other controls), the first click on the project's Super
-// agent row does nothing; the second opens it. From a Mac chat opened fresh
-// the first click opens it (web-parity's web-super-agent). Likely cause:
-// after the reload the page has no project selected, so the click selects the
-// project, which opens the project's latest chat, and that wins over the
-// Super agent the click asked for. "+" from the same chat after a reload does
-// nothing at all (the control matrix's first run found it). A known bug with
-// no fix under way (ranked in #349): switch test.fails to test once one click
-// does each.
-test.fails('from the web, after a reload on a Mac chat, one click on the Super agent row opens it and "+" starts a new chat (known bug: neither does on the first click)', () =>
-	knownBugJourney(
+// From the web, after a reload on a Mac chat's address, one click on the
+// project's Super agent row opens it, and one click on "+" starts a new chat
+// (both did nothing on the first click before: the reload's address still
+// waited for the computer's list, and opened that chat again over the click).
+test('from the web, after a reload on a Mac chat, one click on the Super agent row opens it and "+" starts a new chat', () =>
+	journey(
 		context,
 		"control-matrix-y2-after-reload",
-		"after a reload on a Mac chat, the first click on the Super agent row opens nothing",
-		async (app, bugCheck) => {
+		async (app) => {
 			const { project, chatId } = await macChat(app);
 			const y2 = (await app.projects()).find((p) => p.id === project.id)
 				?.y2ChatId as string;
@@ -645,10 +638,9 @@ test.fails('from the web, after a reload on a Mac chat, one click on the Super a
 					(path) => !path.endsWith(chatId),
 					10_000,
 				);
-				bugCheck(
-					opened.ok && fresh.ok,
+				expect(
 					`Super agent row, one click: ${opened.ok ? "opened" : `still on ${opened.last}`}; "+": ${fresh.ok ? "new chat" : `still on ${fresh.last}`}`,
-				);
+				).toBe('Super agent row, one click: opened; "+": new chat');
 			} finally {
 				await web.close();
 			}

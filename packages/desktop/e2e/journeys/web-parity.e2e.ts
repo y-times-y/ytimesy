@@ -41,7 +41,7 @@ function withWeb(
 					expect(
 						await opened.problems(options.expected),
 						"nothing went wrong on the page",
-					).toEqual({ toasts: [], pageErrors: [], models: [] });
+					).toEqual({ toasts: [], pageErrors: [], models: [], places: [] });
 			} catch (error) {
 				await (web as WebPage | null)?.keepEvidence(name);
 				throw error;
