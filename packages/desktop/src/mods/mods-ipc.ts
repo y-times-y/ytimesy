@@ -88,7 +88,8 @@ export async function modFetch(
 		headers: call.headers,
 		...(call.body !== null ? { body: call.body } : {}),
 		credentials: "omit",
-		redirect: "error",
+		// Never followed: a redirect could leave the listed host. It comes back as a non-OK answer.
+		redirect: "manual",
 		signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
 	});
 	const text = (await response.text()).slice(0, MAX_RESPONSE_CHARS);
