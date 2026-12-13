@@ -39,6 +39,7 @@ import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import { localAgentReply } from "./store-chats/agent-replies.ts";
+import { rememberView } from "./store-chats/chat-reads.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
@@ -468,6 +469,15 @@ const runner = startDeviceRunner({
 																	}),
 														stopLocal: (chatId) =>
 															runnerRef?.stopLocal(chatId) === true,
+														// As the window's own send keeps its model with the chat.
+														noteModel: (chatId, modelId) =>
+															void rememberView(local.store, {
+																chatId,
+																fields: {
+																	listedModelId: modelId,
+																	listedModelAt: Date.now(),
+																},
+															}),
 													}),
 												}
 											: {}),
