@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey, knownBugJourney } from "../harness";
+import { type Desktop, journey } from "../harness";
 import { WebPage } from "../web";
 
 const context = inject("e2e");
@@ -562,17 +562,13 @@ test("control matrix, app: every control on a Mac chat in the app does what it s
 		{ repos: ["shop-app"] },
 	));
 
-// Archive on a Mac chat in the app: the row offers it, the store refuses it
-// for any chat but an untouched import (store.ts hideImport), and the page
-// says nothing, so the click is a silent no-op. A known bug with no fix under
-// way (ranked in #349): switch test.fails to test once Archive works or is
-// not offered for such a chat.
-test.fails("archive on a Mac chat in the app takes it off the list, here and in the browser (known bug: a silent no-op for any chat but an untouched import)", () =>
-	knownBugJourney(
+// Archive on a Mac chat in the app takes it off the list, after a reload too
+// (it was a silent no-op for any chat but an untouched import: store.ts hideChat).
+test("archive on a Mac chat in the app takes it off the list, here and in the browser", () =>
+	journey(
 		context,
 		"control-matrix-archive",
-		"Archive on a Mac chat that is not an untouched import does nothing and says nothing",
-		async (app, bugCheck) => {
+		async (app) => {
 			const { chatId } = await macChat(app);
 			// As in the control matrix: another chat open, so this row is a plain row of the list.
 			await app.startChat("Another chat", { folder: "shop-app" });
@@ -593,7 +589,23 @@ test.fails("archive on a Mac chat in the app takes it off the list, here and in 
 			await delay(1500);
 			await app.reload();
 			const still = Boolean(await app.row(chatId, 3000));
-			bugCheck(!still, "still in the app's sidebar after a reload");
+			expect(still, "still in the app's sidebar after a reload").toBe(false);
+			const web = await WebPage.open(context);
+			try {
+				await web.openSettled();
+				// The computer's list is in (the other chat is listed) before the archived one is looked for.
+				await web.until(
+					() => web.threadIds(),
+					(ids) => ids.length > 0,
+					60_000,
+				);
+				expect(
+					await web.row(chatId, 5000),
+					"still in the browser's sidebar",
+				).toBeNull();
+			} finally {
+				await web.close();
+			}
 		},
 		{ repos: ["shop-app"], expectedToasts: [/^Archived/] },
 	));

@@ -3954,7 +3954,11 @@ export function WorkspaceHome({
 			window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
 		void archiveLocalChat(id, true).then((done) => {
 			changed();
-			if (!done) return;
+			// Never silent: a chat the cloud holds is archived from the cloud's list.
+			if (!done) {
+				toast("This chat can't be archived here.");
+				return;
+			}
 			toast("Archived.", {
 				action: {
 					label: "Undo",
