@@ -15,7 +15,7 @@ beforeEach(async () => {
 	 create table project(id uuid primary key,user_id text,y_enabled boolean not null default false);
 	 create table agent_session(id uuid primary key,user_id text,project_id uuid,parent_session_id uuid,
 	  title text,chat_role text,turn_status text default 'idle',archived_at timestamptz,
-	  execution_place text not null default 'cloud');
+	  execution_place text not null default 'cloud',super_agent_rank integer not null default 0);
 	 create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,executor text,lease_id uuid,
 	  created_at timestamptz default now(),updated_at timestamptz default now(),heartbeat_at timestamptz);`);
 	await db.query(

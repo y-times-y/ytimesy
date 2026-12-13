@@ -41,6 +41,8 @@ function miss(request: ChatsRequest | null) {
 	if (request?.op === "add-project") return null;
 	if (request?.op === "remove-project" || request?.op === "set-project-y2")
 		return false;
+	if (request?.op === "super-agent")
+		return { ok: false, message: "This computer's chats are not open." };
 	if (request?.op === "send") return { started: false, reason: "off" };
 	return { local: false, reason: "off" };
 }

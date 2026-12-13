@@ -17,7 +17,12 @@ export async function listProjects(userId: string): Promise<Project[]> {
 		`select ${projectColumns},
 		  case when p.y_enabled then (select s.id from agent_session s
 		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null
-		     and s.execution_place='cloud' limit 1) end as "ySquaredId",
+		     and s.execution_place='cloud' and s.super_agent_rank=0 limit 1) end as "ySquaredId",
+		  case when p.y_enabled then (select json_agg(json_build_object('id',s.id::text,'projectId',p.id::text,
+		     'name',s.super_agent_name,'role',s.super_agent_role,'rank',s.super_agent_rank,'askFirst',s.super_agent_ask_first)
+		     order by s.super_agent_rank, s.created_at) from agent_session s
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null
+		     and s.execution_place='cloud') end as "superAgents",
 		  case when p.y_enabled then (select coalesce(json_agg(s.id order by s.created_at),'[]'::json) from agent_session s
 		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null) end as "ySquaredIds"
 		 from project p where p.user_id=$1 and p.archived_at is null order by p.created_at`,

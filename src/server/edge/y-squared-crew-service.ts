@@ -27,6 +27,7 @@ import {
 	serverPeerMessageAccepted,
 	stageServerPeerMessage,
 } from "../adapters/server-peer-inbox";
+import { superAgentWakeTarget } from "../adapters/super-agents";
 import type {
 	YSquaredCrewClient,
 	YSquaredScheduleResult,
@@ -111,9 +112,9 @@ export async function noteCrewThread(
 	const parsed = parseCrewNote(raw);
 	if (!parsed) return;
 	await inEdgeScope(env, async () => {
-		const deliver = async (note: CrewNote) => {
+		const deliver = async (note: CrewNote, quiet = false) => {
 			const { alarmAt } = await crewTransaction(note.projectId, (crew) =>
-				crew.noteThread(note, Date.now()),
+				crew.noteThread(note, Date.now(), { quiet }),
 			);
 			if (alarmAt !== null && alarmAt <= Date.now() + RUN_NOW_WITHIN_MS)
 				await runCrewDue(env, note.projectId, 0);
@@ -121,6 +122,19 @@ export async function noteCrewThread(
 		// The project's cloud Y² is a cloud model: a local chat reaches it as
 		// title and state only.
 		const local = await chatIsLocal(parsed);
+		// A cloud thread an added Super agent started wakes that agent (its own
+		// crew, keyed by its chat id); the project's crew keeps the row for
+		// every agent's listing but wakes no one (src/domain/super-agents.ts).
+		const owner = local
+			? null
+			: await superAgentWakeTarget(parsed.userId, parsed.sessionId).catch(
+					() => null,
+				);
+		if (owner && owner !== parsed.sessionId) {
+			await deliver(parsed, true);
+			await deliver({ ...parsed, projectId: owner, ySquaredId: owner });
+			return;
+		}
 		await deliver(local ? metadataOnlyCrewNote(parsed) : parsed);
 		// A thread on a computer also reaches that computer's Y² (a local
 		// model, on that computer) in full, and wakes it.
@@ -151,8 +165,16 @@ export function crewClientFor(
 			inEdgeScope(env, async () => {
 				const parsed = parseCrewWaitingHint(hint);
 				if (!parsed) return;
-				await crewTransaction(projectId, (crew) =>
-					crew.noteWaiting(parsed, Date.now()),
+				// A thread an added Super agent started asks that agent.
+				const owner = await superAgentWakeTarget(
+					parsed.userId,
+					parsed.sessionId,
+				).catch(() => null);
+				await crewTransaction(owner ?? projectId, (crew) =>
+					crew.noteWaiting(
+						owner ? { ...parsed, projectId: owner, ySquaredId: owner } : parsed,
+						Date.now(),
+					),
 				);
 				// A thread on a computer asks that computer's Y² too.
 				const computer = await computerYSquaredFor(

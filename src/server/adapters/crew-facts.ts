@@ -31,7 +31,7 @@ export async function readChatCrewScope(
 		     case when s.chat_role='y2' then s.id::text else (select y.id::text from agent_session y
 		     where y.user_id=s.user_id and y.project_id=s.project_id
 		       and y.chat_role='y2' and y.archived_at is null
-		       and y.execution_place='cloud' limit 1) end end as "ySquaredId",
+		       and y.execution_place='cloud' and y.super_agent_rank=0 limit 1) end end as "ySquaredId",
 		   s.title
 		 from agent_session s
 		 left join project p on p.id=s.project_id and p.user_id=s.user_id

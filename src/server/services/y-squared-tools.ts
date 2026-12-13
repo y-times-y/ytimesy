@@ -1,8 +1,13 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { detectMediaType } from "@ai-sdk/provider-utils";
 import { type ToolSet, tool } from "ai";
 import { Effect } from "effect";
 import { z } from "zod";
+import {
+	agentRequestText,
+	decideAgentSend,
+	exchangeOfTurn,
+} from "#/domain/agent-exchange";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import {
 	CANVAS_HTML_LIMIT,
@@ -27,6 +32,12 @@ import {
 import { harnessForModelId } from "#/domain/model-harness";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import type { SessionItem } from "#/domain/session-item";
+import {
+	isPrimarySuperAgent,
+	type SuperAgent,
+	superAgentLabel,
+	superAgentsOverview,
+} from "#/domain/super-agents";
 import { threadOutcomeLines } from "#/domain/thread-outcome";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import {
@@ -46,6 +57,7 @@ import {
 import {
 	archiveSettledInput,
 	archiveThreadInput,
+	messageAgentInput,
 	messageThreadInput,
 	readCanvasInput,
 	retryThreadInput,
@@ -55,11 +67,15 @@ import {
 	stopThreadInput,
 	threadsOverview,
 	threadTimesText,
+	Y_SQUARED_AGENTS_DESCRIPTION,
+	Y_SQUARED_AGENTS_TOOL,
 	Y_SQUARED_ARCHIVE_SETTLED_DESCRIPTION,
 	Y_SQUARED_ARCHIVE_SETTLED_TOOL,
 	Y_SQUARED_ARCHIVE_THREAD_DESCRIPTION,
 	Y_SQUARED_ARCHIVE_THREAD_TOOL,
 	Y_SQUARED_MAX_STARTS_PER_TURN,
+	Y_SQUARED_MESSAGE_AGENT_DESCRIPTION,
+	Y_SQUARED_MESSAGE_AGENT_TOOL,
 	Y_SQUARED_MESSAGE_THREAD_DESCRIPTION,
 	Y_SQUARED_MESSAGE_THREAD_TOOL,
 	Y_SQUARED_READ_CANVAS_DESCRIPTION,
@@ -80,6 +96,12 @@ import {
 	Y_SQUARED_THREAD_TOOL,
 	Y_SQUARED_THREADS_TOOL,
 } from "#/domain/y-squared";
+import type { AgentMessageDeps } from "./agent-messages";
+
+/** What an unnamed primary is called to another agent. */
+const FIRST_AGENT = "the project's first Super agent";
+const agentLabel = (agent: SuperAgent) => superAgentLabel(agent, FIRST_AGENT);
+
 import {
 	type CrewRow,
 	type CrewState,
@@ -153,6 +175,33 @@ import type { WorkspaceMachines } from "./workspace-machines";
 export type YSquaredToolDeps = Deps;
 type Deps = {
 	readonly list: typeof listSidebarAgentSessions;
+	/** The project's cloud Super agents, the primary first (src/domain/super-agents.ts). */
+	readonly superAgents?: (
+		userId: string,
+		projectId: string,
+	) => Promise<readonly SuperAgent[]>;
+	/**
+	 * A request (already wrapped) into another Super agent's chat, checked and
+	 * counted where the database is (agent-messages.ts); returns what the
+	 * tool says.
+	 */
+	readonly messageAgent?: (input: {
+		readonly machines?: WorkspaceMachines;
+		readonly userId: string;
+		readonly projectId: string;
+		readonly fromId: string;
+		readonly toId: string;
+		readonly text: string;
+		readonly exchangeId: string;
+		readonly hop: number;
+		readonly idempotencyKey: string;
+	}) => Promise<string>;
+	/** Records that this Super agent started the thread: its wakes go to it. */
+	readonly claimThread?: (
+		userId: string,
+		threadId: string,
+		agentId: string,
+	) => Promise<void>;
 	/** The project's crew (one Durable Object request); null where there is none (local development). */
 	readonly crew: (projectId: string) => YSquaredCrewClient | null;
 	readonly now: () => number;
@@ -256,6 +305,21 @@ type Deps = {
 // Bound at call time, so a module that imports this file never reads them early.
 const defaultDeps: Deps = {
 	list: (...args) => listSidebarAgentSessions(...args),
+	superAgents: async (userId, projectId) =>
+		(await import("../adapters/super-agents")).listSuperAgents(
+			userId,
+			projectId,
+		),
+	messageAgent: async ({ machines, ...input }) => {
+		const { sendAgentRequest } = await import("./agent-messages");
+		return sendAgentRequest(input, await agentMessageDeps(machines));
+	},
+	claimThread: async (userId, threadId, agentId) =>
+		(await import("../adapters/super-agents")).setThreadSuperAgent(
+			userId,
+			threadId,
+			agentId,
+		),
 	crew: (projectId) => ySquaredCrewFor(projectId),
 	now: () => Date.now(),
 	download: (...args) => downloadMessageAttachment(...args),
@@ -333,6 +397,52 @@ const defaultDeps: Deps = {
 		return { turnStatus: view.turnStatus };
 	},
 };
+
+/** What request and reply between agents use in the product (agent-messages.ts). */
+export async function agentMessageDeps(
+	machines: WorkspaceMachines | undefined,
+): Promise<AgentMessageDeps> {
+	const [{ superAgentById }, sends] = await Promise.all([
+		import("../adapters/super-agents"),
+		import("../adapters/agent-exchange-sends"),
+	]);
+	return {
+		metadata: async (userId, id) => {
+			const chat = await agentSessionMetadataForOwner(userId, id);
+			return chat
+				? {
+						id: chat.id,
+						projectId: chat.projectId,
+						title: chat.title,
+						harness: chat.harness,
+						listedModelId: chat.listedModelId,
+						parentSessionId: chat.parentSessionId,
+					}
+				: null;
+		},
+		superAgent: superAgentById,
+		sendsLastHour: sends.agentSendsLastHour,
+		recordSend: sends.recordAgentSend,
+		send: async (scope, message) => {
+			if (!machines)
+				return {
+					turnStatus: "failed",
+					failed: "Agents cannot be reached from here.",
+				};
+			return defaultDeps.send(
+				machines,
+				{
+					userId: scope.userId,
+					projectId: scope.projectId,
+					sessionId: scope.sessionId,
+					harnessId: scope.harnessId as AgentProviderId,
+					createNew: false,
+				},
+				message,
+			);
+		},
+	};
+}
 
 /** The product's deps, for the edge's side of the `ySquared` port. */
 export const ySquaredToolDefaultDeps = defaultDeps;
@@ -443,12 +553,31 @@ export function ySquaredTools(input: {
 			.then((place) => (place?.place === "device" ? place.deviceId : null))
 			.catch(() => null));
 	let starts = 0;
+	/** Messages to other agents in this turn (AGENT_SENDS_PER_TURN). */
+	let agentSends = 0;
 	/**
 	 * The crew this Y² reads and wakes by: the project's for the cloud Y²; a
 	 * computer's Y² has its own, keyed by its chat id (so a thread on that
 	 * computer wakes it, and a cloud thread never does).
 	 */
 	const crewKey = computer ? input.selfId : input.projectId;
+	/**
+	 * The project's Super agents, read once per turn (none: a server without
+	 * them, as before). An added one (rank above 0) lists the project's crew
+	 * like the primary but has its own crew for its wakes, its schedules and
+	 * its sends, keyed by its chat id like a computer's.
+	 */
+	let agentsRead: Promise<readonly SuperAgent[]> | undefined;
+	const agents = () =>
+		(agentsRead ??= (
+			deps.superAgents?.(input.userId, input.projectId) ?? Promise.resolve([])
+		).catch(() => []));
+	const isAdded = async () =>
+		!computer &&
+		(await agents()).some(
+			(agent) => agent.id === input.selfId && !isPrimarySuperAgent(agent),
+		);
+	const wakeKey = async () => ((await isAdded()) ? input.selfId : crewKey);
 	/** A computer's Y² manages only threads on its own computer; false for the cloud Y². */
 	const outsideDomain = async (chatId: string) => {
 		if (!computer) return false;
@@ -484,10 +613,14 @@ export function ySquaredTools(input: {
 		);
 	/** Tells the crew Y² is about to send (before it does), so that thread's start is not taken for the person's. */
 	const markSent = async (sessionId: string | null) => {
-		await deps
-			.crew(crewKey)
-			?.noteY2Sent?.(sessionId)
-			.catch(() => undefined);
+		// An added agent marks its own crew too: a thread it started reports
+		// there; one it messages may still report to the project's.
+		const keys = new Set([crewKey, await wakeKey()]);
+		for (const key of keys)
+			await deps
+				.crew(key)
+				?.noteY2Sent?.(sessionId)
+				.catch(() => undefined);
 	};
 	/** The user-message attachments of THIS chat only. */
 	const ownAttachments = (): MessageAttachment[] =>
@@ -1199,6 +1332,11 @@ export function ySquaredTools(input: {
 					),
 				);
 				if (sent.failed) return `Not started: ${sent.failed}`;
+				// A thread an added Super agent starts is its own: its wakes go to it.
+				if (sent.sessionId && (await isAdded()))
+					await deps
+						.claimThread?.(input.userId, sent.sessionId, input.selfId)
+						.catch(() => undefined);
 				// Its id, so Y² can open, message or link the thread at once.
 				const named = `"${crewTitle(title) || title}"${sent.sessionId ? ` (id ${sent.sessionId})` : ""}`;
 				const on = chosen
@@ -1408,11 +1546,73 @@ export function ySquaredTools(input: {
 					.join(" ");
 			},
 		}),
+		[Y_SQUARED_AGENTS_TOOL]: tool({
+			description: Y_SQUARED_AGENTS_DESCRIPTION,
+			inputSchema: z.object({}),
+			execute: async () => {
+				const list = await agents();
+				const self = list.find((agent) => agent.id === input.selfId);
+				return [
+					self
+						? `You are "${agentLabel(self)}": ${self.role?.trim() || (isPrimarySuperAgent(self) ? "the project's first Super agent" : "no role given")}${self.askFirst ? ' ("Ask me first" is on: message another agent only when the person asks you to)' : ""}.`
+						: "You are this project's Super agent.",
+					"Other Super agents:",
+					superAgentsOverview(list, input.selfId, FIRST_AGENT),
+				].join("\n");
+			},
+		}),
+		[Y_SQUARED_MESSAGE_AGENT_TOOL]: tool({
+			description: Y_SQUARED_MESSAGE_AGENT_DESCRIPTION,
+			inputSchema: messageAgentInput,
+			execute: async ({ id, text }) => {
+				const list = await agents();
+				const self = list.find((agent) => agent.id === input.selfId);
+				if (id === input.selfId || !list.some((agent) => agent.id === id))
+					return "No such Super agent in this project. Call `agents` for their ids.";
+				const items = input.items?.() ?? [];
+				const lastAsk = [...items]
+					.reverse()
+					.find((item) => item.kind === "userMessage");
+				const decided = decideAgentSend({
+					exchange: exchangeOfTurn(items),
+					askFirst: self?.askFirst ?? false,
+					startedByWake: Boolean(lastAsk && "wake" in lastAsk && lastAsk.wake),
+					sentThisTurn: agentSends,
+					// The hourly cap is counted where the database is.
+					sentLastHour: 0,
+				});
+				if (!decided.ok) return decided.reason;
+				if (!deps.messageAgent)
+					return "Other Super agents cannot be reached from here.";
+				agentSends++;
+				const exchangeId =
+					decided.exchangeId ?? randomUUID().replace(/-/g, "").slice(0, 10);
+				return deps.messageAgent({
+					...(input.machines ? { machines: input.machines } : {}),
+					userId: input.userId,
+					projectId: input.projectId,
+					fromId: input.selfId,
+					toId: id,
+					text: agentRequestText(
+						{
+							kind: "agent",
+							title: self ? agentLabel(self) : "Super agent",
+							id: input.selfId,
+						},
+						text,
+						{ exchangeId, hop: decided.hop },
+					),
+					exchangeId,
+					hop: decided.hop,
+					idempotencyKey: sendKey("agent", id, text),
+				});
+			},
+		}),
 		[Y_SQUARED_SCHEDULE_TOOL]: tool({
 			description: Y_SQUARED_SCHEDULE_DESCRIPTION,
 			inputSchema: scheduleInput,
 			execute: async (args) => {
-				const crew = deps.crew(crewKey);
+				const crew = deps.crew(await wakeKey());
 				if (!crew?.schedule)
 					return "Schedules need the project's crew, which is not available here.";
 				const now = deps.now();

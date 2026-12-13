@@ -94,13 +94,18 @@ import {
 	sidebarViewStorageValue,
 	sortThreadRows,
 } from "#/domain/sidebar-view";
+import {
+	isPrimarySuperAgent,
+	superAgentLabel,
+	superAgentMeta,
+} from "#/domain/super-agents";
 import { threadColor } from "#/domain/thread-color";
 import { threadLabel } from "#/domain/thread-label";
 import {
 	accountDisplayName,
 	accountInitials,
 } from "#/domain/workspace-settings";
-import { SUPER_AGENT_NAME } from "#/domain/y-squared";
+import { SUPER_AGENT_NAME, superAgentChatId } from "#/domain/y-squared";
 import {
 	dropFirstPaintStyles,
 	FIRST_PAINT_ROWS_SCRIPT,
@@ -108,6 +113,10 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { requestJson } from "../projects/api";
+import {
+	AddSuperAgentButton,
+	SuperAgentSettingsButton,
+} from "../super-agents/super-agent-editor";
 import { useInlineRename } from "./inline-rename";
 import { SidebarSearchField } from "./sidebar-search-field";
 import type { BodyAnswer } from "./sidebar-search-lazy";
@@ -628,7 +637,7 @@ export function ProjectSidebar({
 				data-section="y2"
 				aria-labelledby="sidebar-section-y2"
 			>
-				{sectionHeader("y2", SUPER_AGENT_NAME)}
+				{sectionHeader("y2", SUPER_AGENT_NAME, addSuperAgentAction(rows))}
 				<ul className="sidebar-chats sidebar-y2-list">
 					{rows.map((row) => y2Row(row))}
 					{pending.map((project) => y2PendingRow(project))}
@@ -637,10 +646,39 @@ export function ProjectSidebar({
 		);
 	}
 
+	/**
+	 * The section's "+": another Super agent for the open project, or for the
+	 * first listed one. Only where the project's Super agents are known (a
+	 * cloud project from a server that lists them, or a project of this computer).
+	 */
+	function addSuperAgentAction(rows: readonly Y2Row<Project>[]) {
+		const target =
+			rows.find((row) => row.project.id === selectedProjectId)?.project ??
+			rows[0]?.project;
+		if (!target?.superAgents?.length) return undefined;
+		return (
+			<AddSuperAgentButton
+				projectId={target.id}
+				projectName={projectDisplayName(target)}
+			/>
+		);
+	}
+
+	/** The row's Super agent (its name, role and order), when the project lists them. */
+	function superAgentOf(project: Project, chatId: string) {
+		return project.superAgents?.find((agent) => agent.id === chatId) ?? null;
+	}
+
 	/** A Y project whose chats have not loaded: its place and name, until its Super agent row arrives. */
 	function y2PendingRow(project: Project) {
 		const name = projectDisplayName(project);
 		const hasThreads = allThreads.some((row) => row.project.id === project.id);
+		// The cloud's Super agent, else the computer's: a computer's project has
+		// only the latter, and the row opened nothing on a click from the
+		// project's own thread (it waited for a cloud id that never comes).
+		const superAgentId = superAgentChatId(project);
+		// A computer's Super agent is listed once it has run; until then it is ready, not loading.
+		const unrunOnComputer = !project.ySquaredId && Boolean(superAgentId);
 		return (
 			<li
 				key={`pending-${project.id}`}
@@ -665,7 +703,7 @@ export function ProjectSidebar({
 							: undefined
 					}
 					onClick={() => {
-						const id = project.ySquaredId;
+						const id = superAgentId;
 						if (!id) {
 							if (project.id !== selectedProjectId) onSelectProject(project.id);
 							return;
@@ -681,11 +719,15 @@ export function ProjectSidebar({
 					<span className="sidebar-chat-body">
 						<span className="sidebar-chat-title">{name}</span>
 						<span className="sidebar-chat-meta">
-							{hasThreads
-								? "Loading…"
-								: project.ySquaredId
-									? "No threads yet"
-									: "Getting ready"}
+							{unrunOnComputer
+								? hasThreads
+									? "Ready"
+									: "No threads yet"
+								: hasThreads
+									? "Loading…"
+									: project.ySquaredId
+										? "No threads yet"
+										: "Getting ready"}
 						</span>
 					</span>
 				</button>
@@ -702,7 +744,16 @@ export function ProjectSidebar({
 		activityAt,
 	}: Y2Row<Project>) {
 		const selected = chat.id === selectedChatId;
-		const name = projectDisplayName(project);
+		const projectName = projectDisplayName(project);
+		const agent = superAgentOf(project, chat.id);
+		const added = (project.superAgents ?? []).filter(
+			(entry) => !isPrimarySuperAgent(entry),
+		);
+		const addedAt = agent
+			? added.findIndex((entry) => entry.id === agent.id)
+			: -1;
+		// Its name (the project's for an unnamed primary) and, under it, its role.
+		const name = agent ? superAgentLabel(agent, projectName) : projectName;
 		const shown = rowStatus(chat, {
 			keys: shownSeenKeys,
 			sinceMs: shownSeenSinceMs,
@@ -718,6 +769,8 @@ export function ProjectSidebar({
 				data-project-id={project.id}
 				data-selected={selected}
 				data-role="y2"
+				data-agent-name={agent?.name ?? undefined}
+				data-agent-role={agent?.role ?? undefined}
 				data-search-active={
 					searchState && searchActiveId === chat.id ? "true" : undefined
 				}
@@ -758,7 +811,11 @@ export function ProjectSidebar({
 							    keeps its summary. Each has the thread rows' place icon. */}
 							<span className="sidebar-chat-meta-project">
 								<span>
-									{onComputer ? (chat.computerName ?? summary) : summary}
+									{agent?.role
+										? superAgentMeta(agent, summary)
+										: onComputer
+											? (chat.computerName ?? summary)
+											: summary}
 								</span>
 							</span>
 							{onComputer ? (
@@ -784,6 +841,14 @@ export function ProjectSidebar({
 					</span>
 				</button>
 				<div className="sidebar-chat-trailing">
+					{agent ? (
+						<SuperAgentSettingsButton
+							agent={agent}
+							projectName={projectName}
+							canMoveUp={addedAt > 0}
+							canMoveDown={addedAt >= 0 && addedAt < added.length - 1}
+						/>
+					) : null}
 					{shown.kind !== "idle" ? (
 						<SidebarChatStatusMark
 							status={shown}

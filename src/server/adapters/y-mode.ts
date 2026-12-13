@@ -34,16 +34,22 @@ export async function projectYMode(
 		y_enabled: boolean;
 		y_squared_id: string | null;
 		computers: { id: string; deviceId: string }[] | null;
+		added: string[] | null;
 	}>(
 		`select p.y_enabled,
 		  (select s.id::text from agent_session s
 		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2'
-		     and s.archived_at is null and s.execution_place='cloud' limit 1) as y_squared_id,
+		     and s.archived_at is null and s.execution_place='cloud' and s.super_agent_rank=0 limit 1) as y_squared_id,
 		  (select json_agg(json_build_object('id',s.id::text,'deviceId',s.device_id::text) order by s.created_at)
 		   from agent_session s
 		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2'
 		     and s.archived_at is null and s.execution_place='device'
-		     and s.device_id is not null) as computers
+		     and s.device_id is not null) as computers,
+		  (select json_agg(s.id::text order by s.super_agent_rank, s.created_at)
+		   from agent_session s
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2'
+		     and s.archived_at is null and s.execution_place='cloud'
+		     and s.super_agent_rank>0) as added
 		 from project p where p.id=$1 and p.user_id=$2`,
 		[projectId, userId],
 	);
@@ -53,6 +59,7 @@ export async function projectYMode(
 				enabled: row.y_enabled,
 				ySquaredId: row.y_squared_id,
 				computers: row.computers ?? [],
+				...(row.added?.length ? { added: row.added } : {}),
 			}
 		: null;
 }
@@ -212,14 +219,14 @@ export async function ensureYSquaredChat(
 		 ), inserted as (
 		   insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status,chat_role,items)
 		   select $1,$2,$3,workspace_id,harness,$4,listed_model_id,'starting','y2',$7::jsonb from standing_beside
-		   on conflict (user_id, project_id) where chat_role='y2' and archived_at is null and execution_place='cloud' do nothing
+		   on conflict (user_id, project_id) where chat_role='y2' and archived_at is null and execution_place='cloud' and super_agent_rank=0 do nothing
 		   returning id
 		 )
 		 select id from inserted
 		 union all
 		 select id from agent_session
 		 where user_id=$2 and project_id=$3 and chat_role='y2' and archived_at is null
-		   and execution_place='cloud'
+		   and execution_place='cloud' and super_agent_rank=0
 		 limit 1`,
 		[
 			randomUUID(),

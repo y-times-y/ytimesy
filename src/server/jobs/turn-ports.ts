@@ -292,6 +292,9 @@ export interface TurnPorts {
 		readonly id: string;
 		readonly text: string;
 		readonly mode: "queue" | "steer";
+		/** The exchange it belongs to and its hop (src/domain/agent-exchange.ts). */
+		readonly exchangeId: string;
+		readonly hop: number;
 		readonly turnId: string;
 		readonly machines?: WorkspaceMachines;
 	}) => Promise<string>;

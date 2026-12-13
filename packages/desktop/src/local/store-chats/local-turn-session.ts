@@ -29,6 +29,7 @@ import {
 } from "../../../../../src/server/jobs/local-send.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
+import { localAgentMessenger, localRouteOf } from "./agent-replies.ts";
 import { localY2Source } from "./local-y2-source.ts";
 import { compareChat } from "./parity.ts";
 import type { ChatStore } from "./store.ts";
@@ -202,7 +203,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		try {
 			const project = store.localY2Project(chatId);
 			if (project) {
-				y2 = localY2Source(store, project.id);
+				y2 = localY2Source(store, project.id, chatId);
 				y2Folder = project.folder;
 			}
 		} catch {
@@ -499,7 +500,19 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				// Always there: a chat only this computer holds (an imported session, a
 				// chat a standalone turn ran) has no server to go on with, whatever the
 				// mode says. The mode decides which other sends use it.
-				localOnly: { facts: localOnlyFacts, mode: Boolean(options.localOnly) },
+				localOnly: {
+					facts: localOnlyFacts,
+					mode: Boolean(options.localOnly),
+					// A Super agent's request to another of its project's Super agents.
+					agentMessenger: (submit) =>
+						localAgentMessenger(store, {
+							submit,
+							ownModel: (chatId) =>
+								localRouteOf(
+									routes.get(chatId) ?? store.chatInfo(chatId)?.meta?.route,
+								),
+						}),
+				},
 				outgoing: store,
 				chatState: (chatId) =>
 					safe(

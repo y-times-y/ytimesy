@@ -25,7 +25,13 @@ export function localProjectToProject(entry: LocalProjectEntry): Project {
 		// Its Y² is the computer's own (a chat of the store); a local project has no cloud Y².
 		yEnabled: entry.y2,
 		ySquaredId: null,
-		ySquaredIds: entry.y2 ? [entry.y2ChatId] : [],
+		ySquaredIds: entry.y2
+			? (entry.superAgents?.map((agent) => agent.id) ?? [entry.y2ChatId])
+			: [],
+		// Its named Super agents (an older app lists none: the one primary).
+		...(entry.y2 && entry.superAgents?.length
+			? { superAgents: entry.superAgents }
+			: {}),
 	};
 }
 

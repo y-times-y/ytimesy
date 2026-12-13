@@ -1,3 +1,4 @@
+import type { SuperAgentAnswer, SuperAgentChange } from "./super-agents";
 /**
  * What the ytimesy desktop app (packages/desktop) adds to the web app:
  * `window.ytimesyDesktop`, exposed by its preload script on the app's own
@@ -397,6 +398,12 @@ export interface LocalChatsReadBridge {
 		readonly id: string;
 		readonly on: boolean;
 	}): Promise<boolean>;
+	/**
+	 * Adds, renames, re-roles, moves or removes one of a project's Super agents
+	 * (src/domain/super-agents.ts); the answer is the project's list after it.
+	 * Absent in an older app.
+	 */
+	superAgent?(change: SuperAgentChange): Promise<SuperAgentAnswer>;
 	/**
 	 * Text search over the messages of the chats this computer holds (the
 	 * sidebar's search field). The query and the hits stay on this computer;
