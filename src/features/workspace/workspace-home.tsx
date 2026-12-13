@@ -438,6 +438,7 @@ import {
 } from "./pull-request-detail-query";
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
+import { remoteBrowserFor } from "./remote-browser";
 import { remoteChatFiles } from "./remote-chat-access";
 import { remoteTerminalFor } from "./remote-terminal";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
@@ -1772,11 +1773,16 @@ export function WorkspaceHome({
 				...(named ? { deviceId: named } : {}),
 			};
 			const files = remoteChatFiles(chat);
-			// The Terminal tab: a shell on that computer, through the app there.
+			// The Terminal and Browser tabs: a shell and the built-in browser on
+			// that computer, through the app there.
 			return files.access
 				? {
 						...files,
-						access: { ...files.access, terminal: remoteTerminalFor(chat) },
+						access: {
+							...files.access,
+							terminal: remoteTerminalFor(chat),
+							browser: remoteBrowserFor(chat),
+						},
 					}
 				: files;
 		}

@@ -41,12 +41,17 @@ import {
 	createReportLimiter,
 	parseRendererReport,
 } from "../../../src/domain/renderer-report.ts";
+import { appWindows } from "./browser/capture-host.ts";
 import {
 	type BrowserController,
 	createBrowserController,
 } from "./browser/controller.ts";
 import { registerBrowserIpc } from "./browser/ipc.ts";
 import { handleWorkerBrowserMessage } from "./browser/link.ts";
+import {
+	createRemoteBrowser,
+	type RemoteBrowser,
+} from "./browser/remote-browser.ts";
 import { browserToolsPath } from "./browser/tools.ts";
 import {
 	type BrowserSignInResult,
@@ -209,7 +214,7 @@ else app.setAsDefaultProtocolClient(PROTOCOL);
 function openDeepLink(link: string) {
 	const target = deepLinkTarget(link, APP_ORIGIN);
 	if (!target) return;
-	const window = BrowserWindow.getAllWindows()[0];
+	const window = appWindows(BrowserWindow.getAllWindows())[0];
 	if (window) {
 		void window.loadURL(target);
 		focus(window);
@@ -639,7 +644,17 @@ function guardWindowPlacement(window: BrowserWindow) {
 	window.on("resize", later);
 	// "move", not "moved": "moved" fires only on macOS and Windows.
 	window.on("move", later);
-	window.on("closed", () => clearTimeout(timer));
+	window.on("closed", () => {
+		clearTimeout(timer);
+		// A hidden window holding a watched browser page is not the app's: the
+		// last app window closing quits as "window-all-closed" would.
+		if (
+			process.platform !== "darwin" &&
+			BrowserWindow.getAllWindows().length > 0 &&
+			appWindows(BrowserWindow.getAllWindows()).length === 0
+		)
+			app.quit();
+	});
 }
 
 /** Closing the last window keeps the app in the tray (local chats keep running). */
@@ -704,7 +719,7 @@ function createWindow(target = APP_ORIGIN, show = true) {
 		screen.getAllDisplays().map((display) => display.workArea),
 	);
 	// A second window opens beside the first, not on top of it.
-	const others = BrowserWindow.getAllWindows().length;
+	const others = appWindows(BrowserWindow.getAllWindows()).length;
 	const area = (
 		placed && saved.x !== undefined && saved.y !== undefined
 			? screen.getDisplayNearestPoint({ x: saved.x, y: saved.y })
@@ -1139,7 +1154,10 @@ function registerBridge() {
 // ---- the menu --------------------------------------------------------------
 
 function current() {
-	return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	return (
+		BrowserWindow.getFocusedWindow() ??
+		appWindows(BrowserWindow.getAllWindows())[0]
+	);
 }
 
 function openInApp(pathAndQuery: string) {
@@ -1352,7 +1370,7 @@ app.on("activate", () => showWindow());
 
 /** The window again (from the tray, the Dock, a second start), or a new one. */
 function showWindow() {
-	const window = BrowserWindow.getAllWindows()[0];
+	const window = appWindows(BrowserWindow.getAllWindows())[0];
 	if (window) focus(window);
 	else createWindow();
 }
@@ -1391,6 +1409,7 @@ app.on("before-quit", (event) => {
 	browser?.closeAll();
 	terminals?.closeAll();
 	remoteTerminals?.closeAll();
+	remoteBrowser?.closeAll();
 	local?.stop();
 	void computer?.shutdown();
 });
@@ -1541,6 +1560,8 @@ let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 let terminals: TerminalManager | null = null;
 /** Shells other devices opened here from the web (terminal/remote-terminals.ts): one per browser and chat. */
 let remoteTerminals: RemoteTerminals | null = null;
+/** Pages of the built-in browser other devices hold here (browser/remote-browser.ts). */
+let remoteBrowser: RemoteBrowser | null = null;
 
 void app.whenReady().then(async () => {
 	if (hiddenRun()) app.dock?.hide();
@@ -1581,6 +1602,21 @@ void app.whenReady().then(async () => {
 	// The built-in browser for local chats: made now, its page only on first use.
 	const builtInBrowser = createBrowserController({
 		appOrigin: APP_ORIGIN,
+		// A page another device watches while no window here shows it waits in
+		// a never-shown window with no page of its own and no preload.
+		captureHost: (size) =>
+			new BrowserWindow({
+				show: false,
+				...size,
+				skipTaskbar: true,
+				webPreferences: {
+					sandbox: true,
+					contextIsolation: true,
+					nodeIntegration: false,
+					webSecurity: true,
+					backgroundThrottling: false,
+				},
+			}),
 		// The page tools' helper (browser-tools/): macOS builds carry it.
 		toolsBinary: () =>
 			browserToolsPath({
@@ -1664,7 +1700,21 @@ void app.whenReady().then(async () => {
 		shell: () => terminalShell(process.platform, process.env),
 	});
 	remoteTerminals = remoteShells;
-	const remoteSessions = createRemoteSessions({ terminal: remoteShells });
+	// The built-in browser for other devices: watched as pictures, taken over
+	// with Control browser (the panel's own Take control and Hand back).
+	const remotePages = createRemoteBrowser({
+		page: (chatId) => builtInBrowser.service.page(chatId),
+		ensurePage: (chatId) => builtInBrowser.service.ensurePage(chatId),
+		capture: (chatId) => builtInBrowser.capture(chatId),
+		navigate: (chatId, url) => builtInBrowser.navigate(chatId, url),
+		takeControl: (chatId) => builtInBrowser.takeControl(chatId),
+		handBack: (chatId) => builtInBrowser.handBack(chatId),
+	});
+	remoteBrowser = remotePages;
+	const remoteSessions = createRemoteSessions({
+		terminal: remoteShells,
+		browser: remotePages,
+	});
 	const tellWindows = (channel: string) => {
 		for (const window of BrowserWindow.getAllWindows())
 			if (!window.isDestroyed()) window.webContents.send(channel);
@@ -1673,7 +1723,11 @@ void app.whenReady().then(async () => {
 	// Local chats: this computer runs its paired user's local chats.
 	local = await startLocalChats({
 		remoteChannel: (base) =>
-			createRemoteChannelHost({ ...base, terminals: remoteShells }),
+			createRemoteChannelHost({
+				...base,
+				terminals: remoteShells,
+				browser: remotePages,
+			}),
 		browser: (message, reply) =>
 			handleWorkerBrowserMessage(builtInBrowser.service, message, reply),
 		computer: (message, reply) =>

@@ -101,6 +101,47 @@ describe("the channel's requests", () => {
 			}),
 		).toBeNull();
 	});
+
+	it("watching the built-in browser is reading; taking it over, its input and going somewhere need Control browser", () => {
+		expect(scopeOf({ m: "browser.watch" })).toBe("read");
+		expect(channelOpOf({ m: "browser.watch" })).toBe("watch");
+		expect(scopeOf({ m: "browser.control", on: true })).toBe("browser");
+		expect(channelOpOf({ m: "browser.control", on: true })).toBe("channel");
+		const input = {
+			m: "browser.input" as const,
+			events: [{ type: "click" as const, x: 10, y: 20 }],
+		};
+		expect(scopeOf(input)).toBe("browser");
+		expect(channelOpOf(input)).toBe("input");
+		expect(scopeOf({ m: "browser.navigate", url: "https://example.com" })).toBe(
+			"browser",
+		);
+	});
+
+	it("takes only known, bounded browser input", () => {
+		const parse = (events: unknown[]) =>
+			parseChannelRequest({ v: 1, call: { m: "browser.input", events } });
+		expect(
+			parse([
+				{ type: "click", x: 1, y: 2 },
+				{ type: "scroll", x: 1, y: 2, dx: 0, dy: 120 },
+				{ type: "key", key: "Enter" },
+				{ type: "text", text: "hello" },
+			]),
+		).not.toBeNull();
+		expect(parse([])).toBeNull();
+		expect(parse([{ type: "eval", code: "1" }])).toBeNull();
+		expect(parse([{ type: "click", x: -1, y: 2 }])).toBeNull();
+		expect(
+			parse(Array.from({ length: 101 }, () => ({ type: "key", key: "a" }))),
+		).toBeNull();
+		expect(
+			parseChannelRequest({
+				v: 1,
+				call: { m: "browser.navigate", url: "x".repeat(3000) },
+			}),
+		).toBeNull();
+	});
 });
 
 describe("scopes", () => {

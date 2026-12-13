@@ -20,6 +20,7 @@ import {
 	browserUrlVerdict,
 	redactedUrl,
 } from "../../../../src/domain/browser-url-policy.ts";
+import { markCaptureHost } from "./capture-host.ts";
 import { startCdpBridge } from "./cdp-bridge.ts";
 import type { PageEvent, PageSurface } from "./page.ts";
 import {
@@ -103,8 +104,12 @@ export function createBrowserController(deps: {
 	push: (event: BrowserPanelEvent) => void;
 	/** The browser helper's file (tools.ts browserToolsPath); null when this build has none. */
 	toolsBinary?: () => string | null;
+	/** A hidden window (made by the app, never shown) to hold a page another device watches. */
+	captureHost?: (size: { width: number; height: number }) => BrowserWindow;
 }) {
 	let browserSession: Session | null = null;
+	/** A hidden window that holds a page another device watches while no window here shows it. */
+	let captureHost: BrowserWindow | null = null;
 	const entries = new Map<string, Entry>();
 	const lastState = new Map<string, BrowserPanelState>();
 	const dnsCache = new Map<string, { at: number; addresses: string[] }>();
@@ -453,6 +458,49 @@ export function createBrowserController(deps: {
 		reload(chatId: string) {
 			entryOf(chatId)?.view.webContents.reload();
 		},
+		/**
+		 * A fresh picture of the chat's page for another device (JPEG, base64,
+		 * at the page's CSS size), also when nobody shows it here: a capture
+		 * makes Chromium paint the page for it. Null with no page.
+		 */
+		async capture(chatId: string) {
+			const entry = entryOf(chatId);
+			const contents = entry?.view.webContents;
+			if (!entry || !contents || contents.isDestroyed()) return null;
+			// A page no window shows paints nothing: it waits in a hidden window of
+			// its own (a capture paints a hidden window's page), until the panel
+			// here shows it again (show() moves it back).
+			const shown =
+				entry.window && !entry.window.isDestroyed() && entry.view.getVisible();
+			if (!shown) {
+				if (!deps.captureHost) return null;
+				if (!captureHost || captureHost.isDestroyed()) {
+					captureHost = deps.captureHost(DETACHED_SIZE);
+					markCaptureHost(captureHost);
+				}
+				if (entry.window !== captureHost) {
+					if (entry.window && !entry.window.isDestroyed())
+						entry.window.contentView.removeChildView(entry.view);
+					captureHost.contentView.addChildView(entry.view);
+					entry.window = captureHost;
+				}
+				entry.view.setVisible(true);
+			}
+			const bounds = entry.view.getBounds();
+			const image = await contents.capturePage();
+			if (image.isEmpty()) return null;
+			const width = Math.max(1, bounds.width);
+			const height = Math.max(1, bounds.height);
+			const sized =
+				image.getSize().width === width
+					? image
+					: image.resize({ width, height, quality: "good" });
+			return {
+				data: sized.toJPEG(60).toString("base64"),
+				width,
+				height,
+			};
+		},
 		takeControl: (chatId: string) => service.takeControl(chatId),
 		handBack: (chatId: string) => service.handBack(chatId),
 		close: (chatId: string) => service.closePage(chatId),
@@ -468,6 +516,8 @@ export function createBrowserController(deps: {
 		closeAll() {
 			clearInterval(reaper);
 			for (const id of [...entries.keys()]) service.closePage(id);
+			if (captureHost && !captureHost.isDestroyed()) captureHost.destroy();
+			captureHost = null;
 		},
 		/** The panel's view of a chat's page, for the first paint of the panel. */
 		snapshotState: emit,

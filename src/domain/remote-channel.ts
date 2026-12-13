@@ -84,6 +84,42 @@ const relativePath = z
 	.max(1024)
 	.refine((value) => !value.includes("\0"));
 
+/** Input events sent together (what was done while the last send was on its way). */
+export const BROWSER_INPUT_MAX_EVENTS = 100;
+/** A point on the page, in its CSS pixels (the frame says the page's size). */
+const pagePoint = z.number().finite().min(0).max(20_000);
+const scrollDelta = z.number().finite().min(-20_000).max(20_000);
+/**
+ * What a person does on the watched page: a click, a wheel turn, a key the
+ * page should see as a key (Enter, Backspace, arrows), or typed text.
+ */
+export const browserInputEvent = z.discriminatedUnion("type", [
+	z.object({ type: z.literal("click"), x: pagePoint, y: pagePoint }).strict(),
+	z
+		.object({
+			type: z.literal("scroll"),
+			x: pagePoint,
+			y: pagePoint,
+			dx: scrollDelta,
+			dy: scrollDelta,
+		})
+		.strict(),
+	z
+		.object({
+			type: z.literal("key"),
+			key: z.string().min(1).max(32),
+			shift: z.boolean().optional(),
+			ctrl: z.boolean().optional(),
+			alt: z.boolean().optional(),
+			meta: z.boolean().optional(),
+		})
+		.strict(),
+	z
+		.object({ type: z.literal("text"), text: z.string().min(1).max(4096) })
+		.strict(),
+]);
+export type BrowserInputEvent = z.infer<typeof browserInputEvent>;
+
 const saveBase = z.union([
 	z.object({ version: z.string().min(1).max(128) }).strict(),
 	z.object({ overwrite: z.literal(true) }).strict(),
@@ -132,6 +168,25 @@ export const channelCall = z.discriminatedUnion("m", [
 		})
 		.strict(),
 	z.object({ m: z.literal("terminal.close") }).strict(),
+	/**
+	 * The chat's page in the app's built-in browser, watched: a picture of it
+	 * each time it changes. Taking it over (`control`), clicking and typing in
+	 * it (`input`) and going to an address (`navigate`) need Control browser.
+	 */
+	z.object({ m: z.literal("browser.watch") }).strict(),
+	z.object({ m: z.literal("browser.control"), on: z.boolean() }).strict(),
+	z
+		.object({
+			m: z.literal("browser.input"),
+			events: z.array(browserInputEvent).min(1).max(BROWSER_INPUT_MAX_EVENTS),
+		})
+		.strict(),
+	z
+		.object({
+			m: z.literal("browser.navigate"),
+			url: z.string().min(1).max(2048),
+		})
+		.strict(),
 ]);
 export type ChannelCall = z.infer<typeof channelCall>;
 export type ChannelMethod = ChannelCall["m"];
@@ -165,6 +220,10 @@ export function scopeOf(call: ChannelCall): RemoteScope {
 		case "terminal.resize":
 		case "terminal.close":
 			return "terminal";
+		case "browser.control":
+		case "browser.input":
+		case "browser.navigate":
+			return "browser";
 		default:
 			return "read";
 	}
@@ -174,9 +233,11 @@ export function scopeOf(call: ChannelCall): RemoteScope {
 export function channelOpOf(call: ChannelCall): ChannelOp {
 	switch (call.m) {
 		case "terminal.open":
+		case "browser.watch":
 			return "watch";
 		case "terminal.input":
 		case "terminal.resize":
+		case "browser.input":
 			return "input";
 		default:
 			return "channel";
@@ -191,6 +252,25 @@ export type TerminalLine =
 	| { readonly kind: "reset" }
 	| { readonly kind: "exit"; readonly code: number | null }
 	/** Keeps a quiet stream open. */
+	| { readonly kind: "ping" };
+
+/** What a watch of the built-in browser carries, line by line. */
+export type BrowserLine =
+	/** A picture of the page, sent when it changed; `at` is when it was taken (the computer's clock). */
+	| {
+			readonly kind: "frame";
+			readonly at: number;
+			readonly mime: "image/jpeg";
+			/** Base64. */
+			readonly data: string;
+			/** The page's size in CSS pixels (where a click lands). */
+			readonly width: number;
+			readonly height: number;
+			readonly url: string;
+			readonly title: string;
+	  }
+	/** The chat has no page open in the built-in browser. */
+	| { readonly kind: "empty" }
 	| { readonly kind: "ping" };
 
 /** What a computer answers `hello` with. */
