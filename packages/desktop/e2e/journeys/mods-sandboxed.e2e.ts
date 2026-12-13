@@ -208,10 +208,11 @@ test("a change that crashes the mod goes back to its last working version by its
 			await closeSettings(app);
 			await openModTab(app, "pr-checklist:list");
 			await shot(app, "b-03-crash-reverted");
-			// The app still works: a message in a new chat gets its answer.
+			// The app still works: the next message in the chat gets its answer.
 			app.model.script = undefined;
-			const chat = await app.startChatInAddedFolder("Still working?");
-			await app.waitForReply(chat.chatId, "Still working?");
+			const chatId = (await app.path()).split("/thread/")[1] ?? "";
+			await app.send("Still working?");
+			await app.waitForReply(chatId, "Still working?");
 			expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 		},
 		{ repos: ["shop-app"] },
