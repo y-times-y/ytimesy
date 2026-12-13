@@ -257,6 +257,12 @@ export class ScriptedModel {
 	/** Every message the journey typed (the reply to one is "Echo: <message>"). */
 	readonly sent = new Set<string>();
 	script?: (request: ModelRequest & { toolsSince: number }) => Decision;
+	/**
+	 * A computer Super agent's wakes (they quote the threads they are about, so
+	 * a journey's `script` for a thread's words would answer them too). Without
+	 * one, a wake is answered as a quiet Super agent answers: nothing to report.
+	 */
+	wakeScript?: (request: ModelRequest & { toolsSince: number }) => Decision;
 	private holds = new Map<
 		string,
 		{ release: () => void; promise: Promise<void> }
@@ -298,9 +304,11 @@ export class ScriptedModel {
 				const echo = `Echo: ${said}`;
 				// A Super agent's wake quotes the thread it is about: a hold is for that
 				// thread's own turn, never the wake's.
-				const wake = info.text.includes("ytimesy-child-event:");
+				const wake = info.text.includes("ytimesy-child-event:y2:");
+				if (wake)
+					return this.wakeScript?.(request) ?? { text: "NOTHING_TO_REPORT" };
 				for (const [needle, hold] of this.holds)
-					if (info.text.includes(needle) && !info.sawToolResult && !wake)
+					if (info.text.includes(needle) && !info.sawToolResult)
 						return { text: echo, until: hold.promise };
 				return (
 					this.script?.(request) ?? {

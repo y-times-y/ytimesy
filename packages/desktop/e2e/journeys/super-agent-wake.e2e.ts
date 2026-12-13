@@ -31,17 +31,13 @@ async function wakes(app: Desktop, text = "", ms = 60_000) {
  * the thread's line back, so its reply shows it read what the thread said.
  */
 function superAgentReadsWakes(app: Desktop) {
-	const previous = app.model.script;
-	app.model.script = (request) => {
-		if (isWake(request)) {
-			const line =
-				request.lastUser
-					.split("\n")
-					.find((l) => l.startsWith('- "'))
-					?.slice(2) ?? "no thread line";
-			return { text: `Super agent read: ${line}` };
-		}
-		return previous?.(request);
+	app.model.wakeScript = (request) => {
+		const line =
+			request.lastUser
+				.split("\n")
+				.find((l) => l.startsWith('- "'))
+				?.slice(2) ?? "no thread line";
+		return { text: `Super agent read: ${line}` };
 	};
 }
 
