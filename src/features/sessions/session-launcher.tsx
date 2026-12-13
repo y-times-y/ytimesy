@@ -96,7 +96,10 @@ import {
 } from "#/domain/keyboard-shortcuts";
 import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
-import { computerAttachmentRefusal } from "#/domain/live-computer-send";
+import {
+	computerAttachmentRefusal,
+	folderProjectSendRefusal,
+} from "#/domain/live-computer-send";
 import {
 	choiceForChat,
 	cloudChoiceBlock,
@@ -1895,8 +1898,14 @@ export function SessionLauncher({
 		if (projectNotice) return;
 		// A folder project has no cloud: a chat in it runs on this computer.
 		if (folderProject && !(parseLocalRouteId(modelId) && target)) {
+			// Say why its computer cannot take it (new chats from other devices
+			// off there, or off), not to choose a computer that cannot be chosen.
 			setAttachmentError(
-				"This project is a folder on this computer. Choose this computer to chat.",
+				folderProjectSendRefusal(
+					computers.find(
+						(choice) => choice.id === (projectComputer?.deviceId ?? targetId),
+					),
+				),
 			);
 			return;
 		}

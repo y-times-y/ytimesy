@@ -16,6 +16,7 @@ import {
 	type CrewWaitingHint,
 	type CrewWakeEvent,
 	crewNoteMatters,
+	crewSettledDetail,
 	crewTitle,
 	crewWakeBody,
 	crewWakeDelayMs,
@@ -420,30 +421,7 @@ export class YSquaredCrewStore {
 		const settled = !unchanged && crewNoteMatters(note.state);
 		if (settled)
 			await this.addEvent(
-				{
-					kind: note.state,
-					title,
-					detail:
-						[
-							note.state === "waiting"
-								? note.waitingOn
-								: note.prUrl
-									? `pull request ${note.prUrl}`
-									: null,
-							// What it asks: the question and options, or the secrets' names.
-							note.ask,
-							// One line from titles and revisions the thread already held.
-							note.canvas,
-							// What the thread said (its result) or why it failed: Y² answers
-							// from the line, so it needs fewer `thread` calls.
-							note.state === "failed" && note.failure
-								? `failure: ${note.failure}`
-								: null,
-							note.result ? `said: "${note.result}"` : null,
-						]
-							.filter(Boolean)
-							.join("; ") || null,
-				},
+				{ kind: note.state, title, detail: crewSettledDetail(note) },
 				note.sessionId,
 				now,
 			);

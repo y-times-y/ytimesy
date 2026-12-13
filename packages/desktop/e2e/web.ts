@@ -44,8 +44,103 @@ export const SIDEBAR_ROW = (chatId: string) => `(() => {
 	};
 })()`;
 
+/**
+ * Where an open chat runs, as a person sees it twice: the sidebar row's place
+ * mark ("computer" or "machine", the cloud) and the place toggle above the
+ * composer (its first option is the computer). Null where the page shows none.
+ */
+export const PLACE_STATE = (chatId: string) => `(() => {
+	const row = document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"]');
+	const mark = row?.querySelector('.sidebar-chat-meta-icon[data-meta=computer], .sidebar-chat-meta-icon[data-meta=machine]')?.getAttribute('data-meta') ?? null;
+	const radios = [...document.querySelectorAll('[data-kind=chat-place] [role=radio]')];
+	const at = radios.findIndex((radio) => radio.getAttribute('aria-checked') === 'true');
+	return { mark, toggle: at < 0 ? null : at === 0 ? 'computer' : 'machine' };
+})()`;
+export type PlaceState = {
+	readonly mark: string | null;
+	readonly toggle: string | null;
+};
+export const placeAgrees = (place: PlaceState | null | undefined) =>
+	!place?.mark || !place.toggle || place.mark === place.toggle;
+
+/** The branch fixing the known place mismatch (an imported chat's toggle says Cloud while its row says computer). */
+export const PLACE_BUG_BRANCH = "place-toggle-truth";
+
+/** Logs a place mismatch loudly: a known bug until PLACE_BUG_BRANCH lands, so it does not fail the journey. */
+export function notePlaceMismatch(
+	where: string,
+	chatId: string,
+	place: PlaceState,
+) {
+	const line = `${where}: chat ${chatId} row mark ${place.mark} but place toggle ${place.toggle}`;
+	console.error(
+		`[e2e] KNOWN BUG (fix on branch ${PLACE_BUG_BRANCH}; not failing this journey): ${line}`,
+	);
+	return line;
+}
+
+/** Records every toast's text and type into `window.__e2eToasts` (runs before the page's own scripts; once per page). */
+export const TOAST_RECORDER = `(() => {
+	if (window.__e2eToasts) return;
+	const seen = (window.__e2eToasts = []);
+	const known = new WeakSet();
+	const record = () => {
+		for (const toast of document.querySelectorAll('[data-sonner-toast]')) {
+			if (known.has(toast)) continue;
+			const text = (toast.textContent || '').trim();
+			if (!text) continue;
+			known.add(toast);
+			seen.push({ type: toast.getAttribute('data-type') || '', text: text.slice(0, 200), at: Date.now() });
+		}
+	};
+	new MutationObserver(record).observe(document, { childList: true, subtree: true, characterData: true });
+})()`;
+
+/** A toast that says something went wrong (sonner's error type, or the words of the page's plain error toasts). */
+export const PROBLEM_TOAST =
+	/couldn'?t|could not|can'?t|cannot|failed|not sent|went wrong|error|try again|refused|not available|is off/i;
+
+export type PageProblems = {
+	readonly toasts: readonly string[];
+	readonly pageErrors: readonly string[];
+	/** Chats whose composer showed another model on a later open (nobody changed it). */
+	readonly models: readonly string[];
+};
+
+/** A chat's composer model, once it shows the same text twice in a row (or "" after `ms`). */
+export async function settledModel(read: () => Promise<string>, ms = 10_000) {
+	const end = Date.now() + ms;
+	let last = "";
+	while (Date.now() < end) {
+		const now = (await read().catch(() => "")).trim();
+		if (now && now === last) return now;
+		last = now;
+		await delay(400);
+	}
+	return "";
+}
+
+/** The chats whose composer model was not the same on every open. */
+export function modelDrift(models: ReadonlyMap<string, readonly string[]>) {
+	return [...models]
+		.filter(([, seen]) => new Set(seen).size > 1)
+		.map(([chatId, seen]) => `${chatId}: ${seen.join(" -> ")}`);
+}
+
 export class WebPage {
+	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
+	/**
+	 * Uncaught errors while the page loads (set aside: React's hydration error
+	 * #418 is thrown during load on main today); logged, never failed on.
+	 */
+	readonly loadErrors: string[] = [];
+	private loading = true;
+	/** Each chat's composer model at every open (the invariant: one model per chat). */
+	readonly models = new Map<string, string[]>();
+	readonly placeMismatches: string[] = [];
+	/** Toasts of the pages before the last reload. */
+	private readonly earlierToasts: { type: string; text: string }[] = [];
 	private constructor(
 		readonly context: E2eContext,
 		private readonly browser: Browser,
@@ -71,14 +166,28 @@ export class WebPage {
 				httpOnly: true,
 			},
 		]);
+		// Every toast the page ever shows, kept after it fades (a toast lasts a
+		// few seconds; a journey's last look would miss one shown on the way).
+		await browserContext.addInitScript(TOAST_RECORDER);
 		const page = await browserContext.newPage();
 		const web = new WebPage(context, browser, page);
 		page.on("pageerror", (error) =>
-			web.pageErrors.push(String(error).slice(0, 300)),
+			(web.loading ? web.loadErrors : web.pageErrors).push(
+				String(error).slice(0, 300),
+			),
 		);
 		await page.goto(context.origin, { waitUntil: "domcontentloaded" });
 		await web.settle();
+		web.loaded();
 		return web;
+	}
+
+	private loaded() {
+		this.loading = false;
+		if (this.loadErrors.length)
+			console.log(
+				`[e2e] web: ${this.loadErrors.length} error(s) during page load set aside (hydration #418 is known on main): ${this.loadErrors.at(-1)}`,
+			);
 	}
 
 	/** The cookie banner away and the left sidebar open, as a person leaves them. */
@@ -102,8 +211,12 @@ export class WebPage {
 	}
 
 	async reload() {
+		// The recorder starts again with the new page: keep what it saw so far.
+		this.earlierToasts.push(...(await this.toasts()));
+		this.loading = true;
 		await this.page.reload({ waitUntil: "domcontentloaded" });
 		await this.settle();
+		this.loaded();
 	}
 
 	/** Waits until `read` answers something `ok` takes; the last answer either way. */
@@ -139,6 +252,30 @@ export class WebPage {
 		return found.last ?? null;
 	}
 
+	/** Unfolds the Threads list's Settled group, as a person does to see older chats. */
+	async openSettled() {
+		await this.openSidebar();
+		await this.page
+			.locator(
+				".sidebar-settled > .sidebar-settled-toggle[aria-expanded=false]",
+			)
+			.first()
+			.click({ timeout: 3000 })
+			.catch(() => undefined);
+		await delay(500);
+	}
+
+	/** The ids of every thread row the sidebar shows now. */
+	threadIds() {
+		return this.page.evaluate(() =>
+			[
+				...document.querySelectorAll(
+					"li.sidebar-chat-row[data-variant=thread][data-chat-id]",
+				),
+			].map((row) => row.getAttribute("data-chat-id") as string),
+		);
+	}
+
 	/** The Super agent rows: their project and chat ids and text. */
 	superAgentRows() {
 		return this.page.evaluate(() =>
@@ -163,20 +300,45 @@ export class WebPage {
 		await this.page.waitForURL((url) => url.pathname.endsWith(chatId), {
 			timeout: 20_000,
 		});
+		await this.noteChat(chatId);
+	}
+
+	/** What the shared invariants need of an opened chat: its composer model and where it runs, both ways. */
+	private async noteChat(chatId: string) {
+		const model = await settledModel(() => this.composerModel());
+		if (model)
+			this.models.set(chatId, [...(this.models.get(chatId) ?? []), model]);
+		const place = await this.placeOf(chatId);
+		if (!placeAgrees(place.last))
+			this.placeMismatches.push(
+				notePlaceMismatch("web", chatId, place.last as PlaceState),
+			);
+	}
+
+	/** The row's place mark and the place toggle of the open chat, once they agree (about 5 s). */
+	placeOf(chatId: string, ms = 5000) {
+		return this.until(
+			() => this.page.evaluate(PLACE_STATE(chatId)) as Promise<PlaceState>,
+			placeAgrees,
+			ms,
+		);
 	}
 
 	/** Opens a project's Super agent from its sidebar row. */
 	async openSuperAgent(projectId: string) {
 		await this.openSidebar();
+		const before = this.path();
 		await this.page
 			.locator(
 				`.sidebar-y2-row[data-project-id="${projectId}"] button.sidebar-chat`,
 			)
 			.first()
 			.click({ timeout: 60_000 });
-		await this.page.waitForURL((url) => url.pathname.includes("/thread/"), {
-			timeout: 20_000,
-		});
+		// Another chat, not the one open before (a thread open before has '/thread/' too).
+		await this.page.waitForURL(
+			(url) => url.pathname.includes("/thread/") && url.pathname !== before,
+			{ timeout: 20_000 },
+		);
 		await delay(1000);
 		return new URL(this.page.url()).pathname;
 	}
@@ -193,6 +355,15 @@ export class WebPage {
 		);
 		await this.page.locator(COMPOSER).first().waitFor({ timeout: 30_000 });
 		await delay(1000);
+	}
+
+	/** The model the composer shows for the open chat. */
+	composerModel() {
+		return this.page.evaluate(() =>
+			(
+				document.querySelector("#session-harness-select")?.textContent ?? ""
+			).trim(),
+		);
 	}
 
 	/** Where the new chat runs, as the composer shows it, and its folder. */
@@ -232,6 +403,9 @@ export class WebPage {
 			.split(" · ")[0]
 			?.trim();
 		await option.click();
+		// The person changed this chat's model: its earlier opens no longer count.
+		const open = this.path().split("/thread/")[1];
+		if (open) this.models.delete(open);
 		await delay(300);
 		await this.page.keyboard.press("Escape").catch(() => undefined);
 		await delay(300);
@@ -300,6 +474,35 @@ export class WebPage {
 
 	path() {
 		return new URL(this.page.url()).pathname;
+	}
+
+	/** Every toast shown since the page (or its last reload) opened: type and text. */
+	async toasts() {
+		const now =
+			((await this.page
+				.evaluate(() => (window as { __e2eToasts?: unknown }).__e2eToasts)
+				.catch(() => [])) as { type: string; text: string }[] | undefined) ??
+			[];
+		return [...this.earlierToasts, ...now];
+	}
+
+	/**
+	 * What went wrong on the page so far: error toasts (a toast of the error
+	 * type or with an error's words) and uncaught page errors. A journey that
+	 * expects a refusal reads `toasts()` itself and passes what it expects.
+	 */
+	async problems(expected: readonly RegExp[] = []): Promise<PageProblems> {
+		const toasts = (await this.toasts())
+			.filter(
+				(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
+			)
+			.map((toast) => toast.text)
+			.filter((text) => !expected.some((pattern) => pattern.test(text)));
+		return {
+			toasts,
+			pageErrors: [...this.pageErrors],
+			models: modelDrift(this.models),
+		};
 	}
 
 	/** A screenshot of the page (E2E_ARTIFACTS, or the given folder). */

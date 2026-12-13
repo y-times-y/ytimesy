@@ -2,6 +2,7 @@ import type {
 	LocalChatSendAnswer,
 	LocalChatsReadBridge,
 } from "#/domain/desktop-bridge";
+import { TEXT_ONLY_LINE } from "#/domain/live-computer-send";
 import type {
 	LocalChatListEntry,
 	LocalChatPage,
@@ -88,6 +89,7 @@ export const WEB_LIVE_MESSAGES: Record<string, string> = {
 	"starts-off":
 		"New chats from other devices are off on this computer. Turn them on in the app's Settings.",
 	"no-key": "This computer is not ready yet.",
+	files: TEXT_ONLY_LINE,
 	busy: "Too many messages are waiting.",
 	"rate-limited": "Too many requests. Try again in a moment.",
 	"bad-request": "That message could not be sent.",
@@ -502,6 +504,9 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			return answer?.stopped === true;
 		},
 		async send(input): Promise<LocalChatSendAnswer> {
+			// Only the text and its model are sealed to the computer: files would be
+			// dropped on the way, so the person is told and nothing is sent.
+			if (input.attachments?.length) throw new WebLiveRefused("files");
 			const deviceId = known.get(input.chatId)?.deviceId;
 			if (deviceId) {
 				// Live, to the computer that holds the chat: nothing is queued or kept

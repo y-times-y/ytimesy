@@ -13,10 +13,18 @@ const context = inject("e2e");
 // signed in as the same person, reads and drives them live through the
 // computer's DeviceHub.
 
-/** Runs a journey with the app and a browser tab of the same person; both are kept as evidence on a failure. */
+/**
+ * Runs a journey with the app and a browser tab of the same person; both are
+ * kept as evidence on a failure. Every journey also ends with nothing wrong
+ * on the page: no error toast on the way (it fades in seconds, so the tab
+ * records each one), no uncaught page error after load, and each chat opened
+ * shows the same composer model every time (web.ts; the app's own checks are
+ * harness.ts's). A journey that expects a refusal names its words in `expected`.
+ */
 function withWeb(
 	name: string,
 	body: (app: Desktop, web: () => Promise<WebPage>) => Promise<void>,
+	options: { readonly expected?: readonly RegExp[] } = {},
 ) {
 	return journey(
 		context,
@@ -28,6 +36,12 @@ function withWeb(
 					web ??= await WebPage.open(context);
 					return web;
 				});
+				const opened = web as WebPage | null;
+				if (opened)
+					expect(
+						await opened.problems(options.expected),
+						"nothing went wrong on the page",
+					).toEqual({ toasts: [], pageErrors: [], models: [] });
 			} catch (error) {
 				await (web as WebPage | null)?.keepEvidence(name);
 				throw error;
@@ -236,6 +250,208 @@ test("from the web, a person starts a new chat in a project of the computer, on 
 			await web.shows("Couldn't delete the chat.", 3_000),
 			"no error toast after starting the chat",
 		).toBe(false);
+		// The chat keeps the model picked in the browser: a follow-up from the
+		// browser, after a reload, still goes on it, and the composer names it.
+		await app.waitForState(made?.id as string, "idle", 30_000);
+		await web.reload();
+		const shown = await web.until(
+			() => web.composerModel(),
+			(label) => label.includes(chosen),
+			30_000,
+		);
+		expect(shown.last, "the composer names the chat's model").toContain(chosen);
+		app.model.sent.add("Add a search box");
+		await web.send("Add a search box");
+		expect(await web.shows("Echo: Add a search box")).toBe(true);
+		expect(app.model.requestsFor("Add a search box")[0]?.model).toBe(used);
+	}));
+
+async function remoteStarts(on: boolean) {
+	const db = new pg.Client({ connectionString: context.databaseUrl });
+	await db.connect();
+	await db.query("update local_device set remote_starts = $1", [on]);
+	await db.end();
+}
+
+test("from the web, a person stops a turn running on the computer: it stops there and the row leaves Working", () =>
+	withWeb("web-stop", async (app, open) => {
+		const { chatId } = await projectWithChat(app, "Write the release notes");
+		const web = await open();
+		await web.openThread(chatId);
+		const release = app.model.hold("Refactor the cart");
+		app.model.sent.add("Refactor the cart");
+		await web.send("Refactor the cart");
+		await app.waitForState(chatId, "running", 30_000);
+		await web.page
+			.locator('button[aria-label="Stop"]')
+			.first()
+			.click({ timeout: 20_000 });
+		const stopped = await web.until(
+			async () =>
+				(await app.chats()).find((chat) => chat.id === chatId)?.state ?? "",
+			(state) => state !== "running",
+			20_000,
+		);
+		release();
+		expect(stopped.last, "the turn stopped on the computer").not.toBe(
+			"running",
+		);
+		const row = await web.until(
+			() => web.row(chatId, 1000),
+			(found) => found?.group !== "working",
+			20_000,
+		);
+		expect(row.last?.group, "the row leaves Working").not.toBe("working");
+		expect(
+			await web.shows("Echo: Refactor the cart", 3000),
+			"no reply after the stop",
+		).toBe(false);
+	}));
+
+test("the web page is reloaded while a chat on the computer runs: it shows it working again, then its reply", () =>
+	withWeb("web-reload-running", async (app, open) => {
+		const { chatId } = await projectWithChat(app, "Write the release notes");
+		const web = await open();
+		await web.openThread(chatId);
+		const release = app.model.hold("Write the migration");
+		app.model.sent.add("Write the migration");
+		await web.send("Write the migration");
+		await app.waitForState(chatId, "running", 30_000);
+		await web.reload();
+		expect(web.path(), "the reload keeps the chat open").toBe(
+			`/thread/${chatId}`,
+		);
+		const working = await web.until(
+			() => web.row(chatId, 1000),
+			(row) => row?.group === "working",
+			30_000,
+		);
+		expect(working.last?.group, "Working after the reload").toBe("working");
+		expect(
+			await web.shows("Write the migration", 30_000),
+			"the running turn's message after the reload",
+		).toBe(true);
+		release();
+		expect(
+			await web.shows("Echo: Write the migration"),
+			"the reply arrives after the reload",
+		).toBe(true);
+	}));
+
+test("new chats from other devices are off on the computer: a new chat from the web is refused in plain words and nothing starts; a follow-up in an existing chat still runs", () =>
+	withWeb(
+		"web-remote-starts-off",
+		async (app, open) => {
+			const { chatId } = await projectWithChat(app, "Write the release notes");
+			await remoteStarts(false);
+			const web = await open();
+			await web.openThread(chatId);
+			await web.newChat();
+			app.model.sent.add("Start the docs site");
+			await web.send("Start the docs site");
+			expect(
+				await web.shows(
+					"New chats from other devices are off on this computer",
+				),
+				"the refusal, in plain words",
+			).toBe(true);
+			await delay(3000);
+			expect(app.model.requestsFor("Start the docs site")).toEqual([]);
+			expect(
+				(await app.chats()).some((chat) =>
+					(chat.title ?? "").includes("Start the docs site"),
+				),
+			).toBe(false);
+			// A message in a chat that already lives there is not a new chat.
+			await web.openThread(chatId);
+			app.model.sent.add("Add a changelog");
+			await web.send("Add a changelog");
+			expect(await web.shows("Echo: Add a changelog")).toBe(true);
+		},
+		{ expected: [/New chats from other devices are off/] },
+	));
+
+test("from the web, a file attached to a message for a chat on the computer is never dropped silently", () =>
+	withWeb(
+		"web-attachment",
+		async (app, open) => {
+			const { chatId } = await projectWithChat(app, "Write the release notes");
+			const web = await open();
+			await web.openThread(chatId);
+			await web.page
+				.locator('input[type="file"]')
+				.first()
+				.setInputFiles({
+					name: "notes.txt",
+					mimeType: "text/plain",
+					buffer: Buffer.from("release notes draft"),
+				});
+			await delay(800);
+			app.model.sent.add("Read the attached notes");
+			await web.send("Read the attached notes");
+			const told = await web.shows(
+				"Files and images can't be sent to a chat on your computer from the browser yet",
+				15_000,
+			);
+			const reached = app.model
+				.requestsFor("Read the attached notes")
+				.some((request) => request.lastUser.includes("notes.txt"));
+			// Either the file reaches the computer with its message, or the person is told.
+			expect(
+				told || reached,
+				`told: ${told}; the computer's model saw the file: ${reached}; requests: ${app.model.requestsFor("Read the attached notes").length}`,
+			).toBe(true);
+			if (told)
+				expect(app.model.requestsFor("Read the attached notes")).toEqual([]);
+		},
+		{ expected: [/Files and images can't be sent to a chat on your computer/] },
+	));
+
+test("the computer goes off while the web shows its chat, then comes back: the web says it is off, then reads and sends again", () =>
+	withWeb("web-computer-off", async (app, open) => {
+		const { chatId } = await projectWithChat(app, "Write the release notes");
+		const web = await open();
+		await web.openThread(chatId);
+		expect(await web.shows("Echo: Write the release notes")).toBe(true);
+		const diag = async (label: string) =>
+			console.log(
+				`[diag] ${label} model=${await web.composerModel()} path=${web.path()} place=${JSON.stringify(await web.page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-kind=chat-place] [role=radio]')]; return r.map(e => e.getAttribute('aria-checked')).join(',') })()`))} status=${await web.page
+					.locator(".sidebar-computer-status")
+					.first()
+					.innerText({ timeout: 1000 })
+					.catch(() => "?")}`,
+			);
+		await diag("before off");
+		await app.whileClosed(async () => {
+			const off = await web.until(
+				() =>
+					web.page
+						.locator(".sidebar-computer-status")
+						.first()
+						.innerText({ timeout: 1000 }),
+				(text) => text === "offline",
+				90_000,
+			);
+			await diag("offline");
+			expect(off.last, "the Computers line says it is off").toBe("offline");
+		});
+		const back = await web.until(
+			() =>
+				web.page
+					.locator(".sidebar-computer-status")
+					.first()
+					.innerText({ timeout: 1000 }),
+			(text) => /chats?$/.test(text),
+			90_000,
+		);
+		expect(back.last, "the computer is read again").toMatch(/chats?$/);
+		for (let i = 0; i < 3; i++) {
+			await diag(`back ${i * 5}s`);
+			await delay(5000);
+		}
+		app.model.sent.add("Add a changelog");
+		await web.send("Add a changelog");
+		expect(await web.shows("Echo: Add a changelog")).toBe(true);
 	}));
 
 test("a computer with 300 chats in one project: the web lists them, stays responsive, and opens a 300-turn chat", () =>
@@ -258,6 +474,41 @@ test("a computer with 300 chats in one project: the web lists them, stays respon
 		const row = await web.row(longest, 90_000);
 		expect(row, "the newest chat of 303 is listed").not.toBeNull();
 		const listMs = Date.now() - listedAt;
+		// Every chat, not the first page of the computer's list: the oldest too,
+		// and the Computers line counts them all (it said "50 chats" once).
+		await web.openSidebar();
+		// The oldest chats are folded into "Settled": a person opens it.
+		await web.page
+			.locator('.sidebar-settled-toggle[aria-expanded="false"]')
+			.first()
+			.click({ timeout: 10_000 })
+			.catch(() => undefined);
+		expect(
+			await web.row(ids[0] as string, 30_000),
+			"the oldest chat of 303 is listed",
+		).not.toBeNull();
+		const line = await web.until(
+			() =>
+				web.page
+					.locator(".sidebar-computer-status")
+					.first()
+					.innerText({ timeout: 1000 }),
+			(text) => text === "303 chats",
+			30_000,
+		);
+		expect(line.last, "the Computers line counts every chat").toBe("303 chats");
+		// The project's Super agent is listed (it was "Loading..." for good when
+		// its row fell past the list's first page).
+		const superAgent = await web.until(
+			() => web.superAgentRows(),
+			(rows) =>
+				rows.some((entry) => entry.projectId === project.id && !entry.pending),
+			30_000,
+		);
+		expect(
+			superAgent.ok,
+			`the Super agent row: ${JSON.stringify(superAgent.last)}`,
+		).toBe(true);
 		await web.reload();
 		expect(
 			await web.row(longest, 90_000),
@@ -276,4 +527,21 @@ test("a computer with 300 chats in one project: the web lists them, stays respon
 		);
 		// A person can still use the page: no single freeze of more than a few seconds.
 		expect(blocked.longestMs).toBeLessThan(5_000);
+		// With a chat open (its composer reads the computer's folders too), the
+		// list stays whole for the next half minute: the composer's own read of
+		// one page once replaced the sidebar's, so it flipped to "50 chats".
+		const seen = new Set<string>();
+		for (let i = 0; i < 30; i++) {
+			seen.add(
+				await web.page
+					.locator(".sidebar-computer-status")
+					.first()
+					.innerText({ timeout: 1000 })
+					.catch(() => ""),
+			);
+			await delay(1000);
+		}
+		expect([...seen], "the Computers line with a chat open").toEqual([
+			"303 chats",
+		]);
 	}));

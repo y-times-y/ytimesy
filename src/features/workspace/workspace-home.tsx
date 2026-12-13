@@ -2383,8 +2383,18 @@ export function WorkspaceHome({
 		const id = linkedChat.current;
 		// The server's list names it, or this computer's own (an imported session
 		// has no server record: a reload or a restart on its address showed an empty
-		// new chat there, and the next message went nowhere).
-		if (!id || !chatKnownHere(id, chats.data, localEntries)) return;
+		// new chat there, and the next message went nowhere). In a browser, a
+		// computer's live list names its chats: without it, a reload on a Mac
+		// chat's address kept the link pending, and the address bar never followed
+		// another chat opened after it.
+		if (
+			!id ||
+			!chatKnownHere(id, chats.data, localEntries, [
+				...computerSidebar.rows.map((row) => row.chat),
+				...[...computerSidebar.chats.values()].flat(),
+			])
+		)
+			return;
 		linkedChat.current = null;
 		if (activeSessionId !== id) openChat(id);
 	});

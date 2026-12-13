@@ -282,13 +282,22 @@ export function storeLiveReadHandler(
 				.filter((entry) => infos.has(entry.id) || entry.role === "y2")
 				.sort((a, b) => b.updatedAt - a.updatedAt);
 			const query = args.query?.toLowerCase();
-			const matching = query
-				? visible.filter((entry) =>
-						(entry.title ?? "").toLowerCase().includes(query),
-					)
-				: visible;
+			const matching = (
+				query
+					? visible.filter((entry) =>
+							(entry.title ?? "").toLowerCase().includes(query),
+						)
+					: visible
+			).filter((entry) => entry.role !== "y2");
 			const start = cursorStart(args.cursor);
 			const end = start + (args.limit ?? LIST_DEFAULT);
+			// Each project's Super agent is on the first page, whatever its age: it
+			// is the project's own row, not one of its chats (past the first page,
+			// the web showed it as "Loading..." for good).
+			const superAgents =
+				start === 0 && !query
+					? visible.filter((entry) => entry.role === "y2")
+					: [];
 			const groups = new Map<string, number>();
 			for (const entry of visible) {
 				const name = entry.folder ? groupName(entry.folder) : null;
@@ -296,7 +305,7 @@ export function storeLiveReadHandler(
 			}
 			return {
 				// Display names only: a folder's path never leaves this computer.
-				rows: matching.slice(start, end).map((entry) => {
+				rows: [...superAgents, ...matching.slice(start, end)].map((entry) => {
 					const info = infos.get(entry.id);
 					return {
 						id: entry.id,
