@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import {
 	disconnectAgentAccount,
-	loadAgentAccount,
+	loadVerifiedAgentAccount,
 } from "../../../server/auth/agent-account";
 import { requireUser } from "../../../server/auth/auth";
 import { endpoint, requireSameOrigin } from "../../../server/http";
@@ -11,7 +11,7 @@ export const Route = createFileRoute("/api/agent/account")({
 		handlers: {
 			GET: ({ request }) =>
 				endpoint(async () =>
-					loadAgentAccount((await requireUser(request.headers)).id),
+					loadVerifiedAgentAccount((await requireUser(request.headers)).id),
 				),
 			POST: ({ request }) =>
 				endpoint(async () => {

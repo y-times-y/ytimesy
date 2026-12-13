@@ -93,6 +93,32 @@ it("does not expose rejection bodies or retry a potentially rotated grant", asyn
 	expect(fetch).toHaveBeenCalledOnce();
 });
 
+it("logs only the status and OAuth error code of a rejected refresh", async () => {
+	const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+	vi.stubGlobal(
+		"fetch",
+		vi.fn(
+			async () =>
+				new Response(
+					JSON.stringify({
+						error: "refresh_token_reused",
+						error_description: "secret detail",
+					}),
+					{ status: 400 },
+				),
+		),
+	);
+	await expect(refreshManagedCodexAuth(auth)).rejects.toBeInstanceOf(
+		CodexReconnectRequired,
+	);
+	const logged = warn.mock.calls.flat().join(" ");
+	expect(logged).toContain("400");
+	expect(logged).toContain("refresh_token_reused");
+	expect(logged).not.toContain("secret detail");
+	expect(logged).not.toContain("old-refresh-token");
+	warn.mockRestore();
+});
+
 it.each([
 	["malformed JSON", "{"],
 	["invalid credentials", JSON.stringify({ access_token: 42 })],

@@ -5,7 +5,7 @@ import { accountDeletionConfirmed } from "../../domain/account-deletion";
 import { withEc2Workspaces } from "../../server/adapters/ec2-workspace/live";
 import { readFreestyleApiKey } from "../../server/adapters/freestyle/api-key";
 import { createFreestyleWorkspaceMachines } from "../../server/adapters/freestyle/workspace-machines";
-import { loadAgentAccount } from "../../server/auth/agent-account";
+import { loadVerifiedAgentAccount } from "../../server/auth/agent-account";
 import { requireUser } from "../../server/auth/auth";
 import { githubConnectionExists } from "../../server/auth/github-connection";
 import { loadSignInMethods } from "../../server/auth/sign-in-methods";
@@ -42,7 +42,7 @@ export const Route = createFileRoute("/api/account")({
 						},
 						signInMethods: await loadSignInMethods(user.id).catch(() => []),
 						githubConnected: await githubConnectionExists(user.id),
-						agentAccount: await loadAgentAccount(user.id),
+						agentAccount: await loadVerifiedAgentAccount(user.id),
 						// Absent while the SuperGrok feature switch is off.
 						xaiSubscription: await loadXaiSubscription(user.id),
 					};

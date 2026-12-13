@@ -1,5 +1,7 @@
+import { CodexReconnectRequired } from "../../domain/api-turn-failure";
 import type { UserAgentAccount } from "../../domain/user-agent-account";
 import { database } from "../adapters/database";
+import { codexExternalTokens } from "./codex-managed-auth";
 
 interface AgentAccountRow {
 	status: "disconnected" | "connected" | "expired";
@@ -17,6 +19,26 @@ export async function loadAgentAccount(
 		[userId],
 	);
 	return toAccount(result.rows[0]);
+}
+
+/**
+ * The account as Settings shows it, with a connected login checked first: a
+ * token near expiry is refreshed now, and a login OpenAI rejects shows as
+ * expired here instead of failing the next turn. Any other failure keeps the
+ * saved state.
+ */
+export async function loadVerifiedAgentAccount(
+	userId: string,
+): Promise<UserAgentAccount> {
+	const account = await loadAgentAccount(userId);
+	if (account.status !== "connected") return account;
+	try {
+		await codexExternalTokens(userId);
+	} catch (error) {
+		if (error instanceof CodexReconnectRequired)
+			return loadAgentAccount(userId);
+	}
+	return account;
 }
 
 /**

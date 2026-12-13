@@ -194,6 +194,20 @@ const refreshedCredentials = z.object({
 	id_token: z.string().min(1).nullish(),
 });
 
+/** The OAuth `error` code of a rejected refresh ("unknown" when absent). */
+async function refreshRejectionCode(response: Response): Promise<string> {
+	try {
+		const body = JSON.parse(await readBoundedRequestBody(response, 4 * 1024));
+		const error = body?.error;
+		const code = typeof error === "string" ? error : error?.code;
+		if (typeof code === "string" && /^[\w.-]{1,64}$/.test(code)) return code;
+	} catch {
+		// An unreadable body leaves the code unknown.
+	}
+	await response.body?.cancel().catch(() => {});
+	return "unknown";
+}
+
 /** Native Codex's refresh grant over HTTPS; persistence remains under the owner row lock. */
 export async function refreshManagedCodexAuth(
 	auth: ManagedCodexAuth,
@@ -210,10 +224,16 @@ export async function refreshManagedCodexAuth(
 		signal: AbortSignal.timeout(25_000),
 	});
 	if (!response.ok) {
-		await response.body?.cancel().catch(() => {});
+		const reason = await refreshRejectionCode(response);
 		// 400/401/403 reject the grant itself; anything else may be transient.
-		if ([400, 401, 403].includes(response.status))
+		if ([400, 401, 403].includes(response.status)) {
+			// Only the status and the OAuth error code (for example
+			// refresh_token_reused): never the body or a token.
+			console.warn(
+				`codex refresh rejected: status=${response.status} code=${reason}`,
+			);
 			throw new CodexReconnectRequired();
+		}
 		throw new Error(
 			"Codex login refresh is temporarily unavailable; retry shortly.",
 		);
