@@ -1,5 +1,5 @@
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey, knownBugJourney } from "../harness";
+import { type Desktop, journey } from "../harness";
 import { seedMessyStore } from "../many-chats";
 import { WebPage } from "../web";
 
@@ -99,17 +99,15 @@ test("a store with imports, older meta and a chat moved back to the cloud: every
 		REPOS,
 	));
 
-// The app and the web list different chats of the same store: the web lists
-// the chat moved back to the cloud (the computer's list does not say it moved)
-// and an older chat with no meta at all (under the computer's name), and the
-// app lists the latter nowhere, so a person cannot open it there. An open gap
-// (no fix under way): switch test.fails to test once both lists agree.
-test.fails("the app and the web list the same chats of a messy store (open gap: a chat moved back to the cloud and one with no meta)", () =>
-	knownBugJourney(
+// The app and the web list the same chats of the same store (one rule:
+// listedOnComputer): neither lists the chat moved back to the cloud (the
+// cloud's list holds it) nor the older chat with no meta (it has no folder to
+// run in). The web listed both before, under the computer's name.
+test("the app and the web list the same chats of a messy store", () =>
+	journey(
 		context,
 		"messy-store-lists",
-		"the app and the web list different chats",
-		async (app, bugCheck) => {
+		async (app) => {
 			const seeded = await seed(app);
 			const kindOf = new Map(
 				Object.entries(seeded).map(([kind, id]) => [id, kind]),
@@ -130,12 +128,12 @@ test.fails("the app and the web list the same chats of a messy store (open gap: 
 				const onlyApp = [...inApp].filter((id) => !inWeb.has(id));
 				const onlyWeb = [...inWeb].filter((id) => !inApp.has(id));
 				const name = (ids: string[]) => ids.map((id) => kindOf.get(id));
-				bugCheck(
-					onlyApp.length === 0 &&
-						onlyWeb.length === 0 &&
-						inApp.has(seeded.noMeta) &&
-						!inWeb.has(seeded.moved),
-					`only in the app: ${name(onlyApp)}; only on the web: ${name(onlyWeb)}; the app lists the no-meta chat: ${inApp.has(seeded.noMeta)}`,
+				expect(
+					{ onlyApp: name(onlyApp), onlyWeb: name(onlyWeb) },
+					"chats only one of the two lists",
+				).toEqual({ onlyApp: [], onlyWeb: [] });
+				expect(inWeb.has(seeded.moved), "the web lists the moved chat").toBe(
+					false,
 				);
 			} finally {
 				await web.close();
