@@ -39,6 +39,7 @@ import { DEVICES_KEY } from "./use-computers";
 const CliToolsSection = lazy(() => import("./cli-tools-section"));
 const AppUpdatesSection = lazy(() => import("./app-updates-section"));
 const ComputerUseSection = lazy(() => import("./computer-use-section"));
+const RemoteAccessSection = lazy(() => import("./remote-access-section"));
 
 /** The switch's tooltip: what it allows, and where it can be turned on. */
 const REMOTE_STARTS_TOOLTIP =
@@ -126,6 +127,11 @@ export function LocalComputerSetup({
 			{desktopBridge()?.computer ? (
 				<Suspense fallback={null}>
 					<ComputerUseSection />
+				</Suspense>
+			) : null}
+			{desktopBridge()?.remoteAccess ? (
+				<Suspense fallback={null}>
+					<RemoteAccessSection />
 				</Suspense>
 			) : null}
 			{desktopBridge()?.updates ? (

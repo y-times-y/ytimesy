@@ -1,0 +1,160 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { ChannelCall } from "../../../../src/domain/remote-channel.ts";
+import { createRemoteChannelHost } from "./remote-channel-host.ts";
+
+/**
+ * What the app serves a browser for one chat (Files and Diff), against a real
+ * repository and the chat's real worktree: only what the chat's own Files
+ * list shows, never a path outside the worktree, never git's insides or an
+ * ignored file such as `.env`.
+ */
+const SESSION = "abcdef12-0000-4000-8000-000000000000";
+let base: string;
+let repo: string;
+let worktree: string;
+const git = (cwd: string, ...args: string[]) =>
+	execFileSync("git", args, { cwd, stdio: "pipe" });
+
+beforeEach(() => {
+	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-remote-")));
+	repo = path.join(base, "app");
+	fs.mkdirSync(repo);
+	git(repo, "init", "--quiet", "-b", "main");
+	git(repo, "config", "user.email", "t@example.com");
+	git(repo, "config", "user.name", "t");
+	fs.writeFileSync(path.join(repo, "README.md"), "# hi\n");
+	fs.writeFileSync(path.join(repo, ".gitignore"), ".env\n");
+	git(repo, "add", ".");
+	git(repo, "commit", "--quiet", "-m", "init");
+	worktree = path.join(base, ".ytimesy-worktrees", "app-abcdef12");
+	git(
+		repo,
+		"worktree",
+		"add",
+		"--quiet",
+		"-b",
+		"ytimesy/local-abcdef12",
+		worktree,
+	);
+	fs.writeFileSync(path.join(worktree, ".env"), "SECRET=1\n");
+	fs.writeFileSync(path.join(base, "outside.txt"), "outside\n");
+	fs.symlinkSync(
+		path.join(base, "outside.txt"),
+		path.join(worktree, "link.txt"),
+	);
+	fs.writeFileSync(path.join(worktree, "README.md"), "# hi there\n");
+});
+afterEach(() => fs.rmSync(base, { recursive: true, force: true }));
+
+function host() {
+	return createRemoteChannelHost({ allows: (folder) => folder === repo });
+}
+const context = {
+	chatId: SESSION,
+	viewer: { id: "viewer-1", label: "Chrome on Mac" },
+	signal: new AbortController().signal,
+	emit: async () => "ok" as const,
+};
+const serve = (call: ChannelCall, folder: string | null = repo) =>
+	host().serve(call, { ...context, folder });
+
+describe("Files and Diff from another device", () => {
+	it("says what it serves", async () => {
+		const answer = await serve({ m: "hello" });
+		expect(answer).toMatchObject({ ok: true });
+		expect((answer as { data: { calls: string[] } }).data.calls).toEqual(
+			expect.arrayContaining([
+				"files.list",
+				"files.read",
+				"files.write",
+				"diff",
+			]),
+		);
+	});
+
+	it("lists what the chat's Files list shows: no ignored file, no link out", async () => {
+		const answer = await serve({ m: "files.list" });
+		expect(answer).toEqual({
+			ok: true,
+			data: { paths: [".gitignore", "README.md"], truncated: false },
+		});
+	});
+
+	it("opens a listed file with its version", async () => {
+		const answer = await serve({ m: "files.read", path: "README.md" });
+		expect(answer).toMatchObject({
+			ok: true,
+			data: { text: "# hi there\n", truncated: false },
+		});
+	});
+
+	it("never opens an ignored file, git's insides, a link out or a path that climbs", async () => {
+		for (const path of [
+			".env",
+			".git",
+			".git/HEAD",
+			"link.txt",
+			"../outside.txt",
+			"/etc/hosts",
+		])
+			expect(await serve({ m: "files.read", path }), path).toMatchObject({
+				ok: false,
+			});
+	});
+
+	it("a chat whose folder this computer did not pick, or that has none, gets nothing", async () => {
+		expect(await serve({ m: "files.list" }, "/somewhere/else")).toEqual({
+			ok: false,
+			code: "not-found",
+		});
+		expect(await serve({ m: "files.list" }, null)).toEqual({
+			ok: false,
+			code: "no-folder",
+		});
+	});
+
+	it("saves a listed file (Edit was decided before), and Diff shows the change", async () => {
+		const read = (await serve({ m: "files.read", path: "README.md" })) as {
+			data: { version: string };
+		};
+		const saved = await serve({
+			m: "files.write",
+			path: "README.md",
+			text: "# saved from the web\n",
+			base: { version: read.data.version },
+		});
+		expect(saved).toMatchObject({ ok: true, data: { saved: true } });
+		expect(fs.readFileSync(path.join(worktree, "README.md"), "utf8")).toBe(
+			"# saved from the web\n",
+		);
+		const diff = (await serve({ m: "diff" })) as {
+			ok: true;
+			data: { path: string; patch?: string }[];
+		};
+		expect(diff.ok).toBe(true);
+		expect(diff.data.map((entry) => entry.path)).toEqual(["README.md"]);
+	});
+
+	it("never saves an ignored file or a link out", async () => {
+		for (const path of [".env", "link.txt"])
+			expect(
+				await serve({
+					m: "files.write",
+					path,
+					text: "x",
+					base: { overwrite: true },
+				}),
+				path,
+			).toMatchObject({ ok: false });
+		expect(fs.readFileSync(path.join(worktree, ".env"), "utf8")).toBe(
+			"SECRET=1\n",
+		);
+		expect(fs.readFileSync(path.join(base, "outside.txt"), "utf8")).toBe(
+			"outside\n",
+		);
+	});
+});

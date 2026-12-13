@@ -180,6 +180,7 @@ import {
 import { captureAnalytics } from "#/features/analytics/client";
 import { startInteraction } from "#/features/analytics/web-vitals";
 import {
+	useDesktopBridge,
 	useHydrated,
 	useHydrating,
 	useTypedBeforeHydration,
@@ -1041,6 +1042,8 @@ export function SessionLauncher({
 		: composerDraftKey(session.agentSessionId);
 	const hydrating = useHydrating();
 	const hydrated = useHydrated();
+	// What only the desktop app shows waits for hydration (the server has no bridge).
+	const renderBridge = useDesktopBridge();
 	const stopShortcutHint = useShortcutHint("stop");
 	const typedBeforeHydration = useTypedBeforeHydration(inputId);
 	const [draft, setDraft] = useState(
@@ -2514,11 +2517,11 @@ export function SessionLauncher({
 				!placement.data &&
 				(placementWanted || opening) &&
 				!placement.isError &&
-				desktopBridge()?.local ? (
+				renderBridge?.local ? (
 					// Holds the toggle's room while its place is read, so the chat does not jump when it lands.
 					<div className="chat-place chat-place-holding" aria-hidden="true" />
 				) : null}
-				{!side && session.agentSessionId && desktopBridge()?.computer ? (
+				{!side && session.agentSessionId && renderBridge?.computer ? (
 					<Suspense fallback={null}>
 						<ComputerUseBanner chatId={session.agentSessionId} />
 					</Suspense>
@@ -2611,7 +2614,7 @@ export function SessionLauncher({
 						isLiveComputer(target?.id)
 					) ? (
 						<SetupChecklist
-							{...(target?.here && desktopBridge()?.local?.agentSessions
+							{...(target?.here && renderBridge?.local?.agentSessions
 								? {
 										sessionImport: {
 											currentFolder: localFolder,
@@ -2789,7 +2792,7 @@ export function SessionLauncher({
 									className="session-inline-action"
 									onClick={() => onProjectPickerOpenChange?.(true)}
 								>
-									{desktopBridge() ? "Choose project" : "Choose repository"}
+									{renderBridge ? "Choose project" : "Choose repository"}
 								</button>
 							</p>
 						) : null}

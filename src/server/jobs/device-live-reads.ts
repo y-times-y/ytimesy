@@ -4,12 +4,21 @@ import {
 	type DeviceToHub,
 	frameChunks,
 	type HubToDevice,
+	isChannelOp,
 	READ_APPROVAL_TIMEOUT_MS,
 	READ_OPS,
 	type ReadArgs,
 	type ReadError,
 	type ReadLine,
 } from "#/domain/device-hub-protocol";
+import {
+	type ChannelCall,
+	isRiskyScope,
+	parseChannelRequest,
+	type RemoteScope,
+	scopeOf,
+	scopeRefusal,
+} from "#/domain/remote-channel";
 import {
 	fromBase64Url,
 	openSealed,
@@ -86,12 +95,36 @@ export interface LiveReadHandler {
 	place?(input: {
 		newChat: { projectId: string; folderId: string };
 	}): Promise<ComputerAnswer>;
+	/**
+	 * The web's channel for one chat (src/domain/remote-channel.ts): Files,
+	 * Diff and the rest, served by the app. Optional: without it the channel
+	 * op answers `unsupported`.
+	 */
+	channel?: ChannelHandler;
 }
+
+/**
+ * Serves one channel call for a chat this computer holds, already opened and
+ * decided by scope. `emit` streams a line of data to the viewer (a stream
+ * call); the answer ends the request. `signal` aborts when the viewer leaves
+ * or the browser is revoked here.
+ */
+export type ChannelHandler = (
+	chatId: string,
+	call: ChannelCall,
+	context: {
+		readonly viewer: { readonly id: string; readonly label: string };
+		readonly signal: AbortSignal;
+		readonly emit: (
+			data: unknown,
+		) => Promise<"ok" | "cancelled" | "slow-viewer">;
+	},
+) => Promise<ComputerAnswer>;
 
 /** What a computer op's handler answers: data for the viewer, or a code for why not. */
 export type ComputerAnswer =
 	| { readonly ok: true; readonly data: unknown }
-	| { readonly ok: false; readonly code: ReadError };
+	| { readonly ok: false; readonly code: ReadError | `scope-${RemoteScope}` };
 
 export type ReadLogEntry = {
 	at: number;
@@ -104,13 +137,14 @@ export type ReadLogEntry = {
 
 export interface ReadApprovals {
 	/**
-	 * Whether this viewer session may read. It may ask a person (calling
-	 * `hold` with how long the viewer should wait). It never throws: a failure
-	 * or no answer is "deny".
+	 * Whether this viewer session may do what needs `scope` (a read when
+	 * absent). It may ask a person (calling `hold` with how long the viewer
+	 * should wait). It never throws: a failure or no answer is "deny".
 	 */
 	decide(
 		viewer: { id: string; label: string },
 		hold: (ms: number) => void,
+		scope?: RemoteScope,
 	): Promise<"allow" | "deny">;
 	log(entry: ReadLogEntry): void;
 }
@@ -134,6 +168,11 @@ export type LiveReadOptions = {
 	readonly creditWaitMs?: number;
 	/** A subscription ends by itself after this long; the viewer subscribes again from its revision. */
 	readonly subscribeMaxMs?: number;
+	/**
+	 * The ops this app serves (all of them when absent). Development drops the
+	 * channel to act as an app from before it (dev-hooks.ts).
+	 */
+	readonly knownOps?: readonly string[];
 };
 
 const NONCE_MEMORY = 2_000;
@@ -143,6 +182,10 @@ type Active = {
 	credits: number;
 	waiters: (() => void)[];
 	abort: AbortController;
+	/** The viewer session it serves, once the envelope is open (revocation ends its requests). */
+	viewerId: string;
+	/** Ended because the browser was revoked on this computer. */
+	revoked: boolean;
 };
 
 export class LiveReadService {
@@ -168,6 +211,21 @@ export class LiveReadService {
 		if (!active) return;
 		active.abort.abort();
 		for (const wake of active.waiters.splice(0)) wake();
+	}
+
+	/**
+	 * A browser was revoked here: every request it has in flight ends now with
+	 * `revoked` (live streams included). Answers how many were ended.
+	 */
+	cancelViewer(viewerId: string) {
+		let ended = 0;
+		for (const [reqId, active] of this.active) {
+			if (!viewerId || active.viewerId !== viewerId) continue;
+			active.revoked = true;
+			this.cancel(reqId);
+			ended++;
+		}
+		return ended;
 	}
 
 	/** The connection is gone: nothing can be sent, stop every stream. */
@@ -199,9 +257,12 @@ export class LiveReadService {
 			credits: frame.window,
 			waiters: [],
 			abort: new AbortController(),
+			viewerId: "",
+			revoked: false,
 		};
 		this.active.set(reqId, state);
-		const fail = (code: ReadError) => send({ t: "err", reqId, code });
+		const fail = (code: ReadError | `scope-${RemoteScope}`) =>
+			send({ t: "err", reqId, code });
 		let viewer = { id: "", label: "" };
 		let chatId = "";
 		let op = "";
@@ -220,6 +281,7 @@ export class LiveReadService {
 			const envelope = await verifyReadRequest(key, frame.envelope, this.now());
 			if (!envelope) return fail("expired");
 			viewer = { id: envelope.viewerId, label: envelope.viewerLabel };
+			state.viewerId = envelope.viewerId;
 			chatId = envelope.chatId;
 			op = envelope.op;
 			if (
@@ -229,7 +291,11 @@ export class LiveReadService {
 				log("refused");
 				return fail("forbidden");
 			}
-			if (!(READ_OPS as readonly string[]).includes(envelope.op)) {
+			if (
+				!((this.options.knownOps ?? READ_OPS) as readonly string[]).includes(
+					envelope.op,
+				)
+			) {
 				log("refused");
 				return fail("bad-request");
 			}
@@ -271,9 +337,64 @@ export class LiveReadService {
 				log("refused");
 				return fail("not-found");
 			}
-			const decision = await this.options.approvals.decide(viewer, (ms) =>
-				send({ t: "hold", reqId, ms }),
-			);
+			const hold = (ms: number) => send({ t: "hold", reqId, ms });
+			if (isChannelOp(envelope.op)) {
+				if (!this.options.handler.channel) {
+					log("refused");
+					return fail("unsupported");
+				}
+				const call = await this.openChannelCall(chatId, frame.args);
+				if (!call) {
+					log("refused");
+					return fail("bad-input");
+				}
+				const scope = scopeOf(call);
+				// The browser itself first, then the one scope the call needs.
+				if ((await this.options.approvals.decide(viewer, hold)) !== "allow") {
+					log("denied");
+					return fail("denied");
+				}
+				if (
+					isRiskyScope(scope) &&
+					(await this.options.approvals.decide(viewer, hold, scope)) !== "allow"
+				) {
+					log("denied");
+					return fail(scopeRefusal(scope) as `scope-${RemoteScope}`);
+				}
+				if (state.abort.signal.aborted)
+					return state.revoked ? fail("revoked") : undefined;
+				const answer = await this.options.handler.channel(chatId, call, {
+					viewer,
+					signal: state.abort.signal,
+					emit: (data) =>
+						this.emit({ t: "delta", data }, { reqId, state, send }),
+				});
+				if (state.revoked) {
+					log("denied");
+					return fail("revoked");
+				}
+				if (state.abort.signal.aborted) return;
+				if (!answer.ok) {
+					log("error");
+					return fail(answer.code);
+				}
+				if (answer.data !== undefined) {
+					const sent = await this.emit(
+						{ t: "result", data: answer.data },
+						{ reqId, state, send },
+					);
+					if (sent === "cancelled")
+						return state.revoked ? fail("revoked") : undefined;
+					if (sent !== "ok") {
+						log("error");
+						return fail(sent);
+					}
+				}
+				log("served");
+				send({ t: "end", reqId });
+				return;
+			}
+			const decision = await this.options.approvals.decide(viewer, hold);
 			if (decision !== "allow") {
 				log("denied");
 				return fail("denied");
@@ -284,7 +405,8 @@ export class LiveReadService {
 				state,
 				send,
 			});
-			if (outcome === "cancelled") return;
+			if (outcome === "cancelled")
+				return state.revoked ? fail("revoked") : undefined;
 			if (outcome === "ok") {
 				log("served");
 				// How long this computer took (milliseconds): the viewer sees it on the end line.
@@ -299,7 +421,8 @@ export class LiveReadService {
 			}
 		} catch {
 			log("error");
-			if (!state.abort.signal.aborted) fail("internal");
+			if (state.revoked) fail("revoked");
+			else if (!state.abort.signal.aborted) fail("internal");
 		} finally {
 			this.active.delete(reqId);
 		}
@@ -328,6 +451,40 @@ export class LiveReadService {
 				return parseSealedMessage(plaintext);
 			} catch {
 				// Not this key: try the next (a message sealed just before a rotation).
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * A channel request: opened with the computer's key it was sealed to, for
+	 * exactly this device, chat and request id, and only if it is a call this
+	 * version knows (null otherwise).
+	 */
+	private async openChannelCall(
+		chatId: string,
+		args: ReadArgs,
+	): Promise<ChannelCall | null> {
+		if (!args.messageId || !args.sealed) return null;
+		let bytes: Uint8Array;
+		try {
+			bytes = fromBase64Url(args.sealed);
+		} catch {
+			return null;
+		}
+		const context = sealedContext(
+			this.options.deviceId,
+			chatId,
+			args.messageId,
+		);
+		for (const key of this.options.sealingKeys?.() ?? []) {
+			try {
+				const plaintext = await openSealed(key.private, bytes, context);
+				return (
+					parseChannelRequest(new TextDecoder().decode(plaintext))?.call ?? null
+				);
+			} catch {
+				// Not this key: try the next.
 			}
 		}
 		return null;
@@ -372,7 +529,7 @@ export class LiveReadService {
 			state: Active;
 			send: (frame: DeviceToHub) => void;
 		},
-	): Promise<"ok" | "cancelled" | ReadError> {
+	): Promise<"ok" | "cancelled" | ReadError | `scope-${RemoteScope}`> {
 		const { handler } = this.options;
 		const result = async (data: unknown) => {
 			if (data === null || data === undefined) return "not-found" as const;

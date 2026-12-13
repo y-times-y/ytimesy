@@ -361,6 +361,8 @@ export type DesktopOptions = {
 	 * is answered by a development hook read when the app starts).
 	 */
 	repos?: string[];
+	/** More environment for the app (development hooks, dev-hooks.ts). */
+	env?: Record<string, string>;
 	/** Toasts this journey expects (a refusal it provokes): not counted as something gone wrong. */
 	expectedToasts?: readonly RegExp[];
 };
@@ -474,6 +476,7 @@ export class Desktop {
 			env: {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
+				...this.options.env,
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
 				...(this.options.repos?.[0]

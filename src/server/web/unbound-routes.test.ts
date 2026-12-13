@@ -26,6 +26,7 @@ it("the website servers answer the live read of a computer's chats, not with a p
 		"/api/local-live/read",
 		"/api/local-live/send",
 		"/api/local-live/computer",
+		"/api/local-live/channel",
 	]) {
 		const response = await routeWithoutBindings(
 			new Request(`https://ytimesy.com${path}`, {

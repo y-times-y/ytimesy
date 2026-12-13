@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
 	devAddFolder,
+	devAppBeforeChannel,
 	devCliRegistry,
 	devComputerAnswers,
 	devFakeUpdate,
@@ -297,4 +298,11 @@ describe("the computer use proof hooks", () => {
 		expect(devOpenExternal({ packaged: true, env })).toBeUndefined();
 		expect(devOpenExternal({ packaged: false, env: {} })).toBeUndefined();
 	});
+});
+
+it("acts as an app from before the web's channel only in an unpackaged app", () => {
+	const env = { YTIMESY_DEV_APP_BEFORE_CHANNEL: "1" };
+	expect(devAppBeforeChannel({ packaged: true, env })).toBe(false);
+	expect(devAppBeforeChannel({ packaged: false, env })).toBe(true);
+	expect(devAppBeforeChannel({ packaged: false, env: {} })).toBe(false);
 });

@@ -119,6 +119,45 @@ export async function listChatFiles(
 }
 
 /**
+ * Whether a path is one the chat's Files list shows: a file git tracks or
+ * would track in the worktree (never an ignored file such as `.env`, nothing
+ * under `.git` or `node_modules`). Another device opens and saves only these.
+ */
+export async function chatFileListed(
+	folder: unknown,
+	sessionId: unknown,
+	relativePath: unknown,
+	allows: (folder: string) => boolean,
+	env?: NodeJS.ProcessEnv,
+): Promise<boolean> {
+	const directory = await worktreeOrNull(folder, sessionId, allows, env);
+	if (!directory) return false;
+	const relative = cleanRelative(relativePath);
+	if (
+		relative
+			.split(/[\\/]/)
+			.some(
+				(segment) =>
+					SKIPPED_SEGMENTS.has(segment) || segment.toLowerCase() === ".git",
+			)
+	)
+		return false;
+	const listed = await gitLines(
+		directory,
+		[
+			"ls-files",
+			"-z",
+			"-co",
+			"--exclude-standard",
+			"--",
+			`:(literal)${relative}`,
+		],
+		env,
+	);
+	return listed.includes(relative) && realInside(directory, relative) !== null;
+}
+
+/**
  * What the chat's worktree has changed since its last commit (a saved edit,
  * an agent's work not yet committed), one entry per file with its patch: the
  * Diffs tab shows these beside the turns' committed changes. Read-only git.

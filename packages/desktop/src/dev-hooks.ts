@@ -47,6 +47,17 @@ export function devPickChatFolder(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * Acts as an app from before the web's channel (Files, Diff, Terminal and
+ * Browser from another device): the runner does not know the channel's op
+ * and answers it as such an app does, so a journey sees the web's fallback.
+ * Never in an installed build.
+ */
+export function devAppBeforeChannel(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_APP_BEFORE_CHANNEL === "1";
+}
+
+/**
  * Chromium's mock keychain: a development run never asks macOS for the
  * Keychain (each rebuilt or reinstalled dev Electron is a new binary, and
  * "Always Allow" belongs to one binary). Keys are then not protected by the

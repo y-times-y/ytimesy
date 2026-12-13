@@ -72,6 +72,7 @@ import {
 } from "../confirm.ts";
 import {
 	devAddFolder,
+	devAppBeforeChannel,
 	devAutoConfirm,
 	devAutoRecoveryFile,
 	devCliRegistry,
@@ -97,6 +98,7 @@ import {
 } from "./agent-sessions-run.ts";
 import { allowChatFolder } from "./allow-chat-folder.ts";
 import { autoSources, readAutoRecord, writeAutoRecord } from "./auto-logins.ts";
+import { createMainChannel, isChannelToMain } from "./channel-link.ts";
 import { registerChatFilesIpc } from "./chat-files-ipc.ts";
 import { checkChatFolder } from "./chat-folder.ts";
 import { createChatsCall } from "./chats-bridge.ts";
@@ -115,7 +117,16 @@ import {
 	detectLogins,
 } from "./logins.ts";
 import { localMemoryDirectory, registerMemoryIpc } from "./memory-ipc.ts";
-import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
+import {
+	ReadApprovalCenter,
+	type RemoteAccessChange,
+	readQuestion,
+	scopeQuestion,
+} from "./read-approvals.ts";
+import {
+	createRemoteChannelHost,
+	type RemoteChannelHost,
+} from "./remote-channel-host.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
@@ -251,6 +262,18 @@ export async function startLocalChats(input: {
 	) => void;
 	/** The person's computer use switch now: the runner offers no computer tools while it is off. */
 	readonly computerEnabled?: () => boolean;
+	/**
+	 * The web's channel served here (Files, Diff, and what needs a window:
+	 * terminals, the built-in browser). Absent: Files and Diff only.
+	 */
+	readonly remoteChannel?: (base: {
+		allows: (folder: string) => boolean;
+		scopesOf: (
+			viewerId: string,
+		) => readonly import("../../../../src/domain/remote-channel.ts").RemoteScope[];
+	}) => RemoteChannelHost;
+	/** A browser's scopes changed or it was revoked here (the app ends live sessions it may no longer hold). */
+	readonly onRemoteAccessChange?: (change: RemoteAccessChange) => void;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
 	const env = input.env ?? process.env;
@@ -265,7 +288,41 @@ export async function startLocalChats(input: {
 		ask: devAutoConfirm({ packaged: app.isPackaged, env })
 			? async () => true
 			: readQuestion((options) => dialog.showMessageBox(options)),
+		// Edit files, Terminal and Control browser are asked one by one. A
+		// development run that confirms dialogs by itself never says yes to
+		// these: they are granted from Settings there.
+		askScope: devAutoConfirm({ packaged: app.isPackaged, env })
+			? async () => false
+			: scopeQuestion((options) => dialog.showMessageBox(options)),
 		...(env.YTIMESY_REMOTE_READS === "0" ? { initialRemoteReads: false } : {}),
+	});
+	/**
+	 * The web's channel (Files, Diff, ...), served here for the runner. Extra
+	 * calls that need a window (terminals, the built-in browser) are added by
+	 * the app through `input.remoteChannel`.
+	 */
+	const channelHost: RemoteChannelHost =
+		input.remoteChannel?.({
+			allows: (folder) => store.allows(folder),
+			scopesOf: (viewerId) =>
+				readCenter.approvals().find((entry) => entry.id === viewerId)?.scopes ??
+				[],
+		}) ??
+		createRemoteChannelHost({
+			allows: (folder) => store.allows(folder),
+			scopesOf: (viewerId) =>
+				readCenter.approvals().find((entry) => entry.id === viewerId)?.scopes ??
+				[],
+		});
+	const mainChannel = createMainChannel(channelHost);
+	// A revoked browser's live requests end now, in the runner and here.
+	readCenter.onChange((change) => {
+		if (change.kind === "revoked")
+			worker?.postMessage({
+				type: "viewer-revoked",
+				viewerId: change.viewerId,
+			} satisfies RunnerWorkerCommand);
+		input.onRemoteAccessChange?.(change);
 	});
 	const sealing = await SealingKeys.open({
 		directory: path.join(input.userData, "chats"),
@@ -702,6 +759,9 @@ export async function startLocalChats(input: {
 			platform: process.platform,
 			version: input.appVersion,
 			remoteReads: readCenter.remoteReads(),
+			...(devAppBeforeChannel({ packaged: app.isPackaged, env })
+				? { appBeforeChannel: true }
+				: {}),
 			// Memory of chats on this computer: plain files in the app's folder.
 			memoryDir: localMemoryDirectory(input.userData),
 			...(sealing ? { sealingKeys: sealing.keys() } : {}),
@@ -735,10 +795,15 @@ export async function startLocalChats(input: {
 					input.computer?.(message, (answer) => started.postMessage(answer));
 					return;
 				}
+				// A browser's channel call, opened and decided by the runner: served here.
+				if (isChannelToMain(message)) {
+					mainChannel(message, (answer) => started.postMessage(answer));
+					return;
+				}
 				if (worker !== started) return;
 				if (message.type === "read-approval") {
 					void readCenter
-						.decide(message.viewer, () => undefined)
+						.decide(message.viewer, () => undefined, message.scope)
 						.then((decision) =>
 							started.postMessage({
 								type: "read-approval-answer",
@@ -1871,5 +1936,17 @@ export async function startLocalChats(input: {
 			} satisfies ComputerToWorker),
 		/** Whether this computer's person picked the folder (the Terminal tab's shell starts under it). */
 		allowsFolder: (folder: string) => store.allows(folder),
+		/** The browsers allowed to use this computer, with their scopes (Settings). */
+		remoteAccess: {
+			list: () => readCenter.approvals(),
+			setScope: (
+				viewerId: string,
+				scope: import("../../../../src/domain/remote-channel.ts").RemoteScope,
+				on: boolean,
+			) => readCenter.setScope(viewerId, scope, on),
+			revoke: (viewerId: string) => readCenter.revoke(viewerId),
+			onChange: (listener: (change: RemoteAccessChange) => void) =>
+				readCenter.onChange(listener),
+		},
 	};
 }

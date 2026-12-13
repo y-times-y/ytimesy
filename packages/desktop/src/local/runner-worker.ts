@@ -8,9 +8,14 @@
 
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
+import {
+	isChannelOp,
+	READ_OPS,
+} from "../../../../src/domain/device-hub-protocol.ts";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
+import type { RemoteScope } from "../../../../src/domain/remote-channel.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
@@ -35,8 +40,13 @@ import {
 	isComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
+import {
+	type ChannelToMain,
+	isChannelToWorker,
+	workerChannelHandler,
+} from "./channel-link.ts";
 import { computerOptions } from "./computer-ops.ts";
-import { folderIsPicked } from "./folder-key.ts";
+import { folderIsPicked, folderKey } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import { localAgentReply } from "./store-chats/agent-replies.ts";
 import { rememberView } from "./store-chats/chat-reads.ts";
@@ -78,6 +88,8 @@ export type RunnerWorkerData = {
 	readonly sealingKeys?: readonly SealingKey[];
 	/** "Let my other devices read chats on this computer" (default on). */
 	readonly remoteReads?: boolean;
+	/** Development: act as an app from before the web's channel (dev-hooks.ts). */
+	readonly appBeforeChannel?: boolean;
 	/**
 	 * The local chat store (docs/design/local-first-chats.md, phase 1, flag
 	 * YTIMESY_LOCAL_FIRST): where it lives and its data key (held in memory
@@ -115,11 +127,13 @@ export type RunnerWorkerMessage =
 			readonly directory: string;
 			readonly restored: boolean;
 	  }
-	/** A viewer's first read: the main process asks the person here (read-approvals.ts). */
+	/** A viewer's read or channel call: the main process decides by its scopes, asking the person here when it must (read-approvals.ts). */
 	| {
 			readonly type: "read-approval";
 			readonly id: string;
 			readonly viewer: { readonly id: string; readonly label: string };
+			/** What the request needs (a read when absent). */
+			readonly scope?: RemoteScope;
 	  }
 	/** A chat's move to the cloud: the main process asks the person in a native dialog. */
 	| {
@@ -158,6 +172,8 @@ export type RunnerWorkerCommand =
 			readonly allow: boolean;
 	  }
 	| { readonly type: "read-access"; readonly remoteReads: boolean }
+	/** A browser was revoked here: its live requests end now. */
+	| { readonly type: "viewer-revoked"; readonly viewerId: string }
 	/** A page read of the local store, forwarded by the main process (chats-bridge.ts). */
 	| {
 			readonly type: "chats-request";
@@ -334,23 +350,27 @@ function kickSearchIndex(delayMs: number) {
 /** First-read approvals are asked in the main process (a native dialog); a thread cannot show one. */
 const approvalWaiting = new Map<string, (allow: boolean) => void>();
 const approvals: ReadApprovals = {
-	decide: (viewer, hold) =>
+	decide: (viewer, hold, scope) =>
 		new Promise((resolve) => {
 			const id = crypto.randomUUID();
-			// The viewer waits while a person decides; no answer is a no.
-			hold(65_000);
+			// A browser already allowed is answered at once; only one a person is
+			// being asked about makes the viewer wait (no answer is a no).
+			const holding = setTimeout(() => hold(65_000), 50);
 			const timer = setTimeout(() => {
 				approvalWaiting.delete(id);
 				resolve("deny");
 			}, 65_000);
 			approvalWaiting.set(id, (allow) => {
 				clearTimeout(timer);
+				clearTimeout(holding);
+				approvalWaiting.delete(id);
 				resolve(allow ? "allow" : "deny");
 			});
 			parentPort?.postMessage({
 				type: "read-approval",
 				id,
 				viewer,
+				...(scope ? { scope } : {}),
 			} satisfies RunnerWorkerMessage);
 		}),
 	log: (entry) =>
@@ -391,6 +411,30 @@ function localRevision<Event extends { readonly sessionId: string }>(
 	}
 }
 
+/**
+ * The web's channel (Files, Diff, ...): the runner opens and decides a call,
+ * the main process serves it in the chat's folder, found here: the folder the
+ * store recorded for the chat (or a Super agent's project folder), and only
+ * when it is one this computer picked.
+ */
+function chatFolderOf(chatId: string): string | null {
+	if (!local) return null;
+	const recorded =
+		local.store.chatInfo(chatId)?.meta?.folder ??
+		local.store.localY2Project(chatId)?.folder;
+	if (!recorded) return null;
+	const key = folderKey(recorded);
+	return [...folders].find((picked) => folderKey(picked) === key) ?? null;
+}
+const channel = workerChannelHandler({
+	post: (message: ChannelToMain) => parentPort?.postMessage(message),
+	onMessage: (listener) =>
+		parentPort?.on("message", (message: unknown) => {
+			if (isChannelToWorker(message)) listener(message);
+		}),
+	folderOf: chatFolderOf,
+});
+
 /** Wakes a project's Super agent here when one of its threads settles (set once the runner exists). */
 let y2Wakes: ReturnType<typeof storeY2Wakes> | null = null;
 /** Starts what the sealed inbox holds (set once the runner exists; the hook below runs after it). */
@@ -400,6 +444,11 @@ let runnerRef: Pick<
 	ReturnType<typeof startDeviceRunner>,
 	"startLocal" | "stopLocal"
 > | null = null;
+
+/** The store's live reads, with the web's channel beside them. */
+function withChannel(...args: Parameters<typeof storeLiveReadHandler>) {
+	return { ...storeLiveReadHandler(...args), channel };
+}
 
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
@@ -443,7 +492,7 @@ const runner = startDeviceRunner({
 					...(local
 						? {
 								reads: {
-									handler: storeLiveReadHandler(local.store, {
+									handler: withChannel(local.store, {
 										titleOf: (chatId) =>
 											local.store.chatInfo(chatId)?.title ?? null,
 										// The web lists, writes to and stops this computer's chats live
@@ -499,6 +548,11 @@ const runner = startDeviceRunner({
 									}),
 									remoteReads: () => remoteReads,
 									approvals,
+									...(data.appBeforeChannel
+										? {
+												knownOps: READ_OPS.filter((op) => !isChannelOp(op)),
+											}
+										: {}),
 								},
 							}
 						: {}),
@@ -627,6 +681,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "move-confirm-answer")
 		moveWaiting.get(message.id)?.(message.allow === true);
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
+	if (message?.type === "viewer-revoked") runner.revokeViewer(message.viewerId);
 	if (message?.type === "chats-request") {
 		const request = parseChatsRequest(message.request);
 		// A send starts the turn here at once; the answer is only "started".

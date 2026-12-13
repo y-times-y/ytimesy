@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CHANNEL_OPS } from "./remote-channel";
 
 /**
  * The standing connection between a computer and the edge's DeviceHub Durable
@@ -129,8 +130,22 @@ export const isWriteOp = (op: string) =>
 /** The envelope's chat id for an op that names none (the list, a place). */
 export const COMPUTER_LIST_CHAT = "-";
 
+/**
+ * The web's typed channel to the app for one chat (src/domain/remote-channel.ts):
+ * the request is sealed in `sealed` under `messageId`, so nothing new rides in
+ * the arguments an app from before the channel would refuse to parse; such an
+ * app answers the op itself with `bad-request` at once.
+ */
+export { CHANNEL_OPS };
+export const isChannelOp = (op: string) =>
+	(CHANNEL_OPS as readonly string[]).includes(op);
+
 /** Every op a computer serves for another device. */
-export const READ_OPS = [...CHAT_READ_OPS, ...COMPUTER_OPS] as const;
+export const READ_OPS = [
+	...CHAT_READ_OPS,
+	...COMPUTER_OPS,
+	...CHANNEL_OPS,
+] as const;
 export type ReadOp = (typeof READ_OPS)[number];
 export const readOp = z.enum(READ_OPS);
 
@@ -284,6 +299,12 @@ export const READ_ERRORS = [
 	"busy",
 	"unsupported",
 	"internal",
+	/** The channel: a request this app could not open or does not know (never `bad-request`, which says "an app from before the channel"). */
+	"bad-input",
+	/** The channel: the browser was revoked on the computer while the request ran. */
+	"revoked",
+	/** The channel: the chat has no folder on the computer yet. */
+	"no-folder",
 ] as const;
 export type ReadError = (typeof READ_ERRORS)[number];
 

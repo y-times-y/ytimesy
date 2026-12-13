@@ -10,6 +10,7 @@ import {
 	DRAFT_MAX_AGE_MS,
 	draftFromStorage,
 } from "#/domain/composer-drafts";
+import { type DesktopBridge, desktopBridge } from "#/domain/desktop-bridge";
 import { sidebarChatUnread } from "#/domain/sidebar-chat-status";
 import {
 	CHAT_SEEN_SINCE_STORAGE_KEY,
@@ -406,6 +407,17 @@ export function useHydrated(): boolean {
 	const [hydrated, setHydrated] = useState(!hydrating);
 	useLayoutEffect(() => setHydrated(true), []);
 	return asHydrated || hydrated;
+}
+
+/**
+ * The desktop app's bridge for rendering: null while React hydrates (the
+ * server has no bridge, so a part only the app shows would be markup the
+ * server never sent: React error #418, and the page's HTML thrown away), the
+ * bridge right after, before the browser paints. Event handlers and effects
+ * read desktopBridge() directly.
+ */
+export function useDesktopBridge(): DesktopBridge | null {
+	return useHydrated() ? desktopBridge() : null;
 }
 
 /**

@@ -39,9 +39,11 @@ it("knows a Developer ID signature from an ad-hoc or missing one", () => {
 			"Authority=Developer ID Application: Someone (ABCDE12345)\nAuthority=Developer ID Certification Authority",
 		),
 	).toBe(true);
-	expect(isDeveloperIdSignature("Signature=adhoc\nTeamIdentifier=not set")).toBe(
+	expect(
+		isDeveloperIdSignature("Signature=adhoc\nTeamIdentifier=not set"),
+	).toBe(false);
+	expect(isDeveloperIdSignature("code object is not signed at all")).toBe(
 		false,
 	);
-	expect(isDeveloperIdSignature("code object is not signed at all")).toBe(false);
 	expect(isDeveloperIdSignature("")).toBe(false);
 });
