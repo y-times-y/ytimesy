@@ -146,18 +146,18 @@ it("lists only second chats: the newest ever made, and the newest that is not pu
 	expect(store.importCopies().abc?.made.chatId).toBe(C);
 	expect(store.importCopies().abc?.shown?.chatId).toBe(C);
 	// Put away: it still counts as made (the row must not ask again), and is not shown.
-	expect(store.hideImport(C, true)).toBe(true);
+	expect(store.hideChat(C, true)).toBe(true);
 	expect(store.importCopies().abc?.made).toMatchObject({
 		chatId: C,
 		originalUpdatedAt: 3000,
 		hidden: true,
 	});
 	expect(store.importCopies().abc?.shown?.chatId).toBe(B);
-	expect(store.hideImport(B, true)).toBe(true);
+	expect(store.hideChat(B, true)).toBe(true);
 	expect(store.importCopies().abc?.made.chatId).toBe(C);
 	expect(store.importCopies().abc).not.toHaveProperty("shown");
 	// Undo brings it back as it was.
-	expect(store.hideImport(C, false)).toBe(true);
+	expect(store.hideChat(C, false)).toBe(true);
 	expect(store.importCopies().abc?.made).toMatchObject({
 		chatId: C,
 		hidden: false,
@@ -241,7 +241,7 @@ it("finds second chats without reading every chat again: the same answer, a new 
 	expect(one.answer.abc?.made.chatId).toBe(B);
 	store.importCopy(copyOf(C, 8, 3000));
 	say(store, C);
-	store.hideImport(B, true);
+	store.hideChat(B, true);
 	const two = metaReads();
 	expect(two.reads).toBe(2);
 	expect(two.answer.abc).toMatchObject({
