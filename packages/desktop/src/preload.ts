@@ -10,6 +10,7 @@ import type {
 	HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { isSafeModeShortcut } from "./mods/safe-mode-shortcut.ts";
 
 function argument(name: string) {
 	const prefix = `--${name}=`;
@@ -351,6 +352,15 @@ if (
 				ipcRenderer.removeListener(CHANNELS.modsChanged, forward);
 			};
 		},
+		onReview: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.modsReview, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.modsReview, forward);
+			};
+		},
 		prepareCustomize: () => ipcRenderer.invoke(CHANNELS.modsPrepareCustomize),
 		undo: () => ipcRenderer.invoke(CHANNELS.modsUndo),
 		history: (path) => ipcRenderer.invoke(CHANNELS.modsHistory, { path }),
@@ -378,6 +388,35 @@ if (
 		trustPlugin: (folder, on) =>
 			ipcRenderer.invoke(CHANNELS.pluginsTrust, { folder, on }),
 	};
+	// Safe mode's shortcut, whatever a customization did to the page: this
+	// listener lives outside the page's world, on the window, before the page's
+	// own handlers. A real key press is taken by the main process first
+	// (before-input-event), so this runs only for presses it did not see.
+	window.addEventListener(
+		"keydown",
+		(event) => {
+			if (
+				!isSafeModeShortcut(
+					{
+						type: "keyDown",
+						code: event.code,
+						key: event.key,
+						control: event.ctrlKey,
+						meta: event.metaKey,
+						alt: event.altKey,
+						shift: event.shiftKey,
+						isAutoRepeat: event.repeat,
+					},
+					process.platform,
+				)
+			)
+				return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			void ipcRenderer.invoke(CHANNELS.modsSafeModeShortcut);
+		},
+		true,
+	);
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,
 		mods,

@@ -22,6 +22,7 @@ import {
 	type DeviceRunnerState,
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
+import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
 import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
@@ -146,6 +147,15 @@ export type RunnerWorkerMessage =
 			readonly input: unknown;
 			readonly cwd: string | null;
 	  }
+	/** The Customize chat asks the app: its self-check and the look tool run against the app's page. */
+	| {
+			readonly type: "customize-call";
+			readonly id: number;
+			readonly op: CustomizeOp;
+			readonly turnId: string;
+			readonly tool?: string;
+			readonly screens?: readonly string[];
+	  }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
 	| {
 			readonly type: "save-login";
@@ -171,6 +181,13 @@ export type RunnerWorkerCommand =
 	| {
 			readonly type: "plugin-tools";
 			readonly tools: readonly PluginToolOffer[];
+	  }
+	| {
+			readonly type: "customize-answer";
+			readonly id: number;
+			readonly ok: boolean;
+			readonly value?: unknown;
+			readonly error?: string;
 	  }
 	| {
 			readonly type: "plugin-call-answer";
@@ -245,6 +262,58 @@ const extraTools = async () =>
 				} satisfies RunnerWorkerMessage);
 			}),
 	}));
+
+/** What the Customize chat asks the app (packages/desktop/src/mods/self-check-guard.ts). */
+export type CustomizeOp = "start" | "afterTool" | "beforeFinish" | "look";
+let nextCustomizeCall = 1;
+const customizeCalls = new Map<
+	number,
+	{ resolve: (value: unknown) => void; reject: (error: Error) => void }
+>();
+const askApp = (
+	op: CustomizeOp,
+	turnId: string,
+	extra: { tool?: string; screens?: readonly string[] } = {},
+) =>
+	new Promise<unknown>((resolve, reject) => {
+		const id = nextCustomizeCall++;
+		customizeCalls.set(id, { resolve, reject });
+		parentPort?.postMessage({
+			type: "customize-call",
+			id,
+			op,
+			turnId,
+			...extra,
+		} satisfies RunnerWorkerMessage);
+	});
+const noteOrNull = (value: unknown) =>
+	typeof value === "string" && value ? value : null;
+/** The Customize chat: a local chat in the app's own mods folder (worksInPlace). */
+const customize: DeviceCustomize = {
+	owns: (folder) =>
+		(data.worksInPlace ?? []).some(
+			(owned) => path.resolve(owned) === path.resolve(folder),
+		),
+	start: async (turnId) => {
+		await askApp("start", turnId);
+	},
+	afterTool: async (turnId, tool) =>
+		noteOrNull(await askApp("afterTool", turnId, { tool })),
+	beforeFinish: async (turnId) =>
+		noteOrNull(await askApp("beforeFinish", turnId)),
+	look: async (screens) => {
+		const value = (await askApp("look", "", { screens })) as {
+			text?: unknown;
+			images?: unknown;
+		} | null;
+		return {
+			text: typeof value?.text === "string" ? value.text : "",
+			images: Array.isArray(value?.images)
+				? (value.images as { label: string; base64: string }[])
+				: [],
+		};
+	},
+};
 
 /** The built-in browser lives in the main process; the agent's browser tools reach it by messages. */
 const browser = workerBrowserLink({
@@ -478,6 +547,7 @@ const runner = startDeviceRunner({
 			: null,
 	allowDefaultPush: (folder) => unguarded.has(path.resolve(folder)),
 	extraTools,
+	...(data.worksInPlace?.length ? { customize } : {}),
 	worksInPlace: (folder) =>
 		(data.worksInPlace ?? []).some(
 			(owned) => path.resolve(owned) === path.resolve(folder),
@@ -649,6 +719,12 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		moveWaiting.get(message.id)?.(message.allow === true);
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
 	if (message?.type === "plugin-tools") pluginTools = message.tools;
+	if (message?.type === "customize-answer") {
+		const waiting = customizeCalls.get(message.id);
+		customizeCalls.delete(message.id);
+		if (message.ok) waiting?.resolve(message.value ?? null);
+		else waiting?.reject(new Error(message.error ?? "The app did not answer."));
+	}
 	if (message?.type === "plugin-call-answer") {
 		const waiting = pluginCalls.get(message.id);
 		pluginCalls.delete(message.id);

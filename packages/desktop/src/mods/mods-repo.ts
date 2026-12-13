@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 /**
@@ -98,6 +99,35 @@ function serialized() {
 	};
 }
 
+/** `styles/*.css` under `root` in name order; a file too large, or past the count, is left out. */
+export function readStylesIn(root: string): UserStyle[] {
+	const folder = path.join(root, STYLE_FOLDER);
+	let names: string[] = [];
+	try {
+		names = fs.readdirSync(folder).filter((name) => name.endsWith(".css"));
+	} catch {
+		return [];
+	}
+	return names
+		.sort()
+		.slice(0, MAX_STYLES)
+		.flatMap((name) => {
+			const file = path.join(folder, name);
+			try {
+				const stat = fs.lstatSync(file);
+				if (!stat.isFile() || stat.size > MAX_STYLE_BYTES) return [];
+				return [
+					{
+						path: `${STYLE_FOLDER}/${name}`,
+						css: fs.readFileSync(file, "utf8"),
+					},
+				];
+			} catch {
+				return [];
+			}
+		});
+}
+
 export async function openModsRepo(root: string, guide: readonly GuideFile[]) {
 	fs.mkdirSync(path.join(root, STYLE_FOLDER), { recursive: true });
 	const git = gitIn(root);
@@ -152,32 +182,39 @@ export async function openModsRepo(root: string, guide: readonly GuideFile[]) {
 		git,
 		locked,
 		/** `styles/*.css` in name order; a file too large, or past the count, is left out. */
-		readStyles(): UserStyle[] {
-			const folder = path.join(root, STYLE_FOLDER);
-			let names: string[] = [];
-			try {
-				names = fs.readdirSync(folder).filter((name) => name.endsWith(".css"));
-			} catch {
-				return [];
-			}
-			return names
-				.sort()
-				.slice(0, MAX_STYLES)
-				.flatMap((name) => {
-					const file = path.join(folder, name);
-					try {
-						const stat = fs.lstatSync(file);
-						if (!stat.isFile() || stat.size > MAX_STYLE_BYTES) return [];
-						return [
-							{
-								path: `${STYLE_FOLDER}/${name}`,
-								css: fs.readFileSync(file, "utf8"),
-							},
-						];
-					} catch {
-						return [];
-					}
-				});
+		readStyles: (): UserStyle[] => readStylesIn(root),
+		/** Whether anything changed since the last saved version. */
+		dirty,
+		/** Drops the unsaved changes: the folder is the last saved version again. */
+		discard: () =>
+			locked(async () => {
+				await git(["reset", "--quiet", "--hard", "HEAD"]);
+				await git(["clean", "-fdq"]);
+			}),
+		/** The unsaved changes as git lists them (a cheap fingerprint). */
+		status: () => git(["status", "--porcelain=v1", "--untracked-files=all"]),
+		/**
+		 * The last saved version's files in a fresh folder (read, then
+		 * removed by `done`): what the page showed before the unsaved changes.
+		 */
+		saved: async () => {
+			const temp = fs.mkdtempSync(path.join(os.tmpdir(), "mods-saved-"));
+			const tar = path.join(temp, "saved.tar");
+			const tree = path.join(temp, "tree");
+			fs.mkdirSync(tree);
+			await git(["archive", "--format=tar", "-o", tar, "HEAD"]);
+			await new Promise<void>((resolve, reject) =>
+				execFile(
+					"tar",
+					["-xf", tar, "-C", tree],
+					{ timeout: GIT_TIMEOUT_MS },
+					(error) => (error ? reject(error) : resolve()),
+				),
+			);
+			return {
+				root: tree,
+				done: () => fs.rmSync(temp, { recursive: true, force: true }),
+			};
 		},
 		/** Commits everything that changed under this label (one per agent turn). */
 		checkpoint: (label: string) =>

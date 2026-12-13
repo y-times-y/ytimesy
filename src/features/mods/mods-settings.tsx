@@ -16,11 +16,18 @@ import {
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 import { PluginsSettings } from "./plugins-settings";
 
+/** The app's safe-mode keyboard shortcut (packages/desktop/src/mods/safe-mode.ts). */
+const SAFE_MODE_SHORTCUT_LABEL =
+	typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
+		? "Option-Shift-Command-S"
+		: "Ctrl+Alt+Shift+S";
+
 const SAFE_MODE_WHY = {
 	menu: "Turned off from the Help menu.",
 	flag: "Started with safe mode for this launch.",
 	crashes: "Turned off after the app crashed twice.",
 	settings: "Turned off here.",
+	shortcut: "Turned off with the keyboard shortcut.",
 } as const;
 
 /** "3 min ago", "2 h ago", or the date. */
@@ -246,7 +253,7 @@ export function ModsSettings(props: {
 						</label>
 						<span
 							className="settings-row-meta"
-							title="Turns every style, mod and plugin off in one step. Nothing is deleted."
+							title={`Turns every style, mod and plugin off in one step. Nothing is deleted. Also in the Help menu, and ${SAFE_MODE_SHORTCUT_LABEL} anywhere in the app.`}
 						>
 							{safeMode.on && safeMode.reason
 								? SAFE_MODE_WHY[safeMode.reason]

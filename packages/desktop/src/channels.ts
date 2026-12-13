@@ -154,11 +154,15 @@ export const CHANNELS = {
 	modsRead: "ytimesy:mods-read",
 	/** Pushed to the app's page when the mods folder or safe mode changes. */
 	modsChanged: "ytimesy:mods-changed",
+	/** Pushed to the app's page at the end of a Customize turn that changed something (before/after, Keep/Undo). */
+	modsReview: "ytimesy:mods-review",
 	modsPrepareCustomize: "ytimesy:mods-prepare-customize",
 	modsUndo: "ytimesy:mods-undo",
 	modsHistory: "ytimesy:mods-history",
 	modsRestore: "ytimesy:mods-restore",
 	modsSetSafeMode: "ytimesy:mods-set-safe-mode",
+	/** The safe-mode shortcut, seen by the preload when the main process did not take it first. */
+	modsSafeModeShortcut: "ytimesy:mods-safe-mode-shortcut",
 	modsMarkGood: "ytimesy:mods-mark-good",
 	modsCrashed: "ytimesy:mods-crashed",
 	modsSetOn: "ytimesy:mods-set-on",
