@@ -18,7 +18,11 @@ const CALLS = [
 	"remoteAccessSetScope",
 	"remoteAccessRevoke",
 	"remoteAccessEvent",
+	"remoteSessionsList",
+	"remoteSessionsStop",
+	"remoteSessionsEvent",
 ] as const;
+const EVENTS: readonly string[] = ["remoteAccessEvent", "remoteSessionsEvent"];
 
 it("is exposed once each, inside the preload's exact-origin check", () => {
 	const gate = preload.indexOf("window.location.origin === appOrigin");
@@ -29,7 +33,7 @@ it("is exposed once each, inside the preload's exact-origin check", () => {
 		expect(
 			preload.match(new RegExp(`CHANNELS\\.${call}\\b`, "g"))?.length,
 			call,
-		).toBe(call === "remoteAccessEvent" ? 2 : 1);
+		).toBe(EVENTS.includes(call) ? 2 : 1);
 	const values = CALLS.map((call) => CHANNELS[call]);
 	expect(new Set(values).size).toBe(values.length);
 	for (const value of values) expect(value).toMatch(/^ytimesy:remote-access-/);
@@ -67,6 +71,19 @@ describe("the calls", () => {
 					calls.push(["revoke", ...args]);
 				},
 			}),
+			sessions: {
+				live: () => [
+					{
+						kind: "terminal",
+						viewerId: "viewer-abc123",
+						label: "Chrome",
+						chatId: "c1",
+					},
+				],
+				stopAll: () => {
+					calls.push(["stopAll"]);
+				},
+			},
 		});
 		return { handlers, calls };
 	}
@@ -77,6 +94,26 @@ describe("the calls", () => {
 		const list = handlers.get(CHANNELS.remoteAccessList);
 		expect(await list?.(app, undefined)).toHaveLength(1);
 		expect(() => list?.({}, undefined)).toThrow();
+	});
+
+	it("lists the live sessions and stops them, for the app's page only", async () => {
+		const { handlers, calls } = wire();
+		const live = handlers.get(CHANNELS.remoteSessionsList);
+		expect(await live?.(app, undefined)).toEqual([
+			{
+				kind: "terminal",
+				viewerId: "viewer-abc123",
+				label: "Chrome",
+				chatId: "c1",
+			},
+		]);
+		expect(() => live?.({}, undefined)).toThrow();
+		expect(() =>
+			handlers.get(CHANNELS.remoteSessionsStop)?.({}, undefined),
+		).toThrow();
+		expect(calls).toEqual([]);
+		await handlers.get(CHANNELS.remoteSessionsStop)?.(app, undefined);
+		expect(calls).toEqual([["stopAll"]]);
 	});
 
 	it("takes a known scope and a boolean only, and revokes by id", async () => {

@@ -8,8 +8,10 @@ import {
 	HUB_FIRST_BYTE_MS,
 	HUB_FRAME_BYTES,
 	HUB_IDLE_MS,
+	HUB_MAX_CONCURRENT_INPUTS,
 	HUB_MAX_CONCURRENT_READS,
 	HUB_MAX_CONNECTS_PER_10_MIN,
+	HUB_MAX_INPUTS_PER_MINUTE,
 	HUB_MAX_MESSAGE_BYTES,
 	HUB_MAX_READS_PER_MINUTE,
 	HUB_MAX_REPLACES_PER_10_MIN,
@@ -85,6 +87,8 @@ type Pending = {
 	/** When the request went to the computer, and when its first data came back. */
 	sentAt: number;
 	firstAt?: number;
+	/** The channel's input lane (its own limits), or a read. */
+	lane: "read" | "input";
 };
 
 const encoder = new TextEncoder();
@@ -121,6 +125,7 @@ export abstract class DeviceHubObject<
 
 	private readonly pending = new Map<string, Pending>();
 	private readonly readTimes: number[] = [];
+	private readonly inputTimes: number[] = [];
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -488,6 +493,7 @@ export abstract class DeviceHubObject<
 			args?: unknown;
 			nonce?: string;
 			expiresAt?: number;
+			lane?: string;
 		} | null;
 		const args = readArgs.safeParse(body?.args ?? {});
 		if (
@@ -501,15 +507,25 @@ export abstract class DeviceHubObject<
 		const socket = this.current();
 		if (!socket) return this.refuse(404, "computer-off");
 		const now = this.now();
-		while (this.readTimes.length && now - (this.readTimes[0] ?? 0) > 60_000)
-			this.readTimes.shift();
-		if (this.readTimes.length >= HUB_MAX_READS_PER_MINUTE)
+		// The channel's inputs (keystrokes, clicks) have a lane of their own.
+		const lane = body.lane === "input" ? ("input" as const) : ("read" as const);
+		const times = lane === "input" ? this.inputTimes : this.readTimes;
+		while (times.length && now - (times[0] ?? 0) > 60_000) times.shift();
+		if (
+			times.length >=
+			(lane === "input" ? HUB_MAX_INPUTS_PER_MINUTE : HUB_MAX_READS_PER_MINUTE)
+		)
 			return this.refuse(429, "rate-limited");
-		if (this.pending.size >= HUB_MAX_CONCURRENT_READS)
+		let inLane = 0;
+		for (const held of this.pending.values()) if (held.lane === lane) inLane++;
+		if (
+			inLane >=
+			(lane === "input" ? HUB_MAX_CONCURRENT_INPUTS : HUB_MAX_CONCURRENT_READS)
+		)
 			return this.refuse(429, "busy");
 		if (!this.consumeNonce(body.nonce, body.expiresAt))
 			return this.refuse(409, "replayed");
-		this.readTimes.push(now);
+		times.push(now);
 		const attached = this.attachment(socket);
 		if (!attached) return this.refuse(404, "computer-off");
 		const reqId = crypto.randomUUID();
@@ -526,6 +542,7 @@ export abstract class DeviceHubObject<
 			timer: undefined,
 			finished: false,
 			sentAt: now,
+			lane,
 		};
 		this.pending.set(reqId, pending);
 		this.arm(pending, this.timing.firstByteMs, "slow-computer");

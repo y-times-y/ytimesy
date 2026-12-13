@@ -18,6 +18,7 @@ import {
 	type RemoteScope,
 } from "../../../../src/domain/remote-channel.ts";
 import type { ComputerAnswer } from "../../../../src/server/jobs/device-live-reads.ts";
+import type { RemoteTerminals } from "../terminal/remote-terminals.ts";
 import {
 	chatFileListed,
 	listChatFiles,
@@ -25,6 +26,7 @@ import {
 	readChatFile,
 	writeChatFile,
 } from "./chat-files.ts";
+import { chatWorktreeToReveal } from "./reveal.ts";
 
 export type ChannelContext = {
 	readonly chatId: string;
@@ -47,6 +49,12 @@ const SERVED: readonly ChannelMethod[] = [
 	"files.write",
 	"diff",
 ];
+const TERMINAL: readonly ChannelMethod[] = [
+	"terminal.open",
+	"terminal.input",
+	"terminal.resize",
+	"terminal.close",
+];
 
 /** A short reason from chat-files.ts as a code the page words itself (never the text, never a path). */
 function codeOf(
@@ -65,8 +73,14 @@ export function createRemoteChannelHost(input: {
 	readonly allows: (folder: string) => boolean;
 	/** What a browser holds here (hello tells the page). */
 	readonly scopesOf?: (viewerId: string) => readonly RemoteScope[];
+	/** Shells for other devices (the app's main process has them; absent: no terminal here). */
+	readonly terminals?: Pick<
+		RemoteTerminals,
+		"open" | "input" | "resize" | "close"
+	>;
 	readonly env?: NodeJS.ProcessEnv;
 }): RemoteChannelHost {
+	const { terminals } = input;
 	const { allows, env } = input;
 	const listed = (folder: string, chatId: string, path: string) =>
 		chatFileListed(folder, chatId, path, allows, env);
@@ -77,7 +91,7 @@ export function createRemoteChannelHost(input: {
 					ok: true,
 					data: {
 						v: CHANNEL_VERSION,
-						calls: SERVED,
+						calls: [...SERVED, ...(terminals ? TERMINAL : [])],
 						scopes: input.scopesOf?.(context.viewer.id) ?? [],
 					},
 				};
@@ -85,6 +99,41 @@ export function createRemoteChannelHost(input: {
 			if (!folder) return { ok: false, code: "no-folder" };
 			try {
 				switch (call.m) {
+					case "terminal.open": {
+						if (!terminals) return { ok: false, code: "unsupported" };
+						// The shell starts in the chat's own worktree, under a folder this computer picked.
+						const cwd = await chatWorktreeToReveal(folder, chatId, allows, env);
+						await terminals.open(
+							{
+								viewer: context.viewer,
+								chatId,
+								cwd,
+								cols: call.cols,
+								rows: call.rows,
+								...(call.from !== undefined ? { from: call.from } : {}),
+							},
+							{ signal: context.signal, emit: (line) => context.emit(line) },
+						);
+						return { ok: true, data: undefined };
+					}
+					case "terminal.input":
+						if (!terminals) return { ok: false, code: "unsupported" };
+						return terminals.input(context.viewer.id, chatId, call.data)
+							? { ok: true, data: undefined }
+							: { ok: false, code: "not-found" };
+					case "terminal.resize":
+						if (!terminals) return { ok: false, code: "unsupported" };
+						return terminals.resize(
+							context.viewer.id,
+							chatId,
+							call.cols,
+							call.rows,
+						)
+							? { ok: true, data: undefined }
+							: { ok: false, code: "not-found" };
+					case "terminal.close":
+						terminals?.close(context.viewer.id, chatId);
+						return { ok: true, data: undefined };
 					case "files.list":
 						return {
 							ok: true,

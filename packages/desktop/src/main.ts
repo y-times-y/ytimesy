@@ -87,6 +87,8 @@ import {
 } from "./diagnostics-reporter.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import { registerRemoteAccessIpc } from "./local/remote-access-ipc.ts";
+import { createRemoteChannelHost } from "./local/remote-channel-host.ts";
+import { createRemoteSessions } from "./local/remote-sessions.ts";
 import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
@@ -109,6 +111,10 @@ import {
 	type TerminalManager,
 } from "./terminal/manager.ts";
 import { nodePtySpawn } from "./terminal/pty.ts";
+import {
+	createRemoteTerminals,
+	type RemoteTerminals,
+} from "./terminal/remote-terminals.ts";
 import { terminalShell } from "./terminal/shell.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
 import {
@@ -1384,6 +1390,7 @@ app.on("before-quit", (event) => {
 	// Ends every page's helper process and bridge with the app.
 	browser?.closeAll();
 	terminals?.closeAll();
+	remoteTerminals?.closeAll();
 	local?.stop();
 	void computer?.shutdown();
 });
@@ -1532,6 +1539,8 @@ function refreshChrome() {
 let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 /** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
 let terminals: TerminalManager | null = null;
+/** Shells other devices opened here from the web (terminal/remote-terminals.ts): one per browser and chat. */
+let remoteTerminals: RemoteTerminals | null = null;
 
 void app.whenReady().then(async () => {
 	if (hiddenRun()) app.dock?.hide();
@@ -1638,8 +1647,33 @@ void app.whenReady().then(async () => {
 	});
 	computer = computerUse;
 	registerComputerIpc({ controller: computerUse, fromApp });
+	// Shells other devices of the person open here from the web, apart from
+	// the Terminal tab's: one per browser and chat, cut when the browser is
+	// revoked or loses Terminal, and shown in the app's banner with Stop.
+	const pty: Parameters<typeof createRemoteTerminals>[0]["spawn"] = (
+		file,
+		args,
+		options,
+	) => {
+		const spawn = nodePtySpawn();
+		if (!spawn) throw new Error("node-pty has no binary for this computer.");
+		return spawn(file, args, options);
+	};
+	const remoteShells = createRemoteTerminals({
+		spawn: pty,
+		shell: () => terminalShell(process.platform, process.env),
+	});
+	remoteTerminals = remoteShells;
+	const remoteSessions = createRemoteSessions({ terminal: remoteShells });
+	const tellWindows = (channel: string) => {
+		for (const window of BrowserWindow.getAllWindows())
+			if (!window.isDestroyed()) window.webContents.send(channel);
+	};
+	remoteSessions.onChange(() => tellWindows(CHANNELS.remoteSessionsEvent));
 	// Local chats: this computer runs its paired user's local chats.
 	local = await startLocalChats({
+		remoteChannel: (base) =>
+			createRemoteChannelHost({ ...base, terminals: remoteShells }),
 		browser: (message, reply) =>
 			handleWorkerBrowserMessage(builtInBrowser.service, message, reply),
 		computer: (message, reply) =>
@@ -1667,16 +1701,17 @@ void app.whenReady().then(async () => {
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
 		// Settings' list of allowed browsers reads again when one is allowed, granted or revoked.
-		onRemoteAccessChange: () => {
-			for (const window of BrowserWindow.getAllWindows())
-				if (!window.isDestroyed())
-					window.webContents.send(CHANNELS.remoteAccessEvent);
+		// A revoked browser, or one that lost a scope, loses its live sessions now.
+		onRemoteAccessChange: (change) => {
+			remoteSessions.accessChanged(change);
+			tellWindows(CHANNELS.remoteAccessEvent);
 		},
 	});
 	registerRemoteAccessIpc({
 		ipc: ipcMain,
 		fromApp,
 		access: () => local?.remoteAccess ?? null,
+		sessions: remoteSessions,
 	});
 	// The Terminal tab: a real shell per chat, in the chat's worktree on this
 	// computer. Its output goes only to the window that opened it.

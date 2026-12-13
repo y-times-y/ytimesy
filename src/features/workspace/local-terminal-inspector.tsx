@@ -1,6 +1,9 @@
 import { useHydrated } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { desktopBridge } from "#/domain/desktop-bridge";
+import {
+	desktopBridge,
+	type TerminalPanelBridge,
+} from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
 import {
 	LOCAL_TERMINAL_MESSAGES,
@@ -30,12 +33,13 @@ export default function ComputerTerminal({
 	pending: boolean;
 }) {
 	const hydrated = useHydrated();
+	// A computer reached over the web: its shell is through the app there.
+	const remote = local?.access?.terminal;
 	const state = localTerminalState({
 		hydrated,
 		placementPending: pending,
-		// A computer reached over the web is not this app's to open a shell on.
-		hasLocal: Boolean(local && !local.access),
-		hasTerminalBridge: hydrated && Boolean(desktopBridge()?.terminal),
+		hasLocal: Boolean(local && (!local.access || remote)),
+		hasTerminalBridge: hydrated && Boolean(remote ?? desktopBridge()?.terminal),
 	});
 	if (state === "waiting") return <TerminalPlaceholder />;
 	if (state === "ready" && local)
@@ -43,6 +47,7 @@ export default function ComputerTerminal({
 			<LocalTerminalInspector
 				key={`${local.folder}:${local.sessionId}`}
 				local={local}
+				bridge={remote ?? null}
 			/>
 		);
 	return (
@@ -54,7 +59,14 @@ export default function ComputerTerminal({
 	);
 }
 
-function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
+function LocalTerminalInspector({
+	local,
+	bridge: remote,
+}: {
+	local: LocalChatFiles;
+	/** A shell on another computer (null: this app's own). */
+	bridge: TerminalPanelBridge | null;
+}) {
 	const [container, setContainer] = useState<HTMLDivElement | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [connected, setConnected] = useState(false);
@@ -63,7 +75,7 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: retryGeneration re-attaches (Restart terminal).
 	useEffect(() => {
-		const bridge = desktopBridge()?.terminal;
+		const bridge = remote ?? desktopBridge()?.terminal;
 		if (!container || !bridge) return;
 		let closed = false;
 		let dispose: (() => void) | undefined;
@@ -98,7 +110,7 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 					return;
 				}
 				setConnected(false);
-				setError("The shell ended.");
+				setError(event.reason ?? "The shell ended.");
 			});
 			const dataSub = term.onData((data) => bridge.write(sessionId, data));
 			const observer = new ResizeObserver(() => {
@@ -111,6 +123,7 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 				dataSub.dispose();
 				off();
 				// The shell keeps running (another chat and back): only Close ends it.
+				bridge.detach?.(sessionId);
 				term.dispose();
 			};
 			try {
@@ -144,7 +157,7 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 			dispose?.();
 			setConnected(false);
 		};
-	}, [container, folder, sessionId, retryGeneration]);
+	}, [container, folder, sessionId, retryGeneration, remote]);
 
 	// A restart after the shell ended: the app starts a fresh one on open.
 	const restart = () => {

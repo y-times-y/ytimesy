@@ -260,6 +260,15 @@ if (
 				ipcRenderer.removeListener(CHANNELS.remoteAccessEvent, forward);
 			};
 		},
+		sessions: () => ipcRenderer.invoke(CHANNELS.remoteSessionsList),
+		stopSessions: () => ipcRenderer.invoke(CHANNELS.remoteSessionsStop),
+		onSessions: (listener) => {
+			const forward = () => listener();
+			ipcRenderer.on(CHANNELS.remoteSessionsEvent, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.remoteSessionsEvent, forward);
+			};
+		},
 	};
 	const computer: NonNullable<DesktopBridge["computer"]> = {
 		status: () => ipcRenderer.invoke(CHANNELS.computerStatus),

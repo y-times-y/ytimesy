@@ -192,6 +192,8 @@ export async function routeDeviceHub(
 					args: body.data.args,
 					nonce: envelope.nonce,
 					expiresAt: envelope.expiresAt,
+					// The channel's inputs travel in their own lane (signed: the op is the edge's).
+					...(envelope.op === "input" ? { lane: "input" } : {}),
 				}),
 			}),
 		);

@@ -47,6 +47,37 @@ export function shouldBindComputerKey(
 	return { deviceId: local.deviceId, computerKey: local.computerKey };
 }
 
+type KeptStorage = {
+	getItem(key: string): string | null;
+	setItem(key: string, value: string): void;
+};
+const boundKey = (deviceId: string) => `ytimesy:computer-key-bound:${deviceId}`;
+
+/**
+ * Whether this window already bound the computer's key in this run: kept in
+ * the window's session storage, so a reload of the page (or Settings opened
+ * by its address) does not bind again. A bind re-pairs, which restarts the
+ * runner and cuts every live request of other devices.
+ */
+export function computerKeyBoundThisRun(
+	storage: KeptStorage,
+	deviceId: string,
+) {
+	try {
+		return storage.getItem(boundKey(deviceId)) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function markComputerKeyBound(storage: KeptStorage, deviceId: string) {
+	try {
+		storage.setItem(boundKey(deviceId), "1");
+	} catch {
+		// Blocked storage: the next load binds once more, which is harmless.
+	}
+}
+
 export type AutoPairAction =
 	| { readonly kind: "none" }
 	/** Renew this computer's identity (still paired, or the same computer after an unpair). */

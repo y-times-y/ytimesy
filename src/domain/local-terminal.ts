@@ -1,13 +1,11 @@
 /**
- * The Terminal tab for a chat that runs on a computer (the desktop app, on
- * that computer): a real shell in the chat's worktree, through the desktop
- * bridge (desktop-bridge.ts). The tab is in the server's HTML for every
- * computer chat and shown only where `html[data-desktop]` is set (the inline
- * head script, before the first paint), so nothing snaps in after hydration.
+ * The Terminal tab for a chat that runs on a computer: a real shell in the
+ * chat's worktree, through the desktop bridge in the app on that computer
+ * (desktop-bridge.ts), or anywhere else through the app there over the web's
+ * channel (remote-channel.ts, once the browser holds Terminal on it). The tab
+ * is in the server's HTML for every computer chat, everywhere, so nothing
+ * snaps in after hydration.
  */
-
-/** The class that hides a tab outside the desktop app (src/styles.css). */
-export const localTerminalTabHiddenOnWeb = "inspector-tab-desktop-only";
 
 export const LOCAL_TERMINAL_MESSAGES = {
 	elsewhere:

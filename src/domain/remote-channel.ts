@@ -211,6 +211,7 @@ export const CHANNEL_MESSAGES: Record<string, string> = {
 	"scope-terminal": "Allow Terminal for this browser on your computer.",
 	"scope-browser": "Allow Control browser for this browser on your computer.",
 	denied: "Your computer did not allow this browser.",
+	revoked: "Your computer stopped this browser's access.",
 	"computer-off": "Your computer is off.",
 	"reads-off": "Other devices are turned off on your computer.",
 	"no-key": "Your computer is not ready yet.",

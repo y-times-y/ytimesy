@@ -158,3 +158,106 @@ describe("Files and Diff from another device", () => {
 		);
 	});
 });
+
+describe("a terminal from another device", () => {
+	type Opened = { cwd: string; viewer: string; from?: number };
+	function withTerminals() {
+		const opened: Opened[] = [];
+		const typed: string[] = [];
+		const terminals = {
+			open: async (
+				open: { cwd: string; viewer: { id: string }; from?: number },
+				stream: { emit: (line: never) => Promise<string> },
+			) => {
+				opened.push({
+					cwd: open.cwd,
+					viewer: open.viewer.id,
+					...(open.from !== undefined ? { from: open.from } : {}),
+				});
+				await stream.emit({ kind: "data", at: 0, data: "$ " } as never);
+			},
+			input: (viewerId: string, _chatId: string, data: string) => {
+				if (viewerId !== "viewer-1") return false;
+				typed.push(data);
+				return true;
+			},
+			resize: () => true,
+			close: () => true,
+		};
+		const served = createRemoteChannelHost({
+			allows: (folder) => folder === repo,
+			terminals: terminals as never,
+		});
+		return { served, opened, typed };
+	}
+
+	it("opens a shell in the chat's own worktree and streams it", async () => {
+		const { served, opened } = withTerminals();
+		const lines: unknown[] = [];
+		const answer = await served.serve(
+			{ m: "terminal.open", cols: 80, rows: 24, from: 4 },
+			{
+				...context,
+				folder: repo,
+				emit: async (line) => {
+					lines.push(line);
+					return "ok";
+				},
+			},
+		);
+		expect(answer).toEqual({ ok: true, data: undefined });
+		expect(opened).toEqual([{ cwd: worktree, viewer: "viewer-1", from: 4 }]);
+		expect(lines).toEqual([{ kind: "data", at: 0, data: "$ " }]);
+	});
+
+	it("types into the browser's own shell only", async () => {
+		const { served, typed } = withTerminals();
+		expect(
+			await served.serve(
+				{ m: "terminal.input", data: "ls\r" },
+				{ ...context, folder: repo },
+			),
+		).toEqual({ ok: true, data: undefined });
+		expect(typed).toEqual(["ls\r"]);
+		expect(
+			await served.serve(
+				{ m: "terminal.input", data: "ls\r" },
+				{
+					...context,
+					folder: repo,
+					viewer: { id: "viewer-2", label: "Safari on iPhone" },
+				},
+			),
+		).toEqual({ ok: false, code: "not-found" });
+	});
+
+	it("no shell for a folder this computer did not pick, and none from an app without terminals", async () => {
+		const { served, opened } = withTerminals();
+		expect(
+			await served.serve(
+				{ m: "terminal.open", cols: 80, rows: 24 },
+				{ ...context, folder: "/somewhere/else" },
+			),
+		).toEqual({ ok: false, code: "not-found" });
+		expect(opened).toEqual([]);
+		expect(await serve({ m: "terminal.open", cols: 80, rows: 24 })).toEqual({
+			ok: false,
+			code: "unsupported",
+		});
+	});
+
+	it("says it serves terminals only when it has them", async () => {
+		const { served } = withTerminals();
+		const answer = (await served.serve(
+			{ m: "hello" },
+			{ ...context, folder: repo },
+		)) as { data: { calls: string[] } };
+		expect(answer.data.calls).toEqual(
+			expect.arrayContaining(["terminal.open", "terminal.input"]),
+		);
+		const plain = (await serve({ m: "hello" })) as {
+			data: { calls: string[] };
+		};
+		expect(plain.data.calls).not.toContain("terminal.open");
+	});
+});

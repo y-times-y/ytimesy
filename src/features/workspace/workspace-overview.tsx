@@ -1,13 +1,13 @@
 import { ChevronRight, GitPullRequest } from "lucide-react";
 import type { AgentTask } from "#/domain/agent-task";
 import { fileChangeTotals } from "#/domain/diff-preview";
+import { folderLabel } from "#/domain/local-setup-view";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
 import {
 	type ListedPullRequest,
 	sidebarChatPrNeedFromPullRequest,
 	sidebarChatPrNeedLabel,
 } from "#/domain/sidebar-pr";
-import { folderLabel } from "#/domain/local-setup-view";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
 import { AgentMarkdown } from "../sessions/agent-markdown";
 import { TaskPanel } from "../sessions/task-panel";
@@ -139,11 +139,7 @@ export function WorkspaceOverview({
 				{shownCards.map((card) => (
 					<button
 						key={card.view}
-						className={
-							onComputer && card.view === "terminal"
-								? "overview-card inspector-tab-desktop-only"
-								: "overview-card"
-						}
+						className="overview-card"
 						type="button"
 						title={"tip" in card ? card.tip : undefined}
 						onPointerEnter={() => onIntent?.(card.view)}

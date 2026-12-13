@@ -98,7 +98,14 @@ export async function channelCall(
 	if (!device.online) return refused("computer-off", 404);
 	if (!device.remoteReads) return refused("reads-off", 403);
 	if (!device.publicKey) return refused("no-key", 409);
-	if (!userReadAllowed(input.userId, deps.now()))
+	const op = channelOpOf(parsed.data.call);
+	if (
+		!userReadAllowed(
+			input.userId,
+			deps.now(),
+			op === "input" ? "input" : "read",
+		)
+	)
 		return refused("rate-limited", 429);
 	const messageId = requestId();
 	const publicKey = device.publicKey;
@@ -117,7 +124,7 @@ export async function channelCall(
 			userId: input.userId,
 			chatId: input.chatId,
 			deviceId,
-			op: channelOpOf(parsed.data.call),
+			op,
 			args: { messageId, sealed },
 			viewer: input.viewer,
 			timing,

@@ -31,7 +31,7 @@ it("shows workspace entry points without inventing progress or machine specs", (
 	expect(html).not.toContain("New task");
 });
 
-it("a chat on a computer has a Terminal card for the desktop app only, and no cloud Desktop card", () => {
+it("a chat on a computer has a Terminal card everywhere (the web reaches the shell through the app there), and no cloud Desktop card", () => {
 	const html = renderToStaticMarkup(
 		createElement(WorkspaceOverview, {
 			onComputer: true,
@@ -44,7 +44,7 @@ it("a chat on a computer has a Terminal card for the desktop app only, and no cl
 		}),
 	);
 	expect(html).toContain("Terminal");
-	expect(html).toContain("overview-card inspector-tab-desktop-only");
+	expect(html).not.toContain("inspector-tab-desktop-only");
 	expect(html).not.toContain("Desktop");
 	expect(html).not.toContain("Diffs");
 });
@@ -108,8 +108,6 @@ it("a chat on a computer shows where it runs, and no cloud views", () => {
 	expect(html).toContain('aria-label="Copy branch"');
 	expect(html).toContain('aria-label="Show in Finder"');
 	expect(html).toContain("…");
-	// The Terminal card is the desktop app's (hidden by CSS elsewhere): see the next test.
-	expect(html).toContain("inspector-tab-desktop-only");
 	expect(html).not.toContain("Desktop");
 	expect(html).toContain("<strong>Files</strong>");
 	expect(html).toContain("0 files changed");
