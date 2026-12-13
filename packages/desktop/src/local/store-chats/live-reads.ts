@@ -10,6 +10,7 @@
  * cached: the plaintext lives only in the answer in flight.
  */
 
+import { listedOnComputer } from "../../../../../src/domain/local-thread-list.ts";
 import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import {
@@ -285,8 +286,13 @@ export function storeLiveReadHandler(
 					.filter((info) => !info.meta?.hiddenAt && !helpers.has(info.id))
 					.map((info) => [info.id, info]),
 			);
+			// The same chats the app on this computer lists (listedOnComputer).
 			const visible = [...listed.values()]
-				.filter((entry) => infos.has(entry.id) || entry.role === "y2")
+				.filter(
+					(entry) =>
+						(infos.has(entry.id) || entry.role === "y2") &&
+						listedOnComputer(entry),
+				)
 				.sort((a, b) => b.updatedAt - a.updatedAt);
 			const query = args.query?.toLowerCase();
 			const matching = (

@@ -1681,16 +1681,15 @@ export class ChatStore {
 	}
 
 	/**
-	 * Hides (or brings back) an imported chat nobody has continued. Kept, not
-	 * deleted: the importer finds it already here, so it is never listed again
-	 * by a later import or sync. False for any other chat.
+	 * Archives (or brings back) a chat this computer holds: an import, a chat
+	 * that ran here, one with no meta. Kept, not deleted: it leaves the lists,
+	 * and the importer still finds it here, so a later import or sync never
+	 * lists it again. False for a chat moved to the cloud (the cloud's list
+	 * holds it) or one not here.
 	 */
-	hideImport(chatId: string, hidden: boolean): boolean {
-		const meta = this.metaOf(chatId);
-		if (!meta?.bulkImport || !meta.importedFrom) return false;
-		// A chat that was continued (a route, a project, a move) is a real chat now.
-		if (hidden && (meta.route || meta.projectId || meta.movedToCloud))
-			return false;
+	hideChat(chatId: string, hidden: boolean): boolean {
+		if (!this.chatInfo(chatId)) return false;
+		if (this.metaOf(chatId)?.movedToCloud) return false;
 		this.write("meta", false, () =>
 			this.mergeMeta(chatId, { hiddenAt: hidden ? this.now() : undefined }),
 		);

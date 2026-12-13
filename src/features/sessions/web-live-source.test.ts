@@ -250,6 +250,31 @@ describe("reading a computer's chat live", () => {
 		});
 	});
 
+	it("an open chat's read while its computer is off says so and never takes the server's view (it has no record of the chat: the composer lost its model and place, and the follow-up went as a new chat)", async () => {
+		const w = world({
+			items: [user("u1", "q"), agent("a1", "a", 1)],
+			model: ROUTE,
+		});
+		const first = await w.source.delta({ sessionId: CHAT });
+		expect(first.mode).toBe("full");
+		w.computer.online = false;
+		// The open chat's next read (a delta over its token), and a whole read.
+		await expect(
+			w.source.delta({
+				sessionId: CHAT,
+				since: (first as unknown as { token: never }).token,
+			}),
+		).rejects.toMatchObject({ code: "computer-off" });
+		await expect(w.source.session({ sessionId: CHAT })).rejects.toMatchObject({
+			code: "computer-off",
+		});
+		// Back on: read from the computer again, with the chat's own model.
+		w.computer.online = true;
+		const back = await w.source.session({ sessionId: CHAT });
+		expect(back.listedModelId).toBe(ROUTE);
+		expect(back.items.map((item) => item.id)).toEqual(["u1", "a1"]);
+	});
+
 	it("reads an item whole", async () => {
 		const w = world({ items: [user("u1", "q")] });
 		expect(await w.source.detail({ sessionId: CHAT, itemId: "u1" })).toContain(

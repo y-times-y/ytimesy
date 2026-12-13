@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey, knownBugJourney } from "../harness";
+import { type Desktop, journey } from "../harness";
 import { WebPage } from "../web";
 
 const context = inject("e2e");
@@ -562,17 +562,13 @@ test("control matrix, app: every control on a Mac chat in the app does what it s
 		{ repos: ["shop-app"] },
 	));
 
-// Archive on a Mac chat in the app: the row offers it, the store refuses it
-// for any chat but an untouched import (store.ts hideImport), and the page
-// says nothing, so the click is a silent no-op. A known bug with no fix under
-// way (ranked in #349): switch test.fails to test once Archive works or is
-// not offered for such a chat.
-test.fails("archive on a Mac chat in the app takes it off the list, here and in the browser (known bug: a silent no-op for any chat but an untouched import)", () =>
-	knownBugJourney(
+// Archive on a Mac chat in the app takes it off the list, after a reload too
+// (it was a silent no-op for any chat but an untouched import: store.ts hideChat).
+test("archive on a Mac chat in the app takes it off the list, here and in the browser", () =>
+	journey(
 		context,
 		"control-matrix-archive",
-		"Archive on a Mac chat that is not an untouched import does nothing and says nothing",
-		async (app, bugCheck) => {
+		async (app) => {
 			const { chatId } = await macChat(app);
 			// As in the control matrix: another chat open, so this row is a plain row of the list.
 			await app.startChat("Another chat", { folder: "shop-app" });
@@ -593,27 +589,36 @@ test.fails("archive on a Mac chat in the app takes it off the list, here and in 
 			await delay(1500);
 			await app.reload();
 			const still = Boolean(await app.row(chatId, 3000));
-			bugCheck(!still, "still in the app's sidebar after a reload");
+			expect(still, "still in the app's sidebar after a reload").toBe(false);
+			const web = await WebPage.open(context);
+			try {
+				await web.openSettled();
+				// The computer's list is in (the other chat is listed) before the archived one is looked for.
+				await web.until(
+					() => web.threadIds(),
+					(ids) => ids.length > 0,
+					60_000,
+				);
+				expect(
+					await web.row(chatId, 5000),
+					"still in the browser's sidebar",
+				).toBeNull();
+			} finally {
+				await web.close();
+			}
 		},
 		{ repos: ["shop-app"], expectedToasts: [/^Archived/] },
 	));
 
-// From the web, after a reload on a Mac chat's address (and in the control
-// matrix after the other controls), the first click on the project's Super
-// agent row does nothing; the second opens it. From a Mac chat opened fresh
-// the first click opens it (web-parity's web-super-agent). Likely cause:
-// after the reload the page has no project selected, so the click selects the
-// project, which opens the project's latest chat, and that wins over the
-// Super agent the click asked for. "+" from the same chat after a reload does
-// nothing at all (the control matrix's first run found it). A known bug with
-// no fix under way (ranked in #349): switch test.fails to test once one click
-// does each.
-test.fails('from the web, after a reload on a Mac chat, one click on the Super agent row opens it and "+" starts a new chat (known bug: neither does on the first click)', () =>
-	knownBugJourney(
+// From the web, after a reload on a Mac chat's address, one click on the
+// project's Super agent row opens it, and one click on "+" starts a new chat
+// (both did nothing on the first click before: the reload's address still
+// waited for the computer's list, and opened that chat again over the click).
+test('from the web, after a reload on a Mac chat, one click on the Super agent row opens it and "+" starts a new chat', () =>
+	journey(
 		context,
 		"control-matrix-y2-after-reload",
-		"after a reload on a Mac chat, the first click on the Super agent row opens nothing",
-		async (app, bugCheck) => {
+		async (app) => {
 			const { project, chatId } = await macChat(app);
 			const y2 = (await app.projects()).find((p) => p.id === project.id)
 				?.y2ChatId as string;
@@ -645,10 +650,9 @@ test.fails('from the web, after a reload on a Mac chat, one click on the Super a
 					(path) => !path.endsWith(chatId),
 					10_000,
 				);
-				bugCheck(
-					opened.ok && fresh.ok,
+				expect(
 					`Super agent row, one click: ${opened.ok ? "opened" : `still on ${opened.last}`}; "+": ${fresh.ok ? "new chat" : `still on ${fresh.last}`}`,
-				);
+				).toBe('Super agent row, one click: opened; "+": new chat');
 			} finally {
 				await web.close();
 			}
