@@ -26,6 +26,7 @@ import {
 	shell,
 	systemPreferences,
 	Tray,
+	utilityProcess,
 	type WebContents,
 } from "electron";
 import { type AppUpdater, autoUpdater } from "electron-updater";
@@ -87,6 +88,7 @@ import {
 } from "./diagnostics-reporter.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import { chatWorktreeToReveal } from "./local/reveal.ts";
+import type { PluginToolOffer } from "./local/runner-worker.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
@@ -1571,6 +1573,10 @@ function refreshChrome() {
 
 let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 let mods: ModsService | null = null;
+/** The running full-access plugins' tools (given to the local runner once it starts). */
+let pluginTools: readonly PluginToolOffer[] = [];
+/** Turns whose start the plugins heard already. */
+const startedTurns = new Set<string>();
 /** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
 let terminals: TerminalManager | null = null;
 
@@ -1628,6 +1634,28 @@ void app.whenReady().then(async () => {
 		},
 		allowModsFolder: () => local?.allowModsFolder() ?? null,
 		onChanged: () => refreshChrome(),
+		// Each allowed full-access plugin runs in a utility process of its own:
+		// never in the page or in this process.
+		spawnPlugin: (folder) => {
+			const child = utilityProcess.fork(
+				path.join(__dirname, "plugin-worker.cjs"),
+				[],
+				{ serviceName: `ytimesy plugin ${folder}`, stdio: "ignore" },
+			);
+			return {
+				postMessage: (message) => child.postMessage(message),
+				onMessage: (listener) =>
+					child.on("message", (message) => listener(message as never)),
+				onExit: (listener) => child.on("exit", (code) => listener(code)),
+				kill: () => {
+					child.kill();
+				},
+			};
+		},
+		onPluginTools: (tools) => {
+			pluginTools = tools;
+			local?.setPluginTools(tools);
+		},
 	}).catch((error: unknown) => {
 		console.error("[mods] not started:", error);
 		return null;
@@ -1729,8 +1757,25 @@ void app.whenReady().then(async () => {
 		// ytimesy's hosts only (a local server in development and the harness).
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
-		onTurnSettled: (event) => void mods?.checkpointAfterTurn(event.items),
+		onTurnSettled: (event) => {
+			void mods?.checkpointAfterTurn(event.items);
+			mods?.pluginHook("turn.finished", {
+				chatId: event.sessionId,
+				outcome: (event as { settled?: string }).settled ?? null,
+			});
+		},
+		onTurnProgress: (event) => {
+			if (startedTurns.has(event.turnId)) return;
+			startedTurns.add(event.turnId);
+			if (startedTurns.size > 200) startedTurns.clear();
+			mods?.pluginHook("turn.started", { chatId: event.sessionId });
+		},
+		pluginCall: (name, toolInput, cwd) =>
+			mods?.pluginCall
+				? mods.pluginCall(name, toolInput, cwd)
+				: Promise.reject(new Error("Full-access plugins are off.")),
 	});
+	local.setPluginTools(pluginTools);
 	// The Terminal tab: a real shell per chat, in the chat's worktree on this
 	// computer. Its output goes only to the window that opened it.
 	const shells = createTerminalManager({

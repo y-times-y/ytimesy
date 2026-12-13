@@ -229,6 +229,8 @@ export type ModelRequest = {
 	lastUser: string;
 	sawToolResult: boolean;
 	lastToolResult: string;
+	/** The names of the tools the app offered the model in this request. */
+	tools: string[];
 };
 
 /**
@@ -251,8 +253,14 @@ export class ScriptedModel {
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;
+				let tools: string[] = [];
 				try {
-					model = (JSON.parse(body) as { model?: string }).model ?? null;
+					const parsed = JSON.parse(body) as {
+						model?: string;
+						tools?: { name?: string }[];
+					};
+					model = parsed.model ?? null;
+					tools = (parsed.tools ?? []).map((tool) => tool.name ?? "");
 				} catch {
 					// not JSON
 				}
@@ -262,6 +270,7 @@ export class ScriptedModel {
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
+					tools,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:

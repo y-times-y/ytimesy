@@ -14,6 +14,7 @@ import {
 	webSafeMode,
 } from "./customizations-store";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
+import { PluginsSettings } from "./plugins-settings";
 
 const SAFE_MODE_WHY = {
 	menu: "Turned off from the Help menu.",
@@ -277,6 +278,7 @@ export function ModsSettings(props: {
 				)}
 			</div>
 			<ModsList />
+			<PluginsSettings />
 			<InstallFromGit />
 			<ExampleGallery />
 		</section>

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { jsonSchema, type ToolSet, tool } from "ai";
 import { latestCanvasRevision } from "#/domain/canvas";
 import {
 	isLocalSignInProvider,
@@ -174,6 +175,17 @@ export type LocalCommit = (
 	{ notice?: string; changes?: readonly FileChangeEntry[] } | undefined
 >;
 
+/** A tool this computer adds to its own chats: run here, given the turn's working folder. */
+export type DeviceExtraTool = {
+	readonly name: string;
+	readonly description: string;
+	readonly inputSchema: Record<string, unknown>;
+	call(
+		input: unknown,
+		context: { readonly cwd: string | null },
+	): Promise<string>;
+};
+
 export async function deviceTurnPorts(
 	session: TurnBoxTurnSession,
 	input: {
@@ -195,6 +207,8 @@ export async function deviceTurnPorts(
 		readonly chatBranch?: ChatBranchRecord;
 		/** The app's memory folder: chats here read and write their memory there (device-memory.ts). */
 		readonly memoryDir?: string;
+		/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
+		readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -247,8 +261,40 @@ export async function deviceTurnPorts(
 				...(input.fetch ? { transport: input.fetch } : {}),
 			})
 		: null;
+	const extraTools = input.extraTools;
 	const ports: TurnPorts = {
 		...box,
+		// This computer's own tools join the turn's MCP listing: offered to the
+		// model like any MCP tool, run here (never on the edge), each call given
+		// the turn's working folder.
+		...(extraTools
+			? {
+					mcpTools: async (signal: AbortSignal) => {
+						const base = box.mcpTools
+							? await box.mcpTools(signal)
+							: {
+									tools: {},
+									catalog: [],
+									purposes: {},
+									unavailable: [],
+									close: async () => undefined,
+								};
+						const extra = await extraTools().catch(() => []);
+						if (!extra.length) return base;
+						const tools: ToolSet = { ...base.tools };
+						for (const entry of extra)
+							tools[entry.name] = tool({
+								description: `[Plugin] ${entry.description || entry.name}`,
+								inputSchema: jsonSchema(
+									entry.inputSchema as Parameters<typeof jsonSchema>[0],
+								),
+								execute: (toolInput: unknown) =>
+									entry.call(toolInput, { cwd: prepared?.cwd ?? null }),
+							});
+						return { ...base, tools };
+					},
+				}
+			: {}),
 		modelAccess: codexAccess ?? {
 			loadConnection: async (_userId, connectionId) => connection(connectionId),
 			// The provider's own API: the SDK appends its paths to this.
