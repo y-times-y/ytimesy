@@ -1,5 +1,5 @@
 import { History, Undo2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
 import { desktopBridge } from "#/domain/desktop-bridge";
@@ -13,6 +13,7 @@ import {
 	useCustomizations,
 	webSafeMode,
 } from "./customizations-store";
+import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 
 const SAFE_MODE_WHY = {
 	menu: "Turned off from the Help menu.",
@@ -132,11 +133,12 @@ function VersionList(props: {
 	);
 }
 
-/** One customization's row: its name, and on the desktop its versions. */
-function CustomizationRow(props: {
+/** One customization's row: its name, its own actions, and on the desktop its versions. */
+export function CustomizationRow(props: {
 	readonly path: string;
 	readonly title: string;
 	readonly meta: string;
+	readonly actions?: ReactNode;
 }) {
 	const [open, setOpen] = useState(false);
 	const desktop = Boolean(desktopBridge()?.mods);
@@ -147,8 +149,9 @@ function CustomizationRow(props: {
 					<span className="settings-row-title">{props.title}</span>
 					<span className="settings-row-meta">{props.meta}</span>
 				</div>
-				{desktop ? (
-					<div className="settings-row-actions">
+				<div className="settings-row-actions">
+					{props.actions}
+					{desktop ? (
 						<Button
 							type="button"
 							size="sm"
@@ -160,8 +163,8 @@ function CustomizationRow(props: {
 						>
 							<History size={16} strokeWidth={1.5} />
 						</Button>
-					</div>
-				) : null}
+					) : null}
+				</div>
 			</div>
 			{open ? (
 				<VersionList path={props.path} onRestored={() => setOpen(false)} />
@@ -273,6 +276,9 @@ export function ModsSettings(props: {
 					))
 				)}
 			</div>
+			<ModsList />
+			<InstallFromGit />
+			<ExampleGallery />
 		</section>
 	);
 }

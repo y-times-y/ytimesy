@@ -4,6 +4,7 @@
  * computer (`<userData>/mods`, a git repo the app owns), its history, and
  * safe mode. The page applies them; the app only reads and writes the folder.
  */
+import type { ModSource } from "./mod-registry";
 
 /** Why customizations are off right now; null when they are on. */
 export type SafeModeReason = "menu" | "flag" | "crashes" | "settings";
@@ -24,6 +25,22 @@ export type ModsSnapshot = {
 	readonly folder: string;
 	readonly safeMode: SafeModeState;
 	readonly styles: readonly UserStyleFile[];
+	/** Every mod and plugin folder with its text files (mod-registry.ts loads them); absent in older apps. */
+	readonly mods?: readonly ModSource[];
+	/** Mods the person turned off (folder names). */
+	readonly off?: readonly string[];
+};
+
+/** A mod's request through the app (checked against its manifest again by the app). */
+export type ModFetchRequest = {
+	readonly url: string;
+	readonly method?: string;
+	readonly headers?: Readonly<Record<string, string>>;
+	readonly body?: string;
+};
+export type ModFetchResponse = {
+	readonly status: number;
+	readonly text: string;
 };
 
 export type ModsHistoryEntry = {
@@ -47,4 +64,38 @@ export interface ModsBridge {
 	restore(path: string, hash: string): Promise<void>;
 	/** Turns every customization off (or back on) in one step. */
 	setSafeMode(on: boolean): Promise<SafeModeState>;
+	/** The mod loaded cleanly: a later crash goes back to this version. */
+	markGood?(folder: string): Promise<void>;
+	/**
+	 * The page decided a mod crashed for good (mod-bridge-protocol.ts): back to
+	 * its last working version, or off when it never worked.
+	 */
+	crashed?(
+		folder: string,
+	): Promise<{ readonly action: "reverted" | "turned-off" }>;
+	setModOn?(folder: string, on: boolean): Promise<void>;
+	/** Back to the mod's first version. */
+	reset?(folder: string): Promise<void>;
+	remove?(folder: string): Promise<void>;
+	/** Adds a mod from its files (an example), as one version. */
+	add?(folder: string, files: Readonly<Record<string, string>>): Promise<void>;
+	/** Fetches a mod from a git address and says what it can do; installs nothing. */
+	previewInstall?(address: string): Promise<ModInstallPreview>;
+	confirmInstall?(token: string): Promise<{ readonly folder: string }>;
+	cancelInstall?(token: string): Promise<void>;
+	/** A mod's `net.fetch`, made by the app (no cookies, listed hosts only). */
+	fetch?(folder: string, request: ModFetchRequest): Promise<ModFetchResponse>;
 }
+
+export type ModInstallPreview = {
+	readonly token: string;
+	readonly folder: string;
+	readonly name: string;
+	readonly version: string;
+	readonly description: string;
+	readonly kind: "mod" | "plugin";
+	readonly capabilities: readonly string[];
+	readonly net: readonly string[];
+	readonly slots: readonly string[];
+	readonly replaces: boolean;
+};

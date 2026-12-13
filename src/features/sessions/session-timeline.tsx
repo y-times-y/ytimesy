@@ -122,6 +122,7 @@ import {
 	CanvasOpenContext,
 } from "../canvas/canvas-open-context";
 import { HandoffCard } from "../local-import/handoff-card";
+import { ModMessageActions } from "../mods/mod-host";
 import { ActivityIcon } from "./activity-icon";
 import {
 	AgentMentionContext,
@@ -1961,7 +1962,9 @@ function AgentReply({
 					/>
 				),
 			)}
-			{streaming || !text.trim() ? null : <CopyReplyButton text={text} />}
+			{streaming || !text.trim() ? null : (
+				<CopyReplyButton text={text} messageId={id} />
+			)}
 		</div>
 	);
 }
@@ -1970,7 +1973,13 @@ function AgentReply({
 const COPIED_FOR_MS = 1500;
 
 /** Copies a finished reply's text (its Markdown) to the clipboard. */
-function CopyReplyButton({ text }: { text: string }) {
+function CopyReplyButton({
+	text,
+	messageId,
+}: {
+	text: string;
+	messageId?: string;
+}) {
 	const [copied, setCopied] = useState(false);
 	useEffect(() => {
 		if (!copied) return;
@@ -1997,6 +2006,7 @@ function CopyReplyButton({ text }: { text: string }) {
 					<Copy aria-hidden size={14} />
 				)}
 			</button>
+			<ModMessageActions text={text} messageId={messageId} />
 		</div>
 	);
 }

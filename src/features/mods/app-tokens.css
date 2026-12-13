@@ -34,6 +34,17 @@
 		monospace
 	);
 }
+/* Re-read in each region, so a style can set a token for one region only
+   (for example `[data-slot="sidebar"] { --app-row-height: 26px; }`). */
+[data-slot="sidebar"],
+[data-slot="right-panel"],
+[data-slot="composer"],
+[data-slot="settings"] {
+	--list-row-height: var(--app-row-height, 34px);
+	--list-row-gap: var(--app-gap, 10px);
+	--list-row-radius: var(--app-radius, 8px);
+	--list-font-size: var(--app-font-size, 13px);
+}
 .dark {
 	--border: var(--app-border, oklch(1 0 0 / 10%));
 	--sidebar-border: var(--app-border, oklch(1 0 0 / 10%));

@@ -355,6 +355,22 @@ if (
 		restore: (path, hash) =>
 			ipcRenderer.invoke(CHANNELS.modsRestore, { path, hash }),
 		setSafeMode: (on) => ipcRenderer.invoke(CHANNELS.modsSetSafeMode, { on }),
+		markGood: (folder) => ipcRenderer.invoke(CHANNELS.modsMarkGood, { folder }),
+		crashed: (folder) => ipcRenderer.invoke(CHANNELS.modsCrashed, { folder }),
+		setModOn: (folder, on) =>
+			ipcRenderer.invoke(CHANNELS.modsSetOn, { folder, on }),
+		reset: (folder) => ipcRenderer.invoke(CHANNELS.modsReset, { folder }),
+		remove: (folder) => ipcRenderer.invoke(CHANNELS.modsRemove, { folder }),
+		add: (folder, files) =>
+			ipcRenderer.invoke(CHANNELS.modsAdd, { folder, files }),
+		previewInstall: (address) =>
+			ipcRenderer.invoke(CHANNELS.modsPreviewInstall, { address }),
+		confirmInstall: (token) =>
+			ipcRenderer.invoke(CHANNELS.modsConfirmInstall, { token }),
+		cancelInstall: (token) =>
+			ipcRenderer.invoke(CHANNELS.modsCancelInstall, { token }),
+		fetch: (folder, request) =>
+			ipcRenderer.invoke(CHANNELS.modsFetch, { folder, request }),
 	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,

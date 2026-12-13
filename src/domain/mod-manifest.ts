@@ -1,0 +1,325 @@
+/**
+ * A mod's manifest (`mod.json` at the top of its folder): what it is, which
+ * version of the mod API it was written for, what it may do (capabilities)
+ * and where it shows up (slots). Everything a mod can reach is named here,
+ * so the app can show it before install and refuse anything else at run time.
+ *
+ * Two kinds share the format:
+ * - "mod": web code shown in sandboxed frames, talking to the app only
+ *   through the capabilities it declares (mod-bridge.ts). Runs on the web and
+ *   in the desktop app.
+ * - "plugin": Node code the desktop app runs in its own process, with full
+ *   access to this computer. Desktop only, off until the person allows it.
+ */
+
+/** The mod API this app speaks. A mod written for a newer one is refused. */
+export const MOD_API_VERSION = 1;
+/** The oldest mod API this app still loads. */
+export const MOD_API_OLDEST = 1;
+
+export const MOD_SLOT_TYPES = [
+	"panel.tab",
+	"sidebar.section",
+	"composer.action",
+	"composer.command",
+	"message.action",
+	"status.item",
+	"theme",
+] as const;
+export type ModSlotType = (typeof MOD_SLOT_TYPES)[number];
+
+export const MOD_CAPABILITIES = [
+	"chat.read",
+	"composer.insert",
+	"chat.send",
+	"storage",
+	"net",
+] as const;
+export type ModCapability = (typeof MOD_CAPABILITIES)[number];
+
+export const MOD_EVENTS = [
+	"turn.started",
+	"turn.finished",
+	"message.sent",
+] as const;
+export type ModEvent = (typeof MOD_EVENTS)[number];
+
+/** What each capability lets a mod do, in the words shown before install. */
+export const MOD_CAPABILITY_LABELS: Record<ModCapability, string> = {
+	"chat.read": "Read the open chat",
+	"composer.insert": "Put text in your message box",
+	"chat.send": "Send messages, after you confirm each one",
+	storage: "Keep its own settings",
+	net: "Reach the listed sites, after you allow it once",
+};
+
+/** Slots that show the mod's own page in a frame. */
+export const PAGE_SLOT_TYPES = ["panel.tab", "sidebar.section"] as const;
+/** Slots whose clicks or text run the mod's logic file (`main`). */
+const LOGIC_SLOT_TYPES = [
+	"composer.action",
+	"composer.command",
+	"message.action",
+	"status.item",
+] as const;
+
+export type PageSlot = {
+	readonly type: (typeof PAGE_SLOT_TYPES)[number];
+	readonly id: string;
+	readonly title: string;
+	readonly entry: string;
+};
+export type ActionSlot = {
+	readonly type: "composer.action" | "message.action" | "status.item";
+	readonly id: string;
+	readonly title: string;
+};
+export type CommandSlot = {
+	readonly type: "composer.command";
+	readonly id: string;
+	readonly title: string;
+	/** Typed after a slash: `/standup`. */
+	readonly name: string;
+};
+export type ThemeSlot = {
+	readonly type: "theme";
+	readonly id: string;
+	readonly title: string;
+	/** A CSS file of the mod, added to the app's page. */
+	readonly entry: string;
+};
+export type ModSlot = PageSlot | ActionSlot | CommandSlot | ThemeSlot;
+
+type ManifestBase = {
+	readonly id: string;
+	readonly name: string;
+	readonly version: string;
+	readonly api: number;
+	readonly description: string;
+};
+export type WebModManifest = ManifestBase & {
+	readonly kind: "mod";
+	readonly capabilities: readonly ModCapability[];
+	/** Host names `net` may reach (exact names, lower case). */
+	readonly net: readonly string[];
+	/** The mod's logic file, run in a hidden sandboxed frame. */
+	readonly main: string | null;
+	readonly slots: readonly ModSlot[];
+	readonly events: readonly ModEvent[];
+};
+export type PluginManifest = ManifestBase & {
+	readonly kind: "plugin";
+	/** The Node file the desktop app runs in the plugin's own process. */
+	readonly node: string;
+};
+export type ModManifest = WebModManifest | PluginManifest;
+
+export type ParsedManifest =
+	| { readonly ok: true; readonly manifest: ModManifest }
+	| { readonly ok: false; readonly problems: readonly string[] };
+
+const ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
+const VERSION = /^\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/;
+const COMMAND = /^[a-z][a-z0-9-]{0,23}$/;
+const HOST =
+	/^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const MAX_SLOTS = 12;
+const MAX_HOSTS = 10;
+
+export function modApiCompatible(api: number): boolean {
+	return (
+		Number.isInteger(api) && api >= MOD_API_OLDEST && api <= MOD_API_VERSION
+	);
+}
+
+/** A relative file path that stays inside the mod's folder. */
+export function isModFilePath(value: unknown): value is string {
+	if (typeof value !== "string" || !value || value.length > 120) return false;
+	if (value.startsWith("/") || value.includes("\\")) return false;
+	return value
+		.split("/")
+		.every((part) => part !== "" && part !== "." && part !== "..");
+}
+
+const text = (value: unknown, max: number) =>
+	typeof value === "string" && value.trim() && value.length <= max
+		? value.trim()
+		: null;
+
+function parseSlot(
+	raw: unknown,
+	index: number,
+	problems: string[],
+): ModSlot | null {
+	const slot = (raw && typeof raw === "object" ? raw : {}) as Record<
+		string,
+		unknown
+	>;
+	const where = `slot ${index + 1}`;
+	const type = slot.type;
+	if (!MOD_SLOT_TYPES.includes(type as ModSlotType)) {
+		problems.push(`${where}: unknown type ${JSON.stringify(type)}`);
+		return null;
+	}
+	const id = typeof slot.id === "string" && ID.test(slot.id) ? slot.id : null;
+	const title = text(slot.title, 40);
+	if (!id)
+		problems.push(`${where}: id must be lower case letters, digits and dashes`);
+	if (!title)
+		problems.push(`${where}: title is required (40 characters at most)`);
+	if (!id || !title) return null;
+	if (type === "panel.tab" || type === "sidebar.section" || type === "theme") {
+		if (!isModFilePath(slot.entry)) {
+			problems.push(`${where}: entry must be a file inside the mod`);
+			return null;
+		}
+		return { type, id, title, entry: slot.entry } as PageSlot | ThemeSlot;
+	}
+	if (type === "composer.command") {
+		if (typeof slot.name !== "string" || !COMMAND.test(slot.name)) {
+			problems.push(
+				`${where}: name must be one word in lower case, like "standup"`,
+			);
+			return null;
+		}
+		return { type, id, title, name: slot.name };
+	}
+	return { type: type as ActionSlot["type"], id, title };
+}
+
+/** Reads a manifest; never throws. Problems are short lines an agent or a person can act on. */
+export function parseModManifest(raw: unknown): ParsedManifest {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw))
+		return { ok: false, problems: ["mod.json must hold one JSON object"] };
+	const input = raw as Record<string, unknown>;
+	const problems: string[] = [];
+	if (typeof input.api !== "number" || input.api > MOD_API_VERSION)
+		return {
+			ok: false,
+			problems: [
+				`api ${JSON.stringify(input.api)} is newer than this app understands (it speaks ${MOD_API_VERSION})`,
+			],
+		};
+	if (!modApiCompatible(input.api))
+		problems.push(`api ${input.api} is no longer supported`);
+	const id =
+		typeof input.id === "string" && ID.test(input.id) ? input.id : null;
+	if (!id) problems.push("id must be lower case letters, digits and dashes");
+	const name = text(input.name, 40);
+	if (!name) problems.push("name is required (40 characters at most)");
+	const version =
+		typeof input.version === "string" && VERSION.test(input.version)
+			? input.version
+			: null;
+	if (!version) problems.push('version must look like "1.0.0"');
+	const description =
+		typeof input.description === "string"
+			? input.description.trim().slice(0, 160)
+			: "";
+	const kind = input.kind ?? "mod";
+	if (kind !== "mod" && kind !== "plugin")
+		problems.push('kind must be "mod" or "plugin"');
+
+	if (kind === "plugin") {
+		if (!isModFilePath(input.node))
+			problems.push(
+				"node must be the plugin's JavaScript file inside its folder",
+			);
+		if (problems.length || !id || !name || !version)
+			return { ok: false, problems };
+		return {
+			ok: true,
+			manifest: {
+				kind: "plugin",
+				id,
+				name,
+				version,
+				api: input.api,
+				description,
+				node: input.node as string,
+			},
+		};
+	}
+
+	const capabilities: ModCapability[] = [];
+	for (const capability of Array.isArray(input.capabilities)
+		? input.capabilities
+		: []) {
+		if (!MOD_CAPABILITIES.includes(capability as ModCapability))
+			problems.push(`unknown capability ${JSON.stringify(capability)}`);
+		else if (!capabilities.includes(capability as ModCapability))
+			capabilities.push(capability as ModCapability);
+	}
+	if (input.capabilities !== undefined && !Array.isArray(input.capabilities))
+		problems.push("capabilities must be a list");
+
+	const net: string[] = [];
+	for (const host of Array.isArray(input.net) ? input.net : []) {
+		const name = typeof host === "string" ? host.toLowerCase() : "";
+		if (!HOST.test(name))
+			problems.push(`net: ${JSON.stringify(host)} is not a host name`);
+		else if (!net.includes(name)) net.push(name);
+	}
+	if (net.length > MAX_HOSTS)
+		problems.push(`net lists at most ${MAX_HOSTS} hosts`);
+	if (capabilities.includes("net") && !net.length)
+		problems.push('the "net" capability needs the hosts it reaches in "net"');
+	if (!capabilities.includes("net") && net.length)
+		problems.push('hosts in "net" need the "net" capability');
+
+	const main =
+		input.main === undefined || input.main === null ? null : input.main;
+	if (main !== null && !isModFilePath(main))
+		problems.push("main must be a file inside the mod");
+
+	const rawSlots = Array.isArray(input.slots) ? input.slots : [];
+	if (!rawSlots.length) problems.push("a mod needs at least one slot");
+	if (rawSlots.length > MAX_SLOTS)
+		problems.push(`a mod has at most ${MAX_SLOTS} slots`);
+	const slots: ModSlot[] = [];
+	rawSlots.slice(0, MAX_SLOTS).forEach((raw, index) => {
+		const slot = parseSlot(raw, index, problems);
+		if (!slot) return;
+		if (slots.some((other) => other.id === slot.id))
+			problems.push(`two slots use the id "${slot.id}"`);
+		slots.push(slot);
+	});
+	if (
+		!main &&
+		slots.some((slot) =>
+			(LOGIC_SLOT_TYPES as readonly string[]).includes(slot.type),
+		)
+	)
+		problems.push(
+			'actions, commands and status items need a logic file in "main" (for example "main.js")',
+		);
+
+	const events: ModEvent[] = [];
+	for (const event of Array.isArray(input.events) ? input.events : []) {
+		if (!MOD_EVENTS.includes(event as ModEvent))
+			problems.push(`unknown event ${JSON.stringify(event)}`);
+		else if (!events.includes(event as ModEvent))
+			events.push(event as ModEvent);
+	}
+	if (events.length && !main)
+		problems.push('events are delivered to the logic file in "main"');
+
+	if (problems.length || !id || !name || !version)
+		return { ok: false, problems };
+	return {
+		ok: true,
+		manifest: {
+			kind: "mod",
+			id,
+			name,
+			version,
+			api: input.api,
+			description,
+			capabilities,
+			net,
+			main: main as string | null,
+			slots,
+			events,
+		},
+	};
+}

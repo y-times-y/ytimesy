@@ -5,6 +5,7 @@ import {
 	customizationsSignature,
 } from "#/domain/account-customizations";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { loadMod, placeModSlots } from "#/domain/mod-registry";
 import type { ModsSnapshot } from "#/domain/mods-bridge";
 import { authClient } from "../auth/client";
 import {
@@ -28,16 +29,58 @@ function stylesOf(current: CustomizationsView) {
 	return [];
 }
 
-/** Applies what the store holds: the styles, unless safe mode has them off. */
+/** Theme mods' CSS, for the mods that run now. */
+function themesOf(current: CustomizationsView) {
+	const sources =
+		current.source === "desktop"
+			? (current.snapshot.mods ?? [])
+			: current.source === "account"
+				? (current.account.mods ?? [])
+				: [];
+	const off =
+		current.source === "desktop"
+			? (current.snapshot.off ?? [])
+			: current.source === "account"
+				? (current.account.off ?? [])
+				: [];
+	const loaded = sources
+		.map((source) => loadMod(source))
+		.filter((mod) => mod !== null);
+	return placeModSlots(loaded, {
+		safeMode: false,
+		off: new Set(off),
+	}).themes.map((theme) => `/* ${theme.key} */\n${theme.css}`);
+}
+
+/** Applies what the store holds: user styles and theme mods, unless safe mode has them off. */
 export function applyCustomizations(current: CustomizationsView) {
 	if (current.source === "loading") return;
 	showUserStyles(
-		safeModeOf(current).on ? "" : userStylesSheet(stylesOf(current)),
+		safeModeOf(current).on
+			? ""
+			: [userStylesSheet(stylesOf(current)), ...themesOf(current)]
+					.filter(Boolean)
+					.join("\n"),
 	);
 }
 
+/** What follows the person to the web: styles, mods and the off list; full-access plugins stay here. */
 function bundleOf(snapshot: ModsSnapshot): AccountCustomizations {
-	return { styles: snapshot.styles };
+	const mods = (snapshot.mods ?? []).filter((source) => {
+		try {
+			return (
+				(JSON.parse(source.files["mod.json"] ?? "{}") as { kind?: unknown })
+					.kind !== "plugin"
+			);
+		} catch {
+			return true;
+		}
+	});
+	return {
+		styles: snapshot.styles,
+		...(mods.length ? { mods } : {}),
+		...(snapshot.off?.length ? { off: snapshot.off } : {}),
+	};
 }
 
 /**

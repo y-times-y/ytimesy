@@ -158,6 +158,16 @@ export const CHANNELS = {
 	modsHistory: "ytimesy:mods-history",
 	modsRestore: "ytimesy:mods-restore",
 	modsSetSafeMode: "ytimesy:mods-set-safe-mode",
+	modsMarkGood: "ytimesy:mods-mark-good",
+	modsCrashed: "ytimesy:mods-crashed",
+	modsSetOn: "ytimesy:mods-set-on",
+	modsReset: "ytimesy:mods-reset",
+	modsRemove: "ytimesy:mods-remove",
+	modsAdd: "ytimesy:mods-add",
+	modsPreviewInstall: "ytimesy:mods-preview-install",
+	modsConfirmInstall: "ytimesy:mods-confirm-install",
+	modsCancelInstall: "ytimesy:mods-cancel-install",
+	modsFetch: "ytimesy:mods-fetch",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */

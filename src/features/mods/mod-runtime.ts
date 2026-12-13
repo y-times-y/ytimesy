@@ -1,0 +1,231 @@
+import {
+	checkModCall,
+	type ModCall,
+	type ModCrash,
+	modCrashDecision,
+	parseFrameMessage,
+} from "#/domain/mod-bridge-protocol";
+import type { ModEvent, WebModManifest } from "#/domain/mod-manifest";
+
+/**
+ * The app's side of every mod frame on the page: which frame is which mod
+ * (by the frame's window, never by what a message claims), every call checked
+ * against that mod's manifest and then done by the services the page gave,
+ * events to the mods' logic frames, and crash handling (a crash while loading,
+ * or three in a minute, goes back to the last working version).
+ */
+
+/** What one turn cost (the request that began it carries it), when the model reported it. */
+export type TurnUsage = {
+	readonly inputTokens: number | null;
+	readonly outputTokens: number | null;
+	readonly costUsd: number | null;
+};
+
+export type ChatView = {
+	readonly chatId: string | null;
+	readonly title: string;
+	readonly messages: readonly {
+		readonly role: "user" | "assistant";
+		readonly text: string;
+		/** On the person's messages: what the turn it began used. */
+		readonly usage?: TurnUsage;
+	}[];
+};
+
+/** What the page lets mods reach; each is called only after the manifest check passed. */
+export type ModServices = {
+	readChat(): ChatView | null;
+	/** Puts text in the message box; false when there is none on screen. */
+	insert(text: string): boolean;
+	/** Asks the person; true only when they said yes and the message went. */
+	send(modName: string, text: string): Promise<boolean>;
+	/** The person's one-time yes for a mod to reach a host. */
+	allowHost(folder: string, modName: string, host: string): Promise<boolean>;
+	fetch(
+		folder: string,
+		call: Extract<ModCall, { method: "net.fetch" }>,
+	): Promise<{ status: number; text: string }>;
+	storage: {
+		get(folder: string, key: string): string | null;
+		set(folder: string, key: string, value: string): void;
+		remove(folder: string, key: string): void;
+	};
+	setStatus(key: string, text: string): void;
+	/** The mod loaded cleanly (its version becomes the one a crash goes back to). */
+	loaded(folder: string): void;
+	/** The mod crashed for good: go back, or turn it off. */
+	crashed(folder: string, modName: string, message: string): void;
+};
+
+type Frame = {
+	readonly folder: string;
+	readonly manifest: WebModManifest;
+	readonly kind: "logic" | "page";
+	readonly onResize?: (height: number) => void;
+	readonly onReady?: () => void;
+	readonly registeredAt: number;
+	loadedAt: number | null;
+	timedOut?: boolean;
+};
+
+type Target = { postMessage(message: unknown, origin: string): void };
+
+/** A crash this soon after the frame loaded still counts as a crash while loading. */
+const LOAD_GRACE_MS = 5000;
+export const LOAD_TIMEOUT_MS = 10_000;
+
+export function createModRuntime(
+	services: ModServices,
+	now: () => number = Date.now,
+) {
+	const frames = new Map<Target, Frame>();
+	const crashes = new Map<string, ModCrash[]>();
+	const reverting = new Set<string>();
+
+	const reply = (
+		target: Target,
+		id: number,
+		outcome: { result?: unknown; error?: string },
+	) => target.postMessage({ ytimesyMod: 1, id, ...outcome }, "*");
+
+	async function perform(frame: Frame, call: ModCall): Promise<unknown> {
+		const { folder, manifest } = frame;
+		switch (call.method) {
+			case "chat.read":
+				return services.readChat();
+			case "composer.insert":
+				if (!services.insert(call.text))
+					throw new Error("No message box is open.");
+				return true;
+			case "chat.send":
+				return { sent: await services.send(manifest.name, call.text) };
+			case "storage.get":
+				return services.storage.get(folder, call.key);
+			case "storage.set":
+				services.storage.set(folder, call.key, call.value);
+				return true;
+			case "storage.remove":
+				services.storage.remove(folder, call.key);
+				return true;
+			case "net.fetch":
+				if (!(await services.allowHost(folder, manifest.name, call.host)))
+					throw new Error(
+						`You did not allow ${manifest.name} to reach ${call.host}.`,
+					);
+				return services.fetch(folder, call);
+			case "status.set":
+				services.setStatus(`${folder}:${call.slot}`, call.text);
+				return true;
+		}
+	}
+
+	function crashed(frame: Frame, message: string) {
+		const at = now();
+		const phase =
+			frame.loadedAt === null || at - frame.loadedAt < LOAD_GRACE_MS
+				? "load"
+				: "run";
+		const history = [
+			...(crashes.get(frame.folder) ?? []),
+			{ at, phase } as ModCrash,
+		].slice(-10);
+		crashes.set(frame.folder, history);
+		if (
+			modCrashDecision(history, at) !== "revert" ||
+			reverting.has(frame.folder)
+		)
+			return;
+		reverting.add(frame.folder);
+		crashes.delete(frame.folder);
+		services.crashed(frame.folder, frame.manifest.name, message);
+	}
+
+	return {
+		/** A frame of a mod is on the page; returns its removal. */
+		register(
+			target: Target,
+			frame: Omit<Frame, "registeredAt" | "loadedAt">,
+		): () => void {
+			const record: Frame = { ...frame, registeredAt: now(), loadedAt: null };
+			frames.set(target, record);
+			return () => {
+				if (frames.get(target) === record) frames.delete(target);
+			};
+		},
+		/** The mod's files changed (a reload): it may be judged again. */
+		forget(folder: string) {
+			reverting.delete(folder);
+			crashes.delete(folder);
+		},
+		/** A message from any window: ignored unless it came from a registered mod frame. */
+		async handleMessage(source: unknown, data: unknown) {
+			const frame = frames.get(source as Target);
+			if (!frame) return;
+			const message = parseFrameMessage(data);
+			if (!message) return;
+			if (message.kind === "ready") {
+				if (frame.loadedAt === null) {
+					frame.loadedAt = now();
+					frame.onReady?.();
+					services.loaded(frame.folder);
+				}
+				return;
+			}
+			if (message.kind === "crash") return crashed(frame, message.message);
+			if (message.kind === "resize") return frame.onResize?.(message.height);
+			const target = source as Target;
+			const checked = checkModCall(
+				frame.manifest,
+				message.method,
+				message.params,
+			);
+			if (!checked.ok)
+				return reply(target, message.id, { error: checked.reason });
+			try {
+				reply(target, message.id, {
+					result: await perform(frame, checked.call),
+				});
+			} catch (error) {
+				reply(target, message.id, {
+					error: error instanceof Error ? error.message : "Refused.",
+				});
+			}
+		},
+		/** A frame that never said it loaded: counts as a crash while loading. */
+		checkLoadTimeouts() {
+			const at = now();
+			for (const frame of frames.values())
+				if (
+					frame.loadedAt === null &&
+					!frame.timedOut &&
+					at - frame.registeredAt > LOAD_TIMEOUT_MS
+				) {
+					frame.timedOut = true;
+					crashed(frame, "did not finish loading");
+				}
+		},
+		/**
+		 * An event to the mods' logic frames: turn events go to mods that list
+		 * them; a slot's own event (a command, an action) only to its mod.
+		 */
+		emit(
+			name: ModEvent | "command" | "action",
+			data: unknown,
+			folder?: string,
+		) {
+			for (const [target, frame] of frames) {
+				if (frame.kind !== "logic") continue;
+				if (
+					folder
+						? frame.folder !== folder
+						: !frame.manifest.events.includes(name as ModEvent)
+				)
+					continue;
+				target.postMessage({ ytimesyMod: 1, type: "event", name, data }, "*");
+			}
+		},
+	};
+}
+
+export type ModRuntime = ReturnType<typeof createModRuntime>;

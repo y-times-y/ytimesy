@@ -36,6 +36,30 @@ describe("parseCustomizations", () => {
 	});
 });
 
+describe("mods kept with the account", () => {
+	it("keeps mods' text files and the off list, and drops paths outside a mod", () => {
+		expect(
+			parseCustomizations({
+				styles: [],
+				mods: [
+					{
+						folder: "pr-checklist",
+						files: { "mod.json": "{}", "../x": "no", "a/b.js": "1" },
+					},
+					{ folder: "Bad Name", files: { "mod.json": "{}" } },
+				],
+				off: ["pr-checklist", "../evil"],
+			}),
+		).toEqual({
+			styles: [],
+			mods: [
+				{ folder: "pr-checklist", files: { "mod.json": "{}", "a/b.js": "1" } },
+			],
+			off: ["pr-checklist"],
+		});
+	});
+});
+
 describe("customizationsSignature", () => {
 	it("changes when the bundle changes and not otherwise", () => {
 		const a = { styles: [{ path: "styles/a.css", css: "a{}" }] };
