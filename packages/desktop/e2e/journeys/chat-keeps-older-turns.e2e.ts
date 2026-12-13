@@ -137,9 +137,12 @@ async function onChatGptPlan(chatId: string, modelId: string) {
 		const userId = rows[0]?.user_id;
 		if (!userId) throw new Error(`No chat ${chatId}`);
 		await client.query(
+			"delete from agent_account where user_id=$1 and provider='codex'",
+			[userId],
+		);
+		await client.query(
 			`insert into agent_account(user_id,provider,status,encrypted_codex_auth,plan_type,email)
-			 values($1,'codex','connected','e2e-not-a-real-login','plus','e2e@ytimesy-eval.invalid')
-			 on conflict(user_id) do update set status='connected',encrypted_codex_auth=excluded.encrypted_codex_auth`,
+			 values($1,'codex','connected','e2e-not-a-real-login','plus','e2e@ytimesy-eval.invalid')`,
 			[userId],
 		);
 		await client.query(
