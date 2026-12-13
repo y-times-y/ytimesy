@@ -1,0 +1,29 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(node --env-file=.env --import tsx scripts/deploy-edge-development.ts)",
+      "Bash(cd /Users/hetpatel/Documents/ChatGPT/cloud-launch && node --env-file=.env --import tsx scripts/deploy-edge-development.ts)",
+      "Bash(cd /Users/hetpatel/Documents/ChatGPT/cloud-attempts && node --env-file=.env --import tsx scripts/deploy-edge-development.ts)",
+      "Edit(//Users/hetpatel/Documents/ChatGPT/cloud-helperson/**)",
+      "Bash(aws logs filter-log-events *)",
+      "Bash(aws autoscaling describe-auto-scaling-groups *)",
+      "Bash(aws ec2 describe-instances *)",
+      "Bash(aws ec2 get-console-output *)",
+      "Bash(aws s3 ls *)",
+      "Bash(aws ec2 describe-launch-template-versions *)",
+      "Bash(aws ce get-cost-and-usage *)",
+      "Bash(aws logs tail *)",
+      "Bash(aws ec2 describe-volumes *)",
+      "Bash(aws sts get-caller-identity)",
+      "Bash(aws cloudwatch get-metric-statistics *)",
+      "Bash(aws autoscaling describe-scaling-activities *)",
+      "Bash(aws iam list-attached-role-policies *)",
+      "Bash(aws ssm describe-parameters *)",
+      "mcp__plugin_cloudflare_cloudflare-observability__query_worker_observability",
+      "mcp__plugin_cloudflare_cloudflare-docs__search_cloudflare_documentation",
+      "mcp__ytimesy__threads",
+      "Bash(ADEMARK_APP=* node --import tsx scripts/ademark/*)",
+      "Bash(node --import tsx scripts/ademark/*)"
+    ]
+  }
+}
