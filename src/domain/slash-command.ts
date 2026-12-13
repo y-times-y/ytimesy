@@ -229,7 +229,9 @@ export function exactSlashCommand(
 		(candidate) => candidate.trigger.slice(1).toLowerCase() === draft.query,
 	);
 	if (!command) return null;
-	if (draft.argument && command.id !== "custom") return null;
+	// Project commands and mods' commands take an argument; built-ins do not.
+	if (draft.argument && command.id !== "custom" && command.id !== "mod")
+		return null;
 	return command;
 }
 
