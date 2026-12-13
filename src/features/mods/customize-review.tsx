@@ -42,6 +42,7 @@ export function CustomizeReviewCard() {
 			className="mods-review"
 			data-mods="review"
 			data-outcome={review.outcome}
+			data-attempts={review.attempts}
 			aria-label="Your change"
 		>
 			<header className="mods-review-head">

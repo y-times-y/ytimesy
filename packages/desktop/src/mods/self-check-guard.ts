@@ -151,6 +151,7 @@ export function createCustomizeGuard(input: {
 					before: turn.before || null,
 					after: (await page?.capture().catch(() => null)) ?? null,
 					problems: [],
+					attempts: turn.attempts,
 				});
 				return null;
 			}
@@ -167,6 +168,7 @@ export function createCustomizeGuard(input: {
 				before: turn.before || null,
 				after: caught,
 				problems: result.problems.map((problem) => problem.detail),
+				attempts: turn.attempts,
 			});
 			return null;
 		},
