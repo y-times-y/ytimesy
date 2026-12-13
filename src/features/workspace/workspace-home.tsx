@@ -3904,6 +3904,16 @@ export function WorkspaceHome({
 	}
 
 	function deleteChat(chatId: string) {
+		// A chat of a project of this computer has no server record to archive:
+		// this computer's store archives it (it was a silent no-op).
+		const owner =
+			projectChats.find((group) =>
+				group.chats.some((chat) => chat.id === chatId),
+			)?.project.id ?? selectedProject?.id;
+		if (owner && isLocalProjectId(owner) && desktopBridge()?.local) {
+			archiveLocal(chatId);
+			return;
+		}
 		if (!selectedProject) {
 			return;
 		}
