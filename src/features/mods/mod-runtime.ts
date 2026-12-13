@@ -82,6 +82,12 @@ export function createModRuntime(
 	const frames = new Map<Target, Frame>();
 	const crashes = new Map<string, ModCrash[]>();
 	const reverting = new Set<string>();
+	/**
+	 * Frames that said they loaded. The page registers a frame again whenever
+	 * the list of mods changes (another mod added); its document did not
+	 * reload, so it never says "ready" again and must not time out.
+	 */
+	const readyAt = new WeakMap<Target, number>();
 
 	const reply = (
 		target: Target,
@@ -147,7 +153,11 @@ export function createModRuntime(
 			target: Target,
 			frame: Omit<Frame, "registeredAt" | "loadedAt">,
 		): () => void {
-			const record: Frame = { ...frame, registeredAt: now(), loadedAt: null };
+			const record: Frame = {
+				...frame,
+				registeredAt: now(),
+				loadedAt: readyAt.get(target) ?? null,
+			};
 			frames.set(target, record);
 			return () => {
 				if (frames.get(target) === record) frames.delete(target);
@@ -167,6 +177,7 @@ export function createModRuntime(
 			if (message.kind === "ready") {
 				if (frame.loadedAt === null) {
 					frame.loadedAt = now();
+					readyAt.set(source as Target, frame.loadedAt);
 					frame.onReady?.();
 					services.loaded(frame.folder);
 				}
