@@ -333,8 +333,11 @@ export class ScriptedModel {
 	}
 	/** The requests that carried this message (a turn's own request, not a title or other side call). */
 	requestsFor(message: string) {
-		return this.requests.filter((request) =>
-			request.lastUser.includes(message),
+		return this.requests.filter(
+			(request) =>
+				request.lastUser.includes(message) &&
+				// A Super agent's wake quotes the thread's message: it is not that turn's request.
+				!request.lastUser.includes("ytimesy-child-event:y2:"),
 		);
 	}
 	async stop() {
