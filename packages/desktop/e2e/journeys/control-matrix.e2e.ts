@@ -84,8 +84,46 @@ test("control matrix, web: every control on a Mac chat opened from the browser d
 				await web.shows("Echo: Write the release notes");
 				const failures = await matrix("web", [
 					[
+						'"+": a new chat from a Mac chat starts on that computer, in its project\'s folder',
+						async () => {
+							// The person lets their other devices start chats there (the app's
+							// Settings); with it off the web says so (web-remote-starts-off).
+							const db = new pg.Client({
+								connectionString: context.databaseUrl,
+							});
+							await db.connect();
+							await db.query("update local_device set remote_starts = true");
+							await db.end();
+							await web.openThread(chatId);
+							await web.newChat();
+							const place = await web.until(
+								() => web.composerPlace(),
+								(shown) => shown.folder.includes("shop-app"),
+								// The setting reaches the page with its next read of the computers (every 30 s).
+								60_000,
+							);
+							return place.ok
+								? null
+								: `new chat place ${JSON.stringify(place.last)}`;
+						},
+					],
+					[
+						"Super agent row: opens the project's Super agent on the computer (no reload before it; after one, see the known-bug journey below)",
+						async () => {
+							await web.openThread(chatId);
+							const y2 = (await app.projects()).find(
+								(p) => p.id === project.id,
+							)?.y2ChatId;
+							const path = await web.openSuperAgent(project.id);
+							return y2 && path.endsWith(y2)
+								? null
+								: `opened ${path}, not ${y2}`;
+						},
+					],
+					[
 						"model picker: the next send goes on the model picked",
 						async () => {
+							await web.openThread(chatId);
 							const label = await web.pickModel(1);
 							const text = "Matrix web: after the model pick";
 							await send(text);
@@ -315,47 +353,6 @@ test("control matrix, web: every control on a Mac chat opened from the browser d
 								: `copied "${copied.slice(0, 80)}"`;
 						},
 					],
-					[
-						"Super agent row: opens the project's Super agent on the computer",
-						async () => {
-							const y2 = (await app.projects()).find(
-								(p) => p.id === project.id,
-							)?.y2ChatId;
-							const rows = await web.superAgentRows();
-							const path = await web
-								.openSuperAgent(project.id)
-								.catch(
-									(error) =>
-										`no navigation (${String(error).slice(0, 80)}); from ${web.path()}; rows ${JSON.stringify(rows)}`,
-								);
-							return y2 && path.endsWith(y2)
-								? null
-								: `opened ${path}, not ${y2}`;
-						},
-					],
-					[
-						'"+": a new chat from a Mac chat starts on that computer, in its project\'s folder',
-						async () => {
-							// The person lets their other devices start chats there (the app's
-							// Settings); with it off the web says so (web-remote-starts-off).
-							const db = new pg.Client({
-								connectionString: context.databaseUrl,
-							});
-							await db.connect();
-							await db.query("update local_device set remote_starts = true");
-							await db.end();
-							await web.openThread(chatId);
-							await web.newChat();
-							const place = await web.until(
-								() => web.composerPlace(),
-								(shown) => shown.folder.includes("shop-app"),
-								30_000,
-							);
-							return place.ok
-								? null
-								: `new chat place ${JSON.stringify(place.last)}`;
-						},
-					],
 				]);
 				expect(failures, "controls whose effect did not happen").toEqual([]);
 			} catch (error) {
@@ -577,17 +574,84 @@ test.fails("archive on a Mac chat in the app takes it off the list, here and in 
 		"Archive on a Mac chat that is not an untouched import does nothing and says nothing",
 		async (app, bugCheck) => {
 			const { chatId } = await macChat(app);
-			const title = (await app.chats()).find((c) => c.id === chatId)?.title;
+			// As in the control matrix: another chat open, so this row is a plain row of the list.
+			await app.startChat("Another chat", { folder: "shop-app" });
 			await app.openSidebar();
-			const clicked = await app.c.eval<boolean>(
-				`(() => { const e = document.querySelector(${JSON.stringify(`button[aria-label="Archive ${title}"]`)}); if (!e) return false; e.click(); return true; })()`,
-				false,
-			);
-			if (!clicked) throw new Error("no Archive on the row");
+			const archive = `li.sidebar-chat-row[data-chat-id="${chatId}"] button[aria-label^="Archive "]`;
+			let clicked = false;
+			for (let i = 0; i < 40 && !clicked; i++) {
+				clicked = await app.c.eval<boolean>(
+					`(() => { const e = document.querySelector(${JSON.stringify(archive)}); if (!e) return false; e.click(); return true; })()`,
+					false,
+				);
+				if (!clicked) await delay(500);
+			}
+			if (!clicked)
+				throw new Error(
+					`no Archive on the row: ${await app.c.eval<string>(`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id="${chatId}"] button')].map(b => b.getAttribute('aria-label')).join(', ')`, false)}`,
+				);
 			await delay(1500);
 			await app.reload();
 			const still = Boolean(await app.row(chatId, 3000));
 			bugCheck(!still, "still in the app's sidebar after a reload");
 		},
 		{ repos: ["shop-app"], expectedToasts: [/^Archived/] },
+	));
+
+// From the web, after a reload on a Mac chat's address (and in the control
+// matrix after the other controls), the first click on the project's Super
+// agent row does nothing; the second opens it. From a Mac chat opened fresh
+// the first click opens it (web-parity's web-super-agent). Likely cause:
+// after the reload the page has no project selected, so the click selects the
+// project, which opens the project's latest chat, and that wins over the
+// Super agent the click asked for. "+" from the same chat after a reload does
+// nothing at all (the control matrix's first run found it). A known bug with
+// no fix under way (ranked in #349): switch test.fails to test once one click
+// does each.
+test.fails('from the web, after a reload on a Mac chat, one click on the Super agent row opens it and "+" starts a new chat (known bug: neither does on the first click)', () =>
+	knownBugJourney(
+		context,
+		"control-matrix-y2-after-reload",
+		"after a reload on a Mac chat, the first click on the Super agent row opens nothing",
+		async (app, bugCheck) => {
+			const { project, chatId } = await macChat(app);
+			const y2 = (await app.projects()).find((p) => p.id === project.id)
+				?.y2ChatId as string;
+			const web = await WebPage.open(context);
+			try {
+				await web.openThread(chatId);
+				await web.reload();
+				await delay(1500);
+				await web.page
+					.locator(
+						`.sidebar-y2-row[data-project-id="${project.id}"] button.sidebar-chat`,
+					)
+					.first()
+					.click();
+				const opened = await web.until(
+					async () => web.path(),
+					(path) => path.endsWith(y2),
+					10_000,
+				);
+				// "+" from the same chat after a reload: a new chat, or nothing.
+				await web.page.goto(`${context.origin}/thread/${chatId}`, {
+					waitUntil: "domcontentloaded",
+				});
+				await web.settle();
+				await delay(1500);
+				await web.page.locator(".sidebar-section-add").first().click();
+				const fresh = await web.until(
+					async () => web.path(),
+					(path) => !path.endsWith(chatId),
+					10_000,
+				);
+				bugCheck(
+					opened.ok && fresh.ok,
+					`Super agent row, one click: ${opened.ok ? "opened" : `still on ${opened.last}`}; "+": ${fresh.ok ? "new chat" : `still on ${fresh.last}`}`,
+				);
+			} finally {
+				await web.close();
+			}
+		},
+		{ repos: ["shop-app"] },
 	));
