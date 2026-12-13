@@ -74,6 +74,11 @@ export type LocalTurnHooks = {
 			readonly folder: string;
 			readonly modelId: string;
 		} | null;
+		/** Records exits on the chat's command cards (they no longer show as running). */
+		readonly closeBackground?: (
+			chatId: string,
+			exits: readonly import("#/domain/background-command").BackgroundCommandExit[],
+		) => void;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 		/**

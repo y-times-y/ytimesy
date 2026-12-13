@@ -911,6 +911,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							ids,
 							claim: true,
 						}),
+					...(ownSend.closeBackground
+						? { close: ownSend.closeBackground }
+						: {}),
 					wake: (request) => localQueue.submit(request),
 				})
 			: null;

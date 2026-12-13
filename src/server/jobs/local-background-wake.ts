@@ -13,9 +13,9 @@ import type { LocalSendRequest } from "./local-send";
  * server holds no record of a chat on this computer, so this computer does it:
  * while the chat is idle, the commands its timeline records as running are
  * observed here, and an exit nobody learnt of is claimed and sent into the
- * chat through the app's own queue, like a helper's report. The wake turn's
- * first step then records the exit on the command's card
- * (withBackgroundCommandNotices), so the chat no longer shows it running.
+ * chat through the app's own queue, like a helper's report. Each exit seen is
+ * recorded on the command's card here (a turn on this computer holds only its
+ * own items, so the wake turn cannot), so the chat no longer shows it running.
  */
 export type LocalBackgroundWakeDeps = {
 	/** The commands the chat's timeline records as running, its folder and its model route; null when none. */
@@ -34,6 +34,11 @@ export type LocalBackgroundWakeDeps = {
 	}) => Promise<
 		readonly (BackgroundCommandExit & { readonly fresh: boolean })[]
 	>;
+	/** Records the exits on the chat's command cards, so the chat no longer shows them running. */
+	readonly close?: (
+		chatId: string,
+		exits: readonly BackgroundCommandExit[],
+	) => void;
 	/** The notice into the chat (the app's queue): taken when it started or waits. */
 	readonly wake: (request: LocalSendRequest) => Promise<unknown>;
 	readonly intervalMs?: number;
@@ -68,6 +73,8 @@ export function createLocalBackgroundWake(deps: LocalBackgroundWakeDeps) {
 		const exits = await deps
 			.observe({ chatId, folder: open.folder, ids: open.ids })
 			.catch(() => []);
+		// Every exit seen closes its card (the wake turn holds only its own items).
+		if (exits.length) deps.close?.(chatId, exits);
 		const fresh = exits.filter((exit) => exit.fresh);
 		if (!fresh.length) return;
 		const request: LocalSendRequest = {

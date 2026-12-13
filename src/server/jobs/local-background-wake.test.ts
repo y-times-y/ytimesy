@@ -62,6 +62,22 @@ describe("background commands of a chat on this computer", () => {
 		expect(request.text).toContain("Runtime notice");
 	});
 
+	it("records every exit it sees on the chat's command cards, so the chat stops showing them running", async () => {
+		const close = vi.fn();
+		const watcher = createLocalBackgroundWake({
+			open: () => ({ ids: [COMMAND], folder: "/code/app", modelId: ROUTE }),
+			idle: () => true,
+			observe: async () => [exit(false)],
+			close,
+			wake: async () => ({ started: true }),
+			intervalMs: 60_000,
+		});
+		watcher.watch(CHAT);
+		await watcher.tick();
+		watcher.stop();
+		expect(close).toHaveBeenCalledWith(CHAT, [exit(false)]);
+	});
+
 	it("does not wake for an exit the agent already learnt of, nor while a command runs", async () => {
 		const f = fixture({ exits: [exit(false)] });
 		await f.watcher.tick();

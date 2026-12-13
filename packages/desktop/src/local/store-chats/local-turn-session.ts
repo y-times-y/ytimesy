@@ -16,6 +16,7 @@
 
 import nodePath from "node:path";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
+import { withBackgroundCommandExits } from "../../../../../src/domain/background-command.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import { settledTurnItems } from "../../../../../src/domain/turn-end.ts";
 import {
@@ -544,6 +545,31 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 								: null;
 						},
 						null,
+					),
+				closeBackground: (chatId, exits) =>
+					safe(
+						"close-background",
+						chatId,
+						() => {
+							const ids = new Set(exits.map((exit) => exit.id));
+							for (const row of store.itemSummaries(chatId)) {
+								if (row.kind !== "dynamicToolCall" || !row.itemId) continue;
+								const item = store.itemDetail(chatId, row.itemId);
+								if (
+									item?.kind !== "dynamicToolCall" ||
+									!item.background ||
+									item.background.exitCode !== undefined ||
+									!ids.has(item.background.id)
+								)
+									continue;
+								const [closed] = withBackgroundCommandExits(
+									[item],
+									exits.map((exit) => ({ ...exit, announced: false })),
+								);
+								if (closed) store.replaceItem(chatId, closed);
+							}
+						},
+						undefined,
 					),
 				chatState: (chatId) =>
 					safe(
