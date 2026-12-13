@@ -606,8 +606,11 @@ export function SessionLauncher({
 	// set to in this page, else the one its view names.
 	const [modelId, setModelId] = useState(
 		() =>
-			chatModelChoice(session.agentSessionId, harnessId) ||
-			session.listedModelId,
+			chatModelChoice(
+				session.agentSessionId,
+				harnessId,
+				session.listedModelAt,
+			) || session.listedModelId,
 	);
 	/** A new chat's choice before it has an id (its draft). */
 	const draftChoice = useRef<{
@@ -1780,7 +1783,7 @@ export function SessionLauncher({
 		});
 		const draft = draftChoice.current;
 		const choice = chatId
-			? chatModelChoice(chatId, harnessId)
+			? chatModelChoice(chatId, harnessId, session.listedModelAt)
 			: draft?.harnessId === harnessId
 				? draft.modelId
 				: "";
@@ -1813,6 +1816,7 @@ export function SessionLauncher({
 		session.blockedListedModelIds,
 		session.connection,
 		session.listedModelId,
+		session.listedModelAt,
 		models,
 	]);
 

@@ -43,6 +43,7 @@ export const CHANNELS = {
 	chatsAddProject: "ytimesy:chats-add-project",
 	chatsRemoveProject: "ytimesy:chats-remove-project",
 	chatsSetProjectY2: "ytimesy:chats-set-project-y2",
+	chatsSuperAgent: "ytimesy:chats-super-agent",
 	/** A send to a chat on this computer: the turn starts here at once (phase 2). */
 	chatsSend: "ytimesy:chats-send",
 	/** The chat's messages waiting on this computer behind a running turn. */

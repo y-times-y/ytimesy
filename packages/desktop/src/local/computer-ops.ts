@@ -28,6 +28,11 @@ export function computerOptions(input: {
 	) => Promise<LocalQueueOutcome>;
 	readonly stopLocal: (chatId: string) => boolean;
 	readonly newId?: () => string;
+	/**
+	 * Keeps a model as the chat's own here (what the app's window keeps at its
+	 * own send), so the app and the next read from any device show it.
+	 */
+	readonly noteModel?: (chatId: string, modelId: string) => void;
 }): ComputerOptions {
 	const newId = input.newId ?? (() => crypto.randomUUID());
 	return {
@@ -67,6 +72,11 @@ export function computerOptions(input: {
 			} catch {
 				return { ok: false, code: "computer-off" };
 			}
+			const taken = outcome.started || "queued" in outcome;
+			// The model chosen in the browser is the chat's model from now on: the
+			// app showed (and sent its next message on) the chat's old model.
+			if (taken && request.message.modelId)
+				input.noteModel?.(chatId, request.message.modelId);
 			if (outcome.started) return { ok: true, data: { status: "accepted" } };
 			if ("queued" in outcome) return { ok: true, data: { status: "queued" } };
 			return { ok: false, code: declineCode(outcome.reason) };

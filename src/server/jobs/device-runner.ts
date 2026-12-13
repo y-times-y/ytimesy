@@ -21,6 +21,7 @@ import {
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
+import { observeBackgroundCommands } from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
@@ -43,6 +44,7 @@ import {
 	localTurnCommit,
 	portCommitAuthor,
 } from "./device-workspace";
+import { createLocalBackgroundWake } from "./local-background-wake";
 import { createChangeNotice } from "./local-change-notice";
 import { noteLocalTurnFailure } from "./local-failure-sink";
 import { sweepHelperForks } from "./local-helper-forks";
@@ -56,12 +58,16 @@ import {
 	chatSettled,
 	type LocalSendRequest,
 	resumeOutbox,
+	runsLocalOnly,
 	startLocalSend,
 } from "./local-send";
 import { settleInterrupted } from "./local-settle";
 import type { LocalTurnHooks } from "./local-turn-hooks";
 import { createLocalTurnRegistry } from "./local-turn-registry";
-import { localWorkspaceMachines } from "./local-workspace-machines";
+import {
+	localWorkspaceId,
+	localWorkspaceMachines,
+} from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
@@ -764,6 +770,22 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				...(refusal.messageId ? { messageId: refusal.messageId } : {}),
 			},
 		});
+	// A Super agent's request to another of its project's Super agents: a
+	// message into that chat through this queue (agent-replies.ts in the app).
+	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(
+		async ({ chatId, text, modelId, newChat }) => {
+			const outcome = await localQueue?.submit({
+				chatId,
+				text,
+				modelId,
+				clientTurnId: crypto.randomUUID(),
+				...(newChat ? { newChat } : {}),
+			});
+			if (!outcome) return "this computer's queue is not ready";
+			if (outcome.started) return "started";
+			return "queued" in outcome ? "queued" : String(outcome.reason);
+		},
+	);
 	const localQueue = ownSend
 		? createLocalQueue({
 				store: ownSend.outgoing,
@@ -807,6 +829,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 															// Move to cloud creates the cloud chat, with this
 															// computer's own identity (no server session).
 															move: (step) => client.move(step),
+															...(agentMessenger
+																? { messageAgent: agentMessenger }
+																: {}),
 														}),
 														canMoveToCloud: true,
 														...(onLocalProgress ? { onLocalProgress } : {}),
@@ -840,6 +865,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							ended: (chatId, turnId, outcome) => {
 								liveSends.delete(turnId);
 								void localQueue?.turnEnded(chatId, outcome);
+								// Commands it left running wake the chat when they end.
+								if (!outcome?.stopped) backgroundWake?.watch(chatId);
 							},
 						},
 						request,
@@ -850,6 +877,19 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						})
 						.finally(() => ownTurns.startFinished(request.chatId));
 				},
+				// A chat that runs here alone has no server queue: its Claude Code
+				// messages wait here too (local-send.ts, runsLocalOnly).
+				runsAlone: (request) =>
+					runsLocalOnly(
+						{
+							store: ownSend.store,
+							lastRoute: ownSend.lastRoute,
+							...(ownSend.localOnly
+								? { localOnly: { mode: ownSend.localOnly.mode !== false } }
+								: {}),
+						},
+						request,
+					),
 				dropped: (entry, reason) =>
 					showRefusal({
 						chatId: entry.chatId,
@@ -863,6 +903,29 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					}),
 			})
 		: null;
+	// Background commands a turn here left running: their exit wakes the chat
+	// (the server's watcher holds no record of a chat on this computer).
+	const openBackground = ownSend?.openBackground;
+	const backgroundWake =
+		ownSend && localQueue && openBackground
+			? createLocalBackgroundWake({
+					open: openBackground,
+					idle: (chatId) => chatSettled(ownSend.chatState(chatId) ?? ""),
+					observe: ({ chatId, folder, ids }) =>
+						observeBackgroundCommands({
+							machines: localWorkspaceMachines({ env: options.env }),
+							vm: localWorkspaceId(folder),
+							cwd: folder,
+							sessionId: chatId,
+							ids,
+							claim: true,
+						}),
+					...(ownSend.closeBackground
+						? { close: ownSend.closeBackground }
+						: {}),
+					wake: (request) => localQueue.submit(request),
+				})
+			: null;
 	// Helpers of chats whose content stays on this computer (docs/local-helpers.md):
 	// a helper's turn runs here like a local-only turn of its own chat, and its
 	// report comes back to the lead as a message. Nothing about it reaches the server.
@@ -994,6 +1057,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);
 			helperLink?.close();
+			backgroundWake?.stop();
 			await dispatcher.drain();
 			report();
 		},

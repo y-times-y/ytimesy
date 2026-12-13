@@ -132,6 +132,10 @@ export function storeLiveReadHandler(
 		has: (chatId) => summary(chatId) !== undefined,
 		async page(chatId, args) {
 			const info = store.chatInfo(chatId);
+			const listed = info?.meta?.fields?.listedModelId;
+			const model = typeof listed === "string" && listed ? listed : undefined;
+			const listedAt = info?.meta?.fields?.listedModelAt;
+			const modelAt = typeof listedAt === "number" ? listedAt : undefined;
 			const count = info?.itemCount ?? 0;
 			let page: { rows: Row[]; hasOlderItems: boolean };
 			if (args.beforeId) {
@@ -170,6 +174,9 @@ export function storeLiveReadHandler(
 				hasOlderItems: page.hasOlderItems,
 				itemsRev: info?.itemsRev ?? 0,
 				state: info?.state ?? "idle",
+				// The chat's own model (its last send or pick here): a browser has no
+				// other record of it, and showed the last model picked anywhere.
+				...(model ? { model, ...(modelAt ? { modelAt } : {}) } : {}),
 			};
 		},
 		async since(chatId, rev) {

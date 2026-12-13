@@ -1031,6 +1031,9 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsSetProjectY2, (_event, value) =>
 		chats({ ...object(value), op: "set-project-y2" }),
 	);
+	handle(CHANNELS.chatsSuperAgent, (_event, value) =>
+		chats({ change: value, op: "super-agent" }),
+	);
 	handle(CHANNELS.chatsQueued, (_event, value) =>
 		chats({ ...object(value), op: "queued" }),
 	);

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS } from "#/domain/background-command";
 import { posixShellCommand } from "#/domain/posix-command";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
@@ -101,7 +102,7 @@ export function backgroundCommandMaxSeconds() {
 	const configured = Number(process.env.YTIMESY_BACKGROUND_COMMAND_MAX_SECONDS);
 	return Number.isFinite(configured) && configured > 0
 		? Math.min(86_400, Math.max(600, Math.round(configured)))
-		: 6 * 60 * 60;
+		: BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS;
 }
 
 export function scopedShellCommand(input: {

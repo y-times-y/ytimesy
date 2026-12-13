@@ -211,6 +211,7 @@ describe("the store", () => {
 			{ version: 4 },
 			{ version: 5 },
 			{ version: 6 },
+			{ version: 7 },
 		]);
 		raw.close();
 	});
@@ -763,5 +764,34 @@ describe("the outgoing sends (outbox and queue)", () => {
 		expect(held?.attachments?.[0]?.hash).toBe(hash);
 		expect(store.blob(hash)?.toString()).toBe("ATTACHED-BYTES");
 		store.close();
+	});
+});
+
+describe("replaceItem", () => {
+	// A background command's card is closed between turns (local-background-wake.ts):
+	// one item rewritten in place, the rest untouched, and the change is a new revision.
+	it("rewrites one item in place and bumps the chat's revision", () => {
+		const store = ChatStore.open(dir, KEY);
+		seed(store);
+		store.finalizeTurn({
+			chatId: "c1",
+			turnId: "t1",
+			state: "completed",
+			fromId: "u1",
+			items: [
+				item("u1", "userMessage", "SECRET-PROMPT"),
+				tool("call1", "running"),
+				item("a1"),
+			],
+		});
+		const before = store.chatInfo("c1")?.itemsRev ?? 0;
+		expect(store.replaceItem("c1", tool("call1", "completed"))).toBe(true);
+		expect(store.items("c1").map(({ item: saved }) => saved)).toEqual([
+			item("u1", "userMessage", "SECRET-PROMPT"),
+			tool("call1", "completed"),
+			item("a1"),
+		]);
+		expect(store.chatInfo("c1")?.itemsRev).toBeGreaterThan(before);
+		expect(store.replaceItem("c1", tool("missing", "completed"))).toBe(false);
 	});
 });

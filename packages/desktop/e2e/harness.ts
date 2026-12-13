@@ -36,6 +36,7 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
+import { TRANSCRIPT_USER_MESSAGES } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -227,10 +228,13 @@ export type ModelRequest = {
 	/** The model the app asked for (the route's model id). */
 	model: string | null;
 	lastUser: string;
+	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
 	lastToolResult: string;
 	/** The names of the tools the app offered the model in this request. */
 	tools: string[];
+	/** Tool calls since the newest user text: above 0, `lastToolResult` is this turn's own. */
+	toolsSince: number;
 };
 
 /**
@@ -271,6 +275,7 @@ export class ScriptedModel {
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
 					tools,
+					toolsSince: facts.toolsSince,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:
@@ -284,7 +289,7 @@ export class ScriptedModel {
 					if (info.text.includes(needle) && !info.sawToolResult)
 						return { text: echo, until: hold.promise };
 				return (
-					this.script?.({ ...request, toolsSince: facts.toolsSince }) ?? {
+					this.script?.(request) ?? {
 						text: echo,
 					}
 				);
@@ -331,12 +336,71 @@ export type DesktopOptions = {
 	 * is answered by a development hook read when the app starts).
 	 */
 	repos?: string[];
+	/**
+	 * A stand-in for the person's Claude Code CLI (YTIMESY_CLAUDE_BIN): the
+	 * picker then offers Claude Code, and its turns ask the journey's scripted
+	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
+	 */
+	claudeCode?: boolean;
 };
+
+/** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
+export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+
+/** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
+function fakeClaudeCli(modelUrl: string) {
+	return `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
+const session = at('--resume') || require('node:crypto').randomUUID();
+let prompt = '';
+process.stdin.on('data', (chunk) => { prompt += chunk; });
+process.stdin.on('end', async () => {
+  const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
+  const ask = async (content) => {
+    let text = '';
+    try {
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages: [{ role: 'user', content }] }) });
+      for (const line of (await response.text()).split('\\n')) {
+        if (!line.startsWith('data: ')) continue;
+        const data = JSON.parse(line.slice(6));
+        if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
+      }
+    } catch (error) { text = 'fake claude: ' + String(error); }
+    return text;
+  };
+  const answer = (text) => {
+    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
+  };
+  out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+  answer(await ask(prompt));
+  // As the real CLI does with a task it left running in the background: the
+  // first result comes at once, the process stays, and when the task ends the
+  // agent answers again (a second result) before the CLI exits. The task's
+  // end is the scripted model's answer to "Background task finished: ...".
+  if (prompt.includes(${JSON.stringify(CLAUDE_BACKGROUND_TASK)})) {
+    out({ type: 'system', subtype: 'task_started', session_id: session, task_id: 'bg1' });
+    const done = await ask('Background task finished: ' + prompt);
+    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'bg1', status: 'completed' });
+    answer(done);
+  }
+});
+`;
+}
 export type Project = {
 	id: string;
 	name: string;
 	y2ChatId?: string;
 	folder?: string;
+	superAgents?: {
+		id: string;
+		name: string | null;
+		role: string | null;
+		rank: number;
+		askFirst: boolean;
+	}[];
 };
 export type SuperAgentRow = {
 	chatId: string | null;
@@ -355,9 +419,19 @@ export class Desktop {
 	private app?: Launched;
 	private cdp?: Cdp;
 	private modelUrl = "";
+	/** The fake Claude Code CLI, when the journey asked for one. */
+	private claudeBin = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
 	readonly pageErrors: string[] = [];
+	/**
+	 * Errors thrown while the page was still loading (before `ready()`): main
+	 * throws a React hydration error (#418) at the app's first load today,
+	 * which no journey here causes. Kept apart so `problems()` can assert that
+	 * nothing is thrown once the page is up.
+	 */
+	readonly loadErrors: string[] = [];
+	private loading = true;
 
 	private constructor(
 		readonly context: E2eContext,
@@ -404,6 +478,13 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.claudeCode) {
+			desktop.claudeBin = join(desktop.dir, "bin", "claude");
+			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
+			writeFileSync(desktop.claudeBin, fakeClaudeCli(desktop.modelUrl), {
+				mode: 0o755,
+			});
+		}
 		await desktop.launch();
 		return desktop;
 	}
@@ -420,6 +501,7 @@ export class Desktop {
 			modelUrl: this.modelUrl,
 			env: {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
+				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
@@ -433,23 +515,56 @@ export class Desktop {
 			},
 		});
 		this.cdp = await attach(this.context, this.app);
-		this.cdp.on("Runtime.exceptionThrown", (p) =>
-			this.pageErrors.push(
-				String(
-					p.exceptionDetails?.exception?.description ??
-						p.exceptionDetails?.text ??
-						"",
-				).slice(0, 300),
-			),
-		);
+		this.cdp.on("Runtime.exceptionThrown", (p) => {
+			const error = String(
+				p.exceptionDetails?.exception?.description ??
+					p.exceptionDetails?.text ??
+					"",
+			).slice(0, 300);
+			if (this.loading && error.includes("Minified React error #418"))
+				this.loadErrors.push(error);
+			else this.pageErrors.push(error);
+		});
 		await this.ready();
 	}
 
 	/** The page is loaded, its composer shows and the chat store is open. */
 	async ready() {
+		this.loading = true;
 		await must(this.c, COMPOSER, "the composer", 90_000);
 		await storeOpen(this.c);
+		await this.recordErrorToasts();
 		await delay(1500);
+		this.loading = false;
+	}
+
+	/** Every error toast the page shows from now on, even one that leaves again (window.__e2eErrorToasts). */
+	private async recordErrorToasts() {
+		await this.c.eval(
+			`(() => {
+				if (window.__e2eErrorToasts) return;
+				window.__e2eErrorToasts = [];
+				const seen = new WeakSet();
+				const look = () => {
+					for (const toast of document.querySelectorAll('[data-sonner-toast][data-type="error"]')) {
+						if (seen.has(toast)) continue;
+						seen.add(toast);
+						window.__e2eErrorToasts.push(toast.innerText.trim().slice(0, 200));
+					}
+				};
+				new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+				look();
+			})()`,
+			false,
+		);
+	}
+
+	/** The error toasts shown since the page loaded, and the page's uncaught errors. */
+	async problems() {
+		const toasts = await this.c
+			.eval<string[]>("window.__e2eErrorToasts ?? []", false)
+			.catch(() => [] as string[]);
+		return { toasts, pageErrors: [...this.pageErrors] };
 	}
 
 	/** A git repository in this journey's folder, as a person's project. */
@@ -564,6 +679,140 @@ export class Desktop {
 		return this.path();
 	}
 
+	// ---- Super agents ----
+
+	/** Types into a field of the page as a person does (focus, select what is there, type). */
+	private async typeInto(selector: string, text: string) {
+		const field = `document.querySelector(${JSON.stringify(selector)})`;
+		await must(this.c, field, selector, 10_000);
+		await this.c.eval(`(${field}).focus(); (${field}).select()`, false);
+		if (text) await this.c.send("Input.insertText", { text });
+		else
+			await press(this.c, {
+				key: "Backspace",
+				code: "Backspace",
+				vk: 8,
+			});
+		await delay(150);
+	}
+
+	/** The project's Super agents, as the app's store lists them. */
+	async superAgentsOf(projectId: string) {
+		return (await this.projects()).find((p) => p.id === projectId)?.superAgents;
+	}
+
+	/** The section's "+" for the open project: a new Super agent with this name and role. */
+	async addSuperAgent(projectId: string, name: string, role: string) {
+		await this.openSidebar();
+		const add = `document.querySelector('.super-agent-add[data-project-id="${projectId}"]')`;
+		await must(this.c, add, "the + of the Super agent section", 20_000);
+		await this.c.eval(`(${add}).click()`, false);
+		await this.typeInto(
+			'.super-agent-popover input[name="super-agent-name"]',
+			name,
+		);
+		await this.typeInto(
+			'.super-agent-popover input[name="super-agent-role"]',
+			role,
+		);
+		await this.c.eval(
+			`document.querySelector('.super-agent-popover button[type="submit"]').click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`document.querySelector('.sidebar-y2-row[data-agent-name=${JSON.stringify(name)}]')`,
+			`the Super agent row "${name}"`,
+			20_000,
+		);
+		// Its popover closes and gives focus back to the + before anything else is opened.
+		await must(
+			this.c,
+			`!document.querySelector('.super-agent-popover')`,
+			"the new Super agent's popover to close",
+			10_000,
+		);
+		await delay(500);
+		const agent = (await this.superAgentsOf(projectId))?.find(
+			(entry) => entry.name === name,
+		);
+		if (!agent) throw new Error(`The store has no Super agent "${name}"`);
+		return agent;
+	}
+
+	/** Opens a Super agent's settings from its row and saves a new name and role. */
+	async editSuperAgent(
+		label: string,
+		change: { name?: string; role?: string },
+	) {
+		await this.openSidebar();
+		const button = `document.querySelector('[aria-label=${JSON.stringify(`Settings of ${label}`)}]')`;
+		await must(this.c, button, `the settings of ${label}`, 20_000);
+		await this.c.eval(`(${button}).click()`, false);
+		if (change.name !== undefined)
+			await this.typeInto(
+				'.super-agent-popover input[name="super-agent-name"]',
+				change.name,
+			);
+		if (change.role !== undefined)
+			await this.typeInto(
+				'.super-agent-popover input[name="super-agent-role"]',
+				change.role,
+			);
+		await this.c.eval(
+			`document.querySelector('.super-agent-popover button[type="submit"]').click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`!document.querySelector('.super-agent-popover')`,
+			"the settings to close",
+			15_000,
+		);
+	}
+
+	/** Turns a Super agent's "Ask me first" on or off from its settings. */
+	async setAskFirst(label: string, on: boolean) {
+		await this.openSidebar();
+		const button = `document.querySelector('[aria-label=${JSON.stringify(`Settings of ${label}`)}]')`;
+		await must(this.c, button, `the settings of ${label}`, 20_000);
+		await this.c.eval(`(${button}).click()`, false);
+		const toggle = `document.querySelector('.super-agent-popover [role="switch"]')`;
+		await must(this.c, toggle, "the Ask me first switch", 10_000);
+		if (
+			(await this.c.eval<string>(
+				`(${toggle}).getAttribute('aria-checked')`,
+				false,
+			)) !== String(on)
+		)
+			await this.c.eval(`(${toggle}).click()`, false);
+		await must(
+			this.c,
+			`(${toggle})?.getAttribute('aria-checked') === ${JSON.stringify(String(on))}`,
+			"the switch to move",
+			10_000,
+		);
+		await delay(500);
+		await pressEscape(this.c);
+		await delay(300);
+	}
+
+	/** Opens a Super agent's chat from its row (by its chat id). */
+	async openSuperAgentChat(chatId: string) {
+		await this.openSidebar();
+		const row = `document.querySelector('.sidebar-y2-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
+		await must(this.c, row, `the Super agent row ${chatId}`, 20_000);
+		await this.c.eval(`(${row}).click()`, false);
+		await must(
+			this.c,
+			`location.pathname.endsWith(${JSON.stringify(chatId)})`,
+			`the Super agent ${chatId} to open`,
+			20_000,
+		);
+		await waitFor(this.c, COMPOSER, 20_000);
+		await delay(1500);
+	}
+
 	// ---- projects and chats ----
 
 	/** "Open a folder" from the new chat's project picker; the dialog answers with the first repository. */
@@ -619,7 +868,7 @@ export class Desktop {
 	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
 	async startChat(
 		text: string,
-		options: { model?: number; folder?: string } = {},
+		options: { model?: number; folder?: string; source?: string } = {},
 	) {
 		await this.openSidebar();
 		const before = await this.path();
@@ -631,7 +880,7 @@ export class Desktop {
 		await delay(600);
 		await this.onThisComputer();
 		await this.inFolder(options.folder ?? this.options.repos?.[0]);
-		const model = await this.pickModel(options.model ?? 0);
+		const model = await this.pickModel(options.model ?? 0, options.source);
 		await this.send(text);
 		await must(
 			this.c,
@@ -734,7 +983,7 @@ export class Desktop {
 		await delay(300);
 		return labels;
 	}
-	private async openModelPicker() {
+	private async openModelPicker(source = "anthropic") {
 		await must(
 			this.c,
 			`document.querySelector('#session-harness-select')`,
@@ -747,16 +996,16 @@ export class Desktop {
 		);
 		await must(
 			this.c,
-			`${KEY_MODELS}.length`,
-			"the key's models in the picker",
+			`${sourceModels(source)}.length`,
+			`the ${source} models in the picker`,
 			15_000,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
-	async pickModel(index: number) {
-		await this.openModelPicker();
+	async pickModel(index: number, source = "anthropic") {
+		await this.openModelPicker(source);
 		const label = await this.c.eval<string>(
-			`(() => { const o = ${KEY_MODELS}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+			`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
 			false,
 		);
 		if (!label)
@@ -838,6 +1087,11 @@ export class Desktop {
 		);
 	}
 
+	/** The person's messages in the open chat, scrolled up until nothing more loads. */
+	userMessages() {
+		return this.c.eval<string[]>(TRANSCRIPT_USER_MESSAGES, true);
+	}
+
 	path() {
 		return this.c.eval<string>("location.pathname", false);
 	}
@@ -897,6 +1151,7 @@ export class Desktop {
 	// ---- reload, restart, close ----
 
 	async reload() {
+		this.loading = true;
 		await this.c.send("Page.reload");
 		await delay(1500);
 		await this.ready();
@@ -952,7 +1207,11 @@ export class Desktop {
 }
 
 /** The model picker's choices of the fake key (a key's section, never a plan login's). */
-const KEY_MODELS = `[...document.querySelectorAll('[data-local-source="anthropic"] [data-model-option]')]`;
+const KEY_MODELS = sourceModels("anthropic");
+/** The picker's choices of one source on this computer ("anthropic" for the fake key, "claude-code" for the fake CLI). */
+function sourceModels(source: string) {
+	return `[...document.querySelectorAll('[data-local-source="${source}"] [data-model-option]')]`;
+}
 
 /**
  * Runs one journey on a fresh app and always closes it. On a failure the
