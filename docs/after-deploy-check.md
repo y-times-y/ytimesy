@@ -128,11 +128,19 @@ proved against production with `--observe-only` (all eight paths, 53 to 65 s,
 
 ## Seen on the first runs
 
-Every run so far logged: a cloud chat on the web shows only its latest turn;
-earlier replies are not on the page, with no row to load older turns, before
-any reload. The reload path compares the page before and after a reload, so
-this does not fail it; it is printed under "Seen, not failing a path" until it
-is fixed or confirmed as intended.
+The reload path reads a chat's messages the way a person finds them: a long
+transcript renders only the rows near the view, so it scrolls the transcript to
+the top until three scrolls in a row add nothing (`collectByScrolling`, the
+approach of `TRANSCRIPT_USER_MESSAGES` in `packages/desktop/e2e/web.ts`). It
+compares what it found before and after the reload.
+
+On production (build `16d0c7ebffea`, 2026-12-13), even after scrolling, the
+check's chat showed only its latest turn: one message found, and the earlier
+replies were missing. The journeys of pull request #361 (a local stack with a
+scripted model) find every turn, so the difference may come from the live path
+(real ChatGPT subscription turns, a stopped last turn). It does not fail a path. The run prints it under "Seen, not failing a
+path" and keeps `earlier-turns.png`, `.txt` and `.json` (the URL, the page's
+text length and what was collected) in the `after-deploy-check` artifact.
 
 ## Follow-up: a Mac chat seen from the web
 

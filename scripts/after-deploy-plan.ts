@@ -441,3 +441,40 @@ export function summaryMarkdown(input: {
 	if (input.runUrl) lines.push(`Run: ${input.runUrl}`, "");
 	return lines.join("\n");
 }
+
+/**
+ * Every message of a chat, as a person finds them: a long transcript renders
+ * only the rows near the view, so read what shows, scroll to the top, read
+ * again, until `quietRounds` scrolls in a row add nothing (the approach of
+ * TRANSCRIPT_USER_MESSAGES in packages/desktop/e2e/web.ts). Returns each
+ * message once; the order is the order first seen, not the chat's.
+ */
+export async function collectByScrolling(input: {
+	/** The rows rendered now, one line each. */
+	readonly read: () => Promise<readonly string[]>;
+	/** Scrolls the transcript to its top (older rows may mount or load). */
+	readonly scrollToTop: () => Promise<void>;
+	readonly pause: () => Promise<void>;
+	readonly maxRounds?: number;
+	readonly quietRounds?: number;
+}): Promise<string[]> {
+	const seen = new Set<string>();
+	const collect = async () => {
+		for (const line of await input.read()) seen.add(line);
+	};
+	await collect();
+	let quiet = 0;
+	const quietNeeded = input.quietRounds ?? 3;
+	for (
+		let round = 0;
+		round < (input.maxRounds ?? 40) && quiet < quietNeeded;
+		round++
+	) {
+		const before = seen.size;
+		await input.scrollToTop();
+		await input.pause();
+		await collect();
+		quiet = seen.size === before ? quiet + 1 : 0;
+	}
+	return [...seen];
+}

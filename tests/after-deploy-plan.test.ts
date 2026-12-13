@@ -3,6 +3,7 @@ import {
 	blockedBy,
 	CHECK_PATHS,
 	type CheckRun,
+	collectByScrolling,
 	migrationsIn,
 	type PathId,
 	type PathOutcome,
@@ -287,5 +288,62 @@ describe("the summary", () => {
 			/Verified: every host serves the previous build again \(old-build\)/,
 		);
 		expect(text).toMatch(/NOT rolled back: `20261212_add_x.sql`/);
+	});
+});
+
+describe("collecting a chat's messages by scrolling", () => {
+	/** A transcript that renders three rows at a time and loads a page of older ones each time it reaches the top. */
+	function fakeTranscript(total: number, perView = 3) {
+		const all = Array.from(
+			{ length: total },
+			(_, i) => `user: message ${i + 1}`,
+		);
+		let firstShown = total - perView;
+		return {
+			read: async () =>
+				all.slice(Math.max(0, firstShown), firstShown + perView),
+			scrollToTop: async () => {
+				firstShown = Math.max(0, firstShown - perView);
+			},
+			pause: async () => {},
+		};
+	}
+
+	it("finds every message of a long chat, not only the ones on screen", async () => {
+		const found = await collectByScrolling(fakeTranscript(10));
+		expect(found).toHaveLength(10);
+		expect(found).toContain("user: message 1");
+		expect(found).toContain("user: message 10");
+	});
+
+	it("counts each message once, however often it shows", async () => {
+		const found = await collectByScrolling({
+			read: async () => ["user: a", "assistant: a", "user: a"],
+			scrollToTop: async () => {},
+			pause: async () => {},
+		});
+		expect(found).toEqual(["user: a", "assistant: a"]);
+	});
+
+	it("stops after three scrolls that add nothing, and never runs forever", async () => {
+		let scrolls = 0;
+		await collectByScrolling({
+			read: async () => ["user: only"],
+			scrollToTop: async () => {
+				scrolls++;
+			},
+			pause: async () => {},
+		});
+		expect(scrolls).toBe(3);
+		let endless = 0;
+		await collectByScrolling({
+			read: async () => [`user: ${endless}`],
+			scrollToTop: async () => {
+				endless++;
+			},
+			pause: async () => {},
+			maxRounds: 40,
+		});
+		expect(endless).toBe(40);
 	});
 });

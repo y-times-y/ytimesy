@@ -16,6 +16,7 @@ import {
 	blockedBy,
 	CHECK_PATHS,
 	type CheckRun,
+	collectByScrolling,
 	type PathId,
 	type PathOutcome,
 } from "./after-deploy-plan";
@@ -277,16 +278,32 @@ async function transcript(page: Page) {
 		.waitFor({ state: "visible", timeout: 30_000 })
 		.catch(() => {});
 	await page.waitForTimeout(2500);
-	return page.evaluate(() =>
-		[
-			...document.querySelectorAll(
-				"[data-role=user], [data-role=assistant], [data-kind=stopped]",
+	// A long transcript renders only the rows near the view: scroll to the top
+	// until no new message appears, then back to the end.
+	const messages = await collectByScrolling({
+		read: () =>
+			page.evaluate(() =>
+				[
+					...document.querySelectorAll(
+						"[data-role=user], [data-role=assistant], [data-kind=stopped]",
+					),
+				].map(
+					(e) =>
+						`${e.getAttribute("data-role") ?? e.getAttribute("data-kind")}: ${(e as HTMLElement).innerText.trim().toLowerCase().slice(0, 200)}`,
+				),
 			),
-		].map(
-			(e) =>
-				`${e.getAttribute("data-role") ?? e.getAttribute("data-kind")}: ${(e as HTMLElement).innerText.trim().toLowerCase().slice(0, 200)}`,
-		),
-	);
+		scrollToTop: () =>
+			page.evaluate(() => {
+				const list = document.querySelector(".session-timeline");
+				if (list) list.scrollTop = 0;
+			}),
+		pause: () => page.waitForTimeout(700),
+	});
+	await page.evaluate(() => {
+		const list = document.querySelector(".session-timeline");
+		if (list) list.scrollTop = list.scrollHeight;
+	});
+	return messages;
 }
 
 async function chatIdOf(page: Page) {
@@ -599,10 +616,21 @@ export async function runJourneys(
 				const before = await transcript(activePage);
 				if (!before.length)
 					fail("the chat showed no messages before the reload");
-				if (!before.some((line) => line.includes(word.first)))
+				if (!before.some((line) => line.includes(word.first))) {
+					const textLength = (await activePage.locator("body").innerText())
+						.length;
 					warnings.push(
-						"The chat shows only its latest turn: earlier replies are not on the page (before any reload).",
+						`Earlier turns were not found after scrolling to the top (${before.length} message(s) collected, page text ${textLength} characters); screenshot kept as earlier-turns.png.`,
 					);
+					await keepEvidence(activePage, options.artifacts, "earlier-turns");
+					try {
+						mkdirSync(options.artifacts, { recursive: true });
+						writeFileSync(
+							join(options.artifacts, "earlier-turns.json"),
+							`${JSON.stringify({ url: activePage.url(), textLength, collected: before }, null, 2)}\n`,
+						);
+					} catch {}
+				}
 				await activePage.reload({ waitUntil: "domcontentloaded" });
 				const after = await transcript(activePage);
 				if (!after.length) fail("the chat showed no messages after a reload");
