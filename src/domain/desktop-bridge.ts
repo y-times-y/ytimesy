@@ -527,6 +527,8 @@ export type TerminalPanelEvent =
 			readonly chatId: string;
 			readonly kind: "exit";
 			readonly code: number | null;
+			/** Why it ended, when not by itself (a shell on another computer: access stopped there). */
+			readonly reason?: string;
 	  };
 
 /**
@@ -547,6 +549,8 @@ export interface TerminalPanelBridge {
 	resize(sessionId: string, cols: number, rows: number): void;
 	/** The tab closed: the shell goes. */
 	close(sessionId: string): void;
+	/** The page stops watching (another chat); the shell keeps running. Optional: the app's own needs none. */
+	detach?(sessionId: string): void;
 	onEvent(listener: (event: TerminalPanelEvent) => void): () => void;
 }
 
@@ -577,7 +581,22 @@ export interface RemoteAccessBridge {
 	revoke(id: string): Promise<readonly RemoteAccessEntry[]>;
 	/** The list changed: read it again. */
 	onChange(listener: () => void): () => void;
+	/** What other devices hold live here now (a terminal, the built-in browser), for the banner. */
+	sessions?(): Promise<readonly RemoteLiveSession[]>;
+	/** The banner's Stop: every live session from other devices ends now. */
+	stopSessions?(): Promise<readonly RemoteLiveSession[]>;
+	/** A live session started or ended: read them again. */
+	onSessions?(listener: () => void): () => void;
 }
+
+/** A terminal or control of the built-in browser another device holds on this computer. */
+export type RemoteLiveSession = {
+	readonly kind: "terminal" | "browser";
+	readonly viewerId: string;
+	/** "Chrome on Mac". */
+	readonly label: string;
+	readonly chatId: string;
+};
 
 /** What the page gets from pairing (pairLocalDeviceFn) and hands to the app as is. */
 export type DevicePairing = {

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
@@ -14,6 +14,14 @@ const context = inject("e2e");
 // app; what a browser may do is granted per browser on the computer. The app
 // (hidden, paired to the local stack, scripted model) holds the chats; a
 // browser tab of the web app, signed in as the same person, drives them.
+
+/** A measurement kept with the run's evidence (the folder may not exist yet). */
+function keepMeasure(file: string, line: string) {
+	const dir = process.env.E2E_ARTIFACTS;
+	if (!dir) return;
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, file), `${line}\n`);
+}
 
 /** Runs a journey with the app and a browser tab; both are kept as evidence on a failure, and neither may show an error. */
 function withWeb(
@@ -250,6 +258,123 @@ test("from the web, saving a file needs Edit files granted on the computer: refu
 		expect(disk.last, "saved on the computer's disk").toBe(
 			"edited from the web",
 		);
+	}));
+
+/** The web Terminal tab's text (xterm draws its rows as DOM). */
+const terminalText = (web: WebPage) =>
+	web.page.evaluate(() =>
+		[...document.querySelectorAll(".terminal-inspector .xterm-rows > div")]
+			.map((row) => row.textContent ?? "")
+			.join("\n"),
+	);
+
+/** Whether the app's banner says another device is using this computer. */
+const bannerShown = (app: Desktop) =>
+	app.c.eval<boolean>(
+		"Boolean(document.querySelector('.remote-sessions-banner'))",
+		false,
+	);
+
+test("from the web, a terminal on the computer needs Terminal granted there: refused until Settings turns it on, then commands round-trip, the app shows it with Stop, and Revoke cuts it", () =>
+	withWeb("web-terminal-scope", async (app, open) => {
+		const chatId = await chatThatWroteAFile(app);
+		const web = await open();
+		await web.openThread(chatId);
+		await openView(web, "Terminal");
+		// Never on by default: the computer refuses (a development run never says yes to its question).
+		expect(
+			await web.shows(
+				"Allow Terminal for this browser on your computer.",
+				20_000,
+			),
+			"the refusal names the scope to grant",
+		).toBe(true);
+		expect(await bannerShown(app), "no banner while refused").toBe(false);
+		// The person turns Terminal on for this browser in the app's Settings.
+		await openComputerSettings(app);
+		await flipScope(app, "terminal");
+		await web.page
+			.getByRole("button", { name: "Restart terminal" })
+			.first()
+			.click();
+		await web.until(
+			() =>
+				web.page.evaluate(
+					() =>
+						document
+							.querySelector(".terminal-inspector-frame")
+							?.getAttribute("data-connected") === "true",
+				),
+			(connected) => connected,
+			20_000,
+		);
+		await web.page.locator(".terminal-inspector .xterm").first().click();
+		// A command typed on the web runs on the computer, in the chat's worktree.
+		await web.page.keyboard.type("echo ytimesy-$((6*7)) && ls\r");
+		const ran = await web.until(
+			() => terminalText(web),
+			(text) => text.includes("ytimesy-42") && text.includes("notes.md"),
+			30_000,
+		);
+		expect(ran.last, "the computer's shell answered").toContain("ytimesy-42");
+		// Round trips: a keystroke burst out, its echo back.
+		// Round trips, timed in the page: typed text until the shell echoes it,
+		// and Enter until the command's output shows.
+		const seen = (mark: string, times: number) =>
+			web.page.waitForFunction(
+				([text, count]) =>
+					[
+						...document.querySelectorAll(
+							".terminal-inspector .xterm-rows > div",
+						),
+					]
+						.map((row) => row.textContent ?? "")
+						.join("\n")
+						.split(text as string).length > (count as number),
+				[mark, times] as const,
+				{ polling: 5, timeout: 15_000 },
+			);
+		const echoes: number[] = [];
+		const runs: number[] = [];
+		for (let i = 0; i < 5; i++) {
+			const mark = `rt${i}x${Date.now() % 100_000}`;
+			const typed = Date.now();
+			await web.page.keyboard.type(`echo ${mark}`);
+			await seen(mark, 1);
+			echoes.push(Date.now() - typed);
+			const entered = Date.now();
+			await web.page.keyboard.press("Enter");
+			await seen(mark, 2);
+			runs.push(Date.now() - entered);
+		}
+		const median = (values: number[]) =>
+			[...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
+		const line = `terminal over the channel (local stack), ms: keystrokes to echo ${echoes.join(", ")} (median ${median(echoes)}); Enter to output ${runs.join(", ")} (median ${median(runs)})`;
+		console.log(`[e2e] ${line}`);
+		keepMeasure("terminal-latency.txt", line);
+		// The app shows that a browser holds a terminal here.
+		const banner = await web.until(
+			() => bannerShown(app),
+			(shown) => shown,
+			10_000,
+		);
+		expect(banner.last, "the app's banner with Stop").toBe(true);
+		// Revoke in the app's Settings ends the shell and the page says so.
+		const revoked = await app.c.eval<boolean>(
+			"(() => { const b = document.querySelector('[data-kind=remote-access] [data-remote-revoke]'); if (!b) return false; b.click(); return true; })()",
+			false,
+		);
+		expect(revoked, "the Revoke button in Settings").toBe(true);
+		expect(
+			await web.shows("Your computer stopped this browser's access.", 20_000),
+			"the page says the computer stopped it",
+		).toBe(true);
+		const gone = await web.until(
+			() => bannerShown(app),
+			(shown) => !shown,
+			10_000,
+		);
+		expect(gone.last, "the banner goes with the shell").toBe(false);
 	}));
 
 test("an app from before the channel: the web says to update it, and the chat still reads", () =>

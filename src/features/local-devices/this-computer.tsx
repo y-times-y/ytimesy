@@ -3,6 +3,8 @@ import { useServerFn } from "@tanstack/react-start";
 import { useEffect, useRef, useState } from "react";
 import {
 	autoPairAction,
+	computerKeyBoundThisRun,
+	markComputerKeyBound,
 	runAutoPair,
 	shouldBindComputerKey,
 } from "#/domain/auto-pair";
@@ -97,9 +99,25 @@ export function ThisComputer() {
 	const boundKey = useRef(false);
 	useEffect(() => {
 		const localBridge = desktopBridge()?.local;
-		const bind = shouldBindComputerKey(local, boundKey.current);
+		// Once per run of the window: a reload of the page does not bind again
+		// (a bind re-pairs, which restarts the runner and cuts live requests).
+		let kept: Storage | null = null;
+		try {
+			kept = window.sessionStorage;
+		} catch {
+			kept = null;
+		}
+		const bound =
+			boundKey.current ||
+			Boolean(
+				kept &&
+					local?.deviceId &&
+					computerKeyBoundThisRun(kept, local.deviceId),
+			);
+		const bind = shouldBindComputerKey(local, bound);
 		if (!localBridge || !userId || enabled !== true || !bind) return;
 		boundKey.current = true;
+		if (kept) markComputerKeyBound(kept, bind.deviceId);
 		void renew({ data: bind })
 			.then((pairing) => localBridge.pair(pairing))
 			.catch(() => undefined);

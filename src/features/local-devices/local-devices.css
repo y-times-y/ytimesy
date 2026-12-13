@@ -273,6 +273,41 @@
 	opacity: 0.7;
 }
 
+/* The app: another device holds a terminal or the built-in browser here, with Stop. */
+.remote-sessions-banner {
+	position: fixed;
+	z-index: 41;
+	top: 12px;
+	left: 50%;
+	transform: translateX(-50%);
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	max-width: calc(100vw - 32px);
+	padding: 6px 8px 6px 12px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--popover);
+	color: var(--popover-foreground);
+	font-size: 12px;
+	box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+}
+.remote-sessions-banner > span {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.remote-sessions-stop {
+	flex: none;
+	padding: 3px 10px;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--background);
+	color: var(--foreground);
+	font-size: 12px;
+	cursor: pointer;
+}
+
 /* Settings › Other devices: a browser's scope switches and Revoke on one line. */
 .remote-access-scopes {
 	flex-wrap: wrap;

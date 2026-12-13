@@ -1,5 +1,8 @@
 import { queryOptions } from "@tanstack/react-query";
-import { desktopBridge } from "#/domain/desktop-bridge";
+import {
+	desktopBridge,
+	type TerminalPanelBridge,
+} from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type {
@@ -30,6 +33,8 @@ export type LocalChatAccess = {
 	changes(): Promise<readonly FileChangeEntry[]>;
 	/** A computer reached over the web, not this app. */
 	readonly remote?: true;
+	/** The Terminal tab's shell on that computer (the same shape as the app's own). */
+	readonly terminal?: TerminalPanelBridge;
 };
 
 /**

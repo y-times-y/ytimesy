@@ -4,7 +4,6 @@ import { lazy, type ReactNode, Suspense, useEffect, useState } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type { CanvasThread } from "#/domain/canvas";
 import { desktopBridge } from "#/domain/desktop-bridge";
-import { localTerminalTabHiddenOnWeb } from "#/domain/local-terminal";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { WorkspaceDesktop } from "#/domain/workspace-desktop";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
@@ -281,11 +280,7 @@ export function WorkspaceInspector({
 						.filter((view) => offered.includes(view))
 						.map((view) => (
 							<div
-								className={
-									onComputer && view === "terminal"
-										? `inspector-side-tab ${localTerminalTabHiddenOnWeb}`
-										: "inspector-side-tab"
-								}
+								className="inspector-side-tab"
 								key={view}
 								data-active={activeView === view}
 							>
@@ -312,7 +307,9 @@ export function WorkspaceInspector({
 											desktopBridge()?.browser?.close(sessionId);
 										// A closed terminal ends its shell (a hidden one keeps running).
 										if (view === "terminal" && onComputer && sessionId)
-											desktopBridge()?.terminal?.close(sessionId);
+											(
+												local?.access?.terminal ?? desktopBridge()?.terminal
+											)?.close(sessionId);
 										if (activeView === view) onActiveViewChange("overview");
 									}}
 								>
@@ -342,12 +339,14 @@ export function WorkspaceInspector({
 								align="start"
 							>
 								{offered
-									// A computer's terminal is the desktop app's (its menu opens after hydration).
+									// A computer's terminal: the app's here, or the app there over the web (the menu opens after hydration).
 									.filter(
 										(view) =>
 											view !== "terminal" ||
 											!onComputer ||
-											Boolean(desktopBridge()?.terminal),
+											Boolean(
+												local?.access?.terminal ?? desktopBridge()?.terminal,
+											),
 									)
 									.map((view) => {
 										const Icon = views[view].icon;

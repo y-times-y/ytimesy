@@ -38,13 +38,42 @@ export class RemoteRefused extends Error {
 	}
 }
 
+/**
+ * Whether a live stream (a terminal's output, the browser's pictures) that
+ * ended this way is opened again: the network or the relay's limits, not the
+ * computer saying no.
+ */
+export function streamRetries(code: string) {
+	return (
+		code === "unavailable" ||
+		// The app's connection was replaced (it reconnects at once).
+		code === "device-disconnected" ||
+		code === "computer-off" ||
+		code === "idle" ||
+		code === "slow-viewer" ||
+		code === "slow-computer" ||
+		code === "too-large" ||
+		code === "busy"
+	);
+}
+
+/**
+ * Tries before a live stream gives up, waiting longer each time (about 40 s
+ * in all): an app that restarts its runner is back on its connection within
+ * that, and the page shows the computer's reason only after.
+ */
+export const STREAM_RETRIES = 10;
+export function streamRetryDelay(baseMs: number, failures: number) {
+	return Math.min(5_000, baseMs * 2 ** Math.max(0, failures - 1));
+}
+
 /** Which chat, and the computer when the page knows it (a local-only user's chat). */
 export type RemoteChat = {
 	readonly chatId: string;
 	readonly deviceId?: string;
 };
 
-type Line = { t: string; data?: unknown; code?: string };
+export type Line = { t: string; data?: unknown; code?: string };
 
 async function* lines(body: ReadableStream<Uint8Array>): AsyncGenerator<Line> {
 	const decoder = new TextDecoder();
@@ -81,6 +110,19 @@ export async function* openComputerCall(
 	fetcher: typeof fetch = (...args) => fetch(...args),
 	signal?: AbortSignal,
 ): AsyncGenerator<Line> {
+	yield* await openComputerStream(chat, call, fetcher, signal);
+}
+
+/**
+ * Like openComputerCall, in two steps: resolves once the computer's stream
+ * started (a refusal before it throws here), then reads its lines.
+ */
+export async function openComputerStream(
+	chat: RemoteChat,
+	call: ChannelCall,
+	fetcher: typeof fetch = (...args) => fetch(...args),
+	signal?: AbortSignal,
+): Promise<AsyncGenerator<Line>> {
 	const response = await fetcher(LIVE_CHANNEL_URL, {
 		method: "POST",
 		credentials: "same-origin",
@@ -98,19 +140,20 @@ export async function* openComputerCall(
 		};
 		throw new RemoteRefused(body.error ?? "unavailable");
 	}
-	let ended = false;
-	for await (const line of lines(response.body)) {
-		if (line.t === "error")
-			throw new RemoteRefused(
-				line.code === "bad-request" ? "old-app" : (line.code ?? "unavailable"),
-			);
-		if (line.t === "end") {
-			ended = true;
-			return;
+	const body = response.body;
+	return (async function* () {
+		for await (const line of lines(body)) {
+			if (line.t === "error")
+				throw new RemoteRefused(
+					line.code === "bad-request"
+						? "old-app"
+						: (line.code ?? "unavailable"),
+				);
+			if (line.t === "end") return;
+			yield line;
 		}
-		yield line;
-	}
-	if (!ended && !signal?.aborted) throw new RemoteRefused("unavailable");
+		if (!signal?.aborted) throw new RemoteRefused("unavailable");
+	})();
 }
 
 /** One call's result (the `result` line's data). */

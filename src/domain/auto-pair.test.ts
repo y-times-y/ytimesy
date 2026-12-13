@@ -3,6 +3,8 @@ import {
 	autoPairAction,
 	COMPUTER_TURNED_OFF,
 	COMPUTER_UNKNOWN,
+	computerKeyBoundThisRun,
+	markComputerKeyBound,
 	REMOVED_COMPUTER_NOTE,
 	runAutoPair,
 	shouldBindComputerKey,
@@ -162,6 +164,30 @@ it("an app paired before the install key existed binds it once, at its next star
 		shouldBindComputerKey(state({ paired: true, deviceId: "d1" }), false),
 	).toBeNull();
 	expect(shouldBindComputerKey(null, false)).toBeNull();
+});
+
+it("binds the key once per run of the window, not on every load of its page (a bind re-pairs, which restarts the runner and cuts what other devices hold live)", () => {
+	const kept = new Map<string, string>();
+	const storage = {
+		getItem: (key: string) => kept.get(key) ?? null,
+		setItem: (key: string, value: string) => void kept.set(key, value),
+	};
+	expect(computerKeyBoundThisRun(storage, "d1")).toBe(false);
+	markComputerKeyBound(storage, "d1");
+	// The page loads again (a reload, Settings opened by its address): still bound.
+	expect(computerKeyBoundThisRun(storage, "d1")).toBe(true);
+	expect(computerKeyBoundThisRun(storage, "d2")).toBe(false);
+	// Storage that throws (blocked) counts as not bound: binding is harmless once more.
+	const blocked = {
+		getItem: () => {
+			throw new Error("blocked");
+		},
+		setItem: () => {
+			throw new Error("blocked");
+		},
+	};
+	expect(computerKeyBoundThisRun(blocked, "d1")).toBe(false);
+	expect(() => markComputerKeyBound(blocked, "d1")).not.toThrow();
 });
 
 it("turning the computer back on brings back the same computer when the server still has it", async () => {

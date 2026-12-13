@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	LOCAL_TERMINAL_MESSAGES,
-	localTerminalState,
-	localTerminalTabHiddenOnWeb,
-} from "./local-terminal";
+import { LOCAL_TERMINAL_MESSAGES, localTerminalState } from "./local-terminal";
 
 const base = {
 	hydrated: true,
@@ -39,13 +35,5 @@ describe("what the Terminal tab of a chat on a computer shows", () => {
 			expect(text.length).toBeLessThan(90);
 			expect(text).not.toMatch(/\p{Extended_Pictographic}/u);
 		}
-	});
-});
-
-describe("whether the tab is in the strip on the first paint", () => {
-	it("is hidden in a web browser and shown in the app, by the page's own mark", () => {
-		// CSS keys it on html[data-desktop], which the preload's boot script sets
-		// before the first paint; the tab itself is always in the server's HTML.
-		expect(localTerminalTabHiddenOnWeb).toBe("inspector-tab-desktop-only");
 	});
 });

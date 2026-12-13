@@ -57,6 +57,13 @@ export const HUB_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const HUB_MAX_CONCURRENT_READS = 8;
 export const HUB_MAX_READS_PER_MINUTE = 120;
 /**
+ * The channel's `input` op (a terminal's keystrokes, a click on the built-in
+ * browser) has a lane of its own: reads in flight never hold one back, and a
+ * person typing sends many small ones a minute.
+ */
+export const HUB_MAX_CONCURRENT_INPUTS = 8;
+export const HUB_MAX_INPUTS_PER_MINUTE = 1_200;
+/**
  * Per computer: new connections per 10 minutes when no live connection is
  * replaced (a flapping client is refused, not served), and connections that
  * replace a live one (a laptop waking up, a second window). Refused attempts
@@ -74,6 +81,8 @@ export const HUB_RECONNECT_FLOOR_MS = 30_000;
 export const HUB_CHANGED_MIN_GAP_MS = 1_000;
 /** Per user at the web Worker (best effort per isolate): live reads per minute. */
 export const HUB_USER_READS_PER_MINUTE = 240;
+/** Per user at the web Worker: the channel's inputs per minute (their own lane). */
+export const HUB_USER_INPUTS_PER_MINUTE = 2_400;
 /** From the request to the first frame ("your computer is slow to answer"), and between frames. */
 export const HUB_FIRST_BYTE_MS = 10_000;
 export const HUB_IDLE_MS = 60_000;

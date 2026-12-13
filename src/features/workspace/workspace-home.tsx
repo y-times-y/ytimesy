@@ -299,6 +299,7 @@ import {
 import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
+import { RemoteSessionsBanner } from "../local-devices/remote-sessions-banner";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
 import { requestJson, retryTransientRead } from "../projects/api";
@@ -438,6 +439,7 @@ import {
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
 import { remoteChatFiles } from "./remote-chat-access";
+import { remoteTerminalFor } from "./remote-terminal";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { ThreadEmptyState } from "./thread-empty-state";
 import { readCloudConsentFn } from "./training-consent.fn";
@@ -1765,10 +1767,18 @@ export function WorkspaceHome({
 			// This app is that computer's, still being read: not another computer yet.
 			if (desktopBridge() && !thisComputerRead) return undefined;
 			const named = computerChatDeviceId(selectedSessionId);
-			return remoteChatFiles({
+			const chat = {
 				chatId: selectedSessionId,
 				...(named ? { deviceId: named } : {}),
-			});
+			};
+			const files = remoteChatFiles(chat);
+			// The Terminal tab: a shell on that computer, through the app there.
+			return files.access
+				? {
+						...files,
+						access: { ...files.access, terminal: remoteTerminalFor(chat) },
+					}
+				: files;
 		}
 		if (!placed.folder || !local?.listChatFiles || !local.readChatFile)
 			return undefined;
@@ -5342,6 +5352,8 @@ export function WorkspaceHome({
 						<UsageWarningBanner
 							turnRunning={session?.turnStatus === "running"}
 						/>
+						{/* The app only: another device holds a terminal or the built-in browser here. */}
+						<RemoteSessionsBanner />
 						<ChatRefreshingContext.Provider value={refreshingChat}>
 							<main
 								ref={setWorkspaceMainElement}

@@ -4,6 +4,7 @@ import {
 	argsDigest,
 	CHAT_READ_OPS,
 	DEVICE_HUB_PATHS,
+	HUB_USER_INPUTS_PER_MINUTE,
 	HUB_USER_READS_PER_MINUTE,
 	type ReadArgs,
 	readArgs,
@@ -94,14 +95,22 @@ export const liveReadDefaults: LiveReadDeps = {
 
 /** Reads per user per minute in this isolate (best effort; the computer's hub limits its own too). */
 const windows = new Map<string, number[]>();
-export function userReadAllowed(userId: string, now: number) {
-	const recent = (windows.get(userId) ?? []).filter((at) => now - at < 60_000);
-	if (recent.length >= HUB_USER_READS_PER_MINUTE) {
-		windows.set(userId, recent);
+export function userReadAllowed(
+	userId: string,
+	now: number,
+	/** The channel's inputs (keystrokes, clicks) count in a lane of their own. */
+	lane: "read" | "input" = "read",
+) {
+	const key = lane === "input" ? `input|${userId}` : userId;
+	const limit =
+		lane === "input" ? HUB_USER_INPUTS_PER_MINUTE : HUB_USER_READS_PER_MINUTE;
+	const recent = (windows.get(key) ?? []).filter((at) => now - at < 60_000);
+	if (recent.length >= limit) {
+		windows.set(key, recent);
 		return false;
 	}
 	recent.push(now);
-	windows.set(userId, recent);
+	windows.set(key, recent);
 	if (windows.size > 5_000) windows.clear();
 	return true;
 }

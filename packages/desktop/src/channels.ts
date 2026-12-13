@@ -147,6 +147,11 @@ export const CHANNELS = {
 	remoteAccessRevoke: "ytimesy:remote-access-revoke",
 	/** Pushed to app pages: the list changed (a browser was allowed, used, granted or revoked). */
 	remoteAccessEvent: "ytimesy:remote-access-event",
+	// The banner: what other devices hold live here (a terminal, the built-in browser), and Stop. App pages only.
+	remoteSessionsList: "ytimesy:remote-access-sessions",
+	remoteSessionsStop: "ytimesy:remote-access-stop",
+	/** Pushed to app pages: a live session started or ended. */
+	remoteSessionsEvent: "ytimesy:remote-access-sessions-event",
 	// The Terminal tab of a chat on this computer: a real shell in its worktree. App pages only.
 	terminalOpen: "ytimesy:terminal-open",
 	terminalWrite: "ytimesy:terminal-write",

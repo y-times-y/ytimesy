@@ -12,6 +12,7 @@ import {
 } from "../../../../src/domain/remote-channel.ts";
 import { CHANNELS } from "../channels.ts";
 import type { RemoteBrowser } from "./read-approvals.ts";
+import type { RemoteSessions } from "./remote-sessions.ts";
 
 export type RemoteAccessControl = {
 	list(): readonly RemoteBrowser[];
@@ -38,8 +39,19 @@ export function registerRemoteAccessIpc(input: {
 	fromApp: (event: IpcMainInvokeEvent) => void;
 	/** The local chats' approvals, once they run (none before). */
 	access: () => RemoteAccessControl | null;
+	/** What other devices hold live here, for the banner with Stop. */
+	sessions?: Pick<RemoteSessions, "live" | "stopAll">;
 }) {
-	const { ipc, fromApp, access } = input;
+	const { ipc, fromApp, access, sessions } = input;
+	ipc.handle(CHANNELS.remoteSessionsList, (event) => {
+		fromApp(event);
+		return sessions?.live() ?? [];
+	});
+	ipc.handle(CHANNELS.remoteSessionsStop, (event) => {
+		fromApp(event);
+		sessions?.stopAll();
+		return sessions?.live() ?? [];
+	});
 	const list = () => access()?.list() ?? [];
 	ipc.handle(CHANNELS.remoteAccessList, (event) => {
 		fromApp(event);

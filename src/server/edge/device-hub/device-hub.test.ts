@@ -570,6 +570,37 @@ describe("a live read", () => {
 		for (const response of open) await response.body?.cancel();
 	});
 
+	it("keystrokes have their own lane: reads in flight never hold one back, and a minute holds more of them than of reads", async () => {
+		await reset();
+		const d = await device();
+		d.hello();
+		// Reads wait forever; inputs are answered at once.
+		d.socket.on("message", (data) => {
+			const text = data.toString();
+			if (text === "pong") return;
+			const frame = JSON.parse(text);
+			if (frame.t !== "req") return;
+			if (frame.envelope && harness.opOf(frame.envelope) === "input")
+				d.send({ t: "end", reqId: frame.reqId });
+		});
+		await d.waitFor(() => harness.state.presence.length === 1);
+		const open = [];
+		for (let i = 0; i < 8; i++) open.push(await harness.read({ op: "page" }));
+		expect((await harness.read({ op: "page" })).status).toBe(429);
+		let answered = 0;
+		for (let i = 0; i < 130; i++) {
+			const response = await harness.read({
+				op: "input",
+				args: { messageId: `input-request-${i}`, sealed: "x" },
+			});
+			expect(response.status, `input ${i}`).toBe(200);
+			await response.text();
+			answered++;
+		}
+		expect(answered).toBe(130);
+		for (const response of open) await response.body?.cancel();
+	}, 60_000);
+
 	it("keeps working after the object hibernates and wakes (state in storage, socket intact)", async () => {
 		await reset();
 		const d = await device();

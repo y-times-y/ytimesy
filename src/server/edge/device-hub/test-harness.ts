@@ -322,6 +322,19 @@ export async function startHubHarness(
 		url,
 		keys,
 		secret,
+		/** The op an envelope names (a fake computer serves by op). */
+		opOf: (envelope: string) => {
+			try {
+				const body = envelope.split(".")[1] ?? "";
+				return (
+					JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as {
+						o?: string;
+					}
+				).o;
+			} catch {
+				return undefined;
+			}
+		},
 		state,
 		identity,
 		connectDevice,

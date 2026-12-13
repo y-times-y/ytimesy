@@ -170,6 +170,29 @@ describe("the web Worker's channel", () => {
 		expect(relayed).toEqual([]);
 	});
 
+	it("keystrokes have their own per-user lane: a person typing never uses up the reads, and reads never hold back typing", async () => {
+		for (let i = 0; i < 300; i++) {
+			const response = await call({
+				v: 1,
+				call: { m: "terminal.input", data: "a" },
+			});
+			expect(response.status, `input ${i}`).toBe(200);
+		}
+		expect((await call({ v: 1, call: { m: "hello" } })).status).toBe(200);
+		const lanes = relayed.map(
+			async (sent) =>
+				(await verifyReadRequest(keys.publicKey, sent.body.envelope))?.op,
+		);
+		expect(
+			(await Promise.all(lanes)).filter((op) => op === "input"),
+		).toHaveLength(300);
+		for (let i = 0; i < 239; i++) await call({ v: 1, call: { m: "hello" } });
+		expect((await call({ v: 1, call: { m: "hello" } })).status).toBe(429);
+		expect(
+			(await call({ v: 1, call: { m: "terminal.input", data: "b" } })).status,
+		).toBe(200);
+	});
+
 	it("a computer named by the page is only for a user on the local-only rollout", async () => {
 		world.place = null;
 		expect(
