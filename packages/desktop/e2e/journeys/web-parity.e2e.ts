@@ -407,48 +407,62 @@ test("from the web, a file attached to a message for a chat on the computer is n
 		{ expected: [/Files and images can't be sent to a chat on your computer/] },
 	));
 
-test("the computer goes off while the web shows its chat, then comes back: the web says it is off, then reads and sends again", () =>
+test("the computer goes off while the web shows its chat, then comes back: the web says it is off, keeps the chat's model and place, then reads and sends again", () =>
 	withWeb("web-computer-off", async (app, open) => {
 		const { chatId } = await projectWithChat(app, "Write the release notes");
 		const web = await open();
 		await web.openThread(chatId);
 		expect(await web.shows("Echo: Write the release notes")).toBe(true);
-		const diag = async (label: string) =>
-			console.log(
-				`[diag] ${label} model=${await web.composerModel()} path=${web.path()} place=${JSON.stringify(await web.page.evaluate(`(() => { const r = [...document.querySelectorAll('[data-kind=chat-place] [role=radio]')]; return r.map(e => e.getAttribute('aria-checked')).join(',') })()`))} status=${await web.page
-					.locator(".sidebar-computer-status")
-					.first()
-					.innerText({ timeout: 1000 })
-					.catch(() => "?")}`,
-			);
-		await diag("before off");
+		const status = () =>
+			web.page
+				.locator(".sidebar-computer-status")
+				.first()
+				.innerText({ timeout: 1000 });
+		const placeToggle = () =>
+			web.page.evaluate(
+				`[...document.querySelectorAll('[data-kind=chat-place] [role=radio]')].map(e => e.getAttribute('aria-checked')).join(',')`,
+			) as Promise<string>;
+		// The open chat is read again as when the person comes back to the tab
+		// (the read that, while the computer was off, took the server's view of a
+		// chat it has no record of: the model and place went blank). Forced here,
+		// so the journey does not depend on whether such a read happens by chance.
+		const readAgain = () =>
+			web.page.evaluate(() => {
+				const set = (state: string) => {
+					Object.defineProperty(document, "visibilityState", {
+						value: state,
+						configurable: true,
+					});
+					window.dispatchEvent(new Event("visibilitychange"));
+				};
+				set("hidden");
+				set("visible");
+			});
+		const model = await web.composerModel();
+		const place = await placeToggle();
+		expect(model, "the chat's model before").toMatch(/\w/);
+		expect(model).not.toBe("Select model");
+		expect(place, "the place toggle before (on the computer)").toBe(
+			"true,false",
+		);
+		const holds = async (when: string) => {
+			await readAgain();
+			await delay(3000);
+			expect(await web.composerModel(), `the chat's model ${when}`).toBe(model);
+			expect(await placeToggle(), `the place toggle ${when}`).toBe(place);
+		};
 		await app.whileClosed(async () => {
-			const off = await web.until(
-				() =>
-					web.page
-						.locator(".sidebar-computer-status")
-						.first()
-						.innerText({ timeout: 1000 }),
-				(text) => text === "offline",
-				90_000,
-			);
-			await diag("offline");
+			const off = await web.until(status, (text) => text === "offline", 90_000);
 			expect(off.last, "the Computers line says it is off").toBe("offline");
+			await holds("while the computer is off");
 		});
 		const back = await web.until(
-			() =>
-				web.page
-					.locator(".sidebar-computer-status")
-					.first()
-					.innerText({ timeout: 1000 }),
+			status,
 			(text) => /chats?$/.test(text),
 			90_000,
 		);
 		expect(back.last, "the computer is read again").toMatch(/chats?$/);
-		for (let i = 0; i < 3; i++) {
-			await diag(`back ${i * 5}s`);
-			await delay(5000);
-		}
+		await holds("once the computer is back");
 		app.model.sent.add("Add a changelog");
 		await web.send("Add a changelog");
 		expect(await web.shows("Echo: Add a changelog")).toBe(true);
