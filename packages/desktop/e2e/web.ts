@@ -327,15 +327,18 @@ export class WebPage {
 	/** Opens a project's Super agent from its sidebar row. */
 	async openSuperAgent(projectId: string) {
 		await this.openSidebar();
+		const before = this.path();
 		await this.page
 			.locator(
 				`.sidebar-y2-row[data-project-id="${projectId}"] button.sidebar-chat`,
 			)
 			.first()
 			.click({ timeout: 60_000 });
-		await this.page.waitForURL((url) => url.pathname.includes("/thread/"), {
-			timeout: 20_000,
-		});
+		// Another chat, not the one open before (a thread open before has '/thread/' too).
+		await this.page.waitForURL(
+			(url) => url.pathname.includes("/thread/") && url.pathname !== before,
+			{ timeout: 20_000 },
+		);
 		await delay(1000);
 		return new URL(this.page.url()).pathname;
 	}

@@ -238,6 +238,8 @@ export async function pairBaseProfile(
 export type ModelRequest = {
 	/** The model the app asked for (the route's model id). */
 	model: string | null;
+	/** The reasoning the request asks for (its effort or thinking field, as JSON), or null. */
+	effort: string | null;
 	lastUser: string;
 	sawToolResult: boolean;
 	lastToolResult: string;
@@ -263,14 +265,21 @@ export class ScriptedModel {
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;
+				let effort: string | null = null;
 				try {
-					model = (JSON.parse(body) as { model?: string }).model ?? null;
+					const parsed = JSON.parse(body) as Record<string, unknown>;
+					model = (parsed.model as string | undefined) ?? null;
+					// How hard the model is asked to think, in whichever field the request carries it.
+					const asked =
+						parsed.output_config ?? parsed.thinking ?? parsed.reasoning;
+					effort = asked === undefined ? null : JSON.stringify(asked);
 				} catch {
 					// not JSON
 				}
 				const facts = requestFacts(body);
 				const request: ModelRequest = {
 					model,
+					effort,
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
