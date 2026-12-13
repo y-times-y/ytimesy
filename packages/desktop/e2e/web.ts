@@ -44,6 +44,34 @@ export const SIDEBAR_ROW = (chatId: string) => `(() => {
 	};
 })()`;
 
+/**
+ * The person's messages of the open chat, read the way a person finds them
+ * (shared by the app's page and the browser's): what shows, then scrolled to
+ * the top again and again until no new message appears, collected across
+ * scroll positions (rows mount as they near the view).
+ */
+export const TRANSCRIPT_USER_MESSAGES = `(async () => {
+	const seen = new Set();
+	const collect = () => {
+		for (const row of document.querySelectorAll('[data-role=user]'))
+			seen.add(row.innerText.trim().slice(0, 200));
+	};
+	const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+	collect();
+	let quiet = 0;
+	for (let round = 0; round < 40 && quiet < 3; round++) {
+		const before = seen.size;
+		const list = document.querySelector('.session-timeline');
+		if (list) list.scrollTop = 0;
+		await pause(700);
+		collect();
+		quiet = seen.size === before ? quiet + 1 : 0;
+	}
+	const list = document.querySelector('.session-timeline');
+	if (list) list.scrollTop = list.scrollHeight;
+	return [...seen];
+})()`;
+
 export class WebPage {
 	readonly pageErrors: string[] = [];
 	/** Every toast the page showed since it opened (across reloads), as "type: text". */
@@ -336,6 +364,27 @@ export class WebPage {
 				ms,
 			)
 		).ok;
+	}
+
+	/** The person's messages in the open chat, scrolled up until nothing more loads. */
+	async userMessages() {
+		return this.page.evaluate(TRANSCRIPT_USER_MESSAGES) as Promise<string[]>;
+	}
+
+	/** Opens a thread row by its title (a cloud chat the person already has); its chat id. */
+	async openThreadByTitle(title: string) {
+		await this.openSidebar();
+		const row = this.page
+			.locator("li.sidebar-chat-row[data-chat-id]")
+			.filter({ hasText: title })
+			.first();
+		await row.waitFor({ timeout: 60_000 });
+		const chatId = (await row.getAttribute("data-chat-id")) ?? "";
+		await row.locator("button.sidebar-chat").first().click();
+		await this.page.waitForURL((url) => url.pathname.endsWith(chatId), {
+			timeout: 20_000,
+		});
+		return chatId;
 	}
 
 	/** Types a message into the composer and presses Enter. */

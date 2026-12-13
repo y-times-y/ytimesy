@@ -75,7 +75,7 @@ async function startStack(out: string) {
 			"--threads",
 			"2",
 			"--long",
-			"10",
+			"14",
 			"--local-only",
 			"--hub",
 		],
