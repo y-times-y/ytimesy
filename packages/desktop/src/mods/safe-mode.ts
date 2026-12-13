@@ -8,8 +8,10 @@ import { type Crash, crashPlan } from "../crash-recovery.ts";
 
 /**
  * Safe mode turns every customization off in one step: user styles, mods and
- * full-access plugins. Three ways in:
+ * full-access plugins. Four ways in, each reachable whatever a change did to the page:
  * - the Help menu or Settings (kept until turned off);
+ * - the keyboard shortcut (SAFE_MODE_ACCELERATOR), read by the main process
+ *   before the page sees the keys, so a page that hides everything cannot block it;
  * - the `--safe-mode` launch flag (this launch only);
  * - automatically, when the page crashes again soon after a crash while
  *   customizations are on (kept until turned off).
@@ -24,7 +26,10 @@ export function readSavedSafeMode(file: string): Saved {
 		const reason = value.safeMode;
 		return {
 			safeMode:
-				reason === "menu" || reason === "crashes" || reason === "settings"
+				reason === "menu" ||
+				reason === "crashes" ||
+				reason === "settings" ||
+				reason === "shortcut"
 					? reason
 					: null,
 		};
@@ -64,3 +69,8 @@ export function safeModeAfterCrash(
 	if (state.safeMode.on || state.customizations === 0) return false;
 	return crashPlan(crashes, now).action === "ask";
 }
+
+export {
+	isSafeModeShortcut,
+	SAFE_MODE_ACCELERATOR,
+} from "./safe-mode-shortcut.ts";

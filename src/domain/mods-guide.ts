@@ -65,8 +65,10 @@ const RULES_SECTION = `## Rules
 
 - Write only inside this folder. Never edit the app itself.
 - One change per request; keep files small and readable.
-- Each of your turns is saved as one version, so the person can undo it from Settings, Mods.
-- If something breaks, the app goes back to the last working version by itself.`;
+- **Look at your work.** Call the \`look\` tool after every change and again before you finish. It shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
+- **The self-check.** After each change the app checks itself and tells you what your change broke: text contrast (WCAG AA, 4.5:1), the key controls (Send/Stop, the model picker, the place toggle, the sidebar toggle, Settings, the Customize box, safe mode) visible, not covered, not squeezed, and clickable, no cut-off or overlapping text, no missing glyphs in your fonts, no page errors, and a narrow window. Fix every finding. You cannot finish while it fails; after 3 failed attempts the app puts the last good version back by itself and tells the person why.
+- Each of your turns is saved as one version, so the person can undo it from Settings, Mods. They see before and after pictures with Keep and Undo.
+- If something breaks, the app goes back to the last working version by itself, and safe mode (Help menu, Option-Shift-Command-S or Ctrl+Alt+Shift+S, or \`--safe-mode\`) turns everything off.`;
 
 /** Sections the mod API adds (tier B) and the plugin API (tier C). */
 export type GuideSection = { readonly title: string; readonly body: string };

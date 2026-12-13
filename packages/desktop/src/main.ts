@@ -92,7 +92,12 @@ import type { PluginToolOffer } from "./local/runner-worker.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
-import { safeModeAfterCrash } from "./mods/safe-mode.ts";
+import {
+	isSafeModeShortcut,
+	SAFE_MODE_ACCELERATOR,
+	safeModeAfterCrash,
+} from "./mods/safe-mode.ts";
+import { electronSelfCheckPage } from "./mods/self-check-page.ts";
 import {
 	allowedAppOrigin,
 	appOriginFrom,
@@ -785,6 +790,14 @@ function createWindow(target = APP_ORIGIN, show = true) {
 			);
 		}
 	});
+	// Safe mode stays one key press away whatever a customization did to the
+	// page: the main process reads the keys before the page does.
+	window.webContents.on("before-input-event", (event, input) => {
+		if (!mods || !isSafeModeShortcut(input, process.platform)) return;
+		event.preventDefault();
+		mods.setSafeMode(!mods.safeMode().on, "shortcut");
+		refreshChrome();
+	});
 	window.on("focus", () => markAttention(window, ""));
 	window.webContents.on("page-title-updated", (_event, title) =>
 		markAttention(window, title),
@@ -1158,6 +1171,19 @@ function current() {
 	return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
 }
 
+/** The window showing the app's own page (the focused one first), for the Customize self-check. */
+function appPageWindow() {
+	const showsApp = (window: BrowserWindow | null | undefined) =>
+		Boolean(
+			window &&
+				!window.isDestroyed() &&
+				appOriginFrom(window.webContents.getURL()) === APP_ORIGIN,
+		);
+	const focused = BrowserWindow.getFocusedWindow();
+	if (showsApp(focused)) return focused;
+	return BrowserWindow.getAllWindows().find(showsApp) ?? null;
+}
+
 function openInApp(pathAndQuery: string) {
 	const target = new URL(pathAndQuery, APP_ORIGIN).toString();
 	const window = current();
@@ -1351,6 +1377,7 @@ function buildMenu() {
 							{
 								label: "Safe Mode (turn off all mods)",
 								type: "checkbox" as const,
+								accelerator: SAFE_MODE_ACCELERATOR,
 								checked: mods.safeMode().on,
 								click: () => {
 									mods?.setSafeMode(!mods.safeMode().on, "menu");
@@ -1633,6 +1660,11 @@ void app.whenReady().then(async () => {
 			}
 		},
 		allowModsFolder: () => local?.allowModsFolder() ?? null,
+		// The Customize chat's self-check runs in the app's own page.
+		selfCheckPage: (push) => {
+			const window = appPageWindow();
+			return window ? electronSelfCheckPage(window, push) : null;
+		},
 		onChanged: () => refreshChrome(),
 		// Each allowed full-access plugin runs in a utility process of its own:
 		// never in the page or in this process.
@@ -1770,6 +1802,7 @@ void app.whenReady().then(async () => {
 			if (startedTurns.size > 200) startedTurns.clear();
 			mods?.pluginHook("turn.started", { chatId: event.sessionId });
 		},
+		customize: (call) => (mods ? mods.customize(call) : Promise.resolve(null)),
 		pluginCall: (name, toolInput, cwd) =>
 			mods?.pluginCall
 				? mods.pluginCall(name, toolInput, cwd)

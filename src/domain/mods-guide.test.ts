@@ -45,3 +45,18 @@ describe("the Customize guide", () => {
 			expect(skill?.text, name).toContain(name);
 	});
 });
+
+describe("the self-check in the guide", () => {
+	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
+	it("both files require look after every change and before finishing, and explain the checks and the way back", () => {
+		for (const file of [agents, skill])
+			for (const words of [
+				"Call the `look` tool after every change and again before you finish",
+				"You cannot finish while it fails",
+				"after 3 failed attempts the app puts the last good version back",
+				"Keep and Undo",
+				"safe mode",
+			])
+				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
+	});
+});

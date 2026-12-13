@@ -227,6 +227,8 @@ export type ModelRequest = {
 	/** The model the app asked for (the route's model id). */
 	model: string | null;
 	lastUser: string;
+	/** Every user text of the request (the person's words and the app's notices to the model). */
+	allUserText: string;
 	sawToolResult: boolean;
 	lastToolResult: string;
 	/** The names of the tools the app offered the model in this request. */
@@ -268,6 +270,7 @@ export class ScriptedModel {
 				const request: ModelRequest = {
 					model,
 					lastUser: info.text,
+					allUserText: facts.allUserText,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
 					tools,
@@ -937,7 +940,14 @@ export class Desktop {
 			.catch(() => "");
 		writeFileSync(
 			`${base}.txt`,
-			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(this.model.requests, null, 1).slice(0, 20000)}\n`,
+			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
+				this.model.requests.slice(-40).map(({ allUserText, ...rest }) => ({
+					...rest,
+					allUserText: allUserText.slice(-1500),
+				})),
+				null,
+				1,
+			).slice(0, 40000)}\n`,
 		);
 	}
 
