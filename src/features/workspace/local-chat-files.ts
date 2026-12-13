@@ -9,6 +9,7 @@ import type {
 	WorkspaceExplorerListing,
 	WorkspaceSourceFile,
 } from "#/domain/workspace-explorer";
+import type { RemoteBrowserAccess } from "./remote-browser";
 
 /**
  * How the panels reach a chat's worktree: through the desktop app here (the
@@ -35,6 +36,8 @@ export type LocalChatAccess = {
 	readonly remote?: true;
 	/** The Terminal tab's shell on that computer (the same shape as the app's own). */
 	readonly terminal?: TerminalPanelBridge;
+	/** The Browser tab: the chat's page in the built-in browser of the app there. */
+	readonly browser?: RemoteBrowserAccess;
 };
 
 /**

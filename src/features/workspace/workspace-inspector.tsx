@@ -66,6 +66,8 @@ const BrowserTab = lazy(() =>
 		default: module.BrowserTab,
 	})),
 );
+// The same tab for a chat on another computer: its page, as pictures, over the web.
+const RemoteBrowserInspector = lazy(() => import("./remote-browser-inspector"));
 const panelLoading = (
 	<section className="inspector-empty" aria-busy="true">
 		<p>Loading…</p>
@@ -251,8 +253,12 @@ export function WorkspaceInspector({
 			);
 	}, [activeView]);
 	const currentView = activeView === "overview" ? null : views[activeView];
-	// The built-in browser belongs to the app on the computer the chat runs on.
-	const browserOffered = Boolean(local && !local.access && sessionId);
+	// The built-in browser belongs to the app on the computer the chat runs on
+	// (anywhere else it is watched through the app there).
+	const remoteBrowser = local?.access?.browser;
+	const browserOffered = Boolean(
+		local && sessionId && (!local.access || remoteBrowser),
+	);
 	const offered = (Object.keys(views) as ToolsView[]).filter(
 		(view) =>
 			(!onComputer || view !== "desktop") &&
@@ -379,7 +385,11 @@ export function WorkspaceInspector({
 					</DropdownMenu.Root>
 				</div>
 			</div>
-			{browserOffered && sessionId ? (
+			{remoteBrowser && activeView === "browser" ? (
+				<Suspense fallback={panelLoading}>
+					<RemoteBrowserInspector key={sessionId} browser={remoteBrowser} />
+				</Suspense>
+			) : browserOffered && sessionId && !remoteBrowser ? (
 				<Suspense fallback={activeView === "browser" ? panelLoading : null}>
 					<BrowserTab
 						key={sessionId}

@@ -1,5 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
@@ -375,6 +377,206 @@ test("from the web, a terminal on the computer needs Terminal granted there: ref
 			10_000,
 		);
 		expect(gone.last, "the banner goes with the shell").toBe(false);
+	}));
+
+/** A page on this computer for the built-in browser: a box to type in and a button that reports what it holds. */
+async function testSite() {
+	const got: string[] = [];
+	const page = `<!doctype html><title>Remote test</title>
+<style>body{margin:0;font:20px sans-serif}#q{position:absolute;left:0;top:0;width:100%;height:120px;font-size:40px;box-sizing:border-box}#go{position:absolute;left:0;top:140px;width:100%;height:300px;font-size:40px}#out{position:absolute;top:460px;left:0;font-size:40px}</style>
+<input id="q"><button id="go">Send</button><div id="out"></div>
+<script>let n=0;go.onclick=()=>{fetch('/got?q='+encodeURIComponent(q.value));out.textContent='clicked '+(++n)}</script>`;
+	const server = createServer((request, response) => {
+		const url = new URL(request.url ?? "/", "http://127.0.0.1");
+		if (url.pathname === "/got") got.push(url.searchParams.get("q") ?? "");
+		response.writeHead(200, { "content-type": "text/html" });
+		response.end(url.pathname === "/" ? page : "ok");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const port = (server.address() as AddressInfo).port;
+	return { url: `http://127.0.0.1:${port}/`, got, close: () => server.close() };
+}
+
+/** Clicks the web's picture of the page at a point of the page (its CSS pixels). */
+async function clickPage(web: WebPage, x: number, y: number) {
+	const box = await web.page.evaluate(() => {
+		const image = document.querySelector(
+			".remote-browser-frame",
+		) as HTMLImageElement | null;
+		if (!image) return null;
+		const rect = image.getBoundingClientRect();
+		return {
+			left: rect.left,
+			top: rect.top,
+			width: rect.width,
+			height: rect.height,
+			pageWidth: Number(image.dataset.pageWidth),
+			pageHeight: Number(image.dataset.pageHeight),
+		};
+	});
+	if (!box?.pageWidth) throw new Error("No picture of the page");
+	const scale = Math.min(
+		box.width / box.pageWidth,
+		box.height / box.pageHeight,
+	);
+	await web.page.mouse.click(
+		box.left + (box.width - box.pageWidth * scale) / 2 + x * scale,
+		box.top + (box.height - box.pageHeight * scale) / 2 + y * scale,
+	);
+}
+
+const frameAt = (web: WebPage) =>
+	web.page.evaluate(() =>
+		Number(
+			(document.querySelector(".remote-browser-frame") as HTMLElement | null)
+				?.dataset.frameAt ?? 0,
+		),
+	);
+
+test("from the web, the computer's built-in browser is watched live, and taken over only with Control browser granted there: clicks and typing reach the page, the app shows it with Stop, and Revoke cuts it", () =>
+	withWeb("web-browser-scope", async (app, open) => {
+		const site = await testSite();
+		try {
+			const chatId = await chatThatWroteAFile(app);
+			const web = await open();
+			await web.openThread(chatId);
+			await openView(web, "Browser");
+			expect(
+				await web.shows(
+					"No page is open for this chat on your computer.",
+					20_000,
+				),
+				"watching needs only Read: the chat has no page yet",
+			).toBe(true);
+			const take = web.page
+				.locator(".remote-browser .remote-browser-control")
+				.first();
+			await take.click();
+			expect(
+				await web.shows(
+					"Allow Control browser for this browser on your computer.",
+					20_000,
+				),
+				"taking it over is refused until granted",
+			).toBe(true);
+			await openComputerSettings(app);
+			await flipScope(app, "browser");
+			expect(
+				await web.page.evaluate(
+					() =>
+						document
+							.querySelector(".remote-browser")
+							?.getAttribute("data-end-code") ?? null,
+				),
+				"the watch is still on",
+			).toBeNull();
+			await take.click();
+			const address = web.page.locator(
+				'.remote-browser input[aria-label="Address"]',
+			);
+			await address.waitFor({ timeout: 20_000 });
+			await address.fill(site.url);
+			await address.press("Enter");
+			const shown = await web.until(
+				() =>
+					web.page.evaluate(
+						() =>
+							(
+								document.querySelector(
+									".remote-browser-frame",
+								) as HTMLImageElement | null
+							)?.alt ?? "",
+					),
+				(alt) => alt === "Remote test",
+				30_000,
+			);
+			expect(shown.last, "the page, pictured from the computer").toBe(
+				"Remote test",
+			);
+			// Clicks and typing on the picture reach the page on the computer.
+			await clickPage(web, 300, 60);
+			await web.page.keyboard.type("hello");
+			await delay(500);
+			const before = await frameAt(web);
+			const clicked = Date.now();
+			await clickPage(web, 300, 290);
+			const sent = await web.until(
+				async () => site.got,
+				(got) => got.includes("hello"),
+				20_000,
+			);
+			expect(sent.last, "the page sent what was typed on the web").toContain(
+				"hello",
+			);
+			const changed = await web.page.waitForFunction(
+				(at) =>
+					Number(
+						(
+							document.querySelector(
+								".remote-browser-frame",
+							) as HTMLElement | null
+						)?.dataset.frameAt ?? 0,
+					) > (at as number),
+				before,
+				{ polling: 5, timeout: 15_000 },
+			);
+			await changed.dispose();
+			const clickToPicture = Date.now() - clicked;
+			const ages: number[] = [];
+			for (let i = 0; i < 3; i++) {
+				const at = await frameAt(web);
+				await clickPage(web, 300, 290);
+				await web.page.waitForFunction(
+					(last) =>
+						Number(
+							(
+								document.querySelector(
+									".remote-browser-frame",
+								) as HTMLElement | null
+							)?.dataset.frameAt ?? 0,
+						) > (last as number),
+					at,
+					{ polling: 5, timeout: 15_000 },
+				);
+				ages.push(
+					await web.page.evaluate(() =>
+						Number(
+							(
+								document.querySelector(
+									".remote-browser-frame",
+								) as HTMLElement | null
+							)?.dataset.frameAge ?? -1,
+						),
+					),
+				);
+			}
+			const line = `browser over the channel (local stack), ms: click to new picture ${clickToPicture}; picture age on arrival ${ages.join(", ")}`;
+			console.log(`[e2e] ${line}`);
+			keepMeasure("browser-latency.txt", line);
+			const banner = await web.until(
+				() => bannerShown(app),
+				(on) => on,
+				10_000,
+			);
+			expect(banner.last, "the app's banner with Stop").toBe(true);
+			const revoked = await app.c.eval<boolean>(
+				"(() => { const b = document.querySelector('[data-kind=remote-access] [data-remote-revoke]'); if (!b) return false; b.click(); return true; })()",
+				false,
+			);
+			expect(revoked, "the Revoke button in Settings").toBe(true);
+			expect(
+				await web.shows("Your computer stopped this browser's access.", 20_000),
+				"the page says the computer stopped it",
+			).toBe(true);
+			const gone = await web.until(
+				() => bannerShown(app),
+				(on) => !on,
+				10_000,
+			);
+			expect(gone.last, "the banner goes with the control").toBe(false);
+		} finally {
+			site.close();
+		}
 	}));
 
 test("an app from before the channel: the web says to update it, and the chat still reads", () =>

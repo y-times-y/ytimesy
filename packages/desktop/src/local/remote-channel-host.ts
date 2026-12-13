@@ -18,6 +18,7 @@ import {
 	type RemoteScope,
 } from "../../../../src/domain/remote-channel.ts";
 import type { ComputerAnswer } from "../../../../src/server/jobs/device-live-reads.ts";
+import type { RemoteBrowser } from "../browser/remote-browser.ts";
 import type { RemoteTerminals } from "../terminal/remote-terminals.ts";
 import {
 	chatFileListed,
@@ -49,6 +50,12 @@ const SERVED: readonly ChannelMethod[] = [
 	"files.write",
 	"diff",
 ];
+const BROWSER: readonly ChannelMethod[] = [
+	"browser.watch",
+	"browser.control",
+	"browser.input",
+	"browser.navigate",
+];
 const TERMINAL: readonly ChannelMethod[] = [
 	"terminal.open",
 	"terminal.input",
@@ -78,12 +85,18 @@ export function createRemoteChannelHost(input: {
 		RemoteTerminals,
 		"open" | "input" | "resize" | "close"
 	>;
+	/** The built-in browser for other devices (absent: none here). */
+	readonly browser?: Pick<
+		RemoteBrowser,
+		"watch" | "control" | "input" | "navigate"
+	>;
 	readonly env?: NodeJS.ProcessEnv;
 }): RemoteChannelHost {
-	const { terminals } = input;
+	const { terminals, browser } = input;
 	const { allows, env } = input;
 	const listed = (folder: string, chatId: string, path: string) =>
 		chatFileListed(folder, chatId, path, allows, env);
+	const done = { ok: true, data: undefined } as const;
 	return {
 		async serve(call, context) {
 			if (call.m === "hello")
@@ -91,11 +104,56 @@ export function createRemoteChannelHost(input: {
 					ok: true,
 					data: {
 						v: CHANNEL_VERSION,
-						calls: [...SERVED, ...(terminals ? TERMINAL : [])],
+						calls: [
+							...SERVED,
+							...(terminals ? TERMINAL : []),
+							...(browser ? BROWSER : []),
+						],
 						scopes: input.scopesOf?.(context.viewer.id) ?? [],
 					},
 				};
 			const { folder, chatId } = context;
+			// The built-in browser is the chat's, folder or not.
+			if (call.m.startsWith("browser.")) {
+				if (!browser) return { ok: false, code: "unsupported" };
+				try {
+					switch (call.m) {
+						case "browser.watch":
+							await browser.watch(
+								{ viewer: context.viewer, chatId },
+								{
+									signal: context.signal,
+									emit: (line) => context.emit(line),
+								},
+							);
+							return done;
+						case "browser.control":
+							await browser.control(context.viewer, chatId, call.on);
+							return done;
+						case "browser.input":
+							return (await browser.input(
+								context.viewer.id,
+								chatId,
+								call.events,
+							))
+								? done
+								: { ok: false, code: "not-found" };
+						case "browser.navigate":
+							return (await browser.navigate(
+								context.viewer.id,
+								chatId,
+								call.url,
+							))
+								? done
+								: { ok: false, code: "not-found" };
+						default:
+							return { ok: false, code: "unsupported" };
+					}
+				} catch {
+					// The panel's own reason (a blocked address) stays here; the page says it could not.
+					return { ok: false, code: "bad-input" };
+				}
+			}
 			if (!folder) return { ok: false, code: "no-folder" };
 			try {
 				switch (call.m) {

@@ -159,6 +159,89 @@ describe("Files and Diff from another device", () => {
 	});
 });
 
+describe("the built-in browser from another device", () => {
+	function withBrowser() {
+		const done: string[] = [];
+		const browser = {
+			watch: async (
+				open: { chatId: string },
+				stream: { emit: (line: never) => Promise<string> },
+			) => {
+				done.push(`watch ${open.chatId}`);
+				await stream.emit({ kind: "empty" } as never);
+			},
+			control: async (viewer: { id: string }, _chatId: string, on: boolean) => {
+				done.push(`control ${viewer.id} ${on}`);
+				return true;
+			},
+			input: async (viewerId: string) => viewerId === "viewer-1",
+			navigate: async (viewerId: string, _chatId: string, url: string) => {
+				if (url.includes("blocked")) throw new Error("That site is blocked.");
+				return viewerId === "viewer-1";
+			},
+		};
+		const served = createRemoteChannelHost({
+			allows: (folder) => folder === repo,
+			browser: browser as never,
+		});
+		return { served, done };
+	}
+
+	it("watches and takes over the chat's page, even for a chat with no folder", async () => {
+		const { served, done } = withBrowser();
+		const lines: unknown[] = [];
+		expect(
+			await served.serve(
+				{ m: "browser.watch" },
+				{
+					...context,
+					folder: null,
+					emit: async (line) => {
+						lines.push(line);
+						return "ok";
+					},
+				},
+			),
+		).toEqual({ ok: true, data: undefined });
+		expect(lines).toEqual([{ kind: "empty" }]);
+		expect(
+			await served.serve(
+				{ m: "browser.control", on: true },
+				{ ...context, folder: null },
+			),
+		).toEqual({ ok: true, data: undefined });
+		expect(done).toEqual([`watch ${SESSION}`, "control viewer-1 true"]);
+	});
+
+	it("input and an address only for the browser holding the page; a blocked address is refused plainly", async () => {
+		const { served } = withBrowser();
+		const other = {
+			...context,
+			folder: repo,
+			viewer: { id: "viewer-2", label: "x" },
+		};
+		expect(
+			await served.serve(
+				{ m: "browser.input", events: [{ type: "click", x: 1, y: 1 }] },
+				other,
+			),
+		).toEqual({ ok: false, code: "not-found" });
+		expect(
+			await served.serve(
+				{ m: "browser.navigate", url: "https://blocked.test" },
+				{ ...context, folder: repo },
+			),
+		).toEqual({ ok: false, code: "bad-input" });
+	});
+
+	it("an app without the browser here says so", async () => {
+		expect(await serve({ m: "browser.watch" })).toEqual({
+			ok: false,
+			code: "unsupported",
+		});
+	});
+});
+
 describe("a terminal from another device", () => {
 	type Opened = { cwd: string; viewer: string; from?: number };
 	function withTerminals() {

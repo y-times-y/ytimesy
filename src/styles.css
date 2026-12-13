@@ -7323,6 +7323,39 @@ html[data-desktop] a.brand {
 	font-size: var(--list-font-size);
 }
 
+/* A chat on another computer: its page as a picture (remote-browser-inspector.tsx). */
+.remote-browser-frame {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: contain;
+	user-select: none;
+}
+.remote-browser-area[data-controlling] {
+	outline: 1px solid var(--menu-border);
+	cursor: pointer;
+}
+.remote-browser-area:focus-visible {
+	outline: 2px solid var(--ring);
+}
+.remote-browser-url {
+	overflow: hidden;
+	color: var(--list-text-muted);
+	font-size: var(--list-font-size);
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.remote-browser-control {
+	display: inline-flex;
+	gap: 6px;
+	width: auto;
+	padding: 0 8px;
+	white-space: nowrap;
+}
+.browser-empty > p {
+	margin: 0 0 8px;
+}
+
 .browser-menu {
 	position: relative;
 }
