@@ -3770,6 +3770,8 @@ export function WorkspaceHome({
 
 	function startNewChat(projectId?: string) {
 		noteUiAction("new-chat");
+		// A new chat wins over the address's chat still waiting to open (openChat).
+		linkedChat.current = null;
 		if (session.agentSessionId && session.items.length > 0)
 			leftUsedChats.current.add(session.agentSessionId);
 		closeFullPages();
@@ -3960,7 +3962,11 @@ export function WorkspaceHome({
 			window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
 		void archiveLocalChat(id, true).then((done) => {
 			changed();
-			if (!done) return;
+			// Never silent: a chat the cloud holds is archived from the cloud's list.
+			if (!done) {
+				toast("This chat can't be archived here.");
+				return;
+			}
 			toast("Archived.", {
 				action: {
 					label: "Undo",
@@ -3985,6 +3991,10 @@ export function WorkspaceHome({
 
 	function openChat(id: string) {
 		noteUiAction("open-chat");
+		// Another chat opened: the address's chat, if still waiting to open, no
+		// longer does (it opened over the person's click once its computer's list
+		// came in, and the address bar stayed on it until then).
+		linkedChat.current = null;
 		startInteraction("chat_switch");
 		closeFullPages();
 		setComposerDraft(false);

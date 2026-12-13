@@ -80,13 +80,11 @@ describe("the list", () => {
 	it("lists chats newest first with a group name for the folder, and never a path", async () => {
 		chat(A, "fix the login", "/Users/ada/code/app");
 		chat(B, "write the docs", "C:\\Users\\ada\\code\\site");
-		chat(C, "no folder here");
 		const answer = (await handlerWith().list?.({})) as ListAnswer;
-		expect(answer.rows.map((row) => row.id).sort()).toEqual([A, B, C].sort());
+		expect(answer.rows.map((row) => row.id).sort()).toEqual([A, B].sort());
 		const byId = Object.fromEntries(answer.rows.map((row) => [row.id, row]));
 		expect(byId[A]?.group).toBe("app");
 		expect(byId[B]?.group).toBe("site");
-		expect(byId[C]?.group).toBeUndefined();
 		expect(answer.groups).toEqual(
 			expect.arrayContaining([
 				{ name: "app", count: 1 },
@@ -96,6 +94,16 @@ describe("the list", () => {
 		const text = JSON.stringify(answer);
 		expect(text).not.toContain("/Users/ada");
 		expect(text).not.toContain("C:\\\\Users");
+	});
+
+	it("lists the chats the app on the computer lists: not one moved to the cloud, not one with no folder and no project", async () => {
+		chat(A, "fix the login", "/Users/ada/code/app");
+		chat(B, "moved to the cloud", "/Users/ada/code/app");
+		store.setChatMeta(B, { movedToCloud: true, projectId: "p1" });
+		chat(C, "no meta at all");
+		const answer = (await handlerWith().list?.({})) as ListAnswer;
+		expect(answer.rows.map((row) => row.id)).toEqual([A]);
+		expect(answer.groups).toEqual([{ name: "app", count: 1 }]);
 	});
 
 	it("names the folders a new chat may start in by opaque id, never a path", async () => {
@@ -129,7 +137,7 @@ describe("the list", () => {
 			{ length: 5 },
 			(_, index) => `00000000-0000-4000-8000-00000000000${index}`,
 		);
-		for (const id of ids) chat(id, `chat ${id}`);
+		for (const id of ids) chat(id, `chat ${id}`, "/Users/ada/code/app");
 		const handler = handlerWith();
 		const first = (await handler.list?.({ limit: 2 })) as ListAnswer;
 		expect(first.rows).toHaveLength(2);
@@ -151,7 +159,7 @@ describe("the list", () => {
 	});
 
 	it("treats a cursor that is not one as the start", async () => {
-		chat(A, "one");
+		chat(A, "one", "/Users/ada/code/app");
 		const answer = (await handlerWith().list?.({
 			cursor: "not-a-cursor",
 		})) as ListAnswer;
