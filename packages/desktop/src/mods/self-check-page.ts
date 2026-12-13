@@ -47,6 +47,11 @@ export function electronSelfCheckPage(
 		if (!(await call<boolean>(`Boolean(${api})`).catch(() => false)))
 			throw new Error("The page cannot run the self-check yet.");
 	};
+	/** The page is laid out at its own width again (pictures after a narrow check show the real window). */
+	const settled = (width: number) =>
+		call(
+			`new Promise((done) => { const end = Date.now() + 3000; const wait = () => innerWidth >= ${width} || Date.now() > end ? setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 350) : setTimeout(wait, 30); wait(); })`,
+		).catch(() => undefined);
 	/** A narrow viewport inside the same window (nothing moves on screen). */
 	const narrow = async <T>(work: () => Promise<T>): Promise<T | null> => {
 		const [width = 0, height = 0] = window.getContentSize();
@@ -66,6 +71,7 @@ export function electronSelfCheckPage(
 			return await work();
 		} finally {
 			contents.disableDeviceEmulation();
+			await settled(width);
 		}
 	};
 	const capture = async () => {
@@ -120,6 +126,7 @@ export function electronSelfCheckPage(
 				);
 				return async () => {
 					contents.disableDeviceEmulation();
+					await settled(width);
 				};
 			}
 			await call(`${api}.show(${JSON.stringify(screen)})`);
