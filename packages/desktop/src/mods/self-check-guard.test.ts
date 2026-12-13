@@ -126,9 +126,9 @@ describe("the Customize guard", () => {
 		expect(first).toContain("attempt 1 of 3");
 		expect(reviews).toEqual([]);
 		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(
-			reviews.map((review) => [review.outcome, review.attempts]),
-		).toEqual([["kept", 1]]);
+		expect(reviews.map((review) => [review.outcome, review.attempts])).toEqual([
+			["kept", 1],
+		]);
 	});
 
 	it("after three failed finishes the change goes back by itself and the person is told why", async () => {

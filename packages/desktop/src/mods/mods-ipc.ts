@@ -399,9 +399,14 @@ export async function startMods(input: {
 		}): Promise<unknown> => {
 			if (safeMode.on) return null;
 			if (call.op === "start") return guard.start(call.turnId);
+			const noted = (note: string | null) => {
+				if (note) console.info(`[mods self-check] ${call.op}: ${note}`);
+				return note;
+			};
 			if (call.op === "afterTool")
-				return guard.afterTool(call.turnId, call.tool ?? "");
-			if (call.op === "beforeFinish") return guard.beforeFinish(call.turnId);
+				return noted(await guard.afterTool(call.turnId, call.tool ?? ""));
+			if (call.op === "beforeFinish")
+				return noted(await guard.beforeFinish(call.turnId));
 			return guard.look(
 				(call.screens ?? []).filter((screen): screen is LookScreen =>
 					(LOOK_SCREENS as readonly string[]).includes(screen),

@@ -392,7 +392,7 @@ if (
 	// listener lives outside the page's world, on the window, before the page's
 	// own handlers. A real key press is taken by the main process first
 	// (before-input-event), so this runs only for presses it did not see.
-	window.addEventListener(
+	window.addEventListener?.(
 		"keydown",
 		(event) => {
 			if (
