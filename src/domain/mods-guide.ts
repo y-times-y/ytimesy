@@ -61,6 +61,17 @@ ${tokenTable()}
 }
 \`\`\``;
 
+/** The taste brief: a change must look designed, not only pass the checks. */
+const DESIGN_SECTION = `## Design brief (follow it for every visual change)
+
+- **Keep the app's scales.** Spacing in steps of 4 px (4, 8, 12, 16, 24); row height 34 px by default (26 px is compact, 40 px is roomy). Type sizes: 12, 13 (lists and menus), 14 (messages), 16 and 20 for titles. Change a size by moving along these scales, never to odd values like 15.5 px.
+- **At most 2 accent colours,** used for focus, links and the selected row. Everything else comes from the background, surface, border and text tokens. Pick backgrounds and text first; accents last.
+- **One corner radius** for rows, cards, buttons and the composer (\`--app-radius\`, 8 px by default). Do not mix square and round corners.
+- **Meet contrast.** Text and buttons at 4.5:1 or more against what is behind them, including the selected and hovered rows and muted text. Large text (24 px, or 18.66 px bold) at 3:1.
+- **Change few things well.** Prefer tokens over new rules; keep the layout, icons and controls where they are unless the request is about them.
+- **Check before you finish.** Call \`look\` on the screens your change touches and compare the pictures with the request: does it read as asked (calm, compact, high contrast, ...), are the sidebar, chat and composer consistent with each other, and does anything look accidental? Fix what does not.
+- **End with one line:** what you changed and why it looks right for the request.`;
+
 const RULES_SECTION = `## Rules
 
 - Write only inside this folder. Never edit the app itself.
@@ -76,6 +87,7 @@ export type GuideSection = { readonly title: string; readonly body: string };
 export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const sections = [
 		STYLES_SECTION,
+		DESIGN_SECTION,
 		...extra.map((section) => `## ${section.title}\n\n${section.body}`),
 		RULES_SECTION,
 	].join("\n\n");
@@ -84,6 +96,8 @@ export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 This folder holds the person's changes to the ytimesy app. The app watches it and applies every saved file live. Read \`${SKILL_PATH}\` completely before changing anything.
 
 ${RULES_SECTION}
+
+${DESIGN_SECTION}
 `;
 	const skill = `---
 name: customize-ytimesy

@@ -60,3 +60,20 @@ describe("the self-check in the guide", () => {
 				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
 	});
 });
+
+describe("the design brief in the guide", () => {
+	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
+	it("both files ask for the app's scales, two accents at most, one radius, contrast, a look against the request, and a one-line why", () => {
+		for (const file of [agents, skill])
+			for (const words of [
+				"## Design brief",
+				"Keep the app's scales",
+				"At most 2 accent colours",
+				"One corner radius",
+				"Meet contrast",
+				"compare the pictures with the request",
+				"End with one line:** what you changed and why it looks right",
+			])
+				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
+	});
+});
