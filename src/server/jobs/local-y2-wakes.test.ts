@@ -141,3 +141,147 @@ describe("a computer's Super agent is woken when a thread of its project settles
 		vi.useRealTimers();
 	});
 });
+
+describe("a computer's Super agent is woken when a thread of its project starts, and while one runs long (as the cloud's crew)", () => {
+	const MIN = 60_000;
+	function clocked(over: Partial<LocalY2WakeDeps> = {}) {
+		let at = 1_000_000;
+		vi.useFakeTimers({ now: at });
+		const working: { id: string; title: string; since: number }[] = [];
+		const made = setup({
+			targetOf: (chatId) => (chatId.startsWith("t") ? target : null),
+			requestOf: (chatId) =>
+				chatId === "t-quiet" ? null : `Please do ${chatId}`,
+			titleOf: (chatId) => `Thread ${chatId}`,
+			working: () => working,
+			now: () => Date.now(),
+			...over,
+		});
+		const advance = async (ms: number) => {
+			at += ms;
+			await vi.advanceTimersByTimeAsync(ms);
+		};
+		return { ...made, working, advance, at: () => at };
+	}
+	const start = (
+		wakes: ReturnType<typeof setup>["wakes"],
+		working: { id: string; title: string; since: number }[],
+		chatId: string,
+		turnId: string,
+	) => {
+		if (!working.some((thread) => thread.id === chatId))
+			working.push({
+				id: chatId,
+				title: `Thread ${chatId}`,
+				since: Date.now(),
+			});
+		wakes.started({ chatId, turnId });
+	};
+
+	test("a thread the person starts wakes the Super agent at once, with what they asked", async () => {
+		const { wakes, sent, working, advance } = clocked();
+		start(wakes, working, "t1", "u1");
+		await advance(10);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]?.chatId).toBe("y2-p1");
+		expect(sent[0]?.text).toContain(
+			'- The person started "Thread t1" themselves (Please do t1).',
+		);
+		vi.useRealTimers();
+	});
+
+	test("the same start told twice wakes once; a turn with no request, a Super agent's own turn and a chat in no project wake nobody", async () => {
+		const { wakes, sent, working, advance } = clocked();
+		start(wakes, working, "t1", "u1");
+		wakes.started({ chatId: "t1", turnId: "u1" });
+		await advance(2000);
+		start(wakes, working, "t-quiet", "u2");
+		wakes.started({ chatId: "y2-p1", turnId: "u3" });
+		wakes.started({ chatId: "x1", turnId: "u4" });
+		await advance(2000);
+		expect(sent).toHaveLength(1);
+		vi.useRealTimers();
+	});
+
+	test("a thread started again within ten minutes does not wake; its message is told in the next wake", async () => {
+		const { wakes, sent, working, advance } = clocked();
+		start(wakes, working, "t1", "u1");
+		await advance(2000);
+		wakes.settled({ chatId: "t1", turnId: "u1", settled: "completed" });
+		working.splice(0);
+		await advance(2000);
+		expect(sent).toHaveLength(2);
+		start(wakes, working, "t1", "u2");
+		await advance(2000);
+		expect(sent).toHaveLength(2);
+		wakes.settled({ chatId: "t1", turnId: "u2", settled: "completed" });
+		working.splice(0);
+		await advance(2000);
+		expect(sent).toHaveLength(3);
+		expect(sent[2]?.text).toContain(
+			'- You were not part of this: "Thread t1" got a message from the person (Please do t1).',
+		);
+		// Ten minutes after the first start wake, a start wakes again.
+		await advance(10 * MIN);
+		start(wakes, working, "t1", "u3");
+		await advance(2000);
+		expect(sent).toHaveLength(4);
+		vi.useRealTimers();
+	});
+
+	test("the heartbeat: a thread working five minutes with a message held wakes with it and who is working; with nothing to tell it wakes nobody", async () => {
+		const { wakes, sent, working, advance } = clocked();
+		start(wakes, working, "t1", "u1");
+		await advance(2000);
+		expect(sent).toHaveLength(1);
+		// Nothing new: the five-minute heartbeat is quiet.
+		await advance(6 * MIN);
+		expect(sent).toHaveLength(1);
+		// t2 starts within ten minutes of its own start wake: held, then the heartbeat carries it.
+		start(wakes, working, "t2", "v1");
+		await advance(2000);
+		expect(sent).toHaveLength(2);
+		wakes.settled({ chatId: "t2", turnId: "v1", settled: "completed" });
+		working.splice(1);
+		await advance(2000);
+		start(wakes, working, "t2", "v2");
+		await advance(2000);
+		const before = sent.length;
+		await advance(11 * MIN);
+		expect(sent.length).toBe(before + 1);
+		const beat = sent.at(-1)?.text ?? "";
+		expect(beat).toContain('"Thread t2" got a message from the person');
+		expect(beat).toContain("Working now:");
+		expect(beat).toContain('- "Thread t1" is working on its turn');
+		vi.useRealTimers();
+	});
+
+	test("a thread working an hour is a stall signal: one wake that says so, once per run", async () => {
+		const { wakes, sent, working, advance } = clocked();
+		start(wakes, working, "t1", "u1");
+		await advance(2000);
+		expect(sent).toHaveLength(1);
+		await advance(61 * MIN);
+		expect(sent).toHaveLength(2);
+		expect(sent[1]?.text).toMatch(/- "Thread t1" has worked 6\d min/);
+		await advance(120 * MIN);
+		expect(sent).toHaveLength(2);
+		vi.useRealTimers();
+	});
+
+	test("starts count against the same hourly cap as the cloud's (60 a project), and a burst within a second is one wake", async () => {
+		const { wakes, sent, working, advance } = clocked();
+		start(wakes, working, "t0", "s0");
+		start(wakes, working, "t00", "s00");
+		await advance(10);
+		expect(sent).toHaveLength(1);
+		expect(sent[0]?.text).toContain('"Thread t0"');
+		expect(sent[0]?.text).toContain('"Thread t00"');
+		for (let i = 1; i <= 70; i++) {
+			start(wakes, working, `t${i}`, `s${i}`);
+			await advance(1100);
+		}
+		expect(sent).toHaveLength(60);
+		vi.useRealTimers();
+	});
+});
