@@ -52,6 +52,8 @@ export type CustomizeReview = {
 	readonly after: string | null;
 	/** Why it went back (the self-check's findings). */
 	readonly problems: readonly string[];
+	/** Finishes the self-check sent back before this one (fix rounds). */
+	readonly attempts: number;
 };
 
 /** The page's self-check entry, set on `window` by the desktop app's page (self-check-host.ts). */
