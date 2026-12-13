@@ -80,6 +80,11 @@ export default function ComputersSection({
 		typeof window === "undefined" ? null : chatIdInAddress(window.location),
 	);
 	const openedFromAddress = useRef<string | null>(null);
+	// The chat open when the page loaded (the server's own latest): any other
+	// since is an open the person (or the page's own address opener) made.
+	const openAtLoad = useRef(selectedChatId);
+	const openedSinceLoad = useRef(false);
+	if (selectedChatId !== openAtLoad.current) openedSinceLoad.current = true;
 	useEffect(() => {
 		const current = chatIdInAddress(window.location);
 		// Only the address the page loaded with: a chat the person opened since
@@ -88,6 +93,7 @@ export default function ComputersSection({
 		const wanted = computerChatForAddress({
 			addressChatId: current,
 			openChatId: selectedChatId,
+			openedSinceLoad: openedSinceLoad.current,
 			computers: entries,
 		});
 		if (!wanted || openedFromAddress.current === wanted.chatId) return;
