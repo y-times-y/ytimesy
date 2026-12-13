@@ -1,3 +1,4 @@
+import { heldRunsHere } from "#/domain/chat-place-toggle";
 import type {
 	LocalChatSendInput,
 	LocalChatsReadBridge,
@@ -531,14 +532,19 @@ export function createLocalSessionSource(options: {
 		async entries() {
 			return [...(await chats()).values()];
 		},
-		/** The store holds the chat under a folder and the server has no record of it (no project). */
+		/**
+		 * The store holds the chat as one that runs here and the server has no
+		 * record of it: the place toggle's rule (heldRunsHere), so the send and
+		 * the toggle never disagree. An imported session listed under a project
+		 * of this computer (local-only mode) is one, as is a chat a local-only
+		 * turn ran, even when the page once saw an empty row of it listed under
+		 * a project.
+		 */
 		async isLocalOnly(chatId: string) {
 			const held = (await chats()).get(chatId);
 			// A chat that moved to the cloud is on the server now: sends go there.
 			if (held?.movedToCloud) return false;
-			// A chat a local-only turn ran has nothing on the server to send through, even when the page
-			// once saw an empty row of it listed under a project.
-			return Boolean(held?.localOnly || (held?.folder && !held.projectId));
+			return Boolean(held?.localOnly) || heldRunsHere(held);
 		},
 		/**
 		 * Archives a chat only this computer holds, or brings it back (the app

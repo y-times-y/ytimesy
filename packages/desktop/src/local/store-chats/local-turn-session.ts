@@ -16,6 +16,7 @@
 
 import nodePath from "node:path";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
+import { withBackgroundCommandExits } from "../../../../../src/domain/background-command.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import { settledTurnItems } from "../../../../../src/domain/turn-end.ts";
 import {
@@ -514,6 +515,62 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}),
 				},
 				outgoing: store,
+				openBackground: (chatId) =>
+					safe(
+						"open-background",
+						chatId,
+						() => {
+							const info = store.chatInfo(chatId);
+							const folder = info?.meta?.folder;
+							const modelId = localRouteOf(
+								routes.get(chatId) ?? info?.meta?.route,
+							);
+							if (!folder || !modelId) return null;
+							// Only the newest tool calls are opened (a command card is one).
+							const calls = store
+								.itemSummaries(chatId)
+								.filter((row) => row.kind === "dynamicToolCall" && row.itemId)
+								.slice(-40);
+							const ids = new Set<string>();
+							for (const row of calls) {
+								const item = store.itemDetail(chatId, row.itemId as string);
+								if (item?.kind !== "dynamicToolCall" || !item.background)
+									continue;
+								if (item.background.exitCode === undefined)
+									ids.add(item.background.id);
+								else ids.delete(item.background.id);
+							}
+							return ids.size
+								? { ids: [...ids].slice(-20), folder, modelId }
+								: null;
+						},
+						null,
+					),
+				closeBackground: (chatId, exits) =>
+					safe(
+						"close-background",
+						chatId,
+						() => {
+							const ids = new Set(exits.map((exit) => exit.id));
+							for (const row of store.itemSummaries(chatId)) {
+								if (row.kind !== "dynamicToolCall" || !row.itemId) continue;
+								const item = store.itemDetail(chatId, row.itemId);
+								if (
+									item?.kind !== "dynamicToolCall" ||
+									!item.background ||
+									item.background.exitCode !== undefined ||
+									!ids.has(item.background.id)
+								)
+									continue;
+								const [closed] = withBackgroundCommandExits(
+									[item],
+									exits.map((exit) => ({ ...exit, announced: false })),
+								);
+								if (closed) store.replaceItem(chatId, closed);
+							}
+						},
+						undefined,
+					),
 				chatState: (chatId) =>
 					safe(
 						"send-state",

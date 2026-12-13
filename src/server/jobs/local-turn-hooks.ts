@@ -64,6 +64,21 @@ export type LocalTurnHooks = {
 		readonly outgoing: OutgoingStore;
 		/** A chat's state, for the queue: whether a turn runs in it. */
 		readonly chatState: (chatId: string) => string | null;
+		/**
+		 * The background commands the chat's timeline records as running, its
+		 * folder and its model route (local-background-wake.ts); null when none.
+		 * Absent in an older app: no command of a chat here wakes it.
+		 */
+		readonly openBackground?: (chatId: string) => {
+			readonly ids: readonly string[];
+			readonly folder: string;
+			readonly modelId: string;
+		} | null;
+		/** Records exits on the chat's command cards (they no longer show as running). */
+		readonly closeBackground?: (
+			chatId: string,
+			exits: readonly import("#/domain/background-command").BackgroundCommandExit[],
+		) => void;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 		/**

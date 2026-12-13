@@ -26,6 +26,7 @@ import {
 	backgroundPollMs,
 	backgroundReadChatIds,
 	backgroundRunsFromReadModel,
+	backgroundRunsOfHeldChat,
 } from "#/domain/agent-panel";
 import {
 	type AgentProviderId,
@@ -2080,9 +2081,23 @@ export function WorkspaceHome({
 		() => void backgroundCommands.refetch({ cancelRefetch: false }),
 		{ enabled: Boolean(activeProjectId && backgroundChatIds.length) },
 	);
-	const backgroundRuns = backgroundRunsFromReadModel(
-		backgroundCommands.data ?? {},
+	// A chat this computer holds has no transcript on the server: its own
+	// commands are read from its items, by the server read's rule.
+	const backgroundHeldHere = Boolean(
+		activeSessionId &&
+			localEntries?.some(
+				(entry) => entry.id === activeSessionId && !entry.movedToCloud,
+			),
 	);
+	const backgroundRuns =
+		backgroundHeldHere && activeSessionId
+			? backgroundRunsOfHeldChat({
+					chatId: activeSessionId,
+					items: session.items,
+					server: backgroundCommands.data ?? {},
+					now: Date.now(),
+				})
+			: backgroundRunsFromReadModel(backgroundCommands.data ?? {});
 	// A helper's report or a background command's exit starts Main's next turn
 	// on the server; the open chat listens for it (progressStreamWanted), and
 	// for a stopped turn's settled transcript.

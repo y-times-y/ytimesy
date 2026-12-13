@@ -35,6 +35,12 @@ export type LocalQueueDeps = {
 	readonly idle: (chatId: string) => boolean;
 	/** A queued message that cannot start any more. */
 	readonly dropped: (entry: QueuedSend, reason: LocalSendDeclined) => void;
+	/**
+	 * Whether this send runs on this computer alone (local-send.ts,
+	 * runsLocalOnly): such a chat has no server queue, so a Claude Code message
+	 * behind its running turn waits here like any other. Absent: never.
+	 */
+	readonly runsAlone?: (request: LocalSendRequest) => boolean;
 	readonly now?: () => number;
 };
 
@@ -43,6 +49,14 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 	const now = deps.now ?? Date.now;
 	/** Chats whose started turn has not ended yet: nothing else starts there. */
 	const busy = new Set<string>();
+	/**
+	 * Chats a turn started here alone (no server record): what waits behind it
+	 * is theirs too, even before the store notes the chat as local-only (it
+	 * does at the turn's first receipt).
+	 */
+	const alone = new Set<string>();
+	const runsAlone = (request: LocalSendRequest) =>
+		alone.has(request.chatId) || deps.runsAlone?.(request) === true;
 	let pumping: Promise<void> | null = null;
 	let again = false;
 
@@ -150,13 +164,17 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			const waiting = store.queueList(request.chatId).length > 0;
 			if (waiting || busy.has(request.chatId)) {
 				// Behind others: the content rules still apply, the state ones are the queue's.
-				const reason = contentDecline(request);
+				const reason = contentDecline(request, {
+					claudeCode: runsAlone(request),
+				});
 				if (reason) return { started: false, reason };
 				return enqueue(request);
 			}
+			const startsAlone = runsAlone(request);
 			const result = await deps.start(request);
 			if (result.started) {
 				busy.add(request.chatId);
+				if (startsAlone) alone.add(request.chatId);
 				return result;
 			}
 			if (result.reason === "turn-running") return enqueue(request);
