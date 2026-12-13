@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+	AGENT_HOP_LIMIT,
+	agentReplyText,
+	agentRequestText,
+	exchangeOfTurn,
+} from "#/domain/agent-exchange";
 import { peerMessageText, startedByPeerMessage } from "#/domain/thread-peer";
-import { ALREADY_PEER_STARTED, threadPeerTools } from "./thread-peer-tools";
+import { threadPeerTools } from "./thread-peer-tools";
 
 const run = (tools: ReturnType<typeof threadPeerTools>, input: unknown) =>
 	(
@@ -9,23 +15,25 @@ const run = (tools: ReturnType<typeof threadPeerTools>, input: unknown) =>
 		}
 	).execute(input, { toolCallId: "c", messages: [] });
 
-function setup(started = false) {
+function setup(items: { kind: string; text?: string }[] = []) {
 	const send = vi.fn(async () => "Sent");
 	return {
 		send,
 		tools: threadPeerTools({
 			read: async () => "text",
 			send,
-			startedByPeer: () => started,
+			exchange: () => exchangeOfTurn(items),
 		}),
 	};
 }
 
 describe("message_thread (worker)", () => {
-	it("sends in queue mode by default", async () => {
+	it("sends in queue mode by default, opening an exchange at hop 1", async () => {
 		const { tools, send } = setup();
 		await run(tools, { id: "t2", text: "hi" });
-		expect(send).toHaveBeenCalledWith({ id: "t2", text: "hi", mode: "queue" });
+		expect(send).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "t2", text: "hi", mode: "queue", hop: 1 }),
+		);
 	});
 	it("stops after three sends in one turn", async () => {
 		const { tools, send } = setup();
@@ -33,12 +41,32 @@ describe("message_thread (worker)", () => {
 		expect(await run(tools, { id: "t2", text: "m4" })).toMatch(/at most 3/);
 		expect(send).toHaveBeenCalledTimes(3);
 	});
-	it("refuses when a peer message started the turn", async () => {
-		const { tools, send } = setup(true);
-		expect(await run(tools, { id: "t2", text: "back" })).toBe(
-			ALREADY_PEER_STARTED,
+	it("a turn another thread's request started may follow up, one hop further, in the same exchange", async () => {
+		const asked = agentRequestText(
+			{ kind: "thread", title: "Docs", id: "t1" },
+			"Did you change the schema?",
+			{ exchangeId: "x1", hop: 1 },
 		);
+		const { tools, send } = setup([{ kind: "userMessage", text: asked }]);
+		await run(tools, { id: "t1", text: "Which table?" });
+		expect(send).toHaveBeenCalledWith(
+			expect.objectContaining({ exchangeId: "x1", hop: 2 }),
+		);
+	});
+	it(`refuses past ${AGENT_HOP_LIMIT} hops in one exchange`, async () => {
+		const reply = agentReplyText(
+			{ kind: "thread", title: "Docs", id: "t1" },
+			{ exchangeId: "x1", hop: AGENT_HOP_LIMIT, request: "Q", reply: "A" },
+		);
+		const { tools, send } = setup([{ kind: "userMessage", text: reply }]);
+		expect(await run(tools, { id: "t1", text: "again" })).toMatch(/hops/);
 		expect(send).not.toHaveBeenCalled();
+	});
+	it("says the answer comes back to it", () => {
+		const { tools } = setup();
+		expect(
+			(tools.message_thread as unknown as { description: string }).description,
+		).toMatch(/reply comes back into this chat/);
 	});
 });
 

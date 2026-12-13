@@ -36,7 +36,18 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
-import { SIDEBAR_ROW, type SidebarRow } from "./web";
+import {
+	modelDrift,
+	notePlaceMismatch,
+	PLACE_STATE,
+	type PlaceState,
+	PROBLEM_TOAST,
+	placeAgrees,
+	SIDEBAR_ROW,
+	type SidebarRow,
+	settledModel,
+	TOAST_RECORDER,
+} from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -227,9 +238,14 @@ export async function pairBaseProfile(
 export type ModelRequest = {
 	/** The model the app asked for (the route's model id). */
 	model: string | null;
+	/** The reasoning the request asks for (its effort or thinking field, as JSON), or null. */
+	effort: string | null;
 	lastUser: string;
+	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
 	lastToolResult: string;
+	/** Tool calls since the newest user text: above 0, `lastToolResult` is this turn's own. */
+	toolsSince: number;
 };
 
 /**
@@ -252,17 +268,25 @@ export class ScriptedModel {
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;
+				let effort: string | null = null;
 				try {
-					model = (JSON.parse(body) as { model?: string }).model ?? null;
+					const parsed = JSON.parse(body) as Record<string, unknown>;
+					model = (parsed.model as string | undefined) ?? null;
+					// How hard the model is asked to think, in whichever field the request carries it.
+					const asked =
+						parsed.output_config ?? parsed.thinking ?? parsed.reasoning;
+					effort = asked === undefined ? null : JSON.stringify(asked);
 				} catch {
 					// not JSON
 				}
 				const facts = requestFacts(body);
 				const request: ModelRequest = {
 					model,
+					effort,
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
+					toolsSince: facts.toolsSince,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:
@@ -276,7 +300,7 @@ export class ScriptedModel {
 					if (info.text.includes(needle) && !info.sawToolResult)
 						return { text: echo, until: hold.promise };
 				return (
-					this.script?.({ ...request, toolsSince: facts.toolsSince }) ?? {
+					this.script?.(request) ?? {
 						text: echo,
 					}
 				);
@@ -325,12 +349,21 @@ export type DesktopOptions = {
 	repos?: string[];
 	/** More environment for the app (development hooks, dev-hooks.ts). */
 	env?: Record<string, string>;
+	/** Toasts this journey expects (a refusal it provokes): not counted as something gone wrong. */
+	expectedToasts?: readonly RegExp[];
 };
 export type Project = {
 	id: string;
 	name: string;
 	y2ChatId?: string;
 	folder?: string;
+	superAgents?: {
+		id: string;
+		name: string | null;
+		role: string | null;
+		rank: number;
+		askFirst: boolean;
+	}[];
 };
 export type SuperAgentRow = {
 	chatId: string | null;
@@ -351,7 +384,21 @@ export class Desktop {
 	private modelUrl = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
+	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
+	/**
+	 * Errors thrown while the page was still loading (before `ready()`): main
+	 * throws a React hydration error (#418) at the app's first load today,
+	 * which no journey here causes. Kept apart so `problems()` can assert that
+	 * nothing is thrown once the page is up.
+	 */
+	readonly loadErrors: string[] = [];
+	private loading = true;
+	/** Toasts of the pages before the last reload or restart. */
+	private readonly earlierToasts: { type: string; text: string }[] = [];
+	/** Each chat's composer model at every open (the invariant: one model per chat). */
+	readonly models = new Map<string, string[]>();
+	readonly placeMismatches: string[] = [];
 
 	private constructor(
 		readonly context: E2eContext,
@@ -427,24 +474,120 @@ export class Desktop {
 					: {}),
 			},
 		});
+		this.loading = true;
 		this.cdp = await attach(this.context, this.app);
-		this.cdp.on("Runtime.exceptionThrown", (p) =>
-			this.pageErrors.push(
-				String(
-					p.exceptionDetails?.exception?.description ??
-						p.exceptionDetails?.text ??
-						"",
-				).slice(0, 300),
-			),
-		);
+		this.cdp.on("Runtime.exceptionThrown", (p) => {
+			const error = String(
+				p.exceptionDetails?.exception?.description ??
+					p.exceptionDetails?.text ??
+					"",
+			).slice(0, 300);
+			if (this.loading && error.includes("Minified React error #418"))
+				this.loadErrors.push(error);
+			else this.pageErrors.push(error);
+		});
+		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
+		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: TOAST_RECORDER,
+		});
+		await this.cdp.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
+		this.loaded();
+	}
+
+	private loaded() {
+		this.loading = false;
+		if (this.loadErrors.length)
+			console.log(
+				`[e2e] ${this.name}: ${this.loadErrors.length} error(s) during page load set aside (hydration #418 is known on main): ${this.loadErrors.at(-1)}`,
+			);
+	}
+
+	/** Every toast the app's page showed so far (kept across reloads and restarts). */
+	async toasts() {
+		const now = this.cdp
+			? ((await this.c
+					.eval<{ type: string; text: string }[] | null>(
+						"window.__e2eToasts ?? []",
+						false,
+					)
+					.catch(() => [])) ?? [])
+			: [];
+		return [...this.earlierToasts, ...now];
+	}
+	private async keepToasts() {
+		const now = await this.toasts();
+		this.earlierToasts.splice(0, this.earlierToasts.length, ...now);
+	}
+
+	/**
+	 * The invariants every journey ends on (after its own checks): (b) each
+	 * chat's composer showed one model on every open, (c) no error toast, and
+	 * (d) no uncaught page error after load. (a), a chat's row mark against its
+	 * place toggle, is read at each open and fails here too.
+	 */
+	async checkInvariants() {
+		const expected = this.options.expectedToasts ?? [];
+		const toasts = (await this.toasts())
+			.filter(
+				(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
+			)
+			.map((toast) => toast.text)
+			.filter((text) => !expected.some((pattern) => pattern.test(text)));
+		const problems = {
+			toasts,
+			pageErrors: [...this.pageErrors],
+			models: modelDrift(this.models),
+			places: [...this.placeMismatches],
+		};
+		if (
+			problems.toasts.length ||
+			problems.pageErrors.length ||
+			problems.models.length ||
+			problems.places.length
+		)
+			throw new Error(
+				`Something went wrong in the app (shared invariants): ${JSON.stringify(problems)}`,
+			);
 	}
 
 	/** The page is loaded, its composer shows and the chat store is open. */
 	async ready() {
+		this.loading = true;
 		await must(this.c, COMPOSER, "the composer", 90_000);
 		await storeOpen(this.c);
+		await this.recordErrorToasts();
 		await delay(1500);
+		this.loading = false;
+	}
+
+	/** Every error toast the page shows from now on, even one that leaves again (window.__e2eErrorToasts). */
+	private async recordErrorToasts() {
+		await this.c.eval(
+			`(() => {
+				if (window.__e2eErrorToasts) return;
+				window.__e2eErrorToasts = [];
+				const seen = new WeakSet();
+				const look = () => {
+					for (const toast of document.querySelectorAll('[data-sonner-toast][data-type="error"]')) {
+						if (seen.has(toast)) continue;
+						seen.add(toast);
+						window.__e2eErrorToasts.push(toast.innerText.trim().slice(0, 200));
+					}
+				};
+				new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+				look();
+			})()`,
+			false,
+		);
+	}
+
+	/** The error toasts shown since the page loaded, and the page's uncaught errors. */
+	async problems() {
+		const toasts = await this.c
+			.eval<string[]>("window.__e2eErrorToasts ?? []", false)
+			.catch(() => [] as string[]);
+		return { toasts, pageErrors: [...this.pageErrors] };
 	}
 
 	/** A git repository in this journey's folder, as a person's project. */
@@ -553,6 +696,29 @@ export class Desktop {
 		await waitFor(this.c, COMPOSER, 20_000);
 		// The chat's view lands and its effects settle.
 		await delay(2000);
+		await this.noteChat(chatId);
+	}
+
+	/** What the shared invariants need of an opened chat: its composer model and where it runs, both ways. */
+	private async noteChat(chatId: string) {
+		const model = await settledModel(() => this.composerModel());
+		if (model)
+			this.models.set(chatId, [...(this.models.get(chatId) ?? []), model]);
+		const place = await this.placeOf(chatId);
+		if (!placeAgrees(place))
+			this.placeMismatches.push(notePlaceMismatch("app", chatId, place));
+	}
+
+	/** The open chat's row mark and place toggle, once they agree (about 5 s); the last read either way. */
+	async placeOf(chatId: string, ms = 5000): Promise<PlaceState> {
+		const end = Date.now() + ms;
+		for (;;) {
+			const place = await this.c
+				.eval<PlaceState>(PLACE_STATE(chatId), false)
+				.catch(() => ({ mark: null, toggle: null }));
+			if (placeAgrees(place) || Date.now() > end) return place;
+			await delay(300);
+		}
 	}
 
 	/** Opens the Super agent of a project from its sidebar row. */
@@ -560,16 +726,157 @@ export class Desktop {
 		await this.openSidebar();
 		const row = `document.querySelector('.sidebar-y2-row[data-project-id="${projectId}"] button.sidebar-chat')`;
 		await must(this.c, row, "the Super agent row", 20_000);
+		// Its own chat, not any chat: a thread open before has '/thread/' too.
+		const y2 = (await this.projects()).find(
+			(project) => project.id === projectId,
+		)?.y2ChatId;
+		const opened = y2
+			? `location.pathname.endsWith(${JSON.stringify(y2)})`
+			: `location.pathname.includes('/thread/')`;
+		// One click, as a person expects: a row that needs a second click is a bug.
+		const before = await this.superAgentRows();
+		await this.c.eval(`(${row})?.click()`, false);
+		if (!(await waitFor(this.c, opened, 10_000)))
+			throw new Error(
+				`One click on the Super agent row did not open it (from ${await this.path()}; rows before the click: ${JSON.stringify(before)}; Super agent ${y2 ?? "unknown"})`,
+			);
+		await waitFor(this.c, COMPOSER, 20_000);
+		await delay(1500);
+		return this.path();
+	}
+
+	// ---- Super agents ----
+
+	/** Types into a field of the page as a person does (focus, select what is there, type). */
+	private async typeInto(selector: string, text: string) {
+		const field = `document.querySelector(${JSON.stringify(selector)})`;
+		await must(this.c, field, selector, 10_000);
+		await this.c.eval(`(${field}).focus(); (${field}).select()`, false);
+		if (text) await this.c.send("Input.insertText", { text });
+		else
+			await press(this.c, {
+				key: "Backspace",
+				code: "Backspace",
+				vk: 8,
+			});
+		await delay(150);
+	}
+
+	/** The project's Super agents, as the app's store lists them. */
+	async superAgentsOf(projectId: string) {
+		return (await this.projects()).find((p) => p.id === projectId)?.superAgents;
+	}
+
+	/** The section's "+" for the open project: a new Super agent with this name and role. */
+	async addSuperAgent(projectId: string, name: string, role: string) {
+		await this.openSidebar();
+		const add = `document.querySelector('.super-agent-add[data-project-id="${projectId}"]')`;
+		await must(this.c, add, "the + of the Super agent section", 20_000);
+		await this.c.eval(`(${add}).click()`, false);
+		await this.typeInto(
+			'.super-agent-popover input[name="super-agent-name"]',
+			name,
+		);
+		await this.typeInto(
+			'.super-agent-popover input[name="super-agent-role"]',
+			role,
+		);
+		await this.c.eval(
+			`document.querySelector('.super-agent-popover button[type="submit"]').click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`document.querySelector('.sidebar-y2-row[data-agent-name=${JSON.stringify(name)}]')`,
+			`the Super agent row "${name}"`,
+			20_000,
+		);
+		// Its popover closes and gives focus back to the + before anything else is opened.
+		await must(
+			this.c,
+			`!document.querySelector('.super-agent-popover')`,
+			"the new Super agent's popover to close",
+			10_000,
+		);
+		await delay(500);
+		const agent = (await this.superAgentsOf(projectId))?.find(
+			(entry) => entry.name === name,
+		);
+		if (!agent) throw new Error(`The store has no Super agent "${name}"`);
+		return agent;
+	}
+
+	/** Opens a Super agent's settings from its row and saves a new name and role. */
+	async editSuperAgent(
+		label: string,
+		change: { name?: string; role?: string },
+	) {
+		await this.openSidebar();
+		const button = `document.querySelector('[aria-label=${JSON.stringify(`Settings of ${label}`)}]')`;
+		await must(this.c, button, `the settings of ${label}`, 20_000);
+		await this.c.eval(`(${button}).click()`, false);
+		if (change.name !== undefined)
+			await this.typeInto(
+				'.super-agent-popover input[name="super-agent-name"]',
+				change.name,
+			);
+		if (change.role !== undefined)
+			await this.typeInto(
+				'.super-agent-popover input[name="super-agent-role"]',
+				change.role,
+			);
+		await this.c.eval(
+			`document.querySelector('.super-agent-popover button[type="submit"]').click()`,
+			false,
+		);
+		await must(
+			this.c,
+			`!document.querySelector('.super-agent-popover')`,
+			"the settings to close",
+			15_000,
+		);
+	}
+
+	/** Turns a Super agent's "Ask me first" on or off from its settings. */
+	async setAskFirst(label: string, on: boolean) {
+		await this.openSidebar();
+		const button = `document.querySelector('[aria-label=${JSON.stringify(`Settings of ${label}`)}]')`;
+		await must(this.c, button, `the settings of ${label}`, 20_000);
+		await this.c.eval(`(${button}).click()`, false);
+		const toggle = `document.querySelector('.super-agent-popover [role="switch"]')`;
+		await must(this.c, toggle, "the Ask me first switch", 10_000);
+		if (
+			(await this.c.eval<string>(
+				`(${toggle}).getAttribute('aria-checked')`,
+				false,
+			)) !== String(on)
+		)
+			await this.c.eval(`(${toggle}).click()`, false);
+		await must(
+			this.c,
+			`(${toggle})?.getAttribute('aria-checked') === ${JSON.stringify(String(on))}`,
+			"the switch to move",
+			10_000,
+		);
+		await delay(500);
+		await pressEscape(this.c);
+		await delay(300);
+	}
+
+	/** Opens a Super agent's chat from its row (by its chat id). */
+	async openSuperAgentChat(chatId: string) {
+		await this.openSidebar();
+		const row = `document.querySelector('.sidebar-y2-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
+		await must(this.c, row, `the Super agent row ${chatId}`, 20_000);
 		await this.c.eval(`(${row}).click()`, false);
 		await must(
 			this.c,
-			`location.pathname.includes('/thread/')`,
-			"the Super agent to open",
+			`location.pathname.endsWith(${JSON.stringify(chatId)})`,
+			`the Super agent ${chatId} to open`,
 			20_000,
 		);
 		await waitFor(this.c, COMPOSER, 20_000);
 		await delay(1500);
-		return this.path();
 	}
 
 	// ---- projects and chats ----
@@ -758,7 +1065,7 @@ export class Desktop {
 			`${KEY_MODELS}.length`,
 			"the key's models in the picker",
 			// A slow runner lists the key's models after its first capability read.
-			30_000,
+			60_000,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
@@ -770,6 +1077,9 @@ export class Desktop {
 		);
 		if (!label)
 			throw new Error(`The model picker has no model ${index} for the key`);
+		// The person changed this chat's model: its earlier opens no longer count.
+		const open = (await this.path()).split("/thread/")[1];
+		if (open) this.models.delete(open);
 		await delay(300);
 		await pressEscape(this.c);
 		await delay(400);
@@ -906,13 +1216,17 @@ export class Desktop {
 	// ---- reload, restart, close ----
 
 	async reload() {
+		await this.keepToasts();
+		this.loading = true;
 		await this.c.send("Page.reload");
 		await delay(1500);
 		await this.ready();
+		this.loaded();
 	}
 
 	/** Quits the app, runs `change` on its profile (the chat store, say), and starts it again. */
 	async whileClosed(change: () => void | Promise<void>) {
+		await this.keepToasts();
 		this.cdp?.close();
 		this.cdp = undefined;
 		await this.app?.quit();
@@ -922,6 +1236,7 @@ export class Desktop {
 
 	/** Quits the app normally and starts it again on the same profile. */
 	async restart() {
+		await this.keepToasts();
 		this.cdp?.close();
 		this.cdp = undefined;
 		await this.app?.quit();
@@ -998,6 +1313,7 @@ export async function journey(
 	const app = await Desktop.open(context, name, options);
 	try {
 		await body(app);
+		await app.checkInvariants();
 	} catch (error) {
 		await app.keepEvidence("failed");
 		throw error;

@@ -217,6 +217,35 @@ describe("the computer's projects (the web lists them as the app does)", () => {
 		);
 	});
 
+	it("lists each project's Super agent on the first page, however many newer chats there are, and on no other page", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const ids = Array.from(
+			{ length: 5 },
+			(_, index) => `00000000-0000-4000-8000-00000000000${index}`,
+		);
+		for (const id of ids) chat(id, `chat ${id}`, "/Users/ada/code/app");
+		const handler = handlerWith();
+		const pages: ProjectsAnswer[] = [];
+		let cursor: string | undefined;
+		do {
+			const page = (await handler.list?.({
+				limit: 2,
+				...(cursor ? { cursor } : {}),
+			})) as ProjectsAnswer;
+			pages.push(page);
+			cursor = page.next;
+		} while (cursor && pages.length < 10);
+		// It was past the first page (its row is older than every chat), so the
+		// web showed the Super agent as "Loading..." for good.
+		expect(pages[0]?.rows.map((row) => row.id)).toContain(project.y2ChatId);
+		const rest = pages.slice(1).flatMap((page) => page.rows);
+		expect(rest.map((row) => row.id)).not.toContain(project.y2ChatId);
+		const threads = pages
+			.flatMap((page) => page.rows)
+			.filter((row) => row.role !== "y2");
+		expect(new Set(threads.map((row) => row.id))).toEqual(new Set(ids));
+	});
+
 	it("reads a Super agent that has not run yet as an empty chat of this computer", async () => {
 		const project = store.addLocalProject("/Users/ada/code/app");
 		const handler = handlerWith();

@@ -32,4 +32,11 @@ describe("the model each chat was last sent on or set to in this page", () => {
 		expect(chatModelChoice("a", "api")).toBe("m2");
 		expect(chatModelChoice(null, "api")).toBe("");
 	});
+
+	it("gives way to the chat's own model when the computer that holds the chat set it later (a send or a pick on another device)", () => {
+		noteChatModelChoice("a", "api", "m1", 1_000);
+		expect(chatModelChoice("a", "api", 900)).toBe("m1");
+		expect(chatModelChoice("a", "api", undefined)).toBe("m1");
+		expect(chatModelChoice("a", "api", 1_500)).toBe("");
+	});
 });

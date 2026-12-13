@@ -5,6 +5,7 @@
  * and folders come from the main process when it starts; the main process
  * restarts it when they change. It reports its state back.
  */
+
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import {
@@ -47,6 +48,8 @@ import {
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked, folderKey } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
+import { localAgentReply } from "./store-chats/agent-replies.ts";
+import { rememberView } from "./store-chats/chat-reads.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
@@ -57,6 +60,7 @@ import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
 import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
+import { storeY2Wakes } from "./store-chats/y2-wakes.ts";
 
 export type RunnerWorkerData = {
 	readonly edgeUrl: string;
@@ -431,6 +435,8 @@ const channel = workerChannelHandler({
 	folderOf: chatFolderOf,
 });
 
+/** Wakes a project's Super agent here when one of its threads settles (set once the runner exists). */
+let y2Wakes: ReturnType<typeof storeY2Wakes> | null = null;
 /** Starts what the sealed inbox holds (set once the runner exists; the hook below runs after it). */
 let drainInbox: () => void = () => undefined;
 /** The runner's own send and stop, for the web's computer ops (set once the runner exists). */
@@ -527,6 +533,15 @@ const runner = startDeviceRunner({
 														},
 														exists: (chatId) =>
 															local.store.chatInfo(chatId) !== null,
+														// As the window's own send keeps its model with the chat.
+														noteModel: (chatId, modelId) =>
+															void rememberView(local.store, {
+																chatId,
+																fields: {
+																	listedModelId: modelId,
+																	listedModelAt: Date.now(),
+																},
+															}),
 													}),
 												}
 											: {}),
@@ -555,13 +570,22 @@ const runner = startDeviceRunner({
 						: {}),
 				},
 			}),
-	onLocalProgress: (event) =>
+	onLocalProgress: (event) => {
 		parentPort?.postMessage({
 			type: "turn-progress",
 			// The store committed these items before this event (local-turn-session.ts):
 			// `rev` is the chat's revision then, so the page can order it against its reads.
 			event: localRevision(event),
-		} satisfies RunnerWorkerMessage),
+		} satisfies RunnerWorkerMessage);
+		// A thread of a project here settled: its Super agent here is woken (y2-wakes.ts).
+		if (event.settled && !event.refused)
+			y2Wakes?.settled({
+				chatId: event.sessionId,
+				turnId: event.turnId,
+				settled: event.settled,
+			});
+		if (event.settled) replyToAsker(event.sessionId);
+	},
 	onState: (state) =>
 		parentPort?.postMessage({
 			type: "state",
@@ -570,6 +594,44 @@ const runner = startDeviceRunner({
 });
 
 runnerRef = runner;
+
+// The computer's Super agent of each project here is woken when one of the
+// project's threads settles (local-only chats: the server's crew never hears of them).
+if (local && runner.startLocal && data.localStore?.localOnly) {
+	const startLocal = runner.startLocal;
+	y2Wakes = storeY2Wakes({
+		store: local.store,
+		submit: (request) => startLocal(request),
+	});
+}
+
+/**
+ * A Super agent's turn that another's request started has ended: its final
+ * reply goes back into the asker's chat, which wakes it (agent-replies.ts).
+ * Once per reply, however many settled events the turn sends.
+ */
+const repliesSent = new Set<string>();
+function replyToAsker(chatId: string) {
+	if (!local || !runner.startLocal) return;
+	let reply: ReturnType<typeof localAgentReply> = null;
+	try {
+		reply = localAgentReply(local.store, chatId);
+	} catch {
+		return;
+	}
+	if (!reply) return;
+	const key = `${reply.chatId}\u0000${reply.text}`;
+	if (repliesSent.has(key)) return;
+	repliesSent.add(key);
+	void runner
+		.startLocal({
+			chatId: reply.chatId,
+			text: reply.text,
+			modelId: reply.modelId,
+			clientTurnId: crypto.randomUUID(),
+		})
+		.catch(() => repliesSent.delete(key));
+}
 
 // A message another of the person's devices sent (stored in the inbox, sealed
 // under the store's key) becomes a started turn through the same queue and

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listProjects, saveFolderProject, saveProject } from "./projects";
@@ -19,6 +20,13 @@ beforeEach(async () => {
 	 full_name text, branch text, position integer);
 	 create table agent_session(id text primary key, user_id text, project_id uuid, chat_role text, archived_at timestamptz, created_at timestamptz default now(), execution_place text not null default 'cloud');
 	 create table user_y_setting(user_id text primary key, enabled boolean not null default true);`);
+	// Several Super agents (rank, name, role) on agent_session.
+	await db.exec(
+		readFileSync(
+			"supabase/migrations/20261212120000_several_super_agents.sql",
+			"utf8",
+		).replace(/set local [^;]+;/g, ""),
+	);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };
@@ -88,12 +96,9 @@ it("lists a Y project's Super agent chat id with the project, and none for other
 	const y = await saveProject("u", repo(2, "yproject") as never, "main");
 	await db.query("update project set y_enabled=false where id=$1", [plain.id]);
 	await db.query(
-		`insert into agent_session(id,user_id,project_id,chat_role) values
-		 ('super-1','u',$1,'y2'),('thread-1','u',$1,null),('old-super','u',$1,'y2'),('other-1','u',$2,'y2')`,
+		`insert into agent_session(id,user_id,project_id,chat_role,archived_at) values
+		 ('super-1','u',$1,'y2',null),('thread-1','u',$1,null,null),('old-super','u',$1,'y2',now()),('other-1','u',$2,'y2',null)`,
 		[y.id, plain.id],
-	);
-	await db.query(
-		"update agent_session set archived_at=now() where id='old-super'",
 	);
 	await db.query(
 		"insert into agent_session(id,user_id,project_id,chat_role,execution_place) values('mac-super','u',$1,'y2','device')",
@@ -109,6 +114,20 @@ it("lists a Y project's Super agent chat id with the project, and none for other
 		(await listProjects("u")).find((p) => p.fullName === "me/yproject")
 			?.ySquaredIds,
 	).toEqual(expect.arrayContaining(["super-1", "mac-super"]));
+	// Its cloud Super agents with their names and roles: the one unnamed primary.
+	expect(
+		(await listProjects("u")).find((p) => p.fullName === "me/yproject")
+			?.superAgents,
+	).toEqual([
+		{
+			id: "super-1",
+			projectId: y.id,
+			name: null,
+			role: null,
+			rank: 0,
+			askFirst: false,
+		},
+	]);
 	// A plain project has none, even if a stray y2 row exists for it.
 	expect(byName["me/plain"] ?? null).toBeNull();
 });

@@ -15,3 +15,19 @@ export function computerAttachmentRefusal(input: {
 }): string | null {
 	return !input.desktopApp && input.toLiveComputer ? TEXT_ONLY_LINE : null;
 }
+
+/**
+ * Why a message in a project that lives on a computer cannot start a chat
+ * there from this composer, in one line: its computer is closed to new chats
+ * from other devices (the person turns that on in the app there, not here),
+ * or off; else the computer is simply not the place chosen.
+ */
+export function folderProjectSendRefusal(
+	choice: { readonly note?: string } | undefined,
+): string {
+	if (choice?.note === "remote starts off")
+		return "New chats from other devices are off on this computer. Turn them on in the app's Settings.";
+	if (choice?.note === "offline")
+		return "This project's computer is off. Turn it on to start a chat there.";
+	return "This project is a folder on this computer. Choose this computer to chat.";
+}

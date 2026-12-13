@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { LocalChatListEntry } from "./local-chat-reads";
+import { chatRunsHere } from "./chat-place-toggle";
+import { type LocalChatListEntry, withLocalChats } from "./local-chat-reads";
 import {
 	folderDisplayName,
 	folderGroupProject,
@@ -150,5 +151,56 @@ describe("folder names and the history note", () => {
 			entry("a", "/work/app", { state: "interrupted" }),
 		]);
 		expect(stopped?.chat.turnStatus).toBe("completed");
+	});
+});
+
+describe("the row's mark and the composer's toggle", () => {
+	it("an imported session whose folder is a project of this computer (local-only mode): its project's row says computer, and so does its place, though the server answers Cloud", () => {
+		// The store lists it under the folder's project; it carries no localOnly flag.
+		const owner = entry(
+			"imported",
+			"/w/app",
+			imported(1, { projectId: "local-0123456789abcdef" }),
+		);
+		const [row] = withLocalChats([], [owner], "local-0123456789abcdef");
+		expect(row && "executionPlace" in row ? row.executionPlace : null).toBe(
+			"device",
+		);
+		expect(chatRunsHere({ place: "cloud" }, owner, "dev-a")).toEqual({
+			place: "device",
+			deviceId: "dev-a",
+			folder: "/w/app",
+			localOnly: true,
+		});
+	});
+
+	it("never disagree: every chat listed as a row on this computer has this computer as its place, whatever the server's default says", () => {
+		const entries = [
+			entry("imported", "/w/app", imported(1, { model: "claude-opus-5-5" })),
+			entry("made-here", "/w/app"),
+			entry("ran-local", "/w/app", { projectId: "p1", localOnly: true }),
+			entry("listed", "/w/app", { projectId: "p1" }),
+			entry("moved", "/w/app", { movedToCloud: true }),
+		];
+		const rows = localThreadRows(entries);
+		expect(rows.map((row) => row.chat.id)).toEqual(["imported", "made-here"]);
+		for (const row of rows) {
+			expect(row.chat.executionPlace).toBe("device");
+			const held = entries.find((e) => e.id === row.chat.id);
+			// Paired, or not (yet): the place is this computer either way.
+			for (const here of ["dev-a", null])
+				expect(chatRunsHere({ place: "cloud" }, held, here).place).toBe(
+					"device",
+				);
+		}
+		// Not a row: the server's row is the place.
+		for (const id of ["listed", "moved"])
+			expect(
+				chatRunsHere(
+					{ place: "cloud" },
+					entries.find((e) => e.id === id),
+					"dev-a",
+				).place,
+			).toBe("cloud");
 	});
 });

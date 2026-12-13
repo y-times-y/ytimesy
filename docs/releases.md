@@ -55,6 +55,10 @@ again.
 
 Make the `e2e` job a required status check on `main` too.
 
+Every night `.github/workflows/nightly-qa.yml` runs the whole suite on the
+latest main, then an agent that explores and opens draft PRs with failing
+journeys ([Nightly QA](nightly-qa.md)).
+
 ## Web app
 
 1. Merge the pull request. Wait for CI on main (the deploy waits too).
