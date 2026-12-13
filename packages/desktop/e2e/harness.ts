@@ -521,8 +521,7 @@ export class Desktop {
 	 * The invariants every journey ends on (after its own checks): (b) each
 	 * chat's composer showed one model on every open, (c) no error toast, and
 	 * (d) no uncaught page error after load. (a), a chat's row mark against its
-	 * place toggle, is checked at each open; a mismatch is a known bug logged
-	 * loudly until PLACE_BUG_BRANCH lands (web.ts).
+	 * place toggle, is read at each open and fails here too.
 	 */
 	async checkInvariants() {
 		const expected = this.options.expectedToasts ?? [];
@@ -536,11 +535,13 @@ export class Desktop {
 			toasts,
 			pageErrors: [...this.pageErrors],
 			models: modelDrift(this.models),
+			places: [...this.placeMismatches],
 		};
 		if (
 			problems.toasts.length ||
 			problems.pageErrors.length ||
-			problems.models.length
+			problems.models.length ||
+			problems.places.length
 		)
 			throw new Error(
 				`Something went wrong in the app (shared invariants): ${JSON.stringify(problems)}`,

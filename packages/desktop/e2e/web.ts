@@ -63,19 +63,14 @@ export type PlaceState = {
 export const placeAgrees = (place: PlaceState | null | undefined) =>
 	!place?.mark || !place.toggle || place.mark === place.toggle;
 
-/** The branch fixing the known place mismatch (an imported chat's toggle says Cloud while its row says computer). */
-export const PLACE_BUG_BRANCH = "place-toggle-truth";
-
-/** Logs a place mismatch loudly: a known bug until PLACE_BUG_BRANCH lands, so it does not fail the journey. */
+/** A place mismatch, logged and kept: every journey fails on one (checkInvariants, problems()). */
 export function notePlaceMismatch(
 	where: string,
 	chatId: string,
 	place: PlaceState,
 ) {
 	const line = `${where}: chat ${chatId} row mark ${place.mark} but place toggle ${place.toggle}`;
-	console.error(
-		`[e2e] KNOWN BUG (fix on branch ${PLACE_BUG_BRANCH}; not failing this journey): ${line}`,
-	);
+	console.error(`[e2e] place mismatch: ${line}`);
 	return line;
 }
 
@@ -105,6 +100,8 @@ export type PageProblems = {
 	readonly pageErrors: readonly string[];
 	/** Chats whose composer showed another model on a later open (nobody changed it). */
 	readonly models: readonly string[];
+	/** Chats whose row mark and place toggle said different places at an open. */
+	readonly places: readonly string[];
 };
 
 /** A chat's composer model, once it shows the same text twice in a row (or "" after `ms`). */
@@ -525,6 +522,7 @@ export class WebPage {
 			toasts,
 			pageErrors: [...this.pageErrors],
 			models: modelDrift(this.models),
+			places: [...this.placeMismatches],
 		};
 	}
 

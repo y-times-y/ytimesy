@@ -87,6 +87,7 @@ test("a store with imports, older meta and a chat moved back to the cloud: every
 					toasts: [],
 					pageErrors: [],
 					models: [],
+					places: [],
 				});
 			} catch (error) {
 				await web.keepEvidence("messy-store");
