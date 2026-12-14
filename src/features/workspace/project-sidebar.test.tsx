@@ -630,7 +630,9 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(y2.match(/data-role="y2"/g)).toHaveLength(1);
 			expect(y2).toContain('class="y2-mark"');
 			expect(y2).toContain('data-live="true"');
-			expect(y2).toContain('<span class="sidebar-chat-title" data-control="thread-title">Alpha</span>');
+			expect(y2).toContain(
+				'<span class="sidebar-chat-title" data-control="thread-title">Alpha</span>',
+			);
 			expect(y2).toContain("<span>1 working · 2 needs you</span>");
 			// The cloud Super agent has the thread rows' cloud icon.
 			expect(y2).toContain('data-meta="machine"');

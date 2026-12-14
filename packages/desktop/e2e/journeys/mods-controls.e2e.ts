@@ -59,11 +59,16 @@ test("every control has its stable name, and one style moves the model picker ne
 				false,
 			);
 			await waitUntil(
-				async () => Boolean((await layout(app)).picker && (await layout(app)).send),
+				async () =>
+					Boolean((await layout(app)).picker && (await layout(app)).send),
 				"the new chat's toolbar",
 			);
 			const before = await layout(app);
-			expect(before.picker && before.send && before.picker.right < before.send.left - 100).toBe(true);
+			expect(
+				before.picker &&
+					before.send &&
+					before.picker.right < before.send.left - 100,
+			).toBe(true);
 			await shot(app, "controls-01-before");
 
 			// One rule in a theme, live, through the same path any mod takes.
@@ -75,24 +80,26 @@ test("every control has its stable name, and one style moves the model picker ne
 						version: "1.0.0",
 						api: 1,
 						slots: [
-							{ type: "theme", id: "css", title: "Picker by Send", entry: "move.css" },
+							{
+								type: "theme",
+								id: "css",
+								title: "Picker by Send",
+								entry: "move.css",
+							},
 						],
 					}),
 					"move.css": MOVE_PICKER,
 				})})`,
 			);
-			await waitUntil(
-				async () => {
-					const after = await layout(app);
-					return Boolean(
-						after.picker &&
-							after.send &&
-							after.send.left - after.picker.right < 16 &&
-							after.send.left > after.picker.right,
-					);
-				},
-				"the picker right before Send",
-			);
+			await waitUntil(async () => {
+				const after = await layout(app);
+				return Boolean(
+					after.picker &&
+						after.send &&
+						after.send.left - after.picker.right < 16 &&
+						after.send.left > after.picker.right,
+				);
+			}, "the picker right before Send");
 			await shot(app, "controls-02-picker-next-to-send");
 			expect((await layout(app)).attach?.left).toBeLessThan(
 				(await layout(app)).picker?.left ?? 0,
