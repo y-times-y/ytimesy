@@ -11,8 +11,12 @@ import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
+import { planLimitOf } from "../../../../src/domain/route-unavailable.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
-import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
+import {
+	type ComputerLogins,
+	UNKNOWN_RESET_MS,
+} from "../../../../src/domain/y-squared-local.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
 	ReadApprovals,
@@ -206,6 +210,14 @@ const data = workerData as RunnerWorkerData;
 let keys = data.keys;
 let offer = data.capabilities;
 let loginStates = data.logins ?? {};
+/** Plans that hit their usage limit in a turn here, and when each resets (route-unavailable.ts). */
+const planLimits = new Map<"claude-code" | "codex", number>();
+const activeLimits = () => {
+	const now = Date.now();
+	for (const [provider, resetsAt] of planLimits)
+		if (resetsAt <= now) planLimits.delete(provider);
+	return Object.fromEntries(planLimits);
+};
 let folders = new Set(data.folders.map((folder) => path.resolve(folder)));
 let unguarded = new Set(
 	(data.unguardedFolders ?? []).map((folder) => path.resolve(folder)),
@@ -216,6 +228,14 @@ let failures = 0;
 // computer even when the chat only shows a short line.
 let reportedFailures = 0;
 setLocalFailureSink((error) => {
+	// A plan at its usage limit: the local Super agent lists its models as not
+	// usable, with the reset, until then.
+	const limit = planLimitOf(error);
+	if (limit)
+		planLimits.set(
+			limit.provider,
+			limit.resetsAt ?? Date.now() + UNKNOWN_RESET_MS,
+		);
 	reportedFailures++;
 	if (reportedFailures > 50) return;
 	parentPort?.postMessage({
@@ -347,7 +367,7 @@ function openLocalStore() {
 				// What this computer can run now: the local Super agent's models.
 				computer: () => ({
 					capabilities: offer ?? null,
-					logins: loginStates,
+					logins: { ...loginStates, limits: activeLimits() },
 				}),
 				onWriteFailure: (operation, errorClass) =>
 					parentPort?.postMessage({

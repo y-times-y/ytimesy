@@ -1694,7 +1694,7 @@ export function ySquaredTools(input: {
 			execute: async (args) => {
 				const crew = deps.crew(await wakeKey());
 				if (!crew?.schedule)
-					return "Schedules need the project's crew, which is not available here.";
+					return "Not scheduled: wake-ups are kept by the project's crew, and this Super agent has none (one on a computer cannot schedule wake-ups yet). Tell the person what to come back for instead.";
 				const now = deps.now();
 				const result = await crew.schedule(args, {
 					userId: input.userId,
