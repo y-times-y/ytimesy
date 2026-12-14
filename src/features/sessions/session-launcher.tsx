@@ -2684,6 +2684,7 @@ export function SessionLauncher({
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target for files; the paperclip does the same by keyboard. */}
 					<div
 						className="session-composer"
+						data-control="composer-box"
 						// Files dropped on the composer attach like the paperclip
 						// (helpers take text only).
 						onDragOver={(event) => {
@@ -2837,7 +2838,7 @@ export function SessionLauncher({
 								{attachmentError || sideUnavailable}
 							</p>
 						) : null}
-						<div className="session-toolbar">
+						<div className="session-toolbar" data-control="composer-toolbar">
 							<SessionControls
 								agentSessionId={session.agentSessionId}
 								contextIndicator={
@@ -2933,6 +2934,7 @@ export function SessionLauncher({
 									type="button"
 									className="session-send"
 									aria-label="Stop"
+									data-control="stop"
 									title={titleWithShortcut("Stop this run", stopShortcutHint)}
 									onClick={onStop}
 								>
@@ -2946,6 +2948,7 @@ export function SessionLauncher({
 									type="button"
 									className="session-send"
 									aria-label={`Send to ${selectedHelper.name}`}
+									data-control="send"
 									disabled={!draft.trim() || !selectedHelper.messageable}
 									title={
 										selectedHelper.messageable
@@ -2963,6 +2966,7 @@ export function SessionLauncher({
 									type="button"
 									className="session-send"
 									aria-label="Send"
+									data-control="send"
 									// Before hydration: ready once the composer has text (data-has-text, session-composer.css).
 									data-ready-with-text={
 										!hydrated && composerCanSend("text", false)

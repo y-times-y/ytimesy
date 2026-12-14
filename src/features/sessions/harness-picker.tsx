@@ -443,6 +443,7 @@ export function HarnessPicker({
 			<PopoverTrigger
 				id={MODEL_PICKER_ID}
 				className="composer-select harness-select"
+				data-control="model-picker"
 				aria-label="Model"
 				onPointerEnter={prefetchPlanUsage}
 				onFocus={prefetchPlanUsage}
