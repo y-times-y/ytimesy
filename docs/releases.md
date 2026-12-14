@@ -73,7 +73,7 @@ release zip itself, unsigned on a pull request):
   journeys on that copy.
 - Every desktop pull request (desktop.yml `packaged-journeys`): the core
   journeys (send, helpers and `run_code`, the local queue and stop, imports,
-  the Super agent) on the build's own release zip.
+  the Super agent, moving a chat both ways) on the build's own release zip.
 - Every release tag (desktop.yml `release-e2e-packaged`): every journey on the
   tag's release zip, before the draft.
 

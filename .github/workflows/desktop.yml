@@ -323,7 +323,8 @@ jobs:
 
   # A pull request that touches the desktop: the core journeys against the
   # packaged app its build just made (send, helpers and run_code, the local
-  # queue and stop, imports, the Super agent). The development app runs every
+  # queue and stop, imports, the Super agent, moving a chat both ways). The
+  # development app runs every
   # journey in e2e.yml.
   packaged-journeys:
     needs: build
@@ -333,7 +334,7 @@ jobs:
     with:
       app: packaged
       artifact: ytimesy-desktop-macOS
-      journeys: send-and-come-back subagents-here queue-and-stop-here import-and-continue journeys/super-agent.e2e
+      journeys: send-and-come-back subagents-here queue-and-stop-here import-and-continue journeys/super-agent.e2e move-chat
       shards: "[1, 2]"
 
   # A draft release for the tag: a person checks it, then publishes it.
