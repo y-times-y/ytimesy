@@ -7,6 +7,12 @@ name: Production deploy
 # answer, then tags deploy-YYYY-MM-DD-<build> and creates a GitHub release that
 # lists the pull requests since the previous deploy.
 #
+# Right after the new build answers, the after-deploy check drives the live site
+# as the test account (sign in, threads, a cloud chat, a reply, a model switch,
+# Stop, the Super agent, a reload). A path that fails twice rolls the deploy
+# back to the rollback point recorded before it, verifies the previous build
+# serves again, and opens an issue labelled deploy-check (docs/after-deploy-check.md).
+#
 # Setup once: docs/github-deploy.md (the "production" environment and its secrets).
 # "Preflight only" builds and checks everything and deploys nothing: use it to
 # test the secrets.
@@ -27,6 +33,7 @@ concurrency:
 permissions:
   contents: write
   checks: read
+  issues: write
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
@@ -57,7 +64,18 @@ jobs:
         run: |
           previous=$(git tag --list 'deploy-*' --sort=-creatordate | head -n 1)
           echo "tag=${previous:-$(git tag --list 'v*' --sort=-v:refname | head -n 1)}" >> "$GITHUB_OUTPUT"
+      # What serves now (Worker versions, the origin's release, each host's build):
+      # the after-deploy check rolls back to exactly this.
+      - name: Rollback point
+        if: ${{ !inputs.preflight_only }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+        run: node --import tsx scripts/after-deploy-check.ts capture --target production --out "$RUNNER_TEMP/rollback-point.json"
       - name: Deploy
+        id: deploy
         env:
           PRODUCTION_ENV_FILE: ${{ secrets.PRODUCTION_ENV_FILE }}
           SUPABASE_CA_CERT: ${{ secrets.SUPABASE_CA_CERT }}
@@ -80,6 +98,7 @@ jobs:
             node --import tsx scripts/deploy-production-from-secret.ts --confirm-production
           fi
       - name: Wait for the new build
+        id: wait
         if: ${{ !inputs.preflight_only }}
         run: |
           # The origin applies a release within a minute and rolls back by itself if it
@@ -94,6 +113,46 @@ jobs:
           done
           echo "::error::The new build ($want) is not serving after 5 minutes; the origin may have rolled back."
           exit 1
+      # The test account drives the live site; a path that fails twice rolls back.
+      # Without YTIMESY_TEST_SESSION_TOKEN it is skipped with a warning.
+      - name: After-deploy check
+        id: check
+        if: ${{ !inputs.preflight_only }}
+        timeout-minutes: 20
+        env:
+          YTIMESY_TEST_SESSION_TOKEN: ${{ secrets.YTIMESY_TEST_SESSION_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+        run: |
+          node --import tsx scripts/after-deploy-check.ts check --target production \
+            --point "$RUNNER_TEMP/rollback-point.json" \
+            --migrations-since "${{ steps.previous.outputs.tag }}" \
+            --artifacts after-deploy-artifacts \
+            --summary after-deploy-summary.md --result after-deploy-result.json
+      # The new build never answered (the origin rejected it, or a Worker did not
+      # take it): put back everything the deploy changed, as the check would.
+      - name: Roll back a deploy that never served
+        if: ${{ failure() && steps.wait.outcome == 'failure' }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: us-east-1
+        run: node --import tsx scripts/after-deploy-check.ts rollback --target production --point "$RUNNER_TEMP/rollback-point.json"
+      - name: Report the after-deploy check
+        if: ${{ always() && steps.check.outcome != 'skipped' && hashFiles('after-deploy-result.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --import tsx scripts/after-deploy-report.ts after-deploy-result.json after-deploy-summary.md
+      - name: Keep the check's screenshots
+        if: ${{ always() && hashFiles('after-deploy-artifacts/**') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-deploy-check
+          path: after-deploy-artifacts
+          retention-days: 14
       - name: Tag and release
         if: ${{ !inputs.preflight_only }}
         env:
