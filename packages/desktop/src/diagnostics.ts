@@ -27,6 +27,8 @@ export type DiagnosticsInput = {
 	/** Recent renderer exits: reason and exit code only. */
 	readonly crashes: readonly { reason: string; exitCode: number }[];
 	readonly keychain: boolean;
+	/** Customizations: how many apply now, and whether safe mode turned them off. */
+	readonly mods?: { readonly on: number; readonly safeMode: boolean };
 };
 
 export function diagnosticsReport(input: DiagnosticsInput) {
@@ -48,6 +50,9 @@ export function diagnosticsReport(input: DiagnosticsInput) {
 			locale: input.locale,
 			keychain: input.keychain,
 		},
+		mods: input.mods
+			? { on: input.mods.on, safeMode: input.mods.safeMode }
+			: null,
 		localChats: local
 			? {
 					paired: local.paired,

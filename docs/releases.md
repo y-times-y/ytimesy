@@ -12,7 +12,7 @@ rules; the workflows below call it first.
 | Tested | boot check and origin tests | unit tests, the user journeys (`e2e`), the app started from sources and again from the packed app | CLI tests, then the packed tarball installed and run |
 | Approval | `production` environment | you publish the draft release, then run Desktop > promote | `npm` environment |
 | Reaches users | servers swap one at a time | when promoted: installed apps update themselves | `npx ytimesy` at once |
-| Undo | the workflow puts the pointer back if the release is rejected; a bad one: deploy the previous commit | Desktop > promote with the previous version | never replaced: publish the next version, `npm deprecate` the bad one |
+| Undo | automatic: the after-deploy check rolls back a deploy that fails its live paths (docs/after-deploy-check.md); the workflow also puts the pointer back if the release is rejected | Desktop > promote with the previous version | never replaced: publish the next version, `npm deprecate` the bad one |
 
 ## Every pull request
 
@@ -66,8 +66,11 @@ journeys ([Nightly QA](nightly-qa.md)).
    deploy** instead when a Worker, its bindings or a setting changed
    (`docs/github-deploy.md`).
 3. Approve it. It stops before deploying if CI is not green on that commit.
-4. It finishes only after the new build answers. Open the site and try the
-   thing you changed.
+4. It finishes only after the new build answers and the after-deploy check
+   passes: the test account signs in, sends, switches model, stops a turn, asks
+   the Super agent and reloads on the live site. A path that fails twice rolls
+   the deploy back by itself and opens a `deploy-check` issue
+   (docs/after-deploy-check.md). Then try the thing you changed.
 
 `skip_ci` deploys without the CI check. It is for an emergency fix when CI is
 broken for an unrelated reason; say why in the pull request.

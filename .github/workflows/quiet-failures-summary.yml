@@ -1,0 +1,59 @@
+# The daily quiet-failure summary (docs/quiet-failures.md): the top quiet
+# failures of the last 24 hours by kind and build, posted to the open issue
+# labelled `quiet-failures` (made on the first run). Reads the app's summary
+# route with the summary token; nothing else, no database credentials.
+#
+# Setup (once): docs/quiet-failures.md, "Setup". Without the
+# QUIET_FAILURES_SUMMARY_TOKEN secret the job only warns.
+name: Quiet failures summary
+
+on:
+  schedule:
+    # 08:00 Pacific standard time (09:00 in summer).
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: quiet-failures-summary
+  cancel-in-progress: false
+
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Token present
+        id: token
+        env:
+          TOKEN: ${{ secrets.QUIET_FAILURES_SUMMARY_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::warning title=No quiet-failure summary::The QUIET_FAILURES_SUMMARY_TOKEN secret is not set. See docs/quiet-failures.md (Setup)."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.token.outputs.present == 'true'
+      - uses: pnpm/action-setup@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        if: steps.token.outputs.present == 'true'
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.token.outputs.present == 'true'
+      - name: Post the summary
+        if: steps.token.outputs.present == 'true'
+        env:
+          QUIET_FAILURES_SUMMARY_TOKEN: ${{ secrets.QUIET_FAILURES_SUMMARY_TOKEN }}
+          QUIET_FAILURES_URL: ${{ vars.QUIET_FAILURES_URL || 'https://ytimesy.com' }}
+          GH_TOKEN: ${{ github.token }}
+        run: node --import tsx scripts/quiet-failures-summary.ts

@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 import {
 	Cdp,
 	copyProfile,
@@ -47,6 +48,7 @@ import {
 	type SidebarRow,
 	settledModel,
 	TOAST_RECORDER,
+	TRANSCRIPT_USER_MESSAGES,
 } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
@@ -244,6 +246,8 @@ export type ModelRequest = {
 	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
 	lastToolResult: string;
+	/** The names of the tools the app offered the model in this request. */
+	tools: string[];
 	/** Tool calls since the newest user text: above 0, `lastToolResult` is this turn's own. */
 	toolsSince: number;
 };
@@ -275,6 +279,7 @@ export class ScriptedModel {
 				const body = info.body ?? "";
 				let model: string | null = null;
 				let effort: string | null = null;
+				let tools: string[] = [];
 				try {
 					const parsed = JSON.parse(body) as Record<string, unknown>;
 					model = (parsed.model as string | undefined) ?? null;
@@ -282,6 +287,9 @@ export class ScriptedModel {
 					const asked =
 						parsed.output_config ?? parsed.thinking ?? parsed.reasoning;
 					effort = asked === undefined ? null : JSON.stringify(asked);
+					tools = ((parsed.tools as { name?: string }[] | undefined) ?? []).map(
+						(tool) => tool.name ?? "",
+					);
 				} catch {
 					// not JSON
 				}
@@ -292,6 +300,7 @@ export class ScriptedModel {
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
+					tools,
 					toolsSince: facts.toolsSince,
 				};
 				this.requests.push(request);
@@ -363,7 +372,59 @@ export type DesktopOptions = {
 	repos?: string[];
 	/** Toasts this journey expects (a refusal it provokes): not counted as something gone wrong. */
 	expectedToasts?: readonly RegExp[];
+	/**
+	 * A stand-in for the person's Claude Code CLI (YTIMESY_CLAUDE_BIN): the
+	 * picker then offers Claude Code, and its turns ask the journey's scripted
+	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
+	 */
+	claudeCode?: boolean;
 };
+
+/** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
+export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+
+/** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
+function fakeClaudeCli(modelUrl: string) {
+	return `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
+const session = at('--resume') || require('node:crypto').randomUUID();
+let prompt = '';
+process.stdin.on('data', (chunk) => { prompt += chunk; });
+process.stdin.on('end', async () => {
+  const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
+  const ask = async (content) => {
+    let text = '';
+    try {
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages: [{ role: 'user', content }] }) });
+      for (const line of (await response.text()).split('\\n')) {
+        if (!line.startsWith('data: ')) continue;
+        const data = JSON.parse(line.slice(6));
+        if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
+      }
+    } catch (error) { text = 'fake claude: ' + String(error); }
+    return text;
+  };
+  const answer = (text) => {
+    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
+  };
+  out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+  answer(await ask(prompt));
+  // As the real CLI does with a task it left running in the background: the
+  // first result comes at once, the process stays, and when the task ends the
+  // agent answers again (a second result) before the CLI exits. The task's
+  // end is the scripted model's answer to "Background task finished: ...".
+  if (prompt.includes(${JSON.stringify(CLAUDE_BACKGROUND_TASK)})) {
+    out({ type: 'system', subtype: 'task_started', session_id: session, task_id: 'bg1' });
+    const done = await ask('Background task finished: ' + prompt);
+    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'bg1', status: 'completed' });
+    answer(done);
+  }
+});
+`;
+}
 export type Project = {
 	id: string;
 	name: string;
@@ -376,6 +437,18 @@ export type Project = {
 		rank: number;
 		askFirst: boolean;
 	}[];
+};
+/** One stored quiet failure, as the journeys read it from the stack's database. */
+export type QuietFailureRow = {
+	kind: string;
+	control: string;
+	field: string | null;
+	error_class: string | null;
+	build: string;
+	client: string;
+	client_version: string | null;
+	route_kind: string;
+	reporter: string;
 };
 export type SuperAgentRow = {
 	chatId: string | null;
@@ -394,6 +467,8 @@ export class Desktop {
 	private app?: Launched;
 	private cdp?: Cdp;
 	private modelUrl = "";
+	/** The fake Claude Code CLI, when the journey asked for one. */
+	private claudeBin = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
 	/** Uncaught page errors after the page loaded. */
@@ -457,6 +532,13 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.claudeCode) {
+			desktop.claudeBin = join(desktop.dir, "bin", "claude");
+			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
+			writeFileSync(desktop.claudeBin, fakeClaudeCli(desktop.modelUrl), {
+				mode: 0o755,
+			});
+		}
 		await desktop.launch();
 		return desktop;
 	}
@@ -473,6 +555,9 @@ export class Desktop {
 			modelUrl: this.modelUrl,
 			env: {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
+				// While this file exists the page's sends are not handed to the runner (holdSends).
+				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
+				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
@@ -945,7 +1030,7 @@ export class Desktop {
 	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
 	async startChat(
 		text: string,
-		options: { model?: number; folder?: string } = {},
+		options: { model?: number; folder?: string; source?: string } = {},
 	) {
 		await this.openSidebar();
 		const before = await this.path();
@@ -957,7 +1042,7 @@ export class Desktop {
 		await delay(600);
 		await this.onThisComputer();
 		await this.inFolder(options.folder ?? this.options.repos?.[0]);
-		const model = await this.pickModel(options.model ?? 0);
+		const model = await this.pickModel(options.model ?? 0, options.source);
 		await this.send(text);
 		await must(
 			this.c,
@@ -1060,7 +1145,7 @@ export class Desktop {
 		await delay(300);
 		return labels;
 	}
-	private async openModelPicker() {
+	private async openModelPicker(source = "anthropic") {
 		await must(
 			this.c,
 			`document.querySelector('#session-harness-select')`,
@@ -1073,17 +1158,17 @@ export class Desktop {
 		);
 		await must(
 			this.c,
-			`${KEY_MODELS}.length`,
-			"the key's models in the picker",
+			`${sourceModels(source)}.length`,
+			`the ${source} models in the picker`,
 			// A slow runner lists the key's models after its first capability read.
 			60_000,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
-	async pickModel(index: number) {
-		await this.openModelPicker();
+	async pickModel(index: number, source = "anthropic") {
+		await this.openModelPicker(source);
 		const label = await this.c.eval<string>(
-			`(() => { const o = ${KEY_MODELS}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+			`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
 			false,
 		);
 		if (!label)
@@ -1168,6 +1253,11 @@ export class Desktop {
 		);
 	}
 
+	/** The person's messages in the open chat, scrolled up until nothing more loads. */
+	userMessages() {
+		return this.c.eval<string[]>(TRANSCRIPT_USER_MESSAGES, true);
+	}
+
 	path() {
 		return this.c.eval<string>("location.pathname", false);
 	}
@@ -1222,6 +1312,169 @@ export class Desktop {
 		} catch {
 			return [];
 		}
+	}
+
+	// ---- quiet failures (docs/quiet-failures.md) ----
+
+	/** Turns on "Share usage and crash reports", as the Settings switch does (quiet failures follow it). */
+	async allowUsageReports() {
+		await this.c.eval(
+			`localStorage.setItem('ytimesy.replay-consent', 'allowed')`,
+			false,
+		);
+	}
+
+	private async quietRows<T>(sql: string, params: unknown[] = []) {
+		const client = new pg.Client({
+			connectionString: this.context.databaseUrl,
+		});
+		client.on("error", () => undefined);
+		await client.connect();
+		try {
+			return (await client.query(sql, params)).rows as T[];
+		} finally {
+			await client.end().catch(() => undefined);
+		}
+	}
+	/** The newest stored quiet failure's id: reports after it are this journey's. */
+	async quietFailureMark() {
+		const [row] = await this.quietRows<{ id: string | null }>(
+			"select max(id)::text as id from quiet_failure_event",
+		);
+		return Number(row?.id ?? 0);
+	}
+	/** The quiet failures the server stored after `mark`, every column. */
+	quietFailuresSince(mark: number) {
+		return this.quietRows<QuietFailureRow>(
+			`select kind, control, field, error_class, build, client, client_version, route_kind, reporter
+			   from quiet_failure_event where id > $1 order by id`,
+			[mark],
+		);
+	}
+	/** Waits until a quiet failure of this kind (and control or field) is stored after `mark`. */
+	async waitForQuietFailure(
+		mark: number,
+		match: { kind: string; control?: string; field?: string },
+		timeoutMs = 20_000,
+	) {
+		const end = Date.now() + timeoutMs;
+		for (;;) {
+			const rows = await this.quietFailuresSince(mark);
+			const found = rows.find(
+				(row) =>
+					row.kind === match.kind &&
+					(match.control === undefined || row.control === match.control) &&
+					(match.field === undefined || row.field === match.field),
+			);
+			if (found) return found;
+			if (Date.now() > end)
+				throw new Error(
+					`No quiet failure ${JSON.stringify(match)} was reported (stored: ${JSON.stringify(rows)})`,
+				);
+			await delay(500);
+		}
+	}
+
+	/**
+	 * Breaks a control on purpose: its clicks or keys (on elements matching
+	 * `selector`) are swallowed before the page's own handlers run, so using it
+	 * does nothing, as a broken handler would. Returns the repair.
+	 */
+	async breakControl(selector: string, events: string[]) {
+		const key = `__e2eBroken_${Math.random().toString(36).slice(2)}`;
+		await this.c.eval(
+			`(() => {
+				const swallow = (event) => {
+					if (event.target instanceof Element && event.target.closest(${JSON.stringify(selector)})) {
+						if (event.type === 'keydown' && event.key !== 'Enter') return;
+						event.stopImmediatePropagation();
+						event.preventDefault();
+					}
+				};
+				for (const type of ${JSON.stringify(events)}) document.addEventListener(type, swallow, true);
+				window[${JSON.stringify(key)}] = () => { for (const type of ${JSON.stringify(events)}) document.removeEventListener(type, swallow, true); };
+			})()`,
+			false,
+		);
+		return async () => {
+			await this.c.eval(`window[${JSON.stringify(key)}]?.()`, false);
+		};
+	}
+
+	/**
+	 * Holds every request of the page whose body carries `text` (it never
+	 * arrives, as on a link that died), letting all others through. Returns
+	 * the release, which lets the held ones go.
+	 */
+	async holdRequestsWith(text: string) {
+		const held: string[] = [];
+		let holding = true;
+		this.c.on(
+			"Fetch.requestPaused",
+			(paused: {
+				requestId: string;
+				request: { postData?: string; url: string };
+			}) => {
+				if (holding && (paused.request.postData ?? "").includes(text)) {
+					held.push(paused.requestId);
+					return;
+				}
+				void this.c
+					.send("Fetch.continueRequest", { requestId: paused.requestId })
+					.catch(() => undefined);
+			},
+		);
+		await this.c.send("Fetch.enable", {
+			patterns: [{ urlPattern: "*", requestStage: "Request" }],
+		});
+		return async () => {
+			holding = false;
+			for (const requestId of held.splice(0))
+				await this.c
+					.send("Fetch.failRequest", { requestId, errorReason: "Aborted" })
+					.catch(() => undefined);
+			await this.c.send("Fetch.disable").catch(() => undefined);
+		};
+	}
+
+	/**
+	 * Breaks the way a send travels: the app stops handing sends to its runner
+	 * (development hook), and the page's requests carrying `text` are held, so
+	 * neither the computer nor the server ever gets that message. Returns the repair.
+	 */
+	async holdSends(text: string) {
+		const file = join(this.dir, "hold-sends");
+		writeFileSync(file, "");
+		const release = await this.holdRequestsWith(text);
+		return async () => {
+			rmSync(file, { force: true });
+			await release();
+		};
+	}
+
+	/** Types a message into the composer and presses Enter once (no retry: the send may be broken on purpose). */
+	async typeAndEnter(text: string) {
+		await must(this.c, COMPOSER, "the composer", 15_000);
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await this.c.send("Input.insertText", { text });
+		await delay(250);
+		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+	}
+	/** Empties the composer. */
+	async clearComposer() {
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await press(this.c, { key: "Backspace", code: "Backspace", vk: 8 });
+		await delay(200);
+	}
+	/** Presses a key with Cmd (Ctrl off macOS) and Shift, as a person uses a shortcut. */
+	async pressModShift(key: string) {
+		const mod = process.platform === "darwin" ? 4 : 2;
+		await press(this.c, {
+			key,
+			code: `Key${key.toUpperCase()}`,
+			vk: key.toUpperCase().charCodeAt(0),
+			modifiers: mod | 8,
+		});
 	}
 
 	// ---- reload, restart, close ----
@@ -1309,7 +1562,11 @@ export class Desktop {
 }
 
 /** The model picker's choices of the fake key (a key's section, never a plan login's). */
-const KEY_MODELS = `[...document.querySelectorAll('[data-local-source="anthropic"] [data-model-option]')]`;
+const KEY_MODELS = sourceModels("anthropic");
+/** The picker's choices of one source on this computer ("anthropic" for the fake key, "claude-code" for the fake CLI). */
+function sourceModels(source: string) {
+	return `[...document.querySelectorAll('[data-local-source="${source}"] [data-model-option]')]`;
+}
 
 /**
  * Runs one journey on a fresh app and always closes it. On a failure the

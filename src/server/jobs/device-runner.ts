@@ -21,6 +21,7 @@ import {
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
+import { observeBackgroundCommands } from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
@@ -31,6 +32,7 @@ import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
 import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
 import type { MoveSummary } from "./device-move-to-cloud";
 import {
+	type DeviceExtraTool,
 	type DeviceModelLogins,
 	deviceSecretMemory,
 	deviceTurnPorts,
@@ -42,6 +44,7 @@ import {
 	localTurnCommit,
 	portCommitAuthor,
 } from "./device-workspace";
+import { createLocalBackgroundWake } from "./local-background-wake";
 import { createChangeNotice } from "./local-change-notice";
 import { noteLocalTurnFailure } from "./local-failure-sink";
 import { sweepHelperForks } from "./local-helper-forks";
@@ -55,12 +58,16 @@ import {
 	chatSettled,
 	type LocalSendRequest,
 	resumeOutbox,
+	runsLocalOnly,
 	startLocalSend,
 } from "./local-send";
 import { settleInterrupted } from "./local-settle";
 import type { LocalTurnHooks } from "./local-turn-hooks";
 import { createLocalTurnRegistry } from "./local-turn-registry";
-import { localWorkspaceMachines } from "./local-workspace-machines";
+import {
+	localWorkspaceId,
+	localWorkspaceMachines,
+} from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
@@ -104,6 +111,8 @@ export type DeviceRunnerOptions = {
 	 * app. Everything else keeps the guard; the edge's word counts for nothing.
 	 */
 	readonly allowDefaultPush?: (folder: string) => boolean;
+	/** Folders the app owns and edits live (deviceApiTurnWorkspace's worksInPlace). */
+	readonly worksInPlace?: (folder: string) => boolean;
 	readonly name?: string;
 	readonly platform?: string;
 	readonly version?: string;
@@ -132,6 +141,8 @@ export type DeviceRunnerOptions = {
 	readonly env?: NodeJS.ProcessEnv;
 	/** The app's memory folder (`<userData>/memory`): memory for chats on this computer lives there. */
 	readonly memoryDir?: string;
+	/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
+	readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
@@ -292,9 +303,11 @@ export async function runDeviceTurn(
 		| "allowed"
 		| "resolveFolder"
 		| "allowDefaultPush"
+		| "worksInPlace"
 		| "fetch"
 		| "env"
 		| "memoryDir"
+		| "extraTools"
 		| "capabilities"
 		| "machines"
 		| "browser"
@@ -362,6 +375,7 @@ async function runDeviceTurnOnSession(
 				...(options.allowDefaultPush
 					? { allowDefaultPush: options.allowDefaultPush }
 					: {}),
+				...(options.worksInPlace ? { worksInPlace: options.worksInPlace } : {}),
 				...(options.local?.chatBranch
 					? { chatBranch: options.local.chatBranch }
 					: {}),
@@ -380,6 +394,7 @@ async function runDeviceTurnOnSession(
 			...(options.fetch ? { fetch: options.fetch } : {}),
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
+			...(options.extraTools ? { extraTools: options.extraTools } : {}),
 		});
 		// A computer's Y² reads its threads from this computer's store (phase 3).
 		if (options.local?.threads && ports.ySquaredToolDeps)
@@ -850,6 +865,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							ended: (chatId, turnId, outcome) => {
 								liveSends.delete(turnId);
 								void localQueue?.turnEnded(chatId, outcome);
+								// Commands it left running wake the chat when they end.
+								if (!outcome?.stopped) backgroundWake?.watch(chatId);
 							},
 						},
 						request,
@@ -860,6 +877,19 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						})
 						.finally(() => ownTurns.startFinished(request.chatId));
 				},
+				// A chat that runs here alone has no server queue: its Claude Code
+				// messages wait here too (local-send.ts, runsLocalOnly).
+				runsAlone: (request) =>
+					runsLocalOnly(
+						{
+							store: ownSend.store,
+							lastRoute: ownSend.lastRoute,
+							...(ownSend.localOnly
+								? { localOnly: { mode: ownSend.localOnly.mode !== false } }
+								: {}),
+						},
+						request,
+					),
 				dropped: (entry, reason) =>
 					showRefusal({
 						chatId: entry.chatId,
@@ -873,6 +903,29 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					}),
 			})
 		: null;
+	// Background commands a turn here left running: their exit wakes the chat
+	// (the server's watcher holds no record of a chat on this computer).
+	const openBackground = ownSend?.openBackground;
+	const backgroundWake =
+		ownSend && localQueue && openBackground
+			? createLocalBackgroundWake({
+					open: openBackground,
+					idle: (chatId) => chatSettled(ownSend.chatState(chatId) ?? ""),
+					observe: ({ chatId, folder, ids }) =>
+						observeBackgroundCommands({
+							machines: localWorkspaceMachines({ env: options.env }),
+							vm: localWorkspaceId(folder),
+							cwd: folder,
+							sessionId: chatId,
+							ids,
+							claim: true,
+						}),
+					...(ownSend.closeBackground
+						? { close: ownSend.closeBackground }
+						: {}),
+					wake: (request) => localQueue.submit(request),
+				})
+			: null;
 	// Helpers of chats whose content stays on this computer (docs/local-helpers.md):
 	// a helper's turn runs here like a local-only turn of its own chat, and its
 	// report comes back to the lead as a message. Nothing about it reaches the server.
@@ -1004,6 +1057,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);
 			helperLink?.close();
+			backgroundWake?.stop();
 			await dispatcher.drain();
 			report();
 		},

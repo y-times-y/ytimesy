@@ -124,6 +124,7 @@ import {
 	CanvasOpenContext,
 } from "../canvas/canvas-open-context";
 import { HandoffCard } from "../local-import/handoff-card";
+import { ModMessageActions } from "../mods/mod-host";
 import { ActivityIcon } from "./activity-icon";
 import {
 	AgentMentionContext,
@@ -566,6 +567,7 @@ export function SessionTimeline({
 			content: (
 				<div
 					className="session-message"
+					data-slot="message"
 					data-role="user"
 					data-queued="true"
 					data-sender="true"
@@ -696,10 +698,9 @@ function timelineRows(
 	// Waiting messages are not part of the turn yet; they sit below its activity.
 	// ytimesy's own note waiting behind a turn (a Super agent's wake) is never
 	// shown as a message the person sent, whichever read brought it.
-	const queued = allItems.filter(
-		(item) =>
-			isQueuedUserMessage(item) && !isInternalChildTaskMessage(item.text ?? ""),
-	);
+	const queued = allItems
+		.filter(isQueuedUserMessage)
+		.filter((item) => !isInternalChildTaskMessage(item.text ?? ""));
 	const items = allItems.some(isQueuedUserMessage)
 		? allItems.filter((item) => !isQueuedUserMessage(item))
 		: allItems;
@@ -1059,7 +1060,12 @@ const QueuedMessage = memo(function QueuedMessage({
 	// The setup's request waiting its turn: one line, not its paragraph.
 	if (isSetupRequestMessage(item.text)) return <SetupRequestRow />;
 	return (
-		<div className="session-message" data-role="user" data-queued="true">
+		<div
+			className="session-message"
+			data-slot="message"
+			data-role="user"
+			data-queued="true"
+		>
 			<MessageAttachments attachments={item.attachments} />
 			{editing ? (
 				<textarea
@@ -1276,7 +1282,12 @@ function SessionItemView({
 			if (sender !== null) {
 				const message = steeringSender(item.text, sender);
 				return (
-					<div className="session-message" data-role="user" data-sender="true">
+					<div
+						className="session-message"
+						data-slot="message"
+						data-role="user"
+						data-sender="true"
+					>
 						<span className="session-message-sender">{message.from}</span>
 						{message.text.length > 600 ? (
 							<LazyDetails className="session-work child-task-instructions">
@@ -1325,7 +1336,12 @@ function SessionItemView({
 			const peer = parsePeerMessage(item.text);
 			if (peer)
 				return (
-					<div className="session-message" data-role="user" data-peer="true">
+					<div
+						className="session-message"
+						data-slot="message"
+						data-role="user"
+						data-peer="true"
+					>
 						<span className="session-message-sender">
 							From thread {peer.from}
 						</span>
@@ -1337,6 +1353,7 @@ function SessionItemView({
 			return (
 				<div
 					className="session-message"
+					data-slot="message"
 					data-role="user"
 					data-sending={item.sending ? "true" : undefined}
 				>
@@ -1932,6 +1949,7 @@ function AgentReply({
 	return (
 		<div
 			className="session-message"
+			data-slot="message"
 			data-role="assistant"
 			data-streaming={streaming ? "true" : undefined}
 		>
@@ -1954,7 +1972,9 @@ function AgentReply({
 					/>
 				),
 			)}
-			{streaming || !text.trim() ? null : <CopyReplyButton text={text} />}
+			{streaming || !text.trim() ? null : (
+				<CopyReplyButton text={text} messageId={id} />
+			)}
 		</div>
 	);
 }
@@ -1963,7 +1983,13 @@ function AgentReply({
 const COPIED_FOR_MS = 1500;
 
 /** Copies a finished reply's text (its Markdown) to the clipboard. */
-function CopyReplyButton({ text }: { text: string }) {
+function CopyReplyButton({
+	text,
+	messageId,
+}: {
+	text: string;
+	messageId?: string;
+}) {
 	const [copied, setCopied] = useState(false);
 	useEffect(() => {
 		if (!copied) return;
@@ -1990,6 +2016,7 @@ function CopyReplyButton({ text }: { text: string }) {
 					<Copy aria-hidden size={14} />
 				)}
 			</button>
+			<ModMessageActions text={text} messageId={messageId} />
 		</div>
 	);
 }

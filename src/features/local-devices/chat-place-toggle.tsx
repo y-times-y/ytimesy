@@ -102,6 +102,7 @@ export function ChatPlaceToggle({
 							aria-disabled={option.disabled ? true : undefined}
 							tabIndex={active || (!option.disabled && !moving) ? 0 : -1}
 							className="chat-place-option"
+							data-option={option.id}
 							data-active={active ? "true" : "false"}
 							data-disabled={option.disabled || moving ? "true" : undefined}
 							title={

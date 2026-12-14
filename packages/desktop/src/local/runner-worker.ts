@@ -67,6 +67,8 @@ export type RunnerWorkerData = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** Where memory for chats on this computer lives (`<userData>/memory`). */
 	readonly memoryDir?: string;
+	/** The app's own folders a chat works in place (its mods folder). */
+	readonly worksInPlace?: readonly string[];
 	readonly pollMs?: number;
 	/**
 	 * The standing connection to the edge's DeviceHub (the server's push,
@@ -137,6 +139,14 @@ export type RunnerWorkerMessage =
 	  }
 	/** A turn's items as they are made, for the app's own window (before the server has them). */
 	| { readonly type: "turn-progress"; readonly event: LocalProgressEvent }
+	/** A chat's agent called a plugin tool: the main process runs it in the plugin's own process. */
+	| {
+			readonly type: "plugin-call";
+			readonly id: number;
+			readonly name: string;
+			readonly input: unknown;
+			readonly cwd: string | null;
+	  }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
 	| {
 			readonly type: "save-login";
@@ -158,6 +168,18 @@ export type RunnerWorkerCommand =
 			readonly allow: boolean;
 	  }
 	| { readonly type: "read-access"; readonly remoteReads: boolean }
+	/** The allowed full-access plugins' tools, offered to this computer's chats (plugins/). */
+	| {
+			readonly type: "plugin-tools";
+			readonly tools: readonly PluginToolOffer[];
+	  }
+	| {
+			readonly type: "plugin-call-answer";
+			readonly id: number;
+			readonly ok: boolean;
+			readonly value?: string;
+			readonly error?: string;
+	  }
 	/** A page read of the local store, forwarded by the main process (chats-bridge.ts). */
 	| {
 			readonly type: "chats-request";
@@ -194,6 +216,36 @@ setLocalFailureSink((error) => {
 	} satisfies RunnerWorkerMessage);
 });
 let remoteReads = data.remoteReads !== false;
+
+/** A tool of an allowed full-access plugin, as the main process offers it. */
+export type PluginToolOffer = {
+	readonly name: string;
+	readonly description: string;
+	readonly inputSchema: Record<string, unknown>;
+};
+let pluginTools: readonly PluginToolOffer[] = [];
+let nextPluginCall = 1;
+const pluginCalls = new Map<
+	number,
+	{ resolve: (value: string) => void; reject: (error: Error) => void }
+>();
+/** Plugin tools for a turn: each call goes to the main process, which runs it in the plugin's process. */
+const extraTools = async () =>
+	pluginTools.map((offer) => ({
+		...offer,
+		call: (input: unknown, context: { readonly cwd: string | null }) =>
+			new Promise<string>((resolve, reject) => {
+				const id = nextPluginCall++;
+				pluginCalls.set(id, { resolve, reject });
+				parentPort?.postMessage({
+					type: "plugin-call",
+					id,
+					name: offer.name,
+					input,
+					cwd: context.cwd,
+				} satisfies RunnerWorkerMessage);
+			}),
+	}));
 
 /** The built-in browser lives in the main process; the agent's browser tools reach it by messages. */
 const browser = workerBrowserLink({
@@ -428,6 +480,11 @@ const runner = startDeviceRunner({
 				) ?? null)
 			: null,
 	allowDefaultPush: (folder) => unguarded.has(path.resolve(folder)),
+	extraTools,
+	worksInPlace: (folder) =>
+		(data.worksInPlace ?? []).some(
+			(owned) => path.resolve(owned) === path.resolve(folder),
+		),
 	capabilities: () => offer ?? { providers: [], folders: [] },
 	name: data.name,
 	platform: data.platform,
@@ -627,6 +684,14 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "move-confirm-answer")
 		moveWaiting.get(message.id)?.(message.allow === true);
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
+	if (message?.type === "plugin-tools") pluginTools = message.tools;
+	if (message?.type === "plugin-call-answer") {
+		const waiting = pluginCalls.get(message.id);
+		pluginCalls.delete(message.id);
+		if (message.ok) waiting?.resolve(message.value ?? "");
+		else
+			waiting?.reject(new Error(message.error ?? "The plugin did not answer."));
+	}
 	if (message?.type === "chats-request") {
 		const request = parseChatsRequest(message.request);
 		// A send starts the turn here at once; the answer is only "started".

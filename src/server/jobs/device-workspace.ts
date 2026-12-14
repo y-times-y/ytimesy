@@ -1269,6 +1269,12 @@ export function deviceApiTurnWorkspace(input: {
 	 * compromised edge must not be able to switch the guard off.
 	 */
 	readonly allowDefaultPush?: (folder: string) => boolean;
+	/**
+	 * Folders the app itself owns and edits live (its mods folder): a chat
+	 * there works in the folder in place, with no worktree, so what the agent
+	 * writes is what the app loads. The app keeps that folder's git history.
+	 */
+	readonly worksInPlace?: (folder: string) => boolean;
 	/** The bounded folder check before the turn (tests replace it). */
 	readonly folderAccess?: (folder: string) => Promise<FolderAccess>;
 	/** Whether the chat began as a coding agent's session (its first worktree carries the folder's uncommitted work). */
@@ -1303,6 +1309,8 @@ export function deviceApiTurnWorkspace(input: {
 				gitSetupNotice?: string;
 			};
 			if (directory) worktree = { directory };
+			else if (input.worksInPlace?.(folder))
+				worktree = { directory: path.resolve(folder), inPlace: true };
 			else if (placement.adoptBranch) {
 				// A chat that came from the cloud: its branch is fetched first.
 				worktree = await adoptCloudBranch(

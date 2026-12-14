@@ -833,3 +833,55 @@ describe("hiding an imported chat", () => {
 it("keeps its copy of the view field names equal to the page's", () => {
 	expect([...VIEW_FIELD_KEYS]).toEqual([...SESSION_VIEW_FIELD_KEYS]);
 });
+
+describe("isLocalOnly: the same rule as the place toggle (heldRunsHere)", () => {
+	const entry = (extra: Record<string, unknown>) => ({
+		available: true as const,
+		chats: [
+			{
+				id: CHAT,
+				title: "t",
+				state: "idle",
+				updatedAt: 1,
+				itemsRev: 1,
+				complete: true,
+				...extra,
+			},
+		],
+	});
+	// The owner's shape: a Claude Code session imported in bulk into a folder
+	// that is one of their projects on this computer (local-only mode): listed
+	// under that local project, with no localOnly flag.
+	it("is true for an imported session listed under a project of this computer", async () => {
+		const { source } = setup({
+			list: entry({ folder: "/code/app", projectId: "local-0123456789abcdef" }),
+		});
+		expect(await source.isLocalOnly(CHAT)).toBe(true);
+	});
+
+	it("is true for a chat under a folder with no project, and for one a local-only turn ran", async () => {
+		expect(
+			await setup({ list: entry({ folder: "/code/app" }) }).source.isLocalOnly(
+				CHAT,
+			),
+		).toBe(true);
+		expect(
+			await setup({
+				list: entry({ folder: "/code/app", projectId: "p1", localOnly: true }),
+			}).source.isLocalOnly(CHAT),
+		).toBe(true);
+	});
+
+	it("is false for a chat the server lists under its own project, and for one moved to the cloud", async () => {
+		expect(
+			await setup({
+				list: entry({ folder: "/code/app", projectId: "p1" }),
+			}).source.isLocalOnly(CHAT),
+		).toBe(false);
+		expect(
+			await setup({
+				list: entry({ folder: "/code/app", movedToCloud: true }),
+			}).source.isLocalOnly(CHAT),
+		).toBe(false);
+	});
+});
