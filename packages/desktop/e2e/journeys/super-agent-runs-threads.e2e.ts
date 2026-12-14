@@ -59,8 +59,7 @@ async function settles(
 	const end = Date.now() + ms;
 	let state = "";
 	while (Date.now() < end) {
-		state =
-			(await app.chats()).find((chat) => chat.id === chatId)?.state ?? "";
+		state = (await app.chats()).find((chat) => chat.id === chatId)?.state ?? "";
 		if (states.includes(state)) return state;
 		await delay(500);
 	}
@@ -86,22 +85,51 @@ async function claudeCodeOnly(app: Desktop) {
  * A project on this computer with a thread that failed on its last turn (the
  * scripted model refuses its first request), on the Claude Code login.
  */
-async function failedThread(app: Desktop) {
+async function failedThread(app: Desktop, source = "claude-code") {
 	const project = await app.addProjectFromFolder();
 	const thread = await app.startChat(FAILING, {
 		folder: "shop-app",
-		source: "claude-code",
+		source,
 	});
 	const state = await settles(app, thread.chatId, ["failed", "idle"]);
 	expect(state, "the thread failed on its last turn").toBe("failed");
 	return { project, threadId: thread.chatId };
 }
 
-/** The person asks the project's Super agent (on Claude Code) for something; its script answers. */
-async function askSuperAgent(app: Desktop, projectId: string, text: string) {
+/** The person asks the project's Super agent (on Claude Code, or the given login) for something; its script answers. */
+async function askSuperAgent(
+	app: Desktop,
+	projectId: string,
+	text: string,
+	source = "claude-code",
+) {
 	await app.openSuperAgent(projectId);
-	await app.pickModel(0, "claude-code");
+	await app.pickModel(0, source);
 	await app.send(text);
+}
+
+/** Only the Codex CLI login: the profile's key goes, and the app takes the CLI's login into use by itself. */
+async function codexCliOnly(app: Desktop) {
+	await app.c.eval(
+		"window.ytimesyDesktop.local.setModelKey('anthropic', null)",
+	);
+	const end = Date.now() + 60_000;
+	let providers: string[] = [];
+	while (Date.now() < end) {
+		providers =
+			(
+				await app.c
+					.eval<{ providers?: string[] }>(
+						"window.ytimesyDesktop.local.status()",
+					)
+					.catch(() => ({ providers: [] }))
+			).providers ?? [];
+		if (providers.includes("codex") && !providers.includes("anthropic")) return;
+		await delay(500);
+	}
+	throw new Error(
+		`The Codex CLI login was not taken into use: ${JSON.stringify(providers)}`,
+	);
 }
 
 /**
@@ -231,34 +259,64 @@ test("Claude Code on the Mac is signed out and there is no other login: the Supe
 			retryScript(app, "pending", ask);
 			const { project, threadId } = await failedThread(app);
 			retryScript(app, threadId, ask);
-			// Claude Code signs out (its CLI says so at the next check).
+			// The Super agent's first tool call waits a few seconds; meanwhile
+			// Claude Code signs out (its CLI says so at the app's next check), so
+			// its tools run on a computer that has no usable login left.
+			const scripted = app.model.script;
+			app.model.script = (request) => {
+				const decision = scripted?.(request);
+				return request.lastUser.includes(ask) &&
+					request.toolsSince === 0 &&
+					decision &&
+					"tool" in decision
+					? { ...decision, delayMs: 8000 }
+					: decision;
+			};
+			await askSuperAgent(app, project.id, ask);
+			await requestWhere(app, "of the Super agent's turn", (r) =>
+				r.lastUser.includes(ask),
+			);
 			writeFileSync(join(app.home, CLAUDE_SIGNED_OUT_FILE), "");
 			await app.c.eval("window.ytimesyDesktop.local.checkClaudeCode()");
-			await delay(2000);
-			await app.openSuperAgent(project.id);
-			await app.send(ask);
+			const { models, retry } = await toolResults(app, ask);
+			// The real reason, never a generic "no model" or "cannot be run here".
 			const reason = /Claude Code on this computer is signed out/;
-			// Wherever it surfaces (the Super agent's tools, or its own turn
-			// refused before a tool runs), the person is told the real reason.
-			const end = Date.now() + 90_000;
-			let seen = "";
-			while (Date.now() < end) {
-				const tools = app.model.requests
-					.filter((r) => r.lastUser.includes(ask) && r.toolsSince > 0)
-					.map((r) => r.lastToolResult);
-				const page = await app.c.eval<string>("document.body.innerText", false);
-				seen = [...tools, page].join("\n");
-				if (reason.test(seen) || /signed out/i.test(page)) break;
-				await delay(1000);
+			expect(models).toMatch(reason);
+			expect(retry).toMatch(reason);
+			for (const said of [models, retry]) {
+				expect(said).not.toMatch(/No model is connected/);
+				expect(said).not.toMatch(/cannot be run here/);
 			}
-			expect(seen).toMatch(/signed out/i);
-			expect(seen).not.toMatch(/No model is connected/);
-			expect(seen).not.toMatch(/cannot be run here/);
-			const toolsSaid = app.model.requests
-				.filter((r) => r.lastUser.includes(ask) && r.toolsSince > 0)
-				.map((r) => r.lastToolResult)
-				.join("\n");
-			if (toolsSaid) expect(toolsSaid).toMatch(reason);
+			// Nothing was sent: the thread stays failed.
+			expect(
+				(await app.chats()).find((chat) => chat.id === threadId)?.state,
+			).toBe("failed");
 		},
-		{ repos: ["shop-app"], claudeCode: true, expectedToasts: [/signed out/i] },
+		{ repos: ["shop-app"], claudeCode: true },
+	));
+
+test("the Mac has only a Codex CLI login: the Super agent lists the ChatGPT plan's models, retries the failed thread, and the thread runs", () =>
+	journey(
+		context,
+		"super-agent-retries-on-codex-cli",
+		async (app) => {
+			await codexCliOnly(app);
+			const ask = "Retry the failed thread";
+			retryScript(app, "pending", ask);
+			const { project, threadId } = await failedThread(app, "codex");
+			retryScript(app, threadId, ask);
+			await askSuperAgent(app, project.id, ask, "codex");
+			const { models, retry } = await toolResults(app, ask);
+			expect(models).not.toMatch(/No model is connected/);
+			expect(models).toContain("local/codex/");
+			expect(models).toContain("ChatGPT plan (Codex) on this computer");
+			expect(retry).not.toMatch(/cannot be run here/);
+			expect(retry).toContain(`Retrying "${FAILING}"`);
+			await requestWhere(app, "of the retried thread's turn", (r) =>
+				r.lastUser.includes(RETRY_TEXT),
+			);
+			expect(await settles(app, threadId, ["idle"])).toBe("idle");
+			await noProblems(app);
+		},
+		{ repos: ["shop-app"], codexCli: true },
 	));

@@ -224,6 +224,48 @@ export function localModelBaseUrl(env: Env) {
 	) as Partial<Record<LocalProvider, string>>;
 }
 
+/** Where ChatGPT's Codex backend is (a ChatGPT plan login's model requests and catalog). */
+const CODEX_BACKEND = "https://chatgpt.com/backend-api";
+
+/**
+ * The ChatGPT plan's Codex backend at another base URL on this computer (the
+ * end-to-end harness's scripted backend). The plan's login goes to it, so
+ * anything that is not this computer is ignored, and an installed build never
+ * reads it.
+ */
+export function devCodexBackend(input: {
+	packaged: boolean;
+	env: Env;
+}): string | undefined {
+	if (input.packaged) return undefined;
+	const value = input.env.YTIMESY_DEV_CODEX_BACKEND?.trim();
+	if (!value) return undefined;
+	try {
+		const url = new URL(value);
+		if (
+			(url.protocol !== "http:" && url.protocol !== "https:") ||
+			!LOOPBACK_HOSTS.has(url.hostname)
+		)
+			return undefined;
+		return url.toString().replace(/\/$/, "");
+	} catch {
+		return undefined;
+	}
+}
+
+/** A fetch that sends what is for ChatGPT's Codex backend to `base` instead; everything else as is. */
+export function codexBackendFetch(
+	base: string,
+	inner: typeof fetch = fetch,
+): typeof fetch {
+	return (target, init) => {
+		const url = String(target instanceof Request ? target.url : target);
+		return url.startsWith(CODEX_BACKEND)
+			? inner(`${base}${url.slice(CODEX_BACKEND.length)}`, init)
+			: inner(target, init);
+	};
+}
+
 /**
  * A development run (mock keychain: keys are not OS-protected anyway) saves the
  * local store's recovery key itself, to a 0600 file in the store's directory,

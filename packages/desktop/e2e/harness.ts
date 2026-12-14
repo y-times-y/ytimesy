@@ -295,15 +295,16 @@ export class ScriptedModel {
 				} catch {
 					// not JSON
 				}
+				// A Codex (Responses API) request comes with its facts read already.
 				const facts = requestFacts(body);
 				const request: ModelRequest = {
 					model,
 					effort,
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
-					lastToolResult: facts.lastToolResult,
+					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
-					toolsSince: facts.toolsSince,
+					toolsSince: info.toolsSince ?? facts.toolsSince,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:
@@ -329,6 +330,10 @@ export class ScriptedModel {
 			},
 		});
 		return this.server.url;
+	}
+	/** Where the scripted ChatGPT Codex backend answers (a Codex CLI login's turns). */
+	get codexBackend() {
+		return this.server?.codexBackend ?? "";
 	}
 	/** Every turn whose message holds `needle` keeps running until the returned function is called. */
 	hold(needle: string) {
@@ -380,6 +385,12 @@ export type DesktopOptions = {
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
 	 */
 	claudeCode?: boolean;
+	/**
+	 * A Codex CLI login on this computer (~/.codex/auth.json, a ChatGPT plan
+	 * sign-in): the app takes it into use by itself (auto-logins.ts), and the
+	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
+	 */
+	codexCli?: boolean;
 };
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
@@ -589,6 +600,35 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.codexCli) {
+			const token = (exp: number) => {
+				const part = (value: object) =>
+					Buffer.from(JSON.stringify(value)).toString("base64url");
+				return `${part({ alg: "none" })}.${part({
+					exp: Math.floor(exp / 1000),
+					"https://api.openai.com/auth": {
+						chatgpt_account_id: "acct-e2e",
+						chatgpt_plan_type: "plus",
+					},
+				})}.sig`;
+			};
+			const access = token(Date.now() + 30 * 86_400_000);
+			mkdirSync(join(desktop.home, ".codex"), { recursive: true });
+			writeFileSync(
+				join(desktop.home, ".codex", "auth.json"),
+				JSON.stringify({
+					auth_mode: "chatgpt",
+					OPENAI_API_KEY: null,
+					tokens: {
+						id_token: access,
+						access_token: access,
+						refresh_token: "e2e-refresh",
+						account_id: "acct-e2e",
+					},
+					last_refresh: new Date().toISOString(),
+				}),
+			);
+		}
 		if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
@@ -615,6 +655,9 @@ export class Desktop {
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
 				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
+				...(this.options.codexCli
+					? { YTIMESY_DEV_CODEX_BACKEND: this.model.codexBackend }
+					: {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
