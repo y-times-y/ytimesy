@@ -27,6 +27,7 @@ describe("the example mods", () => {
 			"composer.action",
 			"composer.command",
 			"message.action",
+			"page",
 			"panel.tab",
 			"reply.block",
 			"sidebar.section",

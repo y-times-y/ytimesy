@@ -301,6 +301,11 @@ import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
 import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
+import {
+	ModFullPage,
+	modFullPage,
+	useOpenModPage,
+} from "../mods/mod-full-page";
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
 import { requestJson, retryTransientRead } from "../projects/api";
@@ -999,15 +1004,27 @@ export function WorkspaceHome({
 	const closeFullPages = () => {
 		setMemoryPageOpen(false);
 		setWorkPage(null);
+		modFullPage.close();
 	};
+	/** A mod's full page (mod-full-page.tsx), in place of the chat like Memory. */
+	const modPageKey = useOpenModPage();
 	/** The Memory page's view: Blocks first, then this browser's last choice. */
 	const [memoryView, setMemoryView] = useState<MemoryView>(DEFAULT_MEMORY_VIEW);
 	/** Opens the Memory page in its saved view, in one update: no snap. */
 	const openMemoryPage = () => {
 		setMemoryView(readSavedMemoryView());
 		setWorkPage(null);
+		modFullPage.close();
 		setMemoryPageOpen(true);
 	};
+	// A mod's page opened from the sidebar takes the place of the others.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only a newly opened page closes the compact sidebar.
+	useEffect(() => {
+		if (!modPageKey) return;
+		setMemoryPageOpen(false);
+		setWorkPage(null);
+		if (compact) setProjectsOpen(false);
+	}, [modPageKey]);
 	const startSession = useServerFn(startProjectAgentSession);
 	const prewarmSession = useServerFn(prewarmProjectAgentSession);
 	/** Chats whose machine copy was already asked for in this page. */
@@ -2642,7 +2659,8 @@ export function WorkspaceHome({
 	// composer, or a view that is not this chat's). Reported once per chat
 	// (kind and last action only), and the chat is read again once.
 	// A full page (Memory, Issues, Pull requests) stands in the chat's place: nothing to check.
-	const blankChatId = memoryPageOpen || workPage ? undefined : activeSessionId;
+	const blankChatId =
+		memoryPageOpen || workPage || modPageKey ? undefined : activeSessionId;
 	const blankLook = useRef({ chatId: blankChatId, viewIsChats: true });
 	blankLook.current = {
 		chatId: blankChatId,
@@ -4876,7 +4894,7 @@ export function WorkspaceHome({
 			repo: detail.repo,
 			number: detail.number,
 			repository: connected,
-			chatShowing: !workPage && !memoryPageOpen,
+			chatShowing: !workPage && !memoryPageOpen && !modPageKey,
 			activeChatId: activeSessionId,
 			chatPullRequest: sessionPullRequest,
 			ownerChat: owner ? { id: owner.id, title: owner.title } : undefined,
@@ -5285,6 +5303,7 @@ export function WorkspaceHome({
 								openChat(chatId);
 							}}
 							onOpenWorkItems={(kind) => {
+								modFullPage.close();
 								setMemoryPageOpen(false);
 								setWorkFocus(null);
 								setWorkPage(kind);
@@ -5362,12 +5381,16 @@ export function WorkspaceHome({
 								className="workspace-main"
 								data-memory-page={memoryPageOpen ? "true" : undefined}
 								data-work-page={workPage ? "true" : undefined}
+								data-mod-page={modPageKey ? "true" : undefined}
 								inert={layoutCompact && shownProjectsOpen}
 								data-can-expand-inspector={
 									inspectorOpen && !layoutCompact && !inspectorCompact
 								}
 							>
-								{refreshingChat && !memoryPageOpen && !workPage ? (
+								{refreshingChat &&
+								!memoryPageOpen &&
+								!workPage &&
+								!modPageKey ? (
 									<span className="chat-updating" role="status">
 										Updating…
 									</span>
@@ -5413,6 +5436,7 @@ export function WorkspaceHome({
 								>
 									<PanelRight size={16} />
 								</button>
+								{modPageKey ? <ModFullPage /> : null}
 								{memoryPageOpen ? (
 									<Suspense fallback={null}>
 										<MemoryPage

@@ -112,6 +112,7 @@ import {
 	useFirstPaint,
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
+import { ModPageNavItems } from "../mods/mod-full-page";
 import { ModSidebarSections } from "../mods/mod-host";
 import { requestJson } from "../projects/api";
 import {
@@ -1737,6 +1738,7 @@ export function ProjectSidebar({
 								<BookMarked size={16} strokeWidth={1.5} />
 								Memory
 							</button>
+							<ModPageNavItems />
 						</nav>
 					) : null}
 					{/* With chats from coding-agent sessions the Super agent and Threads

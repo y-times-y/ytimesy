@@ -110,5 +110,8 @@ describe("the published surfaces", () => {
 			"charts:chart",
 			"checklist:checklist",
 		]);
+		expect(surfaceSlotsStore.get().pages.map((p) => p.key)).toEqual([
+			"notebook:notebook",
+		]);
 	});
 });

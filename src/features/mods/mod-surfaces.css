@@ -18,3 +18,24 @@
 	font-size: 12px;
 	color: var(--app-text-muted, #939393);
 }
+
+/* A mod's full page (mod-full-page.tsx) replaces the chat, like Memory. */
+.workspace-main[data-mod-page="true"] > :not(.mod-full-page) {
+	/* biome-ignore lint/complexity/noImportantStyles: the chat panes' group sets display inline (react-resizable-panels) */
+	display: none !important;
+}
+.mod-full-page {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	width: 100%;
+}
+.mod-full-page-frame {
+	flex: 1;
+	width: 100%;
+	min-height: 0;
+	border: 0;
+	background: transparent;
+	color-scheme: dark;
+}

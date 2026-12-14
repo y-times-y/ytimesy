@@ -1,6 +1,7 @@
 import type { ExampleMod } from "./examples";
 import chartHtml from "./examples/charts/chart.html?raw";
 import checklistHtml from "./examples/checklist/checklist.html?raw";
+import notebookHtml from "./examples/notebook/page.html?raw";
 
 /**
  * Example mods for the API 2 surfaces (mod-surface-slots.ts), one or more
@@ -62,4 +63,33 @@ const checklist: ExampleMod = {
 	},
 };
 
-export const SURFACE_EXAMPLE_MODS: readonly ExampleMod[] = [charts, checklist];
+const notebook: ExampleMod = {
+	id: "notebook",
+	name: "Notebook",
+	line: "A notes page in the sidebar; open to-dos show as its count.",
+	files: {
+		"mod.json": manifest({
+			id: "notebook",
+			name: "Notebook",
+			description:
+				"Notes beside your chats, with open to-dos counted in the sidebar.",
+			capabilities: ["storage"],
+			slots: [
+				{
+					type: "page",
+					id: "notebook",
+					title: "Notebook",
+					entry: "page.html",
+					icon: "notebook",
+				},
+			],
+		}),
+		"page.html": notebookHtml,
+	},
+};
+
+export const SURFACE_EXAMPLE_MODS: readonly ExampleMod[] = [
+	charts,
+	checklist,
+	notebook,
+];
