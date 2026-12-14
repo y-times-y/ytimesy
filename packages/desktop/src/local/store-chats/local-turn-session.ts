@@ -69,6 +69,8 @@ export type LocalHooksOptions = {
 	readonly computer?: ComputerOffer;
 	/** A turn finished well on this route here (route-state-check.ts). */
 	readonly onRouteRan?: (routeId: string) => void;
+	/** The person took this route's login off after it ran (`at`): its absence is on purpose. */
+	readonly routeForgotten?: (routeId: string, at: number) => boolean;
 	/** A local Super agent's model list disagrees with a route that just ran here. */
 	readonly onStateMismatch?: (routes: readonly string[]) => void;
 };
@@ -223,7 +225,12 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 					...(queueSubmit ? { submit: queueSubmit } : {}),
 					ownModel: (id) =>
 						localRouteOf(routes.get(id) ?? store.chatInfo(id)?.meta?.route),
-					ran: () => ranRoutes,
+					ran: () =>
+						new Map(
+							[...ranRoutes].filter(
+								([route, at]) => !options.routeForgotten?.(route, at),
+							),
+						),
 					...(options.onStateMismatch
 						? { onMismatch: options.onStateMismatch }
 						: {}),

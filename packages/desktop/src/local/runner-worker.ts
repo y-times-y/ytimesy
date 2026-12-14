@@ -220,6 +220,8 @@ const data = workerData as RunnerWorkerData;
 let keys = data.keys;
 let offer = data.capabilities;
 let loginStates = data.logins ?? {};
+/** When the person took a provider's key or login off (its routes are gone on purpose). */
+const keyRemovedAt = new Map<string, number>();
 /** Plans that hit their usage limit in a turn here, and when each resets (route-unavailable.ts). */
 const planLimits = new Map<"claude-code" | "codex", number>();
 const activeLimits = () => {
@@ -383,6 +385,10 @@ function openLocalStore() {
 					capabilities: offer ?? null,
 					logins: { ...loginStates, limits: activeLimits() },
 				}),
+				routeForgotten: (routeId, at) => {
+					const provider = routeId.split("/")[1] ?? "";
+					return (keyRemovedAt.get(provider) ?? 0) >= at;
+				},
 				onRouteRan: (routeId) =>
 					parentPort?.postMessage({
 						type: "route-ran",
@@ -870,6 +876,8 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		} satisfies RunnerWorkerMessage);
 	}
 	if (message?.type === "update") {
+		for (const provider of Object.keys(keys))
+			if (!(provider in message.keys)) keyRemovedAt.set(provider, Date.now());
 		keys = message.keys;
 		offer = message.capabilities ?? offer;
 		loginStates = message.logins ?? loginStates;
