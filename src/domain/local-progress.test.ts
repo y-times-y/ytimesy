@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mergeLocalTurnItems, parseLocalTurnProgress } from "./local-progress";
+import {
+	mergeLocalTurnItems,
+	parseLocalTurnProgress,
+	viewSettledByLocalTurn,
+} from "./local-progress";
 import type { SessionItem } from "./session-item";
 
 const user = { kind: "userMessage", id: "u1", text: "hi" } as SessionItem;
@@ -122,6 +126,85 @@ describe("a local turn's items shown before the server has them", () => {
 				items: [],
 				refused: { code: 1 },
 			}),
+		).toBeNull();
+	});
+});
+
+describe("the open chat when its turn on this computer settles", () => {
+	const reply = agent("done");
+	const next = { kind: "userMessage", id: "u2", text: "next" } as SessionItem;
+	const running = { turnStatus: "running" as const, items: [earlier, user] };
+
+	it("leaves running at once, with the turn's settled items", () => {
+		expect(
+			viewSettledByLocalTurn(running, {
+				sessionId: "s",
+				turnId: "t",
+				items: [user, reply],
+				settled: "completed",
+			}),
+		).toEqual({ turnStatus: "completed", items: [earlier, user, reply] });
+	});
+
+	it("a stopped turn ends as completed and a failed one as failed", () => {
+		const event = { sessionId: "s", turnId: "t", items: [user] };
+		expect(
+			viewSettledByLocalTurn(running, { ...event, settled: "cancelled" })
+				?.turnStatus,
+		).toBe("completed");
+		expect(
+			viewSettledByLocalTurn(running, { ...event, settled: "failed" })
+				?.turnStatus,
+		).toBe("failed");
+	});
+
+	it("never settles a newer turn: the event's turn must be the open chat's last", () => {
+		expect(
+			viewSettledByLocalTurn(
+				{ turnStatus: "running", items: [earlier, user, reply, next] },
+				{
+					sessionId: "s",
+					turnId: "t",
+					items: [user, reply],
+					settled: "completed",
+				},
+			),
+		).toBeNull();
+	});
+
+	it("a message shown waiting behind the turn stays after it", () => {
+		const waiting = { ...next, queued: true } as SessionItem;
+		expect(
+			viewSettledByLocalTurn(
+				{ turnStatus: "running", items: [earlier, user, waiting] },
+				{
+					sessionId: "s",
+					turnId: "t",
+					items: [user, reply],
+					settled: "completed",
+				},
+			),
+		).toEqual({
+			turnStatus: "completed",
+			items: [earlier, user, reply, waiting],
+		});
+	});
+
+	it("changes nothing for a view that is not running, an event still running, or a turn not shown", () => {
+		const done = {
+			sessionId: "s",
+			turnId: "t",
+			items: [user, reply],
+			settled: "completed" as const,
+		};
+		expect(
+			viewSettledByLocalTurn({ turnStatus: "completed", items: [user] }, done),
+		).toBeNull();
+		expect(
+			viewSettledByLocalTurn(running, { ...done, settled: undefined }),
+		).toBeNull();
+		expect(
+			viewSettledByLocalTurn({ turnStatus: "running", items: [earlier] }, done),
 		).toBeNull();
 	});
 });
