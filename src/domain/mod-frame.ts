@@ -48,6 +48,16 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		if (event.source !== parent) return;
 		const message = event.data;
 		if (!message || message.ytimesyMod !== 1) return;
+		if (message.type === "theme") {
+			const tokens = message.tokens || {};
+			for (const name of Object.keys(tokens))
+				if (/^--app-[a-z-]+$/.test(name) && typeof tokens[name] === "string")
+					document.documentElement.style.setProperty(name, tokens[name]);
+			for (const handler of handlers.theme || []) {
+				try { handler(Object.assign({}, tokens)); } catch (error) { crash(error); }
+			}
+			return;
+		}
 		if (message.type === "event") {
 			for (const handler of handlers[message.name] || []) {
 				try {
@@ -87,8 +97,12 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 	});
 })();</script>`;
 
-/** The app's look, so a mod's page matches without loading anything. */
-const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;font:13px/1.45 ui-sans-serif,-apple-system,"Inter",sans-serif;color:var(--app-text);background:transparent}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
+/**
+ * The app's look, so a mod's page matches without loading anything. The app
+ * then sends its live theme tokens (a user style's colours and fonts), which
+ * replace these defaults; `ytimesy.on("theme", tokens => ...)` hears them too.
+ */
+const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;--app-font:ui-sans-serif,-apple-system,"Inter",sans-serif;--app-font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;font:13px/1.45 var(--app-font);color:var(--app-text);background:transparent}code,pre,kbd{font-family:var(--app-font-mono)}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
 
 const HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOD_CSP}">${MOD_SDK_SCRIPT}${MOD_BASE_STYLE}`;
 const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;

@@ -23,7 +23,12 @@ function manifest(extra: Record<string, unknown>): WebModManifest {
 function setup(extra: Record<string, unknown> = {}) {
 	let clock = 1000;
 	const services: ModServices = {
-		readChat: vi.fn(() => ({ chatId: "c1", title: "Chat", messages: [] })),
+		readChat: vi.fn(() => ({
+			chatId: "c1",
+			title: "Chat",
+			messages: [],
+			tools: [],
+		})),
 		insert: vi.fn(() => true),
 		send: vi.fn(async () => true),
 		allowHost: vi.fn(async () => true),
@@ -74,7 +79,7 @@ describe("the mod runtime", () => {
 			{
 				ytimesyMod: 1,
 				id: 7,
-				result: { chatId: "c1", title: "Chat", messages: [] },
+				result: { chatId: "c1", title: "Chat", messages: [], tools: [] },
 			},
 		]);
 	});
@@ -228,5 +233,46 @@ describe("the mod runtime", () => {
 		expect(deaf.replies()).toEqual([]);
 		deaf.runtime.emit("command", { name: "x" }, "demo");
 		expect(deaf.replies()).toHaveLength(1);
+	});
+
+	it("a mod's pages hear the turn events it lists; commands and actions stay with its logic file", () => {
+		const { runtime } = setup({ events: ["turn.started"] });
+		const page = { postMessage: vi.fn() };
+		runtime.register(page, {
+			folder: "demo",
+			manifest: manifest({ events: ["turn.started"] }),
+			kind: "page",
+		});
+		runtime.emit("turn.started", { chatId: "c" });
+		runtime.emit("turn.finished", { chatId: "c" });
+		runtime.emit("action", { slot: "s" }, "demo");
+		expect(page.postMessage.mock.calls.map(([message]) => message)).toEqual([
+			{
+				ytimesyMod: 1,
+				type: "event",
+				name: "turn.started",
+				data: { chatId: "c" },
+			},
+		]);
+	});
+
+	it("sends the app's theme tokens to every frame, and to a frame as soon as it loads", async () => {
+		const { runtime, frame } = setup();
+		runtime.setTheme({ "--app-accent": "#ff00aa", "not-a-token": "x" });
+		expect(frame.postMessage).toHaveBeenLastCalledWith(
+			{ ytimesyMod: 1, type: "theme", tokens: { "--app-accent": "#ff00aa" } },
+			"*",
+		);
+		const late = { postMessage: vi.fn() };
+		runtime.register(late, {
+			folder: "late",
+			manifest: manifest({}),
+			kind: "page",
+		});
+		await runtime.handleMessage(late, { ytimesyMod: 1, type: "ready" });
+		expect(late.postMessage).toHaveBeenCalledWith(
+			{ ytimesyMod: 1, type: "theme", tokens: { "--app-accent": "#ff00aa" } },
+			"*",
+		);
 	});
 });

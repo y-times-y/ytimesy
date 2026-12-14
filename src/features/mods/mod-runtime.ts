@@ -31,7 +31,40 @@ export type ChatView = {
 		/** On the person's messages: what the turn it began used. */
 		readonly usage?: TurnUsage;
 	}[];
+	/**
+	 * The agent's tool calls, oldest first: which turn (the index of the
+	 * person's message that began it), the tool, its state and what it
+	 * touched. Never a tool's output.
+	 */
+	readonly tools: readonly ModToolCall[];
 };
+
+export type ModToolCall = {
+	readonly turn: number;
+	readonly name: string;
+	readonly status: string;
+	/** The file, command or query it worked on (shortened). */
+	readonly target?: string;
+	readonly additions?: number;
+	readonly deletions?: number;
+};
+
+/** The app's theme tokens a frame may use, by name (`--app-accent`), as CSS values. */
+export type ModThemeTokens = Readonly<Record<string, string>>;
+const THEME_TOKEN = /^--app-[a-z-]+$/;
+const MAX_TOKEN_VALUE = 300;
+
+function cleanTokens(tokens: ModThemeTokens): ModThemeTokens {
+	const clean: Record<string, string> = {};
+	for (const [name, value] of Object.entries(tokens))
+		if (
+			THEME_TOKEN.test(name) &&
+			typeof value === "string" &&
+			value.length <= MAX_TOKEN_VALUE
+		)
+			clean[name] = value;
+	return clean;
+}
 
 /** What the page lets mods reach; each is called only after the manifest check passed. */
 export type ModServices = {
@@ -88,6 +121,11 @@ export function createModRuntime(
 	 * reload, so it never says "ready" again and must not time out.
 	 */
 	const readyAt = new WeakMap<Target, number>();
+	let theme: ModThemeTokens | null = null;
+	const sendTheme = (target: Target) => {
+		if (theme)
+			target.postMessage({ ytimesyMod: 1, type: "theme", tokens: theme }, "*");
+	};
 
 	const reply = (
 		target: Target,
@@ -178,6 +216,7 @@ export function createModRuntime(
 				if (frame.loadedAt === null) {
 					frame.loadedAt = now();
 					readyAt.set(source as Target, frame.loadedAt);
+					sendTheme(source as Target);
 					frame.onReady?.();
 					services.loaded(frame.folder);
 				}
@@ -216,9 +255,15 @@ export function createModRuntime(
 					crashed(frame, "did not finish loading");
 				}
 		},
+		/** The app's look changed (or is first known): every frame restyles to match. */
+		setTheme(tokens: ModThemeTokens) {
+			theme = cleanTokens(tokens);
+			for (const target of frames.keys()) sendTheme(target);
+		},
 		/**
-		 * An event to the mods' logic frames: turn events go to mods that list
-		 * them; a slot's own event (a command, an action) only to its mod.
+		 * An event to the mods' frames: turn events go to the logic file and the
+		 * pages of mods that list them; a slot's own event (a command, an
+		 * action) only to its mod's logic file.
 		 */
 		emit(
 			name: ModEvent | "command" | "action",
@@ -226,7 +271,7 @@ export function createModRuntime(
 			folder?: string,
 		) {
 			for (const [target, frame] of frames) {
-				if (frame.kind !== "logic") continue;
+				if (frame.kind !== "logic" && folder) continue;
 				if (
 					folder
 						? frame.folder !== folder

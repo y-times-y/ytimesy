@@ -27,6 +27,18 @@ describe("the plugin section", () => {
 describe("the Customize guide", () => {
 	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
 
+	it("teaches the background slot, button icons, the agent-turn hook, theme tokens in frames and tool calls in chat.read", () => {
+		for (const words of [
+			'data-agent-turn="running"',
+			"drawn behind the whole app",
+			'"icon"',
+			"sparkles",
+			'ytimesy.on("theme"',
+			"tools: [{ turn, name, status",
+			"reach `main` and the mod's pages",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
 	it("is AGENTS.md plus a built-in skill the agent finds like any repository skill", () => {
 		expect(agents?.path).toBe("AGENTS.md");
 		expect(skill?.path).toBe(".agents/skills/customize-ytimesy/SKILL.md");

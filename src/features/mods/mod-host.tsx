@@ -1,4 +1,26 @@
-import { Blocks } from "lucide-react";
+import {
+	Activity,
+	Blocks,
+	Bug,
+	Camera,
+	ChartColumn,
+	ClipboardList,
+	FileText,
+	Gauge,
+	GitPullRequest,
+	ListChecks,
+	type LucideIcon,
+	MessageSquare,
+	Music,
+	Palette,
+	Rocket,
+	Sparkles,
+	SquareTerminal,
+	Star,
+	Timer,
+	WandSparkles,
+	Zap,
+} from "lucide-react";
 import {
 	Component,
 	type ComponentType,
@@ -16,6 +38,7 @@ import {
 	modLogicDocument,
 	modPageDocument,
 } from "#/domain/mod-frame";
+import type { ModIcon } from "#/domain/mod-manifest";
 import {
 	type LoadedMod,
 	loadMod,
@@ -25,6 +48,7 @@ import {
 } from "#/domain/mod-registry";
 import {
 	type CustomizationsView,
+	customizationsStore,
 	safeModeOf,
 	useCustomizations,
 } from "./customizations-store";
@@ -36,6 +60,7 @@ import {
 	useModStatus,
 } from "./mod-page";
 import { createModRuntime, type ModServices } from "./mod-runtime";
+import { USER_STYLES_GLOBAL } from "./user-styles";
 
 /**
  * Mods on the page: their frames, their slots, and the services their calls
@@ -194,6 +219,73 @@ function guarded<P extends object>(Slot: ComponentType<P>) {
 
 export const modRuntime = createModRuntime(services);
 
+/** The app's own drawing of each icon a mod's button may name. */
+const MOD_ICON_SHAPES: Record<ModIcon, LucideIcon> = {
+	blocks: Blocks,
+	sparkles: Sparkles,
+	wand: WandSparkles,
+	"list-checks": ListChecks,
+	"file-text": FileText,
+	clipboard: ClipboardList,
+	timer: Timer,
+	gauge: Gauge,
+	activity: Activity,
+	chart: ChartColumn,
+	bug: Bug,
+	"git-pull-request": GitPullRequest,
+	rocket: Rocket,
+	camera: Camera,
+	music: Music,
+	palette: Palette,
+	star: Star,
+	zap: Zap,
+	message: MessageSquare,
+	terminal: SquareTerminal,
+};
+function ModIconShape(props: { icon?: ModIcon; size: number }) {
+	const Shape = MOD_ICON_SHAPES[props.icon ?? "blocks"] ?? Blocks;
+	return <Shape size={props.size} strokeWidth={1.5} />;
+}
+
+const MAX_THEME_TOKENS = 40;
+/**
+ * The theme as it stands on the page (built-in values, then whatever user
+ * styles and themes set), as the `--app-*` tokens a mod's frame uses.
+ */
+function pageThemeTokens(): Record<string, string> {
+	const root = document.documentElement;
+	const css = getComputedStyle(root);
+	const read = (name: string) => css.getPropertyValue(name).trim();
+	const tokens: Record<string, string> = {
+		"--app-bg": read("--app-bg") || css.backgroundColor,
+		"--app-text": read("--app-text") || css.color,
+		"--app-text-muted": read("--text-muted"),
+		"--app-accent": read("--accent-blue"),
+		"--app-surface": read("--surface"),
+		"--app-border": read("--border"),
+		"--app-font": read("--app-font") || css.fontFamily,
+		"--app-font-mono": read("--font-mono"),
+	};
+	// A style's own extra tokens (`--app-glow`) reach the frames as well:
+	// their names come from the user styles' sheet, their values from the page.
+	const sheet = (
+		window as unknown as Record<string, CSSStyleSheet | undefined>
+	)[USER_STYLES_GLOBAL];
+	let text = "";
+	try {
+		for (const rule of sheet?.cssRules ?? []) text += rule.cssText;
+	} catch {
+		// no sheet yet
+	}
+	for (const [name] of text.matchAll(/--app-[a-z-]+/g)) {
+		if (Object.keys(tokens).length >= MAX_THEME_TOKENS) break;
+		if (!(name in tokens)) tokens[name] = read(name);
+	}
+	for (const name of Object.keys(tokens))
+		if (!tokens[name]) delete tokens[name];
+	return tokens;
+}
+
 function sourcesOf(current: CustomizationsView) {
 	if (current.source === "desktop") return current.snapshot.mods ?? [];
 	if (current.source === "account") return current.account.mods ?? [];
@@ -329,6 +421,22 @@ export function ModHost() {
 	const pages = [...slots.panelTabs, ...slots.sidebarSections].filter(
 		({ mod, key }) => checked.get(key) !== filesKey(mod),
 	);
+	// Mods' pages follow the app's look: sent now and after every style change.
+	useEffect(() => {
+		let frame = 0;
+		const send = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() =>
+				modRuntime.setTheme(pageThemeTokens()),
+			);
+		};
+		send();
+		const stop = customizationsStore.subscribe(send);
+		return () => {
+			cancelAnimationFrame(frame);
+			stop();
+		};
+	}, []);
 	useEffect(() => {
 		const listener = (event: MessageEvent) =>
 			void modRuntime.handleMessage(event.source, event.data);
@@ -363,8 +471,44 @@ export function ModHost() {
 					/>
 				))}
 			</div>
+			<ModBackground />
 			<ModQuestionDialog />
 		</>
+	);
+}
+
+/**
+ * A mod's page drawn behind the whole app (a "background" slot). It can be
+ * seen, never used: no clicks, no focus, hidden from assistive tech. The app
+ * shows through only where a style makes its surfaces see-through.
+ */
+function ModBackgroundSlot() {
+	const { backgrounds } = useModSlots();
+	const placed = backgrounds[0];
+	useEffect(() => {
+		if (!placed) return;
+		document.documentElement.dataset.modBackground = placed.key;
+		return () => {
+			delete document.documentElement.dataset.modBackground;
+		};
+	}, [placed]);
+	if (!placed) return null;
+	return (
+		<div
+			className="mod-background"
+			aria-hidden="true"
+			inert
+			data-mod-slot={placed.key}
+		>
+			<ModFrame
+				key={filesKey(placed.mod)}
+				mod={placed.mod}
+				kind="page"
+				entry={placed.slot.entry}
+				title={placed.slot.title}
+				className="mod-background-frame"
+			/>
+		</div>
 	);
 }
 
@@ -463,7 +607,7 @@ function ModComposerActionsSlot() {
 						modRuntime.emit("action", { slot: slot.id }, mod.folder)
 					}
 				>
-					<Blocks size={16} strokeWidth={1.5} />
+					<ModIconShape icon={slot.icon} size={16} />
 				</button>
 			))}
 		</>
@@ -526,7 +670,7 @@ function ModMessageActionsSlot(props: {
 						)
 					}
 				>
-					<Blocks size={14} strokeWidth={1.5} />
+					<ModIconShape icon={slot.icon} size={14} />
 				</button>
 			))}
 		</>
@@ -552,6 +696,8 @@ function ModPanelBodySlot(props: { readonly slotKey: string }) {
 		</section>
 	);
 }
+
+const ModBackground = guarded(ModBackgroundSlot);
 
 export const ModSidebarSections = guarded(ModSidebarSectionsSlot);
 

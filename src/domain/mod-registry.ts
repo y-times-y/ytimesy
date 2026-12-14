@@ -87,6 +87,8 @@ export type ModSlots = {
 	readonly messageActions: readonly Placed<"message.action">[];
 	readonly statusItems: readonly Placed<"status.item">[];
 	readonly themes: readonly { readonly key: string; readonly css: string }[];
+	/** The page drawn behind the whole app: one at a time, the first running mod's. */
+	readonly backgrounds: readonly Placed<"background">[];
 	/** Mods with a logic file: each runs in one hidden frame. */
 	readonly logic: readonly Extract<LoadedMod, { ok: true }>[];
 };
@@ -99,6 +101,7 @@ export const NO_SLOTS: ModSlots = {
 	messageActions: [],
 	statusItems: [],
 	themes: [],
+	backgrounds: [],
 	logic: [],
 };
 
@@ -129,6 +132,7 @@ export function placeModSlots(
 		messageActions: [] as Placed<"message.action">[],
 		statusItems: [] as Placed<"status.item">[],
 		themes: [] as { key: string; css: string }[],
+		backgrounds: [] as Placed<"background">[],
 		logic: running.filter((mod) => mod.manifest.main !== null),
 	};
 	for (const mod of running)
@@ -164,7 +168,14 @@ export function placeModSlots(
 					slot: slot as Placed<"status.item">["slot"],
 					key,
 				});
-			else if (slot.type === "theme")
+			else if (slot.type === "background") {
+				if (!slots.backgrounds.length)
+					slots.backgrounds.push({
+						mod,
+						slot: slot as Placed<"background">["slot"],
+						key,
+					});
+			} else if (slot.type === "theme")
 				slots.themes.push({ key, css: mod.files[slot.entry] ?? "" });
 			else if (slot.type === "composer.command" && !taken.has(slot.name)) {
 				taken.add(slot.name);
