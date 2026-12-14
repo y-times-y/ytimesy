@@ -242,7 +242,7 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 					: { text: REPLY };
 			};
 
-			const chat = await app.startChatInAddedFolder(ASK);
+			await app.startChatInAddedFolder(ASK);
 			await waitUntil(
 				() =>
 					app.c.eval<boolean>(
@@ -316,7 +316,7 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 					),
 				"safe mode to take every part away",
 			);
-			expect(await builtinShown(app, "code-block:csv")).toBe(true);
+			expect(await partState(app, "new-thread")).toBe("builtin");
 			await shot(app, "parts-11-safe-mode");
 			await openModsSettings(app);
 			await app.c.eval(
