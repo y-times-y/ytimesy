@@ -14,8 +14,16 @@
  * model on loopback, and the only key it holds is a fake one.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
@@ -400,6 +408,14 @@ export type DesktopOptions = {
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
 	 */
 	claudeCode?: boolean;
+	/**
+	 * The release smoke only (packages/desktop/e2e/release-smoke): the app
+	 * talks to a REAL model through this Mac's own plan login, never an API
+	 * key and never the scripted model. "codex": a copy of ~/.codex/auth.json
+	 * in the journey's HOME (the ChatGPT plan). "claude": the Claude Code CLI,
+	 * started with the person's real HOME so it finds its own login.
+	 */
+	realModel?: "codex" | "claude";
 };
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
@@ -559,6 +575,7 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.realModel) desktop.useRealLogin(options.realModel);
 		if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
@@ -575,11 +592,39 @@ export class Desktop {
 		return this.cdp;
 	}
 
+	/** The Mac's own plan login for a real model (DesktopOptions.realModel). */
+	private useRealLogin(login: "codex" | "claude") {
+		if (login === "codex") {
+			const auth = join(homedir(), ".codex", "auth.json");
+			if (!existsSync(auth))
+				throw new Error(
+					"No ChatGPT plan login on this Mac (~/.codex/auth.json): sign in with `codex login` first",
+				);
+			mkdirSync(join(this.home, ".codex"), { recursive: true });
+			copyFileSync(auth, join(this.home, ".codex", "auth.json"));
+			return;
+		}
+		const claude = execFileSync("/bin/sh", ["-lc", "command -v claude"], {
+			encoding: "utf8",
+		}).trim();
+		if (!claude)
+			throw new Error("No Claude Code CLI on this Mac (`claude` not found)");
+		this.claudeBin = join(this.dir, "bin", "claude");
+		mkdirSync(join(this.dir, "bin"), { recursive: true });
+		// Its login is in the person's Keychain, found through their real HOME.
+		writeFileSync(
+			this.claudeBin,
+			`#!/bin/sh\nHOME=${JSON.stringify(homedir())} exec ${JSON.stringify(claude)} "$@"\n`,
+			{ mode: 0o755 },
+		);
+	}
+
 	private async launch() {
 		this.app = await launchApp(this.context, {
 			profile: this.profile,
 			home: this.home,
-			modelUrl: this.modelUrl,
+			// A real model: no model address of the journey's (the plan login's own).
+			...(this.options.realModel ? {} : { modelUrl: this.modelUrl }),
 			env: {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).

@@ -111,11 +111,46 @@ broken for an unrelated reason; say why in the pull request.
    fast if anything is missing. The user journeys run twice, on the tagged
    sources and against the packaged app the tag built; no draft release is
    made unless both pass (below).
-3. Check the draft release: install it on a Mac, open a chat, read the notes.
+3. **Required: the real-model smoke on the draft** (below). Do not publish a
+   draft that has not passed it.
+4. Check the draft release: install it on a Mac, open a chat, read the notes.
    Nobody has it yet at this point.
-4. Publish the release, then Actions > Desktop > promote. Installed apps
+5. Publish the release, then Actions > Desktop > promote. Installed apps
    update from then on (a version with a suffix such as `-beta.5` goes to
    both the Stable and Beta feeds).
+
+### The real-model smoke (required before publishing a desktop draft)
+
+The journeys use a scripted model. Before a draft is published, one realistic
+session runs on a real model, on the owner's Mac:
+
+```
+YTIMESY_TARGET=cloudflare pnpm build    # once per checkout: the local stack serves it
+node --import tsx scripts/desktop-release-smoke.ts --release desktop-v<version>
+```
+
+- It downloads the draft's macOS zip and runs a **hidden throwaway test copy**
+  of it (`packages/desktop/e2e/packaged.ts`): never the installed app, never
+  the owner's profile, data or folders. Its own profile, HOME, project folder,
+  local stack and database; its own ports (8957, 19861), never 9333, 3000 or
+  3100.
+- The model is real, through this Mac's own plan login, never an API key:
+  `--login codex` (the default: a copy of the ChatGPT plan login,
+  `~/.codex/auth.json`) or `--login claude` (the Claude Code CLI's own login;
+  the CLI then keeps its usual session record under `~/.claude`). Tiny
+  prompts, a few minutes of model time.
+- The session (`packages/desktop/e2e/release-smoke/real-session.smoke.ts`), in
+  one chat: two helpers started in parallel through `run_code`; a test command
+  in the chat's worktree; an edit committed on the chat's branch (the
+  project's own checkout untouched); a long-ish turn with a message queued
+  while it runs; a turn stopped from Stop.
+- It passes only with **zero** failure messages, failed tool calls, error
+  toasts and page errors (the journeys' shared invariants), and prints a
+  pass/fail line per step. On a failure the page's picture and text are kept
+  in the folder it names.
+
+`--app <ytimesy.app | zip>` runs another build; `--build` packages this
+checkout first (unsigned). It is not a CI job: CI has no plan login.
 
 ## CLI
 
