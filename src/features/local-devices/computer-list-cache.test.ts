@@ -37,21 +37,39 @@ describe("the browser's last known list of a computer's chats", () => {
 		expect(readComputerList(OTHER)).toBeNull();
 	});
 
-	it("keeps the first page only, never a cursor to more", () => {
+	it("keeps every row the page read, never a cursor, and remembers the list went on", () => {
 		const long = {
 			...list,
-			rows: Array.from({ length: 80 }, (_, k) => ({
+			rows: Array.from({ length: 303 }, (_, k) => ({
 				id: `c${k}`,
 				title: null,
 				state: "idle",
 				updatedAt: k,
 			})),
-			next: "50",
+			next: "cursor-303",
 		};
 		saveComputerList(DEVICE, long, 1);
 		const kept = readComputerList(DEVICE)?.list;
-		expect(kept?.rows).toHaveLength(50);
-		expect(kept).not.toHaveProperty("next");
+		expect(kept?.rows).toHaveLength(303);
+		// Not the computer's cursor: only that there is more than was read ("N+").
+		expect(kept?.next).toBe("more");
+		saveComputerList(DEVICE, list, 2);
+		expect(readComputerList(DEVICE)?.list).not.toHaveProperty("next");
+	});
+
+	it("past what it keeps, keeps each project's Super agent and says the list goes on", () => {
+		const rows = Array.from({ length: 600 }, (_, k) => ({
+			id: `c${k}`,
+			title: null,
+			state: "idle",
+			updatedAt: 600 - k,
+			...(k === 550 ? { role: "y2" as const } : {}),
+		}));
+		saveComputerList(DEVICE, { ...list, rows }, 1);
+		const kept = readComputerList(DEVICE)?.list;
+		expect(kept?.rows).toHaveLength(501);
+		expect(kept?.rows.some((row) => row.id === "c550")).toBe(true);
+		expect(kept?.next).toBe("more");
 	});
 
 	it("ignores what is not a list it wrote (another version, damage)", () => {

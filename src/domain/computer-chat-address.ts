@@ -8,6 +8,12 @@
 export function computerChatForAddress(input: {
 	readonly addressChatId: string | null | undefined;
 	readonly openChatId: string | null | undefined;
+	/**
+	 * Another chat opened since the page loaded (the page's own opener of the
+	 * address's chat, or the person's click): the address is not followed again,
+	 * or it would open over the person's click while the address bar still names it.
+	 */
+	readonly openedSinceLoad?: boolean;
 	readonly computers: readonly {
 		readonly id: string;
 		readonly list:
@@ -19,7 +25,12 @@ export function computerChatForAddress(input: {
 	}[];
 }): { readonly chatId: string; readonly deviceId: string } | null {
 	const { addressChatId } = input;
-	if (!addressChatId || addressChatId === input.openChatId) return null;
+	if (
+		!addressChatId ||
+		addressChatId === input.openChatId ||
+		input.openedSinceLoad
+	)
+		return null;
 	for (const computer of input.computers) {
 		const { list } = computer;
 		if (
