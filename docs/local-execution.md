@@ -508,8 +508,20 @@ How it runs:
   `window.ytimesyDesktop.browser`), the main process places the view. One page
   per chat, created on the chat's first use (by the panel or the agent),
   destroyed when the tab is closed. Switching tabs or chats only hides it.
-  Before any panel shows it, the page has a normal desktop size, and the app
-  asks the window to open the tab (`want` event).
+  Before any panel shows it, the page has a normal desktop size.
+- **When the panel opens** (the browser shows up only when the task needs it):
+  never because a server or port started, and never for a call that only
+  reads or waits. Only the agent's own navigation (`browser_open` that loaded
+  a page) asks the window, once a turn (`want` event; `agentNavigated` in the
+  panel state). The window then opens the Browser tab when the person is in
+  that chat with the side panel closed or on the Overview; when they look at
+  another tab (Files, Terminal...) or the window is not visible it only shows
+  a small indicator beside the panel toggle, which opens the tab when clicked
+  (`browser-panel-open.ts`). Nothing takes keyboard focus. The instructions say
+  the same (`BROWSER_ONLY_WHEN_NEEDED` in `agent-desktop.ts`, also in the
+  `browser_open` description): use the browser only for UI work, a visual
+  check or a page the user asked about, never for server-only or command-line
+  work.
 - **The agent's tools** are `browser_open`, `browser_screenshot` and
   `browser_inspect` (same names, input shapes and result shapes as the cloud
   machine's, `browser-tool-schemas.ts`), plus the page tools of the browser

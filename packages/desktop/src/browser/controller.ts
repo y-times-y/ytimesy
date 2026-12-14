@@ -49,6 +49,7 @@ export type BrowserPanelEvent =
 			readonly canGoForward: boolean;
 			readonly agentActive: boolean;
 			readonly userControl: boolean;
+			readonly agentNavigated: boolean;
 	  };
 
 export type Bounds = {
@@ -165,6 +166,7 @@ export function createBrowserController(deps: {
 		const state = lastState.get(chatId) ?? {
 			agentActive: false,
 			userControl: false,
+			agentNavigated: false,
 		};
 		deps.push({
 			chatId,
@@ -176,6 +178,7 @@ export function createBrowserController(deps: {
 			canGoForward: contents.navigationHistory.canGoForward(),
 			agentActive: state.agentActive,
 			userControl: state.userControl,
+			agentNavigated: state.agentNavigated,
 		});
 	}
 
