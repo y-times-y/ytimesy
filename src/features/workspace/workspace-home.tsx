@@ -34,7 +34,12 @@ import {
 } from "#/domain/agent-provider";
 import { shouldPollSubagents } from "#/domain/agent-task";
 import { chatCanvases } from "#/domain/canvas";
-import { chatAddress, chatIdInAddress } from "#/domain/chat-address";
+import {
+	chatAddress,
+	chatIdInAddress,
+	pageInAddress,
+	type WorkspacePage,
+} from "#/domain/chat-address";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
 	heldViewConfirmation,
@@ -633,6 +638,7 @@ function WorkspaceContexts({
 }
 
 export function WorkspaceHome({
+	initialPage,
 	initialSession,
 	initialProjects,
 	initialChats,
@@ -646,6 +652,8 @@ export function WorkspaceHome({
 	savedPullRequests = NO_SAVED_SIDEBAR_PRS,
 	savedDefaultBranches = NO_SAVED_DEFAULT_BRANCHES,
 }: {
+	/** The full page the address opens (`/issues`, `/pull-requests`, `/memory`), in place of the chat. */
+	initialPage?: WorkspacePage;
 	initialSession: PublicCodexSession;
 	/** The chat the page opens (a linked chat, else the latest), read with
 	 * the page: it renders open. */
@@ -1014,9 +1022,17 @@ export function WorkspaceHome({
 			void chatCache.keepOnly(projectId, chatIds);
 	}, [chatCache, listedChatIds]);
 	/** The full-page Memory view from the left sidebar, in place of the chat. */
-	const [memoryPageOpen, setMemoryPageOpen] = useState(false);
+	const [memoryPageOpen, setMemoryPageOpen] = useState(
+		initialPage === "memory",
+	);
 	/** The full-page Pull requests or Issues view from the left sidebar, in place of the chat. */
-	const [workPage, setWorkPage] = useState<WorkItemsKind | null>(null);
+	const [workPage, setWorkPage] = useState<WorkItemsKind | null>(
+		initialPage === "issues" || initialPage === "pull-requests"
+			? initialPage
+			: null,
+	);
+	/** The full page open, if any: the address names it (`/issues`, ...) in place of the chat. */
+	const fullPage: WorkspacePage | null = memoryPageOpen ? "memory" : workPage;
 	/** The pull request or issue a chat chip opened in that page. */
 	const [workFocus, setWorkFocus] = useState<WorkItemsFocus | null>(null);
 	/** Leaves whichever full page (Memory, Pull requests, Issues) is open. */
@@ -2472,39 +2488,59 @@ export function WorkspaceHome({
 	// The open chat is in the address bar (`/thread/<id>`): a reload, a copied
 	// link or a second tab opens the same chat, and Back returns to the one
 	// before. The page's first chat replaces the entry; each switch adds one.
+	// A full page of the sidebar (Issues, Pull requests, Memory) has its own
+	// address the same way, over the chat's: a reload opens it again, and the
+	// address's chat, if still waiting to open (a computer's list not in yet),
+	// no longer opens over the person's click once it is known.
 	const addressBarMirrored = useRef(false);
 	useEffect(() => {
+		if (fullPage) linkedChat.current = null;
 		// A linked chat that has not opened yet keeps its link.
 		if (linkedChat.current) return;
+		const shownPage = pageInAddress(window.location);
 		const shown = chatIdInAddress(window.location);
-		if (shown === (activeSessionId ?? null)) {
+		if (
+			shownPage === fullPage &&
+			(fullPage || shown === (activeSessionId ?? null))
+		) {
 			addressBarMirrored.current = true;
 			return;
 		}
-		const url = chatAddress(window.location, activeSessionId ?? null);
+		const url = chatAddress(window.location, activeSessionId ?? null, fullPage);
 		if (addressBarMirrored.current)
 			window.history.pushState(window.history.state, "", url);
 		else window.history.replaceState(window.history.state, "", url);
 		addressBarMirrored.current = true;
-	}, [activeSessionId]);
+	}, [activeSessionId, fullPage]);
 	// Back and Forward between those entries open that chat (the router sees
 	// the same page: only the search changed, so nothing reloads).
 	const addressBarLatest = useRef({
 		activeSessionId,
 		openChat,
+		showPage: (_page: WorkspacePage | null): void => undefined,
 		knows: (_id: string): boolean => false,
 	});
 	addressBarLatest.current = {
 		activeSessionId,
 		openChat,
+		showPage: (page) => {
+			if (page === "memory") return openMemoryPage();
+			setMemoryPageOpen(false);
+			if (page) setWorkFocus(null);
+			setWorkPage(page);
+		},
 		knows: (id) =>
 			(chats.data ?? []).some((chat) => chat.id === id) ||
 			projectChats.some((group) => group.chats.some((chat) => chat.id === id)),
 	};
 	useEffect(() => {
 		const onPop = () => {
-			const id = chatIdInAddress(window.location);
 			const latest = addressBarLatest.current;
+			const page = pageInAddress(window.location);
+			// Back to a full page shows it again; back to a chat leaves it.
+			latest.showPage(page);
+			if (page) return;
+			const id = chatIdInAddress(window.location);
 			if (id && id !== latest.activeSessionId && latest.knows(id))
 				latest.openChat(id);
 		};
