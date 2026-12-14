@@ -3,6 +3,7 @@ import {
 	Component,
 	type ComponentType,
 	type ReactNode,
+	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
@@ -28,6 +29,7 @@ import {
 	safeModeOf,
 	useCustomizations,
 } from "./customizations-store";
+import { useFrameTheme } from "./frame-theme";
 import {
 	modPage,
 	modQuestions,
@@ -275,12 +277,15 @@ export function ModFrame(props: {
 	const { mod, kind, entry, autoHeight } = props;
 	const onLoaded = useRef(props.onLoaded);
 	onLoaded.current = props.onLoaded;
+	const contentWindow = useCallback(() => ref.current?.contentWindow, []);
+	// The person's theme: in the document when it is made, then sent on each change.
+	const theme = useFrameTheme(contentWindow, loaded);
 	const document = useMemo(
 		() =>
 			kind === "logic"
-				? modLogicDocument(mod.files[mod.manifest.main ?? ""] ?? "")
-				: modPageDocument(mod.files[entry ?? ""] ?? "", mod.files),
-		[mod, kind, entry],
+				? modLogicDocument(mod.files[mod.manifest.main ?? ""] ?? "", theme)
+				: modPageDocument(mod.files[entry ?? ""] ?? "", mod.files, theme),
+		[mod, kind, entry, theme],
 	);
 	useEffect(() => {
 		const target = ref.current?.contentWindow;

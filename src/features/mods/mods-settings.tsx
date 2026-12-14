@@ -15,6 +15,7 @@ import {
 } from "./customizations-store";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 import { PluginsSettings } from "./plugins-settings";
+import { ThemeContrastPreview } from "./theme-contrast-preview";
 
 const SAFE_MODE_WHY = {
 	menu: "Turned off from the Help menu.",
@@ -278,6 +279,7 @@ export function ModsSettings(props: {
 				)}
 			</div>
 			<ModsList />
+			<ThemeContrastPreview />
 			<PluginsSettings />
 			<InstallFromGit />
 			<ExampleGallery />

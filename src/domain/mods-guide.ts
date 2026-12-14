@@ -111,7 +111,38 @@ const SLOT_HELP: Record<(typeof MOD_SLOT_TYPES)[number], string> = {
 	"status.item":
 		"Short text next to the model picker, set from `main` with `ytimesy.status.set(slotId, text)` (40 characters).",
 	theme:
-		"A CSS file (`entry`) added to the app's page: use the regions and tokens above.",
+		'A CSS file (`entry`) added to the app\'s page: use the regions and tokens above. `"scheme": "light"` (api 2) turns on the built-in light look; see Themes.',
+};
+
+/** Themes: the base colours, the light look, fonts, code and terminal colours. */
+export const THEME_SECTION: GuideSection = {
+	title: "Themes",
+	body: `A theme is a mod with a \`theme\` slot: one CSS file the app adds to its page. Set tokens; target regions only when a token cannot do it.
+
+- **Two base colours.** \`--app-canvas\` (background) and \`--app-ink\` (text) set every neutral at once: backgrounds, surfaces, borders, hovers, secondary text. Add \`--app-accent\` and you have a full theme. Any single token you set (for example \`--app-sidebar-bg\`) still wins over the derived one.
+- **Light themes.** Add \`"scheme": "light"\` to the theme slot and \`"api": 2\` to \`mod.json\`. The app switches to its built-in light look, so the theme only sets its colours; never write light overrides for the app's own parts.
+- **Fonts.** \`--app-font\` and \`--app-font-mono\`. A web font must be embedded in the CSS: \`@font-face { font-family: "Name"; src: url(data:font/woff2;base64,...) format("woff2"); }\`. Nothing in a theme may load from the web: \`@import\` and every \`url()\` that is not \`data:\` are removed.
+- **Code colours.** \`--app-code-bg\`, \`--app-code-text\`, \`--app-code-comment\`, \`--app-code-keyword\`, \`--app-code-string\`, \`--app-code-number\`, \`--app-code-function\`, \`--app-code-type\`, \`--app-code-variable\`.
+- **Terminal colours.** \`--app-terminal-bg\`, \`--app-terminal-text\` and \`--app-ansi-0\` to \`--app-ansi-15\`; a terminal picks them up when it opens.
+- **Shape.** \`--app-radius\` (rows), \`--app-radius-lg\` (menus, popovers, cards), \`--app-shadow\` (menus and popovers).
+- **Mod pages follow the theme.** Each mod frame gets the resolved \`--app-bg\`, \`--app-text\`, \`--app-text-muted\`, \`--app-accent\`, \`--app-surface\`, \`--app-border\`, \`--app-font\`, \`--app-font-mono\`, \`--app-radius\` and \`color-scheme\`, updated live. Style mod pages with these variables, never fixed colours.
+- **Contrast.** Settings, Mods shows the running theme's contrast and warns below WCAG AA (4.5:1 for text, 3:1 for the accent). Fix every warning before you finish.
+
+\`\`\`json
+{ "id": "calm-light", "name": "Calm light", "version": "1.0.0", "api": 2,
+  "slots": [{ "type": "theme", "id": "theme", "title": "Calm light", "entry": "theme.css", "scheme": "light" }] }
+\`\`\`
+
+\`\`\`css
+/* theme.css */
+:root {
+	--app-canvas: #f7f5f0;
+	--app-ink: #26241f;
+	--app-accent: #2d6a62;
+	--app-code-keyword: #a3374a;
+	--app-code-string: #3f6b2a;
+}
+\`\`\``,
 };
 
 /** The mod API (tier B) for the guide: manifest, slots, capabilities, the frame API and an example. */
@@ -137,7 +168,7 @@ export const MOD_API_SECTIONS: readonly GuideSection[] = [
 }
 \`\`\`
 
-- \`api\` must be ${MOD_API_VERSION}. \`main\` is needed by actions, commands, status items and events.
+- \`api\` is ${MOD_API_VERSION} (mods written for api 1 still load). \`main\` is needed by actions, commands, status items and events.
 - Paths are relative to the mod's folder. A page may use \`<script src="x.js">\` and \`<link rel="stylesheet" href="x.css">\` for its own files; nothing loads from the web.
 
 ### Slots
@@ -172,6 +203,7 @@ ${Object.entries(MOD_CAPABILITY_LABELS)
 - Catch errors from refused calls; an uncaught one counts as a crash.
 - Keep pages light: they share the app's window.`,
 	},
+	THEME_SECTION,
 ];
 
 /** Full-access plugins (tier C, desktop only): written only when the person asks for one. */

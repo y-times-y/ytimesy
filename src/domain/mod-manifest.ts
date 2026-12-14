@@ -12,8 +12,11 @@
  *   access to this computer. Desktop only, off until the person allows it.
  */
 
-/** The mod API this app speaks. A mod written for a newer one is refused. */
-export const MOD_API_VERSION = 1;
+/**
+ * The mod API this app speaks. A mod written for a newer one is refused.
+ * 2: a theme may set `scheme` ("light" gives the app its built-in light look).
+ */
+export const MOD_API_VERSION = 2;
 /** The oldest mod API this app still loads. */
 export const MOD_API_OLDEST = 1;
 
@@ -87,7 +90,11 @@ export type ThemeSlot = {
 	readonly title: string;
 	/** A CSS file of the mod, added to the app's page. */
 	readonly entry: string;
+	/** "light": the app switches to its built-in light look under this theme (API 2). */
+	readonly scheme?: ThemeScheme;
 };
+export const THEME_SCHEMES = ["light", "dark"] as const;
+export type ThemeScheme = (typeof THEME_SCHEMES)[number];
 export type ModSlot = PageSlot | ActionSlot | CommandSlot | ThemeSlot;
 
 type ManifestBase = {
@@ -150,6 +157,7 @@ function parseSlot(
 	raw: unknown,
 	index: number,
 	problems: string[],
+	api: number,
 ): ModSlot | null {
 	const slot = (raw && typeof raw === "object" ? raw : {}) as Record<
 		string,
@@ -172,6 +180,23 @@ function parseSlot(
 		if (!isModFilePath(slot.entry)) {
 			problems.push(`${where}: entry must be a file inside the mod`);
 			return null;
+		}
+		if (type === "theme" && slot.scheme !== undefined) {
+			if (!THEME_SCHEMES.includes(slot.scheme as ThemeScheme)) {
+				problems.push(`${where}: scheme must be "light" or "dark"`);
+				return null;
+			}
+			if (api < 2) {
+				problems.push(`${where}: scheme needs "api": 2`);
+				return null;
+			}
+			return {
+				type,
+				id,
+				title,
+				entry: slot.entry,
+				scheme: slot.scheme as ThemeScheme,
+			};
 		}
 		return { type, id, title, entry: slot.entry } as PageSlot | ThemeSlot;
 	}
@@ -278,7 +303,7 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 		problems.push(`a mod has at most ${MAX_SLOTS} slots`);
 	const slots: ModSlot[] = [];
 	rawSlots.slice(0, MAX_SLOTS).forEach((raw, index) => {
-		const slot = parseSlot(raw, index, problems);
+		const slot = parseSlot(raw, index, problems, input.api as number);
 		if (!slot) return;
 		if (slots.some((other) => other.id === slot.id))
 			problems.push(`two slots use the id "${slot.id}"`);

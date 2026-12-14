@@ -9,6 +9,7 @@
 	"scripts": {
 		"dev": "node --env-file-if-exists=.env --import tsx scripts/development-server.ts",
 		"generate-routes": "tsr generate",
+		"generate:light-scheme": "node --import tsx scripts/generate-light-scheme.ts",
 		"previews": "node --import tsx scripts/update-previews.ts",
 		"build": "vite build",
 		"build:node": "YTIMESY_TARGET=node vite build && node --import tsx scripts/build-node-output.ts",

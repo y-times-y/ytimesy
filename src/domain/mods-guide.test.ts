@@ -45,3 +45,18 @@ describe("the Customize guide", () => {
 			expect(skill?.text, name).toContain(name);
 	});
 });
+
+describe("the Themes section", () => {
+	it("explains the base colours, the light scheme, embedded fonts, contrast and frames", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		for (const words of [
+			"## Themes",
+			"--app-canvas",
+			'"scheme": "light"',
+			"url(data:font/woff2;base64,",
+			"WCAG AA",
+			"Mod pages follow the theme",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
+});

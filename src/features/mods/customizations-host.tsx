@@ -5,9 +5,16 @@ import {
 	customizationsSignature,
 } from "#/domain/account-customizations";
 import { desktopBridge } from "#/domain/desktop-bridge";
-import { loadMod, placeModSlots } from "#/domain/mod-registry";
+import {
+	loadMod,
+	type PlacedTheme,
+	placeModSlots,
+} from "#/domain/mod-registry";
 import type { ModsSnapshot } from "#/domain/mods-bridge";
+import { sanitizeThemeCss } from "#/domain/theme-css";
 import { authClient } from "../auth/client";
+import { loadLightSchemeCss, showAppScheme } from "./app-scheme";
+import { customizationOnPage } from "./customization-on";
 import {
 	readMyCustomizationsFn,
 	saveMyCustomizationsFn,
@@ -18,7 +25,12 @@ import {
 	safeModeOf,
 	webSafeMode,
 } from "./customizations-store";
-import { showUserStyles, userStylesSheet } from "./user-styles";
+import { themeChanged } from "./frame-theme";
+import {
+	showUserStyles,
+	USER_STYLES_GLOBAL,
+	userStylesSheet,
+} from "./user-styles";
 
 /** The signature of the bundle this browser last uploaded (the desktop app uploads only on change). */
 const SYNCED_KEY = "ytimesy.customizations-synced";
@@ -29,8 +41,8 @@ function stylesOf(current: CustomizationsView) {
 	return [];
 }
 
-/** Theme mods' CSS, for the mods that run now. */
-function themesOf(current: CustomizationsView) {
+/** Theme mods that run now. */
+function themesOf(current: CustomizationsView): readonly PlacedTheme[] {
 	const sources =
 		current.source === "desktop"
 			? (current.snapshot.mods ?? [])
@@ -49,19 +61,32 @@ function themesOf(current: CustomizationsView) {
 	return placeModSlots(loaded, {
 		safeMode: false,
 		off: new Set(off),
-	}).themes.map((theme) => `/* ${theme.key} */\n${theme.css}`);
+	}).themes;
 }
+
+/** A theme's CSS for the page: named, and with nothing that reaches the network (theme-css.ts). */
+const themeSheet = (theme: PlacedTheme) =>
+	`/* ${theme.key} */\n${sanitizeThemeCss(theme.css)}`;
 
 /** Applies what the store holds: user styles and theme mods, unless safe mode has them off. */
 export function applyCustomizations(current: CustomizationsView) {
 	if (current.source === "loading") return;
+	const off = safeModeOf(current).on;
+	const themes = off ? [] : themesOf(current);
 	showUserStyles(
-		safeModeOf(current).on
+		off
 			? ""
-			: [userStylesSheet(stylesOf(current)), ...themesOf(current)]
+			: [userStylesSheet(stylesOf(current)), ...themes.map(themeSheet)]
 					.filter(Boolean)
 					.join("\n"),
 	);
+	// The last theme that names a scheme sets it; light turns on the built-in light look.
+	const scheme = customizationOnPage()
+		? ([...themes].reverse().find((theme) => theme.scheme)?.scheme ?? null)
+		: null;
+	void showAppScheme(scheme, loadLightSchemeCss, USER_STYLES_GLOBAL)
+		.catch(() => undefined)
+		.finally(themeChanged);
 }
 
 /** What follows the person to the web: styles, mods and the off list; full-access plugins stay here. */

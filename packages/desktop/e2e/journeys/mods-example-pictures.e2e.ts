@@ -26,6 +26,7 @@ const REGION: Record<string, string> = {
 	"compact-sidebar": '[data-slot="sidebar"]',
 	"ask-for-tests": '[data-slot="composer"]',
 	"github-status": '[data-slot="sidebar"]',
+	"calm-light": "body",
 };
 
 async function picture(app: Desktop, selector: string, file: string) {
