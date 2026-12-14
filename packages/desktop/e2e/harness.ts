@@ -1003,7 +1003,7 @@ export class Desktop {
 		await delay(300);
 		return labels;
 	}
-	private async openModelPicker(source = "anthropic") {
+	private async openModelPicker(source = "anthropic", timeoutMs = 15_000) {
 		await must(
 			this.c,
 			`document.querySelector('#session-harness-select')`,
@@ -1018,18 +1018,38 @@ export class Desktop {
 			this.c,
 			`${sourceModels(source)}.length`,
 			`the ${source} models in the picker`,
-			15_000,
+			timeoutMs,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
 	async pickModel(index: number, source = "anthropic") {
-		await this.openModelPicker(source);
-		const label = await this.c.eval<string>(
-			`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
-			false,
-		);
+		// A new project's first moments (its Super agent starting, the computer's
+		// models read again) re-render the composer, and an open picker can close
+		// or empty under the click: it is opened again, three times at most.
+		let label = "";
+		for (let attempt = 0; attempt < 3 && !label; attempt++) {
+			if (attempt > 0) {
+				await pressEscape(this.c);
+				await delay(1000);
+			}
+			try {
+				await this.openModelPicker(source, attempt < 2 ? 8_000 : 15_000);
+			} catch (error) {
+				if (attempt === 2) throw error;
+				continue;
+			}
+			label = await this.c.eval<string>(
+				`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+				false,
+			);
+		}
 		if (!label)
-			throw new Error(`The model picker has no model ${index} for the key`);
+			throw new Error(
+				`The model picker has no model ${index} for the key: ${await this.c.eval<string>(
+					`[...document.querySelectorAll('[data-local-source]')].map(e => e.getAttribute('data-local-source') + ':' + e.querySelectorAll('[data-model-option]').length).join(', ') || 'no sources shown'`,
+					false,
+				)}`,
+			);
 		await delay(300);
 		await pressEscape(this.c);
 		await delay(400);
