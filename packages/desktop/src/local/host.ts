@@ -120,6 +120,7 @@ import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
+	PluginToolOffer,
 	RunnerWorkerCommand,
 	RunnerWorkerData,
 	RunnerWorkerMessage,
@@ -232,6 +233,18 @@ export async function startLocalChats(input: {
 	readonly reportFailure?: (error?: unknown, errorClass?: string) => void;
 	/** A damaged local store was set aside at open (class only, no content) for the diagnostics log. */
 	readonly reportStoreReset?: (restored: boolean) => void;
+	/** Runs a full-access plugin's tool for a chat (plugins/plugins-service.ts); absent: plugins off. */
+	readonly pluginCall?: (
+		name: string,
+		input: unknown,
+		cwd: string | null,
+	) => Promise<string>;
+	/** Every local turn's progress (its first one says the turn started: plugins' hooks). */
+	readonly onTurnProgress?: (event: {
+		readonly sessionId: string;
+		readonly turnId: string;
+		readonly settled?: string;
+	}) => void;
 	/** A local turn ended (completed, failed or stopped): the mods folder takes its checkpoint. */
 	readonly onTurnSettled?: (event: {
 		readonly sessionId: string;
@@ -473,6 +486,8 @@ export async function startLocalChats(input: {
 		}
 	};
 	let worker: Worker | null = null;
+	/** The allowed plugins' tools, sent to every runner (a new one gets them at start). */
+	let pluginTools: readonly PluginToolOffer[] = [];
 	/** Why this computer unpaired itself, shown until it is paired again. */
 	let unpairedNote: string | undefined;
 	let runner: {
@@ -729,6 +744,10 @@ export async function startLocalChats(input: {
 			type: "computer-enabled",
 			enabled: input.computerEnabled?.() === true,
 		} satisfies ComputerToWorker);
+		started.postMessage({
+			type: "plugin-tools",
+			tools: pluginTools,
+		} satisfies RunnerWorkerCommand);
 		void refreshRepos();
 		started.on(
 			"message",
@@ -740,6 +759,35 @@ export async function startLocalChats(input: {
 				}
 				if (isComputerToMain(message)) {
 					input.computer?.(message, (answer) => started.postMessage(answer));
+					return;
+				}
+				// A chat called a full-access plugin's tool: the app runs it in the plugin's process.
+				if (message.type === "plugin-call") {
+					const answer = (outcome: {
+						ok: boolean;
+						value?: string;
+						error?: string;
+					}) =>
+						started.postMessage({
+							type: "plugin-call-answer",
+							id: message.id,
+							...outcome,
+						} satisfies RunnerWorkerCommand);
+					const run = input.pluginCall;
+					if (!run)
+						answer({ ok: false, error: "Full-access plugins are off." });
+					else
+						run(message.name, message.input, message.cwd).then(
+							(value) => answer({ ok: true, value }),
+							(error: unknown) =>
+								answer({
+									ok: false,
+									error:
+										error instanceof Error
+											? error.message
+											: "The plugin failed.",
+								}),
+						);
 					return;
 				}
 				if (worker !== started) return;
@@ -818,6 +866,7 @@ export async function startLocalChats(input: {
 					return;
 				}
 				if (message.type === "turn-progress") {
+					input.onTurnProgress?.(message.event);
 					if (message.event.settled) input.onTurnSettled?.(message.event);
 					// Only the app's own windows (the page the user is in), never the
 					// built-in browser or any other contents.
@@ -1883,6 +1932,14 @@ export async function startLocalChats(input: {
 		 * The app's own mods folder becomes a project folder for local chats (the
 		 * person asked to customize the app): never a path the page names.
 		 */
+		/** The allowed plugins' tools changed: this computer's chats are offered these from their next step. */
+		setPluginTools: (tools: readonly PluginToolOffer[]) => {
+			pluginTools = tools;
+			worker?.postMessage({
+				type: "plugin-tools",
+				tools,
+			} satisfies RunnerWorkerCommand);
+		},
 		allowModsFolder: () => {
 			const folder = store.addFolder(modsDirectory(input.userData));
 			updateRunner();

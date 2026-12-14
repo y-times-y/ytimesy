@@ -1,7 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { MOD_CAPABILITIES, MOD_EVENTS, MOD_SLOT_TYPES } from "./mod-manifest";
-import { MOD_API_SECTIONS, modsGuideFiles } from "./mods-guide";
+import {
+	MOD_API_SECTIONS,
+	modsGuideFiles,
+	PLUGIN_API_SECTIONS,
+} from "./mods-guide";
 import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
+
+describe("the plugin section", () => {
+	it("explains activate, tools, hooks, the agent's tool names and the limits", () => {
+		const [, skill] = modsGuideFiles([
+			...MOD_API_SECTIONS,
+			...PLUGIN_API_SECTIONS,
+		]);
+		for (const words of [
+			"exports.activate",
+			"tools.register",
+			"hooks.on",
+			"plugin_<id>_<name>",
+			"Allow full-access plugins",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
+});
 
 describe("the Customize guide", () => {
 	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);

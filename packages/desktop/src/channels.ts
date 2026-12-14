@@ -169,6 +169,8 @@ export const CHANNELS = {
 	modsConfirmInstall: "ytimesy:mods-confirm-install",
 	modsCancelInstall: "ytimesy:mods-cancel-install",
 	modsFetch: "ytimesy:mods-fetch",
+	pluginsSetAllowed: "ytimesy:plugins-set-allowed",
+	pluginsTrust: "ytimesy:plugins-trust",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */

@@ -373,6 +373,10 @@ if (
 			ipcRenderer.invoke(CHANNELS.modsCancelInstall, { token }),
 		fetch: (folder, request) =>
 			ipcRenderer.invoke(CHANNELS.modsFetch, { folder, request }),
+		setAllowPlugins: (on) =>
+			ipcRenderer.invoke(CHANNELS.pluginsSetAllowed, { on }),
+		trustPlugin: (folder, on) =>
+			ipcRenderer.invoke(CHANNELS.pluginsTrust, { folder, on }),
 	};
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,

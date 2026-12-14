@@ -173,3 +173,36 @@ ${Object.entries(MOD_CAPABILITY_LABELS)
 - Keep pages light: they share the app's window.`,
 	},
 ];
+
+/** Full-access plugins (tier C, desktop only): written only when the person asks for one. */
+export const PLUGIN_API_SECTIONS: readonly GuideSection[] = [
+	{
+		title: "Full-access plugins (desktop only)",
+		body: `Write a plugin only when the person asks for something a mod cannot do: a tool for the agent, a hook on turns, or a local service. A plugin is Node code with full access to this computer. It runs in a process of its own, and only after the person turns on "Allow full-access plugins" in Settings, Mods and allows that plugin. Say so in your answer.
+
+\`mod.json\`:
+
+\`\`\`json
+{ "id": "test-runner", "name": "Test runner", "version": "1.0.0", "api": ${MOD_API_VERSION}, "kind": "plugin", "node": "plugin.js", "description": "One line." }
+\`\`\`
+
+\`plugin.js\` (CommonJS):
+
+\`\`\`js
+exports.activate = (ytimesy) => {
+	ytimesy.tools.register({
+		name: "run_tests", // lower case, digits and underscores
+		description: "What the agent gets from it.",
+		inputSchema: { type: "object", properties: {} },
+		run: async (input, context) => "text for the agent", // context.cwd: the chat's folder
+	});
+	ytimesy.hooks.on("turn.finished", ({ chatId, outcome }) => {});
+};
+\`\`\`
+
+- Hooks: \`turn.started\` \`{ chatId }\`, \`turn.finished\` \`{ chatId, outcome }\`.
+- The agent sees a tool as \`plugin_<id>_<name>\`.
+- Limits: start in 10 s, a tool answers in 120 s, a hook in 5 s. A plugin that crashes or hangs is stopped; the app and the other plugins keep running.
+- Use only Node's built-in modules; there is no npm install here.`,
+	},
+];

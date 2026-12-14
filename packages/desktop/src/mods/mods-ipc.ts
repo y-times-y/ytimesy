@@ -11,8 +11,16 @@ import type {
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
+	PLUGIN_API_SECTIONS,
 } from "../../../../src/domain/mods-guide.ts";
 import { CHANNELS } from "../channels.ts";
+import type { PluginToolOffer } from "../local/runner-worker.ts";
+import {
+	createPluginHost,
+	type PluginProcess,
+} from "../plugins/plugin-host.ts";
+import type { PluginHookName } from "../plugins/plugin-protocol.ts";
+import { createPluginsService } from "../plugins/plugins-service.ts";
 import { type ModsFolder, modsFolder } from "./mods-folder.ts";
 import { type ModsRepo, modsDirectory, openModsRepo } from "./mods-repo.ts";
 import {
@@ -112,12 +120,16 @@ export async function startMods(input: {
 	readonly allowModsFolder: () => string | null;
 	/** Safe mode or the count changed (the menu shows both). */
 	readonly onChanged?: () => void;
+	/** A full-access plugin's own process (an Electron utility process); absent: no plugins. */
+	readonly spawnPlugin?: (folder: string) => PluginProcess;
+	/** The running plugins' tools, for this computer's chats. */
+	readonly onPluginTools?: (tools: readonly PluginToolOffer[]) => void;
 }) {
 	const root = modsDirectory(input.userData);
 	const stateFile = path.join(input.userData, "mods-state.json");
 	const repo: ModsRepo = await openModsRepo(
 		root,
-		modsGuideFiles(MOD_API_SECTIONS),
+		modsGuideFiles([...MOD_API_SECTIONS, ...PLUGIN_API_SECTIONS]),
 	);
 	let safeMode: SafeModeState = safeModeAtLaunch(
 		input.argv,
@@ -132,16 +144,53 @@ export async function startMods(input: {
 		fs.writeFileSync(offFile, JSON.stringify([...off].sort()));
 	};
 
+	// Full-access plugins (plugins/): each in its own process, only once allowed.
+	let pushLater: () => void = () => undefined;
+	const plugins = input.spawnPlugin
+		? createPluginsService({
+				root,
+				stateFile: path.join(input.userData, "plugins-trust.json"),
+				host: createPluginHost({
+					spawn: input.spawnPlugin,
+					onChange: () => pushLater(),
+				}),
+				sources: () => folders.read(),
+				safeMode: () => safeMode.on,
+				off: () => off,
+				onTools: (tools) =>
+					input.onPluginTools?.(
+						tools.map(({ name, description, inputSchema }) => ({
+							name,
+							description,
+							inputSchema,
+						})),
+					),
+			})
+		: null;
+
 	const snapshot = (): ModsSnapshot => ({
 		folder: root,
 		safeMode,
 		styles: repo.readStyles(),
 		mods: folders.read(),
 		off: [...off].sort(),
+		...(plugins
+			? { allowPlugins: plugins.allowed(), plugins: plugins.views() }
+			: {}),
 	});
 	const push = () => {
 		input.sendToApp(CHANNELS.modsChanged, snapshot());
 		input.onChanged?.();
+		void plugins?.sync();
+	};
+	let pushTimer: NodeJS.Timeout | undefined;
+	// A plugin's state changed (started, crashed): the page hears it, without syncing again.
+	pushLater = () => {
+		clearTimeout(pushTimer);
+		pushTimer = setTimeout(() => {
+			input.sendToApp(CHANNELS.modsChanged, snapshot());
+			input.onChanged?.();
+		}, 50);
 	};
 
 	let timer: NodeJS.Timeout | undefined;
@@ -253,6 +302,8 @@ export async function startMods(input: {
 	});
 	handle(CHANNELS.modsConfirmInstall, async ({ token }) => {
 		const installed = await folders.confirmInstall(String(token));
+		// New code from elsewhere is never trusted from before.
+		await plugins?.forget(installed.folder);
 		const next = new Set(off);
 		next.delete(installed.folder);
 		saveOff(next);
@@ -265,6 +316,15 @@ export async function startMods(input: {
 	handle(CHANNELS.modsFetch, ({ folder, request }) =>
 		modFetch(folders, folderOf(folder), object(request)),
 	);
+	handle(CHANNELS.pluginsSetAllowed, async ({ on }) => {
+		await plugins?.setAllowed(on === true);
+		push();
+	});
+	handle(CHANNELS.pluginsTrust, async ({ folder, on }) => {
+		await plugins?.trust(folderOf(folder), on === true);
+		push();
+	});
+	void plugins?.sync();
 
 	return {
 		repo,
@@ -282,9 +342,18 @@ export async function startMods(input: {
 				.catch(() => null);
 			if (made?.committed) push();
 		},
+		/** Runs a plugin tool for a chat (the local runner asks). */
+		pluginCall: plugins
+			? (name: string, toolInput: unknown, cwd: string | null) =>
+					plugins.call(name, toolInput, cwd)
+			: undefined,
+		pluginHook: (event: PluginHookName, data: unknown) =>
+			plugins?.hook(event, data),
 		stop: () => {
 			clearTimeout(timer);
+			clearTimeout(pushTimer);
 			watcher?.close();
+			plugins?.stop();
 		},
 	};
 }

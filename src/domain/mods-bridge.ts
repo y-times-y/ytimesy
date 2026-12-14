@@ -29,6 +29,34 @@ export type ModsSnapshot = {
 	readonly mods?: readonly ModSource[];
 	/** Mods the person turned off (folder names). */
 	readonly off?: readonly string[];
+	/** "Allow full-access plugins" (Settings); off by default. */
+	readonly allowPlugins?: boolean;
+	/** Full-access plugins in the folder (desktop only). */
+	readonly plugins?: readonly PluginView[];
+};
+
+/** A full-access plugin as Settings shows it. */
+export type PluginView = {
+	readonly folder: string;
+	readonly name: string;
+	readonly version: string;
+	readonly description: string;
+	/** The person allowed it after the full-access prompt. */
+	readonly trusted: boolean;
+	/**
+	 * blocked: not allowed (the switch is off, or this plugin is not allowed);
+	 * off: safe mode or turned off; failed: did not start, crashed or hung.
+	 */
+	readonly state:
+		| "blocked"
+		| "off"
+		| "starting"
+		| "running"
+		| "stopped"
+		| "failed";
+	readonly message: string | null;
+	/** Its tools' names while it runs. */
+	readonly tools: readonly string[];
 };
 
 /** A mod's request through the app (checked against its manifest again by the app). */
@@ -85,6 +113,10 @@ export interface ModsBridge {
 	cancelInstall?(token: string): Promise<void>;
 	/** A mod's `net.fetch`, made by the app (no cookies, listed hosts only). */
 	fetch?(folder: string, request: ModFetchRequest): Promise<ModFetchResponse>;
+	/** "Allow full-access plugins". */
+	setAllowPlugins?(on: boolean): Promise<void>;
+	/** The person's answer to one plugin's full-access prompt. */
+	trustPlugin?(folder: string, on: boolean): Promise<void>;
 }
 
 export type ModInstallPreview = {

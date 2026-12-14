@@ -207,3 +207,9 @@
 .mods-example button {
 	align-self: flex-end;
 }
+
+.mods-plugin-examples {
+	margin: 0 0 12px;
+	padding: 0;
+	list-style: none;
+}
