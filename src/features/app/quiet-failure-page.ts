@@ -1,4 +1,5 @@
 import { normalizeChatTitle } from "#/domain/chat-title";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import type { QuietFailureInput } from "#/domain/quiet-failure";
 import { reportQuietFailure } from "./quiet-failure-report";
 import {
@@ -159,6 +160,13 @@ function clicked(
 	if (target.closest(SEND)) sendFrom(now);
 }
 
+/** What the desktop app tells the page that is a quiet failure (it reports nothing itself). */
+export function appEventQuietFailure(name: string): QuietFailureInput | null {
+	return name === "state_mismatch_model"
+		? { kind: "state-mismatch", field: "model" }
+		: null;
+}
+
 export function startQuietFailurePage(
 	options: {
 		readonly win?: Window;
@@ -290,12 +298,19 @@ export function startQuietFailurePage(
 			watch.look("model", model.chatId, model.mismatched, at);
 	}, TICK_MS);
 
+	// The desktop app's own checks (a route that ran but is said to be unavailable).
+	const stopAppEvents = desktopBridge()?.onAppEvent?.((name) => {
+		const failure = appEventQuietFailure(name);
+		if (failure)
+			(options.report ?? ((input) => reportQuietFailure(input)))(failure);
+	});
 	win.addEventListener("click", onClick, true);
 	win.addEventListener("keydown", onKey, true);
 	win.addEventListener("change", onChange, true);
 	win.addEventListener("error", onError);
 	win.addEventListener("unhandledrejection", onRejection);
 	return () => {
+		stopAppEvents?.();
 		win.clearInterval(timer);
 		toasts.disconnect();
 		win.removeEventListener("click", onClick, true);

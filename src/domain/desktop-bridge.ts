@@ -616,6 +616,12 @@ export type LocalChatsState = {
 	 * among `providers`.
 	 */
 	readonly claudeCodeAuth?: "signed-in" | "signed-out" | "unknown";
+	/**
+	 * Routes that ran a turn here in the last half hour but that this
+	 * computer's model list says cannot run, with no reason (route-state-check.ts).
+	 * Empty when the app agrees with itself; absent in older apps.
+	 */
+	readonly routeMismatch?: readonly string[];
 	/** CLIs and keys found here: presence and versions only, no token. */
 	readonly logins?: {
 		readonly codexCli: {

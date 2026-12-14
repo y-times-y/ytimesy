@@ -114,6 +114,11 @@ export function computerThreadChoices(
 				};
 			})
 		: [];
+	const explained = [
+		...(logins?.claudeCode === "signed-out" ? ["claude-code"] : []),
+		...(logins?.codexCliUnusable ? ["codex"] : []),
+		...Object.keys(logins?.limits ?? {}),
+	];
 	return {
 		enabled,
 		failover: false,
@@ -121,6 +126,7 @@ export function computerThreadChoices(
 		...(models.length
 			? {}
 			: { noneReason: computerNoModelReason(caps, logins, now) }),
+		...(explained.length ? { explained } : {}),
 	};
 }
 

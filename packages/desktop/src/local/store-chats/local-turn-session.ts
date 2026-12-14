@@ -67,6 +67,12 @@ export type LocalHooksOptions = {
 	readonly onWriteFailure?: (operation: string, errorClass: string) => void;
 	/** What this computer can run now: the models its local Super agents choose from. */
 	readonly computer?: ComputerOffer;
+	/** A turn finished well on this route here (route-state-check.ts). */
+	readonly onRouteRan?: (routeId: string) => void;
+	/** The person took this route's login off after it ran (`at`): its absence is on purpose. */
+	readonly routeForgotten?: (routeId: string, at: number) => boolean;
+	/** A local Super agent's model list disagrees with a route that just ran here. */
+	readonly onStateMismatch?: (routes: readonly string[]) => void;
 };
 
 const OVERRIDDEN = new Set([
@@ -185,6 +191,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		},
 	};
 
+	/** Routes that finished a turn well here, and when (route-state-check.ts). */
+	const ranRoutes = new Map<string, number>();
 	/** The app's queue, once the runner hands it over: a local Super agent's sends go through it. */
 	let queueSubmit: LocalQueueSubmit | undefined;
 	// A new local-only chat's placement (its project and folder), named by the
@@ -217,6 +225,15 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 					...(queueSubmit ? { submit: queueSubmit } : {}),
 					ownModel: (id) =>
 						localRouteOf(routes.get(id) ?? store.chatInfo(id)?.meta?.route),
+					ran: () =>
+						new Map(
+							[...ranRoutes].filter(
+								([route, at]) => !options.routeForgotten?.(route, at),
+							),
+						),
+					...(options.onStateMismatch
+						? { onMismatch: options.onStateMismatch }
+						: {}),
 				});
 				y2Folder = project.folder;
 			}
@@ -392,6 +409,13 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				)
 			)
 				caughtUp();
+			if (state === "completed") {
+				const ranOn = localRouteOf(routes.get(chatId));
+				if (ranOn) {
+					ranRoutes.set(ranOn, Date.now());
+					options.onRouteRan?.(ranOn);
+				}
+			}
 			// The computer's settled copy (its own stamp) is what the server gets and
 			// keeps: both hold the same completedAt (turn-end.ts is idempotent).
 			// The computer's own count of its local-only turns: nothing is metered on

@@ -113,6 +113,16 @@ export type RunnerWorkerData = {
 
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
+	/** A turn finished well on this route here (route-state-check.ts). */
+	| { readonly type: "route-ran"; readonly routeId: string }
+	/** A plan hit its usage limit in a turn here; it resets then (null: unknown). */
+	| {
+			readonly type: "plan-limit";
+			readonly provider: "claude-code" | "codex";
+			readonly resetsAt: number;
+	  }
+	/** A local Super agent's model list disagreed with a route that just ran here. */
+	| { readonly type: "state-mismatch" }
 	/** A turn failed here; `errorClass` is the error's class name only, never its text. */
 	| { readonly type: "turn-failed"; readonly errorClass?: string }
 	/** A local store call failed and the turn went on without it: operation and error class only, for the diagnostics log. */
@@ -210,6 +220,8 @@ const data = workerData as RunnerWorkerData;
 let keys = data.keys;
 let offer = data.capabilities;
 let loginStates = data.logins ?? {};
+/** When the person took a provider's key or login off (its routes are gone on purpose). */
+const keyRemovedAt = new Map<string, number>();
 /** Plans that hit their usage limit in a turn here, and when each resets (route-unavailable.ts). */
 const planLimits = new Map<"claude-code" | "codex", number>();
 const activeLimits = () => {
@@ -231,11 +243,15 @@ setLocalFailureSink((error) => {
 	// A plan at its usage limit: the local Super agent lists its models as not
 	// usable, with the reset, until then.
 	const limit = planLimitOf(error);
-	if (limit)
-		planLimits.set(
-			limit.provider,
-			limit.resetsAt ?? Date.now() + UNKNOWN_RESET_MS,
-		);
+	if (limit) {
+		const resetsAt = limit.resetsAt ?? Date.now() + UNKNOWN_RESET_MS;
+		planLimits.set(limit.provider, resetsAt);
+		parentPort?.postMessage({
+			type: "plan-limit",
+			provider: limit.provider,
+			resetsAt,
+		} satisfies RunnerWorkerMessage);
+	}
 	reportedFailures++;
 	if (reportedFailures > 50) return;
 	parentPort?.postMessage({
@@ -369,6 +385,19 @@ function openLocalStore() {
 					capabilities: offer ?? null,
 					logins: { ...loginStates, limits: activeLimits() },
 				}),
+				routeForgotten: (routeId, at) => {
+					const provider = routeId.split("/")[1] ?? "";
+					return (keyRemovedAt.get(provider) ?? 0) >= at;
+				},
+				onRouteRan: (routeId) =>
+					parentPort?.postMessage({
+						type: "route-ran",
+						routeId,
+					} satisfies RunnerWorkerMessage),
+				onStateMismatch: () =>
+					parentPort?.postMessage({
+						type: "state-mismatch",
+					} satisfies RunnerWorkerMessage),
 				onWriteFailure: (operation, errorClass) =>
 					parentPort?.postMessage({
 						type: "store-write-failed",
@@ -847,6 +876,8 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		} satisfies RunnerWorkerMessage);
 	}
 	if (message?.type === "update") {
+		for (const provider of Object.keys(keys))
+			if (!(provider in message.keys)) keyRemovedAt.set(provider, Date.now());
 		keys = message.keys;
 		offer = message.capabilities ?? offer;
 		loginStates = message.logins ?? loginStates;

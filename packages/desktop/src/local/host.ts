@@ -32,7 +32,11 @@ import {
 	isLocalProvider,
 	isLocalSignInProvider,
 } from "../../../../src/domain/local-route.ts";
-import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
+import { staleRouteClaims } from "../../../../src/domain/route-state-check.ts";
+import {
+	type ComputerLogins,
+	computerThreadChoices,
+} from "../../../../src/domain/y-squared-local.ts";
 import { sessionWatchTargets } from "../../../../src/local-sessions/roots.ts";
 import {
 	claudeCodeBinary,
@@ -672,9 +676,45 @@ export async function startLocalChats(input: {
 	 * computer's folder for its project. Re-reported once it changes.
 	 */
 	let repos: Record<string, string> = {};
+	/** Routes that finished a turn well here, and when (route-state-check.ts). */
+	const ranRoutes = new Map<string, number>();
+	/** A provider the person took off: the routes it ran are no longer expected to run. */
+	const forgetRoutes = (provider: string) => {
+		for (const route of [...ranRoutes.keys()])
+			if (route.startsWith(`local/${provider}/`)) ranRoutes.delete(route);
+	};
+	/** Plans that hit their usage limit in a turn here, and when each resets. */
+	const planLimits = new Map<"claude-code" | "codex", number>();
+	let mismatchToldAt = 0;
+	/** The app disagrees with itself about a route: the page reports it (one a minute at most). */
+	const tellMismatch = () => {
+		if (Date.now() - mismatchToldAt < 60_000) return;
+		mismatchToldAt = Date.now();
+		input.report("state_mismatch_model");
+	};
+	/** Routes that ran here but that the model list this computer reports says cannot run. */
+	const routeMismatch = (current: LocalChatsState) => {
+		const now = Date.now();
+		const limits = Object.fromEntries(
+			[...planLimits].filter(([, resetsAt]) => resetsAt > now),
+		);
+		const stale = staleRouteClaims({
+			ran: ranRoutes,
+			choices: computerThreadChoices(
+				capabilitiesFromState(current),
+				true,
+				{ ...loginsOf(current), limits },
+				now,
+			),
+			now,
+		});
+		if (stale.length) tellMismatch();
+		return stale;
+	};
 	/** Why a login is missing from what this computer offers (states only): the local Super agent says it. */
-	const computerLogins = (): ComputerLogins => {
-		const providers = state().providers;
+	const computerLogins = (): ComputerLogins => loginsOf(state());
+	const loginsOf = (current: LocalChatsState): ComputerLogins => {
+		const providers = current.providers;
 		return {
 			claudeCode: !claudeCode
 				? "missing"
@@ -888,6 +928,19 @@ export async function startLocalChats(input: {
 				if (message.type === "store-write-failed") {
 					// The turn went on; the diagnostics log keeps the class (never the text).
 					input.reportFailure?.(undefined, "StoreWriteFailedError");
+					return;
+				}
+				if (message.type === "route-ran") {
+					ranRoutes.set(message.routeId, Date.now());
+					return;
+				}
+				if (message.type === "plan-limit") {
+					planLimits.set(message.provider, message.resetsAt);
+					broadcast();
+					return;
+				}
+				if (message.type === "state-mismatch") {
+					tellMismatch();
 					return;
 				}
 				if (message.type === "turn-failed") {
@@ -1494,7 +1547,12 @@ export async function startLocalChats(input: {
 			return { ran: false, why: "bad" };
 		return sessionSync.check(trigger, visible === true);
 	});
-	handle(CHANNELS.localStatus, () => state());
+	// With the app's own agreement check (route-state-check.ts): the journeys
+	// read it after every run, and a disagreement is reported by the page.
+	handle(CHANNELS.localStatus, () => {
+		const current = state();
+		return { ...current, routeMismatch: routeMismatch(current) };
+	});
 	handle(CHANNELS.localPair, async (event, value) => {
 		const pairing = value as DevicePairing;
 		let edge: string;
@@ -1547,6 +1605,8 @@ export async function startLocalChats(input: {
 		if (isLocalSignInProvider(provider) || isLocalCliProvider(provider))
 			throw new Error("Sign in to that plan from Settings › This computer.");
 		await store.setKey(provider, typeof key === "string" ? key : null);
+		// The person took the key off: its routes are gone on purpose, not a disagreement.
+		if (typeof key !== "string") forgetRoutes(provider);
 		updateRunner();
 		return state();
 	});
@@ -1903,6 +1963,7 @@ export async function startLocalChats(input: {
 		clearTimeout(codexPolling);
 		codexSignIn = undefined;
 		await store.setKey("codex", null);
+		forgetRoutes("codex");
 		updateRunner();
 		return codexState();
 	});

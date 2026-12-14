@@ -4,6 +4,7 @@
  * Built per turn from the store; nothing here leaves the computer.
  */
 import type { DeviceCapabilities } from "../../../../../src/domain/local-capabilities.ts";
+import { staleRouteClaims } from "../../../../../src/domain/route-state-check.ts";
 import {
 	type ComputerLogins,
 	computerThreadChoices,
@@ -66,6 +67,10 @@ export function localY2Source(
 		readonly submit?: LocalQueueSubmit;
 		/** The Y²'s own route now (its running turn's), else the one its chat keeps. */
 		readonly ownModel?: (chatId: string) => string | null;
+		/** Routes that finished a turn well here, and when. */
+		readonly ran?: () => ReadonlyMap<string, number>;
+		/** The list disagrees with a route that just ran here (route-state-check.ts). */
+		readonly onMismatch?: (routes: readonly string[]) => void;
 	} = {},
 ): LocalYSquaredSource | null {
 	const project = store.localProjects().find((entry) => entry.id === projectId);
@@ -112,7 +117,16 @@ export function localY2Source(
 	const models = computer
 		? () => {
 				const offer = computer();
-				return computerThreadChoices(offer.capabilities, true, offer.logins);
+				const choices = computerThreadChoices(
+					offer.capabilities,
+					true,
+					offer.logins,
+				);
+				const stale = run.ran
+					? staleRouteClaims({ ran: run.ran(), choices })
+					: [];
+				if (stale.length) run.onMismatch?.(stale);
+				return choices;
 			}
 		: undefined;
 	const send = submit

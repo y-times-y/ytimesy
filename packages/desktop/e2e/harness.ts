@@ -718,8 +718,9 @@ export class Desktop {
 
 	/**
 	 * The invariants every journey ends on (after its own checks): (b) each
-	 * chat's composer showed one model on every open, (c) no error toast, and
-	 * (d) no uncaught page error after load. (a), a chat's row mark against its
+	 * chat's composer showed one model on every open, (c) no error toast,
+	 * (d) no uncaught page error after load, and (e) no route that ran here
+	 * is said to be unavailable without a reason. (a), a chat's row mark against its
 	 * place toggle, is read at each open and fails here too.
 	 */
 	async checkInvariants() {
@@ -730,17 +731,30 @@ export class Desktop {
 			)
 			.map((toast) => toast.text)
 			.filter((text) => !expected.some((pattern) => pattern.test(text)));
+		// (e) The app agrees with itself: no route that ran here in the last
+		// half hour is said to be unavailable without a reason (route-state-check.ts).
+		const routes = this.cdp
+			? ((
+					await this.c
+						.eval<{ routeMismatch?: string[] } | null>(
+							"window.ytimesyDesktop.local.status()",
+						)
+						.catch(() => null)
+				)?.routeMismatch ?? [])
+			: [];
 		const problems = {
 			toasts,
 			pageErrors: [...this.pageErrors],
 			models: modelDrift(this.models),
 			places: [...this.placeMismatches],
+			routes,
 		};
 		if (
 			problems.toasts.length ||
 			problems.pageErrors.length ||
 			problems.models.length ||
-			problems.places.length
+			problems.places.length ||
+			problems.routes.length
 		)
 			throw new Error(
 				`Something went wrong in the app (shared invariants): ${JSON.stringify(problems)}`,
