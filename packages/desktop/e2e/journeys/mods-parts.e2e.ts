@@ -266,9 +266,9 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 			await partReady(app, "file-viewer:csv");
 			await shot(app, "parts-08-file-viewer");
 
-			// The turn's change list opens the edit in Changes: a mod draws the diff.
+			// The turn's "Created sales.csv" opens the edit in Changes: a mod draws the diff.
 			await app.c.eval(
-				`document.querySelector('.session-file-change-row button')?.click()`,
+				`[...document.querySelectorAll('button.session-file-open')].filter(b => b.textContent.includes('sales.csv')).at(-1)?.click()`,
 				false,
 			);
 			await partReady(app, "diff");
