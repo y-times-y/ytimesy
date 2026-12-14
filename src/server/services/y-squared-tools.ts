@@ -729,7 +729,9 @@ export function ySquaredTools(input: {
 			error:
 				choices.noneReason ??
 				`no model this computer offers can run now (${choices.models
-					.map((entry) => `${entry.label}: ${entry.unavailable ?? "unavailable"}`)
+					.map(
+						(entry) => `${entry.label}: ${entry.unavailable ?? "unavailable"}`,
+					)
 					.join("; ")}).`,
 		};
 	};
@@ -793,7 +795,9 @@ export function ySquaredTools(input: {
 				? `It can run: ${usable
 						.slice(0, 12)
 						.map((model) => `${model.label} (id ${model.id})`)
-						.join("; ")}. Change the thread's model with set_thread_model, or tell the person.`
+						.join(
+							"; ",
+						)}. Change the thread's model with set_thread_model, or tell the person.`
 				: (choices.noneReason ?? "")
 		}`;
 	};

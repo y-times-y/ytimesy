@@ -1,9 +1,9 @@
 import { THIS_COMPUTER_ID } from "#/domain/local-chat-reads";
+import { parseLocalRouteId } from "#/domain/local-route";
 import type { ProjectYMode } from "#/domain/project-y-mode";
 import type { SuperAgent } from "#/domain/super-agents";
 import type { YSquaredPortDep } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
-import { parseLocalRouteId } from "#/domain/local-route";
 import type { CrewRow } from "#/domain/y-squared-crew";
 import type { ThreadModelChoices } from "#/domain/y-squared-models";
 
@@ -295,8 +295,7 @@ export function localYSquaredPort(
 				const input = (args[1] ?? {}) as Record<string, unknown>;
 				const target =
 					scope.createNew === true ? null : own(scope.sessionId, dep);
-				const modelId =
-					typeof input.modelId === "string" ? input.modelId : "";
+				const modelId = typeof input.modelId === "string" ? input.modelId : "";
 				const body = typeof input.text === "string" ? input.text : "";
 				if (!body || body.length > 100_000)
 					throw new TurnBoxPortForbidden("y2:send:text");

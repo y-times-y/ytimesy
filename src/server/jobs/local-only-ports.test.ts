@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isProjectYSquared } from "#/domain/project-y-mode";
-import type { LocalYSquaredSource } from "./local-y-squared";
 import { localOnlyPorts } from "./local-only-ports";
+import type { LocalYSquaredSource } from "./local-y-squared";
 import { TurnPortUnavailable } from "./turn-ports";
 
 const y2: LocalYSquaredSource = {

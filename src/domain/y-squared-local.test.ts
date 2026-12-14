@@ -36,8 +36,7 @@ describe("the computer's models for each login combination", () => {
 	const listed = (
 		providers: string[],
 		logins?: Parameters<typeof computerThreadChoices>[2],
-	) =>
-		computerThreadChoices({ providers, folders: [] } as never, true, logins);
+	) => computerThreadChoices({ providers, folders: [] } as never, true, logins);
 	it("Claude Code login only: its models, usable, named as Claude Code", () => {
 		const choices = listed(["claude-code"], { claudeCode: "signed-in" });
 		expect(choices.models.length).toBeGreaterThan(0);
