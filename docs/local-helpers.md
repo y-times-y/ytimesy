@@ -21,6 +21,19 @@ computer runs it like any chat of its own (a writer in a worktree beside the
 repository, `forkWriterWorkspace`; its report frees that worktree after a
 grace period, `local-helper-forks.ts`).
 
+**Dependencies in a new worktree.** Git leaves out ignored folders, so a new
+worktree (a chat's own, a writer's fork, a fork added back) has no
+`node_modules` and the project's tests cannot run there. When the worktree is
+made, each `node_modules` folder of the checkout it came from (the top and
+workspace packages up to three levels down) is linked into the same place, if
+the nearest lockfile (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`,
+`bun.lock(b)`, `npm-shrinkwrap.json`) is byte-identical in both. A differing
+lockfile, no lockfile, or a `node_modules` already there is left to the agent's
+own install. Git must not see the link as a change, and a `node_modules/` rule
+matches folders only, so the link's path is added to the repository's own
+`.git/info/exclude` (never committed). Rule and code:
+`src/server/jobs/worktree-dependencies.ts`.
+
 | Chat | Harness route (Codex plan, keys) | Claude Code route |
 |---|---|---|
 | Server holds the chat (the flag off, the owner's mode today) | Works: `device-turn-ports.ts` gives the turn the edge's helper port plus the computer's own deps | **New:** `local-delegation.ts` serves `mcp__ytimesy__agent` and `agent_send` on the turn's loopback MCP server, then Claude's own Task tool is switched off (the same line the cloud has) |
