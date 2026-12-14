@@ -1,7 +1,11 @@
 import { parseSteering } from "./agent-steering";
 import type { AgentTaskStatus } from "./agent-task";
 import { visibleErrorMessage } from "./api-turn-failure";
-import type { RunningBackgroundCommand } from "./background-command";
+import {
+	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+	type RunningBackgroundCommand,
+	runningBackgroundCommands,
+} from "./background-command";
 import {
 	type AgentTaskActivity,
 	childTaskPromptId,
@@ -453,6 +457,31 @@ export function backgroundRunsFromReadModel(
 				startedAt: command.startedAt,
 			});
 	return [...runs.values()].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/**
+ * The background commands of a chat this computer holds (the desktop app's
+ * local chats): the server keeps no transcript of it, so its read finds none
+ * for the chat itself. The chat's own items say which run, by the rule the
+ * server's read applies to its timelines (runningBackgroundCommands); what the
+ * server read for the other chats asked (its helpers) is kept.
+ */
+export function backgroundRunsOfHeldChat(input: {
+	readonly chatId: string;
+	readonly items: readonly SessionItem[];
+	readonly server: Readonly<
+		Record<string, readonly RunningBackgroundCommand[]>
+	>;
+	readonly now: number;
+}): BackgroundRun[] {
+	return backgroundRunsFromReadModel({
+		...input.server,
+		[input.chatId]: runningBackgroundCommands(
+			input.items,
+			input.now,
+			BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+		),
+	});
 }
 
 /** At most this many chats per read (readBackgroundCommandsFn's limit). */

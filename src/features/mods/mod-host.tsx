@@ -1,0 +1,564 @@
+import { Blocks } from "lucide-react";
+import {
+	Component,
+	type ComponentType,
+	type ReactNode,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { toast } from "sonner";
+import { customizationsSignature } from "#/domain/account-customizations";
+import { desktopBridge } from "#/domain/desktop-bridge";
+import {
+	MOD_SANDBOX,
+	modLogicDocument,
+	modPageDocument,
+} from "#/domain/mod-frame";
+import {
+	type LoadedMod,
+	loadMod,
+	type ModSlots,
+	NO_SLOTS,
+	placeModSlots,
+} from "#/domain/mod-registry";
+import {
+	type CustomizationsView,
+	safeModeOf,
+	useCustomizations,
+} from "./customizations-store";
+import {
+	modPage,
+	modQuestions,
+	modStatus,
+	useModQuestion,
+	useModStatus,
+} from "./mod-page";
+import { createModRuntime, type ModServices } from "./mod-runtime";
+
+/**
+ * Mods on the page: their frames, their slots, and the services their calls
+ * reach (mod-runtime.ts checks every call first). Everything here falls back
+ * to the built-in UI: a mod that fails shows nothing, never breaks the page.
+ */
+
+const STORAGE_PREFIX = "ytimesy.mod-storage.";
+const MAX_STORAGE_CHARS = 256 * 1024;
+const ALLOWED_HOSTS_KEY = "ytimesy.mod-allowed-hosts";
+/** Mods turned off in this browser after a crash (the web has no folder to go back in). */
+const webOff = new Set<string>();
+
+function storageOf(folder: string): Record<string, string> {
+	try {
+		const value = JSON.parse(
+			window.localStorage.getItem(STORAGE_PREFIX + folder) ?? "{}",
+		);
+		return value && typeof value === "object"
+			? (value as Record<string, string>)
+			: {};
+	} catch {
+		return {};
+	}
+}
+function saveStorage(folder: string, values: Record<string, string>) {
+	const text = JSON.stringify(values);
+	if (text.length > MAX_STORAGE_CHARS)
+		throw new Error("This mod's storage is full.");
+	try {
+		window.localStorage.setItem(STORAGE_PREFIX + folder, text);
+	} catch {
+		throw new Error("Storage is not available here.");
+	}
+}
+function allowedHosts(): Record<string, string[]> {
+	try {
+		return JSON.parse(window.localStorage.getItem(ALLOWED_HOSTS_KEY) ?? "{}");
+	} catch {
+		return {};
+	}
+}
+
+const services: ModServices = {
+	readChat: () => modPage.readChat(),
+	insert(text) {
+		const composer = modPage.composer();
+		if (!composer) return false;
+		composer.insert(text);
+		return true;
+	},
+	async send(modName, text) {
+		if (!modPage.composer()) return false;
+		const yes = await modQuestions.ask({ kind: "send", modName, text });
+		const composer = modPage.composer();
+		if (!yes || !composer) return false;
+		composer.send(text);
+		return true;
+	},
+	async allowHost(folder, modName, host) {
+		if (allowedHosts()[folder]?.includes(host)) return true;
+		const yes = await modQuestions.ask({ kind: "host", modName, host });
+		if (!yes) return false;
+		const all = allowedHosts();
+		all[folder] = [...(all[folder] ?? []), host];
+		try {
+			window.localStorage.setItem(ALLOWED_HOSTS_KEY, JSON.stringify(all));
+		} catch {
+			// asked again next time
+		}
+		return true;
+	},
+	async fetch(folder, call) {
+		const desktopFetch = desktopBridge()?.mods?.fetch;
+		const request = {
+			url: call.url,
+			method: call.httpMethod,
+			headers: call.headers,
+			...(call.body !== null ? { body: call.body } : {}),
+		};
+		if (desktopFetch) return desktopFetch(folder, request);
+		const response = await window.fetch(call.url, {
+			method: call.httpMethod,
+			headers: call.headers,
+			...(call.body !== null ? { body: call.body } : {}),
+			credentials: "omit",
+			// Never followed: a redirect could leave the listed host. It comes back as a non-OK answer.
+			redirect: "manual",
+		});
+		return {
+			status: response.status,
+			text: (await response.text()).slice(0, 1_000_000),
+		};
+	},
+	storage: {
+		get: (folder, key) => storageOf(folder)[key] ?? null,
+		set(folder, key, value) {
+			saveStorage(folder, { ...storageOf(folder), [key]: value });
+		},
+		remove(folder, key) {
+			const values = storageOf(folder);
+			delete values[key];
+			saveStorage(folder, values);
+		},
+	},
+	setStatus: (key, text) => modStatus.set(key, text),
+	loaded(folder) {
+		void desktopBridge()
+			?.mods?.markGood?.(folder)
+			.catch(() => undefined);
+	},
+	crashed(folder, modName) {
+		const crashed = desktopBridge()?.mods?.crashed;
+		if (crashed) {
+			void crashed(folder).then(
+				(outcome) =>
+					toast(
+						outcome.action === "reverted"
+							? `${modName} went back to its last working version.`
+							: `${modName} is turned off: it did not load.`,
+					),
+				() => undefined,
+			);
+			return;
+		}
+		webOff.add(folder);
+		toast(`${modName} is turned off: it did not load.`);
+		for (const listener of offListeners) listener();
+	},
+};
+const offListeners = new Set<() => void>();
+
+/** A slot that throws shows nothing; the built-in UI around it keeps working. */
+class ModSlotBoundary extends Component<
+	{ children: ReactNode },
+	{ failed: boolean }
+> {
+	state = { failed: false };
+	static getDerivedStateFromError() {
+		return { failed: true };
+	}
+	render() {
+		return this.state.failed ? null : this.props.children;
+	}
+}
+
+function guarded<P extends object>(Slot: ComponentType<P>) {
+	return function GuardedSlot(props: P) {
+		return (
+			<ModSlotBoundary>
+				<Slot {...props} />
+			</ModSlotBoundary>
+		);
+	};
+}
+
+export const modRuntime = createModRuntime(services);
+
+function sourcesOf(current: CustomizationsView) {
+	if (current.source === "desktop") return current.snapshot.mods ?? [];
+	if (current.source === "account") return current.account.mods ?? [];
+	return [];
+}
+function offOf(current: CustomizationsView) {
+	if (current.source === "desktop") return current.snapshot.off ?? [];
+	if (current.source === "account") return current.account.off ?? [];
+	return [];
+}
+
+/** The mods that load, and where each shows up. */
+export function useModSlots(takenCommands?: ReadonlySet<string>): ModSlots {
+	const current = useCustomizations();
+	const [, setVersion] = useState(0);
+	useEffect(() => {
+		const changed = () => setVersion((value) => value + 1);
+		offListeners.add(changed);
+		return () => {
+			offListeners.delete(changed);
+		};
+	}, []);
+	const loaded = useLoadedMods(current);
+	const safeMode = safeModeOf(current).on;
+	const offKey = [...offOf(current), ...webOff].sort().join(",");
+	return useMemo(
+		() =>
+			loaded.length
+				? placeModSlots(loaded, {
+						safeMode,
+						off: new Set(offKey ? offKey.split(",") : []),
+						...(takenCommands ? { takenCommands } : {}),
+					})
+				: NO_SLOTS,
+		[loaded, safeMode, offKey, takenCommands],
+	);
+}
+
+function useLoadedMods(current: CustomizationsView): readonly LoadedMod[] {
+	const sources = sourcesOf(current);
+	const signature = customizationsSignature({ styles: [], mods: sources });
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for the sources.
+	return useMemo(
+		() =>
+			sources
+				.map((source) => loadMod(source))
+				.filter((mod): mod is LoadedMod => mod !== null),
+		[signature],
+	);
+}
+
+/** Every mod, loaded or not (Settings lists them with their problems). */
+export function useAllMods(): readonly LoadedMod[] {
+	return useLoadedMods(useCustomizations());
+}
+
+/** A key that changes whenever a mod's files do: its frames start over (hot reload). */
+function filesKey(mod: Extract<LoadedMod, { ok: true }>) {
+	return customizationsSignature({
+		styles: [],
+		mods: [{ folder: mod.folder, files: mod.files }],
+	});
+}
+
+/** One sandboxed frame of a mod, registered with the runtime for as long as it is on the page. */
+export function ModFrame(props: {
+	readonly mod: Extract<LoadedMod, { ok: true }>;
+	readonly kind: "logic" | "page";
+	readonly entry?: string;
+	readonly title: string;
+	readonly autoHeight?: boolean;
+	readonly className?: string;
+	readonly slotKey?: string;
+	readonly onLoaded?: () => void;
+}) {
+	const ref = useRef<HTMLIFrameElement>(null);
+	const [height, setHeight] = useState<number | null>(null);
+	const [loaded, setLoaded] = useState(false);
+	const { mod, kind, entry, autoHeight } = props;
+	const onLoaded = useRef(props.onLoaded);
+	onLoaded.current = props.onLoaded;
+	const document = useMemo(
+		() =>
+			kind === "logic"
+				? modLogicDocument(mod.files[mod.manifest.main ?? ""] ?? "")
+				: modPageDocument(mod.files[entry ?? ""] ?? "", mod.files),
+		[mod, kind, entry],
+	);
+	useEffect(() => {
+		const target = ref.current?.contentWindow;
+		if (!target) return;
+		modRuntime.forget(mod.folder);
+		return modRuntime.register(target, {
+			folder: mod.folder,
+			manifest: mod.manifest,
+			kind,
+			onReady: () => {
+				setLoaded(true);
+				onLoaded.current?.();
+			},
+			...(autoHeight
+				? { onResize: (next: number) => setHeight(Math.min(400, next)) }
+				: {}),
+		});
+	}, [mod, kind, autoHeight]);
+	return (
+		<iframe
+			ref={ref}
+			title={props.title}
+			sandbox={MOD_SANDBOX}
+			referrerPolicy="no-referrer"
+			srcDoc={document}
+			className={props.className}
+			data-mod-frame={mod.folder}
+			data-mod-slot={props.slotKey}
+			data-mod-loaded={loaded ? "true" : undefined}
+			style={props.autoHeight ? { height: height ?? 0 } : undefined}
+		/>
+	);
+}
+
+/**
+ * Mounted once by the root: the message listener, the load watchdog, the
+ * mods' logic frames (hidden) and the questions they ask the person.
+ */
+export function ModHost() {
+	const slots = useModSlots();
+	// Each changed mod's pages load once, hidden, so a page that crashes is
+	// caught (and goes back) even when its tab or section is not on screen.
+	const [checked, setChecked] = useState<ReadonlyMap<string, string>>(
+		new Map(),
+	);
+	const pages = [...slots.panelTabs, ...slots.sidebarSections].filter(
+		({ mod, key }) => checked.get(key) !== filesKey(mod),
+	);
+	useEffect(() => {
+		const listener = (event: MessageEvent) =>
+			void modRuntime.handleMessage(event.source, event.data);
+		window.addEventListener("message", listener);
+		const watchdog = setInterval(() => modRuntime.checkLoadTimeouts(), 2000);
+		return () => {
+			window.removeEventListener("message", listener);
+			clearInterval(watchdog);
+		};
+	}, []);
+	return (
+		<>
+			<div className="mod-logic-frames" aria-hidden="true">
+				{slots.logic.map((mod) => (
+					<ModFrame
+						key={`${mod.folder}:${filesKey(mod)}`}
+						mod={mod}
+						kind="logic"
+						title={mod.manifest.name}
+					/>
+				))}
+				{pages.map(({ mod, slot, key }) => (
+					<ModFrame
+						key={`check:${key}:${filesKey(mod)}`}
+						mod={mod}
+						kind="page"
+						entry={slot.entry}
+						title={slot.title}
+						onLoaded={() =>
+							setChecked((current) => new Map(current).set(key, filesKey(mod)))
+						}
+					/>
+				))}
+			</div>
+			<ModQuestionDialog />
+		</>
+	);
+}
+
+function ModQuestionDialog() {
+	const question = useModQuestion();
+	if (!question) return null;
+	const sending = question.kind === "send";
+	return (
+		<div className="mod-question-backdrop">
+			<div
+				role="alertdialog"
+				aria-labelledby="mod-question-title"
+				className="mod-question"
+				data-mod-question={question.kind}
+			>
+				<p id="mod-question-title" className="mod-question-title">
+					{sending
+						? `${question.modName} wants to send a message`
+						: `Let ${question.modName} reach ${question.host}?`}
+				</p>
+				{sending ? (
+					<p className="mod-question-text">{question.text}</p>
+				) : (
+					<p
+						className="mod-question-meta"
+						title="It can send and read data there; you can remove the mod in Settings, Mods."
+					>
+						Asked once for this site.
+					</p>
+				)}
+				<div className="mod-question-actions">
+					<button
+						type="button"
+						className="settings-secondary"
+						onClick={() => modQuestions.answer(false)}
+					>
+						{sending ? "Cancel" : "Don't allow"}
+					</button>
+					<button
+						type="button"
+						className="settings-primary"
+						onClick={() => modQuestions.answer(true)}
+					>
+						{sending ? "Send" : "Allow"}
+					</button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/** Sidebar sections of mods: a titled frame each, sized to its content. */
+function ModSidebarSectionsSlot() {
+	const { sidebarSections } = useModSlots();
+	if (!sidebarSections.length) return null;
+	return (
+		<>
+			{sidebarSections.map(({ mod, slot, key }) => (
+				<section
+					key={`${key}:${filesKey(mod)}`}
+					className="sidebar-y-section mod-sidebar-section"
+					data-mod-slot={key}
+				>
+					<div className="sidebar-status-heading sidebar-section-header">
+						<h3 className="sidebar-section-title">{slot.title}</h3>
+					</div>
+					<ModFrame
+						mod={mod}
+						kind="page"
+						entry={slot.entry}
+						title={slot.title}
+						autoHeight
+						slotKey={key}
+						className="mod-sidebar-frame"
+					/>
+				</section>
+			))}
+		</>
+	);
+}
+
+/** Buttons mods add next to the composer's own; a click is the mod's "action" event. */
+function ModComposerActionsSlot() {
+	const { composerActions } = useModSlots();
+	return (
+		<>
+			{composerActions.map(({ mod, slot, key }) => (
+				<button
+					key={key}
+					type="button"
+					className="composer-control mod-composer-action"
+					aria-label={slot.title}
+					title={slot.title}
+					data-mod-slot={key}
+					onClick={() =>
+						modRuntime.emit("action", { slot: slot.id }, mod.folder)
+					}
+				>
+					<Blocks size={16} strokeWidth={1.5} />
+				</button>
+			))}
+		</>
+	);
+}
+
+function ModStatusItem(props: {
+	readonly slotKey: string;
+	readonly title: string;
+}) {
+	const text = useModStatus(props.slotKey);
+	if (!text) return null;
+	return (
+		<span
+			className="mod-status-item"
+			title={props.title}
+			data-mod-slot={props.slotKey}
+		>
+			{text}
+		</span>
+	);
+}
+
+/** Short text items mods keep near the composer's model picker. */
+function ModStatusItemsSlot() {
+	const { statusItems } = useModSlots();
+	return (
+		<>
+			{statusItems.map(({ slot, key }) => (
+				<ModStatusItem key={key} slotKey={key} title={slot.title} />
+			))}
+		</>
+	);
+}
+
+/** Actions mods add to a reply; a click is the mod's "action" event with the message's text. */
+function ModMessageActionsSlot(props: {
+	readonly text: string;
+	readonly messageId?: string;
+}) {
+	const { messageActions } = useModSlots();
+	return (
+		<>
+			{messageActions.map(({ mod, slot, key }) => (
+				<button
+					key={key}
+					type="button"
+					className="session-message-copy mod-message-action"
+					aria-label={slot.title}
+					title={slot.title}
+					data-mod-slot={key}
+					onClick={() =>
+						modRuntime.emit(
+							"action",
+							{
+								slot: slot.id,
+								message: { id: props.messageId ?? null, text: props.text },
+							},
+							mod.folder,
+						)
+					}
+				>
+					<Blocks size={14} strokeWidth={1.5} />
+				</button>
+			))}
+		</>
+	);
+}
+
+/** A right-panel tab's body: the mod's page, full height. */
+function ModPanelBodySlot(props: { readonly slotKey: string }) {
+	const { panelTabs } = useModSlots();
+	const placed = panelTabs.find((tab) => tab.key === props.slotKey);
+	if (!placed) return null;
+	return (
+		<section className="mod-panel" data-mod-slot={placed.key}>
+			<ModFrame
+				key={filesKey(placed.mod)}
+				mod={placed.mod}
+				kind="page"
+				entry={placed.slot.entry}
+				title={placed.slot.title}
+				slotKey={placed.key}
+				className="mod-panel-frame"
+			/>
+		</section>
+	);
+}
+
+export const ModSidebarSections = guarded(ModSidebarSectionsSlot);
+
+export const ModComposerActions = guarded(ModComposerActionsSlot);
+
+export const ModStatusItems = guarded(ModStatusItemsSlot);
+
+export const ModMessageActions = guarded(ModMessageActionsSlot);
+
+export const ModPanelBody = guarded(ModPanelBodySlot);

@@ -15,6 +15,11 @@ export type PublicCodexSession = {
 	readonly connection: AgentConnection;
 	readonly models: readonly ListedModel[];
 	readonly listedModelId: string;
+	/**
+	 * A chat on a computer: when that computer last set `listedModelId` (a send
+	 * or a pick on any device), so a choice an open page made before gives way.
+	 */
+	readonly listedModelAt?: number;
 	readonly blockedListedModelIds: readonly string[];
 	readonly canSend: boolean;
 	/** What the server knows stops a send (send-blocked.ts); absent when nothing does. */

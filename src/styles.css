@@ -6,6 +6,7 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "./inter-font.css";
+@import "./features/mods/mods.css";
 @source "../node_modules/streamdown/dist/*.js";
 
 @custom-variant dark (&:is(.dark *));
@@ -154,9 +155,14 @@ a:focus-visible {
 	outline: 2px solid #bcbcbc;
 	outline-offset: 2px;
 }
-a {
-	color: inherit;
-	text-decoration: none;
+/* In the base layer, under the utilities: a link styled as a button
+   (Button asChild) keeps its text-* colour instead of inheriting the page's,
+   which painted the star card's "Star on GitHub" light on light. */
+@layer base {
+	a {
+		color: inherit;
+		text-decoration: none;
+	}
 }
 button:enabled:active {
 	transition-duration: 0s;

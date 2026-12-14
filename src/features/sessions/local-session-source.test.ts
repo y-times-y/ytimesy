@@ -430,7 +430,10 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/claude-code/sonnet" },
+			fields: {
+				listedModelId: "local/claude-code/sonnet",
+				listedModelAt: expect.any(Number),
+			},
 		});
 		// Recorded first, so the view read after the send already names it.
 		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
@@ -468,7 +471,10 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/anthropic/claude-opus-5-5" },
+			fields: {
+				listedModelId: "local/anthropic/claude-opus-5-5",
+				listedModelAt: expect.any(Number),
+			},
 		});
 	});
 
@@ -477,7 +483,10 @@ describe("the page's data source for a chat on this computer", () => {
 		await source.noteChatModel(CHAT, "local/codex/gpt");
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
-			fields: { listedModelId: "local/codex/gpt" },
+			fields: {
+				listedModelId: "local/codex/gpt",
+				listedModelAt: expect.any(Number),
+			},
 		});
 		bridge.rememberView.mockClear();
 		await source.noteChatModel("not-held", "local/codex/gpt");
@@ -803,4 +812,56 @@ describe("hiding an imported chat", () => {
 
 it("keeps its copy of the view field names equal to the page's", () => {
 	expect([...VIEW_FIELD_KEYS]).toEqual([...SESSION_VIEW_FIELD_KEYS]);
+});
+
+describe("isLocalOnly: the same rule as the place toggle (heldRunsHere)", () => {
+	const entry = (extra: Record<string, unknown>) => ({
+		available: true as const,
+		chats: [
+			{
+				id: CHAT,
+				title: "t",
+				state: "idle",
+				updatedAt: 1,
+				itemsRev: 1,
+				complete: true,
+				...extra,
+			},
+		],
+	});
+	// The owner's shape: a Claude Code session imported in bulk into a folder
+	// that is one of their projects on this computer (local-only mode): listed
+	// under that local project, with no localOnly flag.
+	it("is true for an imported session listed under a project of this computer", async () => {
+		const { source } = setup({
+			list: entry({ folder: "/code/app", projectId: "local-0123456789abcdef" }),
+		});
+		expect(await source.isLocalOnly(CHAT)).toBe(true);
+	});
+
+	it("is true for a chat under a folder with no project, and for one a local-only turn ran", async () => {
+		expect(
+			await setup({ list: entry({ folder: "/code/app" }) }).source.isLocalOnly(
+				CHAT,
+			),
+		).toBe(true);
+		expect(
+			await setup({
+				list: entry({ folder: "/code/app", projectId: "p1", localOnly: true }),
+			}).source.isLocalOnly(CHAT),
+		).toBe(true);
+	});
+
+	it("is false for a chat the server lists under its own project, and for one moved to the cloud", async () => {
+		expect(
+			await setup({
+				list: entry({ folder: "/code/app", projectId: "p1" }),
+			}).source.isLocalOnly(CHAT),
+		).toBe(false);
+		expect(
+			await setup({
+				list: entry({ folder: "/code/app", movedToCloud: true }),
+			}).source.isLocalOnly(CHAT),
+		).toBe(false);
+	});
 });

@@ -22,6 +22,7 @@ function setup(
 ) {
 	const requests: LocalSendRequest[] = [];
 	const stopped: string[] = [];
+	const models: [string, string][] = [];
 	const options = computerOptions({
 		folders: () => [ALLOWED],
 		folderId: (folder) => `id:${folder}`,
@@ -37,8 +38,9 @@ function setup(
 			return chatId === CHAT;
 		},
 		newId: () => NEW,
+		noteModel: (chatId, modelId) => models.push([chatId, modelId]),
 	});
-	return { options, requests, stopped };
+	return { options, requests, stopped, models };
 }
 
 const message = { v: 1 as const, text: "hello", modelId: "local:x:y" };
@@ -120,6 +122,36 @@ describe("a send from the web", () => {
 		expect(
 			await thrown.options.send?.(CHAT, { messageId: "message-0009", message }),
 		).toEqual({ ok: false, code: "computer-off" });
+	});
+});
+
+describe("the model of a send from the web", () => {
+	it("becomes the chat's model on this computer once the computer takes the send (started or queued), so the app and the next read show it", async () => {
+		const started = setup();
+		await started.options.send?.(CHAT, {
+			messageId: "message-0010",
+			message: { ...message, modelId: "local/anthropic/claude-b" },
+		});
+		expect(started.models).toEqual([[CHAT, "local/anthropic/claude-b"]]);
+		const queued = setup({
+			started: false,
+			queued: true,
+			position: 1,
+		} as never);
+		await queued.options.send?.(CHAT, {
+			messageId: "message-0011",
+			message: { ...message, modelId: "local/anthropic/claude-b" },
+		});
+		expect(queued.models).toEqual([[CHAT, "local/anthropic/claude-b"]]);
+	});
+
+	it("is not kept when the computer refuses the send", async () => {
+		const busy = setup({ started: false, reason: "turn-running" } as never);
+		await busy.options.send?.(CHAT, { messageId: "message-0012", message });
+		expect(busy.models).toEqual([]);
+		const thrown = setup("throw");
+		await thrown.options.send?.(CHAT, { messageId: "message-0013", message });
+		expect(thrown.models).toEqual([]);
 	});
 });
 

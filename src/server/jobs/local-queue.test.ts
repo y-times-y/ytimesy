@@ -50,7 +50,12 @@ const request = (n: number, extra: Partial<LocalSendRequest> = {}) =>
 	}) satisfies LocalSendRequest;
 
 /** A chat that runs one turn at a time, like the real one: a start while one runs declines. */
-function fixture(options: { declineWith?: (r: LocalSendRequest) => string | null } = {}) {
+function fixture(
+	options: {
+		declineWith?: (r: LocalSendRequest) => string | null;
+		runsAlone?: (r: LocalSendRequest) => boolean;
+	} = {},
+) {
 	const store = memoryStore();
 	const started: LocalSendRequest[] = [];
 	const dropped: { entry: QueuedSend; reason: string }[] = [];
@@ -64,9 +69,14 @@ function fixture(options: { declineWith?: (r: LocalSendRequest) => string | null
 			if (running) return { started: false, reason: "turn-running" };
 			running = true;
 			started.push(req);
-			return { started: true, turnId: req.clientTurnId, messageId: req.messageId ?? "" };
+			return {
+				started: true,
+				turnId: req.clientTurnId,
+				messageId: req.messageId ?? "",
+			};
 		},
 		dropped: (entry, reason) => dropped.push({ entry, reason }),
+		...(options.runsAlone ? { runsAlone: options.runsAlone } : {}),
 	});
 	const finishTurn = async (ending?: { stopped?: boolean }) => {
 		running = false;
@@ -76,6 +86,44 @@ function fixture(options: { declineWith?: (r: LocalSendRequest) => string | null
 }
 
 describe("the computer's queue", () => {
+	// A person's report (desktop beta.6, local-only mode): a message typed while a
+	// Claude Code turn ran said "This chat could not be continued on this
+	// computer": the queue declined it as Claude Code's (the server's queue), but
+	// a chat that runs here alone has no server queue.
+	it("queues a Claude Code message behind a running turn of a chat that runs here alone", async () => {
+		const claude = "local/claude-code/claude-sonnet-4-5";
+		const f = fixture({ runsAlone: () => true });
+		await f.queue.submit(request(1, { modelId: claude }));
+		const second = await f.queue.submit(request(2, { modelId: claude }));
+		expect(second).toMatchObject({ started: false, queued: true });
+		await f.finishTurn();
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2"]);
+	});
+
+	it("keeps a chat that started alone alone for what waits behind its turn, even before the store notes it", async () => {
+		const claude = "local/claude-code/claude-sonnet-4-5";
+		// Alone when its turn started; the store's mark comes with the turn's first receipt.
+		let alone = true;
+		const f = fixture({ runsAlone: () => alone });
+		await f.queue.submit(request(1, { modelId: claude }));
+		alone = false;
+		expect(await f.queue.submit(request(2, { modelId: claude }))).toMatchObject(
+			{
+				queued: true,
+			},
+		);
+	});
+
+	it("still hands a Claude Code message of a chat the server holds to the server's queue", async () => {
+		const claude = "local/claude-code/claude-sonnet-4-5";
+		const f = fixture({ runsAlone: () => false });
+		await f.queue.submit(request(1));
+		expect(await f.queue.submit(request(2, { modelId: claude }))).toEqual({
+			started: false,
+			reason: "claude-code",
+		});
+	});
+
 	it("does not start waiting messages after the person stopped the turn: they are dropped with a reason", async () => {
 		const f = fixture();
 		await f.queue.submit(request(1));
@@ -107,8 +155,14 @@ describe("the computer's queue", () => {
 			queued: true,
 			position: 1,
 		});
-		expect(await f.queue.submit(request(3))).toMatchObject({ queued: true, position: 2 });
-		expect(f.store.queueList(CHAT).map((e) => e.messageId)).toEqual(["msg-2", "msg-3"]);
+		expect(await f.queue.submit(request(3))).toMatchObject({
+			queued: true,
+			position: 2,
+		});
+		expect(f.store.queueList(CHAT).map((e) => e.messageId)).toEqual([
+			"msg-2",
+			"msg-3",
+		]);
 		// Nothing starts while the first turn runs.
 		await f.queue.pump();
 		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1"]);
@@ -116,7 +170,11 @@ describe("the computer's queue", () => {
 		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2"]);
 		expect(f.store.queueList(CHAT).map((e) => e.messageId)).toEqual(["msg-3"]);
 		await f.finishTurn();
-		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2", "msg-3"]);
+		expect(f.started.map((r) => r.messageId)).toEqual([
+			"msg-1",
+			"msg-2",
+			"msg-3",
+		]);
 		expect(f.store.queueList(CHAT)).toEqual([]);
 	});
 
@@ -130,7 +188,11 @@ describe("the computer's queue", () => {
 		await ending;
 		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2"]);
 		await f.finishTurn();
-		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2", "msg-3"]);
+		expect(f.started.map((r) => r.messageId)).toEqual([
+			"msg-1",
+			"msg-2",
+			"msg-3",
+		]);
 	});
 
 	it("never queues the same message twice", async () => {
@@ -159,7 +221,9 @@ describe("the computer's queue", () => {
 		await f.queue.submit(request(1));
 		const base64 = Buffer.from("FILE-BYTES").toString("base64");
 		await f.queue.submit(
-			request(2, { attachments: [{ name: "a.txt", mediaType: "text/plain", base64 }] }),
+			request(2, {
+				attachments: [{ name: "a.txt", mediaType: "text/plain", base64 }],
+			}),
 		);
 		const [held] = f.store.queueList(CHAT);
 		expect(held?.attachments).toHaveLength(1);
@@ -172,14 +236,20 @@ describe("the computer's queue", () => {
 
 	it("drops a message that can no longer start, says why, and goes on to the next", async () => {
 		let decline = false;
-		const f = fixture({ declineWith: (r) => (decline && r.messageId === "msg-2" ? "route-changed" : null) });
+		const f = fixture({
+			declineWith: (r) =>
+				decline && r.messageId === "msg-2" ? "route-changed" : null,
+		});
 		await f.queue.submit(request(1));
 		await f.queue.submit(request(2));
 		await f.queue.submit(request(3));
 		decline = true;
 		await f.finishTurn();
 		expect(f.dropped).toEqual([
-			expect.objectContaining({ reason: "route-changed", entry: expect.objectContaining({ messageId: "msg-2" }) }),
+			expect.objectContaining({
+				reason: "route-changed",
+				entry: expect.objectContaining({ messageId: "msg-2" }),
+			}),
 		]);
 		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-3"]);
 		expect(f.store.queueList(CHAT)).toEqual([]);
