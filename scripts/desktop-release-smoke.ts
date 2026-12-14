@@ -33,7 +33,7 @@ import { prepareTestCopy } from "../packages/desktop/e2e/packaged.ts";
 const REPO = resolve(import.meta.dirname, "..");
 const DESKTOP = join(REPO, "packages/desktop");
 /** Its own ports: the journeys use 8917 and 19561; a developer's own app 9333, 3000 and 3100. */
-const PORTS = { web: 8957, cdp: 19861 };
+const PORTS = { web: 8731, cdp: 19931 };
 
 const { values } = parseArgs({
 	options: {
@@ -58,6 +58,13 @@ if ([values.release, values.app, values.build].filter(Boolean).length !== 1)
 	fail("give exactly one of --release <tag>, --app <path> or --build");
 for (const port of [PORTS.web, PORTS.web + 100, PORTS.cdp])
 	if ([9333, 3000, 3100].includes(port)) fail(`port ${port} is a developer's`);
+// The stack also listens on web + 100 (its edge); another program on any of them fails the run late.
+for (const port of [PORTS.web, PORTS.web + 100, PORTS.cdp]) {
+	const busy = spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"], {
+		encoding: "utf8",
+	}).stdout.trim();
+	if (busy) fail(`port ${port} is in use by another program`);
+}
 if (!existsSync(join(REPO, "dist/server/wrangler.json")))
 	fail("build the web app first: YTIMESY_TARGET=cloudflare pnpm build");
 

@@ -132,7 +132,7 @@ node --import tsx scripts/desktop-release-smoke.ts --release desktop-v<version>
 - It downloads the draft's macOS zip and runs a **hidden throwaway test copy**
   of it (`packages/desktop/e2e/packaged.ts`): never the installed app, never
   the owner's profile, data or folders. Its own profile, HOME, project folder,
-  local stack and database; its own ports (8957, 19861), never 9333, 3000 or
+  local stack and database; its own ports (8731 and 8831, 19931; it stops if one is taken), never 9333, 3000 or
   3100.
 - The model is real, through this Mac's own plan login, never an API key:
   `--login codex` (the default: a copy of the ChatGPT plan login,
