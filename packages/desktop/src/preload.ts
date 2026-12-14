@@ -70,6 +70,15 @@ if (
 				ipcRenderer.removeListener(CHANNELS.appEvent, forward);
 			};
 		},
+		onQuietFailure: (listener) => {
+			const forward = (_event: unknown, failure: unknown) => listener(failure);
+			ipcRenderer.on(CHANNELS.quietFailure, forward);
+			// The page is listening: the app hands over what it kept meanwhile.
+			ipcRenderer.send(CHANNELS.quietFailure);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.quietFailure, forward);
+			};
+		},
 	};
 	const local: NonNullable<DesktopBridge["local"]> = {
 		status: () => ipcRenderer.invoke(CHANNELS.localStatus),

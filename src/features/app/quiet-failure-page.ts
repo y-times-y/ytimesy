@@ -1,5 +1,7 @@
 import { normalizeChatTitle } from "#/domain/chat-title";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import type { QuietFailureInput } from "#/domain/quiet-failure";
+import { relayAppQuietFailures } from "./quiet-failure-app";
 import { reportQuietFailure } from "./quiet-failure-report";
 import {
 	createQuietFailureWatch,
@@ -169,9 +171,10 @@ export function startQuietFailurePage(
 	const win = options.win ?? window;
 	const doc = win.document;
 	const now = options.now ?? Date.now;
-	const watch = createQuietFailureWatch(
-		options.report ?? ((input) => reportQuietFailure(input)),
-	);
+	const report = options.report ?? ((input) => reportQuietFailure(input));
+	const watch = createQuietFailureWatch(report);
+	// In the desktop app: its own processes' failures, reported like the page's.
+	const stopRelay = relayAppQuietFailures(desktopBridge() ?? null, report);
 
 	/** A send from the composer: its text shows in the chat, then its chat or computer takes it. */
 	const sendFrom = (at: number) => {
@@ -296,6 +299,7 @@ export function startQuietFailurePage(
 	win.addEventListener("error", onError);
 	win.addEventListener("unhandledrejection", onRejection);
 	return () => {
+		stopRelay();
 		win.clearInterval(timer);
 		toasts.disconnect();
 		win.removeEventListener("click", onClick, true);

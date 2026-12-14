@@ -7,6 +7,8 @@ import {
 	quietFailureEvent,
 	quietFailureSummaryComment,
 	quietFailureSummaryRows,
+	quietToolControl,
+	quietToolReason,
 } from "./quiet-failure";
 
 const context = {
@@ -91,7 +93,125 @@ describe("a quiet failure event", () => {
 			"state-mismatch",
 			"error-toast",
 			"page-error",
+			"main-error",
+			"renderer-gone",
+			"worker-error",
+			"turn-failed",
+			"tool-failed",
 		]);
+	});
+});
+
+describe("a failure of the desktop app's own processes", () => {
+	it("names the process instead of a page route, and a typed reason in the field", () => {
+		const event = quietFailureEvent(
+			{
+				kind: "worker-error",
+				field: "unhandled-rejection",
+				error: { name: "RangeError" },
+				process: "runner",
+			},
+			context,
+		);
+		expect(event).toEqual({
+			kind: "worker-error",
+			control: "none",
+			field: "unhandled-rejection",
+			errorClass: "RangeError",
+			build: "b-2026-12-12-abc123",
+			client: "desktop",
+			clientVersion: "0.9.4",
+			routeKind: "desktop:runner",
+		});
+		expect(parseQuietFailureEvent(event)).toEqual(event);
+	});
+
+	it("a failed tool call names the tool from a fixed list and a typed reason, never its text", () => {
+		const event = quietFailureEvent(
+			{
+				kind: "tool-failed",
+				control: "tool:run_code",
+				field: "invalid-input",
+				process: "runner",
+			},
+			context,
+		);
+		expect(event).toMatchObject({
+			kind: "tool-failed",
+			control: "tool:run_code",
+			field: "invalid-input",
+			routeKind: "desktop:runner",
+		});
+		expect(parseQuietFailureEvent(event)).toEqual(event);
+		// A reason or tool outside the lists is dropped, as every other word.
+		const odd = quietFailureEvent(
+			{
+				kind: "tool-failed",
+				control: "tool:rm -rf /" as never,
+				field: "the file /Users/het/secret.txt" as never,
+				process: "nowhere" as never,
+			},
+			context,
+		);
+		expect(odd.control).toBe("none");
+		expect(odd.field).toBeUndefined();
+		expect(odd.routeKind).toBe("/projects/:x/thread/:x");
+	});
+});
+
+describe("which tool failed", () => {
+	it("each kind of tool item maps to one fixed name", () => {
+		expect(quietToolControl({ kind: "commandExecution" })).toBe("tool:command");
+		expect(quietToolControl({ kind: "fileChange" })).toBe("tool:file-change");
+		expect(quietToolControl({ kind: "mcpToolCall", tool: "secret_tool" })).toBe(
+			"tool:mcp",
+		);
+		expect(
+			quietToolControl({ kind: "dynamicToolCall", tool: "run_code" }),
+		).toBe("tool:run_code");
+		expect(quietToolControl({ kind: "dynamicToolCall", tool: "agent" })).toBe(
+			"tool:agent",
+		);
+		expect(
+			quietToolControl({ kind: "dynamicToolCall", tool: "browser_click" }),
+		).toBe("tool:browser");
+		expect(
+			quietToolControl({ kind: "dynamicToolCall", tool: "computer_type" }),
+		).toBe("tool:computer");
+		expect(
+			quietToolControl({ kind: "dynamicToolCall", tool: "my_private_plugin" }),
+		).toBe("tool:other");
+		expect(quietToolControl({ kind: "dynamicToolCall", tool: "bash" })).toBe(
+			"tool:bash",
+		);
+		expect(quietToolControl({ kind: "agentMessage" })).toBeNull();
+	});
+
+	it("the reason is read from the output on this computer; only its code leaves", () => {
+		expect(
+			quietToolReason(
+				"The argument 'filename' must be a file URL object, file URL string, or absolute path string. Received undefined",
+			),
+		).toBe("invalid-input");
+		expect(quietToolReason("Command timed out after 120 s")).toBe("timeout");
+		expect(
+			quietToolReason("ENOENT: no such file or directory, open '/a'"),
+		).toBe("not-found");
+		expect(quietToolReason("EACCES: permission denied")).toBe("permission");
+		expect(quietToolReason("The person declined this call")).toBe("denied");
+		expect(quietToolReason("The operation was aborted")).toBe("aborted");
+		expect(quietToolReason("fetch failed: ECONNREFUSED 127.0.0.1")).toBe(
+			"network",
+		);
+		expect(quietToolReason("something else broke")).toBe("error");
+		// A command that ran and exited non-zero (a failing test) is the agent's work, told apart.
+		expect(quietToolReason("Exit code 1\nFAIL src/a.test.ts")).toBe(
+			"exit-nonzero",
+		);
+		expect(quietToolReason("tests failed", { exitCode: 2 })).toBe(
+			"exit-nonzero",
+		);
+		expect(quietToolReason(undefined)).toBe("error");
 	});
 });
 

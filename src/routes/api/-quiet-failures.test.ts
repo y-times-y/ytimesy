@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
 	session: vi.fn(),
 	record: vi.fn(),
 	summarize: vi.fn(),
+	releases: vi.fn(),
 }));
 vi.mock("../../server/auth/auth", () => ({ readSession: mocks.session }));
 vi.mock("../../server/config", () => ({
@@ -13,6 +14,7 @@ vi.mock("../../server/config", () => ({
 vi.mock("../../server/adapters/quiet-failures", () => ({
 	recordQuietFailures: mocks.record,
 	summarizeQuietFailures: mocks.summarize,
+	summarizeDesktopReleases: mocks.releases,
 }));
 
 import { Route } from "./quiet-failures";
@@ -49,6 +51,7 @@ beforeEach(() => {
 	mocks.session.mockReset().mockResolvedValue({ user: { id: "user-1" } });
 	mocks.record.mockReset().mockResolvedValue("stored");
 	mocks.summarize.mockReset().mockResolvedValue([]);
+	mocks.releases.mockReset().mockResolvedValue([]);
 });
 afterEach(() => vi.unstubAllEnvs());
 
@@ -79,9 +82,9 @@ it("over the limit answers 429; a store that fails never fails the person", asyn
 	expect((await post({ events: [event] })).status).toBe(204);
 });
 
-const get = (token?: string) =>
+const get = (token?: string, query = "hours=24") =>
 	handlers.GET({
-		request: new Request("https://app.example/api/quiet-failures?hours=24", {
+		request: new Request(`https://app.example/api/quiet-failures?${query}`, {
 			headers: token ? { authorization: `Bearer ${token}` } : {},
 		}),
 	});
@@ -112,4 +115,22 @@ it("the summary needs the summary token and is a 404 without it", async () => {
 		rows: [{ kind: "no-effect", n: 2 }],
 	});
 	expect(mocks.summarize).toHaveBeenCalledWith(24);
+});
+
+it("the per-release view: the desktop's errors per active user by version, same token", async () => {
+	expect((await get("right-token", "view=releases&hours=72")).status).toBe(404);
+	vi.stubEnv(
+		"QUIET_FAILURES_SUMMARY_TOKEN_SHA256",
+		createHash("sha256").update("right-token").digest("hex"),
+	);
+	expect((await get("wrong-token", "view=releases")).status).toBe(404);
+	const releases = [
+		{ version: "0.3.0", activeUsers: 4, errors: 2, kinds: { "main-error": 2 } },
+	];
+	mocks.releases.mockResolvedValue(releases);
+	const response = await get("right-token", "view=releases&hours=72");
+	expect(response.status).toBe(200);
+	expect(await response.json()).toEqual({ hours: 72, releases });
+	expect(mocks.releases).toHaveBeenCalledWith(72);
+	expect(mocks.summarize).not.toHaveBeenCalled();
 });

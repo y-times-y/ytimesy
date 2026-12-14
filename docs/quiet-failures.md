@@ -30,6 +30,32 @@ Controls watched and their time (`src/features/app/quiet-failure-watch.ts`):
 A disabled Send and a slash command are not watched (both show their reason).
 An error toast or page error within 10 s of a control names that control.
 
+### The desktop app's own processes
+
+The desktop app also reports its own failures, from every process
+(`packages/desktop/src/app-quiet-failures.ts`). The main process does not send
+them itself: it hands them to the app's page (`onQuietFailure`), which reports
+them like its own, so the same consent, limits and signed-in session apply.
+Kept in the app, at most 50, until a page listens (a crashed page's failure is
+reported by the next page).
+
+| Kind | When | `control` | `field` (typed reason) |
+|---|---|---|---|
+| `main-error` | An uncaught exception or unhandled rejection in the main process, or a native child process gone | `none` | `uncaught-exception`, `unhandled-rejection`, `child-process-gone` |
+| `renderer-gone` | The page's renderer process died | `none` | Electron's reason: `crashed`, `oom`, `killed`, `abnormal-exit`, `launch-failed`, `integrity-failure`, `memory-eviction` |
+| `worker-error` | The local runner (the worker that runs chats on this computer) errored, exited unexpectedly, or left a rejection unhandled | `none` | `worker-error`, `worker-exit`, `unhandled-rejection` |
+| `turn-failed` | A turn on this computer ended in an error | `none` | none (`errorClass` only) |
+| `tool-failed` | A tool call of a turn on this computer failed, once per call | the tool, from a fixed list (`tool:run_code`, `tool:agent`, `tool:bash`, `tool:command`, `tool:file-change`, `tool:mcp`, `tool:browser`, `tool:other`, ...) | `timeout`, `aborted`, `denied`, `not-found`, `permission`, `network`, `invalid-input`, `exit-nonzero`, `error` |
+
+`routeKind` is the process (`desktop:main`, `desktop:renderer`,
+`desktop:runner`) instead of a page route. A tool's reason is read from its
+output on the computer (`quietToolReason`); the output never leaves. A plugin's
+or MCP server's own tool name is never sent (`tool:other`, `tool:mcp`). The
+app also limits these before the page does: the same failure once a minute,
+30 a minute in all. `exit-nonzero` is a command that ran and exited non-zero
+(a failing test): the agent's work, stored but not counted as an error per
+release.
+
 ## The event and its redaction
 
 One schema, used by the page to build the event and by the server to check it
@@ -83,6 +109,42 @@ body on the latest table. The first run makes the label and the issue.
 It reads `GET /api/quiet-failures?hours=24` with a bearer token; the route
 answers 404 without the server's matching setting.
 
+## Per release (desktop)
+
+`GET /api/quiet-failures?view=releases&hours=72` (the same token) answers the
+desktop's health per version over the window
+(`summarizeDesktopReleases`): its quiet failures by kind (all kinds, except
+`tool-failed` with `exit-nonzero`) and its **active users**, the people whose
+paired computer (`local_device`, whose `version` and `last_seen_at` the app's
+heartbeat refreshes) was seen on that version. No new table. The daily summary
+adds this table ("Desktop releases (errors per active user)").
+
+Caveats: only people who allow usage reports send quiet failures, while every
+paired computer counts as active, so the absolute rate is low; the gate only
+compares versions with each other over the same window, where that cancels
+out. A computer counts for the version it was last seen on.
+
+### The release gate
+
+The Desktop workflow's `promote` runs `scripts/desktop-release-gate.ts`
+before it copies any feed file. It compares the version being promoted with
+the version the channel serves now (its `latest-mac.yml`) over the last 72
+hours (`desktopReleaseGate`, `src/domain/desktop-release-health.ts`):
+
+- **Clearly worse** (refused, the job fails): errors per active user at least
+  1.5 times the served version's **and** at least 0.5 more per user, in all or
+  in any one kind with at least 5 errors on the new version.
+- **Inconclusive** (not blocked, a warning): fewer than 20 active users on
+  either version. A version nobody has run yet (promoted to its first channel)
+  is always inconclusive; the gate bites once a version has users, such as a
+  beta going to Stable.
+- **Pass**: not clearly worse; a rollback (an older version) and the version
+  already served always pass.
+- **Override**: the workflow's `override` input promotes a refused version
+  anyway and says so in the job's summary.
+- Without `QUIET_FAILURES_SUMMARY_TOKEN` (or a route that does not answer) the
+  gate refuses, unless overridden: an unread gate is not a pass.
+
 ## Setup (owner, once)
 
 1. Apply the migration with the usual migration flow (PLAN.md, Supabase).
@@ -94,7 +156,8 @@ answers 404 without the server's matching setting.
    origin's settings).
 4. Repository secret `QUIET_FAILURES_SUMMARY_TOKEN` = the token
    (Settings > Secrets and variables > Actions). Optional variable
-   `QUIET_FAILURES_URL` when the app is not at https://ytimesy.com.
+   `QUIET_FAILURES_URL` when the app is not at https://ytimesy.com. The
+   release gate in the Desktop workflow's promote reads the same secret.
 
 Until then reports are dropped quietly (the table is missing: logged, 204) and
 the summary job only warns.
@@ -106,7 +169,11 @@ the summary job only warns.
   with a working and a broken control (`quiet-failure-watch.test.ts`); the
   reporter's consent, limits and payload (`quiet-failure-report.test.ts`); the
   store's limits, hashing and pruning (`src/server/adapters/quiet-failures.test.ts`);
-  the route (`src/routes/api/-quiet-failures.test.ts`).
+  the route (`src/routes/api/-quiet-failures.test.ts`); the app's own failures,
+  their reasons, limits and keeping (`packages/desktop/src/app-quiet-failures.test.ts`)
+  and the page's relay (`src/features/app/quiet-failure-app.test.ts`); the
+  per-release query on Postgres (`quiet-failures-releases.sql.test.ts`); the
+  release order, table and gate (`src/domain/desktop-release-health.test.ts`).
 - Journeys (`packages/desktop/e2e/journeys/quiet-failures.e2e.ts`), one per
   kind, in the real app against the local stack: a control broken on purpose
   is stored and the same control working is not; each stored row is checked

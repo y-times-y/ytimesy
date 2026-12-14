@@ -195,6 +195,12 @@ export interface DesktopBridge {
 	 * consent: the app has no tracker of its own. Absent in older apps.
 	 */
 	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
+	/**
+	 * The app's own failures (main process, renderer, local runner, failed tool
+	 * calls), fixed words only, for the page to report as quiet failures under
+	 * the person's own consent (docs/quiet-failures.md). Absent in older apps.
+	 */
+	onQuietFailure?(listener: (failure: unknown) => void): () => void;
 	/** Starts GitHub or Google sign-in in the user's browser (the welcome screen); absent in older apps. */
 	signIn?(provider: DesktopSignInProvider): Promise<void>;
 	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */

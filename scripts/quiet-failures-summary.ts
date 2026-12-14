@@ -12,6 +12,10 @@
 import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 import {
+	type DesktopReleaseRow,
+	desktopReleaseTable,
+} from "../src/domain/desktop-release-health";
+import {
 	type QuietFailureSummaryRow,
 	quietFailureSummaryComment,
 	quietFailureSummaryRows,
@@ -48,7 +52,21 @@ if (!response.ok) {
 	process.exit(1);
 }
 const { rows } = (await response.json()) as { rows: QuietFailureSummaryRow[] };
-const comment = quietFailureSummaryComment(rows, hours);
+// The desktop's health per release: errors per active user, by version and kind.
+const releasesResponse = await fetch(
+	new URL(`/api/quiet-failures?view=releases&hours=${hours}`, base),
+	{ headers: { authorization: `Bearer ${token}` } },
+);
+const releases = releasesResponse.ok
+	? ((await releasesResponse.json()) as { releases: DesktopReleaseRow[] })
+			.releases
+	: null;
+const releaseSection = `\n\n### Desktop releases (errors per active user)\n\n${
+	releases
+		? desktopReleaseTable(releases)
+		: `Not read (the route answered ${releasesResponse.status}).`
+}`;
+const comment = `${quietFailureSummaryComment(rows, hours)}${releaseSection}`;
 
 if (values["dry-run"]) {
 	console.log(comment);
@@ -87,7 +105,7 @@ const open = JSON.parse(
 		"1",
 	]),
 ) as { number: number }[];
-const body = `What the app reported in the last ${hours} hours, by kind and build (updated daily by .github/workflows/quiet-failures-summary.yml; docs/quiet-failures.md).\n\n${quietFailureSummaryRows(rows)}`;
+const body = `What the app reported in the last ${hours} hours, by kind and build (updated daily by .github/workflows/quiet-failures-summary.yml; docs/quiet-failures.md).\n\n${quietFailureSummaryRows(rows)}${releaseSection}`;
 let issue = open[0]?.number;
 if (issue === undefined) {
 	const url = gh(

@@ -54,6 +54,10 @@ on:
         type: choice
         options: [stable, beta]
         default: stable
+      override:
+        description: "promote: promote even when the release gate refuses (errors per active user clearly worse than the served version's)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -350,6 +354,30 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The release gate (docs/quiet-failures.md, "Per release"): no promotion of
+      # a version whose errors per active user are clearly worse than those of
+      # the version the channel serves now. `override` promotes anyway.
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Release gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          CHANNEL: ${{ inputs.channel }}
+          OVERRIDE: ${{ inputs.override }}
+          QUIET_FAILURES_SUMMARY_TOKEN: ${{ secrets.QUIET_FAILURES_SUMMARY_TOKEN }}
+          QUIET_FAILURES_URL: ${{ vars.QUIET_FAILURES_URL }}
+        run: |
+          override=""
+          [ "$OVERRIDE" = "true" ] && override="--override"
+          node --import tsx scripts/desktop-release-gate.ts --version "$VERSION" --channel "$CHANNEL" $override
       - name: Copy the version's update files to the channel's feed
         env:
           GH_TOKEN: ${{ github.token }}
