@@ -30,6 +30,9 @@ async function configureEdgeExecution() {
 		YTIMESY_REALTIME_URL: EDGE_ORIGIN,
 		YTIMESY_REALTIME_SECRET: realtime.secret,
 	});
+	// "Make the app your own" (src/domain/customization-flag.ts) is on in local dev
+	// unless .env says otherwise; production leaves it unset (off).
+	process.env.YTIMESY_CUSTOMIZATION_USERS ??= "*";
 }
 
 await configureEdgeExecution();

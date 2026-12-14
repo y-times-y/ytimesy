@@ -175,6 +175,8 @@ Object.assign(process.env, {
 	APP_URL: origin,
 	BETTER_AUTH_URL: origin,
 	YTIMESY_LOCAL_DEVICES: "*",
+	// "Make the app your own" (src/domain/customization-flag.ts): on in a local preview.
+	YTIMESY_CUSTOMIZATION_USERS: "*",
 	// Every send opens the machine provider's client (runWithMachines); a
 	// local chat never calls it, so a placeholder key is enough here.
 	FREESTYLE_API_KEY: "desktop-preview-unused",
