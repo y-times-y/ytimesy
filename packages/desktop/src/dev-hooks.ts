@@ -15,6 +15,39 @@ import type { RecoveryDialogs } from "./local/store-chats/setup.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/**
+ * The file that makes a packaged app a TEST copy: the journeys against the
+ * packaged app (packages/desktop/e2e/packaged.ts) and the release smoke copy
+ * the release app (the same asar, fuses and bundles) into a throwaway folder
+ * and put this file in its resources, beside app.asar. Only there do the
+ * development hooks below open in a packaged app.
+ *
+ * Never an environment variable: whoever can write into an app's bundle can
+ * already replace the whole app (and macOS refuses writes to a signed app's
+ * bundle by other programs), so it opens nothing new. The installers never
+ * carry it (dev-hooks.test.ts, and the release workflow checks the artifacts).
+ */
+export const TEST_COPY_FILE = "ytimesy-test-copy";
+
+/**
+ * Whether the development hooks stay closed: in every packaged app except a
+ * test copy (TEST_COPY_FILE). Callers pass the answer as each hook's `packaged`.
+ */
+export function hooksClosed(input: {
+	packaged: boolean;
+	resourcesPath: string | undefined;
+}) {
+	if (!input.packaged) return false;
+	if (!input.resourcesPath) return true;
+	try {
+		return !fs
+			.statSync(path.join(input.resourcesPath, TEST_COPY_FILE))
+			.isFile();
+	} catch {
+		return true;
+	}
+}
+
 /** Start signed in on a local web app (scripts/desktop-dev.ts). Never in an installed build. */
 export function devSessionCookie(input: { packaged: boolean; env: Env }) {
 	if (input.packaged) return undefined;

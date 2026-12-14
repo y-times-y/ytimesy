@@ -13,8 +13,10 @@ import {
 	devOpenExternal,
 	devPickChatFolder,
 	devSessionCookie,
+	hooksClosed,
 	localModelBaseUrl,
 	suppressNativeDialogs,
+	TEST_COPY_FILE,
 } from "./dev-hooks.ts";
 import { edgeAllowed } from "./navigation.ts";
 
@@ -63,6 +65,53 @@ it("holds the page's sends from the runner only while a file exists, only in an 
 	expect(hold?.()).toBe(true);
 	fs.rmSync(file);
 	expect(hold?.()).toBe(false);
+});
+
+describe("the packaged test copy (journeys and the release smoke against the packaged app)", () => {
+	const resources = () => fs.mkdtempSync(path.join(os.tmpdir(), "res-"));
+
+	it("keeps the hooks closed in a packaged app unless its resources carry the test-copy file", () => {
+		const dir = resources();
+		expect(hooksClosed({ packaged: false, resourcesPath: dir })).toBe(false);
+		expect(hooksClosed({ packaged: true, resourcesPath: dir })).toBe(true);
+		expect(hooksClosed({ packaged: true, resourcesPath: undefined })).toBe(
+			true,
+		);
+		fs.writeFileSync(path.join(dir, TEST_COPY_FILE), "");
+		expect(hooksClosed({ packaged: true, resourcesPath: dir })).toBe(false);
+	});
+
+	it("is never opened by an environment variable", () => {
+		const dir = resources();
+		const before = { ...process.env };
+		try {
+			process.env.YTIMESY_TEST_COPY = "1";
+			process.env.YTIMESY_DEV_HOOKS = "1";
+			expect(hooksClosed({ packaged: true, resourcesPath: dir })).toBe(true);
+		} finally {
+			process.env = before;
+		}
+	});
+
+	it("gates every development hook in main.ts and host.ts on the test-copy check, never on app.isPackaged", () => {
+		const hook =
+			/\b(dev[A-Z]\w*|suppressNativeDialogs)\([^;]*?packaged:\s*app\.isPackaged/s;
+		for (const file of ["main.ts", "local/host.ts"]) {
+			expect(read(file), file).not.toMatch(hook);
+			expect(read(file), file).not.toMatch(
+				/!app\.isPackaged\s*&&\s*env\.YTIMESY_AGENT_SESSIONS_HOME/,
+			);
+		}
+	});
+
+	it("never ships the test-copy file: the installer's config, its after-pack step and the build do not name it", () => {
+		const desktop = path.join(SOURCE, "..");
+		for (const file of ["electron-builder.yml", "after-pack.cjs", "build.mjs"])
+			expect(
+				fs.readFileSync(path.join(desktop, file), "utf8"),
+				file,
+			).not.toContain(TEST_COPY_FILE);
+	});
 });
 
 it("reads the development variables nowhere but dev-hooks.ts", () => {
