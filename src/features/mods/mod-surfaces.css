@@ -85,6 +85,8 @@
 
 /* A small menu of mod entries (a thread's menu, the message box's menu). */
 .mod-menu {
+	/* Over the thread hover card (120), which a thread row's focus opens beside its menu. */
+	z-index: 130;
 	width: auto;
 	min-width: 180px;
 	max-width: 280px;

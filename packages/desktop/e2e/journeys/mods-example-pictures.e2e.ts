@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 import { inject, test } from "vitest";
 import { EXAMPLE_MODS } from "../../../../src/features/mods/examples";
 import { type Desktop, journey } from "../harness";
@@ -17,6 +18,13 @@ import { waitUntil } from "../mods";
 const context = inject("e2e");
 const OUT = process.env.E2E_EXAMPLE_PICTURES ?? "";
 
+const BLOCKS_REPLY_SELECTOR = '[data-e2e-picture="blocks"]';
+const markBlocksReply = (app: Desktop) =>
+	app.c.eval(
+		`[...document.querySelectorAll('[data-role=assistant]')].find(e => e.innerText.includes('Mostly green'))?.setAttribute('data-e2e-picture', 'blocks')`,
+		false,
+	);
+
 const REGION: Record<string, string> = {
 	"pr-checklist": "#workspace-inspector",
 	"token-usage": "#workspace-inspector",
@@ -26,16 +34,15 @@ const REGION: Record<string, string> = {
 	"compact-sidebar": '[data-slot="sidebar"]',
 	"ask-for-tests": '[data-slot="composer"]',
 	"github-status": '[data-slot="sidebar"]',
-	charts: '[data-slot="message"][data-role="assistant"]:last-of-type',
-	checklist: '[data-slot="message"][data-role="assistant"]:last-of-type',
+	charts: BLOCKS_REPLY_SELECTOR,
+	checklist: BLOCKS_REPLY_SELECTOR,
 	notebook: ".workspace-shell",
 	"review-shortcuts": ".command-palette",
 	"stale-threads": '[data-slot="sidebar"]',
-	"thread-reference": '[data-slot="sidebar"]',
-	"quote-selection":
-		'[data-slot="message"][data-role="assistant"]:last-of-type',
-	"focus-timer": "!bottom .workspace-main",
-	"prompt-templates": "!bottom .workspace-main",
+	"thread-reference": '!wide [data-slot="sidebar"]',
+	"quote-selection": BLOCKS_REPLY_SELECTOR,
+	"focus-timer": "!right .workspace-main",
+	"prompt-templates": "!right .workspace-main",
 };
 
 /** The reply the reply-block examples draw (sent before the pictures). */
@@ -96,14 +103,20 @@ async function tidy(app: Desktop) {
 
 async function picture(app: Desktop, region: string, file: string) {
 	// "!bottom <selector>": the lowest 640 px of it (where the message box is).
-	const bottom = region.startsWith("!bottom ");
-	const selector = bottom ? region.slice(8) : region;
+	// "!right <selector>": its right half, lowest 640 px (a corner overlay).
+	// "!wide <selector>": it and 320 px to its right (a menu that opens beside it).
+	const [, mode, rest] = /^!(bottom|right|wide) (.*)$/.exec(region) ?? [];
+	const bottom = mode === "bottom" || mode === "right";
+	const selector = rest ?? region;
+	// The reply with blocks, marked again each time (a re-render drops the mark).
 	await waitUntil(
-		() =>
-			app.c.eval<boolean>(
+		async () => {
+			if (selector === BLOCKS_REPLY_SELECTOR) await markBlocksReply(app);
+			return app.c.eval<boolean>(
 				`Boolean(document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect().width)`,
 				false,
-			),
+			);
+		},
 		`${selector} on screen`,
 		15_000,
 	);
@@ -113,7 +126,7 @@ async function picture(app: Desktop, region: string, file: string) {
 		width: number;
 		height: number;
 	}>(
-		`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); const h = Math.min(r.height, 640); return { x: r.x, y: ${bottom ? "r.bottom - h" : "r.y"}, width: r.width, height: h }; })()`,
+		`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); const h = Math.min(r.height, 640); const half = ${mode === "right"} ? r.width / 2 : 0; return { x: r.x + half, y: ${bottom ? "r.bottom - h" : "r.y"}, width: r.width - half + (${mode === "wide"} ? 320 : 0), height: h }; })()`,
 		false,
 	);
 	const { data } = await app.c.send<{ data: string }>(
@@ -236,6 +249,13 @@ async function show(app: Desktop, id: string) {
 	}
 	if (id === "thread-reference") {
 		await app.openSidebar();
+		// The pointer away from the rows: no hover card over the menu.
+		await app.c.send("Input.dispatchMouseEvent", {
+			type: "mouseMoved",
+			x: 900,
+			y: 600,
+		});
+		await delay(600);
 		await app.c.eval(
 			`document.querySelector('li.sidebar-chat-row [data-mod-thread-menu]')?.click()`,
 			false,
@@ -306,6 +326,32 @@ test.skipIf(!OUT)(
 								),
 							"the reply with blocks",
 							60_000,
+						);
+						// Two threads nobody touched for days (Stale threads marks them).
+						const db = new pg.Client({ connectionString: context.databaseUrl });
+						await db.connect();
+						try {
+							await db.query(
+								`update agent_session set updated_at = now() - make_interval(days => case title when 'Thread 1' then 3 else 9 end) where title in ('Thread 1', 'Thread 2')`,
+							);
+						} finally {
+							await db.end();
+						}
+						await app.reload();
+						await waitUntil(
+							() =>
+								app.c.eval<boolean>(
+									`[...document.querySelectorAll('[data-role=assistant]')].some(e => e.innerText.includes('Mostly green'))`,
+									false,
+								),
+							"the reply with blocks after a reload",
+							60_000,
+						);
+						await delay(1500);
+						// The pictures of reply examples are of this reply.
+						await app.c.eval(
+							`[...document.querySelectorAll('[data-role=assistant]')].find(e => e.innerText.includes('Mostly green'))?.setAttribute('data-e2e-picture', 'blocks')`,
+							false,
 						);
 						await delay(1500);
 					}
