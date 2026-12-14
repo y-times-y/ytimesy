@@ -75,6 +75,7 @@ import {
 	devAutoConfirm,
 	devAutoRecoveryFile,
 	devCliRegistry,
+	devHoldSends,
 	devPickChatFolder,
 	devRecoveryDialogs,
 	localModelBaseUrl,
@@ -963,6 +964,7 @@ export async function startLocalChats(input: {
 	// already here); otherwise every read is a miss and the page reads the server.
 	const chats = createChatsCall(() => (chatsGate().active ? worker : null), {
 		onSendStalled: (errorClass) => input.reportFailure?.(undefined, errorClass),
+		holdSend: devHoldSends({ packaged: app.isPackaged, env: process.env }),
 	});
 	const object = (value: unknown) =>
 		value && typeof value === "object" ? value : {};

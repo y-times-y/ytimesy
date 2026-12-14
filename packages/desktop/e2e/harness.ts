@@ -18,6 +18,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 import {
 	Cdp,
 	copyProfile,
@@ -402,6 +403,18 @@ export type Project = {
 		askFirst: boolean;
 	}[];
 };
+/** One stored quiet failure, as the journeys read it from the stack's database. */
+export type QuietFailureRow = {
+	kind: string;
+	control: string;
+	field: string | null;
+	error_class: string | null;
+	build: string;
+	client: string;
+	client_version: string | null;
+	route_kind: string;
+	reporter: string;
+};
 export type SuperAgentRow = {
 	chatId: string | null;
 	projectId: string | null;
@@ -501,6 +514,8 @@ export class Desktop {
 			modelUrl: this.modelUrl,
 			env: {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
+				// While this file exists the page's sends are not handed to the runner (holdSends).
+				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
 				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
 				// The "Open a folder" dialog is answered with the first repository
@@ -1146,6 +1161,169 @@ export class Desktop {
 		} catch {
 			return [];
 		}
+	}
+
+	// ---- quiet failures (docs/quiet-failures.md) ----
+
+	/** Turns on "Share usage and crash reports", as the Settings switch does (quiet failures follow it). */
+	async allowUsageReports() {
+		await this.c.eval(
+			`localStorage.setItem('ytimesy.replay-consent', 'allowed')`,
+			false,
+		);
+	}
+
+	private async quietRows<T>(sql: string, params: unknown[] = []) {
+		const client = new pg.Client({
+			connectionString: this.context.databaseUrl,
+		});
+		client.on("error", () => undefined);
+		await client.connect();
+		try {
+			return (await client.query(sql, params)).rows as T[];
+		} finally {
+			await client.end().catch(() => undefined);
+		}
+	}
+	/** The newest stored quiet failure's id: reports after it are this journey's. */
+	async quietFailureMark() {
+		const [row] = await this.quietRows<{ id: string | null }>(
+			"select max(id)::text as id from quiet_failure_event",
+		);
+		return Number(row?.id ?? 0);
+	}
+	/** The quiet failures the server stored after `mark`, every column. */
+	quietFailuresSince(mark: number) {
+		return this.quietRows<QuietFailureRow>(
+			`select kind, control, field, error_class, build, client, client_version, route_kind, reporter
+			   from quiet_failure_event where id > $1 order by id`,
+			[mark],
+		);
+	}
+	/** Waits until a quiet failure of this kind (and control or field) is stored after `mark`. */
+	async waitForQuietFailure(
+		mark: number,
+		match: { kind: string; control?: string; field?: string },
+		timeoutMs = 20_000,
+	) {
+		const end = Date.now() + timeoutMs;
+		for (;;) {
+			const rows = await this.quietFailuresSince(mark);
+			const found = rows.find(
+				(row) =>
+					row.kind === match.kind &&
+					(match.control === undefined || row.control === match.control) &&
+					(match.field === undefined || row.field === match.field),
+			);
+			if (found) return found;
+			if (Date.now() > end)
+				throw new Error(
+					`No quiet failure ${JSON.stringify(match)} was reported (stored: ${JSON.stringify(rows)})`,
+				);
+			await delay(500);
+		}
+	}
+
+	/**
+	 * Breaks a control on purpose: its clicks or keys (on elements matching
+	 * `selector`) are swallowed before the page's own handlers run, so using it
+	 * does nothing, as a broken handler would. Returns the repair.
+	 */
+	async breakControl(selector: string, events: string[]) {
+		const key = `__e2eBroken_${Math.random().toString(36).slice(2)}`;
+		await this.c.eval(
+			`(() => {
+				const swallow = (event) => {
+					if (event.target instanceof Element && event.target.closest(${JSON.stringify(selector)})) {
+						if (event.type === 'keydown' && event.key !== 'Enter') return;
+						event.stopImmediatePropagation();
+						event.preventDefault();
+					}
+				};
+				for (const type of ${JSON.stringify(events)}) document.addEventListener(type, swallow, true);
+				window[${JSON.stringify(key)}] = () => { for (const type of ${JSON.stringify(events)}) document.removeEventListener(type, swallow, true); };
+			})()`,
+			false,
+		);
+		return async () => {
+			await this.c.eval(`window[${JSON.stringify(key)}]?.()`, false);
+		};
+	}
+
+	/**
+	 * Holds every request of the page whose body carries `text` (it never
+	 * arrives, as on a link that died), letting all others through. Returns
+	 * the release, which lets the held ones go.
+	 */
+	async holdRequestsWith(text: string) {
+		const held: string[] = [];
+		let holding = true;
+		this.c.on(
+			"Fetch.requestPaused",
+			(paused: {
+				requestId: string;
+				request: { postData?: string; url: string };
+			}) => {
+				if (holding && (paused.request.postData ?? "").includes(text)) {
+					held.push(paused.requestId);
+					return;
+				}
+				void this.c
+					.send("Fetch.continueRequest", { requestId: paused.requestId })
+					.catch(() => undefined);
+			},
+		);
+		await this.c.send("Fetch.enable", {
+			patterns: [{ urlPattern: "*", requestStage: "Request" }],
+		});
+		return async () => {
+			holding = false;
+			for (const requestId of held.splice(0))
+				await this.c
+					.send("Fetch.failRequest", { requestId, errorReason: "Aborted" })
+					.catch(() => undefined);
+			await this.c.send("Fetch.disable").catch(() => undefined);
+		};
+	}
+
+	/**
+	 * Breaks the way a send travels: the app stops handing sends to its runner
+	 * (development hook), and the page's requests carrying `text` are held, so
+	 * neither the computer nor the server ever gets that message. Returns the repair.
+	 */
+	async holdSends(text: string) {
+		const file = join(this.dir, "hold-sends");
+		writeFileSync(file, "");
+		const release = await this.holdRequestsWith(text);
+		return async () => {
+			rmSync(file, { force: true });
+			await release();
+		};
+	}
+
+	/** Types a message into the composer and presses Enter once (no retry: the send may be broken on purpose). */
+	async typeAndEnter(text: string) {
+		await must(this.c, COMPOSER, "the composer", 15_000);
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await this.c.send("Input.insertText", { text });
+		await delay(250);
+		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+	}
+	/** Empties the composer. */
+	async clearComposer() {
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await press(this.c, { key: "Backspace", code: "Backspace", vk: 8 });
+		await delay(200);
+	}
+	/** Presses a key with Cmd (Ctrl off macOS) and Shift, as a person uses a shortcut. */
+	async pressModShift(key: string) {
+		const mod = process.platform === "darwin" ? 4 : 2;
+		await press(this.c, {
+			key,
+			code: `Key${key.toUpperCase()}`,
+			vk: key.toUpperCase().charCodeAt(0),
+			modifiers: mod | 8,
+		});
 	}
 
 	// ---- reload, restart, close ----
