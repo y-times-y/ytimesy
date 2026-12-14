@@ -38,17 +38,20 @@ import {
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
 import {
+	FAILURE_RECORDER,
 	modelDrift,
 	notePlaceMismatch,
 	PLACE_STATE,
 	type PlaceState,
 	PROBLEM_TOAST,
 	placeAgrees,
+	type SeenFailure,
 	SIDEBAR_ROW,
 	type SidebarRow,
 	settledModel,
 	TOAST_RECORDER,
 	TRANSCRIPT_USER_MESSAGES,
+	unexpectedFailures,
 } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
@@ -385,6 +388,13 @@ export type DesktopOptions = {
 	/** Toasts this journey expects (a refusal it provokes): not counted as something gone wrong. */
 	expectedToasts?: readonly RegExp[];
 	/**
+	 * Failures this journey causes on purpose and expects to see: a failed
+	 * tool call or a failure message in the page (web.ts FAILURE_RECORDER),
+	 * matched against "<kind>: <words>" (e.g. /^failed-commandExecution: npm test/).
+	 * Any other failure a person could see fails the journey.
+	 */
+	expectedFailures?: readonly RegExp[];
+	/**
 	 * A stand-in for the person's Claude Code CLI (YTIMESY_CLAUDE_BIN): the
 	 * picker then offers Claude Code, and its turns ask the journey's scripted
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
@@ -498,6 +508,8 @@ export class Desktop {
 	private loading = true;
 	/** Toasts of the pages before the last reload or restart. */
 	private readonly earlierToasts: { type: string; text: string }[] = [];
+	/** Failures the pages before the last reload or restart showed. */
+	private readonly earlierFailures: SeenFailure[] = [];
 	/** Each chat's composer model at every open (the invariant: one model per chat). */
 	readonly models = new Map<string, string[]>();
 	readonly placeMismatches: string[] = [];
@@ -602,6 +614,11 @@ export class Desktop {
 			source: TOAST_RECORDER,
 		});
 		await this.cdp.eval(TOAST_RECORDER, false).catch(() => undefined);
+		// Every failed tool call and failure message the page shows (web.ts).
+		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: FAILURE_RECORDER,
+		});
+		await this.cdp.eval(FAILURE_RECORDER, false).catch(() => undefined);
 		await this.ready();
 		this.loaded();
 	}
@@ -629,13 +646,28 @@ export class Desktop {
 	private async keepToasts() {
 		const now = await this.toasts();
 		this.earlierToasts.splice(0, this.earlierToasts.length, ...now);
+		const failures = await this.failuresSeen();
+		this.earlierFailures.splice(0, this.earlierFailures.length, ...failures);
+	}
+
+	/** Every failed tool call and failure message the page showed so far (kept across reloads and restarts). */
+	async failuresSeen() {
+		const now = this.cdp
+			? ((await this.c
+					.eval<SeenFailure[] | null>("window.__e2eFailures ?? []", false)
+					.catch(() => [])) ?? [])
+			: [];
+		return [...this.earlierFailures, ...now];
 	}
 
 	/**
 	 * The invariants every journey ends on (after its own checks): (b) each
-	 * chat's composer showed one model on every open, (c) no error toast, and
-	 * (d) no uncaught page error after load. (a), a chat's row mark against its
-	 * place toggle, is read at each open and fails here too.
+	 * chat's composer showed one model on every open, (c) no error toast,
+	 * (d) no uncaught page error after load, and (e) no failure a person could
+	 * see (a failed tool call, an error message, a failed helper, an error
+	 * screen) unless the journey declares it in `expectedFailures`. (a), a
+	 * chat's row mark against its place toggle, is read at each open and fails
+	 * here too.
 	 */
 	async checkInvariants() {
 		const expected = this.options.expectedToasts ?? [];
@@ -647,12 +679,17 @@ export class Desktop {
 			.filter((text) => !expected.some((pattern) => pattern.test(text)));
 		const problems = {
 			toasts,
+			failures: unexpectedFailures(
+				await this.failuresSeen(),
+				this.options.expectedFailures ?? [],
+			),
 			pageErrors: [...this.pageErrors],
 			models: modelDrift(this.models),
 			places: [...this.placeMismatches],
 		};
 		if (
 			problems.toasts.length ||
+			problems.failures.length ||
 			problems.pageErrors.length ||
 			problems.models.length ||
 			problems.places.length

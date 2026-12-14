@@ -85,6 +85,7 @@ test("a store with imports, older meta and a chat moved back to the cloud: every
 				expect(problems, "every chat opens on the web").toEqual([]);
 				expect(await web.problems(), "nothing went wrong on the page").toEqual({
 					toasts: [],
+					failures: [],
 					pageErrors: [],
 					models: [],
 					places: [],
