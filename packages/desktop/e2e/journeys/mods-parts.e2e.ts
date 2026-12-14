@@ -274,17 +274,18 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 			await partReady(app, "diff");
 			await shot(app, "parts-09-diff");
 
-			// On the web: the same parts, from the account.
+			// On the web: the same parts, from the account (a chat on this
+			// computer has its messages here, so the web shows its new-thread screen).
 			await delay(1500);
-			const web = await WebTab.open(context, `/thread/${chat.chatId}`);
+			const web = await WebTab.open(context);
 			try {
 				await web.page.waitForSelector(
-					'[data-mod-part="code-block:csv"][data-mod-part-state="ready"]',
+					'[data-mod-part="new-thread"][data-mod-part-state="ready"]',
 					{ timeout: 30_000 },
 				);
 				if (process.env.E2E_SHOTS)
 					await web.screenshot(
-						`${process.env.E2E_SHOTS}/parts-10-code-block-web.png`,
+						`${process.env.E2E_SHOTS}/parts-10-new-thread-web.png`,
 					);
 				expect(await web.problems()).toEqual({ toasts: [], pageErrors: [] });
 			} finally {
