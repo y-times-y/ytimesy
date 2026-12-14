@@ -395,6 +395,8 @@ export type DesktopOptions = {
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
 export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+/** A message that makes the fake Claude Code CLI fail as the CLI does when the Claude plan hit its usage limit (it resets in an hour). */
+export const CLAUDE_USAGE_LIMIT = "[plan usage limit]";
 /** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
 export const CLAUDE_SLOW_START = "[start slowly]";
 
@@ -479,6 +481,10 @@ process.stdin.on('end', async () => {
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+  if (prompt.includes(${JSON.stringify(CLAUDE_USAGE_LIMIT)})) {
+    answer({ error: 'Claude AI usage limit reached|' + Math.floor(Date.now() / 1000 + 3600) });
+    process.exit(1);
+  }
   answer(await ask(prompt));
   // As the real CLI does with a task it left running in the background: the
   // first result comes at once, the process stays, and when the task ends the
@@ -1313,6 +1319,27 @@ export class Desktop {
 		await pressEscape(this.c);
 		await delay(400);
 		return label;
+	}
+	/** The login sections the composer's model picker offers on this computer (provider ids), as a person sees them. */
+	async composerSources() {
+		await must(
+			this.c,
+			`document.querySelector('#session-harness-select')`,
+			"the model picker",
+			20_000,
+		);
+		await this.c.eval(
+			`document.querySelector('#session-harness-select').click()`,
+			false,
+		);
+		await delay(2500);
+		const sources = await this.c.eval<string[]>(
+			`[...new Set([...document.querySelectorAll('[data-local-source]')].filter(e => e.querySelector('[data-model-option]')).map(e => e.getAttribute('data-local-source')))].sort()`,
+			false,
+		);
+		await pressEscape(this.c);
+		await delay(300);
+		return sources;
 	}
 	/** The model the composer shows for the open chat. */
 	composerModel() {
