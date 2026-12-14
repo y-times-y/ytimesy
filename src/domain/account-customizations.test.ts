@@ -61,6 +61,18 @@ describe("mods kept with the account", () => {
 });
 
 describe("customizationsSignature", () => {
+	it("keeps well-formed part choices and drops the rest", () => {
+		expect(
+			parseCustomizations({
+				styles: [],
+				parts: { "thread-list": "tidy:list", nonsense: "a:b" },
+			}),
+		).toEqual({ styles: [], parts: { "thread-list": "tidy:list" } });
+		expect(parseCustomizations({ styles: [], parts: [1] })).toEqual({
+			styles: [],
+		});
+	});
+
 	it("changes when the bundle changes and not otherwise", () => {
 		const a = { styles: [{ path: "styles/a.css", css: "a{}" }] };
 		expect(customizationsSignature(a)).toBe(

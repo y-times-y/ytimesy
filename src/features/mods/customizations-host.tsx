@@ -18,6 +18,7 @@ import {
 	safeModeOf,
 	webSafeMode,
 } from "./customizations-store";
+import { partChoices } from "./part-choices";
 import { showUserStyles, userStylesSheet } from "./user-styles";
 
 /** The signature of the bundle this browser last uploaded (the desktop app uploads only on change). */
@@ -116,8 +117,25 @@ export function CustomizationsHost() {
 					account,
 					safeMode: webSafeMode(),
 				};
+				partChoices.set(account.parts ?? {});
 				customizationsStore.set(next);
 				applyCustomizations(next);
+			},
+			() => undefined,
+		);
+		return () => {
+			live = false;
+		};
+	}, [userId, readAccount]);
+
+	// The desktop app's mods come from its folder; which mod draws each part
+	// is the account's (picked on any device).
+	useEffect(() => {
+		if (!userId || !desktopBridge()?.mods) return;
+		let live = true;
+		void readAccount().then(
+			(account) => {
+				if (live) partChoices.set(account.parts ?? {});
 			},
 			() => undefined,
 		);

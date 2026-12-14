@@ -1,3 +1,5 @@
+import { type PartSlot, parsePartSlot } from "./mod-parts";
+
 /**
  * A mod's manifest (`mod.json` at the top of its folder): what it is, which
  * version of the mod API it was written for, what it may do (capabilities)
@@ -12,8 +14,12 @@
  *   access to this computer. Desktop only, off until the person allows it.
  */
 
-/** The mod API this app speaks. A mod written for a newer one is refused. */
-export const MOD_API_VERSION = 1;
+/**
+ * The mod API this app speaks. A mod written for a newer one is refused.
+ * 2 added part slots (mod-parts.ts) and the threads.read and files.read
+ * capabilities; everything of 1 still works.
+ */
+export const MOD_API_VERSION = 2;
 /** The oldest mod API this app still loads. */
 export const MOD_API_OLDEST = 1;
 
@@ -25,6 +31,7 @@ export const MOD_SLOT_TYPES = [
 	"message.action",
 	"status.item",
 	"theme",
+	"part",
 ] as const;
 export type ModSlotType = (typeof MOD_SLOT_TYPES)[number];
 
@@ -34,6 +41,8 @@ export const MOD_CAPABILITIES = [
 	"chat.send",
 	"storage",
 	"net",
+	"threads.read",
+	"files.read",
 ] as const;
 export type ModCapability = (typeof MOD_CAPABILITIES)[number];
 
@@ -51,6 +60,8 @@ export const MOD_CAPABILITY_LABELS: Record<ModCapability, string> = {
 	"chat.send": "Send messages, after you confirm each one",
 	storage: "Keep its own settings",
 	net: "Reach the listed sites, after you allow it once",
+	"threads.read": "See your thread list and open threads",
+	"files.read": "See the files and changes it shows, and open files",
 };
 
 /** Slots that show the mod's own page in a frame. */
@@ -88,7 +99,12 @@ export type ThemeSlot = {
 	/** A CSS file of the mod, added to the app's page. */
 	readonly entry: string;
 };
-export type ModSlot = PageSlot | ActionSlot | CommandSlot | ThemeSlot;
+export type ModSlot =
+	| PageSlot
+	| ActionSlot
+	| CommandSlot
+	| ThemeSlot
+	| PartSlot;
 
 type ManifestBase = {
 	readonly id: string;
@@ -150,6 +166,7 @@ function parseSlot(
 	raw: unknown,
 	index: number,
 	problems: string[],
+	context: { readonly api: number; readonly capabilities: readonly string[] },
 ): ModSlot | null {
 	const slot = (raw && typeof raw === "object" ? raw : {}) as Record<
 		string,
@@ -168,6 +185,18 @@ function parseSlot(
 	if (!title)
 		problems.push(`${where}: title is required (40 characters at most)`);
 	if (!id || !title) return null;
+	if (type === "part") {
+		if (!isModFilePath(slot.entry)) {
+			problems.push(`${where}: entry must be a file inside the mod`);
+			return null;
+		}
+		return parsePartSlot(
+			slot,
+			{ id, title, entry: slot.entry },
+			{ where, ...context },
+			problems,
+		);
+	}
 	if (type === "panel.tab" || type === "sidebar.section" || type === "theme") {
 		if (!isModFilePath(slot.entry)) {
 			problems.push(`${where}: entry must be a file inside the mod`);
@@ -278,7 +307,10 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 		problems.push(`a mod has at most ${MAX_SLOTS} slots`);
 	const slots: ModSlot[] = [];
 	rawSlots.slice(0, MAX_SLOTS).forEach((raw, index) => {
-		const slot = parseSlot(raw, index, problems);
+		const slot = parseSlot(raw, index, problems, {
+			api: input.api as number,
+			capabilities,
+		});
 		if (!slot) return;
 		if (slots.some((other) => other.id === slot.id))
 			problems.push(`two slots use the id "${slot.id}"`);

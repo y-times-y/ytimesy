@@ -116,6 +116,7 @@ import {
 	type IncomingAttachment,
 	safeAttachmentName,
 } from "#/domain/message-attachment";
+import { newThreadInput } from "#/domain/mod-part-inputs";
 import { openChatCookie } from "#/domain/open-chat-cookie";
 import { reconcileOpenView } from "#/domain/open-view-reconcile";
 import {
@@ -303,6 +304,7 @@ import { useSessionSyncNudges } from "../local-import/use-session-sync";
 import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
+import { ModPart } from "../mods/mod-parts";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
 	environmentProgressQuery,
@@ -1881,6 +1883,17 @@ export function WorkspaceHome({
 		);
 		return () => modPage.setChat(null);
 	}, []);
+	// A mod's part opens a file of the open chat as a click on its name does.
+	const openFileForMods = useRef<(path: string) => boolean>(() => false);
+	openFileForMods.current = (path) => {
+		if (!session.agentSessionId) return false;
+		openMentionedFile(path);
+		return true;
+	};
+	useEffect(
+		() => modPage.setFiles({ open: (path) => openFileForMods.current(path) }),
+		[],
+	);
 	const turnForMods = useRef({
 		status: session.turnStatus,
 		chatId: session.agentSessionId,
@@ -5539,13 +5552,31 @@ export function WorkspaceHome({
 											className="welcome-content"
 											data-layout={followUpLayout ? "chat" : "empty"}
 										>
-											{followUpLayout || !noProjects ? null : (
-												<FirstProjectHeading
-													projects={projects.data ?? []}
-													onOpenedFolder={(project) =>
-														selectProject(project.id)
+											{followUpLayout ? null : (
+												// A mod may draw the new-thread screen above the composer (mod-parts.ts).
+												<ModPart
+													partKey="new-thread"
+													input={(capabilities) =>
+														newThreadInput(
+															selectedProject
+																? projectDisplayName(selectedProject)
+																: null,
+															capabilities.includes("threads.read")
+																? modPage.threads()?.list()
+																: undefined,
+														)
 													}
-												/>
+													maxHeight={720}
+												>
+													{noProjects ? (
+														<FirstProjectHeading
+															projects={projects.data ?? []}
+															onOpenedFolder={(project) =>
+																selectProject(project.id)
+															}
+														/>
+													) : null}
+												</ModPart>
 											)}
 											<GuardedSessionLauncher
 												chatKey={activeSessionId ?? "new-session"}

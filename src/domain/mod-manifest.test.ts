@@ -187,7 +187,7 @@ describe("modApiCompatible", () => {
 });
 
 describe("the public lists", () => {
-	it("pins the slot types, capabilities and events (the mod API, version 1)", () => {
+	it("pins the slot types, capabilities and events (the mod API, version 2: version 1 plus parts)", () => {
 		expect([...MOD_SLOT_TYPES]).toEqual([
 			"panel.tab",
 			"sidebar.section",
@@ -196,6 +196,7 @@ describe("the public lists", () => {
 			"message.action",
 			"status.item",
 			"theme",
+			"part",
 		]);
 		expect([...MOD_CAPABILITIES]).toEqual([
 			"chat.read",
@@ -203,11 +204,18 @@ describe("the public lists", () => {
 			"chat.send",
 			"storage",
 			"net",
+			"threads.read",
+			"files.read",
 		]);
 		expect([...MOD_EVENTS]).toEqual([
 			"turn.started",
 			"turn.finished",
 			"message.sent",
 		]);
+	});
+
+	it("still loads a mod written for api 1", () => {
+		expect(modApiCompatible(1)).toBe(true);
+		expect(parseModManifest(valid).ok).toBe(true);
 	});
 });

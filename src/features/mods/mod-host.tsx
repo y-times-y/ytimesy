@@ -142,6 +142,9 @@ const services: ModServices = {
 		},
 	},
 	setStatus: (key, text) => modStatus.set(key, text),
+	listThreads: () => modPage.threads()?.list() ?? [],
+	openThread: (id) => modPage.threads()?.open(id) ?? false,
+	openFile: (path) => modPage.files()?.open(path) ?? false,
 	loaded(folder) {
 		void desktopBridge()
 			?.mods?.markGood?.(folder)
@@ -232,17 +235,24 @@ export function useModSlots(takenCommands?: ReadonlySet<string>): ModSlots {
 	);
 }
 
+let lastLoaded: {
+	readonly signature: string;
+	readonly loaded: readonly LoadedMod[];
+} | null = null;
+
 function useLoadedMods(current: CustomizationsView): readonly LoadedMod[] {
 	const sources = sourcesOf(current);
 	const signature = customizationsSignature({ styles: [], mods: sources });
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the signature stands for the sources.
-	return useMemo(
-		() =>
-			sources
-				.map((source) => loadMod(source))
-				.filter((mod): mod is LoadedMod => mod !== null),
-		[signature],
-	);
+	return useMemo(() => {
+		// Every part on the page (each code block, say) asks: read once per change.
+		if (lastLoaded?.signature === signature) return lastLoaded.loaded;
+		const loaded = sources
+			.map((source) => loadMod(source))
+			.filter((mod): mod is LoadedMod => mod !== null);
+		lastLoaded = { signature, loaded };
+		return loaded;
+	}, [signature]);
 }
 
 /** Every mod, loaded or not (Settings lists them with their problems). */
@@ -268,6 +278,12 @@ export function ModFrame(props: {
 	readonly className?: string;
 	readonly slotKey?: string;
 	readonly onLoaded?: () => void;
+	/** A part's data (mod-parts.ts): sent as `part.input` once loaded and whenever it changes. */
+	readonly input?: unknown;
+	/** Every crash of this frame, including never loading. */
+	readonly onCrash?: (message: string) => void;
+	/** With autoHeight: the tallest it grows (400 by default). */
+	readonly maxHeight?: number;
 }) {
 	const ref = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState<number | null>(null);
@@ -275,6 +291,11 @@ export function ModFrame(props: {
 	const { mod, kind, entry, autoHeight } = props;
 	const onLoaded = useRef(props.onLoaded);
 	onLoaded.current = props.onLoaded;
+	const onCrash = useRef(props.onCrash);
+	onCrash.current = props.onCrash;
+	const maxHeight = props.maxHeight ?? 400;
+	const inputText =
+		props.input === undefined ? null : JSON.stringify(props.input);
 	const document = useMemo(
 		() =>
 			kind === "logic"
@@ -294,11 +315,24 @@ export function ModFrame(props: {
 				setLoaded(true);
 				onLoaded.current?.();
 			},
+			onCrash: (message: string) => onCrash.current?.(message),
 			...(autoHeight
-				? { onResize: (next: number) => setHeight(Math.min(400, next)) }
+				? { onResize: (next: number) => setHeight(Math.min(maxHeight, next)) }
 				: {}),
 		});
-	}, [mod, kind, autoHeight]);
+	}, [mod, kind, autoHeight, maxHeight]);
+	useEffect(() => {
+		if (!loaded || inputText === null) return;
+		ref.current?.contentWindow?.postMessage(
+			{
+				ytimesyMod: 1,
+				type: "event",
+				name: "part.input",
+				data: JSON.parse(inputText),
+			},
+			"*",
+		);
+	}, [loaded, inputText]);
 	return (
 		<iframe
 			ref={ref}

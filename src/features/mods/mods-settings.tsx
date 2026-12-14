@@ -14,6 +14,7 @@ import {
 	webSafeMode,
 } from "./customizations-store";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
+import { PartsSettings } from "./parts-settings";
 import { PluginsSettings } from "./plugins-settings";
 
 const SAFE_MODE_WHY = {
@@ -278,6 +279,7 @@ export function ModsSettings(props: {
 				)}
 			</div>
 			<ModsList />
+			<PartsSettings />
 			<PluginsSettings />
 			<InstallFromGit />
 			<ExampleGallery />
