@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { journey } from "../harness";
 import { unexpectedFailures } from "../web";
@@ -25,8 +26,17 @@ test("a failed tool call the person sees is caught by the shared invariants, and
 							},
 						}
 					: undefined;
-			const { chatId } = await app.startChat(ask);
-			await app.waitForReply(chatId, ask);
+			await app.startChat(ask);
+			// The chat the page shows once the reply is in (a new chat's first
+			// address can be replaced while it opens).
+			const end = Date.now() + 60_000;
+			while (
+				!(await app.history()).some((m) => m.text.includes(`Echo: ${ask}`))
+			)
+				if (Date.now() > end) throw new Error("no reply to the failing check");
+				else await delay(500);
+			const chatId = (await app.path()).split("/thread/")[1] ?? "";
+			await app.waitForState(chatId, "idle", 60_000);
 
 			const undeclared = unexpectedFailures(await app.failuresSeen(), []);
 			expect(undeclared, "the failed command is recorded").toEqual([
