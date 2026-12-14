@@ -11,6 +11,32 @@ import { keyedStore } from "./mod-surfaces-store";
 /** A page's badge count by slot key (`<mod>:<slot>`); 0 shows none. */
 export const pageBadges = keyedStore<number>(0);
 
+/**
+ * The counts are kept in this browser too, so an entry shows its count after
+ * a reload before its page runs again (a page runs only when it is opened).
+ */
+const BADGES_KEY = "ytimesy.mod-page-badges";
+function loadBadges() {
+	try {
+		const saved = JSON.parse(window.localStorage.getItem(BADGES_KEY) ?? "{}");
+		for (const [key, count] of Object.entries(saved ?? {}))
+			if (typeof count === "number" && count > 0) pageBadges.set(key, count);
+	} catch {
+		// no storage: counts come back when the pages run
+	}
+}
+function saveBadge(key: string, count: number) {
+	try {
+		const saved = JSON.parse(window.localStorage.getItem(BADGES_KEY) ?? "{}");
+		if (count) saved[key] = count;
+		else delete saved[key];
+		window.localStorage.setItem(BADGES_KEY, JSON.stringify(saved));
+	} catch {
+		// this load only
+	}
+}
+if (typeof window !== "undefined") loadBadges();
+
 export type ThreadBadge = {
 	readonly text: string;
 	readonly tone: ThreadBadgeTone;
@@ -51,6 +77,7 @@ export function surfaceCall(folder: string, call: SurfaceCall): unknown {
 	switch (call.method) {
 		case "badge.set":
 			pageBadges.set(`${folder}:${call.slot}`, call.count);
+			saveBadge(`${folder}:${call.slot}`, call.count);
 			return true;
 		case "threads.list":
 			return modThreads.list().slice(0, MAX_THREADS);
