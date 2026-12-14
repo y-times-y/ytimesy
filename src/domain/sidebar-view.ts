@@ -116,6 +116,23 @@ export function sortThreadRows<R extends { readonly chat: SidebarChat }>(
 		.map(({ row }) => row);
 }
 
+/**
+ * Each chat once. A chat of this computer can reach the Threads list from
+ * more than one source (its project's rows and the computer's own rows, and
+ * again after each turn that commits in its worktree); the first row, in the
+ * list's order, is the one shown.
+ */
+export function uniqueThreadRows<R extends { readonly chat: SidebarChat }>(
+	rows: readonly R[],
+): R[] {
+	const seen = new Set<string>();
+	return rows.filter((row) => {
+		if (seen.has(row.chat.id)) return false;
+		seen.add(row.chat.id);
+		return true;
+	});
+}
+
 export type ProjectThreadGroup<P> = {
 	readonly project: P;
 	/** Listed rows: working and waiting ones, the open one, the first finished ones. */
