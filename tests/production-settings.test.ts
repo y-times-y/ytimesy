@@ -452,3 +452,17 @@ it("forwards the load-test model origin to the edge Worker only when the deploy 
 		}).YTIMESY_LOAD_MODEL_ORIGIN,
 	).toBe("https://fake.example.workers.dev");
 });
+
+it('leaves "make the app your own" off in production unless the project names who gets it', () => {
+	expect(productionRuntimeSettings({}).YTIMESY_CUSTOMIZATION_USERS).toBe(
+		undefined,
+	);
+	expect(
+		productionRuntimeSettings({ YTIMESY_CUSTOMIZATION_USERS: " " })
+			.YTIMESY_CUSTOMIZATION_USERS,
+	).toBe(undefined);
+	expect(
+		productionRuntimeSettings({ YTIMESY_CUSTOMIZATION_USERS: "owner-id" })
+			.YTIMESY_CUSTOMIZATION_USERS,
+	).toBe("owner-id");
+});
