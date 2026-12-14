@@ -12,6 +12,7 @@ import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
+import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
 	ReadApprovals,
@@ -35,6 +36,7 @@ import {
 	isComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
+import { codexBackendFetch } from "../dev-hooks.ts";
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
@@ -61,10 +63,14 @@ export type RunnerWorkerData = {
 	readonly unguardedFolders?: readonly string[];
 	/** What this computer offers the web composer (ids and folder paths, no keys). */
 	readonly capabilities?: DeviceCapabilities;
+	/** Why a login is missing from `capabilities` (signed out, expired): states only. */
+	readonly logins?: ComputerLogins;
 	readonly name: string;
 	readonly platform: string;
 	readonly version: string;
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	/** Development: ChatGPT's Codex backend at this loopback URL (dev-hooks.ts, devCodexBackend). */
+	readonly codexBackend?: string;
 	/** Where memory for chats on this computer lives (`<userData>/memory`). */
 	readonly memoryDir?: string;
 	/** The app's own folders a chat works in place (its mods folder). */
@@ -193,11 +199,13 @@ export type RunnerWorkerCommand =
 			readonly folders: readonly string[];
 			readonly unguardedFolders?: readonly string[];
 			readonly capabilities?: DeviceCapabilities;
+			readonly logins?: ComputerLogins;
 	  };
 
 const data = workerData as RunnerWorkerData;
 let keys = data.keys;
 let offer = data.capabilities;
+let loginStates = data.logins ?? {};
 let folders = new Set(data.folders.map((folder) => path.resolve(folder)));
 let unguarded = new Set(
 	(data.unguardedFolders ?? []).map((folder) => path.resolve(folder)),
@@ -336,6 +344,11 @@ function openLocalStore() {
 				// The store is only open with YTIMESY_LOCAL_FIRST: chats' content stays here.
 				contentFree: true,
 				...(config.localOnly ? { localOnly: true } : {}),
+				// What this computer can run now: the local Super agent's models.
+				computer: () => ({
+					capabilities: offer ?? null,
+					logins: loginStates,
+				}),
 				onWriteFailure: (operation, errorClass) =>
 					parentPort?.postMessage({
 						type: "store-write-failed",
@@ -490,6 +503,7 @@ const runner = startDeviceRunner({
 	platform: data.platform,
 	version: data.version,
 	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
+	...(data.codexBackend ? { fetch: codexBackendFetch(data.codexBackend) } : {}),
 	...(data.memoryDir ? { memoryDir: data.memoryDir } : {}),
 	...(data.pollMs ? { pollMs: data.pollMs } : {}),
 	...(data.hub === false
@@ -815,6 +829,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "update") {
 		keys = message.keys;
 		offer = message.capabilities ?? offer;
+		loginStates = message.logins ?? loginStates;
 		folders = new Set(message.folders.map((folder) => path.resolve(folder)));
 		unguarded = new Set(
 			(message.unguardedFolders ?? []).map((folder) => path.resolve(folder)),

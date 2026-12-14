@@ -250,7 +250,8 @@ export function localOnlyPorts(input: {
 				title: facts.y2?.projectName ?? facts.title ?? "ytimesy local chat",
 				briefing: null,
 				items: [],
-				listedModelId: null,
+				// A Y²'s own route: what a thread it starts runs on by default.
+				listedModelId: facts.y2?.ownModelId?.() ?? null,
 				turnStatus: "running",
 				status: "ready",
 				executionPlace: "device",

@@ -772,20 +772,32 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		});
 	// A Super agent's request to another of its project's Super agents: a
 	// message into that chat through this queue (agent-replies.ts in the app).
-	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(
-		async ({ chatId, text, modelId, newChat }) => {
-			const outcome = await localQueue?.submit({
-				chatId,
-				text,
-				modelId,
-				clientTurnId: crypto.randomUUID(),
-				...(newChat ? { newChat } : {}),
-			});
-			if (!outcome) return "this computer's queue is not ready";
-			if (outcome.started) return "started";
-			return "queued" in outcome ? "queued" : String(outcome.reason);
-		},
-	);
+	// A message into a chat through this queue: "started", "queued" or why not.
+	const queueSubmit = async ({
+		chatId,
+		text,
+		modelId,
+		newChat,
+	}: {
+		chatId: string;
+		text: string;
+		modelId: string;
+		newChat?: { projectId: string; folder: string };
+	}) => {
+		const outcome = await localQueue?.submit({
+			chatId,
+			text,
+			modelId,
+			clientTurnId: crypto.randomUUID(),
+			...(newChat ? { newChat } : {}),
+		});
+		if (!outcome) return "this computer's queue is not ready";
+		if (outcome.started) return "started";
+		return "queued" in outcome ? "queued" : String(outcome.reason);
+	};
+	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(queueSubmit);
+	// The project's Super agent on this computer starts, messages and retries threads through it too.
+	ownSend?.localOnly?.ySquaredSender?.(queueSubmit);
 	const localQueue = ownSend
 		? createLocalQueue({
 				store: ownSend.outgoing,

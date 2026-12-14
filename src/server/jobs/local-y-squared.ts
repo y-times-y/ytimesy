@@ -3,7 +3,9 @@ import type { ProjectYMode } from "#/domain/project-y-mode";
 import type { SuperAgent } from "#/domain/super-agents";
 import type { YSquaredPortDep } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
+import { parseLocalRouteId } from "#/domain/local-route";
 import type { CrewRow } from "#/domain/y-squared-crew";
+import type { ThreadModelChoices } from "#/domain/y-squared-models";
 
 /**
  * The computer Y² of a project of this computer (docs/design/local-only-chats.md,
@@ -11,10 +13,12 @@ import type { CrewRow } from "#/domain/y-squared-crew";
  * `ySquared` port a box reaches the edge with, answered here. Nothing reaches
  * the server: the threads, their words and their state are the computer's.
  *
- * What it cannot do yet, and says so when a tool asks: start, message, stop or
- * archive another thread, and schedule a wake. Those need the computer's own
- * send path behind the port (the page's Stop and send run in the app window);
- * a tool that reaches one gets a short reason it can tell the person.
+ * It lists the computer's own models and starts, messages and retries the
+ * project's threads through the computer's own send path (`send`, the app's
+ * queue), on a model the computer runs. What it cannot do yet, and says so
+ * when a tool asks: stop or archive another thread, and schedule a wake (the
+ * page's Stop runs in the app window); a tool that reaches one gets a short
+ * reason it can tell the person.
  */
 
 /** One thread of the project, as the store holds it (the app fills it; nothing here reads a database). */
@@ -48,10 +52,35 @@ export type LocalYSquaredSource = {
 	superAgents?(): readonly SuperAgent[];
 	threads(): readonly LocalThread[];
 	thread(chatId: string): LocalThread | null;
+	/**
+	 * The models this computer can run now (y-squared-local.ts,
+	 * computerThreadChoices), with the reason when there are none. Absent (an
+	 * older app): none to choose from.
+	 */
+	models?(): ThreadModelChoices;
+	/** The Y²'s own route (`local/<provider>/<model>`), what a thread it starts takes by default. */
+	ownModelId?(): string | null;
+	/**
+	 * Sends a message through the computer's own send path: into a thread of
+	 * the project (`chatId`), or into a new one in the project's folder (null).
+	 * Absent: the Y² cannot send (LOCAL_Y_SQUARED_UNAVAILABLE).
+	 */
+	send?(request: {
+		readonly chatId: string | null;
+		readonly text: string;
+		readonly modelId: string;
+	}): Promise<LocalYSquaredSent>;
+};
+
+/** What a send did: started now, queued behind the thread's running turn, or refused with a reason. */
+export type LocalYSquaredSent = {
+	readonly turnStatus: "running" | "queued" | "failed";
+	readonly sessionId: string | null;
+	readonly failed?: string;
 };
 
 export const LOCAL_Y_SQUARED_UNAVAILABLE =
-	"The Super agent on this computer cannot start, message, stop or archive threads, or schedule wake-ups, yet. Tell the person, and say they can do it themselves in the thread.";
+	"The Super agent on this computer cannot stop or archive threads, or schedule wake-ups, yet (and an app older than this one cannot start or message them either). Tell the person, and say they can do it themselves in the thread.";
 
 const iso = (at: number) => new Date(at).toISOString();
 
@@ -213,8 +242,10 @@ export function localYSquaredPort(
 			case "logDecisions":
 				return undefined;
 			case "models":
-				// Choosing a thread's model is the person's here: nothing for the Y² to pick from.
-				return { enabled: false, failover: false, models: [] };
+				// The computer's own models (an older app: none to pick from).
+				return (
+					source.models?.() ?? { enabled: false, failover: false, models: [] }
+				);
 			case "setModel":
 				return { found: false, lineWritten: false };
 			case "place":
@@ -258,7 +289,33 @@ export function localYSquaredPort(
 						: [];
 				});
 			}
-			case "send":
+			case "send": {
+				if (!source.send) throw new Error(LOCAL_Y_SQUARED_UNAVAILABLE);
+				const scope = (args[0] ?? {}) as Record<string, unknown>;
+				const input = (args[1] ?? {}) as Record<string, unknown>;
+				const target =
+					scope.createNew === true ? null : own(scope.sessionId, dep);
+				const modelId =
+					typeof input.modelId === "string" ? input.modelId : "";
+				const body = typeof input.text === "string" ? input.text : "";
+				if (!body || body.length > 100_000)
+					throw new TurnBoxPortForbidden("y2:send:text");
+				// Only a model of this computer, and for a new thread one it offers now.
+				if (!parseLocalRouteId(modelId))
+					throw new TurnBoxPortForbidden("y2:send:model");
+				if (
+					!target &&
+					!(source.models?.().models ?? []).some(
+						(model) => model.id === modelId && model.usable,
+					)
+				)
+					throw new TurnBoxPortForbidden("y2:send:model");
+				return source.send({
+					chatId: target?.id ?? null,
+					text: body,
+					modelId,
+				});
+			}
 			case "stop":
 			case "archive":
 			case "crewSchedule":
