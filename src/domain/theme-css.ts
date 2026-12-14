@@ -26,7 +26,10 @@ const embedded = (address: string) => /^data:/i.test(address.trim());
 
 export function sanitizeThemeCss(css: string): string {
 	// Escapes are only read when there are any; comments always go.
-	const plain = (css.includes("\\") ? readEscapes(css) : css).replace(COMMENT, "");
+	const plain = (css.includes("\\") ? readEscapes(css) : css).replace(
+		COMMENT,
+		"",
+	);
 	return plain
 		.replace(IMPORT, "")
 		.replace(ADDRESS_FUNCTION, (call) =>

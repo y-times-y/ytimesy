@@ -4,7 +4,6 @@ import { type Desktop, journey } from "../harness";
 import {
 	clickInMods,
 	closeSettings,
-	computed,
 	openModsSettings,
 	shot,
 	WebTab,
