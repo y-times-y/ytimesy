@@ -85,6 +85,10 @@ describe("the customization hooks (user styles and themes depend on these names)
 		expect(rules).toContain('[data-control="composer-controls"]');
 		expect(rules).toMatch(/display:\s*contents/);
 		expect(rules).toMatch(/order:\s*2/);
+		const root = readFileSync(join(SRC, "routes/__root.tsx"), "utf8");
+		expect(root).toContain(
+			'data-customization={customization ? "on" : undefined}',
+		);
 		const styles = readFileSync(join(SRC, "styles.css"), "utf8");
 		expect(styles).toContain('@import "./features/mods/controls.css";');
 	});
