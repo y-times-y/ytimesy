@@ -108,7 +108,12 @@ export type RunnerWorkerData = {
 export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	/** A turn failed here; `errorClass` is the error's class name only, never its text. */
-	| { readonly type: "turn-failed"; readonly errorClass?: string }
+	| {
+			readonly type: "turn-failed";
+			readonly errorClass?: string;
+			/** A rejection nobody handled in the runner, not a turn's own error. */
+			readonly unhandled?: boolean;
+	  }
 	/** A local store call failed and the turn went on without it: operation and error class only, for the diagnostics log. */
 	| {
 			readonly type: "store-write-failed";
@@ -839,10 +844,12 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		});
 });
 
-process.on("unhandledRejection", () => {
+process.on("unhandledRejection", (reason) => {
 	failures++;
 	if (failures <= 20)
 		parentPort?.postMessage({
 			type: "turn-failed",
+			errorClass: errorClassOf(reason),
+			unhandled: true,
 		} satisfies RunnerWorkerMessage);
 });

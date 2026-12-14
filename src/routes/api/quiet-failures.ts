@@ -5,6 +5,7 @@ import {
 } from "../../domain/quiet-failure";
 import {
 	recordQuietFailures,
+	summarizeDesktopReleases,
 	summarizeQuietFailures,
 } from "../../server/adapters/quiet-failures";
 import { readSession } from "../../server/auth/auth";
@@ -18,7 +19,9 @@ import { requireSameOrigin } from "../../server/http";
  * hour per person. A store that fails is logged and answered 204: reporting
  * never fails the person.
  *
- * GET ?hours=24: the summary for the daily issue (scripts/quiet-failures-summary.ts),
+ * GET ?hours=24: the summary for the daily issue (scripts/quiet-failures-summary.ts);
+ * GET ?view=releases&hours=72: the desktop's errors per active user by version
+ * (the daily issue and the release gate, scripts/desktop-release-gate.ts). Both
  * with `Authorization: Bearer <token>` whose SHA-256 is
  * QUIET_FAILURES_SUMMARY_TOKEN_SHA256. Without that setting, or with another
  * token, it answers 404 like a route that does not exist.
@@ -100,6 +103,11 @@ export const Route = createFileRoute("/api/quiet-failures")({
 				const asked = Number(new URL(request.url).searchParams.get("hours"));
 				const hours =
 					Number.isInteger(asked) && asked > 0 && asked <= 72 ? asked : 24;
+				if (new URL(request.url).searchParams.get("view") === "releases")
+					return Response.json(
+						{ hours, releases: await summarizeDesktopReleases(hours) },
+						{ headers: { "cache-control": "no-store" } },
+					);
 				return Response.json(
 					{ hours, rows: await summarizeQuietFailures(hours) },
 					{ headers: { "cache-control": "no-store" } },

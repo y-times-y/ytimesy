@@ -9,6 +9,8 @@ export const CHANNELS = {
 	handoffProgress: "ytimesy:handoff-progress",
 	/** What the app saw, for the page's analytics (consent applies there). */
 	appEvent: "ytimesy:app-event",
+	/** The app's own failures (fixed words), for the page to report as quiet failures under its consent. */
+	quietFailure: "ytimesy:quiet-failure",
 	// Local chats on this computer (docs/local-execution.md).
 	localStatus: "ytimesy:local-status",
 	localPair: "ytimesy:local-pair",

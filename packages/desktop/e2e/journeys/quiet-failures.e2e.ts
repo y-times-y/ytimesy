@@ -208,3 +208,47 @@ test("a page error after load is reported by class only; a quiet page reports no
 		},
 		{ repos: ["quiet-error-app"] },
 	));
+
+test("a failed tool call on this computer is reported by its tool and reason, never its output; a working call is not", () =>
+	journey(
+		context,
+		"quiet-tool-failed",
+		async (app) => {
+			await app.allowUsageReports();
+			await app.addProjectFromFolder();
+			const ok = "Quiet read the readme";
+			const broken = "Quiet read the missing file";
+			const missing = "missing-quietsecret-notes.md";
+			app.model.script = (request) => {
+				const read = (path: string) =>
+					request.toolsSince === 0
+						? { tool: { name: "read", input: { path } } }
+						: undefined;
+				if (request.lastUser.includes(broken)) return read(missing);
+				if (request.lastUser.includes(ok)) return read("README.md");
+				return undefined;
+			};
+			let mark = await app.quietFailureMark();
+			const { chatId } = await app.startChat(ok);
+			await app.waitForReply(chatId, ok, 90_000);
+			const offered = app.model.requestsFor(ok)[0]?.tools ?? [];
+			expect(offered, "the chat offers the read tool").toContain("read");
+			await delay(3000);
+			await expectNoneSince(app, mark, ["tool-failed"]);
+
+			mark = await app.quietFailureMark();
+			await app.send(broken);
+			await app.waitForReply(chatId, broken, 90_000);
+			const row = await app.waitForQuietFailure(mark, {
+				kind: "tool-failed",
+				control: "tool:read",
+			});
+			expect(row.field).toBe("not-found");
+			expect(row.route_kind).toBe("desktop:runner");
+			expect(row.client).toBe("desktop");
+			const stored = JSON.stringify(row);
+			for (const secret of [chatId, "quietsecret", "missing", "README"])
+				expect(stored).not.toContain(secret);
+		},
+		{ repos: ["quiet-tool-app"] },
+	));

@@ -1,3 +1,8 @@
+import {
+	compareDesktopVersions,
+	type DesktopReleaseRow,
+	normalizeDesktopVersion,
+} from "#/domain/desktop-release-health";
 import type {
 	QuietFailureEvent,
 	QuietFailureSummaryRow,
@@ -89,4 +94,69 @@ export async function summarizeQuietFailures(
 		n: Number(row.n),
 		reporters: Number(row.reporters),
 	}));
+}
+
+/**
+ * The desktop's health per release over the last `hours` (docs/quiet-failures.md,
+ * "Per release"): its quiet failures by kind, and its active users, the people
+ * whose paired computer (local_device, refreshed by the app's heartbeat) was
+ * seen on that version. A command that ran and exited non-zero is the agent's
+ * work, not an error, and is left out. Newest version first.
+ */
+export async function summarizeDesktopReleases(
+	hours: number,
+): Promise<DesktopReleaseRow[]> {
+	await pruneQuietFailures();
+	const db = database();
+	const [errors, active] = await Promise.all([
+		db.query<{ version: string; kind: string; n: number }>(
+			`select regexp_replace(client_version, '^desktop-', '') as version, kind, count(*)::int as n
+			   from quiet_failure_event
+			  where client = 'desktop' and client_version is not null
+			    and at > now() - make_interval(hours => $1)
+			    and not (kind = 'tool-failed' and field is not distinct from 'exit-nonzero')
+			  group by 1, 2`,
+			[hours],
+		),
+		db.query<{ version: string; users: number }>(
+			`select regexp_replace(version, '^desktop-', '') as version,
+			        count(distinct user_id)::int as users
+			   from local_device
+			  where revoked_at is null and version is not null
+			    and last_seen_at > now() - make_interval(hours => $1)
+			  group by 1`,
+			[hours],
+		),
+	]);
+	const byVersion = new Map<
+		string,
+		{ activeUsers: number; errors: number; kinds: Record<string, number> }
+	>();
+	const entry = (raw: string) => {
+		const version = normalizeDesktopVersion(raw);
+		let found = byVersion.get(version);
+		if (!found) {
+			found = { activeUsers: 0, errors: 0, kinds: {} };
+			byVersion.set(version, found);
+		}
+		return found;
+	};
+	for (const row of active.rows)
+		entry(row.version).activeUsers += Number(row.users);
+	for (const row of errors.rows) {
+		const found = entry(row.version);
+		const n = Number(row.n);
+		found.errors += n;
+		found.kinds[row.kind] = (found.kinds[row.kind] ?? 0) + n;
+	}
+	return [...byVersion.entries()]
+		.map(([version, found]) => ({
+			version,
+			activeUsers: found.activeUsers,
+			errors: found.errors,
+			kinds: Object.fromEntries(
+				Object.entries(found.kinds).sort(([a], [b]) => a.localeCompare(b)),
+			),
+		}))
+		.sort((a, b) => compareDesktopVersions(b.version, a.version));
 }

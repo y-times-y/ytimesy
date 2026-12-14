@@ -26,6 +26,7 @@ import type {
 	DevicePairing,
 	LocalChatsState,
 } from "../../../../src/domain/desktop-bridge.ts";
+import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import { capabilitiesFromState } from "../../../../src/domain/local-capabilities.ts";
 import {
 	isLocalCliProvider,
@@ -232,6 +233,19 @@ export async function startLocalChats(input: {
 	/** A failed local turn or a runner that stopped (error class only is kept). */
 	/** A local turn or the runner failed: the error object, or only its class name (from the runner's worker). */
 	readonly reportFailure?: (error?: unknown, errorClass?: string) => void;
+	/**
+	 * The runner failed (quiet failures, docs/quiet-failures.md): a turn ended in
+	 * an error, the worker errored or exited unexpectedly, or a rejection went
+	 * unhandled in it. The reason and the error's class name only.
+	 */
+	readonly onRunnerFailure?: (failure: {
+		readonly reason:
+			| "turn-failed"
+			| "worker-error"
+			| "worker-exit"
+			| "unhandled-rejection";
+		readonly errorClass?: string;
+	}) => void;
 	/** A damaged local store was set aside at open (class only, no content) for the diagnostics log. */
 	readonly reportStoreReset?: (restored: boolean) => void;
 	/** Runs a full-access plugin's tool for a chat (plugins/plugins-service.ts); absent: plugins off. */
@@ -245,6 +259,7 @@ export async function startLocalChats(input: {
 		readonly sessionId: string;
 		readonly turnId: string;
 		readonly settled?: string;
+		readonly items: readonly unknown[];
 	}) => void;
 	/** A local turn ended (completed, failed or stopped): the mods folder takes its checkpoint. */
 	readonly onTurnSettled?: (event: {
@@ -864,6 +879,10 @@ export async function startLocalChats(input: {
 				if (message.type === "turn-failed") {
 					input.report("local_turn_failed");
 					input.reportFailure?.(undefined, message.errorClass);
+					input.onRunnerFailure?.({
+						reason: message.unhandled ? "unhandled-rejection" : "turn-failed",
+						...(message.errorClass ? { errorClass: message.errorClass } : {}),
+					});
 					return;
 				}
 				if (message.type === "turn-progress") {
@@ -918,10 +937,16 @@ export async function startLocalChats(input: {
 				broadcast();
 			},
 		);
+		let erred = false;
 		started.on("error", (error) => {
 			if (worker !== started) return;
+			erred = true;
 			input.report("local_turn_failed");
 			input.reportFailure?.(error);
+			input.onRunnerFailure?.({
+				reason: "worker-error",
+				errorClass: errorClassOf(error),
+			});
 			runner = {
 				status: "off",
 				running: 0,
@@ -929,6 +954,12 @@ export async function startLocalChats(input: {
 					"The local runner stopped. It restarts when you reopen the app.",
 			};
 			broadcast();
+		});
+		// A runner that ends by itself (not replaced or stopped) with a failure
+		// code, when its error was not already told.
+		started.on("exit", (code) => {
+			if (worker !== started || code === 0 || erred) return;
+			input.onRunnerFailure?.({ reason: "worker-exit" });
 		});
 	};
 

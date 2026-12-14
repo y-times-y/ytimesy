@@ -42,6 +42,7 @@ import {
 	createReportLimiter,
 	parseRendererReport,
 } from "../../../src/domain/renderer-report.ts";
+import { createAppQuietFailures } from "./app-quiet-failures.ts";
 import {
 	type BrowserController,
 	createBrowserController,
@@ -300,13 +301,16 @@ async function readChoiceFrom(contents: WebContents) {
 function startDiagnostics() {
 	process.on("uncaughtExceptionMonitor", (error) => {
 		reporter.record("desktop-main", { type: "error", error });
+		appQuietFailures.mainError("uncaught-exception", error);
 	});
 	process.on("unhandledRejection", (reason) => {
 		console.error("Unhandled rejection in the main process.", reason);
 		reporter.record("desktop-main", { type: "error", error: reason });
+		appQuietFailures.mainError("unhandled-rejection", reason);
 	});
 	app.on("child-process-gone", (_event, details) => {
 		if (details.reason === "clean-exit") return;
+		appQuietFailures.mainError("child-process-gone");
 		reporter.record("desktop-main", {
 			type: "child-process-gone",
 			reason: details.reason,
@@ -363,6 +367,28 @@ const pendingAppEvents: DesktopEventName[] = [];
 const recentAppEvents: DesktopEventName[] = [];
 /** App pages listening now (onAppEvent): they get each event as it happens. */
 const appEventListeners = new Set<WebContents>();
+/** App pages listening for the app's own failures (quiet failures, docs/quiet-failures.md). */
+const quietFailureListeners = new Set<WebContents>();
+/**
+ * The app's own failures (main, renderer, local runner, failed tool calls),
+ * handed to the app's page, which reports them as quiet failures under the
+ * person's consent; kept until a page listens (app-quiet-failures.ts).
+ */
+const appQuietFailures = createAppQuietFailures({
+	deliver: (failure) => {
+		let reached = 0;
+		for (const contents of quietFailureListeners) {
+			if (
+				contents.isDestroyed() ||
+				appOriginFrom(contents.getURL()) !== APP_ORIGIN
+			)
+				continue;
+			contents.send(CHANNELS.quietFailure, failure);
+			reached++;
+		}
+		return reached;
+	},
+});
 function reportAppEvent(name: DesktopEventName) {
 	const live = [...appEventListeners].filter(
 		(contents) =>
@@ -823,6 +849,7 @@ function createWindow(target = APP_ORIGIN, show = true) {
 	window.webContents.on("render-process-gone", (_event, details) => {
 		if (details.reason === "clean-exit") return;
 		reportAppEvent("page_crashed");
+		appQuietFailures.rendererGone(details.reason);
 		reporter.record("desktop-renderer", {
 			type: "crash",
 			reason: details.reason,
@@ -1046,6 +1073,20 @@ function registerBridge() {
 		}
 		for (const name of pendingAppEvents.splice(0))
 			contents.send(CHANNELS.appEvent, name);
+	});
+	// A page listens for the app's own failures: it gets what was kept meanwhile.
+	ipcMain.on(CHANNELS.quietFailure, (event) => {
+		const url = event.senderFrame?.url;
+		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
+		const contents = event.sender;
+		if (!quietFailureListeners.has(contents)) {
+			quietFailureListeners.add(contents);
+			const forget = () => quietFailureListeners.delete(contents);
+			contents.once("did-navigate", forget);
+			contents.once("destroyed", forget);
+		}
+		for (const failure of appQuietFailures.drain())
+			contents.send(CHANNELS.quietFailure, failure);
 	});
 	ipcMain.on(CHANNELS.focusWindow, (event) => {
 		const url = event.senderFrame?.url;
@@ -1762,6 +1803,10 @@ void app.whenReady().then(async () => {
 					? { errorClass: errorClass ?? "TurnFailedError" }
 					: { error }),
 			}),
+		onRunnerFailure: ({ reason, errorClass }) => {
+			if (reason === "turn-failed") appQuietFailures.turnFailed(errorClass);
+			else appQuietFailures.workerError(reason, errorClass);
+		},
 		reportStoreReset: (restored) =>
 			reporter.record("desktop-runner", {
 				type: "runner-failed",
@@ -1778,6 +1823,8 @@ void app.whenReady().then(async () => {
 			});
 		},
 		onTurnProgress: (event) => {
+			// Each failed tool call, once, as a quiet failure (fixed words only).
+			appQuietFailures.turnProgress(event);
 			if (startedTurns.has(event.turnId)) return;
 			startedTurns.add(event.turnId);
 			if (startedTurns.size > 200) startedTurns.clear();
