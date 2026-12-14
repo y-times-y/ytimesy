@@ -180,6 +180,8 @@ export type DeviceExtraTool = {
 	readonly name: string;
 	readonly description: string;
 	readonly inputSchema: Record<string, unknown>;
+	/** The app's own tool (app_customize), offered under its own description, not as a plugin's. */
+	readonly builtIn?: boolean;
 	call(
 		input: unknown,
 		context: { readonly cwd: string | null },
@@ -284,7 +286,9 @@ export async function deviceTurnPorts(
 						const tools: ToolSet = { ...base.tools };
 						for (const entry of extra)
 							tools[entry.name] = tool({
-								description: `[Plugin] ${entry.description || entry.name}`,
+								description: entry.builtIn
+									? entry.description
+									: `[Plugin] ${entry.description || entry.name}`,
 								inputSchema: jsonSchema(
 									entry.inputSchema as Parameters<typeof jsonSchema>[0],
 								),

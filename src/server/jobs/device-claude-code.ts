@@ -2,10 +2,14 @@ import { type ChildProcess, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { ModelMessage, ToolSet } from "ai";
+import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
 import { applyApiProgress } from "#/domain/api-progress";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import {
+	APP_CUSTOMIZE_TOOL,
+	appCustomizeInstructions,
+} from "#/domain/app-customize";
 import { artifactInstructions } from "#/domain/artifact";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
@@ -28,10 +32,15 @@ import {
 	localMemoryPart,
 } from "#/domain/memory-core/prompt";
 import { latestUserText } from "#/domain/memory-core/request";
+import {
+	customizeInstructions,
+	OPEN_CUSTOMIZE_TOOL,
+} from "#/domain/open-customize";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
+import { openCustomizeTools } from "../services/open-customize-tool";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -43,6 +52,7 @@ import {
 	localChatProject,
 	localMemoryEnabled,
 } from "./device-memory";
+import type { DeviceExtraTool } from "./device-turn-ports";
 import {
 	assertFolderAccess,
 	type ChatBranchRecord,
@@ -109,7 +119,28 @@ export type ClaudeCodeOnComputer = {
 	readonly origin?: TurnOrigin;
 	/** The app's memory folder: the chat's memory tools and notes come from there (device-memory.ts). */
 	readonly memoryDir?: string;
+	/** The app's own tools for its chats: app_customize (changing the app itself) is offered to the CLI too. */
+	readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
 };
+
+/** app_customize from the app's own tools as an MCP tool for the CLI; open_customize without it. */
+export async function appCustomizeForClaude(
+	extraTools: ClaudeCodeOnComputer["extraTools"],
+): Promise<ToolSet> {
+	const offered = (await extraTools?.().catch(() => []))?.find(
+		(entry) => entry.builtIn && entry.name === APP_CUSTOMIZE_TOOL,
+	);
+	if (!offered) return openCustomizeTools();
+	return {
+		[APP_CUSTOMIZE_TOOL]: tool({
+			description: offered.description,
+			inputSchema: jsonSchema(
+				offered.inputSchema as Parameters<typeof jsonSchema>[0],
+			),
+			execute: (input: unknown) => offered.call(input, { cwd: null }),
+		}),
+	};
+}
 
 /**
  * The CLI to run: YTIMESY_CLAUDE_BIN, else `claude` from the usual install
@@ -567,6 +598,8 @@ async function runClaudeCodeTurn(
 		origin: options.origin ?? "remote",
 		ySquared: Boolean(ySquared),
 	});
+	// Changing the app itself: the app's app_customize when it offers it, else the Customize card.
+	const customize = await appCustomizeForClaude(options.extraTools);
 	let browserServer: LocalBrowserMcp | undefined;
 	if (!ySquared) {
 		try {
@@ -574,6 +607,7 @@ async function runClaudeCodeTurn(
 				...(browserTurn ? { browser: browserTurn } : {}),
 				extraTools: {
 					...canvas,
+					...customize,
 					...memoryTools,
 					...askUserTools(),
 					...delegation,
@@ -610,6 +644,9 @@ async function runClaudeCodeTurn(
 					claudeConfig.toolsPrompt,
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
+					APP_CUSTOMIZE_TOOL in customize
+						? appCustomizeInstructions(named(APP_CUSTOMIZE_TOOL))
+						: customizeInstructions(named(OPEN_CUSTOMIZE_TOOL)),
 					// Inline artifacts need no tool: the guidance is there whether or not the canvas is.
 					artifactInstructions(),
 					computerTurn?.instructions(named) ?? "",

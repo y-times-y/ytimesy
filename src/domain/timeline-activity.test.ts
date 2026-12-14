@@ -77,6 +77,30 @@ describe("push approval placement", () => {
 	});
 });
 
+describe("the Open Customize card's placement", () => {
+	it("stays in view under the answer when the turn's work folds away", () => {
+		const card: SessionItem = {
+			kind: "dynamicToolCall",
+			id: SessionItemId("customize"),
+			tool: "open_customize",
+			input: JSON.stringify({ request: "Make ytimesy's sidebar compact" }),
+			status: "completed",
+		};
+		const rows = groupTimelineRows(
+			[
+				user("ask"),
+				call("look"),
+				card,
+				answer("final", "Customize can do that."),
+			],
+			"completed",
+		);
+		expect(
+			rows.map((row) => (row.kind === "item" ? row.item.id : row.kind)),
+		).toEqual(["ask", "work", "final", "customize"]);
+	});
+});
+
 describe("wake-up turns and question replies", () => {
 	it("keeps Main's answer in view when a wake-up turn follows it", () => {
 		const rows = groupTimelineRows(

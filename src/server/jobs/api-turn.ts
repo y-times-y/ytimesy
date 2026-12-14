@@ -34,6 +34,7 @@ import {
 	type ApiTurnSettings,
 	localTurnUsesFast,
 } from "#/domain/api-turn-settings";
+import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
 import { attemptLimit } from "#/domain/attempt-loop";
 import { chatBranchLine } from "#/domain/chat-branch";
 import {
@@ -302,6 +303,7 @@ import {
 import { planModelFailover } from "../services/model-failover";
 import { modelRequestRecorder } from "../services/model-request-recorder";
 import { moveToCloudTools } from "../services/move-to-cloud-tool";
+import { openCustomizeTools } from "../services/open-customize-tool";
 import { planTool } from "../services/plan-tool";
 import { pluginSkillTools } from "../services/plugin-skill-tools";
 import {
@@ -2343,6 +2345,8 @@ async function runApiTurnAttempt(
 								: savedCanvasRevision(turn.session_id, title),
 					})
 				: {},
+			// A person's chat: changing ytimesy itself goes through Customize (open-customize.ts).
+			customize: rootChat && !ySquared ? openCustomizeTools() : {},
 			environmentSetup:
 				rootChat && owner.projectId
 					? viaEdge(
@@ -4851,6 +4855,8 @@ function turnTools(input: {
 	moveToCloud: ToolSet;
 	/** canvas, in a person's root chats. */
 	canvas: ToolSet;
+	/** open_customize, in a person's root chats. */
+	customize: ToolSet;
 }) {
 	const { mcp, hooks, rootChat, projectSecrets, redact } = input;
 	const withMcp = {
@@ -4876,6 +4882,8 @@ function turnTools(input: {
 					...secretTools,
 					...questionTools,
 					...input.canvas,
+					// A computer that changes the app itself (app_customize) needs no redirect card.
+					...(APP_CUSTOMIZE_TOOL in mcp.tools ? {} : input.customize),
 					...input.environmentSetup,
 					...input.pushApproval,
 					...input.saveSecret,
