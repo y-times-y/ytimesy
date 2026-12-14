@@ -1,4 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 import { expect, inject, test } from "vitest";
 import { EXAMPLE_MODS } from "../../../../src/features/mods/examples";
 import { type Desktop, journey } from "../harness";
@@ -86,11 +88,23 @@ async function blockReady(app: Desktop, key: string, what: string) {
 		`document.querySelector('[data-mod-block=${JSON.stringify(key)}]')?.scrollIntoView({ block: 'center' })`,
 		false,
 	);
-	await waitUntil(
-		async () => (await blockState(app, key)) === "ready",
-		what,
-		30_000,
-	);
+	try {
+		await waitUntil(
+			async () => (await blockState(app, key)) === "ready",
+			what,
+			30_000,
+		);
+	} catch (error) {
+		console.log(
+			"[blocks]",
+			await app.c.eval<string>(
+				`JSON.stringify([...document.querySelectorAll('[data-mod-block]')].map(b => [b.getAttribute('data-mod-block'), b.getAttribute('data-block-state'), Math.round(b.getBoundingClientRect().top), b.querySelectorAll('iframe').length, b.querySelector('iframe')?.getAttribute('data-mod-loaded') ?? null]))`,
+				false,
+			),
+		);
+		await shot(app, `debug-${key.replace(":", "-")}`);
+		throw error;
+	}
 }
 
 const CHECKLIST_FRAME = 'iframe[data-mod-slot="checklist:checklist"]';
@@ -223,33 +237,70 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 			}
 			await blockReady(app, "charts:chart", "the chart back near the screen");
 
-			// The web: the same chat shows the same live views.
+			// The web: a cloud chat whose reply has the same blocks draws them too
+			// (the mods follow the person through the account).
+			const cloudChat = randomUUID();
+			const db = new pg.Client({ connectionString: context.databaseUrl });
+			await db.connect();
+			try {
+				await db.query(
+					`insert into agent_session
+					 select (jsonb_populate_record(null::agent_session, to_jsonb(s) || jsonb_build_object(
+						'id', $1::text, 'title', $2::text, 'items', $3::jsonb,
+						'updated_at', now(), 'created_at', now(),
+						'thread_number', (select coalesce(max(thread_number), 0) + 1 from agent_session where project_id = s.project_id)
+					 ))).*
+					 from agent_session s where s.title = 'Thread 1' limit 1`,
+					[
+						cloudChat,
+						"Builds this week",
+						JSON.stringify([
+							{ kind: "userMessage", id: randomUUID(), text: ASK },
+							{
+								kind: "agentMessage",
+								id: `agent-${cloudChat}`,
+								text: REPLY,
+								phase: "final_answer",
+							},
+						]),
+					],
+				);
+			} finally {
+				await db.end();
+			}
 			const web = await WebPage.open(context);
 			try {
-				await web.openComputerChat(chat.chatId, ASK);
+				await web.openThread(cloudChat);
 				const ready = await web.until(
 					() =>
-						web.page.evaluate(
-							() =>
-								document
-									.querySelector('[data-mod-block="charts:chart"]')
-									?.getAttribute("data-block-state") ?? null,
-						),
+						web.page.evaluate(() => {
+							const block = document.querySelector(
+								'[data-mod-block="charts:chart"]',
+							);
+							// Frames mount only near the screen.
+							block?.scrollIntoView({ block: "center" });
+							return block?.getAttribute("data-block-state") ?? null;
+						}),
 					(state) => state === "ready",
 					60_000,
 				);
-				expect(ready.ok, "the chart on the web").toBe(true);
-				await web.page.evaluate(() =>
-					document
-						.querySelector('[data-mod-block="charts:chart"]')
-						?.scrollIntoView({ block: "start" }),
-				);
+				if (!ready.ok && process.env.E2E_SHOTS)
+					await web.page.screenshot({
+						path: `${process.env.E2E_SHOTS}/debug-web.png`,
+					});
+				expect(ready.ok, `the chart on the web (${ready.last})`).toBe(true);
+				await web.page.mouse.move(900, 20);
 				await delay(500);
 				if (process.env.E2E_SHOTS)
 					await web.page.screenshot({
 						path: `${process.env.E2E_SHOTS}/reply-blocks-02-on-web.png`,
 					});
-				expect(web.pageErrors).toEqual([]);
+				// The broken renderer's own error is its frame's, not the app's.
+				expect(
+					web.pageErrors.filter(
+						(error) => !error.includes("broken on purpose"),
+					),
+				).toEqual([]);
 				expect(web.toasts.filter((toast) => toast.startsWith("error"))).toEqual(
 					[],
 				);

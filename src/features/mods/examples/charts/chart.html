@@ -190,6 +190,10 @@ if (!data) {
 	toggle.onclick = () => { table = !table; toggle.textContent = table ? "Chart" : "Table"; table ? drawTable(data) : drawChart(data); };
 	drawChart(data);
 	let last = plot.clientWidth;
-	new ResizeObserver(() => { if (!table && plot.clientWidth !== last) { last = plot.clientWidth; drawChart(data); } }).observe(plot);
+	let frame = 0;
+	new ResizeObserver(() => {
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(() => { if (!table && plot.clientWidth !== last) { last = plot.clientWidth; drawChart(data); } });
+	}).observe(plot);
 }
 </script>
