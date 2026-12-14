@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from "react";
 import type { ModSlots } from "#/domain/mod-registry";
 import type { SurfaceSlots } from "#/domain/mod-surface-registry";
+import { ModAppLayer } from "./mod-small-slots";
 import { surfaceSlotsStore } from "./mod-surfaces-store";
 
 /**
@@ -24,5 +25,5 @@ export function ModSurfacesHost(props: { readonly slots: ModSlots }) {
 		[slots],
 	);
 	useEffect(() => surfaceSlotsStore.set(surfaces), [surfaces]);
-	return null;
+	return <ModAppLayer />;
 }

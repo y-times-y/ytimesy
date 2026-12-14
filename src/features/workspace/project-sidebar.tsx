@@ -114,6 +114,7 @@ import {
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { ModPageNavItems } from "../mods/mod-full-page";
 import { ModSidebarSections } from "../mods/mod-host";
+import { ModThreadRowExtras } from "../mods/mod-small-slots";
 import { requestJson } from "../projects/api";
 import {
 	AddSuperAgentButton,
@@ -1501,6 +1502,7 @@ export function ProjectSidebar({
 							<Archive size={14} strokeWidth={1.5} />
 						</button>
 					) : null}
+					<ModThreadRowExtras chatId={chat.id} title={chat.title} />
 					<SidebarChatStatusMark
 						status={shown}
 						label={label}

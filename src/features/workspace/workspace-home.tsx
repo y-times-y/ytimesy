@@ -308,6 +308,8 @@ import {
 } from "../mods/mod-full-page";
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
+import { modThreadOf, useModPaletteItems } from "../mods/mod-small-slots";
+import { modThreads } from "../mods/mod-surface-services";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
 	environmentProgressQuery,
@@ -1898,6 +1900,18 @@ export function WorkspaceHome({
 		);
 		return () => modPage.setChat(null);
 	}, []);
+	// The thread list for mods with "threads.read" (mod-surface-services.ts).
+	const chatsForMods = useRef(projectChats);
+	chatsForMods.current = projectChats;
+	useEffect(
+		() =>
+			modThreads.setReader(() =>
+				chatsForMods.current.flatMap(({ project, chats: listed }) =>
+					listed.map((chat) => modThreadOf(chat, projectDisplayName(project))),
+				),
+			),
+		[],
+	);
 	const turnForMods = useRef({
 		status: session.turnStatus,
 		chatId: session.agentSessionId,
@@ -4971,6 +4985,7 @@ export function WorkspaceHome({
 	}
 
 	const [paletteOpen, setPaletteOpen] = useState(false);
+	const modPaletteItems = useModPaletteItems();
 	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const inspectorShortcutHint = useShortcutHint("toggleInspector");
 	const chatPullRequestRepository = pullRequestPanelRepository({
@@ -5227,6 +5242,7 @@ export function WorkspaceHome({
 			shortcut: "shortcuts",
 			run: () => setShortcutsOpen(true),
 		},
+		...modPaletteItems,
 		...projectChats.flatMap(({ project, chats: listed }) =>
 			listed.map(
 				(chat): CommandPaletteItem => ({

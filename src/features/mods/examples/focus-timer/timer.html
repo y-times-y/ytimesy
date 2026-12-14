@@ -1,0 +1,83 @@
+<style>
+	body { padding: 6px 14px 14px; }
+	.wrap { display: flex; align-items: center; gap: 14px; }
+	.ring { position: relative; width: 64px; height: 64px; flex: none; }
+	.ring svg { width: 64px; height: 64px; transform: rotate(-90deg); }
+	.ring circle { fill: none; stroke-width: 4; }
+	.track { stroke: #242424; }
+	.arc { stroke: #3987e5; stroke-linecap: round; transition: stroke-dashoffset .4s linear; }
+	.done .arc { stroke: #199e70; }
+	.time { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+	.label { color: var(--app-text-muted); font-size: 12px; margin-top: 2px; }
+	.controls { display: flex; gap: 6px; margin-top: 12px; }
+	.controls button { flex: 1; padding: 5px 0; border-radius: 7px; font-size: 12px; }
+	.primary { background: #3987e5; border-color: #3987e5; color: #fff; font-weight: 500; }
+	.primary:hover { background: #4a94ea; }
+	.lengths { display: flex; gap: 4px; }
+	.lengths button { flex: none; padding: 5px 8px; color: var(--app-text-muted); }
+	.lengths button[aria-pressed="true"] { color: var(--app-text); border-color: #4a4a4a; }
+</style>
+<div class="wrap" id="wrap">
+	<div class="ring" aria-hidden="true">
+		<svg viewBox="0 0 64 64" role="presentation"><circle class="track" cx="32" cy="32" r="28"></circle><circle class="arc" id="arc" cx="32" cy="32" r="28"></circle></svg>
+	</div>
+	<div>
+		<div class="time" id="time" role="timer" aria-live="off">25:00</div>
+		<div class="label" id="label">Ready to focus</div>
+	</div>
+</div>
+<div class="controls">
+	<button class="primary" id="go" type="button">Start</button>
+	<button id="reset" type="button">Reset</button>
+	<div class="lengths" id="lengths">
+		<button type="button" data-min="25" aria-pressed="true">25</button>
+		<button type="button" data-min="50" aria-pressed="false">50</button>
+	</div>
+</div>
+<script>
+const C = 2 * Math.PI * 28;
+const arc = document.getElementById("arc");
+arc.style.strokeDasharray = String(C);
+let state = { minutes: 25, endAt: 0, left: 25 * 60 * 1000 };
+let tick = 0;
+
+const fmt = (ms) => {
+	const s = Math.max(0, Math.ceil(ms / 1000));
+	return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+};
+const running = () => state.endAt > 0;
+const leftNow = () => (running() ? state.endAt - Date.now() : state.left);
+
+function draw() {
+	const total = state.minutes * 60 * 1000;
+	const left = Math.max(0, leftNow());
+	document.getElementById("time").textContent = fmt(left);
+	arc.style.strokeDashoffset = String(C * (1 - left / total));
+	const done = left <= 0;
+	document.getElementById("wrap").classList.toggle("done", done);
+	document.getElementById("label").textContent = done ? "Done. Take a short break." : running() ? "Focusing" : left < total ? "Paused" : "Ready to focus";
+	document.getElementById("go").textContent = running() && !done ? "Pause" : left < total && !done ? "Resume" : "Start";
+	for (const b of document.querySelectorAll("#lengths button")) b.setAttribute("aria-pressed", String(Number(b.dataset.min) === state.minutes));
+	if (done && running()) { state = { ...state, endAt: 0, left: 0 }; save(); }
+}
+async function save() { try { await ytimesy.storage.set("timer", JSON.stringify(state)); } catch {} }
+
+document.getElementById("go").onclick = () => {
+	const left = leftNow();
+	if (running()) state = { ...state, endAt: 0, left };
+	else state = { ...state, endAt: Date.now() + (left > 0 ? left : state.minutes * 60000), left: 0 };
+	save(); draw();
+};
+document.getElementById("reset").onclick = () => { state = { ...state, endAt: 0, left: state.minutes * 60000 }; save(); draw(); };
+for (const b of document.querySelectorAll("#lengths button"))
+	b.onclick = () => { const m = Number(b.dataset.min); state = { minutes: m, endAt: 0, left: m * 60000 }; save(); draw(); };
+
+(async () => {
+	try {
+		const saved = JSON.parse((await ytimesy.storage.get("timer")) || "null");
+		if (saved && typeof saved.minutes === "number") state = saved;
+	} catch {}
+	draw();
+	tick = setInterval(draw, 1000);
+})();
+</script>

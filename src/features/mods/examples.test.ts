@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MOD_SLOT_TYPES } from "#/domain/mod-manifest";
 import { loadMod } from "#/domain/mod-registry";
 import { EXAMPLE_MODS } from "./examples";
 
@@ -23,16 +24,6 @@ describe("the example mods", () => {
 				return loaded?.ok ? loaded.manifest.slots.map((slot) => slot.type) : [];
 			}),
 		);
-		expect([...types].sort()).toEqual([
-			"composer.action",
-			"composer.command",
-			"message.action",
-			"page",
-			"panel.tab",
-			"reply.block",
-			"sidebar.section",
-			"status.item",
-			"theme",
-		]);
+		expect([...types].sort()).toEqual([...MOD_SLOT_TYPES].sort());
 	});
 });

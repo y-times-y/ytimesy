@@ -15,6 +15,7 @@ import { surfaceSlotsStore } from "./mod-surfaces-store";
 vi.mock("./mod-host", () => ({ modRuntime: { emit: vi.fn() } }));
 
 const { ModReplySegments } = await import("./mod-reply-blocks");
+const { modThreadOf } = await import("./mod-small-slots");
 
 describe("a reply with no block a mod draws", () => {
 	it("renders exactly as before: one Markdown segment with the reply's own key (the server's page too)", () => {
@@ -77,13 +78,15 @@ describe("the surfaces' calls on the page", () => {
 
 	it("lists the threads the sidebar registered, and none once it is gone", () => {
 		const remove = modThreads.setReader(() => [
-			{
-				id: "c1",
-				title: "Fix login",
-				project: "shop-app",
-				status: "needs-you",
-				updatedAt: Date.parse("2026-12-01T10:00:00.000Z"),
-			},
+			modThreadOf(
+				{
+					id: "c1",
+					title: "Fix login",
+					updatedAt: "2026-12-01T10:00:00.000Z",
+					waitingOn: "question",
+				} as never,
+				"shop-app",
+			),
 		]);
 		expect(surfaceCall("m", { method: "threads.list" })).toEqual([
 			{
@@ -112,6 +115,15 @@ describe("the published surfaces", () => {
 		]);
 		expect(surfaceSlotsStore.get().pages.map((p) => p.key)).toEqual([
 			"notebook:notebook",
+		]);
+		expect(
+			surfaceSlotsStore
+				.get()
+				.paletteCommands.map((p) => [p.key, p.slot.shortcut?.key ?? null]),
+		).toEqual([
+			["focus-timer:show", null],
+			["review-shortcuts:review", "e"],
+			["review-shortcuts:plan", "l"],
 		]);
 	});
 });
