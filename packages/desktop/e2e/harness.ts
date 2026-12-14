@@ -387,32 +387,84 @@ export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
 /** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
 export const CLAUDE_SLOW_START = "[start slowly]";
 
-/** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
+/** While this file is in the journey's HOME, the fake Claude Code CLI says it is signed out (`claude auth status`). */
+export const CLAUDE_SIGNED_OUT_FILE = ".fake-claude-signed-out";
+
+/**
+ * The fake `claude` CLI: reads the prompt, asks the scripted model, prints
+ * stream-json as the CLI does. A tool call the model makes is run on the MCP
+ * server the turn passed (--mcp-config), as the real CLI runs a Super agent's
+ * tools, and its result goes back to the model. A refused model request (the
+ * scripted model's error status) ends the run with the CLI's "API Error" result.
+ */
 function fakeClaudeCli(modelUrl: string) {
 	return `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') {
+  const out = fs.existsSync(path.join(process.env.HOME || '', ${JSON.stringify(CLAUDE_SIGNED_OUT_FILE)}));
+  console.log(JSON.stringify({ loggedIn: !out }));
+  process.exit(0);
+}
 const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
 const session = at('--resume') || require('node:crypto').randomUUID();
+const mcp = (() => {
+  const file = at('--mcp-config');
+  if (!file) return null;
+  try { const servers = JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers || {}; return Object.values(servers)[0] || null; } catch { return null; }
+})();
+const callTool = async (name, input) => {
+  if (!mcp) return 'fake claude: no MCP server';
+  const response = await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(mcp.headers || {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name: name.split('__').pop(), arguments: input } }) });
+  const body = await response.json();
+  return ((body.result && body.result.content) || []).map((part) => part.text || '').join('') || JSON.stringify(body.error || body.result || null);
+};
 let prompt = '';
 process.stdin.on('data', (chunk) => { prompt += chunk; });
 process.stdin.on('end', async () => {
   const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
-  const ask = async (content) => {
+  const asked = async (messages) => {
     let text = '';
+    let tool = null;
+    let json = '';
     try {
-      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages: [{ role: 'user', content }] }) });
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
+      if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
       for (const line of (await response.text()).split('\\n')) {
         if (!line.startsWith('data: ')) continue;
         const data = JSON.parse(line.slice(6));
+        if (data.content_block && data.content_block.type === 'tool_use') tool = { id: data.content_block.id, name: data.content_block.name };
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
+        if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
       }
     } catch (error) { text = 'fake claude: ' + String(error); }
-    return text;
+    return tool ? { tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
   };
-  const answer = (text) => {
-    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
+  /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
+  const ask = async (content) => {
+    const messages = [{ role: 'user', content }];
+    for (let step = 0; step < 12; step++) {
+      const reply = await asked(messages);
+      if (!reply.tool) return reply;
+      const { id, name, input } = reply.tool;
+      out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      const result = await callTool(name, input).catch((error) => 'fake claude: ' + String(error));
+      out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } });
+      messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name, input }] });
+      messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: result }] }] });
+    }
+    return { text: 'fake claude: too many tool calls' };
+  };
+  const answer = (reply) => {
+    if (reply.error) {
+      out({ type: 'assistant', session_id: session, error: 'unknown', message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.error }] } });
+      out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
+      return;
+    }
+    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session });
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });

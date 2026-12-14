@@ -85,4 +85,11 @@ describe("the ports of a local-only turn, for a Y2 and for any other chat", () =
 			title: "shop-app",
 		});
 	});
+
+	it("gives the Y2's own row its own route, so the threads it starts and retries have one", async () => {
+		const row = (await ports({
+			y2: { ...y2, ownModelId: () => "local/claude-code/claude-sonnet-5-5" },
+		})("sessionMetadata", {})) as { listedModelId: string | null };
+		expect(row.listedModelId).toBe("local/claude-code/claude-sonnet-5-5");
+	});
 });
