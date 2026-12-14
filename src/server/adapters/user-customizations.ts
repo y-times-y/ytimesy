@@ -38,10 +38,7 @@ export async function saveUserCustomizations(
 }
 
 /** Saves only the part choices (validated with parsePartChoices), keeping the rest of the bundle. */
-export async function saveUserPartChoices(
-	userId: string,
-	parts: PartChoices,
-) {
+export async function saveUserPartChoices(userId: string, parts: PartChoices) {
 	await database().query(
 		`insert into user_customizations(user_id,bundle,updated_at)
 		 values($1,jsonb_build_object('styles','[]'::jsonb,'parts',$2::jsonb),now())
