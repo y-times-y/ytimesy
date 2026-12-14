@@ -79,6 +79,7 @@ import {
 	devRecoveryDialogs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
+import { modsDirectory } from "../mods/mods-repo.ts";
 import {
 	createSessionImporter,
 	importedChatId,
@@ -231,6 +232,11 @@ export async function startLocalChats(input: {
 	readonly reportFailure?: (error?: unknown, errorClass?: string) => void;
 	/** A damaged local store was set aside at open (class only, no content) for the diagnostics log. */
 	readonly reportStoreReset?: (restored: boolean) => void;
+	/** A local turn ended (completed, failed or stopped): the mods folder takes its checkpoint. */
+	readonly onTurnSettled?: (event: {
+		readonly sessionId: string;
+		readonly items: readonly unknown[];
+	}) => void;
 	/**
 	 * Whether a pairing's edge may run this computer's chats: ytimesy's own
 	 * hosts (or this computer, in tests). A page cannot point the runner at
@@ -704,6 +710,7 @@ export async function startLocalChats(input: {
 			remoteReads: readCenter.remoteReads(),
 			// Memory of chats on this computer: plain files in the app's folder.
 			memoryDir: localMemoryDirectory(input.userData),
+			worksInPlace: [modsDirectory(input.userData)],
 			...(sealing ? { sealingKeys: sealing.keys() } : {}),
 			...(env.YTIMESY_DEVICE_HUB === "0" ? { hub: false } : {}),
 			...(localStore ? { localStore } : {}),
@@ -811,6 +818,7 @@ export async function startLocalChats(input: {
 					return;
 				}
 				if (message.type === "turn-progress") {
+					if (message.event.settled) input.onTurnSettled?.(message.event);
 					// Only the app's own windows (the page the user is in), never the
 					// built-in browser or any other contents.
 					for (const window of BrowserWindow.getAllWindows()) {
@@ -1871,5 +1879,14 @@ export async function startLocalChats(input: {
 			} satisfies ComputerToWorker),
 		/** Whether this computer's person picked the folder (the Terminal tab's shell starts under it). */
 		allowsFolder: (folder: string) => store.allows(folder),
+		/**
+		 * The app's own mods folder becomes a project folder for local chats (the
+		 * person asked to customize the app): never a path the page names.
+		 */
+		allowModsFolder: () => {
+			const folder = store.addFolder(modsDirectory(input.userData));
+			updateRunner();
+			return folder;
+		},
 	};
 }

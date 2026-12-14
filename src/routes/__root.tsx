@@ -21,6 +21,10 @@ import { IDENTITY_OPTIONS_KEY } from "../features/auth/identity-options";
 import { readIdentityOptionsFn } from "../features/auth/identity-options.fn";
 import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
 import { ThisComputerLoader } from "../features/local-devices/this-computer-loader";
+import appTokensCss from "../features/mods/app-tokens.css?url";
+import { CustomizationsHost } from "../features/mods/customizations-host";
+import { ModHost } from "../features/mods/mod-host";
+import { USER_STYLES_BOOT_SCRIPT } from "../features/mods/user-styles";
 import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
 import { followOtherTabSaves } from "../lib/optimistic-mutation";
 import appCss from "../styles.css?url";
@@ -91,6 +95,11 @@ export const Route = createRootRoute({
 				rel: "stylesheet",
 				href: appCss,
 			},
+			// After the app's own sheet: the public theme tokens (ui-regions.ts) win over it.
+			{
+				rel: "stylesheet",
+				href: appTokensCss,
+			},
 		],
 	}),
 	shellComponent: RootDocument,
@@ -145,6 +154,12 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DESKTOP_MARK_SCRIPT }}
 				/>
+				{/* The person's user styles from this browser's copy, before the first paint (no snap). */}
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: USER_STYLES_BOOT_SCRIPT }}
+					suppressHydrationWarning
+				/>
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DIAGNOSTIC_BOOT_SCRIPT }}
@@ -167,6 +182,8 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 						<AuthProviders>
 							<Analytics />
 							<ThisComputerLoader />
+							<CustomizationsHost />
+							<ModHost />
 							<LegalUpdateNotice />
 							<NewVersionNotice />
 							<ReconnectingNotice />

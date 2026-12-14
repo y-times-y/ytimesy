@@ -413,6 +413,7 @@ function VirtualTranscriptRows({
 				ref={listRef}
 				id={id}
 				className="session-timeline"
+				data-slot="messages"
 				aria-label="Session"
 				// Rows away from the view (data-away) skip layout
 				// (session-composer.css), once the server's rows have painted at
