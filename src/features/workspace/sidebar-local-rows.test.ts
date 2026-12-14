@@ -15,8 +15,10 @@ it("has one thread row for every chat: no separate rows, feed or open handler fo
 it("gives a local-only thread an Archive button on hover that keeps it off the list on this computer", () => {
 	expect(source).toContain('title="Archive chat"');
 	expect(source).toMatch(/onArchiveLocal/);
-	// A chat the server lists keeps the ordinary archive.
-	expect(source).toMatch(/\) : onDeleteChat \? \(/);
+	// A chat the server lists keeps the ordinary archive; one a browser reads from a computer has none.
+	expect(source).toMatch(
+		/\) : onDeleteChat && \(canArchiveChat\?\.\(chat\.id\) \?\? true\) \? \(/,
+	);
 });
 
 it("warms nothing up for a local-only thread: it has no server copy", () => {

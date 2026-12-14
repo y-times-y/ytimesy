@@ -100,7 +100,10 @@ import {
 } from "#/domain/keyboard-shortcuts";
 import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
-import { computerAttachmentRefusal } from "#/domain/live-computer-send";
+import {
+	computerAttachmentRefusal,
+	folderProjectSendRefusal,
+} from "#/domain/live-computer-send";
 import {
 	choiceForChat,
 	cloudChoiceBlock,
@@ -335,6 +338,7 @@ export function SessionLauncher({
 	childTasks = [],
 	projects,
 	selectedProject,
+	projectComputer,
 	onSelectProject,
 	listedTitle,
 	opening = false,
@@ -492,6 +496,12 @@ export function SessionLauncher({
 	childTasks?: readonly AgentTaskActivity[];
 	projects: Project[];
 	selectedProject?: Project;
+	/**
+	 * In a browser, the selected project is one of the person's computers': that
+	 * computer, and the project's folder by the opaque id its list gave. A new
+	 * chat there starts on that computer, in that folder.
+	 */
+	projectComputer?: { readonly deviceId: string; readonly folder: string };
 	onSelectProject: (id: string) => void;
 	listedTitle?: string;
 	/** An opened chat whose read has not landed: it holds the chat layout, not the new-chat one. */
@@ -739,11 +749,17 @@ export function SessionLauncher({
 			: ySquaredKind === "computer"
 				? chatDeviceId
 				: newChat
-					? (placePick ?? here?.deviceId ?? null)
+					? (placePick ?? here?.deviceId ?? projectComputer?.deviceId ?? null)
 					: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
+	// A computer's Super agent is listed there before its first message: it is
+	// that computer's chat, not a new one (remote starts gate new chats only).
 	const target = localChatsOff
 		? undefined
-		: choiceForChat(computers, targetId, newChat);
+		: choiceForChat(
+				computers,
+				targetId,
+				newChat && ySquaredKind !== "computer",
+			);
 	const chatModelPlaces = composerModelPlaces({
 		localReady: Boolean(target),
 		listedModelId: session.listedModelId || null,
@@ -781,12 +797,15 @@ export function SessionLauncher({
 	const folderProject = selectedProject?.localFolderId ? selectedProject : null;
 	const projectFolder =
 		folderProject && target
-			? folderForProject(
-					readFolderProjects(),
-					folderProject.id,
-					target.folders.map((folder) => folder.path),
-					folderProject.name,
-				)
+			? projectComputer?.deviceId === target.id &&
+				target.folders.some((folder) => folder.path === projectComputer.folder)
+				? projectComputer.folder
+				: folderForProject(
+						readFolderProjects(),
+						folderProject.id,
+						target.folders.map((folder) => folder.path),
+						folderProject.name,
+					)
 			: null;
 	const localFolder = localFolderChoice({
 		projectFolder,
@@ -1580,6 +1599,9 @@ export function SessionLauncher({
 	// The desktop app opens a new chat on this computer when it has a model.
 	const defaultLocalModelId = defaultLocalModel({
 		desktop: desktopBridge() !== null,
+		computerSuperAgent: ySquaredKind === "computer",
+		computerProject:
+			Boolean(projectComputer) && target?.id === projectComputer?.deviceId,
 		// A new chat, or a chat that runs on this computer (a computer's Super
 		// agent included) with no model of this computer chosen yet: it opens on a ready model
 		// instead of asking the person to set one up.
@@ -1939,8 +1961,14 @@ export function SessionLauncher({
 		if (projectNotice) return;
 		// A folder project has no cloud: a chat in it runs on this computer.
 		if (folderProject && !(parseLocalRouteId(modelId) && target)) {
+			// Say why its computer cannot take it (new chats from other devices
+			// off there, or off), not to choose a computer that cannot be chosen.
 			setAttachmentError(
-				"This project is a folder on this computer. Choose this computer to chat.",
+				folderProjectSendRefusal(
+					computers.find(
+						(choice) => choice.id === (projectComputer?.deviceId ?? targetId),
+					),
+				),
 			);
 			return;
 		}
