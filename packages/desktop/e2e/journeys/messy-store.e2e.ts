@@ -120,11 +120,17 @@ test("the app and the web list the same chats of a messy store", () =>
 			);
 			const web = await WebPage.open(context);
 			try {
-				await web.openSettled();
-				await web.row(seeded.ranHere, 30_000);
-				const inWeb = new Set(
-					(await web.threadIds()).filter((id) => kindOf.has(id)),
+				// The computer's list arrives, then its older chats fold into Settled:
+				// read until the web shows what the app does (or 90 s).
+				const read = await web.until(
+					async () => {
+						await web.openSettled();
+						return (await web.threadIds()).filter((id) => kindOf.has(id));
+					},
+					(ids) => [...inApp].every((id) => ids.includes(id)),
+					90_000,
 				);
+				const inWeb = new Set(read.last ?? []);
 				const onlyApp = [...inApp].filter((id) => !inWeb.has(id));
 				const onlyWeb = [...inWeb].filter((id) => !inApp.has(id));
 				const name = (ids: string[]) => ids.map((id) => kindOf.get(id));
