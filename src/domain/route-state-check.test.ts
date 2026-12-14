@@ -49,9 +49,7 @@ describe("a route that just ran but is said to be unavailable", () => {
 			{ claudeCode: "signed-out" },
 			NOW,
 		);
-		expect(staleRouteClaims({ ran, choices: signedOut, now: NOW })).toEqual(
-			[],
-		);
+		expect(staleRouteClaims({ ran, choices: signedOut, now: NOW })).toEqual([]);
 	});
 	it("forgets a route that ran long ago", () => {
 		expect(

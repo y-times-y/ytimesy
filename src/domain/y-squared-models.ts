@@ -50,6 +50,12 @@ export type ThreadModelChoices = {
 	 * computer, a login signed out or expired). Set only when `models` is empty.
 	 */
 	readonly noneReason?: string;
+	/**
+	 * Providers whose absence or unusability the reasons explain (a login
+	 * signed out or expired, a plan at its limit): not a disagreement
+	 * (route-state-check.ts).
+	 */
+	readonly explained?: readonly string[];
 };
 
 /** The account has no route at all: the reason, never a bare "no model". */

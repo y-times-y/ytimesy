@@ -17,6 +17,8 @@ export const DESKTOP_EVENT_NAMES = [
 	"local_turn_failed",
 	"update_ready",
 	"update_failed",
+	/** A route that ran here is said to be unavailable (route-state-check.ts). */
+	"state_mismatch_model",
 ] as const;
 const desktopEventName = z.enum(DESKTOP_EVENT_NAMES);
 export type DesktopEventName = (typeof DESKTOP_EVENT_NAMES)[number];
