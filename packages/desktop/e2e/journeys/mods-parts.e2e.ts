@@ -166,8 +166,9 @@ test("a mod draws the thread list: it shows, opens a thread through the app, fol
 			await partReady(app, "thread-list");
 
 			// The built-in list stays mounted under it: mark its node to prove it is the same one later.
+			const firstRow = `document.querySelector('[data-mod-part="thread-list"] > .mod-part-builtin li[data-chat-id=${JSON.stringify(first.chatId)}]')`;
 			await app.c.eval(
-				`document.querySelector('[data-mod-part="thread-list"] > .mod-part-builtin').firstElementChild.__e2eMark = 'kept'`,
+				`document.querySelector('[data-mod-part="thread-list"] > .mod-part-builtin').__e2eMark = 'kept'; ${firstRow}.__e2eMark = 'kept'`,
 				false,
 			);
 			// Past the load grace, so the crash counts as one while running.
@@ -189,11 +190,11 @@ test("a mod draws the thread list: it shows, opens a thread through the app, fol
 			);
 			expect(await builtinShown(app, "thread-list")).toBe(true);
 			expect(
-				await app.c.eval<string | null>(
-					`document.querySelector('[data-mod-part="thread-list"] > .mod-part-builtin').firstElementChild.__e2eMark ?? null`,
+				await app.c.eval<(string | null)[]>(
+					`[document.querySelector('[data-mod-part="thread-list"] > .mod-part-builtin').__e2eMark ?? null, ${firstRow}?.__e2eMark ?? null]`,
 					false,
 				),
-			).toBe("kept");
+			).toEqual(["kept", "kept"]);
 			await shot(app, "parts-05-thread-list-fell-back");
 			await openModsSettings(app);
 			expect(
@@ -209,7 +210,8 @@ test("a mod draws the thread list: it shows, opens a thread through the app, fol
 	));
 
 const ASK = "Write the sales file";
-const REPLY = "Done. `sales.csv` has the totals:\n\n```csv\nregion,total\nNorth,12\nSouth,7\n```";
+const REPLY =
+	"Done. `sales.csv` has the totals:\n\n```csv\nregion,total\nNorth,12\nSouth,7\n```";
 
 test("mods draw a file viewer, a diff, code blocks and the new-thread screen; safe mode takes every part away", () =>
 	journey(
@@ -217,7 +219,12 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 		"mods-part-viewers",
 		async (app) => {
 			const problems = await watchProblems(app);
-			for (const id of ["csv-table", "split-diff", "csv-blocks", "start-screen"])
+			for (const id of [
+				"csv-table",
+				"split-diff",
+				"csv-blocks",
+				"start-screen",
+			])
 				await addMod(app, id, example(id));
 			app.model.sent.add(ASK);
 			app.model.script = (request) => {
@@ -234,15 +241,6 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 						}
 					: { text: REPLY };
 			};
-
-			// The new-thread screen.
-			await app.openSidebar();
-			await app.c.eval(
-				`document.querySelector('.sidebar-section-add')?.click()`,
-				false,
-			);
-			await partReady(app, "new-thread");
-			await shot(app, "parts-06-new-thread");
 
 			const chat = await app.startChatInAddedFolder(ASK);
 			await waitUntil(
@@ -300,6 +298,15 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 			} finally {
 				await web.close();
 			}
+
+			// The new-thread screen.
+			await app.openSidebar();
+			await app.c.eval(
+				`document.querySelector('.sidebar-section-add')?.click()`,
+				false,
+			);
+			await partReady(app, "new-thread");
+			await shot(app, "parts-06-new-thread");
 
 			// Safe mode: every part is the built-in one again.
 			await openModsSettings(app);
