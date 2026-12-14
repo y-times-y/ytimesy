@@ -37,11 +37,12 @@ test("every control has its stable name, and one style moves the model picker ne
 				`[...new Set([...document.querySelectorAll('[data-control]')].map(e => e.getAttribute('data-control')))]`,
 				false,
 			);
-			// The ones an open chat shows (Stop only while a turn runs; the expand button only with the panel open).
+			// The ones an open chat shows (Stop or Send by whether a turn runs; the expand button only with the panel open). Send is checked in the new chat below.
 			for (const control of Object.keys(UI_CONTROLS).filter(
 				(name) =>
 					![
 						"stop",
+						"send",
 						"right-panel-expand",
 						"right-panel-overview",
 						"right-panel-new-tab",
