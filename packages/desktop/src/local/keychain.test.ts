@@ -33,4 +33,12 @@ describe("keychainKind", () => {
 		for (const platform of ["darwin", "win32", "linux"] as const)
 			expect(keychainKind({ platform, available: false })).toBe("none");
 	});
+	it("trusts a keyring-less Linux only for a development run with the mock keychain", () => {
+		const base = { platform: "linux", available: true, backend: "basic_text" } as const;
+		expect(keychainKind({ ...base, devMock: true })).toBe("system");
+		expect(keychainKind({ ...base, devMock: false })).toBe("weak");
+		expect(
+			keychainKind({ platform: "linux", available: false, devMock: true }),
+		).toBe("none");
+	});
 });
