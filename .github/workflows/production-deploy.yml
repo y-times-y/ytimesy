@@ -13,6 +13,10 @@ name: Production deploy
 # back to the rollback point recorded before it, verifies the previous build
 # serves again, and opens an issue labelled deploy-check (docs/after-deploy-check.md).
 #
+# Before anything is built for the deploy, the version-skew check runs the
+# released desktop app against this commit's web build (version-skew.yml,
+# docs/releases.md "Version skew"); a failed journey stops the deploy.
+#
 # Setup once: docs/github-deploy.md (the "production" environment and its secrets).
 # "Preflight only" builds and checks everything and deploys nothing: use it to
 # test the secrets.
@@ -27,6 +31,10 @@ on:
         description: "Deploy without waiting for green CI on this commit (emergencies only)"
         type: boolean
         default: false
+      skip_skew:
+        description: "Deploy without the version-skew check of the released desktop app (emergencies only)"
+        type: boolean
+        default: false
 concurrency:
   group: production-deploy
   cancel-in-progress: false
@@ -35,8 +43,14 @@ permissions:
   checks: read
   issues: write
 jobs:
+  # The released desktop app against this commit's web build (version-skew.yml):
+  # a failure stops the deploy and names the journey.
+  skew:
+    if: github.ref == 'refs/heads/main' && !inputs.preflight_only && !inputs.skip_skew
+    uses: ./.github/workflows/version-skew.yml
   deploy:
-    if: github.ref == 'refs/heads/main'
+    needs: skew
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.skew.result == 'success' || needs.skew.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 60

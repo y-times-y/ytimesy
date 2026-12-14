@@ -26,6 +26,10 @@ on:
         description: "Deploy without waiting for green CI on this commit (emergencies only)"
         type: boolean
         default: false
+      skip_skew:
+        description: "Deploy without the version-skew check of the released desktop app (emergencies only)"
+        type: boolean
+        default: false
 concurrency:
   group: production-deploy
   cancel-in-progress: false
@@ -34,8 +38,13 @@ permissions:
   checks: read
   issues: write
 jobs:
+  # The released desktop app against this commit's web build (version-skew.yml).
+  skew:
+    if: github.ref == 'refs/heads/main' && !inputs.skip_skew
+    uses: ./.github/workflows/version-skew.yml
   origin:
-    if: github.ref == 'refs/heads/main'
+    needs: skew
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.skew.result == 'success' || needs.skew.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 30
