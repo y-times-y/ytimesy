@@ -149,7 +149,8 @@
 	position: fixed;
 	right: 16px;
 	bottom: 112px;
-	z-index: 40;
+	/* Under menus and dialogs (z-index 50): they open over a card, never under it. */
+	z-index: 30;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;

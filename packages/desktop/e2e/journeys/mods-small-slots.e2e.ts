@@ -143,6 +143,8 @@ test("palette rows and shortcuts, thread badges and menus, selection actions, an
 				false,
 			);
 			expect(row).toContain("Review shortcuts");
+			await app.c.send("Input.insertText", { text: "ask" });
+			await delay(400);
 			await shot(app, "slots-01-palette");
 			await app.c.eval(
 				`[...document.querySelectorAll('.command-palette-item')].find(b => b.textContent.includes('Ask for a code review')).click()`,
@@ -175,6 +177,7 @@ test("palette rows and shortcuts, thread badges and menus, selection actions, an
 					exists(app, '.mod-menu [data-mod-slot="thread-reference:reference"]'),
 				"the thread's menu",
 			);
+			await delay(400);
 			await shot(app, "slots-02-thread-row");
 			await click(
 				app,
@@ -199,6 +202,7 @@ test("palette rows and shortcuts, thread badges and menus, selection actions, an
 					),
 				"the selection's actions",
 			);
+			await delay(400);
 			await shot(app, "slots-03-selection");
 			await click(
 				app,
@@ -239,6 +243,7 @@ test("palette rows and shortcuts, thread badges and menus, selection actions, an
 				() => exists(app, '.mod-menu [data-mod-slot="prompt-templates:bug"]'),
 				"the message box's menu",
 			);
+			await delay(400);
 			await shot(app, "slots-05-composer-menu");
 			await click(app, '.mod-menu [data-mod-slot="prompt-templates:bug"]');
 			await composerGets(app, "Bug: ", "the template");
