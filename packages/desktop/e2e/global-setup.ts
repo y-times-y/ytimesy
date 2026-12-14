@@ -29,9 +29,11 @@ import {
 	E2E_WEB_PORT,
 	type E2eContext,
 	ELECTRON,
+	PACKAGED_APP,
 	pairBaseProfile,
 	REPO,
 } from "./harness";
+import { isTestCopy } from "./packaged";
 
 declare module "vitest" {
 	export interface ProvidedContext {
@@ -49,13 +51,34 @@ function preflight() {
 			join(REPO, "dist/server/wrangler.json"),
 			"YTIMESY_TARGET=cloudflare pnpm build",
 		],
-		[join(APP_DIR, "dist/main.cjs"), "(cd packages/desktop && pnpm build)"],
-		[ELECTRON, "(cd packages/desktop && pnpm install --frozen-lockfile)"],
+		...(PACKAGED_APP
+			? [
+					[
+						PACKAGED_APP,
+						"node --import tsx packages/desktop/e2e/packaged.ts <ytimesy.app | release .zip> --out <dir>",
+					],
+				]
+			: [
+					[
+						join(APP_DIR, "dist/main.cjs"),
+						"(cd packages/desktop && pnpm build)",
+					],
+					[ELECTRON, "(cd packages/desktop && pnpm install --frozen-lockfile)"],
+				]),
 	].filter(([file]) => !existsSync(file as string));
 	if (missing.length)
 		throw new Error(
 			`The journeys need built sources first:\n${missing.map(([file, how]) => `  ${file}: run ${how}`).join("\n")}`,
 		);
+	// An unmarked packaged app keeps its hooks closed: its window would show and
+	// its native dialogs would wait for a person.
+	if (PACKAGED_APP && !isTestCopy(PACKAGED_APP))
+		throw new Error(
+			`E2E_APP=${PACKAGED_APP} is not a test copy: make one with packages/desktop/e2e/packaged.ts`,
+		);
+	console.log(
+		`[e2e] app: ${PACKAGED_APP ? `packaged test copy ${PACKAGED_APP}` : "development Electron on the sources"}`,
+	);
 }
 
 async function startStack(out: string) {

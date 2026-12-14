@@ -95,8 +95,78 @@ export const TOAST_RECORDER = `(() => {
 export const PROBLEM_TOAST =
 	/couldn'?t|could not|can'?t|cannot|failed|not sent|went wrong|error|try again|refused|not available|is off/i;
 
+/**
+ * Records every failure a person can see in the page into
+ * `window.__e2eFailures` (runs before the page's own scripts; once per page):
+ * a failed tool call (a command, file change, tool or helper call marked
+ * failed), an error message in the chat, a failed helper, a failed
+ * conversation action, the route's or chat's error screen. Watched as they
+ * appear or turn failed, so one that leaves again (a retry, a row replaced)
+ * is still counted. Each entry: its kind and the words shown.
+ */
+export const FAILURE_RECORDER = `(() => {
+	if (window.__e2eFailures) return;
+	const seen = (window.__e2eFailures = []);
+	const known = new WeakMap();
+	const SELECTOR = [
+		'.session-activity[data-status="failed"]',
+		'[data-kind="error"]',
+		'.helper-line[data-status="failed"]',
+		'.agent-row[data-status="failed"]',
+		'[data-error="true"]',
+		'[data-route-error]',
+		'[data-chat-recover]',
+	].join(', ');
+	const kindOf = (element) => {
+		if (element.matches('[data-route-error], [data-chat-recover]')) return 'error-screen';
+		if (element.matches('[data-kind="error"]')) return 'error-message';
+		if (element.matches('[data-error="true"]')) return 'error-line';
+		if (element.matches('.helper-line, .agent-row')) return 'failed-helper';
+		return 'failed-' + (element.getAttribute('data-kind') || 'tool');
+	};
+	const record = () => {
+		for (const element of document.querySelectorAll(SELECTOR)) {
+			const kind = kindOf(element);
+			const title = element.querySelector(':scope > summary') || element;
+			const text = (title.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 200);
+			const key = kind + '|' + text;
+			if (known.get(element) === key) continue;
+			known.set(element, key);
+			seen.push({ kind, text, at: Date.now() });
+		}
+	};
+	new MutationObserver(record).observe(document, {
+		childList: true,
+		subtree: true,
+		attributes: true,
+		attributeFilter: ['data-status', 'data-kind', 'data-error'],
+	});
+	record();
+})()`;
+
+/** A failure the page showed (FAILURE_RECORDER). */
+export type SeenFailure = { readonly kind: string; readonly text: string };
+
+/**
+ * The failures a person saw that the journey did not declare expected, each
+ * once, as "<kind>: <words>" (what an expected pattern is matched against).
+ */
+export function unexpectedFailures(
+	seen: readonly SeenFailure[],
+	expected: readonly RegExp[],
+) {
+	const lines = [
+		...new Set(seen.map((entry) => `${entry.kind}: ${entry.text}`)),
+	];
+	return lines.filter(
+		(line) => !expected.some((pattern) => pattern.test(line)),
+	);
+}
+
 export type PageProblems = {
 	readonly toasts: readonly string[];
+	/** Failed tool calls and failure messages the page showed (FAILURE_RECORDER), not declared expected. */
+	readonly failures: readonly string[];
 	readonly pageErrors: readonly string[];
 	/** Chats whose composer showed another model on a later open (nobody changed it). */
 	readonly models: readonly string[];
@@ -170,6 +240,8 @@ export class WebPage {
 	readonly placeMismatches: string[] = [];
 	/** Toasts of the pages before the last reload. */
 	private readonly earlierToasts: { type: string; text: string }[] = [];
+	/** Failures the pages before the last reload showed (FAILURE_RECORDER). */
+	private readonly earlierFailures: SeenFailure[] = [];
 	private constructor(
 		readonly context: E2eContext,
 		private readonly browser: Browser,
@@ -198,6 +270,7 @@ export class WebPage {
 		// Every toast the page ever shows, kept after it fades (a toast lasts a
 		// few seconds; a journey's last look would miss one shown on the way).
 		await browserContext.addInitScript(TOAST_RECORDER);
+		await browserContext.addInitScript(FAILURE_RECORDER);
 		const page = await browserContext.newPage();
 		const web = new WebPage(context, browser, page);
 		page.on("pageerror", (error) =>
@@ -242,6 +315,7 @@ export class WebPage {
 	async reload() {
 		// The recorder starts again with the new page: keep what it saw so far.
 		this.earlierToasts.push(...(await this.toasts()));
+		this.earlierFailures.splice(0, Infinity, ...(await this.failuresSeen()));
 		this.loading = true;
 		await this.page.reload({ waitUntil: "domcontentloaded" });
 		await this.settle();
@@ -559,10 +633,21 @@ export class WebPage {
 		return [...this.earlierToasts, ...now];
 	}
 
+	/** Every failure the page showed so far (FAILURE_RECORDER), kept across reloads. */
+	async failuresSeen(): Promise<SeenFailure[]> {
+		const now =
+			((await this.page
+				.evaluate(() => (window as { __e2eFailures?: unknown }).__e2eFailures)
+				.catch(() => [])) as SeenFailure[] | undefined) ?? [];
+		return [...this.earlierFailures, ...now];
+	}
+
 	/**
 	 * What went wrong on the page so far: error toasts (a toast of the error
-	 * type or with an error's words) and uncaught page errors. A journey that
-	 * expects a refusal reads `toasts()` itself and passes what it expects.
+	 * type or with an error's words), failed tool calls and failure messages
+	 * it showed, and uncaught page errors. A journey that expects a refusal or
+	 * a failure passes patterns for it (matched against a toast's words, or
+	 * "<kind>: <words>" of a failure).
 	 */
 	async problems(expected: readonly RegExp[] = []): Promise<PageProblems> {
 		const toasts = (await this.toasts())
@@ -573,6 +658,7 @@ export class WebPage {
 			.filter((text) => !expected.some((pattern) => pattern.test(text)));
 		return {
 			toasts,
+			failures: unexpectedFailures(await this.failuresSeen(), expected),
 			pageErrors: [...this.pageErrors],
 			models: modelDrift(this.models),
 			places: [...this.placeMismatches],

@@ -185,6 +185,15 @@ jobs:
           WIN_CSC_KEY_PASSWORD: ${{ secrets.DESKTOP_WIN_CSC_KEY_PASSWORD }}
           # Without a certificate: an unsigned build, not a search of the keychain.
           CSC_IDENTITY_AUTO_DISCOVERY: ${{ runner.os == 'macOS' && secrets.DESKTOP_MAC_CSC_LINK != '' }}
+      # A packaged TEST copy (packages/desktop/e2e/packaged.ts) is made from these
+      # artifacts later and elsewhere; the file that marks one never ships.
+      - name: No test-copy mark in the installers
+        shell: bash
+        run: |
+          if find packages/desktop/release -name ytimesy-test-copy | grep -q .; then
+            echo "::error::An installer carries ytimesy-test-copy (packaged.ts): its development hooks would be on."
+            exit 1
+          fi
       # electron-builder wrote no latest-mac.yml in the CI build of 0.2.0-beta.1
       # (the draft release then had nothing to point at). This writes it from the
       # zip and the DMG when it is missing, in electron-builder's own format, and
@@ -294,19 +303,43 @@ jobs:
         run: pnpm vitest run src/server/jobs/local-windows.test.ts
 
   # The user journeys (e2e.yml) on the tagged sources: no draft without them.
-  # They run the hidden development app, not the packaged one: an installed
-  # build ignores the hooks that hide its window and answer its native dialogs
-  # (packages/desktop/src/dev-hooks.ts). The packaged app gets the smoke test.
   # Named apart from e2e.yml's `e2e` job, which is the pull request check.
   release-e2e:
     needs: preflight
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     uses: ./.github/workflows/e2e.yml
 
+  # Every journey against the packaged app this tag built (its release zip, in
+  # a marked test copy: packages/desktop/e2e/packaged.ts): bundling and
+  # packaging bugs (a module missing from the asar, a path that only exists
+  # in the sources) fail here, before a draft. No draft without them.
+  release-e2e-packaged:
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && needs.build.result == 'success' }}
+    uses: ./.github/workflows/e2e.yml
+    with:
+      app: packaged
+      artifact: ytimesy-desktop-macOS
+
+  # A pull request that touches the desktop: the core journeys against the
+  # packaged app its build just made (send, helpers and run_code, the local
+  # queue and stop, imports, the Super agent). The development app runs every
+  # journey in e2e.yml.
+  packaged-journeys:
+    needs: build
+    # !cancelled(): the skipped preflight (not a tag) would skip it otherwise.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.build.result == 'success' }}
+    uses: ./.github/workflows/e2e.yml
+    with:
+      app: packaged
+      artifact: ytimesy-desktop-macOS
+      journeys: send-and-come-back subagents-here queue-and-stop-here import-and-continue journeys/super-agent.e2e
+      shards: "[1, 2]"
+
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [build, release-e2e]
+    needs: [build, release-e2e, release-e2e-packaged]
     runs-on: ubuntu-latest
     permissions:
       contents: write

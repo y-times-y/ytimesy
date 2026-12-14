@@ -14,8 +14,16 @@
  * model on loopback, and the only key it holds is a fake one.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
@@ -38,28 +46,38 @@ import {
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
 import {
+	FAILURE_RECORDER,
 	modelDrift,
 	notePlaceMismatch,
 	PLACE_STATE,
 	type PlaceState,
 	PROBLEM_TOAST,
 	placeAgrees,
+	type SeenFailure,
 	SIDEBAR_ROW,
 	type SidebarRow,
 	settledModel,
 	TOAST_RECORDER,
 	TRANSCRIPT_USER_MESSAGES,
+	unexpectedFailures,
 } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
+/**
+ * E2E_APP=<program of a packaged TEST copy> (packaged.ts): the journeys run
+ * the packaged app, built exactly as for release (asar, fuses, the same
+ * bundles), instead of the development Electron on the sources.
+ */
+export const PACKAGED_APP = process.env.E2E_APP?.trim() || undefined;
 export const ELECTRON =
-	process.platform === "darwin"
+	PACKAGED_APP ??
+	(process.platform === "darwin"
 		? join(
 				APP_DIR,
 				"node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
 			)
-		: join(APP_DIR, "node_modules/electron/dist/electron");
+		: join(APP_DIR, "node_modules/electron/dist/electron"));
 
 /** Ports of this suite (a developer's own app uses 9333, 3000 and 3100: never those). */
 export const E2E_WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 8917);
@@ -156,7 +174,8 @@ async function launchApp(
 	const port = await freeCdpPort(context.cdpPort);
 	return launch({
 		app: ELECTRON,
-		appDir: APP_DIR,
+		// A packaged app loads its own app.asar: no folder argument.
+		...(PACKAGED_APP ? {} : { appDir: APP_DIR }),
 		profile: input.profile,
 		origin: context.origin,
 		port,
@@ -166,6 +185,8 @@ async function launchApp(
 			...ROLLOUTS,
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			// A packaged app would look for updates on the real feed.
+			YTIMESY_DISABLE_UPDATES: "1",
 			...input.env,
 		},
 	});
@@ -375,11 +396,26 @@ export type DesktopOptions = {
 	/** Toasts this journey expects (a refusal it provokes): not counted as something gone wrong. */
 	expectedToasts?: readonly RegExp[];
 	/**
+	 * Failures this journey causes on purpose and expects to see: a failed
+	 * tool call or a failure message in the page (web.ts FAILURE_RECORDER),
+	 * matched against "<kind>: <words>" (e.g. /^failed-commandExecution: npm test/).
+	 * Any other failure a person could see fails the journey.
+	 */
+	expectedFailures?: readonly RegExp[];
+	/**
 	 * A stand-in for the person's Claude Code CLI (YTIMESY_CLAUDE_BIN): the
 	 * picker then offers Claude Code, and its turns ask the journey's scripted
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
 	 */
 	claudeCode?: boolean;
+	/**
+	 * The release smoke only (packages/desktop/e2e/release-smoke): the app
+	 * talks to a REAL model through this Mac's own plan login, never an API
+	 * key and never the scripted model. "codex": a copy of ~/.codex/auth.json
+	 * in the journey's HOME (the ChatGPT plan). "claude": the Claude Code CLI,
+	 * started with the person's real HOME so it finds its own login.
+	 */
+	realModel?: "codex" | "claude";
 };
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
@@ -488,6 +524,8 @@ export class Desktop {
 	private loading = true;
 	/** Toasts of the pages before the last reload or restart. */
 	private readonly earlierToasts: { type: string; text: string }[] = [];
+	/** Failures the pages before the last reload or restart showed. */
+	private readonly earlierFailures: SeenFailure[] = [];
 	/** Each chat's composer model at every open (the invariant: one model per chat). */
 	readonly models = new Map<string, string[]>();
 	readonly placeMismatches: string[] = [];
@@ -537,6 +575,7 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.realModel) desktop.useRealLogin(options.realModel);
 		if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
@@ -553,11 +592,39 @@ export class Desktop {
 		return this.cdp;
 	}
 
+	/** The Mac's own plan login for a real model (DesktopOptions.realModel). */
+	private useRealLogin(login: "codex" | "claude") {
+		if (login === "codex") {
+			const auth = join(homedir(), ".codex", "auth.json");
+			if (!existsSync(auth))
+				throw new Error(
+					"No ChatGPT plan login on this Mac (~/.codex/auth.json): sign in with `codex login` first",
+				);
+			mkdirSync(join(this.home, ".codex"), { recursive: true });
+			copyFileSync(auth, join(this.home, ".codex", "auth.json"));
+			return;
+		}
+		const claude = execFileSync("/bin/sh", ["-lc", "command -v claude"], {
+			encoding: "utf8",
+		}).trim();
+		if (!claude)
+			throw new Error("No Claude Code CLI on this Mac (`claude` not found)");
+		this.claudeBin = join(this.dir, "bin", "claude");
+		mkdirSync(join(this.dir, "bin"), { recursive: true });
+		// Its login is in the person's Keychain, found through their real HOME.
+		writeFileSync(
+			this.claudeBin,
+			`#!/bin/sh\nHOME=${JSON.stringify(homedir())} exec ${JSON.stringify(claude)} "$@"\n`,
+			{ mode: 0o755 },
+		);
+	}
+
 	private async launch() {
 		this.app = await launchApp(this.context, {
 			profile: this.profile,
 			home: this.home,
-			modelUrl: this.modelUrl,
+			// A real model: no model address of the journey's (the plan login's own).
+			...(this.options.realModel ? {} : { modelUrl: this.modelUrl }),
 			env: {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
@@ -592,6 +659,11 @@ export class Desktop {
 			source: TOAST_RECORDER,
 		});
 		await this.cdp.eval(TOAST_RECORDER, false).catch(() => undefined);
+		// Every failed tool call and failure message the page shows (web.ts).
+		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: FAILURE_RECORDER,
+		});
+		await this.cdp.eval(FAILURE_RECORDER, false).catch(() => undefined);
 		await this.ready();
 		this.loaded();
 	}
@@ -619,13 +691,28 @@ export class Desktop {
 	private async keepToasts() {
 		const now = await this.toasts();
 		this.earlierToasts.splice(0, this.earlierToasts.length, ...now);
+		const failures = await this.failuresSeen();
+		this.earlierFailures.splice(0, this.earlierFailures.length, ...failures);
+	}
+
+	/** Every failed tool call and failure message the page showed so far (kept across reloads and restarts). */
+	async failuresSeen() {
+		const now = this.cdp
+			? ((await this.c
+					.eval<SeenFailure[] | null>("window.__e2eFailures ?? []", false)
+					.catch(() => [])) ?? [])
+			: [];
+		return [...this.earlierFailures, ...now];
 	}
 
 	/**
 	 * The invariants every journey ends on (after its own checks): (b) each
-	 * chat's composer showed one model on every open, (c) no error toast, and
-	 * (d) no uncaught page error after load. (a), a chat's row mark against its
-	 * place toggle, is read at each open and fails here too.
+	 * chat's composer showed one model on every open, (c) no error toast,
+	 * (d) no uncaught page error after load, and (e) no failure a person could
+	 * see (a failed tool call, an error message, a failed helper, an error
+	 * screen) unless the journey declares it in `expectedFailures`. (a), a
+	 * chat's row mark against its place toggle, is read at each open and fails
+	 * here too.
 	 */
 	async checkInvariants() {
 		const expected = this.options.expectedToasts ?? [];
@@ -637,12 +724,17 @@ export class Desktop {
 			.filter((text) => !expected.some((pattern) => pattern.test(text)));
 		const problems = {
 			toasts,
+			failures: unexpectedFailures(
+				await this.failuresSeen(),
+				this.options.expectedFailures ?? [],
+			),
 			pageErrors: [...this.pageErrors],
 			models: modelDrift(this.models),
 			places: [...this.placeMismatches],
 		};
 		if (
 			problems.toasts.length ||
+			problems.failures.length ||
 			problems.pageErrors.length ||
 			problems.models.length ||
 			problems.places.length
