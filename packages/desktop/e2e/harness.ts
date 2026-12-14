@@ -53,13 +53,20 @@ import {
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
+/**
+ * E2E_APP=<program of a packaged TEST copy> (packaged.ts): the journeys run
+ * the packaged app, built exactly as for release (asar, fuses, the same
+ * bundles), instead of the development Electron on the sources.
+ */
+export const PACKAGED_APP = process.env.E2E_APP?.trim() || undefined;
 export const ELECTRON =
-	process.platform === "darwin"
+	PACKAGED_APP ??
+	(process.platform === "darwin"
 		? join(
 				APP_DIR,
 				"node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
 			)
-		: join(APP_DIR, "node_modules/electron/dist/electron");
+		: join(APP_DIR, "node_modules/electron/dist/electron"));
 
 /** Ports of this suite (a developer's own app uses 9333, 3000 and 3100: never those). */
 export const E2E_WEB_PORT = Number(process.env.E2E_WEB_PORT ?? 8917);
@@ -156,7 +163,8 @@ async function launchApp(
 	const port = await freeCdpPort(context.cdpPort);
 	return launch({
 		app: ELECTRON,
-		appDir: APP_DIR,
+		// A packaged app loads its own app.asar: no folder argument.
+		...(PACKAGED_APP ? {} : { appDir: APP_DIR }),
 		profile: input.profile,
 		origin: context.origin,
 		port,
@@ -166,6 +174,8 @@ async function launchApp(
 			...ROLLOUTS,
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			// A packaged app would look for updates on the real feed.
+			YTIMESY_DISABLE_UPDATES: "1",
 			...input.env,
 		},
 	});

@@ -78,6 +78,7 @@ import {
 	devHoldSends,
 	devPickChatFolder,
 	devRecoveryDialogs,
+	hooksClosed,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { modsDirectory } from "../mods/mods-repo.ts";
@@ -165,6 +166,11 @@ import {
 const REPLACED_RUNNER_GRACE_MS = 30 * 60_000;
 /** How often the server is asked again whether this user is on the local-first rollout. */
 const ROLLOUT_REFRESH_MS = 10 * 60_000;
+/** The development hooks (dev-hooks.ts) stay closed: a packaged app that is not a test copy. */
+const HOOKS_CLOSED = hooksClosed({
+	packaged: app.isPackaged,
+	resourcesPath: process.resourcesPath,
+});
 
 import {
 	type KeychainKind,
@@ -282,7 +288,7 @@ export async function startLocalChats(input: {
 	// kept here. Sealing keys for the transit queue (3.6) live beside the store.
 	const readCenter = new ReadApprovalCenter({
 		directory: path.join(input.userData, "chats"),
-		ask: devAutoConfirm({ packaged: app.isPackaged, env })
+		ask: devAutoConfirm({ packaged: HOOKS_CLOSED, env })
 			? async () => true
 			: readQuestion((options) => dialog.showMessageBox(options)),
 		...(env.YTIMESY_REMOTE_READS === "0" ? { initialRemoteReads: false } : {}),
@@ -302,7 +308,7 @@ export async function startLocalChats(input: {
 	let storeKey: { account: string; key: Buffer } | null = null;
 	const storeKeyTried = new Set<string>();
 	const storeDialogs = (directory: string): RecoveryDialogs => {
-		const auto = devAutoRecoveryFile({ packaged: app.isPackaged, env });
+		const auto = devAutoRecoveryFile({ packaged: HOOKS_CLOSED, env });
 		if (auto)
 			return {
 				showNewKey: async (key) => {
@@ -312,7 +318,7 @@ export async function startLocalChats(input: {
 				askRecoveryKey: async () => fs.readFileSync(auto, "utf8"),
 			};
 		return devRecoveryDialogs(
-			{ packaged: app.isPackaged, env, directory },
+			{ packaged: HOOKS_CLOSED, env, directory },
 			recoveryDialogs(nativeDialogSurface()),
 		);
 	};
@@ -807,7 +813,7 @@ export async function startLocalChats(input: {
 				if (message.type === "move-confirm") {
 					const summary = message.summary;
 					void confirmMove({
-						autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+						autoAccept: devAutoConfirm({ packaged: HOOKS_CLOSED, env }),
 						show: ((options) => dialog.showMessageBox(options)) as Parameters<
 							typeof confirmMove
 						>[0]["show"],
@@ -934,7 +940,7 @@ export async function startLocalChats(input: {
 
 	/** The native question (main process): a page cannot click it. */
 	const confirmWith = (event: IpcMainInvokeEvent) => ({
-		autoAccept: devAutoConfirm({ packaged: app.isPackaged, env: process.env }),
+		autoAccept: devAutoConfirm({ packaged: HOOKS_CLOSED, env: process.env }),
 		show: ((options) => {
 			const window = BrowserWindow.fromWebContents(event.sender);
 			return window
@@ -964,7 +970,7 @@ export async function startLocalChats(input: {
 	// already here); otherwise every read is a miss and the page reads the server.
 	const chats = createChatsCall(() => (chatsGate().active ? worker : null), {
 		onSendStalled: (errorClass) => input.reportFailure?.(undefined, errorClass),
-		holdSend: devHoldSends({ packaged: app.isPackaged, env: process.env }),
+		holdSend: devHoldSends({ packaged: HOOKS_CLOSED, env: process.env }),
 	});
 	const object = (value: unknown) =>
 		value && typeof value === "object" ? value : {};
@@ -1077,7 +1083,7 @@ export async function startLocalChats(input: {
 	// (content) and goes only to the page that asked; nothing here reaches the
 	// server. A fixture home is honoured in development only.
 	const sessionsHome =
-		!app.isPackaged && env.YTIMESY_AGENT_SESSIONS_HOME?.trim()
+		!HOOKS_CLOSED && env.YTIMESY_AGENT_SESSIONS_HOME?.trim()
 			? env.YTIMESY_AGENT_SESSIONS_HOME.trim()
 			: os.homedir();
 	const readerFile = path.join(__dirname, "agent-sessions-worker.cjs");
@@ -1526,7 +1532,7 @@ export async function startLocalChats(input: {
 		// Development only (scripts/desktop-dev.ts): a driven run has no one to
 		// click the native folder dialog. Never in an installed build.
 		const devFolder = devAddFolder({
-			packaged: app.isPackaged,
+			packaged: HOOKS_CLOSED,
 			env: process.env,
 		});
 		if (devFolder) {
@@ -1595,7 +1601,7 @@ export async function startLocalChats(input: {
 			throw new Error("Invalid folder.");
 		const window = BrowserWindow.fromWebContents(event.sender);
 		const devPick = devPickChatFolder({
-			packaged: app.isPackaged,
+			packaged: HOOKS_CLOSED,
 			env: process.env,
 		});
 		const roots = async (directory: string) =>
@@ -1770,12 +1776,12 @@ export async function startLocalChats(input: {
 		env,
 		claudeRouteBinary: () => claudeCodeBinary(env),
 		latest: createLatest({
-			base: devCliRegistry({ packaged: app.isPackaged, env }),
+			base: devCliRegistry({ packaged: HOOKS_CLOSED, env }),
 			cacheFile: path.join(input.userData, "cli-latest.json"),
 		}),
 		confirm: (request) =>
 			confirmCliUpdate({
-				autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+				autoAccept: devAutoConfirm({ packaged: HOOKS_CLOSED, env }),
 				show: ((options) => {
 					const window =
 						BrowserWindow.getFocusedWindow() ??

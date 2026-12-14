@@ -8,6 +8,7 @@ export default defineConfig({
 			"scripts/ademark/**/*.test.ts",
 			"src/**/*.test.{ts,tsx}",
 			"packages/*/src/**/*.test.ts",
+			"packages/desktop/e2e/*.test.ts",
 			"infra/fake-model/**/*.test.ts",
 		],
 		environment: "node",

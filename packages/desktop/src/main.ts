@@ -73,6 +73,7 @@ import {
 	devMockKeychain,
 	devOpenExternal,
 	devSessionCookie,
+	hooksClosed,
 	suppressNativeDialogs,
 } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
@@ -150,6 +151,11 @@ import {
 
 const DEFAULT_APP_URL = "https://ytimesy.com";
 const PROTOCOL = "ytimesy";
+/** The development hooks (dev-hooks.ts) stay closed: a packaged app that is not a test copy. */
+const HOOKS_CLOSED = hooksClosed({
+	packaged: app.isPackaged,
+	resourcesPath: process.resourcesPath,
+});
 
 /** `--app-url=…`, then YTIMESY_APP_URL, then ytimesy.com. */
 function configuredOrigin() {
@@ -186,12 +192,12 @@ let quitting = false;
 
 // A hidden driven run never draws a native box on the owner's screen (dev-hooks.ts).
 suppressNativeDialogs(dialog as unknown as Record<string, unknown>, {
-	packaged: app.isPackaged,
+	packaged: HOOKS_CLOSED,
 	env: process.env,
 });
 
 // Development only: no macOS Keychain prompts (dev-hooks.ts).
-if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))
+if (devMockKeychain({ packaged: HOOKS_CLOSED, env: process.env }))
 	app.commandLine.appendSwitch("use-mock-keychain");
 // Windows: notifications, the taskbar's grouping and the start menu shortcut
 // are keyed by this id, which must be electron-builder's appId.
@@ -710,7 +716,7 @@ async function maybeFirstRun(window: BrowserWindow) {
 
 /** The hidden-window development hook (dev-hooks.ts; never in a packaged build): no window is shown and nothing takes focus. */
 function hiddenRun() {
-	return devHideWindow({ packaged: app.isPackaged, env: process.env });
+	return devHideWindow({ packaged: HOOKS_CLOSED, env: process.env });
 }
 
 function createWindow(target = APP_ORIGIN, show = true) {
@@ -1121,7 +1127,7 @@ function registerBridge() {
 				!(await confirmHandoff({
 					request,
 					autoAccept: devAutoConfirm({
-						packaged: app.isPackaged,
+						packaged: HOOKS_CLOSED,
 						env: process.env,
 					}),
 					show: (options) => {
@@ -1695,11 +1701,11 @@ void app.whenReady().then(async () => {
 	registerBrowserIpc({ controller: builtInBrowser, fromApp });
 	// Opt-in computer use on a Mac (computer/controller.ts): off until the person turns it on in Settings.
 	const devComputerAnswer = devComputerAnswers({
-		packaged: app.isPackaged,
+		packaged: HOOKS_CLOSED,
 		env: process.env,
 	});
 	const devOpenAddress = devOpenExternal({
-		packaged: app.isPackaged,
+		packaged: HOOKS_CLOSED,
 		env: process.env,
 	});
 	const computerUse = createComputerController({
@@ -1817,7 +1823,7 @@ void app.whenReady().then(async () => {
 	});
 	// Development only: an update without a feed (dev-hooks.ts); null otherwise.
 	const fakeUpdate = devFakeUpdate({
-		packaged: app.isPackaged,
+		packaged: HOOKS_CLOSED,
 		env: process.env,
 	});
 	buildSigned = await readBuildSigned();
@@ -1907,7 +1913,7 @@ void app.whenReady().then(async () => {
 	// Development only (scripts/desktop-dev.ts): start signed in on a local
 	// web app. Never in an installed build.
 	const devSession = devSessionCookie({
-		packaged: app.isPackaged,
+		packaged: HOOKS_CLOSED,
 		env: process.env,
 	});
 	if (devSession)

@@ -55,6 +55,31 @@ again.
 
 Make the `e2e` job a required status check on `main` too.
 
+#### Against the packaged app
+
+Some bugs exist only in what people install: a module the esbuild bundles
+leave behind, a file the asar does not carry, a path that exists only next to
+the sources. So the journeys also run against the packaged app, built exactly
+as for release (electron-builder with asar and fuses, the same bundles; the
+release zip itself, unsigned on a pull request):
+
+- `packages/desktop/e2e/packaged.ts` copies the release app (a `.app` or the
+  release `.zip`) into a throwaway folder and marks the copy with a file in its
+  resources (`ytimesy-test-copy`). Only a marked copy opens the development
+  hooks that hide its window and answer its native dialogs; an installed app
+  keeps them closed (`dev-hooks.ts` `hooksClosed`), no environment variable
+  opens them, and the release workflow fails if an installer carries the mark.
+- `E2E_APP=<the program it printed> pnpm e2e:desktop [journeys]` runs the
+  journeys on that copy.
+- Every desktop pull request (desktop.yml `packaged-journeys`): the core
+  journeys (send, helpers and `run_code`, the local queue and stop, imports,
+  the Super agent) on the build's own release zip.
+- Every release tag (desktop.yml `release-e2e-packaged`): every journey on the
+  tag's release zip, before the draft.
+
+Locally: `(cd packages/desktop && pnpm build && CSC_IDENTITY_AUTO_DISCOVERY=false pnpm exec electron-builder --dir --publish never)`,
+then `node --import tsx packages/desktop/e2e/packaged.ts packages/desktop/release/mac-arm64/ytimesy.app --out <dir>`.
+
 Every night `.github/workflows/nightly-qa.yml` runs the whole suite on the
 latest main, then an agent that explores and opens draft PRs with failing
 journeys ([Nightly QA](nightly-qa.md)).
@@ -83,11 +108,9 @@ broken for an unrelated reason; say why in the pull request.
    `packages/desktop/CHANGELOG.md`.
 2. After it merges and CI is green: `git tag desktop-v<version>` on main and
    push the tag. The preflight job runs before the signed build and fails
-   fast if anything is missing. The user journeys run on the tagged sources;
-   no draft release is made unless they pass. (They cannot run against the
-   packaged app itself: an installed build ignores the development hooks that
-   hide its window and answer its native recovery-key and folder dialogs. The
-   packaged app gets the smoke test.)
+   fast if anything is missing. The user journeys run twice, on the tagged
+   sources and against the packaged app the tag built; no draft release is
+   made unless both pass (below).
 3. Check the draft release: install it on a Mac, open a chat, read the notes.
    Nobody has it yet at this point.
 4. Publish the release, then Actions > Desktop > promote. Installed apps
