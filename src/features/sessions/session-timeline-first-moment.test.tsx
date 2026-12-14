@@ -118,3 +118,17 @@ it("names the workspace while the server is still preparing it", () => {
 	);
 	expect(html).toMatch(/role="status">Preparing your workspace…<\/p>/);
 });
+
+it("never shows a Super agent's wake waiting behind its answer as a queued message", () => {
+	const wake = {
+		kind: "userMessage",
+		id: SessionItemId("w1"),
+		text: `${childTaskEventQueueText("y2:1")}\nSomething changed in this project's threads.\n- "Write the release notes" finished its turn.`,
+		queued: true,
+	} as const;
+	const html = renderToStaticMarkup(
+		<SessionTimeline items={[sent, wake]} turnStatus="running" />,
+	);
+	expect(html).not.toContain("Something changed");
+	expect(html).not.toContain("Queued in this chat");
+});

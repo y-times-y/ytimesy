@@ -58,4 +58,15 @@ describe("a computer's chat in the address after a reload", () => {
 			}),
 		).toBeNull();
 	});
+
+	it("is nothing once another chat opened since the page loaded (the address's chat, or the person's click): it never opens over it", () => {
+		expect(
+			computerChatForAddress({
+				addressChatId: ID,
+				openChatId: OTHER,
+				openedSinceLoad: true,
+				computers: [entry("desk", [ID])],
+			}),
+		).toBeNull();
+	});
 });

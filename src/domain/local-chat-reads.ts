@@ -77,10 +77,13 @@ export function chatKnownHere(
 	chatId: string,
 	serverChats: readonly { readonly id: string }[] | null | undefined,
 	localEntries: readonly { readonly id: string }[] | null | undefined,
+	/** In a browser: the chats the person's computers list live (the server holds no record of them). */
+	computerChats?: readonly { readonly id: string }[],
 ) {
 	return Boolean(
 		serverChats?.some((chat) => chat.id === chatId) ||
-			localEntries?.some((entry) => entry.id === chatId),
+			localEntries?.some((entry) => entry.id === chatId) ||
+			computerChats?.some((chat) => chat.id === chatId),
 	);
 }
 

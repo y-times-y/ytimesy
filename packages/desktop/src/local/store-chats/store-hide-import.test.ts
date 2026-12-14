@@ -47,7 +47,7 @@ it("hides an imported chat nobody has continued: it leaves the list and stays on
 	const store = openStore();
 	store.importStubs([stub("a"), stub("b")]);
 	expect(listed(store)).toEqual(["a", "b"]);
-	expect(store.hideImport("a", true)).toBe(true);
+	expect(store.hideChat("a", true)).toBe(true);
 	expect(listed(store)).toEqual(["b"]);
 	// Kept, not deleted: the importer sees it as already here and never brings it again.
 	expect(store.importStates(["a"])).toEqual({ a: "pending" });
@@ -58,24 +58,26 @@ it("hides an imported chat nobody has continued: it leaves the list and stays on
 it("brings a hidden chat back on undo", () => {
 	const store = openStore();
 	store.importStubs([stub("a")]);
-	store.hideImport("a", true);
-	expect(store.hideImport("a", false)).toBe(true);
+	store.hideChat("a", true);
+	expect(store.hideChat("a", false)).toBe(true);
 	expect(listed(store)).toEqual(["a"]);
 });
 
-it("refuses a chat that is not an untouched import", () => {
+it("archives a continued import too; refuses one moved to the cloud and one not here", () => {
 	const store = openStore();
-	store.importStubs([stub("a")]);
+	store.importStubs([stub("a"), stub("b")]);
 	store.setChatMeta("a", { route: { modelId: "m", revision: "r" } });
-	expect(store.hideImport("a", true)).toBe(false);
-	expect(store.hideImport("missing", true)).toBe(false);
-	expect(listed(store)).toEqual(["a"]);
+	expect(store.hideChat("a", true)).toBe(true);
+	store.setChatMeta("b", { movedToCloud: true });
+	expect(store.hideChat("b", true)).toBe(false);
+	expect(store.hideChat("missing", true)).toBe(false);
+	expect(listed(store)).toEqual(["b"]);
 });
 
 it("keeps the choice across a restart", () => {
 	const first = openStore();
 	first.importStubs([stub("a")]);
-	first.hideImport("a", true);
+	first.hideChat("a", true);
 	first.close();
 	const again = openStore();
 	expect(listed(again)).toEqual([]);

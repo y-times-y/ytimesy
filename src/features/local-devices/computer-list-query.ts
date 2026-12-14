@@ -1,13 +1,24 @@
-import type { ComputerList } from "#/features/sessions/web-live-source";
+import type { ComputerListAnswer } from "#/domain/computer-sidebar";
 import { readComputerList, saveComputerList } from "./computer-list-cache";
 
-/** How many rows the Computers section and the composer's folders ask for. */
-const FIRST_PAGE = 50;
+/**
+ * One live read of a local-only user's computer's own list (its chats, its
+ * projects, the folders a chat may start in), shared by every part of the
+ * page that shows it: the sidebar's rows, the Computers lines and the
+ * composer's folders read one cached answer (one key, one query function).
+ */
+export const COMPUTER_LIST_KEY = "computer-list";
+/** How often a shown list is read again. */
+export const COMPUTER_LIST_REFRESH_MS = 20_000;
+/** Rows asked for per page of a computer's list (newest first). */
+const PAGE_ROWS = 100;
+/** The pages read of a computer's list at most. */
+const MAX_PAGES = 5;
 
 type ListComputer = (
 	deviceId: string,
-	args: { limit: number },
-) => Promise<ComputerList>;
+	args: { limit: number; cursor?: string },
+) => Promise<ComputerListAnswer>;
 
 const liveList: ListComputer = async (deviceId, args) =>
 	(await import("#/features/sessions/web-live-source")).listComputer(
@@ -16,10 +27,10 @@ const liveList: ListComputer = async (deviceId, args) =>
 	);
 
 /**
- * The one read of a computer's chat list that the Computers section and the
- * composer's folders share (one cache entry, the same options): the browser's
- * last known list shows at once and is read again in the background (it is
- * stale from the moment it was saved), and each successful read is kept.
+ * Reads every page of the list up to MAX_PAGES (the sidebar lists them all,
+ * the count says "N+" when the list goes on); the browser's last known list
+ * shows at once and is read again in the background (it is stale from the
+ * moment it was saved), and each successful read is kept.
  */
 export function computerListQuery(
 	deviceId: string,
@@ -33,16 +44,30 @@ export function computerListQuery(
 ) {
 	const list = options.list ?? liveList;
 	return {
-		queryKey: ["computer-list", deviceId] as const,
-		queryFn: async () => {
-			const read = await list(deviceId, { limit: FIRST_PAGE });
-			saveComputerList(deviceId, read);
-			return read;
+		queryKey: [COMPUTER_LIST_KEY, deviceId] as const,
+		queryFn: async (): Promise<ComputerListAnswer> => {
+			let answer = await list(deviceId, { limit: PAGE_ROWS });
+			for (let page = 1; answer.next && page < MAX_PAGES; page++) {
+				const more = await list(deviceId, {
+					limit: PAGE_ROWS,
+					cursor: answer.next,
+				});
+				answer = {
+					...answer,
+					rows: [...answer.rows, ...more.rows],
+					next: more.next,
+				};
+			}
+			saveComputerList(deviceId, answer);
+			return answer;
 		},
 		// A computer that is off (or does not allow reads) shows nothing, not its last list.
-		initialData: () =>
+		initialData: (): ComputerListAnswer | undefined =>
 			options.enabled ? readComputerList(deviceId)?.list : undefined,
-		initialDataUpdatedAt: () => readComputerList(deviceId)?.savedAt,
+		// Stale from the moment it was saved: a reload reads the computer at once
+		// (dated by its save, a list kept seconds before counted as fresh, and a
+		// chat running there showed the saved state for up to a refresh).
+		initialDataUpdatedAt: 0,
 		enabled: options.enabled,
 		retry: false,
 		staleTime: options.staleTime ?? 10_000,
