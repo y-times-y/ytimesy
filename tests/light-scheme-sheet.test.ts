@@ -19,7 +19,7 @@ describe("the built-in light look", () => {
 		expect(rules.length).toBeGreaterThan(100);
 		for (const rule of rules)
 			expect(rule, rule).toMatch(
-				/^(html|:root|\.dark)\[data-app-scheme="light"\]/,
+				/^(:where\()?(html|:root|\.dark)\[data-app-scheme="light"\]/,
 			);
 	});
 });

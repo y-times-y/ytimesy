@@ -279,11 +279,15 @@ export function lightSchemeSheet(css: string): string {
 
 /**
  * Written by hand after the generated rules: what has no dark rule to turn
- * around (the browser's own controls, code and terminal colours).
+ * around (the browser's own controls, code and terminal colours). The
+ * colour defaults have no weight, so a theme's own `:root` values win.
  */
 export const LIGHT_SCHEME_BASE = `html${SCOPE} {
 	/* The page sets a dark scheme inline; the light look wins over it. */
 	color-scheme: light !important;
+}
+/* Defaults with no weight (:where), so a theme's own :root values win. */
+:where(html${SCOPE}) {
 	--app-code-text: #1f2328;
 	--app-code-comment: #6e7781;
 	--app-code-keyword: #cf222e;
