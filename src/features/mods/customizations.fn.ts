@@ -19,7 +19,9 @@ export const readCustomizationFlagFn = createServerFn({
 /** The account's customizations, as the web applies them (404 while the flag is off). */
 export const readMyCustomizationsFn = createServerFn({ method: "GET" }).handler(
 	async () =>
-		readUserCustomizations((await requireCustomization(getRequest().headers)).id),
+		readUserCustomizations(
+			(await requireCustomization(getRequest().headers)).id,
+		),
 );
 
 /** The desktop app's current customizations, so they follow the person (404 while the flag is off). */

@@ -25,8 +25,7 @@ function serverFnId(name: string) {
 	throw new Error(`No server function ${name} in the web build`);
 }
 
-const sessionCookie = (cookie: string) =>
-	`better-auth.session_token=${cookie}`;
+const sessionCookie = (cookie: string) => `better-auth.session_token=${cookie}`;
 
 /** What a customization endpoint answers this person. */
 async function endpointStatus(
@@ -79,7 +78,10 @@ test('with the customization flag off, the app shows and runs none of "make the 
 		await client.query(
 			`insert into user_customizations(user_id,bundle,updated_at) values($1,$2::jsonb,now())
 			 on conflict(user_id) do update set bundle=excluded.bundle`,
-			[id, JSON.stringify({ styles: [{ path: "styles/red.css", css: STYLE }] })],
+			[
+				id,
+				JSON.stringify({ styles: [{ path: "styles/red.css", css: STYLE }] }),
+			],
 		);
 	} finally {
 		await client.end();
@@ -101,9 +103,15 @@ test('with the customization flag off, the app shows and runs none of "make the 
 	expect(offHtml).not.toMatch(/app-tokens[^"]*\.css/);
 
 	// The endpoints answer 404 to this person, and work for the flagged one.
-	expect(await endpointStatus("readMyCustomizationsFn", context.cookie2, "GET")).toBe(404);
-	expect(await endpointStatus("saveMyCustomizationsFn", context.cookie2, "POST")).toBe(404);
-	expect(await endpointStatus("readMyCustomizationsFn", context.cookie, "GET")).toBe(200);
+	expect(
+		await endpointStatus("readMyCustomizationsFn", context.cookie2, "GET"),
+	).toBe(404);
+	expect(
+		await endpointStatus("saveMyCustomizationsFn", context.cookie2, "POST"),
+	).toBe(404);
+	expect(
+		await endpointStatus("readMyCustomizationsFn", context.cookie, "GET"),
+	).toBe(200);
 
 	// The desktop app, signed in as this person from its first launch.
 	const profile = join(context.root, "base-profile-customization-off");

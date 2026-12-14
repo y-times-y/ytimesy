@@ -60,7 +60,8 @@ export function lazyMods<Service>(input: {
 			input.fromApp(event);
 			const started = await ensure();
 			const run = handlers.get(channel);
-			if (!started || !run) throw new Error("Customizations are not available.");
+			if (!started || !run)
+				throw new Error("Customizations are not available.");
 			return run(event, value);
 		});
 	return { service: () => service };
