@@ -91,6 +91,7 @@ import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { PluginToolOffer } from "./local/runner-worker.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
+import { lazyMods } from "./mods/mods-gate.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
 import { safeModeAfterCrash } from "./mods/safe-mode.ts";
 import {
@@ -1616,49 +1617,61 @@ void app.whenReady().then(async () => {
 	);
 	registerBridge();
 	registerWindowDrag();
-	// Customizations (mods/): the mods folder, hot reload and safe mode, before the page asks.
-	mods = await startMods({
+	// Customizations (mods/): the mods folder, hot reload, safe mode and full-access
+	// plugins start on the page's first call (mods-gate.ts), which it makes only
+	// with the server's customization flag on. Until then `mods` stays null: no
+	// folder, watcher, plugin process or tool, and no Help menu items.
+	lazyMods<ModsService>({
 		ipc: ipcMain,
 		fromApp,
-		userData: USER_DATA,
-		argv: process.argv,
-		sendToApp: (channel, value) => {
-			for (const window of BrowserWindow.getAllWindows()) {
-				const contents = window.webContents;
-				if (
-					!contents.isDestroyed() &&
-					appOriginFrom(contents.getURL()) === APP_ORIGIN
-				)
-					contents.send(channel, value);
-			}
+		onStarted: (service) => {
+			mods = service;
+			refreshChrome();
 		},
-		allowModsFolder: () => local?.allowModsFolder() ?? null,
-		onChanged: () => refreshChrome(),
-		// Each allowed full-access plugin runs in a utility process of its own:
-		// never in the page or in this process.
-		spawnPlugin: (folder) => {
-			const child = utilityProcess.fork(
-				path.join(__dirname, "plugin-worker.cjs"),
-				[],
-				{ serviceName: `ytimesy plugin ${folder}`, stdio: "ignore" },
-			);
-			return {
-				postMessage: (message) => child.postMessage(message),
-				onMessage: (listener) =>
-					child.on("message", (message) => listener(message as never)),
-				onExit: (listener) => child.on("exit", (code) => listener(code)),
-				kill: () => {
-					child.kill();
+		start: (ipc) =>
+			startMods({
+				ipc,
+				fromApp,
+				userData: USER_DATA,
+				argv: process.argv,
+				sendToApp: (channel, value) => {
+					for (const window of BrowserWindow.getAllWindows()) {
+						const contents = window.webContents;
+						if (
+							!contents.isDestroyed() &&
+							appOriginFrom(contents.getURL()) === APP_ORIGIN
+						)
+							contents.send(channel, value);
+					}
 				},
-			};
-		},
-		onPluginTools: (tools) => {
-			pluginTools = tools;
-			local?.setPluginTools(tools);
-		},
-	}).catch((error: unknown) => {
-		console.error("[mods] not started:", error);
-		return null;
+				allowModsFolder: () => local?.allowModsFolder() ?? null,
+				onChanged: () => refreshChrome(),
+				// Each allowed full-access plugin runs in a utility process of its own:
+				// never in the page or in this process.
+				spawnPlugin: (folder) => {
+					const child = utilityProcess.fork(
+						path.join(__dirname, "plugin-worker.cjs"),
+						[],
+						{ serviceName: `ytimesy plugin ${folder}`, stdio: "ignore" },
+					);
+					return {
+						postMessage: (message) => child.postMessage(message),
+						onMessage: (listener) =>
+							child.on("message", (message) => listener(message as never)),
+						onExit: (listener) => child.on("exit", (code) => listener(code)),
+						kill: () => {
+							child.kill();
+						},
+					};
+				},
+				onPluginTools: (tools) => {
+					pluginTools = tools;
+					local?.setPluginTools(tools);
+				},
+			}).catch((error: unknown) => {
+				console.error("[mods] not started:", error);
+				return null;
+			}),
 	});
 	// The built-in browser for local chats: made now, its page only on first use.
 	const builtInBrowser = createBrowserController({
