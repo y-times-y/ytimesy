@@ -1391,7 +1391,8 @@ html[data-app-scheme="light"][data-customization="on"] [data-slot="composer"] .s
 html[data-app-scheme="light"][data-customization="on"][data-desktop-platform="darwin"] [data-slot="sidebar"] { background: var( --app-sidebar-bg, var(--app-derived-sidebar, rgba(0, 0, 0, 0.55)) ); }
 html[data-app-scheme="light"][data-customization="on"] .session-markdown [data-streamdown="code-block"] { background: var(--app-code-bg, #f7f7f7); }
 html[data-app-scheme="light"] {
-	color-scheme: light;
+	/* The page sets a dark scheme inline; the light look wins over it. */
+	color-scheme: light !important;
 	--app-code-text: #1f2328;
 	--app-code-comment: #6e7781;
 	--app-code-keyword: #cf222e;

@@ -50,3 +50,13 @@ describe("the app's theme inside a mod's frame", () => {
 		expect(modPageDocument("", {})).toContain("var(--app-font");
 	});
 });
+
+describe("the frame's script", () => {
+	it("parses (a broken script would crash every mod)", () => {
+		const code = MOD_SDK_SCRIPT.replace(/^<script>/, "").replace(
+			/<\/script>$/,
+			"",
+		);
+		expect(() => new Function(code)).not.toThrow();
+	});
+});

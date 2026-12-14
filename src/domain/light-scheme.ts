@@ -282,7 +282,8 @@ export function lightSchemeSheet(css: string): string {
  * around (the browser's own controls, code and terminal colours).
  */
 export const LIGHT_SCHEME_BASE = `html${SCOPE} {
-	color-scheme: light;
+	/* The page sets a dark scheme inline; the light look wins over it. */
+	color-scheme: light !important;
 	--app-code-text: #1f2328;
 	--app-code-comment: #6e7781;
 	--app-code-keyword: #cf222e;

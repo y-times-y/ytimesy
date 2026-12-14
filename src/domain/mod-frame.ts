@@ -54,7 +54,7 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 			const tokens = message.tokens && typeof message.tokens === "object" ? message.tokens : {};
 			root.style.colorScheme = message.scheme === "light" ? "light" : "dark";
 			for (const name of Object.keys(tokens))
-				if (name.startsWith("--app-") && typeof tokens[name] === "string" && !/urls*(|[;{}<]/i.test(tokens[name]))
+				if (name.startsWith("--app-") && typeof tokens[name] === "string" && !/url|[;{}<]/i.test(tokens[name]))
 					root.style.setProperty(name, tokens[name]);
 			return;
 		}
