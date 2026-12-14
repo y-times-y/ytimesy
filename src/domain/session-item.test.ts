@@ -15,9 +15,11 @@ import {
 	SEND_STALLED_AFTER_MS,
 	SENDING_AFTER_MS,
 	type SessionItem,
+	sendAppendedItems,
 	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
+	sessionItemsWithMergedUsers,
 	sessionTitleFromItems,
 	sessionUsesFollowUpLayout,
 	sessionViewAfterRecovery,
@@ -783,5 +785,39 @@ describe("internal input is never the person's last message", () => {
 	it("lastUserMessageText skips a wake note", () => {
 		expect(lastUserMessageText([person, wake])).toBe("my question");
 		expect(lastUserMessageText([wake])).toBeNull();
+	});
+});
+
+describe("sendAppendedItems", () => {
+	const user = (id: string, text = id) =>
+		({ kind: "userMessage", id: SessionItemId(id), text }) as SessionItem;
+	const agent = (id: string) =>
+		({ kind: "agentMessage", id: SessionItemId(id), text: id }) as SessionItem;
+
+	it("a send that read only the chat's row appends only its message, never the earlier turns it did not read", () => {
+		const sent = sessionItemsQueuedWithUser([], "Third ask", "m3");
+		expect(sendAppendedItems([], sent).map((item) => item.id)).toEqual(["m3"]);
+	});
+
+	it("a send that read the latest page appends what it added after that page, not the page itself", () => {
+		const page = [user("m2"), agent("a2")];
+		const merged = [
+			{ ...user("w1", "waiting"), kind: "userMessage" as const },
+		] as Parameters<typeof sessionItemsWithMergedUsers>[1];
+		const sent = sessionItemsQueuedWithUser(
+			sessionItemsWithMergedUsers(page, merged),
+			"Third ask",
+			"m3",
+		);
+		expect(sendAppendedItems(page, sent).map((item) => item.id)).toEqual([
+			"w1",
+			"m3",
+		]);
+	});
+
+	it("a replayed send appends nothing", () => {
+		const page = [user("m2"), agent("a2"), user("m3", "Third ask")];
+		const sent = sessionItemsQueuedWithUser(page, "Third ask", "m3");
+		expect(sendAppendedItems(page, sent)).toEqual([]);
 	});
 });

@@ -1,0 +1,232 @@
+import { describe, expect, it, vi } from "vitest";
+import { parseModManifest, type WebModManifest } from "#/domain/mod-manifest";
+import {
+	createModRuntime,
+	LOAD_TIMEOUT_MS,
+	type ModServices,
+} from "./mod-runtime";
+
+function manifest(extra: Record<string, unknown>): WebModManifest {
+	const parsed = parseModManifest({
+		id: "demo",
+		name: "Demo",
+		version: "1.0.0",
+		api: 1,
+		main: "main.js",
+		slots: [{ type: "status.item", id: "s", title: "S" }],
+		...extra,
+	});
+	if (!parsed.ok || parsed.manifest.kind !== "mod") throw new Error("bad");
+	return parsed.manifest;
+}
+
+function setup(extra: Record<string, unknown> = {}) {
+	let clock = 1000;
+	const services: ModServices = {
+		readChat: vi.fn(() => ({ chatId: "c1", title: "Chat", messages: [] })),
+		insert: vi.fn(() => true),
+		send: vi.fn(async () => true),
+		allowHost: vi.fn(async () => true),
+		fetch: vi.fn(async () => ({ status: 200, text: "ok" })),
+		storage: { get: vi.fn(() => "v"), set: vi.fn(), remove: vi.fn() },
+		setStatus: vi.fn(),
+		loaded: vi.fn(),
+		crashed: vi.fn(),
+	};
+	const runtime = createModRuntime(services, () => clock);
+	const frame = { postMessage: vi.fn() };
+	runtime.register(frame, {
+		folder: "demo",
+		manifest: manifest(extra),
+		kind: "logic",
+	});
+	const replies = () =>
+		frame.postMessage.mock.calls.map(([message]) => message);
+	return {
+		runtime,
+		services,
+		frame,
+		replies,
+		tick: (ms: number) => {
+			clock += ms;
+		},
+	};
+}
+
+describe("the mod runtime", () => {
+	it("ignores messages from anything that is not a registered mod frame", async () => {
+		const { runtime, services } = setup({ capabilities: ["chat.read"] });
+		await runtime.handleMessage(
+			{ postMessage: vi.fn() },
+			{ ytimesyMod: 1, id: 1, method: "chat.read" },
+		);
+		expect(services.readChat).not.toHaveBeenCalled();
+	});
+
+	it("answers an allowed call through the page's services", async () => {
+		const { runtime, frame, replies } = setup({ capabilities: ["chat.read"] });
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			id: 7,
+			method: "chat.read",
+		});
+		expect(replies()).toEqual([
+			{
+				ytimesyMod: 1,
+				id: 7,
+				result: { chatId: "c1", title: "Chat", messages: [] },
+			},
+		]);
+	});
+
+	it("refuses a call outside the mod's capabilities, and the service is never reached", async () => {
+		const { runtime, frame, replies, services } = setup();
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			id: 2,
+			method: "chat.send",
+			params: { text: "hi" },
+		});
+		expect(replies()).toEqual([
+			{ ytimesyMod: 1, id: 2, error: 'this mod did not ask for "chat.send"' },
+		]);
+		expect(services.send).not.toHaveBeenCalled();
+	});
+
+	it("sends only after the person confirms, and says when they did not", async () => {
+		const { runtime, frame, replies, services } = setup({
+			capabilities: ["chat.send"],
+		});
+		vi.mocked(services.send).mockResolvedValueOnce(false);
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			id: 3,
+			method: "chat.send",
+			params: { text: "Summarize" },
+		});
+		expect(services.send).toHaveBeenCalledWith("Demo", "Summarize");
+		expect(replies()).toEqual([
+			{ ytimesyMod: 1, id: 3, result: { sent: false } },
+		]);
+	});
+
+	it("asks once before a mod reaches a listed host, and refuses when the person says no", async () => {
+		const { runtime, frame, replies, services } = setup({
+			capabilities: ["net"],
+			net: ["api.github.com"],
+		});
+		vi.mocked(services.allowHost).mockResolvedValueOnce(false);
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			id: 4,
+			method: "net.fetch",
+			params: { url: "https://api.github.com/x" },
+		});
+		expect(services.fetch).not.toHaveBeenCalled();
+		expect(replies()[0]).toMatchObject({
+			id: 4,
+			error: expect.stringMatching(/did not allow/),
+		});
+	});
+
+	it("keeps each mod's storage to itself", async () => {
+		const { runtime, frame, services } = setup({ capabilities: ["storage"] });
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			id: 5,
+			method: "storage.set",
+			params: { key: "k", value: "v" },
+		});
+		expect(services.storage.set).toHaveBeenCalledWith("demo", "k", "v");
+	});
+
+	it("a crash while loading goes back at once; a loaded mod is reported once", async () => {
+		const { runtime, frame, services } = setup();
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			type: "crash",
+			message: "boom",
+		});
+		expect(services.crashed).toHaveBeenCalledWith("demo", "Demo", "boom");
+		const other = setup();
+		await other.runtime.handleMessage(other.frame, {
+			ytimesyMod: 1,
+			type: "ready",
+		});
+		await other.runtime.handleMessage(other.frame, {
+			ytimesyMod: 1,
+			type: "ready",
+		});
+		expect(other.services.loaded).toHaveBeenCalledTimes(1);
+	});
+
+	it("a running mod goes back only after repeated crashes", async () => {
+		const { runtime, frame, services, tick } = setup();
+		await runtime.handleMessage(frame, { ytimesyMod: 1, type: "ready" });
+		tick(10_000);
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			type: "crash",
+			message: "a",
+		});
+		tick(1000);
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			type: "crash",
+			message: "b",
+		});
+		expect(services.crashed).not.toHaveBeenCalled();
+		tick(1000);
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			type: "crash",
+			message: "c",
+		});
+		expect(services.crashed).toHaveBeenCalledTimes(1);
+	});
+
+	it("a frame that never loads counts as a crash while loading", () => {
+		const { runtime, services, tick } = setup();
+		tick(LOAD_TIMEOUT_MS + 1);
+		runtime.checkLoadTimeouts();
+		expect(services.crashed).toHaveBeenCalledWith(
+			"demo",
+			"Demo",
+			"did not finish loading",
+		);
+	});
+
+	it("a loaded frame registered again (another mod was added, its own files did not change) is still loaded", async () => {
+		const { runtime, services, frame, tick } = setup();
+		await runtime.handleMessage(frame, { ytimesyMod: 1, type: "ready" });
+		// The page re-renders with a new mod list: the same frame (same window,
+		// same document, so it never says "ready" again) is registered anew.
+		runtime.register(frame, {
+			folder: "demo",
+			manifest: manifest({}),
+			kind: "logic",
+		});
+		tick(LOAD_TIMEOUT_MS + 1);
+		runtime.checkLoadTimeouts();
+		expect(services.crashed).not.toHaveBeenCalled();
+	});
+
+	it("sends turn events only to mods that list them, and a slot's event only to its mod", () => {
+		const listening = setup({ events: ["turn.finished"] });
+		listening.runtime.emit("turn.finished", { chatId: "c" });
+		expect(listening.replies()).toEqual([
+			{
+				ytimesyMod: 1,
+				type: "event",
+				name: "turn.finished",
+				data: { chatId: "c" },
+			},
+		]);
+		const deaf = setup();
+		deaf.runtime.emit("turn.finished", {});
+		deaf.runtime.emit("command", { name: "x" }, "someone-else");
+		expect(deaf.replies()).toEqual([]);
+		deaf.runtime.emit("command", { name: "x" }, "demo");
+		expect(deaf.replies()).toHaveLength(1);
+	});
+});

@@ -1,0 +1,142 @@
+import { CANVAS_SANDBOX } from "./canvas";
+import { isModFilePath, MOD_API_VERSION } from "./mod-manifest";
+
+/**
+ * What a mod's code runs in: a sandboxed frame like the canvas's
+ * (`sandbox="allow-scripts"`, so an opaque origin of its own: no cookies,
+ * storage or API of the app, no reaching the parent page), with a strict
+ * policy first in the document. The policy blocks every way out of the frame
+ * (fetch, sockets, forms, frames, remote scripts, images and fonts), so the
+ * only door is the app's bridge (mod-bridge-protocol.ts), and through it only
+ * what the manifest declares.
+ */
+export const MOD_SANDBOX = CANVAS_SANDBOX;
+
+export const MOD_CSP = [
+	"default-src 'none'",
+	"script-src 'unsafe-inline'",
+	"style-src 'unsafe-inline'",
+	"img-src data: blob:",
+	"font-src data:",
+	"media-src data: blob:",
+	"connect-src 'none'",
+	"form-action 'none'",
+	"base-uri 'none'",
+	"frame-src 'none'",
+	"worker-src 'none'",
+].join("; ");
+
+/**
+ * The frame's side of the bridge: `window.ytimesy`. Every method returns a
+ * promise; a call the manifest does not allow rejects with the reason.
+ * Uncaught errors and the load are reported to the app (crash handling).
+ */
+export const MOD_SDK_SCRIPT = `<script>(() => {
+	const pending = new Map();
+	const handlers = {};
+	let next = 1;
+	const post = (message) => parent.postMessage(Object.assign({ ytimesyMod: 1 }, message), "*");
+	const call = (method, params) => new Promise((resolve, reject) => {
+		const id = next++;
+		pending.set(id, { resolve, reject });
+		post({ id, method, params: params || {} });
+	});
+	const crash = (error) => post({ type: "crash", message: String((error && error.message) || error || "error").slice(0, 300) });
+	addEventListener("error", (event) => crash(event.error || event.message));
+	addEventListener("unhandledrejection", (event) => crash(event.reason));
+	addEventListener("message", (event) => {
+		if (event.source !== parent) return;
+		const message = event.data;
+		if (!message || message.ytimesyMod !== 1) return;
+		if (message.type === "event") {
+			for (const handler of handlers[message.name] || []) {
+				try {
+					const result = handler(message.data);
+					if (result && typeof result.catch === "function") result.catch(crash);
+				} catch (error) { crash(error); }
+			}
+			return;
+		}
+		const waiting = pending.get(message.id);
+		if (!waiting) return;
+		pending.delete(message.id);
+		if (message.error) waiting.reject(new Error(message.error));
+		else waiting.resolve(message.result);
+	});
+	addEventListener("load", () => {
+		post({ type: "ready" });
+		const size = () => post({ type: "resize", height: document.documentElement.scrollHeight });
+		size();
+		if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
+	});
+	window.ytimesy = Object.freeze({
+		api: ${MOD_API_VERSION},
+		on: (name, handler) => { (handlers[name] = handlers[name] || []).push(handler); },
+		chat: Object.freeze({
+			read: () => call("chat.read"),
+			send: (text) => call("chat.send", { text }),
+		}),
+		composer: Object.freeze({ insert: (text) => call("composer.insert", { text }) }),
+		storage: Object.freeze({
+			get: (key) => call("storage.get", { key }),
+			set: (key, value) => call("storage.set", { key, value: String(value) }),
+			remove: (key) => call("storage.remove", { key }),
+		}),
+		net: Object.freeze({ fetch: (url, init) => call("net.fetch", Object.assign({ url }, init || {})) }),
+		status: Object.freeze({ set: (slot, text) => call("status.set", { slot, text }) }),
+	});
+})();</script>`;
+
+/** The app's look, so a mod's page matches without loading anything. */
+const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;font:13px/1.45 ui-sans-serif,-apple-system,"Inter",sans-serif;color:var(--app-text);background:transparent}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
+
+const HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOD_CSP}">${MOD_SDK_SCRIPT}${MOD_BASE_STYLE}`;
+const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
+
+/** Text placed inside a script element cannot end it early. */
+function scriptSafe(code: string) {
+	return code.replace(/<\/(script)/gi, "<\\/$1");
+}
+
+/**
+ * The mod's own files are inlined where its page names them (`<script
+ * src="x.js">`, `<link rel="stylesheet" href="x.css">`): the frame loads
+ * nothing from anywhere.
+ */
+function inlineOwnFiles(html: string, files: Readonly<Record<string, string>>) {
+	return html
+		.replace(
+			/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*>\s*<\/script>/gi,
+			(tag, src: string) =>
+				isModFilePath(src) && files[src] !== undefined
+					? `<script>${scriptSafe(files[src] as string)}</script>`
+					: tag,
+		)
+		.replace(
+			/<link\b[^>]*\bhref=["']([^"']+)["'][^>]*>/gi,
+			(tag, href: string) =>
+				/stylesheet/i.test(tag) &&
+				isModFilePath(href) &&
+				files[href] !== undefined
+					? `<style>${(files[href] as string).replace(/<\/(style)/gi, "<\\/$1")}</style>`
+					: tag,
+		);
+}
+
+/** A page slot's document: the policy and the bridge first, then the mod's page. */
+export function modPageDocument(
+	html: string,
+	files: Readonly<Record<string, string>>,
+) {
+	const page = inlineOwnFiles(html, files);
+	const doctype = LEADING_DOCTYPE.exec(page);
+	if (!doctype)
+		return `<!doctype html><html><head>${HEAD}</head><body>${page}</body></html>`;
+	const end = doctype[0].length;
+	return `${page.slice(0, end)}${HEAD}${page.slice(end)}`;
+}
+
+/** The hidden frame that runs a mod's logic file (`main`). */
+export function modLogicDocument(code: string) {
+	return `<!doctype html><html><head>${HEAD}</head><body><script>${scriptSafe(code)}</script></body></html>`;
+}

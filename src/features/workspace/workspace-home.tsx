@@ -26,6 +26,7 @@ import {
 	backgroundPollMs,
 	backgroundReadChatIds,
 	backgroundRunsFromReadModel,
+	backgroundRunsOfHeldChat,
 } from "#/domain/agent-panel";
 import {
 	type AgentProviderId,
@@ -299,12 +300,16 @@ import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
+import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
+import { modRuntime } from "../mods/mod-host";
+import { modPage } from "../mods/mod-page";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
 	environmentProgressQuery,
 	HeldForSetupMessage,
 } from "../projects/environment-build-progress";
 import { FirstProjectHeading } from "../projects/first-project-heading";
+import { useProjectForFolder } from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
 import {
 	HeldForSetupContext,
@@ -376,6 +381,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	computerChatDeviceId,
 	isLiveComputer,
 	liveChatBusy,
 	needsLiveRead,
@@ -1221,6 +1227,8 @@ export function WorkspaceHome({
 	 * flagged as a setup chat. Opening another chat moves the epoch on.
 	 */
 	const environmentSetupEpochRef = useRef<number | null>(null);
+	/** The chat view a request to send by itself was made for (project setup, Customize): only its box takes it. */
+	const autoSendEpochRef = useRef<number | null>(null);
 	// A message sent while the project's environment is still being set up
 	// shows in the chat with the setup's progress, then goes by itself. A
 	// failed setup keeps it there (Retry, Send anyway); it is never dropped.
@@ -1852,6 +1860,50 @@ export function WorkspaceHome({
 			}),
 	);
 	const sessionTitle = sessionTitleFromItems(session.items);
+	// Mods with "chat.read" read the open chat; mods that list turn events hear them.
+	const chatForMods = useRef({
+		id: session.agentSessionId,
+		title: "",
+		items: session.items,
+	});
+	chatForMods.current = {
+		id: session.agentSessionId,
+		title: sessionTitle ?? "",
+		items: session.items,
+	};
+	useEffect(() => {
+		modPage.setChat(() =>
+			modChatView(
+				chatForMods.current.id ?? null,
+				chatForMods.current.title,
+				chatForMods.current.items,
+			),
+		);
+		return () => modPage.setChat(null);
+	}, []);
+	const turnForMods = useRef({
+		status: session.turnStatus,
+		chatId: session.agentSessionId,
+		sent: session.items.filter((item) => item.kind === "userMessage").length,
+	});
+	useEffect(() => {
+		const before = turnForMods.current;
+		const chatId = session.agentSessionId ?? null;
+		const sent = session.items.filter(
+			(item) => item.kind === "userMessage",
+		).length;
+		turnForMods.current = { status: session.turnStatus, chatId, sent };
+		// Another chat opened: nothing happened in it.
+		if (before.chatId !== chatId) return;
+		if (sent > before.sent) modRuntime.emit("message.sent", { chatId });
+		if (before.status !== "running" && session.turnStatus === "running")
+			modRuntime.emit("turn.started", { chatId });
+		if (before.status === "running" && session.turnStatus !== "running")
+			modRuntime.emit("turn.finished", {
+				chatId,
+				usage: lastTurnUsage(session.items),
+			});
+	}, [session.turnStatus, session.items, session.agentSessionId]);
 	const hasUserMessage = Boolean(lastUserMessageText(session.items));
 	const listedPullRequests = pullRequestsAcrossRepositories(
 		projectRepositories.map((repository, index) => ({
@@ -2079,9 +2131,23 @@ export function WorkspaceHome({
 		() => void backgroundCommands.refetch({ cancelRefetch: false }),
 		{ enabled: Boolean(activeProjectId && backgroundChatIds.length) },
 	);
-	const backgroundRuns = backgroundRunsFromReadModel(
-		backgroundCommands.data ?? {},
+	// A chat this computer holds has no transcript on the server: its own
+	// commands are read from its items, by the server read's rule.
+	const backgroundHeldHere = Boolean(
+		activeSessionId &&
+			localEntries?.some(
+				(entry) => entry.id === activeSessionId && !entry.movedToCloud,
+			),
 	);
+	const backgroundRuns =
+		backgroundHeldHere && activeSessionId
+			? backgroundRunsOfHeldChat({
+					chatId: activeSessionId,
+					items: session.items,
+					server: backgroundCommands.data ?? {},
+					now: Date.now(),
+				})
+			: backgroundRunsFromReadModel(backgroundCommands.data ?? {});
 	// A helper's report or a background command's exit starts Main's next turn
 	// on the server; the open chat listens for it (progressStreamWanted), and
 	// for a stopped turn's settled transcript.
@@ -2343,8 +2409,17 @@ export function WorkspaceHome({
 		const id = linkedChat.current;
 		// The server's list names it, or this computer's own (an imported session
 		// has no server record: a reload or a restart on its address showed an empty
-		// new chat there, and the next message went nowhere).
-		if (!id || !chatKnownHere(id, chats.data, localEntries)) return;
+		// new chat there, and the next message went nowhere), or a computer's list
+		// in a browser (a local-only chat: its address waited here for good, so
+		// opening another chat never moved the address bar).
+		if (
+			!id ||
+			!(
+				chatKnownHere(id, chats.data, localEntries) ||
+				computerChatDeviceId(id) !== null
+			)
+		)
+			return;
 		linkedChat.current = null;
 		if (activeSessionId !== id) openChat(id);
 	});
@@ -3682,11 +3757,42 @@ export function WorkspaceHome({
 		setSettingsOpen(false);
 		startNewChat(projectId);
 		environmentSetupEpochRef.current = sessionEpoch.current;
+		autoSendEpochRef.current = sessionEpoch.current;
 		setComposerPrefill({
 			text: ENVIRONMENT_SETUP_PROMPT,
 			at: Date.now(),
 			send: true,
 		});
+	}
+
+	const projectForFolder = useProjectForFolder(projects.data ?? [], {
+		superAgent: false,
+	});
+	const listedProjects = useRef(projects.data);
+	listedProjects.current = projects.data;
+	/**
+	 * Settings, Mods: "Describe what you want to change". A new local chat in
+	 * the app's mods folder (worked in place, so every save shows live) that
+	 * sends the request by itself and opens, so the person watches it.
+	 */
+	async function startCustomizeChat(text: string) {
+		const mods = desktopBridge()?.mods;
+		if (!mods) return;
+		const { folder } = await mods.prepareCustomize();
+		const project = await projectForFolder(folder);
+		if (!project) throw new Error("The app could not open the mods folder.");
+		// A send before the project is listed has no project to go to: wait for it.
+		for (
+			let waited = 0;
+			waited < 5000 &&
+			!listedProjects.current?.some((listed) => listed.id === project.id);
+			waited += 100
+		)
+			await new Promise((done) => setTimeout(done, 100));
+		setSettingsOpen(false);
+		startNewChat(project.id);
+		autoSendEpochRef.current = sessionEpoch.current;
+		setComposerPrefill({ text, at: Date.now(), send: true });
 	}
 
 	const leftUsedChats = useRef(new Set<string>());
@@ -5222,6 +5328,9 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
+									{...(desktopBridge()?.mods
+										? { onCustomize: startCustomizeChat }
+										: {})}
 									onSessionReady={(opened) => {
 										// The session is a chat already: it opens like any other.
 										setSettingsOpen(false);
@@ -5359,7 +5468,7 @@ export function WorkspaceHome({
 										aria-hidden={singlePane && inspectorOpen}
 									>
 										{followUpLayout ? (
-											<div className="session-title-row">
+											<div className="session-title-row" data-slot="header">
 												<div className="session-title-copy">
 													<ChatHeaderTitle
 														superAgent={ySquaredOpen}
@@ -5511,8 +5620,7 @@ export function WorkspaceHome({
 												}
 												prefill={
 													composerPrefill?.send &&
-													environmentSetupEpochRef.current !==
-														sessionEpoch.current
+													autoSendEpochRef.current !== sessionEpoch.current
 														? undefined
 														: composerPrefill
 												}

@@ -36,6 +36,7 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
+import { TRANSCRIPT_USER_MESSAGES } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -230,6 +231,8 @@ export type ModelRequest = {
 	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
 	lastToolResult: string;
+	/** The names of the tools the app offered the model in this request. */
+	tools: string[];
 	/** Tool calls since the newest user text: above 0, `lastToolResult` is this turn's own. */
 	toolsSince: number;
 };
@@ -254,8 +257,14 @@ export class ScriptedModel {
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;
+				let tools: string[] = [];
 				try {
-					model = (JSON.parse(body) as { model?: string }).model ?? null;
+					const parsed = JSON.parse(body) as {
+						model?: string;
+						tools?: { name?: string }[];
+					};
+					model = parsed.model ?? null;
+					tools = (parsed.tools ?? []).map((tool) => tool.name ?? "");
 				} catch {
 					// not JSON
 				}
@@ -265,6 +274,7 @@ export class ScriptedModel {
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
+					tools,
 					toolsSince: facts.toolsSince,
 				};
 				this.requests.push(request);
@@ -326,7 +336,59 @@ export type DesktopOptions = {
 	 * is answered by a development hook read when the app starts).
 	 */
 	repos?: string[];
+	/**
+	 * A stand-in for the person's Claude Code CLI (YTIMESY_CLAUDE_BIN): the
+	 * picker then offers Claude Code, and its turns ask the journey's scripted
+	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
+	 */
+	claudeCode?: boolean;
 };
+
+/** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
+export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+
+/** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
+function fakeClaudeCli(modelUrl: string) {
+	return `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
+const session = at('--resume') || require('node:crypto').randomUUID();
+let prompt = '';
+process.stdin.on('data', (chunk) => { prompt += chunk; });
+process.stdin.on('end', async () => {
+  const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
+  const ask = async (content) => {
+    let text = '';
+    try {
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages: [{ role: 'user', content }] }) });
+      for (const line of (await response.text()).split('\\n')) {
+        if (!line.startsWith('data: ')) continue;
+        const data = JSON.parse(line.slice(6));
+        if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
+      }
+    } catch (error) { text = 'fake claude: ' + String(error); }
+    return text;
+  };
+  const answer = (text) => {
+    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
+  };
+  out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+  answer(await ask(prompt));
+  // As the real CLI does with a task it left running in the background: the
+  // first result comes at once, the process stays, and when the task ends the
+  // agent answers again (a second result) before the CLI exits. The task's
+  // end is the scripted model's answer to "Background task finished: ...".
+  if (prompt.includes(${JSON.stringify(CLAUDE_BACKGROUND_TASK)})) {
+    out({ type: 'system', subtype: 'task_started', session_id: session, task_id: 'bg1' });
+    const done = await ask('Background task finished: ' + prompt);
+    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'bg1', status: 'completed' });
+    answer(done);
+  }
+});
+`;
+}
 export type Project = {
 	id: string;
 	name: string;
@@ -357,6 +419,8 @@ export class Desktop {
 	private app?: Launched;
 	private cdp?: Cdp;
 	private modelUrl = "";
+	/** The fake Claude Code CLI, when the journey asked for one. */
+	private claudeBin = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
 	readonly pageErrors: string[] = [];
@@ -414,6 +478,13 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.claudeCode) {
+			desktop.claudeBin = join(desktop.dir, "bin", "claude");
+			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
+			writeFileSync(desktop.claudeBin, fakeClaudeCli(desktop.modelUrl), {
+				mode: 0o755,
+			});
+		}
 		await desktop.launch();
 		return desktop;
 	}
@@ -430,6 +501,7 @@ export class Desktop {
 			modelUrl: this.modelUrl,
 			env: {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
+				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
@@ -796,7 +868,7 @@ export class Desktop {
 	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
 	async startChat(
 		text: string,
-		options: { model?: number; folder?: string } = {},
+		options: { model?: number; folder?: string; source?: string } = {},
 	) {
 		await this.openSidebar();
 		const before = await this.path();
@@ -808,7 +880,7 @@ export class Desktop {
 		await delay(600);
 		await this.onThisComputer();
 		await this.inFolder(options.folder ?? this.options.repos?.[0]);
-		const model = await this.pickModel(options.model ?? 0);
+		const model = await this.pickModel(options.model ?? 0, options.source);
 		await this.send(text);
 		await must(
 			this.c,
@@ -911,7 +983,7 @@ export class Desktop {
 		await delay(300);
 		return labels;
 	}
-	private async openModelPicker() {
+	private async openModelPicker(source = "anthropic") {
 		await must(
 			this.c,
 			`document.querySelector('#session-harness-select')`,
@@ -924,16 +996,16 @@ export class Desktop {
 		);
 		await must(
 			this.c,
-			`${KEY_MODELS}.length`,
-			"the key's models in the picker",
+			`${sourceModels(source)}.length`,
+			`the ${source} models in the picker`,
 			15_000,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
-	async pickModel(index: number) {
-		await this.openModelPicker();
+	async pickModel(index: number, source = "anthropic") {
+		await this.openModelPicker(source);
 		const label = await this.c.eval<string>(
-			`(() => { const o = ${KEY_MODELS}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+			`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
 			false,
 		);
 		if (!label)
@@ -1013,6 +1085,11 @@ export class Desktop {
 			`[...document.querySelectorAll('[data-role=user], [data-role=assistant]')].map(e => ({ role: e.getAttribute('data-role'), text: e.innerText.trim().slice(0, 200) }))`,
 			false,
 		);
+	}
+
+	/** The person's messages in the open chat, scrolled up until nothing more loads. */
+	userMessages() {
+		return this.c.eval<string[]>(TRANSCRIPT_USER_MESSAGES, true);
 	}
 
 	path() {
@@ -1130,7 +1207,11 @@ export class Desktop {
 }
 
 /** The model picker's choices of the fake key (a key's section, never a plan login's). */
-const KEY_MODELS = `[...document.querySelectorAll('[data-local-source="anthropic"] [data-model-option]')]`;
+const KEY_MODELS = sourceModels("anthropic");
+/** The picker's choices of one source on this computer ("anthropic" for the fake key, "claude-code" for the fake CLI). */
+function sourceModels(source: string) {
+	return `[...document.querySelectorAll('[data-local-source="${source}"] [data-model-option]')]`;
+}
 
 /**
  * Runs one journey on a fresh app and always closes it. On a failure the

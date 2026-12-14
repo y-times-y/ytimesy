@@ -1,0 +1,215 @@
+/* Settings, Mods (mods-settings.tsx). */
+.mods-customize {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+}
+.mods-customize-input {
+	width: 100%;
+	resize: none;
+	border: 0;
+	outline: none;
+	background: transparent;
+	color: #ededed;
+	font: inherit;
+	font-size: 14px;
+	line-height: 20px;
+}
+.mods-customize-input::placeholder {
+	color: #6f6f6f;
+}
+.mods-customize-actions {
+	display: flex;
+	justify-content: flex-end;
+}
+.mods-empty {
+	padding: 12px 14px;
+	margin: 0;
+}
+.mods-versions {
+	margin: 0;
+	padding: 0 14px 10px;
+	list-style: none;
+}
+.mods-version {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	min-height: 32px;
+	font-size: 13px;
+}
+.mods-version-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: #d6d6d6;
+}
+
+/* Mods on the page (mod-host.tsx). */
+.mod-logic-frames {
+	display: none;
+}
+.mod-sidebar-frame {
+	display: block;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	color-scheme: dark;
+}
+.mod-panel {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+}
+.mod-panel-frame {
+	flex: 1;
+	width: 100%;
+	min-height: 320px;
+	border: 0;
+	background: transparent;
+	color-scheme: dark;
+}
+.mod-status-item {
+	display: inline-flex;
+	align-items: center;
+	height: 24px;
+	padding: 0 8px;
+	border-radius: 6px;
+	color: #a8a8a8;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.mod-question-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 1000;
+	display: grid;
+	place-items: center;
+	background: rgba(0, 0, 0, 0.45);
+}
+.mod-question {
+	width: min(420px, calc(100vw - 32px));
+	padding: 16px;
+	border: 1px solid #2a2a2a;
+	border-radius: 12px;
+	background: #141414;
+	box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
+}
+.mod-question-title {
+	margin: 0 0 8px;
+	color: #ededed;
+	font-size: 14px;
+	font-weight: 600;
+}
+.mod-question-text {
+	max-height: 160px;
+	margin: 0 0 14px;
+	overflow: auto;
+	padding: 8px 10px;
+	border-radius: 8px;
+	background: #0c0c0c;
+	color: #d6d6d6;
+	font-size: 13px;
+	white-space: pre-wrap;
+}
+.mod-question-meta {
+	margin: 0 0 14px;
+	color: #939393;
+	font-size: 13px;
+}
+.mod-question-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+
+/* Settings, Mods: install and examples (mods-gallery.tsx). */
+.mods-install-input {
+	flex: 1;
+	min-width: 0;
+	height: 30px;
+	padding: 0 10px;
+	border: 1px solid #2a2a2a;
+	border-radius: 8px;
+	outline: none;
+	background: #0c0c0c;
+	color: #ededed;
+	font: inherit;
+	font-size: 13px;
+}
+.mods-preview {
+	padding: 4px 14px 12px;
+}
+.mods-preview-list {
+	margin: 8px 0;
+	padding-left: 18px;
+	color: #d6d6d6;
+	font-size: 13px;
+}
+.mods-preview-warning {
+	margin: 8px 0;
+	color: #f0b45a;
+	font-size: 13px;
+}
+.mods-preview-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 8px;
+}
+.mods-subhead {
+	margin: 18px 0 8px;
+	color: #d6d6d6;
+	font-size: 13px;
+	font-weight: 600;
+}
+.mods-example-list {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+	gap: 10px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.mods-example {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px;
+	border: 1px solid #242424;
+	border-radius: 12px;
+	background: #0f0f0f;
+}
+.mods-example-shots {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 6px;
+}
+.mods-example-shots img {
+	width: 100%;
+	aspect-ratio: 4 / 3;
+	object-fit: cover;
+	border-radius: 6px;
+	background: #161616;
+}
+.mods-example-text {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	flex: 1;
+}
+.mods-example .settings-row-meta {
+	line-height: 17px;
+}
+.mods-example button {
+	align-self: flex-end;
+}
+
+.mods-plugin-examples {
+	margin: 0 0 12px;
+	padding: 0;
+	list-style: none;
+}

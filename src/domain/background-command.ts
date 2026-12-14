@@ -74,6 +74,9 @@ export function backgroundCommandStateText(
 		: `failed (exit ${record.exitCode})`;
 }
 
+/** How long a background command may run (the server's default; YTIMESY_BACKGROUND_COMMAND_MAX_SECONDS overrides it there). */
+export const BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS = 6 * 60 * 60;
+
 export type RunningBackgroundCommand = {
 	readonly id: string;
 	readonly label: string;

@@ -159,6 +159,24 @@ describe("slash text that is a message", () => {
 		);
 	});
 
+	it("runs a mod's command with its argument (the mod gets { name, argument })", () => {
+		const withMod = [
+			...commands,
+			{
+				id: "mod" as const,
+				trigger: "/focus",
+				label: "Focus timer",
+				description: "Focus timer",
+				availability: "ready" as const,
+				modFolder: "focus-timer",
+			},
+		];
+		expect(exactSlashCommand(parse("/focus 25"), withMod)?.modFolder).toBe(
+			"focus-timer",
+		);
+		expect(slashMenuCommands(parse("/focus 25"), withMod)[0]?.id).toBe("mod");
+	});
+
 	it("sends slash text that names no command as a message", () => {
 		for (const text of [
 			"/api/workspaces returns 500, fix it",

@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { OpenFile } from "#/domain/edited-file-panel";
+import { modRuntime, useModSlots } from "../mods/mod-host";
+import { modPage } from "../mods/mod-page";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
 const ComputerUseBanner = lazy(
@@ -604,8 +606,11 @@ export function SessionLauncher({
 	// set to in this page, else the one its view names.
 	const [modelId, setModelId] = useState(
 		() =>
-			chatModelChoice(session.agentSessionId, harnessId) ||
-			session.listedModelId,
+			chatModelChoice(
+				session.agentSessionId,
+				harnessId,
+				session.listedModelAt,
+			) || session.listedModelId,
 	);
 	/** A new chat's choice before it has an id (its draft). */
 	const draftChoice = useRef<{
@@ -1643,11 +1648,25 @@ export function SessionLauncher({
 			turnStatus,
 		],
 	);
+	// Mods' slash commands: a name the app already uses stays the app's.
+	const takenTriggers = useMemo(
+		() => new Set(slashCommands.map((command) => command.trigger.slice(1))),
+		[slashCommands],
+	);
+	const modCommands = useModSlots(takenTriggers).commands;
 	// The side chat sits in the right sidebar, whose tabs these commands open.
 	const allSlashCommands = side
 		? []
 		: [
 				...slashCommands,
+				...modCommands.map(({ mod, slot }) => ({
+					id: "mod" as const,
+					trigger: `/${slot.name}`,
+					label: slot.title,
+					description: mod.manifest.name,
+					availability: "ready" as const,
+					modFolder: mod.folder,
+				})),
 				...(projectCommands.data ?? []).map((command) => ({
 					...command,
 					availability: composerReady
@@ -1764,7 +1783,7 @@ export function SessionLauncher({
 		});
 		const draft = draftChoice.current;
 		const choice = chatId
-			? chatModelChoice(chatId, harnessId)
+			? chatModelChoice(chatId, harnessId, session.listedModelAt)
 			: draft?.harnessId === harnessId
 				? draft.modelId
 				: "";
@@ -1797,6 +1816,7 @@ export function SessionLauncher({
 		session.blockedListedModelIds,
 		session.connection,
 		session.listedModelId,
+		session.listedModelAt,
 		models,
 	]);
 
@@ -1866,6 +1886,18 @@ export function SessionLauncher({
 		}, 4000);
 		return () => clearTimeout(timer);
 	}, [autoSendWaiting]);
+
+	// Mods reach the message box through the mod page (mod-page.ts), after their manifest allows it.
+	const sendForMods = useRef<(text: string) => void>(() => undefined);
+	sendForMods.current = (text) => sendText(text);
+	useEffect(() => {
+		if (side) return;
+		return modPage.setComposer({
+			insert: (text) =>
+				setDraft((current) => (current.trim() ? `${current}\n${text}` : text)),
+			send: (text) => sendForMods.current(text),
+		});
+	}, [side]);
 
 	function sendText(typed: string, continueOn?: string, messageId?: string) {
 		const text = sendableDraft(typed);
@@ -2102,6 +2134,18 @@ export function SessionLauncher({
 
 	function runSlashCommand(command: SlashCommand) {
 		if (command.availability !== "ready") return;
+		if (command.id === "mod" && command.modFolder) {
+			setDraft("");
+			modRuntime.emit(
+				"command",
+				{
+					name: command.trigger.slice(1),
+					argument: slashDraft?.argument ?? "",
+				},
+				command.modFolder,
+			);
+			return;
+		}
 		if (slashCommandOpensSideChat(command)) {
 			onOpenInspector("side");
 			setDraft("");
@@ -2532,7 +2576,7 @@ export function SessionLauncher({
 						}
 					/>
 				) : null}
-				<div className="composer-shell">
+				<div className="composer-shell" data-slot="composer">
 					<ComposerSignIn
 						harnessReady={harnessReady || localModelChosen}
 						harnessId={harnessId}

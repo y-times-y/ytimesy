@@ -227,6 +227,8 @@ export interface DesktopBridge {
 	readonly chats?: LocalChatsReadBridge;
 	/** The app's own updater (restart to update); absent in older apps. */
 	readonly updates?: AppUpdatesBridge;
+	/** The person's customizations on this computer (mods-bridge.ts); absent in older apps. */
+	readonly mods?: import("./mods-bridge").ModsBridge;
 }
 
 /** The desktop app's updater, as the page sees it. */

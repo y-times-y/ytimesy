@@ -61,6 +61,20 @@ describe("the store as a live read source", () => {
 		expect(handler.has("someone-elses")).toBe(false);
 	});
 
+	it("names the chat's model on the page it opens on (its last send or pick here), so a browser shows the chat's own model", async () => {
+		seed("c1", 1);
+		const handler = storeLiveReadHandler(store);
+		expect(
+			((await handler.page("c1", {})) as { model?: string }).model,
+		).toBeUndefined();
+		store.setChatMeta("c1", {
+			fields: { listedModelId: "local/anthropic/claude-b", listedModelAt: 42 },
+		});
+		expect(
+			(await handler.page("c1", {})) as { model?: string; modelAt?: number },
+		).toMatchObject({ model: "local/anthropic/claude-b", modelAt: 42 });
+	});
+
 	it("pages the latest turns, then the page before with its anchor", async () => {
 		seed("c1", 10);
 		const handler = storeLiveReadHandler(store);

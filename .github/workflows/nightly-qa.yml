@@ -1,0 +1,210 @@
+# Nightly QA (docs/nightly-qa.md): no laptop needed.
+#
+# 1. Builds the latest main and runs the whole journey suite
+#    (packages/desktop/e2e, every journey there, the messy-data and
+#    control-matrix ones included once they are on main). The journeys use the
+#    scripted model: no model spend.
+# 2. Then, in the same job, a Claude Code session on the owner's Claude plan
+#    (CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`; never an API key)
+#    explores the app like a power user with the same harness, turns each
+#    problem into a failing journey on a new branch with a draft PR labelled
+#    `nightly-qa`, and writes a short morning summary. Hard cap: 55 minutes of
+#    agent time (it is told the deadline and wraps up; the step is stopped at
+#    60 minutes).
+# 3. One comment on the open `nightly-qa` issue (Pacific time): the suite's
+#    result, the agent's summary or why it did not run.
+#
+# Without the secret, or when the Claude plan refuses (login or usage limit),
+# the agent part is skipped with a warning and the suite still runs. The
+# owner asked for a Codex fallback on the ChatGPT plan; it is not run, see
+# docs/nightly-qa.md ("Codex fallback").
+#
+# The repository is public, so macOS runners cost nothing. Nothing here
+# merges, deploys, releases or touches production.
+name: Nightly QA
+
+on:
+  schedule:
+    # 02:00 Pacific standard time (03:00 in summer).
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+    inputs:
+      agent_minutes:
+        description: "Agent time cap in minutes (at most 55)"
+        required: false
+        default: "55"
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: nightly-qa
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: macos-latest
+    # Setup and builds (~15 min) + the suite (~30 min) + the agent (60 min cap) + the summary.
+    timeout-minutes: 130
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The stack's throwaway database, as in e2e.yml (macOS runners have no Docker).
+      - name: Postgres
+        run: |
+          brew install postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
+          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/nightly-qa"
+          echo "NIGHTLY_DIR=$RUNNER_TEMP/nightly-qa" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Web build (what the stack serves)
+        run: YTIMESY_TARGET=cloudflare pnpm build
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: App build
+        run: pnpm build
+        working-directory: packages/desktop
+      # The journeys make projects from throwaway git repositories (global
+      # identity, as in e2e.yml). The checkout's own commits, the agent's
+      # failing journeys, are the Actions bot's (set on the checkout below).
+      - name: Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Journeys (whole suite)
+        id: suite
+        continue-on-error: true
+        timeout-minutes: 45
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+        run: |
+          set -o pipefail
+          pnpm e2e:desktop 2>&1 | tee "$NIGHTLY_DIR/suite.log"
+
+      # ---- the agent ----
+      - name: Agent preflight
+        id: gate
+        env:
+          CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ASKED: ${{ inputs.agent_minutes }}
+        run: |
+          minutes="${ASKED:-55}"
+          case "$minutes" in ''|*[!0-9]*) minutes=55 ;; esac
+          [ "$minutes" -gt 55 ] && minutes=55
+          [ "$minutes" -lt 5 ] && minutes=5
+          echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
+          echo "deadline=$(( $(date +%s) + minutes * 60 ))" >> "$GITHUB_OUTPUT"
+          if [ -z "$CLAUDE_TOKEN" ]; then
+            echo "::warning title=Nightly QA agent skipped::The CLAUDE_CODE_OAUTH_TOKEN secret is not set. Run 'claude setup-token' and add it as a repository secret (docs/nightly-qa.md). The journey suite still ran."
+            echo "claude=missing" >> "$GITHUB_OUTPUT"
+          else
+            echo "claude=present" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Agent (Claude Code on the owner's plan)
+        id: claude
+        if: steps.gate.outputs.claude == 'present'
+        continue-on-error: true
+        # The hard cap: the agent is told to finish by its deadline; this stops it regardless.
+        timeout-minutes: 60
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          claude_args: >-
+            --max-turns 400
+            --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
+          prompt: |
+            You are the nightly QA agent for ytimesy (this checkout is the latest main).
+            Read docs/nightly-qa.md ("The agent's job") and follow it exactly. In short:
+
+            - Deadline: Unix time ${{ steps.gate.outputs.deadline }} (${{ steps.gate.outputs.minutes }} minutes
+              from your start). Check `date +%s` before
+              each new step. Stop starting new work 10 minutes before it, and be
+              completely done (summary written) by it.
+            - The journey suite already ran (${{ steps.suite.outcome }}); its log is
+              ${{ runner.temp }}/nightly-qa/suite.log. Do not run the whole suite again.
+            - Explore the app like a power user: paths the journeys do not cover,
+              with a messy seeded store, using the existing harness
+              (packages/desktop/e2e/harness.ts). Run only your own journey files,
+              one at a time: `pnpm e2e:desktop <file-filter>`. Journeys use the
+              scripted model; never call a real model, never use an API key.
+            - Each real problem becomes one failing journey on a new branch
+              `nightly-qa/<yyyy-mm-dd>-<short-name>` from origin/main, committed and
+              pushed, with a draft PR labelled `nightly-qa`
+              (`gh pr create --draft --label nightly-qa`). At most 3 PRs. Check open
+              `nightly-qa` PRs first and never open a duplicate.
+            - Never push to main, merge, deploy, release, touch production, print a
+              secret, or change workflows. No emojis. Never name other products.
+            - Write the morning summary (at most 12 lines, plain words) to
+              ${{ runner.temp }}/nightly-qa/summary.md. The workflow posts it; do not post it yourself.
+
+      - name: Agent result
+        id: result
+        if: always()
+        env:
+          GATE: ${{ steps.gate.outputs.claude }}
+          OUTCOME: ${{ steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+        run: |
+          reason=""
+          if [ "$GATE" != "present" ]; then
+            reason="no CLAUDE_CODE_OAUTH_TOKEN secret"
+          elif [ -n "$EXECUTION_FILE" ] && [ -f "$EXECUTION_FILE" ]; then
+            # Only the last result message's text, never the whole log (a public repository).
+            last="$(node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const r=[...m].reverse().find(x=>x&&x.type==="result");process.stdout.write(String(r&&r.result||"").slice(0,2000))' "$EXECUTION_FILE" 2>/dev/null || true)"
+            if printf %s "$last" | grep -Eiq "hit your .*limit|usage limit|rate limit|request rejected \(429\)"; then
+              reason="the Claude plan's usage limit"
+            elif printf %s "$last" | grep -Eiq "oauth|not logged in|please run /login|invalid api key|authenticat|401"; then
+              reason="the Claude login was refused (run claude setup-token again)"
+            fi
+          elif [ "$OUTCOME" = "failure" ]; then
+            reason="the agent step failed before it started"
+          fi
+          if [ -n "$reason" ]; then
+            echo "::warning title=Nightly QA agent did not run::Claude plan unavailable: $reason. The Codex fallback is not run (docs/nightly-qa.md, Codex fallback). The journey suite still ran."
+          fi
+          echo "reason=$reason" >> "$GITHUB_OUTPUT"
+
+      # ---- the morning summary ----
+      - name: Morning summary
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUITE: ${{ steps.suite.outcome }}
+          AGENT: ${{ steps.claude.outcome }}
+          REASON: ${{ steps.result.outputs.reason }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node --import tsx scripts/nightly-qa-summary.ts
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: nightly-qa
+          path: |
+            ${{ runner.temp }}/e2e-artifacts
+            ${{ runner.temp }}/nightly-qa/suite.log
+          if-no-files-found: ignore
+          retention-days: 7

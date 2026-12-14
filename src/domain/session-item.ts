@@ -570,6 +570,21 @@ export function sessionItemsWithMergedUsers(
 }
 
 /**
+ * What a send adds after the chat's stored transcript: the items of `sent`
+ * (the send's view of the chat with its messages added) that `held` did not
+ * have. A send holds at most the chat's latest page (often only its row, no
+ * items), so it appends these in the database and never writes the transcript
+ * whole: writing `sent` would replace every turn it did not read.
+ */
+export function sendAppendedItems(
+	held: readonly SessionItem[],
+	sent: readonly SessionItem[],
+): SessionItem[] {
+	const known = new Set(held.map((item) => item.id));
+	return sent.filter((item) => !known.has(item.id));
+}
+
+/**
  * The user's message a send adds to the transcript (sessionItemsQueuedWithUser
  * without the transcript: a send that appends it in the database). Null for
  * an empty message.

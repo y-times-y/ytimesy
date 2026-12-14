@@ -71,6 +71,13 @@ await Promise.all([
 		outfile: here("./dist/agent-sessions-worker.cjs"),
 		sourcemap: false,
 	}),
+	// A full-access plugin's own process (plugins/plugin-worker.ts).
+	build({
+		...common,
+		entryPoints: [here("./src/plugins/plugin-worker.ts")],
+		outfile: here("./dist/plugin-worker.cjs"),
+		sourcemap: false,
+	}),
 	// Local chats' runner: ytimesy's harness on this computer (large).
 	build({
 		...common,

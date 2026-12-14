@@ -897,6 +897,49 @@ export class ChatStore {
 		});
 	}
 
+	/**
+	 * Rewrites one saved item in place, by its id (a background command's card
+	 * when its exit is learnt between turns: local-background-wake.ts). False
+	 * when the chat holds no such item. Durable.
+	 */
+	replaceItem(chatId: string, item: SessionItem): boolean {
+		return this.write("item-replace", true, () => {
+			const found = this.prepare(
+				"select max(position) p from item where chat_id=? and item_id=?",
+			).get(chatId, String(item.id)) as { p: number | null };
+			if (found.p === null) return false;
+			const position = Number(found.p);
+			this.touchChat(chatId);
+			this.prepare("update chat set items_rev=items_rev+1 where id=?").run(
+				chatId,
+			);
+			const rev = Number(
+				(
+					this.prepare("select items_rev r from chat where id=?").get(
+						chatId,
+					) as { r: number }
+				).r,
+			);
+			const hash = this.sealer.hash(item);
+			this.prepare(
+				"insert or replace into item(chat_id, position, item_id, kind, starts_turn, rev, hash, view_hash, body) values(?,?,?,?,?,?,?,?,?)",
+			).run(
+				chatId,
+				position,
+				String(item.id),
+				String(item.kind),
+				startsTurn(item) ? 1 : 0,
+				rev,
+				hash,
+				this.sealer.hash(comparable(item)),
+				this.sealer.seal(JSON.stringify(item), `item|${chatId}|${position}`),
+			);
+			this.hashesOf(this.itemHashes, chatId, "item").set(position, hex(hash));
+			this.refs.get(chatId)?.set(position, item);
+			return true;
+		});
+	}
+
 	/** Marks a chat's local copy as incomplete (a write failed) or clears the mark (a later full write succeeded). */
 	setIncomplete(chatId: string, reason: string | null) {
 		this.write("flag", false, () => {
