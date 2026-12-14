@@ -4,6 +4,7 @@ import {
 	MOD_EVENTS,
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
+import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
 import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 /**
@@ -112,6 +113,7 @@ const SLOT_HELP: Record<(typeof MOD_SLOT_TYPES)[number], string> = {
 		"Short text next to the model picker, set from `main` with `ytimesy.status.set(slotId, text)` (40 characters).",
 	theme:
 		"A CSS file (`entry`) added to the app's page: use the regions and tokens above.",
+	...SURFACE_SLOT_HELP,
 };
 
 /** The mod API (tier B) for the guide: manifest, slots, capabilities, the frame API and an example. */
@@ -137,7 +139,7 @@ export const MOD_API_SECTIONS: readonly GuideSection[] = [
 }
 \`\`\`
 
-- \`api\` must be ${MOD_API_VERSION}. \`main\` is needed by actions, commands, status items and events.
+- \`api\` is ${MOD_API_VERSION} for a new mod (1 still loads, without the API 2 slots). \`main\` is needed by actions, commands, menu entries, status items, thread badges and events.
 - Paths are relative to the mod's folder. A page may use \`<script src="x.js">\` and \`<link rel="stylesheet" href="x.css">\` for its own files; nothing loads from the web.
 
 ### Slots
@@ -164,7 +166,10 @@ ${Object.entries(MOD_CAPABILITY_LABELS)
 - \`ytimesy.storage.get(key)\`, \`.set(key, value)\`, \`.remove(key)\`: strings, 256 KB per mod (storage)
 - \`ytimesy.net.fetch(url, { method, headers, body })\`: https to a host in \`net\`, after the person allows it once; \`{ status, text }\` (net)
 - \`ytimesy.status.set(slotId, text)\`
+${SURFACE_GUIDE.api}
 - \`ytimesy.on(name, handler)\`: in \`main\` only. Turn events, when listed in \`events\`: ${MOD_EVENTS.map((event) => `\`${event}\``).join(", ")} (\`turn.finished\` carries \`{ chatId, usage }\`). Always delivered: \`command\` and \`action\` for the mod's own slots.
+
+${SURFACE_GUIDE.sections}
 
 ### Safety net
 

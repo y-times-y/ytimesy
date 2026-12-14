@@ -36,6 +36,8 @@ import {
 	useModStatus,
 } from "./mod-page";
 import { createModRuntime, type ModServices } from "./mod-runtime";
+import { surfaceCall } from "./mod-surface-services";
+import { ModSurfacesHost } from "./mod-surfaces-host";
 
 /**
  * Mods on the page: their frames, their slots, and the services their calls
@@ -142,6 +144,7 @@ const services: ModServices = {
 		},
 	},
 	setStatus: (key, text) => modStatus.set(key, text),
+	surface: surfaceCall,
 	loaded(folder) {
 		void desktopBridge()
 			?.mods?.markGood?.(folder)
@@ -326,9 +329,12 @@ export function ModHost() {
 	const [checked, setChecked] = useState<ReadonlyMap<string, string>>(
 		new Map(),
 	);
-	const pages = [...slots.panelTabs, ...slots.sidebarSections].filter(
-		({ mod, key }) => checked.get(key) !== filesKey(mod),
-	);
+	const pages = [
+		...slots.panelTabs,
+		...slots.sidebarSections,
+		...slots.pages,
+		...slots.overlays,
+	].filter(({ mod, key }) => checked.get(key) !== filesKey(mod));
 	useEffect(() => {
 		const listener = (event: MessageEvent) =>
 			void modRuntime.handleMessage(event.source, event.data);
@@ -363,6 +369,7 @@ export function ModHost() {
 					/>
 				))}
 			</div>
+			<ModSurfacesHost slots={slots} />
 			<ModQuestionDialog />
 		</>
 	);

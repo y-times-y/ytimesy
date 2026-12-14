@@ -54,6 +54,7 @@ import type {
 	savePreparedCheckoutDirectory,
 	saveSessionDerivedValue,
 } from "../adapters/prepared-checkout";
+import type { replyRenderersForUser } from "../adapters/reply-renderers";
 import type { injectServerPeerMessages } from "../adapters/server-peer-inbox";
 import type {
 	recordSubagentStep,
@@ -139,6 +140,8 @@ export interface TurnPorts {
 	readonly harnessVariantForUser: typeof harnessVariantForUser;
 	readonly isDevEvalUser: typeof isDevEvalUser;
 	readonly connectableMcpServers: typeof connectableMcpServers;
+	/** The person's reply-block renderers (mods); absent, the agent hears of none. */
+	readonly replyRenderers?: typeof replyRenderersForUser;
 
 	// Events, relays and usage.
 	readonly saveAgentTaskResultAndEvent: typeof saveAgentTaskResultAndEvent;

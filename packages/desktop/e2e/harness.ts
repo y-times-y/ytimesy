@@ -236,6 +236,8 @@ export type ModelRequest = {
 	tools: string[];
 	/** Tool calls since the newest user text: above 0, `lastToolResult` is this turn's own. */
 	toolsSince: number;
+	/** The request's system prompt as text (the agent's instructions). */
+	system: string;
 };
 
 /**
@@ -259,13 +261,22 @@ export class ScriptedModel {
 				const body = info.body ?? "";
 				let model: string | null = null;
 				let tools: string[] = [];
+				let system = "";
 				try {
 					const parsed = JSON.parse(body) as {
 						model?: string;
 						tools?: { name?: string }[];
+						system?: string | { text?: string }[];
+						instructions?: string;
 					};
 					model = parsed.model ?? null;
 					tools = (parsed.tools ?? []).map((tool) => tool.name ?? "");
+					system =
+						typeof parsed.system === "string"
+							? parsed.system
+							: Array.isArray(parsed.system)
+								? parsed.system.map((part) => part.text ?? "").join("\n")
+								: (parsed.instructions ?? "");
 				} catch {
 					// not JSON
 				}
@@ -277,6 +288,7 @@ export class ScriptedModel {
 					lastToolResult: facts.lastToolResult,
 					tools,
 					toolsSince: facts.toolsSince,
+					system,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:

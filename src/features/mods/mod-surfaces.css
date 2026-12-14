@@ -1,0 +1,20 @@
+/* The API 2 surfaces of mods (mod-surface-slots.ts): reply blocks, pages, and the small slots. */
+
+/* Reply blocks (mod-reply-blocks.tsx): a mod's live view inside a reply. */
+.mod-reply-block {
+	position: relative;
+	margin: 10px 0;
+}
+.mod-reply-block-frame {
+	display: block;
+	width: 100%;
+	border: 1px solid var(--app-border, #242424);
+	border-radius: 10px;
+	background: var(--app-surface, #141414);
+	color-scheme: dark;
+}
+.mod-reply-block-note {
+	margin: 4px 0 0;
+	font-size: 12px;
+	color: var(--app-text-muted, #939393);
+}

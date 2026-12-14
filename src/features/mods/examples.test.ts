@@ -3,9 +3,12 @@ import { loadMod } from "#/domain/mod-registry";
 import { EXAMPLE_MODS } from "./examples";
 
 describe("the example mods", () => {
-	it("ships between six and ten", () => {
+	it("ships between six and twenty, with unique ids", () => {
 		expect(EXAMPLE_MODS.length).toBeGreaterThanOrEqual(6);
-		expect(EXAMPLE_MODS.length).toBeLessThanOrEqual(10);
+		expect(EXAMPLE_MODS.length).toBeLessThanOrEqual(20);
+		expect(new Set(EXAMPLE_MODS.map((example) => example.id)).size).toBe(
+			EXAMPLE_MODS.length,
+		);
 	});
 	for (const example of EXAMPLE_MODS)
 		it(`${example.id} loads with a valid manifest and every file it names`, () => {
@@ -25,6 +28,7 @@ describe("the example mods", () => {
 			"composer.command",
 			"message.action",
 			"panel.tab",
+			"reply.block",
 			"sidebar.section",
 			"status.item",
 			"theme",

@@ -1,0 +1,73 @@
+<style>
+	body { padding: 12px 14px; }
+	.head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+	.title { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.count { color: var(--app-text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+	.bar { height: 3px; border-radius: 2px; background: #262626; margin-bottom: 8px; overflow: hidden; }
+	.bar i { display: block; height: 100%; background: #199e70; border-radius: 2px; transition: width .2s ease; }
+	ul { list-style: none; margin: 0; padding: 0; }
+	li label { display: flex; align-items: flex-start; gap: 10px; padding: 5px 4px; border-radius: 6px; cursor: pointer; }
+	li label:hover { background: #1b1b1b; }
+	input { appearance: none; flex: none; width: 16px; height: 16px; margin: 1px 0 0; padding: 0; border: 1.5px solid #4a4a4a; border-radius: 4px; background: transparent; display: grid; place-content: center; cursor: pointer; }
+	input:checked { background: #199e70; border-color: #199e70; }
+	input:checked::after { content: ""; width: 8px; height: 4px; border: solid #0a0a0a; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+	input:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+	li.done span { color: var(--app-text-muted); text-decoration: line-through; text-decoration-color: #4a4a4a; }
+	.empty { color: var(--app-text-muted); margin: 0; }
+</style>
+<div class="head">
+	<span class="title" id="title">Checklist</span>
+	<span class="count" id="count"></span>
+</div>
+<div class="bar" aria-hidden="true"><i id="fill"></i></div>
+<ul id="items"></ul>
+<script>
+const block = ytimesy.block || { text: "", attributes: {}, key: "preview" };
+const items = block.text.split("\n")
+	.map((line) => /^\s*(?:[-*+]|\d+[.)])\s+(?:\[( |x|X)\]\s+)?(.+?)\s*$/.exec(line))
+	.filter(Boolean)
+	.slice(0, 50)
+	.map((match) => ({ text: match[2], checked: /x/i.test(match[1] || "") }));
+if (block.attributes.title) document.getElementById("title").textContent = block.attributes.title;
+const storeKey = "done:" + block.key;
+const list = document.getElementById("items");
+
+function draw(done) {
+	list.innerHTML = "";
+	items.forEach((item, index) => {
+		const row = document.createElement("li");
+		row.className = done[index] ? "done" : "";
+		const label = document.createElement("label");
+		const box = document.createElement("input");
+		box.type = "checkbox";
+		box.checked = Boolean(done[index]);
+		const text = document.createElement("span");
+		text.textContent = item.text;
+		box.onchange = async () => {
+			done[index] = box.checked;
+			draw(done);
+			try { await ytimesy.storage.set(storeKey, JSON.stringify(done)); } catch {}
+		};
+		label.append(box, text);
+		row.append(label);
+		list.append(row);
+	});
+	const total = items.length, ticked = done.filter(Boolean).length;
+	document.getElementById("count").textContent = total ? ticked + " of " + total : "";
+	document.getElementById("fill").style.width = total ? (ticked / total) * 100 + "%" : "0";
+}
+
+(async () => {
+	if (!items.length) {
+		list.outerHTML = '<p class="empty">No items in this checklist.</p>';
+		document.querySelector(".bar").remove();
+		return;
+	}
+	let done = items.map((item) => item.checked);
+	try {
+		const saved = JSON.parse((await ytimesy.storage.get(storeKey)) || "null");
+		if (Array.isArray(saved)) done = items.map((_, i) => Boolean(saved[i]));
+	} catch {}
+	draw(done);
+})();
+</script>

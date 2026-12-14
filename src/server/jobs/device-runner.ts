@@ -8,6 +8,7 @@ import {
 	localConnectionId,
 	parseLocalRevision,
 } from "#/domain/local-route";
+import type { ReplyRenderer } from "#/domain/mod-reply-blocks";
 import {
 	fromBase64Url,
 	openSealed,
@@ -143,6 +144,8 @@ export type DeviceRunnerOptions = {
 	readonly memoryDir?: string;
 	/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
 	readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
+	/** The reply-block renderers of this computer's running mods, for a local-only chat's agent. */
+	readonly replyRenderers?: () => readonly ReplyRenderer[];
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
@@ -829,6 +832,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 															// Move to cloud creates the cloud chat, with this
 															// computer's own identity (no server session).
 															move: (step) => client.move(step),
+															...(options.replyRenderers
+																? { replyRenderers: options.replyRenderers }
+																: {}),
 															...(agentMessenger
 																? { messageAgent: agentMessenger }
 																: {}),

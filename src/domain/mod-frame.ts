@@ -84,6 +84,16 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		}),
 		net: Object.freeze({ fetch: (url, init) => call("net.fetch", Object.assign({ url }, init || {})) }),
 		status: Object.freeze({ set: (slot, text) => call("status.set", { slot, text }) }),
+		block: window.__ytimesyBlock ? Object.freeze(window.__ytimesyBlock) : null,
+		badge: Object.freeze({ set: (slot, count) => call("badge.set", { slot, count }) }),
+		threads: Object.freeze({
+			list: () => call("threads.list"),
+			badge: (slot, thread, text, tone) => call("threads.badge", { slot, thread, text, tone }),
+		}),
+		overlay: Object.freeze({
+			show: (slot) => call("overlay.show", { slot }),
+			hide: (slot) => call("overlay.hide", { slot }),
+		}),
 	});
 })();</script>`;
 
@@ -91,6 +101,27 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;font:13px/1.45 ui-sans-serif,-apple-system,"Inter",sans-serif;color:var(--app-text);background:transparent}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
 
 const HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOD_CSP}">${MOD_SDK_SCRIPT}${MOD_BASE_STYLE}`;
+
+/**
+ * What a reply block's frame is given before its own code runs
+ * (`ytimesy.block`): the block's text and where it is. JSON with every `<`
+ * escaped, so the text cannot end the script element.
+ */
+export type ModBlockBoot = {
+	readonly via: "fence" | "directive";
+	readonly name: string;
+	readonly text: string;
+	readonly attributes: Readonly<Record<string, string>>;
+	/** Stable across reloads: the reply's id and the block's place in it. */
+	readonly key: string;
+};
+function bootScript(block: ModBlockBoot) {
+	const json = JSON.stringify(block)
+		.replace(/</g, "\\u003c")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+	return `<script>window.__ytimesyBlock=${json};</script>`;
+}
 const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
 
 /** Text placed inside a script element cannot end it early. */
@@ -127,13 +158,20 @@ function inlineOwnFiles(html: string, files: Readonly<Record<string, string>>) {
 export function modPageDocument(
 	html: string,
 	files: Readonly<Record<string, string>>,
+	block?: ModBlockBoot,
 ) {
 	const page = inlineOwnFiles(html, files);
+	const head = block
+		? HEAD.replace(
+				MOD_SDK_SCRIPT,
+				() => `${bootScript(block)}${MOD_SDK_SCRIPT}`,
+			)
+		: HEAD;
 	const doctype = LEADING_DOCTYPE.exec(page);
 	if (!doctype)
-		return `<!doctype html><html><head>${HEAD}</head><body>${page}</body></html>`;
+		return `<!doctype html><html><head>${head}</head><body>${page}</body></html>`;
 	const end = doctype[0].length;
-	return `${page.slice(0, end)}${HEAD}${page.slice(end)}`;
+	return `${page.slice(0, end)}${head}${page.slice(end)}`;
 }
 
 /** The hidden frame that runs a mod's logic file (`main`). */

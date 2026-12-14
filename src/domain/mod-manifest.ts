@@ -12,8 +12,20 @@
  *   access to this computer. Desktop only, off until the person allows it.
  */
 
-/** The mod API this app speaks. A mod written for a newer one is refused. */
-export const MOD_API_VERSION = 1;
+import {
+	isSurfaceSlotType,
+	parseSurfaceSlot,
+	SURFACE_LOGIC_SLOT_TYPES,
+	SURFACE_SLOT_TYPES,
+	SURFACE_SLOTS_API,
+	type SurfaceSlot,
+} from "./mod-surface-slots";
+
+/**
+ * The mod API this app speaks. A mod written for a newer one is refused.
+ * 2 added the surfaces in mod-surface-slots.ts; an API 1 mod loads as before.
+ */
+export const MOD_API_VERSION = 2;
 /** The oldest mod API this app still loads. */
 export const MOD_API_OLDEST = 1;
 
@@ -25,6 +37,7 @@ export const MOD_SLOT_TYPES = [
 	"message.action",
 	"status.item",
 	"theme",
+	...SURFACE_SLOT_TYPES,
 ] as const;
 export type ModSlotType = (typeof MOD_SLOT_TYPES)[number];
 
@@ -34,6 +47,7 @@ export const MOD_CAPABILITIES = [
 	"chat.send",
 	"storage",
 	"net",
+	"threads.read",
 ] as const;
 export type ModCapability = (typeof MOD_CAPABILITIES)[number];
 
@@ -51,6 +65,7 @@ export const MOD_CAPABILITY_LABELS: Record<ModCapability, string> = {
 	"chat.send": "Send messages, after you confirm each one",
 	storage: "Keep its own settings",
 	net: "Reach the listed sites, after you allow it once",
+	"threads.read": "See your thread list: titles and status",
 };
 
 /** Slots that show the mod's own page in a frame. */
@@ -88,7 +103,12 @@ export type ThemeSlot = {
 	/** A CSS file of the mod, added to the app's page. */
 	readonly entry: string;
 };
-export type ModSlot = PageSlot | ActionSlot | CommandSlot | ThemeSlot;
+export type ModSlot =
+	| PageSlot
+	| ActionSlot
+	| CommandSlot
+	| ThemeSlot
+	| SurfaceSlot;
 
 type ManifestBase = {
 	readonly id: string;
@@ -150,6 +170,7 @@ function parseSlot(
 	raw: unknown,
 	index: number,
 	problems: string[],
+	api: number,
 ): ModSlot | null {
 	const slot = (raw && typeof raw === "object" ? raw : {}) as Record<
 		string,
@@ -168,6 +189,19 @@ function parseSlot(
 	if (!title)
 		problems.push(`${where}: title is required (40 characters at most)`);
 	if (!id || !title) return null;
+	if (isSurfaceSlotType(type)) {
+		if (api < SURFACE_SLOTS_API) {
+			problems.push(`${where}: ${type} needs "api": ${SURFACE_SLOTS_API}`);
+			return null;
+		}
+		return parseSurfaceSlot(
+			slot,
+			{ type, id, title },
+			where,
+			problems,
+			isModFilePath,
+		);
+	}
 	if (type === "panel.tab" || type === "sidebar.section" || type === "theme") {
 		if (!isModFilePath(slot.entry)) {
 			problems.push(`${where}: entry must be a file inside the mod`);
@@ -278,7 +312,7 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 		problems.push(`a mod has at most ${MAX_SLOTS} slots`);
 	const slots: ModSlot[] = [];
 	rawSlots.slice(0, MAX_SLOTS).forEach((raw, index) => {
-		const slot = parseSlot(raw, index, problems);
+		const slot = parseSlot(raw, index, problems, input.api as number);
 		if (!slot) return;
 		if (slots.some((other) => other.id === slot.id))
 			problems.push(`two slots use the id "${slot.id}"`);
@@ -287,12 +321,19 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 	if (
 		!main &&
 		slots.some((slot) =>
-			(LOGIC_SLOT_TYPES as readonly string[]).includes(slot.type),
+			[...LOGIC_SLOT_TYPES, ...SURFACE_LOGIC_SLOT_TYPES].includes(
+				slot.type as never,
+			),
 		)
 	)
 		problems.push(
 			'actions, commands and status items need a logic file in "main" (for example "main.js")',
 		);
+	if (
+		slots.some((slot) => slot.type === "thread.badge") &&
+		!capabilities.includes("threads.read")
+	)
+		problems.push('thread badges need the "threads.read" capability');
 
 	const events: ModEvent[] = [];
 	for (const event of Array.isArray(input.events) ? input.events : []) {

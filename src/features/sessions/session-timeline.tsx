@@ -124,6 +124,7 @@ import {
 } from "../canvas/canvas-open-context";
 import { HandoffCard } from "../local-import/handoff-card";
 import { ModMessageActions } from "../mods/mod-host";
+import { ModReplySegments } from "../mods/mod-reply-blocks";
 import { ActivityIcon } from "./activity-icon";
 import {
 	AgentMentionContext,
@@ -1956,14 +1957,21 @@ function AgentReply({
 						items={segment.items}
 					/>
 				) : (
-					<ReplyMarkdown
+					<ModReplySegments
 						// biome-ignore lint/suspicious/noArrayIndexKey: a message's segments keep their order
 						key={index}
 						segmentKey={`${id}:${index}`}
 						text={segment.text}
-						streaming={streaming}
-						fileChanges={fileChanges}
-						onOpenFile={onOpenFile}
+						markdown={(part, segmentKey) => (
+							<ReplyMarkdown
+								key={segmentKey}
+								segmentKey={segmentKey}
+								text={part}
+								streaming={streaming}
+								fileChanges={fileChanges}
+								onOpenFile={onOpenFile}
+							/>
+						)}
 					/>
 				),
 			)}

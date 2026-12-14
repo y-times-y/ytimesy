@@ -1,3 +1,5 @@
+import { SURFACE_EXAMPLE_MODS } from "./surface-examples";
+
 /**
  * Example mods shown in Settings, Mods: each is real, small and readable, so
  * a person can add it as is or ask the Customize chat to change it. They use
@@ -284,4 +286,5 @@ export const EXAMPLE_MODS: readonly ExampleMod[] = [
 	tokenUsage,
 	askForTests,
 	githubStatus,
+	...SURFACE_EXAMPLE_MODS,
 ];

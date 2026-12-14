@@ -32,6 +32,7 @@ import {
 	isLocalProvider,
 	isLocalSignInProvider,
 } from "../../../../src/domain/local-route.ts";
+import type { ReplyRenderer } from "../../../../src/domain/mod-reply-blocks.ts";
 import { sessionWatchTargets } from "../../../../src/local-sessions/roots.ts";
 import {
 	claudeCodeBinary,
@@ -489,6 +490,7 @@ export async function startLocalChats(input: {
 	let worker: Worker | null = null;
 	/** The allowed plugins' tools, sent to every runner (a new one gets them at start). */
 	let pluginTools: readonly PluginToolOffer[] = [];
+	let replyRenderers: readonly ReplyRenderer[] = [];
 	/** Why this computer unpaired itself, shown until it is paired again. */
 	let unpairedNote: string | undefined;
 	let runner: {
@@ -748,6 +750,10 @@ export async function startLocalChats(input: {
 		started.postMessage({
 			type: "plugin-tools",
 			tools: pluginTools,
+		} satisfies RunnerWorkerCommand);
+		started.postMessage({
+			type: "reply-renderers",
+			renderers: replyRenderers,
 		} satisfies RunnerWorkerCommand);
 		void refreshRepos();
 		started.on(
@@ -1940,6 +1946,14 @@ export async function startLocalChats(input: {
 			worker?.postMessage({
 				type: "plugin-tools",
 				tools,
+			} satisfies RunnerWorkerCommand);
+		},
+		/** The running mods' reply-block renderers changed: this computer's local-only chats name them from their next turn. */
+		setReplyRenderers: (renderers: readonly ReplyRenderer[]) => {
+			replyRenderers = renderers;
+			worker?.postMessage({
+				type: "reply-renderers",
+				renderers,
 			} satisfies RunnerWorkerCommand);
 		},
 		allowModsFolder: () => {

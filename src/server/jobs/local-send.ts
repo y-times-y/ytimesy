@@ -255,6 +255,7 @@ const STATIC_PORTS: Readonly<Record<string, number>> = {
 	pluginSkillIndex: 5 * 60_000,
 	harnessVariant: 5 * 60_000,
 	isDevEvalUser: 5 * 60_000,
+	replyRenderers: 60_000,
 	projectSecretNames: 60_000,
 	deviceProjectSecrets: 60_000,
 	preparedCheckoutDirectory: 60_000,

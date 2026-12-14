@@ -1,4 +1,9 @@
 import type { WebModManifest } from "./mod-manifest";
+import {
+	checkSurfaceCall,
+	SURFACE_METHODS,
+	type SurfaceCall,
+} from "./mod-surface-calls";
 
 /**
  * The messages between a mod's sandboxed frame and the app (the frame's own
@@ -87,7 +92,8 @@ export type ModCall =
 			readonly method: "status.set";
 			readonly slot: string;
 			readonly text: string;
-	  };
+	  }
+	| SurfaceCall;
 
 export type CheckedCall =
 	| { readonly ok: true; readonly call: ModCall }
@@ -209,7 +215,9 @@ export function checkModCall(
 			};
 		}
 		default:
-			return refused(`${method} is not part of the mod API`);
+			return SURFACE_METHODS.has(method)
+				? checkSurfaceCall(manifest, method, params)
+				: refused(`${method} is not part of the mod API`);
 	}
 }
 

@@ -26,6 +26,14 @@ const SLOT_WORDS: Record<string, string> = {
 	"message.action": "a button on replies",
 	"status.item": "a status item",
 	theme: "a theme",
+	"reply.block": "live blocks in replies",
+	page: "a page in the sidebar",
+	"command.palette": "command palette entries",
+	"thread.badge": "badges on threads",
+	"thread.action": "thread menu entries",
+	"selection.action": "actions on selected text",
+	overlay: "a floating card",
+	"composer.menu": "message box menu entries",
 };
 
 /** The web keeps mods with the account: a change there is saved to it. */

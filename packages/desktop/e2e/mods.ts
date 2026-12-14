@@ -332,3 +332,29 @@ export async function shot(app: Desktop, name: string) {
 	);
 	writeFileSync(`${dir}/${name}.png`, Buffer.from(data, "base64"));
 }
+
+/**
+ * Clicks a point of a mod's frame (x, y in the frame's own CSS pixels), as a
+ * person's mouse does: the frame is sandboxed in its own process, so the test
+ * cannot reach into it; what the click changed is read where the app keeps it.
+ */
+export async function clickInFrame(
+	app: Desktop,
+	selector: string,
+	x: number,
+	y: number,
+) {
+	const box = await app.c.eval<{ x: number; y: number } | null>(
+		`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r ? { x: r.x, y: r.y } : null; })()`,
+		false,
+	);
+	if (!box) throw new Error(`No frame ${selector}`);
+	for (const type of ["mousePressed", "mouseReleased"])
+		await app.c.send("Input.dispatchMouseEvent", {
+			type,
+			x: box.x + x,
+			y: box.y + y,
+			button: "left",
+			clickCount: 1,
+		});
+}

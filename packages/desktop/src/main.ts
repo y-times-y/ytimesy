@@ -4,6 +4,7 @@
  * the user's computer can do, through `window.ytimesyDesktop`: list the
  * coding-agent sessions on this computer and continue one in the cloud.
  */
+
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -38,6 +39,7 @@ import {
 import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts";
 import type { AppUpdateView } from "../../../src/domain/desktop-update.ts";
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
+import type { ReplyRenderer } from "../../../src/domain/mod-reply-blocks.ts";
 import {
 	createReportLimiter,
 	parseRendererReport,
@@ -1575,6 +1577,8 @@ let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 let mods: ModsService | null = null;
 /** The running full-access plugins' tools (given to the local runner once it starts). */
 let pluginTools: readonly PluginToolOffer[] = [];
+/** The running mods' reply-block renderers, kept for a local host started after them. */
+let replyRenderers: readonly ReplyRenderer[] = [];
 /** Turns whose start the plugins heard already. */
 const startedTurns = new Set<string>();
 /** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
@@ -1655,6 +1659,10 @@ void app.whenReady().then(async () => {
 		onPluginTools: (tools) => {
 			pluginTools = tools;
 			local?.setPluginTools(tools);
+		},
+		onReplyRenderers: (renderers) => {
+			replyRenderers = renderers;
+			local?.setReplyRenderers(renderers);
 		},
 	}).catch((error: unknown) => {
 		console.error("[mods] not started:", error);
@@ -1776,6 +1784,7 @@ void app.whenReady().then(async () => {
 				: Promise.reject(new Error("Full-access plugins are off.")),
 	});
 	local.setPluginTools(pluginTools);
+	local.setReplyRenderers(replyRenderers);
 	// The Terminal tab: a real shell per chat, in the chat's worktree on this
 	// computer. Its output goes only to the window that opened it.
 	const shells = createTerminalManager({
