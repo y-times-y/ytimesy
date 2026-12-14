@@ -95,6 +95,8 @@ else if (existsSync(legacyKeyFile)) {
 // The usage windows the web app checks on every send; .env may predate them.
 process.env.YTIMESY_USER_5H_MICRO_USD ??= "100000000";
 process.env.YTIMESY_USER_WEEKLY_MICRO_USD ??= "500000000";
+// "Make the app your own" (src/domain/customization-flag.ts): on in local dev unless .env says otherwise.
+process.env.YTIMESY_CUSTOMIZATION_USERS ??= "*";
 Object.assign(process.env, {
 	APP_URL: origin,
 	BETTER_AUTH_URL: origin,
