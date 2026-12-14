@@ -5,6 +5,7 @@ import type { SuperAgent } from "#/domain/super-agents";
 import type { YSquaredPortDep } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import type { CrewRow } from "#/domain/y-squared-crew";
+import { computerThreadChoices } from "#/domain/y-squared-local";
 import type { ThreadModelChoices } from "#/domain/y-squared-models";
 
 /**
@@ -242,10 +243,9 @@ export function localYSquaredPort(
 			case "logDecisions":
 				return undefined;
 			case "models":
-				// The computer's own models (an older app: none to pick from).
-				return (
-					source.models?.() ?? { enabled: false, failover: false, models: [] }
-				);
+				// The computer's own models, from the one function that lists them
+				// (y-squared-local.ts); a source that cannot read them says so.
+				return source.models?.() ?? computerThreadChoices(null, true);
 			case "setModel":
 				return { found: false, lineWritten: false };
 			case "place":

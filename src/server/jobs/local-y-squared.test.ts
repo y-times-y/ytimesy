@@ -125,10 +125,10 @@ describe("the computer Y2 of a local project", () => {
 		expect(await port("deviceChats", ["user-1", ["t-cart", "x"]])).toEqual([
 			"t-cart",
 		]);
-		expect(await port("models", ["user-1", source.projectId])).toEqual({
-			enabled: false,
-			failover: false,
+		// A source that cannot read the computer's models: none, and why.
+		expect(await port("models", ["user-1", source.projectId])).toMatchObject({
 			models: [],
+			noneReason: expect.stringContaining("not reported"),
 		});
 		const extras = (await port("threadExtras", [
 			"user-1",
