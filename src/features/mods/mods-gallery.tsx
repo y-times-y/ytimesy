@@ -286,11 +286,17 @@ function ExampleCard(props: {
 					src={`/mods/examples/${example.id}-before.png`}
 					alt={`${example.name}, before`}
 					loading="lazy"
+					onError={(event) => {
+						event.currentTarget.hidden = true;
+					}}
 				/>
 				<img
 					src={`/mods/examples/${example.id}-after.png`}
 					alt={`${example.name}, after`}
 					loading="lazy"
+					onError={(event) => {
+						event.currentTarget.hidden = true;
+					}}
 				/>
 			</div>
 			<div className="mods-example-text">
