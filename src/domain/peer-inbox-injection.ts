@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 import { parseSteering } from "./agent-steering";
 import {
+	HELPER_REPORT_ITEM,
 	isInternalChildTaskMessage,
 	isLocalHelperReportMessage,
 	WAKE_OPENING_STEERED,
@@ -136,7 +137,7 @@ export function planPeerInjection(
 			// A helper's report on this computer shows in the lead's transcript where it
 			// arrived, as the report that wakes an idle lead does (local-helpers.ts).
 			else if (isLocalHelperReportMessage(row.message)) {
-				const id = SessionItemId(`helper-report:${row.id}`);
+				const id = SessionItemId(`${HELPER_REPORT_ITEM}${row.id}`);
 				if (!options.delivered(id))
 					users.push({ kind: "userMessage", id, text: row.message });
 			}
