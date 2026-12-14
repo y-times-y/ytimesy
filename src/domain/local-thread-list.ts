@@ -113,3 +113,22 @@ export function localThreadRows(
 			: [],
 	);
 }
+
+/**
+ * Whether the app on the computer lists a chat of its store somewhere: a
+ * project's Super agent; a chat under a folder (its folder's group or its
+ * project); a chat under a project. Not a chat moved to the cloud (the cloud's
+ * list holds it) and not one with neither folder nor project (it has nowhere
+ * to run). The web's list of that computer follows the same rule
+ * (live-reads.ts), so both list the same chats.
+ */
+export function listedOnComputer(entry: {
+	readonly role?: string | undefined;
+	readonly folder?: string | undefined;
+	readonly projectId?: string | undefined;
+	readonly movedToCloud?: boolean | undefined;
+}) {
+	if (entry.role === "y2") return true;
+	if (entry.movedToCloud) return false;
+	return Boolean(entry.folder || entry.projectId);
+}

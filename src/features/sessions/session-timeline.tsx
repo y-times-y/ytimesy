@@ -47,6 +47,7 @@ import {
 	type AgentTaskActivity,
 	childTaskAnchorId,
 	childTaskPublicItems,
+	isInternalChildTaskMessage,
 	startsTurn,
 	turnStartTiming,
 	withoutWakeTurnStarts,
@@ -696,8 +697,12 @@ function timelineRows(
 	) => presented,
 ) {
 	// Waiting messages are not part of the turn yet; they sit below its activity.
-	const queued = allItems.filter(isQueuedUserMessage);
-	const items = queued.length
+	// ytimesy's own note waiting behind a turn (a Super agent's wake) is never
+	// shown as a message the person sent, whichever read brought it.
+	const queued = allItems
+		.filter(isQueuedUserMessage)
+		.filter((item) => !isInternalChildTaskMessage(item.text ?? ""));
+	const items = allItems.some(isQueuedUserMessage)
 		? allItems.filter((item) => !isQueuedUserMessage(item))
 		: allItems;
 	// Wake-up turn starts stay in for grouping: they end the turn before them.

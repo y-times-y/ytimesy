@@ -37,7 +37,19 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
-import { TRANSCRIPT_USER_MESSAGES } from "./web";
+import {
+	modelDrift,
+	notePlaceMismatch,
+	PLACE_STATE,
+	type PlaceState,
+	PROBLEM_TOAST,
+	placeAgrees,
+	SIDEBAR_ROW,
+	type SidebarRow,
+	settledModel,
+	TOAST_RECORDER,
+	TRANSCRIPT_USER_MESSAGES,
+} from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -230,6 +242,8 @@ export async function pairBaseProfile(
 export type ModelRequest = {
 	/** The model the app asked for (the route's model id). */
 	model: string | null;
+	/** The reasoning the request asks for (its effort or thinking field, as JSON), or null. */
+	effort: string | null;
 	lastUser: string;
 	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
@@ -251,6 +265,12 @@ export class ScriptedModel {
 	/** Every message the journey typed (the reply to one is "Echo: <message>"). */
 	readonly sent = new Set<string>();
 	script?: (request: ModelRequest & { toolsSince: number }) => Decision;
+	/**
+	 * A computer Super agent's wakes (they quote the threads they are about, so
+	 * a journey's `script` for a thread's words would answer them too). Without
+	 * one, a wake is answered as a quiet Super agent answers: nothing to report.
+	 */
+	wakeScript?: (request: ModelRequest & { toolsSince: number }) => Decision;
 	private holds = new Map<
 		string,
 		{ release: () => void; promise: Promise<void> }
@@ -262,29 +282,36 @@ export class ScriptedModel {
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;
+				let effort: string | null = null;
 				let tools: string[] = [];
 				let system = "";
 				try {
-					const parsed = JSON.parse(body) as {
-						model?: string;
-						tools?: { name?: string }[];
-						system?: string | { text?: string }[];
-						instructions?: string;
-					};
-					model = parsed.model ?? null;
-					tools = (parsed.tools ?? []).map((tool) => tool.name ?? "");
+					const parsed = JSON.parse(body) as Record<string, unknown>;
+					model = (parsed.model as string | undefined) ?? null;
+					// How hard the model is asked to think, in whichever field the request carries it.
+					const asked =
+						parsed.output_config ?? parsed.thinking ?? parsed.reasoning;
+					effort = asked === undefined ? null : JSON.stringify(asked);
+					tools = ((parsed.tools as { name?: string }[] | undefined) ?? []).map(
+						(tool) => tool.name ?? "",
+					);
+					const said = parsed.system as
+						| string
+						| { text?: string }[]
+						| undefined;
 					system =
-						typeof parsed.system === "string"
-							? parsed.system
-							: Array.isArray(parsed.system)
-								? parsed.system.map((part) => part.text ?? "").join("\n")
-								: (parsed.instructions ?? "");
+						typeof said === "string"
+							? said
+							: Array.isArray(said)
+								? said.map((part) => part.text ?? "").join("\n")
+								: ((parsed.instructions as string | undefined) ?? "");
 				} catch {
 					// not JSON
 				}
 				const facts = requestFacts(body);
 				const request: ModelRequest = {
 					model,
+					effort,
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: facts.lastToolResult,
@@ -300,6 +327,11 @@ export class ScriptedModel {
 						.filter((message) => info.text.includes(message))
 						.sort((a, b) => b.length - a.length)[0] ?? info.text.slice(-80);
 				const echo = `Echo: ${said}`;
+				// A Super agent's wake quotes the thread it is about: a hold is for that
+				// thread's own turn, never the wake's.
+				const wake = info.text.includes("ytimesy-child-event:y2:");
+				if (wake)
+					return this.wakeScript?.(request) ?? { text: "NOTHING_TO_REPORT" };
 				for (const [needle, hold] of this.holds)
 					if (info.text.includes(needle) && !info.sawToolResult)
 						return { text: echo, until: hold.promise };
@@ -326,8 +358,11 @@ export class ScriptedModel {
 	}
 	/** The requests that carried this message (a turn's own request, not a title or other side call). */
 	requestsFor(message: string) {
-		return this.requests.filter((request) =>
-			request.lastUser.includes(message),
+		return this.requests.filter(
+			(request) =>
+				request.lastUser.includes(message) &&
+				// A Super agent's wake quotes the thread's message: it is not that turn's request.
+				!request.lastUser.includes("ytimesy-child-event:y2:"),
 		);
 	}
 	async stop() {
@@ -351,6 +386,8 @@ export type DesktopOptions = {
 	 * is answered by a development hook read when the app starts).
 	 */
 	repos?: string[];
+	/** Toasts this journey expects (a refusal it provokes): not counted as something gone wrong. */
+	expectedToasts?: readonly RegExp[];
 	/**
 	 * A stand-in for the person's Claude Code CLI (YTIMESY_CLAUDE_BIN): the
 	 * picker then offers Claude Code, and its turns ask the journey's scripted
@@ -453,6 +490,7 @@ export class Desktop {
 	private claudeBin = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
+	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
 	/**
 	 * Errors thrown while the page was still loading (before `ready()`): main
@@ -462,6 +500,11 @@ export class Desktop {
 	 */
 	readonly loadErrors: string[] = [];
 	private loading = true;
+	/** Toasts of the pages before the last reload or restart. */
+	private readonly earlierToasts: { type: string; text: string }[] = [];
+	/** Each chat's composer model at every open (the invariant: one model per chat). */
+	readonly models = new Map<string, string[]>();
+	readonly placeMismatches: string[] = [];
 
 	private constructor(
 		readonly context: E2eContext,
@@ -546,6 +589,7 @@ export class Desktop {
 					: {}),
 			},
 		});
+		this.loading = true;
 		this.cdp = await attach(this.context, this.app);
 		this.cdp.on("Runtime.exceptionThrown", (p) => {
 			const error = String(
@@ -557,7 +601,69 @@ export class Desktop {
 				this.loadErrors.push(error);
 			else this.pageErrors.push(error);
 		});
+		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
+		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: TOAST_RECORDER,
+		});
+		await this.cdp.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
+		this.loaded();
+	}
+
+	private loaded() {
+		this.loading = false;
+		if (this.loadErrors.length)
+			console.log(
+				`[e2e] ${this.name}: ${this.loadErrors.length} error(s) during page load set aside (hydration #418 is known on main): ${this.loadErrors.at(-1)}`,
+			);
+	}
+
+	/** Every toast the app's page showed so far (kept across reloads and restarts). */
+	async toasts() {
+		const now = this.cdp
+			? ((await this.c
+					.eval<{ type: string; text: string }[] | null>(
+						"window.__e2eToasts ?? []",
+						false,
+					)
+					.catch(() => [])) ?? [])
+			: [];
+		return [...this.earlierToasts, ...now];
+	}
+	private async keepToasts() {
+		const now = await this.toasts();
+		this.earlierToasts.splice(0, this.earlierToasts.length, ...now);
+	}
+
+	/**
+	 * The invariants every journey ends on (after its own checks): (b) each
+	 * chat's composer showed one model on every open, (c) no error toast, and
+	 * (d) no uncaught page error after load. (a), a chat's row mark against its
+	 * place toggle, is read at each open and fails here too.
+	 */
+	async checkInvariants() {
+		const expected = this.options.expectedToasts ?? [];
+		const toasts = (await this.toasts())
+			.filter(
+				(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
+			)
+			.map((toast) => toast.text)
+			.filter((text) => !expected.some((pattern) => pattern.test(text)));
+		const problems = {
+			toasts,
+			pageErrors: [...this.pageErrors],
+			models: modelDrift(this.models),
+			places: [...this.placeMismatches],
+		};
+		if (
+			problems.toasts.length ||
+			problems.pageErrors.length ||
+			problems.models.length ||
+			problems.places.length
+		)
+			throw new Error(
+				`Something went wrong in the app (shared invariants): ${JSON.stringify(problems)}`,
+			);
 	}
 
 	/** The page is loaded, its composer shows and the chat store is open. */
@@ -654,6 +760,19 @@ export class Desktop {
 		return null;
 	}
 
+	/** A thread row of the sidebar as a person sees it (the same read as the browser's, web.ts). */
+	async row(chatId: string, timeoutMs = 20_000) {
+		await this.openSidebar();
+		const end = Date.now() + timeoutMs;
+		for (;;) {
+			const row = await this.c
+				.eval<SidebarRow | null>(SIDEBAR_ROW(chatId), false)
+				.catch(() => null);
+			if (row || Date.now() > end) return row;
+			await delay(300);
+		}
+	}
+
 	/** The id of the thread the sidebar lists with this title. */
 	async threadByTitle(title: string) {
 		await this.openSidebar();
@@ -692,6 +811,29 @@ export class Desktop {
 		await waitFor(this.c, COMPOSER, 20_000);
 		// The chat's view lands and its effects settle.
 		await delay(2000);
+		await this.noteChat(chatId);
+	}
+
+	/** What the shared invariants need of an opened chat: its composer model and where it runs, both ways. */
+	private async noteChat(chatId: string) {
+		const model = await settledModel(() => this.composerModel());
+		if (model)
+			this.models.set(chatId, [...(this.models.get(chatId) ?? []), model]);
+		const place = await this.placeOf(chatId);
+		if (!placeAgrees(place))
+			this.placeMismatches.push(notePlaceMismatch("app", chatId, place));
+	}
+
+	/** The open chat's row mark and place toggle, once they agree (about 5 s); the last read either way. */
+	async placeOf(chatId: string, ms = 5000): Promise<PlaceState> {
+		const end = Date.now() + ms;
+		for (;;) {
+			const place = await this.c
+				.eval<PlaceState>(PLACE_STATE(chatId), false)
+				.catch(() => ({ mark: null, toggle: null }));
+			if (placeAgrees(place) || Date.now() > end) return place;
+			await delay(300);
+		}
 	}
 
 	/** Opens the Super agent of a project from its sidebar row. */
@@ -699,13 +841,20 @@ export class Desktop {
 		await this.openSidebar();
 		const row = `document.querySelector('.sidebar-y2-row[data-project-id="${projectId}"] button.sidebar-chat')`;
 		await must(this.c, row, "the Super agent row", 20_000);
-		await this.c.eval(`(${row}).click()`, false);
-		await must(
-			this.c,
-			`location.pathname.includes('/thread/')`,
-			"the Super agent to open",
-			20_000,
-		);
+		// Its own chat, not any chat: a thread open before has '/thread/' too.
+		const y2 = (await this.projects()).find(
+			(project) => project.id === projectId,
+		)?.y2ChatId;
+		const opened = y2
+			? `location.pathname.endsWith(${JSON.stringify(y2)})`
+			: `location.pathname.includes('/thread/')`;
+		// One click, as a person expects: a row that needs a second click is a bug.
+		const before = await this.superAgentRows();
+		await this.c.eval(`(${row})?.click()`, false);
+		if (!(await waitFor(this.c, opened, 10_000)))
+			throw new Error(
+				`One click on the Super agent row did not open it (from ${await this.path()}; rows before the click: ${JSON.stringify(before)}; Super agent ${y2 ?? "unknown"})`,
+			);
 		await waitFor(this.c, COMPOSER, 20_000);
 		await delay(1500);
 		return this.path();
@@ -1062,6 +1211,9 @@ export class Desktop {
 					false,
 				)}`,
 			);
+		// The person changed this chat's model: its earlier opens no longer count.
+		const open = (await this.path()).split("/thread/")[1];
+		if (open) this.models.delete(open);
 		await delay(300);
 		await pressEscape(this.c);
 		await delay(400);
@@ -1418,18 +1570,44 @@ export class Desktop {
 	// ---- reload, restart, close ----
 
 	async reload() {
+		await this.keepToasts();
 		this.loading = true;
 		await this.c.send("Page.reload");
 		await delay(1500);
 		await this.ready();
+		this.loaded();
+	}
+
+	/** Quits the app, runs `change` on its profile (the chat store, say), and starts it again. */
+	async whileClosed(change: () => void | Promise<void>) {
+		await this.keepToasts();
+		this.cdp?.close();
+		this.cdp = undefined;
+		await this.app?.quit();
+		await change();
+		await this.launch();
 	}
 
 	/** Quits the app normally and starts it again on the same profile. */
 	async restart() {
+		await this.keepToasts();
 		this.cdp?.close();
 		this.cdp = undefined;
 		await this.app?.quit();
 		await this.launch();
+	}
+
+	/** A picture of the app's window into `dir` (E2E_SHOTS: side-by-side pictures of a journey). */
+	async shot(label: string, dir = process.env.E2E_SHOTS) {
+		if (!dir || !this.cdp) return null;
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, `${label.replace(/[^\w.-]+/g, "_")}.png`);
+		const { data } = await this.c.send<{ data: string }>(
+			"Page.captureScreenshot",
+			{ format: "png" },
+		);
+		writeFileSync(file, Buffer.from(data, "base64"));
+		return file;
 	}
 
 	/** A screenshot and the page's text for a failed journey (E2E_ARTIFACTS, uploaded by CI). */
@@ -1493,6 +1671,7 @@ export async function journey(
 	const app = await Desktop.open(context, name, options);
 	try {
 		await body(app);
+		await app.checkInvariants();
 	} catch (error) {
 		await app.keepEvidence("failed");
 		throw error;

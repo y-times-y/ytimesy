@@ -105,7 +105,7 @@ import {
 	accountDisplayName,
 	accountInitials,
 } from "#/domain/workspace-settings";
-import { SUPER_AGENT_NAME } from "#/domain/y-squared";
+import { SUPER_AGENT_NAME, superAgentChatId } from "#/domain/y-squared";
 import {
 	dropFirstPaintStyles,
 	FIRST_PAINT_ROWS_SCRIPT,
@@ -175,6 +175,8 @@ interface ProjectSidebarProps {
 	) => void;
 	onNewChat: (projectId?: string) => void;
 	onDeleteChat?: (id: string) => void;
+	/** Whether a listed chat can be archived here (a browser cannot archive a chat on a computer). */
+	canArchiveChat?: (chatId: string) => boolean;
 	onDeleteProject?: (id: string) => void;
 	onOpenSettings?: () => void;
 	/** Every project's chats, for the Recent list and ordering projects by activity. */
@@ -245,6 +247,7 @@ export function ProjectSidebar({
 	onOpenChatPullRequest,
 	onNewChat,
 	onDeleteChat,
+	canArchiveChat,
 	onDeleteProject,
 	onOpenSettings,
 	projectChats = NO_PROJECT_CHATS,
@@ -672,6 +675,12 @@ export function ProjectSidebar({
 	function y2PendingRow(project: Project) {
 		const name = projectDisplayName(project);
 		const hasThreads = allThreads.some((row) => row.project.id === project.id);
+		// The cloud's Super agent, else the computer's: a computer's project has
+		// only the latter, and the row opened nothing on a click from the
+		// project's own thread (it waited for a cloud id that never comes).
+		const superAgentId = superAgentChatId(project);
+		// A computer's Super agent is listed once it has run; until then it is ready, not loading.
+		const unrunOnComputer = !project.ySquaredId && Boolean(superAgentId);
 		return (
 			<li
 				key={`pending-${project.id}`}
@@ -697,7 +706,7 @@ export function ProjectSidebar({
 							: undefined
 					}
 					onClick={() => {
-						const id = project.ySquaredId;
+						const id = superAgentId;
 						if (!id) {
 							if (project.id !== selectedProjectId) onSelectProject(project.id);
 							return;
@@ -713,11 +722,15 @@ export function ProjectSidebar({
 					<span className="sidebar-chat-body">
 						<span className="sidebar-chat-title">{name}</span>
 						<span className="sidebar-chat-meta">
-							{hasThreads
-								? "Loading…"
-								: project.ySquaredId
-									? "No threads yet"
-									: "Getting ready"}
+							{unrunOnComputer
+								? hasThreads
+									? "Ready"
+									: "No threads yet"
+								: hasThreads
+									? "Loading…"
+									: project.ySquaredId
+										? "No threads yet"
+										: "Getting ready"}
 						</span>
 					</span>
 				</button>
@@ -1487,7 +1500,7 @@ export function ProjectSidebar({
 								<Archive size={14} strokeWidth={1.5} />
 							</button>
 						) : null
-					) : onDeleteChat ? (
+					) : onDeleteChat && (canArchiveChat?.(chat.id) ?? true) ? (
 						<button
 							type="button"
 							className="sidebar-chat-archive"

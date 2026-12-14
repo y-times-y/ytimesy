@@ -253,6 +253,41 @@ export type CrewWakeEvent = {
 	readonly detail: string | null;
 };
 
+/**
+ * What a settled thread's wake line says after its title: what it waits on or
+ * its pull request, its question, its canvases, why it failed, and what it
+ * said. One function for the cloud's crew and a computer's own wakes, so the
+ * Super agent reads the same line wherever the thread ran.
+ */
+export function crewSettledDetail(
+	note: Pick<
+		CrewNote,
+		"state" | "waitingOn" | "prUrl" | "ask" | "canvas" | "failure" | "result"
+	>,
+): string | null {
+	return (
+		[
+			note.state === "waiting"
+				? note.waitingOn
+				: note.prUrl
+					? `pull request ${note.prUrl}`
+					: null,
+			// What it asks: the question and options, or the secrets' names.
+			note.ask,
+			// One line from titles and revisions the thread already held.
+			note.canvas,
+			// What the thread said (its result) or why it failed: Y² answers
+			// from the line, so it needs fewer `thread` calls.
+			note.state === "failed" && note.failure
+				? `failure: ${note.failure}`
+				: null,
+			note.result ? `said: "${note.result}"` : null,
+		]
+			.filter(Boolean)
+			.join("; ") || null
+	);
+}
+
 /** Marks a person's own message as already in its thread (see PERSON_MESSAGE_RULE). */
 export const ALREADY_DELIVERED =
 	"Already delivered to the thread by the person; do not re-send.";
