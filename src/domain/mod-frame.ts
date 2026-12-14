@@ -42,7 +42,11 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		post({ id, method, params: params || {} });
 	});
 	const crash = (error) => post({ type: "crash", message: String((error && error.message) || error || "error").slice(0, 300) });
-	addEventListener("error", (event) => crash(event.error || event.message));
+	// The browser's "ResizeObserver loop" notice is not the mod's error: a page that sizes itself raises it.
+	addEventListener("error", (event) => {
+		if (/ResizeObserver loop/.test(String(event.message || ""))) return;
+		crash(event.error || event.message);
+	});
 	addEventListener("unhandledrejection", (event) => crash(event.reason));
 	addEventListener("message", (event) => {
 		if (event.source !== parent) return;
