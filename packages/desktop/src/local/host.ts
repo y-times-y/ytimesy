@@ -678,6 +678,11 @@ export async function startLocalChats(input: {
 	let repos: Record<string, string> = {};
 	/** Routes that finished a turn well here, and when (route-state-check.ts). */
 	const ranRoutes = new Map<string, number>();
+	/** A provider the person took off: the routes it ran are no longer expected to run. */
+	const forgetRoutes = (provider: string) => {
+		for (const route of [...ranRoutes.keys()])
+			if (route.startsWith(`local/${provider}/`)) ranRoutes.delete(route);
+	};
 	/** Plans that hit their usage limit in a turn here, and when each resets. */
 	const planLimits = new Map<"claude-code" | "codex", number>();
 	let mismatchToldAt = 0;
@@ -1600,6 +1605,8 @@ export async function startLocalChats(input: {
 		if (isLocalSignInProvider(provider) || isLocalCliProvider(provider))
 			throw new Error("Sign in to that plan from Settings › This computer.");
 		await store.setKey(provider, typeof key === "string" ? key : null);
+		// The person took the key off: its routes are gone on purpose, not a disagreement.
+		if (typeof key !== "string") forgetRoutes(provider);
 		updateRunner();
 		return state();
 	});
@@ -1956,6 +1963,7 @@ export async function startLocalChats(input: {
 		clearTimeout(codexPolling);
 		codexSignIn = undefined;
 		await store.setKey("codex", null);
+		forgetRoutes("codex");
 		updateRunner();
 		return codexState();
 	});
