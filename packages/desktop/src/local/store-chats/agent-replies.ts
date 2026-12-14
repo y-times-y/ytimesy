@@ -125,7 +125,7 @@ export function localAgentMessenger(
 			return `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other agents an hour. Tell the person instead.`;
 		const modelId = keptRoute(store, message.toId) ?? input.ownModel(fromId);
 		if (!modelId)
-			return "Not sent: that Super agent has no model to run on yet.";
+			return "Not sent: that Super agent has never run here, and your own model is not one of this computer's to start it on. Ask the person to open it and send it a first message.";
 		const outcome = await input.submit({
 			chatId: message.toId,
 			text: message.text,

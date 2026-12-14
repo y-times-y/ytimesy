@@ -68,7 +68,9 @@ function saveStorage(folder: string, values: Record<string, string>) {
 	try {
 		window.localStorage.setItem(STORAGE_PREFIX + folder, text);
 	} catch {
-		throw new Error("Storage is not available here.");
+		throw new Error(
+			"This mod's storage could not be saved: the browser refused local storage (a private window, or site data turned off).",
+		);
 	}
 }
 function allowedHosts(): Record<string, string[]> {
