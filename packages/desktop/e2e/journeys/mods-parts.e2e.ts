@@ -258,29 +258,29 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 			expect(await builtinShown(app, "code-block:csv")).toBe(true);
 			await shot(app, "parts-07-code-block");
 
-			// The file: its name in the reply opens it; the mod shows it as a table.
+			// The file's name in the reply opens its change in Changes: a mod draws the diff.
 			await app.c.eval(
-				`[...document.querySelectorAll('[data-slot=message] button, [data-slot=message] a')].find(e => e.textContent.trim() === 'sales.csv')?.click()`,
+				`[...document.querySelectorAll('[data-slot=message] button, [data-slot=message] a')].find(e => e.textContent.includes('sales.csv'))?.click()`,
 				false,
+			);
+			await partReady(app, "diff");
+			await shot(app, "parts-08-diff");
+
+			// In Files, the mod shows the file as a table.
+			await app.c.eval(
+				`[...document.querySelectorAll('#workspace-inspector [data-slot=right-panel-tab] button, #workspace-inspector .inspector-view-menu [role=menuitem]')].find(e => e.textContent.trim() === 'Files')?.click()`,
+				false,
+			);
+			await waitUntil(
+				() =>
+					app.c.eval<boolean>(
+						`(() => { const f = [...document.querySelectorAll('.file-tree-file')].find(e => e.textContent.includes('sales.csv')); f?.click(); return Boolean(f); })()`,
+						false,
+					),
+				"sales.csv in Files",
 			);
 			await partReady(app, "file-viewer:csv");
-			await shot(app, "parts-08-file-viewer");
-
-			// The diff: Changes, its file open.
-			await app.c.eval(
-				`(() => { const b = [...document.querySelectorAll('#workspace-inspector button')].find(e => /^(Changes|Diff)/.test(e.textContent.trim())); b?.click(); })()`,
-				false,
-			);
-			const opened = await app.c
-				.eval<boolean>(
-					`(() => { const d = [...document.querySelectorAll('details.diff-file')].find(e => e.textContent.includes('sales.csv')); if (!d) return false; d.open = true; return true; })()`,
-					false,
-				)
-				.catch(() => false);
-			if (opened) {
-				await partReady(app, "diff");
-				await shot(app, "parts-09-diff");
-			}
+			await shot(app, "parts-09-file-viewer");
 
 			// On the web: the same parts, from the account.
 			await delay(1500);
