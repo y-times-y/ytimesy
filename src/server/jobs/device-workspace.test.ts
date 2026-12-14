@@ -73,6 +73,15 @@ it("commits on a computer whose git has no name or email", async () => {
 	expect(git("show", "--name-only", "--format=")).toBe("hello.txt");
 });
 
+it("names the branch in its notice, not the worktree's folder (a long temporary path read as noise)", async () => {
+	const { cwd, env } = computer("");
+	const result = await localTurnCommit(env)({ cwd } as never, "Add hello.txt");
+	expect(result?.notice).toBe(
+		"Committed on main on this computer; not pushed.",
+	);
+	expect(result?.notice).not.toContain(cwd);
+});
+
 it("reports what the turn changed: adds, edits, deletes, renames, binary", async () => {
 	const { cwd, env, git } = computer("");
 	fs.writeFileSync(path.join(cwd, "old.txt"), "one\ntwo\nthree\nfour\n");
