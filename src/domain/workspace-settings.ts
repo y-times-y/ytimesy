@@ -36,7 +36,12 @@ export function accountUsesCloud(input: {
 }
 
 export function settingsNavItems(
-	options: { readonly usesCloud?: boolean; readonly desktop?: boolean } = {},
+	options: {
+		readonly usesCloud?: boolean;
+		readonly desktop?: boolean;
+		/** The customization flag (customization-flag.ts): Mods only when on. */
+		readonly customization?: boolean;
+	} = {},
 ): readonly {
 	readonly id: SettingsSection;
 	readonly label: string;
@@ -66,6 +71,7 @@ export function settingsNavItems(
 		.filter(
 			(item) =>
 				!(options.usesCloud === false && item.id === "referral") &&
+				!(options.customization !== true && item.id === "mods") &&
 				!(
 					options.desktop &&
 					options.usesCloud === false &&
