@@ -107,13 +107,14 @@ export type PageProblems = {
 /** The picker's label before the chat's model is read: no model yet, never one the chat had. */
 const NO_MODEL_YET = "Select model";
 
-/** A chat's composer model, once it shows the same model twice in a row (or "" after `ms`). */
+/** A chat's composer model, once it shows the same text twice in a row ("" for none, or after `ms`). */
 export async function settledModel(read: () => Promise<string>, ms = 10_000) {
 	const end = Date.now() + ms;
 	let last = "";
 	while (Date.now() < end) {
 		const now = (await read().catch(() => "")).trim();
-		if (now && now !== NO_MODEL_YET && now === last) return now;
+		// "Select model" held steady: the chat names no model (yet), so nothing to compare.
+		if (now && now === last) return now === NO_MODEL_YET ? "" : now;
 		last = now;
 		await delay(400);
 	}
