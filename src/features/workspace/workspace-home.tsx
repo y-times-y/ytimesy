@@ -301,6 +301,7 @@ import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
+import { useCustomizationBridge } from "../mods/customization-flag";
 import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
@@ -3783,13 +3784,15 @@ export function WorkspaceHome({
 	});
 	const listedProjects = useRef(projects.data);
 	listedProjects.current = projects.data;
+	// The desktop's mods service, only with the customization flag (customization-flag.tsx).
+	const customizationBridge = useCustomizationBridge();
 	/**
 	 * Settings, Mods: "Describe what you want to change". A new local chat in
 	 * the app's mods folder (worked in place, so every save shows live) that
 	 * sends the request by itself and opens, so the person watches it.
 	 */
 	async function startCustomizeChat(text: string) {
-		const mods = desktopBridge()?.mods;
+		const mods = customizationBridge;
 		if (!mods) return;
 		const { folder } = await mods.prepareCustomize();
 		const project = await projectForFolder(folder);
@@ -5341,7 +5344,7 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
-									{...(desktopBridge()?.mods
+									{...(customizationBridge
 										? { onCustomize: startCustomizeChat }
 										: {})}
 									onSessionReady={(opened) => {
