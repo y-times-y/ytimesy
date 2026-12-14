@@ -37,7 +37,7 @@ import {
 	workspaceFileReference,
 } from "#/domain/workspace-file-mention";
 import { ArtifactBlock } from "../artifacts/artifact-block";
-import { useCustomizationOnPage } from "../mods/customization-on";
+import { useCustomizationOn } from "../mods/customization-flag";
 import { AgentChip, AgentMentionContext } from "./agent-chip";
 import {
 	EventLine,
@@ -306,7 +306,7 @@ export function AgentMarkdown({
 	const mentions = useContext(AgentMentionContext);
 	const agents = mentions?.agents;
 	const onOpenAgent = mentions?.onOpen;
-	const customization = useCustomizationOnPage();
+	const customization = useCustomizationOn();
 	const agentNames = useMemo(
 		() => new Set(agents?.map((agent) => agent.name) ?? []),
 		[agents],

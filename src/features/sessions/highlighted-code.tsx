@@ -1,7 +1,7 @@
 import type { HighlightResult } from "@streamdown/code";
 import { useEffect, useState } from "react";
 import type { SourceLanguage } from "#/domain/source-language";
-import { useCustomizationOnPage } from "../mods/customization-on";
+import { useCustomizationOn } from "../mods/customization-flag";
 import { codeColor } from "./code-theme-vars";
 import { highlightCode } from "./highlight-off-thread";
 
@@ -53,7 +53,7 @@ export function HighlightedTokens({
 	text: string;
 	tokens?: HighlightResult["tokens"][number];
 }) {
-	const themed = useCustomizationOnPage();
+	const themed = useCustomizationOn();
 	return tokens
 		? tokens.map((token) => (
 				<span

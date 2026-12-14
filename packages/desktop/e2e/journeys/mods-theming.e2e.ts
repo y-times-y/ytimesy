@@ -79,18 +79,13 @@ const color = (app: Desktop, selector: string, property: string) =>
 test("a light theme: the whole app turns light from two colours, mod pages follow it, a faint theme gets a contrast warning, the web matches, safe mode takes it away, and nothing goes wrong", () =>
 	journey(context, "mods-theming", async (app) => {
 		const problems = await watchProblems(app);
-		// Customization ships behind the server's flag; until the stack turns it on there is nothing to see.
-		if (
-			(await app.c.eval<string | undefined>(
+		// The journeys' person has customization on (the stack's flag): the page says so.
+		expect(
+			await app.c.eval<string | undefined>(
 				"document.documentElement.dataset.customization",
 				false,
-			)) !== "on"
-		) {
-			console.warn(
-				"[mods-theming] customization is off in this stack: skipped",
-			);
-			return;
-		}
+			),
+		).toBe("on");
 		const builtIn = await color(app, "html", "background-color");
 		await shot(app, "theme-01-before");
 

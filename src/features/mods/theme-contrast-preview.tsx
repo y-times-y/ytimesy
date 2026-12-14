@@ -5,7 +5,7 @@ import {
 	type ThemeColors,
 	themeContrastReport,
 } from "#/domain/theme-contrast";
-import { useCustomizationOnPage } from "./customization-on";
+import { useCustomizationOn } from "./customization-flag";
 import { safeModeOf, useCustomizations } from "./customizations-store";
 import { onThemeChanged } from "./frame-theme";
 import { useAllMods } from "./mod-host";
@@ -37,7 +37,7 @@ function swatch(colors: ThemeColors, id: string) {
  * Shown while a theme mod runs.
  */
 export function ThemeContrastPreview() {
-	const on = useCustomizationOnPage();
+	const on = useCustomizationOn();
 	const current = useCustomizations();
 	const mods = useAllMods();
 	const off =
