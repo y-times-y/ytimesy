@@ -51,9 +51,15 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  e2e:
+  # The journeys no longer fit one 15-minute job: three shards run side by side,
+  # and the job named e2e (the one people and scripts read) passes only when all do.
+  journeys:
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -90,10 +96,17 @@ jobs:
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
-        run: pnpm e2e:desktop
+        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-failures
+          name: e2e-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
+  e2e:
+    needs: journeys
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: All journey shards passed
+        run: test "${{ needs.journeys.result }}" = "success"
