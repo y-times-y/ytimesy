@@ -64,6 +64,8 @@ export type E2eContext = {
 	origin: string;
 	/** The signed-in person: a repository project and two threads in the cloud. */
 	cookie: string;
+	/** A second signed-in person, with nothing, for whom "make the app your own" is off. */
+	cookie2: string;
 	databaseUrl: string;
 	/** The paired profile of the app; every journey starts from a copy. */
 	baseProfile: string;
