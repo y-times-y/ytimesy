@@ -76,6 +76,8 @@ export type E2eContext = {
 	origin: string;
 	/** The signed-in person: a repository project and two threads in the cloud. */
 	cookie: string;
+	/** A second signed-in person, with nothing, for whom "make the app your own" is off. */
+	cookie2: string;
 	databaseUrl: string;
 	/** The paired profile of the app; every journey starts from a copy. */
 	baseProfile: string;
@@ -382,6 +384,8 @@ export type DesktopOptions = {
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
 export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+/** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
+export const CLAUDE_SLOW_START = "[start slowly]";
 
 /** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
 function fakeClaudeCli(modelUrl: string) {
@@ -410,6 +414,7 @@ process.stdin.on('end', async () => {
     out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
     out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
   };
+  if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   answer(await ask(prompt));
   // As the real CLI does with a task it left running in the background: the
@@ -1145,7 +1150,7 @@ export class Desktop {
 		await delay(300);
 		return labels;
 	}
-	private async openModelPicker(source = "anthropic") {
+	private async openModelPicker(source = "anthropic", timeoutMs = 15_000) {
 		await must(
 			this.c,
 			`document.querySelector('#session-harness-select')`,
@@ -1160,19 +1165,38 @@ export class Desktop {
 			this.c,
 			`${sourceModels(source)}.length`,
 			`the ${source} models in the picker`,
-			// A slow runner lists the key's models after its first capability read.
-			60_000,
+			timeoutMs,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
 	async pickModel(index: number, source = "anthropic") {
-		await this.openModelPicker(source);
-		const label = await this.c.eval<string>(
-			`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
-			false,
-		);
+		// A new project's first moments (its Super agent starting, the computer's
+		// models read again) re-render the composer, and an open picker can close
+		// or empty under the click: it is opened again, three times at most.
+		let label = "";
+		for (let attempt = 0; attempt < 3 && !label; attempt++) {
+			if (attempt > 0) {
+				await pressEscape(this.c);
+				await delay(1000);
+			}
+			try {
+				await this.openModelPicker(source, attempt < 2 ? 8_000 : 15_000);
+			} catch (error) {
+				if (attempt === 2) throw error;
+				continue;
+			}
+			label = await this.c.eval<string>(
+				`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+				false,
+			);
+		}
 		if (!label)
-			throw new Error(`The model picker has no model ${index} for the key`);
+			throw new Error(
+				`The model picker has no model ${index} for the key: ${await this.c.eval<string>(
+					`[...document.querySelectorAll('[data-local-source]')].map(e => e.getAttribute('data-local-source') + ':' + e.querySelectorAll('[data-model-option]').length).join(', ') || 'no sources shown'`,
+					false,
+				)}`,
+			);
 		// The person changed this chat's model: its earlier opens no longer count.
 		const open = (await this.path()).split("/thread/")[1];
 		if (open) this.models.delete(open);
@@ -1398,6 +1422,58 @@ export class Desktop {
 		);
 		return async () => {
 			await this.c.eval(`window[${JSON.stringify(key)}]?.()`, false);
+		};
+	}
+
+	/**
+	 * Delays every request of the page that carries `text` in its address or
+	 * body (a server function's arguments travel in its address), as a slow
+	 * server would; all others go through. Returns how many were delayed so
+	 * far and the release, which lets them go on to the server.
+	 */
+	async delayRequestsWith(text: string) {
+		const held: string[] = [];
+		let holding = true;
+		this.c.on(
+			"Fetch.requestPaused",
+			(paused: {
+				requestId: string;
+				request: { url: string; postData?: string };
+			}) => {
+				let url = paused.request.url;
+				try {
+					url = decodeURIComponent(url);
+				} catch {
+					// the address as it is
+				}
+				if (
+					holding &&
+					`${url} ${paused.request.postData ?? ""}`.includes(text)
+				) {
+					held.push(paused.requestId);
+					return;
+				}
+				void this.c
+					.send("Fetch.continueRequest", { requestId: paused.requestId })
+					.catch(() => undefined);
+			},
+		);
+		await this.c.send("Fetch.enable", {
+			patterns: [{ urlPattern: "*", requestStage: "Request" }],
+		});
+		let delayed = 0;
+		return {
+			delayed: () => delayed + held.length,
+			release: async () => {
+				holding = false;
+				for (const requestId of held.splice(0)) {
+					delayed++;
+					await this.c
+						.send("Fetch.continueRequest", { requestId })
+						.catch(() => undefined);
+				}
+				await this.c.send("Fetch.disable").catch(() => undefined);
+			},
 		};
 	}
 

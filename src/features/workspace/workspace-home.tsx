@@ -107,6 +107,7 @@ import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
 	parseLocalTurnProgress,
+	viewSettledByLocalTurn,
 } from "#/domain/local-progress";
 import { withLocalProjects } from "#/domain/local-projects";
 import { parseLocalRouteId } from "#/domain/local-route";
@@ -302,6 +303,7 @@ import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
+import { useCustomizationBridge } from "../mods/customization-flag";
 import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
@@ -3026,6 +3028,16 @@ export function WorkspaceHome({
 			noteLocalTurnStarted(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();
+			// The open chat's turn ended here: it leaves Working now, not at the
+			// next read (a message sent meanwhile was shown waiting behind it, and
+			// stopping that message's turn left the chat Working for good).
+			if (event.settled && event.sessionId === selectedSessionIdRef.current) {
+				setSession((current) => {
+					const settled = viewSettledByLocalTurn(current, event);
+					return settled ? { ...current, ...settled } : current;
+				});
+				refetchOpenSession.current();
+			}
 		});
 	}, [showLocalProgress]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-shown when the open chat, its status or its items change.
@@ -3813,13 +3825,15 @@ export function WorkspaceHome({
 	});
 	const listedProjects = useRef(projects.data);
 	listedProjects.current = projects.data;
+	// The desktop's mods service, only with the customization flag (customization-flag.tsx).
+	const customizationBridge = useCustomizationBridge();
 	/**
 	 * Settings, Mods: "Describe what you want to change". A new local chat in
 	 * the app's mods folder (worked in place, so every save shows live) that
 	 * sends the request by itself and opens, so the person watches it.
 	 */
 	async function startCustomizeChat(text: string) {
-		const mods = desktopBridge()?.mods;
+		const mods = customizationBridge;
 		if (!mods) return;
 		const { folder } = await mods.prepareCustomize();
 		const project = await projectForFolder(folder);
@@ -3917,6 +3931,14 @@ export function WorkspaceHome({
 					return;
 				}
 				creatingChatEpoch.current = null;
+				// The first message already went to a chat of its own meanwhile (a
+				// folder on this computer): that chat stays open. The late answer
+				// took the screen with this empty chat, showing the message there
+				// as "Sending…" while it ran in the folder's chat (seen on CI).
+				if (pendingNewChatRef.current || selectedSessionIdRef.current) {
+					settleCreation(false);
+					return;
+				}
 				createdChatId.current = created.id;
 				selectedSessionIdRef.current = created.id;
 				setSelectedSessionId(created.id);
@@ -5405,7 +5427,7 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
-									{...(desktopBridge()?.mods
+									{...(customizationBridge
 										? { onCustomize: startCustomizeChat }
 										: {})}
 									onSessionReady={(opened) => {
