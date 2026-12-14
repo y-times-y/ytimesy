@@ -171,3 +171,10 @@ describe("a reply block's frame", () => {
 		expect(html).toContain("\\u003c/script>");
 	});
 });
+
+describe("the frame's error report", () => {
+	it("does not count the browser's ResizeObserver loop notice as the mod's crash", () => {
+		const html = modPageDocument("<p>x</p>", {});
+		expect(html).toContain("ResizeObserver loop");
+	});
+});
