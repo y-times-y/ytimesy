@@ -1276,6 +1276,58 @@ export class Desktop {
 	}
 
 	/**
+	 * Delays every request of the page that carries `text` in its address or
+	 * body (a server function's arguments travel in its address), as a slow
+	 * server would; all others go through. Returns how many were delayed so
+	 * far and the release, which lets them go on to the server.
+	 */
+	async delayRequestsWith(text: string) {
+		const held: string[] = [];
+		let holding = true;
+		this.c.on(
+			"Fetch.requestPaused",
+			(paused: {
+				requestId: string;
+				request: { url: string; postData?: string };
+			}) => {
+				let url = paused.request.url;
+				try {
+					url = decodeURIComponent(url);
+				} catch {
+					// the address as it is
+				}
+				if (
+					holding &&
+					`${url} ${paused.request.postData ?? ""}`.includes(text)
+				) {
+					held.push(paused.requestId);
+					return;
+				}
+				void this.c
+					.send("Fetch.continueRequest", { requestId: paused.requestId })
+					.catch(() => undefined);
+			},
+		);
+		await this.c.send("Fetch.enable", {
+			patterns: [{ urlPattern: "*", requestStage: "Request" }],
+		});
+		let delayed = 0;
+		return {
+			delayed: () => delayed + held.length,
+			release: async () => {
+				holding = false;
+				for (const requestId of held.splice(0)) {
+					delayed++;
+					await this.c
+						.send("Fetch.continueRequest", { requestId })
+						.catch(() => undefined);
+				}
+				await this.c.send("Fetch.disable").catch(() => undefined);
+			},
+		};
+	}
+
+	/**
 	 * Holds every request of the page whose body carries `text` (it never
 	 * arrives, as on a link that died), letting all others through. Returns
 	 * the release, which lets the held ones go.

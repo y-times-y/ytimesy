@@ -3886,6 +3886,14 @@ export function WorkspaceHome({
 					return;
 				}
 				creatingChatEpoch.current = null;
+				// The first message already went to a chat of its own meanwhile (a
+				// folder on this computer): that chat stays open. The late answer
+				// took the screen with this empty chat, showing the message there
+				// as "Sending…" while it ran in the folder's chat (seen on CI).
+				if (pendingNewChatRef.current || selectedSessionIdRef.current) {
+					settleCreation(false);
+					return;
+				}
 				createdChatId.current = created.id;
 				selectedSessionIdRef.current = created.id;
 				setSelectedSessionId(created.id);
