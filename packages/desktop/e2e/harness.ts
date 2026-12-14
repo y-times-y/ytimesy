@@ -349,6 +349,8 @@ export type DesktopOptions = {
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
 export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+/** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
+export const CLAUDE_SLOW_START = "[start slowly]";
 
 /** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
 function fakeClaudeCli(modelUrl: string) {
@@ -377,6 +379,7 @@ process.stdin.on('end', async () => {
     out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
     out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
   };
+  if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   answer(await ask(prompt));
   // As the real CLI does with a task it left running in the background: the

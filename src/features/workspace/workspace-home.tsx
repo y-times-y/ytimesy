@@ -106,6 +106,7 @@ import {
 	type LocalTurnProgress,
 	mergeLocalTurnItems,
 	parseLocalTurnProgress,
+	viewSettledByLocalTurn,
 } from "#/domain/local-progress";
 import { withLocalProjects } from "#/domain/local-projects";
 import { parseLocalRouteId } from "#/domain/local-route";
@@ -2984,6 +2985,16 @@ export function WorkspaceHome({
 			noteLocalTurnStarted(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();
+			// The open chat's turn ended here: it leaves Working now, not at the
+			// next read (a message sent meanwhile was shown waiting behind it, and
+			// stopping that message's turn left the chat Working for good).
+			if (event.settled && event.sessionId === selectedSessionIdRef.current) {
+				setSession((current) => {
+					const settled = viewSettledByLocalTurn(current, event);
+					return settled ? { ...current, ...settled } : current;
+				});
+				refetchOpenSession.current();
+			}
 		});
 	}, [showLocalProgress]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-shown when the open chat, its status or its items change.
