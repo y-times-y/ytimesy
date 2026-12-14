@@ -44,6 +44,9 @@ import {
 	type PlaceState,
 	PROBLEM_TOAST,
 	placeAgrees,
+	READ_SEND_TIMER,
+	SEND_TIMER,
+	type SendTiming,
 	SIDEBAR_ROW,
 	type SidebarRow,
 	settledModel,
@@ -1035,7 +1038,13 @@ export class Desktop {
 	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
 	async startChat(
 		text: string,
-		options: { model?: number; folder?: string; source?: string } = {},
+		options: {
+			model?: number;
+			folder?: string;
+			source?: string;
+			/** The first message is sent with the send timer on (`timedSend`); its timings are returned. */
+			timed?: boolean;
+		} = {},
 	) {
 		await this.openSidebar();
 		const before = await this.path();
@@ -1048,14 +1057,20 @@ export class Desktop {
 		await this.onThisComputer();
 		await this.inFolder(options.folder ?? this.options.repos?.[0]);
 		const model = await this.pickModel(options.model ?? 0, options.source);
-		await this.send(text);
+		let timing: SendTiming | null = null;
+		if (options.timed) timing = await this.timedSend(text);
+		else await this.send(text);
 		await must(
 			this.c,
 			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
 			"the new chat to open",
 			30_000,
 		);
-		return { chatId: (await this.path()).split("/thread/")[1] ?? "", model };
+		return {
+			chatId: (await this.path()).split("/thread/")[1] ?? "",
+			model,
+			timing,
+		};
 	}
 
 	/**
@@ -1526,6 +1541,27 @@ export class Desktop {
 			rmSync(file, { force: true });
 			await release();
 		};
+	}
+
+	/** Types a message and presses Enter once with the send timer on (web.ts SEND_TIMER); its timings once both showed, or after 5 s. */
+	async timedSend(text: string) {
+		this.model.sent.add(text);
+		await must(this.c, COMPOSER, "the composer", 15_000);
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await this.c.send("Input.insertText", { text });
+		await delay(250);
+		await this.c.eval(SEND_TIMER(text), false);
+		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+		await waitFor(
+			this.c,
+			"window.__e2eSendTimer?.bubbleAt && window.__e2eSendTimer?.workingAt",
+			5000,
+		);
+		return this.sendTiming();
+	}
+	/** What the send timer saw so far (null before `timedSend`). */
+	sendTiming() {
+		return this.c.eval<SendTiming | null>(READ_SEND_TIMER, false);
 	}
 
 	/** Types a message into the composer and presses Enter once (no retry: the send may be broken on purpose). */

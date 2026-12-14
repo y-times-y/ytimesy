@@ -69,6 +69,30 @@ const AT_END_PX = 4;
 const NEAR_START_PX = 1_200;
 
 /**
+ * Whether a list paints from its first frame. One that opens after hydration
+ * on another chat's transcript stays unpainted until its height holds (its
+ * replies grow as their markdown renders), so the reader sees it once, in
+ * place. A list of only the person's own messages and the working line (a new
+ * chat whose first message was just sent) has nothing that grows: it paints
+ * at once, or the message would show frames after Enter (on a busy computer,
+ * a noticeable wait). The server's rows, and a hydrating page, are laid out
+ * already.
+ */
+export function opensPainted(input: {
+	readonly hydrating: boolean;
+	readonly serverLayout: boolean;
+	readonly entries: readonly Pick<TranscriptEntry, "kind">[];
+}) {
+	return (
+		input.hydrating ||
+		input.serverLayout ||
+		input.entries.every(
+			(entry) => entry.kind === "userMessage" || entry.kind === "working",
+		)
+	);
+}
+
+/**
  * Row heights learned in this tab, shared by every transcript list: a page
  * of older turns, or a chat opened again, starts from them.
  */
@@ -138,8 +162,12 @@ function VirtualTranscriptRows({
 	// their estimates, then at their measured heights: it stays unpainted
 	// until the end has settled, so the reader sees the transcript once, in place.
 	const hydrating = useHydrating();
-	const [settled, setSettled] = useState(
-		() => hydrating || Boolean(serverLayout) || entries.length === 0,
+	const [settled, setSettled] = useState(() =>
+		opensPainted({
+			hydrating,
+			serverLayout: Boolean(serverLayout),
+			entries,
+		}),
 	);
 	// Following: the list keeps its end in view as rows are added or grow.
 	// Scrolling up stops it; scrolling back to the end, the jump button or
