@@ -258,29 +258,21 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 			expect(await builtinShown(app, "code-block:csv")).toBe(true);
 			await shot(app, "parts-07-code-block");
 
-			// The file's name in the reply opens its change in Changes: a mod draws the diff.
+			// The file's name in the reply opens it in Files: the mod shows it as a table.
 			await app.c.eval(
 				`[...document.querySelectorAll('[data-slot=message] button, [data-slot=message] a')].find(e => e.textContent.includes('sales.csv'))?.click()`,
 				false,
 			);
-			await partReady(app, "diff");
-			await shot(app, "parts-08-diff");
+			await partReady(app, "file-viewer:csv");
+			await shot(app, "parts-08-file-viewer");
 
-			// In Files, the mod shows the file as a table.
+			// The turn's change list opens the edit in Changes: a mod draws the diff.
 			await app.c.eval(
-				`[...document.querySelectorAll('#workspace-inspector [data-slot=right-panel-tab] button, #workspace-inspector .inspector-view-menu [role=menuitem]')].find(e => e.textContent.trim() === 'Files')?.click()`,
+				`document.querySelector('.session-file-change-row button')?.click()`,
 				false,
 			);
-			await waitUntil(
-				() =>
-					app.c.eval<boolean>(
-						`(() => { const f = [...document.querySelectorAll('.file-tree-file')].find(e => e.textContent.includes('sales.csv')); f?.click(); return Boolean(f); })()`,
-						false,
-					),
-				"sales.csv in Files",
-			);
-			await partReady(app, "file-viewer:csv");
-			await shot(app, "parts-09-file-viewer");
+			await partReady(app, "diff");
+			await shot(app, "parts-09-diff");
 
 			// On the web: the same parts, from the account.
 			await delay(1500);
