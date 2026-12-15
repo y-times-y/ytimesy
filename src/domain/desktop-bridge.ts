@@ -197,6 +197,12 @@ export interface DesktopBridge {
 	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
 	/** Starts GitHub or Google sign-in in the user's browser (the welcome screen); absent in older apps. */
 	signIn?(provider: DesktopSignInProvider): Promise<void>;
+	/** A clicked link that did not reach the browser (refused or not openable); returns the unsubscribe. Absent in older apps. */
+	onLinkFailed?(
+		listener: (failure: { url: string; reason: "failed" | "blocked" }) => void,
+	): () => void;
+	/** Hands a link to the browser again (the toast's Open); true when it was handed over. Absent in older apps. */
+	openLink?(url: string): Promise<boolean>;
 	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */
 	focusWindow?(): void;
 	/** macOS: the empty top bar moves the window (no CSS drag region); absent elsewhere and in older apps. */
@@ -513,6 +519,12 @@ export interface ComputerUseBridge {
 	/** The local audit list, newest first: app, tool and time, never what was seen or typed. */
 	audit(): Promise<readonly ComputerAuditEntry[]>;
 	clearAudit(): Promise<void>;
+	/** Apps the person chose "Always allow" for (ordinary apps only), newest last. Absent in older apps. */
+	alwaysAllowed?(): Promise<readonly { name: string; bundleId: string }[]>;
+	/** Takes an app (its bundle id) off that list; answers the list now. Absent in older apps. */
+	removeAlwaysAllowed?(
+		app: string,
+	): Promise<readonly { name: string; bundleId: string }[]>;
 	/** The person takes the computer back from the agent. */
 	stop(chatId: string): void;
 	/** The person hands it back. */

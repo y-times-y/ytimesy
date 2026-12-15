@@ -106,7 +106,8 @@ export function appTier(app: AppRef): AppTier {
 	return "normal";
 }
 
-export type ApprovalChoice = "once" | "chat" | "deny";
+/** "always": this app, in chats the person starts here, until they remove it in Settings. */
+export type ApprovalChoice = "once" | "chat" | "always" | "deny";
 export type Verdict = "allowed" | "ask" | "blocked";
 
 const key = (app: AppRef) => (app.bundleId || app.name).trim().toLowerCase();
@@ -117,7 +118,21 @@ const key = (app: AppRef) => (app.bundleId || app.name).trim().toLowerCase();
  * (a phone, the web, the Y2), so an earlier yes never carries into a turn the
  * person did not start here. Nothing is saved to disk.
  */
-export function createApprovals() {
+export function createApprovals(
+	options: {
+		/** Apps the person always allowed, as last saved. */
+		readonly always?: readonly AppRef[];
+		/** The list changed: save it. */
+		readonly onAlwaysChange?: (apps: readonly AppRef[]) => void;
+	} = {},
+) {
+	// Always allowed: only an ordinary app. A sensitive or blocked one in a saved
+	// list (an old or edited file) is dropped, never trusted.
+	const always = new Map<string, AppRef>();
+	for (const entry of options.always ?? [])
+		if (appTier(entry) === "normal")
+			always.set(key(entry), { name: entry.name, bundleId: entry.bundleId });
+	const alwaysList = () => [...always.values()];
 	const byChat = new Map<string, Set<string>>();
 	const byTurn = new Map<string, Set<string>>();
 	const scope = (chatId: string, turnId: string, origin: TurnOrigin) =>
@@ -135,6 +150,8 @@ export function createApprovals() {
 			if (tier === "blocked") return "blocked";
 			// A sensitive app is asked about every time.
 			if (tier === "sensitive") return "ask";
+			// A saved yes covers only a turn started in this window, like "this chat".
+			if (origin === "window" && always.has(key(app))) return "allowed";
 			const { map, id } = scope(chatId, turnId, origin);
 			return map.get(id)?.has(key(app)) ? "allowed" : "ask";
 		},
@@ -145,7 +162,13 @@ export function createApprovals() {
 			app: AppRef,
 			choice: ApprovalChoice,
 		) {
-			if (choice !== "chat" || appTier(app) !== "normal") return;
+			if (appTier(app) !== "normal") return;
+			if (choice === "always") {
+				always.set(key(app), { name: app.name, bundleId: app.bundleId });
+				options.onAlwaysChange?.(alwaysList());
+				return;
+			}
+			if (choice !== "chat") return;
 			const { map, id } = scope(chatId, turnId, origin);
 			let apps = map.get(id);
 			if (!apps) {
@@ -153,6 +176,14 @@ export function createApprovals() {
 				map.set(id, apps);
 			}
 			apps.add(key(app));
+		},
+		alwaysAllowed(): readonly AppRef[] {
+			return alwaysList();
+		},
+		/** Takes an app off the always-allowed list (by bundle id, or name when it has none). */
+		revokeAlways(appKey: string) {
+			if (!always.delete(appKey.trim().toLowerCase())) return;
+			options.onAlwaysChange?.(alwaysList());
 		},
 		forgetChat(chatId: string) {
 			byChat.delete(chatId);

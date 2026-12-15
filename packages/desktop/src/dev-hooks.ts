@@ -7,6 +7,7 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import type { ApprovalChoice } from "../../../src/domain/computer-policy.ts";
 import {
 	LOCAL_PROVIDERS,
 	type LocalProvider,
@@ -142,7 +143,7 @@ export type DevComputerQuestion = {
 
 /**
  * Answer the native "let the agent use this app?" question from a list (a
- * driven run has no one to click it): YTIMESY_DEV_COMPUTER_ANSWERS="once,deny,chat"
+ * driven run has no one to click it): YTIMESY_DEV_COMPUTER_ANSWERS="once,deny,chat,always"
  * is read one answer per question, and "deny" once it runs out. With
  * YTIMESY_DEV_COMPUTER_LOG=<file> each question and the answer given is also
  * written there, one JSON line each, so a run can show what was asked. Never
@@ -154,7 +155,7 @@ export function devComputerAnswers(input: {
 }):
 	| ((
 			question?: DevComputerQuestion,
-	  ) => "once" | "chat" | "deny" | Promise<"once" | "chat" | "deny">)
+	  ) => ApprovalChoice | Promise<ApprovalChoice>)
 	| undefined {
 	if (input.packaged) return undefined;
 	const list = input.env.YTIMESY_DEV_COMPUTER_ANSWERS;
@@ -162,8 +163,8 @@ export function devComputerAnswers(input: {
 	const queue = list
 		.split(",")
 		.map((entry) => entry.trim())
-		.filter((entry): entry is "once" | "chat" | "deny" =>
-			["once", "chat", "deny"].includes(entry),
+		.filter((entry): entry is ApprovalChoice =>
+			["once", "chat", "always", "deny"].includes(entry),
 		);
 	const log = input.env.YTIMESY_DEV_COMPUTER_LOG;
 	// YTIMESY_DEV_COMPUTER_DELAY_MS: the answer comes this much later, as when a person takes
@@ -182,10 +183,20 @@ export function devComputerAnswers(input: {
 	};
 }
 
+/** YTIMESY_DEV_COMPUTER_FAKE=1: a stand-in helper on any system (computer/dev-helper.ts). Never in an installed build. */
+export function devComputerFake(input: {
+	packaged: boolean;
+	env: Env;
+}): boolean {
+	return !input.packaged && input.env.YTIMESY_DEV_COMPUTER_FAKE === "1";
+}
+
 /**
  * Write an address to a file instead of opening it (a driven run must not put
  * System Settings or a browser on the owner's screen): YTIMESY_DEV_OPEN_LOG=<file>
- * gets one address per line. Never in an installed build.
+ * gets one address per line. While the file YTIMESY_DEV_OPEN_FAIL names exists,
+ * the hand-off is refused (as the system does when no browser takes the link).
+ * Never in an installed build.
  */
 export function devOpenExternal(input: {
 	packaged: boolean;
@@ -194,7 +205,12 @@ export function devOpenExternal(input: {
 	if (input.packaged) return undefined;
 	const log = input.env.YTIMESY_DEV_OPEN_LOG;
 	if (!log) return undefined;
-	return (url) => fs.appendFileSync(log, `${url}\n`);
+	const fail = input.env.YTIMESY_DEV_OPEN_FAIL;
+	return (url) => {
+		fs.appendFileSync(log, `${url}\n`);
+		if (fail && fs.existsSync(fail))
+			throw new Error("No application is set to open the link");
+	};
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);

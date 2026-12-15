@@ -281,6 +281,8 @@ export async function startLocalChats(input: {
 	) => void;
 	/** The person's computer use switch now: the runner offers no computer tools while it is off. */
 	readonly computerEnabled?: () => boolean;
+	/** Computer use is part of this build (a Mac with the helper): only then is a turn told about it while it is off. */
+	readonly computerAvailable?: () => boolean;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
 	const env = input.env ?? process.env;
@@ -780,6 +782,7 @@ export async function startLocalChats(input: {
 		started.postMessage({
 			type: "computer-enabled",
 			enabled: input.computerEnabled?.() === true,
+			available: input.computerAvailable?.() === true,
 		} satisfies ComputerToWorker);
 		started.postMessage({
 			type: "plugin-tools",

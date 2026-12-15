@@ -1,5 +1,5 @@
 import { LEAN_SHAPE_TOOLS, type LeanToolShape } from "./harness-model-profile";
-import { PULL_REQUEST_INSTRUCTIONS } from "./pull-request-tools";
+import { pullRequestInstructions } from "./pull-request-tools";
 
 /** "a, b and c". */
 function listed(names: readonly string[]) {
@@ -62,6 +62,8 @@ export function leanToolInstructions(
 		gitRemote?: boolean;
 		/** A chat on a computer: the browser is the app's built-in one (browser_* tools), not the cloud desktop command. */
 		localBrowser?: boolean;
+		/** A chat on the person's own computer: no GitHub text (its `gh` has their login). */
+		onComputer?: boolean;
 	} = {},
 ) {
 	const runCode =
@@ -83,7 +85,9 @@ export function leanToolInstructions(
 		options.unattended || options.localBrowser
 			? ""
 			: "- `ytimesy-browser open|screenshot|record|inspect|exec` drives the desktop browser for visual checks.",
-		options.unattended || options.gitRemote === false ? "" : GIT_REMOTE_LINE,
+		options.unattended || options.gitRemote === false || options.onComputer
+			? ""
+			: gitRemoteLine,
 		editLine(shape),
 		BACKGROUND_COMMANDS,
 	]
@@ -97,7 +101,7 @@ export function leanToolInstructions(
  * default branch unless the project allows it, and the user's approval
  * (request_push_approval's card) pushes it server-side while the agent works on.
  */
-const GIT_REMOTE_LINE = `- git to GitHub works normally here. Push work to your own branch. ${PULL_REQUEST_INSTRUCTIONS}`;
+const gitRemoteLine = `- git to GitHub works normally here. Push work to your own branch. ${pullRequestInstructions()}`;
 
 /** Small edits over rewrites: a whole file re-sent through a heredoc costs its full length in output. */
 function editLine(shape: LeanToolShape) {

@@ -53,3 +53,14 @@ it("keeps the user's environment, minus the app's own, and says it is a terminal
 		Object.keys(shell.env).filter((key) => /^(YTIMESY|ELECTRON)_/.test(key)),
 	).toEqual([]);
 });
+
+it("sets BROWSER to the app's opener, never on Windows", () => {
+	const env = { BROWSER: "/usr/bin/firefox" };
+	expect(
+		terminalShell("darwin", env, () => true, "/app/open-link").env.BROWSER,
+	).toBe("/app/open-link");
+	expect(terminalShell("darwin", env).env.BROWSER).toBe("/usr/bin/firefox");
+	expect(
+		terminalShell("win32", {}, () => true, "/app/open-link").env.BROWSER,
+	).toBeUndefined();
+});
