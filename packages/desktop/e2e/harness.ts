@@ -897,6 +897,48 @@ export class Desktop {
 		);
 	}
 
+	/**
+	 * Rests the pointer on a chat's sidebar row, as a person does, and reads the
+	 * card that opens beside it (after THREAD_CARD_OPEN_DELAY_MS): the card's
+	 * facts by label, and the model row's mark and full id.
+	 */
+	async hoverThreadCard(chatId: string) {
+		await this.openSidebar();
+		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"]')`;
+		await must(this.c, row, `the sidebar row of ${chatId}`, 20_000);
+		const at = await this.c.eval<{ x: number; y: number }>(
+			`(() => { const r = ${row}; r.scrollIntoView({ block: 'center' }); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
+			false,
+		);
+		// A small move first, so the pointer enters the row.
+		for (const dx of [-6, 0])
+			await this.c.send("Input.dispatchMouseEvent", {
+				type: "mouseMoved",
+				x: at.x + dx,
+				y: at.y,
+			});
+		await must(
+			this.c,
+			`document.querySelector('.thread-card')`,
+			"the thread card",
+			15_000,
+		);
+		return this.c.eval<{
+			facts: Record<string, string>;
+			modelLogo: boolean;
+			modelTitle: string | null;
+		}>(
+			`(() => {
+				const dl = document.querySelector('.thread-card-facts');
+				const facts = {};
+				if (dl) for (const dt of dl.querySelectorAll('dt')) facts[dt.textContent.trim()] = (dt.nextElementSibling?.textContent || '').trim();
+				const logo = dl?.querySelector('.thread-card-model-logo svg, .thread-card-model-logo img');
+				return { facts, modelLogo: Boolean(logo), modelTitle: dl?.querySelector('dd span[title]')?.getAttribute('title') ?? null };
+			})()`,
+			false,
+		);
+	}
+
 	/** Opens a chat from its sidebar row, as a person clicks it. */
 	async openThread(chatId: string) {
 		await this.openSidebar();

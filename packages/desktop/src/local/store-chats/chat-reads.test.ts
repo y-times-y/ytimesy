@@ -341,6 +341,27 @@ describe("titles and display fields", () => {
 		expect(listed.chats[0]?.localOnly).toBeUndefined();
 	});
 
+	it("lists the model a chat made here was last sent or picked on, and the newer one after a switch", () => {
+		seedChat("c1", 1);
+		const modelOf = () => {
+			const listed = listChats(store);
+			if (!listed.available) throw new Error("expected available");
+			return listed.chats[0]?.model;
+		};
+		// Nothing is guessed for a chat that has named no model.
+		expect(modelOf()).toBeUndefined();
+		rememberView(store, {
+			chatId: "c1",
+			fields: { listedModelId: "local/claude-code/claude-sonnet-5-5" },
+		});
+		expect(modelOf()).toBe("local/claude-code/claude-sonnet-5-5");
+		rememberView(store, {
+			chatId: "c1",
+			fields: { listedModelId: "local/codex/gpt-6.1-sol" },
+		});
+		expect(modelOf()).toBe("local/codex/gpt-6.1-sol");
+	});
+
 	it("remembers which project a chat is listed under, for the sidebar without the server", () => {
 		seedChat("c1", 1);
 		expect(rememberView(store, { chatId: "c1", projectId: "project-1" })).toBe(

@@ -24,6 +24,7 @@ import type {
 	LocalChatSince,
 	LocalViewNote,
 } from "../../../../../src/domain/local-chat-reads.ts";
+import { localChatListedModel } from "../../../../../src/domain/local-chat-reads.ts";
 import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
 import type { SessionDeltaChange } from "../../../../../src/domain/session-delta.ts";
 import {
@@ -197,8 +198,8 @@ export function listChats(
 				...(info.meta?.branch ? { branch: info.meta.branch } : {}),
 				...(homeOf(info) ? { projectId: homeOf(info) } : {}),
 				// Only a model the session's source named: nothing is guessed for a row.
-				...(info.meta?.bulkImport && info.meta.model
-					? { model: info.meta.model }
+				...(localChatListedModel(info.meta)
+					? { model: localChatListedModel(info.meta) as string }
 					: {}),
 				// Once moved, the server holds the chat: it is not a local-only chat any more.
 				...(info.meta?.movedToCloud

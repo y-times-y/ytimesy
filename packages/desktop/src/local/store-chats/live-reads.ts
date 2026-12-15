@@ -13,6 +13,7 @@
 import {
 	LOCAL_HELPER_TURNS,
 	type LocalHelperReads,
+	localChatListedModel,
 } from "../../../../../src/domain/local-chat-reads.ts";
 import { listedOnComputer } from "../../../../../src/domain/local-thread-list.ts";
 import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
@@ -350,7 +351,9 @@ export function storeLiveReadHandler(
 						...(entry.folder ? { group: groupName(entry.folder) } : {}),
 						...(entry.projectId ? { projectId: entry.projectId } : {}),
 						...(entry.role ? { role: entry.role } : {}),
-						...(info?.meta?.model ? { model: info.meta.model } : {}),
+						...(localChatListedModel(info?.meta)
+							? { model: localChatListedModel(info?.meta) as string }
+							: {}),
 						...(info?.meta?.importedFrom
 							? { importedFrom: info.meta.importedFrom }
 							: {}),

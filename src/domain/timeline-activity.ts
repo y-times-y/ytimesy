@@ -1,8 +1,10 @@
+import { appChangeOf } from "./app-customize";
 import {
 	isInternalChildTaskMessage,
 	isWakeTurnStart,
 	turnStartTiming,
 } from "./child-task-activity";
+import { customizeRequestOf } from "./open-customize";
 import { activityGlyphForToolName } from "./session-activity";
 import {
 	liveActivityStatus,
@@ -207,6 +209,17 @@ export function explorationGroupIsLive(items: readonly SessionItem[]): boolean {
  * wake-up turns; they split turns and show no bubble, only a break when the
  * turn's answer would otherwise run on from the one before it.
  */
+/**
+ * An open_customize call or a change to the app (app_customize): its card
+ * keeps its buttons in view (open-customize.ts, app-customize.ts).
+ */
+function isCustomizeCard(item: SessionItem) {
+	return (
+		item.kind === "dynamicToolCall" &&
+		(customizeRequestOf(item) !== null || appChangeOf(item) !== null)
+	);
+}
+
 export function groupTimelineRows(
 	items: readonly SessionItem[],
 	turnStatus: SessionTurnStatus = "running",
@@ -242,7 +255,8 @@ export function groupTimelineRows(
 				item.kind !== "memorySave" &&
 				item.kind !== "canvas" &&
 				item.kind !== "modelSwitch" &&
-				item.kind !== "notice",
+				item.kind !== "notice" &&
+				!isCustomizeCard(item),
 		);
 		if (activity[0])
 			rows.push({
@@ -276,7 +290,8 @@ export function groupTimelineRows(
 					(item) =>
 						item.kind === "planProposal" ||
 						item.kind === "secretRequest" ||
-						item.kind === "userQuestion",
+						item.kind === "userQuestion" ||
+						isCustomizeCard(item),
 				)
 				.map((item) => ({ kind: "item" as const, item })),
 		);

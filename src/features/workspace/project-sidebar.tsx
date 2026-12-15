@@ -47,7 +47,6 @@ import {
 	isFolderGroup,
 	type LocalThreadRow,
 } from "#/domain/local-thread-list";
-import { machineSpecText } from "#/domain/machine-size";
 import { threadListInput } from "#/domain/mod-part-inputs";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
@@ -125,6 +124,7 @@ import { useInlineRename } from "./inline-rename";
 import { SidebarSearchField } from "./sidebar-search-field";
 import type { BodyAnswer } from "./sidebar-search-lazy";
 import { SidebarViewMenu } from "./sidebar-view-menu";
+import { threadCardData } from "./thread-card-data";
 import { ThreadHoverCard } from "./thread-hover-card";
 import { ThreadMark } from "./thread-mark";
 import { YSquaredMark } from "./y-squared-mark";
@@ -1620,26 +1620,17 @@ export function ProjectSidebar({
 				) : null}
 			</li>
 		);
-		if (thread && project && !localOnly) {
+		if (thread && project) {
 			return (
 				<ThreadHoverCard
 					key={chat.id}
-					data={{
-						id: threadLabel(projectName, chat),
-						title: chat.title,
+					data={threadCardData({
+						chat,
+						project,
 						projectName,
-						projectColor: projectColor(project.id),
 						status: label,
-						model: chat.listedModelId ?? null,
-						// A chat on a computer has no cloud machine, whatever workspace it once had.
-						computer: chatRunsOnComputer(chat),
-						cloud: !chatRunsOnComputer(chat) && Boolean(chat.workspaceId),
-						machine:
-							!chatRunsOnComputer(chat) && chat.workspaceId
-								? machineSpecText(project.machineSize)
-								: null,
-						pullRequest: chat.pr ?? null,
-					}}
+						projectColor: projectColor(project.id),
+					})}
 					onOpenPullRequest={
 						onOpenChatPullRequest
 							? () => onOpenChatPullRequest(project.id, chat.id)

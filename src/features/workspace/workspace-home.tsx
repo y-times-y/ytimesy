@@ -131,6 +131,7 @@ import {
 } from "#/domain/message-attachment";
 import { newThreadInput } from "#/domain/mod-part-inputs";
 import { openChatCookie } from "#/domain/open-chat-cookie";
+import { customizePrefillFromSearch } from "#/domain/open-customize";
 import { reconcileOpenView } from "#/domain/open-view-reconcile";
 import {
 	projectSetupChat,
@@ -391,6 +392,10 @@ import {
 	preferredSessionModelId,
 	sessionModelsFromListed,
 } from "../sessions/model-capabilities";
+import {
+	OPEN_CUSTOMIZE_EVENT,
+	type OpenCustomizeDetail,
+} from "../sessions/open-customize-card";
 import { referenceKindQuery } from "../sessions/reference-kind";
 import { createSessionDeltaReader } from "../sessions/session-delta-reader";
 import {
@@ -1172,12 +1177,20 @@ export function WorkspaceHome({
 		return () => clearTimeout(timer);
 	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
+	/** A chat's Open Customize request for the Customize box (`?settings=mods&customize=…`). */
+	const [customizePrefill, setCustomizePrefill] = useState<{
+		readonly text: string;
+		readonly at: number;
+	}>();
 	// `?settings=import` (the desktop app's menu): open Settings at that section.
 	useEffect(() => {
 		const section = settingsSectionFromSearch(window.location.search);
 		if (!section) return;
+		const prefill = customizePrefillFromSearch(window.location.search);
+		if (prefill) setCustomizePrefill({ text: prefill, at: Date.now() });
 		const here = new URL(window.location.href);
 		here.searchParams.delete("settings");
+		here.searchParams.delete("customize");
 		window.history.replaceState(
 			window.history.state,
 			"",
@@ -3914,7 +3927,10 @@ export function WorkspaceHome({
 	 * the app's mods folder (worked in place, so every save shows live) that
 	 * sends the request by itself and opens, so the person watches it.
 	 */
-	async function startCustomizeChat(text: string) {
+	async function startCustomizeChat(
+		text: string,
+		options: { readonly send?: boolean } = {},
+	) {
 		const mods = customizationBridge;
 		if (!mods) return;
 		const { folder } = await mods.prepareCustomize();
@@ -3930,9 +3946,36 @@ export function WorkspaceHome({
 			await new Promise((done) => setTimeout(done, 100));
 		setSettingsOpen(false);
 		startNewChat(project.id);
+		if (options.send === false) {
+			// A chat's Open Customize: the request waits in the box for the person.
+			setComposerPrefill({ text, at: Date.now() });
+			return;
+		}
 		autoSendEpochRef.current = sessionEpoch.current;
 		setComposerPrefill({ text, at: Date.now(), send: true });
 	}
+	const startCustomizeChatRef = useRef(startCustomizeChat);
+	startCustomizeChatRef.current = startCustomizeChat;
+	// A chat's Open Customize card (open-customize-card.tsx): in the desktop
+	// app it starts the Customize chat here, with the request in the box.
+	useEffect(() => {
+		const listener = (event: Event) => {
+			const detail = (event as CustomEvent<OpenCustomizeDetail>).detail;
+			if (!desktopBridge()?.mods) return;
+			detail.handled = true;
+			startCustomizeChatRef
+				.current(detail.request, { send: false })
+				.catch((error: unknown) =>
+					toast.error(
+						error instanceof Error
+							? error.message
+							: "Could not open Customize.",
+					),
+				);
+		};
+		window.addEventListener(OPEN_CUSTOMIZE_EVENT, listener);
+		return () => window.removeEventListener(OPEN_CUSTOMIZE_EVENT, listener);
+	}, []);
 
 	const leftUsedChats = useRef(new Set<string>());
 	/**
@@ -5512,6 +5555,7 @@ export function WorkspaceHome({
 									{...(customizationBridge
 										? { onCustomize: startCustomizeChat }
 										: {})}
+									{...(customizePrefill ? { customizePrefill } : {})}
 									onSessionReady={(opened) => {
 										// The session is a chat already: it opens like any other.
 										setSettingsOpen(false);
