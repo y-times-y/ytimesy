@@ -274,6 +274,9 @@ if (
 		openPane: (pane) => ipcRenderer.send(CHANNELS.computerOpenPane, { pane }),
 		audit: () => ipcRenderer.invoke(CHANNELS.computerAudit),
 		clearAudit: () => ipcRenderer.invoke(CHANNELS.computerClearAudit),
+		alwaysAllowed: () => ipcRenderer.invoke(CHANNELS.computerAlways),
+		removeAlwaysAllowed: (app: string) =>
+			ipcRenderer.invoke(CHANNELS.computerRemoveAlways, { app }),
 		stop: (chatId) => ipcRenderer.send(CHANNELS.computerStop, { chatId }),
 		handBack: (chatId) =>
 			ipcRenderer.send(CHANNELS.computerHandBack, { chatId }),
@@ -402,8 +405,12 @@ if (
 		updates,
 		local,
 		browser,
-		// Computer use is a Mac feature: the page never sees it elsewhere.
-		...(process.platform === "darwin" ? { computer } : {}),
+		// Computer use is a Mac feature: the page never sees it elsewhere (a driven
+		// run's stand-in helper, which only an unpackaged main process honours, aside).
+		...(process.platform === "darwin" ||
+		process.argv.includes(`--${PRELOAD_ARGUMENT.devComputer}`)
+			? { computer }
+			: {}),
 		terminal,
 		chats,
 		// The page's own problems (a render error, a blank chat), for the app's diagnostics.

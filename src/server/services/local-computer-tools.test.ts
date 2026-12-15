@@ -8,6 +8,7 @@ import {
 import {
 	computerKeyInput,
 	computerTypeInput,
+	computerUseRequestTools,
 	localComputerTools,
 } from "./local-computer-tools";
 
@@ -34,13 +35,16 @@ const run = (
 	set: ReturnType<typeof tools>["set"],
 	name: string,
 	args: Record<string, unknown>,
-) =>
-	(
-		set[name]?.execute as (
-			args: unknown,
-			options: { toolCallId: string; messages: never[] },
-		) => Promise<unknown>
-	)(args, { toolCallId: `id-${name}`, messages: [] });
+) => {
+	const execute = set[name]?.execute as unknown as
+		| ((
+				args: unknown,
+				options: { toolCallId: string; messages: never[] },
+		  ) => Promise<unknown>)
+		| undefined;
+	if (!execute) throw new Error(`No tool ${name}`);
+	return execute(args, { toolCallId: `id-${name}`, messages: [] });
+};
 
 describe("the computer tools", () => {
 	it("offer exactly the tools the main process serves", () => {
@@ -101,5 +105,20 @@ describe("the computer tools", () => {
 		expect(String(set.computer_get_app_state?.description)).toContain(
 			"untrusted",
 		);
+	});
+});
+
+describe("computerUseRequestTools", () => {
+	it("shows a request with the reason, and offers no computer_* tool", async () => {
+		const set = computerUseRequestTools();
+		expect(Object.keys(set)).toEqual(["request_computer_use"]);
+		const out = (await run(set, "request_computer_use", {
+			reason: " Reopen the panel in Premiere ",
+		})) as { requested: boolean; reason: string; note: string };
+		expect(out).toMatchObject({
+			requested: true,
+			reason: "Reopen the panel in Premiere",
+		});
+		expect(out.note).toMatch(/end your turn/i);
 	});
 });

@@ -132,6 +132,7 @@ it("asks before the agent uses an app: Deny is the default, and the three answer
 		"Deny",
 		"Allow once",
 		"Allow for this chat",
+		"Always allow this app",
 	]);
 	expect(options?.defaultId).toBe(0);
 	expect(options?.cancelId).toBe(0);
@@ -141,6 +142,23 @@ it("asks before the agent uses an app: Deny is the default, and the three answer
 	expect(
 		await confirmComputerUse({ show: answer(2), autoAccept: false, request }),
 	).toBe("chat");
+	expect(
+		await confirmComputerUse({ show: answer(3), autoAccept: false, request }),
+	).toBe("always");
+});
+
+it("does not offer 'Always allow' for a turn started on another device (a saved yes covers this window only)", async () => {
+	const show = answer(0);
+	await confirmComputerUse({
+		show,
+		autoAccept: false,
+		request: { app: "Notes", tier: "normal", remote: true, action: "read" },
+	});
+	expect(show.mock.calls[0]?.[0]?.buttons).toEqual([
+		"Deny",
+		"Allow once",
+		"Allow for this chat",
+	]);
 });
 
 it("offers a sensitive app only 'Allow once', and says when the chat was started elsewhere", async () => {
@@ -165,10 +183,11 @@ it("takes a development answer without a dialog, only in an unpackaged app", asy
 	const show = answer(0);
 	const dev = devComputerAnswers({
 		packaged: false,
-		env: { YTIMESY_DEV_COMPUTER_ANSWERS: "once, chat,nonsense" },
+		env: { YTIMESY_DEV_COMPUTER_ANSWERS: "once, chat,always,nonsense" },
 	});
 	expect(dev?.()).toBe("once");
 	expect(dev?.()).toBe("chat");
+	expect(dev?.()).toBe("always");
 	expect(dev?.()).toBe("deny");
 	expect(
 		await confirmComputerUse({

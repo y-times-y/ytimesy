@@ -2043,12 +2043,16 @@ async function runApiTurnAttempt(
 		// browser tools on every surface (a lean surface has no cloud desktop
 		// command to reach it by); so does opt-in computer use.
 		const surfaceTools =
-			machines.browser || machines.computer || rootMemoryTools
+			machines.browser ||
+			machines.computer ||
+			machines.computerOff ||
+			rootMemoryTools
 				? {
 						...surface.tools,
 						...localToolsOnEverySurface(originalTools, {
 							browser: Boolean(machines.browser),
 							computer: Boolean(machines.computer),
+							computerOff: Boolean(machines.computerOff),
 						}),
 						// A chat on a computer has memory tools of its own on every surface.
 						...rootMemoryTools,

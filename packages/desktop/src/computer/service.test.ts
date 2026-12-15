@@ -519,4 +519,47 @@ describe("computer service", () => {
 			error: "The computer helper is not part of this build.",
 		});
 	});
+
+	it("'always allow' stops the question for that app in every chat, and the app is listed", async () => {
+		const { service, asked } = setup({ answers: ["always"] });
+		const state = (chat: string) =>
+			service.call(chat, "t1", {
+				tool: "computer_get_app_state",
+				args: { app: "Notes" },
+			});
+		service.beginTurn("c2", "t1", "window");
+		expect((await state("c1")).ok).toBe(true);
+		expect((await state("c2")).ok).toBe(true);
+		expect(asked).toHaveLength(1);
+		expect(service.alwaysAllowed()).toEqual([
+			{ name: "Notes", bundleId: "com.apple.Notes" },
+		]);
+	});
+
+	it("asks again for a removed always-allowed app", async () => {
+		const { service, asked } = setup({ answers: ["always", "deny"] });
+		const state = () =>
+			service.call("c1", "t1", {
+				tool: "computer_get_app_state",
+				args: { app: "Notes" },
+			});
+		await state();
+		service.revokeAlways("com.apple.notes");
+		expect(service.alwaysAllowed()).toEqual([]);
+		expect((await state()).ok).toBe(false);
+		expect(asked).toHaveLength(2);
+	});
+
+	it("keeps asking every time for a terminal even after 'always'", async () => {
+		const { service, asked } = setup({ answers: ["always", "always"] });
+		const state = () =>
+			service.call("c1", "t1", {
+				tool: "computer_get_app_state",
+				args: { app: "Terminal" },
+			});
+		await state();
+		await state();
+		expect(asked).toHaveLength(2);
+		expect(service.alwaysAllowed()).toEqual([]);
+	});
 });

@@ -399,6 +399,8 @@ export type DesktopOptions = {
 	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
 	 */
 	codexCli?: boolean;
+	/** Extra environment for the app (development hooks), given the journey's folder. */
+	env?: (dir: string) => Record<string, string>;
 };
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
@@ -679,6 +681,7 @@ export class Desktop {
 					? { YTIMESY_DEV_CODEX_BACKEND: this.model.codexBackend }
 					: {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
+				...this.options.env?.(this.dir),
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
 				...(this.options.repos?.[0]

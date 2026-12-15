@@ -424,12 +424,16 @@ async function runDeviceTurnOnSession(
 	);
 	// Opt-in computer use: never in a Y² (it has no tools that act). The chat's
 	// role decides: the ports carry Y² tool deps for every turn the server registered.
-	const computerTurn =
+	const computerAllowed =
 		options.computer &&
-		(options.computer.enabled?.() ?? true) &&
-		!(await turnIsYSquared(session))
-			? options.computer.turn(session.turn.session_id, session.turn.id, origin)
-			: undefined;
+		(options.computer.available?.() ?? true) &&
+		!(await turnIsYSquared(session));
+	const computerOn = computerAllowed && (options.computer?.enabled?.() ?? true);
+	const computerTurn = computerOn
+		? options.computer?.turn(session.turn.session_id, session.turn.id, origin)
+		: undefined;
+	// The switch is off: the turn is told computer use exists and can ask for it.
+	const computerOff = Boolean(computerAllowed && !computerOn);
 	const machines =
 		options.machines ??
 		localWorkspaceMachines({
@@ -437,6 +441,7 @@ async function runDeviceTurnOnSession(
 			extraEnv: secrets.commandEnv,
 			...(browserTurn ? { browser: browserTurn } : {}),
 			...(computerTurn ? { computer: computerTurn } : {}),
+			...(computerOff ? { computerOff: true } : {}),
 		});
 	const deps = edgeTurnDeps(session, ports, options.run);
 	// Tool calls are journaled here: in memory, or in the local store when it
