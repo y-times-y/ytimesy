@@ -142,6 +142,7 @@ import {
 	PastedTextReader,
 	PastedTextTile,
 } from "./attachment-tile";
+import { ComputerUseRequestCard } from "./computer-use-request-card";
 import { ClaudeSignedOutActions } from "./desktop-sign-in";
 import { FileChangeCounts } from "./file-change-counts";
 import { FileMentionButton } from "./file-mention";
@@ -475,6 +476,9 @@ export function SessionTimeline({
 								actions={stablePushActions}
 								revision={`${items.length}:${turnStatus}`}
 							/>
+						) : row.kind === "item" &&
+							row.item.kind === "computerUseRequest" ? (
+							<ComputerUseRequestCard item={row.item} />
 						) : row.kind === "item" &&
 							row.item.kind === "modelSwitch" &&
 							row.item.state === "awaitingApproval" ? (
@@ -828,7 +832,8 @@ function rowEstimate(row: TimelineRow): number {
 	if (
 		item.kind === "userQuestion" ||
 		item.kind === "secretRequest" ||
-		item.kind === "pushApproval"
+		item.kind === "pushApproval" ||
+		item.kind === "computerUseRequest"
 	)
 		return 160;
 	if (item.kind === "canvas") return 100;
@@ -1450,6 +1455,8 @@ function SessionItemView({
 			return <SecretRequestCard item={item} outcome="answered" />;
 		case "pushApproval":
 			return <PushApprovalCard item={item} outcome={{ answer: "pending" }} />;
+		case "computerUseRequest":
+			return <ComputerUseRequestCard item={item} />;
 		case "canvas":
 			return <CanvasCard item={item} latest={false} />;
 		case "planProposal":

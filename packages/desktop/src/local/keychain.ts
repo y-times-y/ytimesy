@@ -16,8 +16,15 @@ export function keychainKind(input: {
 	readonly available: boolean;
 	/** `safeStorage.getSelectedStorageBackend()` (Linux only; other systems say "not_used"). */
 	readonly backend?: string;
+	/**
+	 * An unpackaged development run that asked for the mock keychain
+	 * (dev-hooks.ts devMockKeychain; the journeys on a Linux runner with no
+	 * keyring): a keyring-less Linux counts as system. Never in an installed build.
+	 */
+	readonly devMock?: boolean;
 }): KeychainKind {
 	if (!input.available) return "none";
+	if (input.devMock) return "system";
 	if (input.platform !== "linux") return "system";
 	return input.backend === "basic_text" ||
 		input.backend === "unknown" ||

@@ -54,6 +54,11 @@ export interface WorkspaceMachines {
 	 * for the chat's turn. Only a local chat's machines have it.
 	 */
 	readonly computer?: LocalComputerPort;
+	/**
+	 * This Mac has computer use but the person's switch is off: the turn is
+	 * offered request_computer_use (a Turn on computer use button) instead.
+	 */
+	readonly computerOff?: boolean;
 	readonly runCapability?: (
 		workspaceId: WorkspaceId,
 		request: {

@@ -44,6 +44,9 @@ import {
 	type PlaceState,
 	PROBLEM_TOAST,
 	placeAgrees,
+	READ_SEND_TIMER,
+	SEND_TIMER,
+	type SendTiming,
 	SIDEBAR_ROW,
 	type SidebarRow,
 	settledModel,
@@ -166,6 +169,11 @@ async function launchApp(
 			...ROLLOUTS,
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			// macOS gets Chromium's mock keychain from the launcher's --use-mock-keychain;
+			// a Linux runner has no keyring, so the app is told the same (dev-hooks.ts).
+			...(process.platform === "linux"
+				? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" }
+				: {}),
 			...input.env,
 		},
 	});
@@ -308,15 +316,16 @@ export class ScriptedModel {
 				} catch {
 					// not JSON
 				}
+				// A Codex (Responses API) request comes with its facts read already.
 				const facts = requestFacts(body);
 				const request: ModelRequest = {
 					model,
 					effort,
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
-					lastToolResult: facts.lastToolResult,
+					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
-					toolsSince: facts.toolsSince,
+					toolsSince: info.toolsSince ?? facts.toolsSince,
 					system,
 				};
 				this.requests.push(request);
@@ -343,6 +352,10 @@ export class ScriptedModel {
 			},
 		});
 		return this.server.url;
+	}
+	/** Where the scripted ChatGPT Codex backend answers (a Codex CLI login's turns). */
+	get codexBackend() {
+		return this.server?.codexBackend ?? "";
 	}
 	/** Every turn whose message holds `needle` keeps running until the returned function is called. */
 	hold(needle: string) {
@@ -394,6 +407,14 @@ export type DesktopOptions = {
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
 	 */
 	claudeCode?: boolean;
+	/**
+	 * A Codex CLI login on this computer (~/.codex/auth.json, a ChatGPT plan
+	 * sign-in): the app takes it into use by itself (auto-logins.ts), and the
+	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
+	 */
+	codexCli?: boolean;
+	/** Extra environment for the app (development hooks), given the journey's folder. */
+	env?: (dir: string) => Record<string, string>;
 };
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
@@ -401,32 +422,84 @@ export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
 /** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
 export const CLAUDE_SLOW_START = "[start slowly]";
 
-/** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
+/** While this file is in the journey's HOME, the fake Claude Code CLI says it is signed out (`claude auth status`). */
+export const CLAUDE_SIGNED_OUT_FILE = ".fake-claude-signed-out";
+
+/**
+ * The fake `claude` CLI: reads the prompt, asks the scripted model, prints
+ * stream-json as the CLI does. A tool call the model makes is run on the MCP
+ * server the turn passed (--mcp-config), as the real CLI runs a Super agent's
+ * tools, and its result goes back to the model. A refused model request (the
+ * scripted model's error status) ends the run with the CLI's "API Error" result.
+ */
 function fakeClaudeCli(modelUrl: string) {
 	return `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') {
+  const out = fs.existsSync(path.join(process.env.HOME || '', ${JSON.stringify(CLAUDE_SIGNED_OUT_FILE)}));
+  console.log(JSON.stringify({ loggedIn: !out }));
+  process.exit(0);
+}
 const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
 const session = at('--resume') || require('node:crypto').randomUUID();
+const mcp = (() => {
+  const file = at('--mcp-config');
+  if (!file) return null;
+  try { const servers = JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers || {}; return Object.values(servers)[0] || null; } catch { return null; }
+})();
+const callTool = async (name, input) => {
+  if (!mcp) return 'fake claude: no MCP server';
+  const response = await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(mcp.headers || {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name: name.split('__').pop(), arguments: input } }) });
+  const body = await response.json();
+  return ((body.result && body.result.content) || []).map((part) => part.text || '').join('') || JSON.stringify(body.error || body.result || null);
+};
 let prompt = '';
 process.stdin.on('data', (chunk) => { prompt += chunk; });
 process.stdin.on('end', async () => {
   const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
-  const ask = async (content) => {
+  const asked = async (messages) => {
     let text = '';
+    let tool = null;
+    let json = '';
     try {
-      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages: [{ role: 'user', content }] }) });
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
+      if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
       for (const line of (await response.text()).split('\\n')) {
         if (!line.startsWith('data: ')) continue;
         const data = JSON.parse(line.slice(6));
+        if (data.content_block && data.content_block.type === 'tool_use') tool = { id: data.content_block.id, name: data.content_block.name };
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
+        if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
       }
     } catch (error) { text = 'fake claude: ' + String(error); }
-    return text;
+    return tool ? { tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
   };
-  const answer = (text) => {
-    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
+  /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
+  const ask = async (content) => {
+    const messages = [{ role: 'user', content }];
+    for (let step = 0; step < 12; step++) {
+      const reply = await asked(messages);
+      if (!reply.tool) return reply;
+      const { id, name, input } = reply.tool;
+      out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      const result = await callTool(name, input).catch((error) => 'fake claude: ' + String(error));
+      out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } });
+      messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name, input }] });
+      messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: result }] }] });
+    }
+    return { text: 'fake claude: too many tool calls' };
+  };
+  const answer = (reply) => {
+    if (reply.error) {
+      out({ type: 'assistant', session_id: session, error: 'unknown', message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.error }] } });
+      out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
+      return;
+    }
+    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session });
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
@@ -551,6 +624,35 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.codexCli) {
+			const token = (exp: number) => {
+				const part = (value: object) =>
+					Buffer.from(JSON.stringify(value)).toString("base64url");
+				return `${part({ alg: "none" })}.${part({
+					exp: Math.floor(exp / 1000),
+					"https://api.openai.com/auth": {
+						chatgpt_account_id: "acct-e2e",
+						chatgpt_plan_type: "plus",
+					},
+				})}.sig`;
+			};
+			const access = token(Date.now() + 30 * 86_400_000);
+			mkdirSync(join(desktop.home, ".codex"), { recursive: true });
+			writeFileSync(
+				join(desktop.home, ".codex", "auth.json"),
+				JSON.stringify({
+					auth_mode: "chatgpt",
+					OPENAI_API_KEY: null,
+					tokens: {
+						id_token: access,
+						access_token: access,
+						refresh_token: "e2e-refresh",
+						account_id: "acct-e2e",
+					},
+					last_refresh: new Date().toISOString(),
+				}),
+			);
+		}
 		if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
@@ -560,6 +662,15 @@ export class Desktop {
 		}
 		await desktop.launch();
 		return desktop;
+	}
+
+	/** Every address the app handed to the browser, one per line (the dev hook writes it). */
+	get openedLinksFile() {
+		return join(this.dir, "opened-links");
+	}
+	/** While this file exists the app's hand-off to the browser is refused. */
+	get refuseLinksFile() {
+		return join(this.dir, "refuse-links");
 	}
 
 	get c() {
@@ -576,8 +687,15 @@ export class Desktop {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
+				// Links go to this file, not to a browser on the screen; while the second file exists the hand-off is refused.
+				YTIMESY_DEV_OPEN_LOG: this.openedLinksFile,
+				YTIMESY_DEV_OPEN_FAIL: this.refuseLinksFile,
 				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
+				...(this.options.codexCli
+					? { YTIMESY_DEV_CODEX_BACKEND: this.model.codexBackend }
+					: {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
+				...this.options.env?.(this.dir),
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
 				...(this.options.repos?.[0]
@@ -1049,7 +1167,13 @@ export class Desktop {
 	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
 	async startChat(
 		text: string,
-		options: { model?: number; folder?: string; source?: string } = {},
+		options: {
+			model?: number;
+			folder?: string;
+			source?: string;
+			/** The first message is sent with the send timer on (`timedSend`); its timings are returned. */
+			timed?: boolean;
+		} = {},
 	) {
 		await this.openSidebar();
 		const before = await this.path();
@@ -1062,14 +1186,20 @@ export class Desktop {
 		await this.onThisComputer();
 		await this.inFolder(options.folder ?? this.options.repos?.[0]);
 		const model = await this.pickModel(options.model ?? 0, options.source);
-		await this.send(text);
+		let timing: SendTiming | null = null;
+		if (options.timed) timing = await this.timedSend(text);
+		else await this.send(text);
 		await must(
 			this.c,
 			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
 			"the new chat to open",
 			30_000,
 		);
-		return { chatId: (await this.path()).split("/thread/")[1] ?? "", model };
+		return {
+			chatId: (await this.path()).split("/thread/")[1] ?? "",
+			model,
+			timing,
+		};
 	}
 
 	/**
@@ -1540,6 +1670,27 @@ export class Desktop {
 			rmSync(file, { force: true });
 			await release();
 		};
+	}
+
+	/** Types a message and presses Enter once with the send timer on (web.ts SEND_TIMER); its timings once both showed, or after 5 s. */
+	async timedSend(text: string) {
+		this.model.sent.add(text);
+		await must(this.c, COMPOSER, "the composer", 15_000);
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await this.c.send("Input.insertText", { text });
+		await delay(250);
+		await this.c.eval(SEND_TIMER(text), false);
+		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+		await waitFor(
+			this.c,
+			"window.__e2eSendTimer?.bubbleAt && window.__e2eSendTimer?.workingAt",
+			5000,
+		);
+		return this.sendTiming();
+	}
+	/** What the send timer saw so far (null before `timedSend`). */
+	sendTiming() {
+		return this.c.eval<SendTiming | null>(READ_SEND_TIMER, false);
 	}
 
 	/** Types a message into the composer and presses Enter once (no retry: the send may be broken on purpose). */

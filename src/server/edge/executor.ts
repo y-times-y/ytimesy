@@ -1179,7 +1179,9 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 					createFreestyleWorkspaceMachines(
 						Effect.runSync(readFreestyleApiKey()),
 					),
-					{ withDatabase: (query) => withDatabaseScope(connection, query) },
+					{
+						withDatabase: (query) => withDatabaseScope(connection, query, null),
+					},
 				),
 				otherTurnOnMachine: (target) =>
 					withDatabaseScope(
@@ -2514,8 +2516,12 @@ const edgeExecutorWorker = {
 				// Error tracking and an owner email (at most hourly per job); a
 				// single runtime blip (a deploy swapping versions) is not emailed.
 				failures.push(
-					withDatabaseScope(env.HYPERDRIVE.connectionString, () =>
-						alertCronFailure(job, result.reason),
+					// null: Hyperdrive does not speak TLS (the blip record and the
+					// alert claim failed with "does not support SSL connections").
+					withDatabaseScope(
+						env.HYPERDRIVE.connectionString,
+						() => alertCronFailure(job, result.reason),
+						null,
 					).catch(() => undefined),
 				);
 			}

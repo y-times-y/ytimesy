@@ -3,6 +3,7 @@
 // One app at a time against one local stack, so the files run one after another.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { journeySetPattern } from "./journey-set";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -11,6 +12,10 @@ export default defineConfig({
 	test: {
 		include: ["packages/desktop/e2e/journeys/*.e2e.ts"],
 		globalSetup: ["packages/desktop/e2e/global-setup.ts"],
+		// E2E_SET=linux|mac|all picks the journeys by the @mac tag (journey-set.ts).
+		testNamePattern: journeySetPattern(process.env.E2E_SET),
+		// E2E_SET=mac finds nothing until a journey is tagged @mac: that is a pass.
+		passWithNoTests: true,
 		environment: "node",
 		fileParallelism: false,
 		maxWorkers: 1,

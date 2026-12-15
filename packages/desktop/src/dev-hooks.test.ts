@@ -311,6 +311,17 @@ describe("the computer use proof hooks", () => {
 			"x-apple.systempreferences:com.apple.preference.security",
 			"https://example.com/",
 		]);
+		const refuse = path.join(dir(), "refuse");
+		const failing = devOpenExternal({
+			packaged: false,
+			env: { ...env, YTIMESY_DEV_OPEN_FAIL: refuse },
+		});
+		expect(() => failing?.("https://example.com/ok")).not.toThrow();
+		fs.writeFileSync(refuse, "");
+		expect(() => failing?.("https://example.com/refused")).toThrow();
+		expect(fs.readFileSync(log, "utf8")).toContain(
+			"https://example.com/refused",
+		);
 		expect(devOpenExternal({ packaged: true, env })).toBeUndefined();
 		expect(devOpenExternal({ packaged: false, env: {} })).toBeUndefined();
 	});

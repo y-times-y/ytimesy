@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import type { LocalHelperRecord } from "../../../../../src/server/jobs/local-helpers.ts";
 import { storeLiveReadHandler } from "./live-reads.ts";
 import { ChatStore } from "./store.ts";
 
@@ -243,5 +244,49 @@ describe("the store as a live read source", () => {
 		expect(await handler.files("c1", "src")).toEqual({ listing: "src" });
 		expect(await storeLiveReadHandler(store).files("c1", undefined)).toBeNull();
 		expect(await storeLiveReadHandler(store).titles(["c1"])).toEqual({});
+	});
+});
+
+// The owner's report: on the web view of a chat on this computer, its helpers'
+// finish cards were missing (the web had no way to read a computer's helpers).
+describe("a chat's helpers, for the web's agents list and finish cards", () => {
+	it("answers the chat's own helpers with their last turns, never another chat's", async () => {
+		seed("lead", 1);
+		seed("h1", 4);
+		seed("x", 1);
+		const record = {
+			id: "h1",
+			parentId: "lead",
+			rootId: "lead",
+			userId: "u1",
+			projectId: "p1",
+			title: "Read the readme",
+			role: "researcher",
+			harness: "api",
+			listedModelId: "local/codex/gpt-test",
+			prompt: "read it",
+			placement: "shared",
+			access: "read_only",
+			budget: { steps: 40, minutes: 20, tokens: 1000 },
+			fork: null,
+			vm: null,
+			taskState: "done",
+			turnStatus: "idle",
+			steps: 1,
+			createdAt: "2026-12-08T10:00:00.000Z",
+			updatedAt: "2026-12-08T10:00:00.000Z",
+		} as unknown as LocalHelperRecord;
+		store.putHelper(record);
+		store.putHelper({ ...record, id: "x", parentId: "other", rootId: "other" });
+		const read = (await storeLiveReadHandler(store).helpers?.("lead")) as {
+			helpers: { id: string; taskState: string }[];
+			pages: Record<string, { items: SessionItem[] }>;
+		};
+		expect(read.helpers.map((helper) => [helper.id, helper.taskState])).toEqual(
+			[["h1", "done"]],
+		);
+		expect(Object.keys(read.pages)).toEqual(["h1"]);
+		// Its transcript, read as the app's own agents list reads a helper.
+		expect(read.pages.h1?.items.length).toBeGreaterThan(0);
 	});
 });

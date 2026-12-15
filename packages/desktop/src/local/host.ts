@@ -33,6 +33,7 @@ import {
 	isLocalSignInProvider,
 } from "../../../../src/domain/local-route.ts";
 import type { ReplyRenderer } from "../../../../src/domain/mod-reply-blocks.ts";
+import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
 import { sessionWatchTargets } from "../../../../src/local-sessions/roots.ts";
 import {
 	claudeCodeBinary,
@@ -46,12 +47,17 @@ import {
 } from "../../../../src/server/jobs/device-codex.ts";
 import {
 	adoptCloudBranch,
+	chatWorktreeDirectory,
 	folderRepository,
 	pushApprovedLocally,
 	pushChatBranch,
 	git as runGit,
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
+import {
+	answerLocalPush,
+	localPushStatus,
+} from "../../../../src/server/jobs/local-push-requests.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
 import {
 	type BrowserToMain,
@@ -72,11 +78,14 @@ import {
 	confirmPush,
 } from "../confirm.ts";
 import {
+	codexBackendFetch,
 	devAddFolder,
 	devAutoConfirm,
 	devAutoRecoveryFile,
 	devCliRegistry,
+	devCodexBackend,
 	devHoldSends,
+	devMockKeychain,
 	devPickChatFolder,
 	devRecoveryDialogs,
 	localModelBaseUrl,
@@ -195,6 +204,7 @@ export function keychainState(): KeychainKind {
 	return keychainKind({
 		platform: process.platform,
 		available: Boolean(asyncKeychain),
+		devMock: devMockKeychain({ packaged: app.isPackaged, env: process.env }),
 		...(process.platform === "linux"
 			? { backend: safeStorage.getSelectedStorageBackend() }
 			: {}),
@@ -272,6 +282,8 @@ export async function startLocalChats(input: {
 	) => void;
 	/** The person's computer use switch now: the runner offers no computer tools while it is off. */
 	readonly computerEnabled?: () => boolean;
+	/** Computer use is part of this build (a Mac with the helper): only then is a turn told about it while it is off. */
+	readonly computerAvailable?: () => boolean;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
 	const env = input.env ?? process.env;
@@ -660,6 +672,7 @@ export async function startLocalChats(input: {
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilities(),
+			logins: computerLogins(),
 		} satisfies RunnerWorkerCommand);
 		broadcast();
 		void refreshRepos();
@@ -670,6 +683,22 @@ export async function startLocalChats(input: {
 	 * computer's folder for its project. Re-reported once it changes.
 	 */
 	let repos: Record<string, string> = {};
+	/** Why a login is missing from what this computer offers (states only): the local Super agent says it. */
+	const computerLogins = (): ComputerLogins => {
+		const providers = state().providers;
+		return {
+			claudeCode: !claudeCode
+				? "missing"
+				: claudeSignedIn === null
+					? "unknown"
+					: claudeSignedIn
+						? "signed-in"
+						: "signed-out",
+			...(logins?.codexCli.login && !providers.includes("codex")
+				? { codexCliUnusable: true }
+				: {}),
+		};
+	};
 	const capabilities = () => {
 		const device = store.device();
 		const account = device ? accountIdFromIdentity(device.identity) : null;
@@ -722,6 +751,7 @@ export async function startLocalChats(input: {
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilities(),
+			logins: computerLogins(),
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
 			version: input.appVersion,
@@ -735,6 +765,14 @@ export async function startLocalChats(input: {
 			...(localModelBaseUrl(env)
 				? { modelBaseUrl: localModelBaseUrl(env) }
 				: {}),
+			...(devCodexBackend({ packaged: app.isPackaged, env })
+				? {
+						codexBackend: devCodexBackend({
+							packaged: app.isPackaged,
+							env,
+						}),
+					}
+				: {}),
 			...(env.YTIMESY_LOCAL_POLL_MS
 				? { pollMs: Number(env.YTIMESY_LOCAL_POLL_MS) }
 				: {}),
@@ -746,6 +784,7 @@ export async function startLocalChats(input: {
 		started.postMessage({
 			type: "computer-enabled",
 			enabled: input.computerEnabled?.() === true,
+			available: input.computerAvailable?.() === true,
 		} satisfies ComputerToWorker);
 		started.postMessage({
 			type: "plugin-tools",
@@ -1694,6 +1733,48 @@ export async function startLocalChats(input: {
 			throw new Error("The push was cancelled.");
 		return pushApprovedLocally(allowed, request);
 	});
+	handle(CHANNELS.localPushRequest, async (event, value) => {
+		const input = (value ?? {}) as Record<string, unknown>;
+		const text = (key: string) =>
+			typeof input[key] === "string" ? (input[key] as string) : "";
+		const action = text("action");
+		if (!["status", "push", "always", "cancel"].includes(action))
+			throw new Error("Invalid push request.");
+		const allowed = store.allowedFolder(text("folder"));
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		const chatId = text("chatId");
+		if (!/^[0-9a-f-]{36}$/i.test(chatId)) throw new Error("Invalid chat.");
+		const worktree = await chatWorktreeDirectory(allowed, chatId);
+		const gitDir = (
+			await runGit(worktree, ["rev-parse", "--absolute-git-dir"])
+		).trim();
+		const id = text("requestId");
+		if (action === "status") return localPushStatus(gitDir, id);
+		if (action === "cancel")
+			return answerLocalPush({
+				gitDir,
+				id,
+				action: "cancel",
+				push: async () => ({ answer: "failed", detail: "" }),
+			});
+		const state = await answerLocalPush({
+			gitDir,
+			id,
+			action: "push",
+			push: async (request) => {
+				if (!(await confirmPush({ ...confirmWith(event), request })))
+					throw new Error("The push was cancelled.");
+				return pushApprovedLocally(allowed, request);
+			},
+		});
+		// "Always allow": the folder's guard goes off once the push went, so the
+		// project's agents push to its default branch without asking again.
+		if (action === "always" && state.answer === "pushed") {
+			store.setDefaultPushGuard(allowed, false);
+			updateRunner();
+		}
+		return state;
+	});
 	handle(CHANNELS.localPushBranch, async (_event, value) => {
 		const { folder, sessionId } = (value ?? {}) as {
 			folder?: unknown;
@@ -1811,14 +1892,21 @@ export async function startLocalChats(input: {
 	// the keychain and never to the page.
 	let codexPolling: ReturnType<typeof setTimeout> | undefined;
 	const codexState = state;
+	/** ChatGPT's Codex backend, or the development one (devCodexBackend). */
+	const codexFetch = () => {
+		const base = devCodexBackend({ packaged: app.isPackaged, env });
+		return base ? codexBackendFetch(base) : fetch;
+	};
 	const refreshCodexModels = async () => {
 		const login = store.keys().codex;
 		if (!login) return;
 		try {
 			store.setPlanModels(
 				"codex",
-				await codexPlanModels(JSON.parse(login), (next) =>
-					store.setKey("codex", JSON.stringify(next)),
+				await codexPlanModels(
+					JSON.parse(login),
+					(next) => store.setKey("codex", JSON.stringify(next)),
+					codexFetch(),
 				),
 			);
 			// The web list offers the plan's catalog as it now reads.

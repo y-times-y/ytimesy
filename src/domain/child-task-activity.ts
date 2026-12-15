@@ -329,6 +329,8 @@ export function knownHelperRevisions(
 }
 
 export const INTERNAL_EVENT_PREFIX = "\u2063ytimesy-child-event:";
+/** The id prefix of a helper's report read in the middle of its lead's turn (peer-inbox-injection.ts). */
+export const HELPER_REPORT_ITEM = "helper-report:";
 export function childTaskEventQueueText(eventId: string) {
 	return `${INTERNAL_EVENT_PREFIX}${eventId}`;
 }
@@ -360,9 +362,17 @@ export function isLocalHelperReportMessage(text: string): boolean {
 	return /^Agent [^\n(]+ \([a-z_-]+\) (finished|failed):\n\n/.test(text);
 }
 
+/**
+ * ytimesy's own input to an agent, never the person's words: a wake's hidden
+ * start (a cloud helper's report event, a crew note) or a helper's report on
+ * this computer. The page shows none of them as a message: a helper's report
+ * is its finish card (helper-finish-placement.ts), on the web and on the
+ * desktop alike.
+ */
 export function isInternalChildTaskMessage(text: string): boolean {
 	return (
 		text.startsWith(INTERNAL_EVENT_PREFIX) ||
+		isLocalHelperReportMessage(text) ||
 		text.startsWith(INTERNAL_EVENT_NAME) ||
 		INTERNAL_INPUT_OPENINGS.some((opening) => text.startsWith(opening)) ||
 		((/^[^\n]+ (finished|failed)\. Its final summary is below:\n\n/.test(
@@ -419,6 +429,10 @@ export function childTaskPublicItems(
 	// mid-turn reads as a wake, as before.
 	let wakeTurn = true;
 	return items.flatMap((item): SessionItem[] => {
+		// A helper's report the lead read in the middle of its turn
+		// (peer-inbox-injection.ts): its finish card shows it, and the turn goes on.
+		if (item.kind === "userMessage" && item.id.startsWith(HELPER_REPORT_ITEM))
+			return [];
 		if (item.kind === "userMessage")
 			wakeTurn = isInternalChildTaskMessage(item.text);
 		if (item.kind === "userMessage" && isInternalChildTaskMessage(item.text))

@@ -22,7 +22,10 @@ import { apiAgentSearchTools } from "./api-agent-search-tools";
 import { batchedAgentReads } from "./batched-agent-reads";
 import { deliverableCheckTools } from "./deliverable-check";
 import { journaledToolOperation } from "./journaled-tool-operation";
-import { localComputerTools } from "./local-computer-tools";
+import {
+	computerUseRequestTools,
+	localComputerTools,
+} from "./local-computer-tools";
 import { loadCloudProjectMemoryDocument } from "./project-knowledge";
 import { projectMemoryTools } from "./project-memory-tools";
 import { inspectProjectSourceEvidence } from "./project-source-evidence";
@@ -199,6 +202,9 @@ export function apiAgentTools(
 			tools,
 			localComputerTools({ computer: machines.computer, signal, once }),
 		);
+	// The switch is off on a Mac that has it: only the way to ask for it.
+	else if (machines.computerOff && !readOnly)
+		Object.assign(tools, computerUseRequestTools());
 	if (!readOnly)
 		Object.assign(tools, deliverableCheckTools(tools.execute_command?.execute));
 	tools.batch_read = batchedAgentReads(executionIdentity.wrap(tools), signal);
