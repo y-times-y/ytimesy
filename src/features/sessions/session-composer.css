@@ -2924,19 +2924,25 @@ code.session-tool-target {
 	padding: 0;
 	list-style: none;
 }
-/* A helper of a chat on this computer that works: its row and a Stop button side by side. */
+/*
+ * A helper of a chat on this computer that works: its Stop shows in the
+ * time's place at the row's right end (on hover or focus; always on a touch
+ * screen). The row keeps the list's full width, so every row's time ends in
+ * one column and no gap is kept for a Stop that is not showing.
+ */
 .agent-panel-item-stoppable {
-	display: flex;
-	align-items: center;
-	gap: 2px;
+	position: relative;
 }
-.agent-panel-item-stoppable > .agent-row {
-	flex: 1 1 auto;
-	width: auto;
+.agent-panel-item-stoppable:hover .agent-row-metric,
+.agent-panel-item-stoppable:focus-within .agent-row-metric {
+	visibility: hidden;
 }
 .agent-row-stop {
+	position: absolute;
+	top: 50%;
+	right: 6px;
+	transform: translateY(-50%);
 	display: grid;
-	flex: 0 0 auto;
 	place-items: center;
 	width: 22px;
 	height: 22px;
@@ -2957,6 +2963,9 @@ code.session-tool-target {
 @media (hover: none) {
 	.agent-row-stop {
 		opacity: 1;
+	}
+	.agent-panel-item-stoppable .agent-row-metric {
+		visibility: hidden;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
