@@ -14,6 +14,8 @@ export default defineConfig({
 		globalSetup: ["packages/desktop/e2e/global-setup.ts"],
 		// E2E_SET=linux|mac|all picks the journeys by the @mac tag (journey-set.ts).
 		testNamePattern: journeySetPattern(process.env.E2E_SET),
+		// E2E_SET=mac finds nothing until a journey is tagged @mac: that is a pass.
+		passWithNoTests: true,
 		environment: "node",
 		fileParallelism: false,
 		maxWorkers: 1,
