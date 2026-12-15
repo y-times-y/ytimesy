@@ -191,6 +191,11 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 			await shot(app, "reply-blocks-01-chart-and-checklist");
 
 			// Tick the first step (a click in the frame, as a person clicks); it stays ticked after a reload.
+			await app.c.eval(
+				`document.querySelector('${CHECKLIST_FRAME}')?.scrollIntoView({ block: 'center' })`,
+				false,
+			);
+			await delay(500);
 			await clickInFrame(app, CHECKLIST_FRAME, 26, 64);
 			const ticked = () =>
 				app.c.eval<boolean>(
