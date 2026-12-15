@@ -40,7 +40,7 @@ function currentTier(): ConsentTier {
  * signal stops it everywhere; where analytics waits for consent (tier
  * "analytics") nothing starts, sends or is stored until the visitor accepts.
  */
-function analyticsAllowed() {
+export function analyticsAllowed() {
 	if (replayBrowserBlock() !== null) return false;
 	return currentTier() !== "analytics" || readReplayChoice() === "allowed";
 }

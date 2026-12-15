@@ -118,7 +118,9 @@ describe("which model a request names", () => {
 			failover: true,
 			models: [],
 		};
-		expect(modelListText(empty)).toContain("No model is connected");
+		// The reason, never a bare "no model".
+		expect(modelListText(empty)).toContain("no model sign-in or key");
+		expect(modelListText(empty)).not.toContain("No model is connected");
 	});
 });
 

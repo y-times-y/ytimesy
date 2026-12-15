@@ -430,7 +430,7 @@ describe("left sidebar", () => {
 		expect(row("Busy")).not.toContain("sidebar-chat-pr");
 		expect(row("Busy")).not.toContain("sidebar-chat-age");
 		expect(row("Busy")).toContain(
-			'<span class="sidebar-chat-title">Busy</span>',
+			'<span class="sidebar-chat-title" data-control="thread-title">Busy</span>',
 		);
 		expect(row("Busy")).toContain("sidebar-chat-working");
 		expect(row("Busy")).toContain("t-matrix");
@@ -630,7 +630,9 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(y2.match(/data-role="y2"/g)).toHaveLength(1);
 			expect(y2).toContain('class="y2-mark"');
 			expect(y2).toContain('data-live="true"');
-			expect(y2).toContain('<span class="sidebar-chat-title">Alpha</span>');
+			expect(y2).toContain(
+				'<span class="sidebar-chat-title" data-control="thread-title">Alpha</span>',
+			);
 			expect(y2).toContain("<span>1 working · 2 needs you</span>");
 			// The cloud Super agent has the thread rows' cloud icon.
 			expect(y2).toContain('data-meta="machine"');
@@ -730,7 +732,7 @@ describe("Y projects: the Y² and Threads sections", () => {
 			const scoutRow = y2.slice(y2.indexOf('data-chat-id="y2-scout"'));
 			expect(scoutRow).toContain('data-agent-name="Scout"');
 			expect(scoutRow).toContain(
-				'<span class="sidebar-chat-title">Scout</span>',
+				'<span class="sidebar-chat-title" data-control="thread-title">Scout</span>',
 			);
 			expect(scoutRow).toContain("<span>research</span>");
 			expect(scoutRow).toContain('aria-label="Settings of Scout"');
@@ -739,7 +741,7 @@ describe("Y projects: the Y² and Threads sections", () => {
 				y2.indexOf('data-chat-id="y2-scout"'),
 			);
 			expect(primaryRow).toContain(
-				'<span class="sidebar-chat-title">Alpha</span>',
+				'<span class="sidebar-chat-title" data-control="thread-title">Alpha</span>',
 			);
 			// The section offers another one for the project.
 			expect(y2).toContain('aria-label="Add a Super agent to Alpha"');
@@ -752,7 +754,7 @@ describe("Y projects: the Y² and Threads sections", () => {
 			const shipped = row.slice(0, row.indexOf("</li>"));
 			expect(shipped).toContain('data-variant="thread"');
 			expect(shipped).toContain(
-				'<span class="sidebar-chat-title">Shipped</span>',
+				'<span class="sidebar-chat-title" data-control="thread-title">Shipped</span>',
 			);
 			expect(shipped).toContain(
 				'class="sidebar-chat-meta-project"><span class="sidebar-project-dot"',
@@ -1082,6 +1084,29 @@ describe("a Y project is a Y project before its chats load", () => {
 		const html = loading([alphaY]);
 		expect(html).toContain('data-pending="true"');
 		expect(html).not.toContain('data-section="project"');
+	});
+
+	it("a computer's project whose Super agent has not run yet: its row is ready to open, not 'Getting ready' or 'Loading…'", () => {
+		const local: Project = {
+			...alpha,
+			id: "local-0123456789abcdef",
+			yEnabled: true,
+			ySquaredId: null,
+			ySquaredIds: ["computer-y2"],
+		};
+		const thread = {
+			id: "t1",
+			title: "A thread",
+			updatedAt: "2026-10-20T00:00:00Z",
+		};
+		const html = render(true, {
+			projects: [local],
+			chats: [thread],
+			projectChats: [{ project: local, chats: [thread] }],
+		});
+		expect(html).toContain('data-pending="true"');
+		expect(html).not.toContain("Getting ready");
+		expect(html).not.toContain("Loading…");
 	});
 
 	it("swaps the placeholder for the real Super agent row when the list arrives, without changing layout", () => {

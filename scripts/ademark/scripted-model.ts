@@ -207,6 +207,152 @@ export function requestFacts(body: string): {
 	};
 }
 
+/** The ChatGPT plan's model catalog, as its Codex backend lists it (two models). */
+const CODEX_CATALOG = ["gpt-6.1-sol", "gpt-6-luna"].map((slug, priority) => ({
+	slug,
+	display_name: slug,
+	visibility: "list",
+	supported_reasoning_levels: [
+		{ effort: "low" },
+		{ effort: "medium" },
+		{ effort: "high" },
+	],
+	default_reasoning_level: "medium",
+	priority,
+	context_window: 272_000,
+	auto_compact_token_limit: 240_000,
+}));
+
+type CodexItem = {
+	type?: string;
+	role?: string;
+	content?: unknown;
+	output?: unknown;
+};
+const codexText = (content: unknown): string =>
+	typeof content === "string"
+		? content
+		: Array.isArray(content)
+			? content
+					.map((part) =>
+						typeof part === "string"
+							? part
+							: typeof (part as { text?: unknown }).text === "string"
+								? (part as { text: string }).text
+								: "",
+					)
+					.join("")
+			: "";
+
+/** What a Codex (Responses API) request says, in the same facts a Messages request gives. */
+export function codexRequestFacts(body: string) {
+	let input: CodexItem[] = [];
+	try {
+		input = (JSON.parse(body) as { input?: CodexItem[] }).input ?? [];
+	} catch {
+		// not JSON
+	}
+	let last = -1;
+	input.forEach((item, index) => {
+		if (item.role === "user" && codexText(item.content).trim()) last = index;
+	});
+	const text = last >= 0 ? codexText(input[last]?.content) : "";
+	const calls = (items: CodexItem[]) =>
+		items.filter(
+			(item) =>
+				item.type === "function_call" || item.type === "custom_tool_call",
+		).length;
+	const outputs = input.filter(
+		(item) =>
+			item.type === "function_call_output" ||
+			item.type === "custom_tool_call_output",
+	);
+	const lastOutput = outputs.at(-1)?.output;
+	return {
+		text,
+		sawToolResult: outputs.length > 0,
+		toolsSince: calls(input.slice(last + 1)),
+		totalTools: calls(input),
+		lastToolResult:
+			lastOutput === undefined
+				? ""
+				: typeof lastOutput === "string"
+					? lastOutput
+					: codexText(lastOutput) || JSON.stringify(lastOutput),
+		allUserText: input
+			.filter((item) => item.role === "user")
+			.map((item) => codexText(item.content))
+			.join("\n"),
+	};
+}
+
+/** A Responses API stream: one message, or one function call. */
+function codexStream(
+	model: string,
+	reply: { text: string } | { tool: { name: string; input: unknown } },
+) {
+	const events: unknown[] = [
+		{
+			type: "response.created",
+			response: { id: `resp_${Date.now()}`, created_at: 1, model },
+		},
+	];
+	if ("tool" in reply) {
+		const item = {
+			type: "function_call",
+			id: `fc_${Date.now()}`,
+			call_id: `call_${Date.now()}`,
+			name: reply.tool.name,
+			arguments: JSON.stringify(reply.tool.input ?? {}),
+		};
+		events.push(
+			{
+				type: "response.output_item.added",
+				output_index: 0,
+				item: { ...item, arguments: "" },
+			},
+			{
+				type: "response.function_call_arguments.delta",
+				item_id: item.id,
+				output_index: 0,
+				delta: item.arguments,
+			},
+			{
+				type: "response.output_item.done",
+				output_index: 0,
+				item: { ...item, status: "completed" },
+			},
+		);
+	} else {
+		const id = `msg_${Date.now()}`;
+		events.push(
+			{
+				type: "response.output_item.added",
+				output_index: 0,
+				item: { type: "message", id },
+			},
+			{ type: "response.output_text.delta", item_id: id, delta: reply.text },
+			{
+				type: "response.output_item.done",
+				output_index: 0,
+				item: { type: "message", id },
+			},
+		);
+	}
+	events.push({
+		type: "response.completed",
+		response: {
+			usage: {
+				input_tokens: 100,
+				input_tokens_details: { cached_tokens: 0 },
+				output_tokens: 5,
+				output_tokens_details: { reasoning_tokens: 0 },
+			},
+		},
+	});
+	return events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+}
+
 export async function startScriptedModel(
 	options: {
 		holdMs?: () => number;
@@ -239,6 +385,64 @@ export async function startScriptedModel(
 		request.on("data", (chunk) => chunks.push(chunk as Buffer));
 		request.on("end", async () => {
 			const url = request.url ?? "";
+			// The ChatGPT plan's Codex backend (a computer's Codex CLI login): its
+			// catalog, its usage and its Responses API, from the same decisions.
+			if (url.includes("/codex/models")) {
+				response.setHeader("content-type", "application/json");
+				return response.end(JSON.stringify({ models: CODEX_CATALOG }));
+			}
+			if (url.includes("/wham/usage")) {
+				response.setHeader("content-type", "application/json");
+				return response.end(JSON.stringify({ rate_limit: null }));
+			}
+			if (url.includes("/codex/responses")) {
+				calls++;
+				const body = Buffer.concat(chunks).toString();
+				const facts = codexRequestFacts(body);
+				let model = "gpt-6.1-sol";
+				try {
+					model = (JSON.parse(body) as { model?: string }).model ?? model;
+				} catch {}
+				const decision = options.decide?.({
+					index: calls,
+					at: Date.now(),
+					...facts,
+					body,
+				});
+				requests.push({
+					at: Date.now(),
+					lastUser: facts.text,
+					messages: 0,
+					sawToolResult: facts.sawToolResult,
+					allUserText: facts.allUserText,
+				});
+				if (decision && "delayMs" in decision && decision.delayMs)
+					await new Promise((r) => setTimeout(r, decision.delayMs));
+				if (decision && "until" in decision && decision.until)
+					await decision.until;
+				if (decision && "status" in decision) {
+					response.writeHead(decision.status, {
+						"content-type": "application/json",
+					});
+					return response.end(
+						JSON.stringify({ error: { message: "scripted outage" } }),
+					);
+				}
+				response.setHeader("content-type", "text/event-stream");
+				return response.end(
+					codexStream(
+						model,
+						decision && "tool" in decision
+							? { tool: decision.tool }
+							: {
+									text:
+										decision && "text" in decision
+											? decision.text
+											: `Echo: ${facts.text.slice(0, 120)}`,
+								},
+					),
+				);
+			}
 			if (url.startsWith("/v1/models/")) {
 				response.setHeader("content-type", "application/json");
 				return response.end(
@@ -334,6 +538,8 @@ export async function startScriptedModel(
 	const port = (server.address() as { port: number }).port;
 	return {
 		url: `http://127.0.0.1:${port}/v1`,
+		/** Where ChatGPT's Codex backend (https://chatgpt.com/backend-api) is answered. */
+		codexBackend: `http://127.0.0.1:${port}/codex-backend`,
 		requests,
 		stop: () =>
 			new Promise<void>((resolve) => {

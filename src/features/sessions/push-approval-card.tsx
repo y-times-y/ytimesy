@@ -16,12 +16,14 @@ export type PushApprovalActions = {
 	readonly status: (itemId: string) => Promise<PushCardState>;
 	/** Pushes the approved commit server-side; resolves to the card's new state. */
 	readonly push: (itemId: string) => Promise<PushCardState>;
+	/** Approve, and let this project's agents push to the default branch without asking again (its Settings turn it off). Absent: not offered. */
+	readonly pushAlways?: (itemId: string) => Promise<PushCardState>;
 	readonly cancel: (itemId: string) => Promise<PushCardState>;
 };
 
 /**
  * The agent asked to push to the repository's default branch. Push pushes
- * that exact commit from the server; Cancel leaves it on its branch. Neither
+ * that exact commit from the server; Deny leaves it on its branch. Neither
  * starts a turn: the chat gets a notice. An expired or outdated card says so
  * and cannot be pushed.
  */
@@ -39,7 +41,9 @@ export function PushApprovalCard({
 	revision?: string;
 }) {
 	const [state, setState] = useState<PushCardState>(outcome);
-	const [working, setWorking] = useState<"push" | "cancel" | null>(null);
+	const [working, setWorking] = useState<"push" | "always" | "cancel" | null>(
+		null,
+	);
 	const [error, setError] = useState<string | null>(null);
 	const status = actions?.status;
 	// The transcript's answer (its notice) wins once it arrives.
@@ -81,13 +85,15 @@ export function PushApprovalCard({
 		void checker.current?.check();
 	}, [revision]);
 
-	async function answer(kind: "push" | "cancel") {
+	async function answer(kind: "push" | "always" | "cancel") {
 		if (!actions || actions.disabled || working || state.answer !== "pending")
 			return;
 		setWorking(kind);
 		setError(null);
 		try {
-			const next = await actions[kind](item.id);
+			const act = kind === "always" ? actions.pushAlways : actions[kind];
+			if (!act) return;
+			const next = await act(item.id);
 			if (next.answer !== "pending") checker.current?.settle();
 			setState(next);
 		} catch (cause) {
@@ -117,7 +123,7 @@ export function PushApprovalCard({
 				<strong>{pushApprovalQuestion(item)}</strong>
 				<span className="plan-proposal-status">
 					{state.answer === "pending" ? (
-						working === "push" ? (
+						working === "push" || working === "always" ? (
 							"Pushing…"
 						) : (
 							"Waiting for you"
@@ -153,15 +159,27 @@ export function PushApprovalCard({
 						disabled={actions.disabled || working !== null}
 						onClick={() => answer("cancel")}
 					>
-						Cancel
+						Deny
 					</button>
+					{actions.pushAlways ? (
+						<button
+							type="button"
+							className="plan-proposal-revise"
+							disabled={actions.disabled || working !== null}
+							onClick={() => answer("always")}
+						>
+							{working === "always"
+								? "Pushing…"
+								: "Approve and always allow for this project"}
+						</button>
+					) : null}
 					<button
 						type="button"
 						className="plan-proposal-approve"
 						disabled={actions.disabled || working !== null}
 						onClick={() => answer("push")}
 					>
-						{working === "push" ? "Pushing…" : "Push"}
+						{working === "push" ? "Pushing…" : "Approve"}
 					</button>
 				</div>
 			) : null}

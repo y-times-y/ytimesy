@@ -36,6 +36,7 @@ import {
 	visibleErrorDetail,
 	visibleErrorMessage,
 } from "#/domain/api-turn-failure";
+import { appChangeOf } from "#/domain/app-customize";
 import {
 	type BackgroundCommandRecord,
 	backgroundCommandStateText,
@@ -47,6 +48,7 @@ import {
 	type AgentTaskActivity,
 	childTaskAnchorId,
 	childTaskPublicItems,
+	isInternalChildTaskMessage,
 	startsTurn,
 	turnStartTiming,
 	withoutWakeTurnStarts,
@@ -76,6 +78,7 @@ import {
 	KIND_TAGS,
 } from "#/domain/helper-names";
 import { mcpResult } from "#/domain/mcp-call-view";
+import { customizeRequestOf } from "#/domain/open-customize";
 import { isPastedText } from "#/domain/pasted-text";
 import { pushApprovalOutcome } from "#/domain/push-approval";
 import { requirementsSegments } from "#/domain/rigor";
@@ -134,12 +137,14 @@ import {
 import { AgentExchangeLine } from "./agent-exchange-line";
 import { AgentIcon } from "./agent-icon";
 import { AgentMarkdown } from "./agent-markdown";
+import { AppChangeCard } from "./app-change-card";
 import {
 	FileTile,
 	type PastedTextPreview,
 	PastedTextReader,
 	PastedTextTile,
 } from "./attachment-tile";
+import { ComputerUseRequestCard } from "./computer-use-request-card";
 import { ClaudeSignedOutActions } from "./desktop-sign-in";
 import { FileChangeCounts } from "./file-change-counts";
 import { FileMentionButton } from "./file-mention";
@@ -158,6 +163,7 @@ import {
 	type FailoverActions,
 	ModelSwitchCard,
 } from "./model-switch-card";
+import { OpenCustomizeCard } from "./open-customize-card";
 import { PullRequestHandoffRow } from "./pull-request-handoff-row";
 import {
 	type PushApprovalActions,
@@ -474,6 +480,9 @@ export function SessionTimeline({
 								revision={`${items.length}:${turnStatus}`}
 							/>
 						) : row.kind === "item" &&
+							row.item.kind === "computerUseRequest" ? (
+							<ComputerUseRequestCard item={row.item} />
+						) : row.kind === "item" &&
 							row.item.kind === "modelSwitch" &&
 							row.item.state === "awaitingApproval" ? (
 							<MemoModelSwitchCard
@@ -695,8 +704,12 @@ function timelineRows(
 	) => presented,
 ) {
 	// Waiting messages are not part of the turn yet; they sit below its activity.
-	const queued = allItems.filter(isQueuedUserMessage);
-	const items = queued.length
+	// ytimesy's own note waiting behind a turn (a Super agent's wake) is never
+	// shown as a message the person sent, whichever read brought it.
+	const queued = allItems
+		.filter(isQueuedUserMessage)
+		.filter((item) => !isInternalChildTaskMessage(item.text ?? ""));
+	const items = allItems.some(isQueuedUserMessage)
 		? allItems.filter((item) => !isQueuedUserMessage(item))
 		: allItems;
 	// Wake-up turn starts stay in for grouping: they end the turn before them.
@@ -822,7 +835,8 @@ function rowEstimate(row: TimelineRow): number {
 	if (
 		item.kind === "userQuestion" ||
 		item.kind === "secretRequest" ||
-		item.kind === "pushApproval"
+		item.kind === "pushApproval" ||
+		item.kind === "computerUseRequest"
 	)
 		return 160;
 	if (item.kind === "canvas") return 100;
@@ -1444,6 +1458,8 @@ function SessionItemView({
 			return <SecretRequestCard item={item} outcome="answered" />;
 		case "pushApproval":
 			return <PushApprovalCard item={item} outcome={{ answer: "pending" }} />;
+		case "computerUseRequest":
+			return <ComputerUseRequestCard item={item} />;
 		case "canvas":
 			return <CanvasCard item={item} latest={false} />;
 		case "planProposal":
@@ -1597,6 +1613,10 @@ function SessionItemView({
 				</div>
 			);
 		case "dynamicToolCall": {
+			const customize = customizeRequestOf(item);
+			if (customize) return <OpenCustomizeCard request={customize} />;
+			const appChange = appChangeOf(item);
+			if (appChange) return <AppChangeCard change={appChange} />;
 			const check = checkSummary(item);
 			if (check) return <CheckVerdictCard summary={check} nested={nested} />;
 			const agent = agentCall(item);

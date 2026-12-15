@@ -12,6 +12,7 @@ import {
 	deriveTestSessionToken,
 	hashTestSessionToken,
 } from "../src/domain/test-account";
+import { deployWorkerVersions } from "./after-deploy-rollback";
 import { acquireDeployLock } from "./deploy-lock";
 import {
 	IN_FLIGHT_WORK_NOTE,
@@ -28,13 +29,13 @@ import {
 	secretListFailure,
 } from "./production-preflight";
 import {
+	appHostOnTunnel,
 	assertEc2TrialUsersExist,
 	assertProductionRoutes,
 	ec2TrialUserIds,
 	localChatSettings,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
-	appHostOnTunnel,
 } from "./production-settings";
 import {
 	productionBuildId,
@@ -843,18 +844,30 @@ if (smokeProblems.length) {
 			);
 			continue;
 		}
+		// Forced: Cloudflare refuses an unforced rollback (10220) when a secret
+		// changed between the versions, and this deploy uploads its secrets with
+		// the code; `wrangler versions deploy` never forces (after-deploy-rollback.ts).
 		const step = rollbackStep(config, previous);
 		try {
-			run("pnpm", ["exec", "wrangler", ...step], { masked: true });
+			if (!cloudflareToken) throw new Error("no Cloudflare token");
+			await deployWorkerVersions({
+				fetcher: fetch,
+				token: cloudflareToken,
+				accountId: String(edgeConfig.account_id),
+				script: String((name === "edge" ? edgeConfig : webConfig).name),
+				versions: previous,
+				message:
+					"Rolled back by deploy-production: the post-deploy smoke check failed.",
+			});
 			console.error(
 				`Rolled ${name} back to ${previous.map((row) => `${row.versionId} (${row.percentage}%)`).join(", ")}.`,
 			);
-		} catch {
+		} catch (error) {
 			const command = step
 				.map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg))
 				.join(" ");
 			notRolledBack.push(
-				`${name}: rollback failed; run pnpm exec wrangler ${command}`,
+				`${name}: rollback failed (${error instanceof Error ? error.message : "error"}); run pnpm exec wrangler ${command}, or with a changed secret the API call with ?force=true (docs/after-deploy-check.md)`,
 			);
 		}
 	}

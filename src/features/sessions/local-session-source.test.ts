@@ -220,6 +220,26 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(await source.removeQueued(CHAT, "q1")).toBe("removed");
 	});
 
+	it("never shows ytimesy's own note to the Super agent (a wake waiting behind its answer) as a waiting message", async () => {
+		const wake = {
+			kind: "userMessage",
+			id: "w1",
+			text: "\u2063ytimesy-child-event:y2:1\nSomething changed in this project's threads.",
+			queued: true,
+		} as unknown as UserMessageItem;
+		const typed = {
+			kind: "userMessage",
+			id: "q1",
+			text: "later",
+			queued: true,
+		} as unknown as UserMessageItem;
+		const { source } = setup({ queued: [wake, typed] });
+		const read = await source.delta({ projectId: "p", sessionId: CHAT });
+		if (read.mode !== "full") throw new Error("expected a whole read");
+		expect(read.view.items.map((item) => item.id)).not.toContain("w1");
+		expect(read.view.items.at(-1)).toMatchObject({ id: "q1", queued: true });
+	});
+
 	it("lists this computer's chats for the sidebar, and tells the store which project lists each", async () => {
 		const { source, bridge } = setup({
 			list: {

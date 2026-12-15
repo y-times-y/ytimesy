@@ -8,6 +8,7 @@ import {
 	devCliRegistry,
 	devComputerAnswers,
 	devFakeUpdate,
+	devHoldSends,
 	devMockKeychain,
 	devOpenExternal,
 	devPickChatFolder,
@@ -46,6 +47,22 @@ it("answers the chat-folder dialog from a file only in an unpackaged app", () =>
 	expect(pick?.()).toBe("/tmp/one");
 	fs.writeFileSync(file, "/tmp/two\n");
 	expect(pick?.()).toBe("/tmp/two");
+});
+
+it("holds the page's sends from the runner only while a file exists, only in an unpackaged app", () => {
+	const file = path.join(
+		fs.mkdtempSync(path.join(os.tmpdir(), "hold-")),
+		"hold-sends",
+	);
+	const env = { YTIMESY_DEV_HOLD_SENDS_FILE: file };
+	expect(devHoldSends({ packaged: true, env })).toBeUndefined();
+	expect(devHoldSends({ packaged: false, env: {} })).toBeUndefined();
+	const hold = devHoldSends({ packaged: false, env });
+	expect(hold?.()).toBe(false);
+	fs.writeFileSync(file, "");
+	expect(hold?.()).toBe(true);
+	fs.rmSync(file);
+	expect(hold?.()).toBe(false);
 });
 
 it("reads the development variables nowhere but dev-hooks.ts", () => {
@@ -294,6 +311,17 @@ describe("the computer use proof hooks", () => {
 			"x-apple.systempreferences:com.apple.preference.security",
 			"https://example.com/",
 		]);
+		const refuse = path.join(dir(), "refuse");
+		const failing = devOpenExternal({
+			packaged: false,
+			env: { ...env, YTIMESY_DEV_OPEN_FAIL: refuse },
+		});
+		expect(() => failing?.("https://example.com/ok")).not.toThrow();
+		fs.writeFileSync(refuse, "");
+		expect(() => failing?.("https://example.com/refused")).toThrow();
+		expect(fs.readFileSync(log, "utf8")).toContain(
+			"https://example.com/refused",
+		);
 		expect(devOpenExternal({ packaged: true, env })).toBeUndefined();
 		expect(devOpenExternal({ packaged: false, env: {} })).toBeUndefined();
 	});

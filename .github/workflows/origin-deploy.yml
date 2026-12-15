@@ -11,6 +11,11 @@ name: Deploy origin
 # failed its health check (the instance has already rolled itself back), and
 # then puts the shared pointer back on the previous release.
 #
+# Once the release serves, the after-deploy check drives the live site as the
+# test account; a path that fails twice puts the origin back on the release
+# recorded before the publish, verifies it, and opens an issue labelled
+# deploy-check (docs/after-deploy-check.md).
+#
 # Only for changes the Workers do not depend on (the website, the app's pages,
 # server code the origin runs). A change to the edge or web Worker, their
 # bindings or the contracts between them needs the full "Production deploy".
@@ -27,6 +32,7 @@ concurrency:
 permissions:
   contents: read
   checks: read
+  issues: write
 jobs:
   origin:
     if: github.ref == 'refs/heads/main'
@@ -42,6 +48,8 @@ jobs:
       VITE_POSTHOG_HOST: ${{ vars.VITE_POSTHOG_HOST }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -58,6 +66,16 @@ jobs:
         run: pnpm exec vitest run tests/origin-boot-check tests/aws-origin
       - name: Who is deploying
         run: aws sts get-caller-identity --query Arn --output text
+      - name: Previous deploy
+        id: previous
+        run: |
+          previous=$(git tag --list 'deploy-*' --sort=-creatordate | head -n 1)
+          echo "tag=${previous}" >> "$GITHUB_OUTPUT"
+      # What serves now: the check puts the origin back on exactly this release.
+      - name: Rollback point
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+        run: node --import tsx scripts/after-deploy-check.ts capture --target production --out "$RUNNER_TEMP/rollback-point.json"
       - name: Publish the release
         id: publish
         run: |
@@ -125,6 +143,33 @@ jobs:
           done
           echo "::error::The site, the origin and the edge do not report one build; open tabs would reload in a loop."
           exit 1
+      - name: After-deploy check
+        id: check
+        timeout-minutes: 20
+        env:
+          YTIMESY_TEST_SESSION_TOKEN: ${{ secrets.YTIMESY_TEST_SESSION_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+        run: |
+          migrations=()
+          if [ -n "${{ steps.previous.outputs.tag }}" ]; then migrations=(--migrations-since "${{ steps.previous.outputs.tag }}"); fi
+          node --import tsx scripts/after-deploy-check.ts check --target production \
+            --point "$RUNNER_TEMP/rollback-point.json" "${migrations[@]}" \
+            --artifacts after-deploy-artifacts \
+            --summary after-deploy-summary.md --result after-deploy-result.json
+      # The check already rolled back what failed it; this is for a release the
+      # origin rejected before the check ran.
       - name: Put the pointer back if the release was rejected
-        if: ${{ failure() && steps.publish.outcome == 'success' }}
+        if: ${{ failure() && steps.publish.outcome == 'success' && steps.check.outcome != 'failure' }}
         run: node --import tsx scripts/publish-origin.ts --rollback
+      - name: Report the after-deploy check
+        if: ${{ always() && steps.check.outcome != 'skipped' && hashFiles('after-deploy-result.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node --import tsx scripts/after-deploy-report.ts after-deploy-result.json after-deploy-summary.md
+      - name: Keep the check's screenshots
+        if: ${{ always() && hashFiles('after-deploy-artifacts/**') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-deploy-check
+          path: after-deploy-artifacts
+          retention-days: 14

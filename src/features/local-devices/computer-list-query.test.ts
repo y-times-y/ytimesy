@@ -44,9 +44,61 @@ describe("a computer's list as the page reads it", () => {
 		const stop = observer.subscribe((result) => seen.push(result.data));
 		expect(observer.getCurrentResult().data).toEqual(saved);
 		await vi.waitFor(() => expect(seen.at(-1)).toEqual(fresh));
-		expect(list).toHaveBeenCalledWith(DEVICE, { limit: 50 });
+		expect(list).toHaveBeenCalledWith(DEVICE, { limit: 100 });
 		expect(readComputerList(DEVICE)?.list).toEqual(fresh);
 		stop();
+	});
+
+	it("reads the computer again at once after a reload, however recently the kept list was saved (a chat running there shows Working, not the saved state)", async () => {
+		saveComputerList(DEVICE, saved, Date.now() - 1_000);
+		const list = vi.fn(async () => fresh);
+		const observer = new QueryObserver(
+			new QueryClient(),
+			computerListQuery(DEVICE, { enabled: true, list }),
+		);
+		const stop = observer.subscribe(() => undefined);
+		expect(observer.getCurrentResult().data).toEqual(saved);
+		await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+		stop();
+	});
+
+	it("reads every page of a long list (303 chats), and says it goes on past five pages", async () => {
+		const rows = (from: number, count: number) =>
+			Array.from({ length: count }, (_, k) => ({
+				id: `c${from + k}`,
+				title: null,
+				state: "idle",
+				updatedAt: 1_000 - from - k,
+			}));
+		const pages = (total: number) =>
+			vi.fn(
+				async (_device: string, args: { limit: number; cursor?: string }) => {
+					const from = Number(args.cursor ?? 0);
+					const end = Math.min(from + args.limit, total);
+					return {
+						rows: rows(from, end - from),
+						groups: [],
+						folders: [],
+						...(end < total ? { next: String(end) } : {}),
+					};
+				},
+			);
+		const short = pages(303);
+		const read = await new QueryClient().fetchQuery(
+			computerListQuery(DEVICE, { enabled: true, list: short }),
+		);
+		expect(read.rows).toHaveLength(303);
+		expect(read.next).toBeUndefined();
+		expect(short).toHaveBeenCalledTimes(4);
+		expect(readComputerList(DEVICE)?.list.rows).toHaveLength(303);
+		window.localStorage.clear();
+		const long = pages(900);
+		const more = await new QueryClient().fetchQuery(
+			computerListQuery(DEVICE, { enabled: true, list: long }),
+		);
+		expect(more.rows).toHaveLength(500);
+		expect(more.next).toBe("500");
+		expect(long).toHaveBeenCalledTimes(5);
 	});
 
 	it("lets a reader that only needs the folders read the computer less often", async () => {

@@ -197,6 +197,34 @@ describe("the main process's call to the worker", () => {
 		expect(stalled).toHaveLength(1);
 	});
 
+	it("a held send never reaches the worker and times out like a stuck runner (development hook)", async () => {
+		const seen: unknown[] = [];
+		const worker = fakeWorker((request) => {
+			seen.push(request);
+			return { started: true };
+		});
+		const stalled: string[] = [];
+		const call = createChatsCall(() => worker, {
+			timeoutMs: 20,
+			onSendStalled: (errorClass) => stalled.push(errorClass),
+			holdSend: () => true,
+		});
+		expect(
+			await call({
+				op: "send",
+				chatId: "11111111-1111-4111-8111-111111111111",
+				clientTurnId: "22222222-2222-4222-8222-222222222222",
+				text: "held words",
+				modelId: "local/anthropic/claude-x",
+			}),
+		).toEqual({ started: false, reason: "off" });
+		expect(seen).toEqual([]);
+		expect(stalled).toEqual(["AnthropicSendStalledError"]);
+		// Reads still go through.
+		await call({ op: "page", chatId: "c" });
+		expect(seen).toHaveLength(1);
+	});
+
 	it("matches each answer to its own request", async () => {
 		const worker = fakeWorker((request) => ({
 			echo: (request as { chatId?: string }).chatId,

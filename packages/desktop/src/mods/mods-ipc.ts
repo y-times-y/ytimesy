@@ -25,6 +25,7 @@ import {
 } from "../plugins/plugin-host.ts";
 import type { PluginHookName } from "../plugins/plugin-protocol.ts";
 import { createPluginsService } from "../plugins/plugins-service.ts";
+import { createAppCustomize } from "./app-customize.ts";
 import { type ModsFolder, modsFolder, readModSources } from "./mods-folder.ts";
 import {
 	type ModsRepo,
@@ -142,10 +143,8 @@ export async function startMods(input: {
 }) {
 	const root = modsDirectory(input.userData);
 	const stateFile = path.join(input.userData, "mods-state.json");
-	const repo: ModsRepo = await openModsRepo(
-		root,
-		modsGuideFiles([...MOD_API_SECTIONS, ...PLUGIN_API_SECTIONS]),
-	);
+	const guide = modsGuideFiles([...MOD_API_SECTIONS, ...PLUGIN_API_SECTIONS]);
+	const repo: ModsRepo = await openModsRepo(root, guide);
 	let safeMode: SafeModeState = safeModeAtLaunch(
 		input.argv,
 		readSavedSafeMode(stateFile),
@@ -374,9 +373,20 @@ export async function startMods(input: {
 	});
 	void plugins?.sync();
 
+	// Any chat on this computer changes the app through these typed calls (app-customize.ts).
+	const appCustomize = createAppCustomize({
+		repo,
+		guide: () =>
+			guide.find((file) => file.path.endsWith("SKILL.md"))?.text ?? "",
+		safeMode: () => safeMode.on,
+		onChanged: () => push(),
+	});
+
 	return {
 		repo,
 		snapshot,
+		/** Runs a chat's app_customize call on the mods folder. */
+		appCustomize,
 		safeMode: () => safeMode,
 		setSafeMode,
 		/** How many customizations would apply now: styles, and mods that are on. */

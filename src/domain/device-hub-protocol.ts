@@ -112,6 +112,8 @@ export const CHAT_READ_OPS = [
 	"canvas",
 	"files",
 	"titles",
+	/** A chat's helpers (their list rows and last few turns), for its agents list and finish cards. */
+	"helpers",
 ] as const;
 
 /**
