@@ -112,6 +112,7 @@ const replyKinds = new Set<SessionItem["kind"]>([
 	"webSearch",
 	"userQuestion",
 	"pushApproval",
+	"computerUseRequest",
 ]);
 
 /** The agent's first output after the user message with this id has arrived. */

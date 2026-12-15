@@ -66,8 +66,24 @@ export function lifecycleConfigFromFile(
 	}
 }
 
+/**
+ * A guard the runner adds around a turn (not a repository's hooks): the
+ * desktop app's Customize chat checks the page after each change and keeps
+ * the turn from finishing while its checks fail (mods self-check).
+ */
+export type TurnGuard = {
+	/** Whether the guard applies to this turn (absent: always). */
+	active?(): Promise<boolean>;
+	/** After a tool ran: feedback for the model's next step, or null. */
+	afterTool(tool: string): Promise<string | null>;
+	/** The model wants to finish: feedback sends it back to work; null lets it finish. */
+	beforeFinish(): Promise<string | null>;
+};
+
 /** Baseline-pinned repository workflows use the existing fenced executor and replay journal. PreToolUse can refuse a call before it runs. */
 export function harnessLifecycleHooks(input: {
+	/** The runner's own guard (TurnGuard); its feedback joins the hooks' feedback. */
+	guard?: TurnGuard;
 	workspace: () => Promise<AgentToolWorkspace>;
 	turnId: string;
 	readOnly: boolean;
@@ -96,6 +112,16 @@ export function harnessLifecycleHooks(input: {
 	 */
 	knownConfig?: () => Promise<unknown>;
 }) {
+	/** The guard, when it applies to this turn (asked once). */
+	let guardApplies: Promise<boolean> | undefined;
+	const activeGuard = async () => {
+		const guard = input.guard;
+		if (!guard) return null;
+		guardApplies ??= guard.active
+			? guard.active().catch(() => false)
+			: Promise.resolve(true);
+		return (await guardApplies) ? guard : null;
+	};
 	const clean = <T>(value: T): T =>
 		input.redact?.length ? redactSecretValues(value, input.redact) : value;
 	let configured: Promise<z.infer<typeof lifecycleHookConfig>> | undefined;
@@ -258,6 +284,11 @@ export function harnessLifecycleHooks(input: {
 		data: unknown,
 		name: string,
 	) {
+		const guard = event === "PostToolUse" ? await activeGuard() : null;
+		if (guard) {
+			const note = await guard.afterTool(name).catch(() => null);
+			if (note) pending.push(note);
+		}
 		try {
 			await runWithFeedback(event, key, data, name);
 		} catch (error) {
@@ -344,7 +375,8 @@ export function harnessLifecycleHooks(input: {
 		 * null when that needs the workspace. A turn that ran no tools ends
 		 * without waiting for its checkout when this is false.
 		 */
-		stopConfigured: () => configuredWithoutWorkspace("Stop"),
+		stopConfigured: async () =>
+			(await activeGuard()) ? true : configuredWithoutWorkspace("Stop"),
 		/** Before the turn's first model request; a block ends the turn unsent. */
 		userPromptSubmit: async (prompt: string) => {
 			if (
@@ -375,8 +407,15 @@ export function harnessLifecycleHooks(input: {
 			);
 		},
 		stop: async (messages: ModelMessage[]) => {
-			if (!(await config()).hooks.some((hook) => hook.event === "Stop"))
-				return false;
+			const repositoryStop = async () =>
+				(await config()).hooks.some((hook) => hook.event === "Stop");
+			// With a guard, a configuration that cannot be read runs no Stop
+			// hook (the guard still decides); without one it fails as before.
+			const guard = await activeGuard();
+			const hasStop = guard
+				? await repositoryStop().catch(() => false)
+				: await repositoryStop();
+			if (!hasStop && !guard) return false;
 			const count = input.continuationCount
 				? await input.continuationCount()
 				: messages.filter(
@@ -387,11 +426,22 @@ export function harnessLifecycleHooks(input: {
 			const decision = (await input.once(
 				`lifecycle-stop-decision:${count}`,
 				async () => ({
-					continue: await runWithFeedback("Stop", String(count), {}),
+					continue: hasStop
+						? await runWithFeedback("Stop", String(count), {})
+						: false,
 					feedback: pending.splice(0),
 				}),
 			)) as { continue: boolean; feedback: string[] };
 			pending.push(...decision.feedback);
+			// The guard is asked every time (not replayed by count): it counts its
+			// own attempts and lets the turn end after its last one.
+			const guarded = guard
+				? await guard.beforeFinish().catch(() => null)
+				: null;
+			if (guarded) {
+				pending.push(guarded);
+				return true;
+			}
 			const continued = decision.continue;
 			if (continued) {
 				if (count >= 3)

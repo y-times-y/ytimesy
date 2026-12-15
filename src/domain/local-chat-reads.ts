@@ -30,6 +30,28 @@ export type LocalChatMiss = {
 /** The display fields the page last read from the server, kept beside the local copy. */
 export type LocalViewFields = Record<string, unknown>;
 
+/**
+ * The model a chat of this computer's list names: what its composer shows. The
+ * model of its last send or pick (kept in the chat's display fields), else the
+ * route of its last turn, else the model an imported session's source named.
+ * Undefined when none is known: a row then shows no model, never a guess.
+ */
+export function localChatListedModel(
+	meta:
+		| {
+				readonly fields?: Record<string, unknown> | undefined;
+				readonly route?: { readonly modelId?: string } | undefined;
+				readonly model?: string | undefined;
+		  }
+		| null
+		| undefined,
+): string | undefined {
+	const listed = meta?.fields?.listedModelId;
+	if (typeof listed === "string" && listed.trim()) return listed.trim();
+	if (meta?.route?.modelId?.trim()) return meta.route.modelId.trim();
+	return meta?.model?.trim() || undefined;
+}
+
 export type LocalChatListEntry = {
 	readonly id: string;
 	/** The title from the chat's first message (the same rule the server uses). */
@@ -77,10 +99,13 @@ export function chatKnownHere(
 	chatId: string,
 	serverChats: readonly { readonly id: string }[] | null | undefined,
 	localEntries: readonly { readonly id: string }[] | null | undefined,
+	/** In a browser: the chats the person's computers list live (the server holds no record of them). */
+	computerChats?: readonly { readonly id: string }[],
 ) {
 	return Boolean(
 		serverChats?.some((chat) => chat.id === chatId) ||
-			localEntries?.some((entry) => entry.id === chatId),
+			localEntries?.some((entry) => entry.id === chatId) ||
+			computerChats?.some((chat) => chat.id === chatId),
 	);
 }
 
@@ -136,6 +161,27 @@ export type LocalHelperListEntry = {
 	readonly interrupted: boolean;
 	readonly updatedAt: number;
 	readonly folder?: string;
+};
+
+/** A helper is read as its last few turns, as the cloud reads one as its last page. */
+export const LOCAL_HELPER_TURNS = 3;
+
+/**
+ * A chat's helpers as another device reads them from the computer (the live
+ * `helpers` op): their list rows and each one's last few turns, from which the
+ * agents list and the finish cards are made (local-helper-tasks.ts).
+ */
+export type LocalHelperReads = {
+	readonly helpers: readonly LocalHelperListEntry[];
+	readonly pages: Readonly<
+		Record<
+			string,
+			{
+				readonly items: readonly SessionItem[];
+				readonly turnStatus: SessionTurnStatus;
+			}
+		>
+	>;
 };
 
 export type LocalChatList =
@@ -303,6 +349,7 @@ export function withLocalChats<
 				title: entry.title?.trim() || "New chat",
 				turnStatus: localTurnStatus(entry.state),
 				updatedAt: new Date(entry.updatedAt).toISOString(),
+				...(entry.model ? { listedModelId: entry.model } : {}),
 				...(here
 					? {
 							executionPlace: "device" as const,

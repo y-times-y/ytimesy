@@ -47,7 +47,7 @@ import {
 	isFolderGroup,
 	type LocalThreadRow,
 } from "#/domain/local-thread-list";
-import { machineSpecText } from "#/domain/machine-size";
+import { threadListInput } from "#/domain/mod-part-inputs";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
@@ -105,7 +105,7 @@ import {
 	accountDisplayName,
 	accountInitials,
 } from "#/domain/workspace-settings";
-import { SUPER_AGENT_NAME } from "#/domain/y-squared";
+import { SUPER_AGENT_NAME, superAgentChatId } from "#/domain/y-squared";
 import {
 	dropFirstPaintStyles,
 	FIRST_PAINT_ROWS_SCRIPT,
@@ -113,6 +113,8 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { ModSidebarSections } from "../mods/mod-host";
+import { modPage } from "../mods/mod-page";
+import { ModPart } from "../mods/mod-parts";
 import { requestJson } from "../projects/api";
 import {
 	AddSuperAgentButton,
@@ -122,6 +124,7 @@ import { useInlineRename } from "./inline-rename";
 import { SidebarSearchField } from "./sidebar-search-field";
 import type { BodyAnswer } from "./sidebar-search-lazy";
 import { SidebarViewMenu } from "./sidebar-view-menu";
+import { threadCardData } from "./thread-card-data";
 import { ThreadHoverCard } from "./thread-hover-card";
 import { ThreadMark } from "./thread-mark";
 import { YSquaredMark } from "./y-squared-mark";
@@ -174,6 +177,8 @@ interface ProjectSidebarProps {
 	) => void;
 	onNewChat: (projectId?: string) => void;
 	onDeleteChat?: (id: string) => void;
+	/** Whether a listed chat can be archived here (a browser cannot archive a chat on a computer). */
+	canArchiveChat?: (chatId: string) => boolean;
 	onDeleteProject?: (id: string) => void;
 	onOpenSettings?: () => void;
 	/** Every project's chats, for the Recent list and ordering projects by activity. */
@@ -244,6 +249,7 @@ export function ProjectSidebar({
 	onOpenChatPullRequest,
 	onNewChat,
 	onDeleteChat,
+	canArchiveChat,
 	onDeleteProject,
 	onOpenSettings,
 	projectChats = NO_PROJECT_CHATS,
@@ -367,6 +373,40 @@ export function ProjectSidebar({
 					)
 				: listedThreads,
 		[listedThreads, filterName],
+	);
+	// A mod that draws the thread list (mod-parts.ts) sees these rows and
+	// opens a thread as a click on its row does.
+	const modThreads = () =>
+		threadListInput(
+			threadRows.map(({ chat, project }) => ({
+				chat,
+				project: projectDisplayName(project) || null,
+				status: chatStatus(chat),
+			})),
+			{ selectedId: selectedChatId ?? null, pinnedIds: shownPinnedIds },
+		);
+	const openThreadForMod = (id: string) => {
+		const row = listedThreads.find((candidate) => candidate.chat.id === id);
+		if (!row) return false;
+		const { project } = row;
+		if (
+			!isFolderGroup(project) &&
+			project.id !== selectedProjectId &&
+			onSelectChatInProject
+		)
+			onSelectChatInProject(project.id, id);
+		else onSelectChat?.(id);
+		return true;
+	};
+	const forMods = useRef({ list: modThreads, open: openThreadForMod });
+	forMods.current = { list: modThreads, open: openThreadForMod };
+	useEffect(
+		() =>
+			modPage.setThreads({
+				list: () => forMods.current.list(),
+				open: (id) => forMods.current.open(id),
+			}),
+		[],
 	);
 	// The Threads search: client-only state (the server renders it closed).
 	// The typed text lives in the field; `query` is what has settled.
@@ -671,6 +711,12 @@ export function ProjectSidebar({
 	function y2PendingRow(project: Project) {
 		const name = projectDisplayName(project);
 		const hasThreads = allThreads.some((row) => row.project.id === project.id);
+		// The cloud's Super agent, else the computer's: a computer's project has
+		// only the latter, and the row opened nothing on a click from the
+		// project's own thread (it waited for a cloud id that never comes).
+		const superAgentId = superAgentChatId(project);
+		// A computer's Super agent is listed once it has run; until then it is ready, not loading.
+		const unrunOnComputer = !project.ySquaredId && Boolean(superAgentId);
 		return (
 			<li
 				key={`pending-${project.id}`}
@@ -696,7 +742,7 @@ export function ProjectSidebar({
 							: undefined
 					}
 					onClick={() => {
-						const id = project.ySquaredId;
+						const id = superAgentId;
 						if (!id) {
 							if (project.id !== selectedProjectId) onSelectProject(project.id);
 							return;
@@ -706,17 +752,27 @@ export function ProjectSidebar({
 						else onSelectChat?.(id);
 					}}
 				>
-					<span className="sidebar-chat-lead" aria-hidden="true">
+					<span
+						className="sidebar-chat-lead"
+						data-control="thread-icon"
+						aria-hidden="true"
+					>
 						<YSquaredMark size={16} />
 					</span>
 					<span className="sidebar-chat-body">
-						<span className="sidebar-chat-title">{name}</span>
-						<span className="sidebar-chat-meta">
-							{hasThreads
-								? "Loading…"
-								: project.ySquaredId
-									? "No threads yet"
-									: "Getting ready"}
+						<span className="sidebar-chat-title" data-control="thread-title">
+							{name}
+						</span>
+						<span className="sidebar-chat-meta" data-control="thread-meta">
+							{unrunOnComputer
+								? hasThreads
+									? "Ready"
+									: "No threads yet"
+								: hasThreads
+									? "Loading…"
+									: project.ySquaredId
+										? "No threads yet"
+										: "Getting ready"}
 						</span>
 					</span>
 				</button>
@@ -791,12 +847,18 @@ export function ProjectSidebar({
 							: onSelectChat?.(chat.id)
 					}
 				>
-					<span className="sidebar-chat-lead" aria-hidden="true">
+					<span
+						className="sidebar-chat-lead"
+						data-control="thread-icon"
+						aria-hidden="true"
+					>
 						<YSquaredMark size={16} live={working > 0} />
 					</span>
 					<span className="sidebar-chat-body">
-						<span className="sidebar-chat-title">{name}</span>
-						<span className="sidebar-chat-meta">
+						<span className="sidebar-chat-title" data-control="thread-title">
+							{name}
+						</span>
+						<span className="sidebar-chat-meta" data-control="thread-meta">
 							{/* A computer's Super agent names its computer; the cloud one
 							    keeps its summary. Each has the thread rows' place icon. */}
 							<span className="sidebar-chat-meta-project">
@@ -811,6 +873,7 @@ export function ProjectSidebar({
 							{onComputer ? (
 								<span
 									className="sidebar-chat-meta-icon"
+									data-control="thread-badge"
 									data-meta="computer"
 									title="Runs on a computer"
 								>
@@ -820,6 +883,7 @@ export function ProjectSidebar({
 							) : (
 								<span
 									className="sidebar-chat-meta-icon"
+									data-control="thread-badge"
 									data-meta="machine"
 									title="Runs in the cloud"
 								>
@@ -830,7 +894,7 @@ export function ProjectSidebar({
 						</span>
 					</span>
 				</button>
-				<div className="sidebar-chat-trailing">
+				<div className="sidebar-chat-trailing" data-control="thread-actions">
 					{agent ? (
 						<SuperAgentSettingsButton
 							agent={agent}
@@ -1161,14 +1225,18 @@ export function ProjectSidebar({
 					id={SEARCH_RESULTS_ID}
 					data-searching={searchState ? "true" : undefined}
 				>
-					{searchState
-						? searchResults(searchState)
-						: threadBlocks(threadRows, {
+					{searchState ? (
+						searchResults(searchState)
+					) : (
+						<ModPart partKey="thread-list" input={modThreads}>
+							{threadBlocks(threadRows, {
 								listId: "sidebar-settled-list",
 								settledShown: settledExpanded,
 								onToggleSettled: () => setSettledExpanded((value) => !value),
 								empty: "No threads yet.",
 							})}
+						</ModPart>
+					)}
 				</div>
 			</section>
 		);
@@ -1322,14 +1390,24 @@ export function ProjectSidebar({
 						{thread ? (
 							<>
 								{/* The thread's Y, in its own colour, as the super agent has its Y. */}
-								<span className="sidebar-chat-lead" aria-hidden="true">
+								<span
+									className="sidebar-chat-lead"
+									data-control="thread-icon"
+									aria-hidden="true"
+								>
 									<ThreadMark size={16} />
 								</span>
 								<span className="sidebar-chat-body">
-									<span className="sidebar-chat-title">
+									<span
+										className="sidebar-chat-title"
+										data-control="thread-title"
+									>
 										{marked(chat.title)}
 									</span>
-									<span className="sidebar-chat-meta">
+									<span
+										className="sidebar-chat-meta"
+										data-control="thread-meta"
+									>
 										{project ? (
 											<span className="sidebar-chat-meta-project">
 												<span
@@ -1353,6 +1431,7 @@ export function ProjectSidebar({
 										{note ? (
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta={note.kind}
 												title={note.label}
 											>
@@ -1375,6 +1454,7 @@ export function ProjectSidebar({
 										{chat.listedModelId ? (
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta="model"
 												title={chat.listedModelId}
 											>
@@ -1386,6 +1466,7 @@ export function ProjectSidebar({
 											// A chat on a computer: its work is there, not in a cloud workspace.
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta="computer"
 												title={computerTitle(chat)}
 											>
@@ -1399,6 +1480,7 @@ export function ProjectSidebar({
 										) : chat.workspaceId ? (
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta="machine"
 												title="Has a cloud workspace"
 											>
@@ -1419,7 +1501,11 @@ export function ProjectSidebar({
 								{/* The icon column every sidebar row shares: in Recent, the
 							    chat's project; under a project, empty so titles line up
 							    with the project's name. */}
-								<span className="sidebar-chat-lead" aria-hidden="true">
+								<span
+									className="sidebar-chat-lead"
+									data-control="thread-icon"
+									aria-hidden="true"
+								>
 									{project ? (
 										<span
 											className="sidebar-project-dot"
@@ -1427,7 +1513,12 @@ export function ProjectSidebar({
 										/>
 									) : null}
 								</span>
-								<span className="sidebar-chat-title">{chat.title}</span>
+								<span
+									className="sidebar-chat-title"
+									data-control="thread-title"
+								>
+									{chat.title}
+								</span>
 								{projectName ? (
 									<span className="sr-only">{projectName}</span>
 								) : null}
@@ -1438,7 +1529,7 @@ export function ProjectSidebar({
 						) : null}
 					</button>
 				)}
-				<div className="sidebar-chat-trailing">
+				<div className="sidebar-chat-trailing" data-control="thread-actions">
 					{canRename && !renaming ? (
 						<button
 							type="button"
@@ -1486,7 +1577,7 @@ export function ProjectSidebar({
 								<Archive size={14} strokeWidth={1.5} />
 							</button>
 						) : null
-					) : onDeleteChat ? (
+					) : onDeleteChat && (canArchiveChat?.(chat.id) ?? true) ? (
 						<button
 							type="button"
 							className="sidebar-chat-archive"
@@ -1529,26 +1620,17 @@ export function ProjectSidebar({
 				) : null}
 			</li>
 		);
-		if (thread && project && !localOnly) {
+		if (thread && project) {
 			return (
 				<ThreadHoverCard
 					key={chat.id}
-					data={{
-						id: threadLabel(projectName, chat),
-						title: chat.title,
+					data={threadCardData({
+						chat,
+						project,
 						projectName,
-						projectColor: projectColor(project.id),
 						status: label,
-						model: chat.listedModelId ?? null,
-						// A chat on a computer has no cloud machine, whatever workspace it once had.
-						computer: chatRunsOnComputer(chat),
-						cloud: !chatRunsOnComputer(chat) && Boolean(chat.workspaceId),
-						machine:
-							!chatRunsOnComputer(chat) && chat.workspaceId
-								? machineSpecText(project.machineSize)
-								: null,
-						pullRequest: chat.pr ?? null,
-					}}
+						projectColor: projectColor(project.id),
+					})}
 					onOpenPullRequest={
 						onOpenChatPullRequest
 							? () => onOpenChatPullRequest(project.id, chat.id)

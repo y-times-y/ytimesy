@@ -4,7 +4,10 @@ import { chatIdInAddress } from "#/domain/chat-address";
 import { computerChatForAddress } from "#/domain/computer-chat-address";
 import { noteComputerChat } from "#/features/sessions/session-source";
 import { WebLiveRefused } from "#/features/sessions/web-live-source";
-import { computerListQuery } from "../local-devices/computer-list-query";
+import {
+	COMPUTER_LIST_REFRESH_MS,
+	computerListQuery,
+} from "../local-devices/computer-list-query";
 import { useComputers } from "../local-devices/use-computers";
 import {
 	type ComputerEntry,
@@ -14,11 +17,11 @@ import {
 
 /**
  * The web sidebar's "Computers" for a local-only user: the paired computers
- * from the account, and for each one that is online with reads on, its chats
- * read live from it (the server keeps no record of them). Loaded only for such
- * a user, never in the desktop app (it lists its own store).
+ * from the account, each with one line on how it is. Their chats are read live
+ * from each one (the server keeps no record of them) and listed as thread rows
+ * (use-computer-sidebar.ts, the same cached read). Loaded only for such a
+ * user, never in the desktop app (it lists its own store).
  */
-const REFRESH_MS = 20_000;
 
 export default function ComputersSection({
 	selectedChatId,
@@ -39,8 +42,8 @@ export default function ComputersSection({
 		// The last known list shows at once (this browser's copy); the computer is read again behind it.
 		queries: devices.map((device) =>
 			computerListQuery(device.id, {
-				enabled: device.online && device.remoteReads,
-				refetchInterval: REFRESH_MS,
+				enabled: device.online && device.remoteReads !== false,
+				refetchInterval: COMPUTER_LIST_REFRESH_MS,
 			}),
 		),
 	});
@@ -55,7 +58,12 @@ export default function ComputersSection({
 						? result.error.code
 						: "unavailable",
 			};
-		} else if (result?.data) list = { status: "ok", rows: result.data.rows };
+		} else if (result?.data)
+			list = {
+				status: "ok",
+				rows: result.data.rows,
+				...(result.data.next ? { more: true } : {}),
+			};
 		else if (result?.isFetching) list = { status: "loading" };
 		return {
 			id: device.id,
@@ -72,6 +80,11 @@ export default function ComputersSection({
 		typeof window === "undefined" ? null : chatIdInAddress(window.location),
 	);
 	const openedFromAddress = useRef<string | null>(null);
+	// The chat open when the page loaded (the server's own latest): any other
+	// since is an open the person (or the page's own address opener) made.
+	const openAtLoad = useRef(selectedChatId);
+	const openedSinceLoad = useRef(false);
+	if (selectedChatId !== openAtLoad.current) openedSinceLoad.current = true;
 	useEffect(() => {
 		const current = chatIdInAddress(window.location);
 		// Only the address the page loaded with: a chat the person opened since
@@ -80,6 +93,7 @@ export default function ComputersSection({
 		const wanted = computerChatForAddress({
 			addressChatId: current,
 			openChatId: selectedChatId,
+			openedSinceLoad: openedSinceLoad.current,
 			computers: entries,
 		});
 		if (!wanted || openedFromAddress.current === wanted.chatId) return;
@@ -88,14 +102,5 @@ export default function ComputersSection({
 			onOpen(wanted.chatId),
 		);
 	});
-	return (
-		<ComputersView
-			computers={entries}
-			selectedChatId={selectedChatId}
-			onOpen={(chatId, deviceId) => {
-				// The page learns which computer holds the chat, then opens it like any other.
-				void noteComputerChat(chatId, deviceId).then(() => onOpen(chatId));
-			}}
-		/>
-	);
+	return <ComputersView computers={entries} />;
 }

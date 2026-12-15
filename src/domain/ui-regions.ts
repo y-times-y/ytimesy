@@ -22,6 +22,37 @@ export const UI_REGIONS = {
 export type UiRegion = keyof typeof UI_REGIONS;
 
 /**
+ * Single controls inside the regions, marked `data-control="..."`. Pinned
+ * like the regions. Where controls share a row (the composer's toolbar, a
+ * thread row), CSS `order` moves them (controls.css).
+ */
+export const UI_CONTROLS = {
+	"composer-box": "The message box itself (text, files and toolbar)",
+	"composer-input": "The text area you type in",
+	"composer-toolbar": "The row of controls under the text area",
+	"composer-controls":
+		"The left group of that row (attach, mod buttons, model)",
+	"model-controls": "The model picker with its status and context items",
+	"model-picker": "The model picker button",
+	attach: "The attach files button",
+	send: "The Send button",
+	stop: "The Stop button",
+	"place-toggle": "Where the chat runs: this computer or the cloud",
+	"thread-icon": "A thread row's icon",
+	"thread-title": "A thread row's title (also in Super agent rows)",
+	"thread-meta": "A thread row's second line: project, id and badges",
+	"thread-badge": "One badge on a thread row (data-meta says which)",
+	"thread-actions": "A thread row's buttons and status at the right",
+	"header-title": "The open chat's title, id and branch",
+	"header-thread-id": "The open chat's thread id",
+	"right-panel-toggle": "The button that opens or closes the right panel",
+	"right-panel-expand": "The button that widens the right panel",
+	"right-panel-overview": "The right panel's Overview tab",
+	"right-panel-new-tab": "The right panel's + button",
+} as const;
+export type UiControl = keyof typeof UI_CONTROLS;
+
+/**
  * The public CSS variables, with what each changes. Unset, each keeps the
  * built-in look. The code and terminal colours are read by script when a
  * code block or terminal is drawn (code-theme-vars.ts, terminal-options.ts).

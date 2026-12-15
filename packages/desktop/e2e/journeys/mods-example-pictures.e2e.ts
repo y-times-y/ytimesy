@@ -56,7 +56,9 @@ async function picture(app: Desktop, selector: string, file: string) {
 		},
 	);
 	writeFileSync(file, Buffer.from(data, "base64"));
-	execFileSync("sips", ["--resampleWidth", "480", file], { stdio: "ignore" });
+	// sips is macOS only; elsewhere the picture keeps its full size.
+	if (process.platform === "darwin")
+		execFileSync("sips", ["--resampleWidth", "480", file], { stdio: "ignore" });
 }
 
 /** The right panel open, for the examples that add a tab there. */

@@ -1,7 +1,7 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
 import {
-	GITHUB_CREDENTIAL_REFUSAL,
+	githubCredentialRefusal,
 	isGithubCliAuth,
 	isGithubCredentialName,
 } from "#/domain/github-credential-request";
@@ -21,6 +21,8 @@ export const SAVE_PROJECT_SECRET_TOOL = "save_project_secret";
  * output, so the value never passes through the model or the transcript.
  */
 export function saveProjectSecretTools(input: {
+	/** A chat on the person's own computer: `gh` has their login. */
+	readonly onComputer?: boolean;
 	readonly runInWorkspace: (
 		command: string,
 	) => Promise<{ exitCode: number; stdout: string }>;
@@ -51,7 +53,10 @@ export function saveProjectSecretTools(input: {
 			}),
 			execute: async ({ name, valueCommand, kind, scope }) => {
 				if (isGithubCredentialName(name) || isGithubCliAuth(valueCommand))
-					return { saved: false, error: GITHUB_CREDENTIAL_REFUSAL };
+					return {
+						saved: false,
+						error: githubCredentialRefusal(input.onComputer),
+					};
 				const parsed = parseProjectSecretName(name);
 				const ran = await input.runInWorkspace(valueCommand);
 				const value = ran.stdout.trim();

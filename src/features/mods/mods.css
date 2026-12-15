@@ -250,3 +250,75 @@
 	gap: 4px;
 	color: #f5a524;
 }
+
+/* The end of a Customize turn (customize-review.tsx): before/after, Keep and Undo. */
+.mods-review {
+	/* Top right, under the header: never over the composer and its Send button. */
+	position: fixed;
+	right: 16px;
+	top: 60px;
+	z-index: 60;
+	width: min(420px, calc(100vw - 32px));
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	padding: 12px;
+	border: 1px solid #2a2a2a;
+	border-radius: 10px;
+	background: #141414;
+	color: #ededed;
+	box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+.mods-review-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+}
+.mods-review-title {
+	flex: 1;
+	min-width: 0;
+	font-size: 13px;
+	line-height: 18px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.mods-review-close {
+	display: grid;
+	place-items: center;
+	width: 24px;
+	height: 24px;
+	border: 0;
+	border-radius: 6px;
+	background: transparent;
+	color: #a3a3a3;
+}
+.mods-review-close:hover {
+	background: #222;
+	color: #ededed;
+}
+.mods-review-shots {
+	display: grid;
+	grid-template-columns: 1fr 1fr;
+	gap: 8px;
+}
+.mods-review-shot {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.mods-review-shot img {
+	width: 100%;
+	border-radius: 6px;
+	border: 1px solid #2a2a2a;
+}
+.mods-review-shot figcaption {
+	font-size: 12px;
+	color: #a3a3a3;
+}
+.mods-review-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 6px;
+}

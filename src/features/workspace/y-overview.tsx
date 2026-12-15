@@ -14,7 +14,7 @@ import {
 	useState,
 } from "react";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
-import { compactRelativeAge } from "#/domain/sidebar-chats";
+import { compactRelativeAge, type SidebarChat } from "#/domain/sidebar-chats";
 import type { RepositoryPullRequest } from "#/domain/sidebar-pr";
 import { threadColor } from "#/domain/thread-color";
 import {
@@ -54,6 +54,7 @@ export function emptyOverviewText(state: {
 
 export function YOverview({
 	projectId,
+	listed,
 	pullRequests,
 	live,
 	renderedAtMs,
@@ -62,6 +63,12 @@ export function YOverview({
 	onOpenPullRequest,
 }: {
 	projectId: string;
+	/**
+	 * The project's chats as the page already lists them, for a project the
+	 * server holds nothing of (a computer's, read from that computer): no server
+	 * read then.
+	 */
+	listed?: readonly SidebarChat[];
 	/** The project's thread-label prefix (thread-label.ts): rows show each thread's id. */
 	projectName?: string;
 	/** Opens a pull request in the app (its thread, then the pull request panel); the row falls back to its thread. */
@@ -73,14 +80,18 @@ export function YOverview({
 	renderedAtMs?: number;
 	onOpenThread: (threadId: string) => void;
 }) {
-	const chats = useQuery({
+	const read = useQuery({
 		queryKey: ["agent-sessions", projectId],
 		queryFn: () => listProjectAgentSessions({ data: { projectId } }),
+		enabled: !listed,
 		staleTime: 30_000,
 		refetchInterval: live ? LIVE_THREADS_POLL_MS : false,
 		refetchIntervalInBackground: false,
 		...chatListRetry,
 	});
+	const chats = listed
+		? { data: listed, isPending: false, isError: false }
+		: read;
 	const nowMs = useNowMs(renderedAtMs);
 	const [collapsed, setCollapsed] = useState<ReadonlySet<GroupId>>(
 		() => new Set(),

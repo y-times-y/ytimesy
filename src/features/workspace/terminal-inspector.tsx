@@ -13,8 +13,11 @@ import {
 	interactionPending,
 	startInteraction,
 } from "#/features/analytics/web-vitals";
+import { showLinkFailure } from "#/features/app/link-failure-toast";
 import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { RetryButton } from "./retry-button";
+import { keepFitted, openTerminalLink } from "./terminal-fit";
+import { terminalLinksAt } from "./terminal-links";
 import { TERMINAL_OPTIONS, terminalTheme } from "./terminal-options";
 
 export function TerminalInspector({
@@ -76,6 +79,28 @@ export function TerminalInspector({
 			const fit = new FitAddon();
 			term.loadAddon(fit);
 			term.open(container);
+			term.registerLinkProvider({
+				provideLinks: (row, done) => {
+					const links = terminalLinksAt(term.buffer.active, row, term.cols);
+					done(
+						links.length
+							? links.map((link) => ({
+									range: { start: link.start, end: link.end },
+									text: link.url,
+									decorations: { underline: true, pointerCursor: true },
+									activate: (_event: MouseEvent, text: string) =>
+										void openTerminalLink(text, (url) =>
+											showLinkFailure(
+												{ url, reason: "failed" },
+												async (u) =>
+													window.ytimesyDesktop?.openLink?.(u) ?? false,
+											),
+										),
+								}))
+							: undefined,
+					);
+				},
+			});
 			if (closed) {
 				term.dispose();
 				return;
@@ -170,21 +195,22 @@ export function TerminalInspector({
 			const dataSub = term.onData((data) => {
 				if (socket.readyState === WebSocket.OPEN) socket.send(data);
 			});
-			const observer = new ResizeObserver(() => {
-				fit.fit();
-				if (socket.readyState === WebSocket.OPEN) {
-					socket.send(
-						JSON.stringify({
-							type: "resize",
-							cols: term.cols,
-							rows: term.rows,
-						}),
-					);
-				}
-			});
-			observer.observe(container);
+			const stopFitting = keepFitted(
+				container,
+				() => fit.fit(),
+				() => {
+					if (socket.readyState === WebSocket.OPEN)
+						socket.send(
+							JSON.stringify({
+								type: "resize",
+								cols: term.cols,
+								rows: term.rows,
+							}),
+						);
+				},
+			);
 			dispose = () => {
-				observer.disconnect();
+				stopFitting();
 				dataSub.dispose();
 				socket.close();
 				term.dispose();

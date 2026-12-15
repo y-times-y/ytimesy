@@ -26,6 +26,8 @@ import {
 	webSafeMode,
 } from "./customizations-store";
 import { themeChanged } from "./frame-theme";
+import { partChoices } from "./part-choices";
+import { installSelfCheck, noteShownStamp } from "./self-check-host";
 import {
 	showUserStyles,
 	USER_STYLES_GLOBAL,
@@ -68,18 +70,22 @@ function themesOf(current: CustomizationsView): readonly PlacedTheme[] {
 const themeSheet = (theme: PlacedTheme) =>
 	`/* ${theme.key} */\n${sanitizeThemeCss(theme.css)}`;
 
+/** The CSS the page shows for this state: user styles and theme mods, none in safe mode. */
+export function customizationsCss(current: CustomizationsView) {
+	if (safeModeOf(current).on) return "";
+	return [
+		userStylesSheet(stylesOf(current)),
+		...themesOf(current).map(themeSheet),
+	]
+		.filter(Boolean)
+		.join("\n");
+}
+
 /** Applies what the store holds: user styles and theme mods, unless safe mode has them off. */
 export function applyCustomizations(current: CustomizationsView) {
 	if (current.source === "loading") return;
-	const off = safeModeOf(current).on;
-	const themes = off ? [] : themesOf(current);
-	showUserStyles(
-		off
-			? ""
-			: [userStylesSheet(stylesOf(current)), ...themes.map(themeSheet)]
-					.filter(Boolean)
-					.join("\n"),
-	);
+	const themes = safeModeOf(current).on ? [] : themesOf(current);
+	showUserStyles(customizationsCss(current));
 	// The last theme that names a scheme sets it; light turns on the built-in light look.
 	const scheme = customizationOnPage()
 		? ([...themes].reverse().find((theme) => theme.scheme)?.scheme ?? null)
@@ -126,10 +132,16 @@ export function CustomizationsHost() {
 				const next: CustomizationsView = { source: "desktop", snapshot };
 				customizationsStore.set(next);
 				applyCustomizations(next);
+				noteShownStamp(snapshot.stamp);
 			};
 			const stop = mods.onChanged(show);
+			// The Customize chat's self-check runs here, in the real page.
+			const uninstall = installSelfCheck();
 			void mods.read().then(show, () => undefined);
-			return stop;
+			return () => {
+				stop();
+				uninstall();
+			};
 		}
 		if (!userId) return;
 		let live = true;
@@ -141,8 +153,25 @@ export function CustomizationsHost() {
 					account,
 					safeMode: webSafeMode(),
 				};
+				partChoices.set(account.parts ?? {});
 				customizationsStore.set(next);
 				applyCustomizations(next);
+			},
+			() => undefined,
+		);
+		return () => {
+			live = false;
+		};
+	}, [userId, readAccount]);
+
+	// The desktop app's mods come from its folder; which mod draws each part
+	// is the account's (picked on any device).
+	useEffect(() => {
+		if (!userId || !desktopBridge()?.mods) return;
+		let live = true;
+		void readAccount().then(
+			(account) => {
+				if (live) partChoices.set(account.parts ?? {});
 			},
 			() => undefined,
 		);

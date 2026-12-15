@@ -4,7 +4,7 @@ import {
 	MOD_EVENTS,
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
-import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
+import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 /**
  * The guide the Customize chat's agent reads: `AGENTS.md` at the top of the
@@ -19,6 +19,12 @@ const SKILL_PATH = ".agents/skills/customize-ytimesy/SKILL.md";
 function regionTable() {
 	return Object.entries(UI_REGIONS)
 		.map(([name, what]) => `| \`[data-slot="${name}"]\` | ${what} |`)
+		.join("\n");
+}
+
+function controlTable() {
+	return Object.entries(UI_CONTROLS)
+		.map(([name, what]) => `| \`[data-control="${name}"]\` | ${what} |`)
 		.join("\n");
 }
 
@@ -39,6 +45,20 @@ Target only the stable hooks below. Class names and markup change every day; the
 | Selector | What it is |
 | --- | --- |
 ${regionTable()}
+
+### Controls
+
+Single controls inside the regions. Style them, hide them, or move them.
+
+| Selector | What it is |
+| --- | --- |
+${controlTable()}
+
+Moving controls: where controls share a row, CSS \`order\` moves them.
+- The new-chat composer's toolbar is one row: everything is order 0 at the left, free room is order 1, Stop and Send are order 2 at the right. Model picker next to Send: \`[data-control="model-picker"] { order: 2; }\`. Send first: \`[data-control="send"] { order: -1; }\`.
+- In an open chat the composer is a grid with areas \`attach input harness fast send\` on \`[data-control="composer-box"]\`; reorder with \`grid-template-areas\` there (keep every area name).
+- A thread row's title, meta and actions sit in \`[data-slot="thread-row"]\`; hide a badge with \`[data-control="thread-badge"][data-meta="model"] { display: none; }\`.
+- Right-panel tabs carry \`data-tab\` (\`files\`, \`diff\`, \`terminal\`, ...), so one tab can be styled or hidden.
 
 ### Tokens
 
@@ -61,12 +81,25 @@ ${tokenTable()}
 }
 \`\`\``;
 
+/** The taste brief: a change must look designed, not only pass the checks. */
+const DESIGN_SECTION = `## Design brief (follow it for every visual change)
+
+- **Keep the app's scales.** Spacing in steps of 4 px (4, 8, 12, 16, 24); row height 34 px by default (26 px is compact, 40 px is roomy). Type sizes: 12, 13 (lists and menus), 14 (messages), 16 and 20 for titles. Change a size by moving along these scales, never to odd values like 15.5 px.
+- **At most 2 accent colours,** used for focus, links and the selected row. Everything else comes from the background, surface, border and text tokens. Pick backgrounds and text first; accents last.
+- **One corner radius** for rows, cards, buttons and the composer (\`--app-radius\`, 8 px by default). Do not mix square and round corners.
+- **Meet contrast.** Text and buttons at 4.5:1 or more against what is behind them, including the selected and hovered rows and muted text. Large text (24 px, or 18.66 px bold) at 3:1.
+- **Change few things well.** Prefer tokens over new rules; keep the layout, icons and controls where they are unless the request is about them.
+- **Check before you finish.** Call \`look\` on the screens your change touches and compare the pictures with the request: does it read as asked (calm, compact, high contrast, ...), are the sidebar, chat and composer consistent with each other, and does anything look accidental? Fix what does not.
+- **End with one line:** what you changed and why it looks right for the request.`;
+
 const RULES_SECTION = `## Rules
 
 - Write only inside this folder. Never edit the app itself.
 - One change per request; keep files small and readable.
-- Each of your turns is saved as one version, so the person can undo it from Settings, Mods.
-- If something breaks, the app goes back to the last working version by itself.`;
+- **Look at your work.** Call the \`look\` tool after every change and again before you finish. It shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
+- **The self-check.** After each change the app checks itself and tells you what your change broke: text contrast (WCAG AA, 4.5:1), the key controls (Send/Stop, the model picker, the place toggle, the sidebar toggle, Settings, the Customize box, safe mode) visible, not covered, not squeezed, and clickable, no cut-off or overlapping text, no missing glyphs in your fonts, no page errors, and a narrow window. Fix every finding. You cannot finish while it fails; after 3 failed attempts the app puts the last good version back by itself and tells the person why.
+- Each of your turns is saved as one version, so the person can undo it from Settings, Mods. They see before and after pictures with Keep and Undo.
+- If something breaks, the app goes back to the last working version by itself, and safe mode (Help menu, Option-Shift-Command-S or Ctrl+Alt+Shift+S, or \`--safe-mode\`) turns everything off.`;
 
 /** Sections the mod API adds (tier B) and the plugin API (tier C). */
 export type GuideSection = { readonly title: string; readonly body: string };
@@ -74,6 +107,7 @@ export type GuideSection = { readonly title: string; readonly body: string };
 export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const sections = [
 		STYLES_SECTION,
+		DESIGN_SECTION,
 		...extra.map((section) => `## ${section.title}\n\n${section.body}`),
 		RULES_SECTION,
 	].join("\n\n");
@@ -82,6 +116,8 @@ export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 This folder holds the person's changes to the ytimesy app. The app watches it and applies every saved file live. Read \`${SKILL_PATH}\` completely before changing anything.
 
 ${RULES_SECTION}
+
+${DESIGN_SECTION}
 `;
 	const skill = `---
 name: customize-ytimesy
@@ -112,6 +148,7 @@ const SLOT_HELP: Record<(typeof MOD_SLOT_TYPES)[number], string> = {
 		"Short text next to the model picker, set from `main` with `ytimesy.status.set(slotId, text)` (40 characters).",
 	theme:
 		'A CSS file (`entry`) added to the app\'s page: use the regions and tokens above. `"scheme": "light"` (api 2) turns on the built-in light look; see Themes.',
+	part: "Draws a built-in part its own way (`part`, `entry`, `mode`): see Parts below.",
 };
 
 /** Themes: the base colours, the light look, fonts, code and terminal colours. */
@@ -168,7 +205,7 @@ export const MOD_API_SECTIONS: readonly GuideSection[] = [
 }
 \`\`\`
 
-- \`api\` is ${MOD_API_VERSION} (mods written for api 1 still load). \`main\` is needed by actions, commands, status items and events.
+- \`api\` is ${MOD_API_VERSION} (1 still loads; parts and a theme's light scheme need 2). \`main\` is needed by actions, commands, status items and events.
 - Paths are relative to the mod's folder. A page may use \`<script src="x.js">\` and \`<link rel="stylesheet" href="x.css">\` for its own files; nothing loads from the web.
 
 ### Slots
@@ -202,6 +239,31 @@ ${Object.entries(MOD_CAPABILITY_LABELS)
 - A mod that throws while loading, or three times in a minute, goes back to its last working version by itself.
 - Catch errors from refused calls; an uncaught one counts as a crash.
 - Keep pages light: they share the app's window.`,
+	},
+	{
+		title: "Parts: draw a built-in part your own way",
+		body: `A \`part\` slot (api 2) draws one of the app's own parts instead of the built-in one. The page runs in the same sandbox as any mod page. The app hands it the data it shows, and the page asks the app to open things; it never reaches the app directly.
+
+| part | what it draws | needs | input (\`ytimesy.part.onInput\`) |
+| --- | --- | --- | --- |
+| \`thread-list\` | The sidebar's thread rows (search, filter and the + button stay) | \`threads.read\` | \`{ selectedId, threads: [{ id, title, project, status, updatedAt, pinned, selected, model, branch }] }\` (status: \`needs-you\`, \`working\`, \`done\`) |
+| \`new-thread\` | The new-thread screen above the composer | none (\`threads.read\` adds \`recent\`) | \`{ project, recent? }\` |
+| \`file-viewer\` | Preview of files by extension (\`"extensions": ["csv"]\`); Code still opens the editor | \`files.read\` | \`{ path, name, extension, text, truncated }\` |
+| \`diff\` | One changed file's diff in Changes | \`files.read\` | \`{ path, change, additions, deletions, hunks: [{ oldStart, newStart, lines: [{ kind: "add" \\| "del" \\| "ctx", text, oldNumber, newNumber }] }], truncated }\` |
+| \`code-block\` | Code blocks of a language in replies (\`"languages": ["mermaid"]\`) | none | \`{ language, code }\` |
+
+\`\`\`json
+{ "type": "part", "id": "list", "title": "Focus list", "part": "thread-list", "entry": "list.html", "mode": "replace" }
+\`\`\`
+
+- \`mode\`: \`"replace"\` (default) hides the built-in part once your page has loaded; \`"decorate"\` keeps it and shows your page above it.
+- Your page gets the input once it loads and again on every change: \`ytimesy.part.onInput((input) => draw(input))\`. Draw everything from it; keep no copy that can go stale.
+- App actions: \`ytimesy.app.openThread(id)\` (threads.read), \`ytimesy.app.openFile(path)\` (files.read), \`ytimesy.threads.list()\` (threads.read), \`ytimesy.composer.insert(text)\` (composer.insert).
+- The person picks which mod draws each part in Settings, Mods (Built-in is always there). Until they pick, the first mod that offers it draws it.
+- If your page throws or does not load in 10 seconds, the built-in part shows again at once, with its state kept. Safe mode turns every part off.
+- Size: a page is as tall as its content (thread list and diff up to 2000 px, code blocks 800, new thread 720); a file viewer fills the panel, so make your page scroll itself (\`html, body { height: 100% }\`).
+- Use the theme tokens (\`var(--app-text)\`, \`var(--app-accent)\`, ...) so the part matches the app.
+- The composer can't be replaced: it owns the draft, attachments, mentions, commands, the model and Send, and typing must stay in the page itself. Add composer actions or commands instead.`,
 	},
 	THEME_SECTION,
 ];

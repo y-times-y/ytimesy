@@ -1,3 +1,5 @@
+import { type PartSlot, parsePartSlot } from "./mod-parts";
+
 /**
  * A mod's manifest (`mod.json` at the top of its folder): what it is, which
  * version of the mod API it was written for, what it may do (capabilities)
@@ -14,7 +16,9 @@
 
 /**
  * The mod API this app speaks. A mod written for a newer one is refused.
- * 2: a theme may set `scheme` ("light" gives the app its built-in light look).
+ * 2 added part slots (mod-parts.ts) and the threads.read and files.read
+ * capabilities, and lets a theme set `scheme` ("light" gives the app its
+ * built-in light look); everything of 1 still works.
  */
 export const MOD_API_VERSION = 2;
 /** The oldest mod API this app still loads. */
@@ -28,6 +32,7 @@ export const MOD_SLOT_TYPES = [
 	"message.action",
 	"status.item",
 	"theme",
+	"part",
 ] as const;
 export type ModSlotType = (typeof MOD_SLOT_TYPES)[number];
 
@@ -37,6 +42,8 @@ export const MOD_CAPABILITIES = [
 	"chat.send",
 	"storage",
 	"net",
+	"threads.read",
+	"files.read",
 ] as const;
 export type ModCapability = (typeof MOD_CAPABILITIES)[number];
 
@@ -54,6 +61,8 @@ export const MOD_CAPABILITY_LABELS: Record<ModCapability, string> = {
 	"chat.send": "Send messages, after you confirm each one",
 	storage: "Keep its own settings",
 	net: "Reach the listed sites, after you allow it once",
+	"threads.read": "See your thread list and open threads",
+	"files.read": "See the files and changes it shows, and open files",
 };
 
 /** Slots that show the mod's own page in a frame. */
@@ -95,7 +104,12 @@ export type ThemeSlot = {
 };
 export const THEME_SCHEMES = ["light", "dark"] as const;
 export type ThemeScheme = (typeof THEME_SCHEMES)[number];
-export type ModSlot = PageSlot | ActionSlot | CommandSlot | ThemeSlot;
+export type ModSlot =
+	| PageSlot
+	| ActionSlot
+	| CommandSlot
+	| ThemeSlot
+	| PartSlot;
 
 type ManifestBase = {
 	readonly id: string;
@@ -157,7 +171,7 @@ function parseSlot(
 	raw: unknown,
 	index: number,
 	problems: string[],
-	api: number,
+	context: { readonly api: number; readonly capabilities: readonly string[] },
 ): ModSlot | null {
 	const slot = (raw && typeof raw === "object" ? raw : {}) as Record<
 		string,
@@ -176,6 +190,18 @@ function parseSlot(
 	if (!title)
 		problems.push(`${where}: title is required (40 characters at most)`);
 	if (!id || !title) return null;
+	if (type === "part") {
+		if (!isModFilePath(slot.entry)) {
+			problems.push(`${where}: entry must be a file inside the mod`);
+			return null;
+		}
+		return parsePartSlot(
+			slot,
+			{ id, title, entry: slot.entry },
+			{ where, ...context },
+			problems,
+		);
+	}
 	if (type === "panel.tab" || type === "sidebar.section" || type === "theme") {
 		if (!isModFilePath(slot.entry)) {
 			problems.push(`${where}: entry must be a file inside the mod`);
@@ -186,7 +212,7 @@ function parseSlot(
 				problems.push(`${where}: scheme must be "light" or "dark"`);
 				return null;
 			}
-			if (api < 2) {
+			if (context.api < 2) {
 				problems.push(`${where}: scheme needs "api": 2`);
 				return null;
 			}
@@ -303,7 +329,10 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 		problems.push(`a mod has at most ${MAX_SLOTS} slots`);
 	const slots: ModSlot[] = [];
 	rawSlots.slice(0, MAX_SLOTS).forEach((raw, index) => {
-		const slot = parseSlot(raw, index, problems, input.api as number);
+		const slot = parseSlot(raw, index, problems, {
+			api: input.api as number,
+			capabilities,
+		});
 		if (!slot) return;
 		if (slots.some((other) => other.id === slot.id))
 			problems.push(`two slots use the id "${slot.id}"`);

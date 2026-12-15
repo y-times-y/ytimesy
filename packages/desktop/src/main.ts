@@ -31,6 +31,7 @@ import {
 } from "electron";
 import { type AppUpdater, autoUpdater } from "electron-updater";
 import type { DesktopEventName } from "../../../src/domain/analytics.ts";
+import { APP_CUSTOMIZE_TOOL } from "../../../src/domain/app-customize.ts";
 import {
 	DESKTOP_USER_AGENT_PRODUCT,
 	type HandoffRequest,
@@ -61,6 +62,7 @@ import {
 	type ComputerController,
 	createComputerController,
 } from "./computer/controller.ts";
+import { startDevHelper } from "./computer/dev-helper.ts";
 import { registerComputerIpc } from "./computer/ipc.ts";
 import { handleWorkerComputerMessage } from "./computer/link.ts";
 import { confirmComputerUse, confirmHandoff } from "./confirm.ts";
@@ -68,6 +70,7 @@ import { crashPlan } from "./crash-recovery.ts";
 import {
 	devAutoConfirm,
 	devComputerAnswers,
+	devComputerFake,
 	devFakeUpdate,
 	devHideWindow,
 	devMockKeychain,
@@ -91,9 +94,15 @@ import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { PluginToolOffer } from "./local/runner-worker.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
+import { APP_CUSTOMIZE_OFFER } from "./mods/app-customize.ts";
 import { lazyMods } from "./mods/mods-gate.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
-import { safeModeAfterCrash } from "./mods/safe-mode.ts";
+import {
+	isSafeModeShortcut,
+	SAFE_MODE_ACCELERATOR,
+	safeModeAfterCrash,
+} from "./mods/safe-mode.ts";
+import { electronSelfCheckPage } from "./mods/self-check-page.ts";
 import {
 	allowedAppOrigin,
 	appOriginFrom,
@@ -101,6 +110,7 @@ import {
 	deepLinkTarget,
 	edgeAllowed,
 } from "./navigation.ts";
+import { createLinkOpener } from "./open-link.ts";
 import {
 	type Preferences,
 	readPreferences,
@@ -112,6 +122,10 @@ import {
 	createTerminalManager,
 	type TerminalManager,
 } from "./terminal/manager.ts";
+import {
+	watchBrowserRequests,
+	writeBrowserHelper,
+} from "./terminal/open-handoff.ts";
 import { nodePtySpawn } from "./terminal/pty.ts";
 import { terminalShell } from "./terminal/shell.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
@@ -765,6 +779,9 @@ function createWindow(target = APP_ORIGIN, show = true) {
 			additionalArguments: [
 				`--${PRELOAD_ARGUMENT.appOrigin}=${APP_ORIGIN}`,
 				`--${PRELOAD_ARGUMENT.appVersion}=${APP_VERSION}`,
+				...(devComputerFake({ packaged: app.isPackaged, env: process.env })
+					? [`--${PRELOAD_ARGUMENT.devComputer}`]
+					: []),
 			],
 		},
 	});
@@ -785,6 +802,14 @@ function createWindow(target = APP_ORIGIN, show = true) {
 				"Local chats keep working on this computer. Open ytimesy from the tray icon, or quit it there.",
 			);
 		}
+	});
+	// Safe mode stays one key press away whatever a customization did to the
+	// page: the main process reads the keys before the page does.
+	window.webContents.on("before-input-event", (event, input) => {
+		if (!mods || !isSafeModeShortcut(input, process.platform)) return;
+		event.preventDefault();
+		mods.setSafeMode(!mods.safeMode().on, "shortcut");
+		refreshChrome();
 	});
 	window.on("focus", () => markAttention(window, ""));
 	window.webContents.on("page-title-updated", (_event, title) =>
@@ -847,6 +872,31 @@ let browser: BrowserController | null = null;
 /** Opt-in computer use on a Mac (computer/controller.ts), made when the app is ready. */
 let computer: ComputerController | null = null;
 
+/** Written to a file instead of opened in a driven run (dev-hooks.ts); undefined in an installed app. */
+const devOpenAddress = devOpenExternal({
+	packaged: app.isPackaged,
+	env: process.env,
+});
+
+/**
+ * Every clicked link reaches the browser here: a hand-off the system refuses,
+ * or a link the app will not open, is shown on the page with Copy and Open
+ * (never dropped silently).
+ */
+const links = createLinkOpener({
+	appOrigin: APP_ORIGIN,
+	openExternal: (url) =>
+		devOpenAddress ? devOpenAddress(url) : shell.openExternal(url),
+	onFailure: (failure) => {
+		for (const contents of appEventListeners)
+			if (
+				!contents.isDestroyed() &&
+				appOriginFrom(contents.getURL()) === APP_ORIGIN
+			)
+				contents.send(CHANNELS.linkFailed, failure);
+	},
+});
+
 /** Links and new windows, for every page this app shows. */
 function guardContents(contents: WebContents) {
 	// The built-in browser's pages follow the browser's own rules (browser/security.ts), not the app's.
@@ -875,7 +925,7 @@ function guardContents(contents: WebContents) {
 		if (kind === "app" || kind === "sign-in") return;
 		// The offline page's Retry goes to the app (classified "app" above).
 		event.preventDefault();
-		if (kind === "external") void shell.openExternal(url);
+		void links.open(url);
 	});
 	// Redirects (sign-in back to the app) follow the same rule.
 	contents.on("will-redirect", (event, url) => {
@@ -883,7 +933,7 @@ function guardContents(contents: WebContents) {
 		const kind = classifyNavigation(url, APP_ORIGIN);
 		if (kind === "app" || kind === "sign-in") return;
 		event.preventDefault();
-		if (kind === "external") void shell.openExternal(url);
+		void links.open(url);
 	});
 	contents.setWindowOpenHandler(({ url }) => {
 		if (toBrowser(url)) return { action: "deny" };
@@ -892,7 +942,7 @@ function guardContents(contents: WebContents) {
 			createWindow(url);
 			return { action: "deny" };
 		}
-		if (kind !== "block") void shell.openExternal(url);
+		void links.open(url);
 		return { action: "deny" };
 	});
 	contents.on("will-attach-webview", (event) => event.preventDefault());
@@ -1047,6 +1097,11 @@ function registerBridge() {
 		for (const name of pendingAppEvents.splice(0))
 			contents.send(CHANNELS.appEvent, name);
 	});
+	ipcMain.handle(CHANNELS.openLink, (event, url: unknown) => {
+		const from = event.senderFrame?.url;
+		if (!from || appOriginFrom(from) !== APP_ORIGIN) return false;
+		return typeof url === "string" ? links.retry(url) : false;
+	});
 	ipcMain.on(CHANNELS.focusWindow, (event) => {
 		const url = event.senderFrame?.url;
 		if (!url || appOriginFrom(url) !== APP_ORIGIN) return;
@@ -1157,6 +1212,19 @@ function registerBridge() {
 
 function current() {
 	return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+}
+
+/** The window showing the app's own page (the focused one first), for the Customize self-check. */
+function appPageWindow() {
+	const showsApp = (window: BrowserWindow | null | undefined) =>
+		Boolean(
+			window &&
+				!window.isDestroyed() &&
+				appOriginFrom(window.webContents.getURL()) === APP_ORIGIN,
+		);
+	const focused = BrowserWindow.getFocusedWindow();
+	if (showsApp(focused)) return focused;
+	return BrowserWindow.getAllWindows().find(showsApp) ?? null;
 }
 
 function openInApp(pathAndQuery: string) {
@@ -1352,6 +1420,7 @@ function buildMenu() {
 							{
 								label: "Safe Mode (turn off all mods)",
 								type: "checkbox" as const,
+								accelerator: SAFE_MODE_ACCELERATOR,
 								checked: mods.safeMode().on,
 								click: () => {
 									mods?.setSafeMode(!mods.safeMode().on, "menu");
@@ -1576,6 +1645,14 @@ let local: Awaited<ReturnType<typeof startLocalChats>> | null = null;
 let mods: ModsService | null = null;
 /** The running full-access plugins' tools (given to the local runner once it starts). */
 let pluginTools: readonly PluginToolOffer[] = [];
+/** The tools this app adds to its chats: app_customize (with the mods folder), then allowed plugins'. */
+const chatTools = (): readonly PluginToolOffer[] =>
+	mods
+		? [
+				APP_CUSTOMIZE_OFFER,
+				...pluginTools.filter((offer) => offer.name !== APP_CUSTOMIZE_TOOL),
+			]
+		: pluginTools;
 /** Turns whose start the plugins heard already. */
 const startedTurns = new Set<string>();
 /** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
@@ -1626,6 +1703,7 @@ void app.whenReady().then(async () => {
 		fromApp,
 		onStarted: (service) => {
 			mods = service;
+			local?.setPluginTools(chatTools());
 			refreshChrome();
 		},
 		start: (ipc) =>
@@ -1645,6 +1723,11 @@ void app.whenReady().then(async () => {
 					}
 				},
 				allowModsFolder: () => local?.allowModsFolder() ?? null,
+				// The Customize chat's self-check runs in the app's own page.
+				selfCheckPage: (push) => {
+					const window = appPageWindow();
+					return window ? electronSelfCheckPage(window, push) : null;
+				},
 				onChanged: () => refreshChrome(),
 				// Each allowed full-access plugin runs in a utility process of its own:
 				// never in the page or in this process.
@@ -1666,7 +1749,7 @@ void app.whenReady().then(async () => {
 				},
 				onPluginTools: (tools) => {
 					pluginTools = tools;
-					local?.setPluginTools(tools);
+					local?.setPluginTools(chatTools());
 				},
 			}).catch((error: unknown) => {
 				console.error("[mods] not started:", error);
@@ -1698,10 +1781,6 @@ void app.whenReady().then(async () => {
 		packaged: app.isPackaged,
 		env: process.env,
 	});
-	const devOpenAddress = devOpenExternal({
-		packaged: app.isPackaged,
-		env: process.env,
-	});
 	const computerUse = createComputerController({
 		platform: process.platform,
 		packaged: app.isPackaged,
@@ -1709,6 +1788,9 @@ void app.whenReady().then(async () => {
 		// The package folder (dist/ is one level down) when running from the sources.
 		sourceDir: path.join(__dirname, ".."),
 		userData: USER_DATA,
+		...(devComputerFake({ packaged: app.isPackaged, env: process.env })
+			? { forceAvailable: true, start: startDevHelper }
+			: {}),
 		getEnabled: () => preferences.computerUse,
 		setEnabled: (enabled) => {
 			setPreferences({ computerUse: enabled });
@@ -1749,6 +1831,7 @@ void app.whenReady().then(async () => {
 		computer: (message, reply) =>
 			handleWorkerComputerMessage(computerUse.service, message, reply),
 		computerEnabled: () => computerUse.status().enabled,
+		computerAvailable: () => computerUse.status().available,
 		userData: app.getPath("userData"),
 		appOrigin: APP_ORIGIN,
 		appVersion: APP_VERSION,
@@ -1783,12 +1866,16 @@ void app.whenReady().then(async () => {
 			if (startedTurns.size > 200) startedTurns.clear();
 			mods?.pluginHook("turn.started", { chatId: event.sessionId });
 		},
+		customize: (call) => (mods ? mods.customize(call) : Promise.resolve(null)),
 		pluginCall: (name, toolInput, cwd) =>
-			mods?.pluginCall
-				? mods.pluginCall(name, toolInput, cwd)
-				: Promise.reject(new Error("Full-access plugins are off.")),
+			// Every chat here may change the app itself (app-customize.ts).
+			name === APP_CUSTOMIZE_TOOL && mods
+				? mods.appCustomize(toolInput)
+				: mods?.pluginCall
+					? mods.pluginCall(name, toolInput, cwd)
+					: Promise.reject(new Error("Full-access plugins are off.")),
 	});
-	local.setPluginTools(pluginTools);
+	local.setPluginTools(chatTools());
 	// The Terminal tab: a real shell per chat, in the chat's worktree on this
 	// computer. Its output goes only to the window that opened it.
 	const shells = createTerminalManager({
@@ -1797,13 +1884,23 @@ void app.whenReady().then(async () => {
 			if (!spawn) throw new Error("node-pty has no binary for this computer.");
 			return spawn(file, args, options);
 		},
-		shell: () => terminalShell(process.platform, process.env),
+		shell: () =>
+			terminalShell(
+				process.platform,
+				process.env,
+				undefined,
+				writeBrowserHelper(path.join(USER_DATA, "terminal-open")),
+			),
 		push: (owner, event) => {
 			const contents = owner as WebContents;
 			if (!contents.isDestroyed()) contents.send(CHANNELS.terminalEvent, event);
 		},
 	});
 	terminals = shells;
+	// Programs in the terminal that open a page (npm's login) ask the app: same hand-off as a click.
+	watchBrowserRequests(path.join(USER_DATA, "terminal-open"), (url) => {
+		void links.open(url);
+	});
 	registerTerminalIpc({
 		ipc: ipcMain,
 		manager: shells,

@@ -49,6 +49,10 @@ import {
 } from "#/domain/direct-transcript";
 import { CLAUDE_AGENT_SDK_MODULE } from "#/domain/guest-cli-pin";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
+import {
+	customizeInstructions,
+	OPEN_CUSTOMIZE_TOOL,
+} from "#/domain/open-customize";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import { redactSecretValues } from "#/domain/project-secret";
 import {
@@ -494,6 +498,12 @@ export function systemPrompt(
 			? ""
 			: canvasInstructions(`mcp__${CLAUDE_CODE_MCP_SERVER}__${CANVAS_TOOL}`),
 		reader ? "" : artifactInstructions(),
+		// open_customize reaches the CLI with the chat's tools (turnTools).
+		reader
+			? ""
+			: customizeInstructions(
+					`mcp__${CLAUDE_CODE_MCP_SERVER}__${OPEN_CUSTOMIZE_TOOL}`,
+				),
 		...claudeWorkspaceCommandsPrompt({ reader }),
 		reader
 			? "You are a read-only helper: do not change files; report what you find."

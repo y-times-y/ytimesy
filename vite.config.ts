@@ -88,12 +88,17 @@ function productionSourceGuard(): Plugin {
  * fresh one, and the dev server stays "development".
  */
 function buildIdentity(): Plugin {
+	// One id for the whole build: the page and the Worker are built from
+	// separate loads of this config, and an id made per load differed between
+	// them, so every local build showed "ytimesy just updated" over the
+	// composer. The first load keeps it for the rest of the process.
+	process.env.YTIMESY_LOCAL_BUILD_ID ??= `local-${Date.now().toString(36)}`;
+	const local = process.env.YTIMESY_LOCAL_BUILD_ID;
 	return {
 		name: "ytimesy-build-identity",
 		config(_, { command }) {
 			const id =
-				process.env.YTIMESY_BUILD_ID ||
-				(command === "build" ? `local-${Date.now().toString(36)}` : "");
+				process.env.YTIMESY_BUILD_ID || (command === "build" ? local : "");
 			return { define: { __YTIMESY_BUILD_ID__: JSON.stringify(id) } };
 		},
 	};

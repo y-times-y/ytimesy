@@ -7,7 +7,10 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import type { ApprovalChoice } from "../../../../src/domain/computer-policy.ts";
+import type {
+	AppRef,
+	ApprovalChoice,
+} from "../../../../src/domain/computer-policy.ts";
 import {
 	type ComputerAuditEntry,
 	type ComputerBanner,
@@ -44,6 +47,7 @@ const PANES: Record<PermissionPane, string> = {
 };
 
 const AUDIT_FILE = "computer-audit.json";
+const ALWAYS_FILE = "computer-always-allowed.json";
 const AUDIT_KEEP = 500;
 
 /** The words the dialog uses for what the agent is about to do. */
@@ -78,6 +82,8 @@ export type ComputerControllerDeps = {
 	) => Promise<ApprovalChoice>;
 	readonly push: (event: ComputerEvent) => void;
 	readonly openExternal: (url: string) => void;
+	/** A driven run (YTIMESY_DEV_COMPUTER_FAKE): computer use is part of this app on any system, with a stand-in helper. */
+	readonly forceAvailable?: boolean;
 	/** Tests: a fake helper start. */
 	readonly start?: typeof startLaunchdHelper;
 	readonly now?: () => number;
@@ -95,7 +101,7 @@ export function createComputerController(deps: ComputerControllerDeps) {
 		packaged: deps.packaged,
 		sourceDir: deps.sourceDir,
 	});
-	const available = app !== null;
+	const available = app !== null || deps.forceAvailable === true;
 
 	let client: McpClient | null = null;
 	let stopHelper: (() => Promise<void>) | null = null;
@@ -121,7 +127,8 @@ export function createComputerController(deps: ComputerControllerDeps) {
 	};
 
 	async function helperClient(): Promise<McpClient> {
-		if (!app) throw new Error("Computer use is not part of this build.");
+		if (!app && !deps.forceAvailable)
+			throw new Error("Computer use is not part of this build.");
 		if (client && !client.isClosed()) {
 			touch();
 			return client;
@@ -129,7 +136,7 @@ export function createComputerController(deps: ComputerControllerDeps) {
 		if (starting) return starting;
 		starting = (async () => {
 			try {
-				const started = await start({ app });
+				const started = await start({ app: app ?? "" });
 				const next = createMcpClient(started.transport, { timeoutMs: 25_000 });
 				try {
 					await next.initialize();
@@ -202,7 +209,40 @@ export function createComputerController(deps: ComputerControllerDeps) {
 		}
 	};
 
+	// ---- apps the person always allows: name and bundle id, never what was seen ----
+	const alwaysPath = path.join(deps.userData, ALWAYS_FILE);
+	const loadAlways = (): AppRef[] => {
+		try {
+			const parsed = JSON.parse(fs.readFileSync(alwaysPath, "utf8")) as unknown;
+			return Array.isArray(parsed)
+				? parsed
+						.filter(
+							(entry): entry is AppRef =>
+								!!entry &&
+								typeof entry.name === "string" &&
+								typeof entry.bundleId === "string",
+						)
+						.map((entry) => ({
+							name: entry.name.slice(0, 200),
+							bundleId: entry.bundleId.slice(0, 200),
+						}))
+				: [];
+		} catch {
+			return [];
+		}
+	};
+	const saveAlways = (apps: readonly AppRef[]) => {
+		try {
+			fs.mkdirSync(deps.userData, { recursive: true });
+			fs.writeFileSync(`${alwaysPath}.tmp`, JSON.stringify(apps));
+			fs.renameSync(`${alwaysPath}.tmp`, alwaysPath);
+		} catch {
+			// A read-only data folder: the choice lasts until the app quits.
+		}
+	};
+
 	const host: ComputerHost = {
+		always: { load: loadAlways, save: saveAlways },
 		enabled: () => available && deps.getEnabled(),
 		async helper(): Promise<HelperPort> {
 			const helper = await helperClient();
@@ -256,6 +296,13 @@ export function createComputerController(deps: ComputerControllerDeps) {
 			if (url) deps.openExternal(url);
 		},
 		audit: (): ComputerAuditEntry[] => [...entries].reverse(),
+		/** The apps the person always allowed, for Settings. */
+		alwaysAllowed: (): readonly AppRef[] => service.alwaysAllowed(),
+		/** Settings › Remove: the app is asked about again. */
+		removeAlwaysAllowed(appKey: string) {
+			service.revokeAlways(appKey);
+			deps.push({ kind: "status" });
+		},
 		clearAudit() {
 			entries = [];
 			saveAudit();

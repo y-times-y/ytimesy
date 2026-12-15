@@ -119,6 +119,9 @@ it("a chat the page was opened on by its address is known when the server lists 
 	expect(chatKnownHere("srv", [{ id: "srv" }], [])).toBe(true);
 	expect(chatKnownHere("nope", [{ id: "srv" }], [entry("imp")])).toBe(false);
 	expect(chatKnownHere("imp", undefined, undefined)).toBe(false);
+	// In a browser, a chat on one of the person's computers is named by that computer's live list.
+	expect(chatKnownHere("mac", [], null, [{ id: "mac" }])).toBe(true);
+	expect(chatKnownHere("other", [], null, [{ id: "mac" }])).toBe(false);
 });
 
 it("shows a title the person gave over the server's, even a real one", () => {

@@ -4,6 +4,7 @@ import { hasArtifactFence } from "#/domain/artifact";
 import type { FileChangeEntry } from "#/domain/session-item";
 import { useHydrating } from "../app/first-paint";
 import { customizationOnPage } from "../mods/customization-on";
+import { useCodeBlockParts } from "../mods/mod-parts";
 import { AgentMentionContext } from "./agent-chip";
 import { AgentMarkdown } from "./agent-markdown";
 import { withThemedColors } from "./code-theme-vars";
@@ -40,7 +41,10 @@ export function ReplyMarkdown({
 			: null,
 	);
 	const ref = useRef<HTMLDivElement>(null);
-	const keep = adopted?.html != null && adopted.text === text && adoptable;
+	// A mod that draws code blocks needs them rendered, not the server's HTML.
+	const codeParts = useCodeBlockParts();
+	const keep =
+		adopted?.html != null && adopted.text === text && adoptable && !codeParts;
 	useEffect(() => {
 		if (keep && ref.current) return colourCodeBlocksWhenIdle(ref.current);
 	}, [keep]);

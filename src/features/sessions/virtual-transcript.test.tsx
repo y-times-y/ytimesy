@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 import {
 	keepRowsAboveInPlace,
 	MOUNTED_END_ROWS,
+	opensPainted,
 	rowAwayFromView,
 	type TranscriptEntry,
 	VirtualTranscript,
@@ -95,4 +96,39 @@ it("lets only rows well away from the view skip layout", () => {
 	expect(rowAwayFromView(row(5_000, 5_300), 3_000, 900)).toBe(true);
 	// Not yet measured: nothing skips, whatever the rows' places.
 	expect(rowAwayFromView(row(9_000, 9_300), 0, 0)).toBe(false);
+});
+
+// The owner's report of 2026-12-14: the first message of a new chat showed
+// only frames after Enter (the list that replaced the empty chat stayed
+// unpainted until its height held for three frames; on a busy computer each
+// frame is long).
+it("paints a list that holds only what the person just sent and the working line at once, and waits to paint another chat's transcript", () => {
+	const row = (kind: string) => ({ kind });
+	const fresh = { hydrating: false, serverLayout: false };
+	expect(opensPainted({ ...fresh, entries: [] })).toBe(true);
+	expect(
+		opensPainted({ ...fresh, entries: [row("userMessage"), row("working")] }),
+	).toBe(true);
+	// Another chat opened: its replies grow as they render, so it settles unseen first.
+	expect(
+		opensPainted({
+			...fresh,
+			entries: [row("userMessage"), row("agentMessage")],
+		}),
+	).toBe(false);
+	// The server's rows are laid out already.
+	expect(
+		opensPainted({
+			hydrating: false,
+			serverLayout: true,
+			entries: [row("userMessage"), row("agentMessage")],
+		}),
+	).toBe(true);
+	expect(
+		opensPainted({
+			hydrating: true,
+			serverLayout: false,
+			entries: [row("agentMessage")],
+		}),
+	).toBe(true);
 });
