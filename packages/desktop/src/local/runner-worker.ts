@@ -37,6 +37,7 @@ import {
 	workerComputerLink,
 } from "../computer/link.ts";
 import { codexBackendFetch } from "../dev-hooks.ts";
+import { provideBundledCodeModeWasm } from "./code-mode-wasm.ts";
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
@@ -53,6 +54,9 @@ import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
 import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
 import { storeY2Wakes } from "./store-chats/y2-wakes.ts";
+
+// run_code's QuickJS loads from the WebAssembly this bundle carries.
+provideBundledCodeModeWasm();
 
 export type RunnerWorkerData = {
 	readonly edgeUrl: string;

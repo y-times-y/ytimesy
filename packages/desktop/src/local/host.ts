@@ -79,6 +79,7 @@ import {
 	devCliRegistry,
 	devCodexBackend,
 	devHoldSends,
+	devMockKeychain,
 	devPickChatFolder,
 	devRecoveryDialogs,
 	localModelBaseUrl,
@@ -197,6 +198,7 @@ export function keychainState(): KeychainKind {
 	return keychainKind({
 		platform: process.platform,
 		available: Boolean(asyncKeychain),
+		devMock: devMockKeychain({ packaged: app.isPackaged, env: process.env }),
 		...(process.platform === "linux"
 			? { backend: safeStorage.getSelectedStorageBackend() }
 			: {}),
