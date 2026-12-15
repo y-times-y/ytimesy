@@ -8,6 +8,7 @@
 @import "./inter-font.css";
 @import "./features/mods/mods.css";
 @import "./features/mods/parts.css";
+@import "./features/mods/controls.css";
 @source "../node_modules/streamdown/dist/*.js";
 
 @custom-variant dark (&:is(.dark *));

@@ -5557,6 +5557,7 @@ export function WorkspaceHome({
 									<button
 										type="button"
 										className="workspace-sidebar-toggle workspace-inspector-expand"
+										data-control="right-panel-expand"
 										aria-label={
 											inspectorExpanded
 												? "Restore split view"
@@ -5590,6 +5591,7 @@ export function WorkspaceHome({
 								<button
 									type="button"
 									className="workspace-sidebar-toggle workspace-inspector-toggle"
+									data-control="right-panel-toggle"
 									aria-label={
 										inspectorOpen ? "Close right sidebar" : "Open right sidebar"
 									}
@@ -5661,7 +5663,10 @@ export function WorkspaceHome({
 									>
 										{followUpLayout ? (
 											<div className="session-title-row" data-slot="header">
-												<div className="session-title-copy">
+												<div
+													className="session-title-copy"
+													data-control="header-title"
+												>
 													<ChatHeaderTitle
 														superAgent={ySquaredOpen}
 														listedTitle={listedTitle}
@@ -5670,6 +5675,7 @@ export function WorkspaceHome({
 													{activeThreadLabel && !ySquaredOpen ? (
 														<span
 															className="thread-id"
+															data-control="header-thread-id"
 															title="This thread's id: use it to mention the thread"
 														>
 															{activeThreadLabel}

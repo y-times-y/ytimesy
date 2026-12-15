@@ -752,12 +752,18 @@ export function ProjectSidebar({
 						else onSelectChat?.(id);
 					}}
 				>
-					<span className="sidebar-chat-lead" aria-hidden="true">
+					<span
+						className="sidebar-chat-lead"
+						data-control="thread-icon"
+						aria-hidden="true"
+					>
 						<YSquaredMark size={16} />
 					</span>
 					<span className="sidebar-chat-body">
-						<span className="sidebar-chat-title">{name}</span>
-						<span className="sidebar-chat-meta">
+						<span className="sidebar-chat-title" data-control="thread-title">
+							{name}
+						</span>
+						<span className="sidebar-chat-meta" data-control="thread-meta">
 							{unrunOnComputer
 								? hasThreads
 									? "Ready"
@@ -841,12 +847,18 @@ export function ProjectSidebar({
 							: onSelectChat?.(chat.id)
 					}
 				>
-					<span className="sidebar-chat-lead" aria-hidden="true">
+					<span
+						className="sidebar-chat-lead"
+						data-control="thread-icon"
+						aria-hidden="true"
+					>
 						<YSquaredMark size={16} live={working > 0} />
 					</span>
 					<span className="sidebar-chat-body">
-						<span className="sidebar-chat-title">{name}</span>
-						<span className="sidebar-chat-meta">
+						<span className="sidebar-chat-title" data-control="thread-title">
+							{name}
+						</span>
+						<span className="sidebar-chat-meta" data-control="thread-meta">
 							{/* A computer's Super agent names its computer; the cloud one
 							    keeps its summary. Each has the thread rows' place icon. */}
 							<span className="sidebar-chat-meta-project">
@@ -861,6 +873,7 @@ export function ProjectSidebar({
 							{onComputer ? (
 								<span
 									className="sidebar-chat-meta-icon"
+									data-control="thread-badge"
 									data-meta="computer"
 									title="Runs on a computer"
 								>
@@ -870,6 +883,7 @@ export function ProjectSidebar({
 							) : (
 								<span
 									className="sidebar-chat-meta-icon"
+									data-control="thread-badge"
 									data-meta="machine"
 									title="Runs in the cloud"
 								>
@@ -880,7 +894,7 @@ export function ProjectSidebar({
 						</span>
 					</span>
 				</button>
-				<div className="sidebar-chat-trailing">
+				<div className="sidebar-chat-trailing" data-control="thread-actions">
 					{agent ? (
 						<SuperAgentSettingsButton
 							agent={agent}
@@ -1376,14 +1390,24 @@ export function ProjectSidebar({
 						{thread ? (
 							<>
 								{/* The thread's Y, in its own colour, as the super agent has its Y. */}
-								<span className="sidebar-chat-lead" aria-hidden="true">
+								<span
+									className="sidebar-chat-lead"
+									data-control="thread-icon"
+									aria-hidden="true"
+								>
 									<ThreadMark size={16} />
 								</span>
 								<span className="sidebar-chat-body">
-									<span className="sidebar-chat-title">
+									<span
+										className="sidebar-chat-title"
+										data-control="thread-title"
+									>
 										{marked(chat.title)}
 									</span>
-									<span className="sidebar-chat-meta">
+									<span
+										className="sidebar-chat-meta"
+										data-control="thread-meta"
+									>
 										{project ? (
 											<span className="sidebar-chat-meta-project">
 												<span
@@ -1407,6 +1431,7 @@ export function ProjectSidebar({
 										{note ? (
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta={note.kind}
 												title={note.label}
 											>
@@ -1429,6 +1454,7 @@ export function ProjectSidebar({
 										{chat.listedModelId ? (
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta="model"
 												title={chat.listedModelId}
 											>
@@ -1440,6 +1466,7 @@ export function ProjectSidebar({
 											// A chat on a computer: its work is there, not in a cloud workspace.
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta="computer"
 												title={computerTitle(chat)}
 											>
@@ -1453,6 +1480,7 @@ export function ProjectSidebar({
 										) : chat.workspaceId ? (
 											<span
 												className="sidebar-chat-meta-icon"
+												data-control="thread-badge"
 												data-meta="machine"
 												title="Has a cloud workspace"
 											>
@@ -1473,7 +1501,11 @@ export function ProjectSidebar({
 								{/* The icon column every sidebar row shares: in Recent, the
 							    chat's project; under a project, empty so titles line up
 							    with the project's name. */}
-								<span className="sidebar-chat-lead" aria-hidden="true">
+								<span
+									className="sidebar-chat-lead"
+									data-control="thread-icon"
+									aria-hidden="true"
+								>
 									{project ? (
 										<span
 											className="sidebar-project-dot"
@@ -1481,7 +1513,12 @@ export function ProjectSidebar({
 										/>
 									) : null}
 								</span>
-								<span className="sidebar-chat-title">{chat.title}</span>
+								<span
+									className="sidebar-chat-title"
+									data-control="thread-title"
+								>
+									{chat.title}
+								</span>
 								{projectName ? (
 									<span className="sr-only">{projectName}</span>
 								) : null}
@@ -1492,7 +1529,7 @@ export function ProjectSidebar({
 						) : null}
 					</button>
 				)}
-				<div className="sidebar-chat-trailing">
+				<div className="sidebar-chat-trailing" data-control="thread-actions">
 					{canRename && !renaming ? (
 						<button
 							type="button"
