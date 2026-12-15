@@ -113,7 +113,12 @@ test("from the web, a person switches the model of a chat on the computer: the p
 				);
 				expect.soft(inApp.last, "the app shows the model picked").toBe(chosen);
 
-				expect.soft(web.toasts, "no toast in the browser").toEqual([]);
+				expect
+					.soft(
+						(await web.toasts()).map((toast) => `${toast.type}: ${toast.text}`),
+						"no toast in the browser",
+					)
+					.toEqual([]);
 				expect
 					.soft(web.pageErrors.slice(errorsAtLoad), "no page error")
 					.toEqual([]);

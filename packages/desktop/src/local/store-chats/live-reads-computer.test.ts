@@ -80,13 +80,11 @@ describe("the list", () => {
 	it("lists chats newest first with a group name for the folder, and never a path", async () => {
 		chat(A, "fix the login", "/Users/ada/code/app");
 		chat(B, "write the docs", "C:\\Users\\ada\\code\\site");
-		chat(C, "no folder here");
 		const answer = (await handlerWith().list?.({})) as ListAnswer;
-		expect(answer.rows.map((row) => row.id).sort()).toEqual([A, B, C].sort());
+		expect(answer.rows.map((row) => row.id).sort()).toEqual([A, B].sort());
 		const byId = Object.fromEntries(answer.rows.map((row) => [row.id, row]));
 		expect(byId[A]?.group).toBe("app");
 		expect(byId[B]?.group).toBe("site");
-		expect(byId[C]?.group).toBeUndefined();
 		expect(answer.groups).toEqual(
 			expect.arrayContaining([
 				{ name: "app", count: 1 },
@@ -96,6 +94,16 @@ describe("the list", () => {
 		const text = JSON.stringify(answer);
 		expect(text).not.toContain("/Users/ada");
 		expect(text).not.toContain("C:\\\\Users");
+	});
+
+	it("lists the chats the app on the computer lists: not one moved to the cloud, not one with no folder and no project", async () => {
+		chat(A, "fix the login", "/Users/ada/code/app");
+		chat(B, "moved to the cloud", "/Users/ada/code/app");
+		store.setChatMeta(B, { movedToCloud: true, projectId: "p1" });
+		chat(C, "no meta at all");
+		const answer = (await handlerWith().list?.({})) as ListAnswer;
+		expect(answer.rows.map((row) => row.id)).toEqual([A]);
+		expect(answer.groups).toEqual([{ name: "app", count: 1 }]);
 	});
 
 	it("names the folders a new chat may start in by opaque id, never a path", async () => {
@@ -129,7 +137,7 @@ describe("the list", () => {
 			{ length: 5 },
 			(_, index) => `00000000-0000-4000-8000-00000000000${index}`,
 		);
-		for (const id of ids) chat(id, `chat ${id}`);
+		for (const id of ids) chat(id, `chat ${id}`, "/Users/ada/code/app");
 		const handler = handlerWith();
 		const first = (await handler.list?.({ limit: 2 })) as ListAnswer;
 		expect(first.rows).toHaveLength(2);
@@ -151,11 +159,113 @@ describe("the list", () => {
 	});
 
 	it("treats a cursor that is not one as the start", async () => {
-		chat(A, "one");
+		chat(A, "one", "/Users/ada/code/app");
 		const answer = (await handlerWith().list?.({
 			cursor: "not-a-cursor",
 		})) as ListAnswer;
 		expect(answer.rows).toHaveLength(1);
+	});
+});
+
+describe("the computer's projects (the web lists them as the app does)", () => {
+	type ProjectsAnswer = Omit<ListAnswer, "rows"> & {
+		rows: (ListAnswer["rows"][number] & {
+			projectId?: string;
+			role?: string;
+		})[];
+		projects?: {
+			id: string;
+			name: string;
+			y2: boolean;
+			y2ChatId: string;
+			folderId: string;
+		}[];
+	};
+
+	it("names each project with its Super agent and the folder's opaque id, never a path", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const answer = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(answer.projects).toEqual([
+			{
+				id: project.id,
+				name: "app",
+				y2: true,
+				y2ChatId: project.y2ChatId,
+				folderId: store.folderId("/Users/ada/code/app"),
+			},
+		]);
+		expect(JSON.stringify(answer)).not.toContain("/Users/ada");
+	});
+
+	it("lists a chat under the project of its folder, as the app's own list does", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		chat(A, "fix the login", "/Users/ada/code/app");
+		store.setChatMeta(A, { localOnly: true });
+		chat(B, "write the docs", "C:\\Users\\ada\\code\\site");
+		const answer = (await handlerWith().list?.({})) as ProjectsAnswer;
+		const byId = Object.fromEntries(answer.rows.map((row) => [row.id, row]));
+		expect(byId[A]?.projectId).toBe(project.id);
+		expect(byId[B]?.projectId).toBeUndefined();
+		expect(byId[B]?.group).toBe("site");
+	});
+
+	it("lists a project's Super agent as its role, before and after its first message", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const before = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(
+			before.rows.find((row) => row.id === project.y2ChatId),
+		).toMatchObject({ role: "y2", projectId: project.id, title: "app" });
+		chat(project.y2ChatId, "what is going on", "/Users/ada/code/app");
+		const after = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(
+			after.rows.filter((row) => row.id === project.y2ChatId),
+		).toHaveLength(1);
+		expect(after.rows.find((row) => row.id === project.y2ChatId)).toMatchObject(
+			{ role: "y2", projectId: project.id },
+		);
+	});
+
+	it("lists each project's Super agent on the first page, however many newer chats there are, and on no other page", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const ids = Array.from(
+			{ length: 5 },
+			(_, index) => `00000000-0000-4000-8000-00000000000${index}`,
+		);
+		for (const id of ids) chat(id, `chat ${id}`, "/Users/ada/code/app");
+		const handler = handlerWith();
+		const pages: ProjectsAnswer[] = [];
+		let cursor: string | undefined;
+		do {
+			const page = (await handler.list?.({
+				limit: 2,
+				...(cursor ? { cursor } : {}),
+			})) as ProjectsAnswer;
+			pages.push(page);
+			cursor = page.next;
+		} while (cursor && pages.length < 10);
+		// It was past the first page (its row is older than every chat), so the
+		// web showed the Super agent as "Loading..." for good.
+		expect(pages[0]?.rows.map((row) => row.id)).toContain(project.y2ChatId);
+		const rest = pages.slice(1).flatMap((page) => page.rows);
+		expect(rest.map((row) => row.id)).not.toContain(project.y2ChatId);
+		const threads = pages
+			.flatMap((page) => page.rows)
+			.filter((row) => row.role !== "y2");
+		expect(new Set(threads.map((row) => row.id))).toEqual(new Set(ids));
+	});
+
+	it("reads a Super agent that has not run yet as an empty chat of this computer", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		const handler = handlerWith();
+		expect(await handler.has(project.y2ChatId)).toBe(true);
+		expect(await handler.page(project.y2ChatId, {})).toMatchObject({
+			items: [],
+			hasOlderItems: false,
+			state: "idle",
+		});
+		expect(await handler.has("99999999-9999-4999-8999-999999999999")).toBe(
+			false,
+		);
 	});
 });
 

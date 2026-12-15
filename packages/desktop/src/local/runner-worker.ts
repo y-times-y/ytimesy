@@ -12,6 +12,7 @@ import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
+import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
 	ReadApprovals,
@@ -35,6 +36,8 @@ import {
 	isComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
+import { codexBackendFetch } from "../dev-hooks.ts";
+import { provideBundledCodeModeWasm } from "./code-mode-wasm.ts";
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
@@ -50,6 +53,10 @@ import { createLocalHooks } from "./store-chats/local-turn-session.ts";
 import { ChatSearchIndex, searchSourceOf } from "./store-chats/search-index.ts";
 import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
+import { storeY2Wakes } from "./store-chats/y2-wakes.ts";
+
+// run_code's QuickJS loads from the WebAssembly this bundle carries.
+provideBundledCodeModeWasm();
 
 export type RunnerWorkerData = {
 	readonly edgeUrl: string;
@@ -60,10 +67,14 @@ export type RunnerWorkerData = {
 	readonly unguardedFolders?: readonly string[];
 	/** What this computer offers the web composer (ids and folder paths, no keys). */
 	readonly capabilities?: DeviceCapabilities;
+	/** Why a login is missing from `capabilities` (signed out, expired): states only. */
+	readonly logins?: ComputerLogins;
 	readonly name: string;
 	readonly platform: string;
 	readonly version: string;
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	/** Development: ChatGPT's Codex backend at this loopback URL (dev-hooks.ts, devCodexBackend). */
+	readonly codexBackend?: string;
 	/** Where memory for chats on this computer lives (`<userData>/memory`). */
 	readonly memoryDir?: string;
 	/** The app's own folders a chat works in place (its mods folder). */
@@ -192,11 +203,13 @@ export type RunnerWorkerCommand =
 			readonly folders: readonly string[];
 			readonly unguardedFolders?: readonly string[];
 			readonly capabilities?: DeviceCapabilities;
+			readonly logins?: ComputerLogins;
 	  };
 
 const data = workerData as RunnerWorkerData;
 let keys = data.keys;
 let offer = data.capabilities;
+let loginStates = data.logins ?? {};
 let folders = new Set(data.folders.map((folder) => path.resolve(folder)));
 let unguarded = new Set(
 	(data.unguardedFolders ?? []).map((folder) => path.resolve(folder)),
@@ -335,6 +348,11 @@ function openLocalStore() {
 				// The store is only open with YTIMESY_LOCAL_FIRST: chats' content stays here.
 				contentFree: true,
 				...(config.localOnly ? { localOnly: true } : {}),
+				// What this computer can run now: the local Super agent's models.
+				computer: () => ({
+					capabilities: offer ?? null,
+					logins: loginStates,
+				}),
 				onWriteFailure: (operation, errorClass) =>
 					parentPort?.postMessage({
 						type: "store-write-failed",
@@ -442,6 +460,8 @@ function localRevision<Event extends { readonly sessionId: string }>(
 	}
 }
 
+/** Wakes a project's Super agent here when one of its threads settles (set once the runner exists). */
+let y2Wakes: ReturnType<typeof storeY2Wakes> | null = null;
 /** Starts what the sealed inbox holds (set once the runner exists; the hook below runs after it). */
 let drainInbox: () => void = () => undefined;
 /** The runner's own send and stop, for the web's computer ops (set once the runner exists). */
@@ -487,6 +507,7 @@ const runner = startDeviceRunner({
 	platform: data.platform,
 	version: data.version,
 	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
+	...(data.codexBackend ? { fetch: codexBackendFetch(data.codexBackend) } : {}),
 	...(data.memoryDir ? { memoryDir: data.memoryDir } : {}),
 	...(data.pollMs ? { pollMs: data.pollMs } : {}),
 	...(data.hub === false
@@ -526,6 +547,18 @@ const runner = startDeviceRunner({
 																	}),
 														stopLocal: (chatId) =>
 															runnerRef?.stopLocal(chatId) === true,
+														y2Project: (chatId) => {
+															const project =
+																local.store.localY2Project(chatId);
+															return project
+																? {
+																		projectId: project.id,
+																		folder: project.folder,
+																	}
+																: null;
+														},
+														exists: (chatId) =>
+															local.store.chatInfo(chatId) !== null,
 														// As the window's own send keeps its model with the chat.
 														noteModel: (chatId, modelId) =>
 															void rememberView(local.store, {
@@ -565,6 +598,17 @@ const runner = startDeviceRunner({
 			// `rev` is the chat's revision then, so the page can order it against its reads.
 			event: localRevision(event),
 		} satisfies RunnerWorkerMessage);
+		// A thread of a project here started or settled: its Super agent here is woken (y2-wakes.ts).
+		if (!event.refused) {
+			if (!event.settled)
+				y2Wakes?.started({ chatId: event.sessionId, turnId: event.turnId });
+			else
+				y2Wakes?.settled({
+					chatId: event.sessionId,
+					turnId: event.turnId,
+					settled: event.settled,
+				});
+		}
 		if (event.settled) replyToAsker(event.sessionId);
 	},
 	onState: (state) =>
@@ -575,6 +619,16 @@ const runner = startDeviceRunner({
 });
 
 runnerRef = runner;
+
+// The computer's Super agent of each project here is woken when one of the
+// project's threads settles (local-only chats: the server's crew never hears of them).
+if (local && runner.startLocal && data.localStore?.localOnly) {
+	const startLocal = runner.startLocal;
+	y2Wakes = storeY2Wakes({
+		store: local.store,
+		submit: (request) => startLocal(request),
+	});
+}
 
 /**
  * A Super agent's turn that another's request started has ended: its final
@@ -779,6 +833,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "update") {
 		keys = message.keys;
 		offer = message.capabilities ?? offer;
+		loginStates = message.logins ?? loginStates;
 		folders = new Set(message.folders.map((folder) => path.resolve(folder)));
 		unguarded = new Set(
 			(message.unguardedFolders ?? []).map((folder) => path.resolve(folder)),

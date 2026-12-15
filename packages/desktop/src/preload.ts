@@ -52,6 +52,24 @@ if (
 		},
 		signIn: (provider) => ipcRenderer.invoke(CHANNELS.signIn, provider),
 		focusWindow: () => ipcRenderer.send(CHANNELS.focusWindow),
+		onLinkFailed: (listener) => {
+			const forward = (_event: unknown, failure: unknown) => {
+				const { url, reason } = (failure ?? {}) as {
+					url?: unknown;
+					reason?: unknown;
+				};
+				if (
+					typeof url === "string" &&
+					(reason === "failed" || reason === "blocked")
+				)
+					listener({ url, reason });
+			};
+			ipcRenderer.on(CHANNELS.linkFailed, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.linkFailed, forward);
+			};
+		},
+		openLink: (url) => ipcRenderer.invoke(CHANNELS.openLink, url),
 		...(process.platform === "darwin"
 			? {
 					startWindowDrag: () => ipcRenderer.send(CHANNELS.windowDragStart),
@@ -205,6 +223,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.localReadChatChanges, { folder, sessionId }),
 		pushApproved: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
+		pushRequest: (input) =>
+			ipcRenderer.invoke(CHANNELS.localPushRequest, input),
 		onTurnProgress: (listener) => {
 			const forward = (_event: unknown, value: unknown) => listener(value);
 			ipcRenderer.on(CHANNELS.localTurnProgress, forward);
@@ -256,6 +276,9 @@ if (
 		openPane: (pane) => ipcRenderer.send(CHANNELS.computerOpenPane, { pane }),
 		audit: () => ipcRenderer.invoke(CHANNELS.computerAudit),
 		clearAudit: () => ipcRenderer.invoke(CHANNELS.computerClearAudit),
+		alwaysAllowed: () => ipcRenderer.invoke(CHANNELS.computerAlways),
+		removeAlwaysAllowed: (app: string) =>
+			ipcRenderer.invoke(CHANNELS.computerRemoveAlways, { app }),
 		stop: (chatId) => ipcRenderer.send(CHANNELS.computerStop, { chatId }),
 		handBack: (chatId) =>
 			ipcRenderer.send(CHANNELS.computerHandBack, { chatId }),
@@ -384,8 +407,12 @@ if (
 		updates,
 		local,
 		browser,
-		// Computer use is a Mac feature: the page never sees it elsewhere.
-		...(process.platform === "darwin" ? { computer } : {}),
+		// Computer use is a Mac feature: the page never sees it elsewhere (a driven
+		// run's stand-in helper, which only an unpackaged main process honours, aside).
+		...(process.platform === "darwin" ||
+		process.argv.includes(`--${PRELOAD_ARGUMENT.devComputer}`)
+			? { computer }
+			: {}),
 		terminal,
 		chats,
 		// The page's own problems (a render error, a blank chat), for the app's diagnostics.

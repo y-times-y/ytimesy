@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	computerAttachmentRefusal,
+	folderProjectSendRefusal,
 	TEXT_ONLY_LINE,
 } from "./live-computer-send";
 
@@ -18,5 +19,23 @@ describe("files for a chat on a computer the browser lists live", () => {
 		expect(
 			computerAttachmentRefusal({ desktopApp: false, toLiveComputer: false }),
 		).toBeNull();
+	});
+});
+
+describe("a send in a project that lives on a computer the composer cannot start a chat on", () => {
+	it("says new chats from other devices are off there, when that is why (not 'Choose this computer', which cannot be chosen)", () => {
+		expect(folderProjectSendRefusal({ note: "remote starts off" })).toBe(
+			"New chats from other devices are off on this computer. Turn them on in the app's Settings.",
+		);
+	});
+	it("says the computer is off when it is", () => {
+		expect(folderProjectSendRefusal({ note: "offline" })).toBe(
+			"This project's computer is off. Turn it on to start a chat there.",
+		);
+	});
+	it("asks to choose the computer otherwise", () => {
+		expect(folderProjectSendRefusal(undefined)).toBe(
+			"This project is a folder on this computer. Choose this computer to chat.",
+		);
 	});
 });

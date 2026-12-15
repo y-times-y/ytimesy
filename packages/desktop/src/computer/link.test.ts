@@ -134,4 +134,13 @@ describe("isComputerToWorker (what the runner worker lets through)", () => {
 		expect(isComputerToWorker({ type: "browser-answer" })).toBe(false);
 		expect(isComputerToWorker(null)).toBe(false);
 	});
+	it("knows whether this app has computer use at all, from the app's first message", () => {
+		const { link, toWorker } = wire(() => null);
+		expect(link.available?.()).toBe(false);
+		toWorker({ type: "computer-enabled", enabled: false, available: true });
+		expect(link.available?.()).toBe(true);
+		// A later switch change that does not say keeps it.
+		toWorker({ type: "computer-enabled", enabled: true });
+		expect(link.available?.()).toBe(true);
+	});
 });
