@@ -40,6 +40,8 @@ export type ComputerToWorker =
 			/** The person's switch in Settings (said at start and on every change). */
 			readonly type: "computer-enabled";
 			readonly enabled: boolean;
+			/** Computer use is part of this app (a Mac with the helper); said at start. */
+			readonly available?: boolean;
 	  };
 
 /** Every message the worker must hear from main: the answers and the switch (the switch was once dropped, leaving the tools off for good). */
@@ -64,9 +66,12 @@ export function workerComputerLink(channel: {
 	>();
 	// Off until the app says otherwise: a turn never gets tools the person has not turned on.
 	let enabled = false;
+	// Unknown until the app says: a turn is not told about a feature this app lacks.
+	let available = false;
 	channel.onAnswer((message) => {
 		if (message.type === "computer-enabled") {
 			enabled = message.enabled === true;
+			if (message.available !== undefined) available = message.available;
 			return;
 		}
 		const waiting = pending.get(message.id);
@@ -77,6 +82,7 @@ export function workerComputerLink(channel: {
 	});
 	return {
 		enabled: () => enabled,
+		available: () => available,
 		turn(chatId, turnId, origin) {
 			channel.post({
 				type: "computer-turn",

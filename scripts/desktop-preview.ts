@@ -1352,7 +1352,7 @@ await step("push-approval", async () => {
 		});
 	const refusedFirst = remoteMain() === mainBefore;
 	await shot("08-push-card");
-	await card.getByRole("button", { name: "Push", exact: true }).click();
+	await card.getByRole("button", { name: "Approve", exact: true }).click();
 	await card.getByText("Waiting for you").waitFor({
 		state: "detached",
 		timeout: 60_000,

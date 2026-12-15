@@ -580,7 +580,11 @@ export function createBrowserService(
 			if (!state) return;
 			state.abort?.abort();
 			closeTools(state);
-			state.page?.destroy();
+			try {
+				state.page?.destroy();
+			} catch {
+				// The page's window or view is already gone; the chat's state still clears.
+			}
 			state.page = null;
 			state.userControl = false;
 			publish(chatId);

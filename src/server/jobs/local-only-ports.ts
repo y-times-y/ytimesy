@@ -28,8 +28,7 @@ import { TurnPortUnavailable } from "./turn-ports";
  * - Project secrets: they live in the account (the cloud's database). A local
  *   chat's commands run with this computer's own environment; the tools that
  *   save a secret are unavailable until secrets have a home on the computer.
- * - Push approval requests: they are rows in the account's database; the
- *   local git guard still refuses a push to the default branch.
+ * - (Push approval requests are kept on the computer: local-push-requests.ts.)
  * - Move to cloud: it needs the server (phase 5 of the design); the tool says so.
  */
 
@@ -59,8 +58,6 @@ const EMPTY: Readonly<Partial<Record<BoxPortOp, unknown>>> = {
 	peerInboxAccept: null,
 	projectSecretNames: { names: [] },
 	deviceProjectSecrets: { secrets: [], names: [] },
-	deviceMarkPushRequested: false,
-	deviceRefusedPush: null,
 	deviceAdopted: {},
 	deviceModels: { models: [] },
 	deviceCommitAuthor: { author: null },
@@ -210,6 +207,20 @@ export function localOnlyPorts(input: {
 			);
 			return { saved: true };
 		}
+		if (op === "deviceRefusedPush") {
+			// The refused push becomes a card's request kept beside the worktree
+			// (local-push-requests.ts): it only needs an id here.
+			const call = args as Record<string, string>;
+			return {
+				id: randomUUID(),
+				owner: call.owner,
+				name: call.name,
+				branch: call.branch,
+				oldId: call.oldId,
+				newId: call.newId,
+			};
+		}
+		if (op === "deviceMarkPushRequested") return true;
 		if (op === "projectYMode") {
 			// The computer Y² of a project of this computer knows it is one; any other chat reads no mode.
 			const y2 = input.facts().y2;

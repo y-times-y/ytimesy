@@ -30,6 +30,9 @@ export default function ComputerUseSection() {
 	const bridge = desktopBridge()?.computer;
 	const [status, setStatus] = useState<ComputerUseStatus | null>(null);
 	const [audit, setAudit] = useState<readonly ComputerAuditEntry[]>([]);
+	const [always, setAlways] = useState<
+		readonly { name: string; bundleId: string }[]
+	>([]);
 	const [busy, setBusy] = useState(false);
 	const [open, setOpen] = useState(false);
 
@@ -38,6 +41,7 @@ export default function ComputerUseSection() {
 		const next = await bridge.status();
 		setStatus(next);
 		if (next.enabled) setAudit(await bridge.audit());
+		setAlways((await bridge.alwaysAllowed?.()) ?? []);
 	}, [bridge]);
 
 	useEffect(() => {
@@ -184,6 +188,42 @@ export default function ComputerUseSection() {
 						</div>
 					</li>
 				) : null}
+				{always.length ? (
+					<li className="settings-row" data-computer-always>
+						<div className="settings-row-text">
+							<span className="settings-row-title">Always allowed</span>
+							<span className="settings-row-meta">
+								These apps are not asked about again. Terminals and password
+								managers still are.
+							</span>
+						</div>
+					</li>
+				) : null}
+				{always.map((entry) => (
+					<li
+						className="settings-row"
+						key={entry.bundleId || entry.name}
+						data-always-app={entry.bundleId || entry.name}
+					>
+						<div className="settings-row-text">
+							<span className="settings-row-title">{entry.name}</span>
+						</div>
+						<div className="settings-row-actions">
+							<button
+								type="button"
+								className="settings-secondary"
+								aria-label={`Remove ${entry.name}`}
+								onClick={() =>
+									void bridge
+										.removeAlwaysAllowed?.(entry.bundleId || entry.name)
+										.then(setAlways)
+								}
+							>
+								Remove
+							</button>
+						</div>
+					</li>
+				))}
 			</ul>
 			{view.enabled && open && audit.length ? (
 				<ul className="computer-audit" aria-label="Recent computer use">

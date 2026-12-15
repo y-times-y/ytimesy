@@ -23,6 +23,8 @@ const CALLS = [
 	"computerOpenPane",
 	"computerAudit",
 	"computerClearAudit",
+	"computerAlways",
+	"computerRemoveAlways",
 	"computerStop",
 	"computerHandBack",
 	"computerBanner",
@@ -39,13 +41,15 @@ it("is exposed once each, inside the preload's exact-origin check, and only on a
 			preload.match(new RegExp(`CHANNELS\\.${call}\\b`, "g"))?.length,
 			// The event is listened to and un-listened to.
 		).toBe(call === "computerEvent" ? 2 : 1);
-	expect(preload).toMatch(/process\.platform === "darwin" \? \{ computer \}/);
+	expect(preload).toMatch(
+		/process\.platform === "darwin" \|\|\s+process\.argv\.includes\(`--\$\{PRELOAD_ARGUMENT\.devComputer\}`\)\s+\? \{ computer \}/,
+	);
 });
 
 it("answers each call only for the app's own page", () => {
 	const handlers = ipc.match(/ipcMain\.(handle|on)\(/g)?.length ?? 0;
-	expect(handlers).toBe(9);
-	expect(ipc.match(/fromApp\(event\)/g)?.length).toBe(9);
+	expect(handlers).toBe(11);
+	expect(ipc.match(/fromApp\(event\)/g)?.length).toBe(11);
 	for (const call of CALLS.filter((c) => c !== "computerEvent"))
 		expect(ipc.match(new RegExp(`CHANNELS\\.${call}\\b`, "g"))?.length).toBe(1);
 });

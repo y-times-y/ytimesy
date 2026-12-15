@@ -92,4 +92,28 @@ describe("the ports of a local-only turn, for a Y2 and for any other chat", () =
 		})("sessionMetadata", {})) as { listedModelId: string | null };
 		expect(row.listedModelId).toBe("local/claude-code/claude-sonnet-5-5");
 	});
+
+	it("gives a refused push a card id on this computer, and accepts the card being posted", async () => {
+		const port = ports({
+			y2: null,
+			chatId: "22222222-2222-4222-8222-222222222222",
+		});
+		const record = {
+			owner: "acme",
+			name: "app",
+			branch: "main",
+			oldId: "a".repeat(40),
+			newId: "b".repeat(40),
+		};
+		const row = (await port("deviceRefusedPush", record)) as { id: string };
+		expect(row).toEqual({
+			...record,
+			id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+		});
+		const another = (await port("deviceRefusedPush", record)) as { id: string };
+		expect(another.id).not.toBe(row.id);
+		expect(await port("deviceMarkPushRequested", { requestId: row.id })).toBe(
+			true,
+		);
+	});
 });

@@ -492,6 +492,8 @@ export function localWorkspaceMachines(
 		readonly browser?: LocalBrowserPort;
 		/** The Mac's other apps for this turn (opt-in computer use). */
 		readonly computer?: LocalComputerPort;
+		/** Computer use exists here but the person's switch is off. */
+		readonly computerOff?: boolean;
 	} = {},
 ): WorkspaceMachines {
 	const shell = options.shell === undefined ? localShell() : options.shell;
@@ -522,6 +524,7 @@ export function localWorkspaceMachines(
 		Promise.reject(new CloudOnlyFeature(feature));
 	return {
 		...(options.browser ? { browser: options.browser } : {}),
+		...(options.computerOff ? { computerOff: true } : {}),
 		...(options.computer ? { computer: options.computer } : {}),
 		exec: async (_workspace, command, timeoutMs = 120_000) =>
 			runLocalCommand(

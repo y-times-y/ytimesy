@@ -1,6 +1,3 @@
-import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
 import { jsonSchema, type ToolSet, tool } from "ai";
 import { latestCanvasRevision } from "#/domain/canvas";
 import {
@@ -25,7 +22,7 @@ import {
 import { deviceSubagentToolDeps } from "./device-subagent-deps";
 import type { ChatBranchRecord } from "./device-workspace";
 import { deviceXaiFetch, parseXaiLogin } from "./device-xai";
-import { REFUSED_PUSH_FILE } from "./local-git-guard";
+import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 import { type BoxTurnPorts, boxTurnPorts } from "./turn-box-ports";
 import type { TurnPorts } from "./turn-ports";
@@ -91,39 +88,6 @@ export function deviceSecretMemory() {
 	};
 }
 export type DeviceSecretMemory = ReturnType<typeof deviceSecretMemory>;
-
-/** The push the local git guard refused in this worktree, once (it is taken). */
-async function takeRefusedPush(cwd: string | undefined) {
-	if (!cwd) return null;
-	const gitDir = await new Promise<string>((resolve) =>
-		execFile(
-			"git",
-			["rev-parse", "--absolute-git-dir"],
-			{ cwd, timeout: 30_000, killSignal: "SIGKILL" },
-			(error, out) => resolve(error ? "" : out.trim()),
-		),
-	);
-	if (!gitDir) return null;
-	const file = path.join(gitDir, REFUSED_PUSH_FILE);
-	const raw = await fs.promises.readFile(file, "utf8").catch(() => null);
-	if (!raw) return null;
-	await fs.promises.rm(file, { force: true });
-	try {
-		const value = JSON.parse(raw) as Record<string, unknown>;
-		const text = (key: string) =>
-			typeof value[key] === "string" ? (value[key] as string) : "";
-		const record = {
-			owner: text("owner"),
-			name: text("name"),
-			branch: text("branch"),
-			oldId: text("oldId"),
-			newId: text("newId"),
-		};
-		return record.owner && record.name && record.branch ? record : null;
-	} catch {
-		return null;
-	}
-}
 
 /** The user's model logins on this computer (the desktop's keychain). */
 export type DeviceModelLogins = {
@@ -428,23 +392,14 @@ export async function deviceTurnPorts(
 		// the same row the cloud's proxy records, through the edge.
 		gitPushRequests: {
 			...box.gitPushRequests,
-			latestRefused: async (wanted) => {
-				const record = await takeRefusedPush(prepared?.cwd);
-				if (
-					!record ||
-					record.branch !== wanted.branch ||
-					record.owner.toLowerCase() !== wanted.owner.toLowerCase() ||
-					record.name.toLowerCase() !== wanted.name.toLowerCase()
-				)
-					return null;
-				return (await session.port("deviceRefusedPush", record)) as Awaited<
-					ReturnType<TurnPorts["gitPushRequests"]["latestRefused"]>
-				>;
-			},
-			markRequested: async (_userId, requestId) =>
-				(await session.port("deviceMarkPushRequested", {
-					requestId,
-				})) as boolean,
+			...devicePushRequests({
+				port: (op, args) => session.port(op, args),
+				take: () => takeRefusedPush(prepared?.cwd),
+				markRequested: async (requestId) =>
+					(await session.port("deviceMarkPushRequested", {
+						requestId,
+					})) as boolean,
+			}),
 		} as TurnPorts["gitPushRequests"],
 		// save_project_secret: the edge saves it to this chat's own project.
 		saveVisibleProjectSecret: (async (secret: {
