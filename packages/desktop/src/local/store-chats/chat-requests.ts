@@ -695,7 +695,7 @@ export function answerChatsRequest(
 			case "remember":
 				return rememberView(store, request);
 			case "hide":
-				return store.hideImport(request.chatId, request.hidden);
+				return store.hideChat(request.chatId, request.hidden);
 			case "rename":
 				return store.renameChat(request.chatId, request.title);
 			case "move-to-computer":

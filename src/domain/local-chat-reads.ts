@@ -77,10 +77,13 @@ export function chatKnownHere(
 	chatId: string,
 	serverChats: readonly { readonly id: string }[] | null | undefined,
 	localEntries: readonly { readonly id: string }[] | null | undefined,
+	/** In a browser: the chats the person's computers list live (the server holds no record of them). */
+	computerChats?: readonly { readonly id: string }[],
 ) {
 	return Boolean(
 		serverChats?.some((chat) => chat.id === chatId) ||
-			localEntries?.some((entry) => entry.id === chatId),
+			localEntries?.some((entry) => entry.id === chatId) ||
+			computerChats?.some((chat) => chat.id === chatId),
 	);
 }
 
@@ -136,6 +139,27 @@ export type LocalHelperListEntry = {
 	readonly interrupted: boolean;
 	readonly updatedAt: number;
 	readonly folder?: string;
+};
+
+/** A helper is read as its last few turns, as the cloud reads one as its last page. */
+export const LOCAL_HELPER_TURNS = 3;
+
+/**
+ * A chat's helpers as another device reads them from the computer (the live
+ * `helpers` op): their list rows and each one's last few turns, from which the
+ * agents list and the finish cards are made (local-helper-tasks.ts).
+ */
+export type LocalHelperReads = {
+	readonly helpers: readonly LocalHelperListEntry[];
+	readonly pages: Readonly<
+		Record<
+			string,
+			{
+				readonly items: readonly SessionItem[];
+				readonly turnStatus: SessionTurnStatus;
+			}
+		>
+	>;
 };
 
 export type LocalChatList =

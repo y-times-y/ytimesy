@@ -250,6 +250,7 @@ export function groupTimelineRows(
 				item.kind !== "planProposal" &&
 				item.kind !== "secretRequest" &&
 				item.kind !== "pushApproval" &&
+				item.kind !== "computerUseRequest" &&
 				item.kind !== "userQuestion" &&
 				item.kind !== "memorySave" &&
 				item.kind !== "canvas" &&
@@ -274,7 +275,10 @@ export function groupTimelineRows(
 		rows.push(
 			...visible
 				.filter(
-					(item) => item.kind === "pushApproval" || item.kind === "canvas",
+					(item) =>
+						item.kind === "pushApproval" ||
+						item.kind === "computerUseRequest" ||
+						item.kind === "canvas",
 				)
 				.map((item) => ({ kind: "item" as const, item })),
 		);

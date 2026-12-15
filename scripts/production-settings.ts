@@ -39,6 +39,9 @@ export const PROJECT_FORWARDED_SETTINGS = [
 	// Load tests: the one extra model origin a flagged load user's turn may reach
 	// (load-model-origin.ts). It must be on the edge Worker, which serves the box model proxy.
 	"YTIMESY_LOAD_MODEL_ORIGIN",
+	// Who gets "make the app your own" (src/domain/customization-flag.ts): user ids
+	// or emails, or "*". Unset (the default): nobody, and none of it shows.
+	"YTIMESY_CUSTOMIZATION_USERS",
 ] as const;
 
 /** The EC2 owner-trial lists, whose ids must be production user ids. */

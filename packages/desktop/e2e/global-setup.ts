@@ -78,6 +78,11 @@ async function startStack(out: string) {
 			"14",
 			"--local-only",
 			"--hub",
+			// "Make the app your own" is on for the signed-in person only; the
+			// second user has it off (customization-off.e2e.ts).
+			"--second-user",
+			"--customization",
+			"first-user",
 		],
 		{
 			cwd: REPO,
@@ -155,6 +160,7 @@ export default async function setup(project: TestProject) {
 		const info = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 			origin: string;
 			cookie: string;
+			cookie2: string;
 			databaseUrl: string;
 		};
 		databaseUrl = info.databaseUrl;
@@ -162,6 +168,7 @@ export default async function setup(project: TestProject) {
 			root,
 			origin: info.origin,
 			cookie: info.cookie,
+			cookie2: info.cookie2,
 			databaseUrl: info.databaseUrl,
 			baseProfile: join(root, "base-profile"),
 			cdpPort: E2E_CDP_BASE,

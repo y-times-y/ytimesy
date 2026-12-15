@@ -2045,12 +2045,16 @@ async function runApiTurnAttempt(
 		// browser tools on every surface (a lean surface has no cloud desktop
 		// command to reach it by); so does opt-in computer use.
 		const surfaceTools =
-			machines.browser || machines.computer || rootMemoryTools
+			machines.browser ||
+			machines.computer ||
+			machines.computerOff ||
+			rootMemoryTools
 				? {
 						...surface.tools,
 						...localToolsOnEverySurface(originalTools, {
 							browser: Boolean(machines.browser),
 							computer: Boolean(machines.computer),
+							computerOff: Boolean(machines.computerOff),
 						}),
 						// A chat on a computer has memory tools of its own on every surface.
 						...rootMemoryTools,
@@ -2361,6 +2365,7 @@ async function runApiTurnAttempt(
 				rootChat && owner.projectId
 					? viaEdge(
 							saveProjectSecretTools({
+								onComputer: Boolean(ports.contentStaysHere),
 								runInWorkspace: async (command) => {
 									const ready = await workspace();
 									return ready.machines.exec(
@@ -2400,30 +2405,32 @@ async function runApiTurnAttempt(
 							}),
 						)
 					: {},
-			pushApproval:
-				rootChat && owner.projectId
-					? viaEdge(
-							pushApprovalTools({
-								userId: owner.userId,
-								projectId: owner.projectId,
-								sessionId: owner.id,
-								requests: ports.gitPushRequests,
-								countCommits: async (oldId, newId) => {
-									const ready = await workspace();
-									const counted = await ready.machines.exec(
-										ready.vm,
-										`cd ${posixShellQuoted(ready.cwd)} && ${countCommitsCommand(oldId, newId)}`,
-										15_000,
-									);
-									const count = Number(counted.stdout.trim());
-									return counted.exitCode === 0 && Number.isInteger(count)
-										? count
-										: null;
-								},
-							}),
-							async () => (await workspace()).cwd,
-						)
-					: {},
+			// A chat on this computer asks without a cloud project (its card is
+			// answered by the app: local-push-requests.ts).
+			pushApproval: rootChat
+				? viaEdge(
+						pushApprovalTools({
+							userId: owner.userId,
+							projectId: owner.projectId ?? "",
+							sessionId: owner.id,
+							requests: ports.gitPushRequests,
+							countCommits: async (oldId, newId) => {
+								const ready = await workspace();
+								const counted = await ready.machines.exec(
+									ready.vm,
+									`cd ${posixShellQuoted(ready.cwd)} && ${countCommitsCommand(oldId, newId)}`,
+									15_000,
+								);
+								const count = Number(counted.stdout.trim());
+								return counted.exitCode === 0 && Number.isInteger(count)
+									? count
+									: null;
+							},
+						}),
+						async () => (await workspace()).cwd,
+					)
+				: {},
+			onComputer: Boolean(ports.contentStaysHere),
 			moveToCloud:
 				rootChat && ports.moveToCloud
 					? moveToCloudTools({ turnId: turn.id, ports: ports.moveToCloud })
@@ -2952,6 +2959,7 @@ async function runApiTurnAttempt(
 					forceDelegation: variant.subagents === "force" && delegates,
 					y: yAgent,
 					ySquared,
+					onComputer: Boolean(ports.contentStaysHere),
 					fusionPair:
 						variant.lead === "fusion" && !owner.parentSessionId
 							? fusionPairFor(owner.listedModelId, variant.roleModels)
@@ -4853,6 +4861,8 @@ function turnTools(input: {
 	describeSecret: ToolSet;
 	/** move_to_cloud, in a root chat on a computer. */
 	moveToCloud: ToolSet;
+	/** The chat runs on the person's own computer. */
+	onComputer: boolean;
 	/** canvas, in a person's root chats. */
 	canvas: ToolSet;
 	/** open_customize, in a person's root chats. */
@@ -4869,7 +4879,10 @@ function turnTools(input: {
 	// Only a person in a root chat can paste a secret into the card.
 	const secretTools =
 		rootChat && projectSecrets
-			? secretRequestTools(projectSecrets.names.map(({ name }) => name))
+			? secretRequestTools(
+					projectSecrets.names.map(({ name }) => name),
+					input.onComputer,
+				)
 			: {};
 	const questionTools = rootChat ? askUserTools() : {};
 	// Large MCP setups are searched and called through two fixed tools; the

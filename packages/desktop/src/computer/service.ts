@@ -66,6 +66,11 @@ export interface ComputerHost {
 	state(chatId: string, banner: ComputerBanner): void;
 	/** The local audit list. */
 	audit(entry: ComputerAuditEntry): void;
+	/** Apps the person chose to always allow: read at start, saved on every change. */
+	always?: {
+		load(): readonly AppRef[];
+		save(apps: readonly AppRef[]): void;
+	};
 	now?(): number;
 }
 
@@ -114,7 +119,10 @@ const num = (value: unknown): number | null =>
 
 export function createComputerService(host: ComputerHost) {
 	const chats = new Map<string, Chat>();
-	const approvals = createApprovals();
+	const approvals = createApprovals({
+		always: host.always?.load() ?? [],
+		onAlwaysChange: (apps) => host.always?.save(apps),
+	});
 	const now = host.now ?? Date.now;
 
 	const chat = (id: string): Chat => {
@@ -538,6 +546,15 @@ export function createComputerService(host: ComputerHost) {
 			chats.delete(chatId);
 			approvals.forgetChat(chatId);
 		},
+		/** What the rules say about an app now (tests and Settings; a call asks the same). */
+		verdictFor: (
+			chatId: string,
+			turnId: string,
+			origin: TurnOrigin,
+			app: AppRef,
+		) => approvals.verdict(chatId, turnId, origin, app),
+		alwaysAllowed: () => approvals.alwaysAllowed(),
+		revokeAlways: (appKey: string) => approvals.revokeAlways(appKey),
 		async call(
 			chatId: string,
 			turnId: string,

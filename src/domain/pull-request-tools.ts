@@ -16,5 +16,16 @@ export const PULL_REQUEST_INSTRUCTIONS =
  * session keeps its earlier answers, and those may still claim there is no
  * GitHub access. `note` is the pull request ytimesy already opened, if any.
  */
-export const PULL_REQUEST_REMINDER = (note?: string) =>
-	`[ytimesy: GitHub is connected; no gh or token. Push; the pull request opens automatically.${note ? ` ${note}` : ""}]`;
+export const PULL_REQUEST_REMINDER = (note?: string, onComputer = false) =>
+	onComputer
+		? ""
+		: `[ytimesy: GitHub is connected; no gh or token. Push; the pull request opens automatically.${note ? ` ${note}` : ""}]`;
+
+/**
+ * A chat on the person's own computer gets no pull request text at all: `gh`
+ * and git run with their own GitHub login, as in any terminal, and ytimesy
+ * only commits such a turn locally (it opens no pull request for it).
+ */
+export function pullRequestInstructions(onComputer = false) {
+	return onComputer ? "" : PULL_REQUEST_INSTRUCTIONS;
+}

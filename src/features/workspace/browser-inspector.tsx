@@ -13,6 +13,7 @@ import {
 	RotateCw,
 	Square,
 } from "./browser-icons";
+import { browserWantAnswer } from "./browser-panel-open";
 
 /**
  * The Browser tab of a chat that runs on this computer (desktop app only,
@@ -371,25 +372,66 @@ export function BrowserInspector({
 }
 
 /**
- * Opens the Browser tab when the agent first uses the page of this chat
- * (the app says so), so the person sees it work. Renders nothing.
+ * Opens the Browser tab when the agent's navigation opened a page of this
+ * chat (the app says so once a turn), so the person sees the UI check, but
+ * only when that takes nothing from them: when they look at another tab of
+ * the panel or the window is not visible, it only raises the indicator
+ * (browserWantAnswer). The indicator is also raised when the person comes
+ * back to a chat whose running turn opened a page. Renders nothing.
  */
 export function BrowserOpener({
 	chatId,
+	inspectorOpen,
+	activeView,
 	onOpen,
+	onIndicator,
 }: {
 	chatId: string;
+	inspectorOpen: boolean;
+	activeView: string;
 	onOpen: () => void;
+	onIndicator?: (shown: boolean) => void;
 }) {
 	const bridge = desktopBridge()?.browser;
-	const open = useRef(onOpen);
-	open.current = onOpen;
+	const latest = useRef({ inspectorOpen, activeView, onOpen, onIndicator });
+	latest.current = { inspectorOpen, activeView, onOpen, onIndicator };
+	const [indicated, setIndicated] = useState(false);
+	const shown = inspectorOpen && activeView === "browser";
 	useEffect(() => {
 		if (!bridge) return;
-		return bridge.onEvent((event) => {
-			if (event.chatId === chatId && event.kind === "want") open.current();
+		const off = bridge.onEvent((event) => {
+			if (event.chatId !== chatId) return;
+			const now = latest.current;
+			if (event.kind === "want") {
+				const answer = browserWantAnswer({
+					inspectorOpen: now.inspectorOpen,
+					activeView: now.activeView,
+					visible: document.visibilityState === "visible",
+				});
+				if (answer === "open") now.onOpen();
+				else if (answer === "indicate") setIndicated(true);
+				return;
+			}
+			// The turn is over (or the person took the page): nothing to point at.
+			if (!event.agentActive || event.userControl) setIndicated(false);
+			else if (
+				event.agentNavigated &&
+				!(now.inspectorOpen && now.activeView === "browser")
+			)
+				setIndicated(true);
 		});
+		bridge.refresh(chatId);
+		return off;
 	}, [bridge, chatId]);
+	// Looking at the page answers the indicator.
+	useEffect(() => {
+		if (shown) setIndicated(false);
+	}, [shown]);
+	const visible = indicated && !shown;
+	useEffect(() => {
+		latest.current.onIndicator?.(visible);
+	}, [visible]);
+	useEffect(() => () => latest.current.onIndicator?.(false), []);
 	return null;
 }
 
@@ -402,16 +444,28 @@ export function BrowserTab({
 	chatId,
 	shown,
 	active,
+	view,
 	onOpen,
+	onIndicator,
 }: {
 	chatId: string;
 	shown: boolean;
 	active: boolean;
+	/** The panel's tab, to tell whether the person is looking at another one. */
+	view: string;
 	onOpen: () => void;
+	/** The agent uses the browser where the person does not see it: show the indicator. */
+	onIndicator?: (shown: boolean) => void;
 }) {
 	return (
 		<>
-			<BrowserOpener chatId={chatId} onOpen={onOpen} />
+			<BrowserOpener
+				chatId={chatId}
+				inspectorOpen={active}
+				activeView={view}
+				onOpen={onOpen}
+				{...(onIndicator ? { onIndicator } : {})}
+			/>
 			{shown ? <BrowserInspector chatId={chatId} active={active} /> : null}
 		</>
 	);

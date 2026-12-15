@@ -105,7 +105,11 @@ test("a send that shows but never reaches its chat is reported as undelivered; a
 			expectRedacted(row, chatId, ["never arrives"]);
 			await release();
 		},
-		{ repos: ["quiet-send-app"] },
+		{
+			repos: ["quiet-send-app"],
+			// The send held on purpose is refused when released: the journey's own doing.
+			expectedToasts: [/^This chat could not be continued on this computer\./],
+		},
 	));
 
 test("a chat that shows another place than the one held is reported; a matching one is not", () =>
@@ -175,7 +179,11 @@ test("an error toast is reported with the control used before it; a success toas
 			const row = await app.waitForQuietFailure(mark, { kind: "error-toast" });
 			expectRedacted(row, chatId, ["clipboard", "Couldn't", "Quiet"]);
 		},
-		{ repos: ["quiet-toast-app"] },
+		{
+			repos: ["quiet-toast-app"],
+			// The clipboard refuses on purpose: the error toast is what this journey tests.
+			expectedToasts: [/^Couldn't copy to the clipboard\./],
+		},
 	));
 
 test("a page error after load is reported by class only; a quiet page reports nothing", () =>

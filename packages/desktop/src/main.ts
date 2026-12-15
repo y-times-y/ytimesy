@@ -62,6 +62,7 @@ import {
 	type ComputerController,
 	createComputerController,
 } from "./computer/controller.ts";
+import { startDevHelper } from "./computer/dev-helper.ts";
 import { registerComputerIpc } from "./computer/ipc.ts";
 import { handleWorkerComputerMessage } from "./computer/link.ts";
 import { confirmComputerUse, confirmHandoff } from "./confirm.ts";
@@ -69,6 +70,7 @@ import { crashPlan } from "./crash-recovery.ts";
 import {
 	devAutoConfirm,
 	devComputerAnswers,
+	devComputerFake,
 	devFakeUpdate,
 	devHideWindow,
 	devMockKeychain,
@@ -93,6 +95,7 @@ import type { PluginToolOffer } from "./local/runner-worker.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import { APP_CUSTOMIZE_OFFER } from "./mods/app-customize.ts";
+import { lazyMods } from "./mods/mods-gate.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
 import { safeModeAfterCrash } from "./mods/safe-mode.ts";
 import {
@@ -102,6 +105,7 @@ import {
 	deepLinkTarget,
 	edgeAllowed,
 } from "./navigation.ts";
+import { createLinkOpener } from "./open-link.ts";
 import {
 	type Preferences,
 	readPreferences,
@@ -113,6 +117,10 @@ import {
 	createTerminalManager,
 	type TerminalManager,
 } from "./terminal/manager.ts";
+import {
+	watchBrowserRequests,
+	writeBrowserHelper,
+} from "./terminal/open-handoff.ts";
 import { nodePtySpawn } from "./terminal/pty.ts";
 import { terminalShell } from "./terminal/shell.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
@@ -766,6 +774,9 @@ function createWindow(target = APP_ORIGIN, show = true) {
 			additionalArguments: [
 				`--${PRELOAD_ARGUMENT.appOrigin}=${APP_ORIGIN}`,
 				`--${PRELOAD_ARGUMENT.appVersion}=${APP_VERSION}`,
+				...(devComputerFake({ packaged: app.isPackaged, env: process.env })
+					? [`--${PRELOAD_ARGUMENT.devComputer}`]
+					: []),
 			],
 		},
 	});
@@ -848,6 +859,31 @@ let browser: BrowserController | null = null;
 /** Opt-in computer use on a Mac (computer/controller.ts), made when the app is ready. */
 let computer: ComputerController | null = null;
 
+/** Written to a file instead of opened in a driven run (dev-hooks.ts); undefined in an installed app. */
+const devOpenAddress = devOpenExternal({
+	packaged: app.isPackaged,
+	env: process.env,
+});
+
+/**
+ * Every clicked link reaches the browser here: a hand-off the system refuses,
+ * or a link the app will not open, is shown on the page with Copy and Open
+ * (never dropped silently).
+ */
+const links = createLinkOpener({
+	appOrigin: APP_ORIGIN,
+	openExternal: (url) =>
+		devOpenAddress ? devOpenAddress(url) : shell.openExternal(url),
+	onFailure: (failure) => {
+		for (const contents of appEventListeners)
+			if (
+				!contents.isDestroyed() &&
+				appOriginFrom(contents.getURL()) === APP_ORIGIN
+			)
+				contents.send(CHANNELS.linkFailed, failure);
+	},
+});
+
 /** Links and new windows, for every page this app shows. */
 function guardContents(contents: WebContents) {
 	// The built-in browser's pages follow the browser's own rules (browser/security.ts), not the app's.
@@ -876,7 +912,7 @@ function guardContents(contents: WebContents) {
 		if (kind === "app" || kind === "sign-in") return;
 		// The offline page's Retry goes to the app (classified "app" above).
 		event.preventDefault();
-		if (kind === "external") void shell.openExternal(url);
+		void links.open(url);
 	});
 	// Redirects (sign-in back to the app) follow the same rule.
 	contents.on("will-redirect", (event, url) => {
@@ -884,7 +920,7 @@ function guardContents(contents: WebContents) {
 		const kind = classifyNavigation(url, APP_ORIGIN);
 		if (kind === "app" || kind === "sign-in") return;
 		event.preventDefault();
-		if (kind === "external") void shell.openExternal(url);
+		void links.open(url);
 	});
 	contents.setWindowOpenHandler(({ url }) => {
 		if (toBrowser(url)) return { action: "deny" };
@@ -893,7 +929,7 @@ function guardContents(contents: WebContents) {
 			createWindow(url);
 			return { action: "deny" };
 		}
-		if (kind !== "block") void shell.openExternal(url);
+		void links.open(url);
 		return { action: "deny" };
 	});
 	contents.on("will-attach-webview", (event) => event.preventDefault());
@@ -1047,6 +1083,11 @@ function registerBridge() {
 		}
 		for (const name of pendingAppEvents.splice(0))
 			contents.send(CHANNELS.appEvent, name);
+	});
+	ipcMain.handle(CHANNELS.openLink, (event, url: unknown) => {
+		const from = event.senderFrame?.url;
+		if (!from || appOriginFrom(from) !== APP_ORIGIN) return false;
+		return typeof url === "string" ? links.retry(url) : false;
 	});
 	ipcMain.on(CHANNELS.focusWindow, (event) => {
 		const url = event.senderFrame?.url;
@@ -1626,49 +1667,62 @@ void app.whenReady().then(async () => {
 	);
 	registerBridge();
 	registerWindowDrag();
-	// Customizations (mods/): the mods folder, hot reload and safe mode, before the page asks.
-	mods = await startMods({
+	// Customizations (mods/): the mods folder, hot reload, safe mode and full-access
+	// plugins start on the page's first call (mods-gate.ts), which it makes only
+	// with the server's customization flag on. Until then `mods` stays null: no
+	// folder, watcher, plugin process or tool, and no Help menu items.
+	lazyMods<ModsService>({
 		ipc: ipcMain,
 		fromApp,
-		userData: USER_DATA,
-		argv: process.argv,
-		sendToApp: (channel, value) => {
-			for (const window of BrowserWindow.getAllWindows()) {
-				const contents = window.webContents;
-				if (
-					!contents.isDestroyed() &&
-					appOriginFrom(contents.getURL()) === APP_ORIGIN
-				)
-					contents.send(channel, value);
-			}
-		},
-		allowModsFolder: () => local?.allowModsFolder() ?? null,
-		onChanged: () => refreshChrome(),
-		// Each allowed full-access plugin runs in a utility process of its own:
-		// never in the page or in this process.
-		spawnPlugin: (folder) => {
-			const child = utilityProcess.fork(
-				path.join(__dirname, "plugin-worker.cjs"),
-				[],
-				{ serviceName: `ytimesy plugin ${folder}`, stdio: "ignore" },
-			);
-			return {
-				postMessage: (message) => child.postMessage(message),
-				onMessage: (listener) =>
-					child.on("message", (message) => listener(message as never)),
-				onExit: (listener) => child.on("exit", (code) => listener(code)),
-				kill: () => {
-					child.kill();
-				},
-			};
-		},
-		onPluginTools: (tools) => {
-			pluginTools = tools;
+		onStarted: (service) => {
+			mods = service;
 			local?.setPluginTools(chatTools());
+			refreshChrome();
 		},
-	}).catch((error: unknown) => {
-		console.error("[mods] not started:", error);
-		return null;
+		start: (ipc) =>
+			startMods({
+				ipc,
+				fromApp,
+				userData: USER_DATA,
+				argv: process.argv,
+				sendToApp: (channel, value) => {
+					for (const window of BrowserWindow.getAllWindows()) {
+						const contents = window.webContents;
+						if (
+							!contents.isDestroyed() &&
+							appOriginFrom(contents.getURL()) === APP_ORIGIN
+						)
+							contents.send(channel, value);
+					}
+				},
+				allowModsFolder: () => local?.allowModsFolder() ?? null,
+				onChanged: () => refreshChrome(),
+				// Each allowed full-access plugin runs in a utility process of its own:
+				// never in the page or in this process.
+				spawnPlugin: (folder) => {
+					const child = utilityProcess.fork(
+						path.join(__dirname, "plugin-worker.cjs"),
+						[],
+						{ serviceName: `ytimesy plugin ${folder}`, stdio: "ignore" },
+					);
+					return {
+						postMessage: (message) => child.postMessage(message),
+						onMessage: (listener) =>
+							child.on("message", (message) => listener(message as never)),
+						onExit: (listener) => child.on("exit", (code) => listener(code)),
+						kill: () => {
+							child.kill();
+						},
+					};
+				},
+				onPluginTools: (tools) => {
+					pluginTools = tools;
+					local?.setPluginTools(chatTools());
+				},
+			}).catch((error: unknown) => {
+				console.error("[mods] not started:", error);
+				return null;
+			}),
 	});
 	// The built-in browser for local chats: made now, its page only on first use.
 	const builtInBrowser = createBrowserController({
@@ -1695,10 +1749,6 @@ void app.whenReady().then(async () => {
 		packaged: app.isPackaged,
 		env: process.env,
 	});
-	const devOpenAddress = devOpenExternal({
-		packaged: app.isPackaged,
-		env: process.env,
-	});
 	const computerUse = createComputerController({
 		platform: process.platform,
 		packaged: app.isPackaged,
@@ -1706,6 +1756,9 @@ void app.whenReady().then(async () => {
 		// The package folder (dist/ is one level down) when running from the sources.
 		sourceDir: path.join(__dirname, ".."),
 		userData: USER_DATA,
+		...(devComputerFake({ packaged: app.isPackaged, env: process.env })
+			? { forceAvailable: true, start: startDevHelper }
+			: {}),
 		getEnabled: () => preferences.computerUse,
 		setEnabled: (enabled) => {
 			setPreferences({ computerUse: enabled });
@@ -1746,6 +1799,7 @@ void app.whenReady().then(async () => {
 		computer: (message, reply) =>
 			handleWorkerComputerMessage(computerUse.service, message, reply),
 		computerEnabled: () => computerUse.status().enabled,
+		computerAvailable: () => computerUse.status().available,
 		userData: app.getPath("userData"),
 		appOrigin: APP_ORIGIN,
 		appVersion: APP_VERSION,
@@ -1797,13 +1851,23 @@ void app.whenReady().then(async () => {
 			if (!spawn) throw new Error("node-pty has no binary for this computer.");
 			return spawn(file, args, options);
 		},
-		shell: () => terminalShell(process.platform, process.env),
+		shell: () =>
+			terminalShell(
+				process.platform,
+				process.env,
+				undefined,
+				writeBrowserHelper(path.join(USER_DATA, "terminal-open")),
+			),
 		push: (owner, event) => {
 			const contents = owner as WebContents;
 			if (!contents.isDestroyed()) contents.send(CHANNELS.terminalEvent, event);
 		},
 	});
 	terminals = shells;
+	// Programs in the terminal that open a page (npm's login) ask the app: same hand-off as a click.
+	watchBrowserRequests(path.join(USER_DATA, "terminal-open"), (url) => {
+		void links.open(url);
+	});
 	registerTerminalIpc({
 		ipc: ipcMain,
 		manager: shells,

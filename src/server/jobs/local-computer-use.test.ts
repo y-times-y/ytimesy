@@ -43,14 +43,46 @@ describe("startComputerTurnForClaude", () => {
 		);
 	});
 
-	it("offers nothing to a Y2 turn, with the switch off, or without a link", () => {
+	it("with the switch off offers only the request tool, says computer use is off, and never opens a turn", () => {
 		const l = link(() => false);
+		const turn = startComputerTurnForClaude({
+			...base,
+			link: l.value,
+			ySquared: false,
+		});
+		expect(Object.keys(turn?.tools ?? {})).toEqual(["request_computer_use"]);
+		expect(l.turn).not.toHaveBeenCalled();
+		const text = turn?.instructions((n) => `mcp__ytimesy__${n}`) ?? "";
+		expect(text).toContain("currently OFF");
+		expect(text).toContain("mcp__ytimesy__request_computer_use");
+		expect(text).toMatch(/Anthropic.*not this app's tool/s);
+		expect(text).not.toContain("computer_list_apps");
+		expect(() => turn?.end()).not.toThrow();
+	});
+
+	it("tells a turn nothing of computer use where this app has none, even with the switch off", () => {
+		const value = {
+			turn: vi.fn(),
+			enabled: () => false,
+			available: () => false,
+		} as unknown as LocalComputerLink;
 		expect(
-			startComputerTurnForClaude({ ...base, link: l.value, ySquared: false }),
+			startComputerTurnForClaude({ ...base, link: value, ySquared: false }),
 		).toBeUndefined();
+	});
+
+	it("offers nothing to a Y2 turn or without a link", () => {
 		const y2 = link(() => true);
 		expect(
 			startComputerTurnForClaude({ ...base, link: y2.value, ySquared: true }),
+		).toBeUndefined();
+		const y2Off = link(() => false);
+		expect(
+			startComputerTurnForClaude({
+				...base,
+				link: y2Off.value,
+				ySquared: true,
+			}),
 		).toBeUndefined();
 		expect(y2.turn).not.toHaveBeenCalled();
 		expect(

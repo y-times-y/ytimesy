@@ -1,0 +1,64 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { localRevision } from "../../../../../src/domain/local-route.ts";
+import type { LocalSendRequest } from "../../../../../src/server/jobs/local-send.ts";
+import { ChatStore } from "./store.ts";
+import { storeY2Wakes } from "./y2-wakes.ts";
+
+// The computer's Super agent wakes read from the app's own store: a thread the
+// person starts in a project here wakes the project's Super agent with the
+// thread's title and what they asked, on the thread's route.
+
+let dir: string;
+let store: ChatStore;
+beforeEach(() => {
+	dir = fs.mkdtempSync(path.join(os.tmpdir(), "yt-y2wakes-"));
+	store = ChatStore.open(dir, crypto.randomBytes(32));
+	vi.spyOn(console, "log").mockImplementation(() => undefined);
+});
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.useRealTimers();
+	store.close();
+	fs.rmSync(dir, { recursive: true, force: true });
+});
+
+it("a thread the person starts in a project here wakes its Super agent with the thread's title and request", async () => {
+	vi.useFakeTimers();
+	const project = store.addLocalProject("/code/shop");
+	const chatId = crypto.randomUUID();
+	store.receiveTurn({
+		chatId,
+		turnId: "t1",
+		epoch: "e",
+		fromId: "u1",
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Write the release notes" },
+		] as never,
+		messages: [{ role: "user", content: "Write the release notes" }],
+		messagesFrom: 0,
+	});
+	store.setChatMeta(chatId, {
+		folder: "/code/shop",
+		localOnly: true,
+		projectId: project.id,
+		route: { modelId: "claude-x", revision: localRevision("anthropic") },
+	});
+	const sent: LocalSendRequest[] = [];
+	const wakes = storeY2Wakes({
+		store,
+		submit: async (request) => {
+			sent.push(request);
+			return { started: true };
+		},
+	});
+	wakes.started({ chatId, turnId: "t1" });
+	await vi.advanceTimersByTimeAsync(10);
+	expect(sent.map((request) => request.chatId)).toEqual([project.y2ChatId]);
+	expect(sent[0]?.text).toContain(
+		'- The person started "Write the release notes" themselves (Write the release notes).',
+	);
+});

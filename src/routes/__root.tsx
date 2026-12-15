@@ -12,6 +12,7 @@ import interLatin from "../assets/fonts/inter-latin-wght-400-700.woff2?url";
 import { Analytics } from "../features/analytics/analytics";
 import { AppError, AppNotFound } from "../features/app/app-status";
 import { FIRST_PAINT_SCRIPT } from "../features/app/first-paint";
+import { LinkFailureToasts } from "../features/app/link-failure-toast";
 import { NewVersionNotice } from "../features/app/new-version-notice";
 import { PrivacyRegionProvider } from "../features/app/privacy-region";
 import { readPrivacyRegionFn } from "../features/app/privacy-region.fn";
@@ -22,6 +23,8 @@ import { readIdentityOptionsFn } from "../features/auth/identity-options.fn";
 import { LegalUpdateNotice } from "../features/auth/legal-acceptance-prompt";
 import { ThisComputerLoader } from "../features/local-devices/this-computer-loader";
 import appTokensCss from "../features/mods/app-tokens.css?url";
+import { CustomizationFlagProvider } from "../features/mods/customization-flag";
+import { readCustomizationFlagFn } from "../features/mods/customizations.fn";
 import { CustomizationsHost } from "../features/mods/customizations-host";
 import { ModHost } from "../features/mods/mod-host";
 import { USER_STYLES_BOOT_SCRIPT } from "../features/mods/user-styles";
@@ -36,16 +39,19 @@ export const Route = createRootRoute({
 	// defaults (no replay, training off) are right from the first paint.
 	// The sign-in card's provider set comes with it, so /auth/sign-in does
 	// not show "Loading sign-in options" and then swap to the form.
+	// The customization flag too (domain/customization-flag.ts): off, the page
+	// carries none of "make the app your own" from the first paint.
 	loader: async () => {
-		const [region, identity] = await Promise.all([
+		const [region, identity, customization] = await Promise.all([
 			readPrivacyRegionFn(),
 			readIdentityOptionsFn(),
+			readCustomizationFlagFn(),
 		]);
-		return { ...region, identity };
+		return { ...region, identity, customization };
 	},
 	staleTime: Number.POSITIVE_INFINITY,
 	shouldReload: false,
-	head: () => ({
+	head: ({ loaderData }) => ({
 		meta: [
 			{
 				charSet: "utf-8",
@@ -96,10 +102,10 @@ export const Route = createRootRoute({
 				href: appCss,
 			},
 			// After the app's own sheet: the public theme tokens (ui-regions.ts) win over it.
-			{
-				rel: "stylesheet",
-				href: appTokensCss,
-			},
+			// Only with the customization flag; styles.css holds the same defaults.
+			...(loaderData?.customization
+				? [{ rel: "stylesheet", href: appTokensCss }]
+				: []),
 		],
 	}),
 	shellComponent: RootDocument,
@@ -140,6 +146,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 	const strictRegion = region?.strict ?? false;
 	const analyticsOptIn = region?.analyticsOptIn ?? strictRegion;
 	const replayConsent = region?.replayConsent ?? false;
+	const customization = region?.customization ?? false;
 	return (
 		<html lang="en" className="dark" suppressHydrationWarning>
 			<head>
@@ -154,12 +161,14 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DESKTOP_MARK_SCRIPT }}
 				/>
-				{/* The person's user styles from this browser's copy, before the first paint (no snap). */}
-				<script
-					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
-					dangerouslySetInnerHTML={{ __html: USER_STYLES_BOOT_SCRIPT }}
-					suppressHydrationWarning
-				/>
+				{/* The person's user styles from this browser's copy, before the first paint (no snap); only with the customization flag. */}
+				{customization ? (
+					<script
+						// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+						dangerouslySetInnerHTML={{ __html: USER_STYLES_BOOT_SCRIPT }}
+						suppressHydrationWarning
+					/>
+				) : null}
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DIAGNOSTIC_BOOT_SCRIPT }}
@@ -179,16 +188,20 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 						analyticsOptIn={analyticsOptIn}
 						replayConsent={replayConsent}
 					>
-						<AuthProviders>
-							<Analytics />
-							<ThisComputerLoader />
-							<CustomizationsHost />
-							<ModHost />
-							<LegalUpdateNotice />
-							<NewVersionNotice />
-							<ReconnectingNotice />
-							{children}
-						</AuthProviders>
+						<CustomizationFlagProvider on={customization}>
+							<AuthProviders>
+								<Analytics />
+								<ThisComputerLoader />
+								<LinkFailureToasts />
+								{/* Off: no styles, no mods, no slots filled, no call to the desktop's mods service. */}
+								{customization ? <CustomizationsHost /> : null}
+								{customization ? <ModHost /> : null}
+								<LegalUpdateNotice />
+								<NewVersionNotice />
+								<ReconnectingNotice />
+								{children}
+							</AuthProviders>
+						</CustomizationFlagProvider>
 					</PrivacyRegionProvider>
 				</QueryClientProvider>
 

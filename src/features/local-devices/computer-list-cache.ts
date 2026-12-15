@@ -1,8 +1,8 @@
-import type { ComputerList } from "#/features/sessions/web-live-source";
+import type { ComputerListAnswer as ComputerList } from "#/domain/computer-sidebar";
 
 /**
  * The browser's last known list of each of the signed-in user's computers
- * (the Computers section's first page: titles, states, project groups and
+ * (every row the page read: titles, states, project groups and
  * folder names, never a path), so the section shows at once on the next visit
  * while the computer is asked again in the background. Keyed by the computer's
  * id: the page asks only for computers the server lists for the signed-in
@@ -11,8 +11,8 @@ import type { ComputerList } from "#/features/sessions/web-live-source";
  */
 
 const PREFIX = "ytimesy:computer-list:v1:";
-/** The section shows the first page only. */
-const KEPT_ROWS = 50;
+/** Every row the page reads (computer-list-query.ts: five pages of 100), so a second visit lists them all at once. */
+const KEPT_ROWS = 500;
 
 type Saved = { readonly list: ComputerList; readonly savedAt: number };
 
@@ -52,13 +52,23 @@ export function saveComputerList(
 	list: ComputerList,
 	now = Date.now(),
 ) {
-	const { next: _next, ...first } = list;
+	const { next, ...read } = list;
+	const cut = read.rows.length > KEPT_ROWS;
+	// Each project's Super agent stays whatever its age (the sidebar lists it under its project).
+	const rows = cut
+		? [
+				...read.rows.slice(0, KEPT_ROWS),
+				...read.rows.slice(KEPT_ROWS).filter((row) => row.role === "y2"),
+			]
+		: read.rows;
 	try {
 		storage()?.setItem(
 			PREFIX + deviceId,
 			JSON.stringify({
 				savedAt: now,
-				list: { ...first, rows: first.rows.slice(0, KEPT_ROWS) },
+				// Never the computer's cursor (the page reads from the start again);
+				// only that the list goes on past what is kept, so the count says "N+".
+				list: { ...read, rows, ...(next || cut ? { next: "more" } : {}) },
 			} satisfies Saved),
 		);
 	} catch {

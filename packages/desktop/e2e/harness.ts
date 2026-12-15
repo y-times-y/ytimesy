@@ -37,7 +37,22 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
-import { TRANSCRIPT_USER_MESSAGES } from "./web";
+import {
+	modelDrift,
+	notePlaceMismatch,
+	PLACE_STATE,
+	type PlaceState,
+	PROBLEM_TOAST,
+	placeAgrees,
+	READ_SEND_TIMER,
+	SEND_TIMER,
+	type SendTiming,
+	SIDEBAR_ROW,
+	type SidebarRow,
+	settledModel,
+	TOAST_RECORDER,
+	TRANSCRIPT_USER_MESSAGES,
+} from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
 export const APP_DIR = join(REPO, "packages/desktop");
@@ -64,6 +79,8 @@ export type E2eContext = {
 	origin: string;
 	/** The signed-in person: a repository project and two threads in the cloud. */
 	cookie: string;
+	/** A second signed-in person, with nothing, for whom "make the app your own" is off. */
+	cookie2: string;
 	databaseUrl: string;
 	/** The paired profile of the app; every journey starts from a copy. */
 	baseProfile: string;
@@ -152,6 +169,11 @@ async function launchApp(
 			...ROLLOUTS,
 			YTIMESY_DEV_HIDE_WINDOW: "1",
 			YTIMESY_DEV_AUTO_CONFIRM: "1",
+			// macOS gets Chromium's mock keychain from the launcher's --use-mock-keychain;
+			// a Linux runner has no keyring, so the app is told the same (dev-hooks.ts).
+			...(process.platform === "linux"
+				? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" }
+				: {}),
 			...input.env,
 		},
 	});
@@ -228,6 +250,8 @@ export async function pairBaseProfile(
 export type ModelRequest = {
 	/** The model the app asked for (the route's model id). */
 	model: string | null;
+	/** The reasoning the request asks for (its effort or thinking field, as JSON), or null. */
+	effort: string | null;
 	lastUser: string;
 	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
@@ -247,6 +271,12 @@ export class ScriptedModel {
 	/** Every message the journey typed (the reply to one is "Echo: <message>"). */
 	readonly sent = new Set<string>();
 	script?: (request: ModelRequest & { toolsSince: number }) => Decision;
+	/**
+	 * A computer Super agent's wakes (they quote the threads they are about, so
+	 * a journey's `script` for a thread's words would answer them too). Without
+	 * one, a wake is answered as a quiet Super agent answers: nothing to report.
+	 */
+	wakeScript?: (request: ModelRequest & { toolsSince: number }) => Decision;
 	private holds = new Map<
 		string,
 		{ release: () => void; promise: Promise<void> }
@@ -258,25 +288,31 @@ export class ScriptedModel {
 			decide: (info) => {
 				const body = info.body ?? "";
 				let model: string | null = null;
+				let effort: string | null = null;
 				let tools: string[] = [];
 				try {
-					const parsed = JSON.parse(body) as {
-						model?: string;
-						tools?: { name?: string }[];
-					};
-					model = parsed.model ?? null;
-					tools = (parsed.tools ?? []).map((tool) => tool.name ?? "");
+					const parsed = JSON.parse(body) as Record<string, unknown>;
+					model = (parsed.model as string | undefined) ?? null;
+					// How hard the model is asked to think, in whichever field the request carries it.
+					const asked =
+						parsed.output_config ?? parsed.thinking ?? parsed.reasoning;
+					effort = asked === undefined ? null : JSON.stringify(asked);
+					tools = ((parsed.tools as { name?: string }[] | undefined) ?? []).map(
+						(tool) => tool.name ?? "",
+					);
 				} catch {
 					// not JSON
 				}
+				// A Codex (Responses API) request comes with its facts read already.
 				const facts = requestFacts(body);
 				const request: ModelRequest = {
 					model,
+					effort,
 					lastUser: info.text,
 					sawToolResult: info.sawToolResult,
-					lastToolResult: facts.lastToolResult,
+					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
-					toolsSince: facts.toolsSince,
+					toolsSince: info.toolsSince ?? facts.toolsSince,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:
@@ -286,6 +322,11 @@ export class ScriptedModel {
 						.filter((message) => info.text.includes(message))
 						.sort((a, b) => b.length - a.length)[0] ?? info.text.slice(-80);
 				const echo = `Echo: ${said}`;
+				// A Super agent's wake quotes the thread it is about: a hold is for that
+				// thread's own turn, never the wake's.
+				const wake = info.text.includes("ytimesy-child-event:y2:");
+				if (wake)
+					return this.wakeScript?.(request) ?? { text: "NOTHING_TO_REPORT" };
 				for (const [needle, hold] of this.holds)
 					if (info.text.includes(needle) && !info.sawToolResult)
 						return { text: echo, until: hold.promise };
@@ -297,6 +338,10 @@ export class ScriptedModel {
 			},
 		});
 		return this.server.url;
+	}
+	/** Where the scripted ChatGPT Codex backend answers (a Codex CLI login's turns). */
+	get codexBackend() {
+		return this.server?.codexBackend ?? "";
 	}
 	/** Every turn whose message holds `needle` keeps running until the returned function is called. */
 	hold(needle: string) {
@@ -312,8 +357,11 @@ export class ScriptedModel {
 	}
 	/** The requests that carried this message (a turn's own request, not a title or other side call). */
 	requestsFor(message: string) {
-		return this.requests.filter((request) =>
-			request.lastUser.includes(message),
+		return this.requests.filter(
+			(request) =>
+				request.lastUser.includes(message) &&
+				// A Super agent's wake quotes the thread's message: it is not that turn's request.
+				!request.lastUser.includes("ytimesy-child-event:y2:"),
 		);
 	}
 	async stop() {
@@ -337,44 +385,109 @@ export type DesktopOptions = {
 	 * is answered by a development hook read when the app starts).
 	 */
 	repos?: string[];
+	/** Toasts this journey expects (a refusal it provokes): not counted as something gone wrong. */
+	expectedToasts?: readonly RegExp[];
 	/**
 	 * A stand-in for the person's Claude Code CLI (YTIMESY_CLAUDE_BIN): the
 	 * picker then offers Claude Code, and its turns ask the journey's scripted
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
 	 */
 	claudeCode?: boolean;
+	/**
+	 * A Codex CLI login on this computer (~/.codex/auth.json, a ChatGPT plan
+	 * sign-in): the app takes it into use by itself (auto-logins.ts), and the
+	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
+	 */
+	codexCli?: boolean;
+	/** Extra environment for the app (development hooks), given the journey's folder. */
+	env?: (dir: string) => Record<string, string>;
 };
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
 export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+/** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
+export const CLAUDE_SLOW_START = "[start slowly]";
 
-/** The fake `claude` CLI: reads the prompt, asks the scripted model, prints stream-json as the CLI does. */
+/** While this file is in the journey's HOME, the fake Claude Code CLI says it is signed out (`claude auth status`). */
+export const CLAUDE_SIGNED_OUT_FILE = ".fake-claude-signed-out";
+
+/**
+ * The fake `claude` CLI: reads the prompt, asks the scripted model, prints
+ * stream-json as the CLI does. A tool call the model makes is run on the MCP
+ * server the turn passed (--mcp-config), as the real CLI runs a Super agent's
+ * tools, and its result goes back to the model. A refused model request (the
+ * scripted model's error status) ends the run with the CLI's "API Error" result.
+ */
 function fakeClaudeCli(modelUrl: string) {
 	return `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
 const args = process.argv.slice(2);
 if (args.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (args[0] === 'auth' && args[1] === 'status') {
+  const out = fs.existsSync(path.join(process.env.HOME || '', ${JSON.stringify(CLAUDE_SIGNED_OUT_FILE)}));
+  console.log(JSON.stringify({ loggedIn: !out }));
+  process.exit(0);
+}
 const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
 const session = at('--resume') || require('node:crypto').randomUUID();
+const mcp = (() => {
+  const file = at('--mcp-config');
+  if (!file) return null;
+  try { const servers = JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers || {}; return Object.values(servers)[0] || null; } catch { return null; }
+})();
+const callTool = async (name, input) => {
+  if (!mcp) return 'fake claude: no MCP server';
+  const response = await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(mcp.headers || {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name: name.split('__').pop(), arguments: input } }) });
+  const body = await response.json();
+  return ((body.result && body.result.content) || []).map((part) => part.text || '').join('') || JSON.stringify(body.error || body.result || null);
+};
 let prompt = '';
 process.stdin.on('data', (chunk) => { prompt += chunk; });
 process.stdin.on('end', async () => {
   const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
-  const ask = async (content) => {
+  const asked = async (messages) => {
     let text = '';
+    let tool = null;
+    let json = '';
     try {
-      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages: [{ role: 'user', content }] }) });
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
+      if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
       for (const line of (await response.text()).split('\\n')) {
         if (!line.startsWith('data: ')) continue;
         const data = JSON.parse(line.slice(6));
+        if (data.content_block && data.content_block.type === 'tool_use') tool = { id: data.content_block.id, name: data.content_block.name };
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
+        if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
       }
     } catch (error) { text = 'fake claude: ' + String(error); }
-    return text;
+    return tool ? { tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
   };
-  const answer = (text) => {
-    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: text, session_id: session });
+  /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
+  const ask = async (content) => {
+    const messages = [{ role: 'user', content }];
+    for (let step = 0; step < 12; step++) {
+      const reply = await asked(messages);
+      if (!reply.tool) return reply;
+      const { id, name, input } = reply.tool;
+      out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      const result = await callTool(name, input).catch((error) => 'fake claude: ' + String(error));
+      out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } });
+      messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name, input }] });
+      messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: result }] }] });
+    }
+    return { text: 'fake claude: too many tool calls' };
   };
+  const answer = (reply) => {
+    if (reply.error) {
+      out({ type: 'assistant', session_id: session, error: 'unknown', message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.error }] } });
+      out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
+      return;
+    }
+    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session });
+  };
+  if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   answer(await ask(prompt));
   // As the real CLI does with a task it left running in the background: the
@@ -436,6 +549,7 @@ export class Desktop {
 	private claudeBin = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
+	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
 	/**
 	 * Errors thrown while the page was still loading (before `ready()`): main
@@ -445,6 +559,11 @@ export class Desktop {
 	 */
 	readonly loadErrors: string[] = [];
 	private loading = true;
+	/** Toasts of the pages before the last reload or restart. */
+	private readonly earlierToasts: { type: string; text: string }[] = [];
+	/** Each chat's composer model at every open (the invariant: one model per chat). */
+	readonly models = new Map<string, string[]>();
+	readonly placeMismatches: string[] = [];
 
 	private constructor(
 		readonly context: E2eContext,
@@ -491,6 +610,35 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.codexCli) {
+			const token = (exp: number) => {
+				const part = (value: object) =>
+					Buffer.from(JSON.stringify(value)).toString("base64url");
+				return `${part({ alg: "none" })}.${part({
+					exp: Math.floor(exp / 1000),
+					"https://api.openai.com/auth": {
+						chatgpt_account_id: "acct-e2e",
+						chatgpt_plan_type: "plus",
+					},
+				})}.sig`;
+			};
+			const access = token(Date.now() + 30 * 86_400_000);
+			mkdirSync(join(desktop.home, ".codex"), { recursive: true });
+			writeFileSync(
+				join(desktop.home, ".codex", "auth.json"),
+				JSON.stringify({
+					auth_mode: "chatgpt",
+					OPENAI_API_KEY: null,
+					tokens: {
+						id_token: access,
+						access_token: access,
+						refresh_token: "e2e-refresh",
+						account_id: "acct-e2e",
+					},
+					last_refresh: new Date().toISOString(),
+				}),
+			);
+		}
 		if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
@@ -500,6 +648,15 @@ export class Desktop {
 		}
 		await desktop.launch();
 		return desktop;
+	}
+
+	/** Every address the app handed to the browser, one per line (the dev hook writes it). */
+	get openedLinksFile() {
+		return join(this.dir, "opened-links");
+	}
+	/** While this file exists the app's hand-off to the browser is refused. */
+	get refuseLinksFile() {
+		return join(this.dir, "refuse-links");
 	}
 
 	get c() {
@@ -516,8 +673,15 @@ export class Desktop {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
+				// Links go to this file, not to a browser on the screen; while the second file exists the hand-off is refused.
+				YTIMESY_DEV_OPEN_LOG: this.openedLinksFile,
+				YTIMESY_DEV_OPEN_FAIL: this.refuseLinksFile,
 				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
+				...(this.options.codexCli
+					? { YTIMESY_DEV_CODEX_BACKEND: this.model.codexBackend }
+					: {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
+				...this.options.env?.(this.dir),
 				// The "Open a folder" dialog is answered with the first repository
 				// (development hook; an installed app has no such hook).
 				...(this.options.repos?.[0]
@@ -529,6 +693,7 @@ export class Desktop {
 					: {}),
 			},
 		});
+		this.loading = true;
 		this.cdp = await attach(this.context, this.app);
 		this.cdp.on("Runtime.exceptionThrown", (p) => {
 			const error = String(
@@ -540,7 +705,69 @@ export class Desktop {
 				this.loadErrors.push(error);
 			else this.pageErrors.push(error);
 		});
+		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
+		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
+			source: TOAST_RECORDER,
+		});
+		await this.cdp.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
+		this.loaded();
+	}
+
+	private loaded() {
+		this.loading = false;
+		if (this.loadErrors.length)
+			console.log(
+				`[e2e] ${this.name}: ${this.loadErrors.length} error(s) during page load set aside (hydration #418 is known on main): ${this.loadErrors.at(-1)}`,
+			);
+	}
+
+	/** Every toast the app's page showed so far (kept across reloads and restarts). */
+	async toasts() {
+		const now = this.cdp
+			? ((await this.c
+					.eval<{ type: string; text: string }[] | null>(
+						"window.__e2eToasts ?? []",
+						false,
+					)
+					.catch(() => [])) ?? [])
+			: [];
+		return [...this.earlierToasts, ...now];
+	}
+	private async keepToasts() {
+		const now = await this.toasts();
+		this.earlierToasts.splice(0, this.earlierToasts.length, ...now);
+	}
+
+	/**
+	 * The invariants every journey ends on (after its own checks): (b) each
+	 * chat's composer showed one model on every open, (c) no error toast, and
+	 * (d) no uncaught page error after load. (a), a chat's row mark against its
+	 * place toggle, is read at each open and fails here too.
+	 */
+	async checkInvariants() {
+		const expected = this.options.expectedToasts ?? [];
+		const toasts = (await this.toasts())
+			.filter(
+				(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
+			)
+			.map((toast) => toast.text)
+			.filter((text) => !expected.some((pattern) => pattern.test(text)));
+		const problems = {
+			toasts,
+			pageErrors: [...this.pageErrors],
+			models: modelDrift(this.models),
+			places: [...this.placeMismatches],
+		};
+		if (
+			problems.toasts.length ||
+			problems.pageErrors.length ||
+			problems.models.length ||
+			problems.places.length
+		)
+			throw new Error(
+				`Something went wrong in the app (shared invariants): ${JSON.stringify(problems)}`,
+			);
 	}
 
 	/** The page is loaded, its composer shows and the chat store is open. */
@@ -637,6 +864,19 @@ export class Desktop {
 		return null;
 	}
 
+	/** A thread row of the sidebar as a person sees it (the same read as the browser's, web.ts). */
+	async row(chatId: string, timeoutMs = 20_000) {
+		await this.openSidebar();
+		const end = Date.now() + timeoutMs;
+		for (;;) {
+			const row = await this.c
+				.eval<SidebarRow | null>(SIDEBAR_ROW(chatId), false)
+				.catch(() => null);
+			if (row || Date.now() > end) return row;
+			await delay(300);
+		}
+	}
+
 	/** The id of the thread the sidebar lists with this title. */
 	async threadByTitle(title: string) {
 		await this.openSidebar();
@@ -675,6 +915,29 @@ export class Desktop {
 		await waitFor(this.c, COMPOSER, 20_000);
 		// The chat's view lands and its effects settle.
 		await delay(2000);
+		await this.noteChat(chatId);
+	}
+
+	/** What the shared invariants need of an opened chat: its composer model and where it runs, both ways. */
+	private async noteChat(chatId: string) {
+		const model = await settledModel(() => this.composerModel());
+		if (model)
+			this.models.set(chatId, [...(this.models.get(chatId) ?? []), model]);
+		const place = await this.placeOf(chatId);
+		if (!placeAgrees(place))
+			this.placeMismatches.push(notePlaceMismatch("app", chatId, place));
+	}
+
+	/** The open chat's row mark and place toggle, once they agree (about 5 s); the last read either way. */
+	async placeOf(chatId: string, ms = 5000): Promise<PlaceState> {
+		const end = Date.now() + ms;
+		for (;;) {
+			const place = await this.c
+				.eval<PlaceState>(PLACE_STATE(chatId), false)
+				.catch(() => ({ mark: null, toggle: null }));
+			if (placeAgrees(place) || Date.now() > end) return place;
+			await delay(300);
+		}
 	}
 
 	/** Opens the Super agent of a project from its sidebar row. */
@@ -682,13 +945,20 @@ export class Desktop {
 		await this.openSidebar();
 		const row = `document.querySelector('.sidebar-y2-row[data-project-id="${projectId}"] button.sidebar-chat')`;
 		await must(this.c, row, "the Super agent row", 20_000);
-		await this.c.eval(`(${row}).click()`, false);
-		await must(
-			this.c,
-			`location.pathname.includes('/thread/')`,
-			"the Super agent to open",
-			20_000,
-		);
+		// Its own chat, not any chat: a thread open before has '/thread/' too.
+		const y2 = (await this.projects()).find(
+			(project) => project.id === projectId,
+		)?.y2ChatId;
+		const opened = y2
+			? `location.pathname.endsWith(${JSON.stringify(y2)})`
+			: `location.pathname.includes('/thread/')`;
+		// One click, as a person expects: a row that needs a second click is a bug.
+		const before = await this.superAgentRows();
+		await this.c.eval(`(${row})?.click()`, false);
+		if (!(await waitFor(this.c, opened, 10_000)))
+			throw new Error(
+				`One click on the Super agent row did not open it (from ${await this.path()}; rows before the click: ${JSON.stringify(before)}; Super agent ${y2 ?? "unknown"})`,
+			);
 		await waitFor(this.c, COMPOSER, 20_000);
 		await delay(1500);
 		return this.path();
@@ -883,7 +1153,13 @@ export class Desktop {
 	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
 	async startChat(
 		text: string,
-		options: { model?: number; folder?: string; source?: string } = {},
+		options: {
+			model?: number;
+			folder?: string;
+			source?: string;
+			/** The first message is sent with the send timer on (`timedSend`); its timings are returned. */
+			timed?: boolean;
+		} = {},
 	) {
 		await this.openSidebar();
 		const before = await this.path();
@@ -896,14 +1172,20 @@ export class Desktop {
 		await this.onThisComputer();
 		await this.inFolder(options.folder ?? this.options.repos?.[0]);
 		const model = await this.pickModel(options.model ?? 0, options.source);
-		await this.send(text);
+		let timing: SendTiming | null = null;
+		if (options.timed) timing = await this.timedSend(text);
+		else await this.send(text);
 		await must(
 			this.c,
 			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
 			"the new chat to open",
 			30_000,
 		);
-		return { chatId: (await this.path()).split("/thread/")[1] ?? "", model };
+		return {
+			chatId: (await this.path()).split("/thread/")[1] ?? "",
+			model,
+			timing,
+		};
 	}
 
 	/**
@@ -998,7 +1280,7 @@ export class Desktop {
 		await delay(300);
 		return labels;
 	}
-	private async openModelPicker(source = "anthropic") {
+	private async openModelPicker(source = "anthropic", timeoutMs = 15_000) {
 		await must(
 			this.c,
 			`document.querySelector('#session-harness-select')`,
@@ -1013,18 +1295,41 @@ export class Desktop {
 			this.c,
 			`${sourceModels(source)}.length`,
 			`the ${source} models in the picker`,
-			15_000,
+			timeoutMs,
 		);
 	}
 	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
 	async pickModel(index: number, source = "anthropic") {
-		await this.openModelPicker(source);
-		const label = await this.c.eval<string>(
-			`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
-			false,
-		);
+		// A new project's first moments (its Super agent starting, the computer's
+		// models read again) re-render the composer, and an open picker can close
+		// or empty under the click: it is opened again, three times at most.
+		let label = "";
+		for (let attempt = 0; attempt < 3 && !label; attempt++) {
+			if (attempt > 0) {
+				await pressEscape(this.c);
+				await delay(1000);
+			}
+			try {
+				await this.openModelPicker(source, attempt < 2 ? 8_000 : 15_000);
+			} catch (error) {
+				if (attempt === 2) throw error;
+				continue;
+			}
+			label = await this.c.eval<string>(
+				`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+				false,
+			);
+		}
 		if (!label)
-			throw new Error(`The model picker has no model ${index} for the key`);
+			throw new Error(
+				`The model picker has no model ${index} for the key: ${await this.c.eval<string>(
+					`[...document.querySelectorAll('[data-local-source]')].map(e => e.getAttribute('data-local-source') + ':' + e.querySelectorAll('[data-model-option]').length).join(', ') || 'no sources shown'`,
+					false,
+				)}`,
+			);
+		// The person changed this chat's model: its earlier opens no longer count.
+		const open = (await this.path()).split("/thread/")[1];
+		if (open) this.models.delete(open);
 		await delay(300);
 		await pressEscape(this.c);
 		await delay(400);
@@ -1251,6 +1556,58 @@ export class Desktop {
 	}
 
 	/**
+	 * Delays every request of the page that carries `text` in its address or
+	 * body (a server function's arguments travel in its address), as a slow
+	 * server would; all others go through. Returns how many were delayed so
+	 * far and the release, which lets them go on to the server.
+	 */
+	async delayRequestsWith(text: string) {
+		const held: string[] = [];
+		let holding = true;
+		this.c.on(
+			"Fetch.requestPaused",
+			(paused: {
+				requestId: string;
+				request: { url: string; postData?: string };
+			}) => {
+				let url = paused.request.url;
+				try {
+					url = decodeURIComponent(url);
+				} catch {
+					// the address as it is
+				}
+				if (
+					holding &&
+					`${url} ${paused.request.postData ?? ""}`.includes(text)
+				) {
+					held.push(paused.requestId);
+					return;
+				}
+				void this.c
+					.send("Fetch.continueRequest", { requestId: paused.requestId })
+					.catch(() => undefined);
+			},
+		);
+		await this.c.send("Fetch.enable", {
+			patterns: [{ urlPattern: "*", requestStage: "Request" }],
+		});
+		let delayed = 0;
+		return {
+			delayed: () => delayed + held.length,
+			release: async () => {
+				holding = false;
+				for (const requestId of held.splice(0)) {
+					delayed++;
+					await this.c
+						.send("Fetch.continueRequest", { requestId })
+						.catch(() => undefined);
+				}
+				await this.c.send("Fetch.disable").catch(() => undefined);
+			},
+		};
+	}
+
+	/**
 	 * Holds every request of the page whose body carries `text` (it never
 	 * arrives, as on a link that died), letting all others through. Returns
 	 * the release, which lets the held ones go.
@@ -1301,6 +1658,27 @@ export class Desktop {
 		};
 	}
 
+	/** Types a message and presses Enter once with the send timer on (web.ts SEND_TIMER); its timings once both showed, or after 5 s. */
+	async timedSend(text: string) {
+		this.model.sent.add(text);
+		await must(this.c, COMPOSER, "the composer", 15_000);
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await this.c.send("Input.insertText", { text });
+		await delay(250);
+		await this.c.eval(SEND_TIMER(text), false);
+		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+		await waitFor(
+			this.c,
+			"window.__e2eSendTimer?.bubbleAt && window.__e2eSendTimer?.workingAt",
+			5000,
+		);
+		return this.sendTiming();
+	}
+	/** What the send timer saw so far (null before `timedSend`). */
+	sendTiming() {
+		return this.c.eval<SendTiming | null>(READ_SEND_TIMER, false);
+	}
+
 	/** Types a message into the composer and presses Enter once (no retry: the send may be broken on purpose). */
 	async typeAndEnter(text: string) {
 		await must(this.c, COMPOSER, "the composer", 15_000);
@@ -1329,18 +1707,44 @@ export class Desktop {
 	// ---- reload, restart, close ----
 
 	async reload() {
+		await this.keepToasts();
 		this.loading = true;
 		await this.c.send("Page.reload");
 		await delay(1500);
 		await this.ready();
+		this.loaded();
+	}
+
+	/** Quits the app, runs `change` on its profile (the chat store, say), and starts it again. */
+	async whileClosed(change: () => void | Promise<void>) {
+		await this.keepToasts();
+		this.cdp?.close();
+		this.cdp = undefined;
+		await this.app?.quit();
+		await change();
+		await this.launch();
 	}
 
 	/** Quits the app normally and starts it again on the same profile. */
 	async restart() {
+		await this.keepToasts();
 		this.cdp?.close();
 		this.cdp = undefined;
 		await this.app?.quit();
 		await this.launch();
+	}
+
+	/** A picture of the app's window into `dir` (E2E_SHOTS: side-by-side pictures of a journey). */
+	async shot(label: string, dir = process.env.E2E_SHOTS) {
+		if (!dir || !this.cdp) return null;
+		mkdirSync(dir, { recursive: true });
+		const file = join(dir, `${label.replace(/[^\w.-]+/g, "_")}.png`);
+		const { data } = await this.c.send<{ data: string }>(
+			"Page.captureScreenshot",
+			{ format: "png" },
+		);
+		writeFileSync(file, Buffer.from(data, "base64"));
+		return file;
 	}
 
 	/** A screenshot and the page's text for a failed journey (E2E_ARTIFACTS, uploaded by CI). */
@@ -1404,6 +1808,7 @@ export async function journey(
 	const app = await Desktop.open(context, name, options);
 	try {
 		await body(app);
+		await app.checkInvariants();
 	} catch (error) {
 		await app.keepEvidence("failed");
 		throw error;

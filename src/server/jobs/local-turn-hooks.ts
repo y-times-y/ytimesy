@@ -105,6 +105,19 @@ export type LocalTurnHooks = {
 			 * (src/domain/agent-exchange.ts), sent into that chat with `submit`
 			 * (the app's own queue). Absent in an older app.
 			 */
+			/**
+			 * Hands over the app's own queue (the same `submit` as agentMessenger's):
+			 * a local Super agent starts, messages and retries its project's threads
+			 * through it. Absent in an older app.
+			 */
+			readonly ySquaredSender?: (
+				submit: (request: {
+					chatId: string;
+					text: string;
+					modelId: string;
+					newChat?: { projectId: string; folder: string };
+				}) => Promise<string>,
+			) => void;
 			readonly agentMessenger?: (
 				submit: (request: {
 					chatId: string;

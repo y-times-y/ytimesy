@@ -24,7 +24,11 @@ import {
 	leanToolInstructions,
 	primaryCodeModeInstructions,
 } from "#/domain/lean-tool-instructions";
-import { computerUseInstructions } from "#/domain/local-computer";
+import {
+	computerUseInstructions,
+	computerUseOffInstructions,
+	REQUEST_COMPUTER_USE_TOOL,
+} from "#/domain/local-computer";
 import {
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
@@ -37,7 +41,7 @@ import {
 	DESCRIBE_SECRET_TOOL,
 	projectSecretsInstructions,
 } from "#/domain/project-secret";
-import { PULL_REQUEST_INSTRUCTIONS } from "#/domain/pull-request-tools";
+import { pullRequestInstructions } from "#/domain/pull-request-tools";
 import {
 	RIGOR_BUILDER_INSTRUCTIONS,
 	RIGOR_LEAD_REQUIREMENTS,
@@ -109,6 +113,8 @@ export function agentTurnInstructions(input: {
 	helperInstructions?: string;
 	/** Harness variant y=on: the root chat is Y, which only delegates (src/domain/y-agent.ts). */
 	y?: boolean;
+	/** A chat on the person's own computer: `gh` and git use their GitHub login. */
+	onComputer?: boolean;
 	/** The project's pinned Y² chat (src/domain/y-squared.ts): it only reads the threads and reports. */
 	ySquared?: boolean;
 }) {
@@ -117,7 +123,7 @@ export function agentTurnInstructions(input: {
 	if (input.leanShape)
 		return leanTurnInstructions({ ...input, leanShape: input.leanShape });
 	const { session, tools, plugins, projectKnowledge, secretNames } = input;
-	return `You are the ytimesy coding agent. Repository tools operate in this task's prepared checkout; paths are relative to that repository. Repository instructions (AGENTS.md/CLAUDE.md), nested instruction file locations and skills are provided in the conversation. Before working in a folder listed with its own AGENTS.md or CLAUDE.md, read that file with cat; read a matching skill's SKILL.md completely. ${BUILDER_ENVIRONMENT_INSTRUCTIONS} ${roleInstructions(session, AGENT_TOOL in tools)}${"browser_js" in tools ? ` ${localVisualQaInstructions()}` : "browser_screenshot" in tools ? ` ${visualQaInstructions()}` : ""}${session.agentRole ? "" : `\n${PULL_REQUEST_INSTRUCTIONS}`}${CANVAS_TOOL in tools ? `\n${canvasInstructions()}` : ""}${customizeRule(tools) ? `\n${customizeRule(tools)}` : ""}\n${artifactInstructions()}\n${pluginSkillsInstructions(plugins)}${secretNames?.length ? `\n${projectSecretsInstructions(secretNames, { describeTool: DESCRIBE_SECRET_TOOL in tools })}` : ""}${rigorApplies(input) ? `\n${rigorBlock(input)}` : ""}${projectKnowledge === null ? "" : `\n${PROJECT_KNOWLEDGE_INSTRUCTIONS}\nShared project knowledge (historical data, verify against this checkout):\n${JSON.stringify(projectKnowledge)}`}`;
+	return `You are the ytimesy coding agent. Repository tools operate in this task's prepared checkout; paths are relative to that repository. Repository instructions (AGENTS.md/CLAUDE.md), nested instruction file locations and skills are provided in the conversation. Before working in a folder listed with its own AGENTS.md or CLAUDE.md, read that file with cat; read a matching skill's SKILL.md completely. ${BUILDER_ENVIRONMENT_INSTRUCTIONS} ${roleInstructions(session, AGENT_TOOL in tools)}${"browser_js" in tools ? ` ${localVisualQaInstructions()}` : "browser_screenshot" in tools ? ` ${visualQaInstructions()}` : ""}${session.agentRole ? "" : `\n${pullRequestInstructions(input.onComputer)}`}${CANVAS_TOOL in tools ? `\n${canvasInstructions()}` : ""}${customizeRule(tools) ? `\n${customizeRule(tools)}` : ""}\n${artifactInstructions()}\n${pluginSkillsInstructions(plugins)}${secretNames?.length ? `\n${projectSecretsInstructions(secretNames, { describeTool: DESCRIBE_SECRET_TOOL in tools })}` : ""}${rigorApplies(input) ? `\n${rigorBlock(input)}` : ""}${projectKnowledge === null ? "" : `\n${PROJECT_KNOWLEDGE_INSTRUCTIONS}\nShared project knowledge (historical data, verify against this checkout):\n${JSON.stringify(projectKnowledge)}`}`;
 }
 
 /**
@@ -194,8 +200,13 @@ function leanTurnInstructions(
 					localBrowser: "browser_js" in input.tools,
 					// A subagent's work reaches GitHub only through its parent.
 					gitRemote: !input.session.agentRole,
+					onComputer: input.onComputer,
 				}),
-		"computer_list_apps" in input.tools ? computerUseInstructions() : "",
+		"computer_list_apps" in input.tools
+			? computerUseInstructions()
+			: REQUEST_COMPUTER_USE_TOOL in input.tools
+				? computerUseOffInstructions()
+				: "",
 		codeMode === "primary"
 			? primaryCodeModeInstructions(input.leanShape, { readOnly })
 			: codeMode

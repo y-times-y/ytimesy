@@ -41,6 +41,7 @@ import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { openCustomizeTools } from "../services/open-customize-tool";
+import { pushApprovalTools } from "../services/push-approval-tool";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -62,6 +63,7 @@ import {
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
 	portCommitAuthor,
+	git as runGit,
 } from "./device-workspace";
 import {
 	type LocalBrowserMcp,
@@ -79,6 +81,7 @@ import {
 import { startComputerTurnForClaude } from "./local-computer-use";
 import { fileHelperReport, localDelegationTools } from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
+import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import {
 	localWorkspaceId,
 	localWorkspaceMachines,
@@ -590,6 +593,39 @@ async function runClaudeCodeTurn(
 			// No memory this turn; the turn itself is unaffected.
 			memoryTools = {};
 		}
+	// request_push_approval: the git guard refuses the agent's push to the
+	// default branch and tells it to call this tool, which posts the card (a
+	// chat on this computer answers it from the app: local-push-requests.ts).
+	const pushApproval: ToolSet = worktree
+		? pushApprovalTools({
+				userId: turn.user_id,
+				projectId: "",
+				sessionId: turn.session_id,
+				requests: devicePushRequests({
+					port: (op, args) => session.port(op, args),
+					take: () => takeRefusedPush(worktree?.directory),
+					markRequested: async (requestId) =>
+						(await session.port("deviceMarkPushRequested", {
+							requestId,
+						})) as boolean,
+				}),
+				countCommits: async (oldId, newId) => {
+					try {
+						const counted = await runGit(
+							worktree.directory,
+							/^0+$/.test(oldId)
+								? ["rev-list", "--count", newId]
+								: ["rev-list", "--count", `${oldId}..${newId}`],
+							baseEnv,
+						);
+						const count = Number(counted.trim());
+						return Number.isInteger(count) ? count : null;
+					} catch {
+						return null;
+					}
+				},
+			})
+		: {};
 	// Opt-in computer use: the same tools and guidance as the harness route (local-computer-use.ts).
 	const computerTurn = startComputerTurnForClaude({
 		link: options.computer,
@@ -610,6 +646,7 @@ async function runClaudeCodeTurn(
 					...customize,
 					...memoryTools,
 					...askUserTools(),
+					...pushApproval,
 					...delegation,
 					...computerTurn?.tools,
 				},

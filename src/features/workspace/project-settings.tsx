@@ -62,6 +62,7 @@ import { authClient } from "../auth/client";
 import { CodingSessionsSettings } from "../local-import/coding-sessions-settings";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
 import { PastImports } from "../local-import/past-imports";
+import { useCustomizationOn } from "../mods/customization-flag";
 import { type CustomizePrefill, ModsSettings } from "../mods/mods-settings";
 import { AddProjectForm } from "../projects/add-project-form";
 import { requestJson } from "../projects/api";
@@ -192,7 +193,13 @@ export function ProjectSettings({
 	const localOnly = useLocalOnlyActive();
 	const usesCloud = accountUsesCloud({ localOnly, projects });
 	const inDesktop = useInDesktopApp();
-	const navItems = settingsNavItems({ usesCloud, desktop: inDesktop });
+	// Mods only with the customization flag (domain/customization-flag.ts).
+	const customization = useCustomizationOn();
+	const navItems = settingsNavItems({
+		usesCloud,
+		desktop: inDesktop,
+		customization,
+	});
 	const section = navItems.some((item) => item.id === pickedSection)
 		? pickedSection
 		: "account";

@@ -56,6 +56,9 @@ const { values } = parseArgs({
 		"fresh-user": { type: "boolean", default: false },
 		// A second signed-in user (stack.json `cookie2`): for proofs that another user is refused.
 		"second-user": { type: "boolean", default: false },
+		// Who gets "make the app your own" (YTIMESY_CUSTOMIZATION_USERS, src/domain/customization-flag.ts):
+		// everyone by default here; "first-user" only the seeded person (the second user has it off); "" nobody.
+		customization: { type: "string", default: "*" },
 		// The oldest desktop app the server supports (YTIMESY_DESKTOP_MIN_VERSION, /api/version): an app below it shows 'Update required'.
 		"desktop-min": { type: "string" },
 		// The latest stable desktop version /api/version names (YTIMESY_DESKTOP_LATEST_STABLE).
@@ -804,9 +807,15 @@ if (hubHarness) {
 const config = join(dist, "server", `wrangler.ademark-${port}.json`);
 await writeFile(config, JSON.stringify(built));
 const envFile = join(work, "worker.env");
+const customizationUsers =
+	values.customization === "first-user" ? userId : (values.customization ?? "");
 await writeFile(
 	envFile,
-	[...workerEnv, ["DATABASE_URL", "hyperdrive"]]
+	[
+		...workerEnv,
+		["YTIMESY_CUSTOMIZATION_USERS", customizationUsers],
+		["DATABASE_URL", "hyperdrive"],
+	]
 		.map(([key, value]) => `${key}=${JSON.stringify(value)}`)
 		.join("\n"),
 );

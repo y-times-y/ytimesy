@@ -1,4 +1,5 @@
-import type { SessionItem } from "./session-item";
+import { startsTurn } from "./child-task-activity";
+import type { SessionItem, SessionTurnStatus } from "./session-item";
 
 /**
  * A turn running on this computer hands its items to the app's own window as
@@ -93,4 +94,41 @@ export function mergeLocalTurnItems(
 	if (JSON.stringify(turnItems).length <= JSON.stringify(tail).length)
 		return null;
 	return [...current.slice(0, at), ...turnItems];
+}
+
+/**
+ * The open chat once its turn on this computer has settled (the runner's last
+ * event carries `settled`): out of running at once, with the turn's settled
+ * items, instead of waiting for the next read. Until then a message sent next
+ * was shown as waiting behind a turn that had already ended, and a Stop of
+ * that message's turn left the chat Working for good (the stop guard takes a
+ * waiting message for a turn still to come). Null when nothing changes: the
+ * view is not running, the event has not settled, or its turn is not the open
+ * chat's last (a newer turn runs, or the turn is not shown).
+ */
+export function viewSettledByLocalTurn(
+	view: {
+		readonly turnStatus: SessionTurnStatus;
+		readonly items: readonly SessionItem[];
+	},
+	event: LocalTurnProgress,
+): { turnStatus: SessionTurnStatus; items: SessionItem[] } | null {
+	const first = event.items[0];
+	if (view.turnStatus !== "running" || !event.settled || !first) return null;
+	const at = view.items.findIndex((item) => item.id === first.id);
+	if (at < 0) return null;
+	const own = new Set(event.items.map((item) => item.id));
+	const after = view.items.slice(at + 1).filter((item) => !own.has(item.id));
+	const waiting = (item: SessionItem) =>
+		item.kind === "userMessage" && item.queued === true;
+	// A turn started after this one (not a message still waiting): not this turn's end.
+	if (after.some((item) => startsTurn(item) && !waiting(item))) return null;
+	return {
+		turnStatus: event.settled === "failed" ? "failed" : "completed",
+		items: [
+			...view.items.slice(0, at),
+			...event.items,
+			...after.filter(waiting),
+		],
+	};
 }
