@@ -361,15 +361,30 @@ export function createBrowserController(deps: {
 				return () => listeners.delete(listener);
 			},
 			destroy: () => {
+				// Runs from timers and events too: the window, view or page may
+				// already be gone (window closed, page crashed, app quitting), and
+				// a throw here would surface as an uncaught exception.
 				listeners.clear();
-				try {
-					contents.debugger.detach();
-				} catch {
-					// Already detached.
-				}
-				entry.window?.contentView.removeChildView(view);
-				if (!contents.isDestroyed()) contents.close();
+				const window = entry.window;
+				entry.window = null;
 				entries.delete(chatId);
+				const attempt = (step: () => void) => {
+					try {
+						step();
+					} catch {
+						// Already destroyed or detached.
+					}
+				};
+				attempt(() => {
+					if (!contents.isDestroyed()) contents.debugger.detach();
+				});
+				attempt(() => {
+					if (window && !window.isDestroyed())
+						window.contentView.removeChildView(view);
+				});
+				attempt(() => {
+					if (!contents.isDestroyed()) contents.close();
+				});
 			},
 		};
 		const entry: Entry = { view, page, window: null, loading: false };
@@ -383,13 +398,31 @@ export function createBrowserController(deps: {
 
 	// A page nobody shows and no turn uses frees its memory after a while.
 	const reaper = setInterval(() => {
-		for (const id of service.idleChats(IDLE_CLOSE_MS)) {
-			const entry = entries.get(id);
-			const shown = Boolean(
-				entry?.window && !entry.window.isDestroyed() && entry.view.getVisible(),
-			);
-			if (shown) service.touch(id);
-			else service.closePage(id);
+		let idle: string[] = [];
+		try {
+			idle = service.idleChats(IDLE_CLOSE_MS);
+		} catch {
+			return;
+		}
+		for (const id of idle) {
+			// One chat's failure never stops the others or escapes the timer.
+			try {
+				const entry = entries.get(id);
+				const shown = Boolean(
+					entry?.window &&
+						!entry.window.isDestroyed() &&
+						!entry.view.webContents.isDestroyed() &&
+						entry.view.getVisible(),
+				);
+				if (shown) service.touch(id);
+				else service.closePage(id);
+			} catch {
+				try {
+					service.closePage(id);
+				} catch {
+					// Nothing more to free for this chat.
+				}
+			}
 		}
 	}, 60_000);
 	reaper.unref?.();
@@ -405,8 +438,14 @@ export function createBrowserController(deps: {
 			service.ensurePage(chatId);
 			const entry = entryOf(chatId);
 			if (!entry) return;
+			if (entry.view.webContents.isDestroyed() || window.isDestroyed()) return;
 			if (entry.window !== window) {
-				entry.window?.contentView.removeChildView(entry.view);
+				try {
+					if (entry.window && !entry.window.isDestroyed())
+						entry.window.contentView.removeChildView(entry.view);
+				} catch {
+					// The old window is gone; the view moves on.
+				}
 				window.contentView.addChildView(entry.view);
 				entry.window = window;
 			}
@@ -422,8 +461,12 @@ export function createBrowserController(deps: {
 		/** The panel is hidden (another view, another chat): the page stays, unseen. */
 		hide(chatId: string) {
 			const entry = entryOf(chatId);
-			if (!entry?.window) return;
-			entry.view.setVisible(false);
+			if (!entry?.window || entry.view.webContents.isDestroyed()) return;
+			try {
+				entry.view.setVisible(false);
+			} catch {
+				// The view is already destroyed.
+			}
 		},
 		async navigate(chatId: string, raw: string) {
 			if (typeof raw !== "string" || raw.length > MAX_ADDRESS)
@@ -445,16 +488,25 @@ export function createBrowserController(deps: {
 		},
 		back(chatId: string) {
 			const contents = entryOf(chatId)?.view.webContents;
-			if (contents?.navigationHistory.canGoBack())
+			if (
+				contents &&
+				!contents.isDestroyed() &&
+				contents.navigationHistory.canGoBack()
+			)
 				contents.navigationHistory.goBack();
 		},
 		forward(chatId: string) {
 			const contents = entryOf(chatId)?.view.webContents;
-			if (contents?.navigationHistory.canGoForward())
+			if (
+				contents &&
+				!contents.isDestroyed() &&
+				contents.navigationHistory.canGoForward()
+			)
 				contents.navigationHistory.goForward();
 		},
 		reload(chatId: string) {
-			entryOf(chatId)?.view.webContents.reload();
+			const contents = entryOf(chatId)?.view.webContents;
+			if (contents && !contents.isDestroyed()) contents.reload();
 		},
 		takeControl: (chatId: string) => service.takeControl(chatId),
 		handBack: (chatId: string) => service.handBack(chatId),
