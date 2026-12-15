@@ -17,6 +17,10 @@ import {
 	modsGuideFiles,
 	PLUGIN_API_SECTIONS,
 } from "../../../../src/domain/mods-guide.ts";
+import {
+	LOOK_SCREENS,
+	type LookScreen,
+} from "../../../../src/domain/mods-self-check.ts";
 import { CHANNELS } from "../channels.ts";
 import type { PluginToolOffer } from "../local/runner-worker.ts";
 import {
@@ -26,13 +30,22 @@ import {
 import type { PluginHookName } from "../plugins/plugin-protocol.ts";
 import { createPluginsService } from "../plugins/plugins-service.ts";
 import { createAppCustomize } from "./app-customize.ts";
-import { type ModsFolder, modsFolder } from "./mods-folder.ts";
-import { type ModsRepo, modsDirectory, openModsRepo } from "./mods-repo.ts";
+import { type ModsFolder, modsFolder, readModSources } from "./mods-folder.ts";
+import {
+	type ModsRepo,
+	modsDirectory,
+	openModsRepo,
+	readStylesIn,
+} from "./mods-repo.ts";
 import {
 	readSavedSafeMode,
 	safeModeAtLaunch,
 	saveSafeMode,
 } from "./safe-mode.ts";
+import {
+	createCustomizeGuard,
+	type SelfCheckPage,
+} from "./self-check-guard.ts";
 
 /** Saves land in bursts (an editor, an agent writing several files): one reload per burst. */
 const RELOAD_DEBOUNCE_MS = 150;
@@ -131,6 +144,8 @@ export async function startMods(input: {
 	readonly onPluginTools?: (tools: readonly PluginToolOffer[]) => void;
 	/** The running mods' reply-block renderers (none in safe mode), for this computer's local-only chats. */
 	readonly onReplyRenderers?: (renderers: readonly ReplyRenderer[]) => void;
+	/** The app's page, for the Customize chat's self-check (self-check-page.ts); absent: no checks. */
+	readonly selfCheckPage?: (push: () => number) => SelfCheckPage | null;
 }) {
 	const root = modsDirectory(input.userData);
 	const stateFile = path.join(input.userData, "mods-state.json");
@@ -173,7 +188,10 @@ export async function startMods(input: {
 			})
 		: null;
 
+	/** Each snapshot sent is numbered: the page says which one it shows (self-check). */
+	let stamp = 0;
 	const snapshot = (): ModsSnapshot => ({
+		stamp: ++stamp,
 		folder: root,
 		safeMode,
 		styles: repo.readStyles(),
@@ -190,10 +208,12 @@ export async function startMods(input: {
 				: replyRenderersOf({ styles: [], mods: folders.read(), off: [...off] }),
 		);
 	const push = () => {
-		input.sendToApp(CHANNELS.modsChanged, snapshot());
+		const sent = snapshot();
+		input.sendToApp(CHANNELS.modsChanged, sent);
 		input.onChanged?.();
 		void plugins?.sync();
 		renderers();
+		return sent.stamp ?? 0;
 	};
 	renderers();
 	let pushTimer: NodeJS.Timeout | undefined;
@@ -226,6 +246,31 @@ export async function startMods(input: {
 		push();
 		return safeMode;
 	};
+
+	// The Customize chat's self-check: the page checked after each change, no
+	// finish while checks fail, the last good version back after three tries.
+	const guard = createCustomizeGuard({
+		page: () => input.selfCheckPage?.(push) ?? null,
+		dirty: () => repo.dirty(),
+		status: () => repo.status(),
+		lastGood: async () => {
+			const saved = await repo.saved();
+			try {
+				return {
+					...snapshot(),
+					styles: readStylesIn(saved.root),
+					mods: readModSources(saved.root),
+				};
+			} finally {
+				saved.done();
+			}
+		},
+		revert: async () => {
+			await repo.discard();
+			push();
+		},
+		review: (review) => input.sendToApp(CHANNELS.modsReview, review),
+	});
 
 	const { ipc, fromApp } = input;
 	const handle = (
@@ -261,6 +306,9 @@ export async function startMods(input: {
 	});
 	handle(CHANNELS.modsSetSafeMode, ({ on }) =>
 		setSafeMode(on === true, "settings"),
+	);
+	handle(CHANNELS.modsSafeModeShortcut, () =>
+		setSafeMode(!safeMode.on, "shortcut"),
 	);
 	const folderOf = (value: unknown) => {
 		if (typeof value !== "string") throw new Error("Not a mod.");
@@ -365,6 +413,29 @@ export async function startMods(input: {
 				.checkpoint(turnCheckpointLabel(items))
 				.catch(() => null);
 			if (made?.committed) push();
+		},
+		/** The Customize chat's calls (the local runner asks): its self-check and look tool. */
+		customize: async (call: {
+			readonly op: "start" | "afterTool" | "beforeFinish" | "look";
+			readonly turnId: string;
+			readonly tool?: string;
+			readonly screens?: readonly string[];
+		}): Promise<unknown> => {
+			if (safeMode.on) return null;
+			if (call.op === "start") return guard.start(call.turnId);
+			const noted = (note: string | null) => {
+				if (note) console.info(`[mods self-check] ${call.op}: ${note}`);
+				return note;
+			};
+			if (call.op === "afterTool")
+				return noted(await guard.afterTool(call.turnId, call.tool ?? ""));
+			if (call.op === "beforeFinish")
+				return noted(await guard.beforeFinish(call.turnId));
+			return guard.look(
+				(call.screens ?? []).filter((screen): screen is LookScreen =>
+					(LOOK_SCREENS as readonly string[]).includes(screen),
+				),
+			);
 		},
 		/** Runs a plugin tool for a chat (the local runner asks). */
 		pluginCall: plugins

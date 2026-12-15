@@ -253,6 +253,8 @@ export type ModelRequest = {
 	/** The reasoning the request asks for (its effort or thinking field, as JSON), or null. */
 	effort: string | null;
 	lastUser: string;
+	/** Every user text of the request (the person's words and the app's notices to the model). */
+	allUserText: string;
 	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
 	lastToolResult: string;
@@ -322,6 +324,7 @@ export class ScriptedModel {
 					model,
 					effort,
 					lastUser: info.text,
+					allUserText: facts.allUserText,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
@@ -907,6 +910,48 @@ export class Desktop {
 		await this.openSidebar();
 		return this.c.eval<SuperAgentRow[]>(
 			`[...document.querySelectorAll('.sidebar-y2-row')].map(r => ({ chatId: r.getAttribute('data-chat-id'), projectId: r.getAttribute('data-project-id'), text: r.textContent.trim().slice(0, 120), pending: r.getAttribute('data-pending') === 'true' }))`,
+			false,
+		);
+	}
+
+	/**
+	 * Rests the pointer on a chat's sidebar row, as a person does, and reads the
+	 * card that opens beside it (after THREAD_CARD_OPEN_DELAY_MS): the card's
+	 * facts by label, and the model row's mark and full id.
+	 */
+	async hoverThreadCard(chatId: string) {
+		await this.openSidebar();
+		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"]')`;
+		await must(this.c, row, `the sidebar row of ${chatId}`, 20_000);
+		const at = await this.c.eval<{ x: number; y: number }>(
+			`(() => { const r = ${row}; r.scrollIntoView({ block: 'center' }); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
+			false,
+		);
+		// A small move first, so the pointer enters the row.
+		for (const dx of [-6, 0])
+			await this.c.send("Input.dispatchMouseEvent", {
+				type: "mouseMoved",
+				x: at.x + dx,
+				y: at.y,
+			});
+		await must(
+			this.c,
+			`document.querySelector('.thread-card')`,
+			"the thread card",
+			15_000,
+		);
+		return this.c.eval<{
+			facts: Record<string, string>;
+			modelLogo: boolean;
+			modelTitle: string | null;
+		}>(
+			`(() => {
+				const dl = document.querySelector('.thread-card-facts');
+				const facts = {};
+				if (dl) for (const dt of dl.querySelectorAll('dt')) facts[dt.textContent.trim()] = (dt.nextElementSibling?.textContent || '').trim();
+				const logo = dl?.querySelector('.thread-card-model-logo svg, .thread-card-model-logo img');
+				return { facts, modelLogo: Boolean(logo), modelTitle: dl?.querySelector('dd span[title]')?.getAttribute('title') ?? null };
+			})()`,
 			false,
 		);
 	}
@@ -1788,7 +1833,14 @@ export class Desktop {
 			.catch(() => "");
 		writeFileSync(
 			`${base}.txt`,
-			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(this.model.requests, null, 1).slice(0, 20000)}\n`,
+			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
+				this.model.requests.slice(-40).map(({ allUserText, ...rest }) => ({
+					...rest,
+					allUserText: allUserText.slice(-1500),
+				})),
+				null,
+				1,
+			).slice(0, 40000)}\n`,
 		);
 	}
 

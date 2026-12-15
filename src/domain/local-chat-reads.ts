@@ -30,6 +30,28 @@ export type LocalChatMiss = {
 /** The display fields the page last read from the server, kept beside the local copy. */
 export type LocalViewFields = Record<string, unknown>;
 
+/**
+ * The model a chat of this computer's list names: what its composer shows. The
+ * model of its last send or pick (kept in the chat's display fields), else the
+ * route of its last turn, else the model an imported session's source named.
+ * Undefined when none is known: a row then shows no model, never a guess.
+ */
+export function localChatListedModel(
+	meta:
+		| {
+				readonly fields?: Record<string, unknown> | undefined;
+				readonly route?: { readonly modelId?: string } | undefined;
+				readonly model?: string | undefined;
+		  }
+		| null
+		| undefined,
+): string | undefined {
+	const listed = meta?.fields?.listedModelId;
+	if (typeof listed === "string" && listed.trim()) return listed.trim();
+	if (meta?.route?.modelId?.trim()) return meta.route.modelId.trim();
+	return meta?.model?.trim() || undefined;
+}
+
 export type LocalChatListEntry = {
 	readonly id: string;
 	/** The title from the chat's first message (the same rule the server uses). */
@@ -327,6 +349,7 @@ export function withLocalChats<
 				title: entry.title?.trim() || "New chat",
 				turnStatus: localTurnStatus(entry.state),
 				updatedAt: new Date(entry.updatedAt).toISOString(),
+				...(entry.model ? { listedModelId: entry.model } : {}),
 				...(here
 					? {
 							executionPlace: "device" as const,

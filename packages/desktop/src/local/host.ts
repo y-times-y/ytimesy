@@ -131,6 +131,7 @@ import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
 import type {
+	CustomizeOp,
 	PluginToolOffer,
 	RunnerWorkerCommand,
 	RunnerWorkerData,
@@ -251,6 +252,13 @@ export async function startLocalChats(input: {
 		input: unknown,
 		cwd: string | null,
 	) => Promise<string>;
+	/** The Customize chat's self-check and look tool (mods/self-check-guard.ts); absent: no mods. */
+	readonly customize?: (call: {
+		readonly op: CustomizeOp;
+		readonly turnId: string;
+		readonly tool?: string;
+		readonly screens?: readonly string[];
+	}) => Promise<unknown>;
 	/** Every local turn's progress (its first one says the turn started: plugins' hooks). */
 	readonly onTurnProgress?: (event: {
 		readonly sessionId: string;
@@ -805,6 +813,39 @@ export async function startLocalChats(input: {
 				}
 				if (isComputerToMain(message)) {
 					input.computer?.(message, (answer) => started.postMessage(answer));
+					return;
+				}
+				// The Customize chat asks the app to check or picture its page.
+				if (message.type === "customize-call") {
+					const answer = (outcome: {
+						ok: boolean;
+						value?: unknown;
+						error?: string;
+					}) =>
+						started.postMessage({
+							type: "customize-answer",
+							id: message.id,
+							...outcome,
+						} satisfies RunnerWorkerCommand);
+					const run = input.customize;
+					if (!run) answer({ ok: true, value: null });
+					else
+						run({
+							op: message.op,
+							turnId: message.turnId,
+							...(message.tool ? { tool: message.tool } : {}),
+							...(message.screens ? { screens: message.screens } : {}),
+						}).then(
+							(value) => answer({ ok: true, value }),
+							(error: unknown) =>
+								answer({
+									ok: false,
+									error:
+										error instanceof Error
+											? error.message
+											: "The self-check failed.",
+								}),
+						);
 					return;
 				}
 				// A chat called a full-access plugin's tool: the app runs it in the plugin's process.

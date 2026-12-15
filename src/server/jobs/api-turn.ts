@@ -1890,6 +1890,7 @@ async function runApiTurnAttempt(
 		// workspace, for the step's timing line (knownConfig below).
 		let hookConfigUnknown: EarlyRequestReason = "hook-config-unknown";
 		const hooks = harnessLifecycleHooks({
+			...(ports.turnGuard ? { guard: ports.turnGuard } : {}),
 			// Hooks run in the checkout; the memory token is redacted from
 			// their output before the clone puts it on the VM.
 			workspace: checkout,

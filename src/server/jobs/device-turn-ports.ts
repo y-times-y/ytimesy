@@ -8,6 +8,7 @@ import {
 	parseLocalRevision,
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
+import { LOOK_SCREENS, LOOK_TOOL } from "#/domain/mods-self-check";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
@@ -139,6 +140,56 @@ export type LocalCommit = (
 	{ notice?: string; changes?: readonly FileChangeEntry[] } | undefined
 >;
 
+/**
+ * The desktop app's Customize chat (a local chat in the app's own mods
+ * folder): the `look` tool, and the self-check around its turns. The app
+ * answers each call (its page is where the checks run).
+ */
+export type DeviceCustomize = {
+	/** Whether this folder is the app's mods folder. */
+	readonly owns: (folder: string) => boolean;
+	readonly start: (turnId: string) => Promise<void>;
+	readonly afterTool: (turnId: string, tool: string) => Promise<string | null>;
+	readonly beforeFinish: (turnId: string) => Promise<string | null>;
+	readonly look: (screens: readonly string[]) => Promise<{
+		readonly text: string;
+		readonly images: readonly {
+			readonly label: string;
+			readonly base64: string;
+		}[];
+	}>;
+};
+
+/** The Customize chat's `look`: pictures for the model, as images it sees. */
+function lookTool(customize: DeviceCustomize) {
+	return tool({
+		description: LOOK_TOOL.description,
+		inputSchema: jsonSchema<{ screens?: string[] }>(
+			LOOK_TOOL.inputSchema as unknown as Parameters<typeof jsonSchema>[0],
+		),
+		execute: async (args: { screens?: string[] }) =>
+			customize.look(
+				(args.screens ?? []).filter((screen) =>
+					(LOOK_SCREENS as readonly string[]).includes(screen),
+				),
+			),
+		toModelOutput: ({ output }) => ({
+			type: "content",
+			value: [
+				{ type: "text", text: output.text },
+				...output.images.flatMap((image) => [
+					{ type: "text" as const, text: image.label },
+					{
+						type: "file" as const,
+						data: { type: "data" as const, data: image.base64 },
+						mediaType: "image/jpeg",
+					},
+				]),
+			],
+		}),
+	});
+}
+
 /** A tool this computer adds to its own chats: run here, given the turn's working folder. */
 export type DeviceExtraTool = {
 	readonly name: string;
@@ -175,6 +226,8 @@ export async function deviceTurnPorts(
 		readonly memoryDir?: string;
 		/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
 		readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
+		/** The desktop app's Customize chat: its look tool and self-check (DeviceCustomize). */
+		readonly customize?: DeviceCustomize;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -228,12 +281,27 @@ export async function deviceTurnPorts(
 			})
 		: null;
 	const extraTools = input.extraTools;
+	const customize = input.customize;
+	const turnId = session.turn.id;
+	/** Whether this turn is the Customize chat's (its folder is the app's mods folder). */
+	let customizeTurn: Promise<boolean> | undefined;
+	const isCustomize = () => {
+		if (!customize) return Promise.resolve(false);
+		customizeTurn ??= (async () => {
+			if (prepared) return customize.owns(prepared.cwd);
+			const placement = (await session
+				.port("devicePlacement", {})
+				.catch(() => null)) as { folder?: string | null } | null;
+			return Boolean(placement?.folder && customize.owns(placement.folder));
+		})().catch(() => false);
+		return customizeTurn;
+	};
 	const ports: TurnPorts = {
 		...box,
 		// This computer's own tools join the turn's MCP listing: offered to the
 		// model like any MCP tool, run here (never on the edge), each call given
 		// the turn's working folder.
-		...(extraTools
+		...(extraTools || customize
 			? {
 					mcpTools: async (signal: AbortSignal) => {
 						const base = box.mcpTools
@@ -245,8 +313,9 @@ export async function deviceTurnPorts(
 									unavailable: [],
 									close: async () => undefined,
 								};
-						const extra = await extraTools().catch(() => []);
-						if (!extra.length) return base;
+						const extra = extraTools ? await extraTools().catch(() => []) : [];
+						const customizing = await isCustomize();
+						if (!extra.length && !customizing) return base;
 						const tools: ToolSet = { ...base.tools };
 						for (const entry of extra)
 							tools[entry.name] = tool({
@@ -259,7 +328,23 @@ export async function deviceTurnPorts(
 								execute: (toolInput: unknown) =>
 									entry.call(toolInput, { cwd: prepared?.cwd ?? null }),
 							});
+						if (customizing && customize) {
+							// The picture before the turn changes anything.
+							await customize.start(turnId).catch(() => undefined);
+							tools[LOOK_TOOL.name] = lookTool(customize);
+						}
 						return { ...base, tools };
+					},
+				}
+			: {}),
+		...(customize
+			? {
+					turnGuard: {
+						active: isCustomize,
+						afterTool: async (name: string) =>
+							(await isCustomize()) ? customize.afterTool(turnId, name) : null,
+						beforeFinish: async () =>
+							(await isCustomize()) ? customize.beforeFinish(turnId) : null,
 					},
 				}
 			: {}),
