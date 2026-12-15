@@ -2357,6 +2357,7 @@ async function runApiTurnAttempt(
 				rootChat && owner.projectId
 					? viaEdge(
 							saveProjectSecretTools({
+								onComputer: Boolean(ports.contentStaysHere),
 								runInWorkspace: async (command) => {
 									const ready = await workspace();
 									return ready.machines.exec(
@@ -2420,6 +2421,7 @@ async function runApiTurnAttempt(
 							async () => (await workspace()).cwd,
 						)
 					: {},
+			onComputer: Boolean(ports.contentStaysHere),
 			moveToCloud:
 				rootChat && ports.moveToCloud
 					? moveToCloudTools({ turnId: turn.id, ports: ports.moveToCloud })
@@ -2948,6 +2950,7 @@ async function runApiTurnAttempt(
 					forceDelegation: variant.subagents === "force" && delegates,
 					y: yAgent,
 					ySquared,
+					onComputer: Boolean(ports.contentStaysHere),
 					fusionPair:
 						variant.lead === "fusion" && !owner.parentSessionId
 							? fusionPairFor(owner.listedModelId, variant.roleModels)
@@ -4849,6 +4852,8 @@ function turnTools(input: {
 	describeSecret: ToolSet;
 	/** move_to_cloud, in a root chat on a computer. */
 	moveToCloud: ToolSet;
+	/** The chat runs on the person's own computer. */
+	onComputer: boolean;
 	/** canvas, in a person's root chats. */
 	canvas: ToolSet;
 }) {
@@ -4863,7 +4868,10 @@ function turnTools(input: {
 	// Only a person in a root chat can paste a secret into the card.
 	const secretTools =
 		rootChat && projectSecrets
-			? secretRequestTools(projectSecrets.names.map(({ name }) => name))
+			? secretRequestTools(
+					projectSecrets.names.map(({ name }) => name),
+					input.onComputer,
+				)
 			: {};
 	const questionTools = rootChat ? askUserTools() : {};
 	// Large MCP setups are searched and called through two fixed tools; the
