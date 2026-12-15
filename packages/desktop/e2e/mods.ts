@@ -344,16 +344,31 @@ export async function clickInFrame(
 	x: number,
 	y: number,
 ) {
-	const box = await app.c.eval<{ x: number; y: number } | null>(
-		`(() => { const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect(); return r ? { x: r.x, y: r.y } : null; })()`,
+	const box = await app.c.eval<{
+		x: number;
+		y: number;
+		hit: string | null;
+	} | null>(
+		`(() => { const f = document.querySelector(${JSON.stringify(selector)}); const r = f?.getBoundingClientRect(); if (!r) return null; const at = document.elementFromPoint(r.x + ${x}, r.y + ${y}); return { x: r.x, y: r.y, hit: at === f ? null : at ? at.tagName.toLowerCase() + (at.className && typeof at.className === 'string' ? '.' + at.className.trim().split(/\\s+/).join('.') : '') : 'nothing' }; })()`,
 		false,
 	);
 	if (!box) throw new Error(`No frame ${selector}`);
+	if (box.hit)
+		throw new Error(
+			`The click at (${x}, ${y}) in ${selector} would land on ${box.hit}, not the frame`,
+		);
+	const at = { x: box.x + x, y: box.y + y };
+	// A small move first, so the pointer enters the frame.
+	for (const dx of [-6, 0])
+		await app.c.send("Input.dispatchMouseEvent", {
+			type: "mouseMoved",
+			x: at.x + dx,
+			y: at.y,
+		});
 	for (const type of ["mousePressed", "mouseReleased"])
 		await app.c.send("Input.dispatchMouseEvent", {
 			type,
-			x: box.x + x,
-			y: box.y + y,
+			...at,
 			button: "left",
 			clickCount: 1,
 		});
