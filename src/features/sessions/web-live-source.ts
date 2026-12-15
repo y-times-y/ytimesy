@@ -6,6 +6,7 @@ import { TEXT_ONLY_LINE } from "#/domain/live-computer-send";
 import type {
 	LocalChatListEntry,
 	LocalChatPage,
+	LocalHelperReads,
 	LocalViewFields,
 	LocalViewNote,
 } from "#/domain/local-chat-reads";
@@ -599,6 +600,15 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 
 	return {
 		bridge,
+		/** A chat's helpers, read from the computer that holds it (null when it cannot say). */
+		async helpers(chatId: string): Promise<LocalHelperReads | null> {
+			try {
+				return ((await read(chatId, "helpers", {})) ??
+					null) as LocalHelperReads | null;
+			} catch {
+				return null;
+			}
+		},
 		/** The page learned from the server that this chat lives on a computer, with the view it read. */
 		note(chatId: string, view: Record<string, unknown>) {
 			const fields: Record<string, unknown> = {};
@@ -681,6 +691,7 @@ export function createWebLiveSource(input: {
 export function createWebLive(server: ServerReads) {
 	const { source, live } = createWebLiveSource({ server });
 	return Object.assign(source, {
+		helpers: live.helpers,
 		note: live.note,
 		noteComputer: live.noteComputer,
 		busy: live.busy,

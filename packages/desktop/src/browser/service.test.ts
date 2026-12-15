@@ -187,18 +187,79 @@ describe("the browser service", () => {
 		expect((await service.call("chat-a", "turn-1", info)).ok).toBe(false);
 	});
 
-	it("creates the page on first use, asks the app to show the panel once, and destroys it on close", async () => {
+	it("creates the page on first use and destroys it on close", async () => {
 		const h = host();
 		const service = createBrowserService(h);
 		service.beginTurn("c", "t");
 		expect(service.hasPage("c")).toBe(false);
 		await service.call("c", "t", info);
-		await service.call("c", "t", info);
-		expect(h.wanted).toEqual(["c"]);
 		expect(service.hasPage("c")).toBe(true);
 		service.closePage("c");
 		expect(h.pages[0]?.destroyed).toBe(true);
 		expect(service.hasPage("c")).toBe(false);
+	});
+
+	// The owner's rule: the browser shows up only when the task needs it. A
+	// call that only reads or waits (page info, inspect, a screenshot, a wait)
+	// never asks for the panel; only the agent's own navigation does, once a
+	// turn, and only when the page actually opened.
+	it("asks the app for the panel only when the agent's navigation opens a page, once a turn", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		await service.call("c", "t", tool("browser_wait", { seconds: 0 }));
+		await service.call("c", "t", { action: "screenshot" } as never);
+		expect(h.wanted).toEqual([]);
+		const opened = await service.call("c", "t", {
+			action: "open",
+			url: "http://localhost:5173/",
+		} as never);
+		expect(opened.ok).toBe(true);
+		await service.call("c", "t", {
+			action: "open",
+			url: "http://localhost:5173/about",
+		} as never);
+		expect(h.wanted).toEqual(["c"]);
+		// The panel's state says so, for an app that comes back to the chat.
+		expect(h.states.at(-1)).toMatchObject({ agentNavigated: true });
+		// A new turn that navigates asks again.
+		service.endTurn("c", "t");
+		expect(h.states.at(-1)).toMatchObject({
+			agentActive: false,
+			agentNavigated: false,
+		});
+		service.beginTurn("c", "t2");
+		await service.call("c", "t2", info);
+		expect(h.wanted).toEqual(["c"]);
+		await service.call("c", "t2", {
+			action: "open",
+			url: "http://localhost:5173/",
+		} as never);
+		expect(h.wanted).toEqual(["c", "c"]);
+	});
+
+	it("does not ask for the panel when the navigation fails (no server there, a blocked address)", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		const page = h.pages[0];
+		if (!page) throw new Error("no page");
+		page.loadHandler = async () => {
+			throw new Error("The page could not be loaded (ERR_CONNECTION_REFUSED).");
+		};
+		const refused = await service.call("c", "t", {
+			action: "open",
+			url: "http://localhost:5173/",
+		} as never);
+		expect(refused.ok).toBe(false);
+		const blocked = await service.call("c", "t", {
+			action: "open",
+			url: "http://169.254.169.254/",
+		} as never);
+		expect(blocked.ok).toBe(false);
+		expect(h.wanted).toEqual([]);
 	});
 
 	it("starts the helper with the turn's first page call, once, and ends it with the turn", async () => {

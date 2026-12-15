@@ -6,7 +6,13 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { LoaderCircle, Maximize2, Minimize2, PanelRight } from "lucide-react";
+import {
+	LoaderCircle,
+	Maximize2,
+	Minimize2,
+	Monitor,
+	PanelRight,
+} from "lucide-react";
 import {
 	type ContextType,
 	lazy,
@@ -34,7 +40,12 @@ import {
 } from "#/domain/agent-provider";
 import { shouldPollSubagents } from "#/domain/agent-task";
 import { chatCanvases } from "#/domain/canvas";
-import { chatAddress, chatIdInAddress } from "#/domain/chat-address";
+import {
+	chatAddress,
+	chatIdInAddress,
+	pageInAddress,
+	type WorkspacePage,
+} from "#/domain/chat-address";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
 	heldViewConfirmation,
@@ -281,7 +292,10 @@ import {
 	useLocalProjects,
 } from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
-import { readLocalHelperTasks } from "#/features/sessions/local-helper-read";
+import {
+	computerHelperTasks,
+	readLocalHelperTasks,
+} from "#/features/sessions/local-helper-read";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -390,6 +404,8 @@ import {
 	liveChatBusy,
 	needsLiveRead,
 	noteLocalTurnStarted,
+	onComputerChat,
+	readComputerHelpers,
 	readLocalChatEntries,
 	readOlderSessionItems,
 	readSession,
@@ -633,6 +649,7 @@ function WorkspaceContexts({
 }
 
 export function WorkspaceHome({
+	initialPage,
 	initialSession,
 	initialProjects,
 	initialChats,
@@ -646,6 +663,8 @@ export function WorkspaceHome({
 	savedPullRequests = NO_SAVED_SIDEBAR_PRS,
 	savedDefaultBranches = NO_SAVED_DEFAULT_BRANCHES,
 }: {
+	/** The full page the address opens (`/issues`, `/pull-requests`, `/memory`), in place of the chat. */
+	initialPage?: WorkspacePage;
 	initialSession: PublicCodexSession;
 	/** The chat the page opens (a linked chat, else the latest), read with
 	 * the page: it renders open. */
@@ -1014,9 +1033,17 @@ export function WorkspaceHome({
 			void chatCache.keepOnly(projectId, chatIds);
 	}, [chatCache, listedChatIds]);
 	/** The full-page Memory view from the left sidebar, in place of the chat. */
-	const [memoryPageOpen, setMemoryPageOpen] = useState(false);
+	const [memoryPageOpen, setMemoryPageOpen] = useState(
+		initialPage === "memory",
+	);
 	/** The full-page Pull requests or Issues view from the left sidebar, in place of the chat. */
-	const [workPage, setWorkPage] = useState<WorkItemsKind | null>(null);
+	const [workPage, setWorkPage] = useState<WorkItemsKind | null>(
+		initialPage === "issues" || initialPage === "pull-requests"
+			? initialPage
+			: null,
+	);
+	/** The full page open, if any: the address names it (`/issues`, ...) in place of the chat. */
+	const fullPage: WorkspacePage | null = memoryPageOpen ? "memory" : workPage;
 	/** The pull request or issue a chat chip opened in that page. */
 	const [workFocus, setWorkFocus] = useState<WorkItemsFocus | null>(null);
 	/** Leaves whichever full page (Memory, Pull requests, Issues) is open. */
@@ -1063,6 +1090,8 @@ export function WorkspaceHome({
 	const [inspectorView, setInspectorView] = useState<InspectorView>(
 		savedInspector.view,
 	);
+	/** The agent uses the built-in browser where the person does not see it (browser-panel-open.ts). */
+	const [browserIndicator, setBrowserIndicator] = useState(false);
 	/** The pull request and issue last clicked in a chat, shown in its side panel. */
 	const [clickedReferences, setClickedReferences] = useState<{
 		chatId?: string;
@@ -2076,6 +2105,18 @@ export function WorkspaceHome({
 	const hubPushes = hubDelivery(hubConnection);
 	// When each chat's helpers were last read whole (HELPER_FULL_READ_MS).
 	const tasksFullReadAt = useRef<Record<string, number>>({});
+	// A browser learns a chat lives on a computer after its first reads: its
+	// helpers are read again, from that computer.
+	useEffect(
+		() =>
+			onComputerChat((chatId) => {
+				if (chatId === activeSessionId)
+					void queryClient.invalidateQueries({
+						queryKey: chatSideKeys.tasks(activeProjectId, chatId),
+					});
+			}),
+		[activeProjectId, activeSessionId, queryClient],
+	);
 	const agentTasks = useQuery({
 		queryKey: chatSideKeys.tasks(activeProjectId, activeSessionId),
 		queryFn: async () => {
@@ -2090,6 +2131,14 @@ export function WorkspaceHome({
 				);
 				if (local) return local;
 			}
+			// A browser showing a chat that lives on a computer reads its helpers
+			// from that computer, as the app does from its store.
+			const computer = computerHelperTasks(
+				await readComputerHelpers(activeSessionId),
+				activeSessionId ?? "",
+				harnessId,
+			);
+			if (computer) return computer;
 			// Helpers' transcripts the page already holds are not sent again:
 			// finished ones not at all, working ones as only the rows written
 			// since (each read was megabytes, every few seconds).
@@ -2472,39 +2521,59 @@ export function WorkspaceHome({
 	// The open chat is in the address bar (`/thread/<id>`): a reload, a copied
 	// link or a second tab opens the same chat, and Back returns to the one
 	// before. The page's first chat replaces the entry; each switch adds one.
+	// A full page of the sidebar (Issues, Pull requests, Memory) has its own
+	// address the same way, over the chat's: a reload opens it again, and the
+	// address's chat, if still waiting to open (a computer's list not in yet),
+	// no longer opens over the person's click once it is known.
 	const addressBarMirrored = useRef(false);
 	useEffect(() => {
+		if (fullPage) linkedChat.current = null;
 		// A linked chat that has not opened yet keeps its link.
 		if (linkedChat.current) return;
+		const shownPage = pageInAddress(window.location);
 		const shown = chatIdInAddress(window.location);
-		if (shown === (activeSessionId ?? null)) {
+		if (
+			shownPage === fullPage &&
+			(fullPage || shown === (activeSessionId ?? null))
+		) {
 			addressBarMirrored.current = true;
 			return;
 		}
-		const url = chatAddress(window.location, activeSessionId ?? null);
+		const url = chatAddress(window.location, activeSessionId ?? null, fullPage);
 		if (addressBarMirrored.current)
 			window.history.pushState(window.history.state, "", url);
 		else window.history.replaceState(window.history.state, "", url);
 		addressBarMirrored.current = true;
-	}, [activeSessionId]);
+	}, [activeSessionId, fullPage]);
 	// Back and Forward between those entries open that chat (the router sees
 	// the same page: only the search changed, so nothing reloads).
 	const addressBarLatest = useRef({
 		activeSessionId,
 		openChat,
+		showPage: (_page: WorkspacePage | null): void => undefined,
 		knows: (_id: string): boolean => false,
 	});
 	addressBarLatest.current = {
 		activeSessionId,
 		openChat,
+		showPage: (page) => {
+			if (page === "memory") return openMemoryPage();
+			setMemoryPageOpen(false);
+			if (page) setWorkFocus(null);
+			setWorkPage(page);
+		},
 		knows: (id) =>
 			(chats.data ?? []).some((chat) => chat.id === id) ||
 			projectChats.some((group) => group.chats.some((chat) => chat.id === id)),
 	};
 	useEffect(() => {
 		const onPop = () => {
-			const id = chatIdInAddress(window.location);
 			const latest = addressBarLatest.current;
+			const page = pageInAddress(window.location);
+			// Back to a full page shows it again; back to a chat leaves it.
+			latest.showPage(page);
+			if (page) return;
+			const id = chatIdInAddress(window.location);
 			if (id && id !== latest.activeSessionId && latest.knows(id))
 				latest.openChat(id);
 		};
@@ -5494,6 +5563,17 @@ export function WorkspaceHome({
 										)}
 									</button>
 								) : null}
+								{browserIndicator ? (
+									<button
+										type="button"
+										className="workspace-sidebar-toggle browser-in-use"
+										aria-label="Agent is using the browser"
+										title="Agent is using the browser. Open it."
+										onClick={() => openInspector("browser")}
+									>
+										<Monitor size={16} aria-hidden="true" />
+									</button>
+								) : null}
 								<button
 									type="button"
 									className="workspace-sidebar-toggle workspace-inspector-toggle"
@@ -6067,6 +6147,7 @@ export function WorkspaceHome({
 													(desktopBridge() !== null && thisComputer === null))
 											}
 											onOpenView={openInspector}
+											onBrowserIndicator={setBrowserIndicator}
 											onComputer={computerChat}
 											overviewIcon={
 												ySquaredOpen ? <YSquaredMark size={16} /> : undefined

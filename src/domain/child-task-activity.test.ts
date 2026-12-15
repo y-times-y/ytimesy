@@ -252,3 +252,61 @@ describe("internal inputs never read as the person's message", () => {
 		expect(isHiddenWakeStart(user(wakeBody))).toBe(true);
 	});
 });
+
+// The owner's report: in a chat on this computer a helper's report showed in
+// the lead's chat as the person's message ("Agent 5 (researcher) finished:
+// ..."); the web shows a helper's report as its finish card only.
+describe("a helper's report on this computer is never the person's message", () => {
+	const report = "Agent 5 (researcher) finished:\n\nThe audio is in sync.";
+	it("a report that wakes the lead is a hidden wake start", () => {
+		const items: SessionItem[] = [
+			{
+				kind: "userMessage",
+				id: SessionItemId("ask"),
+				text: "Review the audio",
+			},
+			{
+				kind: "agentMessage",
+				id: SessionItemId("a1"),
+				text: "Started a helper.",
+			},
+			{ kind: "userMessage", id: SessionItemId("wake"), text: report },
+			{ kind: "agentMessage", id: SessionItemId("a2"), text: "It is in sync." },
+		];
+		expect(isInternalChildTaskMessage(report)).toBe(true);
+		expect(isHiddenWakeStart(items[2] as SessionItem)).toBe(true);
+		expect(startsVisibleTurn(items[2] as SessionItem)).toBe(false);
+		expect(latestUserRequestText(items)).toBe("Review the audio");
+		expect(
+			childTaskPublicItems(items).some(
+				(item) => item.kind === "userMessage" && item.text === report,
+			),
+		).toBe(false);
+	});
+	it("a report read in the middle of the lead's turn shows nothing (its finish card does)", () => {
+		const items: SessionItem[] = [
+			{
+				kind: "userMessage",
+				id: SessionItemId("ask"),
+				text: "Review the audio",
+			},
+			{ kind: "agentMessage", id: SessionItemId("a1"), text: "Working." },
+			{
+				kind: "userMessage",
+				id: SessionItemId("helper-report:row-1"),
+				text: report,
+			},
+			{ kind: "agentMessage", id: SessionItemId("a2"), text: "Done." },
+		];
+		expect(childTaskPublicItems(items).map((item) => item.id)).toEqual([
+			"ask",
+			"a1",
+			"a2",
+		]);
+	});
+	it("a person's own words that start alike stay their message", () => {
+		expect(isInternalChildTaskMessage("Agent 5 finished the job, thanks")).toBe(
+			false,
+		);
+	});
+});

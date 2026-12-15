@@ -32,6 +32,7 @@ import {
 	isLocalProvider,
 	isLocalSignInProvider,
 } from "../../../../src/domain/local-route.ts";
+import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
 import { sessionWatchTargets } from "../../../../src/local-sessions/roots.ts";
 import {
 	claudeCodeBinary,
@@ -71,10 +72,12 @@ import {
 	confirmPush,
 } from "../confirm.ts";
 import {
+	codexBackendFetch,
 	devAddFolder,
 	devAutoConfirm,
 	devAutoRecoveryFile,
 	devCliRegistry,
+	devCodexBackend,
 	devHoldSends,
 	devMockKeychain,
 	devPickChatFolder,
@@ -660,6 +663,7 @@ export async function startLocalChats(input: {
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilities(),
+			logins: computerLogins(),
 		} satisfies RunnerWorkerCommand);
 		broadcast();
 		void refreshRepos();
@@ -670,6 +674,22 @@ export async function startLocalChats(input: {
 	 * computer's folder for its project. Re-reported once it changes.
 	 */
 	let repos: Record<string, string> = {};
+	/** Why a login is missing from what this computer offers (states only): the local Super agent says it. */
+	const computerLogins = (): ComputerLogins => {
+		const providers = state().providers;
+		return {
+			claudeCode: !claudeCode
+				? "missing"
+				: claudeSignedIn === null
+					? "unknown"
+					: claudeSignedIn
+						? "signed-in"
+						: "signed-out",
+			...(logins?.codexCli.login && !providers.includes("codex")
+				? { codexCliUnusable: true }
+				: {}),
+		};
+	};
 	const capabilities = () => {
 		const device = store.device();
 		const account = device ? accountIdFromIdentity(device.identity) : null;
@@ -722,6 +742,7 @@ export async function startLocalChats(input: {
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
 			capabilities: capabilities(),
+			logins: computerLogins(),
 			name: os.hostname().slice(0, 120) || "Computer",
 			platform: process.platform,
 			version: input.appVersion,
@@ -734,6 +755,14 @@ export async function startLocalChats(input: {
 			...(localStore ? { localStore } : {}),
 			...(localModelBaseUrl(env)
 				? { modelBaseUrl: localModelBaseUrl(env) }
+				: {}),
+			...(devCodexBackend({ packaged: app.isPackaged, env })
+				? {
+						codexBackend: devCodexBackend({
+							packaged: app.isPackaged,
+							env,
+						}),
+					}
 				: {}),
 			...(env.YTIMESY_LOCAL_POLL_MS
 				? { pollMs: Number(env.YTIMESY_LOCAL_POLL_MS) }
@@ -1807,14 +1836,21 @@ export async function startLocalChats(input: {
 	// the keychain and never to the page.
 	let codexPolling: ReturnType<typeof setTimeout> | undefined;
 	const codexState = state;
+	/** ChatGPT's Codex backend, or the development one (devCodexBackend). */
+	const codexFetch = () => {
+		const base = devCodexBackend({ packaged: app.isPackaged, env });
+		return base ? codexBackendFetch(base) : fetch;
+	};
 	const refreshCodexModels = async () => {
 		const login = store.keys().codex;
 		if (!login) return;
 		try {
 			store.setPlanModels(
 				"codex",
-				await codexPlanModels(JSON.parse(login), (next) =>
-					store.setKey("codex", JSON.stringify(next)),
+				await codexPlanModels(
+					JSON.parse(login),
+					(next) => store.setKey("codex", JSON.stringify(next)),
+					codexFetch(),
 				),
 			);
 			// The web list offers the plan's catalog as it now reads.

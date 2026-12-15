@@ -33,6 +33,7 @@ export function hiddenWakeStartSql(row = "i") {
 	return `(${row}.kind='userMessage' and (${text} like '${prefix}%'
 	 or ${text} like '${quote(INTERNAL_EVENT_NAME)}%'
 	 or ${openings}
+	 or ${text} ~ E'^Agent [^\\n(]+ \\\\([a-z_-]+\\\\) (finished|failed):\\n\\n'
 	 or ((${text} ~ E'^[^\\n]+ (finished|failed)\\\\. Its final summary is below:\\n\\n'
 	   or ${text} ~ E'^[^\\n]+ is blocked and needs your decision:\\n\\n')
 	  and (${text} like '%Inspect its evidence and diff before accepting or publishing the result.'

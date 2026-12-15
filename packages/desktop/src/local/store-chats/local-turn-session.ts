@@ -31,7 +31,11 @@ import {
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { localAgentMessenger, localRouteOf } from "./agent-replies.ts";
-import { localY2Source } from "./local-y2-source.ts";
+import {
+	type ComputerOffer,
+	type LocalQueueSubmit,
+	localY2Source,
+} from "./local-y2-source.ts";
 import { compareChat } from "./parity.ts";
 import type { ChatStore } from "./store.ts";
 import { storeThreadSource } from "./y-squared-source.ts";
@@ -61,6 +65,8 @@ export type LocalHooksOptions = {
 	 * and the error's class name only (the app records it in its diagnostics log).
 	 */
 	readonly onWriteFailure?: (operation: string, errorClass: string) => void;
+	/** What this computer can run now: the models its local Super agents choose from. */
+	readonly computer?: ComputerOffer;
 };
 
 const OVERRIDDEN = new Set([
@@ -179,6 +185,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		},
 	};
 
+	/** The app's queue, once the runner hands it over: a local Super agent's sends go through it. */
+	let queueSubmit: LocalQueueSubmit | undefined;
 	// A new local-only chat's placement (its project and folder), named by the
 	// send before the chat's row exists; written with the turn's first receipt.
 	const placements = new Map<
@@ -204,7 +212,12 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		try {
 			const project = store.localY2Project(chatId);
 			if (project) {
-				y2 = localY2Source(store, project.id, chatId);
+				y2 = localY2Source(store, project.id, chatId, {
+					...(options.computer ? { computer: options.computer } : {}),
+					...(queueSubmit ? { submit: queueSubmit } : {}),
+					ownModel: (id) =>
+						localRouteOf(routes.get(id) ?? store.chatInfo(id)?.meta?.route),
+				});
 				y2Folder = project.folder;
 			}
 		} catch {
@@ -504,6 +517,10 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				localOnly: {
 					facts: localOnlyFacts,
 					mode: Boolean(options.localOnly),
+					// A local Super agent's starts, messages and retries go through the queue.
+					ySquaredSender: (submit) => {
+						queueSubmit = submit;
+					},
 					// A Super agent's request to another of its project's Super agents.
 					agentMessenger: (submit) =>
 						localAgentMessenger(store, {

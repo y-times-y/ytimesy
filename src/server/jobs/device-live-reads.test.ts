@@ -170,6 +170,22 @@ describe("a read the computer serves", () => {
 		});
 	});
 
+	it("answers a chat's helpers when the handler has them, and says unsupported when it has not (an older app)", async () => {
+		const helpers = { helpers: [{ id: "h1" }], pages: {} };
+		const withHelpers = await setup({
+			handler: { ...fakeStore(), helpers: async () => helpers },
+		});
+		const served = await withHelpers.run(
+			await withHelpers.request({ op: "helpers", args: {} }),
+		);
+		expect(served.lines[0]).toEqual({ t: "result", data: helpers });
+		const older = await setup();
+		const refused = await older.run(
+			await older.request({ op: "helpers", args: {} }),
+		);
+		expect(refused.terminal).toMatchObject({ t: "err", code: "unsupported" });
+	});
+
 	it("streams a blob in pieces that put back the bytes", async () => {
 		const t = await setup();
 		const result = await t.run(
