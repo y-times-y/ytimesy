@@ -357,6 +357,51 @@ describe("subagent report", () => {
 		);
 	});
 
+	// The owner's report: on this computer two writers each ended a turn that
+	// succeeded with "The run could not save its latest progress": the report
+	// read its sibling's patch from the database, which a computer has not.
+	it("on a computer (no database) reads a sibling writer's files from the tree its edge gave", async () => {
+		adapters.session.mockRejectedValue(
+			new Error("no database on this computer"),
+		);
+		const report = await subagentReport({
+			machines: {} as never,
+			session: writer,
+			items: used(380_000),
+			outcome: "finished",
+			text: "Added the flag; npm test exit 0.",
+			now: NOW,
+			deps: {
+				ancestors: async () => [root],
+				tree: async () => [root, writer, sibling],
+			},
+		});
+		expect(report).toContain("Added the flag; npm test exit 0.");
+		expect(report).toContain("Overlaps with: agent 2 (src/api/user.ts)");
+		expect(adapters.session).not.toHaveBeenCalled();
+	});
+
+	it("still reports when a sibling's files cannot be read", async () => {
+		const report = await subagentReport({
+			machines: {} as never,
+			session: writer,
+			items: used(380_000),
+			outcome: "finished",
+			text: "Added the flag.",
+			now: NOW,
+			deps: {
+				ancestors: async () => [root],
+				tree: async () => [
+					root,
+					writer,
+					{ ...sibling, agentFork: undefined } as typeof sibling,
+				],
+			},
+		});
+		expect(report).toContain("Added the flag.");
+		expect(report).not.toContain("Overlaps with");
+	});
+
 	it("still reports a failed writer, saying why the patch did not transfer", async () => {
 		adapters.transfer.mockRejectedValueOnce(new Error("fork VM is gone"));
 		const report = await subagentReport({
