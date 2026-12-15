@@ -148,7 +148,13 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 	const replayConsent = region?.replayConsent ?? false;
 	const customization = region?.customization ?? false;
 	return (
-		<html lang="en" className="dark" suppressHydrationWarning>
+		<html
+			lang="en"
+			className="dark"
+			// CSS that only customization needs keys on this (mods/controls.css).
+			data-customization={customization ? "on" : undefined}
+			suppressHydrationWarning
+		>
 			<head>
 				{/* Server and client bundles minify the script differently; it ran once already. */}
 				<script

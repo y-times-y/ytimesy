@@ -281,6 +281,7 @@ export function WorkspaceInspector({
 				<div className="inspector-tabs" data-slot="right-panel-tabs">
 					<button
 						type="button"
+						data-control="right-panel-overview"
 						aria-pressed={!shownModTab && activeView === "overview"}
 						onClick={() => {
 							setModTab(null);
@@ -301,6 +302,7 @@ export function WorkspaceInspector({
 								}
 								key={view}
 								data-slot="right-panel-tab"
+								data-tab={view}
 								data-active={!shownModTab && activeView === view}
 							>
 								<button
@@ -365,6 +367,7 @@ export function WorkspaceInspector({
 							<button
 								type="button"
 								className="inspector-new-tab"
+								data-control="right-panel-new-tab"
 								aria-label="Open workspace view"
 							>
 								<Plus size={16} />

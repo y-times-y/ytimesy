@@ -41,7 +41,11 @@ export function WhereItRuns({
 }) {
 	const picked = choices.find((choice) => choice.id === value);
 	return (
-		<div className="where-it-runs" data-kind="where-it-runs">
+		<div
+			className="where-it-runs"
+			data-kind="where-it-runs"
+			data-control="place-toggle"
+		>
 			{choices.length > 0 ? (
 				<MenuSelect
 					value={value}

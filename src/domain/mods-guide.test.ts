@@ -5,7 +5,7 @@ import {
 	modsGuideFiles,
 	PLUGIN_API_SECTIONS,
 } from "./mods-guide";
-import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
+import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 describe("the plugin section", () => {
 	it("explains activate, tools, hooks, the agent's tool names and the limits", () => {
@@ -37,6 +37,10 @@ describe("the Customize guide", () => {
 	it("names every region, token, slot, capability and event the app has", () => {
 		for (const name of [
 			...Object.keys(UI_REGIONS).map((region) => `[data-slot="${region}"]`),
+			...Object.keys(UI_CONTROLS).map(
+				(control) => `[data-control="${control}"]`,
+			),
+			'[data-control="model-picker"] { order: 2; }',
 			...Object.keys(UI_TOKENS),
 			...MOD_SLOT_TYPES,
 			...MOD_CAPABILITIES,
