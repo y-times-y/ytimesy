@@ -125,10 +125,11 @@ test("from the web, a chat on the computer with six turns shows every turn, a se
 test("in a browser, a send in a cloud chat on a ChatGPT plan keeps the chat's earlier turns, on the page and after a reload", () =>
 	journey(context, "older-turns-cloud-plan-send", async () => {
 		let web: WebPage | null = null;
+		let undoPlan: (() => Promise<void>) | null = null;
 		try {
 			web = await WebPage.open(context);
 			const chatId = await web.openThreadByTitle(LONG);
-			await onChatGptPlan(context, chatId, "gpt-6.1-terra");
+			undoPlan = await onChatGptPlan(context, chatId, "gpt-6.1-terra");
 			await web.reload();
 			await web.openThreadByTitle(LONG);
 			expect(await web.shows(longTurns[6] as string)).toBe(true);
@@ -151,5 +152,6 @@ test("in a browser, a send in a cloud chat on a ChatGPT plan keeps the chat's ea
 			throw error;
 		} finally {
 			await web?.close();
+			await undoPlan?.();
 		}
 	}));

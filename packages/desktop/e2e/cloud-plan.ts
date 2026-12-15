@@ -13,6 +13,13 @@ import type { E2eContext } from "./harness";
  * reaches ChatGPT). The cloud chat runs on that plan's model and already has
  * its branch (nothing to ask GitHub). No turn runs here: what a send writes is
  * written when it is queued.
+ *
+ * The journeys of one run share one stack and one signed-in person, so the
+ * change is undone by the returned call (a journey calls it in `finally`): a
+ * plan left connected changes what the next journey's composer offers
+ * (model-per-chat failed on the Linux run of #390 for it: its "Alpha third"
+ * was refused, "This project is a folder on this computer", right after the
+ * plan journey in the same shard).
  */
 export async function onChatGptPlan(
 	context: E2eContext,
@@ -28,6 +35,34 @@ export async function onChatGptPlan(
 		);
 		const userId = rows[0]?.user_id;
 		if (!userId) throw new Error(`No chat ${chatId}`);
+		const before = {
+			account: (
+				await client.query<{ row: unknown }>(
+					"select to_jsonb(a) as row from agent_account a where user_id=$1 and provider='codex'",
+					[userId],
+				)
+			).rows[0]?.row,
+			catalog: (
+				await client.query<{ row: unknown }>(
+					"select to_jsonb(c) as row from codex_catalog_cache c where user_id=$1",
+					[userId],
+				)
+			).rows[0]?.row,
+			chat: (
+				await client.query<{
+					harness: string;
+					listed_model_id: string | null;
+					working_branch: string | null;
+					selected_branch: string | null;
+					status: string;
+					turn_status: string;
+					items: unknown;
+				}>(
+					"select harness,listed_model_id,working_branch,selected_branch,status,turn_status,items from agent_session where id=$1",
+					[chatId],
+				)
+			).rows[0],
+		};
 		await client.query(
 			"delete from agent_account where user_id=$1 and provider='codex'",
 			[userId],
@@ -65,6 +100,72 @@ export async function onChatGptPlan(
 			 selected_branch='ytimesy/long-thread' where id=$1`,
 			[chatId, modelId],
 		);
+		return async () => restore(context, userId, chatId, before);
+	} finally {
+		await client.end();
+	}
+}
+
+type Before = {
+	account: unknown;
+	catalog: unknown;
+	chat:
+		| {
+				harness: string;
+				listed_model_id: string | null;
+				working_branch: string | null;
+				selected_branch: string | null;
+				status: string;
+				turn_status: string;
+				items: unknown;
+		  }
+		| undefined;
+};
+
+/** What `onChatGptPlan` found, put back: the plan, its model list and the chat's own harness and model. */
+async function restore(
+	context: E2eContext,
+	userId: string,
+	chatId: string,
+	before: Before,
+) {
+	const client = new pg.Client({ connectionString: context.databaseUrl });
+	await client.connect();
+	try {
+		await client.query(
+			"delete from agent_account where user_id=$1 and provider='codex'",
+			[userId],
+		);
+		if (before.account)
+			await client.query(
+				"insert into agent_account select * from jsonb_populate_record(null::agent_account, $1::jsonb)",
+				[JSON.stringify(before.account)],
+			);
+		await client.query("delete from codex_catalog_cache where user_id=$1", [
+			userId,
+		]);
+		if (before.catalog)
+			await client.query(
+				"insert into codex_catalog_cache select * from jsonb_populate_record(null::codex_catalog_cache, $1::jsonb)",
+				[JSON.stringify(before.catalog)],
+			);
+		if (before.chat)
+			await client.query(
+				// The chat as it was, its transcript and turn state too: the send of the
+				// journey queued a message and left the chat Working in every list.
+				`update agent_session set harness=$2,listed_model_id=$3,working_branch=$4,selected_branch=$5,
+				 status=$6,turn_status=$7,items=$8::jsonb where id=$1`,
+				[
+					chatId,
+					before.chat.harness,
+					before.chat.listed_model_id,
+					before.chat.working_branch,
+					before.chat.selected_branch,
+					before.chat.status,
+					before.chat.turn_status,
+					JSON.stringify(before.chat.items),
+				],
+			);
 	} finally {
 		await client.end();
 	}
@@ -78,11 +179,26 @@ export async function cloudQuestionAnswered(
 	const client = new pg.Client({ connectionString: context.databaseUrl });
 	await client.connect();
 	try {
-		await client.query(
+		const made = await client.query<{ user_id: string }>(
 			`insert into training_prompt_dismissal(user_id)
-			 select user_id from agent_session where id=$1 on conflict do nothing`,
+			 select user_id from agent_session where id=$1 on conflict do nothing returning user_id`,
 			[chatId],
 		);
+		const userId = made.rows[0]?.user_id;
+		// Undone only when this call made the answer: one the person had stays.
+		return async () => {
+			if (!userId) return;
+			const undo = new pg.Client({ connectionString: context.databaseUrl });
+			await undo.connect();
+			try {
+				await undo.query(
+					"delete from training_prompt_dismissal where user_id=$1",
+					[userId],
+				);
+			} finally {
+				await undo.end();
+			}
+		};
 	} finally {
 		await client.end();
 	}

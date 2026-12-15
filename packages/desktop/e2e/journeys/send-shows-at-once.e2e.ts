@@ -63,9 +63,17 @@ async function chatOnComputer(app: Desktop) {
 /** A seeded cloud chat on the person's ChatGPT plan (cloud-plan.ts): its send is queued by the server. */
 async function cloudChat(app: Desktop) {
 	const chatId = await app.threadByTitle("Thread 2");
-	await onChatGptPlan(context, chatId, "gpt-6.1-terra");
-	await cloudQuestionAnswered(context, chatId);
-	return chatId;
+	const undo = [
+		await onChatGptPlan(context, chatId, "gpt-6.1-terra"),
+		await cloudQuestionAnswered(context, chatId),
+	];
+	// The stack and the person are shared with the next journey: put them back.
+	return {
+		chatId,
+		undo: async () => {
+			for (const step of undo.reverse()) await step();
+		},
+	};
 }
 
 /** The app and a browser tab of the same person; the tab is kept as evidence on a failure and must end with nothing wrong. */
@@ -164,27 +172,35 @@ test("in the app, a message sent in a cloud chat shows at once with the working 
 		context,
 		"send-at-once-app-cloud",
 		async (app) => {
-			const chatId = await cloudChat(app);
-			await app.reload();
-			await app.openThread(chatId);
-			const text = "And the cache, can it go?";
-			const timing = await app.timedSend(text);
-			expectShownAtOnce(timing, "app, cloud chat");
-			// The server's answer (the send queued) has replaced what the page showed.
-			await delay(4000);
-			expectShownOnce(await app.sendTiming(), "app, cloud chat");
+			const { chatId, undo } = await cloudChat(app);
+			try {
+				await app.reload();
+				await app.openThread(chatId);
+				const text = "And the cache, can it go?";
+				const timing = await app.timedSend(text);
+				expectShownAtOnce(timing, "app, cloud chat");
+				// The server's answer (the send queued) has replaced what the page showed.
+				await delay(4000);
+				expectShownOnce(await app.sendTiming(), "app, cloud chat");
+			} finally {
+				await undo();
+			}
 		},
 		{ repos: ["shop-app"] },
 	));
 
 test("in a browser, a message sent in a cloud chat shows at once with the working line, and it shows once", () =>
 	withWeb("send-at-once-web-cloud", async (app, web) => {
-		const chatId = await cloudChat(app);
-		await web.reload();
-		await web.openThread(chatId);
-		const text = "And the logs, can they go?";
-		const timing = await web.timedSend(text);
-		expectShownAtOnce(timing, "browser, cloud chat");
-		await delay(4000);
-		expectShownOnce(await web.sendTiming(), "browser, cloud chat");
+		const { chatId, undo } = await cloudChat(app);
+		try {
+			await web.reload();
+			await web.openThread(chatId);
+			const text = "And the logs, can they go?";
+			const timing = await web.timedSend(text);
+			expectShownAtOnce(timing, "browser, cloud chat");
+			await delay(4000);
+			expectShownOnce(await web.sendTiming(), "browser, cloud chat");
+		} finally {
+			await undo();
+		}
 	}));
