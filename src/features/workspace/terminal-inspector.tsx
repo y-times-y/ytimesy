@@ -18,7 +18,7 @@ import { closeOnPageHide, usePageRestores } from "../app/page-lifecycle";
 import { RetryButton } from "./retry-button";
 import { keepFitted, openTerminalLink } from "./terminal-fit";
 import { terminalLinksAt } from "./terminal-links";
-import { TERMINAL_OPTIONS } from "./terminal-options";
+import { TERMINAL_OPTIONS, terminalTheme } from "./terminal-options";
 
 export function TerminalInspector({
 	projectId,
@@ -74,7 +74,7 @@ export function TerminalInspector({
 			if (closed) return;
 			const term = new Terminal({
 				...TERMINAL_OPTIONS,
-				theme: { ...TERMINAL_OPTIONS.theme },
+				theme: terminalTheme(),
 			});
 			const fit = new FitAddon();
 			term.loadAddon(fit);

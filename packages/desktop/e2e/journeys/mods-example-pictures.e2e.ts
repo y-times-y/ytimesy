@@ -36,6 +36,7 @@ const REGION: Record<string, string> = {
 		'[data-slot="message"][data-role="assistant"]:last-of-type',
 	"focus-timer": "!bottom .workspace-main",
 	"prompt-templates": "!bottom .workspace-main",
+	"calm-light": "body",
 };
 
 /** The reply the reply-block examples draw (sent before the pictures). */

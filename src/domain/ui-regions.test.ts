@@ -110,15 +110,38 @@ describe("the customization hooks (user styles and themes depend on these names)
 			"--app-row-height",
 			"--app-gap",
 			"--app-radius",
+			"--app-canvas",
+			"--app-ink",
+			"--app-radius-lg",
+			"--app-shadow",
+			"--app-code-bg",
+			"--app-code-text",
+			"--app-code-comment",
+			"--app-code-keyword",
+			"--app-code-string",
+			"--app-code-number",
+			"--app-code-function",
+			"--app-code-type",
+			"--app-code-variable",
+			"--app-terminal-bg",
+			"--app-terminal-text",
+			...Array.from({ length: 16 }, (_, i) => `--app-ansi-${i}`),
 		]);
 		const sheet = readFileSync(
 			join(SRC, "features/mods/app-tokens.css"),
 			"utf8",
-		);
+		).replace(/var\(\s+/g, "var(");
+		// Code and terminal colours are read by script when drawn.
+		const readers = [
+			"features/sessions/code-theme-vars.ts",
+			"features/workspace/terminal-options.ts",
+		]
+			.map((file) => readFileSync(join(SRC, file), "utf8"))
+			.join("\n");
 		for (const token of Object.keys(UI_TOKENS))
-			expect(sheet.replace(/var\(\s+/g, "var("), token).toContain(
-				`var(${token}`,
-			);
+			if (!/^--app-(code-(?!bg)|terminal-|ansi-)/.test(token))
+				expect(sheet, token).toContain(`var(${token}`);
+			else expect(readers, token).toContain(`"${token}"`);
 	});
 
 	it("the token sheet is linked after the app's own sheet, so its rules win", () => {

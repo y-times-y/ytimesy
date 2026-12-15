@@ -17,6 +17,7 @@
 			"vite.config.ts",
 			"vitest.config.ts",
 			"!src/routeTree.gen.ts",
+			"!src/features/mods/light-scheme.css",
 			"!src/**/*.py",
 			"!scripts/smoke/hard-tasks/*/files",
 			"tests/**",

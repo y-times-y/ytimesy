@@ -16,7 +16,7 @@ import { RetryButton } from "./retry-button";
 import { keepFitted, openTerminalLink } from "./terminal-fit";
 import { TerminalPlaceholder } from "./terminal-inspector";
 import { terminalLinksAt } from "./terminal-links";
-import { TERMINAL_OPTIONS } from "./terminal-options";
+import { TERMINAL_OPTIONS, terminalTheme } from "./terminal-options";
 
 /**
  * The Terminal tab of a chat that runs on this computer: a real shell in the
@@ -78,7 +78,7 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 			if (closed) return;
 			const term = new Terminal({
 				...TERMINAL_OPTIONS,
-				theme: { ...TERMINAL_OPTIONS.theme },
+				theme: terminalTheme(),
 			});
 			const fit = new FitAddon();
 			term.loadAddon(fit);

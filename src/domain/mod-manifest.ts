@@ -26,7 +26,8 @@ import {
 /**
  * The mod API this app speaks. A mod written for a newer one is refused.
  * 2 added the surfaces in mod-surface-slots.ts, part slots (mod-parts.ts) and
- * the threads.read and files.read capabilities; an API 1 mod loads as before.
+ * the threads.read and files.read capabilities, and lets a theme set `scheme`
+ * ("light" gives the app its built-in light look); an API 1 mod loads as before.
  */
 export const MOD_API_VERSION = 2;
 /** The oldest mod API this app still loads. */
@@ -108,7 +109,11 @@ export type ThemeSlot = {
 	readonly title: string;
 	/** A CSS file of the mod, added to the app's page. */
 	readonly entry: string;
+	/** "light": the app switches to its built-in light look under this theme (API 2). */
+	readonly scheme?: ThemeScheme;
 };
+export const THEME_SCHEMES = ["light", "dark"] as const;
+export type ThemeScheme = (typeof THEME_SCHEMES)[number];
 export type ModSlot =
 	| PageSlot
 	| ActionSlot
@@ -225,6 +230,23 @@ function parseSlot(
 		if (!isModFilePath(slot.entry)) {
 			problems.push(`${where}: entry must be a file inside the mod`);
 			return null;
+		}
+		if (type === "theme" && slot.scheme !== undefined) {
+			if (!THEME_SCHEMES.includes(slot.scheme as ThemeScheme)) {
+				problems.push(`${where}: scheme must be "light" or "dark"`);
+				return null;
+			}
+			if (context.api < 2) {
+				problems.push(`${where}: scheme needs "api": 2`);
+				return null;
+			}
+			return {
+				type,
+				id,
+				title,
+				entry: slot.entry,
+				scheme: slot.scheme as ThemeScheme,
+			};
 		}
 		return { type, id, title, entry: slot.entry } as PageSlot | ThemeSlot;
 	}

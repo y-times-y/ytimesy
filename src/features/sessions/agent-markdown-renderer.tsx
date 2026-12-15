@@ -38,6 +38,7 @@ import {
 	workspaceFileReference,
 } from "#/domain/workspace-file-mention";
 import { ArtifactBlock } from "../artifacts/artifact-block";
+import { useCustomizationOn } from "../mods/customization-flag";
 import { ModPart } from "../mods/mod-parts";
 import { AgentChip, AgentMentionContext } from "./agent-chip";
 import {
@@ -66,6 +67,7 @@ import {
 	withEventLinesAsParagraphs,
 } from "./agent-references";
 import { codeHighlighter } from "./code-highlighter";
+import { withThemedColors } from "./code-theme-vars";
 import { FileMentionButton, mentionedFileChange } from "./file-mention";
 
 type SanitizeSchema = { protocols?: Record<string, string[]> };
@@ -282,6 +284,10 @@ export type MarkdownImage = {
 	readonly height?: string | number;
 };
 
+/** Code colours: the built-in ones, or through the theme tokens with customization on. */
+const PLAIN_CODE = { code: codeHighlighter };
+const THEMED_CODE = { code: withThemedColors(codeHighlighter) };
+
 export function AgentMarkdown({
 	text,
 	streaming = false,
@@ -302,6 +308,7 @@ export function AgentMarkdown({
 	const mentions = useContext(AgentMentionContext);
 	const agents = mentions?.agents;
 	const onOpenAgent = mentions?.onOpen;
+	const customization = useCustomizationOn();
 	const agentNames = useMemo(
 		() => new Set(agents?.map((agent) => agent.name) ?? []),
 		[agents],
@@ -522,7 +529,7 @@ export function AgentMarkdown({
 			isAnimating={streaming}
 			animated={streaming ? NEW_WORDS_FADE : false}
 			components={components}
-			plugins={{ code: codeHighlighter }}
+			plugins={customization ? THEMED_CODE : PLAIN_CODE}
 			rehypePlugins={rehypePlugins}
 			controls={false}
 			skipHtml

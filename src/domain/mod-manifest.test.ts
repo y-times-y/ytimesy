@@ -227,3 +227,44 @@ describe("the public lists", () => {
 		expect(parseModManifest(valid).ok).toBe(true);
 	});
 });
+
+describe("theme scheme (mod API 2)", () => {
+	const theme = (api: number, slot: Record<string, unknown>) =>
+		parseModManifest({
+			...valid,
+			api,
+			capabilities: [],
+			slots: [
+				{ type: "theme", id: "look", title: "Look", entry: "t.css", ...slot },
+			],
+		});
+
+	it("speaks API 2 and still loads API 1 mods", () => {
+		expect(MOD_API_VERSION).toBe(2);
+		expect(modApiCompatible(1)).toBe(true);
+	});
+
+	it("a theme may say it is light or dark", () => {
+		const parsed = theme(2, { scheme: "light" });
+		expect(
+			parsed.ok && parsed.manifest.kind === "mod" && parsed.manifest.slots[0],
+		).toMatchObject({
+			type: "theme",
+			scheme: "light",
+		});
+		const plain = theme(2, {});
+		expect(
+			plain.ok && plain.manifest.kind === "mod" && plain.manifest.slots[0],
+		).not.toHaveProperty("scheme");
+	});
+
+	it("refuses an unknown scheme, and a scheme in an API 1 mod", () => {
+		const wrong = theme(2, { scheme: "sepia" });
+		expect(wrong.ok).toBe(false);
+		if (!wrong.ok)
+			expect(wrong.problems.join()).toMatch(/scheme must be "light" or "dark"/);
+		const old = theme(1, { scheme: "light" });
+		expect(old.ok).toBe(false);
+		if (!old.ok) expect(old.problems.join()).toMatch(/"api": 2/);
+	});
+});
