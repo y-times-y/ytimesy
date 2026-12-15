@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type ComputerEvent, createComputerController } from "./controller.ts";
+import { startDevHelper } from "./dev-helper.ts";
 import type { StartedHelper } from "./launchd.ts";
 import type { LineTransport } from "./mcp-client.ts";
 
@@ -96,6 +97,8 @@ function controller(options: {
 	platform?: NodeJS.Platform;
 	start?: ReturnType<typeof fakeStart>["start"];
 	idleMs?: number;
+	answer?: "once" | "always";
+	dir?: string;
 }) {
 	const enabled = options.enabled ?? { value: false };
 	const events: ComputerEvent[] = [];
@@ -105,12 +108,12 @@ function controller(options: {
 		packaged: false,
 		resourcesPath: undefined,
 		sourceDir: path.join(dir, "src"),
-		userData: dir,
+		userData: options.dir ?? dir,
 		getEnabled: () => enabled.value,
 		setEnabled: (next) => {
 			enabled.value = next;
 		},
-		confirm: async () => "once",
+		confirm: async () => options.answer ?? "once",
 		push: (event) => events.push(event),
 		openExternal: (url) => opened.push(url),
 		...(options.start ? { start: options.start } : {}),
@@ -208,5 +211,73 @@ describe("computer controller", () => {
 		expect(again.value.audit()).toHaveLength(2);
 		again.value.clearAudit();
 		expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual([]);
+	});
+
+	it("keeps the always-allowed apps on disk (names only), across restarts, until removed", async () => {
+		const fake = fakeStart();
+		const first = controller({ start: fake.start, answer: "always" });
+		first.enabled.value = true;
+		first.value.service.beginTurn("c1", "t1", "window");
+		await first.value.service.call("c1", "t1", {
+			tool: "computer_get_app_state",
+			args: { app: "Notes" },
+		});
+		const apps = { name: "Notes", bundleId: "com.apple.Notes" };
+		expect(first.value.alwaysAllowed()).toEqual([apps]);
+		const file = path.join(dir, "computer-always-allowed.json");
+		expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual([apps]);
+		// A restart reads it back, and the app is not asked about again.
+		const again = controller({ start: fake.start });
+		again.enabled.value = true;
+		expect(again.value.alwaysAllowed()).toEqual([apps]);
+		again.value.service.beginTurn("c9", "t1", "window");
+		expect(again.value.service.verdictFor("c9", "t1", "window", apps)).toBe(
+			"allowed",
+		);
+		// Removing it is saved.
+		again.value.removeAlwaysAllowed("com.apple.Notes");
+		expect(again.value.alwaysAllowed()).toEqual([]);
+		expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual([]);
+		expect(controller({ start: fake.start }).value.alwaysAllowed()).toEqual([]);
+	});
+
+	it("ignores a damaged or edited file: a blocked or sensitive app in it is never allowed", () => {
+		fs.writeFileSync(
+			path.join(dir, "computer-always-allowed.json"),
+			JSON.stringify([
+				{ name: "Terminal", bundleId: "com.apple.Terminal" },
+				{ name: "1Password", bundleId: "com.1password.1password" },
+				{ nope: true },
+				{ name: "Notes", bundleId: "com.apple.Notes" },
+			]),
+		);
+		expect(controller({}).value.alwaysAllowed()).toEqual([
+			{ name: "Notes", bundleId: "com.apple.Notes" },
+		]);
+		fs.writeFileSync(path.join(dir, "computer-always-allowed.json"), "{");
+		expect(controller({}).value.alwaysAllowed()).toEqual([]);
+	});
+
+	it("a driven run's stand-in helper makes computer use available on any system and answers", async () => {
+		const value = createComputerController({
+			platform: "linux",
+			packaged: false,
+			resourcesPath: undefined,
+			sourceDir: path.join(dir, "none"),
+			userData: dir,
+			getEnabled: () => true,
+			setEnabled: () => undefined,
+			confirm: async () => "once",
+			push: () => undefined,
+			openExternal: () => undefined,
+			forceAvailable: true,
+			start: startDevHelper,
+		});
+		expect(value.status().available).toBe(true);
+		const status = await value.setEnabled(true);
+		expect(status.permissions).toEqual({
+			accessibility: true,
+			screenRecording: true,
+		});
 	});
 });

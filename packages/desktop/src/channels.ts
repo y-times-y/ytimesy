@@ -135,6 +135,8 @@ export const CHANNELS = {
 	computerOpenPane: "ytimesy:computer-open-pane",
 	computerAudit: "ytimesy:computer-audit",
 	computerClearAudit: "ytimesy:computer-clear-audit",
+	computerAlways: "ytimesy:computer-always",
+	computerRemoveAlways: "ytimesy:computer-remove-always",
 	computerStop: "ytimesy:computer-stop",
 	computerHandBack: "ytimesy:computer-hand-back",
 	/** Who holds the computer in a chat now, for a page that opened after the last push. */
@@ -177,4 +179,6 @@ export const CHANNELS = {
 export const PRELOAD_ARGUMENT = {
 	appOrigin: "ytimesy-app-origin",
 	appVersion: "ytimesy-app-version",
+	/** A driven run's stand-in computer helper (dev-hooks.ts devComputerFake): the page gets the computer bridge on any system. */
+	devComputer: "ytimesy-dev-computer",
 } as const;

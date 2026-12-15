@@ -61,6 +61,7 @@ import {
 	type ComputerController,
 	createComputerController,
 } from "./computer/controller.ts";
+import { startDevHelper } from "./computer/dev-helper.ts";
 import { registerComputerIpc } from "./computer/ipc.ts";
 import { handleWorkerComputerMessage } from "./computer/link.ts";
 import { confirmComputerUse, confirmHandoff } from "./confirm.ts";
@@ -68,6 +69,7 @@ import { crashPlan } from "./crash-recovery.ts";
 import {
 	devAutoConfirm,
 	devComputerAnswers,
+	devComputerFake,
 	devFakeUpdate,
 	devHideWindow,
 	devMockKeychain,
@@ -765,6 +767,9 @@ function createWindow(target = APP_ORIGIN, show = true) {
 			additionalArguments: [
 				`--${PRELOAD_ARGUMENT.appOrigin}=${APP_ORIGIN}`,
 				`--${PRELOAD_ARGUMENT.appVersion}=${APP_VERSION}`,
+				...(devComputerFake({ packaged: app.isPackaged, env: process.env })
+					? [`--${PRELOAD_ARGUMENT.devComputer}`]
+					: []),
 			],
 		},
 	});
@@ -1709,6 +1714,9 @@ void app.whenReady().then(async () => {
 		// The package folder (dist/ is one level down) when running from the sources.
 		sourceDir: path.join(__dirname, ".."),
 		userData: USER_DATA,
+		...(devComputerFake({ packaged: app.isPackaged, env: process.env })
+			? { forceAvailable: true, start: startDevHelper }
+			: {}),
 		getEnabled: () => preferences.computerUse,
 		setEnabled: (enabled) => {
 			setPreferences({ computerUse: enabled });
@@ -1749,6 +1757,7 @@ void app.whenReady().then(async () => {
 		computer: (message, reply) =>
 			handleWorkerComputerMessage(computerUse.service, message, reply),
 		computerEnabled: () => computerUse.status().enabled,
+		computerAvailable: () => computerUse.status().available,
 		userData: app.getPath("userData"),
 		appOrigin: APP_ORIGIN,
 		appVersion: APP_VERSION,

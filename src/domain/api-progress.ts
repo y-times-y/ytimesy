@@ -15,6 +15,10 @@ import {
 	storedCodeModeResult,
 } from "./code-mode";
 import { SessionItemId } from "./ids";
+import {
+	REQUEST_COMPUTER_USE_TOOL,
+	requestedComputerUse,
+} from "./local-computer";
 import { CALL_MCP_TOOL_TOOL, calledMcpTool } from "./mcp-tool-call";
 import {
 	REQUEST_PUSH_APPROVAL_TOOL,
@@ -136,6 +140,20 @@ export function applyApiProgress(
 	} else if (
 		event.type === "tool-call" &&
 		event.name === REQUEST_PUSH_APPROVAL_TOOL
+	)
+		return [...items];
+	else if (
+		event.type === "tool-result" &&
+		event.name === REQUEST_COMPUTER_USE_TOOL &&
+		requestedComputerUse(event.output, event.failed)
+	) {
+		// Only a card the tool showed waits for the person; a refused call stays a tool call.
+		const request = requestedComputerUse(event.output, event.failed);
+		if (!request) return [...items];
+		next = { kind: "computerUseRequest", id, ...request };
+	} else if (
+		event.type === "tool-call" &&
+		event.name === REQUEST_COMPUTER_USE_TOOL
 	)
 		return [...items];
 	else if (

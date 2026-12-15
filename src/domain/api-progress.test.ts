@@ -160,3 +160,30 @@ describe("a viewed image's tool result", () => {
 		expect(output.length).toBeLessThan(400);
 	});
 });
+
+it("shows a computer use request as its own card, and hides the call", () => {
+	const called = applyApiProgress([], "turn", {
+		type: "tool-call",
+		id: "c1",
+		name: "request_computer_use",
+		input: { reason: "Reopen the panel" },
+	});
+	expect(called).toEqual([]);
+	const shown = applyApiProgress(called, "turn", {
+		type: "tool-result",
+		id: "c1",
+		name: "request_computer_use",
+		output: { requested: true, reason: "Reopen the panel", note: "n" },
+	});
+	expect(shown).toMatchObject([
+		{ kind: "computerUseRequest", reason: "Reopen the panel" },
+	]);
+	// A refused request stays an ordinary tool call.
+	const refused = applyApiProgress([], "turn", {
+		type: "tool-result",
+		id: "c2",
+		name: "request_computer_use",
+		output: { requested: false },
+	});
+	expect(refused.some((i) => i.kind === "computerUseRequest")).toBe(false);
+});
