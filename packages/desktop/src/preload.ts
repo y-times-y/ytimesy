@@ -52,6 +52,24 @@ if (
 		},
 		signIn: (provider) => ipcRenderer.invoke(CHANNELS.signIn, provider),
 		focusWindow: () => ipcRenderer.send(CHANNELS.focusWindow),
+		onLinkFailed: (listener) => {
+			const forward = (_event: unknown, failure: unknown) => {
+				const { url, reason } = (failure ?? {}) as {
+					url?: unknown;
+					reason?: unknown;
+				};
+				if (
+					typeof url === "string" &&
+					(reason === "failed" || reason === "blocked")
+				)
+					listener({ url, reason });
+			};
+			ipcRenderer.on(CHANNELS.linkFailed, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.linkFailed, forward);
+			};
+		},
+		openLink: (url) => ipcRenderer.invoke(CHANNELS.openLink, url),
 		...(process.platform === "darwin"
 			? {
 					startWindowDrag: () => ipcRenderer.send(CHANNELS.windowDragStart),

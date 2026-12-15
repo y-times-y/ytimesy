@@ -185,7 +185,9 @@ export function devComputerAnswers(input: {
 /**
  * Write an address to a file instead of opening it (a driven run must not put
  * System Settings or a browser on the owner's screen): YTIMESY_DEV_OPEN_LOG=<file>
- * gets one address per line. Never in an installed build.
+ * gets one address per line. While the file YTIMESY_DEV_OPEN_FAIL names exists,
+ * the hand-off is refused (as the system does when no browser takes the link).
+ * Never in an installed build.
  */
 export function devOpenExternal(input: {
 	packaged: boolean;
@@ -194,7 +196,12 @@ export function devOpenExternal(input: {
 	if (input.packaged) return undefined;
 	const log = input.env.YTIMESY_DEV_OPEN_LOG;
 	if (!log) return undefined;
-	return (url) => fs.appendFileSync(log, `${url}\n`);
+	const fail = input.env.YTIMESY_DEV_OPEN_FAIL;
+	return (url) => {
+		fs.appendFileSync(log, `${url}\n`);
+		if (fail && fs.existsSync(fail))
+			throw new Error("No application is set to open the link");
+	};
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);

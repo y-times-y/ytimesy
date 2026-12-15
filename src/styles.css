@@ -1972,6 +1972,8 @@ a.session-title-meta:focus-visible {
 	flex: 1;
 	min-height: 0;
 	padding: 8px;
+	box-sizing: border-box;
+	overflow: hidden;
 }
 .terminal-inspector .xterm,
 .terminal-inspector .xterm-viewport {
