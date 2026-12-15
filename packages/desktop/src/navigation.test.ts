@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+	customizeDeepLink,
+	customizePrefillFromSearch,
+} from "../../../src/domain/open-customize.ts";
+import {
 	allowedAppOrigin,
 	appOriginFrom,
 	classifyNavigation,
@@ -110,6 +114,17 @@ describe("deepLinkTarget", () => {
 			"https://ytimesy.com/projects/p",
 		);
 		expect(deepLinkTarget("ytimesy://open", APP)).toBe("https://ytimesy.com/");
+	});
+
+	it("opens a chat's Open Customize link on Settings, Mods with the request", () => {
+		const request = "Make the sidebar compact & blue #1";
+		const target = deepLinkTarget(customizeDeepLink(request), APP);
+		expect(target?.startsWith("https://ytimesy.com/?settings=mods&")).toBe(
+			true,
+		);
+		expect(customizePrefillFromSearch(new URL(target ?? "").search)).toBe(
+			request,
+		);
 	});
 
 	it("never leaves the app's origin", () => {

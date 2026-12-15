@@ -31,6 +31,7 @@ import {
 } from "electron";
 import { type AppUpdater, autoUpdater } from "electron-updater";
 import type { DesktopEventName } from "../../../src/domain/analytics.ts";
+import { APP_CUSTOMIZE_TOOL } from "../../../src/domain/app-customize.ts";
 import {
 	DESKTOP_USER_AGENT_PRODUCT,
 	type HandoffRequest,
@@ -94,6 +95,7 @@ import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { PluginToolOffer } from "./local/runner-worker.ts";
 import type { WorkerJob, WorkerMessage } from "./local/worker.ts";
 import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
+import { APP_CUSTOMIZE_OFFER } from "./mods/app-customize.ts";
 import { lazyMods } from "./mods/mods-gate.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
 import { safeModeAfterCrash } from "./mods/safe-mode.ts";
@@ -1619,6 +1621,14 @@ let mods: ModsService | null = null;
 let pluginTools: readonly PluginToolOffer[] = [];
 /** The running mods' reply-block renderers, kept for a local host started after them. */
 let replyRenderers: readonly ReplyRenderer[] = [];
+/** The tools this app adds to its chats: app_customize (with the mods folder), then allowed plugins'. */
+const chatTools = (): readonly PluginToolOffer[] =>
+	mods
+		? [
+				APP_CUSTOMIZE_OFFER,
+				...pluginTools.filter((offer) => offer.name !== APP_CUSTOMIZE_TOOL),
+			]
+		: pluginTools;
 /** Turns whose start the plugins heard already. */
 const startedTurns = new Set<string>();
 /** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
@@ -1669,6 +1679,7 @@ void app.whenReady().then(async () => {
 		fromApp,
 		onStarted: (service) => {
 			mods = service;
+			local?.setPluginTools(chatTools());
 			refreshChrome();
 		},
 		start: (ipc) =>
@@ -1709,7 +1720,7 @@ void app.whenReady().then(async () => {
 				},
 				onPluginTools: (tools) => {
 					pluginTools = tools;
-					local?.setPluginTools(tools);
+					local?.setPluginTools(chatTools());
 				},
 				onReplyRenderers: (renderers) => {
 					replyRenderers = renderers;
@@ -1831,11 +1842,14 @@ void app.whenReady().then(async () => {
 			mods?.pluginHook("turn.started", { chatId: event.sessionId });
 		},
 		pluginCall: (name, toolInput, cwd) =>
-			mods?.pluginCall
-				? mods.pluginCall(name, toolInput, cwd)
-				: Promise.reject(new Error("Full-access plugins are off.")),
+			// Every chat here may change the app itself (app-customize.ts).
+			name === APP_CUSTOMIZE_TOOL && mods
+				? mods.appCustomize(toolInput)
+				: mods?.pluginCall
+					? mods.pluginCall(name, toolInput, cwd)
+					: Promise.reject(new Error("Full-access plugins are off.")),
 	});
-	local.setPluginTools(pluginTools);
+	local.setPluginTools(chatTools());
 	local.setReplyRenderers(replyRenderers);
 	// The Terminal tab: a real shell per chat, in the chat's worktree on this
 	// computer. Its output goes only to the window that opened it.

@@ -358,6 +358,7 @@ async function runDeviceTurnOnSession(
 			...(options.browser ? { browser: options.browser } : {}),
 			...(options.computer ? { computer: options.computer, origin } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
+			...(options.extraTools ? { extraTools: options.extraTools } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.

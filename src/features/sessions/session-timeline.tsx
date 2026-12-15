@@ -36,6 +36,7 @@ import {
 	visibleErrorDetail,
 	visibleErrorMessage,
 } from "#/domain/api-turn-failure";
+import { appChangeOf } from "#/domain/app-customize";
 import {
 	type BackgroundCommandRecord,
 	backgroundCommandStateText,
@@ -77,6 +78,7 @@ import {
 	KIND_TAGS,
 } from "#/domain/helper-names";
 import { mcpResult } from "#/domain/mcp-call-view";
+import { customizeRequestOf } from "#/domain/open-customize";
 import { isPastedText } from "#/domain/pasted-text";
 import { pushApprovalOutcome } from "#/domain/push-approval";
 import { requirementsSegments } from "#/domain/rigor";
@@ -136,6 +138,7 @@ import {
 import { AgentExchangeLine } from "./agent-exchange-line";
 import { AgentIcon } from "./agent-icon";
 import { AgentMarkdown } from "./agent-markdown";
+import { AppChangeCard } from "./app-change-card";
 import {
 	FileTile,
 	type PastedTextPreview,
@@ -161,6 +164,7 @@ import {
 	type FailoverActions,
 	ModelSwitchCard,
 } from "./model-switch-card";
+import { OpenCustomizeCard } from "./open-customize-card";
 import { PullRequestHandoffRow } from "./pull-request-handoff-row";
 import {
 	type PushApprovalActions,
@@ -1610,6 +1614,10 @@ function SessionItemView({
 				</div>
 			);
 		case "dynamicToolCall": {
+			const customize = customizeRequestOf(item);
+			if (customize) return <OpenCustomizeCard request={customize} />;
+			const appChange = appChangeOf(item);
+			if (appChange) return <AppChangeCard change={appChange} />;
 			const check = checkSummary(item);
 			if (check) return <CheckVerdictCard summary={check} nested={nested} />;
 			const agent = agentCall(item);
