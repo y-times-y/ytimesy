@@ -17,6 +17,7 @@ import { customizationsStore, useCustomizations } from "./customizations-store";
 import { EXAMPLE_MODS, type ExampleMod } from "./examples";
 import { useAllMods } from "./mod-host";
 import { CustomizationRow } from "./mods-settings";
+import { PART_EXAMPLE_MODS } from "./part-examples";
 
 const SLOT_WORDS: Record<string, string> = {
 	"panel.tab": "a right-panel tab",
@@ -27,6 +28,7 @@ const SLOT_WORDS: Record<string, string> = {
 	"status.item": "a status item",
 	theme: "a theme",
 	background: "a background behind the app",
+	part: "a built-in part, drawn its own way",
 };
 
 /** The web keeps mods with the account: a change there is saved to it. */
@@ -285,11 +287,17 @@ function ExampleCard(props: {
 					src={`/mods/examples/${example.id}-before.png`}
 					alt={`${example.name}, before`}
 					loading="lazy"
+					onError={(event) => {
+						event.currentTarget.hidden = true;
+					}}
 				/>
 				<img
 					src={`/mods/examples/${example.id}-after.png`}
 					alt={`${example.name}, after`}
 					loading="lazy"
+					onError={(event) => {
+						event.currentTarget.hidden = true;
+					}}
 				/>
 			</div>
 			<div className="mods-example-text">
@@ -323,7 +331,7 @@ export function ExampleGallery() {
 		<div className="mods-examples" data-mods="examples">
 			<h4 className="mods-subhead">Examples</h4>
 			<ul className="mods-example-list">
-				{EXAMPLE_MODS.map((example) => (
+				{[...EXAMPLE_MODS, ...PART_EXAMPLE_MODS].map((example) => (
 					<ExampleCard
 						key={example.id}
 						example={example}

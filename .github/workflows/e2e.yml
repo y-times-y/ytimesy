@@ -5,9 +5,12 @@
 # `wrangler dev --local`, a throwaway Postgres, the edge's device API, the
 # DeviceHub) with a scripted model. No secret, no real model call.
 #
-# Runs on every pull request that touches the pages or the app, on pushes to
-# main, and (as a reusable workflow) before a desktop release's draft is made
-# (desktop.yml). A journey for a bug that another pull request is fixing is
+# Pull requests run the Linux journeys (e2e-linux.yml, ubuntu, xvfb): they are
+# the gate. The macOS journeys run on pushes to main, nightly, by hand, and (as
+# a reusable workflow) before a desktop release's draft is made (desktop.yml),
+# where they are the full set. The journeys tagged `@mac` need a real macOS
+# (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
+# macOS subset on pull requests to run. The job named `e2e` passes when every job that ran passes. A journey for a bug that another pull request is fixing is
 # marked `test.fails` with the bug and the pull request named; it fails loudly
 # once the fix makes it pass, so it gets switched on.
 #
@@ -29,6 +32,7 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/e2e.yml"
+      - ".github/workflows/e2e-linux.yml"
   push:
     branches: [main]
     paths:
@@ -40,8 +44,12 @@ on:
       - "package.json"
       - "pnpm-lock.yaml"
       - ".github/workflows/e2e.yml"
+      - ".github/workflows/e2e-linux.yml"
   workflow_call:
   workflow_dispatch:
+  # Nightly: the macOS journeys on main.
+  schedule:
+    - cron: "0 10 * * *"
 
 permissions:
   contents: read
@@ -51,9 +59,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  e2e:
+  # The pull request gate (and every push): everything that is not @mac, on Linux.
+  linux:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    uses: ./.github/workflows/e2e-linux.yml
+    with:
+      set: linux
+
+  # The journeys no longer fit one 15-minute job: three shards run side by side,
+  # and the job named e2e (the one people and scripts read) passes only when all do.
+  journeys:
+    # Not on a pull request: the Linux journeys gate those.
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -81,6 +104,15 @@ jobs:
       - name: App build
         run: pnpm build
         working-directory: packages/desktop
+      # The built-in browser's helper (browser-only-when-needed journey): the
+      # agent's browser_open drives a real page through it.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: packages/desktop/browser-tools/go.sum
+      - name: Browser tools build
+        run: UNIVERSAL=0 sh browser-tools/build.sh
+        working-directory: packages/desktop
       # The journeys make projects from throwaway git repositories.
       - name: Git identity
         run: |
@@ -90,10 +122,21 @@ jobs:
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
-        run: pnpm e2e:desktop
+          E2E_SET: all
+        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/3
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-failures
+          name: e2e-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
+  e2e:
+    needs: [linux, journeys]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      # A job that did not run (skipped) is fine; one that ran must have passed.
+      - name: Every journey job that ran passed
+        run: |
+          test "${{ needs.linux.result }}" != "failure" -a "${{ needs.linux.result }}" != "cancelled"
+          test "${{ needs.journeys.result }}" != "failure" -a "${{ needs.journeys.result }}" != "cancelled"

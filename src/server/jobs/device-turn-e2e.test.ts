@@ -36,6 +36,7 @@ import { createLocalHooks } from "../../../packages/desktop/src/local/store-chat
 import { compareChat } from "../../../packages/desktop/src/local/store-chats/parity";
 import { ChatStore } from "../../../packages/desktop/src/local/store-chats/store";
 import { runDeviceTurn, startDeviceRunner } from "./device-runner";
+import type { DeviceExtraTool } from "./device-turn-ports";
 import {
 	type LocalSendDeps,
 	type LocalSendRefusal,
@@ -262,6 +263,8 @@ async function scenario(input: {
 	owner?: Record<string, unknown>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
 	browser?: LocalBrowserLink;
+	/** Tools the desktop app adds to its chats (app_customize, allowed plugins). */
+	extraTools?: () => Promise<readonly DeviceExtraTool[]>;
 	/** The local store beside the server (phase 1); default: on when YTIMESY_TEST_LOCAL_FIRST=1. */
 	localStore?: boolean;
 	/** Phase 3: sends are registered without their text and the server stores no content. */
@@ -533,6 +536,7 @@ async function scenario(input: {
 		fetch: fetchAll,
 		env,
 		...(input.browser ? { browser: input.browser } : {}),
+		...(input.extraTools ? { extraTools: input.extraTools } : {}),
 	});
 	const run = async () => {
 		const session = await client.claim();
@@ -1054,6 +1058,84 @@ describe("a local chat's turn on this computer", () => {
 		).filter((item) => item.kind === "dynamicToolCall");
 		expect(calls.map((item) => item.tool)).toEqual(
 			expect.arrayContaining(["browser_open", "browser_js", "browser_click"]),
+		);
+	}, 60_000);
+
+	it("lets a chat on the desktop app change the app itself: app_customize with its rule, run by the app, instead of open_customize", async () => {
+		const calls: unknown[] = [];
+		const s = await scenario({
+			prompt: "make ytimesy's background Mario-style",
+			model: [
+				{
+					tool: "app_customize",
+					input: {
+						action: "write",
+						path: "styles/mario.css",
+						content: ":root { --app-bg: skyblue; }",
+					},
+				},
+				{ text: "Changed the app's background." },
+			],
+			extraTools: async () => [
+				{
+					name: "app_customize",
+					description: "Change ytimesy itself.",
+					inputSchema: { type: "object", properties: {} },
+					builtIn: true,
+					call: async (input) => {
+						calls.push(input);
+						return JSON.stringify({
+							changed: true,
+							action: "write",
+							path: "styles/mario.css",
+							before: "abc1234",
+							safeMode: false,
+						});
+					},
+				},
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(s.offeredTools[0]).toContain("app_customize");
+		expect(s.offeredTools[0]).not.toContain("open_customize");
+		expect(s.bodies[0]).toContain(
+			'call app_customize with action \\"guide\\" first',
+		);
+		expect(s.bodies[0]).not.toContain("[Plugin] Change ytimesy itself.");
+		expect(calls).toEqual([
+			{
+				action: "write",
+				path: "styles/mario.css",
+				content: ":root { --app-bg: skyblue; }",
+			},
+		]);
+		const call = (
+			s.edge.row.items as { kind?: string; tool?: string; output?: string }[]
+		).find((item) => item.tool === "app_customize");
+		expect(call?.output).toContain('"changed": true');
+	}, 60_000);
+
+	it("offers open_customize and its rule in a local chat; a call shows the card's request", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "open_customize",
+					input: { request: "Make ytimesy's sidebar compact" },
+				},
+				{ text: "Opened Customize for that." },
+			],
+		});
+		expect(await s.run()).toBe("completed");
+		expect(s.offeredTools[0]).toContain("open_customize");
+		expect(s.bodies[0]).toContain(
+			"Customize in the desktop app (Settings, Mods)",
+		);
+		const call = (
+			s.edge.row.items as { kind?: string; tool?: string; input?: string }[]
+		).find((item) => item.tool === "open_customize");
+		expect(call?.kind).toBe("dynamicToolCall");
+		expect(JSON.parse(call?.input ?? "{}").request).toBe(
+			"Make ytimesy's sidebar compact",
 		);
 	}, 60_000);
 

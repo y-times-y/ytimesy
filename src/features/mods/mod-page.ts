@@ -11,8 +11,16 @@ type Composer = {
 	send(text: string): void;
 };
 
+type Threads = {
+	list(): unknown;
+	open(id: string): boolean;
+};
+type Files = { open(path: string): boolean };
+
 let chat: (() => ChatView | null) | null = null;
 let composer: Composer | null = null;
+let threads: Threads | null = null;
+let files: Files | null = null;
 
 export const modPage = {
 	setChat(reader: (() => ChatView | null) | null) {
@@ -27,6 +35,22 @@ export const modPage = {
 		};
 	},
 	composer: () => composer,
+	/** The sidebar's threads (parts with threads.read); returns its removal. */
+	setThreads(next: Threads) {
+		threads = next;
+		return () => {
+			if (threads === next) threads = null;
+		};
+	},
+	threads: () => threads,
+	/** The open chat's files panel (parts with files.read); returns its removal. */
+	setFiles(next: Files) {
+		files = next;
+		return () => {
+			if (files === next) files = null;
+		};
+	},
+	files: () => files,
 };
 
 /** Status items' text by slot key (`<mod>:<slot>`), set by mods with status.set. */

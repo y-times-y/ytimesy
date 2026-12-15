@@ -41,6 +41,8 @@ function miss(request: ChatsRequest | null) {
 	if (request?.op === "add-project") return null;
 	if (request?.op === "remove-project" || request?.op === "set-project-y2")
 		return false;
+	if (request?.op === "super-agent")
+		return { ok: false, message: "This computer's chats are not open." };
 	if (request?.op === "send") return { started: false, reason: "off" };
 	return { local: false, reason: "off" };
 }
@@ -66,6 +68,8 @@ export function createChatsCall(
 		 * route's provider only (`CodexSendStalledError`). No id, no text.
 		 */
 		readonly onSendStalled?: (errorClass: string) => void;
+		/** Development only (dev-hooks.ts devHoldSends): a send is not handed to the worker. */
+		readonly holdSend?: () => boolean;
 	} = {},
 ): ChatsCall {
 	let next = 0;
@@ -99,6 +103,7 @@ export function createChatsCall(
 				}
 				done(miss(request));
 			}, options.timeoutMs ?? CHATS_ANSWER_TIMEOUT_MS);
+			if (request.op === "send" && options.holdSend?.()) return;
 			worker.on("message", listener);
 			worker.postMessage({ type: "chats-request", id, request });
 		});

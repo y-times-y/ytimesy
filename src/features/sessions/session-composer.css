@@ -2517,6 +2517,70 @@ code.session-tool-target {
 .plan-proposal-approve:hover:not(:disabled) {
 	background: #ffffff;
 }
+/* app_customize's card: one line; Undo and Keep only in the desktop app. */
+.app-change-card p {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 0;
+	color: #cfcfcf;
+	font-size: 13px;
+}
+.app-change-line {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.app-change-actions {
+	display: none;
+	gap: 6px;
+	margin-left: auto;
+}
+html[data-desktop] .app-change-actions {
+	display: inline-flex;
+}
+.app-change-actions button {
+	height: 24px;
+	padding: 0 10px;
+	border: 1px solid #ffffff24;
+	border-radius: 7px;
+	background: transparent;
+	color: #e6e6e6;
+	font-size: 12px;
+	cursor: pointer;
+}
+.app-change-actions button:hover:not(:disabled) {
+	background: #ffffff0d;
+}
+.app-change-actions button:focus-visible {
+	outline: 1px solid #ffffff70;
+	outline-offset: 2px;
+}
+.app-change-state {
+	margin-left: auto;
+	color: #999;
+	font-size: 11px;
+}
+/* open_customize's card: its button is a link (ytimesy:// on the web). */
+.open-customize-button {
+	display: inline-flex;
+	align-items: center;
+	height: 28px;
+	margin-left: auto;
+	padding: 0 12px;
+	border-radius: 8px;
+	font-size: 12px;
+	font-weight: 500;
+	text-decoration: none;
+}
+.open-customize-button:focus-visible {
+	outline: 1px solid #ffffff70;
+	outline-offset: 2px;
+}
+.open-customize-card [data-customize="no-app"] a {
+	color: #ececec;
+}
 .plan-proposal-actions button:focus-visible {
 	outline: 1px solid #ffffff70;
 	outline-offset: 2px;
@@ -2924,19 +2988,25 @@ code.session-tool-target {
 	padding: 0;
 	list-style: none;
 }
-/* A helper of a chat on this computer that works: its row and a Stop button side by side. */
+/*
+ * A helper of a chat on this computer that works: its Stop shows in the
+ * time's place at the row's right end (on hover or focus; always on a touch
+ * screen). The row keeps the list's full width, so every row's time ends in
+ * one column and no gap is kept for a Stop that is not showing.
+ */
 .agent-panel-item-stoppable {
-	display: flex;
-	align-items: center;
-	gap: 2px;
+	position: relative;
 }
-.agent-panel-item-stoppable > .agent-row {
-	flex: 1 1 auto;
-	width: auto;
+.agent-panel-item-stoppable:hover .agent-row-metric,
+.agent-panel-item-stoppable:focus-within .agent-row-metric {
+	visibility: hidden;
 }
 .agent-row-stop {
+	position: absolute;
+	top: 50%;
+	right: 6px;
+	transform: translateY(-50%);
 	display: grid;
-	flex: 0 0 auto;
 	place-items: center;
 	width: 22px;
 	height: 22px;
@@ -2957,6 +3027,9 @@ code.session-tool-target {
 @media (hover: none) {
 	.agent-row-stop {
 		opacity: 1;
+	}
+	.agent-panel-item-stoppable .agent-row-metric {
+		visibility: hidden;
 	}
 }
 @media (prefers-reduced-motion: reduce) {

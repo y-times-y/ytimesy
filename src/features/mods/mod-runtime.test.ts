@@ -275,4 +275,77 @@ describe("the mod runtime", () => {
 			"*",
 		);
 	});
+
+	it("a part's frame opens threads and files only through the app, with the capability", async () => {
+		const parsed = parseModManifest({
+			id: "tidy",
+			name: "Tidy",
+			version: "1.0.0",
+			api: 2,
+			capabilities: ["threads.read"],
+			slots: [
+				{
+					type: "part",
+					id: "list",
+					title: "Tidy",
+					part: "thread-list",
+					entry: "l.html",
+				},
+			],
+		});
+		if (!parsed.ok || parsed.manifest.kind !== "mod") throw new Error("bad");
+		const openThread = vi.fn((id: string) => id === "c1");
+		const openFile = vi.fn(() => true);
+		const listThreads = vi.fn(() => [{ id: "c1", title: "One" }]);
+		const { services } = setup();
+		const runtime = createModRuntime({
+			...services,
+			openThread,
+			openFile,
+			listThreads,
+		});
+		const frame = { postMessage: vi.fn() };
+		runtime.register(frame, {
+			folder: "tidy",
+			manifest: parsed.manifest,
+			kind: "page",
+		});
+		const call = (id: number, method: string, params = {}) =>
+			runtime.handleMessage(frame, { ytimesyMod: 1, id, method, params });
+		await call(1, "threads.list");
+		await call(2, "app.openThread", { id: "c1" });
+		await call(3, "app.openThread", { id: "gone" });
+		await call(4, "app.openFile", { path: "a.csv" });
+		const replies = frame.postMessage.mock.calls.map(([message]) => message);
+		expect(replies[0]).toMatchObject({ id: 1, result: [{ id: "c1" }] });
+		expect(replies[1]).toMatchObject({ id: 2, result: true });
+		expect(replies[2]).toMatchObject({
+			id: 3,
+			error: "No thread with that id.",
+		});
+		expect(replies[3]).toMatchObject({
+			id: 4,
+			error: expect.stringContaining("files.read"),
+		});
+		expect(openFile).not.toHaveBeenCalled();
+	});
+
+	it("tells the frame's owner about every crash, before the mod-wide decision", async () => {
+		const { services } = setup();
+		const runtime = createModRuntime(services);
+		const frame = { postMessage: vi.fn() };
+		const onCrash = vi.fn();
+		runtime.register(frame, {
+			folder: "demo",
+			manifest: manifest({}),
+			kind: "page",
+			onCrash,
+		});
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			type: "crash",
+			message: "boom",
+		});
+		expect(onCrash).toHaveBeenCalledWith("boom");
+	});
 });

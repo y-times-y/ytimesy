@@ -1,3 +1,5 @@
+import { heldRunsHere } from "#/domain/chat-place-toggle";
+import { isInternalChildTaskMessage } from "#/domain/child-task-activity";
 import type {
 	LocalChatSendInput,
 	LocalChatsReadBridge,
@@ -93,6 +95,21 @@ function describedByServer(fields: unknown): boolean {
 		Boolean(fields) &&
 		typeof fields === "object" &&
 		"canSend" in (fields as object)
+	);
+}
+
+/**
+ * The computer that holds the chat is off (a browser's live read,
+ * web-live-source.ts). The server has no record of such a chat: its view
+ * would blank the open chat's model and place, and the next message would go
+ * as a new chat (which the computer refuses when it takes none from other
+ * devices). The read fails instead, and the page keeps the view it shows.
+ */
+function computerOff(error: unknown) {
+	return (
+		typeof error === "object" &&
+		error !== null &&
+		(error as { code?: unknown }).code === "computer-off"
 	);
 }
 
@@ -206,7 +223,11 @@ export function createLocalSessionSource(options: {
 		const fields = (page.fields ?? {}) as Partial<PublicCodexSession>;
 		const known = describedByServer(page.fields);
 		const shown = queued.filter(
-			(item) => !page.items.some((held) => held.id === item.id),
+			(item) =>
+				!page.items.some((held) => held.id === item.id) &&
+				// ytimesy's own note (a Super agent's wake waiting behind its
+				// answer) is never a message the person sees waiting.
+				!isInternalChildTaskMessage(item.text ?? ""),
 		);
 		return {
 			...fields,
@@ -316,7 +337,10 @@ export function createLocalSessionSource(options: {
 	async function noteChatModel(chatId: string, modelId: string) {
 		if (!modelId || !(await chats()).has(chatId)) return;
 		await bridge
-			.rememberView({ chatId, fields: { listedModelId: modelId } })
+			.rememberView({
+				chatId,
+				fields: { listedModelId: modelId, listedModelAt: now() },
+			})
 			.catch(() => undefined);
 	}
 
@@ -371,7 +395,8 @@ export function createLocalSessionSource(options: {
 				const page = await bridge.page({ chatId });
 				if (!page.local) throw new Error(page.reason);
 				return await full(chatId, page, input);
-			} catch {
+			} catch (error) {
+				if (computerOff(error)) throw error;
 				// Missing, incomplete or failing: the server, whole.
 				listed = null;
 				return viaServerDelta(input);
@@ -384,7 +409,8 @@ export function createLocalSessionSource(options: {
 				try {
 					const page = await bridge.page({ chatId });
 					if (page.local) return (await full(chatId, page, input)).view;
-				} catch {
+				} catch (error) {
+					if (computerOff(error)) throw error;
 					listed = null;
 				}
 			}
@@ -528,14 +554,19 @@ export function createLocalSessionSource(options: {
 		async entries() {
 			return [...(await chats()).values()];
 		},
-		/** The store holds the chat under a folder and the server has no record of it (no project). */
+		/**
+		 * The store holds the chat as one that runs here and the server has no
+		 * record of it: the place toggle's rule (heldRunsHere), so the send and
+		 * the toggle never disagree. An imported session listed under a project
+		 * of this computer (local-only mode) is one, as is a chat a local-only
+		 * turn ran, even when the page once saw an empty row of it listed under
+		 * a project.
+		 */
 		async isLocalOnly(chatId: string) {
 			const held = (await chats()).get(chatId);
 			// A chat that moved to the cloud is on the server now: sends go there.
 			if (held?.movedToCloud) return false;
-			// A chat a local-only turn ran has nothing on the server to send through, even when the page
-			// once saw an empty row of it listed under a project.
-			return Boolean(held?.localOnly || (held?.folder && !held.projectId));
+			return Boolean(held?.localOnly) || heldRunsHere(held);
 		},
 		/**
 		 * Archives a chat only this computer holds, or brings it back (the app

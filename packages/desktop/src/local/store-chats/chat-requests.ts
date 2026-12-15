@@ -31,6 +31,13 @@ import {
 } from "./chat-reads.ts";
 import type { ChatSearchIndex, SearchAnswer } from "./search-index.ts";
 import type { ChatStore } from "./store.ts";
+import {
+	applySuperAgentChange,
+	parseSuperAgentChange,
+	SUPER_AGENT_OFF,
+	type SuperAgentAnswer,
+	type SuperAgentChange,
+} from "./super-agent-requests.ts";
 
 export type ChatsRequest =
 	| { readonly op: "list" }
@@ -186,6 +193,11 @@ export type ChatsRequest =
 			readonly op: "set-project-y2";
 			readonly id: string;
 			readonly on: boolean;
+	  }
+	| {
+			/** Adds, changes, moves or removes one of a project's Super agents (src/domain/super-agents.ts). */
+			readonly op: "super-agent";
+			readonly change: SuperAgentChange;
 	  }
 	| {
 			readonly op: "remember";
@@ -554,6 +566,10 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				? { op: "set-project-y2", id: projectId, on: raw.on }
 				: null;
 		}
+		case "super-agent": {
+			const change = parseSuperAgentChange(raw.change);
+			return change ? { op: "super-agent", change } : null;
+		}
 		case "remember": {
 			const chatId = id(raw.chatId);
 			if (!chatId) return null;
@@ -643,6 +659,7 @@ export function answerChatsRequest(
 			}
 	  >
 	| ReturnType<ChatStore["importCopies"]>
+	| SuperAgentAnswer
 	| readonly string[]
 	| string {
 	if (!store) {
@@ -656,6 +673,7 @@ export function answerChatsRequest(
 		if (request.op === "add-project") return null;
 		if (request.op === "remove-project" || request.op === "set-project-y2")
 			return false;
+		if (request.op === "super-agent") return SUPER_AGENT_OFF;
 		return OFF;
 	}
 	try {
@@ -677,7 +695,7 @@ export function answerChatsRequest(
 			case "remember":
 				return rememberView(store, request);
 			case "hide":
-				return store.hideImport(request.chatId, request.hidden);
+				return store.hideChat(request.chatId, request.hidden);
 			case "rename":
 				return store.renameChat(request.chatId, request.title);
 			case "move-to-computer":
@@ -691,6 +709,7 @@ export function answerChatsRequest(
 						folder: project.folder,
 						y2: project.y2,
 						y2ChatId: project.y2ChatId,
+						superAgents: project.superAgents,
 					})),
 				};
 			case "add-project": {
@@ -710,6 +729,8 @@ export function answerChatsRequest(
 				return store.removeLocalProject(request.id);
 			case "set-project-y2":
 				return store.setLocalProjectY2(request.id, request.on);
+			case "super-agent":
+				return applySuperAgentChange(store, request.change);
 			case "queued": {
 				// Only a message of this chat's own queue: an id from elsewhere removes nothing.
 				const taken = request.remove;
@@ -761,6 +782,7 @@ export function answerChatsRequest(
 		if (request.op === "add-project") return null;
 		if (request.op === "remove-project" || request.op === "set-project-y2")
 			return false;
+		if (request.op === "super-agent") return SUPER_AGENT_OFF;
 		return OFF;
 	}
 }

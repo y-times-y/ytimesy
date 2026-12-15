@@ -46,6 +46,18 @@ export function registerComputerIpc(input: {
 		fromApp(event);
 		controller.clearAudit();
 	});
+	ipcMain.handle(CHANNELS.computerAlways, (event) => {
+		fromApp(event);
+		return controller.alwaysAllowed();
+	});
+	ipcMain.handle(CHANNELS.computerRemoveAlways, (event, value: unknown) => {
+		fromApp(event);
+		const app = (value as { app?: unknown } | null)?.app;
+		if (typeof app !== "string" || app.length === 0 || app.length > 200)
+			throw new Error("Invalid app.");
+		controller.removeAlwaysAllowed(app);
+		return controller.alwaysAllowed();
+	});
 	ipcMain.on(CHANNELS.computerOpenPane, (event, value: unknown) => {
 		try {
 			fromApp(event);

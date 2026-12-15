@@ -132,6 +132,17 @@ export type PushApprovalItem = {
 	readonly id: SessionItemId;
 } & PushApprovalRequest;
 
+/**
+ * The agent needed the desktop while ytimesy computer use was off and asked
+ * for it with request_computer_use: a Turn on computer use button. The card
+ * learns whether the switch is on from the app, not from the transcript.
+ */
+export type ComputerUseRequestItem = {
+	readonly kind: "computerUseRequest";
+	readonly id: SessionItemId;
+	readonly reason: string;
+};
+
 /** Questions the agent asked with ask_user; the turn ended to wait for the user's choice. */
 export type UserQuestionItem = {
 	readonly kind: "userQuestion";
@@ -355,6 +366,7 @@ export type SessionItem =
 	| PlanProposalItem
 	| SecretRequestItem
 	| PushApprovalItem
+	| ComputerUseRequestItem
 	| UserQuestionItem
 	| CanvasItem
 	| MemorySaveItem
@@ -567,6 +579,21 @@ export function sessionItemsWithMergedUsers(
 	for (const item of merged ?? [])
 		if (!sendWasQueued(next, item.id)) next = [...next, item];
 	return next;
+}
+
+/**
+ * What a send adds after the chat's stored transcript: the items of `sent`
+ * (the send's view of the chat with its messages added) that `held` did not
+ * have. A send holds at most the chat's latest page (often only its row, no
+ * items), so it appends these in the database and never writes the transcript
+ * whole: writing `sent` would replace every turn it did not read.
+ */
+export function sendAppendedItems(
+	held: readonly SessionItem[],
+	sent: readonly SessionItem[],
+): SessionItem[] {
+	const known = new Set(held.map((item) => item.id));
+	return sent.filter((item) => !known.has(item.id));
 }
 
 /**

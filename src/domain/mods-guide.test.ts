@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { MOD_CAPABILITIES, MOD_EVENTS, MOD_SLOT_TYPES } from "./mod-manifest";
+import { PART_KINDS } from "./mod-parts";
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
 	PLUGIN_API_SECTIONS,
 } from "./mods-guide";
-import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
+import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 describe("the plugin section", () => {
 	it("explains activate, tools, hooks, the agent's tool names and the limits", () => {
@@ -19,6 +20,22 @@ describe("the plugin section", () => {
 			"hooks.on",
 			"plugin_<id>_<name>",
 			"Allow full-access plugins",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
+});
+
+describe("the parts section", () => {
+	it("names every part, its input, the app actions, fallback and why not the composer", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		for (const words of [
+			...PART_KINDS.map((part) => `\`${part}\``),
+			"ytimesy.part.onInput",
+			"ytimesy.app.openThread",
+			"ytimesy.app.openFile",
+			'"decorate"',
+			"Built-in",
+			"The composer can't be replaced",
 		])
 			expect(skill?.text, words).toContain(words);
 	});
@@ -49,11 +66,62 @@ describe("the Customize guide", () => {
 	it("names every region, token, slot, capability and event the app has", () => {
 		for (const name of [
 			...Object.keys(UI_REGIONS).map((region) => `[data-slot="${region}"]`),
+			...Object.keys(UI_CONTROLS).map(
+				(control) => `[data-control="${control}"]`,
+			),
+			'[data-control="model-picker"] { order: 2; }',
 			...Object.keys(UI_TOKENS),
 			...MOD_SLOT_TYPES,
 			...MOD_CAPABILITIES,
 			...MOD_EVENTS,
 		])
 			expect(skill?.text, name).toContain(name);
+	});
+});
+
+describe("the self-check in the guide", () => {
+	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
+	it("both files require look after every change and before finishing, and explain the checks and the way back", () => {
+		for (const file of [agents, skill])
+			for (const words of [
+				"Call the `look` tool after every change and again before you finish",
+				"You cannot finish while it fails",
+				"after 3 failed attempts the app puts the last good version back",
+				"Keep and Undo",
+				"safe mode",
+			])
+				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
+	});
+});
+
+describe("the design brief in the guide", () => {
+	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
+	it("both files ask for the app's scales, two accents at most, one radius, contrast, a look against the request, and a one-line why", () => {
+		for (const file of [agents, skill])
+			for (const words of [
+				"## Design brief",
+				"Keep the app's scales",
+				"At most 2 accent colours",
+				"One corner radius",
+				"Meet contrast",
+				"compare the pictures with the request",
+				"End with one line:** what you changed and why it looks right",
+			])
+				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
+	});
+});
+
+describe("the Themes section", () => {
+	it("explains the base colours, the light scheme, embedded fonts, contrast and frames", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		for (const words of [
+			"## Themes",
+			"--app-canvas",
+			'"scheme": "light"',
+			"url(data:font/woff2;base64,",
+			"WCAG AA",
+			"Mod pages follow the theme",
+		])
+			expect(skill?.text, words).toContain(words);
 	});
 });

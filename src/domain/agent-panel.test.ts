@@ -7,6 +7,7 @@ import {
 	backgroundReadChatIds,
 	backgroundRows,
 	backgroundRunsFromReadModel,
+	backgroundRunsOfHeldChat,
 	finishLineAnchorId,
 	foldAgentRows,
 	formatElapsed,
@@ -431,6 +432,50 @@ describe("background commands", () => {
 		]);
 		expect(rows[0]?.metric?.tokens).toBeUndefined();
 		expect(rows[0]?.messageable).toBe(false);
+	});
+});
+
+describe("the background commands of a chat this computer holds", () => {
+	// A person's report (desktop beta.6): a chat on This computer had a command
+	// running in the background and the app showed nothing running. The server
+	// holds no transcript of such a chat, so its read finds none: the chat's own
+	// items say it, by the rule the server's read applies to its timelines.
+	const card = (id: string, exitCode?: number) =>
+		({
+			kind: "dynamicToolCall",
+			id: `call-${id}`,
+			background: {
+				id,
+				label: "sleep 15; echo built",
+				startedAt: 1_000,
+				...(exitCode === undefined ? {} : { exitCode, endedAt: 2_000 }),
+			},
+		}) as unknown as SessionItem;
+
+	it("reads a command the chat's items record as running", () => {
+		const runs = backgroundRunsOfHeldChat({
+			chatId: "c",
+			items: [card("11111111-1111-4111-8111-111111111111")],
+			server: {},
+			now: 5_000,
+		});
+		expect(runs.map((run) => [run.command, run.status])).toEqual([
+			["sleep 15; echo built", "running"],
+		]);
+	});
+
+	it("reads none once the items record its exit, and keeps what the server read for the chat's helpers", () => {
+		const runs = backgroundRunsOfHeldChat({
+			chatId: "c",
+			items: [card("11111111-1111-4111-8111-111111111111", 0)],
+			server: {
+				helper: [
+					{ id: "h", label: "pnpm dev", startedAt: 1, status: "running" },
+				],
+			},
+			now: 5_000,
+		});
+		expect(runs.map((run) => run.id)).toEqual(["h"]);
 	});
 });
 

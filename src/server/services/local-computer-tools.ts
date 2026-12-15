@@ -2,7 +2,10 @@ import { type ToolSet, tool } from "ai";
 import { z } from "zod";
 import {
 	COMPUTER_LIMITS,
+	COMPUTER_USE_REASON_LIMIT,
+	COMPUTER_USE_REQUESTED_NOTE,
 	type LocalComputerPort,
+	REQUEST_COMPUTER_USE_TOOL,
 } from "#/domain/local-computer";
 
 /**
@@ -189,6 +192,35 @@ export function localComputerTools(input: {
 				"Replace the text of an editable element (a number from computer_get_app_state). Not for password fields.",
 			inputSchema: computerSetValueInput,
 			execute: action("computer_set_value"),
+		}),
+	};
+}
+
+/**
+ * The one tool of a chat on a Mac whose computer use switch is off: it shows a
+ * Turn on computer use button and returns at once. The agent has no way to turn
+ * the switch on itself; only the person's click does, and the next turn has the
+ * computer_* tools.
+ */
+export function computerUseRequestTools(): ToolSet {
+	return {
+		[REQUEST_COMPUTER_USE_TOOL]: tool({
+			description:
+				"Ask the person to turn on ytimesy computer use (currently off) so you can look at and drive their other Mac apps. Shows a Turn on computer use button in the chat and returns at once; then end your turn.",
+			inputSchema: z.object({
+				reason: z
+					.string()
+					.min(1)
+					.max(COMPUTER_USE_REASON_LIMIT)
+					.describe(
+						"One short line the person sees: what you need the desktop for.",
+					),
+			}),
+			execute: async ({ reason }) => ({
+				requested: true,
+				reason: reason.trim(),
+				note: COMPUTER_USE_REQUESTED_NOTE,
+			}),
 		}),
 	};
 }

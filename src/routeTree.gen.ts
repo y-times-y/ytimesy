@@ -18,6 +18,7 @@ import { Route as TrainingRouteImport } from './routes/training'
 import { Route as ApiAccountRouteImport } from './routes/api/account'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiProjectsRouteImport } from './routes/api/projects'
+import { Route as ApiQuietFailuresRouteImport } from './routes/api/quiet-failures'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWorkspacesRouteImport } from './routes/api/workspaces'
 import { Route as AuthPathRouteImport } from './routes/auth/$path'
@@ -103,6 +104,11 @@ const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
 const ApiProjectsRoute = ApiProjectsRouteImport.update({
   id: '/api/projects',
   path: '/api/projects',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiQuietFailuresRoute = ApiQuietFailuresRouteImport.update({
+  id: '/api/quiet-failures',
+  path: '/api/quiet-failures',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiVersionRoute = ApiVersionRouteImport.update({
@@ -328,6 +334,7 @@ export interface FileRoutesByFullPath {
   '/api/account': typeof ApiAccountRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/projects': typeof ApiProjectsRouteWithChildren
+  '/api/quiet-failures': typeof ApiQuietFailuresRoute
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/$path': typeof AuthPathRoute
@@ -380,6 +387,7 @@ export interface FileRoutesByTo {
   '/api/account': typeof ApiAccountRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/projects': typeof ApiProjectsRouteWithChildren
+  '/api/quiet-failures': typeof ApiQuietFailuresRoute
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/$path': typeof AuthPathRoute
@@ -433,6 +441,7 @@ export interface FileRoutesById {
   '/api/account': typeof ApiAccountRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/projects': typeof ApiProjectsRouteWithChildren
+  '/api/quiet-failures': typeof ApiQuietFailuresRoute
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/$path': typeof AuthPathRoute
@@ -487,6 +496,7 @@ export interface FileRouteTypes {
     | '/api/account'
     | '/api/client-error'
     | '/api/projects'
+    | '/api/quiet-failures'
     | '/api/version'
     | '/api/workspaces'
     | '/auth/$path'
@@ -539,6 +549,7 @@ export interface FileRouteTypes {
     | '/api/account'
     | '/api/client-error'
     | '/api/projects'
+    | '/api/quiet-failures'
     | '/api/version'
     | '/api/workspaces'
     | '/auth/$path'
@@ -591,6 +602,7 @@ export interface FileRouteTypes {
     | '/api/account'
     | '/api/client-error'
     | '/api/projects'
+    | '/api/quiet-failures'
     | '/api/version'
     | '/api/workspaces'
     | '/auth/$path'
@@ -644,6 +656,7 @@ export interface RootRouteChildren {
   ApiAccountRoute: typeof ApiAccountRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiProjectsRoute: typeof ApiProjectsRouteWithChildren
+  ApiQuietFailuresRoute: typeof ApiQuietFailuresRoute
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWorkspacesRoute: typeof ApiWorkspacesRouteWithChildren
   AuthPathRoute: typeof AuthPathRoute
@@ -747,6 +760,13 @@ declare module '@tanstack/react-router' {
       path: '/api/projects'
       fullPath: '/api/projects'
       preLoaderRoute: typeof ApiProjectsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/quiet-failures': {
+      id: '/api/quiet-failures'
+      path: '/api/quiet-failures'
+      fullPath: '/api/quiet-failures'
+      preLoaderRoute: typeof ApiQuietFailuresRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/version': {
@@ -1076,6 +1096,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAccountRoute: ApiAccountRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiProjectsRoute: ApiProjectsRouteWithChildren,
+  ApiQuietFailuresRoute: ApiQuietFailuresRoute,
   ApiVersionRoute: ApiVersionRoute,
   ApiWorkspacesRoute: ApiWorkspacesRouteWithChildren,
   AuthPathRoute: AuthPathRoute,

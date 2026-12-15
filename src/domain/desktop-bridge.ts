@@ -1,3 +1,4 @@
+import type { SuperAgentAnswer, SuperAgentChange } from "./super-agents";
 /**
  * What the ytimesy desktop app (packages/desktop) adds to the web app:
  * `window.ytimesyDesktop`, exposed by its preload script on the app's own
@@ -196,6 +197,12 @@ export interface DesktopBridge {
 	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
 	/** Starts GitHub or Google sign-in in the user's browser (the welcome screen); absent in older apps. */
 	signIn?(provider: DesktopSignInProvider): Promise<void>;
+	/** A clicked link that did not reach the browser (refused or not openable); returns the unsubscribe. Absent in older apps. */
+	onLinkFailed?(
+		listener: (failure: { url: string; reason: "failed" | "blocked" }) => void,
+	): () => void;
+	/** Hands a link to the browser again (the toast's Open); true when it was handed over. Absent in older apps. */
+	openLink?(url: string): Promise<boolean>;
 	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */
 	focusWindow?(): void;
 	/** macOS: the empty top bar moves the window (no CSS drag region); absent elsewhere and in older apps. */
@@ -398,6 +405,12 @@ export interface LocalChatsReadBridge {
 		readonly on: boolean;
 	}): Promise<boolean>;
 	/**
+	 * Adds, renames, re-roles, moves or removes one of a project's Super agents
+	 * (src/domain/super-agents.ts); the answer is the project's list after it.
+	 * Absent in an older app.
+	 */
+	superAgent?(change: SuperAgentChange): Promise<SuperAgentAnswer>;
+	/**
 	 * Text search over the messages of the chats this computer holds (the
 	 * sidebar's search field). The query and the hits stay on this computer;
 	 * `indexing` is true while some chats are not in the index yet. Absent in an
@@ -448,6 +461,8 @@ export type BrowserPanelEvent =
 			readonly agentActive: boolean;
 			/** The user took the page over: the agent's calls fail until they hand it back. */
 			readonly userControl: boolean;
+			/** The running turn's agent opened a page (absent in older apps). */
+			readonly agentNavigated?: boolean;
 	  };
 
 /**
@@ -504,6 +519,12 @@ export interface ComputerUseBridge {
 	/** The local audit list, newest first: app, tool and time, never what was seen or typed. */
 	audit(): Promise<readonly ComputerAuditEntry[]>;
 	clearAudit(): Promise<void>;
+	/** Apps the person chose "Always allow" for (ordinary apps only), newest last. Absent in older apps. */
+	alwaysAllowed?(): Promise<readonly { name: string; bundleId: string }[]>;
+	/** Takes an app (its bundle id) off that list; answers the list now. Absent in older apps. */
+	removeAlwaysAllowed?(
+		app: string,
+	): Promise<readonly { name: string; bundleId: string }[]>;
 	/** The person takes the computer back from the agent. */
 	stop(chatId: string): void;
 	/** The person hands it back. */
@@ -825,6 +846,31 @@ export interface LocalChatsBridge {
 		readonly oldId: string;
 		readonly newId: string;
 	}): Promise<{ answer: "pushed" | "outdated" | "failed"; detail: string }>;
+	/**
+	 * A push card of a chat on this computer (the chat's content stays here,
+	 * so the app keeps the request: local-push-requests.ts). `status` reads
+	 * it; `push` pushes that exact commit with the user's git after a native
+	 * question; `always` does the same and turns the folder's default-branch
+	 * guard off, so the project's agents push there without asking again;
+	 * `cancel` is Deny. Absent in older apps.
+	 */
+	pushRequest?(input: {
+		readonly folder: string;
+		readonly chatId: string;
+		readonly requestId: string;
+		readonly action: "status" | "push" | "always" | "cancel";
+	}): Promise<
+		| { readonly answer: "pending" }
+		| {
+				readonly answer:
+					| "pushed"
+					| "failed"
+					| "cancelled"
+					| "outdated"
+					| "expired";
+				readonly detail: string;
+		  }
+	>;
 	/**
 	 * Shows a local chat's worktree in the file manager. The app works the
 	 * path out itself from a picked folder and the chat id; absent in older

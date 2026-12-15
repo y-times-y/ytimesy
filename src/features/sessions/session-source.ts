@@ -59,6 +59,20 @@ function localSource() {
  * then). Not in the desktop app, which reads its own copy.
  */
 const onComputer = new Set<string>();
+/** Told when the page first learns that a chat lives on a computer (its helpers are read there then). */
+const computerChatListeners = new Set<(chatId: string) => void>();
+function markOnComputer(chatId: string) {
+	if (onComputer.has(chatId)) return;
+	onComputer.add(chatId);
+	for (const listener of computerChatListeners) listener(chatId);
+}
+/** Calls `listener` with each chat the page learns lives on a computer; returns the unsubscribe. */
+export function onComputerChat(listener: (chatId: string) => void) {
+	computerChatListeners.add(listener);
+	return () => {
+		computerChatListeners.delete(listener);
+	};
+}
 /** A local-only chat's computer, by chat id (learned from the computer's own list). */
 const computerOfChat = new Map<string, string>();
 let webSource: Promise<
@@ -82,6 +96,15 @@ function liveSource() {
  */
 export function liveChatBusy(chatId: string | null | undefined) {
 	return Boolean(chatId && onComputer.has(chatId) && webLoaded?.busy(chatId));
+}
+/**
+ * A chat's helpers read live from the computer that holds it (a browser, for
+ * a chat the server said lives on a computer). Null for any other chat, or
+ * when the computer cannot say: the server's read then goes on.
+ */
+export async function readComputerHelpers(chatId: string | null | undefined) {
+	if (!chatId || !onComputer.has(chatId) || desktopBridge()?.chats) return null;
+	return (await liveSource()).helpers(chatId);
 }
 /**
  * True for the view of a chat the server rendered open that lives on a
@@ -135,7 +158,7 @@ function read<K extends ReadKind>(
 		)
 			return result;
 		const chat = marked.agentSessionId;
-		onComputer.add(chat);
+		markOnComputer(chat);
 		return live().then((web) => {
 			web.note(chat, marked);
 			return web[kind](data);
@@ -353,7 +376,7 @@ export async function removeQueuedOnThisComputer(
  */
 export async function noteComputerChat(chatId: string, deviceId: string) {
 	if (desktopBridge()?.chats) return;
-	onComputer.add(chatId);
+	markOnComputer(chatId);
 	const known = computerOfChat.get(chatId) === deviceId;
 	computerOfChat.set(chatId, deviceId);
 	// A place read before the page knew this (a reload opens the chat before the
@@ -392,7 +415,7 @@ export async function startChatOnLiveComputer(input: {
 	folderId: string;
 }) {
 	const chatId = await (await liveSource()).startChat(input);
-	onComputer.add(chatId);
+	markOnComputer(chatId);
 	computerOfChat.set(chatId, input.deviceId);
 	return chatId;
 }

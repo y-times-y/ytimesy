@@ -64,6 +64,21 @@ export type LocalTurnHooks = {
 		readonly outgoing: OutgoingStore;
 		/** A chat's state, for the queue: whether a turn runs in it. */
 		readonly chatState: (chatId: string) => string | null;
+		/**
+		 * The background commands the chat's timeline records as running, its
+		 * folder and its model route (local-background-wake.ts); null when none.
+		 * Absent in an older app: no command of a chat here wakes it.
+		 */
+		readonly openBackground?: (chatId: string) => {
+			readonly ids: readonly string[];
+			readonly folder: string;
+			readonly modelId: string;
+		} | null;
+		/** Records exits on the chat's command cards (they no longer show as running). */
+		readonly closeBackground?: (
+			chatId: string,
+			exits: readonly import("#/domain/background-command").BackgroundCommandExit[],
+		) => void;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 		/**
@@ -85,6 +100,33 @@ export type LocalTurnHooks = {
 				chatId: string,
 				placement?: { readonly projectId: string; readonly folder: string },
 			) => import("./local-only-ports").LocalOnlyChatFacts;
+			/**
+			 * A Super agent's request to another of its project's Super agents
+			 * (src/domain/agent-exchange.ts), sent into that chat with `submit`
+			 * (the app's own queue). Absent in an older app.
+			 */
+			/**
+			 * Hands over the app's own queue (the same `submit` as agentMessenger's):
+			 * a local Super agent starts, messages and retries its project's threads
+			 * through it. Absent in an older app.
+			 */
+			readonly ySquaredSender?: (
+				submit: (request: {
+					chatId: string;
+					text: string;
+					modelId: string;
+					newChat?: { projectId: string; folder: string };
+				}) => Promise<string>,
+			) => void;
+			readonly agentMessenger?: (
+				submit: (request: {
+					chatId: string;
+					text: string;
+					modelId: string;
+					/** The target's first message: opens its chat in this folder's project. */
+					newChat?: { projectId: string; folder: string };
+				}) => Promise<string>,
+			) => import("./local-only-ports").LocalAgentMessenger;
 		};
 	};
 };

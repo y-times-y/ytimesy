@@ -17,7 +17,7 @@
  * The interface is narrow on purpose: a SQLCipher swap changes this file and
  * `crypto.ts`, nothing that calls it.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
@@ -193,8 +193,35 @@ create table local_helper (
 create index local_helper_by_root on local_helper(root_id);
 `,
 	},
+	{
+		// Several named Super agents per project (src/domain/super-agents.ts).
+		// A project's primary is its Y² chat (localY2ChatId) and needs no row
+		// until the person names it; an added one has a row and its own chat id.
+		// The name and role are sealed (they are the person's words). removed:
+		// the agent is gone and its chat is never listed again.
+		version: 7,
+		sql: `
+create table local_super_agent (
+  id text primary key,
+  project_id text not null,
+  rank integer not null,
+  ask_first integer not null default 0,
+  removed integer not null default 0,
+  created_at integer not null,
+  body blob not null
+);
+create index local_super_agent_by_project on local_super_agent(project_id);
+`,
+	},
 ];
 
+import {
+	moveSuperAgent,
+	nextSuperAgentRank,
+	orderedSuperAgents,
+	SUPER_AGENTS_PER_PROJECT,
+	type SuperAgent,
+} from "../../../../../src/domain/super-agents.ts";
 import type { LocalHelperRecord } from "../../../../../src/server/jobs/local-helpers.ts";
 
 export type StoreHook = (point: string) => void;
@@ -318,6 +345,8 @@ export type LocalProject = {
 	/** The id of the project's Y² chat on this computer (the same every time; the chat exists after its first message). */
 	readonly y2ChatId: string;
 	readonly createdAt: number;
+	/** Its Super agents, the primary (y2ChatId) first; empty while its Y² is off. */
+	readonly superAgents: readonly SuperAgent[];
 };
 
 /** The id of a local project's Y² chat: a UUID made from the project id (a chat id is a UUID everywhere the page opens one). */
@@ -447,9 +476,20 @@ export class ChatStore {
 		}
 		fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
 		let info: OpenInfo = {};
-		let db = ChatStore.connect(file);
-		if (!ChatStore.healthy(db)) {
-			db.close();
+		// A schema damaged past reading throws at connect: that is a failed check too.
+		let opened: DatabaseSync | null = null;
+		try {
+			opened = ChatStore.connect(file);
+			if (!ChatStore.healthy(opened)) {
+				opened.close();
+				opened = null;
+			}
+		} catch {
+			opened = null;
+		}
+		let db: DatabaseSync;
+		if (opened) db = opened;
+		else {
 			const aside = `${file}.damaged-${Date.now()}`;
 			for (const suffix of ["", "-wal", "-shm"])
 				if (fs.existsSync(file + suffix))
@@ -854,6 +894,49 @@ export class ChatStore {
 				input.state === "failed" ? "failed" : "idle",
 				input.chatId,
 			);
+		});
+	}
+
+	/**
+	 * Rewrites one saved item in place, by its id (a background command's card
+	 * when its exit is learnt between turns: local-background-wake.ts). False
+	 * when the chat holds no such item. Durable.
+	 */
+	replaceItem(chatId: string, item: SessionItem): boolean {
+		return this.write("item-replace", true, () => {
+			const found = this.prepare(
+				"select max(position) p from item where chat_id=? and item_id=?",
+			).get(chatId, String(item.id)) as { p: number | null };
+			if (found.p === null) return false;
+			const position = Number(found.p);
+			this.touchChat(chatId);
+			this.prepare("update chat set items_rev=items_rev+1 where id=?").run(
+				chatId,
+			);
+			const rev = Number(
+				(
+					this.prepare("select items_rev r from chat where id=?").get(
+						chatId,
+					) as { r: number }
+				).r,
+			);
+			const hash = this.sealer.hash(item);
+			this.prepare(
+				"insert or replace into item(chat_id, position, item_id, kind, starts_turn, rev, hash, view_hash, body) values(?,?,?,?,?,?,?,?,?)",
+			).run(
+				chatId,
+				position,
+				String(item.id),
+				String(item.kind),
+				startsTurn(item) ? 1 : 0,
+				rev,
+				hash,
+				this.sealer.hash(comparable(item)),
+				this.sealer.seal(JSON.stringify(item), `item|${chatId}|${position}`),
+			);
+			this.hashesOf(this.itemHashes, chatId, "item").set(position, hex(hash));
+			this.refs.get(chatId)?.set(position, item);
+			return true;
 		});
 	}
 
@@ -1641,16 +1724,15 @@ export class ChatStore {
 	}
 
 	/**
-	 * Hides (or brings back) an imported chat nobody has continued. Kept, not
-	 * deleted: the importer finds it already here, so it is never listed again
-	 * by a later import or sync. False for any other chat.
+	 * Archives (or brings back) a chat this computer holds: an import, a chat
+	 * that ran here, one with no meta. Kept, not deleted: it leaves the lists,
+	 * and the importer still finds it here, so a later import or sync never
+	 * lists it again. False for a chat moved to the cloud (the cloud's list
+	 * holds it) or one not here.
 	 */
-	hideImport(chatId: string, hidden: boolean): boolean {
-		const meta = this.metaOf(chatId);
-		if (!meta?.bulkImport || !meta.importedFrom) return false;
-		// A chat that was continued (a route, a project, a move) is a real chat now.
-		if (hidden && (meta.route || meta.projectId || meta.movedToCloud))
-			return false;
+	hideChat(chatId: string, hidden: boolean): boolean {
+		if (!this.chatInfo(chatId)) return false;
+		if (this.metaOf(chatId)?.movedToCloud) return false;
 		this.write("meta", false, () =>
 			this.mergeMeta(chatId, { hiddenAt: hidden ? this.now() : undefined }),
 		);
@@ -1667,6 +1749,7 @@ export class ChatStore {
 			y2: number;
 			body: Uint8Array;
 		}[];
+		const agents = this.superAgentRows();
 		return rows.map((row) => {
 			const body = JSON.parse(
 				this.sealer.open(row.body, `local-project|${row.id}`),
@@ -1678,15 +1761,187 @@ export class ChatStore {
 				y2: row.y2 === 1,
 				y2ChatId: localY2ChatId(row.id),
 				createdAt: row.created_at,
+				superAgents: row.y2 === 1 ? this.superAgentsOf(row.id, agents) : [],
 			};
 		});
+	}
+
+	/** Every Super agent row (named primaries, added ones), removed ones too. */
+	private superAgentRows() {
+		return (
+			this.prepare(
+				"select id, project_id, rank, ask_first, removed, body from local_super_agent order by rank, created_at, id",
+			).all() as {
+				id: string;
+				project_id: string;
+				rank: number;
+				ask_first: number;
+				removed: number;
+				body: Uint8Array;
+			}[]
+		).map((row) => {
+			const body = JSON.parse(
+				this.sealer.open(row.body, `local-super-agent|${row.id}`),
+			) as { name: string | null; role: string | null };
+			return {
+				agent: {
+					id: row.id,
+					projectId: row.project_id,
+					name: body.name,
+					role: body.role,
+					rank: row.rank,
+					askFirst: row.ask_first === 1,
+				} satisfies SuperAgent,
+				removed: row.removed === 1,
+			};
+		});
+	}
+
+	/** A project's live Super agents: the primary (named or not) first. */
+	private superAgentsOf(
+		projectId: string,
+		rows: ReturnType<ChatStore["superAgentRows"]>,
+	): SuperAgent[] {
+		const primaryId = localY2ChatId(projectId);
+		const own = rows.filter((row) => row.agent.projectId === projectId);
+		const primary = own.find((row) => row.agent.id === primaryId)?.agent ?? {
+			id: primaryId,
+			projectId,
+			name: null,
+			role: null,
+			rank: 0,
+			askFirst: false,
+		};
+		return orderedSuperAgents([
+			{ ...primary, rank: 0 },
+			...own
+				.filter((row) => !row.removed && row.agent.id !== primaryId)
+				.map((row) => row.agent),
+		]);
+	}
+
+	/** Chat ids of Super agents that were removed: never listed again. */
+	removedSuperAgentIds(): ReadonlySet<string> {
+		return new Set(
+			this.superAgentRows()
+				.filter((row) => row.removed)
+				.map((row) => row.agent.id),
+		);
+	}
+
+	private writeSuperAgent(agent: SuperAgent) {
+		const body = this.sealer.seal(
+			JSON.stringify({ name: agent.name, role: agent.role }),
+			`local-super-agent|${agent.id}`,
+		);
+		this.write("super-agent", false, () =>
+			this.prepare(
+				`insert into local_super_agent(id, project_id, rank, ask_first, removed, created_at, body) values(?,?,?,?,0,?,?)
+				 on conflict(id) do update set rank=excluded.rank, ask_first=excluded.ask_first, body=excluded.body`,
+			).run(
+				agent.id,
+				agent.projectId,
+				agent.rank,
+				agent.askFirst ? 1 : 0,
+				this.now(),
+				body,
+			),
+		);
+	}
+
+	private superAgent(id: string) {
+		for (const project of this.localProjects()) {
+			const agent = project.superAgents.find((entry) => entry.id === id);
+			if (agent) return agent;
+		}
+		return null;
+	}
+
+	/** A new Super agent of a project with its own chat; throws when the project has no Super agent or is full. */
+	addLocalSuperAgent(
+		projectId: string,
+		input: { readonly name: string; readonly role?: string },
+	): SuperAgent {
+		const project = this.localProjects().find(
+			(entry) => entry.id === projectId,
+		);
+		if (!project?.y2) throw new Error("This project has no Super agent.");
+		if (project.superAgents.length >= SUPER_AGENTS_PER_PROJECT)
+			throw new Error(
+				`A project has at most ${SUPER_AGENTS_PER_PROJECT} Super agents.`,
+			);
+		const agent: SuperAgent = {
+			id: randomUUID(),
+			projectId,
+			name: input.name,
+			role: input.role || null,
+			rank: nextSuperAgentRank(project.superAgents),
+			askFirst: false,
+		};
+		this.writeSuperAgent(agent);
+		return agent;
+	}
+
+	/** Renames a Super agent, changes its role (empty clears it) or its ask-first switch. False for an unknown id. */
+	updateLocalSuperAgent(
+		id: string,
+		patch: {
+			readonly name?: string;
+			readonly role?: string;
+			readonly askFirst?: boolean;
+		},
+	): boolean {
+		const agent = this.superAgent(id);
+		if (!agent) return false;
+		this.writeSuperAgent({
+			...agent,
+			...(patch.name !== undefined ? { name: patch.name || null } : {}),
+			...(patch.role !== undefined ? { role: patch.role || null } : {}),
+			...(patch.askFirst !== undefined ? { askFirst: patch.askFirst } : {}),
+		});
+		return true;
+	}
+
+	/** Moves an added Super agent up or down among the added ones. */
+	moveLocalSuperAgent(id: string, direction: "up" | "down"): boolean {
+		const agent = this.superAgent(id);
+		if (!agent) return false;
+		const project = this.localProjects().find(
+			(entry) => entry.id === agent.projectId,
+		);
+		const changes = moveSuperAgent(project?.superAgents ?? [], id, direction);
+		if (!changes.length) return false;
+		this.write("super-agent", false, () => {
+			for (const change of changes)
+				this.prepare("update local_super_agent set rank=? where id=?").run(
+					change.rank,
+					change.id,
+				);
+		});
+		return true;
+	}
+
+	/** Removes an added Super agent (never the primary): its chat is never listed again. */
+	removeLocalSuperAgent(id: string): boolean {
+		const agent = this.superAgent(id);
+		if (!agent || agent.rank <= 0) return false;
+		return this.write(
+			"super-agent",
+			false,
+			() =>
+				this.prepare(
+					"update local_super_agent set removed=1 where id=? and rank>0",
+				).run(id).changes > 0,
+		);
 	}
 
 	/** The project a chat is the computer Y² of (null for any other chat, and for a project whose Y² is off). */
 	localY2Project(chatId: string): LocalProject | null {
 		return (
 			this.localProjects().find(
-				(project) => project.y2 && project.y2ChatId === chatId,
+				(project) =>
+					project.y2 &&
+					project.superAgents.some((agent) => agent.id === chatId),
 			) ?? null
 		);
 	}
@@ -1722,6 +1977,7 @@ export class ChatStore {
 			y2,
 			y2ChatId: localY2ChatId(id),
 			createdAt,
+			superAgents: y2 ? this.superAgentsOf(id, this.superAgentRows()) : [],
 		};
 	}
 

@@ -249,7 +249,7 @@ describe("backgrounds, page events and icons", () => {
 });
 
 describe("the public lists", () => {
-	it("pins the slot types, capabilities and events (the mod API, version 1)", () => {
+	it("pins the slot types, capabilities and events (the mod API, version 2: version 1 plus parts)", () => {
 		expect([...MOD_SLOT_TYPES]).toEqual([
 			"panel.tab",
 			"sidebar.section",
@@ -259,6 +259,7 @@ describe("the public lists", () => {
 			"status.item",
 			"theme",
 			"background",
+			"part",
 		]);
 		expect([...MOD_CAPABILITIES]).toEqual([
 			"chat.read",
@@ -266,11 +267,59 @@ describe("the public lists", () => {
 			"chat.send",
 			"storage",
 			"net",
+			"threads.read",
+			"files.read",
 		]);
 		expect([...MOD_EVENTS]).toEqual([
 			"turn.started",
 			"turn.finished",
 			"message.sent",
 		]);
+	});
+
+	it("still loads a mod written for api 1", () => {
+		expect(modApiCompatible(1)).toBe(true);
+		expect(parseModManifest(valid).ok).toBe(true);
+	});
+});
+
+describe("theme scheme (mod API 2)", () => {
+	const theme = (api: number, slot: Record<string, unknown>) =>
+		parseModManifest({
+			...valid,
+			api,
+			capabilities: [],
+			slots: [
+				{ type: "theme", id: "look", title: "Look", entry: "t.css", ...slot },
+			],
+		});
+
+	it("speaks API 2 and still loads API 1 mods", () => {
+		expect(MOD_API_VERSION).toBe(2);
+		expect(modApiCompatible(1)).toBe(true);
+	});
+
+	it("a theme may say it is light or dark", () => {
+		const parsed = theme(2, { scheme: "light" });
+		expect(
+			parsed.ok && parsed.manifest.kind === "mod" && parsed.manifest.slots[0],
+		).toMatchObject({
+			type: "theme",
+			scheme: "light",
+		});
+		const plain = theme(2, {});
+		expect(
+			plain.ok && plain.manifest.kind === "mod" && plain.manifest.slots[0],
+		).not.toHaveProperty("scheme");
+	});
+
+	it("refuses an unknown scheme, and a scheme in an API 1 mod", () => {
+		const wrong = theme(2, { scheme: "sepia" });
+		expect(wrong.ok).toBe(false);
+		if (!wrong.ok)
+			expect(wrong.problems.join()).toMatch(/scheme must be "light" or "dark"/);
+		const old = theme(1, { scheme: "light" });
+		expect(old.ok).toBe(false);
+		if (!old.ok) expect(old.problems.join()).toMatch(/"api": 2/);
 	});
 });

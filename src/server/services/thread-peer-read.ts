@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
+import {
+	AGENT_SENDS_PER_HOUR,
+	agentRequestText,
+} from "#/domain/agent-exchange";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import { threadOutcomeLines } from "#/domain/thread-outcome";
 import {
-	peerMessageText,
 	THREAD_PEER_MESSAGE_LIMIT,
 	type ThreadPeerMode,
 } from "#/domain/thread-peer";
@@ -124,6 +127,14 @@ type SendDeps = {
 	readonly local: typeof localChatIds;
 	readonly send: typeof ySquaredToolDefaultDeps.send;
 	readonly byNumber: Deps["byNumber"];
+	/** The hourly cap per agent (src/domain/agent-exchange.ts). */
+	readonly sendsLastHour: (userId: string, senderId: string) => Promise<number>;
+	readonly recordSend: (
+		userId: string,
+		senderId: string,
+		exchangeId: string,
+		hop: number,
+	) => Promise<void>;
 };
 
 /**
@@ -140,6 +151,8 @@ export async function sendPeerMessage(
 		readonly id: string;
 		readonly text: string;
 		readonly mode: ThreadPeerMode;
+		readonly exchangeId: string;
+		readonly hop: number;
 		readonly turnId: string;
 		readonly machines: WorkspaceMachines;
 	},
@@ -154,6 +167,23 @@ export async function sendPeerMessage(
 		local: (...args: Parameters<typeof localChatIds>) => localChatIds(...args),
 		send: (...args: Parameters<typeof ySquaredToolDefaultDeps.send>) =>
 			ySquaredToolDefaultDeps.send(...args),
+		sendsLastHour: async (userId: string, senderId: string) =>
+			(await import("../adapters/agent-exchange-sends")).agentSendsLastHour(
+				userId,
+				senderId,
+			),
+		recordSend: async (
+			userId: string,
+			senderId: string,
+			exchangeId: string,
+			hop: number,
+		) =>
+			(await import("../adapters/agent-exchange-sends")).recordAgentSend(
+				userId,
+				senderId,
+				exchangeId,
+				hop,
+			),
 		...overrides,
 	};
 	const targetId = await resolveThreadId(
@@ -184,9 +214,17 @@ export async function sendPeerMessage(
 		.local(input.userId, [targetId, input.selfId])
 		.catch(() => new Set([input.selfId]));
 	if (local.has(input.selfId) && !local.has(targetId)) return LOCAL_PEER_SEND;
-	const text = peerMessageText(
-		{ title: self.title, id: self.id },
+	// A loop guard: a failed count reads as zero.
+	if (
+		(await deps.sendsLastHour(input.userId, input.selfId).catch(() => 0)) >=
+		AGENT_SENDS_PER_HOUR
+	)
+		return `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other threads an hour. Tell the person instead.`;
+	// A request: the receiving turn's final reply comes back to this thread.
+	const text = agentRequestText(
+		{ kind: "thread", title: self.title, id: self.id },
 		input.text.slice(0, THREAD_PEER_MESSAGE_LIMIT),
+		{ exchangeId: input.exchangeId, hop: input.hop },
 	);
 	const running = target.turnStatus === "running";
 	const sent = await deps.send(
@@ -210,11 +248,15 @@ export async function sendPeerMessage(
 		},
 	);
 	if (sent.failed) return `Not sent: ${sent.failed}`;
+	await deps
+		.recordSend(input.userId, input.selfId, input.exchangeId, input.hop)
+		.catch(() => undefined);
+	const back = " Its reply comes back into this chat by itself and wakes you.";
 	if (running)
 		return input.mode === "steer"
-			? `Sent to "${target.title}": it takes the message at its next step.`
-			: `Queued for "${target.title}": it goes in when its current turn ends.`;
+			? `Sent to "${target.title}": it takes the message at its next step.${back}`
+			: `Queued for "${target.title}": it goes in when its current turn ends.${back}`;
 	return sent.turnStatus === "running"
-		? `Sent to "${target.title}": its turn started.`
-		: `Queued for "${target.title}" behind the budget/concurrency limit; it starts by itself when there is room.`;
+		? `Sent to "${target.title}": its turn started.${back}`
+		: `Queued for "${target.title}" behind the budget/concurrency limit; it starts by itself when there is room.${back}`;
 }

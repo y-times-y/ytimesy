@@ -193,3 +193,37 @@ describe("the mod frame", () => {
 		);
 	});
 });
+
+describe("theme schemes", () => {
+	it("each placed theme carries its scheme", async () => {
+		const { loadMod: load, placeModSlots: place } = await import(
+			"./mod-registry"
+		);
+		const mod = load({
+			folder: "calm",
+			files: {
+				"mod.json": JSON.stringify({
+					id: "calm",
+					name: "Calm",
+					version: "1.0.0",
+					api: 2,
+					slots: [
+						{
+							type: "theme",
+							id: "look",
+							title: "Calm",
+							entry: "t.css",
+							scheme: "light",
+						},
+					],
+				}),
+				"t.css": ":root{--app-canvas:#fff}",
+			},
+		});
+		expect(mod).not.toBeNull();
+		const slots = place(mod ? [mod] : [], { safeMode: false, off: new Set() });
+		expect(slots.themes).toEqual([
+			{ key: "calm:look", css: ":root{--app-canvas:#fff}", scheme: "light" },
+		]);
+	});
+});

@@ -65,6 +65,10 @@ If the script cannot do what you need, say what is missing; do not work around i
 
 ## End-to-end check after a deploy
 
+The deploy workflows now run the full after-deploy check by themselves and roll
+back on a confirmed failure (docs/after-deploy-check.md). `e2e-live.ts` below is
+the one-message version for a hand check.
+
 `node --import tsx scripts/e2e-live.ts` signs in as the test account, restores its
 project (`seed`), opens a new chat with the Meta+Shift+O shortcut, sends a message and
 requires the model's reply (exit 0 only on a reply). Run it after every production

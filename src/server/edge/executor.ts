@@ -4,6 +4,7 @@ import "./edge-diagnostics";
 import { DurableObject } from "cloudflare:workers";
 import { Effect } from "effect";
 import { z } from "zod";
+import { replyToDeliver } from "../../domain/agent-exchange";
 import {
 	BACKGROUND_EXIT_PATH,
 	BACKGROUND_EXIT_TOKEN_HEADER,
@@ -48,6 +49,7 @@ import {
 import { claimConversationStep } from "../../domain/conversation-step-receipts";
 import { turnControlSchema } from "../../domain/conversation-turn-control";
 import { verifyDeliveryRequest } from "../../domain/delivery-auth";
+import { isDeviceHubPath } from "../../domain/device-hub-protocol";
 import { environmentWorkflowRequest } from "../../domain/environment-workflow";
 import { WorkspaceId } from "../../domain/ids";
 import { LIVE_SOCKET_PONG } from "../../domain/live-progress-socket";
@@ -112,6 +114,7 @@ import {
 	probeCodexEgress,
 	withCodexSubscriptionEgress,
 } from "../adapters/codex-subscription-transport";
+import { markConversationDelivery } from "../adapters/conversation-delivery";
 import {
 	wakeConversationProgress,
 	withConversationProgressWake,
@@ -140,7 +143,6 @@ import { registerMemoryRepos } from "../adapters/memory-repos";
 import { withConversationPublisher } from "../adapters/realtime-delivery";
 import { withTurnHistoryMirror } from "../adapters/turn-history-mirror";
 import { turnStartRequest } from "../adapters/turn-start";
-import { markConversationDelivery } from "../adapters/conversation-delivery";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
 import {
 	executeModelStep,
@@ -188,12 +190,11 @@ import {
 import { SqliteClaudeFeed } from "./claude-feed-storage";
 import { SqliteClaudeVmQuiet } from "./claude-vm-quiet-storage";
 import { SqliteConversationSteps } from "./conversation-step-storage";
+import { routeDeviceHubWorker } from "./device-hub/device-hub-worker";
 import { durableObjectLocation } from "./durable-object-location";
 import type { EdgeExecutorEnvironment } from "./environment";
 import { failureDetail } from "./failure-detail";
 import { isGitEdgePath, routeGitEdge } from "./git-routes";
-import { isDeviceHubPath } from "../../domain/device-hub-protocol";
-import { routeDeviceHubWorker } from "./device-hub/device-hub-worker";
 import { executorIngressRoute } from "./ingress-route";
 import { withEdgeModelEndpoints } from "./model-endpoint";
 import {
@@ -224,8 +225,8 @@ import { meteredUserId, UsageMeter } from "./usage-meter";
 import { routeWorkspaceHostWorker } from "./workspace-host-worker";
 
 export { BackgroundJobRunner } from "./background-jobs";
-export { ProjectEnvironment } from "./project-environment";
 export { DeviceHub } from "./device-hub/device-hub-worker";
+export { ProjectEnvironment } from "./project-environment";
 export { UserHub } from "./user-hub";
 
 import { SqliteCrewScope } from "./crew-scope-store";
@@ -306,7 +307,7 @@ async function resolveModelConversation(step: WorkflowStep) {
 		     case when s.chat_role='y2' then s.id::text else (select y.id::text from agent_session y
 		     where y.user_id=s.user_id and y.project_id=s.project_id
 		       and y.chat_role='y2' and y.archived_at is null
-		       and y.execution_place='cloud' limit 1) end end as "ySquaredId"
+		       and y.execution_place='cloud' and y.super_agent_rank=0 limit 1) end end as "ySquaredId"
 		 from api_turn t join agent_session s on s.id=t.session_id and s.user_id=t.user_id
 		 left join project p on p.id=s.project_id and p.user_id=s.user_id
 		 where t.id=$1 and t.lease_id=$2 and t.executor='durable-object'`,
@@ -754,6 +755,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		/** The turn's items when it ran elsewhere (a box); else this object's copy. */
 		fromBox?: readonly SessionItem[],
 	) {
+		if (turnStatus !== "running") this.replyToAsker(scope, fromBox);
 		try {
 			const crew = this.crewScope();
 			const projectId = crewProjectFor(crew, scope.sessionId);
@@ -816,6 +818,41 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				cause: stepFailureCause(error),
 			});
 		}
+	}
+	/**
+	 * A settled turn that another agent's request started (a Super agent's or a
+	 * thread's): its final reply goes back into the asker's chat and wakes it
+	 * (src/domain/agent-exchange.ts). Any chat, Super agents included; nothing
+	 * for a turn the person or a reply started. Fire and forget.
+	 */
+	private replyToAsker(
+		scope: { userId: string; sessionId: string },
+		fromBox?: readonly SessionItem[],
+	) {
+		let items: readonly SessionItem[] = fromBox ?? [];
+		if (!fromBox)
+			try {
+				items = this.history.chatCopy()?.items ?? [];
+			} catch {}
+		if (!replyToDeliver(items)) return;
+		this.background(
+			inEdgeScope(this.env, async () => {
+				const [{ deliverAgentReply }, { agentMessageDeps }, machines] =
+					await Promise.all([
+						import("../services/agent-messages"),
+						import("../services/y-squared-tools"),
+						import("./agent-reply-machines").then((m) => m.replyMachines()),
+					]);
+				await deliverAgentReply(
+					{ userId: scope.userId, fromId: scope.sessionId, items },
+					await agentMessageDeps(machines),
+				);
+			}).catch((error: unknown) =>
+				console.warn("An agent's answer was not sent back.", {
+					cause: stepFailureCause(error),
+				}),
+			),
+		);
 	}
 	private activeTurn() {
 		return this.ctx.storage.sql
@@ -1142,7 +1179,9 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 					createFreestyleWorkspaceMachines(
 						Effect.runSync(readFreestyleApiKey()),
 					),
-					{ withDatabase: (query) => withDatabaseScope(connection, query) },
+					{
+						withDatabase: (query) => withDatabaseScope(connection, query, null),
+					},
 				),
 				otherTurnOnMachine: (target) =>
 					withDatabaseScope(
@@ -2477,8 +2516,12 @@ const edgeExecutorWorker = {
 				// Error tracking and an owner email (at most hourly per job); a
 				// single runtime blip (a deploy swapping versions) is not emailed.
 				failures.push(
-					withDatabaseScope(env.HYPERDRIVE.connectionString, () =>
-						alertCronFailure(job, result.reason),
+					// null: Hyperdrive does not speak TLS (the blip record and the
+					// alert claim failed with "does not support SSL connections").
+					withDatabaseScope(
+						env.HYPERDRIVE.connectionString,
+						() => alertCronFailure(job, result.reason),
+						null,
 					).catch(() => undefined),
 				);
 			}

@@ -16,6 +16,8 @@ import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { OpenFile } from "#/domain/edited-file-panel";
+import { modelMismatch } from "#/domain/quiet-failure";
+import { noteModelLook } from "#/features/app/quiet-model-look";
 import { modRuntime, useModSlots } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
 
@@ -98,7 +100,10 @@ import {
 } from "#/domain/keyboard-shortcuts";
 import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
-import { computerAttachmentRefusal } from "#/domain/live-computer-send";
+import {
+	computerAttachmentRefusal,
+	folderProjectSendRefusal,
+} from "#/domain/live-computer-send";
 import {
 	choiceForChat,
 	cloudChoiceBlock,
@@ -133,6 +138,12 @@ import {
 	nextPastedTextNumber,
 } from "#/domain/pasted-text";
 import { type Project, projectRepositoryName } from "#/domain/projects";
+import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
+
+/** Why a card is not answered on this computer: the app holds no request for it. */
+const PUSH_NOT_HELD_HERE = "This card is not held on this computer.";
+const LOCAL_PUSH_UNAVAILABLE_TEXT = "This push card is no longer available.";
+
 import { secretsAnsweredText } from "#/domain/secret-request";
 import {
 	blockedSendAttempt,
@@ -143,6 +154,7 @@ import {
 	continuedChatAwaitsMessage,
 	isQueuedUserMessage,
 	lastUserMessageText,
+	type PushApprovalItem,
 	type SessionItem,
 	type SessionTurnStatus,
 	sessionUsesFollowUpLayout,
@@ -214,6 +226,7 @@ import type { OpenChatSide } from "#/server/services/open-chat-side";
 import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { SetupChecklist } from "../onboarding/setup-checklist";
+import { saveDefaultBranchPushFn } from "../workspace/default-branch-push.fn";
 import { listProjectCommandsFn } from "../workspace/explorer.fn";
 import { saveProjectSecretFn } from "../workspace/project-secrets.fn";
 import {
@@ -333,6 +346,7 @@ export function SessionLauncher({
 	childTasks = [],
 	projects,
 	selectedProject,
+	projectComputer,
 	onSelectProject,
 	listedTitle,
 	opening = false,
@@ -490,6 +504,12 @@ export function SessionLauncher({
 	childTasks?: readonly AgentTaskActivity[];
 	projects: Project[];
 	selectedProject?: Project;
+	/**
+	 * In a browser, the selected project is one of the person's computers': that
+	 * computer, and the project's folder by the opaque id its list gave. A new
+	 * chat there starts on that computer, in that folder.
+	 */
+	projectComputer?: { readonly deviceId: string; readonly folder: string };
 	onSelectProject: (id: string) => void;
 	listedTitle?: string;
 	/** An opened chat whose read has not landed: it holds the chat layout, not the new-chat one. */
@@ -606,8 +626,11 @@ export function SessionLauncher({
 	// set to in this page, else the one its view names.
 	const [modelId, setModelId] = useState(
 		() =>
-			chatModelChoice(session.agentSessionId, harnessId) ||
-			session.listedModelId,
+			chatModelChoice(
+				session.agentSessionId,
+				harnessId,
+				session.listedModelAt,
+			) || session.listedModelId,
 	);
 	/** A new chat's choice before it has an id (its draft). */
 	const draftChoice = useRef<{
@@ -734,11 +757,17 @@ export function SessionLauncher({
 			: ySquaredKind === "computer"
 				? chatDeviceId
 				: newChat
-					? (placePick ?? here?.deviceId ?? null)
+					? (placePick ?? here?.deviceId ?? projectComputer?.deviceId ?? null)
 					: (chatDeviceId ?? (ranLocally ? (here?.deviceId ?? null) : null));
+	// A computer's Super agent is listed there before its first message: it is
+	// that computer's chat, not a new one (remote starts gate new chats only).
 	const target = localChatsOff
 		? undefined
-		: choiceForChat(computers, targetId, newChat);
+		: choiceForChat(
+				computers,
+				targetId,
+				newChat && ySquaredKind !== "computer",
+			);
 	const chatModelPlaces = composerModelPlaces({
 		localReady: Boolean(target),
 		listedModelId: session.listedModelId || null,
@@ -776,12 +805,15 @@ export function SessionLauncher({
 	const folderProject = selectedProject?.localFolderId ? selectedProject : null;
 	const projectFolder =
 		folderProject && target
-			? folderForProject(
-					readFolderProjects(),
-					folderProject.id,
-					target.folders.map((folder) => folder.path),
-					folderProject.name,
-				)
+			? projectComputer?.deviceId === target.id &&
+				target.folders.some((folder) => folder.path === projectComputer.folder)
+				? projectComputer.folder
+				: folderForProject(
+						readFolderProjects(),
+						folderProject.id,
+						target.folders.map((folder) => folder.path),
+						folderProject.name,
+					)
 			: null;
 	const localFolder = localFolderChoice({
 		projectFolder,
@@ -1119,6 +1151,73 @@ export function SessionLauncher({
 		return settleLocalPush({ data: { sessionId, itemId, ...outcome } });
 	}
 	const cancelPushApproval = useServerFn(cancelPushApprovalFn);
+	const saveDefaultBranchPush = useServerFn(saveDefaultBranchPushFn);
+	/**
+	 * A push card of a chat only this computer holds: the app keeps the
+	 * request and pushes with the user's git. A new answer is told to the
+	 * agent as a message, so Deny and Approve both reach it.
+	 */
+	async function answerLocalOnlyPush(
+		itemId: string,
+		action: "status" | "push" | "always" | "cancel",
+	): Promise<PushCardState> {
+		const local = desktopBridge()?.local;
+		const folder =
+			localOnlyFolder ??
+			(placement.data?.place === "device" ? placement.data.folder : null);
+		const card = session.items.find(
+			(item): item is PushApprovalItem =>
+				item.id === itemId && item.kind === "pushApproval",
+		);
+		if (!local?.pushRequest || !folder || !card)
+			throw new Error(PUSH_NOT_HELD_HERE);
+		const state = await local.pushRequest({
+			folder,
+			chatId: session.agentSessionId ?? "",
+			requestId: card.requestId,
+			action,
+		});
+		if (action !== "status" && state.answer !== "pending")
+			sendText(pushResultNotice(card, state));
+		return state;
+	}
+	/**
+	 * A card the app on this computer holds (its request is kept here) is
+	 * answered here; any other (a cloud workspace's, or a chat the server
+	 * records) goes to the server as before.
+	 */
+	async function pushHere(
+		itemId: string,
+		action: "status" | "push" | "always" | "cancel",
+		server: () => Promise<PushCardState>,
+	): Promise<PushCardState> {
+		try {
+			return await answerLocalOnlyPush(itemId, action);
+		} catch (error) {
+			const held = error instanceof Error ? error.message : "";
+			if (
+				held.includes(PUSH_NOT_HELD_HERE) ||
+				held.includes(LOCAL_PUSH_UNAVAILABLE_TEXT)
+			)
+				return server();
+			throw error;
+		}
+	}
+	/** A server-backed chat on this computer: Approve and always allow also turns the project's and the folder's asking off. */
+	async function pushLocallyAlways(sessionId: string, itemId: string) {
+		const state = await pushLocally(sessionId, itemId);
+		if (state.answer !== "pushed") return state;
+		const folder =
+			placement.data?.place === "device" ? placement.data.folder : null;
+		await desktopBridge()
+			?.local?.setDefaultPushGuard?.(folder ?? "", false)
+			.catch(() => undefined);
+		if (selectedProject?.id)
+			await saveDefaultBranchPush({
+				data: { projectId: selectedProject.id, allowed: true },
+			}).catch(() => undefined);
+		return state;
+	}
 	const projectCommands = useQuery({
 		queryKey: ["project-commands", selectedProject?.id, session.agentSessionId],
 		// Only when the user starts a slash command; never wakes a paused VM.
@@ -1262,6 +1361,31 @@ export function SessionLauncher({
 	// No reload onto a new deploy mid-send or while this chat's turn streams.
 	useHoldNewBuildReload("send", busy);
 	useHoldNewBuildReload("turn", turnStatus === "running");
+	// Quiet failures (docs/quiet-failures.md): the composer's model against the
+	// one the chat holds; only whether they differ leaves the page, never an id.
+	useEffect(() => {
+		const chatId = session.agentSessionId;
+		if (!chatId || variant === "side") return;
+		noteModelLook({
+			chatId,
+			mismatched: modelMismatch({
+				shown: modelId,
+				held: ownModelId,
+				pickedInPage: chatModelChoice(chatId, harnessId),
+				busy: busy || turnStatus === "running" || opening,
+			}),
+		});
+		return () => noteModelLook(null);
+	}, [
+		session.agentSessionId,
+		variant,
+		modelId,
+		ownModelId,
+		harnessId,
+		busy,
+		turnStatus,
+		opening,
+	]);
 	/** The agents list: the lead, then this request's helpers; one is open in the chat view. */
 	const agents = agentPanelRows({
 		tasks: childTasks,
@@ -1550,6 +1674,9 @@ export function SessionLauncher({
 	// The desktop app opens a new chat on this computer when it has a model.
 	const defaultLocalModelId = defaultLocalModel({
 		desktop: desktopBridge() !== null,
+		computerSuperAgent: ySquaredKind === "computer",
+		computerProject:
+			Boolean(projectComputer) && target?.id === projectComputer?.deviceId,
 		// A new chat, or a chat that runs on this computer (a computer's Super
 		// agent included) with no model of this computer chosen yet: it opens on a ready model
 		// instead of asking the person to set one up.
@@ -1780,7 +1907,7 @@ export function SessionLauncher({
 		});
 		const draft = draftChoice.current;
 		const choice = chatId
-			? chatModelChoice(chatId, harnessId)
+			? chatModelChoice(chatId, harnessId, session.listedModelAt)
 			: draft?.harnessId === harnessId
 				? draft.modelId
 				: "";
@@ -1813,6 +1940,7 @@ export function SessionLauncher({
 		session.blockedListedModelIds,
 		session.connection,
 		session.listedModelId,
+		session.listedModelAt,
 		models,
 	]);
 
@@ -1908,8 +2036,14 @@ export function SessionLauncher({
 		if (projectNotice) return;
 		// A folder project has no cloud: a chat in it runs on this computer.
 		if (folderProject && !(parseLocalRouteId(modelId) && target)) {
+			// Say why its computer cannot take it (new chats from other devices
+			// off there, or off), not to choose a computer that cannot be chosen.
 			setAttachmentError(
-				"This project is a folder on this computer. Choose this computer to chat.",
+				folderProjectSendRefusal(
+					computers.find(
+						(choice) => choice.id === (projectComputer?.deviceId ?? targetId),
+					),
+				),
 			);
 			return;
 		}
@@ -2357,22 +2491,54 @@ export function SessionLauncher({
 									// Neither answer starts a turn, so a running turn does not block it.
 									disabled: false,
 									status: (itemId) =>
-										pushApprovalStatus({
-											data: { sessionId: session.agentSessionId ?? "", itemId },
-										}),
+										pushHere(itemId, "status", () =>
+											pushApprovalStatus({
+												data: {
+													sessionId: session.agentSessionId ?? "",
+													itemId,
+												},
+											}),
+										),
 									push: (itemId) =>
-										placement.data?.place === "device"
-											? pushLocally(session.agentSessionId ?? "", itemId)
-											: pushApprovedChange({
-													data: {
-														sessionId: session.agentSessionId ?? "",
-														itemId,
-													},
-												}),
+										pushHere(itemId, "push", () =>
+											placement.data?.place === "device"
+												? pushLocally(session.agentSessionId ?? "", itemId)
+												: pushApprovedChange({
+														data: {
+															sessionId: session.agentSessionId ?? "",
+															itemId,
+														},
+													}),
+										),
+									// Only the project's owner: the setting refuses anyone else.
+									...(selectedProject?.id || localOnlyFolder
+										? {
+												pushAlways: (itemId: string) =>
+													pushHere(itemId, "always", () =>
+														placement.data?.place === "device"
+															? pushLocallyAlways(
+																	session.agentSessionId ?? "",
+																	itemId,
+																)
+															: pushApprovedChange({
+																	data: {
+																		sessionId: session.agentSessionId ?? "",
+																		itemId,
+																		always: true,
+																	},
+																}),
+													),
+											}
+										: {}),
 									cancel: (itemId) =>
-										cancelPushApproval({
-											data: { sessionId: session.agentSessionId ?? "", itemId },
-										}),
+										pushHere(itemId, "cancel", () =>
+											cancelPushApproval({
+												data: {
+													sessionId: session.agentSessionId ?? "",
+													itemId,
+												},
+											}),
+										),
 								}
 							: undefined
 					}
@@ -2653,6 +2819,7 @@ export function SessionLauncher({
 					{/* biome-ignore lint/a11y/noStaticElementInteractions: a drop target for files; the paperclip does the same by keyboard. */}
 					<div
 						className="session-composer"
+						data-control="composer-box"
 						// Files dropped on the composer attach like the paperclip
 						// (helpers take text only).
 						onDragOver={(event) => {
@@ -2806,7 +2973,7 @@ export function SessionLauncher({
 								{attachmentError || sideUnavailable}
 							</p>
 						) : null}
-						<div className="session-toolbar">
+						<div className="session-toolbar" data-control="composer-toolbar">
 							<SessionControls
 								agentSessionId={session.agentSessionId}
 								contextIndicator={
@@ -2902,6 +3069,7 @@ export function SessionLauncher({
 									type="button"
 									className="session-send"
 									aria-label="Stop"
+									data-control="stop"
 									title={titleWithShortcut("Stop this run", stopShortcutHint)}
 									onClick={onStop}
 								>
@@ -2915,6 +3083,7 @@ export function SessionLauncher({
 									type="button"
 									className="session-send"
 									aria-label={`Send to ${selectedHelper.name}`}
+									data-control="send"
 									disabled={!draft.trim() || !selectedHelper.messageable}
 									title={
 										selectedHelper.messageable
@@ -2932,6 +3101,7 @@ export function SessionLauncher({
 									type="button"
 									className="session-send"
 									aria-label="Send"
+									data-control="send"
 									// Before hydration: ready once the composer has text (data-has-text, session-composer.css).
 									data-ready-with-text={
 										!hydrated && composerCanSend("text", false)

@@ -20,6 +20,34 @@ describe("workspace settings", () => {
 			"project",
 			"agents",
 			"plugins",
+			"mcp",
+			"usage",
+			"referral",
+			"archived",
+			"support",
+		]);
+	});
+
+	it("lists Mods only when customization is on for the person", () => {
+		const mods = (options: { customization?: boolean }) =>
+			settingsNavItems(options).filter((item) => item.id === "mods");
+		expect(mods({})).toEqual([]);
+		expect(mods({ customization: false })).toEqual([]);
+		expect(mods({ customization: true })).toEqual([
+			{ id: "mods", label: "Mods" },
+		]);
+		expect(
+			settingsNavItems({ customization: true }).map((item) => item.id),
+		).toEqual([
+			"account",
+			"privacy",
+			"memory",
+			"github",
+			"import",
+			"computer",
+			"project",
+			"agents",
+			"plugins",
 			"mods",
 			"mcp",
 			"usage",

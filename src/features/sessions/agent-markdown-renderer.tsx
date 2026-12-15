@@ -27,6 +27,7 @@ import {
 	withoutDanglingMarker,
 	withoutPullRequestBlock,
 } from "#/domain/markdown-text";
+import { codeLanguage } from "#/domain/mod-part-inputs";
 import { readableModelCitations } from "#/domain/model-citation";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { ThreadDirectory } from "#/domain/thread-label";
@@ -37,6 +38,8 @@ import {
 	workspaceFileReference,
 } from "#/domain/workspace-file-mention";
 import { ArtifactBlock } from "../artifacts/artifact-block";
+import { useCustomizationOn } from "../mods/customization-flag";
+import { ModPart } from "../mods/mod-parts";
 import { AgentChip, AgentMentionContext } from "./agent-chip";
 import {
 	EventLine,
@@ -64,6 +67,7 @@ import {
 	withEventLinesAsParagraphs,
 } from "./agent-references";
 import { codeHighlighter } from "./code-highlighter";
+import { withThemedColors } from "./code-theme-vars";
 import { FileMentionButton, mentionedFileChange } from "./file-mention";
 
 type SanitizeSchema = { protocols?: Record<string, string[]> };
@@ -280,6 +284,10 @@ export type MarkdownImage = {
 	readonly height?: string | number;
 };
 
+/** Code colours: the built-in ones, or through the theme tokens with customization on. */
+const PLAIN_CODE = { code: codeHighlighter };
+const THEMED_CODE = { code: withThemedColors(codeHighlighter) };
+
 export function AgentMarkdown({
 	text,
 	streaming = false,
@@ -300,6 +308,7 @@ export function AgentMarkdown({
 	const mentions = useContext(AgentMentionContext);
 	const agents = mentions?.agents;
 	const onOpenAgent = mentions?.onOpen;
+	const customization = useCustomizationOn();
 	const agentNames = useMemo(
 		() => new Set(agents?.map((agent) => agent.name) ?? []),
 		[agents],
@@ -438,15 +447,30 @@ export function AgentMarkdown({
 					return (agent && agentChip(agent)) || <code>{children}</code>;
 				}
 				const language = className?.replace(/^language-/, "") ?? "text";
-				const block = (
+				const builtin = (
 					<CodeBlock code={text} lineNumbers={false} language={language}>
 						<CodeBlockCopyButton aria-label="Copy code" title="Copy code" />
 					</CodeBlock>
 				);
+				// A mod may draw this language's blocks (mod-parts.ts).
+				const fence = codeLanguage(className);
+				const block = (
+					<ModPart
+						partKey={fence ? `code-block:${fence}` : null}
+						input={() => ({ language: fence, code: text })}
+						maxHeight={800}
+					>
+						{builtin}
+					</ModPart>
+				);
 				// An artifact block is typed JSON drawn as a card; one that is not
 				// valid (or still streaming in) never replaces the message's text.
 				return language === ARTIFACT_FENCE ? (
-					<ArtifactBlock source={text} streaming={streaming} fallback={block} />
+					<ArtifactBlock
+						source={text}
+						streaming={streaming}
+						fallback={builtin}
+					/>
 				) : (
 					block
 				);
@@ -505,7 +529,7 @@ export function AgentMarkdown({
 			isAnimating={streaming}
 			animated={streaming ? NEW_WORDS_FADE : false}
 			components={components}
-			plugins={{ code: codeHighlighter }}
+			plugins={customization ? THEMED_CODE : PLAIN_CODE}
 			rehypePlugins={rehypePlugins}
 			controls={false}
 			skipHtml

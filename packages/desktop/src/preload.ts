@@ -10,6 +10,7 @@ import type {
 	HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { isSafeModeShortcut } from "./mods/safe-mode-shortcut.ts";
 
 function argument(name: string) {
 	const prefix = `--${name}=`;
@@ -52,6 +53,24 @@ if (
 		},
 		signIn: (provider) => ipcRenderer.invoke(CHANNELS.signIn, provider),
 		focusWindow: () => ipcRenderer.send(CHANNELS.focusWindow),
+		onLinkFailed: (listener) => {
+			const forward = (_event: unknown, failure: unknown) => {
+				const { url, reason } = (failure ?? {}) as {
+					url?: unknown;
+					reason?: unknown;
+				};
+				if (
+					typeof url === "string" &&
+					(reason === "failed" || reason === "blocked")
+				)
+					listener({ url, reason });
+			};
+			ipcRenderer.on(CHANNELS.linkFailed, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.linkFailed, forward);
+			};
+		},
+		openLink: (url) => ipcRenderer.invoke(CHANNELS.openLink, url),
 		...(process.platform === "darwin"
 			? {
 					startWindowDrag: () => ipcRenderer.send(CHANNELS.windowDragStart),
@@ -205,6 +224,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.localReadChatChanges, { folder, sessionId }),
 		pushApproved: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
+		pushRequest: (input) =>
+			ipcRenderer.invoke(CHANNELS.localPushRequest, input),
 		onTurnProgress: (listener) => {
 			const forward = (_event: unknown, value: unknown) => listener(value);
 			ipcRenderer.on(CHANNELS.localTurnProgress, forward);
@@ -256,6 +277,9 @@ if (
 		openPane: (pane) => ipcRenderer.send(CHANNELS.computerOpenPane, { pane }),
 		audit: () => ipcRenderer.invoke(CHANNELS.computerAudit),
 		clearAudit: () => ipcRenderer.invoke(CHANNELS.computerClearAudit),
+		alwaysAllowed: () => ipcRenderer.invoke(CHANNELS.computerAlways),
+		removeAlwaysAllowed: (app: string) =>
+			ipcRenderer.invoke(CHANNELS.computerRemoveAlways, { app }),
 		stop: (chatId) => ipcRenderer.send(CHANNELS.computerStop, { chatId }),
 		handBack: (chatId) =>
 			ipcRenderer.send(CHANNELS.computerHandBack, { chatId }),
@@ -307,6 +331,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.chatsRemoveProject, input),
 		setProjectY2: (input) =>
 			ipcRenderer.invoke(CHANNELS.chatsSetProjectY2, input),
+		superAgent: (change) =>
+			ipcRenderer.invoke(CHANNELS.chatsSuperAgent, change),
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 		stop: (input) => ipcRenderer.invoke(CHANNELS.chatsStop, input),
@@ -349,6 +375,15 @@ if (
 				ipcRenderer.removeListener(CHANNELS.modsChanged, forward);
 			};
 		},
+		onReview: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.modsReview, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.modsReview, forward);
+			};
+		},
 		prepareCustomize: () => ipcRenderer.invoke(CHANNELS.modsPrepareCustomize),
 		undo: () => ipcRenderer.invoke(CHANNELS.modsUndo),
 		history: (path) => ipcRenderer.invoke(CHANNELS.modsHistory, { path }),
@@ -376,14 +411,47 @@ if (
 		trustPlugin: (folder, on) =>
 			ipcRenderer.invoke(CHANNELS.pluginsTrust, { folder, on }),
 	};
+	// Safe mode's shortcut, whatever a customization did to the page: this
+	// listener lives outside the page's world, on the window, before the page's
+	// own handlers. A real key press is taken by the main process first
+	// (before-input-event), so this runs only for presses it did not see.
+	window.addEventListener?.(
+		"keydown",
+		(event) => {
+			if (
+				!isSafeModeShortcut(
+					{
+						type: "keyDown",
+						code: event.code,
+						key: event.key,
+						control: event.ctrlKey,
+						meta: event.metaKey,
+						alt: event.altKey,
+						shift: event.shiftKey,
+						isAutoRepeat: event.repeat,
+					},
+					process.platform,
+				)
+			)
+				return;
+			event.preventDefault();
+			event.stopImmediatePropagation();
+			void ipcRenderer.invoke(CHANNELS.modsSafeModeShortcut);
+		},
+		true,
+	);
 	contextBridge.exposeInMainWorld("ytimesyDesktop", {
 		...bridge,
 		mods,
 		updates,
 		local,
 		browser,
-		// Computer use is a Mac feature: the page never sees it elsewhere.
-		...(process.platform === "darwin" ? { computer } : {}),
+		// Computer use is a Mac feature: the page never sees it elsewhere (a driven
+		// run's stand-in helper, which only an unpackaged main process honours, aside).
+		...(process.platform === "darwin" ||
+		process.argv.includes(`--${PRELOAD_ARGUMENT.devComputer}`)
+			? { computer }
+			: {}),
 		terminal,
 		chats,
 		// The page's own problems (a render error, a blank chat), for the app's diagnostics.

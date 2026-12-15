@@ -1,0 +1,30 @@
+.agent-exchange > summary {
+	display: flex;
+	align-items: center;
+	gap: 0.375rem;
+	color: var(--muted-foreground);
+	cursor: pointer;
+	list-style: none;
+}
+
+.agent-exchange > summary::-webkit-details-marker {
+	display: none;
+}
+
+.agent-exchange-line {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.agent-exchange-body p {
+	margin: 0.25rem 0;
+	white-space: pre-wrap;
+}
+
+.agent-exchange-label {
+	display: block;
+	color: var(--muted-foreground);
+	font-size: 0.75rem;
+}

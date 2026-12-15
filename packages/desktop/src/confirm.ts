@@ -6,6 +6,8 @@
  * call the bridge); this dialog cannot be clicked by a page. "Cancel" is the
  * default. A development run may auto-accept (dev-hooks.ts devAutoConfirm).
  */
+import type { ApprovalChoice } from "../../../src/domain/computer-policy.ts";
+
 export type MessageBox = (options: {
 	type: "question";
 	title: string;
@@ -211,14 +213,9 @@ export async function confirmComputerUse(
 			tier: "normal" | "sensitive";
 			remote: boolean;
 			action: string;
-		}) =>
-			| "once"
-			| "chat"
-			| "deny"
-			| Promise<"once" | "chat" | "deny">
-			| undefined;
+		}) => ApprovalChoice | Promise<ApprovalChoice> | undefined;
 	},
-): Promise<"once" | "chat" | "deny"> {
+): Promise<ApprovalChoice> {
 	const dev = input.devAnswer?.(input.request);
 	if (dev)
 		return denyOnAbort(Promise.resolve(dev), input.signal, "deny" as const);
@@ -227,7 +224,14 @@ export async function confirmComputerUse(
 	const buttons =
 		tier === "sensitive"
 			? ["Deny", "Allow once"]
-			: ["Deny", "Allow once", "Allow for this chat"];
+			: remote
+				? ["Deny", "Allow once", "Allow for this chat"]
+				: [
+						"Deny",
+						"Allow once",
+						"Allow for this chat",
+						"Always allow this app",
+					];
 	const { response } = await denyOnAbort(
 		input.show({
 			type: "question",
@@ -253,7 +257,13 @@ export async function confirmComputerUse(
 		input.signal,
 		{ response: 0 },
 	);
-	return response === 1 ? "once" : response === 2 ? "chat" : "deny";
+	return response === 1
+		? "once"
+		: response === 2
+			? "chat"
+			: response === 3 && tier !== "sensitive" && !remote
+				? "always"
+				: "deny";
 }
 
 export function confirmPair(input: Base & { edge: string }) {

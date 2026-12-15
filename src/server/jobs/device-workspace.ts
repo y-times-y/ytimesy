@@ -35,6 +35,7 @@ import {
 	localWorkspaceId,
 } from "./local-workspace-machines";
 import type { TurnBoxTurnSession } from "./turn-box-client";
+import { shareInstalledDependencies } from "./worktree-dependencies";
 
 /**
  * A local chat's workspace (docs/local-execution.md): a git worktree of the
@@ -865,6 +866,8 @@ export async function ensureChatWorktree(
 			);
 		}
 	}
+	// The folder's installed dependencies, so the chat can run the tests here.
+	shareInstalledDependencies(repository, place.directory, env);
 	// A chat continued from a coding agent's session starts from the work the
 	// session left uncommitted (the folder is only read).
 	if (setup?.carryUncommitted) {

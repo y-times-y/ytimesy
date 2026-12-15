@@ -40,6 +40,14 @@ function modFolders(root: string) {
 	}
 }
 
+/** Every mod and plugin folder under `root` with its text files (the page loads them). */
+export function readModSources(root: string): ModSource[] {
+	return modFolders(root).map((folder) => ({
+		folder,
+		files: readModFiles(path.join(root, folder)),
+	}));
+}
+
 /** A mod folder's text files (no links, no hidden files, bounded in count and size). */
 export function readModFiles(folder: string): Record<string, string> {
 	const files: Record<string, string> = {};
@@ -211,10 +219,7 @@ export function modsFolder(repo: ModsRepo) {
 	return {
 		/** Every mod and plugin folder, for the page. */
 		read(): ModSource[] {
-			return modFolders(root).map((folder) => ({
-				folder,
-				files: readModFiles(path.join(root, folder)),
-			}));
+			return readModSources(root);
 		},
 		/** The mod loaded cleanly: this is now the version a crash goes back to. */
 		markGood: (folder: string) =>

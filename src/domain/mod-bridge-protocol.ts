@@ -1,4 +1,5 @@
 import type { WebModManifest } from "./mod-manifest";
+import { checkPartCall, type PartCall } from "./mod-parts";
 
 /**
  * The messages between a mod's sandboxed frame and the app (the frame's own
@@ -87,7 +88,8 @@ export type ModCall =
 			readonly method: "status.set";
 			readonly slot: string;
 			readonly text: string;
-	  };
+	  }
+	| PartCall;
 
 export type CheckedCall =
 	| { readonly ok: true; readonly call: ModCall }
@@ -209,7 +211,7 @@ export function checkModCall(
 			};
 		}
 		default:
-			return refused(`${method} is not part of the mod API`);
+			return checkPartCall(manifest, method, params);
 	}
 }
 

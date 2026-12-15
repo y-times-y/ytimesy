@@ -26,6 +26,7 @@ const REGION: Record<string, string> = {
 	"compact-sidebar": '[data-slot="sidebar"]',
 	"ask-for-tests": '[data-slot="composer"]',
 	"github-status": '[data-slot="sidebar"]',
+	"calm-light": "body",
 };
 
 async function picture(app: Desktop, selector: string, file: string) {
@@ -55,7 +56,9 @@ async function picture(app: Desktop, selector: string, file: string) {
 		},
 	);
 	writeFileSync(file, Buffer.from(data, "base64"));
-	execFileSync("sips", ["--resampleWidth", "480", file], { stdio: "ignore" });
+	// sips is macOS only; elsewhere the picture keeps its full size.
+	if (process.platform === "darwin")
+		execFileSync("sips", ["--resampleWidth", "480", file], { stdio: "ignore" });
 }
 
 /** The right panel open, for the examples that add a tab there. */

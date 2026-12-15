@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
+import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 const SRC = join(import.meta.dirname, "..");
 
@@ -40,6 +40,59 @@ describe("the customization hooks (user styles and themes depend on these names)
 			expect(markup).toContain(`data-slot="${region}"`);
 		});
 
+	it("pins the control list", () => {
+		expect(Object.keys(UI_CONTROLS)).toEqual([
+			"composer-box",
+			"composer-input",
+			"composer-toolbar",
+			"composer-controls",
+			"model-controls",
+			"model-picker",
+			"attach",
+			"send",
+			"stop",
+			"place-toggle",
+			"thread-icon",
+			"thread-title",
+			"thread-meta",
+			"thread-badge",
+			"thread-actions",
+			"header-title",
+			"header-thread-id",
+			"right-panel-toggle",
+			"right-panel-expand",
+			"right-panel-overview",
+			"right-panel-new-tab",
+		]);
+	});
+
+	for (const control of Object.keys(UI_CONTROLS))
+		it(`the app still marks the ${control} control with data-control="${control}"`, () => {
+			expect(markup).toContain(`data-control="${control}"`);
+		});
+
+	it("the right panel's tabs say which view they are", () => {
+		expect(markup).toContain("data-tab={view}");
+	});
+
+	it("the new-chat toolbar is one row CSS order can rearrange, only with customization on", () => {
+		const sheet = readFileSync(join(SRC, "features/mods/controls.css"), "utf8");
+		const rules = sheet.replace(/\/\*[\s\S]*?\*\//g, "");
+		// Every rule is behind the flag, so the page is unchanged without it.
+		for (const selector of rules.match(/[^{}]+(?=\{)/g) ?? [])
+			if (!selector.trim().startsWith("@media"))
+				expect(selector).toContain('html[data-customization="on"]');
+		expect(rules).toContain('[data-control="composer-controls"]');
+		expect(rules).toMatch(/display:\s*contents/);
+		expect(rules).toMatch(/order:\s*2/);
+		const root = readFileSync(join(SRC, "routes/__root.tsx"), "utf8");
+		expect(root).toContain(
+			'data-customization={customization ? "on" : undefined}',
+		);
+		const styles = readFileSync(join(SRC, "styles.css"), "utf8");
+		expect(styles).toContain('@import "./features/mods/controls.css";');
+	});
+
 	it("pins the token list, and the token sheet uses every token", () => {
 		expect(Object.keys(UI_TOKENS)).toEqual([
 			"--app-bg",
@@ -57,15 +110,38 @@ describe("the customization hooks (user styles and themes depend on these names)
 			"--app-row-height",
 			"--app-gap",
 			"--app-radius",
+			"--app-canvas",
+			"--app-ink",
+			"--app-radius-lg",
+			"--app-shadow",
+			"--app-code-bg",
+			"--app-code-text",
+			"--app-code-comment",
+			"--app-code-keyword",
+			"--app-code-string",
+			"--app-code-number",
+			"--app-code-function",
+			"--app-code-type",
+			"--app-code-variable",
+			"--app-terminal-bg",
+			"--app-terminal-text",
+			...Array.from({ length: 16 }, (_, i) => `--app-ansi-${i}`),
 		]);
 		const sheet = readFileSync(
 			join(SRC, "features/mods/app-tokens.css"),
 			"utf8",
-		);
+		).replace(/var\(\s+/g, "var(");
+		// Code and terminal colours are read by script when drawn.
+		const readers = [
+			"features/sessions/code-theme-vars.ts",
+			"features/workspace/terminal-options.ts",
+		]
+			.map((file) => readFileSync(join(SRC, file), "utf8"))
+			.join("\n");
 		for (const token of Object.keys(UI_TOKENS))
-			expect(sheet.replace(/var\(\s+/g, "var("), token).toContain(
-				`var(${token}`,
-			);
+			if (!/^--app-(code-(?!bg)|terminal-|ansi-)/.test(token))
+				expect(sheet, token).toContain(`var(${token}`);
+			else expect(readers, token).toContain(`"${token}"`);
 	});
 
 	it("the token sheet is linked after the app's own sheet, so its rules win", () => {

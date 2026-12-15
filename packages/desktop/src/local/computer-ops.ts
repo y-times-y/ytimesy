@@ -28,6 +28,17 @@ export function computerOptions(input: {
 	) => Promise<LocalQueueOutcome>;
 	readonly stopLocal: (chatId: string) => boolean;
 	readonly newId?: () => string;
+	/** The project a chat is the Super agent of, with its folder (null for any other chat). */
+	readonly y2Project?: (
+		chatId: string,
+	) => { readonly projectId: string; readonly folder: string } | null;
+	/** The chat has a row in this computer's store (a Super agent has none before its first message). */
+	readonly exists?: (chatId: string) => boolean;
+	/**
+	 * Keeps a model as the chat's own here (what the app's window keeps at its
+	 * own send), so the app and the next read from any device show it.
+	 */
+	readonly noteModel?: (chatId: string, modelId: string) => void;
 }): ComputerOptions {
 	const newId = input.newId ?? (() => crypto.randomUUID());
 	return {
@@ -36,6 +47,13 @@ export function computerOptions(input: {
 			// A message already in the chat (a retry of the same send) is taken once.
 			if (input.holds(chatId, request.messageId))
 				return { ok: true, data: { status: "accepted" } };
+			// A project's Super agent that has not run yet starts in its project's own
+			// folder, as its first message from the app's window does; nothing of that
+			// comes from the web.
+			const y2 =
+				!request.newChat && input.exists?.(chatId) === false
+					? (input.y2Project?.(chatId) ?? null)
+					: null;
 			let folder: string | undefined;
 			if (request.newChat) {
 				folder = input
@@ -54,6 +72,7 @@ export function computerOptions(input: {
 						: {}),
 					clientTurnId: newId(),
 					messageId: request.messageId,
+					...(y2 ? { newChat: y2 } : {}),
 					...(request.newChat && folder
 						? {
 								newChat: {
@@ -67,6 +86,11 @@ export function computerOptions(input: {
 			} catch {
 				return { ok: false, code: "computer-off" };
 			}
+			const taken = outcome.started || "queued" in outcome;
+			// The model chosen in the browser is the chat's model from now on: the
+			// app showed (and sent its next message on) the chat's old model.
+			if (taken && request.message.modelId)
+				input.noteModel?.(chatId, request.message.modelId);
 			if (outcome.started) return { ok: true, data: { status: "accepted" } };
 			if ("queued" in outcome) return { ok: true, data: { status: "queued" } };
 			return { ok: false, code: declineCode(outcome.reason) };

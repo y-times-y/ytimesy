@@ -23,6 +23,9 @@ const failure = (error: string, status: number, extra: object = {}) =>
 
 type Computer = {
 	items: { position: number; rev: number; item: unknown }[];
+	/** The chat's model on the computer (its last send or pick there), and when it was set. */
+	model?: string;
+	modelAt?: number;
 	state: string;
 	online: boolean;
 	starts: boolean;
@@ -54,6 +57,8 @@ function world(initial: Partial<Computer> = {}) {
 							hasOlderItems: false,
 							itemsRev: computer.items.length,
 							state: computer.state,
+							...(computer.model ? { model: computer.model } : {}),
+							...(computer.modelAt ? { modelAt: computer.modelAt } : {}),
 						},
 					},
 					{ t: "end" },
@@ -163,6 +168,21 @@ describe("reading a computer's chat live", () => {
 		expect(view.canSend).toBe(true);
 	});
 
+	it("names the chat's own model as the computer's page says it (a browser knows no other: the server has no record of the chat)", async () => {
+		const w = world({
+			items: [user("u1", "question"), agent("a1", "answer", 1)],
+			model: "local/anthropic/claude-b",
+			modelAt: 5_000,
+		});
+		const view = await w.source.session({ sessionId: CHAT });
+		expect(view.listedModelId).toBe("local/anthropic/claude-b");
+		expect(view.listedModelAt).toBe(5_000);
+		// A computer that names none (an older app) keeps what the page knew.
+		w.computer.model = undefined;
+		const again = await w.source.session({ sessionId: CHAT });
+		expect(again.listedModelId).toBe("local/anthropic/claude-b");
+	});
+
 	it("reads only what is new while a turn runs (a delta from the computer), and shows the running turn", async () => {
 		const w = world({ items: [user("u1", "q")], state: "running" });
 		const first = await w.source.delta({ sessionId: CHAT });
@@ -230,6 +250,31 @@ describe("reading a computer's chat live", () => {
 		});
 	});
 
+	it("an open chat's read while its computer is off says so and never takes the server's view (it has no record of the chat: the composer lost its model and place, and the follow-up went as a new chat)", async () => {
+		const w = world({
+			items: [user("u1", "q"), agent("a1", "a", 1)],
+			model: ROUTE,
+		});
+		const first = await w.source.delta({ sessionId: CHAT });
+		expect(first.mode).toBe("full");
+		w.computer.online = false;
+		// The open chat's next read (a delta over its token), and a whole read.
+		await expect(
+			w.source.delta({
+				sessionId: CHAT,
+				since: (first as unknown as { token: never }).token,
+			}),
+		).rejects.toMatchObject({ code: "computer-off" });
+		await expect(w.source.session({ sessionId: CHAT })).rejects.toMatchObject({
+			code: "computer-off",
+		});
+		// Back on: read from the computer again, with the chat's own model.
+		w.computer.online = true;
+		const back = await w.source.session({ sessionId: CHAT });
+		expect(back.listedModelId).toBe(ROUTE);
+		expect(back.items.map((item) => item.id)).toEqual(["u1", "a1"]);
+	});
+
 	it("reads an item whole", async () => {
 		const w = world({ items: [user("u1", "q")] });
 		expect(await w.source.detail({ sessionId: CHAT, itemId: "u1" })).toContain(
@@ -271,6 +316,26 @@ describe("sending to a computer's chat", () => {
 		expect(sendReplyOutcome(view as never, "msg-0001")).toEqual({
 			kind: "sent",
 		});
+	});
+
+	it("a message with files is refused with a plain line and nothing is sent (files do not travel to a computer; they were dropped silently)", async () => {
+		const w = world({ items: [user("u1", "q"), agent("a1", "a", 1)] });
+		await w.source.session({ sessionId: CHAT });
+		const sent = w.source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text: "read the attached notes",
+			modelId: ROUTE,
+			messageId: "msg-0001",
+			attachments: [
+				{ kind: "file", name: "notes.txt", mime: "text/plain", data: "aGk=" },
+			] as never,
+		});
+		expect(await sent).toEqual({
+			refused:
+				"Files and images can't be sent to a chat on your computer from the browser yet. Text only.",
+		});
+		expect(w.sent).toEqual([]);
 	});
 
 	it("is busy while a sent message waits or the computer's turn runs, and idle (no polling) otherwise", async () => {

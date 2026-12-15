@@ -28,8 +28,7 @@ import { TurnPortUnavailable } from "./turn-ports";
  * - Project secrets: they live in the account (the cloud's database). A local
  *   chat's commands run with this computer's own environment; the tools that
  *   save a secret are unavailable until secrets have a home on the computer.
- * - Push approval requests: they are rows in the account's database; the
- *   local git guard still refuses a push to the default branch.
+ * - (Push approval requests are kept on the computer: local-push-requests.ts.)
  * - Move to cloud: it needs the server (phase 5 of the design); the tool says so.
  */
 
@@ -59,8 +58,6 @@ const EMPTY: Readonly<Partial<Record<BoxPortOp, unknown>>> = {
 	peerInboxAccept: null,
 	projectSecretNames: { names: [] },
 	deviceProjectSecrets: { secrets: [], names: [] },
-	deviceMarkPushRequested: false,
-	deviceRefusedPush: null,
 	deviceAdopted: {},
 	deviceModels: { models: [] },
 	deviceCommitAuthor: { author: null },
@@ -111,6 +108,17 @@ function movedOrThrow(answer: DeviceMoveAnswer) {
 	return answer;
 }
 
+/** A Super agent's request to another of its project's (agent-replies.ts in the app); returns what the tool says. */
+export type LocalAgentMessenger = (
+	fromId: string,
+	message: {
+		readonly toId: string;
+		readonly text: string;
+		readonly exchangeId: string;
+		readonly hop: number;
+	},
+) => Promise<string>;
+
 /** The ports of one chat's local-only turn. */
 export function localOnlyPorts(input: {
 	readonly userId: string;
@@ -123,6 +131,8 @@ export function localOnlyPorts(input: {
 	 * stay unavailable.
 	 */
 	readonly move?: LocalOnlyMove;
+	/** Requests to the project's other Super agents on this computer; absent, they are refused. */
+	readonly messageAgent?: LocalAgentMessenger;
 }): StandalonePorts {
 	// The attempt now under way: its id, and how many history items it staged.
 	let attempt: { id: string; staged: number } | null = null;
@@ -197,6 +207,20 @@ export function localOnlyPorts(input: {
 			);
 			return { saved: true };
 		}
+		if (op === "deviceRefusedPush") {
+			// The refused push becomes a card's request kept beside the worktree
+			// (local-push-requests.ts): it only needs an id here.
+			const call = args as Record<string, string>;
+			return {
+				id: randomUUID(),
+				owner: call.owner,
+				name: call.name,
+				branch: call.branch,
+				oldId: call.oldId,
+				newId: call.newId,
+			};
+		}
+		if (op === "deviceMarkPushRequested") return true;
 		if (op === "projectYMode") {
 			// The computer Y² of a project of this computer knows it is one; any other chat reads no mode.
 			const y2 = input.facts().y2;
@@ -209,6 +233,18 @@ export function localOnlyPorts(input: {
 				dep: Parameters<ReturnType<typeof localYSquaredPort>>[0];
 				args: readonly unknown[];
 			};
+			if (call.dep === "messageAgent") {
+				const message = call.args[0] as Record<string, unknown> | undefined;
+				if (!input.messageAgent || !message)
+					return "Other Super agents cannot be reached from here.";
+				// Always from this chat, whatever the tool names.
+				return input.messageAgent(input.chatId, {
+					toId: String(message.toId ?? ""),
+					text: String(message.text ?? ""),
+					exchangeId: String(message.exchangeId ?? ""),
+					hop: Number(message.hop ?? 1),
+				});
+			}
 			return localYSquaredPort(y2, input.userId)(call.dep, call.args);
 		}
 		if (op === "sessionMetadata") {
@@ -225,7 +261,8 @@ export function localOnlyPorts(input: {
 				title: facts.y2?.projectName ?? facts.title ?? "ytimesy local chat",
 				briefing: null,
 				items: [],
-				listedModelId: null,
+				// A Y²'s own route: what a thread it starts runs on by default.
+				listedModelId: facts.y2?.ownModelId?.() ?? null,
 				turnStatus: "running",
 				status: "ready",
 				executionPlace: "device",

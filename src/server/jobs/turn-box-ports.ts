@@ -390,8 +390,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		claudeBox: boxClaudeHost(session, call),
 		ySquaredToolDeps: boxYSquaredToolDeps(call),
 		// The edge reads from the grant's own user, project and chat.
-		peerThreadSend: ({ id, text, mode }) =>
-			call<string>("peerSend", { id, text, mode }),
+		peerThreadSend: ({ id, text, mode, exchangeId, hop }) =>
+			call<string>("peerSend", { id, text, mode, exchangeId, hop }),
 		peerThreadRead: ({ id }) => call<string>("peerThread", { id }),
 		planFailover: (input) => call("planFailover", input),
 		helperStepDeps: {
@@ -900,6 +900,13 @@ export function boxYSquaredToolDeps(
 			new Set(await dep<string[]>("deviceChats", userId, [...ids])),
 		isYSquared: (userId, sessionId) => dep("isYSquared", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
+		superAgents: (userId, projectId) => dep("superAgents", userId, projectId),
+		// Machines never cross the port: the edge uses its own.
+		messageAgent: ({ machines: _machines, ...input }) =>
+			dep("messageAgent", input),
+		claimThread: async (userId, threadId, agentId) => {
+			await dep("claimThread", userId, threadId, agentId);
+		},
 		// A crew answers through the edge; one that is missing there answers null.
 		crew: () => crew,
 	};

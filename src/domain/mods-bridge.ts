@@ -5,9 +5,15 @@
  * safe mode. The page applies them; the app only reads and writes the folder.
  */
 import type { ModSource } from "./mod-registry";
+import type { CustomizeReview } from "./mods-self-check";
 
 /** Why customizations are off right now; null when they are on. */
-export type SafeModeReason = "menu" | "flag" | "crashes" | "settings";
+export type SafeModeReason =
+	| "menu"
+	| "flag"
+	| "crashes"
+	| "settings"
+	| "shortcut";
 
 export type SafeModeState = {
 	readonly on: boolean;
@@ -21,6 +27,8 @@ export type UserStyleFile = {
 };
 
 export type ModsSnapshot = {
+	/** Which push this is (each is numbered); the page reports the one it shows. */
+	readonly stamp?: number;
 	/** Where the files live on this computer (the Customize chat's folder). */
 	readonly folder: string;
 	readonly safeMode: SafeModeState;
@@ -82,6 +90,8 @@ export interface ModsBridge {
 	read(): Promise<ModsSnapshot>;
 	/** Pushed when a file of the folder changes (hot reload) or safe mode turns on or off. */
 	onChanged(listener: (snapshot: ModsSnapshot) => void): () => void;
+	/** The end of a Customize turn that changed something: before/after, kept or gone back (absent in older apps). */
+	onReview?(listener: (review: CustomizeReview) => void): () => void;
 	/** Makes the mods folder a project folder for local chats; returns it. */
 	prepareCustomize(): Promise<{ readonly folder: string }>;
 	/** Undoes the last change (unsaved edits first, then the last checkpoint). */

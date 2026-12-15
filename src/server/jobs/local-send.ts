@@ -379,7 +379,9 @@ const CONTINUABLE_TURN_STATES: ReadonlySet<string> = new Set([
  * was registered before) keeps its server turns.
  */
 export function runsLocalOnly(
-	deps: LocalSendDeps,
+	deps: Pick<LocalSendDeps, "store" | "lastRoute"> & {
+		readonly localOnly?: { readonly mode?: boolean } | undefined;
+	},
 	request: LocalSendRequest,
 ): boolean {
 	if (!deps.localOnly) return false;

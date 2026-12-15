@@ -9,6 +9,7 @@ import { turnMayHaveChangedWorkspace } from "./turn-saving";
 import {
 	openChatIsSuperAgent,
 	relativeTime,
+	superAgentChatId,
 	threadDigest,
 	threadHistoryFacts,
 	threadsOverview,
@@ -111,10 +112,12 @@ describe("threadsOverview", () => {
 describe("Y² surface", () => {
 	it("keeps only its read tools and the person's questions", () => {
 		expect([...Y_SQUARED_TOOLS].sort()).toEqual([
+			"agents",
 			"archive_settled",
 			"archive_thread",
 			"ask_user",
 			"list_models",
+			"message_agent",
 			"message_thread",
 			"read_canvas",
 			"retry_thread",
@@ -570,5 +573,16 @@ describe("Y² message mode rule", () => {
 		const text = ySquaredInstructions();
 		expect(text).toContain("Always pass `mode` explicitly");
 		expect(text).toContain("never say you steered when it says queued");
+	});
+});
+
+describe("the chat a project's Super agent row opens", () => {
+	it("is the cloud Super agent's, else the computer's (a project of the computer has no cloud one)", () => {
+		expect(superAgentChatId({ ySquaredId: "cloud-y2" })).toBe("cloud-y2");
+		expect(
+			superAgentChatId({ ySquaredId: null, ySquaredIds: ["computer-y2"] }),
+		).toBe("computer-y2");
+		expect(superAgentChatId({ ySquaredId: null, ySquaredIds: [] })).toBeNull();
+		expect(superAgentChatId({})).toBeNull();
 	});
 });

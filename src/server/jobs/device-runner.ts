@@ -21,6 +21,7 @@ import {
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
+import { observeBackgroundCommands } from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
@@ -31,6 +32,7 @@ import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
 import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
 import type { MoveSummary } from "./device-move-to-cloud";
 import {
+	type DeviceCustomize,
 	type DeviceExtraTool,
 	type DeviceModelLogins,
 	deviceSecretMemory,
@@ -43,6 +45,7 @@ import {
 	localTurnCommit,
 	portCommitAuthor,
 } from "./device-workspace";
+import { createLocalBackgroundWake } from "./local-background-wake";
 import { createChangeNotice } from "./local-change-notice";
 import { noteLocalTurnFailure } from "./local-failure-sink";
 import { sweepHelperForks } from "./local-helper-forks";
@@ -56,12 +59,16 @@ import {
 	chatSettled,
 	type LocalSendRequest,
 	resumeOutbox,
+	runsLocalOnly,
 	startLocalSend,
 } from "./local-send";
 import { settleInterrupted } from "./local-settle";
 import type { LocalTurnHooks } from "./local-turn-hooks";
 import { createLocalTurnRegistry } from "./local-turn-registry";
-import { localWorkspaceMachines } from "./local-workspace-machines";
+import {
+	localWorkspaceId,
+	localWorkspaceMachines,
+} from "./local-workspace-machines";
 import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
@@ -137,6 +144,8 @@ export type DeviceRunnerOptions = {
 	readonly memoryDir?: string;
 	/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
 	readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
+	/** The desktop app's Customize chat: its look tool and self-check. */
+	readonly customize?: DeviceCustomize;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
@@ -302,6 +311,7 @@ export async function runDeviceTurn(
 		| "env"
 		| "memoryDir"
 		| "extraTools"
+		| "customize"
 		| "capabilities"
 		| "machines"
 		| "browser"
@@ -349,6 +359,7 @@ async function runDeviceTurnOnSession(
 			...(options.browser ? { browser: options.browser } : {}),
 			...(options.computer ? { computer: options.computer, origin } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
+			...(options.extraTools ? { extraTools: options.extraTools } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
@@ -389,6 +400,7 @@ async function runDeviceTurnOnSession(
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 			...(options.extraTools ? { extraTools: options.extraTools } : {}),
+			...(options.customize ? { customize: options.customize } : {}),
 		});
 		// A computer's Y² reads its threads from this computer's store (phase 3).
 		if (options.local?.threads && ports.ySquaredToolDeps)
@@ -418,12 +430,16 @@ async function runDeviceTurnOnSession(
 	);
 	// Opt-in computer use: never in a Y² (it has no tools that act). The chat's
 	// role decides: the ports carry Y² tool deps for every turn the server registered.
-	const computerTurn =
+	const computerAllowed =
 		options.computer &&
-		(options.computer.enabled?.() ?? true) &&
-		!(await turnIsYSquared(session))
-			? options.computer.turn(session.turn.session_id, session.turn.id, origin)
-			: undefined;
+		(options.computer.available?.() ?? true) &&
+		!(await turnIsYSquared(session));
+	const computerOn = computerAllowed && (options.computer?.enabled?.() ?? true);
+	const computerTurn = computerOn
+		? options.computer?.turn(session.turn.session_id, session.turn.id, origin)
+		: undefined;
+	// The switch is off: the turn is told computer use exists and can ask for it.
+	const computerOff = Boolean(computerAllowed && !computerOn);
 	const machines =
 		options.machines ??
 		localWorkspaceMachines({
@@ -431,6 +447,7 @@ async function runDeviceTurnOnSession(
 			extraEnv: secrets.commandEnv,
 			...(browserTurn ? { browser: browserTurn } : {}),
 			...(computerTurn ? { computer: computerTurn } : {}),
+			...(computerOff ? { computerOff: true } : {}),
 		});
 	const deps = edgeTurnDeps(session, ports, options.run);
 	// Tool calls are journaled here: in memory, or in the local store when it
@@ -764,6 +781,34 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				...(refusal.messageId ? { messageId: refusal.messageId } : {}),
 			},
 		});
+	// A Super agent's request to another of its project's Super agents: a
+	// message into that chat through this queue (agent-replies.ts in the app).
+	// A message into a chat through this queue: "started", "queued" or why not.
+	const queueSubmit = async ({
+		chatId,
+		text,
+		modelId,
+		newChat,
+	}: {
+		chatId: string;
+		text: string;
+		modelId: string;
+		newChat?: { projectId: string; folder: string };
+	}) => {
+		const outcome = await localQueue?.submit({
+			chatId,
+			text,
+			modelId,
+			clientTurnId: crypto.randomUUID(),
+			...(newChat ? { newChat } : {}),
+		});
+		if (!outcome) return "this computer's queue is not ready";
+		if (outcome.started) return "started";
+		return "queued" in outcome ? "queued" : String(outcome.reason);
+	};
+	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(queueSubmit);
+	// The project's Super agent on this computer starts, messages and retries threads through it too.
+	ownSend?.localOnly?.ySquaredSender?.(queueSubmit);
 	const localQueue = ownSend
 		? createLocalQueue({
 				store: ownSend.outgoing,
@@ -807,6 +852,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 															// Move to cloud creates the cloud chat, with this
 															// computer's own identity (no server session).
 															move: (step) => client.move(step),
+															...(agentMessenger
+																? { messageAgent: agentMessenger }
+																: {}),
 														}),
 														canMoveToCloud: true,
 														...(onLocalProgress ? { onLocalProgress } : {}),
@@ -840,6 +888,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							ended: (chatId, turnId, outcome) => {
 								liveSends.delete(turnId);
 								void localQueue?.turnEnded(chatId, outcome);
+								// Commands it left running wake the chat when they end.
+								if (!outcome?.stopped) backgroundWake?.watch(chatId);
 							},
 						},
 						request,
@@ -850,6 +900,19 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						})
 						.finally(() => ownTurns.startFinished(request.chatId));
 				},
+				// A chat that runs here alone has no server queue: its Claude Code
+				// messages wait here too (local-send.ts, runsLocalOnly).
+				runsAlone: (request) =>
+					runsLocalOnly(
+						{
+							store: ownSend.store,
+							lastRoute: ownSend.lastRoute,
+							...(ownSend.localOnly
+								? { localOnly: { mode: ownSend.localOnly.mode !== false } }
+								: {}),
+						},
+						request,
+					),
 				dropped: (entry, reason) =>
 					showRefusal({
 						chatId: entry.chatId,
@@ -863,6 +926,29 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					}),
 			})
 		: null;
+	// Background commands a turn here left running: their exit wakes the chat
+	// (the server's watcher holds no record of a chat on this computer).
+	const openBackground = ownSend?.openBackground;
+	const backgroundWake =
+		ownSend && localQueue && openBackground
+			? createLocalBackgroundWake({
+					open: openBackground,
+					idle: (chatId) => chatSettled(ownSend.chatState(chatId) ?? ""),
+					observe: ({ chatId, folder, ids }) =>
+						observeBackgroundCommands({
+							machines: localWorkspaceMachines({ env: options.env }),
+							vm: localWorkspaceId(folder),
+							cwd: folder,
+							sessionId: chatId,
+							ids,
+							claim: true,
+						}),
+					...(ownSend.closeBackground
+						? { close: ownSend.closeBackground }
+						: {}),
+					wake: (request) => localQueue.submit(request),
+				})
+			: null;
 	// Helpers of chats whose content stays on this computer (docs/local-helpers.md):
 	// a helper's turn runs here like a local-only turn of its own chat, and its
 	// report comes back to the lead as a message. Nothing about it reaches the server.
@@ -994,6 +1080,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);
 			helperLink?.close();
+			backgroundWake?.stop();
 			await dispatcher.drain();
 			report();
 		},

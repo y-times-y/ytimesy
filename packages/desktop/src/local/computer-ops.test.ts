@@ -22,6 +22,7 @@ function setup(
 ) {
 	const requests: LocalSendRequest[] = [];
 	const stopped: string[] = [];
+	const models: [string, string][] = [];
 	const options = computerOptions({
 		folders: () => [ALLOWED],
 		folderId: (folder) => `id:${folder}`,
@@ -37,8 +38,9 @@ function setup(
 			return chatId === CHAT;
 		},
 		newId: () => NEW,
+		noteModel: (chatId, modelId) => models.push([chatId, modelId]),
 	});
-	return { options, requests, stopped };
+	return { options, requests, stopped, models };
 }
 
 const message = { v: 1 as const, text: "hello", modelId: "local:x:y" };
@@ -123,6 +125,36 @@ describe("a send from the web", () => {
 	});
 });
 
+describe("the model of a send from the web", () => {
+	it("becomes the chat's model on this computer once the computer takes the send (started or queued), so the app and the next read show it", async () => {
+		const started = setup();
+		await started.options.send?.(CHAT, {
+			messageId: "message-0010",
+			message: { ...message, modelId: "local/anthropic/claude-b" },
+		});
+		expect(started.models).toEqual([[CHAT, "local/anthropic/claude-b"]]);
+		const queued = setup({
+			started: false,
+			queued: true,
+			position: 1,
+		} as never);
+		await queued.options.send?.(CHAT, {
+			messageId: "message-0011",
+			message: { ...message, modelId: "local/anthropic/claude-b" },
+		});
+		expect(queued.models).toEqual([[CHAT, "local/anthropic/claude-b"]]);
+	});
+
+	it("is not kept when the computer refuses the send", async () => {
+		const busy = setup({ started: false, reason: "turn-running" } as never);
+		await busy.options.send?.(CHAT, { messageId: "message-0012", message });
+		expect(busy.models).toEqual([]);
+		const thrown = setup("throw");
+		await thrown.options.send?.(CHAT, { messageId: "message-0013", message });
+		expect(thrown.models).toEqual([]);
+	});
+});
+
 describe("a start and a stop", () => {
 	it("reserves a new chat id for a place; nothing is created until its first message", async () => {
 		const { options, requests } = setup();
@@ -155,5 +187,55 @@ describe("a new chat from the web", () => {
 			projectId: `local-of:${ALLOWED}`,
 			folder: ALLOWED,
 		});
+	});
+});
+
+describe("a send from the web to a project's Super agent", () => {
+	const Y2 = "55555555-5555-4555-8555-555555555555";
+	function withY2(exists: boolean) {
+		const requests: LocalSendRequest[] = [];
+		const options = computerOptions({
+			folders: () => [ALLOWED],
+			folderId: (folder) => `id:${folder}`,
+			holds: () => false,
+			startLocal: async (request) => {
+				requests.push(request);
+				return { started: true, turnId: "t1" } as never;
+			},
+			stopLocal: () => false,
+			newId: () => NEW,
+			y2Project: (chatId) =>
+				chatId === Y2
+					? {
+							projectId: "local-0123456789abcdef",
+							folder: "/Users/ada/code/shop",
+						}
+					: null,
+			exists: () => exists,
+		});
+		return { options, requests };
+	}
+
+	it("starts its first message in the project's own folder, as the app's window does", async () => {
+		const { options, requests } = withY2(false);
+		expect(
+			await options.send?.(Y2, { messageId: "message-0101", message }),
+		).toEqual({ ok: true, data: { status: "accepted" } });
+		expect(requests[0]?.newChat).toEqual({
+			projectId: "local-0123456789abcdef",
+			folder: "/Users/ada/code/shop",
+		});
+	});
+
+	it("sends a later message as to any chat", async () => {
+		const { options, requests } = withY2(true);
+		await options.send?.(Y2, { messageId: "message-0102", message });
+		expect(requests[0]?.newChat).toBeUndefined();
+	});
+
+	it("never takes a project or folder from the web for a chat that is not a Super agent", async () => {
+		const { options, requests } = withY2(false);
+		await options.send?.(CHAT, { messageId: "message-0103", message });
+		expect(requests[0]?.newChat).toBeUndefined();
 	});
 });
