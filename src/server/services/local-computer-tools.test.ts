@@ -35,13 +35,16 @@ const run = (
 	set: ReturnType<typeof tools>["set"],
 	name: string,
 	args: Record<string, unknown>,
-) =>
-	(
-		set[name]?.execute as (
-			args: unknown,
-			options: { toolCallId: string; messages: never[] },
-		) => Promise<unknown>
-	)(args, { toolCallId: `id-${name}`, messages: [] });
+) => {
+	const execute = set[name]?.execute as unknown as
+		| ((
+				args: unknown,
+				options: { toolCallId: string; messages: never[] },
+		  ) => Promise<unknown>)
+		| undefined;
+	if (!execute) throw new Error(`No tool ${name}`);
+	return execute(args, { toolCallId: `id-${name}`, messages: [] });
+};
 
 describe("the computer tools", () => {
 	it("offer exactly the tools the main process serves", () => {
