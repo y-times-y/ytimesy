@@ -240,6 +240,16 @@ describe("moving a cloud chat to this computer", () => {
 		).toMatchObject({ ok: false, code: "running" });
 	});
 
+	it("will not hand a chat whose latest work is not pushed to a computer: it says so plainly", async () => {
+		const { impl, world } = ports();
+		world.page = { ...(world.page as object), unpushed: true } as never;
+		const answer = await run(impl, { op: "read", chatId: chat, from: 0 });
+		expect(answer).toMatchObject({ ok: false, code: "not-pushed" });
+		expect((answer as { message: string }).message).toMatch(
+			/not pushed to GitHub/,
+		);
+	});
+
 	it("deletes the cloud chat only when it can, and tells the user's tabs", async () => {
 		const { impl, calls, world } = ports();
 		expect(await run(impl, { op: "delete", chatId: chat })).toMatchObject({
