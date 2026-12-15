@@ -1,0 +1,99 @@
+# The desktop journeys on Linux (packages/desktop/e2e, docs/linux-journeys.md).
+#
+# The same journeys as e2e.yml, on an Ubuntu runner under xvfb: far more runner
+# capacity than macOS, and the same setup a ytimesy cloud machine can run.
+# Journeys that need a real macOS carry `@mac` in their name and are left out
+# here (E2E_SET=linux, packages/desktop/e2e/journey-set.ts).
+#
+# Informational for now: the jobs cannot fail the run (continue-on-error), so
+# this never blocks a merge. e2e.yml stays the required check.
+name: E2E Linux
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "packages/desktop/**"
+      - "scripts/ademark/**"
+      - "scripts/rehearsal/**"
+      - "supabase/migrations/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/e2e-linux.yml"
+  workflow_dispatch:
+    inputs:
+      set:
+        description: "Journey set: linux, mac or all"
+        default: linux
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-linux-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # What Electron needs to start and draw (into xvfb), and xvfb itself.
+      - name: Electron libraries and xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 \
+            libatk-bridge2.0-0t64 libdrm2 libxkbcommon0 libxcomposite1 \
+            libxdamage1 libxrandr2 libcups2t64 libpango-1.0-0 libcairo2 fonts-liberation
+      # The stack's throwaway database on the rehearsal port and user
+      # (scripts/rehearsal/db.ts, REHEARSAL_DB_EXTERNAL=1).
+      - name: Postgres
+        run: |
+          docker run -d --name e2e-pg -e POSTGRES_USER=rehearsal -e POSTGRES_PASSWORD=rehearsal \
+            -p 127.0.0.1:55432:5432 postgres:17-alpine -c max_connections=300
+          for i in $(seq 1 30); do
+            docker exec e2e-pg pg_isready -U rehearsal && break
+            sleep 1
+          done
+          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Web build (what the stack serves)
+        run: YTIMESY_TARGET=cloudflare pnpm build
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: App build
+        run: pnpm build
+        working-directory: packages/desktop
+      - name: Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      - name: Journeys
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+          E2E_SET: ${{ github.event.inputs.set || 'linux' }}
+          E2E_CHROME: /usr/bin/google-chrome
+          # The runner's Electron has no SUID sandbox helper and no GPU.
+          ADEMARK_EXTRA_ARGS: "--no-sandbox --disable-gpu --disable-dev-shm-usage"
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+        run: xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" pnpm e2e:desktop --shard=${{ matrix.shard }}/3
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-linux-failures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore
