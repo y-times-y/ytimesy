@@ -98,3 +98,18 @@ describe("the design brief in the guide", () => {
 				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
 	});
 });
+
+describe("the Themes section", () => {
+	it("explains the base colours, the light scheme, embedded fonts, contrast and frames", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		for (const words of [
+			"## Themes",
+			"--app-canvas",
+			'"scheme": "light"',
+			"url(data:font/woff2;base64,",
+			"WCAG AA",
+			"Mod pages follow the theme",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
+});

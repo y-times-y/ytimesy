@@ -3,9 +3,11 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { hasArtifactFence } from "#/domain/artifact";
 import type { FileChangeEntry } from "#/domain/session-item";
 import { useHydrating } from "../app/first-paint";
+import { customizationOnPage } from "../mods/customization-on";
 import { useCodeBlockParts } from "../mods/mod-parts";
 import { AgentMentionContext } from "./agent-chip";
 import { AgentMarkdown } from "./agent-markdown";
+import { withThemedColors } from "./code-theme-vars";
 
 /**
  * A reply's Markdown segment. While the page hydrates, a settled one takes
@@ -155,7 +157,12 @@ function colourCodeBlocksWhenIdle(container: HTMLElement): () => void {
 		const next = () => {
 			const block = blocks.shift();
 			if (cancelled || !block) return;
-			colourCodeBlock(block, codeHighlighter);
+			colourCodeBlock(
+				block,
+				customizationOnPage()
+					? withThemedColors(codeHighlighter)
+					: codeHighlighter,
+			);
 			idle(next);
 		};
 		idle(next);

@@ -16,6 +16,7 @@ import {
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 import { PartsSettings } from "./parts-settings";
 import { PluginsSettings } from "./plugins-settings";
+import { ThemeContrastPreview } from "./theme-contrast-preview";
 
 /** The app's safe-mode keyboard shortcut (packages/desktop/src/mods/safe-mode.ts). */
 const SAFE_MODE_SHORTCUT_LABEL =
@@ -305,6 +306,7 @@ export function ModsSettings(props: {
 				)}
 			</div>
 			<ModsList />
+			<ThemeContrastPreview />
 			<PartsSettings />
 			<PluginsSettings />
 			<InstallFromGit />

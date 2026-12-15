@@ -176,6 +176,58 @@ const compactSidebar: ExampleMod = {
 	},
 };
 
+const calmLight: ExampleMod = {
+	id: "calm-light",
+	name: "Calm light",
+	line: "A warm light theme: paper tones, soft shadows, quiet code colours.",
+	files: {
+		"mod.json": manifest({
+			api: 2,
+			id: "calm-light",
+			name: "Calm light",
+			description: "A warm, quiet light theme.",
+			slots: [
+				{
+					type: "theme",
+					id: "theme",
+					title: "Calm light",
+					entry: "theme.css",
+					scheme: "light",
+				},
+			],
+		}),
+		"theme.css": `/* Two base colours set every neutral; the rest is accent, code and terminal. */
+:root {
+	--app-canvas: #f7f5f0;
+	--app-ink: #26241f;
+	--app-accent: #2d6a62;
+	--app-radius: 7px;
+	--app-radius-lg: 12px;
+	--app-shadow: 0 12px 32px rgba(38, 36, 31, 0.12), 0 1px 3px rgba(38, 36, 31, 0.08);
+
+	--app-code-bg: #efece4;
+	--app-code-text: #2b2925;
+	--app-code-comment: #8a857a;
+	--app-code-keyword: #a3374a;
+	--app-code-string: #3f6b2a;
+	--app-code-number: #9a5b13;
+	--app-code-function: #2d5f8f;
+	--app-code-type: #7a4fa0;
+	--app-code-variable: #6b4a2f;
+
+	--app-terminal-bg: #f2efe8;
+	--app-terminal-text: #2b2925;
+	--app-ansi-1: #a3374a;
+	--app-ansi-2: #3f6b2a;
+	--app-ansi-3: #9a5b13;
+	--app-ansi-4: #2d5f8f;
+	--app-ansi-5: #7a4fa0;
+	--app-ansi-6: #2d6a62;
+}
+`,
+	},
+};
+
 const tokenUsage: ExampleMod = {
 	id: "token-usage",
 	name: "Token usage",
@@ -281,6 +333,7 @@ export const EXAMPLE_MODS: readonly ExampleMod[] = [
 	summarize,
 	standup,
 	compactSidebar,
+	calmLight,
 	tokenUsage,
 	askForTests,
 	githubStatus,

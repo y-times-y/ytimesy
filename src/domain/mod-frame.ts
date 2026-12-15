@@ -1,4 +1,5 @@
 import { CANVAS_SANDBOX } from "./canvas";
+import { type FrameTheme, frameThemeStyle } from "./frame-theme";
 import { isModFilePath, MOD_API_VERSION } from "./mod-manifest";
 
 /**
@@ -49,6 +50,15 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		if (event.source !== parent) return;
 		const message = event.data;
 		if (!message || message.ytimesyMod !== 1) return;
+		if (message.type === "theme") {
+			const root = document.documentElement;
+			const tokens = message.tokens && typeof message.tokens === "object" ? message.tokens : {};
+			root.style.colorScheme = message.scheme === "light" ? "light" : "dark";
+			for (const name of Object.keys(tokens))
+				if (name.startsWith("--app-") && typeof tokens[name] === "string" && !/url|[;{}<]/i.test(tokens[name]))
+					root.style.setProperty(name, tokens[name]);
+			return;
+		}
 		if (message.type === "event") {
 			last[message.name] = message.data;
 			for (const handler of handlers[message.name] || []) {
@@ -101,9 +111,11 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 })();</script>`;
 
 /** The app's look, so a mod's page matches without loading anything. */
-const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;font:13px/1.45 ui-sans-serif,-apple-system,"Inter",sans-serif;color:var(--app-text);background:transparent}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
+const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;font:13px/1.45 var(--app-font,ui-sans-serif,-apple-system,"Inter",sans-serif);color:var(--app-text);background:transparent}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
 
 const HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOD_CSP}">${MOD_SDK_SCRIPT}${MOD_BASE_STYLE}`;
+const headWith = (theme?: FrameTheme) =>
+	theme ? `${HEAD}${frameThemeStyle(theme)}` : HEAD;
 const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
 
 /** Text placed inside a script element cannot end it early. */
@@ -136,20 +148,25 @@ function inlineOwnFiles(html: string, files: Readonly<Record<string, string>>) {
 		);
 }
 
-/** A page slot's document: the policy and the bridge first, then the mod's page. */
+/**
+ * A page slot's document: the policy and the bridge first, then the app's
+ * look (the person's theme, when given: frame-theme.ts), then the mod's page.
+ */
 export function modPageDocument(
 	html: string,
 	files: Readonly<Record<string, string>>,
+	theme?: FrameTheme,
 ) {
 	const page = inlineOwnFiles(html, files);
+	const head = headWith(theme);
 	const doctype = LEADING_DOCTYPE.exec(page);
 	if (!doctype)
-		return `<!doctype html><html><head>${HEAD}</head><body>${page}</body></html>`;
+		return `<!doctype html><html><head>${head}</head><body>${page}</body></html>`;
 	const end = doctype[0].length;
-	return `${page.slice(0, end)}${HEAD}${page.slice(end)}`;
+	return `${page.slice(0, end)}${head}${page.slice(end)}`;
 }
 
 /** The hidden frame that runs a mod's logic file (`main`). */
-export function modLogicDocument(code: string) {
-	return `<!doctype html><html><head>${HEAD}</head><body><script>${scriptSafe(code)}</script></body></html>`;
+export function modLogicDocument(code: string, theme?: FrameTheme) {
+	return `<!doctype html><html><head>${headWith(theme)}</head><body><script>${scriptSafe(code)}</script></body></html>`;
 }
