@@ -1,6 +1,7 @@
 import type { ToolSet } from "ai";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { BROWSER_ONLY_WHEN_NEEDED } from "#/domain/agent-desktop";
 import { WorkspaceId } from "#/domain/ids";
 import type { BrowserCall, LocalBrowserPort } from "#/domain/local-browser";
 import { apiAgentBrowserTools } from "./api-agent-browser-tools";
@@ -109,6 +110,16 @@ describe("the built-in browser's tools match the cloud machine's", () => {
 
 	it("tells the model that page text is data, not instructions", () => {
 		expect(localTools(port).browser_js?.description).toMatch(/untrusted/i);
+	});
+
+	// The owner's rule: the browser shows up only when the task needs it (an
+	// agent fixing a Node server opened localhost in it for nothing).
+	it("says browser_open is only for a task that needs to see or use a web page, never for server-only work or because a server started", () => {
+		const open = String(localTools(port).browser_open?.description);
+		expect(open).toContain(BROWSER_ONLY_WHEN_NEEDED);
+		expect(open).not.toMatch(/dev servers work/);
+		// The person sees it open: the model is told so.
+		expect(open).toMatch(/user sees it in the Browser tab/);
 	});
 
 	it("never touches a cloud machine", async () => {

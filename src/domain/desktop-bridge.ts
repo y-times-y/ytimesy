@@ -455,6 +455,8 @@ export type BrowserPanelEvent =
 			readonly agentActive: boolean;
 			/** The user took the page over: the agent's calls fail until they hand it back. */
 			readonly userControl: boolean;
+			/** The running turn's agent opened a page (absent in older apps). */
+			readonly agentNavigated?: boolean;
 	  };
 
 /**

@@ -6,7 +6,13 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { LoaderCircle, Maximize2, Minimize2, PanelRight } from "lucide-react";
+import {
+	LoaderCircle,
+	Maximize2,
+	Minimize2,
+	Monitor,
+	PanelRight,
+} from "lucide-react";
 import {
 	type ContextType,
 	lazy,
@@ -1084,6 +1090,8 @@ export function WorkspaceHome({
 	const [inspectorView, setInspectorView] = useState<InspectorView>(
 		savedInspector.view,
 	);
+	/** The agent uses the built-in browser where the person does not see it (browser-panel-open.ts). */
+	const [browserIndicator, setBrowserIndicator] = useState(false);
 	/** The pull request and issue last clicked in a chat, shown in its side panel. */
 	const [clickedReferences, setClickedReferences] = useState<{
 		chatId?: string;
@@ -5555,6 +5563,17 @@ export function WorkspaceHome({
 										)}
 									</button>
 								) : null}
+								{browserIndicator ? (
+									<button
+										type="button"
+										className="workspace-sidebar-toggle browser-in-use"
+										aria-label="Agent is using the browser"
+										title="Agent is using the browser. Open it."
+										onClick={() => openInspector("browser")}
+									>
+										<Monitor size={16} aria-hidden="true" />
+									</button>
+								) : null}
 								<button
 									type="button"
 									className="workspace-sidebar-toggle workspace-inspector-toggle"
@@ -6128,6 +6147,7 @@ export function WorkspaceHome({
 													(desktopBridge() !== null && thisComputer === null))
 											}
 											onOpenView={openInspector}
+											onBrowserIndicator={setBrowserIndicator}
 											onComputer={computerChat}
 											overviewIcon={
 												ySquaredOpen ? <YSquaredMark size={16} /> : undefined

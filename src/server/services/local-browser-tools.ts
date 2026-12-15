@@ -1,5 +1,6 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import { BROWSER_ONLY_WHEN_NEEDED } from "#/domain/agent-desktop";
 import type { BrowserPageTool, LocalBrowserPort } from "#/domain/local-browser";
 import {
 	browserInspectInput,
@@ -114,8 +115,7 @@ export function localBrowserTools(input: {
 		ask({ action: "tool", tool, args });
 	const tools: ToolSet = {
 		browser_open: tool({
-			description:
-				"Open an HTTP or HTTPS URL in the built-in browser (localhost dev servers work). The user can watch in the Browser tab and take over.",
+			description: `Open an HTTP or HTTPS URL (localhost works) in the built-in browser; the user sees it in the Browser tab and can take over. ${BROWSER_ONLY_WHEN_NEEDED}`,
 			inputSchema: browserOpenInput,
 			execute: ({ url }, options) =>
 				once(options.toolCallId, () => ask({ action: "open", url })),

@@ -104,6 +104,15 @@ jobs:
       - name: App build
         run: pnpm build
         working-directory: packages/desktop
+      # The built-in browser's helper (browser-only-when-needed journey): the
+      # agent's browser_open drives a real page through it.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: packages/desktop/browser-tools/go.sum
+      - name: Browser tools build
+        run: UNIVERSAL=0 sh browser-tools/build.sh
+        working-directory: packages/desktop
       # The journeys make projects from throwaway git repositories.
       - name: Git identity
         run: |
