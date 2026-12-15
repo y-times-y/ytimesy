@@ -257,17 +257,19 @@ export async function subagentReport(input: {
 		session.id,
 	);
 	const root = ancestors.at(-1);
-	const tree = root
-		? subagentTree(
-				root.id,
-				(
-					await (input.deps?.tree ?? loadSubagentTree)(session.userId, root.id)
-				).map((entry) =>
-					entry.id === session.id ? { ...entry, items: input.items } : entry,
-				),
-				now,
-			)
+	const treeEntries = root
+		? await (input.deps?.tree ?? loadSubagentTree)(session.userId, root.id)
 		: null;
+	const tree =
+		root && treeEntries
+			? subagentTree(
+					root.id,
+					treeEntries.map((entry) =>
+						entry.id === session.id ? { ...entry, items: input.items } : entry,
+					),
+					now,
+				)
+			: null;
 	const node = tree?.nodes.find((entry) => entry.id === session.id);
 	const label = node?.label ?? "?";
 	const spend =
@@ -376,14 +378,15 @@ export async function subagentReport(input: {
 				other.parentId === node?.parentId &&
 				other.role === "writer",
 		);
-		const siblingFiles = await Promise.all(
-			siblings.map(async (sibling) => ({
-				label: sibling.label,
-				files:
-					(await agentSessionMetadataForOwner(session.userId, sibling.id))
-						?.agentFork?.patch?.files ?? [],
-			})),
+		// From the tree already read (its edge's on a computer, which has no
+		// database): a sibling's patch is on its record there.
+		const records = new Map(
+			(treeEntries ?? []).map((entry) => [entry.id, entry] as const),
 		);
+		const siblingFiles = siblings.map((sibling) => ({
+			label: sibling.label,
+			files: records.get(sibling.id)?.agentFork?.patch?.files ?? [],
+		}));
 		const threadRoot =
 			(input.applyToThread || input.applyToLead) &&
 			parent &&
