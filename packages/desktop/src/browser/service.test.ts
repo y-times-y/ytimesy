@@ -199,6 +199,20 @@ describe("the browser service", () => {
 		expect(service.hasPage("c")).toBe(false);
 	});
 
+	it("clears the chat's state even when the page's destroy throws", async () => {
+		const h = host();
+		const service = createBrowserService(h);
+		service.beginTurn("c", "t");
+		await service.call("c", "t", info);
+		const page = h.pages[0];
+		if (!page) throw new Error("no page");
+		page.destroy = () => {
+			throw new Error("Object has been destroyed");
+		};
+		expect(() => service.closePage("c")).not.toThrow();
+		expect(service.hasPage("c")).toBe(false);
+	});
+
 	// The owner's rule: the browser shows up only when the task needs it. A
 	// call that only reads or waits (page info, inspect, a screenshot, a wait)
 	// never asks for the panel; only the agent's own navigation does, once a
