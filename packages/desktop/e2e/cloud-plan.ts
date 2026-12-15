@@ -170,36 +170,3 @@ async function restore(
 		await client.end();
 	}
 }
-
-/** The chat's owner has answered the desktop's cloud question (a closed "Help improve" card): a cloud send from the app asks nothing. */
-export async function cloudQuestionAnswered(
-	context: E2eContext,
-	chatId: string,
-) {
-	const client = new pg.Client({ connectionString: context.databaseUrl });
-	await client.connect();
-	try {
-		const made = await client.query<{ user_id: string }>(
-			`insert into training_prompt_dismissal(user_id)
-			 select user_id from agent_session where id=$1 on conflict do nothing returning user_id`,
-			[chatId],
-		);
-		const userId = made.rows[0]?.user_id;
-		// Undone only when this call made the answer: one the person had stays.
-		return async () => {
-			if (!userId) return;
-			const undo = new pg.Client({ connectionString: context.databaseUrl });
-			await undo.connect();
-			try {
-				await undo.query(
-					"delete from training_prompt_dismissal where user_id=$1",
-					[userId],
-				);
-			} finally {
-				await undo.end();
-			}
-		};
-	} finally {
-		await client.end();
-	}
-}

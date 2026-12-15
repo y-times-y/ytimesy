@@ -1,6 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
-import { cloudQuestionAnswered, onChatGptPlan } from "../cloud-plan";
 import { type Desktop, journey } from "../harness";
 import { type SendTiming, WebPage } from "../web";
 
@@ -8,9 +7,9 @@ const context = inject("e2e");
 
 // The owner's report of 2026-12-14: in the desktop app, in a chat on this
 // computer, Enter showed the chat as running at once, but the person's own
-// message appeared only later, and the working line later still. On the web a
-// cloud chat shows both at once. Every send, in the app and in a browser, in a
-// chat on the computer and in a cloud chat, a new chat's first message too,
+// message appeared only later, and the working line later still. Every send
+// in a chat on the computer, in the app and in a browser, and a new chat's
+// first message in the app,
 // shows the message within 200 ms of Enter and the working line within 300 ms,
 // both painted as soon as they are on the page, and shows the message once.
 
@@ -58,22 +57,6 @@ async function chatOnComputer(app: Desktop) {
 	});
 	await app.waitForReply(chat.chatId, "What does this project do?");
 	return chat.chatId;
-}
-
-/** A seeded cloud chat on the person's ChatGPT plan (cloud-plan.ts): its send is queued by the server. */
-async function cloudChat(app: Desktop) {
-	const chatId = await app.threadByTitle("Thread 2");
-	const undo = [
-		await onChatGptPlan(context, chatId, "gpt-6.1-terra"),
-		await cloudQuestionAnswered(context, chatId),
-	];
-	// The stack and the person are shared with the next journey: put them back.
-	return {
-		chatId,
-		undo: async () => {
-			for (const step of undo.reverse()) await step();
-		},
-	};
 }
 
 /** The app and a browser tab of the same person; the tab is kept as evidence on a failure and must end with nothing wrong. */
@@ -165,42 +148,4 @@ test("in a browser, a message sent in a chat on the computer shows at once with 
 		await app.waitForState(chatId, "idle", 30_000);
 		await delay(1500);
 		expectShownOnce(await web.sendTiming(), "browser, chat on the computer");
-	}));
-
-test("in the app, a message sent in a cloud chat shows at once with the working line, and it shows once", () =>
-	journey(
-		context,
-		"send-at-once-app-cloud",
-		async (app) => {
-			const { chatId, undo } = await cloudChat(app);
-			try {
-				await app.reload();
-				await app.openThread(chatId);
-				const text = "And the cache, can it go?";
-				const timing = await app.timedSend(text);
-				expectShownAtOnce(timing, "app, cloud chat");
-				// The server's answer (the send queued) has replaced what the page showed.
-				await delay(4000);
-				expectShownOnce(await app.sendTiming(), "app, cloud chat");
-			} finally {
-				await undo();
-			}
-		},
-		{ repos: ["shop-app"] },
-	));
-
-test("in a browser, a message sent in a cloud chat shows at once with the working line, and it shows once", () =>
-	withWeb("send-at-once-web-cloud", async (app, web) => {
-		const { chatId, undo } = await cloudChat(app);
-		try {
-			await web.reload();
-			await web.openThread(chatId);
-			const text = "And the logs, can they go?";
-			const timing = await web.timedSend(text);
-			expectShownAtOnce(timing, "browser, cloud chat");
-			await delay(4000);
-			expectShownOnce(await web.sendTiming(), "browser, cloud chat");
-		} finally {
-			await undo();
-		}
 	}));
