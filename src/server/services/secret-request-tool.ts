@@ -1,7 +1,7 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
 import {
-	GITHUB_CREDENTIAL_REFUSAL,
+	githubCredentialRefusal,
 	isGithubCredentialName,
 } from "#/domain/github-credential-request";
 import { parseProjectSecretName } from "#/domain/project-secret";
@@ -44,7 +44,10 @@ const secretReason = z
  * variables are now set. One name alone (name, kind, reason) is the shape
  * older requests used and is still accepted.
  */
-export function secretRequestTools(existing: readonly string[]): ToolSet {
+export function secretRequestTools(
+	existing: readonly string[],
+	onComputer = false,
+): ToolSet {
 	return {
 		[REQUEST_PROJECT_SECRET_TOOL]: tool({
 			description:
@@ -108,7 +111,10 @@ export function secretRequestTools(existing: readonly string[]): ToolSet {
 						});
 				}
 				if (!secrets.size && refusedGithub && !alreadySet.length)
-					return { requested: false, error: GITHUB_CREDENTIAL_REFUSAL };
+					return {
+						requested: false,
+						error: githubCredentialRefusal(onComputer),
+					};
 				if (!secrets.size)
 					return {
 						requested: false,
@@ -118,7 +124,9 @@ export function secretRequestTools(existing: readonly string[]): ToolSet {
 					requested: true,
 					secrets: [...secrets.values()],
 					...(alreadySet.length ? { alreadySet } : {}),
-					...(refusedGithub ? { note: GITHUB_CREDENTIAL_REFUSAL } : {}),
+					...(refusedGithub
+						? { note: githubCredentialRefusal(onComputer) }
+						: {}),
 				};
 			},
 		}),
