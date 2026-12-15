@@ -393,12 +393,30 @@ export class WebPage {
 	/** Opens a chat from its sidebar row, as a person clicks it. */
 	async openThread(chatId: string) {
 		await this.openSidebar();
-		await this.page
+		const row = this.page
 			.locator(
 				`li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat`,
 			)
-			.first()
-			.click({ timeout: 30_000 });
+			.first();
+		// A page opened while the computer showed offline lists none of its chats
+		// until its next read of the computers (30 s): a person reloads. Wait on
+		// the row itself, reloading each 10 s, for the 60 s the other opens give.
+		const end = Date.now() + 60_000;
+		for (;;) {
+			const left = end - Date.now();
+			const found = await row
+				.waitFor({ timeout: Math.min(10_000, Math.max(left, 1)) })
+				.then(() => true)
+				.catch(() => false);
+			if (found) break;
+			if (left <= 10_000)
+				throw new Error(
+					`the web sidebar never listed the chat ${chatId} (it shows: ${(await this.threadIds().catch(() => [])).join(", ") || "no threads"})`,
+				);
+			await this.reload();
+			await this.openSidebar();
+		}
+		await row.click({ timeout: 10_000 });
 		await this.page.waitForURL((url) => url.pathname.endsWith(chatId), {
 			timeout: 20_000,
 		});
