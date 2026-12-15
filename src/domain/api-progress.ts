@@ -21,6 +21,7 @@ import {
 } from "./local-computer";
 import { CALL_MCP_TOOL_TOOL, calledMcpTool } from "./mcp-tool-call";
 import {
+	pushApprovalNotShownMessage,
 	REQUEST_PUSH_APPROVAL_TOOL,
 	requestedPushApproval,
 } from "./push-approval";
@@ -46,6 +47,32 @@ export function recordedContextUsage(items: readonly SessionItem[]) {
 }
 
 export function applyApiProgress(
+	items: readonly SessionItem[],
+	turnId: string,
+	event: ApiAgentEvent,
+): SessionItem[] {
+	const next = applyProgress(items, turnId, event);
+	if (
+		event.type !== "tool-result" ||
+		event.name !== REQUEST_PUSH_APPROVAL_TOOL ||
+		requestedPushApproval(event.output, event.failed)
+	)
+		return next;
+	// No card was shown (nothing refused to ask about, a failed call): the chat
+	// says so plainly beside the tool call, never a silent failure.
+	const noticeId = SessionItemId(`${turnId}:${event.id}:not-shown`);
+	if (next.some((item) => item.id === noticeId)) return next;
+	return [
+		...next,
+		{
+			kind: "notice",
+			id: noticeId,
+			message: pushApprovalNotShownMessage(event.output),
+		},
+	];
+}
+
+function applyProgress(
 	items: readonly SessionItem[],
 	turnId: string,
 	event: ApiAgentEvent,

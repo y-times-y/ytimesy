@@ -86,6 +86,8 @@ export const CHANNELS = {
 	localWriteChatFile: "ytimesy:local-write-chat-file",
 	localReadChatChanges: "ytimesy:local-read-chat-changes",
 	localPushApproved: "ytimesy:local-push-approved",
+	/** A push card of a chat on this computer: its state, Approve, Approve and always allow, Deny (app pages only). */
+	localPushRequest: "ytimesy:local-push-request",
 	localCodexSignIn: "ytimesy:local-codex-sign-in",
 	localCodexSignOut: "ytimesy:local-codex-sign-out",
 	localCheckClaudeCode: "ytimesy:local-check-claude-code",
