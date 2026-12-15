@@ -3,6 +3,7 @@ import {
 	capabilityModels,
 	type DeviceCapabilities,
 } from "./local-capabilities";
+import { localProviderLabel } from "./local-route";
 import type { ThreadModel, ThreadModelChoices } from "./y-squared-models";
 
 /**
@@ -25,24 +26,67 @@ export const Y_SQUARED_COMPUTER_NOTE =
 export const COMPUTER_CLOUD_THREAD_REFUSAL =
 	"Not done: you run on the person's computer, so you cannot send to a cloud thread (what it would carry comes from local work). Read it, or start a new thread here.";
 
+/**
+ * What the computer knows about its logins beyond the models it offers: why a
+ * provider is missing from the list. Only states, never a credential.
+ */
+export type ComputerLogins = {
+	/** The Claude Code CLI: not installed, signed in, signed out, or not asked yet. */
+	readonly claudeCode?: "missing" | "signed-in" | "signed-out" | "unknown";
+	/** A Codex CLI login (~/.codex) was found but could not be taken into use: expired or unreadable. */
+	readonly codexCliUnusable?: boolean;
+};
+
+/**
+ * Why the computer offers no model, in words the person can act on. Never a
+ * bare "no model": it names the login that is missing, signed out or expired.
+ */
+export function computerNoModelReason(
+	caps: DeviceCapabilities | null,
+	logins: ComputerLogins = {},
+): string {
+	if (!caps)
+		return "This computer has not reported its models yet: the ytimesy app on it is closed or still starting. Tell the person to open the app there; no thread can run until it reports.";
+	const reasons: string[] = [];
+	if (logins.claudeCode === "signed-out")
+		reasons.push(
+			"Claude Code on this computer is signed out: run `claude` in a terminal and sign in again (or /login inside it)",
+		);
+	if (logins.codexCliUnusable)
+		reasons.push(
+			"the ChatGPT login of the Codex CLI on this computer is not in use: it has expired or cannot be read (run `codex login` again), or it was turned off in Settings > This computer",
+		);
+	if (reasons.length)
+		return `No thread can run on this computer now: ${reasons.join("; ")}.`;
+	return "There is no model login on this computer: no Claude Code sign-in, no ChatGPT (Codex) sign-in and no API key. Tell the person to sign in to Claude Code or Codex, or add a key, in Settings > This computer.";
+}
+
 /** The model choices a computer's Y² has: the computer's own models, nothing else. */
 export function computerThreadChoices(
 	caps: DeviceCapabilities | null,
 	enabled: boolean,
+	logins?: ComputerLogins,
 ): ThreadModelChoices {
 	const models: ThreadModel[] = caps
 		? capabilityModels(caps).map((model) => ({
 				id: model.id,
 				label: model.label,
 				harness: "api",
-				route: "This computer",
+				route: `${localProviderLabel(model.provider)} on this computer`,
 				tier: null,
 				reasoning: model.reasoning?.levels.map((level) => level.id) ?? [],
 				speeds: [],
 				usable: true,
 			}))
 		: [];
-	return { enabled, failover: false, models };
+	return {
+		enabled,
+		failover: false,
+		models,
+		...(models.length
+			? {}
+			: { noneReason: computerNoModelReason(caps, logins) }),
+	};
 }
 
 /**

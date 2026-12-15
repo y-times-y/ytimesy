@@ -1,10 +1,14 @@
 import type { ToolSet } from "ai";
 import {
 	computerUseInstructions,
+	computerUseOffInstructions,
 	type LocalComputerLink,
 	type TurnOrigin,
 } from "#/domain/local-computer";
-import { localComputerTools } from "../services/local-computer-tools";
+import {
+	computerUseRequestTools,
+	localComputerTools,
+} from "../services/local-computer-tools";
 
 /**
  * Opt-in computer use for a local Claude Code chat: the same computer_* tools
@@ -12,6 +16,7 @@ import { localComputerTools } from "../services/local-computer-tools";
  * server (local-browser-mcp.ts), with the same guidance. Kept apart from
  * device-claude-code.ts so that file only names it. None for a Y² turn, and
  * none when the app has no computer link (Windows, Linux, an unbuilt checkout).
+ * With the switch off it still offers request_computer_use and says computer use is off.
  */
 export type ComputerTurnForClaude = {
 	/** MCP tools for the turn's loopback server. */
@@ -31,8 +36,17 @@ export function startComputerTurnForClaude(input: {
 	readonly signal?: AbortSignal;
 }): ComputerTurnForClaude | undefined {
 	if (!input.link || input.ySquared) return undefined;
-	// The person's switch is off: the turn is offered no computer tools.
-	if (input.link.enabled && !input.link.enabled()) return undefined;
+	// This app has no computer use (not a Mac, or no helper): the agent is told nothing of it.
+	if (input.link.available && !input.link.available()) return undefined;
+	// The person's switch is off: no computer tools, only the way to ask for them,
+	// and the agent is told computer use exists (never to look elsewhere).
+	if (input.link.enabled && !input.link.enabled())
+		return {
+			tools: computerUseRequestTools(),
+			instructions: (named) =>
+				computerUseOffInstructions(named, { claudeCode: true }),
+			end: () => undefined,
+		};
 	const turn = input.link.turn(input.chatId, input.turnId, input.origin);
 	return {
 		tools: localComputerTools({

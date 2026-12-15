@@ -47,6 +47,7 @@ import {
 	type AgentTaskActivity,
 	childTaskAnchorId,
 	childTaskPublicItems,
+	isInternalChildTaskMessage,
 	startsTurn,
 	turnStartTiming,
 	withoutWakeTurnStarts,
@@ -140,6 +141,7 @@ import {
 	PastedTextReader,
 	PastedTextTile,
 } from "./attachment-tile";
+import { ComputerUseRequestCard } from "./computer-use-request-card";
 import { ClaudeSignedOutActions } from "./desktop-sign-in";
 import { FileChangeCounts } from "./file-change-counts";
 import { FileMentionButton } from "./file-mention";
@@ -474,6 +476,9 @@ export function SessionTimeline({
 								revision={`${items.length}:${turnStatus}`}
 							/>
 						) : row.kind === "item" &&
+							row.item.kind === "computerUseRequest" ? (
+							<ComputerUseRequestCard item={row.item} />
+						) : row.kind === "item" &&
 							row.item.kind === "modelSwitch" &&
 							row.item.state === "awaitingApproval" ? (
 							<MemoModelSwitchCard
@@ -695,8 +700,12 @@ function timelineRows(
 	) => presented,
 ) {
 	// Waiting messages are not part of the turn yet; they sit below its activity.
-	const queued = allItems.filter(isQueuedUserMessage);
-	const items = queued.length
+	// ytimesy's own note waiting behind a turn (a Super agent's wake) is never
+	// shown as a message the person sent, whichever read brought it.
+	const queued = allItems
+		.filter(isQueuedUserMessage)
+		.filter((item) => !isInternalChildTaskMessage(item.text ?? ""));
+	const items = allItems.some(isQueuedUserMessage)
 		? allItems.filter((item) => !isQueuedUserMessage(item))
 		: allItems;
 	// Wake-up turn starts stay in for grouping: they end the turn before them.
@@ -822,7 +831,8 @@ function rowEstimate(row: TimelineRow): number {
 	if (
 		item.kind === "userQuestion" ||
 		item.kind === "secretRequest" ||
-		item.kind === "pushApproval"
+		item.kind === "pushApproval" ||
+		item.kind === "computerUseRequest"
 	)
 		return 160;
 	if (item.kind === "canvas") return 100;
@@ -1444,6 +1454,8 @@ function SessionItemView({
 			return <SecretRequestCard item={item} outcome="answered" />;
 		case "pushApproval":
 			return <PushApprovalCard item={item} outcome={{ answer: "pending" }} />;
+		case "computerUseRequest":
+			return <ComputerUseRequestCard item={item} />;
 		case "canvas":
 			return <CanvasCard item={item} latest={false} />;
 		case "planProposal":

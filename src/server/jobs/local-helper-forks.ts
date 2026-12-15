@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { HELPER_FORK_RELEASE_MINUTES } from "#/domain/subagent";
+import { shareInstalledDependencies } from "./worktree-dependencies";
 
 /**
  * A local chat's writer helpers' worktrees on this computer
@@ -125,6 +126,7 @@ export function takeHelperFork(directory: string, env?: NodeJS.ProcessEnv) {
 			["worktree", "add", "-q", resolved, entry.branch],
 			env,
 		);
+		shareInstalledDependencies(entry.repository, resolved, env);
 	}
 	fs.rmSync(file, { force: true });
 	return fs.existsSync(resolved);

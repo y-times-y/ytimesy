@@ -647,3 +647,30 @@ describe("browser instructions follow where the chat runs", () => {
 		expect(text).not.toContain("built-in browser");
 	});
 });
+
+describe("computer use instructions", () => {
+	const ask = tool({
+		description: "ask",
+		inputSchema: z.object({}),
+		execute: async () => "",
+	});
+	const text = (tools: Record<string, typeof stub>) =>
+		agentTurnInstructions({ ...base, session: {}, tools });
+	it("with the switch on, gives the usage guidance", () => {
+		const out = text({ bash: stub, computer_list_apps: stub });
+		expect(out).toContain("Computer use is on for this chat");
+		expect(out).not.toContain("currently OFF");
+	});
+	it("with the switch off (the request tool is offered), says it exists, is off, and how to turn it on", () => {
+		const out = text({ bash: stub, request_computer_use: ask });
+		expect(out).toContain("currently OFF");
+		expect(out).toContain("Turn on computer use");
+		expect(out).not.toContain("Computer use is on for this chat");
+		expect(out).not.toContain("Anthropic");
+	});
+	it("says nothing where there is no computer link", () => {
+		const out = text({ bash: stub });
+		expect(out).not.toContain("computer use");
+		expect(out).not.toContain("Computer use");
+	});
+});

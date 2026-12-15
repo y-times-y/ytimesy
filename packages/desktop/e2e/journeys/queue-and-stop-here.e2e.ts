@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey } from "../harness";
+import { CLAUDE_SLOW_START, type Desktop, journey } from "../harness";
 
 const context = inject("e2e");
 
@@ -152,3 +152,53 @@ for (const source of ["anthropic", "claude-code"] as const) {
 			{ repos: ["notes-app"], claudeCode: source === "claude-code" },
 		));
 }
+
+// Seen on slower computers (CI): a message sent the moment the last turn ended
+// was shown as waiting behind it (the page still had that turn running), and
+// a Stop while its turn was still starting left the chat Working for good,
+// though the turn had stopped. The fake CLI waits before it asks the model, so
+// the Stop always lands while the turn starts.
+test("a chat on this computer (Claude Code): a message sent right after a turn ends and stopped while its turn starts leaves Working", () =>
+	journey(
+		context,
+		"queue-stop-while-starting",
+		async (app) => {
+			await app.addProjectFromFolder();
+			const { chatId } = await app.startChat("What is in this folder?", {
+				source: "claude-code",
+			});
+			await app.waitForReply(chatId, "What is in this folder?");
+			const text = `A turn stopped as it starts ${CLAUDE_SLOW_START}`;
+			await app.send(text);
+			await app.waitForState(chatId, "running", 30_000);
+			await app.openSidebar();
+			await app.c.eval(`${STOP}?.click()`, false);
+			const stopped = Date.now();
+			let last = await showsWorking(app, chatId);
+			while (Date.now() - stopped < 8_000) {
+				last = await showsWorking(app, chatId);
+				if (!last.stop && !last.row) break;
+				await delay(300);
+			}
+			expect(last, "Working 8 s after Stop").toEqual({
+				stop: false,
+				row: false,
+			});
+			for (let sample = 0; sample < 6; sample++) {
+				expect(
+					await showsWorking(app, chatId),
+					`Working again ${sample}s after Stop`,
+				).toEqual({ stop: false, row: false });
+				await delay(1000);
+			}
+			// The Stop reached the turn before it asked the model.
+			expect(app.model.requestsFor("A turn stopped as it starts")).toEqual([]);
+			expect((await app.chats()).find((c) => c.id === chatId)?.state).toBe(
+				"idle",
+			);
+			const { toasts, pageErrors } = await app.problems();
+			expect(toasts, "error toasts").toEqual([]);
+			expect(pageErrors, "page errors").toEqual([]);
+		},
+		{ repos: ["notes-app"], claudeCode: true },
+	));

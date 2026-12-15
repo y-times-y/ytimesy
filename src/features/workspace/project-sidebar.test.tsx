@@ -1086,6 +1086,29 @@ describe("a Y project is a Y project before its chats load", () => {
 		expect(html).not.toContain('data-section="project"');
 	});
 
+	it("a computer's project whose Super agent has not run yet: its row is ready to open, not 'Getting ready' or 'Loading…'", () => {
+		const local: Project = {
+			...alpha,
+			id: "local-0123456789abcdef",
+			yEnabled: true,
+			ySquaredId: null,
+			ySquaredIds: ["computer-y2"],
+		};
+		const thread = {
+			id: "t1",
+			title: "A thread",
+			updatedAt: "2026-10-20T00:00:00Z",
+		};
+		const html = render(true, {
+			projects: [local],
+			chats: [thread],
+			projectChats: [{ project: local, chats: [thread] }],
+		});
+		expect(html).toContain('data-pending="true"');
+		expect(html).not.toContain("Getting ready");
+		expect(html).not.toContain("Loading…");
+	});
+
 	it("swaps the placeholder for the real Super agent row when the list arrives, without changing layout", () => {
 		const html = render(true, {
 			projects: [alphaY, beta],

@@ -178,6 +178,7 @@ export function WorkspaceInspector({
 	local,
 	localPending = false,
 	onOpenView,
+	onBrowserIndicator,
 	pullRequestReference,
 	issueReference,
 	onOpenReferenceChat,
@@ -193,8 +194,10 @@ export function WorkspaceInspector({
 	onOpenIssuePullRequest?: (issue: PanelReference, number: number) => void;
 	/** Where the chat runs, or which computer this is, is still being read. */
 	localPending?: boolean;
-	/** Opens the panel on a view (the agent started using the browser). */
+	/** Opens the panel on a view (the agent's navigation opened a page). */
 	onOpenView?: (view: ToolsView) => void;
+	/** The agent uses the browser where the person does not see it: show the indicator (or hide it). */
+	onBrowserIndicator?: (shown: boolean) => void;
 	/** The chat runs on a computer: its cloud desktop is not offered; its Terminal is a shell on that computer (the app only). */
 	onComputer?: boolean;
 	/** Set when this window is the computer the chat runs on: Files reads its worktree here. */
@@ -422,7 +425,12 @@ export function WorkspaceInspector({
 						chatId={sessionId}
 						shown={activeView === "browser"}
 						active={!collapsed}
-						onOpen={() => (onOpenView ?? onActiveViewChange)("browser")}
+						view={shownModTab ? "mod" : activeView}
+						onOpen={() => {
+							setModTab(null);
+							(onOpenView ?? onActiveViewChange)("browser");
+						}}
+						{...(onBrowserIndicator ? { onIndicator: onBrowserIndicator } : {})}
 					/>
 				</Suspense>
 			) : null}

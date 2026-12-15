@@ -156,7 +156,8 @@ describe("Y² on a computer", () => {
 		expect(f.send).toHaveBeenCalledTimes(other ? 1 : 0);
 	});
 
-	it("start_thread refuses when Y² itself has no local model", async () => {
+	it("start_thread with no model named starts on the computer's first model when Y² itself has no local one", async () => {
+		const send = vi.fn(async () => ({ turnStatus: "running", sessionId: "n" }));
 		const tools = ySquaredTools({
 			userId: "u",
 			projectId: "p",
@@ -165,11 +166,39 @@ describe("Y² on a computer", () => {
 			modelId: "gpt-6-sol",
 			harnessId: "codex",
 			onComputer: true,
-			deps: { models: (async () => choices) as never },
+			deps: {
+				models: (async () => choices) as never,
+				send: send as never,
+				crew: () => null,
+				placeOf: (async () => ({ place: "device", deviceId: "d1" })) as never,
+			},
 		});
 		expect(
 			await run(tools, "start_thread", { title: "T", brief: "B" }),
-		).toMatch(/^Not started/);
+		).toMatch(/^Started/);
+		expect(JSON.stringify(send.mock.calls[0])).toContain(LOCAL);
+	});
+
+	it("start_thread says why when the computer can run no model", async () => {
+		const tools = ySquaredTools({
+			userId: "u",
+			projectId: "p",
+			selfId: "y2",
+			machines: {} as never,
+			modelId: "gpt-6-sol",
+			harnessId: "codex",
+			onComputer: true,
+			deps: {
+				models: (async () =>
+					computerThreadChoices({ providers: [], folders: [] }, true, {
+						claudeCode: "signed-out",
+					})) as never,
+				placeOf: (async () => ({ place: "device", deviceId: "d1" })) as never,
+			},
+		});
+		expect(
+			await run(tools, "start_thread", { title: "T", brief: "B" }),
+		).toMatch(/^Not started: .*Claude Code on this computer is signed out/);
 	});
 
 	it("message_thread reaches a thread on its own computer only", async () => {

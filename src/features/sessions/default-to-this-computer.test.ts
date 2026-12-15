@@ -92,3 +92,40 @@ it("leaves a chat's own local model alone when this computer does not list it ri
 		"local/codex/gpt-x",
 	);
 });
+
+it("a computer's Super agent opened in a browser opens on that computer's model, as it does in the app there", () => {
+	// Closed to new chats from other devices: its Super agent is not a new chat.
+	const there = { here: false, disabled: true, models: [grok, claude] };
+	expect(
+		defaultLocalModel({
+			...base,
+			desktop: false,
+			target: there,
+			computerSuperAgent: true,
+		}),
+	).toBe(claude.id);
+	// Any other chat in a browser is unchanged.
+	expect(defaultLocalModel({ ...base, desktop: false, target: there })).toBe(
+		null,
+	);
+});
+
+it("a new chat in a project of another computer opens on that computer's model, unless it is closed to new chats from other devices", () => {
+	const there = { here: false, disabled: false, models: [grok, codex] };
+	expect(
+		defaultLocalModel({
+			...base,
+			desktop: false,
+			target: there,
+			computerProject: true,
+		}),
+	).toBe(codex.id);
+	expect(
+		defaultLocalModel({
+			...base,
+			desktop: false,
+			target: { ...there, disabled: true },
+			computerProject: true,
+		}),
+	).toBe(null);
+});

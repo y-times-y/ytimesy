@@ -125,7 +125,9 @@ test('with the customization flag off, the app shows and runs none of "make the 
 				`localStorage.setItem("ytimesy.user-styles", ${JSON.stringify(STYLE)})`,
 				false,
 			);
-			await app.c.eval("location.reload()", false);
+			// The harness's reload waits for the new page: a check right after
+			// `location.reload()` could pass on the old page, before it unloaded.
+			await app.reload();
 			await waitUntil(
 				() =>
 					app.c.eval<boolean>(

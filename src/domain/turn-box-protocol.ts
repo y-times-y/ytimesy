@@ -174,6 +174,8 @@ export const DEVICE_MOVE_REFUSALS = [
 	"no-project",
 	"running",
 	"refused",
+	/** Move to computer: the cloud chat's latest work is not pushed, so it would be lost. */
+	"not-pushed",
 ] as const;
 export type DeviceMoveRefusal = (typeof DEVICE_MOVE_REFUSALS)[number];
 

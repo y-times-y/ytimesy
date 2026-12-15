@@ -1,5 +1,8 @@
 import type { ToolSet } from "ai";
-import { COMPUTER_TOOL_NAMES } from "#/domain/local-computer";
+import {
+	COMPUTER_TOOL_NAMES,
+	REQUEST_COMPUTER_USE_TOOL,
+} from "#/domain/local-computer";
 import { LOCAL_BROWSER_TOOL_NAMES } from "./local-browser-tools";
 
 /**
@@ -10,11 +13,17 @@ import { LOCAL_BROWSER_TOOL_NAMES } from "./local-browser-tools";
  */
 export function localToolsOnEverySurface(
 	originalTools: ToolSet,
-	has: { readonly browser?: boolean; readonly computer?: boolean },
+	has: {
+		readonly browser?: boolean;
+		readonly computer?: boolean;
+		/** Computer use exists but the person's switch is off: only the way to ask for it. */
+		readonly computerOff?: boolean;
+	},
 ): ToolSet {
 	const names = new Set<string>([
 		...(has.browser ? LOCAL_BROWSER_TOOL_NAMES : []),
 		...(has.computer ? COMPUTER_TOOL_NAMES : []),
+		...(has.computerOff ? [REQUEST_COMPUTER_USE_TOOL] : []),
 	]);
 	return Object.fromEntries(
 		Object.entries(originalTools).filter(([name]) => names.has(name)),

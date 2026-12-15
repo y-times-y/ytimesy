@@ -4,6 +4,7 @@ import { SessionItemId } from "./ids";
 import {
 	type PushApprovalRequest,
 	pushAnswerLine,
+	pushApprovalNotShownMessage,
 	pushApprovalOutcome,
 	pushApprovalQuestion,
 	pushResultNotice,
@@ -61,12 +62,42 @@ describe("request_push_approval in the transcript", () => {
 			called({ requested: false, error: "Push first." }),
 			called({ requested: true, ...request }, true),
 		])
-			expect(items).toEqual([
+			expect(items[0]).toEqual(
 				expect.objectContaining({
 					kind: "dynamicToolCall",
 					tool: "request_push_approval",
 				}),
-			]);
+			);
+	});
+
+	it("says plainly in the chat when no card could be shown", () => {
+		const refused = called({ requested: false, error: "Push first." });
+		expect(refused).toHaveLength(2);
+		expect(refused[1]).toEqual({
+			kind: "notice",
+			id: "turn:call:not-shown",
+			message: expect.stringContaining("Push first."),
+		});
+		expect(refused[1]).toEqual(
+			expect.objectContaining({
+				message: expect.stringContaining("nothing was pushed"),
+			}),
+		);
+		const failed = called("the approval request failed", true);
+		expect(failed.at(-1)).toEqual(
+			expect.objectContaining({
+				kind: "notice",
+				message: expect.stringContaining("the approval request failed"),
+			}),
+		);
+		// An accepted request is only its card.
+		expect(called({ requested: true, ...request })).toHaveLength(1);
+	});
+
+	it("words a missing reason without one", () => {
+		expect(pushApprovalNotShownMessage(null)).toBe(
+			"The agent asked to push to the default branch, but the approval card could not be shown and nothing was pushed.",
+		);
 	});
 
 	it("asks in one line, counting commits", () => {

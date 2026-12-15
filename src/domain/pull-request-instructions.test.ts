@@ -1,7 +1,12 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { agentTurnInstructions } from "../server/services/agent-turn-instructions";
 import { systemPrompt } from "../server/services/claude-code-runner";
+import {
+	GITHUB_CREDENTIAL_REFUSAL,
+	githubCredentialRefusal,
+} from "./github-credential-request";
 import { leanToolInstructions } from "./lean-tool-instructions";
 import { pullRequestNote } from "./pull-request-handoff-item";
 import {
@@ -55,7 +60,9 @@ describe("pull request instructions", () => {
 			"src/server/services/claude-code-runner.ts",
 			"src/domain/lean-tool-instructions.ts",
 		])
-			expect(readFileSync(file, "utf8")).toContain("PULL_REQUEST_INSTRUCTIONS");
+			expect(readFileSync(file, "utf8")).toMatch(
+				/pullRequestInstructions|PULL_REQUEST_INSTRUCTIONS/,
+			);
 	});
 
 	it("are not contradicted by any other model-facing text", () => {
@@ -111,5 +118,49 @@ describe("pullRequestNote", () => {
 		expect(PULL_REQUEST_REMINDER("NOTE-LINE")).toMatch(
 			/no gh or token.*NOTE-LINE/,
 		);
+	});
+});
+
+describe("pull request instructions on the person's own computer", () => {
+	const lean = (onComputer: boolean) =>
+		leanToolInstructions("core", { gitRemote: true, onComputer } as never);
+	const full = (onComputer: boolean) =>
+		agentTurnInstructions({
+			session: {},
+			tools: {},
+			plugins: [],
+			projectKnowledge: null,
+			onComputer,
+		} as never);
+
+	it("a cloud chat still never uses gh", () => {
+		for (const text of [lean(false), full(false)])
+			expect(text).toContain("never use `gh`");
+	});
+
+	it("a computer chat gets no pull request or gh text at all", () => {
+		for (const text of [lean(true), full(true)]) {
+			expect(text).not.toContain(PULL_REQUEST_INSTRUCTIONS);
+			expect(text).not.toContain("never use `gh`");
+			expect(text).not.toContain("request_push_approval");
+			expect(text).not.toContain("opened automatically");
+			expect(text).not.toContain("gh auth");
+		}
+	});
+
+	it("a cloud chat keeps the block in both builders", () => {
+		expect(lean(false)).toContain(PULL_REQUEST_INSTRUCTIONS);
+		expect(full(false)).toContain(PULL_REQUEST_INSTRUCTIONS);
+	});
+
+	it("the resumed-session reminder is empty on a computer", () => {
+		expect(PULL_REQUEST_REMINDER("N")).toMatch(/no gh or token/);
+		expect(PULL_REQUEST_REMINDER("N", true)).toBe("");
+	});
+
+	it("only a cloud chat refuses a GitHub login request with the cloud text", () => {
+		expect(githubCredentialRefusal(false)).toBe(GITHUB_CREDENTIAL_REFUSAL);
+		expect(githubCredentialRefusal(true)).toContain("gh auth login");
+		expect(githubCredentialRefusal(true)).not.toContain("platform opens");
 	});
 });

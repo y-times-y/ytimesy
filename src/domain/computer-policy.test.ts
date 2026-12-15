@@ -113,6 +113,59 @@ describe("approvals", () => {
 	});
 });
 
+describe("always allow", () => {
+	const notes = app("Notes", "com.apple.Notes");
+	it("allows the app in every chat and turn started in the window, and saves the list", () => {
+		const saved: (readonly { name: string; bundleId: string }[])[] = [];
+		const approvals = createApprovals({ onAlwaysChange: (l) => saved.push(l) });
+		approvals.grant("c1", "t1", "window", notes, "always");
+		expect(approvals.verdict("c2", "t9", "window", notes)).toBe("allowed");
+		expect(approvals.verdict("c1", "t2", "window", notes)).toBe("allowed");
+		expect(approvals.alwaysAllowed()).toEqual([notes]);
+		expect(saved.at(-1)).toEqual([notes]);
+	});
+	it("starts from the saved list", () => {
+		const approvals = createApprovals({ always: [notes] });
+		expect(approvals.verdict("c1", "t1", "window", notes)).toBe("allowed");
+	});
+	it("is revoked from the list, and the app asks again", () => {
+		const saved: (readonly unknown[])[] = [];
+		const approvals = createApprovals({
+			always: [notes],
+			onAlwaysChange: (l) => saved.push(l),
+		});
+		approvals.revokeAlways("com.apple.Notes");
+		expect(approvals.verdict("c1", "t1", "window", notes)).toBe("ask");
+		expect(approvals.alwaysAllowed()).toEqual([]);
+		expect(saved.at(-1)).toEqual([]);
+	});
+	it("never makes a sensitive app silent: it asks every time", () => {
+		const terminal = app("Terminal", "com.apple.Terminal");
+		const approvals = createApprovals();
+		approvals.grant("c1", "t1", "window", terminal, "always");
+		expect(approvals.verdict("c1", "t1", "window", terminal)).toBe("ask");
+		expect(approvals.alwaysAllowed()).toEqual([]);
+		// Even a saved entry (an old file) cannot make it silent.
+		const old = createApprovals({ always: [terminal] });
+		expect(old.verdict("c1", "t1", "window", terminal)).toBe("ask");
+		expect(old.alwaysAllowed()).toEqual([]);
+	});
+	it("never unblocks a blocked app or ytimesy itself", () => {
+		const keychain = app("Keychain Access", "com.apple.keychainaccess");
+		const own = app("ytimesy", "com.ytimesy.desktop");
+		const approvals = createApprovals({ always: [keychain, own] });
+		approvals.grant("c1", "t1", "window", keychain, "always");
+		expect(approvals.verdict("c1", "t1", "window", keychain)).toBe("blocked");
+		expect(approvals.verdict("c1", "t1", "window", own)).toBe("blocked");
+		expect(approvals.alwaysAllowed()).toEqual([]);
+	});
+	it("does not carry into a turn started from another device or the Y2", () => {
+		const approvals = createApprovals({ always: [notes] });
+		expect(approvals.verdict("c1", "t1", "remote", notes)).toBe("ask");
+		expect(approvals.verdict("c1", "t1", "y2", notes)).toBe("ask");
+	});
+});
+
 describe("redactedAppText", () => {
 	it("keeps ordinary text and cuts it at the limit", () => {
 		expect(redactedAppText("hello", 100)).toBe("hello");

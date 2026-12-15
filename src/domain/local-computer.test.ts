@@ -7,8 +7,11 @@ import {
 	COMPUTER_USE_FOOTNOTE,
 	computerBannerView,
 	computerUseInstructions,
+	computerUseOffInstructions,
 	computerUseView,
 	permissionLine,
+	REQUEST_COMPUTER_USE_TOOL,
+	requestedComputerUse,
 } from "./local-computer";
 
 describe("permissionLine", () => {
@@ -113,6 +116,48 @@ describe("computerUseInstructions", () => {
 		expect(text).toContain("password field");
 		expect(text).toContain("Stop");
 		expect(text).toContain("built-in browser");
+	});
+});
+
+describe("computerUseOffInstructions", () => {
+	it("says computer use exists, is off, and how the person turns it on", () => {
+		const text = computerUseOffInstructions();
+		expect(text).toContain("ytimesy has its own computer use");
+		expect(text).toContain("currently OFF");
+		expect(text).toContain("Turn on computer use");
+		expect(text).toContain("Settings");
+		expect(text).toContain(REQUEST_COMPUTER_USE_TOOL);
+		expect(text).toMatch(/never (send|tell) the person to another product/i);
+	});
+	it("names the request tool as the model sees it", () => {
+		expect(
+			computerUseOffInstructions((name) => `mcp__ytimesy__${name}`),
+		).toContain(`mcp__ytimesy__${REQUEST_COMPUTER_USE_TOOL}`);
+	});
+	it("tells Claude Code that another product's computer-use skill is not this tool, and no other route", () => {
+		expect(computerUseOffInstructions((n) => n, { claudeCode: true })).toMatch(
+			/Anthropic.*computer-use skill.*not this app's tool/s,
+		);
+		expect(computerUseOffInstructions()).not.toContain("Anthropic");
+	});
+	it("is short", () => {
+		expect(computerUseOffInstructions().length).toBeLessThan(900);
+	});
+});
+
+describe("requestedComputerUse", () => {
+	it("reads a shown request and ignores a refused or failed one", () => {
+		expect(
+			requestedComputerUse(
+				{ requested: true, reason: "Reopen a panel" },
+				false,
+			),
+		).toEqual({ reason: "Reopen a panel" });
+		expect(requestedComputerUse({ requested: false }, false)).toBeNull();
+		expect(
+			requestedComputerUse({ requested: true, reason: "x" }, true),
+		).toBeNull();
+		expect(requestedComputerUse("nope", false)).toBeNull();
 	});
 });
 
