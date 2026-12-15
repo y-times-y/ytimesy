@@ -18,6 +18,7 @@ import {
 	safeModeOf,
 	webSafeMode,
 } from "./customizations-store";
+import { installSelfCheck, noteShownStamp } from "./self-check-host";
 import { showUserStyles, userStylesSheet } from "./user-styles";
 
 /** The signature of the bundle this browser last uploaded (the desktop app uploads only on change). */
@@ -52,16 +53,18 @@ function themesOf(current: CustomizationsView) {
 	}).themes.map((theme) => `/* ${theme.key} */\n${theme.css}`);
 }
 
+/** The CSS the page shows for this state: user styles and theme mods, none in safe mode. */
+export function customizationsCss(current: CustomizationsView) {
+	if (safeModeOf(current).on) return "";
+	return [userStylesSheet(stylesOf(current)), ...themesOf(current)]
+		.filter(Boolean)
+		.join("\n");
+}
+
 /** Applies what the store holds: user styles and theme mods, unless safe mode has them off. */
 export function applyCustomizations(current: CustomizationsView) {
 	if (current.source === "loading") return;
-	showUserStyles(
-		safeModeOf(current).on
-			? ""
-			: [userStylesSheet(stylesOf(current)), ...themesOf(current)]
-					.filter(Boolean)
-					.join("\n"),
-	);
+	showUserStyles(customizationsCss(current));
 }
 
 /** What follows the person to the web: styles, mods and the off list; full-access plugins stay here. */
@@ -101,10 +104,16 @@ export function CustomizationsHost() {
 				const next: CustomizationsView = { source: "desktop", snapshot };
 				customizationsStore.set(next);
 				applyCustomizations(next);
+				noteShownStamp(snapshot.stamp);
 			};
 			const stop = mods.onChanged(show);
+			// The Customize chat's self-check runs here, in the real page.
+			const uninstall = installSelfCheck();
 			void mods.read().then(show, () => undefined);
-			return stop;
+			return () => {
+				stop();
+				uninstall();
+			};
 		}
 		if (!userId) return;
 		let live = true;

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	isSafeModeShortcut,
 	readSavedSafeMode,
 	SAFE_MODE_FLAG,
 	safeModeAfterCrash,
@@ -83,5 +84,47 @@ describe("safe mode", () => {
 				customizations: 2,
 			}),
 		).toBe(false);
+	});
+});
+
+describe("the safe-mode shortcut", () => {
+	const press = (over: Record<string, unknown>) => ({
+		type: "keyDown",
+		code: "KeyS",
+		key: "S",
+		alt: true,
+		shift: true,
+		...over,
+	});
+	it("is Option-Shift-Command-S on a Mac and Ctrl+Alt+Shift+S elsewhere", () => {
+		expect(isSafeModeShortcut(press({ meta: true }), "darwin")).toBe(true);
+		expect(isSafeModeShortcut(press({ control: true }), "linux")).toBe(true);
+		expect(isSafeModeShortcut(press({ control: true }), "win32")).toBe(true);
+		expect(isSafeModeShortcut(press({ control: true }), "darwin")).toBe(false);
+	});
+	it("needs every modifier, a key down, and no auto-repeat", () => {
+		expect(
+			isSafeModeShortcut(press({ meta: true, alt: false }), "darwin"),
+		).toBe(false);
+		expect(
+			isSafeModeShortcut(press({ meta: true, shift: false }), "darwin"),
+		).toBe(false);
+		expect(
+			isSafeModeShortcut(press({ meta: true, type: "keyUp" }), "darwin"),
+		).toBe(false);
+		expect(
+			isSafeModeShortcut(press({ meta: true, isAutoRepeat: true }), "darwin"),
+		).toBe(false);
+		expect(
+			isSafeModeShortcut(
+				press({ meta: true, code: "KeyD", key: "d" }),
+				"darwin",
+			),
+		).toBe(false);
+	});
+	it("a press saved as the shortcut's reason is read back", () => {
+		const file = stateFile();
+		saveSafeMode(file, "shortcut");
+		expect(readSavedSafeMode(file)).toEqual({ safeMode: "shortcut" });
 	});
 });

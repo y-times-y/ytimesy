@@ -253,6 +253,8 @@ export type ModelRequest = {
 	/** The reasoning the request asks for (its effort or thinking field, as JSON), or null. */
 	effort: string | null;
 	lastUser: string;
+	/** Every user text of the request (the person's words and the app's notices to the model). */
+	allUserText: string;
 	/** The request carries a tool result anywhere, an earlier turn's included. */
 	sawToolResult: boolean;
 	lastToolResult: string;
@@ -309,6 +311,7 @@ export class ScriptedModel {
 					model,
 					effort,
 					lastUser: info.text,
+					allUserText: facts.allUserText,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
@@ -1816,7 +1819,14 @@ export class Desktop {
 			.catch(() => "");
 		writeFileSync(
 			`${base}.txt`,
-			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(this.model.requests, null, 1).slice(0, 20000)}\n`,
+			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
+				this.model.requests.slice(-40).map(({ allUserText, ...rest }) => ({
+					...rest,
+					allUserText: allUserText.slice(-1500),
+				})),
+				null,
+				1,
+			).slice(0, 40000)}\n`,
 		);
 	}
 
