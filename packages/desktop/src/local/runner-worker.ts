@@ -234,6 +234,8 @@ export type PluginToolOffer = {
 	readonly name: string;
 	readonly description: string;
 	readonly inputSchema: Record<string, unknown>;
+	/** The app's own tool (app_customize), not a plugin's: offered under its own description. */
+	readonly builtIn?: boolean;
 };
 let pluginTools: readonly PluginToolOffer[] = [];
 let nextPluginCall = 1;
