@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MOD_CAPABILITIES, MOD_EVENTS, MOD_SLOT_TYPES } from "./mod-manifest";
+import { PART_KINDS } from "./mod-parts";
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
@@ -19,6 +20,22 @@ describe("the plugin section", () => {
 			"hooks.on",
 			"plugin_<id>_<name>",
 			"Allow full-access plugins",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
+});
+
+describe("the parts section", () => {
+	it("names every part, its input, the app actions, fallback and why not the composer", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		for (const words of [
+			...PART_KINDS.map((part) => `\`${part}\``),
+			"ytimesy.part.onInput",
+			"ytimesy.app.openThread",
+			"ytimesy.app.openFile",
+			'"decorate"',
+			"Built-in",
+			"The composer can't be replaced",
 		])
 			expect(skill?.text, words).toContain(words);
 	});

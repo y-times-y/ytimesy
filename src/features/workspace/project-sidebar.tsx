@@ -47,6 +47,7 @@ import {
 	isFolderGroup,
 	type LocalThreadRow,
 } from "#/domain/local-thread-list";
+import { threadListInput } from "#/domain/mod-part-inputs";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
@@ -112,6 +113,8 @@ import {
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
 import { ModSidebarSections } from "../mods/mod-host";
+import { modPage } from "../mods/mod-page";
+import { ModPart } from "../mods/mod-parts";
 import { requestJson } from "../projects/api";
 import {
 	AddSuperAgentButton,
@@ -370,6 +373,40 @@ export function ProjectSidebar({
 					)
 				: listedThreads,
 		[listedThreads, filterName],
+	);
+	// A mod that draws the thread list (mod-parts.ts) sees these rows and
+	// opens a thread as a click on its row does.
+	const modThreads = () =>
+		threadListInput(
+			threadRows.map(({ chat, project }) => ({
+				chat,
+				project: projectDisplayName(project) || null,
+				status: chatStatus(chat),
+			})),
+			{ selectedId: selectedChatId ?? null, pinnedIds: shownPinnedIds },
+		);
+	const openThreadForMod = (id: string) => {
+		const row = listedThreads.find((candidate) => candidate.chat.id === id);
+		if (!row) return false;
+		const { project } = row;
+		if (
+			!isFolderGroup(project) &&
+			project.id !== selectedProjectId &&
+			onSelectChatInProject
+		)
+			onSelectChatInProject(project.id, id);
+		else onSelectChat?.(id);
+		return true;
+	};
+	const forMods = useRef({ list: modThreads, open: openThreadForMod });
+	forMods.current = { list: modThreads, open: openThreadForMod };
+	useEffect(
+		() =>
+			modPage.setThreads({
+				list: () => forMods.current.list(),
+				open: (id) => forMods.current.open(id),
+			}),
+		[],
 	);
 	// The Threads search: client-only state (the server renders it closed).
 	// The typed text lives in the field; `query` is what has settled.
@@ -1188,14 +1225,18 @@ export function ProjectSidebar({
 					id={SEARCH_RESULTS_ID}
 					data-searching={searchState ? "true" : undefined}
 				>
-					{searchState
-						? searchResults(searchState)
-						: threadBlocks(threadRows, {
+					{searchState ? (
+						searchResults(searchState)
+					) : (
+						<ModPart partKey="thread-list" input={modThreads}>
+							{threadBlocks(threadRows, {
 								listId: "sidebar-settled-list",
 								settledShown: settledExpanded,
 								onToggleSettled: () => setSettledExpanded((value) => !value),
 								empty: "No threads yet.",
 							})}
+						</ModPart>
+					)}
 				</div>
 			</section>
 		);

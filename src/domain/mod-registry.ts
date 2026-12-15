@@ -87,6 +87,8 @@ export type ModSlots = {
 	readonly messageActions: readonly Placed<"message.action">[];
 	readonly statusItems: readonly Placed<"status.item">[];
 	readonly themes: readonly { readonly key: string; readonly css: string }[];
+	/** Parts mods can draw (mod-parts.ts); which one draws each is the person's pick. */
+	readonly parts: readonly Placed<"part">[];
 	/** Mods with a logic file: each runs in one hidden frame. */
 	readonly logic: readonly Extract<LoadedMod, { ok: true }>[];
 };
@@ -99,6 +101,7 @@ export const NO_SLOTS: ModSlots = {
 	messageActions: [],
 	statusItems: [],
 	themes: [],
+	parts: [],
 	logic: [],
 };
 
@@ -129,6 +132,7 @@ export function placeModSlots(
 		messageActions: [] as Placed<"message.action">[],
 		statusItems: [] as Placed<"status.item">[],
 		themes: [] as { key: string; css: string }[],
+		parts: [] as Placed<"part">[],
 		logic: running.filter((mod) => mod.manifest.main !== null),
 	};
 	for (const mod of running)
@@ -164,6 +168,7 @@ export function placeModSlots(
 					slot: slot as Placed<"status.item">["slot"],
 					key,
 				});
+			else if (slot.type === "part") slots.parts.push({ mod, slot, key });
 			else if (slot.type === "theme")
 				slots.themes.push({ key, css: mod.files[slot.entry] ?? "" });
 			else if (slot.type === "composer.command" && !taken.has(slot.name)) {

@@ -27,6 +27,7 @@ import {
 	withoutDanglingMarker,
 	withoutPullRequestBlock,
 } from "#/domain/markdown-text";
+import { codeLanguage } from "#/domain/mod-part-inputs";
 import { readableModelCitations } from "#/domain/model-citation";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type { ThreadDirectory } from "#/domain/thread-label";
@@ -37,6 +38,7 @@ import {
 	workspaceFileReference,
 } from "#/domain/workspace-file-mention";
 import { ArtifactBlock } from "../artifacts/artifact-block";
+import { ModPart } from "../mods/mod-parts";
 import { AgentChip, AgentMentionContext } from "./agent-chip";
 import {
 	EventLine,
@@ -438,15 +440,30 @@ export function AgentMarkdown({
 					return (agent && agentChip(agent)) || <code>{children}</code>;
 				}
 				const language = className?.replace(/^language-/, "") ?? "text";
-				const block = (
+				const builtin = (
 					<CodeBlock code={text} lineNumbers={false} language={language}>
 						<CodeBlockCopyButton aria-label="Copy code" title="Copy code" />
 					</CodeBlock>
 				);
+				// A mod may draw this language's blocks (mod-parts.ts).
+				const fence = codeLanguage(className);
+				const block = (
+					<ModPart
+						partKey={fence ? `code-block:${fence}` : null}
+						input={() => ({ language: fence, code: text })}
+						maxHeight={800}
+					>
+						{builtin}
+					</ModPart>
+				);
 				// An artifact block is typed JSON drawn as a card; one that is not
 				// valid (or still streaming in) never replaces the message's text.
 				return language === ARTIFACT_FENCE ? (
-					<ArtifactBlock source={text} streaming={streaming} fallback={block} />
+					<ArtifactBlock
+						source={text}
+						streaming={streaming}
+						fallback={builtin}
+					/>
 				) : (
 					block
 				);
