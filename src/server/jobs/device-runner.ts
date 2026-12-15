@@ -32,6 +32,7 @@ import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
 import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
 import type { MoveSummary } from "./device-move-to-cloud";
 import {
+	type DeviceCustomize,
 	type DeviceExtraTool,
 	type DeviceModelLogins,
 	deviceSecretMemory,
@@ -143,6 +144,8 @@ export type DeviceRunnerOptions = {
 	readonly memoryDir?: string;
 	/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
 	readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
+	/** The desktop app's Customize chat: its look tool and self-check. */
+	readonly customize?: DeviceCustomize;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
@@ -308,6 +311,7 @@ export async function runDeviceTurn(
 		| "env"
 		| "memoryDir"
 		| "extraTools"
+		| "customize"
 		| "capabilities"
 		| "machines"
 		| "browser"
@@ -396,6 +400,7 @@ async function runDeviceTurnOnSession(
 			...(options.modelBaseUrl ? { modelBaseUrl: options.modelBaseUrl } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 			...(options.extraTools ? { extraTools: options.extraTools } : {}),
+			...(options.customize ? { customize: options.customize } : {}),
 		});
 		// A computer's Y² reads its threads from this computer's store (phase 3).
 		if (options.local?.threads && ports.ySquaredToolDeps)

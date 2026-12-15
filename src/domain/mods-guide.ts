@@ -81,12 +81,25 @@ ${tokenTable()}
 }
 \`\`\``;
 
+/** The taste brief: a change must look designed, not only pass the checks. */
+const DESIGN_SECTION = `## Design brief (follow it for every visual change)
+
+- **Keep the app's scales.** Spacing in steps of 4 px (4, 8, 12, 16, 24); row height 34 px by default (26 px is compact, 40 px is roomy). Type sizes: 12, 13 (lists and menus), 14 (messages), 16 and 20 for titles. Change a size by moving along these scales, never to odd values like 15.5 px.
+- **At most 2 accent colours,** used for focus, links and the selected row. Everything else comes from the background, surface, border and text tokens. Pick backgrounds and text first; accents last.
+- **One corner radius** for rows, cards, buttons and the composer (\`--app-radius\`, 8 px by default). Do not mix square and round corners.
+- **Meet contrast.** Text and buttons at 4.5:1 or more against what is behind them, including the selected and hovered rows and muted text. Large text (24 px, or 18.66 px bold) at 3:1.
+- **Change few things well.** Prefer tokens over new rules; keep the layout, icons and controls where they are unless the request is about them.
+- **Check before you finish.** Call \`look\` on the screens your change touches and compare the pictures with the request: does it read as asked (calm, compact, high contrast, ...), are the sidebar, chat and composer consistent with each other, and does anything look accidental? Fix what does not.
+- **End with one line:** what you changed and why it looks right for the request.`;
+
 const RULES_SECTION = `## Rules
 
 - Write only inside this folder. Never edit the app itself.
 - One change per request; keep files small and readable.
-- Each of your turns is saved as one version, so the person can undo it from Settings, Mods.
-- If something breaks, the app goes back to the last working version by itself.`;
+- **Look at your work.** Call the \`look\` tool after every change and again before you finish. It shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
+- **The self-check.** After each change the app checks itself and tells you what your change broke: text contrast (WCAG AA, 4.5:1), the key controls (Send/Stop, the model picker, the place toggle, the sidebar toggle, Settings, the Customize box, safe mode) visible, not covered, not squeezed, and clickable, no cut-off or overlapping text, no missing glyphs in your fonts, no page errors, and a narrow window. Fix every finding. You cannot finish while it fails; after 3 failed attempts the app puts the last good version back by itself and tells the person why.
+- Each of your turns is saved as one version, so the person can undo it from Settings, Mods. They see before and after pictures with Keep and Undo.
+- If something breaks, the app goes back to the last working version by itself, and safe mode (Help menu, Option-Shift-Command-S or Ctrl+Alt+Shift+S, or \`--safe-mode\`) turns everything off.`;
 
 /** Sections the mod API adds (tier B) and the plugin API (tier C). */
 export type GuideSection = { readonly title: string; readonly body: string };
@@ -94,6 +107,7 @@ export type GuideSection = { readonly title: string; readonly body: string };
 export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const sections = [
 		STYLES_SECTION,
+		DESIGN_SECTION,
 		...extra.map((section) => `## ${section.title}\n\n${section.body}`),
 		RULES_SECTION,
 	].join("\n\n");
@@ -102,6 +116,8 @@ export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 This folder holds the person's changes to the ytimesy app. The app watches it and applies every saved file live. Read \`${SKILL_PATH}\` completely before changing anything.
 
 ${RULES_SECTION}
+
+${DESIGN_SECTION}
 `;
 	const skill = `---
 name: customize-ytimesy

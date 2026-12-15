@@ -520,3 +520,118 @@ it("tells whether a UserPromptSubmit hook is configured without the workspace", 
 	expect(await hooks(async () => null).stopConfigured()).toBeNull();
 	expect(workspace).not.toHaveBeenCalled();
 });
+
+it("a runner's guard checks after each tool and keeps the turn from finishing while it objects, with no repository hooks", async () => {
+	const fixture = await localHarnessWorkspace();
+	try {
+		const baseline = (
+			await fixture.run("git", ["-C", fixture.root, "rev-parse", "HEAD"])
+		).stdout.trim();
+		const finishes = ["Self-check failed: the Send button is hidden.", null];
+		const saved = new Map<string, unknown>();
+		const hooks = harnessLifecycleHooks({
+			guard: {
+				afterTool: async (name) =>
+					name === "write" ? "Self-check passed: 5 controls." : null,
+				beforeFinish: async () => finishes.shift() ?? null,
+			},
+			workspace: async () => fixture.workspace,
+			turnId: randomUUID(),
+			readOnly: false,
+			signal: new AbortController().signal,
+			baseline: async () => baseline,
+			continuationCount: async () =>
+				[...saved].filter(
+					([id, result]) =>
+						id.startsWith("lifecycle-stop-decision:") &&
+						(result as { continue: boolean }).continue,
+				).length,
+			once: async (id, run) => {
+				if (!saved.has(id)) saved.set(id, await run());
+				return saved.get(id);
+			},
+		});
+		expect(await hooks.stopConfigured()).toBe(true);
+		const tools = hooks.wrap({
+			write: tool({
+				inputSchema: z.object({}),
+				execute: async () => ({ ok: true }),
+			}),
+			read: tool({
+				inputSchema: z.object({}),
+				execute: async () => ({ content: "x" }),
+			}),
+		});
+		const options = (id: string) => ({
+			toolCallId: id,
+			messages: [],
+			abortSignal: new AbortController().signal,
+			context: {},
+		});
+		await tools.read.execute?.({}, options("r"));
+		expect(hooks.drain([])).toEqual([]);
+		await tools.write.execute?.({}, options("w"));
+		expect(JSON.stringify(hooks.drain([]))).toContain(
+			"Self-check passed: 5 controls.",
+		);
+		// Failing: the turn goes on with the guard's findings.
+		expect(await hooks.stop([])).toBe(true);
+		const notices = JSON.stringify(hooks.drain([]));
+		expect(notices).toContain("the Send button is hidden");
+		// Fixed: it may finish.
+		expect(await hooks.stop([])).toBe(false);
+	} finally {
+		await fixture.cleanup();
+	}
+});
+
+it("a guard that does not apply to the turn changes nothing: no Stop is configured and tools run as before", async () => {
+	const fixture = await localHarnessWorkspace();
+	try {
+		const baseline = (
+			await fixture.run("git", ["-C", fixture.root, "rev-parse", "HEAD"])
+		).stdout.trim();
+		let asked = 0;
+		const hooks = harnessLifecycleHooks({
+			guard: {
+				active: async () => false,
+				afterTool: async () => {
+					asked++;
+					return "should not be said";
+				},
+				beforeFinish: async () => {
+					asked++;
+					return "should not be said";
+				},
+			},
+			workspace: async () => fixture.workspace,
+			turnId: randomUUID(),
+			readOnly: false,
+			signal: new AbortController().signal,
+			baseline: async () => baseline,
+			knownConfig: async () => ({ version: 1, hooks: [] }),
+			once: async (_id, run) => run(),
+		});
+		expect(await hooks.stopConfigured()).toBe(false);
+		const tools = hooks.wrap({
+			write: tool({
+				inputSchema: z.object({}),
+				execute: async () => ({ ok: true }),
+			}),
+		});
+		await tools.write.execute?.(
+			{},
+			{
+				toolCallId: "w",
+				messages: [],
+				abortSignal: new AbortController().signal,
+				context: {},
+			},
+		);
+		expect(await hooks.stop([])).toBe(false);
+		expect(hooks.drain([])).toEqual([]);
+		expect(asked).toBe(0);
+	} finally {
+		await fixture.cleanup();
+	}
+});

@@ -26,6 +26,7 @@ import appTokensCss from "../features/mods/app-tokens.css?url";
 import { CustomizationFlagProvider } from "../features/mods/customization-flag";
 import { readCustomizationFlagFn } from "../features/mods/customizations.fn";
 import { CustomizationsHost } from "../features/mods/customizations-host";
+import { CustomizeReviewCard } from "../features/mods/customize-review";
 import { ModHost } from "../features/mods/mod-host";
 import { USER_STYLES_BOOT_SCRIPT } from "../features/mods/user-styles";
 import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
@@ -201,6 +202,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 								<LinkFailureToasts />
 								{/* Off: no styles, no mods, no slots filled, no call to the desktop's mods service. */}
 								{customization ? <CustomizationsHost /> : null}
+								{customization ? <CustomizeReviewCard /> : null}
 								{customization ? <ModHost /> : null}
 								<LegalUpdateNotice />
 								<NewVersionNotice />
