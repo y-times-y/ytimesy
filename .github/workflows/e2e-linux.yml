@@ -5,21 +5,16 @@
 # Journeys that need a real macOS carry `@mac` in their name and are left out
 # here (E2E_SET=linux, packages/desktop/e2e/journey-set.ts).
 #
-# Informational for now: the jobs cannot fail the run (continue-on-error), so
-# this never blocks a merge. e2e.yml stays the required check.
+# Called by e2e.yml on pull requests: these journeys are the pull request gate.
 name: E2E Linux
 
 on:
-  pull_request:
-    paths:
-      - "src/**"
-      - "packages/desktop/**"
-      - "scripts/ademark/**"
-      - "scripts/rehearsal/**"
-      - "supabase/migrations/**"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - ".github/workflows/e2e-linux.yml"
+  # Called by e2e.yml, whose `e2e` job is the pull request check.
+  workflow_call:
+    inputs:
+      set:
+        type: string
+        default: linux
   workflow_dispatch:
     inputs:
       set:
@@ -37,7 +32,6 @@ jobs:
   journeys:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
@@ -85,7 +79,7 @@ jobs:
       - name: Journeys
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
-          E2E_SET: ${{ github.event.inputs.set || 'linux' }}
+          E2E_SET: ${{ inputs.set || 'linux' }}
           E2E_CHROME: /usr/bin/google-chrome
           # The runner's Electron has no SUID sandbox helper and no GPU.
           ADEMARK_EXTRA_ARGS: "--no-sandbox --disable-gpu --disable-dev-shm-usage"
