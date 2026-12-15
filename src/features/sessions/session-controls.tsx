@@ -76,7 +76,7 @@ export function SessionControls({
 		models.find((candidate) => candidate.id === listedModelId)?.id ??
 		"";
 	return (
-		<div className="session-controls">
+		<div className="session-controls" data-control="composer-controls">
 			<input
 				ref={fileInput}
 				type="file"
@@ -90,6 +90,7 @@ export function SessionControls({
 			<button
 				type="button"
 				className="composer-control attachment-control"
+				data-control="attach"
 				aria-label="Attach files"
 				title="Attach files"
 				onClick={() => fileInput.current?.click()}
@@ -97,7 +98,7 @@ export function SessionControls({
 				<Paperclip className="size-4" />
 			</button>
 			<ModComposerActions />
-			<div className="composer-model-controls">
+			<div className="composer-model-controls" data-control="model-controls">
 				<HarnessPicker
 					connectionContent={connectionContent}
 					harnessId={harnessId}

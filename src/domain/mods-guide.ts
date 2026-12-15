@@ -5,7 +5,7 @@ import {
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
 import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
-import { UI_REGIONS, UI_TOKENS } from "./ui-regions";
+import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 /**
  * The guide the Customize chat's agent reads: `AGENTS.md` at the top of the
@@ -20,6 +20,12 @@ const SKILL_PATH = ".agents/skills/customize-ytimesy/SKILL.md";
 function regionTable() {
 	return Object.entries(UI_REGIONS)
 		.map(([name, what]) => `| \`[data-slot="${name}"]\` | ${what} |`)
+		.join("\n");
+}
+
+function controlTable() {
+	return Object.entries(UI_CONTROLS)
+		.map(([name, what]) => `| \`[data-control="${name}"]\` | ${what} |`)
 		.join("\n");
 }
 
@@ -40,6 +46,20 @@ Target only the stable hooks below. Class names and markup change every day; the
 | Selector | What it is |
 | --- | --- |
 ${regionTable()}
+
+### Controls
+
+Single controls inside the regions. Style them, hide them, or move them.
+
+| Selector | What it is |
+| --- | --- |
+${controlTable()}
+
+Moving controls: where controls share a row, CSS \`order\` moves them.
+- The new-chat composer's toolbar is one row: everything is order 0 at the left, free room is order 1, Stop and Send are order 2 at the right. Model picker next to Send: \`[data-control="model-picker"] { order: 2; }\`. Send first: \`[data-control="send"] { order: -1; }\`.
+- In an open chat the composer is a grid with areas \`attach input harness fast send\` on \`[data-control="composer-box"]\`; reorder with \`grid-template-areas\` there (keep every area name).
+- A thread row's title, meta and actions sit in \`[data-slot="thread-row"]\`; hide a badge with \`[data-control="thread-badge"][data-meta="model"] { display: none; }\`.
+- Right-panel tabs carry \`data-tab\` (\`files\`, \`diff\`, \`terminal\`, ...), so one tab can be styled or hidden.
 
 ### Tokens
 
