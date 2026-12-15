@@ -24,7 +24,7 @@ const card = (c: SidebarChat, project: Project = cloudProject) =>
 	threadCardData({
 		chat: c,
 		project,
-		projectName: project.name,
+		projectName: project.name ?? null,
 		status: null,
 		projectColor: "#000",
 	});
