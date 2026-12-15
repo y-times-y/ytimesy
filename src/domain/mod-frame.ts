@@ -34,6 +34,7 @@ export const MOD_CSP = [
 export const MOD_SDK_SCRIPT = `<script>(() => {
 	const pending = new Map();
 	const handlers = {};
+	const last = {};
 	let next = 1;
 	const post = (message) => parent.postMessage(Object.assign({ ytimesyMod: 1 }, message), "*");
 	const call = (method, params) => new Promise((resolve, reject) => {
@@ -53,6 +54,7 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		const message = event.data;
 		if (!message || message.ytimesyMod !== 1) return;
 		if (message.type === "event") {
+			last[message.name] = message.data;
 			for (const handler of handlers[message.name] || []) {
 				try {
 					const result = handler(message.data);
@@ -97,6 +99,16 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		overlay: Object.freeze({
 			show: (slot) => call("overlay.show", { slot }),
 			hide: (slot) => call("overlay.hide", { slot }),
+		}),
+		part: Object.freeze({
+			onInput: (handler) => {
+				(handlers["part.input"] = handlers["part.input"] || []).push(handler);
+				if ("part.input" in last) handler(last["part.input"]);
+			},
+		}),
+		app: Object.freeze({
+			openThread: (id) => call("app.openThread", { id }),
+			openFile: (path) => call("app.openFile", { path }),
 		}),
 	});
 })();</script>`;

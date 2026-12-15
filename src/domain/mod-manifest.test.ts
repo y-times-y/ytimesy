@@ -204,6 +204,7 @@ describe("the public lists", () => {
 			"selection.action",
 			"overlay",
 			"composer.menu",
+			"part",
 		]);
 		expect([...MOD_CAPABILITIES]).toEqual([
 			"chat.read",
@@ -212,11 +213,17 @@ describe("the public lists", () => {
 			"storage",
 			"net",
 			"threads.read",
+			"files.read",
 		]);
 		expect([...MOD_EVENTS]).toEqual([
 			"turn.started",
 			"turn.finished",
 			"message.sent",
 		]);
+	});
+
+	it("still loads a mod written for api 1", () => {
+		expect(modApiCompatible(1)).toBe(true);
+		expect(parseModManifest(valid).ok).toBe(true);
 	});
 });

@@ -6,9 +6,11 @@ import {
 	fileChangesHeading,
 } from "#/domain/file-change-copy";
 import { filePreviewKind } from "#/domain/file-preview";
+import { diffInput } from "#/domain/mod-part-inputs";
 import type { FileChangeEntry } from "#/domain/session-item";
 import { sourceLanguageFromPath } from "#/domain/source-language";
 import { fileChangeForPath } from "#/domain/workspace-file-tree";
+import { ModPart } from "../mods/mod-parts";
 import { FileChangeCounts } from "../sessions/file-change-counts";
 import { DiffHunkPreview, type DiffLineComments } from "./diff-hunk-preview";
 import { PreviewModeSwitch, WorkspaceDiffPreview } from "./file-preview";
@@ -191,33 +193,40 @@ export function DiffFilePreview({
 					<p className="diff-preview-empty">No diff preview for this file.</p>
 				)
 			) : (
-				<div className="diff-preview">
-					{hunks.map((hunk, index) => {
-						const previous = hunks[index - 1];
-						const skipped = previous
-							? hunk.newStart -
-								previous.newStart -
-								previous.lines.filter((line) => line.newNumber !== null).length
-							: 0;
-						return (
-							<Fragment key={`${hunk.oldStart}:${hunk.newStart}`}>
-								{skipped > 0 ? (
-									<div className="diff-context-gap">
-										<span>
-											{skipped} unmodified {skipped === 1 ? "line" : "lines"}
-										</span>
-									</div>
-								) : null}
-								<DiffHunkPreview
-									preview={hunk}
-									language={language}
-									path={change.path}
-									lineComments={lineComments}
-								/>
-							</Fragment>
-						);
-					})}
-				</div>
+				// A diff mod draws only open files (closed ones load nothing).
+				<ModPart
+					partKey={open ? "diff" : null}
+					input={() => diffInput(change, hunks)}
+				>
+					<div className="diff-preview">
+						{hunks.map((hunk, index) => {
+							const previous = hunks[index - 1];
+							const skipped = previous
+								? hunk.newStart -
+									previous.newStart -
+									previous.lines.filter((line) => line.newNumber !== null)
+										.length
+								: 0;
+							return (
+								<Fragment key={`${hunk.oldStart}:${hunk.newStart}`}>
+									{skipped > 0 ? (
+										<div className="diff-context-gap">
+											<span>
+												{skipped} unmodified {skipped === 1 ? "line" : "lines"}
+											</span>
+										</div>
+									) : null}
+									<DiffHunkPreview
+										preview={hunk}
+										language={language}
+										path={change.path}
+										lineComments={lineComments}
+									/>
+								</Fragment>
+							);
+						})}
+					</div>
+				</ModPart>
 			)}
 		</details>
 	);

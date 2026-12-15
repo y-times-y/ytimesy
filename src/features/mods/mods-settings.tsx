@@ -14,6 +14,7 @@ import {
 	webSafeMode,
 } from "./customizations-store";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
+import { PartsSettings } from "./parts-settings";
 import { PluginsSettings } from "./plugins-settings";
 
 /** The app's safe-mode keyboard shortcut (packages/desktop/src/mods/safe-mode.ts). */
@@ -304,6 +305,7 @@ export function ModsSettings(props: {
 				)}
 			</div>
 			<ModsList />
+			<PartsSettings />
 			<PluginsSettings />
 			<InstallFromGit />
 			<ExampleGallery />

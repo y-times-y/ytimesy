@@ -1,4 +1,5 @@
 import { isModFilePath } from "./mod-manifest";
+import { type PartChoices, parsePartChoices } from "./mod-parts";
 import type { ModSource } from "./mod-registry";
 import type { UserStyleFile } from "./mods-bridge";
 
@@ -15,6 +16,12 @@ export type AccountCustomizations = {
 	readonly mods?: readonly ModSource[];
 	/** Mods the person turned off (folder names). */
 	readonly off?: readonly string[];
+	/**
+	 * Which mod draws each replaceable part (mod-parts.ts), picked in
+	 * Settings, Mods on any device. Saved on its own; a bundle upload from the
+	 * desktop app keeps it.
+	 */
+	readonly parts?: PartChoices;
 };
 
 export const EMPTY_CUSTOMIZATIONS: AccountCustomizations = { styles: [] };
@@ -90,10 +97,12 @@ export function parseCustomizations(
 	const input = raw as Record<string, unknown>;
 	const mods = parseMods(input.mods);
 	const off = parseOff(input.off);
+	const parts = parsePartChoices(input.parts);
 	const bundle: AccountCustomizations = {
 		styles: parseStyles(input.styles),
 		...(mods.length ? { mods } : {}),
 		...(off.length ? { off } : {}),
+		...(Object.keys(parts).length ? { parts } : {}),
 	};
 	return JSON.stringify(bundle).length <= MAX_BUNDLE_CHARS ? bundle : null;
 }
