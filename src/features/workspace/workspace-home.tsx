@@ -281,7 +281,10 @@ import {
 	useLocalProjects,
 } from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
-import { readLocalHelperTasks } from "#/features/sessions/local-helper-read";
+import {
+	computerHelperTasks,
+	readLocalHelperTasks,
+} from "#/features/sessions/local-helper-read";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -390,6 +393,8 @@ import {
 	liveChatBusy,
 	needsLiveRead,
 	noteLocalTurnStarted,
+	onComputerChat,
+	readComputerHelpers,
 	readLocalChatEntries,
 	readOlderSessionItems,
 	readSession,
@@ -2076,6 +2081,18 @@ export function WorkspaceHome({
 	const hubPushes = hubDelivery(hubConnection);
 	// When each chat's helpers were last read whole (HELPER_FULL_READ_MS).
 	const tasksFullReadAt = useRef<Record<string, number>>({});
+	// A browser learns a chat lives on a computer after its first reads: its
+	// helpers are read again, from that computer.
+	useEffect(
+		() =>
+			onComputerChat((chatId) => {
+				if (chatId === activeSessionId)
+					void queryClient.invalidateQueries({
+						queryKey: chatSideKeys.tasks(activeProjectId, chatId),
+					});
+			}),
+		[activeProjectId, activeSessionId, queryClient],
+	);
 	const agentTasks = useQuery({
 		queryKey: chatSideKeys.tasks(activeProjectId, activeSessionId),
 		queryFn: async () => {
@@ -2090,6 +2107,14 @@ export function WorkspaceHome({
 				);
 				if (local) return local;
 			}
+			// A browser showing a chat that lives on a computer reads its helpers
+			// from that computer, as the app does from its store.
+			const computer = computerHelperTasks(
+				await readComputerHelpers(activeSessionId),
+				activeSessionId ?? "",
+				harnessId,
+			);
+			if (computer) return computer;
 			// Helpers' transcripts the page already holds are not sent again:
 			// finished ones not at all, working ones as only the rows written
 			// since (each read was megabytes, every few seconds).

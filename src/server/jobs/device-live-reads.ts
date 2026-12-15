@@ -66,6 +66,12 @@ export interface LiveReadHandler {
 	files(chatId: string, path: string | undefined): Promise<unknown>;
 	titles(chatIds: readonly string[]): Promise<Record<string, string>>;
 	/**
+	 * A chat's helpers (docs/local-helpers.md): their list rows and each one's
+	 * last few turns, as the agents list and the finish cards read them.
+	 * Optional: a handler without it answers `unsupported`.
+	 */
+	helpers?(chatId: string): Promise<unknown>;
+	/**
 	 * The computer ops (docs/design/local-only-chats.md 4.3). Optional: a
 	 * handler without one answers `unsupported`. `list` is one page of this
 	 * computer's chats and project groups; `send` hands a message (and, for a
@@ -420,6 +426,10 @@ export class LiveReadService {
 		if (op === "files") return result(await handler.files(chatId, args.path));
 		if (op === "titles")
 			return result(await handler.titles(args.chatIds ?? [chatId]));
+		if (op === "helpers")
+			return handler.helpers
+				? result(await handler.helpers(chatId))
+				: "unsupported";
 		if (op === "blob") {
 			if (!args.hash) return "bad-request";
 			const bytes = await handler.blob(chatId, args.hash, {
