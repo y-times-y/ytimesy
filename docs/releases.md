@@ -29,9 +29,16 @@ so a red pull request cannot be merged.
 ### User journeys (`e2e`)
 
 `.github/workflows/e2e.yml` runs the desktop app's user journeys
-(`packages/desktop/e2e/journeys`) on every pull request that touches `src/` or
-`packages/desktop/`, on pushes to main, and before a desktop release's draft is
-made. Each journey is a short test of what a person does and sees, in the real
+(`packages/desktop/e2e/journeys`). A pull request that touches `src/` or
+`packages/desktop/` runs the Linux journeys (`e2e-linux.yml`, ubuntu under
+xvfb, 3 shards): they are the gate. Pushes to main also run them, plus the
+macOS journeys (3 shards, every journey), which also run nightly, by hand, and
+before a desktop release's draft is made (desktop.yml, unchanged: the full
+macOS set). A journey that needs a real macOS (Keychain, Dock, native menus,
+signing, launchd) carries `@mac` in its name; `E2E_SET=linux|mac|all` picks the
+group (`packages/desktop/e2e/journey-set.ts`). None is tagged yet. The job
+named `e2e` passes when every journey job that ran passes. Linux setup is in
+`docs/linux-journeys.md`. Each journey is a short test of what a person does and sees, in the real
 app built from the commit (hidden), against the local stack with a scripted
 model. Run them locally with `pnpm e2e:desktop` after
 `YTIMESY_TARGET=cloudflare pnpm build` and `(cd packages/desktop && pnpm build)`

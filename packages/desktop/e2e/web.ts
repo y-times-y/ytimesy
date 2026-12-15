@@ -211,7 +211,7 @@ export const TRANSCRIPT_USER_MESSAGES = `(async () => {
 	const seen = new Set();
 	const collect = () => {
 		for (const row of document.querySelectorAll('[data-role=user]'))
-			seen.add(row.innerText.trim().slice(0, 200));
+			seen.add((row.innerText || row.textContent || "").trim().slice(0, 200));
 	};
 	const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 	collect();

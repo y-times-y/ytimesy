@@ -20,6 +20,12 @@ export type MovePage = {
 	readonly branch: string | null;
 	readonly repository: string | null;
 	readonly running: boolean;
+	/**
+	 * Its latest work is only on the cloud machine (a "not pushed" or "not
+	 * committed" notice after the last pull request): a computer builds its
+	 * worktree from the remote, so that work would be lost.
+	 */
+	readonly unpushed?: boolean;
 	readonly inCloud: boolean;
 	readonly total: number;
 	readonly items: readonly { position: number; item: unknown }[];
@@ -208,6 +214,11 @@ export async function deviceMove(
 				return refuse(
 					"running",
 					"That chat is working in the cloud. Stop it first, then move it.",
+				);
+			if (page.unpushed)
+				return refuse(
+					"not-pushed",
+					"This chat's latest work is not pushed to GitHub, so it would be lost. Push it from the cloud chat first. Nothing was changed.",
 				);
 			return {
 				ok: true,
