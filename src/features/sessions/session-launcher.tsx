@@ -139,6 +139,11 @@ import {
 } from "#/domain/pasted-text";
 import { type Project, projectRepositoryName } from "#/domain/projects";
 import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
+
+/** Why a card is not answered on this computer: the app holds no request for it. */
+const PUSH_NOT_HELD_HERE = "This card is not held on this computer.";
+const LOCAL_PUSH_UNAVAILABLE_TEXT = "This push card is no longer available.";
+
 import { secretsAnsweredText } from "#/domain/secret-request";
 import {
 	blockedSendAttempt,
@@ -1157,16 +1162,17 @@ export function SessionLauncher({
 		action: "status" | "push" | "always" | "cancel",
 	): Promise<PushCardState> {
 		const local = desktopBridge()?.local;
+		const folder =
+			localOnlyFolder ??
+			(placement.data?.place === "device" ? placement.data.folder : null);
 		const card = session.items.find(
 			(item): item is PushApprovalItem =>
 				item.id === itemId && item.kind === "pushApproval",
 		);
-		if (!local?.pushRequest || !localOnlyFolder || !card)
-			throw new Error(
-				"Answer this card in the desktop app on the computer this chat runs on.",
-			);
+		if (!local?.pushRequest || !folder || !card)
+			throw new Error(PUSH_NOT_HELD_HERE);
 		const state = await local.pushRequest({
-			folder: localOnlyFolder,
+			folder,
 			chatId: session.agentSessionId ?? "",
 			requestId: card.requestId,
 			action,
@@ -1174,6 +1180,28 @@ export function SessionLauncher({
 		if (action !== "status" && state.answer !== "pending")
 			sendText(pushResultNotice(card, state));
 		return state;
+	}
+	/**
+	 * A card the app on this computer holds (its request is kept here) is
+	 * answered here; any other (a cloud workspace's, or a chat the server
+	 * records) goes to the server as before.
+	 */
+	async function pushHere(
+		itemId: string,
+		action: "status" | "push" | "always" | "cancel",
+		server: () => Promise<PushCardState>,
+	): Promise<PushCardState> {
+		try {
+			return await answerLocalOnlyPush(itemId, action);
+		} catch (error) {
+			const held = error instanceof Error ? error.message : "";
+			if (
+				held.includes(PUSH_NOT_HELD_HERE) ||
+				held.includes(LOCAL_PUSH_UNAVAILABLE_TEXT)
+			)
+				return server();
+			throw error;
+		}
 	}
 	/** A server-backed chat on this computer: Approve and always allow also turns the project's and the folder's asking off. */
 	async function pushLocallyAlways(sessionId: string, itemId: string) {
@@ -2458,27 +2486,21 @@ export function SessionLauncher({
 							: undefined
 					}
 					pushActions={
-						session.agentSessionId && localOnlyFolder
+						session.agentSessionId
 							? {
-									// A chat only this computer holds: its card is answered here.
+									// Neither answer starts a turn, so a running turn does not block it.
 									disabled: false,
-									status: (itemId) => answerLocalOnlyPush(itemId, "status"),
-									push: (itemId) => answerLocalOnlyPush(itemId, "push"),
-									pushAlways: (itemId) => answerLocalOnlyPush(itemId, "always"),
-									cancel: (itemId) => answerLocalOnlyPush(itemId, "cancel"),
-								}
-							: session.agentSessionId
-								? {
-										// Neither answer starts a turn, so a running turn does not block it.
-										disabled: false,
-										status: (itemId) =>
+									status: (itemId) =>
+										pushHere(itemId, "status", () =>
 											pushApprovalStatus({
 												data: {
 													sessionId: session.agentSessionId ?? "",
 													itemId,
 												},
 											}),
-										push: (itemId) =>
+										),
+									push: (itemId) =>
+										pushHere(itemId, "push", () =>
 											placement.data?.place === "device"
 												? pushLocally(session.agentSessionId ?? "", itemId)
 												: pushApprovedChange({
@@ -2487,10 +2509,12 @@ export function SessionLauncher({
 															itemId,
 														},
 													}),
-										// Only the project's owner: the setting refuses anyone else.
-										...(selectedProject?.id
-											? {
-													pushAlways: (itemId: string) =>
+										),
+									// Only the project's owner: the setting refuses anyone else.
+									...(selectedProject?.id || localOnlyFolder
+										? {
+												pushAlways: (itemId: string) =>
+													pushHere(itemId, "always", () =>
 														placement.data?.place === "device"
 															? pushLocallyAlways(
 																	session.agentSessionId ?? "",
@@ -2503,17 +2527,20 @@ export function SessionLauncher({
 																		always: true,
 																	},
 																}),
-												}
-											: {}),
-										cancel: (itemId) =>
+													),
+											}
+										: {}),
+									cancel: (itemId) =>
+										pushHere(itemId, "cancel", () =>
 											cancelPushApproval({
 												data: {
 													sessionId: session.agentSessionId ?? "",
 													itemId,
 												},
 											}),
-									}
-								: undefined
+										),
+								}
+							: undefined
 					}
 					questionActions={{
 						...questionActionsState({ busy, turnStatus }),
