@@ -205,6 +205,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.localReadChatChanges, { folder, sessionId }),
 		pushApproved: (input) =>
 			ipcRenderer.invoke(CHANNELS.localPushApproved, input),
+		pushRequest: (input) =>
+			ipcRenderer.invoke(CHANNELS.localPushRequest, input),
 		onTurnProgress: (listener) => {
 			const forward = (_event: unknown, value: unknown) => listener(value);
 			ipcRenderer.on(CHANNELS.localTurnProgress, forward);

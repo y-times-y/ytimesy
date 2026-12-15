@@ -46,12 +46,17 @@ import {
 } from "../../../../src/server/jobs/device-codex.ts";
 import {
 	adoptCloudBranch,
+	chatWorktreeDirectory,
 	folderRepository,
 	pushApprovedLocally,
 	pushChatBranch,
 	git as runGit,
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
+import {
+	answerLocalPush,
+	localPushStatus,
+} from "../../../../src/server/jobs/local-push-requests.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
 import {
 	type BrowserToMain,
@@ -1718,6 +1723,48 @@ export async function startLocalChats(input: {
 		if (!(await confirmPush({ ...confirmWith(event), request })))
 			throw new Error("The push was cancelled.");
 		return pushApprovedLocally(allowed, request);
+	});
+	handle(CHANNELS.localPushRequest, async (event, value) => {
+		const input = (value ?? {}) as Record<string, unknown>;
+		const text = (key: string) =>
+			typeof input[key] === "string" ? (input[key] as string) : "";
+		const action = text("action");
+		if (!["status", "push", "always", "cancel"].includes(action))
+			throw new Error("Invalid push request.");
+		const allowed = store.allowedFolder(text("folder"));
+		if (!allowed) throw new Error("This computer did not pick that folder.");
+		const chatId = text("chatId");
+		if (!/^[0-9a-f-]{36}$/i.test(chatId)) throw new Error("Invalid chat.");
+		const worktree = await chatWorktreeDirectory(allowed, chatId);
+		const gitDir = (
+			await runGit(worktree, ["rev-parse", "--absolute-git-dir"])
+		).trim();
+		const id = text("requestId");
+		if (action === "status") return localPushStatus(gitDir, id);
+		if (action === "cancel")
+			return answerLocalPush({
+				gitDir,
+				id,
+				action: "cancel",
+				push: async () => ({ answer: "failed", detail: "" }),
+			});
+		const state = await answerLocalPush({
+			gitDir,
+			id,
+			action: "push",
+			push: async (request) => {
+				if (!(await confirmPush({ ...confirmWith(event), request })))
+					throw new Error("The push was cancelled.");
+				return pushApprovedLocally(allowed, request);
+			},
+		});
+		// "Always allow": the folder's guard goes off once the push went, so the
+		// project's agents push to its default branch without asking again.
+		if (action === "always" && state.answer === "pushed") {
+			store.setDefaultPushGuard(allowed, false);
+			updateRunner();
+		}
+		return state;
 	});
 	handle(CHANNELS.localPushBranch, async (_event, value) => {
 		const { folder, sessionId } = (value ?? {}) as {

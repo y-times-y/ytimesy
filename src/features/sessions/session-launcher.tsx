@@ -138,6 +138,7 @@ import {
 	nextPastedTextNumber,
 } from "#/domain/pasted-text";
 import { type Project, projectRepositoryName } from "#/domain/projects";
+import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
 import { secretsAnsweredText } from "#/domain/secret-request";
 import {
 	blockedSendAttempt,
@@ -148,6 +149,7 @@ import {
 	continuedChatAwaitsMessage,
 	isQueuedUserMessage,
 	lastUserMessageText,
+	type PushApprovalItem,
 	type SessionItem,
 	type SessionTurnStatus,
 	sessionUsesFollowUpLayout,
@@ -219,6 +221,7 @@ import type { OpenChatSide } from "#/server/services/open-chat-side";
 import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { SetupChecklist } from "../onboarding/setup-checklist";
+import { saveDefaultBranchPushFn } from "../workspace/default-branch-push.fn";
 import { listProjectCommandsFn } from "../workspace/explorer.fn";
 import { saveProjectSecretFn } from "../workspace/project-secrets.fn";
 import {
@@ -1143,6 +1146,50 @@ export function SessionLauncher({
 		return settleLocalPush({ data: { sessionId, itemId, ...outcome } });
 	}
 	const cancelPushApproval = useServerFn(cancelPushApprovalFn);
+	const saveDefaultBranchPush = useServerFn(saveDefaultBranchPushFn);
+	/**
+	 * A push card of a chat only this computer holds: the app keeps the
+	 * request and pushes with the user's git. A new answer is told to the
+	 * agent as a message, so Deny and Approve both reach it.
+	 */
+	async function answerLocalOnlyPush(
+		itemId: string,
+		action: "status" | "push" | "always" | "cancel",
+	): Promise<PushCardState> {
+		const local = desktopBridge()?.local;
+		const card = session.items.find(
+			(item): item is PushApprovalItem =>
+				item.id === itemId && item.kind === "pushApproval",
+		);
+		if (!local?.pushRequest || !localOnlyFolder || !card)
+			throw new Error(
+				"Answer this card in the desktop app on the computer this chat runs on.",
+			);
+		const state = await local.pushRequest({
+			folder: localOnlyFolder,
+			chatId: session.agentSessionId ?? "",
+			requestId: card.requestId,
+			action,
+		});
+		if (action !== "status" && state.answer !== "pending")
+			sendText(pushResultNotice(card, state));
+		return state;
+	}
+	/** A server-backed chat on this computer: Approve and always allow also turns the project's and the folder's asking off. */
+	async function pushLocallyAlways(sessionId: string, itemId: string) {
+		const state = await pushLocally(sessionId, itemId);
+		if (state.answer !== "pushed") return state;
+		const folder =
+			placement.data?.place === "device" ? placement.data.folder : null;
+		await desktopBridge()
+			?.local?.setDefaultPushGuard?.(folder ?? "", false)
+			.catch(() => undefined);
+		if (selectedProject?.id)
+			await saveDefaultBranchPush({
+				data: { projectId: selectedProject.id, allowed: true },
+			}).catch(() => undefined);
+		return state;
+	}
 	const projectCommands = useQuery({
 		queryKey: ["project-commands", selectedProject?.id, session.agentSessionId],
 		// Only when the user starts a slash command; never wakes a paused VM.
@@ -2411,29 +2458,62 @@ export function SessionLauncher({
 							: undefined
 					}
 					pushActions={
-						session.agentSessionId
+						session.agentSessionId && localOnlyFolder
 							? {
-									// Neither answer starts a turn, so a running turn does not block it.
+									// A chat only this computer holds: its card is answered here.
 									disabled: false,
-									status: (itemId) =>
-										pushApprovalStatus({
-											data: { sessionId: session.agentSessionId ?? "", itemId },
-										}),
-									push: (itemId) =>
-										placement.data?.place === "device"
-											? pushLocally(session.agentSessionId ?? "", itemId)
-											: pushApprovedChange({
-													data: {
-														sessionId: session.agentSessionId ?? "",
-														itemId,
-													},
-												}),
-									cancel: (itemId) =>
-										cancelPushApproval({
-											data: { sessionId: session.agentSessionId ?? "", itemId },
-										}),
+									status: (itemId) => answerLocalOnlyPush(itemId, "status"),
+									push: (itemId) => answerLocalOnlyPush(itemId, "push"),
+									pushAlways: (itemId) => answerLocalOnlyPush(itemId, "always"),
+									cancel: (itemId) => answerLocalOnlyPush(itemId, "cancel"),
 								}
-							: undefined
+							: session.agentSessionId
+								? {
+										// Neither answer starts a turn, so a running turn does not block it.
+										disabled: false,
+										status: (itemId) =>
+											pushApprovalStatus({
+												data: {
+													sessionId: session.agentSessionId ?? "",
+													itemId,
+												},
+											}),
+										push: (itemId) =>
+											placement.data?.place === "device"
+												? pushLocally(session.agentSessionId ?? "", itemId)
+												: pushApprovedChange({
+														data: {
+															sessionId: session.agentSessionId ?? "",
+															itemId,
+														},
+													}),
+										// Only the project's owner: the setting refuses anyone else.
+										...(selectedProject?.id
+											? {
+													pushAlways: (itemId: string) =>
+														placement.data?.place === "device"
+															? pushLocallyAlways(
+																	session.agentSessionId ?? "",
+																	itemId,
+																)
+															: pushApprovedChange({
+																	data: {
+																		sessionId: session.agentSessionId ?? "",
+																		itemId,
+																		always: true,
+																	},
+																}),
+												}
+											: {}),
+										cancel: (itemId) =>
+											cancelPushApproval({
+												data: {
+													sessionId: session.agentSessionId ?? "",
+													itemId,
+												},
+											}),
+									}
+								: undefined
 					}
 					questionActions={{
 						...questionActionsState({ busy, turnStatus }),

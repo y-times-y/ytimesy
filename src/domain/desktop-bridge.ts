@@ -835,6 +835,31 @@ export interface LocalChatsBridge {
 		readonly newId: string;
 	}): Promise<{ answer: "pushed" | "outdated" | "failed"; detail: string }>;
 	/**
+	 * A push card of a chat on this computer (the chat's content stays here,
+	 * so the app keeps the request: local-push-requests.ts). `status` reads
+	 * it; `push` pushes that exact commit with the user's git after a native
+	 * question; `always` does the same and turns the folder's default-branch
+	 * guard off, so the project's agents push there without asking again;
+	 * `cancel` is Deny. Absent in older apps.
+	 */
+	pushRequest?(input: {
+		readonly folder: string;
+		readonly chatId: string;
+		readonly requestId: string;
+		readonly action: "status" | "push" | "always" | "cancel";
+	}): Promise<
+		| { readonly answer: "pending" }
+		| {
+				readonly answer:
+					| "pushed"
+					| "failed"
+					| "cancelled"
+					| "outdated"
+					| "expired";
+				readonly detail: string;
+		  }
+	>;
+	/**
 	 * Shows a local chat's worktree in the file manager. The app works the
 	 * path out itself from a picked folder and the chat id; absent in older
 	 * apps.

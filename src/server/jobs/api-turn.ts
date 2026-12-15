@@ -2396,30 +2396,31 @@ async function runApiTurnAttempt(
 							}),
 						)
 					: {},
-			pushApproval:
-				rootChat && owner.projectId
-					? viaEdge(
-							pushApprovalTools({
-								userId: owner.userId,
-								projectId: owner.projectId,
-								sessionId: owner.id,
-								requests: ports.gitPushRequests,
-								countCommits: async (oldId, newId) => {
-									const ready = await workspace();
-									const counted = await ready.machines.exec(
-										ready.vm,
-										`cd ${posixShellQuoted(ready.cwd)} && ${countCommitsCommand(oldId, newId)}`,
-										15_000,
-									);
-									const count = Number(counted.stdout.trim());
-									return counted.exitCode === 0 && Number.isInteger(count)
-										? count
-										: null;
-								},
-							}),
-							async () => (await workspace()).cwd,
-						)
-					: {},
+			// A chat on this computer asks without a cloud project (its card is
+			// answered by the app: local-push-requests.ts).
+			pushApproval: rootChat
+				? viaEdge(
+						pushApprovalTools({
+							userId: owner.userId,
+							projectId: owner.projectId ?? "",
+							sessionId: owner.id,
+							requests: ports.gitPushRequests,
+							countCommits: async (oldId, newId) => {
+								const ready = await workspace();
+								const counted = await ready.machines.exec(
+									ready.vm,
+									`cd ${posixShellQuoted(ready.cwd)} && ${countCommitsCommand(oldId, newId)}`,
+									15_000,
+								);
+								const count = Number(counted.stdout.trim());
+								return counted.exitCode === 0 && Number.isInteger(count)
+									? count
+									: null;
+							},
+						}),
+						async () => (await workspace()).cwd,
+					)
+				: {},
 			moveToCloud:
 				rootChat && ports.moveToCloud
 					? moveToCloudTools({ turnId: turn.id, ports: ports.moveToCloud })
