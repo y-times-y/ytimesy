@@ -156,6 +156,19 @@ function retryScript(app: Desktop, threadId: string, ask: string) {
 	};
 }
 
+/**
+ * A tool's result as the Super agent read it: the Claude Code route hands a
+ * text result back JSON-quoted ("\"Retrying ...\""), the Codex route as is.
+ */
+function resultText(raw: string) {
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		return typeof parsed === "string" ? parsed : raw;
+	} catch {
+		return raw;
+	}
+}
+
 /** The results the Super agent's tools gave, read from the scripted model's requests. */
 async function toolResults(app: Desktop, ask: string) {
 	const listed = await requestWhere(
@@ -168,7 +181,10 @@ async function toolResults(app: Desktop, ask: string) {
 		"carrying retry_thread's result",
 		(r) => r.lastUser.includes(ask) && r.toolsSince === 2,
 	);
-	return { models: listed.lastToolResult, retry: retried.lastToolResult };
+	return {
+		models: resultText(listed.lastToolResult),
+		retry: resultText(retried.lastToolResult),
+	};
 }
 
 test("the Mac has only a Claude Code login: the Super agent lists its models, retries the failed thread, and the thread runs", () =>
@@ -226,7 +242,7 @@ test("the Mac has only a Claude Code login: the Super agent starts a new thread 
 				"carrying start_thread's result",
 				(r) => r.lastUser.includes(ask) && r.toolsSince === 1,
 			);
-			expect(started.lastToolResult).toContain('Started "Footer"');
+			expect(resultText(started.lastToolResult)).toContain('Started "Footer"');
 			// The new thread runs on this computer, in the project, and answers.
 			await requestWhere(app, "of the new thread's turn", (r) =>
 				r.lastUser.includes(brief),
