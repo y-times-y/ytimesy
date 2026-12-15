@@ -648,6 +648,15 @@ export class Desktop {
 		return desktop;
 	}
 
+	/** Every address the app handed to the browser, one per line (the dev hook writes it). */
+	get openedLinksFile() {
+		return join(this.dir, "opened-links");
+	}
+	/** While this file exists the app's hand-off to the browser is refused. */
+	get refuseLinksFile() {
+		return join(this.dir, "refuse-links");
+	}
+
 	get c() {
 		if (!this.cdp) throw new Error("The app is not running");
 		return this.cdp;
@@ -662,6 +671,9 @@ export class Desktop {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
+				// Links go to this file, not to a browser on the screen; while the second file exists the hand-off is refused.
+				YTIMESY_DEV_OPEN_LOG: this.openedLinksFile,
+				YTIMESY_DEV_OPEN_FAIL: this.refuseLinksFile,
 				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
 				...(this.options.codexCli
 					? { YTIMESY_DEV_CODEX_BACKEND: this.model.codexBackend }

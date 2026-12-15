@@ -197,6 +197,12 @@ export interface DesktopBridge {
 	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
 	/** Starts GitHub or Google sign-in in the user's browser (the welcome screen); absent in older apps. */
 	signIn?(provider: DesktopSignInProvider): Promise<void>;
+	/** A clicked link that did not reach the browser (refused or not openable); returns the unsubscribe. Absent in older apps. */
+	onLinkFailed?(
+		listener: (failure: { url: string; reason: "failed" | "blocked" }) => void,
+	): () => void;
+	/** Hands a link to the browser again (the toast's Open); true when it was handed over. Absent in older apps. */
+	openLink?(url: string): Promise<boolean>;
 	/** Shows and focuses this page's window (a notification was clicked); absent in older apps. */
 	focusWindow?(): void;
 	/** macOS: the empty top bar moves the window (no CSS drag region); absent elsewhere and in older apps. */

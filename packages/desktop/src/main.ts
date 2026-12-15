@@ -101,6 +101,7 @@ import {
 	deepLinkTarget,
 	edgeAllowed,
 } from "./navigation.ts";
+import { createLinkOpener } from "./open-link.ts";
 import {
 	type Preferences,
 	readPreferences,
@@ -112,6 +113,10 @@ import {
 	createTerminalManager,
 	type TerminalManager,
 } from "./terminal/manager.ts";
+import {
+	watchBrowserRequests,
+	writeBrowserHelper,
+} from "./terminal/open-handoff.ts";
 import { nodePtySpawn } from "./terminal/pty.ts";
 import { terminalShell } from "./terminal/shell.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
@@ -847,6 +852,31 @@ let browser: BrowserController | null = null;
 /** Opt-in computer use on a Mac (computer/controller.ts), made when the app is ready. */
 let computer: ComputerController | null = null;
 
+/** Written to a file instead of opened in a driven run (dev-hooks.ts); undefined in an installed app. */
+const devOpenAddress = devOpenExternal({
+	packaged: app.isPackaged,
+	env: process.env,
+});
+
+/**
+ * Every clicked link reaches the browser here: a hand-off the system refuses,
+ * or a link the app will not open, is shown on the page with Copy and Open
+ * (never dropped silently).
+ */
+const links = createLinkOpener({
+	appOrigin: APP_ORIGIN,
+	openExternal: (url) =>
+		devOpenAddress ? devOpenAddress(url) : shell.openExternal(url),
+	onFailure: (failure) => {
+		for (const contents of appEventListeners)
+			if (
+				!contents.isDestroyed() &&
+				appOriginFrom(contents.getURL()) === APP_ORIGIN
+			)
+				contents.send(CHANNELS.linkFailed, failure);
+	},
+});
+
 /** Links and new windows, for every page this app shows. */
 function guardContents(contents: WebContents) {
 	// The built-in browser's pages follow the browser's own rules (browser/security.ts), not the app's.
@@ -875,7 +905,7 @@ function guardContents(contents: WebContents) {
 		if (kind === "app" || kind === "sign-in") return;
 		// The offline page's Retry goes to the app (classified "app" above).
 		event.preventDefault();
-		if (kind === "external") void shell.openExternal(url);
+		void links.open(url);
 	});
 	// Redirects (sign-in back to the app) follow the same rule.
 	contents.on("will-redirect", (event, url) => {
@@ -883,7 +913,7 @@ function guardContents(contents: WebContents) {
 		const kind = classifyNavigation(url, APP_ORIGIN);
 		if (kind === "app" || kind === "sign-in") return;
 		event.preventDefault();
-		if (kind === "external") void shell.openExternal(url);
+		void links.open(url);
 	});
 	contents.setWindowOpenHandler(({ url }) => {
 		if (toBrowser(url)) return { action: "deny" };
@@ -892,7 +922,7 @@ function guardContents(contents: WebContents) {
 			createWindow(url);
 			return { action: "deny" };
 		}
-		if (kind !== "block") void shell.openExternal(url);
+		void links.open(url);
 		return { action: "deny" };
 	});
 	contents.on("will-attach-webview", (event) => event.preventDefault());
@@ -1046,6 +1076,11 @@ function registerBridge() {
 		}
 		for (const name of pendingAppEvents.splice(0))
 			contents.send(CHANNELS.appEvent, name);
+	});
+	ipcMain.handle(CHANNELS.openLink, (event, url: unknown) => {
+		const from = event.senderFrame?.url;
+		if (!from || appOriginFrom(from) !== APP_ORIGIN) return false;
+		return typeof url === "string" ? links.retry(url) : false;
 	});
 	ipcMain.on(CHANNELS.focusWindow, (event) => {
 		const url = event.senderFrame?.url;
@@ -1698,10 +1733,6 @@ void app.whenReady().then(async () => {
 		packaged: app.isPackaged,
 		env: process.env,
 	});
-	const devOpenAddress = devOpenExternal({
-		packaged: app.isPackaged,
-		env: process.env,
-	});
 	const computerUse = createComputerController({
 		platform: process.platform,
 		packaged: app.isPackaged,
@@ -1797,13 +1828,23 @@ void app.whenReady().then(async () => {
 			if (!spawn) throw new Error("node-pty has no binary for this computer.");
 			return spawn(file, args, options);
 		},
-		shell: () => terminalShell(process.platform, process.env),
+		shell: () =>
+			terminalShell(
+				process.platform,
+				process.env,
+				undefined,
+				writeBrowserHelper(path.join(USER_DATA, "terminal-open")),
+			),
 		push: (owner, event) => {
 			const contents = owner as WebContents;
 			if (!contents.isDestroyed()) contents.send(CHANNELS.terminalEvent, event);
 		},
 	});
 	terminals = shells;
+	// Programs in the terminal that open a page (npm's login) ask the app: same hand-off as a click.
+	watchBrowserRequests(path.join(USER_DATA, "terminal-open"), (url) => {
+		void links.open(url);
+	});
 	registerTerminalIpc({
 		ipc: ipcMain,
 		manager: shells,

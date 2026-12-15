@@ -9,6 +9,9 @@ export const CHANNELS = {
 	handoffProgress: "ytimesy:handoff-progress",
 	/** What the app saw, for the page's analytics (consent applies there). */
 	appEvent: "ytimesy:app-event",
+	/** A clicked link did not reach the browser (main to the page), and the page's Open retry (page to main). */
+	linkFailed: "ytimesy:link-failed",
+	openLink: "ytimesy:open-link",
 	// Local chats on this computer (docs/local-execution.md).
 	localStatus: "ytimesy:local-status",
 	localPair: "ytimesy:local-pair",
