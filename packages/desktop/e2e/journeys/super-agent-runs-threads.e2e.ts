@@ -103,7 +103,26 @@ async function askSuperAgent(
 	text: string,
 	source = "claude-code",
 ) {
-	await app.openSuperAgent(projectId);
+	// A new project's Super agent is made a moment after the project: wait for
+	// its row (a click before then opens whatever chat is nearest), then check
+	// the chat that opened is the project's Super agent.
+	const end = Date.now() + 60_000;
+	for (;;) {
+		const rows = await app.superAgentRows();
+		if (rows.some((row) => row.projectId === projectId && !row.pending)) break;
+		if (Date.now() > end)
+			throw new Error(
+				`No ready Super agent row for ${projectId}: ${JSON.stringify(rows)}`,
+			);
+		await delay(500);
+	}
+	const path = await app.openSuperAgent(projectId);
+	const y2 = (await app.projects()).find(
+		(project) => project.id === projectId,
+	)?.y2ChatId;
+	expect(path, "the open chat is the project's Super agent").toBe(
+		`/thread/${y2}`,
+	);
 	await app.pickModel(0, source);
 	await app.send(text);
 }
