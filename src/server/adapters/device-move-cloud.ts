@@ -168,9 +168,18 @@ export async function cloudChatForComputer(input: {
 		turn_status: string | null;
 		repository: string | null;
 		execution_place: string;
+		unpushed: boolean;
 	}>(
+		// unpushed: the same rule as moveChatToDevice (local-devices.ts).
 		`select s.title,s.selected_branch,s.working_branch,s.turn_status,s.execution_place,
-		        p.full_name as repository
+		        p.full_name as repository,
+		        exists (select 1 from agent_session_item n
+		          where n.session_id=s.id and n.kind='notice'
+		            and (n.item->>'message' like 'Changes are committed in this chat but were not pushed%'
+		              or n.item->>'message' like 'Changes stay in this chat but were not committed%')
+		            and n.position > coalesce((select max(o.position) from agent_session_item o
+		              where o.session_id=s.id and o.kind='notice'
+		                and o.item->'pullRequest'->>'state'='opened'),-1)) as unpushed
 		 from agent_session s left join project p on p.id::text=s.project_id::text and p.user_id=s.user_id
 		 where s.id=$1 and s.user_id=$2 and s.parent_session_id is null`,
 		[input.chatId, input.userId],
@@ -191,6 +200,7 @@ export async function cloudChatForComputer(input: {
 		branch: chat.working_branch ?? chat.selected_branch,
 		repository: chat.repository,
 		running: chat.turn_status === "running",
+		unpushed: chat.unpushed === true,
 		inCloud: chat.execution_place === "cloud",
 		total: Number(total.rows[0]?.n ?? 0),
 		items: items.rows.map((row) => ({
