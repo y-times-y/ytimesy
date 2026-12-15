@@ -117,6 +117,14 @@ it unchanged.
   `helpers` (parent id, role, state, interrupted), so no sidebar, search or
   Super agent thread list shows one as a thread. The live (browser) list leaves
   them out too.
+- A helper's report wakes its lead as a hidden wake start ("Agent 1 (role)
+  finished: ...", `isLocalHelperReportMessage`, one rule with the cloud's
+  report event in `isInternalChildTaskMessage`): the page shows the helper's
+  finish card, never a message from the person. A browser reads a computer
+  chat's helpers with the live `helpers` op (`CHAT_READ_OPS`; the store
+  answers each helper's list row and last few turns, `LocalHelperReads`), so
+  the web's agents list and finish cards match the app's. An older app answers
+  `unsupported` and the web shows none.
 - `LocalHelperHost` (`local-helpers.ts`) is the helper store's brain. It
   answers the ops the edge answers for a helper-capable chat: the `subagent`
   port (ancestors, tree, itemsOfKinds, openTask, saveSpec, saveProviderRef,
