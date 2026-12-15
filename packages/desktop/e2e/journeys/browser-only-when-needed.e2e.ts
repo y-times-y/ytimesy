@@ -128,7 +128,7 @@ test("a task that starts a dev server and runs its tests never opens the browser
 		{ repos: ["build-app"] },
 	));
 
-test("the agent's navigation for a UI check opens the Browser tab; one while the person looks at Files only shows the indicator, which opens it", async () => {
+test("@mac the agent's navigation for a UI check opens the Browser tab; one while the person looks at Files only shows the indicator, which opens it", async () => {
 	const page = await startPage();
 	try {
 		await journey(
