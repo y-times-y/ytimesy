@@ -59,6 +59,9 @@ export function lazyMods<Service>(input: {
 		input.ipc.handle(channel, async (event, value) => {
 			// Another page never starts anything.
 			input.fromApp(event);
+			// A key press is not the page asking: with customization off it reaches
+			// the page (the main process lets it through) and must stay inert.
+			if (channel === CHANNELS.modsSafeModeShortcut && !starting) return null;
 			const started = await ensure();
 			const run = handlers.get(channel);
 			if (!started || !run)

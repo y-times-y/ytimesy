@@ -1974,9 +1974,13 @@ a.session-title-meta:focus-visible {
 .terminal-inspector-frame {
 	flex: 1;
 	min-height: 0;
-	padding: 8px;
 	box-sizing: border-box;
 	overflow: hidden;
+}
+/* The fit addon subtracts the padding of .xterm, not of its parent: padding on the frame would overflow it. */
+.terminal-inspector .xterm {
+	padding: 8px;
+	box-sizing: border-box;
 }
 .terminal-inspector .xterm,
 .terminal-inspector .xterm-viewport {

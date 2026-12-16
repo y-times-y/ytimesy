@@ -35,6 +35,7 @@ const SLOT_WORDS: Record<string, string> = {
 	"selection.action": "actions on selected text",
 	overlay: "a floating card",
 	"composer.menu": "message box menu entries",
+	background: "a background behind the app",
 	part: "a built-in part, drawn its own way",
 };
 

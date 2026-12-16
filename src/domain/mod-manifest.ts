@@ -42,6 +42,7 @@ export const MOD_SLOT_TYPES = [
 	"status.item",
 	"theme",
 	...SURFACE_SLOT_TYPES,
+	"background",
 	"part",
 ] as const;
 export type ModSlotType = (typeof MOD_SLOT_TYPES)[number];
@@ -76,7 +77,39 @@ export const MOD_CAPABILITY_LABELS: Record<ModCapability, string> = {
 };
 
 /** Slots that show the mod's own page in a frame. */
-export const PAGE_SLOT_TYPES = ["panel.tab", "sidebar.section"] as const;
+export const PAGE_SLOT_TYPES = [
+	"panel.tab",
+	"sidebar.section",
+	"background",
+] as const;
+
+/**
+ * Icons a button slot may name (`"icon": "sparkles"`): drawn by the app from
+ * its own set, so a mod never ships markup into the app's page.
+ */
+export const MOD_ICONS = [
+	"blocks",
+	"sparkles",
+	"wand",
+	"list-checks",
+	"file-text",
+	"clipboard",
+	"timer",
+	"gauge",
+	"activity",
+	"chart",
+	"bug",
+	"git-pull-request",
+	"rocket",
+	"camera",
+	"music",
+	"palette",
+	"star",
+	"zap",
+	"message",
+	"terminal",
+] as const;
+export type ModIcon = (typeof MOD_ICONS)[number];
 /** Slots whose clicks or text run the mod's logic file (`main`). */
 const LOGIC_SLOT_TYPES = [
 	"composer.action",
@@ -95,6 +128,8 @@ export type ActionSlot = {
 	readonly type: "composer.action" | "message.action" | "status.item";
 	readonly id: string;
 	readonly title: string;
+	/** A button's icon from MOD_ICONS; the app's generic one when left out. */
+	readonly icon?: ModIcon;
 };
 export type CommandSlot = {
 	readonly type: "composer.command";
@@ -226,7 +261,12 @@ function parseSlot(
 			problems,
 		);
 	}
-	if (type === "panel.tab" || type === "sidebar.section" || type === "theme") {
+	if (
+		type === "panel.tab" ||
+		type === "sidebar.section" ||
+		type === "background" ||
+		type === "theme"
+	) {
 		if (!isModFilePath(slot.entry)) {
 			problems.push(`${where}: entry must be a file inside the mod`);
 			return null;
@@ -259,7 +299,18 @@ function parseSlot(
 		}
 		return { type, id, title, name: slot.name };
 	}
-	return { type: type as ActionSlot["type"], id, title };
+	if (slot.icon !== undefined && !MOD_ICONS.includes(slot.icon as ModIcon)) {
+		problems.push(
+			`${where}: icon must be one of ${MOD_ICONS.map((icon) => `"${icon}"`).join(", ")}`,
+		);
+		return null;
+	}
+	return {
+		type: type as ActionSlot["type"],
+		id,
+		title,
+		...(slot.icon !== undefined ? { icon: slot.icon as ModIcon } : {}),
+	};
 }
 
 /** Reads a manifest; never throws. Problems are short lines an agent or a person can act on. */
@@ -386,8 +437,16 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 		else if (!events.includes(event as ModEvent))
 			events.push(event as ModEvent);
 	}
-	if (events.length && !main)
-		problems.push('events are delivered to the logic file in "main"');
+	if (
+		events.length &&
+		!main &&
+		!slots.some((slot) =>
+			(PAGE_SLOT_TYPES as readonly string[]).includes(slot.type),
+		)
+	)
+		problems.push(
+			'events are delivered to the logic file in "main" and to the mod\'s pages; this mod has neither',
+		);
 
 	if (problems.length || !id || !name || !version)
 		return { ok: false, problems };

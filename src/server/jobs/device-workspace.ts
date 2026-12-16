@@ -1021,7 +1021,8 @@ export function localTurnCommit(
 		const changes = await committedChanges(cwd, env).catch(() => []);
 		return {
 			notice: said(
-				`Committed on ${branch || "the chat's branch"} on this computer (${cwd}); not pushed.`,
+				// The branch says where; the worktree's folder (often a long temporary path) is noise here.
+				`Committed on ${branch || "the chat's branch"} on this computer; not pushed.`,
 			),
 			...(changes.length > 0 ? { changes } : {}),
 		};

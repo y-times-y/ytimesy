@@ -319,6 +319,7 @@ import { authClient } from "../auth/client";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
 import { useImportFinishAlert } from "../local-import/use-import-finish-alert";
 import { useSessionSyncNudges } from "../local-import/use-session-sync";
+import { markAgentTurn } from "../mods/agent-turn-hook";
 import { useCustomizationBridge } from "../mods/customization-flag";
 import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
 import {
@@ -2017,6 +2018,7 @@ export function WorkspaceHome({
 			(item) => item.kind === "userMessage",
 		).length;
 		turnForMods.current = { status: session.turnStatus, chatId, sent };
+		markAgentTurn(document.documentElement, session.turnStatus === "running");
 		// Another chat opened: nothing happened in it.
 		if (before.chatId !== chatId) return;
 		if (sent > before.sent) modRuntime.emit("message.sent", { chatId });
@@ -2028,6 +2030,7 @@ export function WorkspaceHome({
 				usage: lastTurnUsage(session.items),
 			});
 	}, [session.turnStatus, session.items, session.agentSessionId]);
+	useEffect(() => () => markAgentTurn(document.documentElement, false), []);
 	const hasUserMessage = Boolean(lastUserMessageText(session.items));
 	const listedPullRequests = pullRequestsAcrossRepositories(
 		projectRepositories.map((repository, index) => ({

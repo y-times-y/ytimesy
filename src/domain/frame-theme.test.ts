@@ -46,7 +46,7 @@ describe("the app's theme inside a mod's frame", () => {
 
 	it("the frame applies theme updates the app sends, and reads the font through --app-font", () => {
 		expect(MOD_SDK_SCRIPT).toContain('message.type === "theme"');
-		expect(MOD_SDK_SCRIPT).toContain('name.startsWith("--app-")');
+		expect(MOD_SDK_SCRIPT).toContain("/^--app-[a-z-]+$/.test(name)");
 		expect(modPageDocument("", {})).toContain("var(--app-font");
 	});
 });

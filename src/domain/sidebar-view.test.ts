@@ -8,6 +8,7 @@ import {
 	projectThreadGroups,
 	sidebarViewStorageValue,
 	sortThreadRows,
+	uniqueThreadRows,
 } from "./sidebar-view";
 
 const project = (id: string, name = id) => ({
@@ -56,6 +57,20 @@ describe("parseSidebarView", () => {
 		expect(
 			isDefaultSidebarView({ ...DEFAULT_SIDEBAR_VIEW, threadSort: "name" }),
 		).toBe(false);
+	});
+});
+
+describe("uniqueThreadRows", () => {
+	it("lists each chat once, keeping its first row (the list is already in order)", () => {
+		const first = row("x", a, { title: "Fix the lost cent" });
+		const listed = uniqueThreadRows([
+			first,
+			row("y", a),
+			row("x", a, { title: "Fix the lost cent" }),
+			row("x", b),
+		]);
+		expect(listed.map((r) => r.chat.id)).toEqual(["x", "y"]);
+		expect(listed[0]).toBe(first);
 	});
 });
 
