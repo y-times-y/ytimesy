@@ -81,6 +81,14 @@ The workflow never passes `--prune`, so it never deletes an origin setting
 a preflight complains about a missing AWS permission, add exactly the one it
 names.
 
+## Who can use Mods
+
+**Actions > Customization allowlist > Run workflow** (branch `main`). It sets
+`YTIMESY_CUSTOMIZATION_USERS` on the origin (`*` for everyone, or emails and
+user ids, comma-separated) and reloads that setting. The release does not
+change. A later production deploy keeps the setting, because the env file does
+not name it and the deploy does not prune.
+
 ## If a deploy goes wrong
 
 The origin's instances roll back to the previous release by themselves when a

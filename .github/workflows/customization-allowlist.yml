@@ -1,0 +1,69 @@
+name: Customization allowlist
+# Sets YTIMESY_CUSTOMIZATION_USERS on the origin, the one setting that shows
+# Mods, and bumps env-rev so the servers reload it. The release stays as it
+# is. Run it from the Actions tab (Run workflow, branch main); the production
+# environment asks you to approve it. The site picks the new allowlist up
+# within a minute (both servers restart on the same release).
+#
+# A later production deploy keeps this setting: that workflow never passes
+# --prune, and a setting the env file does not name is left in place.
+on:
+  workflow_dispatch:
+    inputs:
+      users:
+        description: "Who gets Mods: * for everyone, or emails and user ids, comma-separated"
+        required: true
+        type: string
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  allowlist:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: us-east-1
+    steps:
+      - name: Write the allowlist and reload
+        env:
+          USERS: ${{ inputs.users }}
+        run: |
+          set -euo pipefail
+          USERS=$(printf '%s' "$USERS" | tr -d '[:space:]')
+          case "$USERS" in
+            "") echo "::error::The allowlist is empty."; exit 1 ;;
+          esac
+          # Emails, user ids, and "*". Nothing else, so this step cannot name another setting.
+          case "$USERS" in
+            *[!A-Za-z0-9@.,_+*-]*) echo "::error::The allowlist has a character it should not."; exit 1 ;;
+          esac
+          export USERS
+          python3 - <<'PY'
+          import datetime, json, os, subprocess
+          users = os.environ["USERS"]
+          rev = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          def put(name, value, kind):
+              path = "/tmp/ytimesy-parameter.json"
+              with open(path, "w") as handle:
+                  json.dump(
+                      {"Name": name, "Value": value, "Type": kind, "Tier": "Standard", "Overwrite": True},
+                      handle,
+                  )
+              os.chmod(path, 0o600)
+              subprocess.check_call(
+                  ["aws", "ssm", "put-parameter", "--cli-input-json", f"file://{path}", "--region", "us-east-1"]
+              )
+              os.remove(path)
+
+          put("/ytimesy/origin/env/YTIMESY_CUSTOMIZATION_USERS", users, "SecureString")
+          put("/ytimesy/origin/env-rev", rev, "String")
+          count = len([entry for entry in users.split(",") if entry])
+          print(f"Allowlist written ({count}). The servers reload it within a minute.")
+          PY
