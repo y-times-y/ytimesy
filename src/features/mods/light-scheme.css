@@ -673,6 +673,25 @@ html[data-app-scheme="light"] .sic-primary, html[data-app-scheme="light"] .agent
 /* src/features/local-import/session-import-card.css */
 html[data-app-scheme="light"] .sic-overlay { background: color-mix(in oklab, #ffffff 62%, transparent); }
 html[data-app-scheme="light"] .sic { box-shadow: 0 24px 64px color-mix(in oklab, rgba(0, 0, 0, 0.35) 45%, transparent), 0 2px 8px color-mix(in oklab, rgba(0, 0, 0, 0.35) 25%, transparent); }
+/* src/features/mods/mod-surfaces.css */
+html[data-app-scheme="light"] .mod-reply-block-frame { border: 1px solid var(--app-border, #dbdbdb); background: var(--app-surface, #f6f6f6); }
+html[data-app-scheme="light"] .mod-reply-block-note { color: var(--app-text-muted, #6c6c6c); }
+html[data-app-scheme="light"] .mod-thread-badge { background: rgba(0, 0, 0, 0.051); color: #575757; }
+html[data-app-scheme="light"] .mod-thread-badge[data-tone="accent"] { color: #265083; }
+html[data-app-scheme="light"] .mod-thread-badge[data-tone="success"] { color: #005f40; }
+html[data-app-scheme="light"] .mod-thread-badge[data-tone="warning"] { color: #6d4300; }
+html[data-app-scheme="light"] .mod-thread-badge[data-tone="danger"] { color: #7e3437; }
+html[data-app-scheme="light"] .mod-thread-menu[data-state="open"] { background: rgba(0, 0, 0, 0.078); color: #141414; }
+html[data-app-scheme="light"] .mod-menu-item { color: #141414; }
+html[data-app-scheme="light"] .mod-menu-item:hover, html[data-app-scheme="light"] .mod-menu-item:focus-visible { background: rgba(0, 0, 0, 0.071); }
+html[data-app-scheme="light"] .mod-menu-detail { color: #828282; }
+html[data-app-scheme="light"] .mod-selection-actions { border: 1px solid #d3d3d3; background: #f4f4f4; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.21); }
+html[data-app-scheme="light"] .mod-selection-action { color: #191919; }
+html[data-app-scheme="light"] .mod-selection-action:hover { background: rgba(0, 0, 0, 0.078); }
+html[data-app-scheme="light"] .mod-overlay { border: 1px solid #d5d5d5; background: #f7f7f7; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.233); }
+html[data-app-scheme="light"] .mod-overlay-title { color: #707070; }
+html[data-app-scheme="light"] .mod-overlay-close { color: #858585; }
+html[data-app-scheme="light"] .mod-overlay-close:hover { background: rgba(0, 0, 0, 0.078); color: #141414; }
 /* src/features/mods/mods.css */
 html[data-app-scheme="light"] .mods-customize-input { color: #141414; }
 html[data-app-scheme="light"] .mods-customize-input::placeholder { color: #909090; }
