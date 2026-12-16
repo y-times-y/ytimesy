@@ -1,4 +1,5 @@
 import { CANVAS_SANDBOX } from "./canvas";
+import { type FrameTheme, frameThemeStyle } from "./frame-theme";
 import { isModFilePath, MOD_API_VERSION } from "./mod-manifest";
 
 /**
@@ -34,6 +35,7 @@ export const MOD_CSP = [
 export const MOD_SDK_SCRIPT = `<script>(() => {
 	const pending = new Map();
 	const handlers = {};
+	const last = {};
 	let next = 1;
 	const post = (message) => parent.postMessage(Object.assign({ ytimesyMod: 1 }, message), "*");
 	const call = (method, params) => new Promise((resolve, reject) => {
@@ -52,7 +54,17 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		if (event.source !== parent) return;
 		const message = event.data;
 		if (!message || message.ytimesyMod !== 1) return;
+		if (message.type === "theme") {
+			const root = document.documentElement;
+			const tokens = message.tokens && typeof message.tokens === "object" ? message.tokens : {};
+			root.style.colorScheme = message.scheme === "light" ? "light" : "dark";
+			for (const name of Object.keys(tokens))
+				if (name.startsWith("--app-") && typeof tokens[name] === "string" && !/url|[;{}<]/i.test(tokens[name]))
+					root.style.setProperty(name, tokens[name]);
+			return;
+		}
 		if (message.type === "event") {
+			last[message.name] = message.data;
 			for (const handler of handlers[message.name] || []) {
 				try {
 					const result = handler(message.data);
@@ -98,13 +110,25 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 			show: (slot) => call("overlay.show", { slot }),
 			hide: (slot) => call("overlay.hide", { slot }),
 		}),
+		part: Object.freeze({
+			onInput: (handler) => {
+				(handlers["part.input"] = handlers["part.input"] || []).push(handler);
+				if ("part.input" in last) handler(last["part.input"]);
+			},
+		}),
+		app: Object.freeze({
+			openThread: (id) => call("app.openThread", { id }),
+			openFile: (path) => call("app.openFile", { path }),
+		}),
 	});
 })();</script>`;
 
 /** The app's look, so a mod's page matches without loading anything. */
-const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;font:13px/1.45 ui-sans-serif,-apple-system,"Inter",sans-serif;color:var(--app-text);background:transparent}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
+const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-text:#ededed;--app-text-muted:#939393;--app-accent:#3b82f6;--app-surface:#141414;--app-border:#242424;font:13px/1.45 var(--app-font,ui-sans-serif,-apple-system,"Inter",sans-serif);color:var(--app-text);background:transparent}body{margin:0;padding:10px 12px}button{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 10px;cursor:pointer}input,textarea{font:inherit;color:inherit;background:var(--app-surface);border:1px solid var(--app-border);border-radius:6px;padding:4px 8px}a{color:var(--app-accent)}</style>`;
 
 const HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOD_CSP}">${MOD_SDK_SCRIPT}${MOD_BASE_STYLE}`;
+const headWith = (theme?: FrameTheme) =>
+	theme ? `${HEAD}${frameThemeStyle(theme)}` : HEAD;
 
 /**
  * What a reply block's frame is given before its own code runs
@@ -158,19 +182,24 @@ function inlineOwnFiles(html: string, files: Readonly<Record<string, string>>) {
 		);
 }
 
-/** A page slot's document: the policy and the bridge first, then the mod's page. */
+/**
+ * A page slot's document: the policy and the bridge first, then the app's
+ * look (the person's theme, when given: frame-theme.ts), then the mod's page.
+ */
 export function modPageDocument(
 	html: string,
 	files: Readonly<Record<string, string>>,
+	theme?: FrameTheme,
 	block?: ModBlockBoot,
 ) {
 	const page = inlineOwnFiles(html, files);
+	const themed = headWith(theme);
 	const head = block
-		? HEAD.replace(
+		? themed.replace(
 				MOD_SDK_SCRIPT,
 				() => `${bootScript(block)}${MOD_SDK_SCRIPT}`,
 			)
-		: HEAD;
+		: themed;
 	const doctype = LEADING_DOCTYPE.exec(page);
 	if (!doctype)
 		return `<!doctype html><html><head>${head}</head><body>${page}</body></html>`;
@@ -179,6 +208,6 @@ export function modPageDocument(
 }
 
 /** The hidden frame that runs a mod's logic file (`main`). */
-export function modLogicDocument(code: string) {
-	return `<!doctype html><html><head>${HEAD}</head><body><script>${scriptSafe(code)}</script></body></html>`;
+export function modLogicDocument(code: string, theme?: FrameTheme) {
+	return `<!doctype html><html><head>${headWith(theme)}</head><body><script>${scriptSafe(code)}</script></body></html>`;
 }

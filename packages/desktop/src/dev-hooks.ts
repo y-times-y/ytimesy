@@ -7,6 +7,7 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import type { ApprovalChoice } from "../../../src/domain/computer-policy.ts";
 import {
 	LOCAL_PROVIDERS,
 	type LocalProvider,
@@ -142,7 +143,7 @@ export type DevComputerQuestion = {
 
 /**
  * Answer the native "let the agent use this app?" question from a list (a
- * driven run has no one to click it): YTIMESY_DEV_COMPUTER_ANSWERS="once,deny,chat"
+ * driven run has no one to click it): YTIMESY_DEV_COMPUTER_ANSWERS="once,deny,chat,always"
  * is read one answer per question, and "deny" once it runs out. With
  * YTIMESY_DEV_COMPUTER_LOG=<file> each question and the answer given is also
  * written there, one JSON line each, so a run can show what was asked. Never
@@ -154,7 +155,7 @@ export function devComputerAnswers(input: {
 }):
 	| ((
 			question?: DevComputerQuestion,
-	  ) => "once" | "chat" | "deny" | Promise<"once" | "chat" | "deny">)
+	  ) => ApprovalChoice | Promise<ApprovalChoice>)
 	| undefined {
 	if (input.packaged) return undefined;
 	const list = input.env.YTIMESY_DEV_COMPUTER_ANSWERS;
@@ -162,8 +163,8 @@ export function devComputerAnswers(input: {
 	const queue = list
 		.split(",")
 		.map((entry) => entry.trim())
-		.filter((entry): entry is "once" | "chat" | "deny" =>
-			["once", "chat", "deny"].includes(entry),
+		.filter((entry): entry is ApprovalChoice =>
+			["once", "chat", "always", "deny"].includes(entry),
 		);
 	const log = input.env.YTIMESY_DEV_COMPUTER_LOG;
 	// YTIMESY_DEV_COMPUTER_DELAY_MS: the answer comes this much later, as when a person takes
@@ -182,10 +183,20 @@ export function devComputerAnswers(input: {
 	};
 }
 
+/** YTIMESY_DEV_COMPUTER_FAKE=1: a stand-in helper on any system (computer/dev-helper.ts). Never in an installed build. */
+export function devComputerFake(input: {
+	packaged: boolean;
+	env: Env;
+}): boolean {
+	return !input.packaged && input.env.YTIMESY_DEV_COMPUTER_FAKE === "1";
+}
+
 /**
  * Write an address to a file instead of opening it (a driven run must not put
  * System Settings or a browser on the owner's screen): YTIMESY_DEV_OPEN_LOG=<file>
- * gets one address per line. Never in an installed build.
+ * gets one address per line. While the file YTIMESY_DEV_OPEN_FAIL names exists,
+ * the hand-off is refused (as the system does when no browser takes the link).
+ * Never in an installed build.
  */
 export function devOpenExternal(input: {
 	packaged: boolean;
@@ -194,7 +205,12 @@ export function devOpenExternal(input: {
 	if (input.packaged) return undefined;
 	const log = input.env.YTIMESY_DEV_OPEN_LOG;
 	if (!log) return undefined;
-	return (url) => fs.appendFileSync(log, `${url}\n`);
+	const fail = input.env.YTIMESY_DEV_OPEN_FAIL;
+	return (url) => {
+		fs.appendFileSync(log, `${url}\n`);
+		if (fail && fs.existsSync(fail))
+			throw new Error("No application is set to open the link");
+	};
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -222,6 +238,48 @@ export function localModelBaseUrl(env: Env) {
 	return Object.fromEntries(
 		LOCAL_PROVIDERS.map((provider) => [provider, url.toString()]),
 	) as Partial<Record<LocalProvider, string>>;
+}
+
+/** Where ChatGPT's Codex backend is (a ChatGPT plan login's model requests and catalog). */
+const CODEX_BACKEND = "https://chatgpt.com/backend-api";
+
+/**
+ * The ChatGPT plan's Codex backend at another base URL on this computer (the
+ * end-to-end harness's scripted backend). The plan's login goes to it, so
+ * anything that is not this computer is ignored, and an installed build never
+ * reads it.
+ */
+export function devCodexBackend(input: {
+	packaged: boolean;
+	env: Env;
+}): string | undefined {
+	if (input.packaged) return undefined;
+	const value = input.env.YTIMESY_DEV_CODEX_BACKEND?.trim();
+	if (!value) return undefined;
+	try {
+		const url = new URL(value);
+		if (
+			(url.protocol !== "http:" && url.protocol !== "https:") ||
+			!LOOPBACK_HOSTS.has(url.hostname)
+		)
+			return undefined;
+		return url.toString().replace(/\/$/, "");
+	} catch {
+		return undefined;
+	}
+}
+
+/** A fetch that sends what is for ChatGPT's Codex backend to `base` instead; everything else as is. */
+export function codexBackendFetch(
+	base: string,
+	inner: typeof fetch = fetch,
+): typeof fetch {
+	return (target, init) => {
+		const url = String(target instanceof Request ? target.url : target);
+		return url.startsWith(CODEX_BACKEND)
+			? inner(`${base}${url.slice(CODEX_BACKEND.length)}`, init)
+			: inner(target, init);
+	};
 }
 
 /**

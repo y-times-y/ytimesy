@@ -1,0 +1,48 @@
+/*
+ * Controls a style can move (src/domain/ui-regions.ts, UI_CONTROLS). Only
+ * with customization on: the page looks the same without it.
+ *
+ * The new-chat composer's toolbar is one flex row, so CSS `order` can move
+ * any of its controls: everything is order 0 and sits left, a spacer
+ * (order 1) takes the free room, and Stop and Send are order 2 at the right.
+ * `[data-control="model-picker"] { order: 2; }` puts the picker next to Send.
+ * Outside phone sizes only (phones keep their two-row grid).
+ */
+@media (min-width: 901px), (min-width: 601px) and (min-height: 501px) {
+	html[data-customization="on"]
+		.session-launcher[data-layout="empty"]
+		[data-control="composer-toolbar"] {
+		gap: 4px;
+	}
+	html[data-customization="on"]
+		.session-launcher[data-layout="empty"]
+		[data-control="composer-toolbar"]
+		> [data-control="composer-controls"],
+	html[data-customization="on"]
+		.session-launcher[data-layout="empty"]
+		[data-control="composer-toolbar"]
+		[data-control="model-controls"] {
+		display: contents;
+	}
+	html[data-customization="on"]
+		.session-launcher[data-layout="empty"]
+		[data-control="composer-toolbar"]::after {
+		content: "";
+		flex: 1;
+		order: 1;
+		min-width: 4px;
+	}
+	html[data-customization="on"]
+		.session-launcher[data-layout="empty"]
+		[data-control="composer-toolbar"]
+		> :is([data-control="stop"], [data-control="send"]) {
+		order: 2;
+	}
+	html[data-customization="on"]
+		.session-launcher[data-layout="empty"]
+		[data-control="composer-toolbar"]
+		> [data-control="stop"]
+		+ [data-control="send"] {
+		margin-inline-start: 4px;
+	}
+}

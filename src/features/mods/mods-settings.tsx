@@ -14,13 +14,22 @@ import {
 	webSafeMode,
 } from "./customizations-store";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
+import { PartsSettings } from "./parts-settings";
 import { PluginsSettings } from "./plugins-settings";
+import { ThemeContrastPreview } from "./theme-contrast-preview";
+
+/** The app's safe-mode keyboard shortcut (packages/desktop/src/mods/safe-mode.ts). */
+const SAFE_MODE_SHORTCUT_LABEL =
+	typeof navigator !== "undefined" && /Mac/.test(navigator.platform)
+		? "Option-Shift-Command-S"
+		: "Ctrl+Alt+Shift+S";
 
 const SAFE_MODE_WHY = {
 	menu: "Turned off from the Help menu.",
 	flag: "Started with safe mode for this launch.",
 	crashes: "Turned off after the app crashed twice.",
 	settings: "Turned off here.",
+	shortcut: "Turned off with the keyboard shortcut.",
 } as const;
 
 /** "3 min ago", "2 h ago", or the date. */
@@ -32,12 +41,24 @@ function when(at: number) {
 	return new Date(at).toLocaleDateString();
 }
 
-/** The prompt that opens the Customize chat (the desktop app: a local chat in the mods folder). */
-function CustomizeBox(props: {
+/** A request for the Customize box: a chat's Open Customize link (`?settings=mods&customize=…`). */
+export type CustomizePrefill = { readonly text: string; readonly at: number };
+
+/**
+ * The prompt that opens the Customize chat (the desktop app: a local chat in
+ * the mods folder). A prefilled request waits for the person to press
+ * Customize.
+ */
+export function CustomizeBox(props: {
 	readonly onCustomize: (text: string) => Promise<void>;
+	readonly prefill?: CustomizePrefill;
 }) {
-	const [text, setText] = useState("");
+	const [text, setText] = useState(props.prefill?.text ?? "");
 	const [busy, setBusy] = useState(false);
+	const prefill = props.prefill;
+	useEffect(() => {
+		if (prefill) setText(prefill.text);
+	}, [prefill]);
 	const start = async () => {
 		const asked = text.trim();
 		if (!asked || busy) return;
@@ -178,6 +199,8 @@ export function CustomizationRow(props: {
 export function ModsSettings(props: {
 	/** Opens the Customize chat; absent where it cannot run (the web, for now). */
 	readonly onCustomize?: (text: string) => Promise<void>;
+	/** A request to put in the Customize box (a chat's Open Customize). */
+	readonly customizePrefill?: CustomizePrefill;
 }) {
 	const current = useCustomizations();
 	const mods = desktopBridge()?.mods;
@@ -229,7 +252,12 @@ export function ModsSettings(props: {
 				) : null}
 			</header>
 			{props.onCustomize ? (
-				<CustomizeBox onCustomize={props.onCustomize} />
+				<CustomizeBox
+					onCustomize={props.onCustomize}
+					{...(props.customizePrefill
+						? { prefill: props.customizePrefill }
+						: {})}
+				/>
 			) : (
 				<p
 					className="settings-copy"
@@ -246,7 +274,7 @@ export function ModsSettings(props: {
 						</label>
 						<span
 							className="settings-row-meta"
-							title="Turns every style, mod and plugin off in one step. Nothing is deleted."
+							title={`Turns every style, mod and plugin off in one step. Nothing is deleted. Also in the Help menu, and ${SAFE_MODE_SHORTCUT_LABEL} anywhere in the app.`}
 						>
 							{safeMode.on && safeMode.reason
 								? SAFE_MODE_WHY[safeMode.reason]
@@ -278,6 +306,8 @@ export function ModsSettings(props: {
 				)}
 			</div>
 			<ModsList />
+			<ThemeContrastPreview />
+			<PartsSettings />
 			<PluginsSettings />
 			<InstallFromGit />
 			<ExampleGallery />

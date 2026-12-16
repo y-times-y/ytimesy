@@ -1,9 +1,11 @@
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type { AgentTaskActivity } from "#/domain/child-task-activity";
-import type {
-	LocalChatList,
-	LocalChatMiss,
-	LocalChatPage,
+import {
+	LOCAL_HELPER_TURNS,
+	type LocalChatList,
+	type LocalChatMiss,
+	type LocalChatPage,
+	type LocalHelperReads,
 } from "#/domain/local-chat-reads";
 import { localHelperTasks } from "#/domain/local-helper-tasks";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
@@ -16,9 +18,6 @@ export type LocalHelperReadBridge = {
 		readonly turns?: number;
 	}): Promise<LocalChatPage | LocalChatMiss>;
 };
-
-/** A helper is read as its last few turns, as the cloud reads one as its last page. */
-const HELPER_TURNS = 3;
 
 /**
  * The helpers of a chat that stays on this computer, from the app's own store
@@ -50,7 +49,7 @@ export async function readLocalHelperTasks(
 			try {
 				const read = await bridge.page({
 					chatId: helper.id,
-					turns: HELPER_TURNS,
+					turns: LOCAL_HELPER_TURNS,
 				});
 				if (read.local)
 					pages.set(helper.id, {
@@ -63,4 +62,24 @@ export async function readLocalHelperTasks(
 		}),
 	);
 	return localHelperTasks({ rootId, helpers, pages, harnessId });
+}
+
+/**
+ * The helpers of a chat that lives on a computer, as a browser reads them from
+ * that computer (the live `helpers` op): the same rows and finish cards the
+ * app shows. Null when the computer has none for it or cannot answer (an older
+ * app): the server's read then goes on.
+ */
+export function computerHelperTasks(
+	read: LocalHelperReads | null | undefined,
+	rootId: string,
+	harnessId: AgentProviderId,
+): AgentTaskActivity[] | null {
+	if (!read?.helpers?.length) return null;
+	return localHelperTasks({
+		rootId,
+		helpers: read.helpers,
+		pages: new Map(Object.entries(read.pages ?? {})),
+		harnessId,
+	});
 }

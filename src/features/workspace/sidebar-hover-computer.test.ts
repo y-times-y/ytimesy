@@ -2,16 +2,14 @@ import fs from "node:fs";
 import { expect, it } from "vitest";
 
 const source = fs.readFileSync(
-	"src/features/workspace/project-sidebar.tsx",
+	"src/features/workspace/thread-card-data.ts",
 	"utf8",
 );
 
 it("a chat on a computer shows 'This computer' on its hover card, never a cloud machine or vCPU", () => {
-	expect(source).toMatch(/computer: chatRunsOnComputer\(chat\)/);
-	expect(source).toMatch(
-		/cloud: !chatRunsOnComputer\(chat\) && Boolean\(chat\.workspaceId\)/,
-	);
-	expect(source).toMatch(/!chatRunsOnComputer\(chat\) && chat\.workspaceId/);
+	expect(source).toMatch(/computer: onComputer/);
+	expect(source).toMatch(/cloud: !onComputer && Boolean\(chat\.workspaceId\)/);
+	expect(source).toMatch(/!onComputer && chat\.workspaceId/);
 });
 
 it("the hover card names the computer with the laptop icon", () => {

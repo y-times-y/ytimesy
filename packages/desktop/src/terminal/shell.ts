@@ -17,6 +17,8 @@ export function terminalShell(
 	platform: NodeJS.Platform,
 	env: NodeJS.ProcessEnv,
 	exists: (file: string) => boolean = fs.existsSync,
+	/** A program that opens an address in the browser through the app (open-handoff.ts); set as $BROWSER. */
+	browser?: string,
 ): TerminalShell {
 	const absolute = (value: string | undefined) =>
 		value && (path.posix.isAbsolute(value) || path.win32.isAbsolute(value))
@@ -53,5 +55,6 @@ export function terminalShell(
 	}
 	clean.TERM = "xterm-256color";
 	clean.COLORTERM = "truecolor";
+	if (browser && platform !== "win32") clean.BROWSER = browser;
 	return { file, args, env: clean };
 }

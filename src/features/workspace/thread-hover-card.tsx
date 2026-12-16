@@ -8,12 +8,9 @@ import {
 } from "lucide-react";
 import { HoverCard } from "radix-ui";
 import type { ReactNode } from "react";
-import { modelBaseId, modelDisplayName } from "#/domain/model-display";
 import type { SidebarPullRequest } from "#/domain/sidebar-chat-status";
-import {
-	ModelProviderLogo,
-	modelLogoProvider,
-} from "../sessions/model-provider-logo";
+import { ModelProviderLogo } from "../sessions/model-provider-logo";
+import { threadCardModel } from "./thread-card-data";
 
 /** Open after the pointer rests this long; Radix also opens it on keyboard focus. */
 export const THREAD_CARD_OPEN_DELAY_MS = 250;
@@ -61,6 +58,7 @@ export function ThreadHoverCard({
 	children: ReactNode;
 }) {
 	const { pullRequest: pr } = data;
+	const model = threadCardModel(data.model);
 	const PrIcon = pr ? PR_ICONS[pr.state] : null;
 	return (
 		<HoverCard.Root
@@ -124,17 +122,14 @@ export function ThreadHoverCard({
 								</dd>
 							</>
 						) : null}
-						{data.model ? (
+						{model ? (
 							<>
 								<dt>Model</dt>
 								<dd>
 									<span className="thread-card-model-logo" aria-hidden="true">
-										<ModelProviderLogo
-											provider={modelLogoProvider(modelBaseId(data.model))}
-											size={14}
-										/>
+										<ModelProviderLogo provider={model.provider} size={14} />
 									</span>
-									<span title={data.model}>{modelDisplayName(data.model)}</span>
+									<span title={model.title}>{model.name}</span>
 								</dd>
 							</>
 						) : null}

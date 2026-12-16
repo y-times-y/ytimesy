@@ -1,6 +1,7 @@
 import {
 	type ModSlot,
 	parseModManifest,
+	type ThemeScheme,
 	type WebModManifest,
 } from "./mod-manifest";
 import {
@@ -84,6 +85,12 @@ type Placed<S extends ModSlot["type"]> = {
 	readonly key: string;
 };
 
+export type PlacedTheme = {
+	readonly key: string;
+	readonly css: string;
+	readonly scheme?: ThemeScheme;
+};
+
 export type ModSlots = {
 	readonly panelTabs: readonly Placed<"panel.tab">[];
 	readonly sidebarSections: readonly Placed<"sidebar.section">[];
@@ -91,7 +98,9 @@ export type ModSlots = {
 	readonly commands: readonly Placed<"composer.command">[];
 	readonly messageActions: readonly Placed<"message.action">[];
 	readonly statusItems: readonly Placed<"status.item">[];
-	readonly themes: readonly { readonly key: string; readonly css: string }[];
+	readonly themes: readonly PlacedTheme[];
+	/** Parts mods can draw (mod-parts.ts); which one draws each is the person's pick. */
+	readonly parts: readonly Placed<"part">[];
 	/** Mods with a logic file: each runs in one hidden frame. */
 	readonly logic: readonly Extract<LoadedMod, { ok: true }>[];
 } & SurfaceSlots;
@@ -104,6 +113,7 @@ export const NO_SLOTS: ModSlots = {
 	messageActions: [],
 	statusItems: [],
 	themes: [],
+	parts: [],
 	logic: [],
 	...NO_SURFACE_SLOTS,
 };
@@ -136,7 +146,8 @@ export function placeModSlots(
 		commands: [] as Placed<"composer.command">[],
 		messageActions: [] as Placed<"message.action">[],
 		statusItems: [] as Placed<"status.item">[],
-		themes: [] as { key: string; css: string }[],
+		themes: [] as PlacedTheme[],
+		parts: [] as Placed<"part">[],
 		logic: running.filter((mod) => mod.manifest.main !== null),
 	};
 	for (const mod of running)
@@ -172,8 +183,13 @@ export function placeModSlots(
 					slot: slot as Placed<"status.item">["slot"],
 					key,
 				});
+			else if (slot.type === "part") slots.parts.push({ mod, slot, key });
 			else if (slot.type === "theme")
-				slots.themes.push({ key, css: mod.files[slot.entry] ?? "" });
+				slots.themes.push({
+					key,
+					css: mod.files[slot.entry] ?? "",
+					...(slot.scheme ? { scheme: slot.scheme } : {}),
+				});
 			else if (slot.type === "composer.command" && !taken.has(slot.name)) {
 				taken.add(slot.name);
 				slots.commands.push({ mod, slot, key });

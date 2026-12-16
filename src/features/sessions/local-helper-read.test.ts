@@ -4,7 +4,7 @@ import type {
 	LocalHelperListEntry,
 } from "#/domain/local-chat-reads";
 import type { SessionItem } from "#/domain/session-item";
-import { readLocalHelperTasks } from "./local-helper-read";
+import { computerHelperTasks, readLocalHelperTasks } from "./local-helper-read";
 
 const helper = (
 	over: Partial<LocalHelperListEntry> = {},
@@ -104,5 +104,32 @@ describe("readLocalHelperTasks", () => {
 		);
 		expect(tasks).toHaveLength(1);
 		expect(tasks?.[0]?.items).toEqual([]);
+	});
+});
+
+describe("a computer's helpers read by a browser", () => {
+	it("are the same tasks the app makes from its store, and none when the computer has none", () => {
+		const helper = {
+			id: "h1",
+			parentId: "lead",
+			rootId: "lead",
+			role: "researcher",
+			title: "Read the readme",
+			taskState: "done",
+			interrupted: false,
+			updatedAt: 1,
+		};
+		const tasks = computerHelperTasks(
+			{ helpers: [helper], pages: { h1: { items: [], turnStatus: "idle" } } },
+			"lead",
+			"api" as never,
+		);
+		expect(tasks?.map((task) => [task.id, task.status])).toEqual([
+			["h1", "done"],
+		]);
+		expect(computerHelperTasks(null, "lead", "api" as never)).toBeNull();
+		expect(
+			computerHelperTasks({ helpers: [], pages: {} }, "lead", "api" as never),
+		).toBeNull();
 	});
 });

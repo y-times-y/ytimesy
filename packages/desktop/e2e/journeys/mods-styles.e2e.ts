@@ -16,11 +16,12 @@ import {
 
 const context = inject("e2e");
 
+// Dark enough that the sidebar's grey text still reads at WCAG AA (the self-check holds it to that).
 const ASK = "Make the sidebar dark blue and compact";
 const STYLE = `:root { --app-row-height: 24px; }
-[data-slot="sidebar"] { --app-sidebar-bg: rgb(16, 32, 64); }
+[data-slot="sidebar"] { --app-sidebar-bg: rgb(6, 10, 20); }
 `;
-const BLUE = "rgb(16, 32, 64)";
+const BLUE = "rgb(6, 10, 20)";
 /** The built-in sidebar: solid on the web, translucent in the Mac app. */
 const BUILT_IN = /^rgba?\(10, 10, 10(, 0.55)?\)$/;
 const SIDEBAR = '[data-slot="sidebar"]';

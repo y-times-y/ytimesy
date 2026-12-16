@@ -43,6 +43,7 @@ const REGION: Record<string, string> = {
 	"quote-selection": BLOCKS_REPLY_SELECTOR,
 	"focus-timer": "!right .workspace-main",
 	"prompt-templates": "!right .workspace-main",
+	"calm-light": "body",
 };
 
 /** The reply the reply-block examples draw (sent before the pictures). */
@@ -137,7 +138,9 @@ async function picture(app: Desktop, region: string, file: string) {
 		},
 	);
 	writeFileSync(file, Buffer.from(data, "base64"));
-	execFileSync("sips", ["--resampleWidth", "480", file], { stdio: "ignore" });
+	// sips is macOS only; elsewhere the picture keeps its full size.
+	if (process.platform === "darwin")
+		execFileSync("sips", ["--resampleWidth", "480", file], { stdio: "ignore" });
 }
 
 /** The right panel open, for the examples that add a tab there. */

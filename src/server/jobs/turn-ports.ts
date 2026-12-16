@@ -70,6 +70,7 @@ import type { ApiModelAccess } from "../services/api-agent-runtime";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { ClaudeCodeTurnHost } from "../services/claude-code-turn";
 import type { ensureConversationCodePoint } from "../services/conversation-recovery";
+import type { TurnGuard } from "../services/harness-lifecycle-hooks";
 import type { MachineGitStep } from "../services/machine-git";
 import type { McpConnection } from "../services/mcp-tools";
 import type { materializeMessageAttachments } from "../services/message-attachments";
@@ -263,6 +264,11 @@ export interface TurnPorts {
 	 * in the Durable Object, which connects to the servers itself.
 	 */
 	readonly mcpTools?: (signal: AbortSignal) => Promise<McpConnection>;
+	/**
+	 * Set by a runner that guards its own turns (the desktop app's Customize
+	 * chat: the page checked after each change, no finish while checks fail).
+	 */
+	readonly turnGuard?: TurnGuard;
 	/**
 	 * Set on a box: runs one of the tools whose work needs a secret value or a
 	 * record the box must not hold (save/describe a secret, push approval) on

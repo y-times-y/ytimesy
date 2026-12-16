@@ -1,4 +1,5 @@
 import type { WebModManifest } from "./mod-manifest";
+import { checkPartCall, type PartCall } from "./mod-parts";
 import {
 	checkSurfaceCall,
 	SURFACE_METHODS,
@@ -93,7 +94,8 @@ export type ModCall =
 			readonly slot: string;
 			readonly text: string;
 	  }
-	| SurfaceCall;
+	| SurfaceCall
+	| PartCall;
 
 export type CheckedCall =
 	| { readonly ok: true; readonly call: ModCall }
@@ -217,7 +219,7 @@ export function checkModCall(
 		default:
 			return SURFACE_METHODS.has(method)
 				? checkSurfaceCall(manifest, method, params)
-				: refused(`${method} is not part of the mod API`);
+				: checkPartCall(manifest, method, params);
 	}
 }
 

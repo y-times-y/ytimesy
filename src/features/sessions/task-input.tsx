@@ -83,6 +83,7 @@ export function TaskInput({
 					inputRef.current = node;
 					if (textareaRef) textareaRef.current = node;
 				}}
+				data-control="composer-input"
 				data-draft-key={draftKey}
 				// The draft script may fill and size the server's textarea before hydration.
 				suppressHydrationWarning={draftKey !== undefined}

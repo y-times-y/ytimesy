@@ -44,7 +44,16 @@ export type ThreadModelChoices = {
 	/** Automatic failover (a turn moves to another route when its plan runs out). */
 	readonly failover: boolean;
 	readonly models: readonly ThreadModel[];
+	/**
+	 * Why no model can run, in words the person can act on (no login on the
+	 * computer, a login signed out or expired). Set only when `models` is empty.
+	 */
+	readonly noneReason?: string;
 };
+
+/** The account has no route at all: the reason, never a bare "no model". */
+export const NO_ACCOUNT_MODEL_REASON =
+	"This account has no model sign-in or key: no ChatGPT or Claude plan is signed in and no API key is saved, so no thread can run. Tell the person to connect one in Settings > Models.";
 
 export const Y_SQUARED_MODEL_CHOICE_OFF =
 	'Choosing models is switched off for this project (Project settings > Y² > "Let Y² choose a thread\'s model"). Threads use the default model. Tell the person once if they asked for a model, and that the switch is there.';
@@ -109,7 +118,7 @@ export function modelChoiceLine(model: ThreadModel) {
 /** The `list_models` result: every model with its route, strength note and whether it can run now. */
 export function modelListText(choices: ThreadModelChoices) {
 	if (!choices.models.length)
-		return "No model is connected for this person, so no thread can run. Tell them to connect one in Settings.";
+		return choices.noneReason ?? NO_ACCOUNT_MODEL_REASON;
 	return [
 		choices.enabled
 			? "Pass a model's id (or its exact name) as `model` to start_thread or set_thread_model. Omit it for the default."

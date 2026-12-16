@@ -6,7 +6,13 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { LoaderCircle, Maximize2, Minimize2, PanelRight } from "lucide-react";
+import {
+	LoaderCircle,
+	Maximize2,
+	Minimize2,
+	Monitor,
+	PanelRight,
+} from "lucide-react";
 import {
 	type ContextType,
 	lazy,
@@ -34,7 +40,12 @@ import {
 } from "#/domain/agent-provider";
 import { shouldPollSubagents } from "#/domain/agent-task";
 import { chatCanvases } from "#/domain/canvas";
-import { chatAddress, chatIdInAddress } from "#/domain/chat-address";
+import {
+	chatAddress,
+	chatIdInAddress,
+	pageInAddress,
+	type WorkspacePage,
+} from "#/domain/chat-address";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
 	heldViewConfirmation,
@@ -118,7 +129,9 @@ import {
 	type IncomingAttachment,
 	safeAttachmentName,
 } from "#/domain/message-attachment";
+import { newThreadInput } from "#/domain/mod-part-inputs";
 import { openChatCookie } from "#/domain/open-chat-cookie";
+import { customizePrefillFromSearch } from "#/domain/open-customize";
 import { reconcileOpenView } from "#/domain/open-view-reconcile";
 import {
 	projectSetupChat,
@@ -281,7 +294,10 @@ import {
 	useLocalProjects,
 } from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
-import { readLocalHelperTasks } from "#/features/sessions/local-helper-read";
+import {
+	computerHelperTasks,
+	readLocalHelperTasks,
+} from "#/features/sessions/local-helper-read";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -312,6 +328,7 @@ import {
 } from "../mods/mod-full-page";
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
+import { ModPart } from "../mods/mod-parts";
 import { modThreadOf, useModPaletteItems } from "../mods/mod-small-slots";
 import { modThreads } from "../mods/mod-surface-services";
 import { requestJson, retryTransientRead } from "../projects/api";
@@ -382,6 +399,10 @@ import {
 	preferredSessionModelId,
 	sessionModelsFromListed,
 } from "../sessions/model-capabilities";
+import {
+	OPEN_CUSTOMIZE_EVENT,
+	type OpenCustomizeDetail,
+} from "../sessions/open-customize-card";
 import { referenceKindQuery } from "../sessions/reference-kind";
 import { createSessionDeltaReader } from "../sessions/session-delta-reader";
 import {
@@ -397,6 +418,8 @@ import {
 	liveChatBusy,
 	needsLiveRead,
 	noteLocalTurnStarted,
+	onComputerChat,
+	readComputerHelpers,
 	readLocalChatEntries,
 	readOlderSessionItems,
 	readSession,
@@ -640,6 +663,7 @@ function WorkspaceContexts({
 }
 
 export function WorkspaceHome({
+	initialPage,
 	initialSession,
 	initialProjects,
 	initialChats,
@@ -653,6 +677,8 @@ export function WorkspaceHome({
 	savedPullRequests = NO_SAVED_SIDEBAR_PRS,
 	savedDefaultBranches = NO_SAVED_DEFAULT_BRANCHES,
 }: {
+	/** The full page the address opens (`/issues`, `/pull-requests`, `/memory`), in place of the chat. */
+	initialPage?: WorkspacePage;
 	initialSession: PublicCodexSession;
 	/** The chat the page opens (a linked chat, else the latest), read with
 	 * the page: it renders open. */
@@ -1021,9 +1047,17 @@ export function WorkspaceHome({
 			void chatCache.keepOnly(projectId, chatIds);
 	}, [chatCache, listedChatIds]);
 	/** The full-page Memory view from the left sidebar, in place of the chat. */
-	const [memoryPageOpen, setMemoryPageOpen] = useState(false);
+	const [memoryPageOpen, setMemoryPageOpen] = useState(
+		initialPage === "memory",
+	);
 	/** The full-page Pull requests or Issues view from the left sidebar, in place of the chat. */
-	const [workPage, setWorkPage] = useState<WorkItemsKind | null>(null);
+	const [workPage, setWorkPage] = useState<WorkItemsKind | null>(
+		initialPage === "issues" || initialPage === "pull-requests"
+			? initialPage
+			: null,
+	);
+	/** The full page open, if any: the address names it (`/issues`, ...) in place of the chat. */
+	const fullPage: WorkspacePage | null = memoryPageOpen ? "memory" : workPage;
 	/** The pull request or issue a chat chip opened in that page. */
 	const [workFocus, setWorkFocus] = useState<WorkItemsFocus | null>(null);
 	/** Leaves whichever full page (Memory, Pull requests, Issues) is open. */
@@ -1082,6 +1116,8 @@ export function WorkspaceHome({
 	const [inspectorView, setInspectorView] = useState<InspectorView>(
 		savedInspector.view,
 	);
+	/** The agent uses the built-in browser where the person does not see it (browser-panel-open.ts). */
+	const [browserIndicator, setBrowserIndicator] = useState(false);
 	/** The pull request and issue last clicked in a chat, shown in its side panel. */
 	const [clickedReferences, setClickedReferences] = useState<{
 		chatId?: string;
@@ -1160,12 +1196,20 @@ export function WorkspaceHome({
 		return () => clearTimeout(timer);
 	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
+	/** A chat's Open Customize request for the Customize box (`?settings=mods&customize=…`). */
+	const [customizePrefill, setCustomizePrefill] = useState<{
+		readonly text: string;
+		readonly at: number;
+	}>();
 	// `?settings=import` (the desktop app's menu): open Settings at that section.
 	useEffect(() => {
 		const section = settingsSectionFromSearch(window.location.search);
 		if (!section) return;
+		const prefill = customizePrefillFromSearch(window.location.search);
+		if (prefill) setCustomizePrefill({ text: prefill, at: Date.now() });
 		const here = new URL(window.location.href);
 		here.searchParams.delete("settings");
+		here.searchParams.delete("customize");
 		window.history.replaceState(
 			window.history.state,
 			"",
@@ -1950,6 +1994,17 @@ export function WorkspaceHome({
 			),
 		[],
 	);
+	// A mod's part opens a file of the open chat as a click on its name does.
+	const openFileForMods = useRef<(path: string) => boolean>(() => false);
+	openFileForMods.current = (path) => {
+		if (!session.agentSessionId) return false;
+		openMentionedFile(path);
+		return true;
+	};
+	useEffect(
+		() => modPage.setFiles({ open: (path) => openFileForMods.current(path) }),
+		[],
+	);
 	const turnForMods = useRef({
 		status: session.turnStatus,
 		chatId: session.agentSessionId,
@@ -2107,6 +2162,18 @@ export function WorkspaceHome({
 	const hubPushes = hubDelivery(hubConnection);
 	// When each chat's helpers were last read whole (HELPER_FULL_READ_MS).
 	const tasksFullReadAt = useRef<Record<string, number>>({});
+	// A browser learns a chat lives on a computer after its first reads: its
+	// helpers are read again, from that computer.
+	useEffect(
+		() =>
+			onComputerChat((chatId) => {
+				if (chatId === activeSessionId)
+					void queryClient.invalidateQueries({
+						queryKey: chatSideKeys.tasks(activeProjectId, chatId),
+					});
+			}),
+		[activeProjectId, activeSessionId, queryClient],
+	);
 	const agentTasks = useQuery({
 		queryKey: chatSideKeys.tasks(activeProjectId, activeSessionId),
 		queryFn: async () => {
@@ -2121,6 +2188,14 @@ export function WorkspaceHome({
 				);
 				if (local) return local;
 			}
+			// A browser showing a chat that lives on a computer reads its helpers
+			// from that computer, as the app does from its store.
+			const computer = computerHelperTasks(
+				await readComputerHelpers(activeSessionId),
+				activeSessionId ?? "",
+				harnessId,
+			);
+			if (computer) return computer;
 			// Helpers' transcripts the page already holds are not sent again:
 			// finished ones not at all, working ones as only the rows written
 			// since (each read was megabytes, every few seconds).
@@ -2503,39 +2578,59 @@ export function WorkspaceHome({
 	// The open chat is in the address bar (`/thread/<id>`): a reload, a copied
 	// link or a second tab opens the same chat, and Back returns to the one
 	// before. The page's first chat replaces the entry; each switch adds one.
+	// A full page of the sidebar (Issues, Pull requests, Memory) has its own
+	// address the same way, over the chat's: a reload opens it again, and the
+	// address's chat, if still waiting to open (a computer's list not in yet),
+	// no longer opens over the person's click once it is known.
 	const addressBarMirrored = useRef(false);
 	useEffect(() => {
+		if (fullPage) linkedChat.current = null;
 		// A linked chat that has not opened yet keeps its link.
 		if (linkedChat.current) return;
+		const shownPage = pageInAddress(window.location);
 		const shown = chatIdInAddress(window.location);
-		if (shown === (activeSessionId ?? null)) {
+		if (
+			shownPage === fullPage &&
+			(fullPage || shown === (activeSessionId ?? null))
+		) {
 			addressBarMirrored.current = true;
 			return;
 		}
-		const url = chatAddress(window.location, activeSessionId ?? null);
+		const url = chatAddress(window.location, activeSessionId ?? null, fullPage);
 		if (addressBarMirrored.current)
 			window.history.pushState(window.history.state, "", url);
 		else window.history.replaceState(window.history.state, "", url);
 		addressBarMirrored.current = true;
-	}, [activeSessionId]);
+	}, [activeSessionId, fullPage]);
 	// Back and Forward between those entries open that chat (the router sees
 	// the same page: only the search changed, so nothing reloads).
 	const addressBarLatest = useRef({
 		activeSessionId,
 		openChat,
+		showPage: (_page: WorkspacePage | null): void => undefined,
 		knows: (_id: string): boolean => false,
 	});
 	addressBarLatest.current = {
 		activeSessionId,
 		openChat,
+		showPage: (page) => {
+			if (page === "memory") return openMemoryPage();
+			setMemoryPageOpen(false);
+			if (page) setWorkFocus(null);
+			setWorkPage(page);
+		},
 		knows: (id) =>
 			(chats.data ?? []).some((chat) => chat.id === id) ||
 			projectChats.some((group) => group.chats.some((chat) => chat.id === id)),
 	};
 	useEffect(() => {
 		const onPop = () => {
-			const id = chatIdInAddress(window.location);
 			const latest = addressBarLatest.current;
+			const page = pageInAddress(window.location);
+			// Back to a full page shows it again; back to a chat leaves it.
+			latest.showPage(page);
+			if (page) return;
+			const id = chatIdInAddress(window.location);
 			if (id && id !== latest.activeSessionId && latest.knows(id))
 				latest.openChat(id);
 		};
@@ -3864,7 +3959,10 @@ export function WorkspaceHome({
 	 * the app's mods folder (worked in place, so every save shows live) that
 	 * sends the request by itself and opens, so the person watches it.
 	 */
-	async function startCustomizeChat(text: string) {
+	async function startCustomizeChat(
+		text: string,
+		options: { readonly send?: boolean } = {},
+	) {
 		const mods = customizationBridge;
 		if (!mods) return;
 		const { folder } = await mods.prepareCustomize();
@@ -3880,9 +3978,36 @@ export function WorkspaceHome({
 			await new Promise((done) => setTimeout(done, 100));
 		setSettingsOpen(false);
 		startNewChat(project.id);
+		if (options.send === false) {
+			// A chat's Open Customize: the request waits in the box for the person.
+			setComposerPrefill({ text, at: Date.now() });
+			return;
+		}
 		autoSendEpochRef.current = sessionEpoch.current;
 		setComposerPrefill({ text, at: Date.now(), send: true });
 	}
+	const startCustomizeChatRef = useRef(startCustomizeChat);
+	startCustomizeChatRef.current = startCustomizeChat;
+	// A chat's Open Customize card (open-customize-card.tsx): in the desktop
+	// app it starts the Customize chat here, with the request in the box.
+	useEffect(() => {
+		const listener = (event: Event) => {
+			const detail = (event as CustomEvent<OpenCustomizeDetail>).detail;
+			if (!desktopBridge()?.mods) return;
+			detail.handled = true;
+			startCustomizeChatRef
+				.current(detail.request, { send: false })
+				.catch((error: unknown) =>
+					toast.error(
+						error instanceof Error
+							? error.message
+							: "Could not open Customize.",
+					),
+				);
+		};
+		window.addEventListener(OPEN_CUSTOMIZE_EVENT, listener);
+		return () => window.removeEventListener(OPEN_CUSTOMIZE_EVENT, listener);
+	}, []);
 
 	const leftUsedChats = useRef(new Set<string>());
 	/**
@@ -5465,6 +5590,7 @@ export function WorkspaceHome({
 									{...(customizationBridge
 										? { onCustomize: startCustomizeChat }
 										: {})}
+									{...(customizePrefill ? { customizePrefill } : {})}
 									onSessionReady={(opened) => {
 										// The session is a chat already: it opens like any other.
 										setSettingsOpen(false);
@@ -5514,6 +5640,7 @@ export function WorkspaceHome({
 									<button
 										type="button"
 										className="workspace-sidebar-toggle workspace-inspector-expand"
+										data-control="right-panel-expand"
 										aria-label={
 											inspectorExpanded
 												? "Restore split view"
@@ -5533,9 +5660,21 @@ export function WorkspaceHome({
 										)}
 									</button>
 								) : null}
+								{browserIndicator ? (
+									<button
+										type="button"
+										className="workspace-sidebar-toggle browser-in-use"
+										aria-label="Agent is using the browser"
+										title="Agent is using the browser. Open it."
+										onClick={() => openInspector("browser")}
+									>
+										<Monitor size={16} aria-hidden="true" />
+									</button>
+								) : null}
 								<button
 									type="button"
 									className="workspace-sidebar-toggle workspace-inspector-toggle"
+									data-control="right-panel-toggle"
 									aria-label={
 										inspectorOpen ? "Close right sidebar" : "Open right sidebar"
 									}
@@ -5608,7 +5747,10 @@ export function WorkspaceHome({
 									>
 										{followUpLayout ? (
 											<div className="session-title-row" data-slot="header">
-												<div className="session-title-copy">
+												<div
+													className="session-title-copy"
+													data-control="header-title"
+												>
 													<ChatHeaderTitle
 														superAgent={ySquaredOpen}
 														listedTitle={listedTitle}
@@ -5617,6 +5759,7 @@ export function WorkspaceHome({
 													{activeThreadLabel && !ySquaredOpen ? (
 														<span
 															className="thread-id"
+															data-control="header-thread-id"
 															title="This thread's id: use it to mention the thread"
 														>
 															{activeThreadLabel}
@@ -5678,13 +5821,31 @@ export function WorkspaceHome({
 											className="welcome-content"
 											data-layout={followUpLayout ? "chat" : "empty"}
 										>
-											{followUpLayout || !noProjects ? null : (
-												<FirstProjectHeading
-													projects={projects.data ?? []}
-													onOpenedFolder={(project) =>
-														selectProject(project.id)
+											{followUpLayout ? null : (
+												// A mod may draw the new-thread screen above the composer (mod-parts.ts).
+												<ModPart
+													partKey="new-thread"
+													input={(capabilities) =>
+														newThreadInput(
+															selectedProject
+																? projectDisplayName(selectedProject)
+																: null,
+															capabilities.includes("threads.read")
+																? modPage.threads()?.list()
+																: undefined,
+														)
 													}
-												/>
+													maxHeight={720}
+												>
+													{noProjects ? (
+														<FirstProjectHeading
+															projects={projects.data ?? []}
+															onOpenedFolder={(project) =>
+																selectProject(project.id)
+															}
+														/>
+													) : null}
+												</ModPart>
 											)}
 											<GuardedSessionLauncher
 												chatKey={activeSessionId ?? "new-session"}
@@ -6107,6 +6268,7 @@ export function WorkspaceHome({
 													(desktopBridge() !== null && thisComputer === null))
 											}
 											onOpenView={openInspector}
+											onBrowserIndicator={setBrowserIndicator}
 											onComputer={computerChat}
 											overviewIcon={
 												ySquaredOpen ? <YSquaredMark size={16} /> : undefined
