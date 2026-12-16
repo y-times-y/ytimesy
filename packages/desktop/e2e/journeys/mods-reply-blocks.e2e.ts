@@ -332,9 +332,9 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 						(error) => !error.includes("broken on purpose"),
 					),
 				).toEqual([]);
-				expect(web.toasts.filter((toast) => toast.startsWith("error"))).toEqual(
-					[],
-				);
+				expect(
+					(await web.toasts()).filter((toast) => toast.type === "error"),
+				).toEqual([]);
 			} finally {
 				await web.close();
 			}
