@@ -3,7 +3,7 @@ import { expect, inject, test } from "vitest";
 import { EXAMPLE_MODS } from "../../../../src/features/mods/examples";
 import { type Desktop, journey } from "../harness";
 import {
-	clickInFrame,
+	clickInFrameOn,
 	clickInMods,
 	closeSettings,
 	openModsSettings,
@@ -103,10 +103,10 @@ test("a mod's page has a sidebar entry with a count, opens full width in place o
 
 			// A note with two open to-dos: the entry counts them.
 			// "New note" (top of the page's list), then typed as a person types.
-			await clickInFrame(app, FRAME, 205, 30);
+			await clickInFrameOn(app, FRAME, "#new", { x: 205, y: 30 });
 			await delay(400);
 			await app.c.send("Input.insertText", { text: "Release 2.4" });
-			await clickInFrame(app, FRAME, 340, 140);
+			await clickInFrameOn(app, FRAME, "#body", { x: 340, y: 140 });
 			await delay(200);
 			await app.c.send("Input.insertText", {
 				text: "Ship on Thursday.\n\n[ ] Tag the version\n[ ] Write the notes\n[x] Freeze main",

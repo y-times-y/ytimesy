@@ -5,7 +5,7 @@ import { expect, inject, test } from "vitest";
 import { EXAMPLE_MODS } from "../../../../src/features/mods/examples";
 import { type Desktop, journey } from "../harness";
 import {
-	clickInFrame,
+	clickInFrameOn,
 	clickInMods,
 	closeSettings,
 	openModsSettings,
@@ -196,7 +196,7 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 				false,
 			);
 			await delay(500);
-			await clickInFrame(app, CHECKLIST_FRAME, 26, 64);
+			await clickInFrameOn(app, CHECKLIST_FRAME, "li label", { x: 26, y: 64 });
 			const ticked = () =>
 				app.c.eval<boolean>(
 					`(() => { try { const v = JSON.parse(localStorage.getItem('ytimesy.mod-storage.checklist') || '{}'); return Object.entries(v).some(([k, t]) => k.startsWith('done:') && JSON.parse(t)[0] === true); } catch { return false; } })()`,
