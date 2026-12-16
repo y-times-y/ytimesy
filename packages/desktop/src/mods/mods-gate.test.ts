@@ -94,4 +94,34 @@ describe("the desktop's mods service starts only when the page asks (customizati
 			Promise.resolve(ipc.handlers.get(CHANNELS.modsUndo)?.(APP, null)),
 		).rejects.toThrow("Customizations are not available.");
 	});
+
+	it("the safe-mode shortcut never starts it: with customization off the key press does nothing", async () => {
+		const { ipc, gate, starts } = setUp();
+		const shortcut = ipc.handlers.get(CHANNELS.modsSafeModeShortcut);
+		expect(await shortcut?.(APP, null)).toBeNull();
+		expect(starts()).toBe(0);
+		expect(gate.service()).toBeNull();
+	});
+
+	it("the safe-mode shortcut works once the page has started it", async () => {
+		const ipc = fakeIpc();
+		const toggles: string[] = [];
+		lazyMods({
+			ipc: ipc as never,
+			fromApp,
+			start: async (inner) => {
+				inner.handle(CHANNELS.modsRead, () => true);
+				inner.handle(CHANNELS.modsSafeModeShortcut, () => {
+					toggles.push("shortcut");
+					return { on: true };
+				});
+				return { name: "mods" };
+			},
+		});
+		await ipc.handlers.get(CHANNELS.modsRead)?.(APP, null);
+		expect(
+			await ipc.handlers.get(CHANNELS.modsSafeModeShortcut)?.(APP, null),
+		).toEqual({ on: true });
+		expect(toggles).toEqual(["shortcut"]);
+	});
 });
