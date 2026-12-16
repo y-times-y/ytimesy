@@ -93,6 +93,14 @@ describe("the Customize guard", () => {
 		expect(await guard.afterTool("t1", "read")).toBeNull();
 		await guard.afterTool("t1", "edit");
 		expect(await guard.afterTool("t1", "bash")).toBeNull();
+		expect(await guard.afterTool("t1", "app_customize")).toBeNull();
+		expect(calls.filter((call) => call.startsWith("check"))).toHaveLength(1);
+	});
+
+	it("checks a change made with app_customize, from any chat", async () => {
+		const { guard, calls } = setup([FAIL]);
+		const note = await guard.afterTool("t1", "app_customize");
+		expect(note).toContain("Self-check failed");
 		expect(calls.filter((call) => call.startsWith("check"))).toHaveLength(1);
 	});
 

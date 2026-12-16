@@ -635,3 +635,51 @@ it("a guard that does not apply to the turn changes nothing: no Stop is configur
 		await fixture.cleanup();
 	}
 });
+
+it("a guard that starts applying mid-turn is asked again and then checks", async () => {
+	const fixture = await localHarnessWorkspace();
+	try {
+		const baseline = (
+			await fixture.run("git", ["-C", fixture.root, "rev-parse", "HEAD"])
+		).stdout.trim();
+		let on = false;
+		const hooks = harnessLifecycleHooks({
+			guard: {
+				active: async () => on,
+				afterTool: async (name) =>
+					name === "write" ? "checked the app" : null,
+				beforeFinish: async () => null,
+			},
+			workspace: async () => fixture.workspace,
+			turnId: randomUUID(),
+			readOnly: false,
+			signal: new AbortController().signal,
+			baseline: async () => baseline,
+			knownConfig: async () => ({ version: 1, hooks: [] }),
+			once: async (_id, run) => run(),
+		});
+		expect(await hooks.stopConfigured()).toBe(false);
+		const tools = hooks.wrap({
+			write: tool({
+				inputSchema: z.object({}),
+				execute: async () => {
+					on = true;
+					return { ok: true };
+				},
+			}),
+		});
+		await tools.write.execute?.(
+			{},
+			{
+				toolCallId: "w",
+				messages: [],
+				abortSignal: new AbortController().signal,
+				context: {},
+			},
+		);
+		expect(JSON.stringify(hooks.drain([]))).toContain("checked the app");
+		expect(await hooks.stopConfigured()).toBe(true);
+	} finally {
+		await fixture.cleanup();
+	}
+});

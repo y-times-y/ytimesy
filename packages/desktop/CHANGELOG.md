@@ -21,6 +21,7 @@ To release: rename `Unreleased` to the version and date, then tag
   - Option-Shift-Command-S turns on safe mode, which turns every customization off at once.
 
 ### Fixed
+- Any chat that changes ytimesy can look at the window and gets the check, with before and after pictures. A chat does not have to be opened in the customizations folder.
 - Helpers no longer crash when a chat starts one, and a run no longer ends with "The run could not save its latest progress".
 - A helper's report shows as its finish card, never as a message from you, and a helper's worktree installs its own packages.
 - The Super agent on this computer lists the models this computer runs, starts and retries threads on them, and tells you when a thread's turn ends.

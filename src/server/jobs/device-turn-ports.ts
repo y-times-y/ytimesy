@@ -1,4 +1,5 @@
 import { jsonSchema, type ToolSet, tool } from "ai";
+import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
 import { latestCanvasRevision } from "#/domain/canvas";
 import {
 	isLocalSignInProvider,
@@ -141,12 +142,13 @@ export type LocalCommit = (
 >;
 
 /**
- * The desktop app's Customize chat (a local chat in the app's own mods
- * folder): the `look` tool, and the self-check around its turns. The app
- * answers each call (its page is where the checks run).
+ * Seeing and checking a change to ytimesy itself. Any chat on this computer
+ * gets `look` and the self-check once it changes the app. A chat whose folder
+ * is the mods folder gets them for the whole turn (it edits that folder
+ * directly). The app answers each call (its page is where the checks run).
  */
 export type DeviceCustomize = {
-	/** Whether this folder is the app's mods folder. */
+	/** Whether this folder is the app's mods folder (that chat edits it directly). */
 	readonly owns: (folder: string) => boolean;
 	readonly start: (turnId: string) => Promise<void>;
 	readonly afterTool: (turnId: string, tool: string) => Promise<string | null>;
@@ -160,7 +162,14 @@ export type DeviceCustomize = {
 	}>;
 };
 
-/** The Customize chat's `look`: pictures for the model, as images it sees. */
+/** A write or delete through app_customize: the turn is changing the app. */
+function appCustomizeWrites(input: unknown) {
+	if (!input || typeof input !== "object") return false;
+	const action = (input as { action?: unknown }).action;
+	return action === "write" || action === "delete";
+}
+
+/** The `look` tool: pictures for the model, as images it sees. */
 function lookTool(customize: DeviceCustomize) {
 	return tool({
 		description: LOOK_TOOL.description,
@@ -226,7 +235,7 @@ export async function deviceTurnPorts(
 		readonly memoryDir?: string;
 		/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
 		readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
-		/** The desktop app's Customize chat: its look tool and self-check (DeviceCustomize). */
+		/** Seeing a change to ytimesy: look and the self-check, for any chat here (DeviceCustomize). */
 		readonly customize?: DeviceCustomize;
 	},
 ): Promise<BoxTurnPorts> {
@@ -283,9 +292,9 @@ export async function deviceTurnPorts(
 	const extraTools = input.extraTools;
 	const customize = input.customize;
 	const turnId = session.turn.id;
-	/** Whether this turn is the Customize chat's (its folder is the app's mods folder). */
+	/** Whether this chat's folder is the mods folder (it edits that folder directly). */
 	let customizeTurn: Promise<boolean> | undefined;
-	const isCustomize = () => {
+	const editsModsFolder = () => {
 		if (!customize) return Promise.resolve(false);
 		customizeTurn ??= (async () => {
 			if (prepared) return customize.owns(prepared.cwd);
@@ -296,6 +305,10 @@ export async function deviceTurnPorts(
 		})().catch(() => false);
 		return customizeTurn;
 	};
+	/** This turn wrote or deleted a customization, from any chat. */
+	let changedTheApp = false;
+	/** The check applies for the mods-folder chat, or once this turn changes the app. */
+	const checking = async () => changedTheApp || (await editsModsFolder());
 	const ports: TurnPorts = {
 		...box,
 		// This computer's own tools join the turn's MCP listing: offered to the
@@ -314,8 +327,7 @@ export async function deviceTurnPorts(
 									close: async () => undefined,
 								};
 						const extra = extraTools ? await extraTools().catch(() => []) : [];
-						const customizing = await isCustomize();
-						if (!extra.length && !customizing) return base;
+						if (!extra.length && !customize) return base;
 						const tools: ToolSet = { ...base.tools };
 						for (const entry of extra)
 							tools[entry.name] = tool({
@@ -325,12 +337,27 @@ export async function deviceTurnPorts(
 								inputSchema: jsonSchema(
 									entry.inputSchema as Parameters<typeof jsonSchema>[0],
 								),
-								execute: (toolInput: unknown) =>
-									entry.call(toolInput, { cwd: prepared?.cwd ?? null }),
+								execute: async (toolInput: unknown) => {
+									// The picture of the window before this write lands.
+									if (
+										customize &&
+										entry.name === APP_CUSTOMIZE_TOOL &&
+										appCustomizeWrites(toolInput)
+									) {
+										changedTheApp = true;
+										await customize.start(turnId).catch(() => undefined);
+									}
+									return entry.call(toolInput, {
+										cwd: prepared?.cwd ?? null,
+									});
+								},
 							});
-						if (customizing && customize) {
-							// The picture before the turn changes anything.
-							await customize.start(turnId).catch(() => undefined);
+						if (customize) {
+							// A chat in the mods folder can edit files before any tool
+							// listed here runs. Any other chat gets look either way,
+							// and its before-picture is taken at the first write.
+							if (await editsModsFolder())
+								await customize.start(turnId).catch(() => undefined);
 							tools[LOOK_TOOL.name] = lookTool(customize);
 						}
 						return { ...base, tools };
@@ -340,11 +367,11 @@ export async function deviceTurnPorts(
 		...(customize
 			? {
 					turnGuard: {
-						active: isCustomize,
+						active: checking,
 						afterTool: async (name: string) =>
-							(await isCustomize()) ? customize.afterTool(turnId, name) : null,
+							(await checking()) ? customize.afterTool(turnId, name) : null,
 						beforeFinish: async () =>
-							(await isCustomize()) ? customize.beforeFinish(turnId) : null,
+							(await checking()) ? customize.beforeFinish(turnId) : null,
 					},
 				}
 			: {}),

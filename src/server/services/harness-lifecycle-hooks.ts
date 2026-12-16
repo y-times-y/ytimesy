@@ -68,7 +68,7 @@ export function lifecycleConfigFromFile(
 
 /**
  * A guard the runner adds around a turn (not a repository's hooks): the
- * desktop app's Customize chat checks the page after each change and keeps
+ * desktop app checks a change to ytimesy after each edit and keeps
  * the turn from finishing while its checks fail (mods self-check).
  */
 export type TurnGuard = {
@@ -112,14 +112,18 @@ export function harnessLifecycleHooks(input: {
 	 */
 	knownConfig?: () => Promise<unknown>;
 }) {
-	/** The guard, when it applies to this turn (asked once). */
+	/**
+	 * The guard, once it applies. A false answer is asked again: a chat can
+	 * start changing the app in the middle of the turn, and the check has to
+	 * begin then.
+	 */
 	let guardApplies: Promise<boolean> | undefined;
 	const activeGuard = async () => {
 		const guard = input.guard;
 		if (!guard) return null;
-		guardApplies ??= guard.active
-			? guard.active().catch(() => false)
-			: Promise.resolve(true);
+		if (!guard.active) return guard;
+		if (guardApplies && (await guardApplies)) return guard;
+		guardApplies = guard.active().catch(() => false);
 		return (await guardApplies) ? guard : null;
 	};
 	const clean = <T>(value: T): T =>

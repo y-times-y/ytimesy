@@ -116,6 +116,7 @@ describe("computerUseInstructions", () => {
 		expect(text).toContain("password field");
 		expect(text).toContain("Stop");
 		expect(text).toContain("built-in browser");
+		expect(text).toContain("look tool");
 	});
 });
 
@@ -127,6 +128,8 @@ describe("computerUseOffInstructions", () => {
 		expect(text).toContain("Turn on computer use");
 		expect(text).toContain("Settings");
 		expect(text).toContain(REQUEST_COMPUTER_USE_TOOL);
+		expect(text).toContain("look tool");
+		expect(text).not.toContain("or the screen");
 		expect(text).toMatch(/never (send|tell) the person to another product/i);
 	});
 	it("names the request tool as the model sees it", () => {

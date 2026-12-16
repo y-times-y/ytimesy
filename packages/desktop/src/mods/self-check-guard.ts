@@ -41,7 +41,14 @@ type Turn = {
 	settled: boolean;
 };
 
-const CHANGING_TOOLS = new Set(["write", "edit", "bash", "apply_patch"]);
+const CHANGING_TOOLS = new Set([
+	"write",
+	"edit",
+	"bash",
+	"apply_patch",
+	// Any chat changes the app through this tool, not by editing the folder.
+	"app_customize",
+]);
 
 /** The problems for the agent; with an attempt, also where it stands before the change goes back. */
 function failureNote(
@@ -55,7 +62,7 @@ function failureNote(
 		`Self-check failed${attempt ? ` (attempt ${attempt.n} of ${attempt.max})` : ""}: your change leaves the app hard to read or use.`,
 		...lines,
 		!attempt || attempt.n < attempt.max
-			? `Fix these in the mods folder, call look to see the result, then finish. If you cannot fix them, remove your change.${attempt ? ` After ${attempt.max} failed attempts the app puts the last good version back by itself.` : ""}`
+			? `Fix these, call look to see the result, then finish. If you cannot fix them, remove your change.${attempt ? ` After ${attempt.max} failed attempts the app puts the last good version back by itself.` : ""}`
 			: "",
 	]
 		.filter(Boolean)
