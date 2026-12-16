@@ -118,6 +118,32 @@ describe("placeModSlots", () => {
 		expect(slots.panelTabs).toEqual([]);
 		expect(slots.commands).toHaveLength(1);
 	});
+	it("places one background at a time: the first running mod's (by folder name)", () => {
+		const sky = (folder: string) =>
+			loadMod(
+				mod(
+					folder,
+					{
+						slots: [
+							{ type: "background", id: "bg", title: "Sky", entry: "bg.html" },
+						],
+					},
+					{ "bg.html": "<canvas></canvas>" },
+				),
+			);
+		const both = [sky("zz-stars"), sky("aa-aurora")].filter((m) => m !== null);
+		const slots = placeModSlots(both, { safeMode: false, off: new Set() });
+		expect(slots.backgrounds.map((placed) => placed.key)).toEqual([
+			"aa-aurora:bg",
+		]);
+		expect(
+			placeModSlots(both, { safeMode: false, off: new Set(["aa-aurora"]) })
+				.backgrounds[0]?.key,
+		).toBe("zz-stars:bg");
+		expect(
+			placeModSlots(both, { safeMode: true, off: new Set() }).backgrounds,
+		).toEqual([]);
+	});
 	it("a slash command the app already uses stays the app's", () => {
 		const slots = placeModSlots(loaded, {
 			safeMode: false,
@@ -153,6 +179,13 @@ describe("the mod frame", () => {
 		expect(page).toContain("<style>p{}</style>");
 		// Left as written: the policy blocks it.
 		expect(page).toContain("https://cdn.example/x.js");
+	});
+	it("the frame's bridge applies the app's theme tokens and tells the mod", () => {
+		const page = modPageDocument("<p>hi</p>", {});
+		// The app posts { type: "theme", tokens }; the frame sets each --app-* variable.
+		expect(page).toContain('message.type === "theme"');
+		expect(page).toContain("setProperty");
+		expect(page).toMatch(/\^--app-\[a-z-\]\+\$/);
 	});
 	it("a logic file cannot close its script element early", () => {
 		expect(modLogicDocument('x = "</script><img src=x>"')).toContain(

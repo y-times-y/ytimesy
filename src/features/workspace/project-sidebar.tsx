@@ -93,6 +93,7 @@ import {
 	type SidebarView,
 	sidebarViewStorageValue,
 	sortThreadRows,
+	uniqueThreadRows,
 } from "#/domain/sidebar-view";
 import {
 	isPrimarySuperAgent,
@@ -356,13 +357,15 @@ export function ProjectSidebar({
 	// top); the Super agent rows count only the real ones (allThreads).
 	const listedThreads = useMemo(
 		() =>
-			localRows.length
-				? sortThreadRows(
-						[...allThreads, ...localRows],
-						"activity",
-						shownPinnedIds,
-					)
-				: allThreads,
+			uniqueThreadRows(
+				localRows.length
+					? sortThreadRows(
+							[...allThreads, ...localRows],
+							"activity",
+							shownPinnedIds,
+						)
+					: allThreads,
+			),
 		[allThreads, localRows, shownPinnedIds],
 	);
 	const threadRows = useMemo(

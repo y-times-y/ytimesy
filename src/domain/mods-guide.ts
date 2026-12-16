@@ -2,6 +2,7 @@ import {
 	MOD_API_VERSION,
 	MOD_CAPABILITY_LABELS,
 	MOD_EVENTS,
+	MOD_ICONS,
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
 import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
@@ -67,6 +68,14 @@ Set these on \`:root\` (or on a region). Unset, each keeps the built-in look.
 | Variable | What it changes |
 | --- | --- |
 ${tokenTable()}
+
+### While the agent works
+
+While a turn runs in the open chat, the page's root has \`data-agent-turn="running"\`, so a style can react with CSS alone:
+
+\`\`\`css
+:root[data-agent-turn="running"] [data-slot="composer"] { box-shadow: 0 0 0 1px var(--app-accent); }
+\`\`\`
 
 ### Example
 
@@ -148,6 +157,8 @@ const SLOT_HELP: Record<(typeof MOD_SLOT_TYPES)[number], string> = {
 		"Short text next to the model picker, set from `main` with `ytimesy.status.set(slotId, text)` (40 characters).",
 	theme:
 		'A CSS file (`entry`) added to the app\'s page: use the regions and tokens above. `"scheme": "light"` (api 2) turns on the built-in light look; see Themes.',
+	background:
+		"A page (`entry`) drawn behind the whole app: seen, never clicked. One at a time. Pair it with a `theme` that makes the regions see-through (for example `--app-bg: transparent`).",
 	part: "Draws a built-in part its own way (`part`, `entry`, `mode`): see Parts below.",
 };
 
@@ -206,6 +217,7 @@ export const MOD_API_SECTIONS: readonly GuideSection[] = [
 \`\`\`
 
 - \`api\` is ${MOD_API_VERSION} (1 still loads; parts and a theme's light scheme need 2). \`main\` is needed by actions, commands, status items and events.
+- A button slot (\`composer.action\`, \`message.action\`) may set \`"icon"\` to one of ${MOD_ICONS.map((icon) => `\`${icon}\``).join(", ")}.
 - Paths are relative to the mod's folder. A page may use \`<script src="x.js">\` and \`<link rel="stylesheet" href="x.css">\` for its own files; nothing loads from the web.
 
 ### Slots
@@ -226,13 +238,14 @@ ${Object.entries(MOD_CAPABILITY_LABELS)
 
 ### window.ytimesy (every call returns a promise; a refused call rejects with the reason)
 
-- \`ytimesy.chat.read()\`: \`{ chatId, title, messages: [{ role, text, usage? }] }\` (chat.read)
+- \`ytimesy.chat.read()\`: \`{ chatId, title, messages: [{ role, text, usage? }], tools: [{ turn, name, status, target?, additions?, deletions? }] }\` (chat.read; \`tools\` are the agent's tool calls, \`turn\` the index of the person's message that began them)
 - \`ytimesy.composer.insert(text)\` (composer.insert)
 - \`ytimesy.chat.send(text)\`: asks the person first; \`{ sent }\` (chat.send)
 - \`ytimesy.storage.get(key)\`, \`.set(key, value)\`, \`.remove(key)\`: strings, 256 KB per mod (storage)
 - \`ytimesy.net.fetch(url, { method, headers, body })\`: https to a host in \`net\`, after the person allows it once; \`{ status, text }\` (net)
 - \`ytimesy.status.set(slotId, text)\`
-- \`ytimesy.on(name, handler)\`: in \`main\` only. Turn events, when listed in \`events\`: ${MOD_EVENTS.map((event) => `\`${event}\``).join(", ")} (\`turn.finished\` carries \`{ chatId, usage }\`). Always delivered: \`command\` and \`action\` for the mod's own slots.
+- \`ytimesy.on(name, handler)\`: turn events, when listed in \`events\`, reach \`main\` and the mod's pages: ${MOD_EVENTS.map((event) => `\`${event}\``).join(", ")} (\`turn.finished\` carries \`{ chatId, usage }\`). Always delivered to \`main\`: \`command\` and \`action\` for the mod's own slots. Every frame hears \`theme\`.
+- Theme: every page gets the app's live \`--app-*\` tokens as CSS variables (colours, fonts, and any extra \`--app-*\` a style sets on \`:root\`), so \`color: var(--app-accent)\` follows the person's theme. \`ytimesy.on("theme", tokens => ...)\` hears each change (for a canvas).
 
 ### Safety net
 

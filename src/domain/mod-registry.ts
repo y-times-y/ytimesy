@@ -94,6 +94,8 @@ export type ModSlots = {
 	readonly messageActions: readonly Placed<"message.action">[];
 	readonly statusItems: readonly Placed<"status.item">[];
 	readonly themes: readonly PlacedTheme[];
+	/** The page drawn behind the whole app: one at a time, the first running mod's. */
+	readonly backgrounds: readonly Placed<"background">[];
 	/** Parts mods can draw (mod-parts.ts); which one draws each is the person's pick. */
 	readonly parts: readonly Placed<"part">[];
 	/** Mods with a logic file: each runs in one hidden frame. */
@@ -108,6 +110,7 @@ export const NO_SLOTS: ModSlots = {
 	messageActions: [],
 	statusItems: [],
 	themes: [],
+	backgrounds: [],
 	parts: [],
 	logic: [],
 };
@@ -139,6 +142,7 @@ export function placeModSlots(
 		messageActions: [] as Placed<"message.action">[],
 		statusItems: [] as Placed<"status.item">[],
 		themes: [] as PlacedTheme[],
+		backgrounds: [] as Placed<"background">[],
 		parts: [] as Placed<"part">[],
 		logic: running.filter((mod) => mod.manifest.main !== null),
 	};
@@ -175,7 +179,14 @@ export function placeModSlots(
 					slot: slot as Placed<"status.item">["slot"],
 					key,
 				});
-			else if (slot.type === "part") slots.parts.push({ mod, slot, key });
+			else if (slot.type === "background") {
+				if (!slots.backgrounds.length)
+					slots.backgrounds.push({
+						mod,
+						slot: slot as Placed<"background">["slot"],
+						key,
+					});
+			} else if (slot.type === "part") slots.parts.push({ mod, slot, key });
 			else if (slot.type === "theme")
 				slots.themes.push({
 					key,

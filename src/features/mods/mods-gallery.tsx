@@ -27,6 +27,7 @@ const SLOT_WORDS: Record<string, string> = {
 	"message.action": "a button on replies",
 	"status.item": "a status item",
 	theme: "a theme",
+	background: "a background behind the app",
 	part: "a built-in part, drawn its own way",
 };
 

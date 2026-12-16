@@ -3,6 +3,7 @@ import {
 	MOD_API_VERSION,
 	MOD_CAPABILITIES,
 	MOD_EVENTS,
+	MOD_ICONS,
 	MOD_SLOT_TYPES,
 	modApiCompatible,
 	parseModManifest,
@@ -141,9 +142,13 @@ describe("parseModManifest", () => {
 		expect(
 			parseModManifest({ ...valid, main: "main.js", events: ["keypress"] }).ok,
 		).toBe(false);
-		expect(parseModManifest({ ...valid, events: ["turn.finished"] }).ok).toBe(
-			false,
-		);
+		expect(
+			parseModManifest({
+				...valid,
+				slots: [{ type: "theme", id: "t", title: "T", entry: "t.css" }],
+				events: ["turn.finished"],
+			}).ok,
+		).toBe(false);
 	});
 
 	it("reads a full-access plugin: a Node entry and no page slots", () => {
@@ -186,6 +191,63 @@ describe("modApiCompatible", () => {
 	});
 });
 
+describe("backgrounds, page events and icons", () => {
+	it("accepts a background slot that names its page", () => {
+		const parsed = parseModManifest({
+			...valid,
+			slots: [
+				{ type: "background", id: "sky", title: "Sky", entry: "sky.html" },
+			],
+		});
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok && parsed.manifest.kind === "mod")
+			expect(parsed.manifest.slots[0]).toEqual({
+				type: "background",
+				id: "sky",
+				title: "Sky",
+				entry: "sky.html",
+			});
+	});
+	it("refuses a background without a page", () => {
+		const parsed = parseModManifest({
+			...valid,
+			slots: [{ type: "background", id: "sky", title: "Sky" }],
+		});
+		expect(parsed.ok).toBe(false);
+	});
+	it("lets a mod with only pages hear turn events (no logic file needed)", () => {
+		const parsed = parseModManifest({
+			...valid,
+			events: ["turn.started", "turn.finished"],
+		});
+		expect(parsed.ok).toBe(true);
+	});
+	it("still refuses events for a mod with neither pages nor a logic file", () => {
+		const parsed = parseModManifest({
+			...valid,
+			slots: [{ type: "theme", id: "t", title: "T", entry: "t.css" }],
+			events: ["turn.finished"],
+		});
+		expect(parsed.ok).toBe(false);
+	});
+	it("takes an icon for a button from the app's own set, and refuses any other", () => {
+		const button = (icon: unknown) =>
+			parseModManifest({
+				...valid,
+				main: "main.js",
+				slots: [{ type: "composer.action", id: "b", title: "B", icon }],
+			});
+		const ok = button("sparkles");
+		expect(ok.ok).toBe(true);
+		if (ok.ok && ok.manifest.kind === "mod")
+			expect(ok.manifest.slots[0]).toMatchObject({ icon: "sparkles" });
+		expect(MOD_ICONS).toContain("sparkles");
+		const bad = button("<svg>");
+		expect(bad.ok).toBe(false);
+		if (!bad.ok) expect(bad.problems.join(" ")).toMatch(/icon/);
+	});
+});
+
 describe("the public lists", () => {
 	it("pins the slot types, capabilities and events (the mod API, version 2: version 1 plus parts)", () => {
 		expect([...MOD_SLOT_TYPES]).toEqual([
@@ -196,6 +258,7 @@ describe("the public lists", () => {
 			"message.action",
 			"status.item",
 			"theme",
+			"background",
 			"part",
 		]);
 		expect([...MOD_CAPABILITIES]).toEqual([
