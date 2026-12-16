@@ -13,6 +13,11 @@ cloud-machine part is not built.
   `linux` (no `@mac`), `mac` (only `@mac`), `all` (default, the release-time run).
 - `.github/workflows/e2e-linux.yml` runs `E2E_SET=linux` in 3 shards on
   `ubuntu-latest`. `.github/workflows/e2e.yml` stays on macOS.
+- On a pull request, `e2e.yml` also runs the journey files the pull request
+  adds or changes on their own (`changed-journeys`, up to eight files), so their
+  result comes in minutes. The full run stays the gate.
+- One journey by hand, while fixing it (minutes instead of every shard):
+  `gh workflow run e2e-linux.yml --ref <branch> -f files="packages/desktop/e2e/journeys/x.e2e.ts"`.
 
 ## Linux specifics in the harness
 

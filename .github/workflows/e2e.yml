@@ -66,6 +66,32 @@ jobs:
     with:
       set: linux
 
+  # The quick lane: the journey files this pull request adds or changes, alone
+  # in one job, so their answer comes in minutes rather than after every
+  # shard. An early answer only: the full run above is still the gate.
+  changed:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    outputs:
+      files: ${{ steps.list.outputs.files }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: list
+        run: |
+          files=$(git diff --name-only --diff-filter=d "origin/${{ github.base_ref }}...HEAD" -- 'packages/desktop/e2e/journeys/*.e2e.ts' | head -n 9)
+          # More than eight is most of a shard: the full run answers as soon.
+          if [ "$(printf '%s\n' "$files" | grep -c .)" -gt 8 ]; then files=""; fi
+          echo "files=$(printf '%s' "$files" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+  changed-journeys:
+    needs: changed
+    if: ${{ needs.changed.outputs.files != '' }}
+    uses: ./.github/workflows/e2e-linux.yml
+    with:
+      set: linux
+      files: ${{ needs.changed.outputs.files }}
+
   # The journeys no longer fit one 15-minute job: three shards run side by side,
   # and the job named e2e (the one people and scripts read) passes only when all do.
   journeys:
