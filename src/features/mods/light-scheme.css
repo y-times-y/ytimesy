@@ -673,6 +673,9 @@ html[data-app-scheme="light"] .sic-primary, html[data-app-scheme="light"] .agent
 /* src/features/local-import/session-import-card.css */
 html[data-app-scheme="light"] .sic-overlay { background: color-mix(in oklab, #ffffff 62%, transparent); }
 html[data-app-scheme="light"] .sic { box-shadow: 0 24px 64px color-mix(in oklab, rgba(0, 0, 0, 0.35) 45%, transparent), 0 2px 8px color-mix(in oklab, rgba(0, 0, 0, 0.35) 25%, transparent); }
+/* src/features/mods/mod-surfaces.css */
+html[data-app-scheme="light"] .mod-reply-block-frame { border: 1px solid var(--app-border, #dbdbdb); background: var(--app-surface, #f6f6f6); }
+html[data-app-scheme="light"] .mod-reply-block-note { color: var(--app-text-muted, #6c6c6c); }
 /* src/features/mods/mods.css */
 html[data-app-scheme="light"] .mods-customize-input { color: #141414; }
 html[data-app-scheme="light"] .mods-customize-input::placeholder { color: #909090; }
