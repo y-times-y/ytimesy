@@ -12,6 +12,13 @@ To release: rename `Unreleased` to the version and date, then tag
 ### Added
 - Computer use has a "Turn on computer use" card in the chat when the agent needs your desktop and it is off, and an "Always allow this app" choice in the approval dialog. Allowed apps are listed under Settings, Computer use, each with Remove. Terminals and other sensitive apps still ask every time.
 - A push to your main branch from a chat on this computer shows an approval card: Approve, Deny, or Approve and always allow for this project.
+- Hovering a chat on this computer shows its model's icon, as it does for cloud chats.
+- Customizations, for accounts that have them turned on:
+  - Ask any chat to change ytimesy itself. The change is checked in the real app before you see it, with before and after pictures, Keep and Undo.
+  - Themes: two base colours set the whole palette, a built-in light look, code and terminal colours, your own fonts, and a contrast check.
+  - Mods can redraw built-in parts (the thread list, the new thread screen, file viewers, diffs and code blocks), draw behind the app, and follow your theme.
+  - Live blocks in replies (charts and checklists you can tick), full mod pages in the sidebar, command palette entries, thread badges and menus, actions on selected text, overlays and a composer menu.
+  - Option-Shift-Command-S turns on safe mode, which turns every customization off at once.
 
 ### Fixed
 - Helpers no longer crash when a chat starts one, and a run no longer ends with "The run could not save its latest progress".
@@ -21,6 +28,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - Links open in your default browser. If one cannot be opened you see a message with Copy and Open. In the terminal, a plain click on a link opens it, npm's "Press ENTER to open in the browser" works, and the terminal keeps its last line in view.
 - A chat on this computer is no longer told it cannot use `gh`: your own GitHub login works there, as in any terminal.
 - A closing browser page no longer ends in an "Object has been destroyed" error dialog.
+- The terminal's last line no longer slips under the bottom edge of the panel, and wide output is no longer cut off on the right.
 
 ## [0.2.0-beta.6] - 2026-12-12
 
