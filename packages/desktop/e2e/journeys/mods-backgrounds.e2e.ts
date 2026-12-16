@@ -158,7 +158,7 @@ test("a background mod draws behind the app and is never in the way; its pages h
 			);
 			await waitUntil(
 				async () =>
-					(await stored(app, "theme")) === "rgb(255, 0, 170)|rgb(1, 2, 3)",
+					(await stored(app, "theme")) === "rgba(255, 0, 170, 1)|rgb(1, 2, 3)",
 				"the theme in the mod's frame",
 			).catch(async (error) => {
 				throw new Error(
