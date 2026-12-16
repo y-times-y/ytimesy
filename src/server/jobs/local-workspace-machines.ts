@@ -16,6 +16,7 @@ import type {
 import { localAgentEnv } from "./local-agent-env";
 import { localGitGuard } from "./local-git-guard";
 import { LOCAL_TMUX_SHIM } from "./local-tmux-shim";
+import { shareInstalledDependencies } from "./worktree-dependencies";
 
 /**
  * `WorkspaceMachines` on the user's own computer (docs/local-execution.md):
@@ -223,6 +224,8 @@ export function forkLocalWorktree(
 		} finally {
 			fs.rmSync(index, { force: true });
 		}
+		// The lead's installed dependencies, so the writer can run the tests.
+		shareInstalledDependencies(top, directory, env);
 	}
 	return { vm: localWorkspaceId(directory), forkMs: Date.now() - started };
 }
@@ -489,6 +492,8 @@ export function localWorkspaceMachines(
 		readonly browser?: LocalBrowserPort;
 		/** The Mac's other apps for this turn (opt-in computer use). */
 		readonly computer?: LocalComputerPort;
+		/** Computer use exists here but the person's switch is off. */
+		readonly computerOff?: boolean;
 	} = {},
 ): WorkspaceMachines {
 	const shell = options.shell === undefined ? localShell() : options.shell;
@@ -519,6 +524,7 @@ export function localWorkspaceMachines(
 		Promise.reject(new CloudOnlyFeature(feature));
 	return {
 		...(options.browser ? { browser: options.browser } : {}),
+		...(options.computerOff ? { computerOff: true } : {}),
 		...(options.computer ? { computer: options.computer } : {}),
 		exec: async (_workspace, command, timeoutMs = 120_000) =>
 			runLocalCommand(

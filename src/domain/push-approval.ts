@@ -125,3 +125,22 @@ export function pushApprovalOutcome(
 			return { answer: item.pushResult.answer, detail: item.pushResult.detail };
 	return { answer: "pending" };
 }
+
+/**
+ * What the chat says when the agent asked for approval but no card could be
+ * shown (nothing refused to ask about, a failed call): never silent, so the
+ * person knows nothing was pushed and why.
+ */
+export function pushApprovalNotShownMessage(output: unknown): string {
+	const reason = (() => {
+		if (typeof output === "string") return output;
+		const error = (output as { error?: unknown } | null)?.error;
+		return typeof error === "string" ? error : "";
+	})()
+		.replace(/\s+/g, " ")
+		.trim()
+		.slice(0, 240);
+	return reason
+		? `The agent asked to push to the default branch, but the approval card could not be shown (${reason}) and nothing was pushed.`
+		: "The agent asked to push to the default branch, but the approval card could not be shown and nothing was pushed.";
+}

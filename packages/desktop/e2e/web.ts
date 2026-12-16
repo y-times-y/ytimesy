@@ -91,6 +91,79 @@ export const TOAST_RECORDER = `(() => {
 	new MutationObserver(record).observe(document, { childList: true, subtree: true, characterData: true });
 })()`;
 
+/**
+ * Times a send on the page (the app's or the browser's): installed just before
+ * Enter, it notes when the composer's Enter went down, when the person's
+ * message was first in the transcript and when it was first seen there (in
+ * view and painted: a list kept unpainted while it settles holds it unseen),
+ * and when the working line was first seen, as the page changes or scrolls
+ * (so no frame is missed), and the most copies of the message seen at once.
+ */
+export const SEND_TIMER = (text: string) => `(() => {
+	window.__e2eSendTimer?.stop();
+	const text = ${JSON.stringify(text)};
+	const t = { enterAt: 0, inPageAt: 0, bubbleAt: 0, workingAt: 0, bubbles: 0, maxBubbles: 0 };
+	// Seen: painted (not visibility: hidden), inside the window and inside the
+	// transcript's scrolled view (a row below the fold is in the page but not seen).
+	const seen = (e) => {
+		if (getComputedStyle(e).visibility === 'hidden') return false;
+		const r = e.getBoundingClientRect();
+		if (!r.height || r.bottom <= 0 || r.top >= innerHeight) return false;
+		const list = e.closest('.session-timeline');
+		if (!list) return true;
+		const v = list.getBoundingClientRect();
+		return r.bottom > v.top && r.top < v.bottom;
+	};
+	t.look = () => {
+		const now = performance.now();
+		const copies = [...document.querySelectorAll('[data-role=user]')].filter((e) => (e.textContent || '').includes(text));
+		const bubbles = copies.filter(seen).length;
+		t.bubbles = bubbles;
+		t.maxBubbles = Math.max(t.maxBubbles, bubbles);
+		if (!t.enterAt) return;
+		if (copies.length && !t.inPageAt) t.inPageAt = now;
+		if (bubbles && !t.bubbleAt) t.bubbleAt = now;
+		if (!t.workingAt && [...document.querySelectorAll('.session-working')].some(seen)) t.workingAt = now;
+	};
+	const onKey = (e) => {
+		if (e.key === 'Enter' && !e.shiftKey && !t.enterAt && e.target && e.target.tagName === 'TEXTAREA') t.enterAt = performance.now();
+	};
+	document.addEventListener('keydown', onKey, true);
+	// A list shown once it settled changes only its style.
+	const observer = new MutationObserver(() => t.look());
+	observer.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style'] });
+	// A scroll moves rows into view without changing the page.
+	const onScroll = () => t.look();
+	document.addEventListener('scroll', onScroll, true);
+	t.stop = () => { observer.disconnect(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('scroll', onScroll, true); };
+	window.__e2eSendTimer = t;
+})()`;
+
+/**
+ * What SEND_TIMER saw: milliseconds from Enter to the message seen and to the
+ * working line seen (null: not yet), how long the message was in the
+ * transcript before it was seen, and the copies seen now and at most.
+ */
+export type SendTiming = {
+	readonly bubbleMs: number | null;
+	readonly workingMs: number | null;
+	readonly unseenMs: number | null;
+	readonly bubbles: number;
+	readonly maxBubbles: number;
+};
+export const READ_SEND_TIMER = `(() => {
+	const t = window.__e2eSendTimer;
+	if (!t) return null;
+	t.look();
+	return {
+		bubbleMs: t.enterAt && t.bubbleAt ? Math.round(t.bubbleAt - t.enterAt) : null,
+		workingMs: t.enterAt && t.workingAt ? Math.round(t.workingAt - t.enterAt) : null,
+		unseenMs: t.inPageAt && t.bubbleAt ? Math.round(t.bubbleAt - t.inPageAt) : null,
+		bubbles: t.bubbles,
+		maxBubbles: t.maxBubbles,
+	};
+})()`;
+
 /** A toast that says something went wrong (sonner's error type, or the words of the page's plain error toasts). */
 export const PROBLEM_TOAST =
 	/couldn'?t|could not|can'?t|cannot|failed|not sent|went wrong|error|try again|refused|not available|is off/i;
@@ -138,7 +211,7 @@ export const TRANSCRIPT_USER_MESSAGES = `(async () => {
 	const seen = new Set();
 	const collect = () => {
 		for (const row of document.querySelectorAll('[data-role=user]'))
-			seen.add(row.innerText.trim().slice(0, 200));
+			seen.add((row.innerText || row.textContent || "").trim().slice(0, 200));
 	};
 	const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 	collect();
@@ -320,12 +393,30 @@ export class WebPage {
 	/** Opens a chat from its sidebar row, as a person clicks it. */
 	async openThread(chatId: string) {
 		await this.openSidebar();
-		await this.page
+		const row = this.page
 			.locator(
 				`li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat`,
 			)
-			.first()
-			.click({ timeout: 30_000 });
+			.first();
+		// A page opened while the computer showed offline lists none of its chats
+		// until its next read of the computers (30 s): a person reloads. Wait on
+		// the row itself, reloading each 10 s, for the 60 s the other opens give.
+		const end = Date.now() + 60_000;
+		for (;;) {
+			const left = end - Date.now();
+			const found = await row
+				.waitFor({ timeout: Math.min(10_000, Math.max(left, 1)) })
+				.then(() => true)
+				.catch(() => false);
+			if (found) break;
+			if (left <= 10_000)
+				throw new Error(
+					`the web sidebar never listed the chat ${chatId} (it shows: ${(await this.threadIds().catch(() => [])).join(", ") || "no threads"})`,
+				);
+			await this.reload();
+			await this.openSidebar();
+		}
+		await row.click({ timeout: 10_000 });
 		await this.page.waitForURL((url) => url.pathname.endsWith(chatId), {
 			timeout: 20_000,
 		});
@@ -543,6 +634,26 @@ export class WebPage {
 		await composer.click();
 		await composer.fill(text);
 		await composer.press("Enter");
+	}
+
+	/** Types a message and presses Enter with the send timer on (SEND_TIMER); its timings once both showed, or after 5 s. */
+	async timedSend(text: string) {
+		const composer = this.page.locator(COMPOSER).first();
+		await composer.waitFor({ timeout: 30_000 });
+		await composer.click();
+		await composer.fill(text);
+		await this.page.evaluate(SEND_TIMER(text));
+		await composer.press("Enter");
+		await this.until(
+			() => this.sendTiming(),
+			(t) => t?.bubbleMs != null && t.workingMs != null,
+			5000,
+		);
+		return this.sendTiming();
+	}
+	/** What the send timer saw so far (null before `timedSend`). */
+	sendTiming() {
+		return this.page.evaluate(READ_SEND_TIMER) as Promise<SendTiming | null>;
 	}
 
 	path() {

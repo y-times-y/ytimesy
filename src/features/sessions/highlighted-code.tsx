@@ -1,6 +1,8 @@
 import type { HighlightResult } from "@streamdown/code";
 import { useEffect, useState } from "react";
 import type { SourceLanguage } from "#/domain/source-language";
+import { useCustomizationOn } from "../mods/customization-flag";
+import { codeColor } from "./code-theme-vars";
 import { highlightCode } from "./highlight-off-thread";
 
 type Tokens = HighlightResult["tokens"];
@@ -42,6 +44,8 @@ export function useHighlightedLines(text: string, language: SourceLanguage) {
 		: undefined;
 }
 
+const same = (color: string | undefined) => color;
+
 export function HighlightedTokens({
 	text,
 	tokens,
@@ -49,12 +53,15 @@ export function HighlightedTokens({
 	text: string;
 	tokens?: HighlightResult["tokens"][number];
 }) {
+	const themed = useCustomizationOn();
 	return tokens
 		? tokens.map((token) => (
 				<span
 					key={token.offset}
 					style={{
-						color: token.htmlStyle?.["--shiki-dark"] ?? token.color,
+						color: (themed ? codeColor : same)(
+							token.htmlStyle?.["--shiki-dark"] ?? token.color,
+						),
 						// With two themes, Shiki passes the dark theme's italics as a variable.
 						fontStyle:
 							token.htmlStyle?.["--shiki-dark-font-style"] === "italic" ||

@@ -38,7 +38,12 @@ import type { PageTools } from "./tools.ts";
 export interface BrowserHost {
 	/** A new page for a chat (hidden until the panel shows it). */
 	createPage(chatId: string): PageSurface & { destroy(): void };
-	/** The agent started using this chat's page: the app opens the Browser tab. */
+	/**
+	 * The agent's navigation opened a page in this chat (once a turn): the app
+	 * may show the Browser tab, or only a small indicator when the person is
+	 * looking at something else. A call that only reads or waits never asks:
+	 * the browser shows up only when the task needs a page.
+	 */
 	wantPanel(chatId: string): void;
 	/** Tells the panel who holds the page, and whether a turn is running. */
 	state(chatId: string, state: BrowserPanelState): void;
@@ -58,6 +63,8 @@ export interface BrowserHost {
 export type BrowserPanelState = {
 	readonly agentActive: boolean;
 	readonly userControl: boolean;
+	/** The running turn's agent opened a page (its navigation): the app may point at it. */
+	readonly agentNavigated: boolean;
 };
 
 type Chat = {
@@ -77,6 +84,8 @@ type Chat = {
 	queue: Promise<unknown>;
 	/** The last time the agent or the panel used the page (epoch ms). */
 	lastUsed: number;
+	/** This turn already asked the app for the panel. */
+	wanted: boolean;
 };
 
 const PAGE_ACTION_TOOLS = new Set<string>(BROWSER_ACTION_TOOLS);
@@ -239,6 +248,7 @@ export function createBrowserService(
 				starts: 0,
 				queue: Promise.resolve(),
 				lastUsed: Date.now(),
+				wanted: false,
 			};
 			chats.set(id, value);
 		}
@@ -250,6 +260,8 @@ export function createBrowserService(
 			host.state(id, {
 				agentActive: value.turnId !== null && value.page !== null,
 				userControl: value.userControl,
+				agentNavigated:
+					value.turnId !== null && value.page !== null && value.wanted,
 			});
 	};
 
@@ -434,9 +446,7 @@ export function createBrowserService(
 				);
 		}
 		state.lastUsed = Date.now();
-		const first = state.page === null;
 		if (!state.page) state.page = host.createPage(chatId);
-		if (first) host.wantPanel(chatId);
 		publish(chatId);
 		const abort = new AbortController();
 		state.abort = abort;
@@ -482,6 +492,12 @@ export function createBrowserService(
 					);
 				}),
 			]);
+			// Only a page the agent actually opened asks for the panel (once a turn).
+			if (call.action === "open" && !state.wanted && state.turnId === turnId) {
+				state.wanted = true;
+				host.wantPanel(chatId);
+				publish(chatId);
+			}
 			return traced({ ok: true, result });
 		} catch (error) {
 			if (error instanceof BrowserTimeout) {
@@ -514,6 +530,7 @@ export function createBrowserService(
 		beginTurn(chatId: string, turnId: string) {
 			const state = chat(chatId);
 			if (state.turnId !== turnId) closeTools(state);
+			if (state.turnId !== turnId) state.wanted = false;
 			state.turnId = turnId;
 			state.starts = 0;
 			state.calls = 0;
@@ -563,7 +580,11 @@ export function createBrowserService(
 			if (!state) return;
 			state.abort?.abort();
 			closeTools(state);
-			state.page?.destroy();
+			try {
+				state.page?.destroy();
+			} catch {
+				// The page's window or view is already gone; the chat's state still clears.
+			}
 			state.page = null;
 			state.userControl = false;
 			publish(chatId);

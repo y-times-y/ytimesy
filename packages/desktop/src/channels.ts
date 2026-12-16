@@ -9,6 +9,9 @@ export const CHANNELS = {
 	handoffProgress: "ytimesy:handoff-progress",
 	/** What the app saw, for the page's analytics (consent applies there). */
 	appEvent: "ytimesy:app-event",
+	/** A clicked link did not reach the browser (main to the page), and the page's Open retry (page to main). */
+	linkFailed: "ytimesy:link-failed",
+	openLink: "ytimesy:open-link",
 	// Local chats on this computer (docs/local-execution.md).
 	localStatus: "ytimesy:local-status",
 	localPair: "ytimesy:local-pair",
@@ -83,6 +86,8 @@ export const CHANNELS = {
 	localWriteChatFile: "ytimesy:local-write-chat-file",
 	localReadChatChanges: "ytimesy:local-read-chat-changes",
 	localPushApproved: "ytimesy:local-push-approved",
+	/** A push card of a chat on this computer: its state, Approve, Approve and always allow, Deny (app pages only). */
+	localPushRequest: "ytimesy:local-push-request",
 	localCodexSignIn: "ytimesy:local-codex-sign-in",
 	localCodexSignOut: "ytimesy:local-codex-sign-out",
 	localCheckClaudeCode: "ytimesy:local-check-claude-code",
@@ -135,6 +140,8 @@ export const CHANNELS = {
 	computerOpenPane: "ytimesy:computer-open-pane",
 	computerAudit: "ytimesy:computer-audit",
 	computerClearAudit: "ytimesy:computer-clear-audit",
+	computerAlways: "ytimesy:computer-always",
+	computerRemoveAlways: "ytimesy:computer-remove-always",
 	computerStop: "ytimesy:computer-stop",
 	computerHandBack: "ytimesy:computer-hand-back",
 	/** Who holds the computer in a chat now, for a page that opened after the last push. */
@@ -154,11 +161,15 @@ export const CHANNELS = {
 	modsRead: "ytimesy:mods-read",
 	/** Pushed to the app's page when the mods folder or safe mode changes. */
 	modsChanged: "ytimesy:mods-changed",
+	/** Pushed to the app's page at the end of a Customize turn that changed something (before/after, Keep/Undo). */
+	modsReview: "ytimesy:mods-review",
 	modsPrepareCustomize: "ytimesy:mods-prepare-customize",
 	modsUndo: "ytimesy:mods-undo",
 	modsHistory: "ytimesy:mods-history",
 	modsRestore: "ytimesy:mods-restore",
 	modsSetSafeMode: "ytimesy:mods-set-safe-mode",
+	/** The safe-mode shortcut, seen by the preload when the main process did not take it first. */
+	modsSafeModeShortcut: "ytimesy:mods-safe-mode-shortcut",
 	modsMarkGood: "ytimesy:mods-mark-good",
 	modsCrashed: "ytimesy:mods-crashed",
 	modsSetOn: "ytimesy:mods-set-on",
@@ -177,4 +188,6 @@ export const CHANNELS = {
 export const PRELOAD_ARGUMENT = {
 	appOrigin: "ytimesy-app-origin",
 	appVersion: "ytimesy-app-version",
+	/** A driven run's stand-in computer helper (dev-hooks.ts devComputerFake): the page gets the computer bridge on any system. */
+	devComputer: "ytimesy-dev-computer",
 } as const;

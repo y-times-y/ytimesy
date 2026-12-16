@@ -10,6 +10,11 @@
  * cached: the plaintext lives only in the answer in flight.
  */
 
+import {
+	LOCAL_HELPER_TURNS,
+	type LocalHelperReads,
+	localChatListedModel,
+} from "../../../../../src/domain/local-chat-reads.ts";
 import { listedOnComputer } from "../../../../../src/domain/local-thread-list.ts";
 import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
@@ -25,7 +30,7 @@ import type {
 	ComputerAnswer,
 	LiveReadHandler,
 } from "../../../../../src/server/jobs/device-live-reads.ts";
-import { listChats } from "./chat-reads.ts";
+import { listChats, readPage } from "./chat-reads.ts";
 import type { ChatStore } from "./store.ts";
 
 /**
@@ -262,6 +267,24 @@ export function storeLiveReadHandler(
 			}
 			return out;
 		},
+		// The chat's helpers as the app's own agents list reads them
+		// (local-helper-read.ts): the web shows the same rows and finish cards.
+		async helpers(chatId): Promise<LocalHelperReads> {
+			const listed = listChats(store);
+			const helpers = listed.available
+				? (listed.helpers ?? []).filter((helper) => helper.rootId === chatId)
+				: [];
+			const pages: Record<string, LocalHelperReads["pages"][string]> = {};
+			for (const helper of helpers) {
+				const page = readPage(store, {
+					chatId: helper.id,
+					turns: LOCAL_HELPER_TURNS,
+				});
+				if (page.local)
+					pages[helper.id] = { items: page.items, turnStatus: page.turnStatus };
+			}
+			return { helpers, pages };
+		},
 	};
 	const computer = options.computer;
 	if (!computer) return base;
@@ -328,7 +351,9 @@ export function storeLiveReadHandler(
 						...(entry.folder ? { group: groupName(entry.folder) } : {}),
 						...(entry.projectId ? { projectId: entry.projectId } : {}),
 						...(entry.role ? { role: entry.role } : {}),
-						...(info?.meta?.model ? { model: info.meta.model } : {}),
+						...(localChatListedModel(info?.meta)
+							? { model: localChatListedModel(info?.meta) as string }
+							: {}),
 						...(info?.meta?.importedFrom
 							? { importedFrom: info.meta.importedFrom }
 							: {}),

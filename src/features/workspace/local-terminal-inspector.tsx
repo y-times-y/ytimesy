@@ -10,10 +10,13 @@ import {
 	cancelInteraction,
 	finishInteraction,
 } from "#/features/analytics/web-vitals";
+import { showLinkFailure } from "#/features/app/link-failure-toast";
 import type { LocalChatFiles } from "./local-chat-files";
 import { RetryButton } from "./retry-button";
+import { keepFitted, openTerminalLink } from "./terminal-fit";
 import { TerminalPlaceholder } from "./terminal-inspector";
-import { TERMINAL_OPTIONS } from "./terminal-options";
+import { terminalLinksAt } from "./terminal-links";
+import { TERMINAL_OPTIONS, terminalTheme } from "./terminal-options";
 
 /**
  * The Terminal tab of a chat that runs on this computer: a real shell in the
@@ -75,11 +78,33 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 			if (closed) return;
 			const term = new Terminal({
 				...TERMINAL_OPTIONS,
-				theme: { ...TERMINAL_OPTIONS.theme },
+				theme: terminalTheme(),
 			});
 			const fit = new FitAddon();
 			term.loadAddon(fit);
 			term.open(container);
+			term.registerLinkProvider({
+				provideLinks: (row, done) => {
+					const links = terminalLinksAt(term.buffer.active, row, term.cols);
+					done(
+						links.length
+							? links.map((link) => ({
+									range: { start: link.start, end: link.end },
+									text: link.url,
+									decorations: { underline: true, pointerCursor: true },
+									activate: (_event: MouseEvent, text: string) =>
+										void openTerminalLink(text, (url) =>
+											showLinkFailure(
+												{ url, reason: "failed" },
+												async (u) =>
+													window.ytimesyDesktop?.openLink?.(u) ?? false,
+											),
+										),
+								}))
+							: undefined,
+					);
+				},
+			});
 			if (closed) {
 				term.dispose();
 				return;
@@ -100,13 +125,13 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 				setError("The shell ended.");
 			});
 			const dataSub = term.onData((data) => bridge.write(sessionId, data));
-			const observer = new ResizeObserver(() => {
-				fit.fit();
-				bridge.resize(sessionId, term.cols, term.rows);
-			});
-			observer.observe(container);
+			const stopFitting = keepFitted(
+				container,
+				() => fit.fit(),
+				() => bridge.resize(sessionId, term.cols, term.rows),
+			);
 			dispose = () => {
-				observer.disconnect();
+				stopFitting();
 				dataSub.dispose();
 				off();
 				// The shell keeps running (another chat and back): only Close ends it.
@@ -120,7 +145,7 @@ function LocalTerminalInspector({ local }: { local: LocalChatFiles }) {
 					rows: term.rows,
 				});
 				if (closed) return;
-				if (replay) term.write(replay);
+				if (replay) term.write(replay, () => term.scrollToBottom());
 				for (const data of waiting) term.write(data);
 				ready = true;
 				setConnected(true);

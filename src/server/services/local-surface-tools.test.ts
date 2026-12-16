@@ -8,6 +8,7 @@ const all = Object.fromEntries(
 		"execute_command",
 		"browser_open",
 		"browser_click",
+		"request_computer_use",
 		...COMPUTER_TOOL_NAMES,
 		"web_fetch",
 	].map((name) => [name, tool(name)]),
@@ -24,6 +25,12 @@ describe("localToolsOnEverySurface", () => {
 		expect(
 			Object.keys(localToolsOnEverySurface(all, { computer: true })).sort(),
 		).toEqual([...COMPUTER_TOOL_NAMES].sort());
+	});
+
+	it("passes only the request tool when computer use is off (a lean surface had none of it)", () => {
+		expect(
+			Object.keys(localToolsOnEverySurface(all, { computerOff: true })),
+		).toEqual(["request_computer_use"]);
 	});
 
 	it("passes both, and nothing else, and nothing when the chat has neither", () => {

@@ -145,11 +145,22 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 
 			await blockReady(app, "charts:chart", "the chart to draw");
 			await blockReady(app, "checklist:checklist", "the checklist to draw");
-			// Sized to its content, inside the limits.
-			const height = await app.c.eval<number>(
-				`document.querySelector('iframe[data-mod-slot="charts:chart"]').getBoundingClientRect().height`,
-				false,
+			// Sized to its content, inside the limits (the frame reports its size a moment after it is ready).
+			const heightOf = (frame: string) =>
+				app.c.eval<number>(
+					`document.querySelector('${frame}')?.getBoundingClientRect().height ?? 0`,
+					false,
+				);
+			await waitUntil(
+				async () =>
+					(await heightOf('iframe[data-mod-slot="charts:chart"]')) > 150,
+				"the chart frame to take its content's height",
 			);
+			await waitUntil(
+				async () => (await heightOf(CHECKLIST_FRAME)) > 100,
+				"the checklist frame to take its content's height",
+			);
+			const height = await heightOf('iframe[data-mod-slot="charts:chart"]');
 			expect(height).toBeGreaterThan(150);
 			expect(height).toBeLessThanOrEqual(560);
 			// The raw chart text is not shown once it draws.
@@ -180,6 +191,11 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 			await shot(app, "reply-blocks-01-chart-and-checklist");
 
 			// Tick the first step (a click in the frame, as a person clicks); it stays ticked after a reload.
+			await app.c.eval(
+				`document.querySelector('${CHECKLIST_FRAME}')?.scrollIntoView({ block: 'center' })`,
+				false,
+			);
+			await delay(500);
 			await clickInFrame(app, CHECKLIST_FRAME, 26, 64);
 			const ticked = () =>
 				app.c.eval<boolean>(

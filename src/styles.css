@@ -8,6 +8,8 @@
 @import "./inter-font.css";
 @import "./features/mods/mods.css";
 @import "./features/mods/mod-surfaces.css";
+@import "./features/mods/parts.css";
+@import "./features/mods/controls.css";
 @source "../node_modules/streamdown/dist/*.js";
 
 @custom-variant dark (&:is(.dark *));
@@ -1208,6 +1210,24 @@ button:enabled:active {
 .workspace-inspector-expand {
 	right: 44px;
 }
+/* The agent uses the built-in browser where the person does not see it:
+   a quiet icon with a dot, left of the right sidebar's buttons. */
+.browser-in-use {
+	right: 44px;
+}
+.workspace-main[data-can-expand-inspector="true"] .browser-in-use {
+	right: 84px;
+}
+.browser-in-use::after {
+	content: "";
+	position: absolute;
+	top: 13px;
+	right: 12px;
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: var(--accent-blue);
+}
 /* The open sidebar's toggle: in its header, beside the logo. */
 .sidebar-brand-toggle {
 	position: static;
@@ -1955,6 +1975,8 @@ a.session-title-meta:focus-visible {
 	flex: 1;
 	min-height: 0;
 	padding: 8px;
+	box-sizing: border-box;
+	overflow: hidden;
 }
 .terminal-inspector .xterm,
 .terminal-inspector .xterm-viewport {

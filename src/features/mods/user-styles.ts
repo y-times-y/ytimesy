@@ -1,4 +1,5 @@
 import type { UserStyleFile } from "#/domain/mods-bridge";
+import { appSchemeBootScript } from "./app-scheme";
 
 /**
  * User styles on the page: one constructable sheet adopted by the document
@@ -44,10 +45,11 @@ export function applyCachedUserStyles(
 	}
 }
 
-export const USER_STYLES_BOOT_SCRIPT = `(${applyCachedUserStyles})(${JSON.stringify(USER_STYLES_GLOBAL)},${JSON.stringify(USER_STYLES_CACHE_KEY)},${JSON.stringify(SAFE_MODE_PARAM)},${JSON.stringify(WEB_SAFE_MODE_KEY)})`;
+/** The user styles, then the built-in light look when a light theme was on (app-scheme.ts). */
+export const USER_STYLES_BOOT_SCRIPT = `(${applyCachedUserStyles})(${JSON.stringify(USER_STYLES_GLOBAL)},${JSON.stringify(USER_STYLES_CACHE_KEY)},${JSON.stringify(SAFE_MODE_PARAM)},${JSON.stringify(WEB_SAFE_MODE_KEY)});${appSchemeBootScript(SAFE_MODE_PARAM, WEB_SAFE_MODE_KEY, USER_STYLES_GLOBAL)}`;
 
-/** Puts the sheet on the page (adopting one if the boot script did not) and caches it for the next first paint. */
-export function showUserStyles(css: string) {
+/** Puts the sheet on the page (adopting one if the boot script did not), synchronously, with no cache. */
+export function paintUserStyles(css: string) {
 	const holder = window as unknown as Holder;
 	let sheet = holder[USER_STYLES_GLOBAL];
 	if (!sheet) {
@@ -56,6 +58,11 @@ export function showUserStyles(css: string) {
 		holder[USER_STYLES_GLOBAL] = sheet;
 	}
 	sheet.replaceSync(css);
+}
+
+/** Puts the sheet on the page and caches it for the next first paint. */
+export function showUserStyles(css: string) {
+	paintUserStyles(css);
 	try {
 		if (css) window.localStorage.setItem(USER_STYLES_CACHE_KEY, css);
 		else window.localStorage.removeItem(USER_STYLES_CACHE_KEY);

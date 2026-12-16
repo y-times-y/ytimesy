@@ -12,6 +12,7 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { fileBasename } from "#/domain/file-kind";
 import { filePreviewKind } from "#/domain/file-preview";
 import { localFileConflict } from "#/domain/local-file-edit";
+import { fileExtension, fileViewerInput } from "#/domain/mod-part-inputs";
 import type { FileChangeEntry } from "#/domain/session-item";
 import {
 	fileEditorSaveShortcut,
@@ -27,6 +28,7 @@ import {
 	workspacePathForMention,
 } from "#/domain/workspace-file-tree";
 import { finishInteraction } from "../analytics/web-vitals";
+import { ModPart, useModPart } from "../mods/mod-parts";
 import { FileTypeIcon } from "../sessions/file-type-icon";
 import {
 	listWorkspaceExplorerFn,
@@ -466,9 +468,18 @@ export function FileSourcePreview({
 }) {
 	const queryClient = useQueryClient();
 	const previewKind = filePreviewKind(path ?? "");
-	const [mode, setMode] = useState<"preview" | "code">(
+	const [pickedMode, setMode] = useState<"preview" | "code">(
 		previewKind === "code" ? "code" : "preview",
 	);
+	// A mod that shows this kind of file (mod-parts.ts) opens it in Preview
+	// until the person picks Code.
+	const viewer = useModPart(path ? `file-viewer:${fileExtension(path)}` : null);
+	const [modeTouched, setModeTouched] = useState(false);
+	const mode = viewer && !modeTouched ? "preview" : pickedMode;
+	const pickMode = (next: "preview" | "code") => {
+		setModeTouched(true);
+		setMode(next);
+	};
 	const writeSource = useServerFn(writeWorkspaceSourceFn);
 	const saved = text ?? "";
 	const value = draft ?? saved;
@@ -613,6 +624,30 @@ export function FileSourcePreview({
 				? "Wake the workspace to save."
 				: "Could not save."
 			: null;
+	// What the app shows by itself: the rendered preview, or the editor.
+	const builtinPane =
+		mode === "preview" && previewKind !== "code" ? (
+			<FilePreview
+				path={path}
+				projectId={projectId}
+				sessionId={sessionId}
+				content={{ kind: "text", text: value }}
+			/>
+		) : (
+			<ClientOnly fallback={<SourceEditorPlaceholder value={value} />}>
+				<Suspense fallback={<SourceEditorPlaceholder value={value} />}>
+					<SourceEditor
+						path={path}
+						value={value}
+						readOnly={readOnly}
+						onChange={(next) => onDraftChange(path, next, saved)}
+						onSave={() => {
+							if (dirty && !save.isPending && !conflict) save.mutate(undefined);
+						}}
+					/>
+				</Suspense>
+			</ClientOnly>
+		);
 	return (
 		<section
 			className="file-editor"
@@ -622,8 +657,8 @@ export function FileSourcePreview({
 			<header className="file-editor-tab">
 				<FileTypeIcon path={path} />
 				<span>{fileBasename(path)}</span>
-				{previewKind !== "code" ? (
-					<PreviewModeSwitch mode={mode} onChange={setMode} />
+				{previewKind !== "code" || viewer ? (
+					<PreviewModeSwitch mode={mode} onChange={pickMode} />
 				) : null}
 				{dirty ? <span className="file-editor-dirty" aria-hidden /> : null}
 				{(dirty || save.isPending) && !conflict ? (
@@ -666,28 +701,16 @@ export function FileSourcePreview({
 			) : null}
 			{saveFailed ? <p className="file-editor-error">{saveFailed}</p> : null}
 			<div className="file-editor-pane">
-				{mode === "preview" ? (
-					<FilePreview
-						path={path}
-						projectId={projectId}
-						sessionId={sessionId}
-						content={{ kind: "text", text: value }}
-					/>
+				{viewer && mode === "preview" ? (
+					<ModPart
+						partKey={`file-viewer:${fileExtension(path)}`}
+						input={() => fileViewerInput(path, value)}
+						fit="fill"
+					>
+						{builtinPane}
+					</ModPart>
 				) : (
-					<ClientOnly fallback={<SourceEditorPlaceholder value={value} />}>
-						<Suspense fallback={<SourceEditorPlaceholder value={value} />}>
-							<SourceEditor
-								path={path}
-								value={value}
-								readOnly={readOnly}
-								onChange={(next) => onDraftChange(path, next, saved)}
-								onSave={() => {
-									if (dirty && !save.isPending && !conflict)
-										save.mutate(undefined);
-								}}
-							/>
-						</Suspense>
-					</ClientOnly>
+					builtinPane
 				)}
 			</div>
 		</section>

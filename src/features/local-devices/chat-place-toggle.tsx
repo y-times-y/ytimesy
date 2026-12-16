@@ -81,7 +81,11 @@ export function ChatPlaceToggle({
 	}
 
 	return (
-		<div className="chat-place" data-kind="chat-place">
+		<div
+			className="chat-place"
+			data-kind="chat-place"
+			data-control="place-toggle"
+		>
 			<div
 				className="chat-place-toggle"
 				role="radiogroup"

@@ -2,6 +2,10 @@ import { tool } from "ai";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+	APP_CUSTOMIZE_TOOL,
+	appCustomizeInstructions,
+} from "#/domain/app-customize";
+import {
 	BRIEF_POLICY,
 	KEEP_WORKING_POLICY,
 	PRODUCT_DELEGATION_EXAMPLES,
@@ -16,6 +20,10 @@ import {
 	type FusionPairProfile,
 	fusionPairProfile,
 } from "#/domain/fusion-pairs";
+import {
+	customizeInstructions,
+	OPEN_CUSTOMIZE_TOOL,
+} from "#/domain/open-customize";
 import { beginSidekickRound, newSidekickState } from "#/domain/sidekick";
 import {
 	FORCED_DELEGATION,
@@ -645,5 +653,84 @@ describe("browser instructions follow where the chat runs", () => {
 		});
 		expect(text).toContain("ytimesy-browser");
 		expect(text).not.toContain("built-in browser");
+	});
+});
+
+describe("the Customize rule", () => {
+	const rule = customizeInstructions();
+	it("is in a root chat's prompt whenever open_customize is offered, on the lean and the current surface", () => {
+		const tools = { bash: stub, [OPEN_CUSTOMIZE_TOOL]: stub };
+		expect(agentTurnInstructions({ ...base, session: {}, tools })).toContain(
+			rule,
+		);
+		expect(
+			agentTurnInstructions({
+				...base,
+				leanShape: undefined,
+				session: {},
+				tools,
+			}),
+		).toContain(rule);
+	});
+
+	it("is not there without the tool (helpers, evaluations)", () => {
+		expect(
+			agentTurnInstructions({ ...base, session: {}, tools: { bash: stub } }),
+		).not.toContain(rule);
+		expect(
+			agentTurnInstructions({
+				...base,
+				leanShape: undefined,
+				session: {},
+				tools: { bash: stub },
+			}),
+		).not.toContain(rule);
+	});
+});
+
+describe("the rule for changing ytimesy from a chat on the desktop app", () => {
+	it("tells a chat that can change the app (app_customize) to do it, not to open Customize", () => {
+		const tools = {
+			bash: stub,
+			[APP_CUSTOMIZE_TOOL]: stub,
+			[OPEN_CUSTOMIZE_TOOL]: stub,
+		};
+		for (const leanShape of ["core" as const, undefined]) {
+			const prompt = agentTurnInstructions({
+				...base,
+				leanShape,
+				session: {},
+				tools,
+			});
+			expect(prompt).toContain(appCustomizeInstructions());
+			expect(prompt).not.toContain(customizeInstructions());
+		}
+	});
+});
+
+describe("computer use instructions", () => {
+	const ask = tool({
+		description: "ask",
+		inputSchema: z.object({}),
+		execute: async () => "",
+	});
+	const text = (tools: Record<string, typeof stub>) =>
+		agentTurnInstructions({ ...base, session: {}, tools });
+	it("with the switch on, gives the usage guidance", () => {
+		const out = text({ bash: stub, computer_list_apps: stub });
+		expect(out).toContain("Computer use is on for this chat");
+		expect(out).not.toContain("currently OFF");
+	});
+	it("with the switch off (the request tool is offered), says it exists, is off, and how to turn it on", () => {
+		const out = text({ bash: stub, request_computer_use: ask });
+		expect(out).toContain("currently OFF");
+		expect(out).toContain("Turn on computer use");
+		expect(out).not.toContain("Computer use is on for this chat");
+		expect(out).not.toContain("Anthropic");
+	});
+	it("says nothing where there is no computer link", () => {
+		const out = text({ bash: stub });
+		expect(out).not.toContain("computer use");
+		expect(out).not.toContain("Computer use");
 	});
 });

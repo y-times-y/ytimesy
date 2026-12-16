@@ -6,6 +6,7 @@ import {
 	defaultComputerModel,
 	Y_SQUARED_COMPUTER_NOTE,
 } from "./y-squared-local";
+import { modelListText } from "./y-squared-models";
 
 const caps = {
 	providers: ["openai"],
@@ -19,13 +20,78 @@ describe("computer-placed Y² choices", () => {
 		expect(choices.models.length).toBeGreaterThan(0);
 		for (const model of choices.models) {
 			expect(model.id.startsWith("local/openai/")).toBe(true);
-			expect(model.route).toBe("This computer");
+			expect(model.route).toBe("OpenAI on this computer");
 			expect(model.usable).toBe(true);
 			expect(model.harness).toBe("api");
 		}
 	});
 	it("lists nothing for a computer that has not reported", () => {
 		expect(computerThreadChoices(null, true).models).toEqual([]);
+	});
+});
+
+// The model-list decision for each login combination on the computer: what the
+// local Super agent may start or retry a thread on, and why there is nothing.
+describe("the computer's models for each login combination", () => {
+	const listed = (
+		providers: string[],
+		logins?: Parameters<typeof computerThreadChoices>[2],
+	) => computerThreadChoices({ providers, folders: [] } as never, true, logins);
+	it("Claude Code login only: its models, usable, named as Claude Code", () => {
+		const choices = listed(["claude-code"], { claudeCode: "signed-in" });
+		expect(choices.models.length).toBeGreaterThan(0);
+		for (const model of choices.models) {
+			expect(model.id.startsWith("local/claude-code/")).toBe(true);
+			expect(model.usable).toBe(true);
+			expect(model.route).toBe("Claude Code on this computer");
+		}
+		expect(modelListText(choices)).not.toMatch(/No model is connected/);
+	});
+	it("Codex CLI login only: the ChatGPT plan's models", () => {
+		const choices = listed(["codex"], { claudeCode: "missing" });
+		expect(choices.models.length).toBeGreaterThan(0);
+		expect(choices.models.every((m) => m.id.startsWith("local/codex/"))).toBe(
+			true,
+		);
+		expect(choices.models[0]?.route).toBe(
+			"ChatGPT plan (Codex) on this computer",
+		);
+	});
+	it("Claude Code and Codex together: both", () => {
+		const ids = listed(["codex", "claude-code"]).models.map((m) => m.id);
+		expect(ids.some((id) => id.startsWith("local/codex/"))).toBe(true);
+		expect(ids.some((id) => id.startsWith("local/claude-code/"))).toBe(true);
+	});
+	it("an API key only: that provider's models", () => {
+		const choices = listed(["anthropic"], { claudeCode: "missing" });
+		expect(choices.models.length).toBeGreaterThan(0);
+		expect(
+			choices.models.every((m) => m.id.startsWith("local/anthropic/")),
+		).toBe(true);
+	});
+	it("no login at all: says there is no model login on this computer, never a generic line", () => {
+		const choices = listed([], { claudeCode: "missing" });
+		expect(choices.models).toEqual([]);
+		const text = modelListText(choices);
+		expect(text).toMatch(/no model login on this computer/i);
+		expect(text).not.toMatch(/No model is connected/);
+	});
+	it("Claude Code signed out: says so and how to sign in again", () => {
+		const text = modelListText(listed([], { claudeCode: "signed-out" }));
+		expect(text).toMatch(/Claude Code .*signed out/i);
+		expect(text).toMatch(/`claude`/);
+	});
+	it("a Codex CLI login that could not be used (expired): says the ChatGPT login expired", () => {
+		const text = modelListText(
+			listed([], { claudeCode: "missing", codexCliUnusable: true }),
+		);
+		expect(text).toMatch(/ChatGPT login .*expired/i);
+		expect(text).toMatch(/codex login/);
+	});
+	it("a computer that has not reported: says so, not that nothing is connected", () => {
+		const text = modelListText(computerThreadChoices(null, true));
+		expect(text).toMatch(/not reported/i);
+		expect(text).not.toMatch(/No model is connected/);
 	});
 });
 

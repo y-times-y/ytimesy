@@ -143,7 +143,23 @@ function world(options: { y2: Place }) {
 			sent.push(args);
 			return { turnStatus: "running" };
 		},
-		models: async () => ({ enabled: true, failover: false, models: [] }),
+		// The computer runs the threads' own model.
+		models: async () => ({
+			enabled: true,
+			failover: false,
+			models: [
+				{
+					id: LOCAL,
+					label: "Local model",
+					harness: "api",
+					route: "OpenAI on this computer",
+					tier: null,
+					reasoning: [],
+					speeds: [],
+					usable: true,
+				},
+			],
+		}),
 		now: () => Date.parse("2026-12-02T00:00:00Z"),
 	} as never;
 	const turn = { id: "turn-1", user_id: USER, session_id: Y2 };

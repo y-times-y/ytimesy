@@ -1,6 +1,3 @@
-import { execFile } from "node:child_process";
-import fs from "node:fs";
-import path from "node:path";
 import { jsonSchema, type ToolSet, tool } from "ai";
 import { latestCanvasRevision } from "#/domain/canvas";
 import {
@@ -11,6 +8,7 @@ import {
 	parseLocalRevision,
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
+import { LOOK_SCREENS, LOOK_TOOL } from "#/domain/mods-self-check";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
@@ -25,7 +23,7 @@ import {
 import { deviceSubagentToolDeps } from "./device-subagent-deps";
 import type { ChatBranchRecord } from "./device-workspace";
 import { deviceXaiFetch, parseXaiLogin } from "./device-xai";
-import { REFUSED_PUSH_FILE } from "./local-git-guard";
+import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 import { type BoxTurnPorts, boxTurnPorts } from "./turn-box-ports";
 import type { TurnPorts } from "./turn-ports";
@@ -92,39 +90,6 @@ export function deviceSecretMemory() {
 }
 export type DeviceSecretMemory = ReturnType<typeof deviceSecretMemory>;
 
-/** The push the local git guard refused in this worktree, once (it is taken). */
-async function takeRefusedPush(cwd: string | undefined) {
-	if (!cwd) return null;
-	const gitDir = await new Promise<string>((resolve) =>
-		execFile(
-			"git",
-			["rev-parse", "--absolute-git-dir"],
-			{ cwd, timeout: 30_000, killSignal: "SIGKILL" },
-			(error, out) => resolve(error ? "" : out.trim()),
-		),
-	);
-	if (!gitDir) return null;
-	const file = path.join(gitDir, REFUSED_PUSH_FILE);
-	const raw = await fs.promises.readFile(file, "utf8").catch(() => null);
-	if (!raw) return null;
-	await fs.promises.rm(file, { force: true });
-	try {
-		const value = JSON.parse(raw) as Record<string, unknown>;
-		const text = (key: string) =>
-			typeof value[key] === "string" ? (value[key] as string) : "";
-		const record = {
-			owner: text("owner"),
-			name: text("name"),
-			branch: text("branch"),
-			oldId: text("oldId"),
-			newId: text("newId"),
-		};
-		return record.owner && record.name && record.branch ? record : null;
-	} catch {
-		return null;
-	}
-}
-
 /** The user's model logins on this computer (the desktop's keychain). */
 export type DeviceModelLogins = {
 	/** A provider's key, or a plan's sign-in (its login, as JSON). */
@@ -175,11 +140,63 @@ export type LocalCommit = (
 	{ notice?: string; changes?: readonly FileChangeEntry[] } | undefined
 >;
 
+/**
+ * The desktop app's Customize chat (a local chat in the app's own mods
+ * folder): the `look` tool, and the self-check around its turns. The app
+ * answers each call (its page is where the checks run).
+ */
+export type DeviceCustomize = {
+	/** Whether this folder is the app's mods folder. */
+	readonly owns: (folder: string) => boolean;
+	readonly start: (turnId: string) => Promise<void>;
+	readonly afterTool: (turnId: string, tool: string) => Promise<string | null>;
+	readonly beforeFinish: (turnId: string) => Promise<string | null>;
+	readonly look: (screens: readonly string[]) => Promise<{
+		readonly text: string;
+		readonly images: readonly {
+			readonly label: string;
+			readonly base64: string;
+		}[];
+	}>;
+};
+
+/** The Customize chat's `look`: pictures for the model, as images it sees. */
+function lookTool(customize: DeviceCustomize) {
+	return tool({
+		description: LOOK_TOOL.description,
+		inputSchema: jsonSchema<{ screens?: string[] }>(
+			LOOK_TOOL.inputSchema as unknown as Parameters<typeof jsonSchema>[0],
+		),
+		execute: async (args: { screens?: string[] }) =>
+			customize.look(
+				(args.screens ?? []).filter((screen) =>
+					(LOOK_SCREENS as readonly string[]).includes(screen),
+				),
+			),
+		toModelOutput: ({ output }) => ({
+			type: "content",
+			value: [
+				{ type: "text", text: output.text },
+				...output.images.flatMap((image) => [
+					{ type: "text" as const, text: image.label },
+					{
+						type: "file" as const,
+						data: { type: "data" as const, data: image.base64 },
+						mediaType: "image/jpeg",
+					},
+				]),
+			],
+		}),
+	});
+}
+
 /** A tool this computer adds to its own chats: run here, given the turn's working folder. */
 export type DeviceExtraTool = {
 	readonly name: string;
 	readonly description: string;
 	readonly inputSchema: Record<string, unknown>;
+	/** The app's own tool (app_customize), offered under its own description, not as a plugin's. */
+	readonly builtIn?: boolean;
 	call(
 		input: unknown,
 		context: { readonly cwd: string | null },
@@ -209,6 +226,8 @@ export async function deviceTurnPorts(
 		readonly memoryDir?: string;
 		/** Tools this computer adds to its own chats (the desktop app's allowed full-access plugins). */
 		readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
+		/** The desktop app's Customize chat: its look tool and self-check (DeviceCustomize). */
+		readonly customize?: DeviceCustomize;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -262,12 +281,27 @@ export async function deviceTurnPorts(
 			})
 		: null;
 	const extraTools = input.extraTools;
+	const customize = input.customize;
+	const turnId = session.turn.id;
+	/** Whether this turn is the Customize chat's (its folder is the app's mods folder). */
+	let customizeTurn: Promise<boolean> | undefined;
+	const isCustomize = () => {
+		if (!customize) return Promise.resolve(false);
+		customizeTurn ??= (async () => {
+			if (prepared) return customize.owns(prepared.cwd);
+			const placement = (await session
+				.port("devicePlacement", {})
+				.catch(() => null)) as { folder?: string | null } | null;
+			return Boolean(placement?.folder && customize.owns(placement.folder));
+		})().catch(() => false);
+		return customizeTurn;
+	};
 	const ports: TurnPorts = {
 		...box,
 		// This computer's own tools join the turn's MCP listing: offered to the
 		// model like any MCP tool, run here (never on the edge), each call given
 		// the turn's working folder.
-		...(extraTools
+		...(extraTools || customize
 			? {
 					mcpTools: async (signal: AbortSignal) => {
 						const base = box.mcpTools
@@ -279,19 +313,38 @@ export async function deviceTurnPorts(
 									unavailable: [],
 									close: async () => undefined,
 								};
-						const extra = await extraTools().catch(() => []);
-						if (!extra.length) return base;
+						const extra = extraTools ? await extraTools().catch(() => []) : [];
+						const customizing = await isCustomize();
+						if (!extra.length && !customizing) return base;
 						const tools: ToolSet = { ...base.tools };
 						for (const entry of extra)
 							tools[entry.name] = tool({
-								description: `[Plugin] ${entry.description || entry.name}`,
+								description: entry.builtIn
+									? entry.description
+									: `[Plugin] ${entry.description || entry.name}`,
 								inputSchema: jsonSchema(
 									entry.inputSchema as Parameters<typeof jsonSchema>[0],
 								),
 								execute: (toolInput: unknown) =>
 									entry.call(toolInput, { cwd: prepared?.cwd ?? null }),
 							});
+						if (customizing && customize) {
+							// The picture before the turn changes anything.
+							await customize.start(turnId).catch(() => undefined);
+							tools[LOOK_TOOL.name] = lookTool(customize);
+						}
 						return { ...base, tools };
+					},
+				}
+			: {}),
+		...(customize
+			? {
+					turnGuard: {
+						active: isCustomize,
+						afterTool: async (name: string) =>
+							(await isCustomize()) ? customize.afterTool(turnId, name) : null,
+						beforeFinish: async () =>
+							(await isCustomize()) ? customize.beforeFinish(turnId) : null,
 					},
 				}
 			: {}),
@@ -428,23 +481,14 @@ export async function deviceTurnPorts(
 		// the same row the cloud's proxy records, through the edge.
 		gitPushRequests: {
 			...box.gitPushRequests,
-			latestRefused: async (wanted) => {
-				const record = await takeRefusedPush(prepared?.cwd);
-				if (
-					!record ||
-					record.branch !== wanted.branch ||
-					record.owner.toLowerCase() !== wanted.owner.toLowerCase() ||
-					record.name.toLowerCase() !== wanted.name.toLowerCase()
-				)
-					return null;
-				return (await session.port("deviceRefusedPush", record)) as Awaited<
-					ReturnType<TurnPorts["gitPushRequests"]["latestRefused"]>
-				>;
-			},
-			markRequested: async (_userId, requestId) =>
-				(await session.port("deviceMarkPushRequested", {
-					requestId,
-				})) as boolean,
+			...devicePushRequests({
+				port: (op, args) => session.port(op, args),
+				take: () => takeRefusedPush(prepared?.cwd),
+				markRequested: async (requestId) =>
+					(await session.port("deviceMarkPushRequested", {
+						requestId,
+					})) as boolean,
+			}),
 		} as TurnPorts["gitPushRequests"],
 		// save_project_secret: the edge saves it to this chat's own project.
 		saveVisibleProjectSecret: (async (secret: {

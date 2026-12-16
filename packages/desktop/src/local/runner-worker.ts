@@ -13,6 +13,7 @@ import type { DeviceCapabilities } from "../../../../src/domain/local-capabiliti
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { ReplyRenderer } from "../../../../src/domain/mod-reply-blocks.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
+import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
 	ReadApprovals,
@@ -23,6 +24,7 @@ import {
 	type DeviceRunnerState,
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
+import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
 import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
@@ -36,6 +38,8 @@ import {
 	isComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
+import { codexBackendFetch } from "../dev-hooks.ts";
+import { provideBundledCodeModeWasm } from "./code-mode-wasm.ts";
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
@@ -53,6 +57,9 @@ import { accountIdFromIdentity } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
 import { storeY2Wakes } from "./store-chats/y2-wakes.ts";
 
+// run_code's QuickJS loads from the WebAssembly this bundle carries.
+provideBundledCodeModeWasm();
+
 export type RunnerWorkerData = {
 	readonly edgeUrl: string;
 	readonly identity: string;
@@ -62,10 +69,14 @@ export type RunnerWorkerData = {
 	readonly unguardedFolders?: readonly string[];
 	/** What this computer offers the web composer (ids and folder paths, no keys). */
 	readonly capabilities?: DeviceCapabilities;
+	/** Why a login is missing from `capabilities` (signed out, expired): states only. */
+	readonly logins?: ComputerLogins;
 	readonly name: string;
 	readonly platform: string;
 	readonly version: string;
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	/** Development: ChatGPT's Codex backend at this loopback URL (dev-hooks.ts, devCodexBackend). */
+	readonly codexBackend?: string;
 	/** Where memory for chats on this computer lives (`<userData>/memory`). */
 	readonly memoryDir?: string;
 	/** The app's own folders a chat works in place (its mods folder). */
@@ -148,6 +159,15 @@ export type RunnerWorkerMessage =
 			readonly input: unknown;
 			readonly cwd: string | null;
 	  }
+	/** The Customize chat asks the app: its self-check and the look tool run against the app's page. */
+	| {
+			readonly type: "customize-call";
+			readonly id: number;
+			readonly op: CustomizeOp;
+			readonly turnId: string;
+			readonly tool?: string;
+			readonly screens?: readonly string[];
+	  }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
 	| {
 			readonly type: "save-login";
@@ -180,6 +200,13 @@ export type RunnerWorkerCommand =
 			readonly renderers: readonly ReplyRenderer[];
 	  }
 	| {
+			readonly type: "customize-answer";
+			readonly id: number;
+			readonly ok: boolean;
+			readonly value?: unknown;
+			readonly error?: string;
+	  }
+	| {
 			readonly type: "plugin-call-answer";
 			readonly id: number;
 			readonly ok: boolean;
@@ -199,11 +226,13 @@ export type RunnerWorkerCommand =
 			readonly folders: readonly string[];
 			readonly unguardedFolders?: readonly string[];
 			readonly capabilities?: DeviceCapabilities;
+			readonly logins?: ComputerLogins;
 	  };
 
 const data = workerData as RunnerWorkerData;
 let keys = data.keys;
 let offer = data.capabilities;
+let loginStates = data.logins ?? {};
 let folders = new Set(data.folders.map((folder) => path.resolve(folder)));
 let unguarded = new Set(
 	(data.unguardedFolders ?? []).map((folder) => path.resolve(folder)),
@@ -228,6 +257,8 @@ export type PluginToolOffer = {
 	readonly name: string;
 	readonly description: string;
 	readonly inputSchema: Record<string, unknown>;
+	/** The app's own tool (app_customize), not a plugin's: offered under its own description. */
+	readonly builtIn?: boolean;
 };
 let pluginTools: readonly PluginToolOffer[] = [];
 let replyRenderers: readonly ReplyRenderer[] = [];
@@ -253,6 +284,58 @@ const extraTools = async () =>
 				} satisfies RunnerWorkerMessage);
 			}),
 	}));
+
+/** What the Customize chat asks the app (packages/desktop/src/mods/self-check-guard.ts). */
+export type CustomizeOp = "start" | "afterTool" | "beforeFinish" | "look";
+let nextCustomizeCall = 1;
+const customizeCalls = new Map<
+	number,
+	{ resolve: (value: unknown) => void; reject: (error: Error) => void }
+>();
+const askApp = (
+	op: CustomizeOp,
+	turnId: string,
+	extra: { tool?: string; screens?: readonly string[] } = {},
+) =>
+	new Promise<unknown>((resolve, reject) => {
+		const id = nextCustomizeCall++;
+		customizeCalls.set(id, { resolve, reject });
+		parentPort?.postMessage({
+			type: "customize-call",
+			id,
+			op,
+			turnId,
+			...extra,
+		} satisfies RunnerWorkerMessage);
+	});
+const noteOrNull = (value: unknown) =>
+	typeof value === "string" && value ? value : null;
+/** The Customize chat: a local chat in the app's own mods folder (worksInPlace). */
+const customize: DeviceCustomize = {
+	owns: (folder) =>
+		(data.worksInPlace ?? []).some(
+			(owned) => path.resolve(owned) === path.resolve(folder),
+		),
+	start: async (turnId) => {
+		await askApp("start", turnId);
+	},
+	afterTool: async (turnId, tool) =>
+		noteOrNull(await askApp("afterTool", turnId, { tool })),
+	beforeFinish: async (turnId) =>
+		noteOrNull(await askApp("beforeFinish", turnId)),
+	look: async (screens) => {
+		const value = (await askApp("look", "", { screens })) as {
+			text?: unknown;
+			images?: unknown;
+		} | null;
+		return {
+			text: typeof value?.text === "string" ? value.text : "",
+			images: Array.isArray(value?.images)
+				? (value.images as { label: string; base64: string }[])
+				: [],
+		};
+	},
+};
 
 /** The built-in browser lives in the main process; the agent's browser tools reach it by messages. */
 const browser = workerBrowserLink({
@@ -343,6 +426,11 @@ function openLocalStore() {
 				// The store is only open with YTIMESY_LOCAL_FIRST: chats' content stays here.
 				contentFree: true,
 				...(config.localOnly ? { localOnly: true } : {}),
+				// What this computer can run now: the local Super agent's models.
+				computer: () => ({
+					capabilities: offer ?? null,
+					logins: loginStates,
+				}),
 				onWriteFailure: (operation, errorClass) =>
 					parentPort?.postMessage({
 						type: "store-write-failed",
@@ -489,6 +577,7 @@ const runner = startDeviceRunner({
 	allowDefaultPush: (folder) => unguarded.has(path.resolve(folder)),
 	extraTools,
 	replyRenderers: () => replyRenderers,
+	...(data.worksInPlace?.length ? { customize } : {}),
 	worksInPlace: (folder) =>
 		(data.worksInPlace ?? []).some(
 			(owned) => path.resolve(owned) === path.resolve(folder),
@@ -498,6 +587,7 @@ const runner = startDeviceRunner({
 	platform: data.platform,
 	version: data.version,
 	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
+	...(data.codexBackend ? { fetch: codexBackendFetch(data.codexBackend) } : {}),
 	...(data.memoryDir ? { memoryDir: data.memoryDir } : {}),
 	...(data.pollMs ? { pollMs: data.pollMs } : {}),
 	...(data.hub === false
@@ -694,6 +784,12 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
 	if (message?.type === "plugin-tools") pluginTools = message.tools;
 	if (message?.type === "reply-renderers") replyRenderers = message.renderers;
+	if (message?.type === "customize-answer") {
+		const waiting = customizeCalls.get(message.id);
+		customizeCalls.delete(message.id);
+		if (message.ok) waiting?.resolve(message.value ?? null);
+		else waiting?.reject(new Error(message.error ?? "The app did not answer."));
+	}
 	if (message?.type === "plugin-call-answer") {
 		const waiting = pluginCalls.get(message.id);
 		pluginCalls.delete(message.id);
@@ -824,6 +920,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "update") {
 		keys = message.keys;
 		offer = message.capabilities ?? offer;
+		loginStates = message.logins ?? loginStates;
 		folders = new Set(message.folders.map((folder) => path.resolve(folder)));
 		unguarded = new Set(
 			(message.unguardedFolders ?? []).map((folder) => path.resolve(folder)),

@@ -1,5 +1,6 @@
 import {
 	type CSSProperties,
+	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
@@ -11,6 +12,7 @@ import {
 	modPageDocument,
 } from "#/domain/mod-frame";
 import type { LoadedMod } from "#/domain/mod-registry";
+import { useFrameTheme } from "./frame-theme";
 import { modRuntime } from "./mod-host";
 
 /**
@@ -41,11 +43,13 @@ export function SurfaceFrame(props: {
 	const { mod, entry, block, autoHeight, isolated } = props;
 	const handlers = useRef(props);
 	handlers.current = props;
+	const contentWindow = useCallback(() => ref.current?.contentWindow, []);
+	const theme = useFrameTheme(contentWindow, loaded);
 	const blockJson = block ? JSON.stringify(block) : "";
 	// biome-ignore lint/correctness/useExhaustiveDependencies: blockJson stands for the block.
 	const document = useMemo(
-		() => modPageDocument(mod.files[entry] ?? "", mod.files, block),
-		[mod, entry, blockJson],
+		() => modPageDocument(mod.files[entry] ?? "", mod.files, theme, block),
+		[mod, entry, theme, blockJson],
 	);
 	const min = autoHeight?.min ?? 0;
 	const max = autoHeight?.max ?? 0;

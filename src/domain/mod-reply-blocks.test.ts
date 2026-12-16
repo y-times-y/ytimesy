@@ -153,17 +153,13 @@ describe("the agent's line about renderers", () => {
 
 describe("a reply block's frame", () => {
 	it("is given the block before the mod's code, and its text cannot end the script", () => {
-		const html = modPageDocument(
-			"<p>x</p>",
-			{},
-			{
-				via: "fence",
-				name: "chart",
-				text: "</script><script>alert(1)</script>",
-				attributes: {},
-				key: "m1:0",
-			},
-		);
+		const html = modPageDocument("<p>x</p>", {}, undefined, {
+			via: "fence",
+			name: "chart",
+			text: "</script><script>alert(1)</script>",
+			attributes: {},
+			key: "m1:0",
+		});
 		const boot = html.indexOf("window.__ytimesyBlock=");
 		expect(boot).toBeGreaterThan(html.indexOf("Content-Security-Policy"));
 		expect(boot).toBeLessThan(html.indexOf("window.ytimesy = "));

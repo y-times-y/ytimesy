@@ -15,8 +15,13 @@ import {
 	storedCodeModeResult,
 } from "./code-mode";
 import { SessionItemId } from "./ids";
+import {
+	REQUEST_COMPUTER_USE_TOOL,
+	requestedComputerUse,
+} from "./local-computer";
 import { CALL_MCP_TOOL_TOOL, calledMcpTool } from "./mcp-tool-call";
 import {
+	pushApprovalNotShownMessage,
 	REQUEST_PUSH_APPROVAL_TOOL,
 	requestedPushApproval,
 } from "./push-approval";
@@ -42,6 +47,32 @@ export function recordedContextUsage(items: readonly SessionItem[]) {
 }
 
 export function applyApiProgress(
+	items: readonly SessionItem[],
+	turnId: string,
+	event: ApiAgentEvent,
+): SessionItem[] {
+	const next = applyProgress(items, turnId, event);
+	if (
+		event.type !== "tool-result" ||
+		event.name !== REQUEST_PUSH_APPROVAL_TOOL ||
+		requestedPushApproval(event.output, event.failed)
+	)
+		return next;
+	// No card was shown (nothing refused to ask about, a failed call): the chat
+	// says so plainly beside the tool call, never a silent failure.
+	const noticeId = SessionItemId(`${turnId}:${event.id}:not-shown`);
+	if (next.some((item) => item.id === noticeId)) return next;
+	return [
+		...next,
+		{
+			kind: "notice",
+			id: noticeId,
+			message: pushApprovalNotShownMessage(event.output),
+		},
+	];
+}
+
+function applyProgress(
 	items: readonly SessionItem[],
 	turnId: string,
 	event: ApiAgentEvent,
@@ -136,6 +167,20 @@ export function applyApiProgress(
 	} else if (
 		event.type === "tool-call" &&
 		event.name === REQUEST_PUSH_APPROVAL_TOOL
+	)
+		return [...items];
+	else if (
+		event.type === "tool-result" &&
+		event.name === REQUEST_COMPUTER_USE_TOOL &&
+		requestedComputerUse(event.output, event.failed)
+	) {
+		// Only a card the tool showed waits for the person; a refused call stays a tool call.
+		const request = requestedComputerUse(event.output, event.failed);
+		if (!request) return [...items];
+		next = { kind: "computerUseRequest", id, ...request };
+	} else if (
+		event.type === "tool-call" &&
+		event.name === REQUEST_COMPUTER_USE_TOOL
 	)
 		return [...items];
 	else if (

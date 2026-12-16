@@ -1144,6 +1144,7 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"request_push_approval",
 				"web_fetch",
 				"canvas",
+				"open_customize",
 				"save_project_environment",
 				"save_project_secret",
 				"describe_secret",
@@ -1153,6 +1154,10 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"read_thread",
 				"message_thread",
 			].sort(),
+		);
+		// A cloud chat's agent knows ytimesy itself changes only through Customize.
+		expect(bodies[0]).toContain(
+			"Customize in the desktop app (Settings, Mods)",
 		);
 	}, 60_000);
 

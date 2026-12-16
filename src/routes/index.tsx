@@ -8,6 +8,7 @@ import {
 	useState,
 } from "react";
 import setiFont from "../assets/fonts/seti.woff?url";
+import { asWorkspacePage, type WorkspacePage } from "../domain/chat-address";
 import { WORKSPACE_PANES_END } from "../features/app/first-paint";
 import {
 	DesktopWelcome,
@@ -31,8 +32,11 @@ import {
 import { TrainingConsentPrompt } from "../features/workspace/training-consent-prompt";
 import { WorkspaceHome } from "../features/workspace/workspace-home";
 
-/** A chat link: `/?chat=<id>`, or `/?project=<id>&chat=<id>` (GitHub wake-ups). */
-type ChatLink = { chat?: string; project?: string };
+/**
+ * A chat link: `/?chat=<id>`, or `/?project=<id>&chat=<id>` (GitHub wake-ups);
+ * `/?page=issues` (shown as `/issues`) opens a full page of the sidebar.
+ */
+type ChatLink = { chat?: string; project?: string; page?: WorkspacePage };
 
 export const Route = createFileRoute("/")({
 	// Other parameters (addProject, mcpSignIn, ...) stay as they are.
@@ -41,6 +45,7 @@ export const Route = createFileRoute("/")({
 			...search,
 			chat: typeof search.chat === "string" ? search.chat : undefined,
 			project: typeof search.project === "string" ? search.project : undefined,
+			page: asWorkspacePage(search.page) ?? undefined,
 		}) as ChatLink,
 	// The page reads its data once. The app rewrites the address bar itself
 	// (a handled link, a sign-in return), and the router takes each rewrite
@@ -127,8 +132,10 @@ function HomePage() {
 		savedPullRequests,
 		savedDefaultBranches,
 	} = Route.useLoaderData();
+	const { page } = Route.useSearch();
 	const home = (openChat?: OpenChatView) => (
 		<WorkspaceHome
+			initialPage={page}
 			initialSession={session}
 			initialProjects={projects}
 			initialChats={chats}

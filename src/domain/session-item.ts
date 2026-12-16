@@ -132,6 +132,17 @@ export type PushApprovalItem = {
 	readonly id: SessionItemId;
 } & PushApprovalRequest;
 
+/**
+ * The agent needed the desktop while ytimesy computer use was off and asked
+ * for it with request_computer_use: a Turn on computer use button. The card
+ * learns whether the switch is on from the app, not from the transcript.
+ */
+export type ComputerUseRequestItem = {
+	readonly kind: "computerUseRequest";
+	readonly id: SessionItemId;
+	readonly reason: string;
+};
+
 /** Questions the agent asked with ask_user; the turn ended to wait for the user's choice. */
 export type UserQuestionItem = {
 	readonly kind: "userQuestion";
@@ -355,6 +366,7 @@ export type SessionItem =
 	| PlanProposalItem
 	| SecretRequestItem
 	| PushApprovalItem
+	| ComputerUseRequestItem
 	| UserQuestionItem
 	| CanvasItem
 	| MemorySaveItem

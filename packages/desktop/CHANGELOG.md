@@ -7,6 +7,21 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0-beta.7] - 2026-12-15
+
+### Added
+- Computer use has a "Turn on computer use" card in the chat when the agent needs your desktop and it is off, and an "Always allow this app" choice in the approval dialog. Allowed apps are listed under Settings, Computer use, each with Remove. Terminals and other sensitive apps still ask every time.
+- A push to your main branch from a chat on this computer shows an approval card: Approve, Deny, or Approve and always allow for this project.
+
+### Fixed
+- Helpers no longer crash when a chat starts one, and a run no longer ends with "The run could not save its latest progress".
+- A helper's report shows as its finish card, never as a message from you, and a helper's worktree installs its own packages.
+- The Super agent on this computer lists the models this computer runs, starts and retries threads on them, and tells you when a thread's turn ends.
+- The browser opens only when a task needs a web page, and never takes over the side panel you have open.
+- Links open in your default browser. If one cannot be opened you see a message with Copy and Open. In the terminal, a plain click on a link opens it, npm's "Press ENTER to open in the browser" works, and the terminal keeps its last line in view.
+- A chat on this computer is no longer told it cannot use `gh`: your own GitHub login works there, as in any terminal.
+- A closing browser page no longer ends in an "Object has been destroyed" error dialog.
+
 ## [0.2.0-beta.6] - 2026-12-12
 
 ### Fixed

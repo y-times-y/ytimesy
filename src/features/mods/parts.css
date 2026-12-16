@@ -1,0 +1,35 @@
+/*
+ * Parts a mod draws (mod-parts.tsx). The wrappers take no room of their own,
+ * so the built-in part lays out exactly as it does without a mod.
+ */
+.mod-part,
+.mod-part-builtin {
+	display: contents;
+}
+.mod-part-builtin[hidden],
+.mod-part-page[hidden] {
+	display: none;
+}
+.mod-part-page {
+	display: block;
+	min-width: 0;
+}
+.mod-part[data-fit="fill"] > .mod-part-page {
+	flex: 1;
+	min-height: 0;
+	height: 100%;
+}
+.mod-part-frame {
+	display: block;
+	width: 100%;
+	border: 0;
+	background: transparent;
+	color-scheme: dark;
+}
+.mod-part[data-fit="fill"] .mod-part-frame {
+	height: 100%;
+	min-height: 240px;
+}
+.mod-part[data-mod-part-mode="decorate"] > .mod-part-page {
+	margin-bottom: 6px;
+}
