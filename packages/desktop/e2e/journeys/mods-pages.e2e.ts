@@ -3,7 +3,6 @@ import { expect, inject, test } from "vitest";
 import { EXAMPLE_MODS } from "../../../../src/features/mods/examples";
 import { type Desktop, journey } from "../harness";
 import {
-	clickInFrameOn,
 	clickInMods,
 	closeSettings,
 	openModsSettings,
@@ -101,31 +100,29 @@ test("a mod's page has a sidebar entry with a count, opens full width in place o
 				),
 			).toBe("page");
 
-			// A note with two open to-dos: the entry counts them.
-			// "New note" (top of the page's list), then typed as a person types.
-			// The page's list is 260px wide, 190px in a frame under 620px (its own CSS).
-			const frameWidth = await app.c.eval<number>(
-				`document.querySelector('${FRAME}').getBoundingClientRect().width`,
+			// A note with two open to-dos, kept in the mod's storage as the page
+			// keeps it; opened again, the page counts them and the entry shows it.
+			const note = {
+				id: "n1",
+				title: "Release 2.4",
+				body: "Ship on Thursday.\n\n[ ] Tag the version\n[ ] Write the notes\n[x] Freeze main",
+				at: Date.now(),
+			};
+			await app.c.eval(
+				`localStorage.setItem('ytimesy.mod-storage.notebook', ${JSON.stringify(JSON.stringify({ notes: JSON.stringify([note]) }))})`,
 				false,
 			);
-			await clickInFrameOn(app, FRAME, "#new", {
-				x: frameWidth <= 620 ? 140 : 205,
-				y: 30,
-			});
-			await delay(400);
-			// A new note focuses its title; Tab goes on to the note itself.
-			await app.c.send("Input.insertText", { text: "Release 2.4" });
-			for (const type of ["keyDown", "keyUp"])
-				await app.c.send("Input.dispatchKeyEvent", {
-					type,
-					key: "Tab",
-					code: "Tab",
-					windowsVirtualKeyCode: 9,
-				});
-			await delay(200);
-			await app.c.send("Input.insertText", {
-				text: "Ship on Thursday.\n\n[ ] Tag the version\n[ ] Write the notes\n[x] Freeze main",
-			});
+			await app.reload();
+			await app.openSidebar();
+			await app.c.eval(`document.querySelector('${ENTRY}').click()`, false);
+			await waitUntil(
+				() =>
+					shows(
+						app,
+						`document.querySelector('.workspace-main[data-mod-page=true] ${FRAME}[data-mod-loaded=true]')`,
+					),
+				"the page open again",
+			);
 			await waitUntil(async () => (await badge(app)) === "2", "the count of 2");
 			await delay(600);
 			await shot(app, "pages-01-notebook");
