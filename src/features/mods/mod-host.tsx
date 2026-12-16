@@ -53,7 +53,7 @@ import {
 	safeModeOf,
 	useCustomizations,
 } from "./customizations-store";
-import { useFrameTheme } from "./frame-theme";
+import { onThemeChanged, readFrameTheme, useFrameTheme } from "./frame-theme";
 import {
 	modPage,
 	modQuestions,
@@ -254,25 +254,16 @@ function ModIconShape(props: { icon?: ModIcon; size: number }) {
 
 const MAX_THEME_TOKENS = 40;
 /**
- * The theme as it stands on the page (built-in values, then whatever user
- * styles and themes set), as the `--app-*` tokens a mod's frame uses.
+ * The theme for every mod frame: the person's theme as frame-theme.ts reads
+ * it (resolved colours and the light or dark scheme), plus a style's own
+ * extra tokens (`--app-glow`), whose names come from the user styles' sheet
+ * and whose values come from the page. Nothing while customization is off.
  */
-function pageThemeTokens(): Record<string, string> {
-	const root = document.documentElement;
-	const css = getComputedStyle(root);
-	const read = (name: string) => css.getPropertyValue(name).trim();
-	const tokens: Record<string, string> = {
-		"--app-bg": read("--app-bg") || css.backgroundColor,
-		"--app-text": read("--app-text") || css.color,
-		"--app-text-muted": read("--text-muted"),
-		"--app-accent": read("--accent-blue"),
-		"--app-surface": read("--surface"),
-		"--app-border": read("--border"),
-		"--app-font": read("--app-font") || css.fontFamily,
-		"--app-font-mono": read("--font-mono"),
-	};
-	// A style's own extra tokens (`--app-glow`) reach the frames as well:
-	// their names come from the user styles' sheet, their values from the page.
+function pageTheme() {
+	const theme = readFrameTheme();
+	if (!theme) return null;
+	const css = getComputedStyle(document.documentElement);
+	const tokens: Record<string, string> = {};
 	const sheet = (
 		window as unknown as Record<string, CSSStyleSheet | undefined>
 	)[USER_STYLES_GLOBAL];
@@ -284,11 +275,10 @@ function pageThemeTokens(): Record<string, string> {
 	}
 	for (const [name] of text.matchAll(/--app-[a-z-]+/g)) {
 		if (Object.keys(tokens).length >= MAX_THEME_TOKENS) break;
-		if (!(name in tokens)) tokens[name] = read(name);
+		const value = css.getPropertyValue(name).trim();
+		if (value) tokens[name] = value;
 	}
-	for (const name of Object.keys(tokens))
-		if (!tokens[name]) delete tokens[name];
-	return tokens;
+	return { scheme: theme.scheme, tokens: { ...tokens, ...theme.tokens } };
 }
 
 function sourcesOf(current: CustomizationsView) {
@@ -465,15 +455,18 @@ export function ModHost() {
 		let frame = 0;
 		const send = () => {
 			cancelAnimationFrame(frame);
-			frame = requestAnimationFrame(() =>
-				modRuntime.setTheme(pageThemeTokens()),
-			);
+			frame = requestAnimationFrame(() => {
+				const theme = pageTheme();
+				if (theme) modRuntime.setTheme(theme.tokens, theme.scheme);
+			});
 		};
 		send();
 		const stop = customizationsStore.subscribe(send);
+		const stopTheme = onThemeChanged(send);
 		return () => {
 			cancelAnimationFrame(frame);
 			stop();
+			stopTheme();
 		};
 	}, []);
 	useEffect(() => {

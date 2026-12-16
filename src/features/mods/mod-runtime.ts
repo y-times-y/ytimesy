@@ -129,10 +129,10 @@ export function createModRuntime(
 	 * reload, so it never says "ready" again and must not time out.
 	 */
 	const readyAt = new WeakMap<Target, number>();
-	let theme: ModThemeTokens | null = null;
+	let theme: { scheme: "light" | "dark"; tokens: ModThemeTokens } | null = null;
 	const sendTheme = (target: Target) => {
 		if (theme)
-			target.postMessage({ ytimesyMod: 1, type: "theme", tokens: theme }, "*");
+			target.postMessage({ ytimesyMod: 1, type: "theme", ...theme }, "*");
 	};
 
 	const reply = (
@@ -275,8 +275,8 @@ export function createModRuntime(
 				}
 		},
 		/** The app's look changed (or is first known): every frame restyles to match. */
-		setTheme(tokens: ModThemeTokens) {
-			theme = cleanTokens(tokens);
+		setTheme(tokens: ModThemeTokens, scheme: "light" | "dark" = "dark") {
+			theme = { scheme, tokens: cleanTokens(tokens) };
 			for (const target of frames.keys()) sendTheme(target);
 		},
 		/**

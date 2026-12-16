@@ -260,7 +260,12 @@ describe("the mod runtime", () => {
 		const { runtime, frame } = setup();
 		runtime.setTheme({ "--app-accent": "#ff00aa", "not-a-token": "x" });
 		expect(frame.postMessage).toHaveBeenLastCalledWith(
-			{ ytimesyMod: 1, type: "theme", tokens: { "--app-accent": "#ff00aa" } },
+			{
+				ytimesyMod: 1,
+				type: "theme",
+				scheme: "dark",
+				tokens: { "--app-accent": "#ff00aa" },
+			},
 			"*",
 		);
 		const late = { postMessage: vi.fn() };
@@ -271,7 +276,12 @@ describe("the mod runtime", () => {
 		});
 		await runtime.handleMessage(late, { ytimesyMod: 1, type: "ready" });
 		expect(late.postMessage).toHaveBeenCalledWith(
-			{ ytimesyMod: 1, type: "theme", tokens: { "--app-accent": "#ff00aa" } },
+			{
+				ytimesyMod: 1,
+				type: "theme",
+				scheme: "dark",
+				tokens: { "--app-accent": "#ff00aa" },
+			},
 			"*",
 		);
 	});
