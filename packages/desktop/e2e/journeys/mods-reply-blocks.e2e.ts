@@ -243,19 +243,40 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 					)),
 				"the chart's frame to unmount far from the screen",
 			);
-			for (let step = 0; step < 40; step++) {
-				const there = await app.c.eval<boolean>(
-					`(() => { const b = document.querySelector('[data-mod-block="charts:chart"]'); if (b) { b.scrollIntoView({ block: 'center' }); return true; } const m = document.querySelector('[data-role=assistant]'); m?.scrollIntoView({ block: 'end' }); return false; })()`,
+			// Back up with the wheel, as a person scrolls: a jump by script is
+			// undone by the list following its end before it sees the move.
+			const wheelAt = await app.c.eval<{ x: number; y: number }>(
+				`(() => { const r = document.querySelector('[data-role=assistant]').closest('ol, ul, [role=log], main')?.getBoundingClientRect() ?? { x: 0, y: 0, width: innerWidth, height: innerHeight }; return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+				false,
+			);
+			for (let step = 0; step < 60; step++) {
+				const top = await app.c.eval<number | null>(
+					`(() => { const b = document.querySelector('[data-mod-block="charts:chart"]'); return b ? b.getBoundingClientRect().top : null; })()`,
 					false,
 				);
-				if (there) break;
-				await delay(250);
+				if (top !== null && top > 0 && top < 400) break;
+				await app.c.send("Input.dispatchMouseEvent", {
+					type: "mouseWheel",
+					...wheelAt,
+					deltaX: 0,
+					deltaY: top !== null && top > 0 ? 300 : -1200,
+				});
+				await delay(150);
 			}
 			await blockReady(app, "charts:chart", "the chart back near the screen");
 
 			// The web: a cloud chat whose reply has the same blocks draws them too
 			// (the mods follow the person through the account).
 			const cloudChat = randomUUID();
+			const seeded = [
+				{ kind: "userMessage", id: randomUUID(), text: ASK },
+				{
+					kind: "agentMessage",
+					id: `agent-${cloudChat}`,
+					text: REPLY,
+					phase: "final_answer",
+				},
+			];
 			const db = new pg.Client({ connectionString: context.databaseUrl });
 			await db.connect();
 			try {
@@ -263,23 +284,17 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 					`insert into agent_session
 					 select (jsonb_populate_record(null::agent_session, to_jsonb(s) || jsonb_build_object(
 						'id', $1::text, 'title', $2::text, 'items', $3::jsonb,
+						'items_base', null, 'items_len', null,
 						'updated_at', now(), 'created_at', now(),
 						'thread_number', (select coalesce(max(thread_number), 0) + 1 from agent_session where project_id = s.project_id)
 					 ))).*
 					 from agent_session s where s.title = 'Thread 1' limit 1`,
-					[
-						cloudChat,
-						"Builds this week",
-						JSON.stringify([
-							{ kind: "userMessage", id: randomUUID(), text: ASK },
-							{
-								kind: "agentMessage",
-								id: `agent-${cloudChat}`,
-								text: REPLY,
-								phase: "final_answer",
-							},
-						]),
-					],
+					[cloudChat, "Builds this week", JSON.stringify(seeded)],
+				);
+				// Set as the stack seeds a chat: the update's trigger writes the item rows the server reads.
+				await db.query(
+					"update agent_session set items = $2::jsonb, updated_at = now() where id = $1",
+					[cloudChat, JSON.stringify(seeded)],
 				);
 			} finally {
 				await db.end();
