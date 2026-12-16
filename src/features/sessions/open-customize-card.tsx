@@ -11,6 +11,8 @@ export const OPEN_CUSTOMIZE_EVENT = "ytimesy:open-customize";
 export type OpenCustomizeDetail = {
 	readonly request: string;
 	handled: boolean;
+	/** Send the request as the new chat opens. Otherwise it waits in the composer. */
+	readonly send?: boolean;
 };
 
 /** How long a click on the link waits for the desktop app to take the page's focus. */
@@ -55,9 +57,9 @@ export function openCustomizeClick(input: {
 
 /**
  * open_customize's card: the request and one button. In the desktop app it
- * starts the Customize chat with the request in its box; on the web it opens
- * the app there through a ytimesy:// link, and offers the download when no
- * app answers.
+ * starts the Customize chat with the request in the composer; on the web it
+ * opens the app there through a ytimesy:// link, and offers the download when
+ * no app answers.
  */
 export function OpenCustomizeCard({ request }: { request: string }) {
 	const [noApp, setNoApp] = useState(false);

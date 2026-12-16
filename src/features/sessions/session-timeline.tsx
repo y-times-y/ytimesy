@@ -36,7 +36,11 @@ import {
 	visibleErrorDetail,
 	visibleErrorMessage,
 } from "#/domain/api-turn-failure";
-import { appChangeOf } from "#/domain/app-customize";
+import {
+	type AppChange,
+	appChangeDecisions,
+	appChangeOf,
+} from "#/domain/app-customize";
 import {
 	type BackgroundCommandRecord,
 	backgroundCommandStateText,
@@ -303,6 +307,10 @@ export function SessionTimeline({
 	previous.current = derived;
 	const { queued, items, presented, visible, rows, rowKeys, fileChanges } =
 		derived;
+	const appDecisions = useMemo(
+		() => appChangeDecisions(presented, turnStatus === "running"),
+		[presented, turnStatus],
+	);
 	const openFile = useStableCallback(onOpenFile);
 	const openCanvas = useStableCallback(onOpenCanvas);
 	const removeQueued = useStableCallback(onRemoveQueued);
@@ -622,32 +630,36 @@ export function SessionTimeline({
 			openCanvas={openCanvas}
 		>
 			<SenderContext.Provider value={senderName ?? null}>
-				<AgentMentionContext.Provider value={mentions}>
-					<VirtualTranscript
-						entries={entries}
-						first={
-							olderItems
-								? {
-										kind: "older",
-										height: OLDER_ROW_HEIGHT,
-										content: olderItems.loading ? (
-											<LoaderCircle size={14} aria-label="Loading" />
-										) : null,
-									}
-								: undefined
-						}
-						followEnd={autoScroll}
-						followKey={
-							trailing
-								? "environment-setup"
-								: (queued.at(-1)?.id ?? sentMessageId(presented))
-						}
-						onNearStart={
-							olderItems && !olderItems.loading ? olderItems.onLoad : undefined
-						}
-						onAtEnd={onReaderAtEnd}
-					/>
-				</AgentMentionContext.Provider>
+				<AppChangeDecisions.Provider value={appDecisions}>
+					<AgentMentionContext.Provider value={mentions}>
+						<VirtualTranscript
+							entries={entries}
+							first={
+								olderItems
+									? {
+											kind: "older",
+											height: OLDER_ROW_HEIGHT,
+											content: olderItems.loading ? (
+												<LoaderCircle size={14} aria-label="Loading" />
+											) : null,
+										}
+									: undefined
+							}
+							followEnd={autoScroll}
+							followKey={
+								trailing
+									? "environment-setup"
+									: (queued.at(-1)?.id ?? sentMessageId(presented))
+							}
+							onNearStart={
+								olderItems && !olderItems.loading
+									? olderItems.onLoad
+									: undefined
+							}
+							onAtEnd={onReaderAtEnd}
+						/>
+					</AgentMentionContext.Provider>
+				</AppChangeDecisions.Provider>
 			</SenderContext.Provider>
 		</TimelineProviders>
 	);
@@ -888,6 +900,9 @@ export type HelperLines = {
 
 /** A helper's view names who sent each message in its transcript. */
 const SenderContext = createContext<string | null>(null);
+const AppChangeDecisions = createContext<
+	ReadonlyMap<string, readonly AppChange[]>
+>(new Map());
 
 /**
  * The agents a view's messages can name as chips: the chat's agents but the
@@ -1283,6 +1298,7 @@ function SessionItemView({
 	onOpenFile?: OpenFile;
 }) {
 	const sender = useContext(SenderContext);
+	const appDecisions = useContext(AppChangeDecisions);
 	const live = activityTitleIsLive(item, turnRunning, thoughtInProgress);
 	const titleClass = live
 		? "session-activity-title session-shimmer"
@@ -1617,7 +1633,13 @@ function SessionItemView({
 			const customize = customizeRequestOf(item);
 			if (customize) return <OpenCustomizeCard request={customize} />;
 			const appChange = appChangeOf(item);
-			if (appChange) return <AppChangeCard change={appChange} />;
+			if (appChange)
+				return (
+					<AppChangeCard
+						change={appChange}
+						decision={appDecisions.get(item.id)}
+					/>
+				);
 			const check = checkSummary(item);
 			if (check) return <CheckVerdictCard summary={check} nested={nested} />;
 			const agent = agentCall(item);

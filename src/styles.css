@@ -776,6 +776,7 @@ button:enabled:active {
 	min-width: 0;
 }
 .sidebar-section-add,
+.sidebar-group-add,
 .sidebar-search-toggle,
 .sidebar-view-trigger {
 	display: grid;
@@ -6703,6 +6704,48 @@ body:has([data-new-version]) .usage-warning-banner {
 }
 .sidebar-thread-group[data-group-name="needs-you"] .sidebar-thread-group-title {
 	color: var(--list-text-strong);
+}
+.sidebar-group-head {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 28px;
+	color: var(--list-text-strong);
+	font-size: 13px;
+}
+.sidebar-group-head[data-drop="true"],
+.sidebar-chat-row[data-drop="true"] {
+	background: #ffffff0f;
+}
+.sidebar-group-name {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.sidebar-group-remove {
+	display: grid;
+	place-items: center;
+	width: 18px;
+	height: 18px;
+	margin-left: auto;
+	padding: 0;
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--list-text-muted);
+	opacity: 0;
+}
+.sidebar-group-head:hover .sidebar-group-remove,
+.sidebar-group-remove:focus-visible {
+	opacity: 1;
 }
 
 /* The project's setup as one calm card (setup-card.tsx): neutral while it

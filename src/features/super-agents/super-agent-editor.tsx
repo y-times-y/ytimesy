@@ -108,46 +108,46 @@ function Fields(props: {
 	);
 }
 
-/** "+" in the Super agent section: a new agent for the project, with a name and a role. */
+/** "+" in the Super agent section: the project is chosen here, then a name and a role. */
 export function AddSuperAgentButton(props: {
-	readonly projectId: string;
-	readonly projectName: string;
+	readonly projects: readonly { readonly id: string; readonly name: string }[];
 }) {
 	const [open, setOpen] = useState(false);
+	if (!props.projects.length) return null;
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
 			<PopoverTrigger asChild>
 				<button
 					type="button"
 					className="super-agent-add"
-					aria-label={`Add a Super agent to ${props.projectName}`}
-					title={`Add a Super agent to ${props.projectName}`}
-					data-project-id={props.projectId}
+					aria-label="Add a Super agent"
+					title="Add a Super agent"
 				>
 					<Plus {...ICON} aria-hidden="true" />
 				</button>
 			</PopoverTrigger>
 			<PopoverContent align="end" className="super-agent-popover">
 				{/* Mounted only while open: the first paint needs no query client. */}
-				<AddForm projectId={props.projectId} onDone={() => setOpen(false)} />
+				<AddForm projects={props.projects} onDone={() => setOpen(false)} />
 			</PopoverContent>
 		</Popover>
 	);
 }
 
 function AddForm(props: {
-	readonly projectId: string;
+	readonly projects: readonly { readonly id: string; readonly name: string }[];
 	readonly onDone: () => void;
 }) {
+	const [projectId, setProjectId] = useState("");
 	const [name, setName] = useState("");
 	const [role, setRole] = useState("");
-	const change = useSuperAgentChange(props.projectId);
+	const change = useSuperAgentChange(projectId);
 	async function submit(event: FormEvent) {
 		event.preventDefault();
-		if (!name.trim()) return;
+		if (!projectId || !name.trim()) return;
 		const done = await change.run({
 			action: "add",
-			projectId: props.projectId,
+			projectId,
 			name: name.trim(),
 			...(role.trim() ? { role: role.trim() } : {}),
 		});
@@ -156,6 +156,23 @@ function AddForm(props: {
 	return (
 		<form className="super-agent-form" onSubmit={submit}>
 			<p className="super-agent-form-title">New Super agent</p>
+			<label className="super-agent-field">
+				<span>Project</span>
+				<select
+					name="super-agent-project"
+					aria-label="Project"
+					required
+					value={projectId}
+					onChange={(event) => setProjectId(event.target.value)}
+				>
+					<option value="">Choose a project</option>
+					{props.projects.map((project) => (
+						<option key={project.id} value={project.id}>
+							{project.name}
+						</option>
+					))}
+				</select>
+			</label>
 			<Fields
 				name={name}
 				role={role}
@@ -166,7 +183,7 @@ function AddForm(props: {
 			<button
 				type="submit"
 				className="super-agent-save"
-				disabled={change.busy || !name.trim()}
+				disabled={change.busy || !projectId || !name.trim()}
 			>
 				Add
 			</button>

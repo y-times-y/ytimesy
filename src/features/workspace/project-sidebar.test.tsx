@@ -744,7 +744,7 @@ describe("Y projects: the Y² and Threads sections", () => {
 				'<span class="sidebar-chat-title" data-control="thread-title">Alpha</span>',
 			);
 			// The section offers another one for the project.
-			expect(y2).toContain('aria-label="Add a Super agent to Alpha"');
+			expect(y2).toContain('aria-label="Add a Super agent"');
 		});
 
 		it("lists the Y threads flat: title, then a grey line with project, model, machine and PR", () => {

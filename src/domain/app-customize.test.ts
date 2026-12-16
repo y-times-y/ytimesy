@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	APP_CUSTOMIZE_TOOL,
+	appChangeDecisions,
 	appChangeOf,
+	appChangeRestores,
 	appCustomizeInstructions,
 	appCustomizeProblems,
 	appCustomizeTarget,
@@ -179,5 +181,52 @@ describe("the chat's card for a change to the app", () => {
 				tool: "write",
 			}),
 		).toBe(null);
+	});
+});
+
+describe("Keep and Undo wait until the stretch is finished", () => {
+	const write = (id: string, path: string, before: string) =>
+		({
+			kind: "dynamicToolCall",
+			id: SessionItemId(id),
+			tool: APP_CUSTOMIZE_TOOL,
+			input: JSON.stringify({ action: "write", path, content: "x" }),
+			output: JSON.stringify({ changed: true, path, before }),
+			status: "completed",
+		}) as const;
+
+	it("offers one decision on the last change, and none while the turn is still running", () => {
+		const items = [
+			{
+				kind: "userMessage" as const,
+				id: SessionItemId("u"),
+				text: "change it",
+			},
+			write("w1", "styles/a.css", "h1"),
+			write("w2", "mods/x/mod.json", "h1"),
+		];
+		expect(appChangeDecisions(items, true).size).toBe(0);
+		const done = appChangeDecisions(items, false);
+		expect([...done.keys()]).toEqual(["w2"]);
+		expect(appChangeRestores(done.get("w2") ?? [])).toEqual([
+			{ path: "styles/a.css", before: "h1" },
+			{ path: "mods/x/mod.json", before: "h1" },
+		]);
+	});
+
+	it("a later message gets its own decision, and a path keeps the version from before the stretch", () => {
+		const done = appChangeDecisions(
+			[
+				write("w1", "styles/a.css", "h1"),
+				write("w2", "styles/a.css", "h2"),
+				{ kind: "userMessage", id: SessionItemId("u"), text: "again" },
+				write("w3", "styles/b.css", "h3"),
+			],
+			false,
+		);
+		expect([...done.keys()]).toEqual(["w2", "w3"]);
+		expect(appChangeRestores(done.get("w2") ?? [])).toEqual([
+			{ path: "styles/a.css", before: "h1" },
+		]);
 	});
 });

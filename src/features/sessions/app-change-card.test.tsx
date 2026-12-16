@@ -37,23 +37,45 @@ const items: SessionItem[] = [
 		status: "completed",
 	},
 	{
+		kind: "dynamicToolCall",
+		id: SessionItemId("w2"),
+		tool: "app_customize",
+		input: JSON.stringify({
+			action: "write",
+			path: "mods/theme/mod.json",
+			content: "{}",
+		}),
+		output: JSON.stringify({
+			changed: true,
+			action: "write",
+			path: "mods/theme/mod.json",
+			before: "abc1234",
+			safeMode: false,
+		}),
+		status: "completed",
+	},
+	{
 		kind: "agentMessage",
 		id: SessionItemId("a1"),
 		text: "The background is Mario-style now.",
 	},
 ];
 
-it("shows a chat's change to the app as one line with Undo and Keep, in view after the turn's work folds away", () => {
-	for (const turnStatus of ["running", "completed"] as const) {
-		const html = renderToStaticMarkup(
-			<SessionTimeline items={items} turnStatus={turnStatus} />,
-		);
-		expect(html).toContain('data-kind="app-change"');
-		expect(html).toContain("Changed the app: styles/mario.css");
-		// The buttons are in the markup from the first paint; CSS shows them in the desktop app only.
-		expect(html).toContain('data-app-change="undo"');
-		expect(html).toContain('data-app-change="keep"');
-		// Reading the guide is ordinary work, not a card.
-		expect(html.match(/data-kind="app-change"/g)?.length).toBe(1);
-	}
+it("shows each change as a line, and Keep and Undo once the turn has finished", () => {
+	const running = renderToStaticMarkup(
+		<SessionTimeline items={items} turnStatus="running" />,
+	);
+	expect(running).toContain("Changed the app: styles/mario.css");
+	expect(running).not.toContain('data-app-change="undo"');
+	expect(running).not.toContain('data-app-change="keep"');
+
+	const done = renderToStaticMarkup(
+		<SessionTimeline items={items} turnStatus="completed" />,
+	);
+	expect(done).toContain('data-kind="app-change"');
+	expect(done).toContain("Changed the app: styles/mario.css");
+	expect(done.match(/data-app-change="undo"/g)).toHaveLength(1);
+	expect(done.match(/data-app-change="keep"/g)).toHaveLength(1);
+	// Reading the guide is ordinary work, not a card.
+	expect(done.match(/data-kind="app-change"/g)?.length).toBe(2);
 });

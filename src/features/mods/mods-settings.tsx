@@ -41,69 +41,6 @@ function when(at: number) {
 	return new Date(at).toLocaleDateString();
 }
 
-/** A request for the Customize box: a chat's Open Customize link (`?settings=mods&customize=…`). */
-export type CustomizePrefill = { readonly text: string; readonly at: number };
-
-/**
- * The prompt that opens the Customize chat (the desktop app: a local chat in
- * the mods folder). A prefilled request waits for the person to press
- * Customize.
- */
-export function CustomizeBox(props: {
-	readonly onCustomize: (text: string) => Promise<void>;
-	readonly prefill?: CustomizePrefill;
-}) {
-	const [text, setText] = useState(props.prefill?.text ?? "");
-	const [busy, setBusy] = useState(false);
-	const prefill = props.prefill;
-	useEffect(() => {
-		if (prefill) setText(prefill.text);
-	}, [prefill]);
-	const start = async () => {
-		const asked = text.trim();
-		if (!asked || busy) return;
-		setBusy(true);
-		try {
-			await props.onCustomize(asked);
-			setText("");
-		} catch (error) {
-			toast.error(
-				error instanceof Error ? error.message : "Could not start the chat.",
-			);
-		} finally {
-			setBusy(false);
-		}
-	};
-	return (
-		<div className="settings-group mods-customize" data-mods="customize">
-			<textarea
-				className="mods-customize-input"
-				aria-label="Describe what you want to change"
-				placeholder="Describe what you want to change"
-				value={text}
-				rows={2}
-				onChange={(event) => setText(event.target.value)}
-				onKeyDown={(event) => {
-					if (event.key === "Enter" && !event.shiftKey) {
-						event.preventDefault();
-						void start();
-					}
-				}}
-			/>
-			<div className="mods-customize-actions">
-				<Button
-					type="button"
-					size="sm"
-					disabled={!text.trim() || busy}
-					onClick={() => void start()}
-				>
-					Customize
-				</Button>
-			</div>
-		</div>
-	);
-}
-
 function VersionList(props: {
 	readonly path: string;
 	readonly onRestored: () => void;
@@ -196,12 +133,7 @@ export function CustomizationRow(props: {
 }
 
 /** Settings, Mods: make the app your own. */
-export function ModsSettings(props: {
-	/** Opens the Customize chat; absent where it cannot run (the web, for now). */
-	readonly onCustomize?: (text: string) => Promise<void>;
-	/** A request to put in the Customize box (a chat's Open Customize). */
-	readonly customizePrefill?: CustomizePrefill;
-}) {
+export function ModsSettings() {
 	const current = useCustomizations();
 	const mods = desktopBridge()?.mods;
 	const safeMode = safeModeOf(current);
@@ -251,14 +183,7 @@ export function ModsSettings(props: {
 					</Button>
 				) : null}
 			</header>
-			{props.onCustomize ? (
-				<CustomizeBox
-					onCustomize={props.onCustomize}
-					{...(props.customizePrefill
-						? { prefill: props.customizePrefill }
-						: {})}
-				/>
-			) : (
+			{mods ? null : (
 				<p
 					className="settings-copy"
 					title="Customizations you make in the desktop app follow your account here."

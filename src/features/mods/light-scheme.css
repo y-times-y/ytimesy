@@ -693,8 +693,6 @@ html[data-app-scheme="light"] .mod-overlay-title { color: #707070; }
 html[data-app-scheme="light"] .mod-overlay-close { color: #858585; }
 html[data-app-scheme="light"] .mod-overlay-close:hover { background: rgba(0, 0, 0, 0.078); color: #141414; }
 /* src/features/mods/mods.css */
-html[data-app-scheme="light"] .mods-customize-input { color: #141414; }
-html[data-app-scheme="light"] .mods-customize-input::placeholder { color: #909090; }
 html[data-app-scheme="light"] .mods-version-label { color: #292929; }
 html[data-app-scheme="light"] .mod-status-item { color: #575757; }
 html[data-app-scheme="light"] .mod-question { border: 1px solid #d5d5d5; background: #f6f6f6; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.175); }

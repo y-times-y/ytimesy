@@ -1197,7 +1197,7 @@ export function WorkspaceHome({
 		return () => clearTimeout(timer);
 	}, []);
 	const [settingsSection, setSettingsSection] = useState<SettingsSection>();
-	/** A chat's Open Customize request for the Customize box (`?settings=mods&customize=…`). */
+	/** A deep link's Customize request (`?settings=mods&customize=…`). */
 	const [customizePrefill, setCustomizePrefill] = useState<{
 		readonly text: string;
 		readonly at: number;
@@ -3958,9 +3958,9 @@ export function WorkspaceHome({
 	// The desktop's mods service, only with the customization flag (customization-flag.tsx).
 	const customizationBridge = useCustomizationBridge();
 	/**
-	 * Settings, Mods: "Describe what you want to change". A new local chat in
-	 * the app's mods folder (worked in place, so every save shows live) that
-	 * sends the request by itself and opens, so the person watches it.
+	 * A new local chat in the app's mods folder (worked in place, so every
+	 * save shows live). Sent requests open so the person watches them. A
+	 * chat's Open Customize leaves the request in the composer.
 	 */
 	async function startCustomizeChat(
 		text: string,
@@ -3982,7 +3982,7 @@ export function WorkspaceHome({
 		setSettingsOpen(false);
 		startNewChat(project.id);
 		if (options.send === false) {
-			// A chat's Open Customize: the request waits in the box for the person.
+			// A chat's Open Customize: the request waits in the composer.
 			setComposerPrefill({ text, at: Date.now() });
 			return;
 		}
@@ -3991,15 +3991,32 @@ export function WorkspaceHome({
 	}
 	const startCustomizeChatRef = useRef(startCustomizeChat);
 	startCustomizeChatRef.current = startCustomizeChat;
+	const startedCustomize = useRef<number | null>(null);
+	// A deep link (?settings=mods&customize=…) used to fill a box on this page.
+	// It opens the Customize chat instead, with the request waiting to send.
+	useEffect(() => {
+		if (!customizePrefill || startedCustomize.current === customizePrefill.at)
+			return;
+		if (!desktopBridge()?.mods) return;
+		startedCustomize.current = customizePrefill.at;
+		startCustomizeChatRef
+			.current(customizePrefill.text, { send: false })
+			.catch((error: unknown) =>
+				toast.error(
+					error instanceof Error ? error.message : "Could not open Customize.",
+				),
+			);
+	}, [customizePrefill]);
 	// A chat's Open Customize card (open-customize-card.tsx): in the desktop
-	// app it starts the Customize chat here, with the request in the box.
+	// app it starts the Customize chat here. The request waits in the composer
+	// unless the event says to send it.
 	useEffect(() => {
 		const listener = (event: Event) => {
 			const detail = (event as CustomEvent<OpenCustomizeDetail>).detail;
 			if (!desktopBridge()?.mods) return;
 			detail.handled = true;
 			startCustomizeChatRef
-				.current(detail.request, { send: false })
+				.current(detail.request, { send: detail.send === true })
 				.catch((error: unknown) =>
 					toast.error(
 						error instanceof Error
@@ -5590,10 +5607,6 @@ export function WorkspaceHome({
 							<Suspense fallback={null}>
 								<ProjectSettings
 									onSetUpEnvironment={startProjectSetup}
-									{...(customizationBridge
-										? { onCustomize: startCustomizeChat }
-										: {})}
-									{...(customizePrefill ? { customizePrefill } : {})}
 									onSessionReady={(opened) => {
 										// The session is a chat already: it opens like any other.
 										setSettingsOpen(false);

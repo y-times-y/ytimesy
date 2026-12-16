@@ -1,5 +1,5 @@
 import { isModFilePath, parseModManifest } from "./mod-manifest";
-import type { DynamicToolCallItem } from "./session-item";
+import type { DynamicToolCallItem, SessionItem } from "./session-item";
 
 /**
  * Changing ytimesy itself from any chat: app_customize reads and writes the
@@ -157,4 +157,51 @@ export function appChangeOf(item: DynamicToolCallItem): AppChange | null {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * One Keep and Undo for a stretch of app changes, on its last line, and only
+ * once that stretch is finished. A new message from the person starts another
+ * stretch. While the latest stretch is still running, it has no decision yet.
+ */
+export function appChangeDecisions(
+	items: readonly SessionItem[],
+	turnOpen: boolean,
+): ReadonlyMap<string, readonly AppChange[]> {
+	const decisions = new Map<string, readonly AppChange[]>();
+	let batch: { id: string; change: AppChange }[] = [];
+	const close = (open: boolean) => {
+		const last = batch.at(-1);
+		if (!open && last)
+			decisions.set(
+				last.id,
+				batch.map((entry) => entry.change),
+			);
+		batch = [];
+	};
+	for (const item of items) {
+		if (item.kind === "userMessage") {
+			close(false);
+			continue;
+		}
+		if (item.kind !== "dynamicToolCall") continue;
+		const change = appChangeOf(item);
+		if (change) batch.push({ id: item.id, change });
+	}
+	close(turnOpen);
+	return decisions;
+}
+
+/** Each path back to the version from before this stretch first touched it. */
+export function appChangeRestores(
+	changes: readonly AppChange[],
+): readonly { path: string; before: string }[] {
+	const seen = new Set<string>();
+	const restores: { path: string; before: string }[] = [];
+	for (const change of changes) {
+		if (!change.before || seen.has(change.path)) continue;
+		seen.add(change.path);
+		restores.push({ path: change.path, before: change.before });
+	}
+	return restores;
 }

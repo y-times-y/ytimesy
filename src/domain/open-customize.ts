@@ -46,9 +46,9 @@ export function customizeRequestOf(item: DynamicToolCallItem): string | null {
 }
 
 /**
- * The desktop app's link to Settings, Mods with the request in the Customize
- * box (packages/desktop/src/navigation.ts maps it onto the app's own page).
- * The box is only filled: the person reads it and presses Customize.
+ * The desktop app's link (packages/desktop/src/navigation.ts maps it onto
+ * the app's own page). The app opens a Customize chat with the request
+ * waiting in the composer.
  */
 export function customizeDeepLink(request: string): string {
 	const search = new URLSearchParams({
@@ -58,7 +58,7 @@ export function customizeDeepLink(request: string): string {
 	return `ytimesy://open/?${search.toString()}`;
 }
 
-/** The Customize box's text a page address carries (`?settings=mods&customize=…`). */
+/** The Customize request a page address carries (`?settings=mods&customize=…`). */
 export function customizePrefillFromSearch(search: string): string | null {
 	const params = new URLSearchParams(search);
 	if (params.get("settings") !== "mods") return null;

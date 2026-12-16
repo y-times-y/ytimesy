@@ -192,25 +192,14 @@ export async function closeSettings(app: Desktop) {
 	await delay(400);
 }
 
-/** Types the request in "Describe what you want to change" and presses Customize. */
+/** Starts a Customize chat with the request sent. Settings has no prompt box. */
 export async function askCustomize(app: Desktop, text: string) {
 	app.model.sent.add(text);
-	const box = `document.querySelector('[data-mods=customize] textarea')`;
-	await waitUntil(
-		() => app.c.eval<boolean>(`Boolean(${box})`, false),
-		"the Customize box",
-	);
-	await app.c.eval(`${box}.focus()`, false);
-	await app.c.send("Input.insertText", { text });
-	await waitUntil(
-		() =>
-			app.c.eval<boolean>(`${box}.value === ${JSON.stringify(text)}`, false),
-		"the request typed",
-	);
-	await app.c.eval(
-		`[...document.querySelectorAll('[data-mods=customize] button')].find(b => b.textContent.trim() === 'Customize').click()`,
+	const started = await app.c.eval<boolean>(
+		`(() => { const detail = { request: ${JSON.stringify(text)}, handled: false, send: true }; window.dispatchEvent(new CustomEvent("ytimesy:open-customize", { detail })); return detail.handled; })()`,
 		false,
 	);
+	if (!started) throw new Error("Customize did not start");
 }
 
 /** Clicks a button of Settings, Mods by its text (or data-mods name). */

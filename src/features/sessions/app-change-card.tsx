@@ -1,7 +1,7 @@
 import { Palette } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import type { AppChange } from "#/domain/app-customize";
+import { type AppChange, appChangeRestores } from "#/domain/app-customize";
 import { desktopBridge } from "#/domain/desktop-bridge";
 
 type Answer = "open" | "undoing" | "undone" | "kept";
@@ -12,27 +12,33 @@ export function appChangeLine(change: AppChange) {
 }
 
 /**
- * A chat's change to the app itself (app_customize): one compact line. In
- * the desktop app (the buttons show only there, from the first paint), Undo puts the path back as it was before the change (a
- * new version; Settings, Mods keeps them all) and Keep leaves it. The
- * before/after pictures of the Customize chat's self-check would sit here
- * (`data-kind="app-change"` is the seam); this card has none yet.
+ * A chat's change to the app itself (app_customize): one compact line.
+ * Keep and Undo show once, on the last line of a finished stretch, not on
+ * each write. Undo puts every path in that stretch back (a new version;
+ * Settings, Mods keeps them). The buttons are in the markup from the first
+ * paint; CSS shows them in the desktop app only.
  */
-export function AppChangeCard({ change }: { change: AppChange }) {
+export function AppChangeCard({
+	change,
+	decision,
+}: {
+	change: AppChange;
+	/** Every change in this stretch, set only on its last line once the turn has finished. */
+	decision?: readonly AppChange[];
+}) {
 	const [answer, setAnswer] = useState<Answer>("open");
-	// Undo needs the app on this computer (CSS shows it only under
-	// html[data-desktop], set before the first paint) and the version before.
-	const canUndo = Boolean(change.before);
+	const restores = decision ? appChangeRestores(decision) : [];
 	async function undo() {
 		const mods = desktopBridge()?.mods;
-		if (!change.before || answer !== "open") return;
+		if (!restores.length || answer !== "open") return;
 		if (!mods) {
 			toast.error("Undo it from Settings, Mods.");
 			return;
 		}
 		setAnswer("undoing");
 		try {
-			await mods.restore(change.path, change.before);
+			for (const restore of restores)
+				await mods.restore(restore.path, restore.before);
 			setAnswer("undone");
 		} catch {
 			setAnswer("open");
@@ -61,7 +67,7 @@ export function AppChangeCard({ change }: { change: AppChange }) {
 					<span className="app-change-state">Undone</span>
 				) : answer === "kept" ? (
 					<span className="app-change-state">Kept</span>
-				) : canUndo ? (
+				) : restores.length ? (
 					<span className="app-change-actions">
 						<button
 							type="button"

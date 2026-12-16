@@ -63,7 +63,7 @@ import { CodingSessionsSettings } from "../local-import/coding-sessions-settings
 import { ContinueSessionCard } from "../local-import/continue-session-card";
 import { PastImports } from "../local-import/past-imports";
 import { useCustomizationOn } from "../mods/customization-flag";
-import { type CustomizePrefill, ModsSettings } from "../mods/mods-settings";
+import { ModsSettings } from "../mods/mods-settings";
 import { AddProjectForm } from "../projects/add-project-form";
 import { requestJson } from "../projects/api";
 import { clearChatCache } from "../sessions/chat-cache";
@@ -160,8 +160,6 @@ export function ProjectSettings({
 	onSignOut,
 	onSetUpEnvironment,
 	onSessionReady,
-	onCustomize,
-	customizePrefill,
 	onClose,
 	initialSection,
 }: {
@@ -178,10 +176,6 @@ export function ProjectSettings({
 	onSetUpEnvironment?: (projectId: string) => void;
 	/** The desktop app: a coding session chosen in Settings > Import goes to a new chat. */
 	onSessionReady?: (opened: OpenedSessionView) => void;
-	/** Mods: opens the Customize chat with the person's request (the desktop app). */
-	onCustomize?: (text: string) => Promise<void>;
-	/** Mods: a request for the Customize box (a chat's Open Customize link). */
-	customizePrefill?: CustomizePrefill;
 	onClose: () => void;
 }) {
 	const [pickedSection, setSection] = useState<SettingsSection>("account");
@@ -410,12 +404,7 @@ export function ProjectSettings({
 									)
 								) : null}
 								{section === "plugins" ? <Plugins /> : null}
-								{section === "mods" ? (
-									<ModsSettings
-										{...(onCustomize ? { onCustomize } : {})}
-										{...(customizePrefill ? { customizePrefill } : {})}
-									/>
-								) : null}
+								{section === "mods" ? <ModsSettings /> : null}
 								{section === "mcp" ? <McpServers /> : null}
 								{section === "agents" ? (
 									<AgentsSection
