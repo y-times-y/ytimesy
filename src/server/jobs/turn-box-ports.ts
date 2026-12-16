@@ -237,6 +237,10 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 				call("pluginSkillIndex", { projectId }),
 			);
 		},
+		replyRenderers: async (userId) => {
+			ownUser(userId);
+			return once("reply-renderers", () => call("replyRenderers", {}));
+		},
 		pluginSkillBody: async (userId, installId, skill) => {
 			ownUser(userId);
 			return call("pluginSkillBody", { installId, skill });

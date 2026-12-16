@@ -11,6 +11,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
+import type { ReplyRenderer } from "../../../../src/domain/mod-reply-blocks.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
 import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
@@ -193,6 +194,11 @@ export type RunnerWorkerCommand =
 			readonly type: "plugin-tools";
 			readonly tools: readonly PluginToolOffer[];
 	  }
+	/** The running mods' reply-block renderers, named to a local-only chat's agent. */
+	| {
+			readonly type: "reply-renderers";
+			readonly renderers: readonly ReplyRenderer[];
+	  }
 	| {
 			readonly type: "customize-answer";
 			readonly id: number;
@@ -255,6 +261,7 @@ export type PluginToolOffer = {
 	readonly builtIn?: boolean;
 };
 let pluginTools: readonly PluginToolOffer[] = [];
+let replyRenderers: readonly ReplyRenderer[] = [];
 let nextPluginCall = 1;
 const pluginCalls = new Map<
 	number,
@@ -569,6 +576,7 @@ const runner = startDeviceRunner({
 			: null,
 	allowDefaultPush: (folder) => unguarded.has(path.resolve(folder)),
 	extraTools,
+	replyRenderers: () => replyRenderers,
 	...(data.worksInPlace?.length ? { customize } : {}),
 	worksInPlace: (folder) =>
 		(data.worksInPlace ?? []).some(
@@ -775,6 +783,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		moveWaiting.get(message.id)?.(message.allow === true);
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
 	if (message?.type === "plugin-tools") pluginTools = message.tools;
+	if (message?.type === "reply-renderers") replyRenderers = message.renderers;
 	if (message?.type === "customize-answer") {
 		const waiting = customizeCalls.get(message.id);
 		customizeCalls.delete(message.id);

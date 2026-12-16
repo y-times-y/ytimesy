@@ -1,0 +1,134 @@
+<style>
+	html, body { height: 100%; }
+	body { margin: 0; padding: 0; display: flex; }
+	aside { width: 260px; flex: none; border-right: 1px solid #1f1f1f; display: flex; flex-direction: column; }
+	.aside-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 16px 10px; }
+	.aside-head h1 { margin: 0; font-size: 15px; font-weight: 600; }
+	.new { display: inline-flex; align-items: center; gap: 6px; border-radius: 7px; padding: 4px 10px; font-size: 12px; }
+	ul { list-style: none; margin: 0; padding: 4px 8px 16px; overflow: auto; flex: 1; }
+	li button { display: block; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: 8px 10px; margin-bottom: 2px; }
+	li button:hover { background: #161616; }
+	li button[aria-current="true"] { background: #1c1c1c; }
+	.name { display: block; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.meta { display: flex; gap: 8px; color: var(--app-text-muted); font-size: 12px; margin-top: 2px; }
+	.open { color: #3987e5; }
+	main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 22px 32px 24px; max-width: 860px; }
+	.title { font-size: 22px; font-weight: 600; border: 0; background: none; padding: 0; margin: 0 0 4px; outline: none; }
+	.title::placeholder { color: #4a4a4a; }
+	.saved { color: var(--app-text-muted); font-size: 12px; margin-bottom: 16px; min-height: 16px; }
+	textarea.body { flex: 1; border: 0; background: none; resize: none; padding: 0; outline: none; font-size: 14px; line-height: 1.65; color: #d6d6d6; }
+	textarea.body::placeholder { color: #4a4a4a; }
+	.foot { display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #1f1f1f; padding-top: 12px; color: var(--app-text-muted); font-size: 12px; }
+	.delete { background: none; border: 0; color: var(--app-text-muted); padding: 2px 4px; font-size: 12px; }
+	.delete:hover { color: #e66767; }
+	.blank { margin: auto; text-align: center; color: var(--app-text-muted); }
+	.blank p { margin: 0 0 12px; }
+	@media (max-width: 620px) { aside { width: 190px; } main { padding: 18px; } }
+</style>
+<aside>
+	<div class="aside-head">
+		<h1>Notebook</h1>
+		<button class="new" id="new" type="button">New note</button>
+	</div>
+	<ul id="list"></ul>
+</aside>
+<main id="main"></main>
+<script>
+const KEY = "notes";
+let notes = [];
+let current = null;
+let saveTimer = 0;
+
+const openTasks = (text) => (text.match(/^\s*(?:[-*]\s+)?\[ \]/gm) || []).length;
+const titleOf = (note) => note.title.trim() || note.body.trim().split("\n")[0].slice(0, 60) || "Untitled";
+const when = (at) => {
+	const minutes = Math.round((Date.now() - at) / 60000);
+	if (minutes < 1) return "Just now";
+	if (minutes < 60) return minutes + " min ago";
+	if (minutes < 1440) return Math.round(minutes / 60) + " h ago";
+	return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
+
+async function save() {
+	await ytimesy.storage.set(KEY, JSON.stringify(notes));
+	const open = notes.reduce((sum, note) => sum + openTasks(note.body), 0);
+	await ytimesy.badge.set("notebook", open);
+}
+function saveSoon() {
+	clearTimeout(saveTimer);
+	const saved = document.getElementById("saved");
+	if (saved) saved.textContent = "Saving…";
+	saveTimer = setTimeout(async () => {
+		await save();
+		const label = document.getElementById("saved");
+		if (label) label.textContent = "Saved";
+	}, 400);
+}
+
+function drawList() {
+	const list = document.getElementById("list");
+	list.innerHTML = "";
+	for (const note of [...notes].sort((a, b) => b.at - a.at)) {
+		const item = document.createElement("li");
+		const button = document.createElement("button");
+		button.type = "button";
+		button.setAttribute("aria-current", String(note.id === current));
+		const tasks = openTasks(note.body);
+		button.innerHTML = '<span class="name"></span><span class="meta"><span></span>' + (tasks ? '<span class="open">' + tasks + " open</span>" : "") + "</span>";
+		button.querySelector(".name").textContent = titleOf(note);
+		button.querySelector(".meta span").textContent = when(note.at);
+		button.onclick = () => { current = note.id; draw(); };
+		item.append(button);
+		list.append(item);
+	}
+}
+
+function drawEditor() {
+	const main = document.getElementById("main");
+	const note = notes.find((candidate) => candidate.id === current);
+	if (!note) {
+		main.innerHTML = '<div class="blank"><p>Keep plans, decisions and to-dos next to your chats.</p><button type="button" id="first">Write a note</button></div>';
+		document.getElementById("first").onclick = add;
+		return;
+	}
+	main.innerHTML = '<input class="title" id="title" placeholder="Title" aria-label="Title"><div class="saved" id="saved"></div><textarea class="body" id="body" aria-label="Note" placeholder="Write here. Start a line with [ ] for a to-do; it counts on the sidebar until it is [x]."></textarea><div class="foot"><span id="stats"></span><button class="delete" id="delete" type="button">Delete note</button></div>';
+	const title = document.getElementById("title");
+	const body = document.getElementById("body");
+	title.value = note.title;
+	body.value = note.body;
+	const stats = () => {
+		const words = (note.body.match(/\S+/g) || []).length;
+		const tasks = openTasks(note.body);
+		document.getElementById("stats").textContent = words + (words === 1 ? " word" : " words") + (tasks ? " · " + tasks + " open to-do" + (tasks === 1 ? "" : "s") : "");
+	};
+	stats();
+	title.oninput = () => { note.title = title.value; note.at = Date.now(); drawList(); saveSoon(); };
+	body.oninput = () => { note.body = body.value; note.at = Date.now(); stats(); drawList(); saveSoon(); };
+	document.getElementById("delete").onclick = async () => {
+		notes = notes.filter((candidate) => candidate.id !== note.id);
+		current = notes[0] ? notes[0].id : null;
+		await save();
+		draw();
+	};
+	if (!note.title && !note.body) title.focus();
+}
+
+function draw() { drawList(); drawEditor(); }
+
+async function add() {
+	const note = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), title: "", body: "", at: Date.now() };
+	notes.push(note);
+	current = note.id;
+	await save();
+	draw();
+}
+
+document.getElementById("new").onclick = add;
+(async () => {
+	try { notes = JSON.parse((await ytimesy.storage.get(KEY)) || "[]"); } catch { notes = []; }
+	if (!Array.isArray(notes)) notes = [];
+	current = notes.length ? [...notes].sort((a, b) => b.at - a.at)[0].id : null;
+	draw();
+	await ytimesy.badge.set("notebook", notes.reduce((sum, note) => sum + openTasks(note.body), 0));
+})();
+</script>

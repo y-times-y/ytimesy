@@ -49,6 +49,7 @@ import {
 	savePreparedCheckoutDirectory,
 	saveSessionDerivedValue,
 } from "../adapters/prepared-checkout";
+import { replyRenderersForUser } from "../adapters/reply-renderers";
 import { injectServerPeerMessages } from "../adapters/server-peer-inbox";
 import { subagentAncestors } from "../adapters/subagents";
 import {
@@ -128,6 +129,7 @@ export const localTurnPorts: TurnPorts = {
 	readSessionDerivedValue: lazy(() => readSessionDerivedValue),
 	saveSessionDerivedValue: lazy(() => saveSessionDerivedValue),
 	enabledPluginSkillIndex: lazy(() => enabledPluginSkillIndex),
+	replyRenderers: lazy(() => replyRenderersForUser),
 	pluginSkillBody: lazy(() => pluginSkillBody),
 	harnessVariantForUser: lazy(() => harnessVariantForUser),
 	isDevEvalUser: lazy(() => isDevEvalUser),

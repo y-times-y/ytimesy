@@ -1,0 +1,199 @@
+<style>
+	:root {
+		--surface: #141414;
+		--ink: #ededed;
+		--ink-2: #b4b4b4;
+		--muted: #8a8a8a;
+		--grid: #262626;
+		--axis: #3a3a3a;
+		--s1: #3987e5;
+		--s2: #d95926;
+		--s3: #199e70;
+		--s4: #c98500;
+	}
+	body { padding: 14px 16px 12px; }
+	.head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 10px; }
+	.title { font-weight: 600; font-size: 13px; color: var(--ink); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	.unit { color: var(--muted); font-size: 12px; }
+	.toggle { background: none; border: 1px solid var(--axis); color: var(--ink-2); border-radius: 6px; padding: 2px 8px; font-size: 12px; }
+	.toggle:hover { color: var(--ink); border-color: #4a4a4a; }
+	.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 8px; padding: 0; list-style: none; font-size: 12px; color: var(--ink-2); }
+	.legend li { display: flex; align-items: center; gap: 6px; }
+	.swatch { width: 10px; height: 10px; border-radius: 3px; }
+	.plot { position: relative; }
+	svg { display: block; overflow: visible; }
+	.tick { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+	.tip { position: absolute; pointer-events: none; background: #1c1c1c; border: 1px solid var(--axis); border-radius: 8px; padding: 7px 9px; font-size: 12px; color: var(--ink); box-shadow: 0 6px 20px rgba(0,0,0,.45); white-space: nowrap; opacity: 0; transition: opacity .08s; }
+	.tip b { display: block; font-weight: 600; margin-bottom: 4px; }
+	.tip .row { display: flex; align-items: center; gap: 6px; color: var(--ink-2); }
+	.tip .row span:last-child { margin-left: auto; padding-left: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+	table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+	th, td { padding: 5px 8px; text-align: right; border-bottom: 1px solid var(--grid); }
+	th:first-child, td:first-child { text-align: left; }
+	th { color: var(--muted); font-weight: 500; }
+	.empty { color: var(--muted); margin: 4px 0; }
+</style>
+<div class="head">
+	<span class="title" id="title"></span>
+	<span class="unit" id="unit"></span>
+	<button class="toggle" id="toggle" type="button" hidden>Table</button>
+</div>
+<ul class="legend" id="legend"></ul>
+<div class="plot" id="plot"><div class="tip" id="tip" role="status"></div></div>
+<script>
+const COLORS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)"];
+const plot = document.getElementById("plot");
+const tip = document.getElementById("tip");
+const toggle = document.getElementById("toggle");
+const NS = "http://www.w3.org/2000/svg";
+
+function read() {
+	let data;
+	try { data = JSON.parse((ytimesy.block && ytimesy.block.text) || ""); } catch { return null; }
+	if (!data || !Array.isArray(data.labels) || !Array.isArray(data.series)) return null;
+	const labels = data.labels.slice(0, 60).map(String);
+	const series = data.series.slice(0, 4).map((s, i) => ({
+		name: String((s && s.name) || "Series " + (i + 1)),
+		values: labels.map((_, j) => { const v = Number(s && s.values ? s.values[j] : NaN); return Number.isFinite(v) ? v : null; }),
+	})).filter((s) => s.values.some((v) => v !== null));
+	if (!labels.length || !series.length) return null;
+	return { type: data.type === "line" ? "line" : "bar", title: String(data.title || ""), unit: String(data.unit || ""), labels, series };
+}
+
+const compact = (n) => {
+	const a = Math.abs(n);
+	if (a >= 1e9) return +(n / 1e9).toFixed(1) + "B";
+	if (a >= 1e6) return +(n / 1e6).toFixed(1) + "M";
+	if (a >= 1e3) return +(n / 1e3).toFixed(1) + "k";
+	return String(+n.toFixed(2));
+};
+const full = (n) => n === null ? "–" : n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
+function niceTicks(min, max, count) {
+	if (min === max) { max = min + 1; }
+	const span = max - min;
+	const step0 = 10 ** Math.floor(Math.log10(span / count));
+	const err = span / count / step0;
+	const step = step0 * (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1);
+	const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+	const ticks = [];
+	for (let v = lo; v <= hi + step / 2; v += step) ticks.push(+v.toFixed(10));
+	return ticks;
+}
+
+function el(name, attrs, parent) {
+	const node = document.createElementNS(NS, name);
+	for (const k in attrs) node.setAttribute(k, attrs[k]);
+	if (parent) parent.appendChild(node);
+	return node;
+}
+
+function showTip(html, x, y) {
+	tip.innerHTML = html;
+	tip.style.opacity = "1";
+	const w = tip.offsetWidth, W = plot.clientWidth;
+	tip.style.left = Math.max(0, Math.min(W - w, x - w / 2)) + "px";
+	tip.style.top = Math.max(0, y - tip.offsetHeight - 10) + "px";
+}
+const hideTip = () => { tip.style.opacity = "0"; };
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function tipFor(data, j) {
+	return "<b>" + esc(data.labels[j]) + "</b>" + data.series.map((s, i) =>
+		'<div class="row"><i class="swatch" style="background:' + COLORS[i] + '"></i><span>' + esc(s.name) + "</span><span>" + full(s.values[j]) + (data.unit ? " " + esc(data.unit) : "") + "</span></div>").join("");
+}
+
+function drawChart(data) {
+	for (const old of plot.querySelectorAll("svg, table")) old.remove();
+	const W = Math.max(240, plot.clientWidth), H = 200;
+	const values = data.series.flatMap((s) => s.values).filter((v) => v !== null);
+	let min = Math.min(...values), max = Math.max(...values);
+	if (data.type === "bar" || min > 0) min = Math.min(0, min);
+	const ticks = niceTicks(min, max, 4);
+	const y0 = ticks[0], y1 = ticks[ticks.length - 1];
+	const left = Math.max(...ticks.map((t) => compact(t).length)) * 6.5 + 10, right = 4, top = 6, bottom = 22;
+	const iw = W - left - right, ih = H - top - bottom;
+	const y = (v) => top + ih - ((v - y0) / (y1 - y0)) * ih;
+	const svg = el("svg", { width: W, height: H, role: "img", "aria-label": data.title || "Chart" });
+	plot.insertBefore(svg, tip);
+	for (const t of ticks) {
+		el("line", { x1: left, x2: W - right, y1: y(t), y2: y(t), stroke: t === 0 ? "var(--axis)" : "var(--grid)", "stroke-width": 1 }, svg);
+		el("text", { x: left - 8, y: y(t) + 4, "text-anchor": "end", class: "tick" }, svg).textContent = compact(t);
+	}
+	const n = data.labels.length, band = iw / n;
+	const every = Math.max(1, Math.ceil(n / Math.floor(iw / 56)));
+	data.labels.forEach((label, j) => {
+		if (j % every) return;
+		const text = el("text", { x: left + band * (j + 0.5), y: H - 6, "text-anchor": "middle", class: "tick" }, svg);
+		text.textContent = label.length > 10 ? label.slice(0, 9) + "…" : label;
+	});
+	const zero = y(Math.max(y0, Math.min(0, y1)));
+	if (data.type === "bar") {
+		const k = data.series.length, pad = Math.min(band * 0.22, 14);
+		const bw = Math.max(2, (band - pad * 2 - (k - 1) * 2) / k);
+		data.series.forEach((s, i) => { s.values.forEach((v, j) => {
+			if (v === null) return;
+			const x = left + band * j + pad + i * (bw + 2), top2 = Math.min(y(v), zero), h = Math.max(1, Math.abs(zero - y(v)));
+			const r = Math.min(4, bw / 2, h);
+			const up = v >= 0;
+			const d = up
+				? `M${x},${top2 + h}V${top2 + r}Q${x},${top2} ${x + r},${top2}H${x + bw - r}Q${x + bw},${top2} ${x + bw},${top2 + r}V${top2 + h}Z`
+				: `M${x},${top2}V${top2 + h - r}Q${x},${top2 + h} ${x + r},${top2 + h}H${x + bw - r}Q${x + bw},${top2 + h} ${x + bw},${top2 + h - r}V${top2}Z`;
+			el("path", { d, fill: COLORS[i] }, svg);
+		}); });
+	} else {
+		data.series.forEach((s, i) => {
+			let d = "";
+			s.values.forEach((v, j) => { if (v === null) return; d += (d ? "L" : "M") + (left + band * (j + 0.5)) + "," + y(v); });
+			el("path", { d, fill: "none", stroke: COLORS[i], "stroke-width": 2, "stroke-linejoin": "round", "stroke-linecap": "round" }, svg);
+			if (n <= 24) s.values.forEach((v, j) => { if (v !== null) el("circle", { cx: left + band * (j + 0.5), cy: y(v), r: 4, fill: COLORS[i], stroke: "var(--surface)", "stroke-width": 2 }, svg); });
+		});
+	}
+	const cross = el("line", { y1: top, y2: top + ih, stroke: "var(--axis)", "stroke-width": 1, opacity: 0 }, svg);
+	const hover = el("rect", { x: left, y: top, width: iw, height: ih, fill: "transparent" }, svg);
+	hover.addEventListener("pointermove", (e) => {
+		const box = svg.getBoundingClientRect();
+		const j = Math.max(0, Math.min(n - 1, Math.floor((e.clientX - box.left - left) / band)));
+		const cx = left + band * (j + 0.5);
+		cross.setAttribute("x1", cx); cross.setAttribute("x2", cx);
+		cross.setAttribute("opacity", data.type === "line" ? 1 : 0);
+		const topValue = Math.max(...data.series.map((s) => s.values[j] ?? -Infinity));
+		showTip(tipFor(data, j), cx, Number.isFinite(topValue) ? y(topValue) : top);
+	});
+	hover.addEventListener("pointerleave", () => { cross.setAttribute("opacity", 0); hideTip(); });
+}
+
+function drawTable(data) {
+	for (const old of plot.querySelectorAll("svg, table")) old.remove();
+	const table = document.createElement("table");
+	table.innerHTML = "<thead><tr><th></th>" + data.series.map((s) => "<th>" + esc(s.name) + "</th>").join("") + "</tr></thead><tbody>" +
+		data.labels.map((label, j) => "<tr><td>" + esc(label) + "</td>" + data.series.map((s) => "<td>" + full(s.values[j]) + "</td>").join("") + "</tr>").join("") + "</tbody>";
+	plot.insertBefore(table, tip);
+}
+
+const data = read();
+if (!data) {
+	document.getElementById("title").textContent = "Chart";
+	const p = document.createElement("p");
+	p.className = "empty";
+	p.textContent = "This chart's data could not be read.";
+	plot.replaceWith(p);
+} else {
+	document.getElementById("title").textContent = data.title;
+	document.getElementById("unit").textContent = data.unit;
+	if (data.series.length > 1)
+		document.getElementById("legend").innerHTML = data.series.map((s, i) =>
+			'<li><i class="swatch" style="background:' + COLORS[i] + '"></i>' + esc(s.name) + "</li>").join("");
+	else document.getElementById("legend").remove();
+	let table = false;
+	toggle.hidden = false;
+	toggle.onclick = () => { table = !table; toggle.textContent = table ? "Chart" : "Table"; table ? drawTable(data) : drawChart(data); };
+	drawChart(data);
+	let last = plot.clientWidth;
+	let frame = 0;
+	new ResizeObserver(() => {
+		cancelAnimationFrame(frame);
+		frame = requestAnimationFrame(() => { if (!table && plot.clientWidth !== last) { last = plot.clientWidth; drawChart(data); } });
+	}).observe(plot);
+}
+</script>

@@ -6,6 +6,7 @@ import {
 	parseFrameMessage,
 } from "#/domain/mod-bridge-protocol";
 import type { ModEvent, WebModManifest } from "#/domain/mod-manifest";
+import type { SurfaceCall } from "#/domain/mod-surface-calls";
 
 /**
  * The app's side of every mod frame on the page: which frame is which mod
@@ -89,6 +90,8 @@ export type ModServices = {
 	loaded(folder: string): void;
 	/** The mod crashed for good: go back, or turn it off. */
 	crashed(folder: string, modName: string, message: string): void;
+	/** The API 2 surfaces' calls (badges, the thread list, overlays); absent, they are refused. */
+	surface?(folder: string, call: SurfaceCall): unknown;
 	/** The thread list as parts see it (threads.read). */
 	listThreads?(): unknown;
 	/** Opens a thread, as clicking its row does; false when it is not listed. */
@@ -103,8 +106,16 @@ type Frame = {
 	readonly kind: "logic" | "page";
 	readonly onResize?: (height: number) => void;
 	readonly onReady?: () => void;
-	/** Any crash of this frame (a part shows the built-in one again at once). */
+	/**
+	 * Any crash of this frame is told here (a part shows the built-in one
+	 * again at once; a reply block falls back to its text).
+	 */
 	readonly onCrash?: (message: string) => void;
+	/**
+	 * A frame whose crash stays its own (a reply block: the agent's text may
+	 * be what broke it). The mod is not judged for it.
+	 */
+	readonly isolated?: boolean;
 	readonly registeredAt: number;
 	loadedAt: number | null;
 	timedOut?: boolean;
@@ -169,8 +180,12 @@ export function createModRuntime(
 			case "status.set":
 				services.setStatus(`${folder}:${call.slot}`, call.text);
 				return true;
-			case "threads.list":
-				return services.listThreads?.() ?? [];
+			case "threads.list": {
+				// The thread list the surfaces register, else the one a part's sidebar shows.
+				const listed = services.surface?.(folder, call);
+				if (Array.isArray(listed) && listed.length > 0) return listed;
+				return services.listThreads?.() ?? listed ?? [];
+			}
 			case "app.openThread":
 				if (!services.openThread?.(call.id))
 					throw new Error("No thread with that id.");
@@ -179,11 +194,15 @@ export function createModRuntime(
 				if (!services.openFile?.(call.path))
 					throw new Error("No open chat to show that file in.");
 				return true;
+			default:
+				if (!services.surface) throw new Error("Not available here.");
+				return services.surface(folder, call);
 		}
 	}
 
 	function crashed(frame: Frame, message: string) {
 		frame.onCrash?.(message);
+		if (frame.isolated) return;
 		const at = now();
 		const phase =
 			frame.loadedAt === null || at - frame.loadedAt < LOAD_GRACE_MS

@@ -117,3 +117,26 @@ describe("the ports of a local-only turn, for a Y2 and for any other chat", () =
 		);
 	});
 });
+
+describe("a local-only turn's reply-block renderers", () => {
+	const facts = () => ({ folder: null, projectId: null, title: null });
+	it("come from this computer's running mods, and are none without them", async () => {
+		const renderers = [
+			{ via: "fence" as const, name: "chart", hint: "JSON with labels" },
+		];
+		await expect(
+			localOnlyPorts({
+				userId: "u",
+				chatId: "c",
+				facts,
+				replyRenderers: () => renderers,
+			})("replyRenderers", {} as never),
+		).resolves.toEqual(renderers);
+		await expect(
+			localOnlyPorts({ userId: "u", chatId: "c", facts })(
+				"replyRenderers",
+				{} as never,
+			),
+		).resolves.toEqual([]);
+	});
+});

@@ -262,6 +262,8 @@ export type ModelRequest = {
 	tools: string[];
 	/** Tool calls since the newest user text: above 0, `lastToolResult` is this turn's own. */
 	toolsSince: number;
+	/** The request's system prompt as text (the agent's instructions). */
+	system: string;
 };
 
 /**
@@ -292,6 +294,7 @@ export class ScriptedModel {
 				let model: string | null = null;
 				let effort: string | null = null;
 				let tools: string[] = [];
+				let system = "";
 				try {
 					const parsed = JSON.parse(body) as Record<string, unknown>;
 					model = (parsed.model as string | undefined) ?? null;
@@ -302,6 +305,16 @@ export class ScriptedModel {
 					tools = ((parsed.tools as { name?: string }[] | undefined) ?? []).map(
 						(tool) => tool.name ?? "",
 					);
+					const said = parsed.system as
+						| string
+						| { text?: string }[]
+						| undefined;
+					system =
+						typeof said === "string"
+							? said
+							: Array.isArray(said)
+								? said.map((part) => part.text ?? "").join("\n")
+								: ((parsed.instructions as string | undefined) ?? "");
 				} catch {
 					// not JSON
 				}
@@ -316,6 +329,7 @@ export class ScriptedModel {
 					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
 					toolsSince: info.toolsSince ?? facts.toolsSince,
+					system,
 				};
 				this.requests.push(request);
 				// The app puts the project's instructions before the person's words:

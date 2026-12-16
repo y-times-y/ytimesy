@@ -4,6 +4,11 @@ import {
 	type ThemeScheme,
 	type WebModManifest,
 } from "./mod-manifest";
+import {
+	NO_SURFACE_SLOTS,
+	placeSurfaceSlots,
+	type SurfaceSlots,
+} from "./mod-surface-registry";
 
 /** A mod as stored: its folder name and its text files by relative path (mod.json among them). */
 export type ModSource = {
@@ -100,7 +105,7 @@ export type ModSlots = {
 	readonly parts: readonly Placed<"part">[];
 	/** Mods with a logic file: each runs in one hidden frame. */
 	readonly logic: readonly Extract<LoadedMod, { ok: true }>[];
-};
+} & SurfaceSlots;
 
 export const NO_SLOTS: ModSlots = {
 	panelTabs: [],
@@ -113,6 +118,7 @@ export const NO_SLOTS: ModSlots = {
 	backgrounds: [],
 	parts: [],
 	logic: [],
+	...NO_SURFACE_SLOTS,
 };
 
 /**
@@ -134,7 +140,9 @@ export function placeModSlots(
 		.filter((mod) => !options.off.has(mod.folder))
 		.sort((a, b) => a.folder.localeCompare(b.folder));
 	const taken = new Set(options.takenCommands ?? []);
+	const surfaces = placeSurfaceSlots(running);
 	const slots = {
+		...surfaces,
 		panelTabs: [] as Placed<"panel.tab">[],
 		sidebarSections: [] as Placed<"sidebar.section">[],
 		composerActions: [] as Placed<"composer.action">[],

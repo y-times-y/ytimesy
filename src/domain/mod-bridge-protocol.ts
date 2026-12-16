@@ -1,5 +1,10 @@
 import type { WebModManifest } from "./mod-manifest";
 import { checkPartCall, type PartCall } from "./mod-parts";
+import {
+	checkSurfaceCall,
+	SURFACE_METHODS,
+	type SurfaceCall,
+} from "./mod-surface-calls";
 
 /**
  * The messages between a mod's sandboxed frame and the app (the frame's own
@@ -89,6 +94,7 @@ export type ModCall =
 			readonly slot: string;
 			readonly text: string;
 	  }
+	| SurfaceCall
 	| PartCall;
 
 export type CheckedCall =
@@ -211,7 +217,9 @@ export function checkModCall(
 			};
 		}
 		default:
-			return checkPartCall(manifest, method, params);
+			return SURFACE_METHODS.has(method)
+				? checkSurfaceCall(manifest, method, params)
+				: checkPartCall(manifest, method, params);
 	}
 }
 

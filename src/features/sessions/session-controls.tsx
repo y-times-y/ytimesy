@@ -2,6 +2,7 @@ import { Paperclip } from "lucide-react";
 import { type ReactNode, useRef } from "react";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import { ModComposerActions, ModStatusItems } from "../mods/mod-host";
+import { ModComposerMenu } from "../mods/mod-small-slots";
 import type { LocalPickerModel } from "./harness-picker";
 import { HarnessPicker } from "./harness-picker";
 import type { ComposerSpeed, SessionModel } from "./model-capabilities";
@@ -98,6 +99,7 @@ export function SessionControls({
 				<Paperclip className="size-4" />
 			</button>
 			<ModComposerActions />
+			<ModComposerMenu />
 			<div className="composer-model-controls" data-control="model-controls">
 				<HarnessPicker
 					connectionContent={connectionContent}

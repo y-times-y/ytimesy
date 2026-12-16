@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
 	chordKeys,
+	type KeyChord,
 	type KeyFocus,
 	matchShortcut,
 	SHORTCUT_GROUPS,
@@ -186,13 +187,18 @@ export function ShortcutHelpDialog({
 	);
 }
 
+/** The palette's groups, in order ("Mods": rows mods add, mod-small-slots.tsx). */
+const PALETTE_GROUPS = ["Actions", "Mods", "Chats", "Projects"] as const;
+
 export type CommandPaletteItem = {
 	readonly id: string;
-	readonly group: "Actions" | "Chats" | "Projects";
+	readonly group: (typeof PALETTE_GROUPS)[number];
 	readonly label: string;
 	/** A chat's project; a quiet second line of the row. */
 	readonly detail?: string;
 	readonly shortcut?: ShortcutId;
+	/** A mod's own shortcut, when it has one (the app's are named by `shortcut`). */
+	readonly chord?: KeyChord;
 	readonly disabled?: boolean;
 	readonly run: () => void;
 };
@@ -289,7 +295,7 @@ export function CommandPalette({
 						{shown.length === 0 ? (
 							<p className="command-palette-empty">No matches.</p>
 						) : null}
-						{(["Actions", "Chats", "Projects"] as const).map((group) => {
+						{PALETTE_GROUPS.map((group) => {
 							const rows = shown
 								.map((item, index) => ({ item, index }))
 								.filter(({ item }) => item.group === group);
@@ -324,6 +330,12 @@ export function CommandPalette({
 														id={item.shortcut}
 														platform={platform}
 													/>
+												) : item.chord ? (
+													<span className="shortcut-keys">
+														{chordKeys(item.chord, platform).map((key) => (
+															<kbd key={key}>{key}</kbd>
+														))}
+													</span>
 												) : null}
 											</button>
 										))}

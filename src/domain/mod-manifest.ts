@@ -14,11 +14,20 @@ import { type PartSlot, parsePartSlot } from "./mod-parts";
  *   access to this computer. Desktop only, off until the person allows it.
  */
 
+import {
+	isSurfaceSlotType,
+	parseSurfaceSlot,
+	SURFACE_LOGIC_SLOT_TYPES,
+	SURFACE_SLOT_TYPES,
+	SURFACE_SLOTS_API,
+	type SurfaceSlot,
+} from "./mod-surface-slots";
+
 /**
  * The mod API this app speaks. A mod written for a newer one is refused.
- * 2 added part slots (mod-parts.ts) and the threads.read and files.read
- * capabilities, and lets a theme set `scheme` ("light" gives the app its
- * built-in light look); everything of 1 still works.
+ * 2 added the surfaces in mod-surface-slots.ts, part slots (mod-parts.ts) and
+ * the threads.read and files.read capabilities, and lets a theme set `scheme`
+ * ("light" gives the app its built-in light look); an API 1 mod loads as before.
  */
 export const MOD_API_VERSION = 2;
 /** The oldest mod API this app still loads. */
@@ -32,6 +41,7 @@ export const MOD_SLOT_TYPES = [
 	"message.action",
 	"status.item",
 	"theme",
+	...SURFACE_SLOT_TYPES,
 	"background",
 	"part",
 ] as const;
@@ -144,6 +154,7 @@ export type ModSlot =
 	| ActionSlot
 	| CommandSlot
 	| ThemeSlot
+	| SurfaceSlot
 	| PartSlot;
 
 type ManifestBase = {
@@ -225,6 +236,19 @@ function parseSlot(
 	if (!title)
 		problems.push(`${where}: title is required (40 characters at most)`);
 	if (!id || !title) return null;
+	if (isSurfaceSlotType(type)) {
+		if (context.api < SURFACE_SLOTS_API) {
+			problems.push(`${where}: ${type} needs "api": ${SURFACE_SLOTS_API}`);
+			return null;
+		}
+		return parseSurfaceSlot(
+			slot,
+			{ type, id, title },
+			where,
+			problems,
+			isModFilePath,
+		);
+	}
 	if (type === "part") {
 		if (!isModFilePath(slot.entry)) {
 			problems.push(`${where}: entry must be a file inside the mod`);
@@ -392,12 +416,19 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 	if (
 		!main &&
 		slots.some((slot) =>
-			(LOGIC_SLOT_TYPES as readonly string[]).includes(slot.type),
+			[...LOGIC_SLOT_TYPES, ...SURFACE_LOGIC_SLOT_TYPES].includes(
+				slot.type as never,
+			),
 		)
 	)
 		problems.push(
 			'actions, commands and status items need a logic file in "main" (for example "main.js")',
 		);
+	if (
+		slots.some((slot) => slot.type === "thread.badge") &&
+		!capabilities.includes("threads.read")
+	)
+		problems.push('thread badges need the "threads.read" capability');
 
 	const events: ModEvent[] = [];
 	for (const event of Array.isArray(input.events) ? input.events : []) {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { ReplyRenderer } from "#/domain/mod-reply-blocks";
 import type {
 	BoxPortOp,
 	DeviceMoveAnswer,
@@ -54,6 +55,7 @@ const EMPTY: Readonly<Partial<Record<BoxPortOp, unknown>>> = {
 	pluginSkillIndex: [],
 	pluginSkillBody: null,
 	isDevEvalUser: false,
+	replyRenderers: [],
 	peerInboxRead: [],
 	peerInboxAccept: null,
 	projectSecretNames: { names: [] },
@@ -133,6 +135,8 @@ export function localOnlyPorts(input: {
 	readonly move?: LocalOnlyMove;
 	/** Requests to the project's other Super agents on this computer; absent, they are refused. */
 	readonly messageAgent?: LocalAgentMessenger;
+	/** The reply-block renderers of this computer's running mods; absent, none. */
+	readonly replyRenderers?: () => readonly ReplyRenderer[];
 }): StandalonePorts {
 	// The attempt now under way: its id, and how many history items it staged.
 	let attempt: { id: string; staged: number } | null = null;
@@ -141,6 +145,7 @@ export function localOnlyPorts(input: {
 		return attempt;
 	};
 	return async (op, args) => {
+		if (op === "replyRenderers") return input.replyRenderers?.() ?? [];
 		if (input.move && op === "deviceMoveState")
 			// The server holds nothing of this chat: every item goes up, and a failed move drops its stage.
 			return { ids: [], contentHome: "device" };

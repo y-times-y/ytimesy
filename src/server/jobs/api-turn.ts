@@ -80,6 +80,7 @@ import { HANDOFF_HISTORY_INSTRUCTIONS } from "#/domain/local-import";
 import { MACHINE_RECOVERING_NOTICE } from "#/domain/machine-health";
 import { withMemoryRecall } from "#/domain/memory-marker";
 import { withAttachmentImageTool } from "#/domain/message-attachment";
+import { replyRenderersInstructions } from "#/domain/mod-reply-blocks";
 import { officialProviderEndpoint } from "#/domain/model-connection";
 import {
 	failoverChainFailure,
@@ -1280,6 +1281,18 @@ async function runApiTurnAttempt(
 					: Promise.resolve(null),
 		});
 		const loadingPlugins = early.plugins;
+		// The person's reply-block renderers (mods): one line for the root
+		// builder, so it can draw a block the app shows as a live view.
+		const loadingReplyBlocks =
+			owner.parentSessionId || !ports.replyRenderers
+				? Promise.resolve(null)
+				: turnMemo(`${turn.id}:reply-renderers`, () =>
+						(ports.replyRenderers as NonNullable<TurnPorts["replyRenderers"]>)(
+							owner.userId,
+						),
+					)
+						.then(replyRenderersInstructions)
+						.catch(() => null);
 		const loadingProjectY = early.projectY;
 		// While Main's turn runs, a side turn reads the shared checkout but
 		// cannot write it, so it can never undo or break Main's work.
@@ -2970,6 +2983,8 @@ async function runApiTurnAttempt(
 				handoffSessions.length > 0,
 				pullRequestNote(items),
 				branchContext,
+				// Never in a harness evaluation: its prompt is the product's alone.
+				evaluation ? null : await loadingReplyBlocks,
 			),
 			tools: earlyPromptCheck
 				? withPromptCheckGate(tools, earlyPromptCheck)
@@ -5012,8 +5027,10 @@ function turnInstructions(
 	pullRequest: string | null = null,
 	/** The chat's branch, and what changed it (chatBranchContext). */
 	branch: string | null = null,
+	/** The person's reply-block renderers (replyRenderersInstructions). */
+	replyBlocks: string | null = null,
 ) {
-	return `${agentTurnInstructions(agent)}${pullRequest ? `\n${pullRequest}` : ""}${branch ? `\n${branch}` : ""}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}`;
+	return `${agentTurnInstructions(agent)}${pullRequest ? `\n${pullRequest}` : ""}${branch ? `\n${branch}` : ""}${memory ? `\n${memory.instructions}` : ""}${handoffHistory ? `\n${HANDOFF_HISTORY_INSTRUCTIONS}` : ""}${replyBlocks ? `\n${replyBlocks}` : ""}`;
 }
 
 function modelSwitchItem(

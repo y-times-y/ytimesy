@@ -5,6 +5,7 @@ import {
 	MOD_ICONS,
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
+import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
 import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
 /**
@@ -157,6 +158,7 @@ const SLOT_HELP: Record<(typeof MOD_SLOT_TYPES)[number], string> = {
 		"Short text next to the model picker, set from `main` with `ytimesy.status.set(slotId, text)` (40 characters).",
 	theme:
 		'A CSS file (`entry`) added to the app\'s page: use the regions and tokens above. `"scheme": "light"` (api 2) turns on the built-in light look; see Themes.',
+	...SURFACE_SLOT_HELP,
 	background:
 		"A page (`entry`) drawn behind the whole app: seen, never clicked. One at a time. Pair it with a `theme` that makes the regions see-through (for example `--app-bg: transparent`).",
 	part: "Draws a built-in part its own way (`part`, `entry`, `mode`): see Parts below.",
@@ -216,7 +218,7 @@ export const MOD_API_SECTIONS: readonly GuideSection[] = [
 }
 \`\`\`
 
-- \`api\` is ${MOD_API_VERSION} (1 still loads; parts and a theme's light scheme need 2). \`main\` is needed by actions, commands, status items and events.
+- \`api\` is ${MOD_API_VERSION} for a new mod (1 still loads, without the API 2 slots, parts and a theme's light scheme). \`main\` is needed by actions, commands, menu entries, status items, thread badges and events.
 - A button slot (\`composer.action\`, \`message.action\`) may set \`"icon"\` to one of ${MOD_ICONS.map((icon) => `\`${icon}\``).join(", ")}.
 - Paths are relative to the mod's folder. A page may use \`<script src="x.js">\` and \`<link rel="stylesheet" href="x.css">\` for its own files; nothing loads from the web.
 
@@ -244,8 +246,11 @@ ${Object.entries(MOD_CAPABILITY_LABELS)
 - \`ytimesy.storage.get(key)\`, \`.set(key, value)\`, \`.remove(key)\`: strings, 256 KB per mod (storage)
 - \`ytimesy.net.fetch(url, { method, headers, body })\`: https to a host in \`net\`, after the person allows it once; \`{ status, text }\` (net)
 - \`ytimesy.status.set(slotId, text)\`
+${SURFACE_GUIDE.api}
 - \`ytimesy.on(name, handler)\`: turn events, when listed in \`events\`, reach \`main\` and the mod's pages: ${MOD_EVENTS.map((event) => `\`${event}\``).join(", ")} (\`turn.finished\` carries \`{ chatId, usage }\`). Always delivered to \`main\`: \`command\` and \`action\` for the mod's own slots. Every frame hears \`theme\`.
 - Theme: every page gets the app's live \`--app-*\` tokens as CSS variables (colours, fonts, and any extra \`--app-*\` a style sets on \`:root\`), so \`color: var(--app-accent)\` follows the person's theme. \`ytimesy.on("theme", tokens => ...)\` hears each change (for a canvas).
+
+${SURFACE_GUIDE.sections}
 
 ### Safety net
 

@@ -702,6 +702,8 @@ export const boxPortArgs = {
 	pluginSkillIndex: z.object({ projectId: optionalText }),
 	pluginSkillBody: z.object({ installId: portText, skill: portText }),
 	harnessVariant: z.object({}),
+	/** The names and hints of the person's reply-block renderers (mods), never their files. */
+	replyRenderers: z.object({}),
 	isDevEvalUser: z.object({}),
 	otherRunningTurnOnMachine: z.object({ vm: portText }),
 	/** Secret NAMES and kinds only: never a value, an env file or a redaction list. */

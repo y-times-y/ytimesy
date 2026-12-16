@@ -137,6 +137,12 @@ vi.mock("../services/attempt-loop-deps", () => ({
 vi.mock("../adapters/mcp-servers", () => ({
 	connectableMcpServers: async () => [],
 }));
+const replyRenderers = vi.hoisted(() => ({
+	list: [] as { via: "fence" | "directive"; name: string; hint: string }[],
+}));
+vi.mock("../adapters/reply-renderers", () => ({
+	replyRenderersForUser: async () => replyRenderers.list,
+}));
 vi.mock("../adapters/plugin-installs", () => ({
 	enabledPluginSkillIndex: async () => [],
 	pluginSkillBody: async () => null,
@@ -374,6 +380,26 @@ it("sends run_code and the lean tools to the Codex subscription when codeMode=pr
 	expect(record).toMatchObject({ turnId: "turn", step: 1, call: 0 });
 	expect(record.tools).toEqual(names);
 	expect(saved.instructions).toBe(body.instructions);
+});
+
+it("tells the root builder, in one line, which reply blocks the person's mods draw", async () => {
+	replyRenderers.list = [
+		{ via: "fence", name: "chart", hint: "JSON with labels and series" },
+		{ via: "directive", name: "checklist", hint: "one item per line" },
+	];
+	try {
+		const { body } = await sentRequest({ codeMode: "primary" });
+		const lines = body.instructions
+			.split("\n")
+			.filter((line) => line.startsWith("Live blocks:"));
+		expect(lines).toHaveLength(1);
+		expect(lines[0]).toContain("```chart (JSON with labels and series)");
+		expect(lines[0]).toContain(":::checklist (one item per line)");
+	} finally {
+		replyRenderers.list = [];
+	}
+	const { body } = await sentRequest({ codeMode: "primary" });
+	expect(body.instructions).not.toContain("Live blocks:");
 });
 
 it("sends nothing in code mode primary that batches several steps into one shell command", async () => {

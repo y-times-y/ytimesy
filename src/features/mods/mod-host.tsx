@@ -62,6 +62,8 @@ import {
 	useModStatus,
 } from "./mod-page";
 import { createModRuntime, type ModServices } from "./mod-runtime";
+import { surfaceCall } from "./mod-surface-services";
+import { ModSurfacesHost } from "./mod-surfaces-host";
 import { USER_STYLES_GLOBAL } from "./user-styles";
 
 /**
@@ -169,6 +171,7 @@ const services: ModServices = {
 		},
 	},
 	setStatus: (key, text) => modStatus.set(key, text),
+	surface: surfaceCall,
 	listThreads: () => modPage.threads()?.list() ?? [],
 	openThread: (id) => modPage.threads()?.open(id) ?? false,
 	openFile: (path) => modPage.files()?.open(path) ?? false,
@@ -447,9 +450,12 @@ export function ModHost() {
 	const [checked, setChecked] = useState<ReadonlyMap<string, string>>(
 		new Map(),
 	);
-	const pages = [...slots.panelTabs, ...slots.sidebarSections].filter(
-		({ mod, key }) => checked.get(key) !== filesKey(mod),
-	);
+	const pages = [
+		...slots.panelTabs,
+		...slots.sidebarSections,
+		...slots.pages,
+		...slots.overlays,
+	].filter(({ mod, key }) => checked.get(key) !== filesKey(mod));
 	// Mods' pages follow the app's look: sent now and after every style change.
 	useEffect(() => {
 		let frame = 0;
@@ -504,6 +510,7 @@ export function ModHost() {
 				))}
 			</div>
 			<ModBackground />
+			<ModSurfacesHost slots={slots} />
 			<ModQuestionDialog />
 		</>
 	);

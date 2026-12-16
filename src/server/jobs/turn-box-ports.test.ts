@@ -191,6 +191,12 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			],
 			["isDevEvalUser", () => ports.isDevEvalUser(USER), {}, false],
 			[
+				"replyRenderers",
+				() => ports.replyRenderers?.(USER) ?? Promise.resolve(null),
+				{},
+				[{ via: "fence", name: "chart", hint: "JSON" }],
+			],
+			[
 				"otherRunningTurnOnMachine",
 				() => ports.otherRunningTurnOnMachine(USER, TURN, "vm-1"),
 				{ vm: "vm-1" },

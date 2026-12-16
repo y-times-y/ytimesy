@@ -322,9 +322,16 @@ import { useSessionSyncNudges } from "../local-import/use-session-sync";
 import { markAgentTurn } from "../mods/agent-turn-hook";
 import { useCustomizationBridge } from "../mods/customization-flag";
 import { lastTurnUsage, modChatView } from "../mods/mod-chat-view";
+import {
+	ModFullPage,
+	modFullPage,
+	useOpenModPage,
+} from "../mods/mod-full-page";
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
 import { ModPart } from "../mods/mod-parts";
+import { modThreadOf, useModPaletteItems } from "../mods/mod-small-slots";
+import { modThreads } from "../mods/mod-surface-services";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
 	environmentProgressQuery,
@@ -1058,15 +1065,27 @@ export function WorkspaceHome({
 	const closeFullPages = () => {
 		setMemoryPageOpen(false);
 		setWorkPage(null);
+		modFullPage.close();
 	};
+	/** A mod's full page (mod-full-page.tsx), in place of the chat like Memory. */
+	const modPageKey = useOpenModPage();
 	/** The Memory page's view: Blocks first, then this browser's last choice. */
 	const [memoryView, setMemoryView] = useState<MemoryView>(DEFAULT_MEMORY_VIEW);
 	/** Opens the Memory page in its saved view, in one update: no snap. */
 	const openMemoryPage = () => {
 		setMemoryView(readSavedMemoryView());
 		setWorkPage(null);
+		modFullPage.close();
 		setMemoryPageOpen(true);
 	};
+	// A mod's page opened from the sidebar takes the place of the others.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: only a newly opened page closes the compact sidebar.
+	useEffect(() => {
+		if (!modPageKey) return;
+		setMemoryPageOpen(false);
+		setWorkPage(null);
+		if (compact) setProjectsOpen(false);
+	}, [modPageKey]);
 	const startSession = useServerFn(startProjectAgentSession);
 	const prewarmSession = useServerFn(prewarmProjectAgentSession);
 	/** Chats whose machine copy was already asked for in this page. */
@@ -1964,6 +1983,18 @@ export function WorkspaceHome({
 		);
 		return () => modPage.setChat(null);
 	}, []);
+	// The thread list for mods with "threads.read" (mod-surface-services.ts).
+	const chatsForMods = useRef(projectChats);
+	chatsForMods.current = projectChats;
+	useEffect(
+		() =>
+			modThreads.setReader(() =>
+				chatsForMods.current.flatMap(({ project, chats: listed }) =>
+					listed.map((chat) => modThreadOf(chat, projectDisplayName(project))),
+				),
+			),
+		[],
+	);
 	// A mod's part opens a file of the open chat as a click on its name does.
 	const openFileForMods = useRef<(path: string) => boolean>(() => false);
 	openFileForMods.current = (path) => {
@@ -2785,7 +2816,8 @@ export function WorkspaceHome({
 	// composer, or a view that is not this chat's). Reported once per chat
 	// (kind and last action only), and the chat is read again once.
 	// A full page (Memory, Issues, Pull requests) stands in the chat's place: nothing to check.
-	const blankChatId = memoryPageOpen || workPage ? undefined : activeSessionId;
+	const blankChatId =
+		memoryPageOpen || workPage || modPageKey ? undefined : activeSessionId;
 	const blankLook = useRef({ chatId: blankChatId, viewIsChats: true });
 	blankLook.current = {
 		chatId: blankChatId,
@@ -5097,7 +5129,7 @@ export function WorkspaceHome({
 			repo: detail.repo,
 			number: detail.number,
 			repository: connected,
-			chatShowing: !workPage && !memoryPageOpen,
+			chatShowing: !workPage && !memoryPageOpen && !modPageKey,
 			activeChatId: activeSessionId,
 			chatPullRequest: sessionPullRequest,
 			ownerChat: owner ? { id: owner.id, title: owner.title } : undefined,
@@ -5174,6 +5206,7 @@ export function WorkspaceHome({
 	}
 
 	const [paletteOpen, setPaletteOpen] = useState(false);
+	const modPaletteItems = useModPaletteItems();
 	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const inspectorShortcutHint = useShortcutHint("toggleInspector");
 	const chatPullRequestRepository = pullRequestPanelRepository({
@@ -5430,6 +5463,7 @@ export function WorkspaceHome({
 			shortcut: "shortcuts",
 			run: () => setShortcutsOpen(true),
 		},
+		...modPaletteItems,
 		...projectChats.flatMap(({ project, chats: listed }) =>
 			listed.map(
 				(chat): CommandPaletteItem => ({
@@ -5512,6 +5546,7 @@ export function WorkspaceHome({
 								openChat(chatId);
 							}}
 							onOpenWorkItems={(kind) => {
+								modFullPage.close();
 								setMemoryPageOpen(false);
 								setWorkFocus(null);
 								setWorkPage(kind);
@@ -5590,12 +5625,16 @@ export function WorkspaceHome({
 								className="workspace-main"
 								data-memory-page={memoryPageOpen ? "true" : undefined}
 								data-work-page={workPage ? "true" : undefined}
+								data-mod-page={modPageKey ? "true" : undefined}
 								inert={layoutCompact && shownProjectsOpen}
 								data-can-expand-inspector={
 									inspectorOpen && !layoutCompact && !inspectorCompact
 								}
 							>
-								{refreshingChat && !memoryPageOpen && !workPage ? (
+								{refreshingChat &&
+								!memoryPageOpen &&
+								!workPage &&
+								!modPageKey ? (
 									<span className="chat-updating" role="status">
 										Updating…
 									</span>
@@ -5654,6 +5693,7 @@ export function WorkspaceHome({
 								>
 									<PanelRight size={16} />
 								</button>
+								{modPageKey ? <ModFullPage /> : null}
 								{memoryPageOpen ? (
 									<Suspense fallback={null}>
 										<MemoryPage

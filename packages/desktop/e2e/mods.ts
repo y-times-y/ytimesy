@@ -332,3 +332,115 @@ export async function shot(app: Desktop, name: string) {
 	);
 	writeFileSync(`${dir}/${name}.png`, Buffer.from(data, "base64"));
 }
+
+/**
+ * Clicks a point of a mod's frame (x, y in the frame's own CSS pixels), as a
+ * person's mouse does: the frame is sandboxed in its own process, so the test
+ * cannot reach into it; what the click changed is read where the app keeps it.
+ */
+type DomNode = {
+	nodeId: number;
+	children?: DomNode[];
+	contentDocument?: DomNode;
+};
+
+/**
+ * Where an element inside a mod's frame is, relative to the frame, found
+ * through the DOM domain (a page's layout differs between machines, so a
+ * fixed point can miss it); null when the frame's document is not reachable.
+ */
+async function pointInFrame(
+	app: Desktop,
+	selector: string,
+	inner: string,
+): Promise<{ x: number; y: number } | null> {
+	const { root } = await app.c.send<{ root: DomNode }>("DOM.getDocument", {
+		depth: -1,
+		pierce: true,
+	});
+	const { nodeId: frameId } = await app.c.send<{ nodeId: number }>(
+		"DOM.querySelector",
+		{ nodeId: root.nodeId, selector },
+	);
+	const find = (node: DomNode): DomNode | null => {
+		if (node.nodeId === frameId) return node;
+		for (const child of [
+			...(node.children ?? []),
+			...(node.contentDocument ? [node.contentDocument] : []),
+		]) {
+			const found = find(child);
+			if (found) return found;
+		}
+		return null;
+	};
+	const document = find(root)?.contentDocument;
+	if (!frameId || !document) return null;
+	const { nodeId } = await app.c.send<{ nodeId: number }>("DOM.querySelector", {
+		nodeId: document.nodeId,
+		selector: inner,
+	});
+	if (!nodeId) return null;
+	const [frameBox, box] = await Promise.all(
+		[frameId, nodeId].map((id) =>
+			app.c.send<{ model: { border: number[] } }>("DOM.getBoxModel", {
+				nodeId: id,
+			}),
+		),
+	);
+	const center = (quad: number[]) => ({
+		x: ((quad[0] ?? 0) + (quad[4] ?? 0)) / 2,
+		y: ((quad[1] ?? 0) + (quad[5] ?? 0)) / 2,
+	});
+	const element = center(box.model.border);
+	return {
+		x: element.x - (frameBox.model.border[0] ?? 0),
+		y: element.y - (frameBox.model.border[1] ?? 0),
+	};
+}
+
+/** A click on an element inside a mod's frame, as a person clicks it; the point is the fallback. */
+export async function clickInFrameOn(
+	app: Desktop,
+	selector: string,
+	inner: string,
+	fallback: { x: number; y: number },
+) {
+	const at = await pointInFrame(app, selector, inner).catch(() => null);
+	await clickInFrame(app, selector, at?.x ?? fallback.x, at?.y ?? fallback.y);
+}
+
+export async function clickInFrame(
+	app: Desktop,
+	selector: string,
+	x: number,
+	y: number,
+) {
+	const box = await app.c.eval<{
+		x: number;
+		y: number;
+		hit: string | null;
+	} | null>(
+		`(() => { const f = document.querySelector(${JSON.stringify(selector)}); const r = f?.getBoundingClientRect(); if (!r) return null; const at = document.elementFromPoint(r.x + ${x}, r.y + ${y}); return { x: r.x, y: r.y, hit: at === f ? null : at ? at.tagName.toLowerCase() + (at.className && typeof at.className === 'string' ? '.' + at.className.trim().split(/\\s+/).join('.') : '') : 'nothing' }; })()`,
+		false,
+	);
+	if (!box) throw new Error(`No frame ${selector}`);
+	if (box.hit)
+		throw new Error(
+			`The click at (${x}, ${y}) in ${selector} would land on ${box.hit}, not the frame`,
+		);
+	const at = { x: box.x + x, y: box.y + y };
+	// A small move first, so the pointer enters the frame.
+	for (const dx of [-6, 0])
+		await app.c.send("Input.dispatchMouseEvent", {
+			type: "mouseMoved",
+			x: at.x + dx,
+			y: at.y,
+		});
+	for (const type of ["mousePressed", "mouseReleased"])
+		await app.c.send("Input.dispatchMouseEvent", {
+			type,
+			...at,
+			button: "left",
+			clickCount: 1,
+		});
+}

@@ -3,6 +3,10 @@ import path from "node:path";
 import type { IpcMainInvokeEvent } from "electron";
 import { checkModCall } from "../../../../src/domain/mod-bridge-protocol.ts";
 import { loadMod } from "../../../../src/domain/mod-registry.ts";
+import {
+	type ReplyRenderer,
+	replyRenderersOf,
+} from "../../../../src/domain/mod-reply-blocks.ts";
 import type {
 	ModsSnapshot,
 	SafeModeReason,
@@ -138,6 +142,8 @@ export async function startMods(input: {
 	readonly spawnPlugin?: (folder: string) => PluginProcess;
 	/** The running plugins' tools, for this computer's chats. */
 	readonly onPluginTools?: (tools: readonly PluginToolOffer[]) => void;
+	/** The running mods' reply-block renderers (none in safe mode), for this computer's local-only chats. */
+	readonly onReplyRenderers?: (renderers: readonly ReplyRenderer[]) => void;
 	/** The app's page, for the Customize chat's self-check (self-check-page.ts); absent: no checks. */
 	readonly selfCheckPage?: (push: () => number) => SelfCheckPage | null;
 }) {
@@ -195,13 +201,21 @@ export async function startMods(input: {
 			? { allowPlugins: plugins.allowed(), plugins: plugins.views() }
 			: {}),
 	});
+	const renderers = () =>
+		input.onReplyRenderers?.(
+			safeMode.on
+				? []
+				: replyRenderersOf({ styles: [], mods: folders.read(), off: [...off] }),
+		);
 	const push = () => {
 		const sent = snapshot();
 		input.sendToApp(CHANNELS.modsChanged, sent);
 		input.onChanged?.();
 		void plugins?.sync();
+		renderers();
 		return sent.stamp ?? 0;
 	};
+	renderers();
 	let pushTimer: NodeJS.Timeout | undefined;
 	// A plugin's state changed (started, crashed): the page hears it, without syncing again.
 	pushLater = () => {

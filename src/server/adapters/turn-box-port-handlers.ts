@@ -59,6 +59,7 @@ import {
 	savePreparedCheckoutDirectory,
 	saveSessionDerivedValue,
 } from "./prepared-checkout";
+import { replyRenderersForUser } from "./reply-renderers";
 import { acceptPeerInbox, readPeerInbox } from "./server-peer-inbox";
 import { subagentAncestors } from "./subagents";
 import { prepareTurnAccount, rotateAfterLimit } from "./subscription-accounts";
@@ -383,6 +384,8 @@ async function handle(
 			return enabledPluginSkillIndex(user, call.args.projectId);
 		case "pluginSkillBody":
 			return pluginSkillBody(user, call.args.installId, call.args.skill);
+		case "replyRenderers":
+			return replyRenderersForUser(user);
 		case "harnessVariant":
 			return harnessVariantForUser(user);
 		case "isDevEvalUser":

@@ -262,6 +262,7 @@ const REPEATABLE_PORT_OPS: ReadonlySet<string> = new Set([
 	"pluginSkillIndex",
 	"isDevEvalUser",
 	"harnessVariant",
+	"replyRenderers",
 	"claude",
 ]);
 

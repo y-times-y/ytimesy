@@ -44,7 +44,11 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		post({ id, method, params: params || {} });
 	});
 	const crash = (error) => post({ type: "crash", message: String((error && error.message) || error || "error").slice(0, 300) });
-	addEventListener("error", (event) => crash(event.error || event.message));
+	// The browser's "ResizeObserver loop" notice is not the mod's error: a page that sizes itself raises it.
+	addEventListener("error", (event) => {
+		if (/ResizeObserver loop/.test(String(event.message || ""))) return;
+		crash(event.error || event.message);
+	});
 	addEventListener("unhandledrejection", (event) => crash(event.reason));
 	addEventListener("message", (event) => {
 		if (event.source !== parent) return;
@@ -99,13 +103,22 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		}),
 		net: Object.freeze({ fetch: (url, init) => call("net.fetch", Object.assign({ url }, init || {})) }),
 		status: Object.freeze({ set: (slot, text) => call("status.set", { slot, text }) }),
+		block: window.__ytimesyBlock ? Object.freeze(window.__ytimesyBlock) : null,
+		badge: Object.freeze({ set: (slot, count) => call("badge.set", { slot, count }) }),
+		threads: Object.freeze({
+			list: () => call("threads.list"),
+			badge: (slot, thread, text, tone) => call("threads.badge", { slot, thread, text, tone }),
+		}),
+		overlay: Object.freeze({
+			show: (slot) => call("overlay.show", { slot }),
+			hide: (slot) => call("overlay.hide", { slot }),
+		}),
 		part: Object.freeze({
 			onInput: (handler) => {
 				(handlers["part.input"] = handlers["part.input"] || []).push(handler);
 				if ("part.input" in last) handler(last["part.input"]);
 			},
 		}),
-		threads: Object.freeze({ list: () => call("threads.list") }),
 		app: Object.freeze({
 			openThread: (id) => call("app.openThread", { id }),
 			openFile: (path) => call("app.openFile", { path }),
@@ -123,6 +136,27 @@ const MOD_BASE_STYLE = `<style>:root{color-scheme:dark;--app-bg:#0a0a0a;--app-te
 const HEAD = `<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${MOD_CSP}">${MOD_SDK_SCRIPT}${MOD_BASE_STYLE}`;
 const headWith = (theme?: FrameTheme) =>
 	theme ? `${HEAD}${frameThemeStyle(theme)}` : HEAD;
+
+/**
+ * What a reply block's frame is given before its own code runs
+ * (`ytimesy.block`): the block's text and where it is. JSON with every `<`
+ * escaped, so the text cannot end the script element.
+ */
+export type ModBlockBoot = {
+	readonly via: "fence" | "directive";
+	readonly name: string;
+	readonly text: string;
+	readonly attributes: Readonly<Record<string, string>>;
+	/** Stable across reloads: the reply's id and the block's place in it. */
+	readonly key: string;
+};
+function bootScript(block: ModBlockBoot) {
+	const json = JSON.stringify(block)
+		.replace(/</g, "\\u003c")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+	return `<script>window.__ytimesyBlock=${json};</script>`;
+}
 const LEADING_DOCTYPE = /^(?:\s|<!--[\s\S]*?-->)*<!doctype[^>]*>/i;
 
 /** Text placed inside a script element cannot end it early. */
@@ -163,9 +197,16 @@ export function modPageDocument(
 	html: string,
 	files: Readonly<Record<string, string>>,
 	theme?: FrameTheme,
+	block?: ModBlockBoot,
 ) {
 	const page = inlineOwnFiles(html, files);
-	const head = headWith(theme);
+	const themed = headWith(theme);
+	const head = block
+		? themed.replace(
+				MOD_SDK_SCRIPT,
+				() => `${bootScript(block)}${MOD_SDK_SCRIPT}`,
+			)
+		: themed;
 	const doctype = LEADING_DOCTYPE.exec(page);
 	if (!doctype)
 		return `<!doctype html><html><head>${head}</head><body>${page}</body></html>`;
