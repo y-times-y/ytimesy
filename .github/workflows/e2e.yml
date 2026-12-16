@@ -5,8 +5,9 @@
 # `wrangler dev --local`, a throwaway Postgres, the edge's device API, the
 # DeviceHub) with a scripted model. No secret, no real model call.
 #
-# Pull requests run the Linux journeys (e2e-linux.yml, ubuntu, xvfb): they are
-# the gate. The macOS journeys run on pushes to main, nightly, by hand, and (as
+# Pull requests run the core journeys and the ones they change on Linux
+# (e2e-linux.yml, ubuntu, xvfb): they are the gate. Every journey runs on main
+# after each merge (Linux and macOS) and nightly. The macOS journeys run on pushes to main, nightly, by hand, and (as
 # a reusable workflow) before a desktop release's draft is made (desktop.yml),
 # where they are the full set. The journeys tagged `@mac` need a real macOS
 # (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
@@ -59,16 +60,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The pull request gate (and every push): everything that is not @mac, on Linux.
-  linux:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    uses: ./.github/workflows/e2e-linux.yml
-    with:
-      set: linux
-
-  # The quick lane: the journey files this pull request adds or changes, alone
-  # in one job, so their answer comes in minutes rather than after every
-  # shard. An early answer only: the full run above is still the gate.
+  # What a pull request runs: the core journeys (packages/desktop/e2e/core-journeys.txt)
+  # and the ones it adds or changes. Every journey when it changes the
+  # journeys' harness or the stack they run on, which any journey depends on.
   changed:
     if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
@@ -80,17 +74,27 @@ jobs:
           fetch-depth: 0
       - id: list
         run: |
-          files=$(git diff --name-only --diff-filter=d "origin/${{ github.base_ref }}...HEAD" -- 'packages/desktop/e2e/journeys/*.e2e.ts' | head -n 9)
-          # More than eight is most of a shard: the full run answers as soon.
-          if [ "$(printf '%s\n' "$files" | grep -c .)" -gt 8 ]; then files=""; fi
+          base="origin/${{ github.base_ref }}...HEAD"
+          if git diff --name-only "$base" -- 'packages/desktop/e2e/*.ts' 'packages/desktop/e2e/vitest.config.ts' 'scripts/rehearsal/**' 'scripts/ademark/**' '.github/workflows/e2e*.yml' | grep -q .; then
+            echo "The harness or the stack changed: every journey."
+            echo "files=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$( (grep -v '^#' packages/desktop/e2e/core-journeys.txt; git diff --name-only --diff-filter=d "$base" -- 'packages/desktop/e2e/journeys/*.e2e.ts') | grep . | sort -u | while read -r f; do [ -f "$f" ] && echo "$f"; done)
+          printf '%s\n' "$files"
           echo "files=$(printf '%s' "$files" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
-  changed-journeys:
+
+  # The pull request gate (and every push): everything that is not @mac, on
+  # Linux. A pull request runs its list above on 4 jobs; main, a run by hand
+  # and the nightly run every journey on 8.
+  linux:
     needs: changed
-    if: ${{ needs.changed.outputs.files != '' }}
+    if: ${{ !cancelled() && !startsWith(github.ref, 'refs/tags/') && needs.changed.result != 'failure' }}
     uses: ./.github/workflows/e2e-linux.yml
     with:
       set: linux
       files: ${{ needs.changed.outputs.files }}
+      shards: ${{ needs.changed.outputs.files && 4 || 8 }}
 
   # The journeys no longer fit one 15-minute job: three shards run side by side,
   # and the job named e2e (the one people and scripts read) passes only when all do.

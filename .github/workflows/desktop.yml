@@ -293,20 +293,42 @@ jobs:
         continue-on-error: true
         run: pnpm vitest run src/server/jobs/local-windows.test.ts
 
-  # The user journeys (e2e.yml) on the tagged sources: no draft without them.
+  # The user journeys (e2e.yml) on the tagged sources: no draft without them
+  # (main's own run of them on the same commit counts).
   # They run the hidden development app, not the packaged one: an installed
   # build ignores the hooks that hide its window and answer its native dialogs
   # (packages/desktop/src/dev-hooks.ts). The packaged app gets the smoke test.
   # Named apart from e2e.yml's `e2e` job, which is the pull request check.
-  release-e2e:
+  # Not again when main already ran every journey (Linux and macOS) on this
+  # very commit and passed: the same sources, the same journeys.
+  main-journeys:
     needs: preflight
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    outputs:
+      passed: ${{ steps.check.outputs.passed }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/e2e.yml/runs?head_sha=${GITHUB_SHA}&branch=main&event=push&status=success" --jq '.total_count > 0')
+          echo "Main's journeys passed on ${GITHUB_SHA}: $passed"
+          echo "passed=$passed" >> "$GITHUB_OUTPUT"
+  release-e2e:
+    needs: [preflight, main-journeys]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && needs.main-journeys.outputs.passed != 'true'
     uses: ./.github/workflows/e2e.yml
 
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [build, release-e2e]
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') &&
+      needs.build.result == 'success' &&
+      (needs.release-e2e.result == 'success' || (needs.release-e2e.result == 'skipped' && needs.main-journeys.outputs.passed == 'true'))
+    needs: [build, main-journeys, release-e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -11,13 +11,15 @@ cloud-machine part is not built.
   menus, signing, launchd). Everything else is a Linux journey.
 - `E2E_SET` picks the group (`packages/desktop/e2e/journey-set.ts`):
   `linux` (no `@mac`), `mac` (only `@mac`), `all` (default, the release-time run).
-- `.github/workflows/e2e-linux.yml` runs `E2E_SET=linux` in 3 shards on
+- `.github/workflows/e2e-linux.yml` runs `E2E_SET=linux` in up to 8 shards on
   `ubuntu-latest`. `.github/workflows/e2e.yml` stays on macOS.
-- On a pull request, `e2e.yml` also runs the journey files the pull request
-  adds or changes on their own (`changed-journeys`, up to eight files), so their
-  result comes in minutes. The full run stays the gate.
+- A pull request runs the core journeys (`packages/desktop/e2e/core-journeys.txt`)
+  and the ones it adds or changes, on 4 jobs; every journey when it changes the
+  harness (`packages/desktop/e2e/*.ts`) or the stack. Main runs every journey
+  after each merge (Linux on 8 jobs, and macOS), and so does the nightly run.
+  A release reuses main's run on its commit when that passed.
 - One journey by hand, while fixing it (minutes instead of every shard):
-  `gh workflow run e2e-linux.yml --ref <branch> -f files="packages/desktop/e2e/journeys/x.e2e.ts"`.
+  `gh workflow run e2e-linux.yml --ref <branch> -f shards=1 -f files="packages/desktop/e2e/journeys/x.e2e.ts"`.
 
 ## Linux specifics in the harness
 

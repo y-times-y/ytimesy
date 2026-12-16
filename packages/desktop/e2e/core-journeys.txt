@@ -1,0 +1,17 @@
+# The journeys every pull request runs (with the ones it adds or changes);
+# every journey runs on main after each merge, on macOS too, and nightly.
+# One file per line, from the repository root. Keep it to what people do most.
+packages/desktop/e2e/journeys/control-matrix.e2e.ts
+packages/desktop/e2e/journeys/model-per-chat.e2e.ts
+packages/desktop/e2e/journeys/open-every-thread.e2e.ts
+packages/desktop/e2e/journeys/send-shows-at-once.e2e.ts
+packages/desktop/e2e/journeys/send-and-come-back.e2e.ts
+packages/desktop/e2e/journeys/queue-and-stop-here.e2e.ts
+packages/desktop/e2e/journeys/quiet-failures.e2e.ts
+packages/desktop/e2e/journeys/super-agent-runs-threads.e2e.ts
+packages/desktop/e2e/journeys/super-agent-wake.e2e.ts
+packages/desktop/e2e/journeys/subagents-here.e2e.ts
+packages/desktop/e2e/journeys/place-invariant.e2e.ts
+packages/desktop/e2e/journeys/web-parity.e2e.ts
+packages/desktop/e2e/journeys/customization-off.e2e.ts
+packages/desktop/e2e/journeys/import-and-continue.e2e.ts

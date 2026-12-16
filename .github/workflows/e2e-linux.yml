@@ -6,10 +6,9 @@
 # here (E2E_SET=linux, packages/desktop/e2e/journey-set.ts).
 #
 # Called by e2e.yml on pull requests: these journeys are the pull request gate.
-# With `files` it runs only those journey files, in one job: e2e.yml's quick
-# lane (the journeys a pull request changed, an early answer) and a run by hand
-# while fixing one journey:
-#   gh workflow run e2e-linux.yml --ref <branch> -f files="packages/desktop/e2e/journeys/x.e2e.ts"
+# With `files` it runs only those journey files: a pull request's list
+# (e2e.yml) and a run by hand while fixing one journey (shards=1):
+#   gh workflow run e2e-linux.yml --ref <branch> -f shards=1 -f files="packages/desktop/e2e/journeys/x.e2e.ts"
 name: E2E Linux
 
 on:
@@ -22,6 +21,10 @@ on:
       files:
         type: string
         default: ""
+      shards:
+        description: "How many jobs share the journeys"
+        type: number
+        default: 8
   workflow_dispatch:
     inputs:
       set:
@@ -30,6 +33,9 @@ on:
       files:
         description: "Only these journey files (space-separated); empty runs them all"
         default: ""
+      shards:
+        description: "How many jobs share the journeys"
+        default: "8"
 
 permissions:
   contents: read
@@ -45,7 +51,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.files && '[1]' || '[1, 2, 3]') }}
+        # 1, 2, 4 or 8 jobs (8 unless asked).
+        shard: ${{ fromJSON(inputs.shards == 1 && '[1]' || inputs.shards == 2 && '[1, 2]' || inputs.shards == 4 && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -95,13 +102,11 @@ jobs:
           ADEMARK_EXTRA_ARGS: "--no-sandbox --disable-gpu --disable-dev-shm-usage"
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
           FILES: ${{ inputs.files }}
+          SHARD: ${{ matrix.shard }}/${{ inputs.shards || 8 }}
+        # A shard can get no file when there are fewer files than shards: that passes.
         run: |
-          if [ -n "$FILES" ]; then
-            # shellcheck disable=SC2086 # the space-separated list of files
-            xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" pnpm e2e:desktop $FILES
-          else
-            xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" pnpm e2e:desktop --shard=${{ matrix.shard }}/3
-          fi
+          # shellcheck disable=SC2086 # FILES is a space-separated list of files
+          xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" pnpm e2e:desktop $FILES --shard="$SHARD" --passWithNoTests
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
