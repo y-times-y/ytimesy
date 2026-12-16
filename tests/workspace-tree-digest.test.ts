@@ -41,7 +41,7 @@ describe.skipIf(!native && !docker)("in-guest tree digest", () => {
 	const build = `rm -rf ${base} && mkdir -p ${root}/src/deep ${root}/.git ${other} && cd ${root} && printf 'hello' > a.txt && printf 'x' > src/b.ts && printf '\\000\\001\\377' > src/deep/bin && printf 'SECRET=1' > .env && printf 'ref' > .git/HEAD && touch empty && mkdir emptydir && chmod 600 .env && printf 'o' > ${other}/o`;
 	const digest = (roots = [root]) => retainedTreeDigest(vm, roots);
 
-	beforeAll((context) => {
+	beforeAll(({ skip }) => {
 		if (!docker) return;
 		try {
 			container = execFileSync("docker", [
@@ -57,7 +57,7 @@ describe.skipIf(!native && !docker)("in-guest tree digest", () => {
 		} catch {
 			// Docker Hub sometimes refuses an anonymous pull. The suite already
 			// skips when Docker is missing; a pull that cannot start is the same.
-			context.skip();
+			skip();
 		}
 	}, 60_000);
 	afterAll(() => {

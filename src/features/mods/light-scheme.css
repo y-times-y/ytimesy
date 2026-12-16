@@ -444,6 +444,7 @@ html[data-app-scheme="light"] .thread-card-section { border-top: 1px solid var(-
 html[data-app-scheme="light"] .thread-card-pr[data-pr="open"] svg { color: #007d08; }
 html[data-app-scheme="light"] .thread-card-pr[data-pr="merged"] svg { color: #7f4acd; }
 html[data-app-scheme="light"] .sidebar-thread-filter:hover, html[data-app-scheme="light"] .sidebar-thread-filter:focus-visible, html[data-app-scheme="light"] .sidebar-thread-filter[data-state="open"] { background: rgba(0, 0, 0, 0.078); color: #141414; }
+html[data-app-scheme="light"] .sidebar-group-head[data-drop="true"], html[data-app-scheme="light"] .sidebar-chat-row[data-drop="true"] { background: rgba(0, 0, 0, 0.059); }
 html[data-app-scheme="light"] .setup-card { --setup-card-accent: rgba(0, 0, 0, 0.62); border: 1px solid rgba(0, 0, 0, 0.1); background: rgba(0, 0, 0, 0.025); color: rgba(0, 0, 0, 0.6); }
 html[data-app-scheme="light"] .setup-card[data-tone="failure"] { --setup-card-accent: #b41926; }
 html[data-app-scheme="light"] .setup-card[data-state="ready"] { --setup-card-accent: #006f22; }
@@ -1118,6 +1119,11 @@ html[data-app-scheme="light"] .tool-clamp:not([data-open]) { -webkit-mask-image:
 html[data-app-scheme="light"] .tool-show-more { color: #757575; }
 html[data-app-scheme="light"] .tool-show-more:hover { color: #2b2b2b; }
 /* src/features/super-agents/super-agents.css */
+html[data-app-scheme="light"] .super-agent-field > span, html[data-app-scheme="light"] .super-agent-switch > span { color: #757575; }
+html[data-app-scheme="light"] .super-agent-field input, html[data-app-scheme="light"] .super-agent-field select { border: 1px solid rgba(0, 0, 0, 0.141); background: rgba(0, 0, 0, 0.031); color: #141414; }
+html[data-app-scheme="light"] .super-agent-field select { background-image: linear-gradient(45deg, transparent 50%, #757575 50%), linear-gradient(135deg, #757575 50%, transparent 50%); }
+html[data-app-scheme="light"] .super-agent-field input::placeholder { color: #909090; }
+html[data-app-scheme="light"] .super-agent-field input:focus, html[data-app-scheme="light"] .super-agent-field select:focus { border-color: rgba(0, 0, 0, 0.302); }
 html[data-app-scheme="light"] .super-agent-add:hover, html[data-app-scheme="light"] .super-agent-add[data-state="open"], html[data-app-scheme="light"] .super-agent-settings:hover, html[data-app-scheme="light"] .super-agent-settings[data-state="open"] { background: rgba(0, 0, 0, 0.078); color: #141414; }
 /* src/features/workspace/file-preview.css */
 html[data-app-scheme="light"] .file-preview-switch button[aria-pressed="true"] { background: rgba(127, 127, 127, 0.14); }
