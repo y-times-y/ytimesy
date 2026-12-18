@@ -1045,12 +1045,24 @@ export class Desktop {
 		return (await this.projects()).find((p) => p.id === projectId)?.superAgents;
 	}
 
-	/** The section's "+" for the open project: a new Super agent with this name and role. */
+	/** The section's "+": a project, then a name and a role. */
 	async addSuperAgent(projectId: string, name: string, role: string) {
 		await this.openSidebar();
-		const add = `document.querySelector('.super-agent-add[data-project-id="${projectId}"]')`;
+		const add = `document.querySelector('.super-agent-add')`;
 		await must(this.c, add, "the + of the Super agent section", 20_000);
 		await this.c.eval(`(${add}).click()`, false);
+		const select = `document.querySelector('.super-agent-popover select[name="super-agent-project"]')`;
+		await must(this.c, select, "the project select", 10_000);
+		await this.c.eval(
+			`(() => {
+				const field = ${select};
+				const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+				set.call(field, ${JSON.stringify(projectId)});
+				field.dispatchEvent(new Event("input", { bubbles: true }));
+				field.dispatchEvent(new Event("change", { bubbles: true }));
+			})()`,
+			false,
+		);
 		await this.typeInto(
 			'.super-agent-popover input[name="super-agent-name"]',
 			name,
