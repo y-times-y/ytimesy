@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
+import { BrandMark } from "#/components/brand/brand-mark";
 import { Button } from "#/components/ui/button";
 import type { RepositoryChoice } from "#/domain/projects";
 import { cn } from "#/lib/utils";
@@ -223,7 +224,7 @@ export function GithubOptions({
 				)}
 			</Option>
 			<Option
-				mark={<img src="/brand/mark.svg" width={16} height={16} alt="" />}
+				mark={<BrandMark size={16} />}
 				title="Install the ytimesy app"
 				line={
 					installOpened

@@ -175,6 +175,7 @@ export const THEME_SECTION: GuideSection = {
 - **Code colours.** \`--app-code-bg\`, \`--app-code-text\`, \`--app-code-comment\`, \`--app-code-keyword\`, \`--app-code-string\`, \`--app-code-number\`, \`--app-code-function\`, \`--app-code-type\`, \`--app-code-variable\`.
 - **Terminal colours.** \`--app-terminal-bg\`, \`--app-terminal-text\` and \`--app-ansi-0\` to \`--app-ansi-15\`; a terminal picks them up when it opens.
 - **Shape.** \`--app-radius\` (rows), \`--app-radius-lg\` (menus, popovers, cards), \`--app-shadow\` (menus and popovers).
+- **The logo.** \`--app-mark-1\` to \`--app-mark-5\` are the Y's five facets, from the main body to the highlight. \`--app-mark-ink\` is the word "times" and the Y² outline. Set the five together. One colour on all five flattens the mark.
 - **Mod pages follow the theme.** Each mod frame gets the resolved \`--app-bg\`, \`--app-text\`, \`--app-text-muted\`, \`--app-accent\`, \`--app-surface\`, \`--app-border\`, \`--app-font\`, \`--app-font-mono\`, \`--app-radius\` and \`color-scheme\`, updated live. Style mod pages with these variables, never fixed colours.
 - **Contrast.** Settings, Mods shows the running theme's contrast and warns below WCAG AA (4.5:1 for text, 3:1 for the accent). Fix every warning before you finish.
 

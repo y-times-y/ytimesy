@@ -215,17 +215,19 @@ button:enabled:active {
 	gap: 0;
 	line-height: 1;
 }
-.wordmark-y {
-	display: block;
-	flex-shrink: 0;
+.wordmark .brand-mark {
 	width: var(--wm);
 	height: var(--wm);
+}
+.brand-mark {
+	display: block;
+	flex-shrink: 0;
 }
 .wordmark-times {
 	font-size: calc(var(--wm) * 0.86);
 	font-weight: 500;
 	letter-spacing: -0.03em;
-	color: #f2f2f0;
+	color: var(--app-mark-ink, #f2f2f0);
 	transform: translateY(calc(var(--wm) * 0.02));
 }
 .brand-name {
@@ -1112,6 +1114,7 @@ button:enabled:active {
 	height: calc(var(--y2m) * 38 / 32);
 	width: calc(var(--y2m) * 40 / 32);
 	line-height: 0;
+	color: var(--app-mark-ink, #f2f2f0);
 }
 /* A decorative mark: dragging across it must not highlight its "2". */
 .y2-mark {
@@ -1145,8 +1148,11 @@ button:enabled:active {
 		animation: none;
 	}
 }
+.y2-mark-border {
+	stroke: currentColor;
+}
 .y2-mark-exponent {
-	fill: #f2f2f0;
+	fill: currentColor;
 	font-family: var(--font-sans, "Inter Variable", sans-serif);
 	font-size: 11px;
 	font-weight: 700;

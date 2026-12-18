@@ -1,5 +1,6 @@
 import "./first-project-heading.css";
 import { lazy, Suspense } from "react";
+import { BrandMark } from "#/components/brand/brand-mark";
 import type { Project } from "#/domain/projects";
 import { useInDesktopApp } from "../analytics/usage-choice";
 
@@ -27,7 +28,7 @@ export function FirstProjectHeading({
 	return (
 		<div className="first-project-heading">
 			<span className="first-project-mark">
-				<img src="/brand/mark.svg" width={22} height={22} alt="" />
+				<BrandMark size={22} />
 			</span>
 			<h2 className="first-project-web">Pick a repository to start</h2>
 			<h2 className="first-project-desktop">

@@ -9,7 +9,7 @@ html[data-app-scheme="light"] ::selection { background: #212121; color: #eeeeee;
 html[data-app-scheme="light"] .workspace-shell { background: #fbfbfb; }
 html[data-app-scheme="light"] .project-sidebar { background: #fbfbfb; }
 html[data-app-scheme="light"] .brand { color: #141414; }
-html[data-app-scheme="light"] .wordmark-times { color: #141414; }
+html[data-app-scheme="light"] .wordmark-times { color: var(--app-mark-ink, #141414); }
 html[data-app-scheme="light"] .sidebar-section { color: #4a4a4a; }
 html[data-app-scheme="light"] .sidebar-status-count { color: #a3a3a3; }
 html[data-app-scheme="light"] .thread-art { outline: 1px solid rgba(0, 0, 0, 0.12); }
@@ -41,9 +41,9 @@ html[data-app-scheme="light"] .sidebar-search-clear:hover { background: rgba(0, 
 html[data-app-scheme="light"] .sidebar-search-clear:focus-visible { outline: 1px solid rgba(0, 0, 0, 0.333); }
 html[data-app-scheme="light"] .sidebar-search-hit { background: rgba(0, 0, 0, 0.141); }
 html[data-app-scheme="light"] .sidebar-section-action:hover { background: rgba(0, 0, 0, 0.078); color: #141414; }
+html[data-app-scheme="light"] .y2-mark { color: var(--app-mark-ink, #141414); }
 html[data-app-scheme="light"] .y2-mark-glyph { filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.35)); }
 html[data-app-scheme="light"] .y2-mark[data-live="true"] .y2-mark-glyph { filter: drop-shadow(0 0 4px rgba(0, 0, 0, 0.75)); }
-html[data-app-scheme="light"] .y2-mark-exponent { fill: #141414; }
 html[data-app-scheme="light"] .workspace-main { background: #fbfbfb; }
 html[data-app-scheme="light"] .workspace-sidebar-toggle { color: #6d6d6d; }
 html[data-app-scheme="light"] .workspace-sidebar-toggle:hover, html[data-app-scheme="light"] .workspace-sidebar-toggle:active { color: #141414; }
@@ -1418,6 +1418,8 @@ html[data-app-scheme="light"] [data-slot="composer"] .session-composer { backgro
 html[data-app-scheme="light"] [data-slot="sidebar"] { background: var(--app-sidebar-bg, #fafafa); }
 }
 html[data-app-scheme="light"][data-desktop-platform="darwin"] [data-slot="sidebar"] { background: var(--app-sidebar-bg, rgba(0, 0, 0, 0.55)); }
+html[data-app-scheme="light"] .brand-mark { --mark-1: var(--app-mark-1, #141414); --mark-2: var(--app-mark-2, #595959); --mark-3: var(--app-mark-3, #303030); --mark-4: var(--app-mark-4, #444444); --mark-5: var(--app-mark-5, #141414); }
+html[data-app-scheme="light"] .wordmark-times, html[data-app-scheme="light"] .y2-mark { color: var(--app-mark-ink, #141414); }
 html[data-app-scheme="light"][data-customization="on"] { color: var(--app-text, var(--app-derived-text, #141414)); background: var(--app-bg, var(--app-derived-bg, #fbfbfb)); --text-muted: var(--app-text-muted, var(--app-derived-text-muted, #6c6c6c)); --surface: var(--app-surface, var(--app-derived-surface, #f6f6f6)); --list-text: var(--app-text, var(--app-derived-text, #191919)); --list-text-strong: var(--app-text, var(--app-derived-text, #141414)); --list-text-secondary: var(--app-derived-text-secondary, #545454); --list-text-muted: var( --app-text-muted, var(--app-derived-text-muted, #7a7a7a) ); --list-heading-color: var( --app-text-muted, var(--app-derived-text-muted, #858585) ); --list-icon-color: var(--app-derived-icon, #737373); --list-icon-color-active: var(--app-text, var(--app-derived-text, #1f1f1f)); --list-hover-bg: var(--app-derived-hover, rgba(0, 0, 0, 0.051)); --list-selected-bg: var(--app-derived-selected, rgba(0, 0, 0, 0.078)); --menu-bg: var(--app-surface, var(--app-derived-menu, #f2f2f2)); --menu-border: var(--app-border, var(--app-derived-border, rgba(0, 0, 0, 0.09))); --menu-divider: var(--app-border, var(--app-derived-border, rgba(0, 0, 0, 0.063))); --menu-shadow: var( --app-shadow, 0 18px 48px rgba(0, 0, 0, 0.246), 0 2px 8px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(0, 0, 0, 0.039) ); }
 html[data-app-scheme="light"][data-customization="on"].dark { --border: var(--app-border, var(--app-derived-border, rgba(0, 0, 0, 0.1))); --sidebar-border: var( --app-border, var(--app-derived-border, rgba(0, 0, 0, 0.1)) ); }
 html[data-app-scheme="light"][data-customization="on"] [data-slot="sidebar"] { background: var(--app-sidebar-bg, var(--app-derived-sidebar, #fbfbfb)); }

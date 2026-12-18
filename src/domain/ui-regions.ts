@@ -78,6 +78,13 @@ export const UI_TOKENS = {
 	"--app-ink": "Base text colour, the other end of the neutral palette",
 	"--app-radius-lg": "Corner radius of menus, popovers and cards",
 	"--app-shadow": "Shadow of menus and popovers",
+	"--app-mark-1":
+		"Logo Y, facet 1 (the main body). Set all five facets together so the mark keeps its shading",
+	"--app-mark-2": "Logo Y, facet 2",
+	"--app-mark-3": "Logo Y, facet 3",
+	"--app-mark-4": "Logo Y, facet 4",
+	"--app-mark-5": "Logo Y, facet 5 (the highlight)",
+	"--app-mark-ink": 'The word "times" between the Ys, and the Y² outline',
 	"--app-code-bg": "Code block background",
 	"--app-code-text": "Plain code text and punctuation",
 	"--app-code-comment": "Code comments",

@@ -67,6 +67,19 @@
 html[data-desktop-platform="darwin"] [data-slot="sidebar"] {
 	background: var(--app-sidebar-bg, rgba(10, 10, 10, 0.55));
 }
+/* The logo's five facets and the word between them. A style sets
+   --app-mark-1 … --app-mark-5 and --app-mark-ink; unset, the built-in Y. */
+.brand-mark {
+	--mark-1: var(--app-mark-1, #f2f2f0);
+	--mark-2: var(--app-mark-2, #a7a7a5);
+	--mark-3: var(--app-mark-3, #d0d0ce);
+	--mark-4: var(--app-mark-4, #bcbcba);
+	--mark-5: var(--app-mark-5, #ffffff);
+}
+.wordmark-times,
+.y2-mark {
+	color: var(--app-mark-ink, #f2f2f0);
+}
 
 /*
  * Customization only (html[data-customization="on"]): nothing below applies

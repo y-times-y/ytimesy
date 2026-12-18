@@ -17,6 +17,15 @@ const native =
 	spawnSync("find", ["--version"]).stdout?.toString().includes("GNU");
 const docker =
 	!native && spawnSync("docker", ["info"], { timeout: 10_000 }).status === 0;
+/** A refused anonymous pull is the same as having no Docker: skip, don't fail the release. */
+const ubuntu =
+	native ||
+	(docker &&
+		(spawnSync("docker", ["image", "inspect", "ubuntu:24.04"], {
+			timeout: 20_000,
+		}).status === 0 ||
+			spawnSync("docker", ["pull", "ubuntu:24.04"], { timeout: 90_000 })
+				.status === 0));
 let container: string | undefined;
 
 function sh(script: string) {
@@ -34,16 +43,15 @@ const vm = {
 	exec: async (input: { command: string }) => sh(input.command),
 } as unknown as Parameters<typeof retainedTreeDigest>[0];
 
-describe.skipIf(!native && !docker)("in-guest tree digest", () => {
+describe.skipIf(!ubuntu)("in-guest tree digest", () => {
 	const base = native ? `/tmp/ytimesy-digest-${randomUUID()}` : "/work";
 	const root = `${base}/repo`;
 	const other = `${base}/other`;
 	const build = `rm -rf ${base} && mkdir -p ${root}/src/deep ${root}/.git ${other} && cd ${root} && printf 'hello' > a.txt && printf 'x' > src/b.ts && printf '\\000\\001\\377' > src/deep/bin && printf 'SECRET=1' > .env && printf 'ref' > .git/HEAD && touch empty && mkdir emptydir && chmod 600 .env && printf 'o' > ${other}/o`;
 	const digest = (roots = [root]) => retainedTreeDigest(vm, roots);
 
-	beforeAll(({ skip }) => {
-		if (!docker) return;
-		try {
+	beforeAll(() => {
+		if (docker)
 			container = execFileSync("docker", [
 				"run",
 				"-d",
@@ -54,11 +62,6 @@ describe.skipIf(!native && !docker)("in-guest tree digest", () => {
 			])
 				.toString()
 				.trim();
-		} catch {
-			// Docker Hub sometimes refuses an anonymous pull. The suite already
-			// skips when Docker is missing; a pull that cannot start is the same.
-			skip();
-		}
 	}, 60_000);
 	afterAll(() => {
 		if (container) spawnSync("docker", ["rm", "-f", container]);

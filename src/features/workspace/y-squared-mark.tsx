@@ -1,14 +1,14 @@
 import { type CSSProperties, useId } from "react";
+import { BRAND_MARK_SILHOUETTE } from "#/components/brand/brand-mark";
 
 /** The sizes Y²'s mark is drawn at: sidebar, chat header, overview, empty state. */
 export type YSquaredMarkSize = 16 | 20 | 28 | 40;
 
 /**
- * The brand Y mark's silhouette, path for path from public/brand/mark.svg
+ * The brand Y mark's silhouette, the same path as public/brand/mark.svg
  * (a test keeps them equal): Y² draws the logo's own border.
  */
-export const BRAND_MARK_SILHOUETTE =
-	"M4 8h6v4l6 6 6-6V2h6v13l-9 9v6h-6v-6l-9-9V8Z";
+export { BRAND_MARK_SILHOUETTE };
 
 /** Border width in the mark's 32-unit grid. */
 const BORDER = 1.6;
@@ -56,7 +56,7 @@ export function YSquaredMark({
 						<stop offset="1" stopColor="#e5e7eb" />
 					</linearGradient>
 				</defs>
-				<path {...border} className="y2-mark-border" stroke="#F2F2F0" />
+				<path {...border} className="y2-mark-border" />
 				{live ? (
 					<path
 						{...border}

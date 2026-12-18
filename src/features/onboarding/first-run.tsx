@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
+import { BrandMark } from "#/components/brand/brand-mark";
 import {
 	FIRST_RUN_STAGES,
 	type FirstRunState,
@@ -212,7 +213,7 @@ export function GithubStep({
 				</li>
 				<li data-pending={!signedIn || undefined}>
 					<span className="first-run-task-icon">
-						<img src="/brand/mark.svg" width={16} height={16} alt="" />
+						<BrandMark size={16} />
 					</span>
 					<span className="first-run-task-copy">
 						<strong>Install the ytimesy app</strong>
