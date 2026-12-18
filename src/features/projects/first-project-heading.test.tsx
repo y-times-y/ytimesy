@@ -12,5 +12,5 @@ it("says one short line per app and renders no action on the server", () => {
 	// The folder button loads only in the desktop app, after mount.
 	expect(html).not.toContain("<button");
 	expect(html).not.toContain("<a ");
-	expect(html.match(/<p/g)).toBeNull();
+	expect(html.match(/<p[\s>]/g)).toBeNull();
 });
