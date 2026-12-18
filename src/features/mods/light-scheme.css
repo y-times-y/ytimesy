@@ -444,7 +444,6 @@ html[data-app-scheme="light"] .thread-card-section { border-top: 1px solid var(-
 html[data-app-scheme="light"] .thread-card-pr[data-pr="open"] svg { color: #007d08; }
 html[data-app-scheme="light"] .thread-card-pr[data-pr="merged"] svg { color: #7f4acd; }
 html[data-app-scheme="light"] .sidebar-thread-filter:hover, html[data-app-scheme="light"] .sidebar-thread-filter:focus-visible, html[data-app-scheme="light"] .sidebar-thread-filter[data-state="open"] { background: rgba(0, 0, 0, 0.078); color: #141414; }
-html[data-app-scheme="light"] .sidebar-group-head[data-drop="true"], html[data-app-scheme="light"] .sidebar-chat-row[data-drop="true"] { background: rgba(0, 0, 0, 0.059); }
 html[data-app-scheme="light"] .setup-card { --setup-card-accent: rgba(0, 0, 0, 0.62); border: 1px solid rgba(0, 0, 0, 0.1); background: rgba(0, 0, 0, 0.025); color: rgba(0, 0, 0, 0.6); }
 html[data-app-scheme="light"] .setup-card[data-tone="failure"] { --setup-card-accent: #b41926; }
 html[data-app-scheme="light"] .setup-card[data-state="ready"] { --setup-card-accent: #006f22; }

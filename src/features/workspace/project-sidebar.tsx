@@ -8,7 +8,6 @@ import {
 	Clock3,
 	Cloud,
 	Cpu,
-	Folder,
 	GitMerge,
 	GitPullRequest,
 	GitPullRequestClosed,
@@ -82,15 +81,6 @@ import {
 	trimmedSeenChatKeys,
 } from "#/domain/sidebar-chats";
 import {
-	createSidebarGroup,
-	parseSidebarGroups,
-	placedChatIds,
-	placeSidebarNode,
-	SIDEBAR_GROUPS_KEY,
-	type SidebarNode,
-	sidebarGroupsValue,
-} from "#/domain/sidebar-groups";
-import {
 	threadSections,
 	type Y2Row,
 	y2NeedsYouLabel,
@@ -134,7 +124,6 @@ import {
 	SuperAgentSettingsButton,
 } from "../super-agents/super-agent-editor";
 import { useInlineRename } from "./inline-rename";
-import { beginSidebarDrag, SidebarGroups } from "./sidebar-groups";
 import { SidebarSearchField } from "./sidebar-search-field";
 import type { BodyAnswer } from "./sidebar-search-lazy";
 import { SidebarViewMenu } from "./sidebar-view-menu";
@@ -305,11 +294,6 @@ export function ProjectSidebar({
 	const [pinnedChatIds, setPinnedChatIds] = useState(
 		firstPaint.choices.pinnedChatIds,
 	);
-	const [arrangement, setArrangement] = useState<SidebarNode[]>([]);
-	const placed = placedChatIds(arrangement);
-	useEffect(() => {
-		setArrangement(parseSidebarGroups(readStorage(SIDEBAR_GROUPS_KEY)));
-	}, []);
 	// Until hydrated this renders the server's markup: no pins, folds or
 	// unread marks. The first-paint script shows the saved
 	// choices meanwhile (src/features/app/first-paint.ts).
@@ -394,10 +378,6 @@ export function ProjectSidebar({
 					)
 				: listedThreads,
 		[listedThreads, filterName],
-	);
-	const openThreads = useMemo(
-		() => threadRows.filter((row) => !placed.has(row.chat.id)),
-		[threadRows, placed],
 	);
 	// A mod that draws the thread list (mod-parts.ts) sees these rows and
 	// opens a thread as a click on its row does.
@@ -536,22 +516,6 @@ export function ProjectSidebar({
 		threads: allThreads,
 		statusOf: chatStatus,
 	});
-	const groupTitles = useMemo(() => {
-		const titles = new Map<string, string>();
-		for (const row of yRows) {
-			const agent = row.project.superAgents?.find(
-				(entry) => entry.id === row.chat.id,
-			);
-			titles.set(
-				row.chat.id,
-				agent
-					? superAgentLabel(agent, projectDisplayName(row.project))
-					: projectDisplayName(row.project),
-			);
-		}
-		for (const row of threadRows) titles.set(row.chat.id, row.chat.title);
-		return titles;
-	}, [yRows, threadRows]);
 	// A project with Y on always has its Super agent row, from the project
 	// itself, not from its chat list: a list that has not arrived (or has no
 	// Y² chat yet) must not make the row vanish.
@@ -598,10 +562,6 @@ export function ProjectSidebar({
 	function persistPinned(next: readonly string[]) {
 		setPinnedChatIds(next);
 		writeStorage(SIDEBAR_PINNED_CHATS_KEY, pinnedChatStorageValue(next));
-	}
-	function commitGroups(next: SidebarNode[]) {
-		setArrangement(next);
-		writeStorage(SIDEBAR_GROUPS_KEY, sidebarGroupsValue(next));
 	}
 
 	function toggleProjects() {
@@ -693,42 +653,7 @@ export function ProjectSidebar({
 		className = "sidebar-status-heading sidebar-section-header",
 	) {
 		return (
-			// The header accepts a dragged row and sends it back to its own section.
-			// biome-ignore lint/a11y/noStaticElementInteractions: drop target, not a control
-			<div
-				className={className}
-				onDragOver={(event) => {
-					if (
-						![...event.dataTransfer.types].includes(
-							"application/x-ytimesy-sidebar",
-						)
-					)
-						return;
-					event.preventDefault();
-				}}
-				onDrop={(event) => {
-					const raw = event.dataTransfer.getData(
-						"application/x-ytimesy-sidebar",
-					);
-					if (!raw) return;
-					event.preventDefault();
-					try {
-						const item = JSON.parse(raw) as {
-							kind?: unknown;
-							id?: unknown;
-						};
-						if (
-							(item.kind === "chat" || item.kind === "group") &&
-							typeof item.id === "string"
-						)
-							commitGroups(
-								placeSidebarNode(arrangement, item.id, null, item.kind),
-							);
-					} catch {
-						// A drag from outside the sidebar is not an arrangement.
-					}
-				}}
-			>
+			<div className={className}>
 				<h3 className="sidebar-section-title" id={`sidebar-section-${id}`}>
 					{title}
 				</h3>
@@ -894,8 +819,6 @@ export function ProjectSidebar({
 				className="sidebar-chat-row sidebar-y2-row"
 				data-slot="super-agent-row"
 				data-chat-id={chat.id}
-				draggable
-				onDragStart={(event) => beginSidebarDrag(event, "chat", chat.id)}
 				data-project-id={project.id}
 				data-selected={selected}
 				data-role="y2"
@@ -1313,7 +1236,7 @@ export function ProjectSidebar({
 						searchResults(searchState)
 					) : (
 						<ModPart partKey="thread-list" input={modThreads}>
-							{threadBlocks(openThreads, {
+							{threadBlocks(threadRows, {
 								listId: "sidebar-settled-list",
 								settledShown: settledExpanded,
 								onToggleSettled: () => setSettledExpanded((value) => !value),
@@ -1384,8 +1307,6 @@ export function ProjectSidebar({
 			<li
 				key={chat.id}
 				className="sidebar-chat-row"
-				draggable
-				onDragStart={(event) => beginSidebarDrag(event, "chat", chat.id)}
 				data-slot="thread-row"
 				data-search-active={search?.active ? "true" : undefined}
 				data-chat-id={chat.id}
@@ -1853,19 +1774,6 @@ export function ProjectSidebar({
 							<Plus size={16} strokeWidth={1.5} />
 							New project
 						</button>
-						<button
-							type="button"
-							className="sidebar-new-project"
-							aria-label="New group"
-							title="New group"
-							onClick={() => {
-								const next = createSidebarGroup(arrangement, "New group");
-								commitGroups(next.tree);
-							}}
-						>
-							<Folder size={16} strokeWidth={1.5} />
-							New group
-						</button>
 					</div>
 					{onOpenMemory ? (
 						<nav className="sidebar-nav" aria-label="Workspace">
@@ -1934,19 +1842,9 @@ export function ProjectSidebar({
 					>
 						{projects.length ? (
 							<div className="sidebar-y-sections">
-								<SidebarGroups
-									tree={arrangement}
-									titles={groupTitles}
-									selectedId={selectedChatId}
-									onOpen={(id) => onSelectChat?.(id)}
-									onTree={commitGroups}
-								/>
 								{searchState
 									? y2Section(searchState.y, searchState.pending)
-									: y2Section(
-											yRows.filter((row) => !placed.has(row.chat.id)),
-											yPending,
-										)}
+									: y2Section(yRows, yPending)}
 								<ModSidebarSections />
 								{threadsSection()}
 							</div>
