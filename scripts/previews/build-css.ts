@@ -19,6 +19,9 @@ export function buildPreviewCss(
 	const entry = join(ROOT, "scripts/previews/entry.gen.ts");
 	const files = [
 		resolve(ROOT, "src/styles.css"),
+		// The website loads these after styles.css. Without them the Y's facets
+		// have no fill, and a picture of the app shows "times" with no Y.
+		resolve(ROOT, "src/features/mods/app-tokens.css"),
 		...(options.landing
 			? [resolve(ROOT, "src/features/landing/landing-page.css")]
 			: []),
