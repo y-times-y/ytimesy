@@ -60,10 +60,11 @@ export const SHADER_EXAMPLE_FILES: Readonly<Record<string, string>> = {
 	--app-canvas: #0b1220;
 	--app-ink: #e8eef5;
 	--app-accent: #6cc4b8;
-	--app-bg: transparent;
-	--app-sidebar-bg: rgba(11, 18, 32, 0.82);
-	--app-panel-bg: rgba(11, 18, 32, 0.88);
-	--app-composer-bg: rgba(11, 18, 32, 0.92);
+	--app-bg: rgba(11, 18, 32, 0.8);
+	--app-text-muted: #c3ccd8;
+	--app-sidebar-bg: rgba(11, 18, 32, 0.96);
+	--app-panel-bg: rgba(11, 18, 32, 0.96);
+	--app-composer-bg: rgba(11, 18, 32, 0.97);
 }
 `,
 };

@@ -213,7 +213,7 @@ export async function openModsRepo(root: string, guide: readonly GuideFile[]) {
 			let newMod = false;
 			for (const name of others.split("\n").filter(Boolean)) {
 				files++;
-				if (/^mods\/[^/]+\/mod\.json$/.test(name)) newMod = true;
+				if (/^[^/]+\/mod\.json$/.test(name)) newMod = true;
 				try {
 					const text = fs.readFileSync(path.join(root, name), "utf8");
 					const rows = text.replace(/\n$/, "").split("\n");

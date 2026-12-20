@@ -154,7 +154,7 @@ describe("the mods repo", () => {
 		});
 		await repo.checkpoint("a");
 		write("styles/a.css", ":root {\n--bg: #111;\n--fg: #eee;\n}\n");
-		write("mods/band/mod.json", "{}\n");
+		write("band/mod.json", "{}\n");
 		const size = await repo.changeSize();
 		expect(size).toMatchObject({ files: 2, newMod: true, themeVars: 2 });
 		expect(size.lines).toBeGreaterThanOrEqual(5);

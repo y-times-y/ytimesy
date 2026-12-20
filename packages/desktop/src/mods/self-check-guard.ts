@@ -52,7 +52,7 @@ export type ChangeSize = {
 	readonly files: number;
 	/** Lines added plus removed. */
 	readonly lines: number;
-	/** A mod (mods/<name>/mod.json) that is new: a panel, band, background or art layer. */
+	/** A mod (<name>/mod.json) that is new: a panel, band, background or art layer. */
 	readonly newMod: boolean;
 	/** Custom properties (--name: value) the change sets: a theme sets many. */
 	readonly themeVars: number;

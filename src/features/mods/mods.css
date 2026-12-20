@@ -36,6 +36,17 @@
 	pointer-events: none;
 	overflow: hidden;
 }
+/*
+ * With a background mod running, the chat page and its frame follow
+ * --app-bg (so `--app-bg: transparent` or a translucent colour shows the
+ * scene); unset, they keep their built-in colours.
+ */
+html[data-mod-background] .workspace-main {
+	background: var(--app-bg, #0a0a0a);
+}
+html[data-mod-background] .welcome-panel {
+	background: var(--app-bg, #161616);
+}
 .mod-background-frame {
 	display: block;
 	width: 100%;
