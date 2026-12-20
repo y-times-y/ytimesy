@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import { BalancedSequencer } from "./scripts/vitest-shards";
 
 export default defineConfig({
 	test: {
@@ -11,5 +12,7 @@ export default defineConfig({
 			"infra/fake-model/**/*.test.ts",
 		],
 		environment: "node",
+		// CI shards by time, not by file count (scripts/vitest-shards.ts).
+		sequence: { sequencer: BalancedSequencer },
 	},
 });

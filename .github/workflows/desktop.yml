@@ -89,16 +89,42 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node --import tsx scripts/release-preflight.ts desktop --tag "$GITHUB_REF_NAME"
+  # Which machine this run needs. A Mac is slower to get and to use, and most
+  # pull requests change nothing only a Mac can check: those are typechecked,
+  # smoke tested and tested on Linux, with no installers. A pull request that
+  # changes the native helpers or how the app is packaged, and every tag, branch
+  # push and run by hand, uses the Mac and packages the app.
+  where:
+    runs-on: ubuntu-latest
+    outputs:
+      os: ${{ steps.pick.outputs.os }}
+      native: ${{ steps.pick.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          native=true
+          if [ -n "$BASE" ]; then
+            changed=$(git diff --name-only "origin/$BASE...HEAD")
+            grep -qE '^(packages/desktop/(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|electron-builder\.yml|after-pack\.cjs|build(-options)?\.|browser-tools/|computer-tools/|dmg/|smoke/|src/computer/)|\.github/workflows/desktop\.yml|scripts/desktop-update-info\.mjs|package\.json|pnpm-lock\.yaml)' <<<"$changed" || native=false
+          fi
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+          if [ "$native" = true ]; then echo 'os=["macos-latest"]' >> "$GITHUB_OUTPUT"; else echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"; fi
   build:
-    needs: preflight
+    needs: [preflight, where]
     # Runs when the preflight passed, or was skipped (not a release tag).
-    if: always() && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build')
+    if: always() && needs.where.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build')
     strategy:
       fail-fast: false
       matrix:
-        # macOS only for the first public release. Windows and Linux builds are off
-        # until their own launch: add windows-latest and ubuntu-latest back here.
-        os: [macos-latest]
+        # macOS only for the first public release (Linux is the fast lane for
+        # pull requests, it builds no installers). Windows and Linux installers
+        # are off until their own launch.
+        os: ${{ fromJSON(needs.where.outputs.os) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -109,6 +135,14 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Electron libraries and xvfb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 \
+            libatk-bridge2.0-0t64 libdrm2 libxkbcommon0 libxcomposite1 \
+            libxdamage1 libxrandr2 libcups2t64 libpango-1.0-0 libcairo2 fonts-liberation
       # The tag names the version: the app reports it and the feeds use it.
       - name: Version from the tag
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
@@ -162,25 +196,9 @@ jobs:
           else
             node --import tsx packages/desktop/smoke/smoke.mts
           fi
-      # Packaging takes about 4 minutes, so a pull request does it only when it
-      # changes how the app is packaged. Tags, branch pushes and runs by hand
-      # always do.
-      - name: Is a packaged app needed?
-        id: pack
-        shell: bash
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          needed=true
-          if [ -n "$BASE" ]; then
-            git fetch --quiet --depth=1 origin "$BASE"
-            changed=$(git diff --name-only FETCH_HEAD HEAD)
-            grep -qE '^(packages/desktop/(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|electron-builder\.yml|after-pack\.cjs|build(-options)?\.|browser-tools/|computer-tools/|dmg/|smoke/)|\.github/workflows/desktop\.yml|scripts/desktop-update-info\.mjs|package\.json|pnpm-lock\.yaml)' <<<"$changed" || needed=false
-          fi
-          echo "needed=$needed" >> "$GITHUB_OUTPUT"
       # Pull requests and branch pushes: unsigned, and no secret is read.
       - name: Build installers (unsigned)
-        if: steps.pack.outputs.needed == 'true' && github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/desktop-v')
+        if: needs.where.outputs.native == 'true' && github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/desktop-v')
         run: pnpm exec electron-builder --publish never
         working-directory: packages/desktop
         env:
@@ -206,12 +224,12 @@ jobs:
       # zip and the DMG when it is missing, in electron-builder's own format, and
       # never replaces one it wrote.
       - name: Update feed file (when electron-builder wrote none)
-        if: runner.os == 'macOS' && steps.pack.outputs.needed == 'true'
+        if: runner.os == 'macOS' && needs.where.outputs.native == 'true'
         run: node scripts/desktop-update-info.mjs packages/desktop/release
       # The same smoke test against the packaged app electron-builder just made
       # (asar, unpacked node-pty, fuses): each OS runs the app it ships.
       - name: Smoke test (packaged app)
-        if: steps.pack.outputs.needed == 'true'
+        if: needs.where.outputs.native == 'true'
         shell: bash
         env:
           SMOKE_APP_LOG: "1"
@@ -236,7 +254,7 @@ jobs:
       # build): this says whether the packaged app starts there with its sandbox
       # on (the smoke test passes --no-sandbox). Informational: docs/desktop-platform-matrix.md.
       - name: Linux sandbox probe (informational)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && needs.where.outputs.native == 'true'
         continue-on-error: true
         run: |
           app="$PWD/packages/desktop/release/linux-unpacked/ytimesy"
@@ -244,7 +262,7 @@ jobs:
           sysctl kernel.apparmor_restrict_unprivileged_userns || true
           xvfb-run -a bash -c '"$0" --user-data-dir="$(mktemp -d)" --remote-debugging-port=9555 --app-url=http://localhost:1 >/tmp/sandbox-probe.log 2>&1 & pid=$!; for i in $(seq 1 40); do if curl -sf http://127.0.0.1:9555/json/version >/dev/null; then echo "started with the sandbox on"; kill $pid; exit 0; fi; sleep 1; done; echo "did not start with the sandbox on"; tail -5 /tmp/sandbox-probe.log; kill $pid; exit 1' "$app"
       - name: Say whether this build is signed
-        if: steps.pack.outputs.needed == 'true'
+        if: needs.where.outputs.native == 'true'
         shell: bash
         env:
           MAC: ${{ secrets.DESKTOP_MAC_CSC_LINK != '' }}
@@ -259,7 +277,7 @@ jobs:
             echo "### ${RUNNER_OS}: UNSIGNED build" >> "$GITHUB_STEP_SUMMARY"
           fi
       - uses: actions/upload-artifact@v4
-        if: steps.pack.outputs.needed == 'true'
+        if: needs.where.outputs.native == 'true'
         with:
           name: ytimesy-desktop-${{ runner.os }}
           path: |
