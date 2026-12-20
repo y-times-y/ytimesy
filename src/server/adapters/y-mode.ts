@@ -138,7 +138,6 @@ export async function setProjectYMode(
 	if (enabled && !result.rows[0]?.was_enabled)
 		await restoreArchivedPrimaries(userId, [projectId]);
 	noteProjectsChanged(userId);
-	noteSessionsChanged(userId);
 }
 
 /**
@@ -197,7 +196,6 @@ export async function setUserYDefault(userId: string, enabled: boolean) {
 	// Only projects that were off: a Super agent archived while Y stayed on stays archived.
 	if (wasOff.length) await restoreArchivedPrimaries(userId, wasOff);
 	noteProjectsChanged(userId);
-	noteSessionsChanged(userId);
 }
 
 /**

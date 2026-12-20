@@ -476,7 +476,6 @@ html[data-app-scheme="light"] .account-add-hint { color: #858585; }
 html[data-app-scheme="light"] .account-error { color: #aa2832; }
 html[data-app-scheme="light"] .account-note { color: #909090; }
 html[data-app-scheme="light"] .account-pin span { color: #757575; }
-html[data-app-scheme="light"] .account-pin .menu-select-trigger { background: rgba(0, 0, 0, 0.031); border: 1px solid rgba(0, 0, 0, 0.102); color: #141414; }
 html[data-app-scheme="light"] .route-error { border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); }
 html[data-app-scheme="light"] .route-error p { color: var(--muted-foreground, #7f7f7f); }
 html[data-app-scheme="light"] .session-message-sending { color: var(--muted-foreground, #7f7f7f); }
