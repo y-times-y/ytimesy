@@ -18,16 +18,45 @@ export function computerAttachmentRefusal(input: {
 
 /**
  * Why a message in a project that lives on a computer cannot start a chat
- * there from this composer, in one line: its computer is closed to new chats
- * from other devices (the person turns that on in the app there, not here),
- * or off; else the computer is simply not the place chosen.
+ * there from this composer. The names are what diagnostics records, so a
+ * person's refusal tells us its cause without their having to reproduce it.
  */
-export function folderProjectSendRefusal(
-	choice: { readonly note?: string } | undefined,
-): string {
-	if (choice?.note === "remote starts off")
-		return "New chats from other devices are off on this computer. Turn them on in the app's Settings.";
-	if (choice?.note === "offline")
-		return "This project's computer is off. Turn it on to start a chat there.";
-	return "This project is a folder on this computer. Choose this computer to chat.";
+export type FolderSendCause =
+	| "FolderSendRemoteOffError"
+	| "FolderSendOfflineError"
+	| "FolderSendNoComputerError"
+	| "FolderSendNoModelsError"
+	| "FolderSendCloudModelError";
+
+export function folderSendCause(input: {
+	/** The computer choice's own note ("offline", "remote starts off"). */
+	readonly note: string | undefined;
+	/** The composer found the computer to send to. */
+	readonly computer: boolean;
+	/** Local models that computer lists. */
+	readonly models: number;
+}): FolderSendCause {
+	if (input.note === "remote starts off") return "FolderSendRemoteOffError";
+	if (input.note === "offline") return "FolderSendOfflineError";
+	if (!input.computer) return "FolderSendNoComputerError";
+	return input.models === 0
+		? "FolderSendNoModelsError"
+		: "FolderSendCloudModelError";
+}
+
+const FOLDER_SEND_LINES: Record<FolderSendCause, string> = {
+	FolderSendRemoteOffError:
+		"New chats from other devices are off on this computer. Turn them on in the app's Settings.",
+	FolderSendOfflineError:
+		"This project's computer is off. Turn it on to start a chat there.",
+	FolderSendNoComputerError:
+		"This project's computer isn't ready yet. Try again, or restart ytimesy.",
+	FolderSendNoModelsError:
+		"No local model is ready on this computer. Add one in Settings.",
+	FolderSendCloudModelError:
+		"This project is a folder on this computer. Pick a model that runs here.",
+};
+
+export function folderProjectSendRefusal(cause: FolderSendCause): string {
+	return FOLDER_SEND_LINES[cause];
 }

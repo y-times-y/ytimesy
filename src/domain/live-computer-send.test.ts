@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	computerAttachmentRefusal,
 	folderProjectSendRefusal,
+	folderSendCause,
 	TEXT_ONLY_LINE,
 } from "./live-computer-send";
 
@@ -24,18 +25,34 @@ describe("files for a chat on a computer the browser lists live", () => {
 
 describe("a send in a project that lives on a computer the composer cannot start a chat on", () => {
 	it("says new chats from other devices are off there, when that is why (not 'Choose this computer', which cannot be chosen)", () => {
-		expect(folderProjectSendRefusal({ note: "remote starts off" })).toBe(
+		expect(folderProjectSendRefusal("FolderSendRemoteOffError")).toBe(
 			"New chats from other devices are off on this computer. Turn them on in the app's Settings.",
 		);
 	});
 	it("says the computer is off when it is", () => {
-		expect(folderProjectSendRefusal({ note: "offline" })).toBe(
+		expect(folderProjectSendRefusal("FolderSendOfflineError")).toBe(
 			"This project's computer is off. Turn it on to start a chat there.",
 		);
 	});
-	it("asks to choose the computer otherwise", () => {
-		expect(folderProjectSendRefusal(undefined)).toBe(
-			"This project is a folder on this computer. Choose this computer to chat.",
+	it("names which of the three other causes it was", () => {
+		const cause = (computer: boolean, models: number) =>
+			folderSendCause({ note: undefined, computer, models });
+		expect(cause(false, 0)).toBe("FolderSendNoComputerError");
+		expect(cause(true, 0)).toBe("FolderSendNoModelsError");
+		expect(cause(true, 3)).toBe("FolderSendCloudModelError");
+		expect(
+			folderSendCause({ note: "offline", computer: false, models: 0 }),
+		).toBe("FolderSendOfflineError");
+	});
+	it("says what to do for each, and never to choose a computer that is not there", () => {
+		expect(folderProjectSendRefusal("FolderSendNoComputerError")).toBe(
+			"This project's computer isn't ready yet. Try again, or restart ytimesy.",
+		);
+		expect(folderProjectSendRefusal("FolderSendNoModelsError")).toBe(
+			"No local model is ready on this computer. Add one in Settings.",
+		);
+		expect(folderProjectSendRefusal("FolderSendCloudModelError")).toBe(
+			"This project is a folder on this computer. Pick a model that runs here.",
 		);
 	});
 });
