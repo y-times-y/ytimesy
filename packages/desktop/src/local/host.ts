@@ -317,6 +317,8 @@ export async function startLocalChats(input: {
 	let launchEpoch = crypto.randomUUID();
 	/** When the runner last died by itself: it is started again, unless it keeps dying. */
 	let runnerCrashes: number[] = [];
+	/** Set once the runner crashed too often to restart: a send then does not wait for it. */
+	let runnerGaveUp = false;
 	/**
 	 * The local chat store (phase 1, flag YTIMESY_LOCAL_FIRST): its data key,
 	 * once the account's key is open and the recovery key saved. The runner
@@ -740,6 +742,7 @@ export async function startLocalChats(input: {
 	};
 
 	const startRunner = () => {
+		runnerGaveUp = false;
 		identityHeader = undefined;
 		stopRunner();
 		const device = store.device();
@@ -1027,6 +1030,7 @@ export async function startLocalChats(input: {
 				startRunner();
 				return;
 			}
+			runnerGaveUp = true;
 			runner = {
 				status: "off",
 				running: 0,
@@ -1070,7 +1074,7 @@ export async function startLocalChats(input: {
 	const chats = createChatsCall(() => (chatsGate().active ? worker : null), {
 		onSendStalled: (errorClass) => input.reportFailure?.(undefined, errorClass),
 		holdSend: devHoldSends({ packaged: app.isPackaged, env: process.env }),
-		expectWorker: () => chatsGate().active && runner.status !== "off",
+		expectWorker: () => chatsGate().active && !runnerGaveUp,
 		waitForWorkerMs: 10_000,
 	});
 	const object = (value: unknown) =>
