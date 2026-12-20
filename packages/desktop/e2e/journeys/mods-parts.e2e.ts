@@ -267,9 +267,14 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 			await shot(app, "parts-08-file-viewer");
 
 			// The turn's "Created sales.csv" opens the edit in Changes: a mod draws the diff.
-			await app.c.eval(
-				`[...document.querySelectorAll('button.session-file-open')].filter(b => b.textContent.includes('sales.csv')).at(-1)?.click()`,
-				false,
+			// The reply redraws as the file view opens beside it, so wait for the button.
+			await waitUntil(
+				() =>
+					app.c.eval<boolean>(
+						`(() => { const b = [...document.querySelectorAll('button[title^="Show changes to"]')].filter(b => b.textContent.includes('sales.csv')).at(-1); b?.click(); return Boolean(b); })()`,
+						false,
+					),
+				"the turn's Created sales.csv",
 			);
 			await partReady(app, "diff");
 			await shot(app, "parts-09-diff");
