@@ -83,4 +83,6 @@ test("a person archives a cloud project's Super agent: its row leaves, no new on
 		await new Promise((done) => setTimeout(done, 4000));
 		expect(await projectRows(), "rows after a reload").toEqual([]);
 		await noProblems(app);
+		// The seeded project is shared with the journeys that run after this one.
+		await app.unarchiveChat(cloud.chatId);
 	}));

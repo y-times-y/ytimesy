@@ -1612,6 +1612,17 @@ export class Desktop {
 			await client.end().catch(() => undefined);
 		}
 	}
+	/**
+	 * Puts an archived chat back in the database. The stack's seeded projects are
+	 * shared by every journey of a shard: one that archives a seeded chat leaves
+	 * the others a project that is not as seeded.
+	 */
+	async unarchiveChat(chatId: string) {
+		await this.quietRows(
+			"update agent_session set archived_at = null where id = $1",
+			[chatId],
+		);
+	}
 	/** The newest stored quiet failure's id: reports after it are this journey's. */
 	async quietFailureMark() {
 		const [row] = await this.quietRows<{ id: string | null }>(
