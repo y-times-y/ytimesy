@@ -5,8 +5,8 @@
 # `wrangler dev --local`, a throwaway Postgres, the edge's device API, the
 # DeviceHub) with a scripted model. No secret, no real model call.
 #
-# Pull requests run the Linux journeys (e2e-linux.yml, ubuntu, xvfb): they are
-# the gate. The macOS journeys run on pushes to main, nightly, by hand, and (as
+# Pull requests run the core Linux journeys and the ones they change
+# (e2e-linux.yml, ubuntu, xvfb): they are the gate. Pushes to main run them all. The macOS journeys run on pushes to main, nightly, by hand, and (as
 # a reusable workflow) before a desktop release's draft is made (desktop.yml),
 # where they are the full set. The journeys tagged `@mac` need a real macOS
 # (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
@@ -59,38 +59,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The pull request gate (and every push): everything that is not @mac, on Linux.
-  linux:
+  # Which Linux journeys to run. A pull request: the core set
+  # (packages/desktop/e2e/core-journeys.txt) and every journey it adds or
+  # changes, in two jobs, so the answer takes minutes. A push to main, a run by
+  # hand, or a pull request that changes what every journey stands on (the
+  # harness, the workflows, the dependencies): all of them.
+  plan:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
-    uses: ./.github/workflows/e2e-linux.yml
-    with:
-      set: linux
-
-  # The quick lane: the journey files this pull request adds or changes, alone
-  # in one job, so their answer comes in minutes rather than after every
-  # shard. An early answer only: the full run above is still the gate.
-  changed:
-    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     outputs:
-      files: ${{ steps.list.outputs.files }}
+      files: ${{ steps.plan.outputs.files }}
+      shards: ${{ steps.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - id: list
-        run: |
-          files=$(git diff --name-only --diff-filter=d "origin/${{ github.base_ref }}...HEAD" -- 'packages/desktop/e2e/journeys/*.e2e.ts' | head -n 9)
-          # More than eight is most of a shard: the full run answers as soon.
-          if [ "$(printf '%s\n' "$files" | grep -c .)" -gt 8 ]; then files=""; fi
-          echo "files=$(printf '%s' "$files" | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
-  changed-journeys:
-    needs: changed
-    if: ${{ needs.changed.outputs.files != '' }}
+      - id: plan
+        env:
+          BASE: ${{ github.base_ref }}
+        run: bash packages/desktop/e2e/plan-journeys.sh
+  linux:
+    needs: plan
     uses: ./.github/workflows/e2e-linux.yml
     with:
       set: linux
-      files: ${{ needs.changed.outputs.files }}
+      files: ${{ needs.plan.outputs.files }}
+      shards: ${{ needs.plan.outputs.shards }}
 
   # The journeys no longer fit one 15-minute job: three shards run side by side,
   # and the job named e2e (the one people and scripts read) passes only when all do.
@@ -157,12 +151,13 @@ jobs:
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
   e2e:
-    needs: [linux, journeys]
+    needs: [plan, linux, journeys]
     if: always()
     runs-on: ubuntu-latest
     steps:
       # A job that did not run (skipped) is fine; one that ran must have passed.
       - name: Every journey job that ran passed
         run: |
+          test "${{ needs.plan.result }}" != "failure" -a "${{ needs.plan.result }}" != "cancelled"
           test "${{ needs.linux.result }}" != "failure" -a "${{ needs.linux.result }}" != "cancelled"
           test "${{ needs.journeys.result }}" != "failure" -a "${{ needs.journeys.result }}" != "cancelled"

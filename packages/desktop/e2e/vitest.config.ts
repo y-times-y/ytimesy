@@ -3,6 +3,7 @@
 // One app at a time against one local stack, so the files run one after another.
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { BalancedSequencer } from "../../../scripts/vitest-shards";
 import { journeySetPattern } from "./journey-set";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
@@ -19,6 +20,8 @@ export default defineConfig({
 		environment: "node",
 		fileParallelism: false,
 		maxWorkers: 1,
+		// Shards by time (tests/slow-files.json).
+		sequence: { sequencer: BalancedSequencer },
 		testTimeout: 240_000,
 		hookTimeout: 300_000,
 		// A journey is never retried: a flaky journey is a bug of the journey or of the app.

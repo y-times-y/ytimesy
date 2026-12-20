@@ -142,6 +142,8 @@ export function recoveringMachines<M extends WorkspaceMachines>(
 		Object.entries(machines),
 	);
 	for (const name of GUARDED) {
+		// Ask first: wrapping is not a use of the machines.
+		if (!(name in machines)) continue;
 		const operation = machines[name] as
 			| ((vm: WorkspaceId, ...rest: unknown[]) => Promise<unknown>)
 			| undefined;

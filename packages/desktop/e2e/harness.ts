@@ -1318,10 +1318,8 @@ export class Desktop {
 		await this.onThisComputer();
 		const chip = `document.querySelector('[data-kind=local-folder] [aria-label="Project folder"]')`;
 		await must(this.c, chip, "the composer's folder picker", 15_000);
-		if (
-			!(await this.c.eval<string>(`${chip}.textContent`, false)).includes(name)
-		) {
-			await this.c.eval(`${chip}.click()`, false);
+		if (!(await this.chipText(chip)).includes(name)) {
+			await this.clickChip(chip);
 			const add = `[...document.querySelectorAll('[role=option]')].find(e => e.textContent.includes('Add project folder'))`;
 			await must(this.c, add, `"Add project folder…"`, 10_000);
 			await this.c.eval(`${add}.click()`, false);
@@ -1343,15 +1341,27 @@ export class Desktop {
 		return { chatId: (await this.path()).split("/thread/")[1] ?? "", model };
 	}
 
+	// The composer redraws as a new chat settles, so a chip seen a moment ago can
+	// be gone: each of these finds it and uses it in one step.
+	private async chipText(chip: string) {
+		await must(this.c, chip, "the composer's folder picker", 10_000);
+		return this.c.eval<string>(`${chip}?.textContent ?? ''`, false);
+	}
+	private async clickChip(chip: string) {
+		await must(
+			this.c,
+			`((e) => Boolean(e) && (e.click(), true))(${chip})`,
+			"the composer's folder picker",
+			10_000,
+		);
+	}
+
 	/** The new chat's project folder: chosen in the composer's folder picker when it shows another. */
 	private async inFolder(name: string | undefined) {
 		const chip = `document.querySelector('[data-kind=local-folder] [aria-label="Project folder"]')`;
 		if (!name || !(await waitFor(this.c, chip, 5000))) return;
-		if (
-			(await this.c.eval<string>(`${chip}.textContent`, false)).includes(name)
-		)
-			return;
-		await this.c.eval(`${chip}.click()`, false);
+		if ((await this.chipText(chip)).includes(name)) return;
+		await this.clickChip(chip);
 		const option = `[...document.querySelectorAll('[role=option]')].find(e => e.textContent.trim() === ${JSON.stringify(name)})`;
 		await must(this.c, option, `the folder ${name} in the picker`, 10_000);
 		await this.c.eval(`${option}.click()`, false);
