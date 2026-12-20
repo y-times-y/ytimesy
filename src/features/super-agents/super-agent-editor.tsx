@@ -13,6 +13,7 @@ import {
 	PopoverContent,
 	PopoverTrigger,
 } from "#/components/ui/popover";
+import { MenuSelect } from "#/components/ui/menu-select";
 import { Switch } from "#/components/ui/switch";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { isLocalProjectId } from "#/domain/local-chat-reads";
@@ -134,7 +135,7 @@ export function AddSuperAgentButton(props: {
 	);
 }
 
-function AddForm(props: {
+export function AddForm(props: {
 	readonly projects: readonly { readonly id: string; readonly name: string }[];
 	readonly onDone: () => void;
 }) {
@@ -156,23 +157,22 @@ function AddForm(props: {
 	return (
 		<form className="super-agent-form" onSubmit={submit}>
 			<p className="super-agent-form-title">New Super agent</p>
-			<label className="super-agent-field">
+			<div className="super-agent-field">
 				<span>Project</span>
-				<select
+				<MenuSelect
 					name="super-agent-project"
 					aria-label="Project"
-					required
+					className="super-agent-picker"
+					menuClassName="super-agent-picker-menu"
 					value={projectId}
-					onChange={(event) => setProjectId(event.target.value)}
-				>
-					<option value="">Choose a project</option>
-					{props.projects.map((project) => (
-						<option key={project.id} value={project.id}>
-							{project.name}
-						</option>
-					))}
-				</select>
-			</label>
+					onValueChange={setProjectId}
+					placeholder="Choose a project"
+					options={props.projects.map((project) => ({
+						value: project.id,
+						label: project.name,
+					}))}
+				/>
+			</div>
 			<Fields
 				name={name}
 				role={role}

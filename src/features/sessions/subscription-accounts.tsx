@@ -15,6 +15,7 @@ import {
 	lastUsedLabel,
 	type SubscriptionProvider,
 } from "#/domain/subscription-accounts";
+import { MenuSelect } from "#/components/ui/menu-select";
 import type { PublicSubscriptionAccount } from "#/server/adapters/subscription-accounts";
 import { ChatgptSignIn } from "./chatgpt-sign-in";
 import { CodexMark } from "./codex-mark";
@@ -585,21 +586,21 @@ export function AccountPin({
 	const now = Date.now();
 	const value = pin.data?.accountId ?? "";
 	return (
-		<label className="account-pin">
+		<div className="account-pin">
 			<span>Account</span>
-			<select
+			<MenuSelect
 				aria-label={`${PROVIDER_NAME[provider]} account for this chat`}
 				value={mine.some((a) => a.id === value) ? value : ""}
 				disabled={change.isPending}
-				onChange={(event) => change.mutate(event.target.value || null)}
-			>
-				<option value="">Auto</option>
-				{mine.map((a) => (
-					<option key={a.id} value={a.id}>
-						{a.label} · {accountChip(a, now, formatClock).text}
-					</option>
-				))}
-			</select>
-		</label>
+				onValueChange={(next) => change.mutate(next || null)}
+				options={[
+					{ value: "", label: "Auto" },
+					...mine.map((a) => {
+						const text = `${a.label} · ${accountChip(a, now, formatClock).text}`;
+						return { value: a.id, label: text, textValue: a.label };
+					}),
+				]}
+			/>
+		</div>
 	);
 }

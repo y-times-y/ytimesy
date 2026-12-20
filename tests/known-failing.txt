@@ -15,7 +15,6 @@ src/features/landing/preview/preview-drift.test.tsx
 src/features/sessions/tool-mapping.test.ts
 src/features/workspace/environment-settings.test.tsx
 src/local-sessions/import-items.test.ts
-src/no-native-controls.test.ts
 src/server/adapters/agent-session-egress.test.ts
 src/server/adapters/agent-session-items.test.ts
 src/server/adapters/agent-session-pages.test.ts
