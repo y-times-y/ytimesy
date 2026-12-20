@@ -37,6 +37,8 @@ export function openElectronPreviewPage(): PreviewPage {
 	contents.on("will-navigate", (event) => event.preventDefault());
 	const errors: string[] = [];
 	contents.on("console-message", (event) => {
+		// Electron's own notice about the policy (shown only unpackaged) is not the page's.
+		if (/^Electron Security Warning/.test(event.message)) return;
 		if (event.level === "error" || event.level === "warning")
 			errors.push(event.message);
 	});
@@ -62,8 +64,13 @@ export function openElectronPreviewPage(): PreviewPage {
 		},
 		consoleErrors: () => errors,
 		contentHeight: async () => {
+			// A short window, so a page that fills its viewport (a document with no doctype does) reports its content, not the window.
+			const [width = 720] = window.getContentSize();
+			window.setContentSize(width, 100);
+			await settle();
 			const height = (await contents.executeJavaScript(
-				"Math.ceil(Math.max(document.documentElement.getBoundingClientRect().height, document.documentElement.scrollHeight))",
+				// The frame's own measure (canvas-kit.ts): the page's height, not the window's.
+				"(() => { const d = document.documentElement; return Math.ceil(Math.max(d.getBoundingClientRect().height, d.scrollHeight > d.clientHeight + 1 ? d.scrollHeight : 0)); })()",
 				true,
 			)) as number;
 			return height;

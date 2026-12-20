@@ -3,6 +3,7 @@ import { clampRenderHeight } from "#/domain/html-render";
 import type { CanvasItem } from "#/domain/session-item";
 import { useWholeItem } from "../sessions/whole-item";
 import { CanvasFrame } from "./canvas-frame";
+import { hostCanvasTheme } from "./canvas-theme";
 import "./canvas.css";
 
 /**
@@ -50,8 +51,9 @@ export function InlineHtmlCard({ item }: { item: CanvasItem }) {
 			style={{ height: `${height}px` }}
 			aria-label={item.title}
 		>
-			{html === null ? null : (
+			{html === null || !near ? null : (
 				<CanvasFrame
+					initialTheme={hostCanvasTheme()}
 					html={html}
 					title={item.title}
 					className="inline-html-frame"

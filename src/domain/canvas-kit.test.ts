@@ -44,10 +44,11 @@ describe("the canvas style kit", () => {
 		expect(head).not.toContain("--yt-nope");
 		expect(
 			canvasThemeMessage({ mode: "light", vars: { text: "#111" } }),
-		).toEqual({
+		).toMatchObject({
 			type: "ytimesy-canvas:theme",
 			mode: "light",
-			vars: { text: "#111" },
+			// The app's value, and the kit's light value for every token it gave none.
+			vars: { text: "#111", bg: "#ffffff", surface: "#f6f6f6", c1: "#2563eb" },
 		});
 	});
 

@@ -60,22 +60,27 @@ export type CanvasTheme = {
 const COLOR =
 	/^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-z%.,/\s-]{1,80}\)|[a-z]{3,20})$/i;
 
-/** The theme message the app sends a canvas, or null for anything else. */
+/**
+ * The theme message the app sends a canvas. Every token is in it: the app's
+ * value where it has one, else the kit's own for the mode. A frame made in
+ * dark mode and told "light" with only the app's few colours would keep its
+ * dark surfaces, accents and chart colours.
+ */
 export function canvasThemeMessage(theme: CanvasTheme) {
-	const vars: Record<string, string> = {};
+	const set: Record<string, string> = {};
 	for (const [name, value] of Object.entries(theme.vars ?? {}))
 		if (CANVAS_THEME_KEYS.includes(name) && COLOR.test(value.trim()))
-			vars[name] = value.trim();
+			set[name] = value.trim();
+	const light = theme.mode === "light";
+	const vars: Record<string, string> = {};
+	for (const [name, dark, bright] of TOKENS)
+		vars[name] = set[name] ?? (light ? bright : dark);
 	return { type: `${CHANNEL}theme`, mode: theme.mode, vars };
 }
 
 function tokenBlock(theme: CanvasTheme) {
 	const set = canvasThemeMessage(theme).vars;
-	const light = theme.mode === "light";
-	return TOKENS.map(
-		([name, dark, bright]) =>
-			`--yt-${name}:${set[name] ?? (light ? bright : dark)}`,
-	).join(";");
+	return TOKENS.map(([name]) => `--yt-${name}:${set[name]}`).join(";");
 }
 
 const CSS = `
