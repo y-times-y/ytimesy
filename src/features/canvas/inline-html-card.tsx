@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { clampRenderHeight } from "#/domain/html-render";
+import { clampRenderHeight, nextInlineHeight } from "#/domain/html-render";
 import type { CanvasItem } from "#/domain/session-item";
 import { useWholeItem } from "../sessions/whole-item";
 import { CanvasFrame } from "./canvas-frame";
@@ -39,8 +39,7 @@ export function InlineHtmlCard({ item }: { item: CanvasItem }) {
 	const stored = clampRenderHeight(item.inline?.height ?? 0);
 	const [height, setHeight] = useState(stored);
 	const onHeight = useCallback((value: number, overflow: boolean) => {
-		// A page wider than the frame scrolls sideways: room for that bar.
-		setHeight(clampRenderHeight(value + (overflow ? 16 : 0)));
+		setHeight((current) => nextInlineHeight(current, value, overflow));
 	}, []);
 	return (
 		<figure

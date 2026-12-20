@@ -141,3 +141,62 @@ describe("inline cards cannot overflow by construction", () => {
 		expect(frameReport({ type: "x", height: 1 })).toBeNull();
 	});
 });
+
+describe("the inline frame's first report", () => {
+	/** Runs the inline resize script against a fake window; returns what it posted. */
+	function run(readyState: string) {
+		const posts: { height: number }[] = [];
+		const listeners: Record<string, (() => void)[]> = {};
+		const on = (name: string, fn: () => void) =>
+			(listeners[name] ??= []).push(fn);
+		const root = {
+			getBoundingClientRect: () => ({ height: 0 }),
+			scrollHeight: 0,
+			clientHeight: 0,
+			scrollWidth: 10,
+			clientWidth: 10,
+			classList: { add() {} },
+		};
+		let fontsReady: () => void = () => {};
+		const win = {
+			parent: { postMessage: (m: { height: number }) => posts.push(m) },
+			addEventListener: on,
+			setTimeout: () => 0,
+		};
+		const doc = {
+			readyState,
+			documentElement: root,
+			body: null,
+			querySelectorAll: () => [],
+			addEventListener: on,
+			fonts: { ready: { then: (fn: () => void) => (fontsReady = fn) } },
+		};
+		const head = canvasKitHead(undefined, { inline: true });
+		const script = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+			.map((m) => m[1])
+			.find((code) => code?.includes("ytimesy-canvas:height"));
+		new Function("window", "document", `with(window){${script}}`)(
+			{ ...win, document: doc, ResizeObserver: undefined },
+			doc,
+		);
+		return {
+			posts,
+			fire: (name: string) => {
+				for (const fn of listeners[name] ?? []) fn();
+			},
+			fontsReady: () => fontsReady(),
+			root,
+		};
+	}
+
+	it("waits for the load and the fonts, so a half-built document never reports a height", () => {
+		const frame = run("loading");
+		frame.fire("DOMContentLoaded");
+		expect(frame.posts).toHaveLength(0);
+		frame.root.getBoundingClientRect = () => ({ height: 328 });
+		frame.fire("load");
+		expect(frame.posts).toHaveLength(0);
+		frame.fontsReady();
+		expect(frame.posts.map((post) => post.height)).toEqual([328]);
+	});
+});

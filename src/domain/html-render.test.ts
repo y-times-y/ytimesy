@@ -21,6 +21,7 @@ import {
 	htmlRenderDocument,
 	htmlRenderInstructions,
 	htmlRenderRefusal,
+	nextInlineHeight,
 	renderedPage,
 } from "./html-render";
 import type { CanvasItem } from "./session-item";
@@ -299,5 +300,18 @@ describe("the chat's item", () => {
 		});
 		expect(chatCanvases(items)).toEqual([]);
 		expect(latestCanvasRevision(items, "Sales")).toBe(0);
+	});
+});
+
+describe("the inline frame's height", () => {
+	it("starts at the previewed height and ignores a report from a document that is not laid out", () => {
+		expect(nextInlineHeight(328, 0, false)).toBe(328);
+		expect(nextInlineHeight(328, 12, false)).toBe(328);
+	});
+
+	it("follows a real report and leaves room for a sideways bar", () => {
+		expect(nextInlineHeight(328, 412, false)).toBe(412);
+		expect(nextInlineHeight(328, 412, true)).toBe(428);
+		expect(nextInlineHeight(328, 3000, false)).toBe(2000);
 	});
 });

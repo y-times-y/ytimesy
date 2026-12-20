@@ -36,6 +36,24 @@ export const clampRenderHeight = (height: number) =>
 		Math.max(HTML_RENDER_HEIGHT.min, Math.ceil(height)),
 	);
 
+/** A report below this is a document that is not laid out (hidden, or not built yet), not a page. */
+const UNLAID_HEIGHT = 40;
+
+/**
+ * The inline frame's next height: it starts at the previewed height and
+ * follows the page's own reports, but never takes one from a document that
+ * is not laid out, so it cannot collapse and jump back.
+ */
+export function nextInlineHeight(
+	current: number,
+	reported: number,
+	overflow: boolean,
+) {
+	if (!(reported >= UNLAID_HEIGHT)) return current;
+	// A page wider than the frame scrolls sideways: room for that bar.
+	return clampRenderHeight(reported + (overflow ? 16 : 0));
+}
+
 /**
  * How a page picks its colors. Every name here is a variable the kit sets in
  * the frame (canvas-kit.ts), and a domain test keeps the two in step.
