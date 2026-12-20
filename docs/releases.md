@@ -30,11 +30,14 @@ so a red pull request cannot be merged.
 
 `.github/workflows/e2e.yml` runs the desktop app's user journeys
 (`packages/desktop/e2e/journeys`). A pull request that touches `src/` or
-`packages/desktop/` runs the Linux journeys (`e2e-linux.yml`, ubuntu under
-xvfb, 8 shards): they are the gate. Pushes to main also run them, plus the
-macOS journeys (3 shards, every journey), which also run nightly, by hand, and
-before a desktop release's draft is made (desktop.yml, unchanged: the full
-macOS set). A journey that needs a real macOS (Keychain, Dock, native menus,
+`packages/desktop/` runs, on Linux (`e2e-linux.yml`, ubuntu under xvfb, 2
+jobs), the core journeys (`packages/desktop/e2e/core-journeys.txt`) and every
+journey it adds or changes: they are the gate. Pushes to main run all of them
+on Linux (8 jobs) and on macOS (3 jobs), as does the nightly run, and a desktop
+release runs the full macOS set before its draft is made. A pull request that
+changes the harness, these workflows or the dependencies runs all of them too.
+Another journey can therefore break after a merge: whoever turns `main` red
+fixes or reverts it first. A journey that needs a real macOS (Keychain, Dock, native menus,
 signing, launchd) carries `@mac` in its name; `E2E_SET=linux|mac|all` picks the
 group (`packages/desktop/e2e/journey-set.ts`). None is tagged yet. The job
 named `e2e` passes when every journey job that ran passes. Linux setup is in

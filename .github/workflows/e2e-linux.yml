@@ -6,9 +6,8 @@
 # here (E2E_SET=linux, packages/desktop/e2e/journey-set.ts).
 #
 # Called by e2e.yml on pull requests: these journeys are the pull request gate.
-# With `files` it runs only those journey files, in one job: e2e.yml's quick
-# lane (the journeys a pull request changed, an early answer) and a run by hand
-# while fixing one journey:
+# With `files` it runs only those journey files: a pull request's core and
+# changed journeys (e2e.yml), or a run by hand while fixing one journey:
 #   gh workflow run e2e-linux.yml --ref <branch> -f files="packages/desktop/e2e/journeys/x.e2e.ts"
 name: E2E Linux
 
@@ -22,6 +21,9 @@ on:
       files:
         type: string
         default: ""
+      shards:
+        type: string
+        default: "[1, 2, 3, 4, 5, 6, 7, 8]"
   workflow_dispatch:
     inputs:
       set:
@@ -45,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.files && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
+        shard: ${{ fromJSON(inputs.shards || (inputs.files && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -96,15 +98,13 @@ jobs:
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
           FILES: ${{ inputs.files }}
         run: |
-          if [ -n "$FILES" ]; then
-            # shellcheck disable=SC2086 # the space-separated list of files
-            xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" pnpm e2e:desktop $FILES
-          else
-            xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" pnpm e2e:desktop --shard=${{ matrix.shard }}/8
-          fi
+          # FILES is a space-separated list, empty for all of them.
+          # shellcheck disable=SC2086
+          xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
+            pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: e2e-linux-failures${{ inputs.files && '-files' || '' }}-${{ matrix.shard }}
+          name: e2e-linux-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
