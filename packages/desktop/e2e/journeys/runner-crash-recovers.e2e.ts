@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { journey } from "../harness";
+import { waitUntil } from "../mods";
 
 const context = inject("e2e");
 let crashFile = "";
@@ -32,6 +33,17 @@ test("the local runner dies mid-turn: the chat stops working by itself and the n
 			const by = Date.now() + 30_000;
 			while (!told() && Date.now() < by) await delay(300);
 			expect(told(), "the Super agent was told").toBe(true);
+			// The page follows the server's record, which the restarted runner settles
+			// with a round trip: wait until the page itself stops showing it working.
+			await waitUntil(
+				() =>
+					app.c.eval<boolean>(
+						`!document.body.innerText.includes('Working on it')`,
+						false,
+					),
+				"the page to stop showing the chat as working",
+				60_000,
+			);
 			release();
 			await app.send("Are you there");
 			// The interrupted message goes to the model with this one, so the

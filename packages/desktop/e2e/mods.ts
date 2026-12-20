@@ -394,7 +394,13 @@ export async function clickInFrameOn(
 	inner: string,
 	fallback: { x: number; y: number },
 ) {
-	const at = await pointInFrame(app, selector, inner).catch(() => null);
+	// A frame that has not laid its content out yet has nothing to click: wait
+	// for the element, and only then fall back to the point.
+	let at = null;
+	for (const end = Date.now() + 10_000; !at && Date.now() < end; ) {
+		at = await pointInFrame(app, selector, inner).catch(() => null);
+		if (!at) await delay(200);
+	}
 	await clickInFrame(app, selector, at?.x ?? fallback.x, at?.y ?? fallback.y);
 }
 

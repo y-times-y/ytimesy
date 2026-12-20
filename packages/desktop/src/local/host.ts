@@ -1070,6 +1070,8 @@ export async function startLocalChats(input: {
 	const chats = createChatsCall(() => (chatsGate().active ? worker : null), {
 		onSendStalled: (errorClass) => input.reportFailure?.(undefined, errorClass),
 		holdSend: devHoldSends({ packaged: app.isPackaged, env: process.env }),
+		expectWorker: () => chatsGate().active && runner.status !== "off",
+		waitForWorkerMs: 10_000,
 	});
 	const object = (value: unknown) =>
 		value && typeof value === "object" ? value : {};
