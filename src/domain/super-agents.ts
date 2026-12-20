@@ -178,7 +178,10 @@ export type SuperAgentChange =
 			readonly id: string;
 			readonly direction: "up" | "down";
 	  }
-	| { readonly action: "remove"; readonly id: string };
+	| { readonly action: "remove"; readonly id: string }
+	/** Hides it from the sidebar and keeps its chat; "restore" brings it back. */
+	| { readonly action: "archive"; readonly id: string }
+	| { readonly action: "restore"; readonly id: string };
 
 export type SuperAgentAnswer =
 	| { readonly ok: true; readonly superAgents: readonly SuperAgent[] }

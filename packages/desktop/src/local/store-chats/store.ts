@@ -1792,7 +1792,9 @@ export class ChatStore {
 					rank: row.rank,
 					askFirst: row.ask_first === 1,
 				} satisfies SuperAgent,
-				removed: row.removed === 1,
+				// 0 live, 1 removed for good, 2 archived (restorable).
+				state: row.removed,
+				removed: row.removed !== 0,
 			};
 		});
 	}
@@ -1815,7 +1817,7 @@ export class ChatStore {
 		return orderedSuperAgents([
 			{ ...primary, rank: 0 },
 			...own
-				.filter((row) => !row.removed && row.agent.id !== primaryId)
+				.filter((row) => row.state === 0 && row.agent.id !== primaryId)
 				.map((row) => row.agent),
 		]);
 	}
@@ -1921,6 +1923,43 @@ export class ChatStore {
 		return true;
 	}
 
+	/**
+	 * Archives an added Super agent: its row and chat leave the lists (and its
+	 * wakes stop) and it can be restored. False for the primary (the computer's
+	 * first Super agent stays) and for an unknown or removed one.
+	 */
+	archiveLocalSuperAgent(id: string): boolean {
+		const agent = this.superAgent(id);
+		if (!agent || agent.rank <= 0) return false;
+		return this.write(
+			"super-agent",
+			false,
+			() =>
+				this.prepare(
+					"update local_super_agent set removed=2 where id=? and rank>0 and removed=0",
+				).run(id).changes > 0,
+		);
+	}
+
+	/** Brings an archived Super agent back; its project's id, or null when it is not archived (or the project is full). */
+	restoreLocalSuperAgent(id: string): string | null {
+		const row = this.superAgentRows().find(
+			(entry) => entry.agent.id === id && entry.state === 2,
+		);
+		if (!row) return null;
+		const project = this.localProjects().find(
+			(entry) => entry.id === row.agent.projectId,
+		);
+		if (!project?.y2 || project.superAgents.length >= SUPER_AGENTS_PER_PROJECT)
+			return null;
+		this.write("super-agent", false, () =>
+			this.prepare(
+				"update local_super_agent set removed=0 where id=? and removed=2",
+			).run(id),
+		);
+		return row.agent.projectId;
+	}
+
 	/** Removes an added Super agent (never the primary): its chat is never listed again. */
 	removeLocalSuperAgent(id: string): boolean {
 		const agent = this.superAgent(id);
@@ -1930,7 +1969,7 @@ export class ChatStore {
 			false,
 			() =>
 				this.prepare(
-					"update local_super_agent set removed=1 where id=? and rank>0",
+					"update local_super_agent set removed=1 where id=? and rank>0 and removed=0",
 				).run(id).changes > 0,
 		);
 	}

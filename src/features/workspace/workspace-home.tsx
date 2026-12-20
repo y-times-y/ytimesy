@@ -298,6 +298,7 @@ import {
 	computerHelperTasks,
 	readLocalHelperTasks,
 } from "#/features/sessions/local-helper-read";
+import { applySuperAgentChange } from "#/features/super-agents/super-agent-editor";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -4189,6 +4190,11 @@ export function WorkspaceHome({
 			return;
 		}
 		removeChat.mutate({ projectId: selectedProject.id, sessionId: chatId });
+		leaveChat(chatId);
+	}
+
+	/** A chat that just left the lists: its cached view goes, and the open chat moves to a neighbour. */
+	function leaveChat(chatId: string) {
 		sessionViews.current.delete(chatId);
 		void chatCache?.forget([chatId]);
 		const nextId = selectedChatIdAfterDelete({
@@ -4212,6 +4218,52 @@ export function WorkspaceHome({
 				canSend: false,
 			}));
 		}
+	}
+
+	/**
+	 * Archives a Super agent: its row leaves the sidebar, its chat is kept
+	 * (Settings > Archived, or Undo here), and nothing makes a new one.
+	 */
+	function archiveSuperAgent(input: {
+		id: string;
+		projectId: string;
+		label: string;
+	}) {
+		const refresh = () =>
+			Promise.all(
+				[
+					["projects"],
+					LOCAL_PROJECTS_KEY,
+					["agent-sessions"],
+					["archived"],
+				].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+			);
+		void applySuperAgentChange(input.projectId, {
+			action: "archive",
+			id: input.id,
+		})
+			.then(async (answer) => {
+				if (!answer.ok) {
+					toast.error(answer.message);
+					return;
+				}
+				leaveChat(input.id);
+				await refresh();
+				toast(`Archived ${input.label}.`, {
+					action: {
+						label: "Undo",
+						onClick: () =>
+							void applySuperAgentChange(input.projectId, {
+								action: "restore",
+								id: input.id,
+							}).then((back) => {
+								if (!back.ok) toast.error(back.message);
+								return refresh();
+							}),
+					},
+				});
+			})
+			.catch(() => toast.error("Could not archive the Super agent."));
 	}
 
 	function removeProject(projectId: string) {
@@ -5530,6 +5582,7 @@ export function WorkspaceHome({
 							localRows={sidebarLocalRows}
 							// A browser cannot archive a chat on a computer: no button for one.
 							onArchiveLocal={computersLive ? undefined : archiveLocal}
+							onArchiveSuperAgent={archiveSuperAgent}
 							onRenameChat={renameLocal}
 							renameableChatIds={localHeldChatIds}
 							computersLive={computersLive}

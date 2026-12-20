@@ -64,6 +64,11 @@ export function parseSuperAgentChange(value: unknown): SuperAgentChange | null {
 			return typeof raw.id === "string" && raw.id.length <= 64
 				? { action: "remove", id: raw.id }
 				: null;
+		case "archive":
+		case "restore":
+			return typeof raw.id === "string" && raw.id.length <= 64
+				? { action: raw.action, id: raw.id }
+				: null;
 		default:
 			return null;
 	}
@@ -104,6 +109,21 @@ export function applySuperAgentChange(
 						message: "The project's first Super agent stays.",
 					};
 				return { ok: true, superAgents: listOf(project?.id) };
+			}
+			case "archive": {
+				const project = projectOf(change.id);
+				if (!store.archiveLocalSuperAgent(change.id))
+					return {
+						ok: false,
+						message: "The computer's first Super agent stays.",
+					};
+				return { ok: true, superAgents: listOf(project?.id) };
+			}
+			case "restore": {
+				const projectId = store.restoreLocalSuperAgent(change.id);
+				if (!projectId)
+					return { ok: false, message: "That Super agent is not archived." };
+				return { ok: true, superAgents: listOf(projectId) };
 			}
 		}
 	} catch (error) {

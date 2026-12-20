@@ -56,6 +56,11 @@ export interface Project {
 	 */
 	readonly ySquaredIds?: readonly string[] | null;
 	/**
+	 * The person archived the project's first Super agent: it has no live one
+	 * and none is on its way (restoring it, or turning Y off and on, brings it back).
+	 */
+	readonly ySquaredArchived?: boolean | null;
+	/**
 	 * The project's cloud Super agents (src/domain/super-agents.ts): the
 	 * primary first, then the ones the person added. Absent (older servers,
 	 * a computer's project) reads as the one unnamed primary.

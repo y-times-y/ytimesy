@@ -62,7 +62,8 @@ export async function listArchived(userId: string): Promise<ArchivedItem[]> {
 		   coalesce(nullif(p.name,''), p.full_name) as title, null as project_name, p.archived_at
 		 from project p where p.user_id=$1 and p.archived_at is not null
 		 union all
-		 select 'chat', s.id, s.project_id, s.title,
+		 select 'chat', s.id, s.project_id,
+		   case when s.chat_role='y2' then coalesce(nullif(s.super_agent_name,''), 'Super agent') else s.title end,
 		   coalesce(nullif(p.name,''), p.full_name), s.archived_at
 		 from agent_session s join project p on p.id=s.project_id
 		 where s.user_id=$1 and s.archived_at is not null and p.archived_at is null

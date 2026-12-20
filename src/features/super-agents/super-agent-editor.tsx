@@ -8,12 +8,12 @@ import {
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
+import { MenuSelect } from "#/components/ui/menu-select";
 import {
 	Popover,
 	PopoverContent,
 	PopoverTrigger,
 } from "#/components/ui/popover";
-import { MenuSelect } from "#/components/ui/menu-select";
 import { Switch } from "#/components/ui/switch";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { isLocalProjectId } from "#/domain/local-chat-reads";
@@ -32,7 +32,7 @@ import "./super-agents.css";
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
 
 /** A project of this computer asks the app; a cloud project asks the server. */
-async function applyChange(
+export async function applySuperAgentChange(
 	projectId: string,
 	change: SuperAgentChange,
 ): Promise<SuperAgentAnswer> {
@@ -53,7 +53,7 @@ function useSuperAgentChange(projectId: string) {
 		run: async (change: SuperAgentChange) => {
 			setBusy(true);
 			try {
-				const answer = await applyChange(projectId, change);
+				const answer = await applySuperAgentChange(projectId, change);
 				if (!answer.ok) {
 					toast.error(answer.message);
 					return false;

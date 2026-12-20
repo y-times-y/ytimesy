@@ -41,6 +41,7 @@ import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { MenuSelect } from "#/components/ui/menu-select";
 import { CHAT_TITLE_MAX } from "#/domain/chat-title";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
+import { isLocalProjectId } from "#/domain/local-chat-reads";
 import {
 	computerTitle,
 	historyNote,
@@ -154,6 +155,12 @@ interface ProjectSidebarProps {
 	localRows?: readonly LocalThreadRow[];
 	/** Archives a chat that lives only on this computer: kept here, off the list. */
 	onArchiveLocal?: (chatId: string) => void;
+	/** Archives a Super agent: its row leaves the list, its chat is kept and can be restored. */
+	onArchiveSuperAgent?: (input: {
+		readonly id: string;
+		readonly projectId: string;
+		readonly label: string;
+	}) => void;
 	/** Saves the person's own title for a chat held on this computer. */
 	onRenameChat?: (chatId: string, title: string) => void;
 	/** The chats that can be renamed here (this computer's own). */
@@ -233,6 +240,7 @@ type RowSearch = {
 export function ProjectSidebar({
 	localRows = NO_LOCAL_ROWS,
 	onArchiveLocal,
+	onArchiveSuperAgent,
 	onRenameChat,
 	renameableChatIds,
 	computersLive = false,
@@ -521,7 +529,10 @@ export function ProjectSidebar({
 	// Y² chat yet) must not make the row vanish.
 	const yPending = projects.filter(
 		(project) =>
-			project.yEnabled && !yRows.some((row) => row.project.id === project.id),
+			project.yEnabled &&
+			// An archived Super agent is not on its way: no row waits for one.
+			!project.ySquaredArchived &&
+			!yRows.some((row) => row.project.id === project.id),
 	);
 	// "+" starts a chat in the filtered project, else the open one.
 	const newChatProject =
@@ -909,6 +920,29 @@ export function ProjectSidebar({
 							canMoveUp={addedAt > 0}
 							canMoveDown={addedAt >= 0 && addedAt < added.length - 1}
 						/>
+					) : null}
+					{onArchiveSuperAgent &&
+					// The computer's first Super agent stays (no archive state for it there).
+					!(
+						isLocalProjectId(project.id) &&
+						(!agent || isPrimarySuperAgent(agent))
+					) ? (
+						<button
+							type="button"
+							className="sidebar-chat-archive"
+							aria-label={`Archive ${name}`}
+							title="Archive Super agent"
+							onClick={(event) => {
+								event.stopPropagation();
+								onArchiveSuperAgent({
+									id: chat.id,
+									projectId: project.id,
+									label: name,
+								});
+							}}
+						>
+							<Archive size={14} strokeWidth={1.5} />
+						</button>
 					) : null}
 					{shown.kind !== "idle" ? (
 						<SidebarChatStatusMark

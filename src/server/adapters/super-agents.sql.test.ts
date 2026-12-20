@@ -2,16 +2,23 @@ import { readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { isProjectYSquared } from "#/domain/project-y-mode";
+import { setChatArchived } from "./archive";
 import {
 	addSuperAgent,
 	listSuperAgents,
 	moveSuperAgentRank,
 	removeSuperAgent,
+	restoreSuperAgent,
 	setThreadSuperAgent,
 	superAgentWakeTarget,
 	updateSuperAgent,
 } from "./super-agents";
-import { ensureYSquaredChat, projectYMode } from "./y-mode";
+import {
+	ensureYSquaredChat,
+	projectsMissingYSquared,
+	projectYMode,
+	setProjectYMode,
+} from "./y-mode";
 
 const holder = vi.hoisted(() => ({ query: vi.fn() }));
 vi.mock("./database", () => ({ database: () => holder }));
@@ -28,11 +35,12 @@ let db: PGlite;
 beforeEach(async () => {
 	db = new PGlite();
 	await db.exec(`create role anon; create role authenticated;
-	create table project(id uuid primary key, user_id text not null, y_enabled boolean not null default true);
+	create table project(id uuid primary key, user_id text not null, y_enabled boolean not null default true,
+	 y_choice text, archived_at timestamptz);
 	create table workspace(id uuid primary key, user_id text, project_id uuid unique);
 	create table agent_session(id uuid primary key, user_id text, project_id uuid, workspace_id uuid,
 	 harness text not null, title text not null, listed_model_id text, status text not null,
-	 chat_role text, parent_session_id uuid, archived_at timestamptz, items jsonb not null default '[]',
+	 chat_role text, parent_session_id uuid, archived_at timestamptz, machine_released_at timestamptz, items jsonb not null default '[]',
 	 execution_place text not null default 'cloud', device_id uuid,
 	 created_at timestamptz not null default now(), updated_at timestamptz not null default now());
 	create unique index agent_session_one_cloud_y2 on agent_session(user_id, project_id)
@@ -162,5 +170,80 @@ describe("several Super agents (Postgres)", () => {
 		await setThreadSuperAgent("u", thread, scout.id);
 		await removeSuperAgent("u", scout.id);
 		expect(await superAgentWakeTarget("u", thread)).toBeNull();
+	});
+
+	describe("archiving a Super agent", () => {
+		it("archives the primary: its row leaves the project, history stays, nothing recreates or wakes it", async () => {
+			expect(await setChatArchived("u", PRIMARY, true)).toBe(true);
+			const mode = await projectYMode("u", P);
+			expect(mode?.enabled).toBe(true);
+			expect(mode?.ySquaredId).toBeNull();
+			expect(await listSuperAgents("u", P)).toEqual([]);
+			// The page-load repair and the add-time ensure leave an archived primary alone.
+			expect(await projectsMissingYSquared("u")).toEqual([]);
+			expect(await ensureYSquaredChat("u", P)).toBeNull();
+			const rows = await db.query(
+				"select id,archived_at is not null as archived,items from agent_session where chat_role='y2'",
+			);
+			expect(rows.rows).toHaveLength(1);
+			expect(rows.rows[0]).toMatchObject({ id: PRIMARY, archived: true });
+			// Its added agents are not touched.
+		});
+
+		it("restores the primary in its place", async () => {
+			await setChatArchived("u", PRIMARY, true);
+			await restoreSuperAgent("u", PRIMARY);
+			expect((await projectYMode("u", P))?.ySquaredId).toBe(PRIMARY);
+			expect(await ensureYSquaredChat("u", P)).toBe(PRIMARY);
+		});
+
+		it("restores an added one and refuses a chat that is not a Super agent", async () => {
+			const scout = await addSuperAgent("u", P, { name: "Scout" });
+			await setChatArchived("u", scout.id, true);
+			expect((await listSuperAgents("u", P)).map((a) => a.id)).toEqual([
+				PRIMARY,
+			]);
+			await restoreSuperAgent("u", scout.id);
+			expect((await listSuperAgents("u", P)).map((a) => a.id)).toEqual([
+				PRIMARY,
+				scout.id,
+			]);
+			const thread = "00000000-0000-4000-8000-000000000201";
+			await db.query(
+				`insert into agent_session(id,user_id,project_id,workspace_id,harness,title,status,archived_at)
+				 values ($1,'u',$2,$3,'codex','Fix login','ready',now())`,
+				[thread, P, W],
+			);
+			await expect(restoreSuperAgent("u", thread)).rejects.toThrow();
+			await expect(restoreSuperAgent("v", scout.id)).rejects.toThrow();
+		});
+
+		it("turning Y on again brings the archived primary back, not a second one", async () => {
+			await setChatArchived("u", PRIMARY, true);
+			await setProjectYMode("u", P, false);
+			await setProjectYMode("u", P, true);
+			expect((await projectYMode("u", P))?.ySquaredId).toBe(PRIMARY);
+			const count = await db.query(
+				"select count(*)::int as n from agent_session where chat_role='y2'",
+			);
+			expect(count.rows[0]).toEqual({ n: 1 });
+		});
+
+		it("saving Y on while it already is on does not undo an archive", async () => {
+			await setChatArchived("u", PRIMARY, true);
+			await setProjectYMode("u", P, true);
+			expect((await projectYMode("u", P))?.ySquaredId).toBeNull();
+		});
+
+		it("refuses to restore when a live primary already stands (never two)", async () => {
+			await setChatArchived("u", PRIMARY, true);
+			// An older state: the primary was recreated before the guard.
+			await db.query(
+				`insert into agent_session(id,user_id,project_id,workspace_id,harness,title,status,chat_role)
+				 values ('00000000-0000-4000-8000-000000000102','u',$1,$2,'codex','Y²','ready','y2')`,
+				[P, W],
+			);
+			await expect(restoreSuperAgent("u", PRIMARY)).rejects.toThrow();
+		});
 	});
 });

@@ -127,13 +127,42 @@ export async function setProjectYMode(
 	enabled: boolean,
 ) {
 	// The choice is recorded: a backfill never overrides a project the person set.
-	const result = await database().query(
-		`update project set y_enabled=$3, y_choice=case when $3 then 'on' else 'off' end
-		 where id=$1 and user_id=$2 returning id`,
+	const result = await database().query<{ was_enabled: boolean }>(
+		`update project p set y_enabled=$3, y_choice=case when $3 then 'on' else 'off' end
+		 from (select y_enabled from project where id=$1 and user_id=$2) before
+		 where p.id=$1 and p.user_id=$2 returning before.y_enabled as was_enabled`,
 		[projectId, userId, enabled],
 	);
 	if (!result.rowCount) throw new Error("Project is not available.");
+	// Turned on again: the Super agent the person archived comes back with it.
+	if (enabled && !result.rows[0]?.was_enabled)
+		await restoreArchivedPrimaries(userId, [projectId]);
 	noteProjectsChanged(userId);
+	noteSessionsChanged(userId);
+}
+
+/**
+ * Brings back each project's newest archived cloud primary, for the projects
+ * that have no live one (Y turned on again). Never makes a second.
+ */
+async function restoreArchivedPrimaries(
+	userId: string,
+	projectIds: readonly string[] | null,
+) {
+	await database().query(
+		`update agent_session s set archived_at=null
+		 where s.id in (
+		   select distinct on (a.project_id) a.id from agent_session a
+		   where a.user_id=$1 and a.chat_role='y2' and a.execution_place='cloud'
+		     and a.super_agent_rank=0 and a.archived_at is not null
+		     and ($2::uuid[] is null or a.project_id=any($2::uuid[]))
+		     and not exists(select 1 from agent_session l where l.user_id=a.user_id
+		       and l.project_id=a.project_id and l.chat_role='y2' and l.execution_place='cloud'
+		       and l.super_agent_rank=0 and l.archived_at is null)
+		   order by a.project_id, a.archived_at desc
+		 )`,
+		[userId, projectIds],
+	);
 }
 
 /** The user-level switch (default on): false means Y² is off for their projects and new ones. */
@@ -152,12 +181,23 @@ export async function setUserYDefault(userId: string, enabled: boolean) {
 		 on conflict(user_id) do update set enabled=excluded.enabled, updated_at=now()`,
 		[userId, enabled],
 	);
+	const wasOff = enabled
+		? (
+				await database().query<{ id: string }>(
+					"select id from project where user_id=$1 and archived_at is null and not y_enabled",
+					[userId],
+				)
+			).rows.map((row) => row.id)
+		: [];
 	await database().query(
 		`update project set y_enabled=$2, y_choice=case when $2 then 'on' else 'off' end
 		 where user_id=$1 and archived_at is null`,
 		[userId, enabled],
 	);
+	// Only projects that were off: a Super agent archived while Y stayed on stays archived.
+	if (wasOff.length) await restoreArchivedPrimaries(userId, wasOff);
 	noteProjectsChanged(userId);
+	noteSessionsChanged(userId);
 }
 
 /**
@@ -183,13 +223,19 @@ export async function consumeUserWake(
 	}
 }
 
+/** SQL: the project (`$2` user, `$3` project) holds an archived cloud primary . */
+const ARCHIVED_PRIMARY = `select 1 from agent_session a
+	 where a.user_id=$2 and a.project_id=$3 and a.chat_role='y2' and a.execution_place='cloud'
+	   and a.super_agent_rank=0 and a.archived_at is not null`;
+
 /**
  * The project's cloud Y² chat, created on first need, never twice: the partial
  * unique index decides a race. It stands beside the project's newest thread
  * (same workspace, harness and model) or, when the project has none yet (it
  * was just added), beside the project's workspace row with the connected
  * `route` (none: the chat is dormant until a model is connected). A new chat
- * starts with the welcome line. Null when the project has no workspace row.
+ * starts with the welcome line. Null when the project has no workspace row,
+ * or when its Super agent is archived (it comes back by restoring it).
  */
 export async function ensureYSquaredChat(
 	userId: string,
@@ -219,6 +265,8 @@ export async function ensureYSquaredChat(
 		 ), inserted as (
 		   insert into agent_session(id,user_id,project_id,workspace_id,harness,title,listed_model_id,status,chat_role,items)
 		   select $1,$2,$3,workspace_id,harness,$4,listed_model_id,'starting','y2',$7::jsonb from standing_beside
+		   -- A primary the person archived stays archived: never made again behind their back.
+		   where not exists(${ARCHIVED_PRIMARY})
 		   on conflict (user_id, project_id) where chat_role='y2' and archived_at is null and execution_place='cloud' and super_agent_rank=0 do nothing
 		   returning id
 		 )
@@ -339,6 +387,9 @@ export async function projectsMissingYSquared(
 		   and not exists(select 1 from agent_session s
 		     where s.project_id=p.id and s.user_id=p.user_id and s.chat_role='y2' and s.archived_at is null
 		       and s.execution_place='cloud')
+		   and not exists(select 1 from agent_session a
+		     where a.project_id=p.id and a.user_id=p.user_id and a.chat_role='y2'
+		       and a.execution_place='cloud' and a.super_agent_rank=0 and a.archived_at is not null)
 		 limit 50`,
 		[userId],
 	);

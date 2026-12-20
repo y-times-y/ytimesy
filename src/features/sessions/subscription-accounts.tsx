@@ -10,12 +10,12 @@ import {
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type FormEvent, type ReactNode, useState } from "react";
+import { MenuSelect } from "#/components/ui/menu-select";
 import {
 	accountChip,
 	lastUsedLabel,
 	type SubscriptionProvider,
 } from "#/domain/subscription-accounts";
-import { MenuSelect } from "#/components/ui/menu-select";
 import type { PublicSubscriptionAccount } from "#/server/adapters/subscription-accounts";
 import { ChatgptSignIn } from "./chatgpt-sign-in";
 import { CodexMark } from "./codex-mark";
