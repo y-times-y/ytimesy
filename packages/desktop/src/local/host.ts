@@ -84,6 +84,7 @@ import {
 	devAutoRecoveryFile,
 	devCliRegistry,
 	devCodexBackend,
+	devCrashRunnerFile,
 	devHoldSends,
 	devMockKeychain,
 	devPickChatFolder,
@@ -313,7 +314,9 @@ export async function startLocalChats(input: {
 		cipher: keychainCipher(),
 	}).catch(() => null);
 	/** One id per launch of the app: a turn left running by another launch is an orphan (store-chats). */
-	const launchEpoch = crypto.randomUUID();
+	let launchEpoch = crypto.randomUUID();
+	/** When the runner last died by itself: it is started again, unless it keeps dying. */
+	let runnerCrashes: number[] = [];
 	/**
 	 * The local chat store (phase 1, flag YTIMESY_LOCAL_FIRST): its data key,
 	 * once the account's key is open and the recovery key saved. The runner
@@ -781,6 +784,11 @@ export async function startLocalChats(input: {
 						}),
 					}
 				: {}),
+			...(devCrashRunnerFile({ packaged: app.isPackaged, env })
+				? {
+						devCrashFile: devCrashRunnerFile({ packaged: app.isPackaged, env }),
+					}
+				: {}),
 			...(env.YTIMESY_LOCAL_POLL_MS
 				? { pollMs: Number(env.YTIMESY_LOCAL_POLL_MS) }
 				: {}),
@@ -1008,6 +1016,17 @@ export async function startLocalChats(input: {
 			if (worker !== started) return;
 			input.report("local_turn_failed");
 			input.reportFailure?.(error);
+			worker = null;
+			const now = Date.now();
+			runnerCrashes = runnerCrashes.filter((at) => now - at < 10 * 60_000);
+			if (runnerCrashes.length < 3) {
+				runnerCrashes.push(now);
+				// A new epoch: the next runner's store settles the turns the dead one
+				// left running, so no chat stays "working" with nobody working it.
+				launchEpoch = crypto.randomUUID();
+				startRunner();
+				return;
+			}
 			runner = {
 				status: "off",
 				running: 0,

@@ -6,6 +6,7 @@
  * restarts it when they change. It reports its state back.
  */
 
+import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
@@ -97,6 +98,8 @@ export type RunnerWorkerData = {
 	 * YTIMESY_LOCAL_FIRST): where it lives and its data key (held in memory
 	 * only). Absent: the flag is off, and no store file is ever created.
 	 */
+	/** Development only: the runner throws when this file appears (e2e journeys). */
+	readonly devCrashFile?: string;
 	readonly localStore?: {
 		readonly directory: string;
 		readonly keyHex: string;
@@ -230,6 +233,15 @@ export type RunnerWorkerCommand =
 	  };
 
 const data = workerData as RunnerWorkerData;
+
+// A driven run ends the runner as a crash does, by writing this file (never set in an installed build).
+const crashFile = data.devCrashFile;
+if (crashFile)
+	setInterval(() => {
+		if (!fs.existsSync(crashFile)) return;
+		fs.rmSync(crashFile, { force: true });
+		throw new Error("Development: the runner was told to crash.");
+	}, 300).unref();
 let keys = data.keys;
 let offer = data.capabilities;
 let loginStates = data.logins ?? {};

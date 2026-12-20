@@ -3,8 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import type { ToolSet } from "ai";
-import { z } from "zod";
+import { asSchema, type ToolSet } from "ai";
 import { CLAUDE_CODE_MCP_SERVER } from "#/domain/claude-code-stream";
 import type { LocalBrowserPort } from "#/domain/local-browser";
 import { localBrowserTools } from "../services/local-browser-tools";
@@ -32,12 +31,23 @@ const errorResult = (text: string) => ({
 
 type JsonRpc = { id?: unknown; method?: string; params?: unknown };
 
-function toolList(tools: ToolSet) {
-	return Object.entries(tools).map(([name, definition]) => ({
-		name,
-		description: String(definition.description ?? ""),
-		inputSchema: z.toJSONSchema(definition.inputSchema as z.ZodType),
-	}));
+/** A tool's schema may be Zod or plain JSON (app_customize, plugin tools): asSchema reads both. */
+async function toolList(tools: ToolSet) {
+	return Promise.all(
+		Object.entries(tools).map(async ([name, definition]) => ({
+			name,
+			description: String(definition.description ?? ""),
+			inputSchema: await asSchema(definition.inputSchema).jsonSchema,
+		})),
+	);
+}
+
+/** The arguments as the tool's schema reads them; a plain JSON schema has no validator of its own. */
+async function parsedInput(definition: ToolSet[string], args: unknown) {
+	const checked = await asSchema(definition.inputSchema).validate?.(args);
+	if (!checked) return args;
+	if (!checked.success) throw checked.error;
+	return checked.value;
 }
 
 /** What a finished tool call looked like, for the chat's items. */
@@ -104,7 +114,7 @@ async function callTool(
 	const id = `mcp-${randomBytes(6).toString("hex")}`;
 	let input: unknown = args ?? {};
 	try {
-		const parsed = (definition.inputSchema as z.ZodType).parse(args ?? {});
+		const parsed = await parsedInput(definition, args ?? {});
 		input = parsed;
 		onCall?.({
 			id,
@@ -269,8 +279,22 @@ export async function startLoopbackMcp(input: {
 					serverInfo: { name: CLAUDE_CODE_MCP_SERVER, version: "1.0.0" },
 				});
 			if (message.method === "ping") return answer({});
-			if (message.method === "tools/list")
-				return answer({ tools: toolList(tools) });
+			if (message.method === "tools/list") {
+				// A throw here would end the process, and with it every chat running in it.
+				void toolList(tools).then(
+					(list) => answer({ tools: list }),
+					() =>
+						reply(200, {
+							jsonrpc: "2.0",
+							id: message.id,
+							error: {
+								code: -32603,
+								message: "The tools could not be listed.",
+							},
+						}),
+				);
+				return;
+			}
 			if (message.method === "tools/call") {
 				const params = (message.params ?? {}) as {
 					name?: unknown;

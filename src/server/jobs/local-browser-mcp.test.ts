@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import http from "node:http";
+import { jsonSchema, tool } from "ai";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BrowserCall } from "#/domain/local-browser";
 import { LOCAL_BROWSER_TOOL_NAMES } from "../services/local-browser-tools";
@@ -267,5 +268,49 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 			}).then((response) => response.json());
 		expect((await open(30)).result.isError).toBe(true);
 		expect((await open(31)).result.isError).toBeUndefined();
+	});
+});
+
+describe("a tool declared with a plain JSON schema (app_customize)", () => {
+	const schema = {
+		type: "object",
+		properties: { request: { type: "string" } },
+		required: ["request"],
+	} as const;
+
+	it("is listed and called; it never takes the local runner down", async () => {
+		const got: unknown[] = [];
+		running = await startLocalBrowserMcp({
+			extraTools: {
+				app_customize: tool({
+					description: "Change the app",
+					inputSchema: jsonSchema(schema as Parameters<typeof jsonSchema>[0]),
+					execute: async (input: unknown) => {
+						got.push(input);
+						return "done";
+					},
+				}),
+			},
+		});
+		const server = JSON.parse(fs.readFileSync(running.configFile, "utf8"))
+			.mcpServers.ytimesy;
+		const rpc = async (body: unknown) =>
+			(
+				await fetch(server.url, {
+					method: "POST",
+					headers: { "content-type": "application/json", ...server.headers },
+					body: JSON.stringify(body),
+				})
+			).json();
+		const list = await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+		expect(list.result.tools[0].inputSchema).toMatchObject(schema);
+		const called = await rpc({
+			jsonrpc: "2.0",
+			id: 2,
+			method: "tools/call",
+			params: { name: "app_customize", arguments: { request: "blue" } },
+		});
+		expect(called.result.content[0].text).toContain("done");
+		expect(got).toEqual([{ request: "blue" }]);
 	});
 });
