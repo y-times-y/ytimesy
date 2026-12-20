@@ -10,6 +10,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
+import type {
+	HtmlPreviewCapture,
+	HtmlPreviewPort,
+} from "../../../../src/domain/html-render.ts";
 import type { DeviceCapabilities } from "../../../../src/domain/local-capabilities.ts";
 import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { ReplyRenderer } from "../../../../src/domain/mod-reply-blocks.ts";
@@ -171,6 +175,14 @@ export type RunnerWorkerMessage =
 			readonly tool?: string;
 			readonly screens?: readonly string[];
 	  }
+	/** A chat's html_preview asks the app to draw a page in a hidden window of its own. */
+	| {
+			readonly type: "html-preview-call";
+			readonly id: number;
+			readonly html: string;
+			readonly mode: "dark" | "light";
+			readonly width: number;
+	  }
 	/** A plan's login the runner refreshed: kept in the keychain by the main process. */
 	| {
 			readonly type: "save-login";
@@ -201,6 +213,13 @@ export type RunnerWorkerCommand =
 	| {
 			readonly type: "reply-renderers";
 			readonly renderers: readonly ReplyRenderer[];
+	  }
+	| {
+			readonly type: "html-preview-answer";
+			readonly id: number;
+			readonly ok: boolean;
+			readonly value?: HtmlPreviewCapture;
+			readonly error?: string;
 	  }
 	| {
 			readonly type: "customize-answer";
@@ -296,6 +315,28 @@ const extraTools = async () =>
 				} satisfies RunnerWorkerMessage);
 			}),
 	}));
+
+/** html_preview: the app draws the page; the answer is its height, picture and console errors. */
+let nextPreviewCall = 1;
+const previewCalls = new Map<
+	number,
+	{
+		resolve: (value: HtmlPreviewCapture) => void;
+		reject: (error: Error) => void;
+	}
+>();
+const htmlPreview: HtmlPreviewPort = (input) =>
+	new Promise<HtmlPreviewCapture>((resolve, reject) => {
+		const id = nextPreviewCall++;
+		previewCalls.set(id, { resolve, reject });
+		parentPort?.postMessage({
+			type: "html-preview-call",
+			id,
+			html: input.html,
+			mode: input.mode,
+			width: input.width,
+		} satisfies RunnerWorkerMessage);
+	});
 
 /** What the Customize chat asks the app (packages/desktop/src/mods/self-check-guard.ts). */
 export type CustomizeOp = "start" | "afterTool" | "beforeFinish" | "look";
@@ -594,6 +635,7 @@ const runner = startDeviceRunner({
 	extraTools,
 	replyRenderers: () => replyRenderers,
 	...(data.worksInPlace?.length ? { customize } : {}),
+	htmlPreview,
 	worksInPlace: (folder) =>
 		(data.worksInPlace ?? []).some(
 			(owned) => path.resolve(owned) === path.resolve(folder),
@@ -801,6 +843,15 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 	if (message?.type === "read-access") remoteReads = message.remoteReads;
 	if (message?.type === "plugin-tools") pluginTools = message.tools;
 	if (message?.type === "reply-renderers") replyRenderers = message.renderers;
+	if (message?.type === "html-preview-answer") {
+		const waiting = previewCalls.get(message.id);
+		previewCalls.delete(message.id);
+		if (message.ok && message.value) waiting?.resolve(message.value);
+		else
+			waiting?.reject(
+				new Error(message.error ?? "The app could not draw the page."),
+			);
+	}
 	if (message?.type === "customize-answer") {
 		const waiting = customizeCalls.get(message.id);
 		customizeCalls.delete(message.id);
