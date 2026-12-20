@@ -1191,18 +1191,41 @@ it("fences a resumed parent against a real isolated coordinator outage", async (
 		vi.stubGlobal(
 			"fetch",
 			async (input: RequestInfo | URL, init?: RequestInit) =>
-				String(input).endsWith("/turn/renew")
+				// A real outage: the room answers neither the renewal nor the take-back.
+				/\/turn\/(renew|resume)$/.test(String(input))
 					? new Response(null, { status: 503 })
 					: fetcher(input, init),
 		);
+		let streaming = () => {};
+		const started = new Promise<void>((resolve) => {
+			streaming = resolve;
+		});
 		mocks.runtime.mockImplementation(async (input) => {
 			await input.tools.workspace();
-			await new Promise<void>((resolve) =>
-				input.signal.addEventListener("abort", () => resolve(), { once: true }),
-			);
+			await new Promise<void>((resolve) => {
+				input.signal.addEventListener("abort", () => resolve(), { once: true });
+				streaming();
+			});
+			// Back to the real clock: the coordinator refuses a release signed
+			// minutes ahead of it.
+			vi.useRealTimers();
 			throw new Error("aborted provider stream");
 		});
-		expect(await runApiTurn({} as WorkspaceMachines, resumed)).toBe("failed");
+		// Only the heartbeat and its clock are faked: the coordinator is real.
+		vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+		const run = runApiTurn({} as WorkspaceMachines, resumed);
+		await started;
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_RENEW_EVERY_MS + 1);
+		await vi.waitFor(
+			() =>
+				expect(warn).toHaveBeenCalledWith(
+					"Turn coordination renewal failed; trying again.",
+					expect.anything(),
+				),
+			{ timeout: 5_000 },
+		);
+		await vi.advanceTimersByTimeAsync(TURN_COORDINATION_GRACE_MS);
+		expect(await run).toBe("failed");
 		expect(mocks.commit).not.toHaveBeenCalled();
 		expect(mocks.stop).toHaveBeenCalledOnce();
 		expect(mocks.result).toHaveBeenCalledWith(
@@ -1219,6 +1242,7 @@ it("fences a resumed parent against a real isolated coordinator outage", async (
 			}),
 		).toBe(false);
 	} finally {
+		vi.useRealTimers();
 		vi.unstubAllGlobals();
 		warn.mockRestore();
 		await coordinator.close();
@@ -2509,10 +2533,12 @@ describe("the attempt loop (harness variant attempts=3)", () => {
 		mocks.lean = null;
 		const [y2] = seen;
 		expect(y2?.tools).toEqual([
+			"agents",
 			"archive_settled",
 			"archive_thread",
 			"ask_user",
 			"list_models",
+			"message_agent",
 			"message_thread",
 			"read_canvas",
 			"retry_thread",
