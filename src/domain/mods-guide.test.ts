@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { MOD_CAPABILITIES, MOD_EVENTS, MOD_SLOT_TYPES } from "./mod-manifest";
+import { MOD_SHADERS_PATH } from "./mod-builtins";
+import {
+	MOD_CAPABILITIES,
+	MOD_EVENTS,
+	MOD_SLOT_TYPES,
+	parseModManifest,
+} from "./mod-manifest";
 import { PART_KINDS } from "./mod-parts";
+import { SHADER_EXAMPLE_FILES } from "./mod-shader-example";
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
@@ -123,5 +130,39 @@ describe("the Themes section", () => {
 			"Mod pages follow the theme",
 		])
 			expect(skill?.text, words).toContain(words);
+	});
+});
+
+describe("the scenes section", () => {
+	it("tells a visual theme to use a shader or art background, keeps the readability rules, and carries a complete example", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		for (const words of [
+			"Scenes: shader and art backgrounds",
+			'<script src="ytimesy/shaders.js"></script>',
+			"ytimesyShaders.mount",
+			"meshGradient",
+			"4.5:1",
+			"aurora-desk",
+			"scene.html",
+			"theme.css",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
+
+	it("the example manifest is valid and its page names the built-in shader file", () => {
+		const manifest = parseModManifest(
+			JSON.parse(SHADER_EXAMPLE_FILES["mod.json"] ?? "{}"),
+		);
+		expect(manifest.ok).toBe(true);
+		if (manifest.ok && "slots" in manifest.manifest)
+			expect(
+				manifest.manifest.slots.map((slot: { type: string }) => slot.type),
+			).toEqual(["background", "theme"]);
+		expect(SHADER_EXAMPLE_FILES["scene.html"]).toContain(MOD_SHADERS_PATH);
+	});
+
+	it("the look rule says a turn cannot end without a look after the last edit", () => {
+		const [agents] = modsGuideFiles(MOD_API_SECTIONS);
+		expect(agents?.text).toContain("does not let a turn");
 	});
 });

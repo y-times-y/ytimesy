@@ -115,6 +115,7 @@
 		"@cloudflare/workers-types": "5.20261002.1",
 		"@electric-sql/pglite": "0.5.8",
 		"@electric-sql/pglite-socket": "0.2.10",
+		"@paper-design/shaders": "0.0.82",
 		"@repomix/tree-sitter-wasms": "0.1.17",
 		"@tailwindcss/vite": "4.3.3",
 		"@tanstack/router-cli": "^1.132.0",

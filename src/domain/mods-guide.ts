@@ -1,3 +1,4 @@
+import { MOD_SHADERS_PATH } from "./mod-builtins";
 import {
 	MOD_API_VERSION,
 	MOD_CAPABILITY_LABELS,
@@ -5,6 +6,7 @@ import {
 	MOD_ICONS,
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
+import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
 import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
 import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
@@ -106,7 +108,7 @@ const RULES_SECTION = `## Rules
 
 - Write only inside this folder. Never edit the app itself.
 - One change per request; keep files small and readable.
-- **Look at your work.** Call the \`look\` tool after every change and again before you finish. It shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
+- **Look at your work.** Call the \`look\` tool after every change and again before you finish: the app does not let a turn that changed something end until you have looked after your last edit. For a theme, a scene or a new panel it then asks you once to compare the picture with the request and fix three visible flaws. \`look\` shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
 - **The self-check.** After each change the app checks itself and tells you what your change broke: text contrast (WCAG AA, 4.5:1), the key controls (Send/Stop, the model picker, the place toggle, the sidebar toggle, Settings, the Customize box, safe mode) visible, not covered, not squeezed, and clickable, no cut-off or overlapping text, no missing glyphs in your fonts, no page errors, and a narrow window. Fix every finding. You cannot finish while it fails; after 3 failed attempts the app puts the last good version back by itself and tells the person why.
 - Each of your turns is saved as one version, so the person can undo it from Settings, Mods. They see before and after pictures with Keep and Undo.
 - If something breaks, the app goes back to the last working version by itself, and safe mode (Help menu, Option-Shift-Command-S or Ctrl+Alt+Shift+S, or \`--safe-mode\`) turns everything off.`;
@@ -193,6 +195,34 @@ export const THEME_SECTION: GuideSection = {
 	--app-code-keyword: #a3374a;
 	--app-code-string: #3f6b2a;
 }
+\`\`\``,
+};
+
+/** Shader and art backgrounds for visual themes and scenes. */
+export const SHADERS_SECTION: GuideSection = {
+	title: "Scenes: shader and art backgrounds",
+	body: `When the request is a visual theme or a scene ("pixel RPG", "deep sea", "paper and ink", "synthwave"), colours and fonts alone read as a recolour. Give it a scene: a \`background\` mod that draws behind the app, plus a \`theme\` whose regions stay readable on top. The same mod can hold both.
+
+- **A shader, no network.** A background page can load the app's own copy of Paper Shaders: \`<script src="${MOD_SHADERS_PATH}"></script>\`, then \`ytimesyShaders.mount(element, name, params)\`. \`element\` must have a size (for example \`position: fixed; inset: 0\`). Names: \`meshGradient\` (flowing colour fields), \`staticMeshGradient\` (still, for calm or reduced motion), \`staticRadialGradient\`, \`simplexNoise\` (banded colour curves), \`neuroNoise\` (glowing web), \`smokeRing\`, \`godRays\`. \`params\` override the defaults: \`colors\` (up to 10 CSS colours), \`speed\` (0 stops it; 0.1 to 0.3 is calm), \`distortion\`, \`swirl\`, \`scale\`, \`rotation\`, \`grainOverlay\` (0 to 1). \`ytimesyShaders.defaults(name)\` lists a shader's params. Set \`speed: 0\` when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`.
+- **Or art you draw.** The same page can hold inline SVG, CSS gradients, a \`<canvas>\`, and fonts or images embedded as \`data:\` URLs; stack them over a shader. A scene is layers: a sky or field, a horizon or texture, a few shapes. Pick one idea and draw it with care.
+- **Keep regions readable.** The background shows through only where the theme makes a surface see-through (\`--app-bg: transparent\`). Keep the sidebar, panel and composer on a solid or 80% or more opaque colour (\`--app-sidebar-bg\`, \`--app-panel-bg\`, \`--app-composer-bg\`), keep the scene's colours dark (or light) enough that text keeps 4.5:1 everywhere behind it, and let the scene be loudest in the empty areas. The contrast, scale, accent and spacing rules above still apply in full.
+- **Pair the scene with the type.** Choose a heading and a body face that fit the idea (embedded as \`data:\` fonts), set them with \`--app-font\`, and keep sizes on the app's scale.
+- **Look, then critique.** Call \`look\` on the chat and the sidebar. Compare with the request, and fix what reads as a flat recolour or as noise.
+
+One complete example, folder \`${SHADER_EXAMPLE_ID}/\`:
+
+\`\`\`json
+${SHADER_EXAMPLE_FILES["mod.json"]?.trim()}
+\`\`\`
+
+\`\`\`html
+<!-- scene.html -->
+${SHADER_EXAMPLE_FILES["scene.html"]?.trim()}
+\`\`\`
+
+\`\`\`css
+/* theme.css */
+${SHADER_EXAMPLE_FILES["theme.css"]?.trim()}
 \`\`\``,
 };
 
@@ -285,6 +315,7 @@ ${SURFACE_GUIDE.sections}
 - The composer can't be replaced: it owns the draft, attachments, mentions, commands, the model and Send, and typing must stay in the page itself. Add composer actions or commands instead.`,
 	},
 	THEME_SECTION,
+	SHADERS_SECTION,
 ];
 
 /** Full-access plugins (tier C, desktop only): written only when the person asks for one. */
