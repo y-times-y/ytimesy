@@ -78,7 +78,7 @@
 	"src/server/edge/device-hub/device-hub-cost.test.ts": 23,
 	"src/server/edge/device-hub/device-hub.test.ts": 53,
 	"src/server/jobs/api-turn-request.test.ts": 12,
-	"src/server/jobs/api-turn.test.ts": 171,
+	"src/server/jobs/api-turn.test.ts": 25,
 	"src/server/jobs/box-subscription-turn-e2e.test.ts": 31,
 	"src/server/jobs/box-turn-e2e.test.ts": 15,
 	"src/server/jobs/device-git-setup.test.ts": 5,
