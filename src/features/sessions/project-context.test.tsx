@@ -201,3 +201,15 @@ it("keeps the project picker out of a computer draft until Add project asks for 
 	// New project on a remembered computer still shows the add-project step.
 	expect(draft(true)).toContain('aria-label="Project"');
 });
+
+it("offers a Super agent's chat no project picker, even before its first message", () => {
+	const html = render(
+		<ProjectContext
+			projects={[project]}
+			selectedProject={project}
+			onSelectProject={() => {}}
+			branchless
+		/>,
+	);
+	expect(html).not.toContain("project-picker");
+});
