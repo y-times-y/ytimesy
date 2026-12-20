@@ -110,8 +110,10 @@ it("the picker pin appears only with two or more accounts of the provider", () =
 		[account({ id: "a" }), account({ id: "b", label: "Work", active: false })],
 		"pin",
 	);
+	// The app's own menu (accounts are its rows, shown once opened), never a native select.
+	expect(html).not.toContain("<select");
+	expect(html).toContain('data-slot="menu-select-trigger"');
 	expect(html).toContain("Auto");
-	expect(html).toContain("Work");
 });
 
 it("shows the provider's usage windows and when they reset", () => {

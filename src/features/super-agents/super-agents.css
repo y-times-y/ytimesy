@@ -28,8 +28,7 @@
 	font-size: 12px;
 }
 
-.super-agent-field input,
-.super-agent-field select {
+.super-agent-field input {
 	height: 32px;
 	padding: 0 12px;
 	border: 1px solid #ffffff24;
@@ -40,26 +39,11 @@
 	font-size: 13px;
 }
 
-.super-agent-field select {
-	appearance: none;
-	background-image:
-		linear-gradient(45deg, transparent 50%, #8a8a8a 50%),
-		linear-gradient(135deg, #8a8a8a 50%, transparent 50%);
-	background-position:
-		calc(100% - 16px) 14px,
-		calc(100% - 11px) 14px;
-	background-repeat: no-repeat;
-	background-size:
-		5px 5px,
-		5px 5px;
-}
-
 .super-agent-field input::placeholder {
 	color: #6f6f6f;
 }
 
-.super-agent-field input:focus,
-.super-agent-field select:focus {
+.super-agent-field input:focus {
 	border-color: #ffffff4d;
 	outline: none;
 }
@@ -155,4 +139,12 @@
 .sidebar-y2-row:focus-within .super-agent-settings,
 .sidebar-y2-row .super-agent-settings[data-state="open"] {
 	opacity: 1;
+}
+
+/* The project picker matches the text fields' height and corners. */
+.super-agent-field .super-agent-picker {
+	height: 32px;
+	padding: 0 12px;
+	border-radius: 8px;
+	font-size: 13px;
 }

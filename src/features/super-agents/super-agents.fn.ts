@@ -12,6 +12,7 @@ import {
 	listSuperAgents,
 	moveSuperAgentRank,
 	removeSuperAgent,
+	restoreSuperAgent,
 	superAgentById,
 	updateSuperAgent,
 } from "#/server/adapters/super-agents";
@@ -32,6 +33,8 @@ const changeInput = z.discriminatedUnion("action", [
 	updateSuperAgentInput.extend({ action: z.literal("update") }),
 	moveSuperAgentInput.extend({ action: z.literal("move") }),
 	z.object({ action: z.literal("remove"), id: z.string().min(1).max(64) }),
+	z.object({ action: z.literal("archive"), id: z.string().min(1).max(64) }),
+	z.object({ action: z.literal("restore"), id: z.string().min(1).max(64) }),
 ]);
 
 export const changeSuperAgentFn = createServerFn({ method: "POST" })
@@ -66,6 +69,19 @@ export const changeSuperAgentFn = createServerFn({ method: "POST" })
 							message: "The project's first Super agent stays.",
 						};
 					return list(projectId);
+				}
+				case "archive": {
+					// The primary too: its row leaves and its history stays; nothing makes a new one.
+					const projectId = await projectOf(data.id);
+					if (!projectId)
+						return { ok: false, message: "That Super agent is gone." };
+					const { archiveOwned } = await import("#/server/services/archive");
+					await archiveOwned(user.id, "chat", data.id);
+					return list(projectId);
+				}
+				case "restore": {
+					const restored = await restoreSuperAgent(user.id, data.id);
+					return list(restored.projectId);
 				}
 			}
 		} catch (error) {
