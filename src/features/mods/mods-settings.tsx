@@ -13,6 +13,7 @@ import {
 	useCustomizations,
 	webSafeMode,
 } from "./customizations-store";
+import { CustomizeReviewSettings } from "./customize-review-settings";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 import { PartsSettings } from "./parts-settings";
 import { PluginsSettings } from "./plugins-settings";
@@ -233,6 +234,7 @@ export function ModsSettings() {
 			<ModsList />
 			<ThemeContrastPreview />
 			<PartsSettings />
+			<CustomizeReviewSettings />
 			<PluginsSettings />
 			<InstallFromGit />
 			<ExampleGallery />
