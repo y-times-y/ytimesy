@@ -11,7 +11,7 @@ cloud-machine part is not built.
   menus, signing, launchd). Everything else is a Linux journey.
 - `E2E_SET` picks the group (`packages/desktop/e2e/journey-set.ts`):
   `linux` (no `@mac`), `mac` (only `@mac`), `all` (default, the release-time run).
-- `.github/workflows/e2e-linux.yml` runs `E2E_SET=linux` in 3 shards on
+- `.github/workflows/e2e-linux.yml` runs `E2E_SET=linux` in 8 shards on
   `ubuntu-latest`. `.github/workflows/e2e.yml` stays on macOS.
 - On a pull request, `e2e.yml` also runs the journey files the pull request
   adds or changes on their own (`changed-journeys`, up to eight files), so their
