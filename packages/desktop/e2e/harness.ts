@@ -459,6 +459,11 @@ const callTool = async (name, input) => {
   const body = await response.json();
   return ((body.result && body.result.content) || []).map((part) => part.text || '').join('') || JSON.stringify(body.error || body.result || null);
 };
+/** As the real CLI does before a turn: it asks the server for its tools (--mcp-config). */
+const listTools = async () => {
+  if (!mcp) return;
+  await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(mcp.headers || {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/list' }) }).then((response) => response.json()).catch(() => null);
+};
 let prompt = '';
 process.stdin.on('data', (chunk) => { prompt += chunk; });
 process.stdin.on('end', async () => {
@@ -506,6 +511,7 @@ process.stdin.on('end', async () => {
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+  await listTools();
   answer(await ask(prompt));
   // As the real CLI does with a task it left running in the background: the
   // first result comes at once, the process stays, and when the task ends the
