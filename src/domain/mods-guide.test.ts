@@ -145,6 +145,8 @@ describe("the scenes section", () => {
 			"aurora-desk",
 			"scene.html",
 			"theme.css",
+			// Without WebGL the mount draws a plain gradient and the page keeps working.
+			"data-shader-fallback",
 		])
 			expect(skill?.text, words).toContain(words);
 	});

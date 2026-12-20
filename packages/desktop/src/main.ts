@@ -77,6 +77,7 @@ import {
 	devMockKeychain,
 	devOpenExternal,
 	devSessionCookie,
+	devSoftwareGl,
 	suppressNativeDialogs,
 } from "./dev-hooks.ts";
 import { diagnosticsText } from "./diagnostics.ts";
@@ -208,6 +209,13 @@ suppressNativeDialogs(dialog as unknown as Record<string, unknown>, {
 // Development only: no macOS Keychain prompts (dev-hooks.ts).
 if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))
 	app.commandLine.appendSwitch("use-mock-keychain");
+// Development only: WebGL without a GPU (a Linux runner under xvfb), see dev-hooks.ts.
+if (devSoftwareGl({ packaged: app.isPackaged, env: process.env })) {
+	app.commandLine.appendSwitch("use-gl", "angle");
+	app.commandLine.appendSwitch("use-angle", "swiftshader");
+	app.commandLine.appendSwitch("enable-unsafe-swiftshader");
+	app.commandLine.appendSwitch("ignore-gpu-blocklist");
+}
 // Windows: notifications, the taskbar's grouping and the start menu shortcut
 // are keyed by this id, which must be electron-builder's appId.
 if (process.platform === "win32") app.setAppUserModelId("com.ytimesy.desktop");

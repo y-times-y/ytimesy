@@ -268,7 +268,15 @@ test("the example shader background, written by the agent, draws behind the app,
 		await delay(1500);
 		await shot(app, "customize-quality-shader");
 		const paint = await chatAreaPaint(app);
-		expect(paint.distinct).toBeGreaterThanOrEqual(4);
+		// With WebGL (a Mac, or Linux with software GL) the shader draws: many
+		// distinct colours. Without it the scene draws its plain CSS gradient
+		// (ytimesyShaders.mount's fallback): fewer, but never a blank surface.
+		const webgl = await app.c.eval<boolean>(
+			'Boolean(document.createElement("canvas").getContext("webgl2"))',
+			false,
+		);
+		console.error(`[e2e] shader background: ${webgl ? "WebGL" : "fallback"}`);
+		expect(paint.distinct).toBeGreaterThanOrEqual(webgl ? 4 : 2);
 		expect(paint.blueOverRed).toBeGreaterThan(8);
 
 		await keepReview(app);

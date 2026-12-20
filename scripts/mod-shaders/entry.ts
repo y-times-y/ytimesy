@@ -149,10 +149,38 @@ const SHADERS: Record<
 	},
 };
 
+function hasWebGL2() {
+	try {
+		return Boolean(document.createElement("canvas").getContext("webgl2"));
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * No WebGL (a machine without a GPU, a locked-down browser): the element gets
+ * a plain CSS gradient of the shader's colours and says so with
+ * data-shader-fallback="true", so the scene is never blank and nothing throws.
+ */
+function fallback(element: HTMLElement, all: Params) {
+	const colors = (Array.isArray(all.colors) ? all.colors : [])
+		.concat(all.colorBack ? [all.colorBack] : [])
+		.map(String)
+		.slice(0, 10);
+	if (colors.length === 0) colors.push("#0b1220");
+	element.style.background =
+		colors.length === 1
+			? colors[0]
+			: `linear-gradient(135deg, ${colors.join(", ")})`;
+	element.dataset.shaderFallback = "true";
+	return { dispose: () => undefined, fallback: true };
+}
+
 /**
  * Draws a shader filling `element` (give it a size, for example position:fixed
  * with inset:0). `params` overrides the defaults (colors, speed, distortion...);
  * returns `{ dispose }`. Throws a readable error for an unknown shader name.
+ * Without WebGL it draws a CSS gradient of the colours instead (see fallback).
  */
 function mount(element: HTMLElement, name: string, params: Params = {}) {
 	const shader = SHADERS[name];
@@ -161,6 +189,7 @@ function mount(element: HTMLElement, name: string, params: Params = {}) {
 			`Unknown shader "${name}". Use one of: ${Object.keys(SHADERS).join(", ")}.`,
 		);
 	const all: Params = { ...shader.defaults, ...params };
+	if (!hasWebGL2()) return fallback(element, all);
 	const uniforms: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(all)) {
 		if (key === "speed" || key === "frame") continue;
@@ -178,15 +207,20 @@ function mount(element: HTMLElement, name: string, params: Params = {}) {
 		else if (!SIZING.has(key)) continue;
 	}
 	if (shader.noise) uniforms.u_noiseTexture = getShaderNoiseTexture();
-	const mounted = new ShaderMount(
-		element,
-		shader.fragment,
-		uniforms as never,
-		undefined,
-		Number(all.speed ?? 0),
-		Number(all.frame ?? 0),
-	);
-	return { dispose: () => mounted.dispose() };
+	try {
+		const mounted = new ShaderMount(
+			element,
+			shader.fragment,
+			uniforms as never,
+			undefined,
+			Number(all.speed ?? 0),
+			Number(all.frame ?? 0),
+		);
+		return { dispose: () => mounted.dispose(), fallback: false };
+	} catch {
+		element.replaceChildren();
+		return fallback(element, all);
+	}
 }
 
 (globalThis as Record<string, unknown>).ytimesyShaders = Object.freeze({

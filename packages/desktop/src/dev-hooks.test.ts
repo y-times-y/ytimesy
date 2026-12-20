@@ -13,6 +13,7 @@ import {
 	devOpenExternal,
 	devPickChatFolder,
 	devSessionCookie,
+	devSoftwareGl,
 	localModelBaseUrl,
 	suppressNativeDialogs,
 } from "./dev-hooks.ts";
@@ -325,4 +326,11 @@ describe("the computer use proof hooks", () => {
 		expect(devOpenExternal({ packaged: true, env })).toBeUndefined();
 		expect(devOpenExternal({ packaged: false, env: {} })).toBeUndefined();
 	});
+});
+
+it("software WebGL is for a driven run only, never an installed build", () => {
+	const env = { YTIMESY_DEV_SOFTWARE_GL: "1" };
+	expect(devSoftwareGl({ packaged: true, env })).toBe(false);
+	expect(devSoftwareGl({ packaged: false, env })).toBe(true);
+	expect(devSoftwareGl({ packaged: false, env: {} })).toBe(false);
 });

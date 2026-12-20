@@ -172,7 +172,7 @@ async function launchApp(
 			// macOS gets Chromium's mock keychain from the launcher's --use-mock-keychain;
 			// a Linux runner has no keyring, so the app is told the same (dev-hooks.ts).
 			...(process.platform === "linux"
-				? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" }
+				? { YTIMESY_DEV_MOCK_KEYCHAIN: "1", YTIMESY_DEV_SOFTWARE_GL: "1" }
 				: {}),
 			...input.env,
 		},
