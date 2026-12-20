@@ -18,7 +18,8 @@ const context = inject("e2e");
 // to its last working version by itself. The person's project stays code.
 
 const SIDEBAR = '[data-slot="sidebar"]';
-const BLUE = "rgb(16, 32, 64)";
+// Dark enough for the sidebar's muted text to pass the app's self-check (4.5:1).
+const BLUE = "rgb(12, 24, 52)";
 /** The built-in sidebar: solid on the web, translucent in the Mac app. */
 const BUILT_IN = /^rgba?\(10, 10, 10(, 0.55)?\)$/;
 const STYLE = `[data-slot="sidebar"] { --app-sidebar-bg: ${BLUE}; }\n`;
