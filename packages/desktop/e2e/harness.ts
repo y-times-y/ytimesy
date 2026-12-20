@@ -927,6 +927,19 @@ export class Desktop {
 			`(() => { const r = ${row}; r.scrollIntoView({ block: 'center' }); const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
 			false,
 		);
+		// Off the sidebar first: a list that moved under a resting pointer sends no
+		// enter, and an earlier row's card must be gone before reading this one.
+		await this.c.send("Input.dispatchMouseEvent", {
+			type: "mouseMoved",
+			x: at.x + 600,
+			y: at.y,
+		});
+		await must(
+			this.c,
+			`!document.querySelector('.thread-card')`,
+			"the last thread card to close",
+			10_000,
+		);
 		// A small move first, so the pointer enters the row.
 		for (const dx of [-6, 0])
 			await this.c.send("Input.dispatchMouseEvent", {
