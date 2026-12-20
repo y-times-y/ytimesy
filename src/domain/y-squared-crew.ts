@@ -552,7 +552,7 @@ export function crewCanvasLine(items: readonly SessionItem[]): string | null {
 		}
 	const latest = new Map<string, number>();
 	for (const item of items.slice(start))
-		if (item.kind === "canvas")
+		if (item.kind === "canvas" && !item.inline)
 			latest.set(
 				item.title,
 				Math.max(latest.get(item.title) ?? 0, item.revision),

@@ -23,6 +23,12 @@ import {
 	UNFINISHED_REQUEST_NOTE,
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
+import {
+	HTML_PREVIEW_TOOL,
+	HTML_RENDER_TOOL,
+	type HtmlPreviewPort,
+	htmlRenderInstructions,
+} from "#/domain/html-render";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { LocalComputerLink, TurnOrigin } from "#/domain/local-computer";
@@ -39,6 +45,7 @@ import {
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
+import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
@@ -124,6 +131,8 @@ export type ClaudeCodeOnComputer = {
 	readonly memoryDir?: string;
 	/** The app's own tools for its chats: app_customize (changing the app itself) is offered to the CLI too. */
 	readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
+	/** The desktop app's offscreen window: draws an inline page for html_preview. */
+	readonly htmlPreview?: HtmlPreviewPort;
 };
 
 /** app_customize from the app's own tools as an MCP tool for the CLI; open_customize without it. */
@@ -557,16 +566,22 @@ async function runClaudeCodeTurn(
 		? undefined
 		: options.browser?.turn(turn.session_id, turn.id);
 	const canvas: ToolSet = worktree
-		? canvasTools({
-				items: () => items,
-				workspace: async () => ({
-					machines: localWorkspaceMachines({ env: baseEnv }),
-					vm: localWorkspaceId(worktree.directory),
-					cwd: worktree.directory,
-					branch: worktree.branch,
-					chatId: turn.session_id,
+		? {
+				...canvasTools({
+					items: () => items,
+					workspace: async () => ({
+						machines: localWorkspaceMachines({ env: baseEnv }),
+						vm: localWorkspaceId(worktree.directory),
+						cwd: worktree.directory,
+						branch: worktree.branch,
+						chatId: turn.session_id,
+					}),
 				}),
-			})
+				// An inline page: drawn for the CLI where the app can, shown above the reply.
+				...htmlRenderTools({
+					...(options.htmlPreview ? { preview: options.htmlPreview } : {}),
+				}),
+			}
 		: {};
 	// Memory on this computer: the same tools as the harness route, as MCP
 	// tools on the same loopback server; the index of the notes rides in the
@@ -681,6 +696,12 @@ async function runClaudeCodeTurn(
 					claudeConfig.toolsPrompt,
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
+					HTML_RENDER_TOOL in canvas
+						? htmlRenderInstructions({
+								preview: named(HTML_PREVIEW_TOOL),
+								render: named(HTML_RENDER_TOOL),
+							})
+						: "",
 					APP_CUSTOMIZE_TOOL in customize
 						? appCustomizeInstructions(named(APP_CUSTOMIZE_TOOL))
 						: customizeInstructions(named(OPEN_CUSTOMIZE_TOOL)),

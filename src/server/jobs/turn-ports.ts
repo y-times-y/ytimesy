@@ -1,5 +1,6 @@
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type { HarnessVariant } from "#/domain/harness-variant";
+import type { HtmlPreviewPort } from "#/domain/html-render";
 import type {
 	agentSessionMetadataForOwner,
 	descendantTokenUsageItemsForOwner,
@@ -353,6 +354,8 @@ export interface TurnPorts {
 	}) => MachineGitStep | null;
 	/** Set on a box: a canvas's highest saved revision, read by the edge (canvas-revisions.ts). */
 	readonly savedCanvasRevision?: (title: string) => Promise<number>;
+	/** Set on the desktop app: draws an inline page for html_preview (html-render.ts); absent: structure checks only. */
+	readonly htmlPreview?: HtmlPreviewPort;
 	/**
 	 * A Claude Code turn on a turn runner box: the runner the edge chose for
 	 * it and the step's way through the edge (turn-box-claude-port.ts). Absent

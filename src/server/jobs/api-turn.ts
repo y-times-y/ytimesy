@@ -279,6 +279,7 @@ import {
 	lifecycleConfigFromFile,
 	lifecycleHookConfig,
 } from "../services/harness-lifecycle-hooks";
+import { htmlRenderTools } from "../services/html-render-tool";
 import { reportInterruption } from "../services/interruption-monitoring";
 import { journaledToolOperation } from "../services/journaled-tool-operation";
 import { registerLiveTurn } from "../services/live-turn-abort";
@@ -2354,14 +2355,20 @@ async function runApiTurnAttempt(
 			redact,
 			// Display only: a person in a root chat sees the canvas.
 			canvas: rootChat
-				? canvasTools({
-						items: () => items,
-						workspace,
-						savedRevision: (title) =>
-							ports.savedCanvasRevision
-								? ports.savedCanvasRevision(title)
-								: savedCanvasRevision(turn.session_id, title),
-					})
+				? {
+						...canvasTools({
+							items: () => items,
+							workspace,
+							savedRevision: (title) =>
+								ports.savedCanvasRevision
+									? ports.savedCanvasRevision(title)
+									: savedCanvasRevision(turn.session_id, title),
+						}),
+						// An inline page: drawn for the agent where the app can, shown above the reply.
+						...htmlRenderTools({
+							...(ports.htmlPreview ? { preview: ports.htmlPreview } : {}),
+						}),
+					}
 				: {},
 			// A person's chat: changing ytimesy itself goes through Customize (open-customize.ts).
 			customize: rootChat && !ySquared ? openCustomizeTools() : {},

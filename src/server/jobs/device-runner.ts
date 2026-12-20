@@ -1,4 +1,5 @@
 import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
+import type { HtmlPreviewPort } from "#/domain/html-render";
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { DeviceCapabilities } from "#/domain/local-capabilities";
@@ -149,6 +150,8 @@ export type DeviceRunnerOptions = {
 	readonly replyRenderers?: () => readonly ReplyRenderer[];
 	/** The desktop app's Customize chat: its look tool and self-check. */
 	readonly customize?: DeviceCustomize;
+	/** The desktop app's offscreen window: draws an inline page for html_preview (html-render.ts). */
+	readonly htmlPreview?: HtmlPreviewPort;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
@@ -315,6 +318,7 @@ export async function runDeviceTurn(
 		| "memoryDir"
 		| "extraTools"
 		| "customize"
+		| "htmlPreview"
 		| "capabilities"
 		| "machines"
 		| "browser"
@@ -363,6 +367,7 @@ async function runDeviceTurnOnSession(
 			...(options.computer ? { computer: options.computer, origin } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 			...(options.extraTools ? { extraTools: options.extraTools } : {}),
+			...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
@@ -404,6 +409,7 @@ async function runDeviceTurnOnSession(
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 			...(options.extraTools ? { extraTools: options.extraTools } : {}),
 			...(options.customize ? { customize: options.customize } : {}),
+			...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {}),
 		});
 		// A computer's Y² reads its threads from this computer's store (phase 3).
 		if (options.local?.threads && ports.ySquaredToolDeps)

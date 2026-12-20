@@ -1,5 +1,6 @@
 import { CANVAS_TOOL } from "./canvas";
 import { leanToolNames } from "./harness-model-profile";
+import { HTML_PREVIEW_TOOL, HTML_RENDER_TOOL } from "./html-render";
 import { SessionItemId } from "./ids";
 import type {
 	NoticeSessionItem,
@@ -28,6 +29,8 @@ import { Y_SQUARED_SCHEDULE_TOOL } from "./y-squared-proactive";
 const READ_ONLY_TOOLS = new Set<string>([
 	...leanToolNames(["read", "glob", "grep", "image"]),
 	CANVAS_TOOL,
+	HTML_PREVIEW_TOOL,
+	HTML_RENDER_TOOL,
 	// Tool discovery only lists tool declarations; it touches no machine.
 	"search_tools",
 	// Y²'s tools never touch a workspace (src/domain/y-squared.ts): they read

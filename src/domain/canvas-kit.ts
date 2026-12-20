@@ -42,6 +42,14 @@ export const CANVAS_THEME_KEYS: readonly string[] = TOKENS.map(
 	([name]) => name,
 );
 
+/** Every CSS variable the kit sets in a frame (what a guide may name). */
+export const CANVAS_KIT_VARIABLES: readonly string[] = [
+	...TOKENS.map(([name]) => `--yt-${name}`),
+	"--yt-radius",
+	"--yt-font",
+	"--yt-mono",
+];
+
 export type CanvasTheme = {
 	readonly mode: "dark" | "light";
 	/** Token name to a CSS color; only known names and plain color text are used. */
