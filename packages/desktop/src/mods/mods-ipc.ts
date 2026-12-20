@@ -403,6 +403,8 @@ export async function startMods(input: {
 		appCustomize,
 		safeMode: () => safeMode,
 		setSafeMode,
+		/** Customize turns and how often look ran, for Help > Diagnostics (counts only). */
+		customizeStats: () => guard.stats(),
 		/** How many customizations would apply now: styles, and mods that are on. */
 		count: () =>
 			repo.readStyles().length +

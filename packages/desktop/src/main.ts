@@ -441,7 +441,11 @@ function diagnostics() {
 /** "Mods on: N" for Help and diagnostics (0 in safe mode). */
 function modsLine() {
 	const safeMode = mods?.safeMode().on ?? false;
-	return { on: safeMode ? 0 : (mods?.count() ?? 0), safeMode };
+	return {
+		on: safeMode ? 0 : (mods?.count() ?? 0),
+		safeMode,
+		...(mods ? { customize: mods.customizeStats() } : {}),
+	};
 }
 
 function copyDiagnostics() {

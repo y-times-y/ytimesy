@@ -32,14 +32,65 @@ export type LookResult = {
 /** Attempts at finishing with failing checks before the change goes back by itself. */
 export const MAX_FINISH_ATTEMPTS = 3;
 
+/** Finishes refused for want of a look or a re-look; after this many the turn is let go, so it stays bounded. */
+export const MAX_LOOK_REFUSALS = 3;
+/** Critique rounds (compare with the request, name flaws, fix, look again) before a turn may finish. */
+export const MAX_CRITIQUE_ROUNDS = 2;
+
+/** Counts since the app started: whether `look` ran in turns that changed something. No content, no ids. */
+export type CustomizeStats = {
+	readonly changedTurns: number;
+	readonly turnsWithLook: number;
+	readonly looks: number;
+	readonly refusals: number;
+	readonly critiqueRounds: number;
+};
+
+/** What a turn has changed so far, as the guard sizes it (from the folder's pending change, never from the model). */
+export type ChangeSize = {
+	/** Files changed or added. */
+	readonly files: number;
+	/** Lines added plus removed. */
+	readonly lines: number;
+	/** A mod (mods/<name>/mod.json) that is new: a panel, band, background or art layer. */
+	readonly newMod: boolean;
+	/** Custom properties (--name: value) the change sets: a theme sets many. */
+	readonly themeVars: number;
+};
+
+/** A change this size gets the critique round: a theme, a new mod, 3+ files, more than ~60 lines. */
+export const BIG_CHANGE = { files: 3, lines: 60, themeVars: 8 } as const;
+
+export function isBigChange(size: ChangeSize) {
+	return (
+		size.newMod ||
+		size.files >= BIG_CHANGE.files ||
+		size.lines > BIG_CHANGE.lines ||
+		size.themeVars >= BIG_CHANGE.themeVars
+	);
+}
+
 type Turn = {
 	attempts: number;
+	/** `look` calls this turn. */
+	looks: number;
+	/** The agent changed the app after its last look. */
+	editedSinceLook: boolean;
+	/** The agent changed the app after the last critique request. */
+	editedSinceCritique: boolean;
+	/** `look` calls since the last critique request. */
+	looksSinceCritique: number;
+	critiques: number;
+	refusals: number;
 	/** The window before the turn changed anything. */
 	before: string | null;
 	/** The last result, so a tool call that changed nothing is not checked again. */
 	lastStatus: string | null;
 	settled: boolean;
 };
+
+/** These always change the app; bash and app_customize may only read, so they count when the folder's status moved. */
+const ALWAYS_EDITS = new Set(["write", "edit", "apply_patch"]);
 
 const CHANGING_TOOLS = new Set([
 	"write",
@@ -69,6 +120,15 @@ function failureNote(
 		.join("\n");
 }
 
+function lookRefusal(afterCritique: boolean) {
+	return afterCritique
+		? "Not finished: look again at the result before you finish. Call look, and compare the picture with the request."
+		: "Not finished: you changed the app but did not look at the result after your last change. Call look now, compare the picture with the request, and fix what does not match before you finish.";
+}
+
+const CRITIQUE =
+	"Before you finish, compare the picture with the request. List three concrete visual flaws you can see (spacing, hierarchy, contrast, alignment, anything accidental or unfinished), fix them, then call look again. If, after the look, there is truly nothing left to fix, finish.";
+
 function passNote(result: SelfCheckResult) {
 	return `Self-check passed: ${result.looked.controls} controls and ${result.looked.texts} texts still readable and usable.`;
 }
@@ -92,13 +152,45 @@ export function createCustomizeGuard(input: {
 	/** Shows the person the end of the turn. */
 	readonly review: (review: CustomizeReview) => void;
 	readonly maxAttempts?: number;
+	/** The pending change's size (git); big ones get the critique round. */
+	readonly size?: () => Promise<ChangeSize>;
+	/** "Review big visual changes twice" (Settings): off keeps `look` required but skips the critique. Default on. */
+	readonly critique?: () => boolean;
 }) {
 	const max = input.maxAttempts ?? MAX_FINISH_ATTEMPTS;
 	const turns = new Map<string, Turn>();
+	/** The turn `start` last began: `look` carries no turn id of its own. */
+	let current: string | null = null;
+	const stats = {
+		changedTurns: 0,
+		turnsWithLook: 0,
+		looks: 0,
+		refusals: 0,
+		critiqueRounds: 0,
+	};
+	/** A turn that changed something ends: counted once. */
+	const conclude = (turn: Turn) => {
+		stats.changedTurns++;
+		if (turn.looks > 0) stats.turnsWithLook++;
+		stats.looks += turn.looks;
+		stats.refusals += turn.refusals;
+		stats.critiqueRounds += turn.critiques;
+	};
 	const turnOf = (turnId: string) => {
 		let turn = turns.get(turnId);
 		if (!turn) {
-			turn = { attempts: 0, before: null, lastStatus: null, settled: false };
+			turn = {
+				attempts: 0,
+				looks: 0,
+				editedSinceLook: false,
+				editedSinceCritique: false,
+				looksSinceCritique: 0,
+				critiques: 0,
+				refusals: 0,
+				before: null,
+				lastStatus: null,
+				settled: false,
+			};
 			turns.set(turnId, turn);
 			// A long session keeps only recent turns.
 			if (turns.size > 50) {
@@ -114,9 +206,47 @@ export function createCustomizeGuard(input: {
 		return page.check(await input.lastGood());
 	};
 
+	/**
+	 * Whether a turn whose checks pass may finish: it must have looked after its
+	 * last change. A big change (isBigChange) then gets one critique request, and
+	 * a second (at most MAX_CRITIQUE_ROUNDS) only when the agent changed something
+	 * in between; each is answered with another look. A model that ignores the
+	 * asks is let go after MAX_LOOK_REFUSALS, so the turn stays bounded.
+	 * Returns what to tell it.
+	 */
+	const lookGate = async (turn: Turn): Promise<string | null> => {
+		const refuse = (afterCritique: boolean) => {
+			if (turn.refusals >= MAX_LOOK_REFUSALS) return null;
+			turn.refusals++;
+			return lookRefusal(afterCritique);
+		};
+		const afterCritique = turn.critiques > 0;
+		if (turn.looks === 0 || turn.editedSinceLook)
+			return refuse(afterCritique && turn.looks > 0);
+		if (afterCritique && turn.looksSinceCritique === 0) return refuse(true);
+		// A small tweak finishes after its look; so does everything when the setting is off.
+		if (input.critique && !input.critique()) return null;
+		if (
+			turn.critiques < MAX_CRITIQUE_ROUNDS &&
+			(turn.critiques === 0 || turn.editedSinceCritique) &&
+			(turn.critiques > 0 ||
+				(await input.size?.().then(isBigChange, () => false)))
+		) {
+			turn.critiques++;
+			turn.looksSinceCritique = 0;
+			turn.editedSinceCritique = false;
+			return CRITIQUE;
+		}
+		return null;
+	};
+
 	return {
+		/** Counts of turns and looks so far, for the app's diagnostics. */
+		stats: (): CustomizeStats => ({ ...stats }),
+
 		/** The turn begins: the picture before it, and a clean slate for page errors. */
 		async start(turnId: string) {
+			current = turnId;
 			const turn = turnOf(turnId);
 			if (turn.before !== null) return;
 			const page = input.page();
@@ -130,6 +260,10 @@ export function createCustomizeGuard(input: {
 			if (!CHANGING_TOOLS.has(tool)) return null;
 			const turn = turnOf(turnId);
 			const status = await input.status().catch(() => "");
+			if (ALWAYS_EDITS.has(tool) || status !== turn.lastStatus) {
+				turn.editedSinceLook = true;
+				turn.editedSinceCritique = true;
+			}
 			if (status === turn.lastStatus) return null;
 			turn.lastStatus = status;
 			const result = await check().catch(() => null);
@@ -151,7 +285,11 @@ export function createCustomizeGuard(input: {
 			if (!result) return null;
 			const page = input.page();
 			if (result.ok) {
+				// Seen after the last change, then critiqued: the turn may end.
+				const note = await lookGate(turn);
+				if (note) return note;
 				turn.settled = true;
+				conclude(turn);
 				input.review({
 					turnId,
 					outcome: "kept",
@@ -166,6 +304,7 @@ export function createCustomizeGuard(input: {
 			if (turn.attempts < max)
 				return failureNote(result, { n: turn.attempts, max });
 			turn.settled = true;
+			conclude(turn);
 			// The picture of what was caught, then the last good version back.
 			const caught = (await page?.capture().catch(() => null)) ?? null;
 			await input.revert();
@@ -182,6 +321,14 @@ export function createCustomizeGuard(input: {
 
 		/** The `look` tool: pictures of standard screens, with and without the pending change. */
 		async look(screens: readonly LookScreen[]): Promise<LookResult> {
+			const turn = current ? turnOf(current) : null;
+			if (turn) {
+				turn.looks++;
+				turn.looksSinceCritique++;
+				turn.editedSinceLook = false;
+				// What bash or app_customize leave behind from here on is compared with this.
+				turn.lastStatus = await input.status().catch(() => turn.lastStatus);
+			}
 			const page = input.page();
 			if (!page)
 				return {
