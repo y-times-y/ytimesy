@@ -520,7 +520,13 @@ export function ProjectSidebar({
 			?.scrollIntoView({ block: "nearest" });
 	}, [searching, searchActive, searchMatches]);
 	const yRows = y2Rows({
-		y2: y2Chats,
+		// A Super agent its project no longer lists (just archived) leaves at once,
+		// not when the chat list is read again.
+		y2: y2Chats.filter(({ chat, project }) => {
+			const ids = (projects.find((entry) => entry.id === project.id) ?? project)
+				.ySquaredIds;
+			return !ids || ids.includes(chat.id);
+		}),
 		threads: allThreads,
 		statusOf: chatStatus,
 	});

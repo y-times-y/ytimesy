@@ -4248,7 +4248,7 @@ export function WorkspaceHome({
 					return;
 				}
 				leaveChat(input.id);
-				await refresh();
+				void refresh();
 				toast(`Archived ${input.label}.`, {
 					action: {
 						label: "Undo",

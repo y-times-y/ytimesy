@@ -789,6 +789,41 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(html).toContain('data-chat-id="t1"');
 		});
 
+		it("a Super agent the project no longer lists leaves its row at once, before the chat list is read again", () => {
+			const scout: SidebarChat = {
+				id: "y2-scout",
+				title: "Y²",
+				role: "y2",
+				updatedAt: at,
+			};
+			const chats: SidebarChat[] = [...alphaChats, scout];
+			const project = {
+				...alpha,
+				yEnabled: true,
+				// Scout was just archived: the project's list no longer holds it.
+				ySquaredIds: ["y2"],
+				superAgents: [
+					{
+						id: "y2",
+						projectId: alpha.id,
+						name: null,
+						role: null,
+						rank: 0,
+						askFirst: false,
+					},
+				],
+			};
+			const { y2 } = sections(
+				view(true, {
+					projects: [project],
+					chats,
+					projectChats: [{ project, chats }],
+				}),
+			);
+			expect(y2).toContain('data-chat-id="y2"');
+			expect(y2).not.toContain('data-chat-id="y2-scout"');
+		});
+
 		it("lists the Y threads flat: title, then a grey line with project, model, machine and PR", () => {
 			const { threads } = sections(view());
 			expect(threads).toContain('class="sidebar-chats sidebar-threads"');
