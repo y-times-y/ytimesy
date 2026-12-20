@@ -70,13 +70,33 @@ export function createChatsCall(
 		readonly onSendStalled?: (errorClass: string) => void;
 		/** Development only (dev-hooks.ts devHoldSends): a send is not handed to the worker. */
 		readonly holdSend?: () => boolean;
+		/** The store is in use here, so a missing runner is a restart, not "off". */
+		readonly expectWorker?: () => boolean;
+		/** How long a send waits for a restarting runner before it is refused. */
+		readonly waitForWorkerMs?: number;
 	} = {},
 ): ChatsCall {
 	let next = 0;
-	return (value) => {
+	return async (value) => {
 		const request = parseChatsRequest(value);
-		const worker = getWorker();
-		if (!request || !worker) return Promise.resolve(miss(request));
+		let worker = getWorker();
+		// A send made while the runner restarts after a crash waits for it: the
+		// message is not lost to a gap of a second or two. Reads do not wait.
+		if (
+			request?.op === "send" &&
+			!worker &&
+			options.expectWorker?.() &&
+			options.waitForWorkerMs
+		) {
+			for (
+				const end = Date.now() + options.waitForWorkerMs;
+				!worker && Date.now() < end;
+			) {
+				await new Promise((resolve) => setTimeout(resolve, 50));
+				worker = getWorker();
+			}
+		}
+		if (!request || !worker) return miss(request);
 		const id = ++next;
 		return new Promise((resolve) => {
 			const done = (answer: unknown) => {

@@ -122,6 +122,7 @@ import {
 } from "#/domain/local-progress";
 import { withLocalProjects } from "#/domain/local-projects";
 import { parseLocalRouteId } from "#/domain/local-route";
+import { rereadOnComputerStatus } from "#/domain/local-status-reread";
 import { localThreadRows } from "#/domain/local-thread-list";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
@@ -3170,6 +3171,35 @@ export function WorkspaceHome({
 			}
 		});
 	}, [showLocalProgress]);
+	// A runner that restarted after a crash never ends the turn it was running:
+	// the open chat is read again when the computer's status changes.
+	const pageTurnRunning = useRef(false);
+	pageTurnRunning.current = session.turnStatus === "running";
+	useEffect(
+		() =>
+			rereadOnComputerStatus(
+				desktopBridge()?.local,
+				() => pageTurnRunning.current,
+				() => {
+					refetchOpenSession.current();
+					// The server's copy of the turn settles a little later (or never, for a
+					// chat only this computer holds): this computer's own store already
+					// says it ended.
+					const chatId = selectedSessionIdRef.current;
+					void readLocalChatEntries().then((entries) => {
+						const held = entries?.find((entry) => entry.id === chatId);
+						if (!held || held.state === "running") return;
+						setSession((current) =>
+							current.agentSessionId === chatId &&
+							current.turnStatus === "running"
+								? { ...current, turnStatus: "failed" }
+								: current,
+						);
+					});
+				},
+			),
+		[],
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-shown when the open chat, its status or its items change.
 	useEffect(() => {
 		showLocalProgress();
