@@ -404,3 +404,9 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 		},
 	};
 }
+
+/** A file that, once written, ends the local runner as a crash does (e2e journeys). Never in an installed build. */
+export function devCrashRunnerFile(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_CRASH_RUNNER_FILE || undefined;
+}

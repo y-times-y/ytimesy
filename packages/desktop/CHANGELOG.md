@@ -7,6 +7,12 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0-beta.8] - 2026-12-20
+
+### Fixed
+- A Claude Code chat on this computer no longer takes every local chat down with it: the message stayed unanswered, chats stuck on "working" and Stop did nothing until the app was reopened.
+- If the local runner stops for any reason, it now starts again by itself, and chats it left running are marked interrupted, and their Super agent is told.
+
 ## [0.2.0-beta.7] - 2026-12-15
 
 ### Added
