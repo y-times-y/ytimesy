@@ -238,6 +238,49 @@ describe("the main process's call to the worker", () => {
 		expect(Date.now() - began).toBeLessThan(500);
 	});
 
+	it("a send to a runner that has restarted but is not ready yet is asked again until it is", async () => {
+		const send = {
+			op: "send",
+			chatId: "11111111-1111-4111-8111-111111111111",
+			clientTurnId: "22222222-2222-4222-8222-222222222222",
+			text: "hello",
+			modelId: "local/codex/gpt-x",
+		};
+		let asked = 0;
+		const worker = fakeWorker(() => {
+			asked += 1;
+			return asked < 3 ? { started: false, reason: "off" } : { started: true };
+		});
+		const call = createChatsCall(() => worker, {
+			expectWorker: () => true,
+			waitForWorkerMs: 2_000,
+		});
+		expect(await call(send)).toEqual({ started: true });
+		expect(asked).toBe(3);
+	});
+
+	it("a send the worker took and never answered is not sent again", async () => {
+		const send = {
+			op: "send",
+			chatId: "11111111-1111-4111-8111-111111111111",
+			clientTurnId: "22222222-2222-4222-8222-222222222222",
+			text: "hello",
+			modelId: "local/codex/gpt-x",
+		};
+		let asked = 0;
+		const worker = fakeWorker(() => {
+			asked += 1;
+			return "silent";
+		});
+		const call = createChatsCall(() => worker, {
+			timeoutMs: 20,
+			expectWorker: () => true,
+			waitForWorkerMs: 2_000,
+		});
+		expect(await call(send)).toEqual({ started: false, reason: "off" });
+		expect(asked).toBe(1);
+	});
+
 	it("a held send never reaches the worker and times out like a stuck runner (development hook)", async () => {
 		const seen: unknown[] = [];
 		const worker = fakeWorker((request) => {
