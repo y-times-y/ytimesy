@@ -81,6 +81,7 @@ import {
 import { McpServers } from "../sessions/mcp-servers";
 import { ModelConnections } from "../sessions/model-connections";
 import { ModelFailoverSettings } from "../sessions/model-failover-settings";
+import { NextSuggestionSettings } from "../sessions/next-suggestion-settings";
 import { Plugins } from "../sessions/plugins";
 import { SubscriptionAccountsSection } from "../sessions/subscription-accounts";
 import { SubscriptionConnectionRow } from "../sessions/subscription-connection-row";
@@ -325,13 +326,16 @@ export function ProjectSettings({
 						<ScrollArea.Viewport className="settings-scroll-viewport">
 							<div className="settings-body">
 								{section === "account" ? (
-									<AccountSection
-										loading={account.isPending}
-										error={account.error?.message}
-										user={user}
-										signInMethods={account.data?.signInMethods}
-										onSignOut={onSignOut}
-									/>
+									<>
+										<AccountSection
+											loading={account.isPending}
+											error={account.error?.message}
+											user={user}
+											signInMethods={account.data?.signInMethods}
+											onSignOut={onSignOut}
+										/>
+										<NextSuggestionSettings />
+									</>
 								) : null}
 								{section === "privacy" ? (
 									<>

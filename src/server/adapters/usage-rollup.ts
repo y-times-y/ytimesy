@@ -68,6 +68,54 @@ export async function recordTurnUsage(
 	}
 }
 
+/**
+ * Adds a request made after a turn settled (its next message suggestion) to
+ * the day the turn was counted on: tokens only, never another turn. Nothing
+ * when the turn was not counted (a computer's own turn). Never throws.
+ */
+export async function addSettledTurnUsage(
+	turnId: string,
+	modelId: string,
+	fact: TurnUsageFact,
+	db: Queryable = database(),
+): Promise<void> {
+	if (!fact.known) return;
+	try {
+		let provider = usageProvider(modelId);
+		if (provider === "other") {
+			const hinted = await db.query<{ provider: string }>(
+				`select c.provider from api_turn t join model_connection c on c.id=t.connection_id where t.id=$1`,
+				[turnId],
+			);
+			provider = usageProvider(modelId, hinted.rows[0]?.provider);
+		}
+		await db.query(
+			`update usage_daily u set input_tokens=u.input_tokens+$3,output_tokens=u.output_tokens+$4,
+			   cache_read_tokens=u.cache_read_tokens+$5
+			 from api_turn t join agent_session s on s.id=t.session_id
+			 where t.id=$1 and exists(select 1 from usage_turn_counted c where c.turn_id=t.id)
+			   and ${NOT_CANARY_CHAT} and t.executor <> 'device'
+			   and u.user_id=t.user_id and u.day=(t.created_at at time zone 'utc')::date
+			   and u.provider=$2 and u.model_id=$6
+			   and u.source=case when s.chat_role='y2' then 'y2' when t.executor='durable-object' then 'durable-object' else 'box' end
+			   and coalesce(u.project_id,${ZERO_PROJECT})=coalesce(s.project_id,${ZERO_PROJECT})`,
+			[
+				turnId,
+				provider,
+				fact.inputTokens,
+				fact.outputTokens,
+				fact.cacheReadTokens,
+				modelId,
+			],
+		);
+	} catch (error) {
+		console.error(
+			"usage rollup failed",
+			error instanceof Error ? error.message : error,
+		);
+	}
+}
+
 /** One user's daily rows since a day: a single range scan on the unique key's prefix. */
 export async function readUsageDaily(
 	userId: string,

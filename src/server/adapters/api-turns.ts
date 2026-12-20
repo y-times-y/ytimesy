@@ -87,6 +87,7 @@ import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
 import { sessionItemsSql } from "./session-items-sql";
+import { suggestionWanted } from "./suggestion-wish";
 import { trainingEligibleAtTurnStart } from "./training-consent";
 import { mirrorTurnHistory } from "./turn-history-mirror";
 import {
@@ -95,7 +96,6 @@ import {
 	planItemsWrite,
 	rebaseAfterWrite,
 } from "./turn-items-storage";
-
 import { boxRoutingFacts, turnRunnerBoxAlive } from "./turn-runner-boxes";
 import { noteTurnsSettledElsewhere } from "./turn-settle-notes";
 import { startQueuedTurnsDirectly } from "./turn-start";
@@ -274,6 +274,13 @@ export function turnKeepsOwnItems(
 			!runsLocally &&
 			configuredExecutor === "durable-object")
 	);
+}
+
+export function turnSettingsWithSuggestionWish(
+	settings: ApiTurnSettings | undefined,
+): ApiTurnSettings {
+	const { suggest: _inherited, ...rest } = settings ?? {};
+	return suggestionWanted() ? { ...rest, suggest: true } : rest;
 }
 
 export async function enqueueApiTurn(input: {
@@ -641,7 +648,7 @@ export async function enqueueApiTurn(input: {
 					jsonbText(written),
 					input.idempotencyKey ?? null,
 					executor,
-					JSON.stringify(input.settings ?? {}),
+					JSON.stringify(turnSettingsWithSuggestionWish(input.settings)),
 					input.failover ? JSON.stringify(input.failover) : null,
 					input.routeId,
 					subscription ? "codex" : "api",
@@ -1607,6 +1614,31 @@ export async function replaceSettledTurnItem(
 	return true;
 }
 
+/** `source` with the fields of $3 merged into the element whose id is $2. */
+const patchedItem = (source: string) =>
+	`(select coalesce(jsonb_agg(case when e->>'id'=$2 then e || $3::jsonb else e end order by o),'[]'::jsonb) from jsonb_array_elements(${source}) with ordinality x(e,o))`;
+
+/**
+ * As replaceSettledTurnItem, merging fields into the item instead: what the
+ * turn's write added to it (its timing) stays.
+ */
+export async function patchSettledTurnItem(
+	turn: Pick<ApiTurn, "id" | "session_id" | "user_id">,
+	itemId: string,
+	patch: Readonly<Record<string, unknown>>,
+) {
+	const result = await database().query<{ id: string }>(
+		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${patchedItem("items")} else items end,updated_at=now()
+		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${hasItem("items")} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
+		 update agent_session set items=${patchedItem(sessionItemsSql())},updated_at=now()
+		 where id=$4 and user_id=$5 and ${hasItem(sessionItemsSql())} returning id`,
+		[turn.id, itemId, jsonbText(patch), turn.session_id, turn.user_id],
+	);
+	if (!result.rows[0]) return false;
+	await wakeConversationProgress();
+	return true;
+}
+
 export async function cancelApiTurn(userId: string, sessionId: string) {
 	const result = await database().query<
 		{ id: string; lease_id: string | null } & Partial<SettledTurnRow>
@@ -1934,6 +1966,21 @@ export async function compactSettledTurns(limit = 50) {
 		[limit],
 	);
 	return result.rowCount ?? 0;
+}
+
+/**
+ * A turn this lease settled moments ago, as far as saving its suggestion needs
+ * it; a chat whose content stays on its computer never qualifies.
+ */
+export async function readJustSettledApiTurn(turnId: string, leaseId: string) {
+	const result = await database().query<
+		Pick<ApiTurn, "id" | "session_id" | "user_id" | "model_id">
+	>(
+		`select id,session_id,user_id,model_id from api_turn where id=$1 and lease_id=$2
+		 and state='completed' and coalesce(content_home,'')<>'device' and updated_at > now() - interval '5 minutes'`,
+		[turnId, leaseId],
+	);
+	return result.rows[0] ?? null;
 }
 
 /**

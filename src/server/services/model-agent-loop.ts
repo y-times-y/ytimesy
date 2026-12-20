@@ -89,6 +89,7 @@ import {
 } from "./api-agent-context";
 import { BackgroundHistoryCompaction } from "./background-history-compaction";
 import { composedAgentTools } from "./composed-agent-tools";
+import type { NextSuggestionPrefix } from "./next-message-suggestion";
 import { stableHistoryKeyOrder } from "./stable-history-key-order";
 import { timed } from "./step-timing";
 import { withWebSearchNotes } from "./web-search-notes";
@@ -173,6 +174,11 @@ export type ModelAgentInput = {
 		signal: AbortSignal,
 	) => Promise<string | undefined>;
 	afterTools?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
+	/**
+	 * A run that ended with an answer hands over what a next message
+	 * suggestion would reuse (next-message-suggestion.ts). Never calls a model.
+	 */
+	onSuggestionPrefix?: (prefix: NextSuggestionPrefix) => void;
 	/**
 	 * Compact before the first step even below the threshold, when
 	 * `switchAtCompaction` names a model to continue on (lead mode fusion: a
@@ -1668,6 +1674,21 @@ async function executeModelSteps(
 			outputTokens: usage.outputTokens ?? null,
 			reason,
 		});
+		if (input.onSuggestionPrefix && !ended) {
+			const sent =
+				runtime.imageInput === false ? withImagePlaceholders(history) : history;
+			const order = input.toolsOff?.()
+				? []
+				: input.toolOrder?.().filter((name) => name in tools);
+			input.onSuggestionPrefix({
+				instructions: input.instructions,
+				messages: stableHistoryKeyOrder(
+					dropsHostedTools ? withWebSearchNotes(sent) : sent,
+				),
+				tools,
+				...(order ? { toolOrder: order } : {}),
+			});
+		}
 		return { messages: history, outcome: "completed" };
 	} finally {
 		cancelled.abort();

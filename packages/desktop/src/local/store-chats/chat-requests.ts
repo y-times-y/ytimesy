@@ -72,6 +72,8 @@ export type ChatsRequest =
 			readonly modelId: string;
 			readonly variant?: string;
 			readonly speed?: "fast";
+			/** The page shows next message suggestions. */
+			readonly suggest?: true;
 			readonly clientTurnId: string;
 			readonly messageId?: string;
 			/** The first message of a new chat here (phase 3): its project and folder path. */
@@ -377,6 +379,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				modelId,
 				...(variant ? { variant } : {}),
 				...(speed ? { speed } : {}),
+				...(raw.suggest === true ? { suggest: true as const } : {}),
 				clientTurnId,
 				...(messageId ? { messageId } : {}),
 				...(newChat ? { newChat } : {}),

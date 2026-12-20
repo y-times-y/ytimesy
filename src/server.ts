@@ -1,9 +1,11 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
+import { nextSuggestionsCookieOn } from "./domain/next-suggestion";
 import { captureServerException } from "./server/adapters/analytics";
 import { withWebRequestDevice } from "./server/adapters/caller-device";
 import { registerAuthEmailBinding } from "./server/adapters/email";
 import { registerMemoryRepos } from "./server/adapters/memory-repos";
 import { withRequestMemo } from "./server/adapters/request-memo";
+import { withSuggestionWish } from "./server/adapters/suggestion-wish";
 import { handleDiagnosticsRequest } from "./server/diagnostics/diagnostics-routes";
 import { registerServerDiagnostics } from "./server/diagnostics/server-report";
 import { webDiagnosticsDeps } from "./server/diagnostics/web-diagnostics";
@@ -65,8 +67,12 @@ function renderPage(request: Request) {
 	// a computer ("Let my other devices start chats here", remote-starts.ts).
 	// One request's repeated reads share one query (request-memo.ts).
 	return withWebRequestDevice(request.headers, () =>
-		withRequestMemo(() =>
-			handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+		withSuggestionWish(
+			nextSuggestionsCookieOn(request.headers.get("cookie")),
+			() =>
+				withRequestMemo(() =>
+					handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+				),
 		),
 	);
 }

@@ -15,6 +15,8 @@ import {
 	TurnBoxPortForbidden,
 } from "#/domain/turn-box-protocol";
 import { settledHubTurnStatus } from "#/domain/user-hub";
+import { SessionItemId } from "../../domain/ids";
+import { cleanNextSuggestion } from "../../domain/next-suggestion";
 import { xaiSubscriptionFetch } from "../auth/xai-subscription";
 import type { TurnBoxEdgeOps } from "../edge/turn-box-routes";
 import { connectionApiKey } from "../services/model-connections";
@@ -31,6 +33,7 @@ import {
 	finalizeApiTurn,
 	handClaimedApiTurnToObject,
 	publishApiTurnProgress,
+	readJustSettledApiTurn,
 	readRunningApiTurn,
 	readRunningApiTurnIdentity,
 	readTurnNoteItems,
@@ -47,6 +50,7 @@ import {
 import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
+import { deliverNextSuggestion } from "./next-suggestion-delivery";
 import {
 	afterBoxTurnSettled,
 	afterDeviceTurnSettled,
@@ -358,6 +362,27 @@ export function createTurnBoxEdgeOps(
 				return saved;
 			}),
 		cancelRequested: (turn) => scope(() => apiTurnCancelRequested(turn)),
+		suggestion: (grant, input) =>
+			scope(async () => {
+				const turn = await readJustSettledApiTurn(grant.turnId, grant.leaseId);
+				if (
+					!turn ||
+					turn.user_id !== grant.userId ||
+					turn.session_id !== grant.sessionId
+				)
+					return false;
+				await deliverNextSuggestion(turn, {
+					item: {
+						kind: "userMessage",
+						id: SessionItemId(input.itemId),
+						text: "",
+						...(input.apiUsage ? { apiUsage: input.apiUsage } : {}),
+					},
+					text: cleanNextSuggestion(input.text ?? ""),
+					usage: input.usage,
+				});
+				return true;
+			}),
 		reserve: (grant, tokens) =>
 			scope(async () => {
 				try {

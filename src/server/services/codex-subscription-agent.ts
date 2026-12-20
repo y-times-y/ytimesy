@@ -8,7 +8,7 @@ import {
 	type ModelAgentInput,
 	runModelAgent,
 } from "./api-agent-runtime";
-import { runModelAgentStep } from "./model-agent-loop";
+import { type ModelAgentRuntime, runModelAgentStep } from "./model-agent-loop";
 import { timed } from "./step-timing";
 
 /**
@@ -82,6 +82,18 @@ export async function boxCodexRuntime(
 type CodexRunInput = ModelAgentInput & { modelAccess?: ApiModelAccess };
 
 /** Direct subscription transport shares the API harness loop and usage events; no native inference runner. */
+/** The run's model prepared for one more request of the same conversation. */
+export async function withCodexRuntime<T>(
+	input: CodexRunInput,
+	run: (runtime: ModelAgentRuntime) => Promise<T>,
+) {
+	return run(
+		input.modelAccess
+			? await boxCodexRuntime(input, input.modelAccess)
+			: await ownTokenRuntime(input),
+	);
+}
+
 export async function runCodexSubscriptionAgent(input: CodexRunInput) {
 	const runtime = input.modelAccess
 		? await boxCodexRuntime(input, input.modelAccess)

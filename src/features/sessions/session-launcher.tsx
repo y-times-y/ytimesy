@@ -16,10 +16,12 @@ import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { OpenFile } from "#/domain/edited-file-panel";
+import { shownNextSuggestion } from "#/domain/next-suggestion";
 import { modelMismatch } from "#/domain/quiet-failure";
 import { noteModelLook } from "#/features/app/quiet-model-look";
 import { modRuntime, useModSlots } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
+import { useLocalSuggestion, useSuggestionsOn } from "./next-suggestion-client";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
 const ComputerUseBanner = lazy(
@@ -1425,6 +1427,25 @@ export function SessionLauncher({
 	const selectedTask = selectedHelper
 		? childTasks.find((task) => task.id === selectedHelper.id)
 		: undefined;
+	// The suggested next message: what this chat would show in an empty box,
+	// until the person types or takes it.
+	const suggestionsSetting = useSuggestionsOn();
+	const localSuggestion = useLocalSuggestion(session.agentSessionId);
+	const [dismissedSuggestion, setDismissedSuggestion] = useState("");
+	const offeredSuggestion =
+		suggestionsSetting === false || selectedHelper
+			? null
+			: shownNextSuggestion({
+					chatId: session.agentSessionId,
+					turnStatus: session.turnStatus,
+					items,
+					draft: "",
+					attachments: attachments.length,
+					local: localSuggestion,
+				});
+	const suggestionKey = `${session.agentSessionId}:${offeredSuggestion}`;
+	const suggestion =
+		draft || dismissedSuggestion === suggestionKey ? null : offeredSuggestion;
 	// The agent whose composer this is never appears: it is the one written to.
 	const mentionSelf = selectedHelper?.id ?? MAIN_MENTION_ID;
 	// A helper's composer reaches no other thread: only the lead's offers them.
@@ -2331,6 +2352,30 @@ export function SessionLauncher({
 		return true;
 	}
 
+	/** Tab takes the suggestion into the box; it is never sent by itself. */
+	function handleSuggestionKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+		if (
+			!suggestion ||
+			event.key !== "Tab" ||
+			event.shiftKey ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.nativeEvent.isComposing
+		)
+			return false;
+		event.preventDefault();
+		acceptSuggestion();
+		return true;
+	}
+
+	function acceptSuggestion() {
+		if (!suggestion) return;
+		setDraft(suggestion);
+		setDismissedSuggestion(suggestionKey);
+		textareaRef.current?.focus();
+	}
+
 	function handleComposerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
 		if (!slashDraft || visibleSlashCommands.length === 0) return false;
 		if (event.key === "ArrowDown") {
@@ -2883,7 +2928,12 @@ export function SessionLauncher({
 							textareaRef={textareaRef}
 							onCaretChange={setCaret}
 							value={draft}
+							suggestion={suggestion}
+							onAcceptSuggestion={acceptSuggestion}
 							onChange={(value) => {
+								// Typing dismisses the suggestion for good.
+								if (value && offeredSuggestion)
+									setDismissedSuggestion(suggestionKey);
 								setDraft(value);
 								if (helperError) setHelperError(null);
 							}}
@@ -2909,7 +2959,8 @@ export function SessionLauncher({
 							onKeyDown={(event) =>
 								handleMentionKey(event) ||
 								(!selectedHelper && handleComposerKey(event)) ||
-								(!selectedHelper && handleStopKey(event))
+								(!selectedHelper && handleStopKey(event)) ||
+								handleSuggestionKey(event)
 							}
 							onPaste={(event) => {
 								// Helpers take text only; a large paste there stays inline.

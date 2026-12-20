@@ -400,6 +400,7 @@ import {
 	preferredSessionModelId,
 	sessionModelsFromListed,
 } from "../sessions/model-capabilities";
+import { noteLocalSuggestion } from "../sessions/next-suggestion-client";
 import {
 	OPEN_CUSTOMIZE_EVENT,
 	type OpenCustomizeDetail,
@@ -3153,6 +3154,10 @@ export function WorkspaceHome({
 				}
 				if (event.sessionId === selectedSessionIdRef.current)
 					refetchOpenSession.current();
+				return;
+			}
+			if (event.suggestion) {
+				noteLocalSuggestion(event.suggestion);
 				return;
 			}
 			noteLocalTurnStarted(event.sessionId);

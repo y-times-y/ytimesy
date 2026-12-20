@@ -15,6 +15,7 @@ import type { LocalAgent } from "./local-import-view";
 import type { MemoryRecall, SavedMemoryLine } from "./memory-marker";
 import type { MessageAttachment } from "./message-attachment";
 import type { FailoverReason } from "./model-failover";
+import type { NextSuggestion } from "./next-suggestion";
 import type { PushApprovalRequest, PushResult } from "./push-approval";
 import { visibleRuntimeUserText } from "./runtime-handoff";
 import type { RequestableSecretKind, RequestedSecret } from "./secret-request";
@@ -35,6 +36,8 @@ export type ToolActivityStatus =
 export type UserMessageItem = {
 	readonly contextUsage?: Pick<CodexUsage, "context" | "compacting">;
 	readonly apiUsage?: ApiTokenUsage;
+	/** The next message this turn suggested (next-suggestion.ts); not model history. */
+	readonly nextSuggestion?: NextSuggestion;
 	readonly kind: "userMessage";
 	readonly id: SessionItemId;
 	readonly text: string;

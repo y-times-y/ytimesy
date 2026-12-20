@@ -487,6 +487,15 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// The turn is no longer running by then, so a port call could not be
 		// lease-checked: these are no-ops on the box.
 		replaceSettledTurnItem: async () => false,
+		deliverNextSuggestion: async (_turn, input) => {
+			await session.postSuggestion({
+				itemId: input.item.id,
+				...(input.item.apiUsage ? { apiUsage: input.item.apiUsage } : {}),
+				text: input.text,
+				usage: input.usage,
+			});
+		},
+		holdForRequest: (request) => session.holdForRequest(request),
 		startQueuedUserTurn: async () => false,
 		releaseHeldAgentTaskEvents: async () => 0,
 
