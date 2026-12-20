@@ -42,7 +42,9 @@ test("a person asks Customize for a style: the agent writes it, it shows live, f
 								input: { path: "styles/sidebar.css", content: STYLE },
 							},
 						}
-					: { text: "Done: the sidebar is dark blue and compact." }
+					: request.toolsSince === 1
+						? { tool: { name: "look", input: { screens: ["chat"] } } }
+						: { text: "Done: the sidebar is dark blue and compact." }
 				: undefined;
 
 		// The person's model (the key's): the Customize chat uses the one they use.

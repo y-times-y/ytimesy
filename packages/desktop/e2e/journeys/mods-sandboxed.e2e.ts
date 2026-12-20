@@ -44,7 +44,9 @@ const CHECKLIST_MANIFEST = JSON.stringify(
 const CHECKLIST_PAGE = `<ul><li><label><input type="checkbox"> Tests pass</label></li></ul>
 <script>ytimesy.storage.get("done").then(() => {});</script>`;
 
-/** The scripted agent writes these files in order, one tool call each, then says it is done. */
+/** The scripted agent writes these files in order, one tool call each, looks at the result (the app does not let a turn that changed something finish without), looks again when asked for a critique, then says it is done. */
+const CRITIQUE = "three concrete visual flaws";
+
 function agentWrites(
 	app: Desktop,
 	ask: string,
@@ -54,9 +56,15 @@ function agentWrites(
 	app.model.script = (request) => {
 		if (!request.lastUser.includes(ask)) return undefined;
 		const next = files[request.toolsSince];
-		return next
-			? { tool: { name: "write", input: { path: next[0], content: next[1] } } }
-			: { text: done };
+		if (next)
+			return {
+				tool: { name: "write", input: { path: next[0], content: next[1] } },
+			};
+		const afterCritique = request.allUserText.includes(CRITIQUE);
+		const looked = request.toolsSince > files.length + (afterCritique ? 1 : 0);
+		return looked
+			? { text: done }
+			: { tool: { name: "look", input: { screens: ["chat"] } } };
 	};
 }
 
