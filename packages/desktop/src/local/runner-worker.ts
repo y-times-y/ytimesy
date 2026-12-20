@@ -375,6 +375,9 @@ const computer = workerComputerLink({
 /** Long after the first chat is readable: a backup scans and copies the whole database. */
 const FIRST_BACKUP_DELAY_MS = 60_000;
 
+/** Turns the last runner left running: their Super agents are told once this one can send. */
+let cutOff: readonly { chatId: string; turnId: string }[] = [];
+
 function openLocalStore() {
 	const config = data.localStore;
 	if (!config) return null;
@@ -384,6 +387,7 @@ function openLocalStore() {
 			Buffer.from(config.keyHex, "hex"),
 		);
 		const { settled, ...recovered } = store.recoverOrphans(config.epoch);
+		cutOff = settled;
 		// The server still holds each as running: it is settled there once the
 		// runner is up (local-settle.ts), however long the server takes to answer.
 		// A turn of a local-only chat has nothing on the server to settle: the
@@ -720,6 +724,7 @@ if (local && runner.startLocal && data.localStore?.localOnly) {
 		store: local.store,
 		submit: (request) => startLocal(request),
 	});
+	for (const turn of cutOff) y2Wakes.settled({ ...turn, settled: "failed" });
 }
 
 /**

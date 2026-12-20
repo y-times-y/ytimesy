@@ -24,6 +24,14 @@ test("the local runner dies mid-turn: the chat stops working by itself and the n
 			const end = Date.now() + 10_000;
 			while (existsSync(crashFile) && Date.now() < end) await delay(100);
 			await app.waitForState(thread.chatId, "idle", 30_000);
+			// Its Super agent is told, without the person asking.
+			const told = () =>
+				app.model.requests.some((r) =>
+					r.lastUser.includes('"Write the release notes" failed'),
+				);
+			const by = Date.now() + 30_000;
+			while (!told() && Date.now() < by) await delay(300);
+			expect(told(), "the Super agent was told").toBe(true);
 			release();
 			await app.send("Are you there");
 			// The interrupted message goes to the model with this one, so the
