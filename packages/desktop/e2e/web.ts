@@ -144,7 +144,32 @@ export const SEND_TIMER = (text: string) => `(() => {
 	// A scroll moves rows into view without changing the page.
 	const onScroll = () => t.look();
 	document.addEventListener('scroll', onScroll, true);
-	t.stop = () => { clearInterval(probe); observer.disconnect(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('scroll', onScroll, true); };
+	// The same read of the machine, from a worker's own thread, kept running
+	// after Enter: a worker is not held by the page's work, so a tick of its 5 ms
+	// timer that came late while the message was awaited was the machine not
+	// running us (a shared runner stalled), not the app. A page held by its
+	// own render, or waiting on a round trip, leaves the worker on time.
+	const ticks = [];
+	let worker = null;
+	try {
+		const url = URL.createObjectURL(new Blob([
+			'let last = performance.timeOrigin + performance.now();' +
+			'setInterval(() => { const at = performance.timeOrigin + performance.now(); postMessage([at, at - last - 5]); last = at; }, 5);',
+		], { type: 'text/javascript' }));
+		worker = new Worker(url);
+		worker.onmessage = (e) => ticks.push(e.data);
+		URL.revokeObjectURL(url);
+	} catch {}
+	// The most the worker's timer came late between Enter and the message seen.
+	t.stallMs = () => {
+		if (!t.enterAt) return 0;
+		const from = performance.timeOrigin + t.enterAt;
+		const to = performance.timeOrigin + (t.bubbleAt || performance.now());
+		let most = 0;
+		for (const [at, late] of ticks) if (at >= from && at - late - 5 <= to) most = Math.max(most, late);
+		return most;
+	};
+	t.stop = () => { clearInterval(probe); if (worker) worker.terminate(); observer.disconnect(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('scroll', onScroll, true); };
 	window.__e2eSendTimer = t;
 })()`;
 
@@ -161,6 +186,8 @@ export type SendTiming = {
 	readonly maxBubbles: number;
 	/** The most a 10 ms timer came late before Enter: how busy the machine was. */
 	readonly idleLateMs: number;
+	/** The most a worker's 5 ms timer came late between Enter and the message seen: the machine not running us, not the page's work. */
+	readonly stallMs: number;
 };
 export const READ_SEND_TIMER = `(() => {
 	const t = window.__e2eSendTimer;
@@ -173,6 +200,7 @@ export const READ_SEND_TIMER = `(() => {
 		bubbles: t.bubbles,
 		maxBubbles: t.maxBubbles,
 		idleLateMs: Math.round(t.idleLateMs),
+		stallMs: Math.round(t.stallMs()),
 	};
 })()`;
 

@@ -21,9 +21,12 @@ const UNSEEN_MS = 20;
 function expectShownAtOnce(timing: SendTiming | null, where: string) {
 	console.log(`[e2e] ${where}: ${JSON.stringify(timing)}`);
 	const seen = JSON.stringify(timing);
-	// The budgets hold on an idle machine; a shared runner that was already late
-	// to run a 10 ms timer before Enter (idleLateMs) gets that much more.
-	const slack = timing?.idleLateMs ?? 0;
+	// The budgets hold on an idle machine. A shared runner that was late to run a
+	// 10 ms timer before Enter (idleLateMs), or whose worker thread was held
+	// from running while the message was awaited (stallMs), gets that much
+	// more. The worker is not held by the page, so a page slow by its own work
+	// or by waiting on a round trip gets nothing.
+	const slack = Math.max(timing?.idleLateMs ?? 0, timing?.stallMs ?? 0);
 	expect(timing?.bubbleMs, `${where}: the message shows (${seen})`).not.toBe(
 		null,
 	);
