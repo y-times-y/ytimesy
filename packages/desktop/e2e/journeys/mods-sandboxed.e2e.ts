@@ -44,27 +44,32 @@ const CHECKLIST_MANIFEST = JSON.stringify(
 const CHECKLIST_PAGE = `<ul><li><label><input type="checkbox"> Tests pass</label></li></ul>
 <script>ytimesy.storage.get("done").then(() => {});</script>`;
 
-/** The scripted agent writes these files in order, one tool call each, looks at the result (the app does not let a turn that changed something finish without), looks again when asked for a critique, then says it is done. */
-const CRITIQUE = "three concrete visual flaws";
-
+/**
+ * The scripted agent writes these files in order, one tool call each, looks at
+ * the result (the app does not let a turn that changed something finish
+ * without), and says it is done. When the app then sends a notice of its own
+ * (a critique of a big change such as a new mod, a refused finish), a user
+ * text that does not carry the request, it looks once more and says it again.
+ */
 function agentWrites(
 	app: Desktop,
 	ask: string,
 	files: [string, string][],
 	done: string,
 ) {
+	const look = { tool: { name: "look", input: { screens: ["chat"] } } };
 	app.model.script = (request) => {
-		if (!request.lastUser.includes(ask)) return undefined;
-		const next = files[request.toolsSince];
-		if (next)
-			return {
-				tool: { name: "write", input: { path: next[0], content: next[1] } },
-			};
-		const afterCritique = request.allUserText.includes(CRITIQUE);
-		const looked = request.toolsSince > files.length + (afterCritique ? 1 : 0);
-		return looked
-			? { text: done }
-			: { tool: { name: "look", input: { screens: ["chat"] } } };
+		if (!request.tools.includes("look")) return undefined;
+		if (request.lastUser.includes(ask)) {
+			const next = files[request.toolsSince];
+			if (next)
+				return {
+					tool: { name: "write", input: { path: next[0], content: next[1] } },
+				};
+			return request.toolsSince > files.length ? { text: done } : look;
+		}
+		if (!request.allUserText.includes(ask)) return undefined;
+		return request.toolsSince > 0 ? { text: done } : look;
 	};
 }
 
