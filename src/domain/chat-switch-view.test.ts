@@ -21,6 +21,30 @@ describe("liveChatTurnStatus", () => {
 		expect(liveChatTurnStatus({ listed: "running" })).toBe("running");
 		expect(liveChatTurnStatus({})).toBeUndefined();
 	});
+	// The owner's report (beta.8): a chat running on this computer showed done
+	// for a moment after switching away and back, because the server's list
+	// (which never hears of a turn this computer runs) said idle.
+	it("a chat this computer's store holds takes the store's running, never the server list's idle", () => {
+		expect(liveChatTurnStatus({ listed: "idle", store: "running" })).toBe(
+			"running",
+		);
+		expect(liveChatTurnStatus({ listed: "running", store: "running" })).toBe(
+			"running",
+		);
+	});
+	it("a chat the store holds and does not run is not called idle by the server list", () => {
+		expect(liveChatTurnStatus({ listed: "idle", store: "completed" })).toBe(
+			undefined,
+		);
+		// The hub, when it speaks, still decides.
+		expect(
+			liveChatTurnStatus({
+				hub: "completed",
+				listed: "idle",
+				store: "running",
+			}),
+		).toBe("completed");
+	});
 });
 
 describe("overlayLiveStatus: the status line never comes from the old snapshot", () => {
