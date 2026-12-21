@@ -543,7 +543,7 @@ process.stdin.on('end', async () => {
       return;
     }
     out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
