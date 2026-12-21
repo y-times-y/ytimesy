@@ -110,10 +110,7 @@ export const paneState = (c: Cdp) =>
 		false,
 	);
 
-export async function chooseClaudeCode(
-	c: Cdp,
-	results: Record<string, unknown>,
-) {
+export async function chooseClaudeCode(c: Cdp, results: Record<string, unknown>) {
 	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
 	await c.eval(
 		`document.querySelector('[data-kind=where-it-runs] button').click()`,

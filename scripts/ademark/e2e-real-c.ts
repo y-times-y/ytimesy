@@ -10,8 +10,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import {
-	attachTo,
 	COMPOSER,
+	attachTo,
 	enter,
 	nowMs,
 	shot,

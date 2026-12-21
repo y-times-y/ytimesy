@@ -19,13 +19,12 @@
 //      relaunch: only the presence ones (register, claim, local-first, the hub).
 // With --mode off the same first message goes the old way (the server is unreachable, so it is
 // refused): the flag changes nothing for a user without it. Page screenshots only (CDP).
-
-import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { execFileSync } from "node:child_process";
 import { TURN_BOX_PATHS } from "../../src/domain/turn-box-protocol";
 import { Cdp, type Launched, launch, pageTarget } from "./lib";
 import { startScriptedModel } from "./scripted-model";

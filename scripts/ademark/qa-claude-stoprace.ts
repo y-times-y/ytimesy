@@ -19,8 +19,8 @@ import {
 	makeRepo,
 	newChatKey,
 	openApp,
-	pairProfile,
 	paneState,
+	pairProfile,
 	sendText,
 	shot,
 	waitFor,
@@ -64,8 +64,7 @@ try {
 	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
 	results.model = await chooseScripted(c);
 	if (!results.model) {
-		results.error =
-			"no scripted model in the picker (would send real Claude turns): stopping";
+		results.error = "no scripted model in the picker (would send real Claude turns): stopping";
 		finish(env, results, "stoprace", 1);
 	}
 	const trials: Record<string, unknown>[] = [];

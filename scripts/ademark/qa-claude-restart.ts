@@ -24,9 +24,9 @@ import {
 	makeRepo,
 	newChatKey,
 	openApp,
+	paneState,
 	pageText,
 	pairProfile,
-	paneState,
 	sendText,
 	shot,
 	startApp,
@@ -112,11 +112,7 @@ try {
 	await waitFor(c1, `location.pathname.includes('/thread/')`, 20_000);
 	const chatPath = await c1.eval<string>("location.pathname", false);
 	results.chatPath = chatPath;
-	await waitFor(
-		c1,
-		`document.querySelector('button[aria-label="Stop"]')`,
-		20_000,
-	);
+	await waitFor(c1, `document.querySelector('button[aria-label="Stop"]')`, 20_000);
 	await delay(2500);
 	kill9(env.launched[env.launched.length - 1]?.pid ?? 0);
 	await delay(2000);
@@ -129,9 +125,7 @@ try {
 	await c2.send("Page.navigate", { url: `${env.stack.origin}${chatPath}` });
 	await waitFor(c2, `document.querySelector('.session-title-copy')`, 30_000);
 	await delay(4000);
-	results.row7a_text = (await pageText(c2)).includes(
-		"Interrupted when ytimesy closed",
-	);
+	results.row7a_text = (await pageText(c2)).includes("Interrupted when ytimesy closed");
 	results.row7a_state = await paneState(c2);
 	await shot(c2, env.shots, "7a-after-kill");
 	// nothing starts by itself: wait past the model's old 9 s delay
@@ -144,13 +138,9 @@ try {
 	await env.launched[env.launched.length - 1]?.quit();
 
 	// ---- row 7b: SIGKILL during first-message setup (the worktree takes 2 s to make)
-	writeFileSync(
-		join(repo, ".git", "hooks", "post-checkout"),
-		"#!/bin/sh\nsleep 2\n",
-		{
-			mode: 0o755,
-		},
-	);
+	writeFileSync(join(repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\nsleep 2\n", {
+		mode: 0o755,
+	});
 	const c3 = await openApp(env);
 	await newChatKey(c3);
 	await waitFor(c3, `document.querySelector('[data-kind=where-it-runs]')`);
@@ -168,14 +158,9 @@ try {
 	await c4.send("Page.navigate", { url: `${env.stack.origin}${path3}` });
 	await delay(6000);
 	results.row7b_state = await paneState(c4);
-	results.row7b_text = (await pageText(c4)).includes(
-		"Interrupted when ytimesy closed",
-	);
+	results.row7b_text = (await pageText(c4)).includes("Interrupted when ytimesy closed");
 	await shot(c4, env.shots, "7b-after-kill");
-	results.row7b_next_sent = await sendText(
-		c4,
-		"the message after the setup kill",
-	);
+	results.row7b_next_sent = await sendText(c4, "the message after the setup kill");
 	results.row7b_next_answered = await waitFor(c4, HELLO, 60_000);
 	await shot(c4, env.shots, "7b-next");
 	await env.launched[env.launched.length - 1]?.quit();
@@ -192,20 +177,14 @@ try {
 		`(document.querySelector('[data-kind=local-folder]')?.textContent || '').trim().slice(0, 80)`,
 		false,
 	);
-	results.row13_sent = await sendText(
-		c5,
-		"hello from a folder with spaces",
-		true,
-	);
+	results.row13_sent = await sendText(c5, "hello from a folder with spaces", true);
 	results.row13_answered = await waitFor(c5, HELLO, 90_000);
 	await delay(1500);
 	results.row13_text = (await pageText(c5)).slice(0, 1200);
 	await shot(c5, env2.shots, "13-unicode");
 	results.row13_gitInit = existsSync(join(unicodeDir, ".git"));
 	const worktrees = join(env.work, "code");
-	results.row13_siblings = readdirSync(worktrees).filter(
-		(n) => n.startsWith(".ytimesy") || n.includes("ytimesy"),
-	);
+	results.row13_siblings = readdirSync(worktrees).filter((n) => n.startsWith(".ytimesy") || n.includes("ytimesy"));
 	results.row13_state = await paneState(c5);
 	for (const app of env2.launched) app.kill();
 	finish(env, results, "restart", 0);

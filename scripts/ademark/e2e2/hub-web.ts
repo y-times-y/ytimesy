@@ -8,11 +8,11 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import type { Cdp } from "../lib";
+import { Cdp } from "../lib";
 import {
 	attachPort,
-	COMPOSER,
 	chooseLocal,
+	COMPOSER,
 	newChat,
 	press,
 	sendText,
@@ -126,15 +126,12 @@ const ids = new Map<string, number>();
 web.on("Network.requestWillBeSent", (p) => {
 	if (/local-live/.test(p.request.url)) {
 		ids.set(p.requestId, net.length);
-		net.push({
-			url: `${p.request.url} ${p.request.postData ?? ""}`.slice(0, 200),
-		});
+		net.push({ url: `${p.request.url} ${p.request.postData ?? ""}`.slice(0, 200) });
 	}
 });
 web.on("Network.responseReceived", (p) => {
 	const i = ids.get(p.requestId);
-	if (i !== undefined)
-		(net[i] as { status?: number }).status = p.response.status;
+	if (i !== undefined) (net[i] as { status?: number }).status = p.response.status;
 });
 web.on("Network.loadingFinished", async (p) => {
 	const i = ids.get(p.requestId);
@@ -168,21 +165,15 @@ results["3 web answer arrives"] = await waitFor(
 	`document.body.innerText.split('Hello there, friend.').length - 1 > ${before}`,
 	150_000,
 );
-results["3 seconds until the web page shows the answer"] = Math.round(
-	(Date.now() - sentAtMs) / 1000,
-);
-results["3 send call"] = net
-	.filter((n) => n.url.includes("/send"))
-	.map((n) => ({ status: n.status, body: n.body }));
+results["3 seconds until the web page shows the answer"] = Math.round((Date.now() - sentAtMs) / 1000);
+results["3 send call"] = net.filter((n) => n.url.includes("/send")).map((n) => ({ status: n.status, body: n.body }));
 results["3 computer's own copy has the follow-up"] = await app
 	.eval<boolean>(
 		`window.ytimesyDesktop.chats.page({chatId:${JSON.stringify(chatId)}}).then(d => JSON.stringify(d).includes('follow-up from the web'))`,
 	)
 	.catch((e) => String(e));
 results["3 server stays content-free"] = (
-	await one(
-		`select count(*)::int n from agent_session_item where session_id='${chatId}'`,
-	)
+	await one(`select count(*)::int n from agent_session_item where session_id='${chatId}'`)
 ).n;
 
 // --- 4. computer offline: quit the app, send from the browser
@@ -200,10 +191,7 @@ await delay(2500);
 results["4 offline notice shown"] = await web.eval<string>(
 	`(document.body.innerText.match(/This computer is offline[^\\n]*\\n?[^\\n]*/) || [''])[0]`,
 );
-results["4 send call"] = net
-	.slice(netBefore)
-	.filter((n) => n.url.includes("/send"))
-	.map((n) => ({ status: n.status, body: n.body }));
+results["4 send call"] = net.slice(netBefore).filter((n) => n.url.includes("/send")).map((n) => ({ status: n.status, body: n.body }));
 results["4 sealed message waiting (inbox rows)"] = (
 	await one("select count(*)::int n from local_chat_inbox")
 ).n;
@@ -273,11 +261,7 @@ results["6 send to a chat that does not exist"] = await web.eval(
 
 // --- 7. fork from the web is refused
 await web.send("Page.navigate", { url: `${stack.origin}/thread/${chatId}` });
-await waitFor(
-	web,
-	`document.body.innerText.includes(${JSON.stringify(FIRST)})`,
-	60_000,
-);
+await waitFor(web, `document.body.innerText.includes(${JSON.stringify(FIRST)})`, 60_000);
 await delay(1500);
 results["7 recovery buttons on the web chat"] = await web.eval<number>(
 	`document.querySelectorAll('.conversation-recovery-trigger').length`,
@@ -287,15 +271,10 @@ const forked = await web.eval<string>(
 );
 results["7 fork from the web"] = forked;
 results["7 chats on the server after"] = (
-	await one(
-		"select count(*)::int n from agent_session where execution_place='device'",
-	)
+	await one("select count(*)::int n from agent_session where execution_place='device'")
 ).n;
 
 console.log(JSON.stringify(results, null, 1));
-writeFileSync(
-	join(out, "hub-web-results.json"),
-	JSON.stringify(results, null, 1),
-);
+writeFileSync(join(out, "hub-web-results.json"), JSON.stringify(results, null, 1));
 await db.end();
 process.exit(0);

@@ -23,7 +23,12 @@
 //             interrupted, nothing runs by itself, the lead answers the next message
 //   y2        (mode on) the Super agent reads a helper with its `thread` tool: a helper, not a thread
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -52,10 +57,7 @@ const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 	origin: string;
 	cookie: string;
 };
-const work = join(
-	out,
-	`lhr-${values.mode}-${String(values.rows).replaceAll(",", "+")}`,
-);
+const work = join(out, `lhr-${values.mode}-${String(values.rows).replaceAll(",", "+")}`);
 const home = join(work, "home");
 const repo = join(work, "code", "proof-app");
 const profile = join(work, "profile");
@@ -72,8 +74,7 @@ const finish = (code: number) => {
 		for (const line of readFileSync(join(work, "helpers-trace.jsonl"), "utf8")
 			.split("\n")
 			.filter(Boolean))
-			counts[JSON.parse(line).event] =
-				(counts[JSON.parse(line).event] ?? 0) + 1;
+			counts[JSON.parse(line).event] = (counts[JSON.parse(line).event] ?? 0) + 1;
 		results.helperTraceEvents = counts;
 	} catch {
 		// no trace
@@ -157,10 +158,7 @@ const model = await startScriptedModel({
 				result: lastToolResult.slice(0, 400),
 			});
 		// ---- helpers
-		if (
-			allUserText.includes("ALPHA-BRIEF") ||
-			allUserText.includes("BETA-BRIEF")
-		) {
+		if (allUserText.includes("ALPHA-BRIEF") || allUserText.includes("BETA-BRIEF")) {
 			const who = allUserText.includes("ALPHA-BRIEF") ? "Alpha" : "Beta";
 			if (totalTools === 0) return call("bash", { command: "sleep 9" });
 			return { text: `${who.toUpperCase()}-OK` };
@@ -401,10 +399,7 @@ type Helper = {
 	interrupted: boolean;
 };
 const listed = (c: Cdp) =>
-	c.eval<{
-		chats: { id: string; role?: string; title?: string }[];
-		helpers: Helper[];
-	}>(
+	c.eval<{ chats: { id: string; role?: string; title?: string }[]; helpers: Helper[] }>(
 		`window.ytimesyDesktop.chats.list().then(l => ({ chats: (l.chats || []).map(e => ({ id: e.id, role: e.role, title: e.title })), helpers: (l.helpers || []).map(h => ({ id: h.id, parentId: h.parentId, role: h.role, title: h.title, taskState: h.taskState, interrupted: h.interrupted })) }))`,
 	);
 const helperText = (c: Cdp, chatId: string) =>
@@ -505,9 +500,7 @@ try {
 	await delay(2500);
 	for (let i = 0; i < 120; i++) {
 		const open = await c
-			.eval<boolean>(
-				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
-			)
+			.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`)
 			.catch(() => false);
 		if (open) break;
 		await delay(500);
@@ -542,8 +535,10 @@ try {
 			if (l) {
 				const [a, b] = fresh(l.helpers);
 				seenStates.push(`${state(a)}|${state(b)}`);
-				if (a && b && isRunning(a) && isRunning(b)) bothRunning = true;
-				if (a && b && !isRunning(a) && !isRunning(b)) break;
+				if (a && b && isRunning(a) && isRunning(b))
+					bothRunning = true;
+				if (a && b && !isRunning(a) && !isRunning(b))
+					break;
 			}
 			await delay(500);
 		}
@@ -581,9 +576,7 @@ try {
 		await c.send("Page.reload");
 		await waitFor(c, `window.ytimesyDesktop?.chats`, 60_000);
 		await delay(3000);
-		results.parallelStoredAfterReload = await stored().catch((e) => [
-			String(e),
-		]);
+		results.parallelStoredAfterReload = await stored().catch((e) => [String(e)]);
 		results.parallelBothStored =
 			(results.parallelStoredAfterReload as string[]).length === 2 &&
 			/ALPHA-OK|BETA-OK/.test(String(results.parallelStoredAfterReload));
@@ -598,9 +591,7 @@ try {
 	// ---- 2. agent_send to a running helper -----------------------------------------------
 	if (rows.has("send")) {
 		await snapshot(c);
-		results.sendSent = await lead(
-			"RUN-SEND start a slow helper and message it",
-		);
+		results.sendSent = await lead("RUN-SEND start a slow helper and message it");
 		results.sendLeadSaid = await pageHas("SENT", 90_000);
 		const done = await poll(
 			async () => fresh((await listed(c)).helpers)[0],
@@ -612,9 +603,7 @@ try {
 		results.sendMessageReachedHelper = /PINEAPPLE/.test(text);
 		results.sendHelperText = text.slice(0, 500);
 		results.sendHelperModelSawIt = model.requests.some(
-			(r) =>
-				/SLOW-BRIEF/.test(r.allUserText ?? "") &&
-				/PINEAPPLE/.test(r.allUserText ?? ""),
+			(r) => /SLOW-BRIEF/.test(r.allUserText ?? "") && /PINEAPPLE/.test(r.allUserText ?? ""),
 		);
 		results.sendLog = log.filter((e) => e.who === "lead" || e.who === "Slow");
 		await shot(c, "2-send");
@@ -623,9 +612,7 @@ try {
 	// ---- 3. the nesting limit ------------------------------------------------------------
 	if (rows.has("nest")) {
 		await snapshot(c);
-		results.nestSent = await lead(
-			"RUN-NEST start a helper that starts a helper",
-		);
+		results.nestSent = await lead("RUN-NEST start a helper that starts a helper");
 		const done = await poll(
 			async () => fresh((await listed(c)).helpers)[0],
 			(h) => !!h && !isRunning(h),
@@ -719,12 +706,11 @@ try {
 		await delay(4000);
 		const rowOf = `[...document.querySelectorAll('.sidebar-chat-row')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.includes('RUN-PARALLEL') || r.querySelector('.sidebar-chat-title')?.textContent.includes('RUN-SEND') || r.querySelector('.sidebar-chat-title')?.textContent.includes('RUN-NEST') || r.querySelector('.sidebar-chat-title')?.textContent.includes('RUN-STOP') || r.querySelector('.sidebar-chat-title')?.textContent.includes('RUN-KILL'))?.querySelector('button.sidebar-chat')`;
 		results.killRowFound = await waitFor(c, `Boolean(${rowOf})`, 30_000);
-		if (results.killRowFound) await c.eval(`(${rowOf})?.click()`, false);
+		if (results.killRowFound)
+			await c.eval(`(${rowOf})?.click()`, false);
 		else {
 			// The sidebar did not list the lead (its title is not settled yet): open it by its address.
-			await c.send("Page.navigate", {
-				url: `${stack.origin}/thread/${leadId}`,
-			});
+			await c.send("Page.navigate", { url: `${stack.origin}/thread/${leadId}` });
 			await waitFor(c, COMPOSER, 60_000);
 		}
 		await delay(3000);
@@ -749,16 +735,13 @@ try {
 			);
 			l0 = await listed(c);
 		}
-		const alpha =
-			l0.helpers.find((h) => h.role === "researcher") ?? l0.helpers[0];
+		const alpha = l0.helpers.find((h) => h.role === "researcher") ?? l0.helpers[0];
 		helperIdForY2 = alpha?.id ?? "";
 		results.y2HelperId = helperIdForY2;
 		const added = (await c.eval(
 			`window.ytimesyDesktop.chats.addProject({ folder: ${JSON.stringify(repo)} })`,
 		)) as { id: string; y2ChatId: string } | null;
-		results.y2Project = added
-			? { id: added.id, y2ChatId: added.y2ChatId }
-			: null;
+		results.y2Project = added ? { id: added.id, y2ChatId: added.y2ChatId } : null;
 		if (added) {
 			await c.eval(
 				`window.ytimesyDesktop.chats.send(${JSON.stringify({

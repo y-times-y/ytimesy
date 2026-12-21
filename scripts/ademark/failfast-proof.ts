@@ -165,9 +165,10 @@ const ROW_FACTS = `[...${ROWS}].map(row => ({
 }))`;
 const LIST = `window.ytimesyDesktop.chats.list().then(r => r.chats)`;
 
-import { startScriptedModel } from "./scripted-model";
 
+import { startScriptedModel } from "./scripted-model";
 const mk = (modelUrl: string) =>
+
 	launch({
 		profile,
 		origin: stack.origin,
@@ -188,29 +189,18 @@ async function attach() {
 	await cc.send("Network.enable");
 	await cc.send("Runtime.enable");
 	await cc.send("Page.enable");
-	await cc.send("Fetch.enable", {
-		patterns: [{ urlPattern: "*api/github/repositories*" }],
-	});
+	await cc.send("Fetch.enable", { patterns: [{ urlPattern: "*api/github/repositories*" }] });
 	cc.on("Fetch.requestPaused", (p) => {
 		void cc.send("Fetch.fulfillRequest", {
 			requestId: p.requestId,
 			responseCode: 200,
 			responseHeaders: [{ name: "content-type", value: "application/json" }],
-			body: Buffer.from(
-				JSON.stringify({
-					repositories: [],
-					installationUrl: "https://example.invalid",
-				}),
-			).toString("base64"),
+			body: Buffer.from(JSON.stringify({ repositories: [], installationUrl: "https://example.invalid" })).toString("base64"),
 		});
 	});
 	await waitFor(cc, COMPOSER, 60_000);
 	for (let i = 0; i < 120; i++) {
-		const open = await cc
-			.eval<boolean>(
-				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
-			)
-			.catch(() => false);
+		const open = await cc.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`).catch(() => false);
 		if (open) break;
 		await delay(500);
 	}
@@ -219,23 +209,18 @@ async function attach() {
 }
 
 const sc = String(values.scenario);
-const seen429 = 0;
+let seen429 = 0;
 const scripted = await startScriptedModel({
 	decide: ({ index }) => {
-		if (sc === "429-then-ok")
-			return index <= 2 ? { status: 429 } : { text: "ok" };
+		if (sc === "429-then-ok") return index <= 2 ? { status: 429 } : { text: "ok" };
 		if (sc === "429-always") return { status: 429 };
 		return { text: "ok" };
 	},
 });
 const modelUrl =
-	sc === "dead"
-		? "http://127.0.0.1:59999/v1"
-		: sc.startsWith("429")
-			? scripted.url
-			: stack.modelUrl;
+	sc === "dead" ? "http://127.0.0.1:59999/v1" : sc.startsWith("429") ? scripted.url : stack.modelUrl;
 console.log("scenario", sc, modelUrl);
-const app = mk(modelUrl);
+let app = mk(modelUrl);
 let c: Cdp | undefined;
 try {
 	c = await attach();
@@ -246,66 +231,20 @@ try {
 		report.stackKilled = pid;
 	}
 	await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 4 | 8 });
-	await waitFor(
-		c,
-		`document.querySelector('textarea[placeholder^="What would you like"]')`,
-		30_000,
-	);
-	await c.eval(
-		`document.querySelector('[data-kind=where-it-runs] button')?.click()`,
-		false,
-	);
-	await waitFor(
-		c,
-		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
-	);
-	await c.eval(
-		`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer'))?.click()`,
-		false,
-	);
-	report.harnessSelect = await waitFor(
-		c,
-		`document.querySelector('#session-harness-select')`,
-		15000,
-	);
-	if (!report.harnessSelect) {
-		await snap(c, "stuck");
-		console.log(
-			await c.eval<string>(`document.body.innerText.slice(0,800)`, false),
-		);
-	}
-	await c.eval(
-		`document.querySelector('#session-harness-select').click()`,
-		false,
-	);
-	for (
-		let i = 0;
-		i < 4 &&
-		!(await waitFor(
-			c,
-			`document.querySelector('[data-local-source] [data-model-option]')`,
-			8000,
-		));
-		i++
-	) {
-		await c.eval(
-			`document.querySelector('#session-harness-select')?.click()`,
-			false,
-		);
+	await waitFor(c, `document.querySelector('textarea[placeholder^="What would you like"]')`, 30_000);
+	await c.eval(`document.querySelector('[data-kind=where-it-runs] button')?.click()`, false);
+	await waitFor(c, `[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`);
+	await c.eval(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer'))?.click()`, false);
+	report.harnessSelect = await waitFor(c, `document.querySelector('#session-harness-select')`, 15000);
+	if (!report.harnessSelect) { await snap(c, "stuck"); console.log(await c.eval<string>(`document.body.innerText.slice(0,800)`, false)); }
+	await c.eval(`document.querySelector('#session-harness-select').click()`, false);
+	for (let i = 0; i < 4 && !(await waitFor(c, `document.querySelector('[data-local-source] [data-model-option]')`, 8000)); i++) {
+		await c.eval(`document.querySelector('#session-harness-select')?.click()`, false);
 		await delay(500);
-		await c.eval(
-			`document.querySelector('#session-harness-select')?.click()`,
-			false,
-		);
+		await c.eval(`document.querySelector('#session-harness-select')?.click()`, false);
 	}
-	report.modelOption = await c.eval<string>(
-		`document.querySelector('[data-local-source] [data-model-option]').textContent`,
-		false,
-	);
-	await c.eval(
-		`document.querySelector('[data-local-source] [data-model-option]').click()`,
-		false,
-	);
+	report.modelOption = await c.eval<string>(`document.querySelector('[data-local-source] [data-model-option]').textContent`, false);
+	await c.eval(`document.querySelector('[data-local-source] [data-model-option]').click()`, false);
 	await press(c, { key: "Escape", code: "Escape", vk: 27 });
 	await delay(500);
 	await c.eval(`${COMPOSER}.focus()`, false);
@@ -317,45 +256,24 @@ try {
 	let last = "";
 	const maxS = Number(process.env.FF_MAX_S ?? 130);
 	while ((Date.now() - t0) / 1000 < maxS) {
-		const t = await c
-			.eval<string>(
-				`(document.querySelector('main')?.innerText ?? document.body.innerText).slice(-600)`,
-				false,
-			)
-			.catch(() => "");
+		const t = await c.eval<string>(`(document.querySelector('main')?.innerText ?? document.body.innerText).slice(-600)`, false).catch(() => "");
 		if (t !== last) {
-			seen.push({
-				s: Math.round((Date.now() - t0) / 100) / 10,
-				text: t.slice(-300),
-			});
+			seen.push({ s: Math.round((Date.now() - t0) / 100) / 10, text: t.slice(-300) });
 			last = t;
 		}
-		const stop = await c
-			.eval<boolean>(
-				`!document.querySelector('[aria-label="Stop"], button[aria-label^="Stop"]')`,
-				false,
-			)
-			.catch(() => false);
-		if (stop && Date.now() - t0 > 3000 && !/Working/.test(t)) break;
+		const stop = await c.eval<boolean>(`!document.querySelector('[aria-label="Stop"], button[aria-label^="Stop"]')`, false).catch(() => false);
+		if (stop && (Date.now() - t0) > 3000 && !/Working/.test(t)) break;
 		await delay(250);
 	}
 	report.scenario = sc;
 	report.endedAtS = (Date.now() - t0) / 1000;
 	report.changes = seen;
-	report.modelRequests = scripted.requests?.map((r: any) => ({
-		at: (r.at - t0) / 1000,
-		answered: r.answered,
-	}));
+	report.modelRequests = scripted.requests?.map((r: any) => ({ at: (r.at - t0) / 1000, answered: r.answered }));
 	await snap(c, `ff-${sc}`, false);
-	writeFileSync(
-		join(shots, `report-${sc}.json`),
-		JSON.stringify(report, null, 2),
-	);
+	writeFileSync(join(shots, `report-${sc}.json`), JSON.stringify(report, null, 2));
 	console.log(JSON.stringify(report, null, 2));
 } finally {
-	try {
-		await app.quit();
-	} catch {}
+	try { await app.quit(); } catch {}
 	app.kill();
 	await scripted.stop();
 }

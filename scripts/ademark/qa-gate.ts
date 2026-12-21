@@ -155,7 +155,10 @@ async function chooseSpeed(name: "Fast" | "Standard") {
 		8000,
 	);
 	if (!row) return { row: false };
-	await c.eval(`document.querySelector('[aria-label="Speed"]').click()`, false);
+	await c.eval(
+		`document.querySelector('[aria-label="Speed"]').click()`,
+		false,
+	);
 	await waitFor(
 		c,
 		`[...document.querySelectorAll('[role=option]')].some(e => /fast/i.test(e.textContent))`,
@@ -430,12 +433,7 @@ try {
 				refused = true;
 				break;
 			}
-			if (
-				await c.eval<boolean>(
-					`!!document.querySelector('button[aria-label="Stop"]')`,
-					false,
-				)
-			) {
+			if (await c.eval<boolean>(`!!document.querySelector('button[aria-label="Stop"]')`, false)) {
 				running = true;
 				await stopClick();
 				break;

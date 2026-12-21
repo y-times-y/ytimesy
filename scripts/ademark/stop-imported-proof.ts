@@ -185,9 +185,7 @@ try {
 	await waitFor(c, COMPOSER, 60_000);
 	for (let i = 0; i < 120; i++) {
 		const open = await c
-			.eval<boolean>(
-				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
-			)
+			.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`)
 			.catch(() => false);
 		if (open) break;
 		await delay(500);
@@ -218,10 +216,7 @@ try {
 	);
 	await waitFor(c, THREADS, 30_000);
 	await waitFor(c, `${ROWS}.length >= 5`, 60_000);
-	await c.eval(
-		`document.querySelector('.sidebar-view-trigger')?.click()`,
-		false,
-	);
+	await c.eval(`document.querySelector('.sidebar-view-trigger')?.click()`, false);
 	await waitFor(c, `document.querySelector('.sidebar-view-menu')`);
 	await c.eval(
 		`(() => { const s = [...document.querySelectorAll('.sidebar-view-section')].find(e => e.querySelector('.sidebar-view-heading')?.textContent === 'Group by'); [...s.querySelectorAll('button')].find(e => e.textContent.trim() === 'Project')?.click(); })()`,
@@ -262,10 +257,7 @@ try {
 	await snap(c, "03-opened");
 
 	// ---- a local model, then a first message
-	await c.eval(
-		`document.querySelector('#session-harness-select')?.click()`,
-		false,
-	);
+	await c.eval(`document.querySelector('#session-harness-select')?.click()`, false);
 	report.localModelListed = await waitFor(
 		c,
 		`document.querySelector('[data-local-source] [data-model-option]')`,
@@ -314,10 +306,7 @@ try {
 	await delay(2500);
 	report.beforeStop = await c.eval(STATE, false);
 	await snap(c, "10-before-stop");
-	await c.eval(
-		`document.querySelector('button[aria-label="Stop"]')?.click()`,
-		false,
-	);
+	await c.eval(`document.querySelector('button[aria-label="Stop"]')?.click()`, false);
 	const marks: Record<string, unknown> = {};
 	let elapsed = 0;
 	for (const ms of [300, 1200, 3000, 8000]) {

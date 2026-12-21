@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Cdp, launch, pageTarget } from "../ademark/lib";
-
 const out = process.argv[2] as string;
 const profile = process.argv[3] as string;
 const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8"));

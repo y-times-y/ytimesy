@@ -29,18 +29,11 @@ if (names.includes("super-app")) {
 	const bare = join(dir, "remote.git");
 	rmSync(bare, { recursive: true, force: true });
 	mkdirSync(bare, { recursive: true });
-	execFileSync("git", ["init", "-q", "--bare", "-b", "main"], {
-		cwd: bare,
-		env,
-	});
+	execFileSync("git", ["init", "-q", "--bare", "-b", "main"], { cwd: bare, env });
 	const repo = join(dir, "super-app");
 	const run = (...args) => execFileSync("git", args, { cwd: repo, env });
 	run("remote", "add", "origin", "https://github.com/y-times-y/ytimesy.git");
-	run(
-		"config",
-		`url.${bare}.insteadOf`,
-		"https://github.com/y-times-y/ytimesy.git",
-	);
+	run("config", `url.${bare}.insteadOf`, "https://github.com/y-times-y/ytimesy.git");
 	run("push", "-q", "origin", "main");
 }
 console.log(names.join(" "));

@@ -1,10 +1,5 @@
 // QA matrix C: shared driving helpers over the hidden app's CDP port (page screenshots only).
-import {
-	appendFileSync,
-	mkdirSync,
-	readFileSync,
-	writeFileSync,
-} from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Cdp } from "./lib";
@@ -21,9 +16,9 @@ export async function attach() {
 	const list = (await (
 		await fetch(`http://127.0.0.1:${PORT}/json`)
 	).json()) as { type: string; url: string; webSocketDebuggerUrl: string }[];
-	const page =
-		list.find((t) => t.type === "page" && t.url.startsWith(stack.origin)) ??
-		list.find((t) => t.type === "page");
+	const page = list.find(
+		(t) => t.type === "page" && t.url.startsWith(stack.origin),
+	) ?? list.find((t) => t.type === "page");
 	if (!page) throw new Error("no page");
 	const c = await Cdp.connect(page.webSocketDebuggerUrl);
 	await c.send("Network.enable");

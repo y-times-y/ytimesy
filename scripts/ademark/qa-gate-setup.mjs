@@ -48,10 +48,5 @@ for (const [srcDir, id, from, dstDir, to] of copies) {
 		.split(from)
 		.join(to);
 	fs.writeFileSync(path.join(dst, `${id}.jsonl`), text);
-	console.log(
-		id,
-		`${(text.length / 1e6).toFixed(1)} MB`,
-		"leftover refs:",
-		text.includes(from),
-	);
+	console.log(id, `${(text.length / 1e6).toFixed(1)} MB`, "leftover refs:", text.includes(from));
 }

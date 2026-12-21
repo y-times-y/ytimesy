@@ -166,9 +166,7 @@ async function shot(c: Cdp, name: string) {
 		]);
 		writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
 	} catch (error) {
-		console.error(
-			`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`,
-		);
+		console.error(`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`);
 	}
 }
 async function attach() {
@@ -204,9 +202,7 @@ const bridge = <T>(c: Cdp, expression: string) =>
 const chatsOpen = async (c: Cdp) => {
 	for (let i = 0; i < 120; i++) {
 		const open = await c
-			.eval<boolean>(
-				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
-			)
+			.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`)
 			.catch(() => false);
 		if (open) return true;
 		await delay(500);
@@ -222,10 +218,7 @@ const sql = async (text: string, params: unknown[] = []) => {
 		client.on("error", () => undefined);
 		try {
 			await client.connect();
-			return (await client.query(text, params)).rows as Record<
-				string,
-				unknown
-			>[];
+			return (await client.query(text, params)).rows as Record<string, unknown>[];
 		} catch {
 			await delay(500);
 		} finally {
@@ -307,15 +300,9 @@ try {
 	const projectRowsBefore = await folderProjects();
 	// A new chat (the sidebar's +): the page opens on a seeded Super agent chat, the picker is in the new chat's composer.
 	await waitFor(c, `document.querySelector('.sidebar-section-add')`, 20_000);
-	await c.eval(
-		`document.querySelector('.sidebar-section-add')?.click()`,
-		false,
-	);
+	await c.eval(`document.querySelector('.sidebar-section-add')?.click()`, false);
 	await waitFor(c, `document.querySelector('[aria-label="Project"]')`, 20_000);
-	await c.eval(
-		`document.querySelector('[aria-label="Project"]')?.click()`,
-		false,
-	);
+	await c.eval(`document.querySelector('[aria-label="Project"]')?.click()`, false);
 	results.openFolderShown = await waitFor(
 		c,
 		`document.querySelector('.open-folder')`,
@@ -368,10 +355,7 @@ try {
 		false,
 	);
 	await waitFor(c, `document.querySelector('#session-harness-select')`, 15_000);
-	await c.eval(
-		`document.querySelector('#session-harness-select')?.click()`,
-		false,
-	);
+	await c.eval(`document.querySelector('#session-harness-select')?.click()`, false);
 	await waitFor(
 		c,
 		`document.querySelector('[data-local-source] [data-model-option]')`,

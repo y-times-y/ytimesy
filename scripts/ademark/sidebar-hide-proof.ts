@@ -317,6 +317,7 @@ try {
 		bridgeImported: (await listIds()).length,
 	};
 	void hiddenId;
+
 } finally {
 	c?.close();
 	app.kill();

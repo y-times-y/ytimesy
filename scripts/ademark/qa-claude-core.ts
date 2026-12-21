@@ -25,8 +25,8 @@ import {
 	makeRepo,
 	newChatKey,
 	openApp,
-	pairProfile,
 	paneState,
+	pairProfile,
 	press,
 	sendText,
 	shot,
@@ -64,11 +64,7 @@ for (const event of ["uncaughtException", "unhandledRejection"] as const)
 		finish(env, results, `core-${part}`, 1);
 	});
 
-const answered = (
-	c: Parameters<typeof lastAssistant>[0],
-	word: string,
-	ms = 150_000,
-) =>
+const answered = (c: Parameters<typeof lastAssistant>[0], word: string, ms = 150_000) =>
 	waitFor(
 		c,
 		`[...document.querySelectorAll('[data-role=assistant]')].some(e => new RegExp('^\\\\s*${word}[.!]?\\\\s*$', 'i').test(e.innerText.trim()))`,
@@ -122,11 +118,7 @@ try {
 			c,
 			"Run the shell command `sleep 20` and then reply with exactly: long",
 		);
-		results.row3_running = await waitFor(
-			c,
-			`document.querySelector('button[aria-label="Stop"]')`,
-			60_000,
-		);
+		results.row3_running = await waitFor(c, `document.querySelector('button[aria-label="Stop"]')`, 60_000);
 		results.row3_queuedSent = await sendText(c, "Reply with exactly: queued");
 		await shot(c, env.shots, "3-queued");
 		results.row3_longAnswered = await answered(c, "long");
@@ -144,21 +136,13 @@ try {
 			c,
 			"Run the shell command `sleep 90` and then reply with exactly: done",
 		);
-		results.row4a_running = await waitFor(
-			c,
-			`document.querySelector('button[aria-label="Stop"]')`,
-			60_000,
-		);
+		results.row4a_running = await waitFor(c, `document.querySelector('button[aria-label="Stop"]')`, 60_000);
 		await delay(9000);
 		results.row4a_sleepBeforeStop = sleepProcesses("sleep 90");
 		await shot(c, env.shots, "4a-before-stop");
 		const tStop = Date.now();
 		results.row4a_clicked = await clickStop(c);
-		results.row4a_settled = await waitFor(
-			c,
-			`!document.querySelector('button[aria-label="Stop"]')`,
-			20_000,
-		);
+		results.row4a_settled = await waitFor(c, `!document.querySelector('button[aria-label="Stop"]')`, 20_000);
 		results.row4a_settleMs = Date.now() - tStop;
 		await delay(2500);
 		results.row4a_state = await paneState(c);
@@ -178,11 +162,7 @@ try {
 		results.row4c_click1 = await clickStop(c);
 		await delay(60);
 		results.row4c_click2 = await clickStop(c);
-		results.row4c_settled = await waitFor(
-			c,
-			`!document.querySelector('button[aria-label="Stop"]')`,
-			20_000,
-		);
+		results.row4c_settled = await waitFor(c, `!document.querySelector('button[aria-label="Stop"]')`, 20_000);
 		await delay(2000);
 		results.row4c_state = await paneState(c);
 		await shot(c, env.shots, "4c-after-fast-stop");

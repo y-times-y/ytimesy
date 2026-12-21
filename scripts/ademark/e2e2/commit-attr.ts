@@ -10,7 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import { Cdp, launch, pageTarget } from "../lib";
-import { COMPOSER, chooseLocal, newChat, sendText, waitFor } from "./drive";
+import { chooseLocal, COMPOSER, newChat, sendText, waitFor } from "./drive";
 
 const { values } = parseArgs({
 	options: {
@@ -28,10 +28,7 @@ const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 	modelUrl: string;
 	databaseUrl: string;
 };
-const work = join(
-	out,
-	`commit-attr-${values.identity ? "identity" : "none"}${values["flag-off"] ? "-off" : ""}`,
-);
+const work = join(out, `commit-attr-${values.identity ? "identity" : "none"}${values["flag-off"] ? "-off" : ""}`);
 const results: Record<string, unknown> = { identity: values.identity };
 const setup = spawnSync(
 	"node",
@@ -96,47 +93,17 @@ try {
 	);
 	await delay(4000);
 	const repo = join(work, "code", "app");
-	const branches = execFileSync(
-		"git",
-		[
-			"-C",
-			repo,
-			"branch",
-			"--list",
-			"ytimesy/local-*",
-			"--format=%(refname:short)",
-		],
-		{ encoding: "utf8" },
-	)
-		.trim()
-		.split("\n");
+	const branches = execFileSync("git", ["-C", repo, "branch", "--list", "ytimesy/local-*", "--format=%(refname:short)"], { encoding: "utf8" }).trim().split("\n");
 	results.branches = branches;
 	const branch = branches[0] as string;
 	results.commit = execFileSync(
 		"git",
-		[
-			"-C",
-			repo,
-			"log",
-			branch,
-			"-1",
-			"--format=author=%an <%ae>%ncommitter=%cn <%ce>%n%B",
-		],
+		["-C", repo, "log", branch, "-1", "--format=author=%an <%ae>%ncommitter=%cn <%ce>%n%B"],
 		{ encoding: "utf8" },
 	);
-	const message = execFileSync(
-		"git",
-		["-C", repo, "log", branch, "-1", "--format=%B"],
-		{ encoding: "utf8" },
-	);
-	results.trailerCount = message
-		.split("\n")
-		.filter((l) => l.startsWith("Co-authored-by: ytimesy-agent[bot]")).length;
-	results.files = execFileSync(
-		"git",
-		["-C", repo, "show", "--stat", "--format=", branch],
-		{ encoding: "utf8" },
-	).trim();
+	const message = execFileSync("git", ["-C", repo, "log", branch, "-1", "--format=%B"], { encoding: "utf8" });
+	results.trailerCount = message.split("\n").filter((l) => l.startsWith("Co-authored-by: ytimesy-agent[bot]")).length;
+	results.files = execFileSync("git", ["-C", repo, "show", "--stat", "--format=", branch], { encoding: "utf8" }).trim();
 	c.close();
 } catch (error) {
 	results.error = String(error);

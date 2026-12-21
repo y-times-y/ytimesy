@@ -226,17 +226,10 @@ async function newChat(c: Cdp, folderPath: string, settle = true) {
 		)
 			break;
 	}
-	if (
-		!(await c.eval<boolean>(
-			`Boolean(document.querySelector('[data-kind=where-it-runs] button'))`,
-			false,
-		))
-	) {
+	if (!(await c.eval<boolean>(`Boolean(document.querySelector('[data-kind=where-it-runs] button'))`, false))) {
 		report.noPicker = {
 			url: await c.eval<string>("location.href", false),
-			main: (await c.eval<string>(`document.body.innerText`, false))
-				.replace(/\n+/g, " | ")
-				.slice(0, 400),
+			main: (await c.eval<string>(`document.body.innerText`, false)).replace(/\n+/g, " | ").slice(0, 400),
 		};
 		throw new Error("the new-chat picker never showed");
 	}
@@ -248,12 +241,7 @@ async function newChat(c: Cdp, folderPath: string, settle = true) {
 		c,
 		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
 	);
-	if (
-		!(await c.eval<boolean>(
-			`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
-			false,
-		))
-	) {
+	if (!(await c.eval<boolean>(`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`, false))) {
 		report.noComputerOption = await c.eval<string[]>(
 			`[...document.querySelectorAll('[role=option]')].map(e => e.textContent.trim().slice(0, 60))`,
 			false,
@@ -625,11 +613,7 @@ try {
 			},
 		};
 		const v = variants[variant] as (typeof variants)[string];
-		report.model = await newChat(
-			c,
-			folders[0] as string,
-			process.env.NO_SETTLE !== "1",
-		);
+		report.model = await newChat(c, folders[0] as string, process.env.NO_SETTLE !== "1");
 		if (process.env.PICK_ONLY === "1") await finish(0);
 		report.sent = await sendText(c, v.prompt);
 		const t0 = Date.now();
