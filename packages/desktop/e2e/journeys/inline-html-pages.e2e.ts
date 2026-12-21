@@ -38,20 +38,25 @@ async function frameColors(app: Desktop, frame: string) {
 		`(() => { const r = document.querySelector(${JSON.stringify(frame)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 		false,
 	);
-	// Under xvfb the window is not in front, and Chromium answers no picture of an unfocused window until it is brought to front.
-	await app.c.send("Page.bringToFront");
-	// A picture that never comes must fail the step, not hang the journey.
-	const { data } = await Promise.race([
-		app.c.send<{ data: string }>("Page.captureScreenshot", {
-			format: "png",
-			clip: { ...rect, scale: 1 },
-		}),
-		delay(20_000).then(() => {
-			throw new Error(
-				`no picture of the frame in 20 s (frame ${JSON.stringify(rect)})`,
-			);
-		}),
-	]);
+	console.log("[inline-html] state", await app.c.eval<string>(`JSON.stringify({ vis: document.visibilityState, focus: document.hasFocus() })`, false));
+	const probe = async (label: string, run: () => Promise<unknown>) => {
+		const t = Date.now();
+		try {
+			await Promise.race([run(), delay(6_000).then(() => { throw new Error("timeout"); })]);
+			console.log("[inline-html] probe ok", label, Date.now() - t);
+		} catch (error) {
+			console.log("[inline-html] probe failed", label, String(error));
+		}
+	};
+	const clip = { format: "png", clip: { ...rect, scale: 1 } };
+	await probe("focus-emulation", () => app.c.send("Emulation.setFocusEmulationEnabled", { enabled: true }));
+	await probe("clip1", () => app.c.send("Page.captureScreenshot", clip));
+	await probe("clip2", () => app.c.send("Page.captureScreenshot", clip));
+	await probe("front", () => app.c.send("Page.bringToFront"));
+	await probe("clip3", () => app.c.send("Page.captureScreenshot", clip));
+	await probe("plain", () => app.c.send("Page.captureScreenshot", { format: "png" }));
+	throw new Error("probe done");
+	const { data } = { data: "" };
 	return app.c.eval<Record<string, number>>(
 		`new Promise((done) => { const image = new Image(); image.onload = () => { const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height; const context = canvas.getContext("2d"); context.drawImage(image, 0, 0); const pixels = context.getImageData(0, 0, image.width, image.height).data; const counts = {}; for (let at = 0; at < pixels.length; at += 4) { const key = "rgb(" + pixels[at] + ", " + pixels[at + 1] + ", " + pixels[at + 2] + ")"; counts[key] = (counts[key] || 0) + 1; } done(counts); }; image.src = "data:image/png;base64,${data}"; })`,
 	);
