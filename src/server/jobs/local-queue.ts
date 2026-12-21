@@ -187,10 +187,19 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		 * the person stopped starts nothing: what waited behind it is dropped
 		 * (told to the person), never started later without them seeing it.
 		 */
-		async turnEnded(chatId: string, outcome?: { readonly stopped?: boolean }) {
+		async turnEnded(
+			chatId: string,
+			outcome?: {
+				readonly stopped?: boolean;
+				/** When the stop was learned: a message queued after it is the next message, not one the stop was about. */
+				readonly stoppedAt?: number | null;
+			},
+		) {
 			busy.delete(chatId);
 			if (outcome?.stopped)
 				for (const entry of store.queueList(chatId)) {
+					if (outcome.stoppedAt != null && entry.queuedAt > outcome.stoppedAt)
+						continue;
 					store.queueRemove(entry.messageId);
 					deps.dropped(entry, "stopped");
 				}
