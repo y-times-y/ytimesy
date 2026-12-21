@@ -13,6 +13,13 @@ export const PROBE_INVOKE: ReadonlySet<string> = new Set([
 	CHANNELS.chatsSince,
 	CHANNELS.chatsDetail,
 	CHANNELS.chatsBlob,
+	// Status reads a thread draws from (the same answers the visible window gets).
+	CHANNELS.localStatus,
+	CHANNELS.chatsState,
+	CHANNELS.updateState,
+	CHANNELS.localCliToolsStatus,
+	CHANNELS.computerBanner,
+	CHANNELS.localMemoryRead,
 ]);
 export const PROBE_LISTEN: ReadonlySet<string> = new Set([
 	CHANNELS.modsChanged,
@@ -35,12 +42,14 @@ export type RendererIpc = {
  * are never listened to. The main process refuses the same calls again
  * (main.ts fromApp), so the page cannot get around this.
  */
+export const probeRefused: string[] = [];
 export function probeIpc(real: RendererIpc): RendererIpc {
 	return {
 		invoke: (channel, ...args) =>
 			PROBE_INVOKE.has(channel)
 				? real.invoke(channel, ...args)
-				: Promise.reject(new Error(`${PROBE_REFUSAL} (${channel}).`)),
+				: (probeRefused.push(channel),
+					Promise.reject(new Error(`${PROBE_REFUSAL} (${channel}).`))),
 		send: () => undefined,
 		on: (channel, listener) =>
 			PROBE_LISTEN.has(channel) ? real.on(channel, listener) : undefined,
@@ -49,4 +58,29 @@ export function probeIpc(real: RendererIpc): RendererIpc {
 				? real.removeListener(channel, listener)
 				: undefined,
 	};
+}
+
+type HandleIpc = {
+	handle(
+		channel: string,
+		listener: (event: { sender: never }, ...args: never[]) => unknown,
+	): void;
+};
+
+/**
+ * Every ipc handler the main process registers from now on refuses a call
+ * from the hidden probe window unless the channel is one it may make
+ * (PROBE_INVOKE): the main-side half of probeIpc.
+ */
+export function guardProbeHandlers(
+	ipc: HandleIpc,
+	isProbe: (sender: never) => boolean,
+) {
+	const handle = ipc.handle.bind(ipc);
+	ipc.handle = (channel, listener) =>
+		handle(channel, (event, ...args) => {
+			if (isProbe(event.sender) && !PROBE_INVOKE.has(channel))
+				throw new Error(`${PROBE_REFUSAL} (${channel}).`);
+			return (listener as (...a: unknown[]) => unknown)(event, ...args);
+		});
 }

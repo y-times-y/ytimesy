@@ -105,6 +105,11 @@ export function electronSelfCheckPage(
 			const onPixels: SelfCheckProblem[] = [];
 			if (wide.pixels?.items.length && !contents.isDestroyed()) {
 				try {
+					// A hidden window paints on demand: ask for a fresh frame of what the page shows now, and let it land.
+					contents.invalidate();
+					await call(
+						"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 300))))",
+					).catch(() => undefined);
 					const image = await contents.capturePage(undefined, {
 						stayHidden: true,
 						stayAwake: true,

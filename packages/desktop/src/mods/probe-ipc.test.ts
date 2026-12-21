@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { CHANNELS } from "../channels.ts";
-import { PROBE_REFUSAL, probeIpc } from "./probe-ipc.ts";
+import { guardProbeHandlers, PROBE_REFUSAL, probeIpc } from "./probe-ipc.ts";
 
 const real = () => ({
 	invoke: vi.fn(async () => "answer"),
@@ -45,6 +45,35 @@ describe("the probe window's ipc", () => {
 		expect(ipc.on).toHaveBeenCalledWith(
 			CHANNELS.modsChanged,
 			expect.any(Function),
+		);
+	});
+});
+
+describe("the main side of the probe window's ipc", () => {
+	it("refuses a handler call from the probe unless its channel is allowed, and leaves other senders alone", async () => {
+		const registered = new Map<
+			string,
+			(event: { sender: unknown }) => unknown
+		>();
+		const ipc = {
+			handle: (
+				channel: string,
+				listener: (event: { sender: never }) => unknown,
+			) => {
+				registered.set(channel, listener as never);
+			},
+		};
+		guardProbeHandlers(ipc, (sender) => sender === "probe");
+		ipc.handle(CHANNELS.chatsRename, () => "renamed");
+		ipc.handle(CHANNELS.modsRead, () => "folder");
+		expect(() =>
+			registered.get(CHANNELS.chatsRename)?.({ sender: "probe" }),
+		).toThrow(PROBE_REFUSAL);
+		expect(registered.get(CHANNELS.chatsRename)?.({ sender: "app" })).toBe(
+			"renamed",
+		);
+		expect(registered.get(CHANNELS.modsRead)?.({ sender: "probe" })).toBe(
+			"folder",
 		);
 	});
 });

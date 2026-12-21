@@ -9,6 +9,7 @@ import {
 	calmReport,
 	openModsSettings,
 	pageWindows,
+	probeInfo,
 	probePicture,
 	shot,
 	useKeyModelHere,
@@ -95,6 +96,7 @@ for (const [name, screens] of [
 				// The hidden probe window is where the agent's checks and looks are drawn: watched while the turn runs.
 				let probesSeen = 0;
 				let extraVisible = 0;
+				let probeUrl = "";
 				let probeShots = 0;
 				let lastProbeShot = 0;
 				// With E2E_SHOTS set: a frame of the person's window every 400 ms (the evidence strip).
@@ -127,6 +129,7 @@ for (const [name, screens] of [
 							if (visible > 1) extraVisible++;
 							// With E2E_SHOTS set: what the probe window shows (the pictures the agent gets are made from it).
 							const target = probes[0];
+							if (target) probeUrl ||= target.url;
 							if (
 								stripDir &&
 								target &&
@@ -136,6 +139,12 @@ for (const [name, screens] of [
 								probeShots++;
 								lastProbeShot = Date.now();
 								const n = probeShots;
+								void probeInfo(app, target.targetId).then((info) =>
+									writeFileSync(
+										`${stripDir}/probe-info-${name.replace(" ", "-")}-${n}.json`,
+										info,
+									),
+								);
 								void probePicture(app, target.targetId).then(
 									(data) => {
 										writeFileSync(
@@ -175,6 +184,11 @@ for (const [name, screens] of [
 				console.error(`[calm] ${name}: ${JSON.stringify(numbers)}`);
 				// The person's window is not touched at all: its state never changes (so these hold on any machine, whatever its speed),
 				// and the agent's pictures were drawn somewhere else.
+				// The probe shows the same thread the turn runs in (so the composer and controls it checks are the person's).
+				expect(
+					new URL(probeUrl || "http://none/").pathname,
+					"the probe window's route is the visible thread's",
+				).toBe(await app.path());
 				expect(
 					probesSeen,
 					"the checks and looks were drawn in a hidden window",

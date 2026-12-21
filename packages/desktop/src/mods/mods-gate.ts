@@ -37,7 +37,7 @@ type Ipc = { handle(channel: string, run: Handler): void };
 export function lazyMods<Service>(input: {
 	readonly ipc: Ipc;
 	/** Throws unless the sender is the app's own page. */
-	readonly fromApp: (event: IpcMainInvokeEvent, channel?: string) => void;
+	readonly fromApp: (event: IpcMainInvokeEvent) => void;
 	/** Starts the service, registering its handlers on the IPC it is given; null: it could not start. */
 	readonly start: (ipc: Ipc) => Promise<Service | null>;
 	readonly onStarted?: (service: Service) => void;
@@ -58,7 +58,7 @@ export function lazyMods<Service>(input: {
 	for (const channel of MODS_CHANNELS)
 		input.ipc.handle(channel, async (event, value) => {
 			// Another page never starts anything.
-			input.fromApp(event, channel);
+			input.fromApp(event);
 			// A key press is not the page asking: with customization off it reaches
 			// the page (the main process lets it through) and must stay inert.
 			if (channel === CHANNELS.modsSafeModeShortcut && !starting) return null;

@@ -313,6 +313,8 @@ function checkContrast(
 		// WCAG leaves disabled controls out.
 		if ((element as HTMLButtonElement).disabled) continue;
 		if (element.closest("[disabled], [aria-disabled=true]")) continue;
+		// The "Working on it…" placeholder is an animation (a moving shimmer), not text anyone reads at rest.
+		if (element.closest(".session-shimmer")) continue;
 		if (pixels.length < MAX_PIXEL_CHECKS && pictureBehind(element)) {
 			const box = element.getBoundingClientRect();
 			const size = Number.parseFloat(style.fontSize);

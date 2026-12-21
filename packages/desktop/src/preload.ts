@@ -10,7 +10,7 @@ import type {
 	HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
-import { probeIpc } from "./mods/probe-ipc.ts";
+import { probeIpc, probeRefused } from "./mods/probe-ipc.ts";
 import { isSafeModeShortcut } from "./mods/safe-mode-shortcut.ts";
 
 function argument(name: string) {
@@ -37,6 +37,7 @@ if (
 ) {
 	const bridge: DesktopBridge = {
 		version: 1,
+		...(probe ? ({ probeRefused: () => probeRefused } as object) : {}),
 		platform: process.platform,
 		appVersion,
 		about: () => ipcRenderer.invoke(CHANNELS.appInfo),

@@ -149,7 +149,7 @@ export async function modFetch(
  */
 export async function startMods(input: {
 	readonly ipc: Ipc;
-	readonly fromApp: (event: IpcMainInvokeEvent, channel?: string) => void;
+	readonly fromApp: (event: IpcMainInvokeEvent) => void;
 	readonly userData: string;
 	readonly argv: readonly string[];
 	/** Sends to the app's own page(s) only. */
@@ -301,7 +301,7 @@ export async function startMods(input: {
 		run: (value: Record<string, unknown>) => unknown,
 	) =>
 		ipc.handle(channel, (event, value) => {
-			fromApp(event, channel);
+			fromApp(event);
 			return run(object(value));
 		});
 	handle(CHANNELS.modsRead, () => snapshot());

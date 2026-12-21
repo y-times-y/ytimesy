@@ -103,7 +103,7 @@ import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import { APP_CUSTOMIZE_OFFER } from "./mods/app-customize.ts";
 import { lazyMods } from "./mods/mods-gate.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
-import { PROBE_INVOKE } from "./mods/probe-ipc.ts";
+import { guardProbeHandlers } from "./mods/probe-ipc.ts";
 import {
 	createProbeHost,
 	isProbeContents,
@@ -178,6 +178,12 @@ import {
 
 const DEFAULT_APP_URL = "https://ytimesy.com";
 const PROTOCOL = "ytimesy";
+
+// The hidden probe window may make only the calls mods/probe-ipc.ts lists, whatever a handler checks.
+guardProbeHandlers(
+	ipcMain as unknown as Parameters<typeof guardProbeHandlers>[0],
+	(sender) => isProbeContents(sender),
+);
 
 /** `--app-url=…`, then YTIMESY_APP_URL, then ytimesy.com. */
 function configuredOrigin() {
@@ -999,16 +1005,10 @@ function allowPermission(permission: string, origin: string | undefined) {
 // ---- the local bridge ------------------------------------------------------
 
 /** Only the app's own pages may use the bridge (the preload checks too). */
-function fromApp(
-	event: {
-		readonly sender: WebContents;
-		readonly senderFrame?: { readonly url: string } | null;
-	},
-	channel?: string,
-) {
-	// The hidden probe window only reads the mods folder (mods/probe-ipc.ts).
-	if (isProbeContents(event.sender) && !(channel && PROBE_INVOKE.has(channel)))
-		throw new Error("Not available on this page.");
+function fromApp(event: {
+	readonly sender: WebContents;
+	readonly senderFrame?: { readonly url: string } | null;
+}) {
 	// A page of the built-in browser never counts, whatever address it shows.
 	if (browser?.isBrowserContents(event.sender))
 		throw new Error("Not available on this page.");
@@ -1255,6 +1255,10 @@ function current() {
 const probes = (() => {
 	let push: () => number = () => 0;
 	let wanted: string[] = [];
+	let state: { sidebar: string | null; panel: boolean } = {
+		sidebar: null,
+		panel: false,
+	};
 	const host = createProbeHost({
 		open: async () => {
 			const visible = appPageWindow();
@@ -1267,6 +1271,13 @@ const probes = (() => {
 					true,
 				)
 				.catch(() => []);
+			// And in the state the person has it in (sidebar and right panel), so a look shows what they see.
+			state = await visible.webContents
+				.executeJavaScript(
+					`({ sidebar: document.documentElement.dataset.sidebar ?? null, panel: document.querySelector('.workspace-inspector-toggle')?.getAttribute('aria-expanded') === 'true' })`,
+					true,
+				)
+				.catch(() => ({ sidebar: null, panel: false }));
 			return openProbeWindow({
 				appOrigin: APP_ORIGIN,
 				appVersion: APP_VERSION,
@@ -1288,7 +1299,16 @@ const probes = (() => {
 						true,
 					)
 					.catch(() => false);
-				if (ready) return;
+				if (ready) {
+					// The same sidebar and panel state as the person's window (clicked in the hidden page only).
+					await window.webContents
+						.executeJavaScript(
+							`(async () => { const wait = () => new Promise((d) => setTimeout(d, 250)); const root = document.documentElement; if (${JSON.stringify(state.sidebar)} && root.dataset.sidebar !== ${JSON.stringify(state.sidebar)}) { document.querySelector('.left-sidebar-toggle, .sidebar-brand-toggle')?.click(); await wait(); } const toggle = document.querySelector('.workspace-inspector-toggle'); if (toggle && (toggle.getAttribute('aria-expanded') === 'true') !== ${state.panel}) { toggle.click(); await wait(); } })()`,
+							true,
+						)
+						.catch(() => undefined);
+					return;
+				}
 				await new Promise((done) => setTimeout(done, 50));
 			}
 			throw new Error(

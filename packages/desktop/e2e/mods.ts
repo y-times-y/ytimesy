@@ -647,6 +647,30 @@ export async function pageWindows(app: Desktop) {
 	};
 }
 
+/** The probe window's address and the calls its bridge refused (diagnostics). */
+export async function probeInfo(app: Desktop, targetId: string) {
+	const { sessionId } = await app.c.send<{ sessionId: string }>(
+		"Target.attachToTarget",
+		{ targetId, flatten: true },
+	);
+	try {
+		const result = await app.c.send<{ result: { value?: unknown } }>(
+			"Runtime.evaluate",
+			{
+				expression:
+					"JSON.stringify({ href: location.href, refused: window.ytimesyDesktop?.probeRefused?.() ?? null, slots: [...document.querySelectorAll('[data-slot]')].map((e) => e.getAttribute('data-slot')).slice(0, 40) })",
+				returnByValue: true,
+			},
+			sessionId,
+		);
+		return String(result.result.value);
+	} finally {
+		await app.c
+			.send("Target.detachFromTarget", { sessionId })
+			.catch(() => undefined);
+	}
+}
+
 /** A picture of a hidden probe window (what the agent's pictures are made from), as JPEG base64. */
 export async function probePicture(app: Desktop, targetId: string) {
 	const { sessionId } = await app.c.send<{ sessionId: string }>(
