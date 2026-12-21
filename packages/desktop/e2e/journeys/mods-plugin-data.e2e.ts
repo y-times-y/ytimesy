@@ -5,14 +5,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { type Desktop, journey } from "../harness";
 import {
-	askCustomize,
 	clickInFrameOn,
 	clickInMods,
 	closeSettings,
 	modLoaded,
 	openModsSettings,
 	shot,
-	useKeyModelHere,
 	waitUntil,
 	watchProblems,
 } from "../mods";
@@ -218,7 +216,10 @@ const click = (app: Desktop, id: string) =>
 
 async function allowPlugin(app: Desktop, folder: string) {
 	await openModsSettings(app);
-	await clickInMods(app, "allow-plugins");
+	const on = await app.c.eval<boolean>(
+		"window.ytimesyDesktop.mods.read().then(s => Boolean(s.allowPlugins))",
+	);
+	if (!on) await clickInMods(app, "allow-plugins");
 	await waitUntil(
 		() =>
 			app.c.eval<boolean>(
@@ -253,58 +254,55 @@ async function allowPlugin(app: Desktop, folder: string) {
 const VAL = "pr-panel:val";
 const NOTE = "pr-panel:note";
 
-test("a panel shows a plugin's live data: typed errors until allowed, live updates, replay on reload, Refresh, limits, off and safe mode clear it, and a crash leaves the app fine", () =>
+/** The mods the agent would write, put in the folder as one version (a scripted agent writing 15 files turn by turn is slow on a loaded runner; the one test about a chat writing a plugin writes two). */
+async function install(app: Desktop) {
+	writeFileSync(SOURCE, say(1));
+	const byFolder = new Map<string, Record<string, string>>();
+	for (const [path, text] of FILES) {
+		const [folder, ...rest] = path.split("/");
+		byFolder.set(folder as string, {
+			...byFolder.get(folder as string),
+			[rest.join("/")]: text,
+		});
+	}
+	for (const [folder, files] of byFolder)
+		await app.c.eval(
+			`window.ytimesyDesktop.mods.add(${JSON.stringify(folder)}, ${JSON.stringify(files)})`,
+		);
+	await waitUntil(
+		async () => (await pluginState(app, "pr-checks")) === "blocked",
+		"the plugin, blocked",
+		60_000,
+	);
+	const chat = await app.startChatInAddedFolder("Show me the panel");
+	await app.waitForReply(chat.chatId, "Show me the panel");
+	return chat;
+}
+const REPOS = { repos: ["shop-app"] };
+const settled = async (app: Desktop, problems: () => Promise<unknown>) => {
+	await delay(300);
+	expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
+	void app;
+};
+
+test("a panel gets typed answers instead of data until the plugin is allowed: no capability, unlisted, not installed, not allowed", () =>
 	journey(
 		context,
-		"mods-plugin-data",
+		"mods-plugin-data-errors",
 		async (app) => {
 			const problems = await watchProblems(app);
-			writeFileSync(SOURCE, say(1));
-			const ask = "Add a panel with the live checks of the open pull requests";
-			const done =
-				"Done: a plugin and a panel. Allow the plugin in Settings, Mods.";
-			app.model.script = (request) => {
-				if (!request.lastUser.includes(ask)) return undefined;
-				const next = FILES[request.toolsSince];
-				return next
-					? {
-							tool: {
-								name: "write",
-								input: { path: next[0], content: next[1] },
-							},
-						}
-					: { text: done };
-			};
-			await useKeyModelHere(app);
-			await openModsSettings(app);
-			await askCustomize(app, ask);
-			await waitUntil(
-				() =>
-					app.c.eval<boolean>(
-						`document.body.innerText.includes(${JSON.stringify(done)})`,
-						false,
-					),
-				"the agent's answer",
-				90_000,
-			);
-			await waitUntil(
-				async () => (await pluginState(app, "pr-checks")) === "blocked",
-				"the plugin, blocked",
-			);
-			await closeSettings(app);
-			const chat = await app.startChatInAddedFolder("Show me the panel");
-			await app.waitForReply(chat.chatId, "Show me the panel");
-
-			// (b) Refusals are typed answers the panel can show: no data, no hang.
+			await install(app);
 			await openModTab(app, "probe-none:p");
 			await waitUntil(
 				statusHas(app, "probe-none:get", "no-capability"),
 				"the capability refusal",
+				60_000,
 			);
 			await openModTab(app, "probe-some:p");
 			await waitUntil(
 				statusHas(app, "probe-some:callblocked", "plugin-not-allowed"),
 				"the typed refusals",
+				60_000,
 			);
 			expect(await statusText(app, "probe-some:unlisted")).toBe(
 				"plugin-not-listed",
@@ -315,38 +313,47 @@ test("a panel shows a plugin's live data: typed errors until allowed, live updat
 			expect(await statusText(app, "probe-some:notinstalled")).toBe(
 				"plugin-not-installed",
 			);
-
-			// The panel before the plugin is allowed: the reason, not a blank.
 			await openModTab(app, PANEL_KEY);
 			await waitUntil(
 				statusHas(app, VAL, "E:plugin-not-allowed"),
 				"the not-allowed message in the panel",
+				60_000,
 			);
+			await settled(app, problems);
+		},
+		REPOS,
+	));
 
-			// (a) Allowed: the value shows, then updates live.
+test("an allowed plugin's value shows, updates live, the Refresh handler answers, and a reload replays the last value", () =>
+	journey(
+		context,
+		"mods-plugin-data-live",
+		async (app) => {
+			const problems = await watchProblems(app);
+			await install(app);
+			await openModTab(app, PANEL_KEY);
 			await allowPlugin(app, "pr-checks");
 			await closeSettings(app);
 			await waitUntil(
 				statusHas(app, VAL, `V:{"prs":[{"number":7,"checks":1}]}`),
 				"the first value",
+				60_000,
 			);
 			await shot(app, "d-01-first-value");
 			writeFileSync(SOURCE, say(2));
 			await waitUntil(
 				statusHas(app, VAL, `"checks":2`),
 				"the live update",
-				15_000,
+				60_000,
 			);
 			await shot(app, "d-02-live-update");
-
-			// (d) Refresh calls the plugin's handler and shows its answer.
 			await click(app, "refresh");
 			await waitUntil(
 				async () => /^A:\{"reads":\d+\}$/.test(await statusText(app, NOTE)),
 				"the handler's answer",
+				60_000,
 			);
-
-			// Reload: the panel's file is saved again; the last value is replayed (the source did not change, so the plugin does not publish it again).
+			// The panel's file is saved again: it reloads and the plugin, whose source did not change, publishes nothing: the value comes from the replay.
 			const folder = await app.c.eval<string>(
 				"window.ytimesyDesktop.mods.read().then(s => s.folder)",
 			);
@@ -356,15 +363,33 @@ test("a panel shows a plugin's live data: typed errors until allowed, live updat
 					(await statusText(app, NOTE)) === "" &&
 					(await statusText(app, VAL)).includes(`"checks":2`),
 				"the reloaded panel with the replayed value",
-				20_000,
+				60_000,
 			);
+			await settled(app, problems);
+		},
+		REPOS,
+	));
 
-			// (e) A hostile or broken plugin: oversized data, a throwing handler. The panel and the app keep going.
+test("a plugin that publishes too much, throws in a handler or crashes does not hang the panel or the app", () =>
+	journey(
+		context,
+		"mods-plugin-data-limits",
+		async (app) => {
+			const problems = await watchProblems(app);
+			const chat = await install(app);
 			await openModTab(app, PANEL_KEY);
+			await allowPlugin(app, "pr-checks");
+			await closeSettings(app);
+			await waitUntil(
+				statusHas(app, VAL, `"checks":1`),
+				"the first value",
+				60_000,
+			);
 			await click(app, "big");
 			await waitUntil(
 				statusHas(app, NOTE, "larger than"),
 				"the oversize refusal",
+				60_000,
 			);
 			expect(
 				(await stored(app, "pr-checks", "huge"))?.value ?? null,
@@ -373,53 +398,14 @@ test("a panel shows a plugin's live data: typed errors until allowed, live updat
 			await waitUntil(
 				statusHas(app, NOTE, "F:plugin-error"),
 				"the handler error",
+				60_000,
 			);
-			expect(await statusText(app, VAL)).toContain(`"checks":2`);
-
-			// (c) Switching the plugin off clears the data, and the panel says why.
-			await app.c.eval(
-				`window.ytimesyDesktop.mods.setModOn('pr-checks', false)`,
-			);
-			await waitUntil(
-				statusHas(app, VAL, "E:plugin-not-running"),
-				"the not-running message after switching off",
-			);
-			expect((await stored(app, "pr-checks", "prs"))?.value ?? null).toBeNull();
-			await app.c.eval(
-				`window.ytimesyDesktop.mods.setModOn('pr-checks', true)`,
-			);
-			await waitUntil(
-				statusHas(app, VAL, `"checks":2`),
-				"the value back after switching on",
-				20_000,
-			);
-
-			// Safe mode clears it too, and it comes back with the plugin.
-			await app.c.eval(`window.ytimesyDesktop.mods.setSafeMode(true)`);
-			await waitUntil(
-				async () => (await pluginState(app, "pr-checks")) === "off",
-				"safe mode to stop the plugin",
-			);
-			expect((await stored(app, "pr-checks", "prs"))?.value ?? null).toBeNull();
-			await app.c.eval(`window.ytimesyDesktop.mods.setSafeMode(false)`);
-			await waitUntil(
-				async () => (await pluginState(app, "pr-checks")) === "running",
-				"the plugin to run again",
-				30_000,
-			);
-			await openModTab(app, PANEL_KEY);
-			await waitUntil(
-				statusHas(app, VAL, `"checks":2`),
-				"the value after safe mode",
-				20_000,
-			);
-
-			// (e) A crash in the plugin: the panel says it is not running, the app keeps working.
+			expect(await statusText(app, VAL)).toContain(`"checks":1`);
 			await click(app, "die");
 			await waitUntil(
 				statusHas(app, VAL, "E:plugin-not-running"),
 				"the not-running message after the crash",
-				20_000,
+				60_000,
 			);
 			await waitUntil(
 				async () => (await pluginState(app, "pr-checks")) === "failed",
@@ -428,8 +414,63 @@ test("a panel shows a plugin's live data: typed errors until allowed, live updat
 			await shot(app, "d-03-after-crash");
 			await app.send("Still with me?");
 			await app.waitForReply(chat.chatId, "Still with me?");
-			await delay(300);
-			expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
+			await settled(app, problems);
 		},
-		{ repos: ["shop-app"] },
+		REPOS,
+	));
+
+test("switching the plugin off and safe mode clear its data, and the panel says why; it comes back with the plugin", () =>
+	journey(
+		context,
+		"mods-plugin-data-off",
+		async (app) => {
+			const problems = await watchProblems(app);
+			await install(app);
+			await openModTab(app, PANEL_KEY);
+			await allowPlugin(app, "pr-checks");
+			await closeSettings(app);
+			await waitUntil(
+				statusHas(app, VAL, `"checks":1`),
+				"the first value",
+				60_000,
+			);
+			await app.c.eval(
+				`window.ytimesyDesktop.mods.setModOn('pr-checks', false)`,
+			);
+			await waitUntil(
+				statusHas(app, VAL, "E:plugin-not-running"),
+				"the not-running message after switching off",
+				60_000,
+			);
+			expect((await stored(app, "pr-checks", "prs"))?.value ?? null).toBeNull();
+			await app.c.eval(
+				`window.ytimesyDesktop.mods.setModOn('pr-checks', true)`,
+			);
+			await waitUntil(
+				statusHas(app, VAL, `"checks":1`),
+				"the value back after switching on",
+				60_000,
+			);
+			await app.c.eval(`window.ytimesyDesktop.mods.setSafeMode(true)`);
+			await waitUntil(
+				async () => (await pluginState(app, "pr-checks")) === "off",
+				"safe mode to stop the plugin",
+				60_000,
+			);
+			expect((await stored(app, "pr-checks", "prs"))?.value ?? null).toBeNull();
+			await app.c.eval(`window.ytimesyDesktop.mods.setSafeMode(false)`);
+			await waitUntil(
+				async () => (await pluginState(app, "pr-checks")) === "running",
+				"the plugin to run again",
+				60_000,
+			);
+			await openModTab(app, PANEL_KEY);
+			await waitUntil(
+				statusHas(app, VAL, `"checks":1`),
+				"the value after safe mode",
+				60_000,
+			);
+			await settled(app, problems);
+		},
+		REPOS,
 	));

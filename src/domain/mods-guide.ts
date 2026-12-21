@@ -325,7 +325,7 @@ ${SURFACE_GUIDE.sections}
 export const PLUGIN_API_SECTIONS: readonly GuideSection[] = [
 	{
 		title: "Full-access plugins (desktop only)",
-		body: `Write a plugin only when the person asks for something a mod cannot do: a tool for the agent, a hook on turns, or a local service. A plugin is Node code with full access to this computer. It runs in a process of its own, and only after the person turns on "Allow full-access plugins" in Settings, Mods and allows that plugin. Say so in your answer.
+		body: `Write a plugin only when the person asks for something a mod cannot do: a tool for the agent, a hook on turns, or a local service. A plugin is Node code with full access to this computer. It runs in a process of its own, and never before the person approves it: after you write its files, call \`app_customize\` with action \`approve_plugin\` and the plugin's folder. A card in the chat asks the person to Approve (or Decline, or Always approve plugins) and the call waits for the answer: \`approved\` (the plugin is running) or \`declined\` (it is written but does not run: say so and offer what they can do). Changing a plugin that was approved asks again, so call \`approve_plugin\` again after every change. The person can also review and revoke plugins in Settings, Mods ("Allow full-access plugins").
 
 \`mod.json\`:
 
@@ -354,7 +354,7 @@ exports.activate = (ytimesy) => {
 	},
 	{
 		title: "Live data: a plugin that publishes + a panel that shows it",
-		body: `When a panel must show something that changes and only this computer can fetch (a pull request's checks, a build, a local service), use two parts: a plugin that gets the data and publishes it, and a mod whose panel shows it. The panel stays in the sandbox; the plugin has the access. Tell the person a plugin is needed: it has full access to this computer, and they must turn on "Allow full-access plugins" and allow this plugin in Settings, Mods. The panel shows "plugin not allowed" until they do. Changing a plugin that was allowed takes the allowance back: tell them to allow it again. Desktop only: on the web the panel gets "needs the desktop app".
+		body: `When a panel must show something that changes and only this computer can fetch (a pull request's checks, a build, a local service), use two parts: a plugin that gets the data and publishes it, and a mod whose panel shows it. The panel stays in the sandbox; the plugin has the access. Tell the person in one line that a plugin is needed and that a card will ask them to approve it, then call \`app_customize\` with action \`approve_plugin\` for the plugin's folder (after the plugin and the panel are written) and wait for \`approved\` or \`declined\`. The panel shows "plugin not allowed" until it is approved. Changing a plugin that was approved asks again: call \`approve_plugin\` again. Desktop only: on the web the panel gets "needs the desktop app".
 
 Plugin (\`ytimesy.data\`):
 - \`ytimesy.data.publish(key, json)\`: the latest value per key, JSON only, 256 KB at most, 10 a second at most. A key (and a handler name) is letters, digits, dots, dashes, underscores, starting with a letter or digit (64 at most). Publishing throws on a bad key, too large or not JSON.

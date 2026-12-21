@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { IpcMainInvokeEvent } from "electron";
@@ -25,6 +26,10 @@ import {
 	LOOK_SCREENS,
 	type LookScreen,
 } from "../../../../src/domain/mods-self-check.ts";
+import type {
+	PluginApprovalAnswer,
+	PluginApprovalRequest,
+} from "../../../../src/domain/plugin-approval.ts";
 import { CHANNELS } from "../channels.ts";
 import type { PluginToolOffer } from "../local/runner-worker.ts";
 import { createDataHub } from "../plugins/data-hub.ts";
@@ -212,6 +217,66 @@ export async function startMods(input: {
 			})
 		: null;
 
+	// Approval cards for plugins an agent wrote: the page shows them from the snapshot and answers with a click.
+	const approvals = new Map<
+		string,
+		{
+			readonly request: PluginApprovalRequest;
+			readonly resolve: (answer: PluginApprovalAnswer) => void;
+		}
+	>();
+	const APPROVAL_WAIT_MS = 10 * 60_000;
+	type Verdict = {
+		readonly status: "approved" | "declined" | "failed";
+		readonly note: string;
+	};
+	const approveNow = async (folder: string): Promise<Verdict> => {
+		const view = await plugins?.approve(folder);
+		push();
+		if (view?.state === "running")
+			return {
+				status: "approved",
+				note: "Approved: the plugin is running now. Its data and tools are live.",
+			};
+		return {
+			status: "failed",
+			note: `Approved, but the plugin did not start: ${view?.message ?? view?.state ?? "unknown"}. Fix the plugin and ask again.`,
+		};
+	};
+	const askApproval = async (folder: string): Promise<Verdict> => {
+		if (!plugins)
+			return { status: "failed", note: "Plugins are not available here." };
+		if (safeMode.on)
+			return {
+				status: "declined",
+				note: "Safe mode is on, so no plugin runs. Tell the person to turn it off in Settings, Mods.",
+			};
+		const request = plugins.describe(folder);
+		if (!request) return { status: "failed", note: `No plugin ${folder}.` };
+		if (!plugins.needsApproval(folder))
+			return { status: "approved", note: "Already approved and running." };
+		if (plugins.autoApprove()) return approveNow(folder);
+		const id = randomUUID();
+		const answer = await new Promise<PluginApprovalAnswer>((resolve) => {
+			const timer = setTimeout(() => finish("decline"), APPROVAL_WAIT_MS);
+			const finish = (value: PluginApprovalAnswer) => {
+				clearTimeout(timer);
+				approvals.delete(id);
+				resolve(value);
+			};
+			approvals.set(id, { request: { ...request, id }, resolve: finish });
+			push();
+		});
+		push();
+		if (answer === "decline")
+			return {
+				status: "declined",
+				note: "The person did not approve the plugin. It is written but does not run. Say so, and offer what they can do: approve it later in Settings, Mods, or change what it does.",
+			};
+		if (answer === "always") plugins.setAutoApprove(true);
+		return approveNow(folder);
+	};
+
 	/** Each snapshot sent is numbered: the page says which one it shows (self-check). */
 	let stamp = 0;
 	const snapshot = (): ModsSnapshot => ({
@@ -223,7 +288,12 @@ export async function startMods(input: {
 		off: [...off].sort(),
 		reviewBigChanges: reviewBig,
 		...(plugins
-			? { allowPlugins: plugins.allowed(), plugins: plugins.views() }
+			? {
+					allowPlugins: plugins.allowed(),
+					autoApprovePlugins: plugins.autoApprove(),
+					pluginApprovals: [...approvals.values()].map((a) => a.request),
+					plugins: plugins.views(),
+				}
 			: {}),
 	});
 	const renderers = () =>
@@ -451,6 +521,17 @@ export async function startMods(input: {
 			}
 		},
 	);
+	handle(CHANNELS.modsPluginApprovalAnswer, ({ id, answer }) => {
+		const waiting = typeof id === "string" ? approvals.get(id) : undefined;
+		if (!waiting) return;
+		waiting.resolve(
+			answer === "approve" || answer === "always" ? answer : "decline",
+		);
+	});
+	handle(CHANNELS.modsSetAutoApprovePlugins, ({ on }) => {
+		plugins?.setAutoApprove(on === true);
+		push();
+	});
 	handle(CHANNELS.pluginsSetAllowed, async ({ on }) => {
 		await plugins?.setAllowed(on === true);
 		push();
@@ -473,6 +554,7 @@ export async function startMods(input: {
 					plugins: {
 						trusted: (folder: string) => plugins.isTrusted(folder),
 						revoke: (folder: string) => void plugins.trust(folder, false),
+						approve: askApproval,
 					},
 				}
 			: {}),

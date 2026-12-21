@@ -47,6 +47,11 @@ export function createAppCustomize(input: {
 	readonly plugins?: {
 		trusted(folder: string): boolean;
 		revoke(folder: string): void;
+		/** The approval card for a plugin: resolves when the person answered (or it was approved already). */
+		approve(folder: string): Promise<{
+			readonly status: "approved" | "declined" | "failed";
+			readonly note: string;
+		}>;
 	};
 }) {
 	const { repo } = input;
@@ -171,9 +176,19 @@ export function createAppCustomize(input: {
 				});
 				return changed("delete", found.path);
 			}
+			case "approve_plugin": {
+				const found = appCustomizeTarget(call.path);
+				if ("error" in found || found.kind !== "folder")
+					throw new Error(
+						'approve_plugin needs the plugin\'s folder, for example "pr-checks".',
+					);
+				if (!input.plugins || !isPlugin(found.folder))
+					throw new Error(`${found.folder} is not a full-access plugin here.`);
+				return JSON.stringify(await input.plugins.approve(found.folder));
+			}
 			default:
 				throw new Error(
-					'action is one of "guide", "list", "read", "write" or "delete".',
+					'action is one of "guide", "list", "read", "write", "delete" or "approve_plugin".',
 				);
 		}
 	};

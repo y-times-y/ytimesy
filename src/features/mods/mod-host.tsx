@@ -65,6 +65,7 @@ import {
 import { createModRuntime, type ModServices } from "./mod-runtime";
 import { surfaceCall } from "./mod-surface-services";
 import { ModSurfacesHost } from "./mod-surfaces-host";
+import { PluginApprovalCards } from "./plugin-approval-card";
 import { useModBuiltins } from "./use-mod-builtins";
 import { USER_STYLES_GLOBAL } from "./user-styles";
 
@@ -541,6 +542,7 @@ export function ModHost() {
 	}, []);
 	return (
 		<>
+			<PluginApprovalCards />
 			<div className="mod-logic-frames" aria-hidden="true">
 				{slots.logic.map((mod) => (
 					<ModFrame

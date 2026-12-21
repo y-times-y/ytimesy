@@ -30,7 +30,8 @@ describe("the plugin section", () => {
 			"tools.register",
 			"hooks.on",
 			"plugin_<id>_<name>",
-			"Allow full-access plugins",
+			"approve_plugin",
+			"Always approve plugins",
 		])
 			expect(skill?.text, words).toContain(words);
 	});
@@ -156,7 +157,8 @@ describe("the live data section", () => {
 			'"data": ["pr-checks"]',
 			"256 KB",
 			"10 a second",
-			"Allow full-access plugins",
+			"approve_plugin",
+			"a card will ask them to approve it",
 			"needs the desktop app",
 			...MOD_DATA_CODES.map((code) => `\`${code}\``),
 		])

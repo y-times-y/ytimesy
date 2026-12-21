@@ -187,6 +187,9 @@ export const CHANNELS = {
 	pluginsTrust: "ytimesy:plugins-trust",
 	modsDataGet: "ytimesy:mods-data-get",
 	modsDataCall: "ytimesy:mods-data-call",
+	/** The page answers a plugin approval card (a real click only). */
+	modsPluginApprovalAnswer: "ytimesy:mods-plugin-approval-answer",
+	modsSetAutoApprovePlugins: "ytimesy:mods-set-auto-approve-plugins",
 	/** Main to the page: a plugin published, or its data went away. */
 	modsData: "ytimesy:mods-data",
 } as const;
