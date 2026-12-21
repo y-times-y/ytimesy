@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import { COMPOSER, attachTo, enter, waitFor } from "./e2e-real-lib";
+import { attachTo, COMPOSER, enter, waitFor } from "./e2e-real-lib";
 
 const { values } = parseArgs({
 	options: {

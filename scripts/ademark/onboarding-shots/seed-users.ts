@@ -28,7 +28,11 @@ const { recordLegalAcceptance } = await import(
 const owner = await seedOwner();
 const result: Record<string, { userId: string; cookie: string }> = {};
 for (const name of names) {
-	const user = await createRehearsalUser(owner, name, harnessVariantFromFlags());
+	const user = await createRehearsalUser(
+		owner,
+		name,
+		harnessVariantFromFlags(),
+	);
 	await recordLegalAcceptance(user.userId, "signup");
 	const token = randomBytes(24).toString("base64url");
 	await database().query(

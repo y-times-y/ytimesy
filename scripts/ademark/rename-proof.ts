@@ -193,18 +193,29 @@ async function attach() {
 	await cc.send("Network.enable");
 	await cc.send("Runtime.enable");
 	await cc.send("Page.enable");
-	await cc.send("Fetch.enable", { patterns: [{ urlPattern: "*api/github/repositories*" }] });
+	await cc.send("Fetch.enable", {
+		patterns: [{ urlPattern: "*api/github/repositories*" }],
+	});
 	cc.on("Fetch.requestPaused", (p) => {
 		void cc.send("Fetch.fulfillRequest", {
 			requestId: p.requestId,
 			responseCode: 200,
 			responseHeaders: [{ name: "content-type", value: "application/json" }],
-			body: Buffer.from(JSON.stringify({ repositories: [], installationUrl: "https://example.invalid" })).toString("base64"),
+			body: Buffer.from(
+				JSON.stringify({
+					repositories: [],
+					installationUrl: "https://example.invalid",
+				}),
+			).toString("base64"),
 		});
 	});
 	await waitFor(cc, COMPOSER, 60_000);
 	for (let i = 0; i < 120; i++) {
-		const open = await cc.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`).catch(() => false);
+		const open = await cc
+			.eval<boolean>(
+				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
+			)
+			.catch(() => false);
 		if (open) break;
 		await delay(500);
 	}
@@ -215,15 +226,32 @@ async function attach() {
 async function startPencil(title: string) {
 	await openSidebar(c as Cdp);
 	await hover(c as Cdp, rowOf(title));
-	return click(c as Cdp, `(${rowOf(title)})?.querySelector('.sidebar-chat-rename')`);
+	return click(
+		c as Cdp,
+		`(${rowOf(title)})?.querySelector('.sidebar-chat-rename')`,
+	);
 }
 async function startDbl(title: string) {
 	await openSidebar(c as Cdp);
 	const box = await c?.eval<{ x: number; y: number } | null>(
-		`(() => { const e = (${rowOf(title)})?.querySelector('button.sidebar-chat .sidebar-chat-title') ?? (${rowOf(title)})?.querySelector('.sidebar-chat-title'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`, false);
+		`(() => { const e = (${rowOf(title)})?.querySelector('button.sidebar-chat .sidebar-chat-title') ?? (${rowOf(title)})?.querySelector('.sidebar-chat-title'); if (!e) return null; const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`,
+		false,
+	);
 	if (!box) return false;
-	for (const [type, cc] of [["mouseMoved", 0], ["mousePressed", 1], ["mouseReleased", 1], ["mousePressed", 2], ["mouseReleased", 2]] as const)
-		await c?.send("Input.dispatchMouseEvent", { type, x: box.x, y: box.y, button: "left", clickCount: cc || 1 });
+	for (const [type, cc] of [
+		["mouseMoved", 0],
+		["mousePressed", 1],
+		["mouseReleased", 1],
+		["mousePressed", 2],
+		["mouseReleased", 2],
+	] as const)
+		await c?.send("Input.dispatchMouseEvent", {
+			type,
+			x: box.x,
+			y: box.y,
+			button: "left",
+			clickCount: cc || 1,
+		});
 	await delay(500);
 	return true;
 }
@@ -236,12 +264,19 @@ async function typeAll(text: string) {
 }
 const enter = () => press(c as Cdp, { key: "Enter", code: "Enter", vk: 13 });
 const esc = () => press(c as Cdp, { key: "Escape", code: "Escape", vk: 27 });
-const inputOpen = () => c?.eval<boolean>(`Boolean(${INPUT})`, false) as Promise<boolean>;
+const inputOpen = () =>
+	c?.eval<boolean>(`Boolean(${INPUT})`, false) as Promise<boolean>;
 
 async function group() {
-	await c?.eval(`document.querySelector('.sidebar-view-trigger')?.click()`, false);
+	await c?.eval(
+		`document.querySelector('.sidebar-view-trigger')?.click()`,
+		false,
+	);
 	await waitFor(c as Cdp, `document.querySelector('.sidebar-view-menu')`);
-	await c?.eval(`(() => { const s = [...document.querySelectorAll('.sidebar-view-section')].find(e => e.querySelector('.sidebar-view-heading')?.textContent === 'Group by'); [...s.querySelectorAll('button')].find(e => e.textContent.trim() === 'Project')?.click(); })()`, false);
+	await c?.eval(
+		`(() => { const s = [...document.querySelectorAll('.sidebar-view-section')].find(e => e.querySelector('.sidebar-view-heading')?.textContent === 'Group by'); [...s.querySelectorAll('button')].find(e => e.textContent.trim() === 'Project')?.click(); })()`,
+		false,
+	);
 	await press(c as Cdp, { key: "Escape", code: "Escape", vk: 27 });
 	await delay(800);
 }
@@ -252,21 +287,48 @@ try {
 	await c.eval(`window.ytimesyDesktop.local.agentSessions.importStart()`);
 	const started = Date.now();
 	for (;;) {
-		const st = await c.eval<{ phase: string; imported: number; loading: number }>(`window.ytimesyDesktop.local.agentSessions.importStatus()`);
-		if (st.phase !== "running" && st.imported >= TOTAL && st.loading === 0) break;
+		const st = await c.eval<{
+			phase: string;
+			imported: number;
+			loading: number;
+		}>(`window.ytimesyDesktop.local.agentSessions.importStatus()`);
+		if (st.phase !== "running" && st.imported >= TOTAL && st.loading === 0)
+			break;
 		if (Date.now() - started > 240_000) throw new Error("import too slow");
 		await delay(800);
 	}
 	// A native local chat: scripted model, first message.
 	await press(c, { key: "O", code: "KeyO", vk: 79, modifiers: 4 | 8 });
-	await waitFor(c, `document.querySelector('textarea[placeholder^="What would you like"]')`, 30_000);
-	await c.eval(`document.querySelector('[data-kind=where-it-runs] button')?.click()`, false);
-	await waitFor(c, `[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`);
-	await c.eval(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer'))?.click()`, false);
+	await waitFor(
+		c,
+		`document.querySelector('textarea[placeholder^="What would you like"]')`,
+		30_000,
+	);
+	await c.eval(
+		`document.querySelector('[data-kind=where-it-runs] button')?.click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
+	);
+	await c.eval(
+		`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer'))?.click()`,
+		false,
+	);
 	await waitFor(c, `document.querySelector('#session-harness-select')`);
-	await c.eval(`document.querySelector('#session-harness-select').click()`, false);
-	await waitFor(c, `document.querySelector('[data-local-source] [data-model-option]')`);
-	await c.eval(`document.querySelector('[data-local-source] [data-model-option]').click()`, false);
+	await c.eval(
+		`document.querySelector('#session-harness-select').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`document.querySelector('[data-local-source] [data-model-option]')`,
+	);
+	await c.eval(
+		`document.querySelector('[data-local-source] [data-model-option]').click()`,
+		false,
+	);
 	await press(c, { key: "Escape", code: "Escape", vk: 27 });
 	await delay(500);
 	const first = "Native chat for rename";
@@ -275,14 +337,29 @@ try {
 	for (let i = 0; i < 3; i++) {
 		await delay(400);
 		await press(c, { key: "Enter", code: "Enter", vk: 13 });
-		if (await waitFor(c, `document.body.innerText.includes(${JSON.stringify(ANSWER)})`, 30_000)) break;
+		if (
+			await waitFor(
+				c,
+				`document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
+				30_000,
+			)
+		)
+			break;
 	}
-	report.answerShown = await waitFor(c, `document.body.innerText.includes(${JSON.stringify(ANSWER)})`, 5000);
+	report.answerShown = await waitFor(
+		c,
+		`document.body.innerText.includes(${JSON.stringify(ANSWER)})`,
+		5000,
+	);
 	await delay(4000);
 	await openSidebar(c);
 	await group();
 	report.titles0 = await titles();
-	const native = (await c.eval<{ id: string; title: string | null; imported?: boolean }[]>(LIST)).filter((x) => !x.imported);
+	const native = (
+		await c.eval<{ id: string; title: string | null; imported?: boolean }[]>(
+			LIST,
+		)
+	).filter((x) => !x.imported);
 	report.nativeChats = native.map((x) => x.title);
 	const nativeTitle = native[0]?.title ?? "";
 	await snap(c, "01-before", true);
@@ -333,7 +410,9 @@ try {
 	await delay(3000);
 	report.afterReload = await titles();
 	await snap(c, "04-after-reload", true);
-	report.store = (await c.eval<{ title: string | null }[]>(LIST)).map((x) => x.title);
+	report.store = (await c.eval<{ title: string | null }[]>(LIST)).map(
+		(x) => x.title,
+	);
 
 	// relaunch
 	await app.quit();
@@ -348,6 +427,8 @@ try {
 	writeFileSync(join(shots, "report.json"), JSON.stringify(report, null, 2));
 	console.log(JSON.stringify(report, null, 2));
 } finally {
-	try { await app.quit(); } catch {}
+	try {
+		await app.quit();
+	} catch {}
 	app.kill();
 }

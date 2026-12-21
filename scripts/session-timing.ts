@@ -62,7 +62,11 @@ console.log(
 			cachedListMs: cachedMs,
 			refreshListMs: refreshMs,
 			perTool: per,
-			mainRssMb: { before: mb(rssBefore), peak: mb(peak), after3s: mb(rssAfter) },
+			mainRssMb: {
+				before: mb(rssBefore),
+				peak: mb(peak),
+				after3s: mb(rssAfter),
+			},
 		},
 		null,
 		2,

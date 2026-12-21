@@ -46,7 +46,13 @@ if (step === "nav") {
 	console.log("sent:", await sendText(c, rest[0] ?? ""));
 	const done = await turnDone(c, Number(rest[2] ?? 120) * 1000);
 	console.log("done:", done);
-	console.log("CONSOLE:", logs.filter((l) => /local|declin|send/i.test(l)).slice(-8).join(" || "));
+	console.log(
+		"CONSOLE:",
+		logs
+			.filter((l) => /local|declin|send/i.test(l))
+			.slice(-8)
+			.join(" || "),
+	);
 	console.log("ANSWER:", flat(await lastAssistant(c)).slice(0, 600));
 	console.log("shot:", await shot(c, rest[1] ?? "askc"));
 } else if (step === "disclose") {
@@ -63,7 +69,11 @@ if (step === "nav") {
 	);
 	await delay(1200);
 	console.log("opened:", opened);
-	console.log(flat(await text(c, Number(rest[0] ?? 4000))).slice(-Number(rest[0] ?? 4000)));
+	console.log(
+		flat(await text(c, Number(rest[0] ?? 4000))).slice(
+			-Number(rest[0] ?? 4000),
+		),
+	);
 	console.log("shot:", await shot(c, rest[1] ?? "disclose"));
 } else if (step === "failcard") {
 	// Opens a tool card whose status reads 'Failed' (the smallest element that holds the word) and prints its detail.

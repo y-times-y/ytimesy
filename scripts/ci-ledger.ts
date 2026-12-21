@@ -5,7 +5,9 @@
  * Prints a table (or Markdown), writes .ci-ledger.json (gitignored) and, when
  * GITHUB_STEP_SUMMARY is set, appends the Markdown there. Needs only `gh auth`
  * (or GITHUB_TOKEN). Per-job results are cached in .ci-ledger-cache/ so a
- * second run only fetches new jobs. Rules for using it: docs/releases.md.
+ * second run only fetches new jobs. `--this-run <run id>` instead reports the
+ * advisory journeys that failed in that run (the e2e-advisory job), each with
+ * its ledger line, and always exits 0. Rules for using it: docs/releases.md.
  */
 import { execFile } from "node:child_process";
 import {
@@ -17,6 +19,7 @@ import {
 } from "node:fs";
 import { promisify } from "node:util";
 import {
+	advisoryReport,
 	buildLedger,
 	type JourneyResult,
 	type LedgerJob,
@@ -24,6 +27,7 @@ import {
 	parseJobLog,
 	renderMarkdown,
 	renderText,
+	setOf,
 } from "./ci-ledger-lib";
 
 const REPO = "y-times-y/ytimesy";
@@ -69,7 +73,7 @@ async function jobResults(jobId: number): Promise<JourneyResult[]> {
 	return results;
 }
 
-async function main() {
+async function history(skip: number | null): Promise<LedgerRun[]> {
 	// Over-fetch: cancelled runs (a newer push superseded them) are not finished results.
 	const listed = JSON.parse(
 		await gh(
@@ -95,9 +99,13 @@ async function main() {
 		createdAt: string;
 	}[];
 	const finished = listed
-		.filter((r) => r.conclusion === "success" || r.conclusion === "failure")
+		.filter(
+			(r) =>
+				(r.conclusion === "success" || r.conclusion === "failure") &&
+				r.databaseId !== skip,
+		)
 		.slice(0, wantRuns);
-	const runs: LedgerRun[] = await pool(finished, 4, async (r) => {
+	return pool(finished, 4, async (r) => {
 		const { jobs } = JSON.parse(
 			await gh(
 				"api",
@@ -122,6 +130,39 @@ async function main() {
 			jobs: ledgerJobs,
 		};
 	});
+}
+
+async function thisRun(id: string) {
+	const { jobs } = JSON.parse(
+		await gh("api", `repos/${REPO}/actions/runs/${id}/jobs?per_page=100`),
+	) as { jobs: { id: number; name: string; conclusion: string | null }[] };
+	const advisory = jobs.filter(
+		(j) =>
+			/journeys \(\d+\)$/.test(j.name) &&
+			["mac", "linux-advisory"].includes(setOf(j.name)) &&
+			(j.conclusion === "success" || j.conclusion === "failure"),
+	);
+	const ledgerJobs: LedgerJob[] = await pool(advisory, 4, async (j) => ({
+		jobId: j.id,
+		name: j.name,
+		conclusion: j.conclusion as "success" | "failure",
+		results: await jobResults(j.id),
+	}));
+	const ledger = buildLedger(await history(Number(id)));
+	const report = advisoryReport(ledgerJobs, ledger);
+	console.log(report.text);
+	for (const f of report.failures)
+		console.log(
+			`::warning title=ADVISORY: not blocking::${f.journey} (${f.platform}) failed. ${f.ledger}`,
+		);
+	if (process.env.GITHUB_STEP_SUMMARY)
+		appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${report.markdown}\n`);
+}
+
+async function main() {
+	const id = opt("this-run", "");
+	if (id) return thisRun(id);
+	const runs = await history(null);
 	const ledger = buildLedger(runs);
 	writeFileSync(".ci-ledger.json", `${JSON.stringify(ledger, null, 2)}\n`);
 	const markdown = renderMarkdown(ledger);

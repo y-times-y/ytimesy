@@ -31,7 +31,11 @@ export const KNOWN_DATASET_DEFECTS: KnownDefect[] = [
 ];
 
 export type PreflightEntry = { passed: boolean; reason: string | null };
-export type PreflightVerdict = "passed" | "dataset-defect" | "failed" | "missing";
+export type PreflightVerdict =
+	| "passed"
+	| "dataset-defect"
+	| "failed"
+	| "missing";
 
 export function preflightVerdict(
 	task: string,

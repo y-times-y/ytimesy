@@ -30,7 +30,9 @@ const stack = JSON.parse(readFileSync(join(out, "stack.json"), "utf8")) as {
 };
 const fixtureHome = join(work, "home");
 const home = values["real-home"] ? (process.env.HOME as string) : fixtureHome;
-const repo = values["repo-dir"] ? resolve(values["repo-dir"]) : join(work, "code", "app");
+const repo = values["repo-dir"]
+	? resolve(values["repo-dir"])
+	: join(work, "code", "app");
 const bare = join(work, "remote.git");
 const profile = join(work, "profile");
 rmSync(work, { recursive: true, force: true });

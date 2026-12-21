@@ -4,7 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-const from = "/Users/hetpatel/Documents/ChatGPT/harness-public/packages/ytimesy-cli";
+const from =
+	"/Users/hetpatel/Documents/ChatGPT/harness-public/packages/ytimesy-cli";
 const to = "/private/tmp/qa-gate/work/fx-cli";
 const oldId = "c3ffedc6-165e-499b-ab6d-5abad1370fcf";
 const newId = "c3ffedc6-0000-4000-8000-00000000cafe";

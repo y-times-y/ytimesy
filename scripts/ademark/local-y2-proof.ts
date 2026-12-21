@@ -479,7 +479,8 @@ try {
 	results.projectsAfterRelaunch = (
 		await bridge<{ projects: { id: string }[] }>(c, "projects()")
 	).projects.map((p) => p.id);
-	results.projectKept = (results.projectsAfterRelaunch as string[]).length === 1;
+	results.projectKept =
+		(results.projectsAfterRelaunch as string[]).length === 1;
 	await delay(2000);
 	results.y2RowAfterRelaunch = await waitFor(
 		c,

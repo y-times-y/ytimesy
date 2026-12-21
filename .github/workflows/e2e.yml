@@ -5,14 +5,21 @@
 # `wrangler dev --local`, a throwaway Postgres, the edge's device API, the
 # DeviceHub) with a scripted model. No secret, no real model call.
 #
-# Pull requests run the core Linux journeys and the ones they change
-# (e2e-linux.yml, ubuntu, xvfb): they are the gate. Pushes to main run them all. The macOS journeys run on pushes to main, nightly, by hand, and (as
-# a reusable workflow) before a desktop release's draft is made (desktop.yml),
-# where they are the full set. The journeys tagged `@mac` need a real macOS
-# (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
-# macOS subset on pull requests to run. The job named `e2e` passes when every job that ran passes. A journey for a bug that another pull request is fixing is
-# marked `test.fails` with the bug and the pull request named; it fails loudly
-# once the fix makes it pass, so it gets switched on.
+# Two tiers (packages/desktop/e2e/tiers.json, rules in docs/releases.md):
+#   gate      the stable journeys. Pull requests run the core ones and the ones
+#             they change; pushes to main run them all. The job named `e2e`
+#             passes when every gate job that ran passes.
+#   advisory  the journeys with a failure in the flake ledger (pnpm ci:ledger),
+#             and the macOS shards. They run and are reported by the job named
+#             `e2e-advisory` ("ADVISORY: not blocking" with each journey's ledger
+#             line) and never block. Failures are never retried.
+# The macOS journeys run on pushes to main, nightly, by hand, and (as a
+# reusable workflow) before a desktop release's draft is made (desktop.yml),
+# where every journey blocks. The journeys tagged `@mac` need a real macOS
+# (packages/desktop/e2e/journey-set.ts); none is tagged yet. A journey for a bug
+# that another pull request is fixing is marked `test.fails` with the bug and
+# the pull request named; it fails loudly once the fix makes it pass, so it
+# gets switched on.
 #
 # Why not the packaged app: an installed build ignores every development hook
 # (packages/desktop/src/dev-hooks.ts), so it shows its window, draws the native
@@ -70,8 +77,10 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     outputs:
-      files: ${{ steps.plan.outputs.files }}
-      shards: ${{ steps.plan.outputs.shards }}
+      gate_files: ${{ steps.plan.outputs.gate_files }}
+      gate_shards: ${{ steps.plan.outputs.gate_shards }}
+      advisory_files: ${{ steps.plan.outputs.advisory_files }}
+      advisory_shards: ${{ steps.plan.outputs.advisory_shards }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -80,13 +89,26 @@ jobs:
         env:
           BASE: ${{ github.base_ref }}
         run: bash packages/desktop/e2e/plan-journeys.sh
+  # The gate: the stable journeys (tiers.json). Its result feeds `e2e`. Before a
+  # desktop release (a tag; no plan job) it is every journey.
   linux:
     needs: plan
+    if: ${{ always() && needs.plan.result != 'failure' && needs.plan.result != 'cancelled' && (startsWith(github.ref, 'refs/tags/') || needs.plan.outputs.gate_files != '') }}
     uses: ./.github/workflows/e2e-linux.yml
     with:
       set: linux
-      files: ${{ needs.plan.outputs.files }}
-      shards: ${{ needs.plan.outputs.shards }}
+      files: ${{ needs.plan.outputs.gate_files }}
+      shards: ${{ needs.plan.outputs.gate_shards }}
+  # The advisory set (tiers.json): runs, is reported by `e2e-advisory`, never blocks.
+  linux-advisory:
+    needs: plan
+    if: ${{ needs.plan.outputs.advisory_files != '' }}
+    uses: ./.github/workflows/e2e-linux.yml
+    with:
+      set: linux
+      files: ${{ needs.plan.outputs.advisory_files }}
+      shards: ${{ needs.plan.outputs.advisory_shards }}
+      advisory: true
 
   # The journeys no longer fit one 15-minute job: three shards run side by side,
   # and the job named e2e (the one people and scripts read) passes only when all do.
@@ -95,6 +117,10 @@ jobs:
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-latest
     timeout-minutes: 25
+    # Advisory (tiers.json, "macos") until they prove stable: reported by
+    # `e2e-advisory`, never blocking. Before a desktop release (a tag) they
+    # are blocking.
+    continue-on-error: ${{ !startsWith(github.ref, 'refs/tags/') }}
     strategy:
       fail-fast: false
       matrix:
@@ -152,14 +178,45 @@ jobs:
           name: e2e-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
+  # The check people and scripts read: passes when every GATE job that ran
+  # passed. Advisory jobs are not in it. Before a desktop release every job is
+  # in the gate, macOS included (their continue-on-error is off on a tag).
   e2e:
     needs: [plan, linux, journeys]
     if: always()
     runs-on: ubuntu-latest
     steps:
       # A job that did not run (skipped) is fine; one that ran must have passed.
-      - name: Every journey job that ran passed
+      - name: Every gate job that ran passed
         run: |
+          {
+            echo "### E2E gate"
+            echo "plan: ${{ needs.plan.result }}, linux (gate): ${{ needs.linux.result }}, macOS (advisory on a branch, blocking on a release tag): ${{ needs.journeys.result }}"
+            echo "Advisory journeys are in the \`e2e-advisory\` summary and never block."
+          } >> "$GITHUB_STEP_SUMMARY"
           test "${{ needs.plan.result }}" != "failure" -a "${{ needs.plan.result }}" != "cancelled"
           test "${{ needs.linux.result }}" != "failure" -a "${{ needs.linux.result }}" != "cancelled"
           test "${{ needs.journeys.result }}" != "failure" -a "${{ needs.journeys.result }}" != "cancelled"
+  # The advisory report: which advisory journeys failed in this run, each with
+  # its ledger line (pnpm ci:ledger). Always passes: it never blocks.
+  e2e-advisory:
+    needs: [linux-advisory, journeys]
+    if: ${{ always() && !startsWith(github.ref, 'refs/tags/') && !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Advisory report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pnpm ci:ledger --this-run ${{ github.run_id }} --runs 30 --branch main --markdown >/dev/null

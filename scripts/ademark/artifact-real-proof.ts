@@ -209,12 +209,27 @@ const running = (c: Cdp) =>
 
 async function chooseModel(c: Cdp) {
 	await waitFor(c, `document.querySelector('[data-kind=where-it-runs]')`);
-	await c.eval(`document.querySelector('[data-kind=where-it-runs] button').click()`, false);
-	await waitFor(c, `[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`);
-	await c.eval(`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer')).click()`, false);
+	await c.eval(
+		`document.querySelector('[data-kind=where-it-runs] button').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`[...document.querySelectorAll('[role=option]')].some(e=>e.textContent.includes('This computer'))`,
+	);
+	await c.eval(
+		`[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.includes('This computer')).click()`,
+		false,
+	);
 	await waitFor(c, `document.querySelector('#session-harness-select')`);
-	await c.eval(`document.querySelector('#session-harness-select').click()`, false);
-	await waitFor(c, `document.querySelector('[data-local-source] [data-model-option]')`);
+	await c.eval(
+		`document.querySelector('#session-harness-select').click()`,
+		false,
+	);
+	await waitFor(
+		c,
+		`document.querySelector('[data-local-source] [data-model-option]')`,
+	);
 	results.rail = await c.eval<string[]>(
 		`[...document.querySelectorAll('nav[aria-label="Model providers"] button')].map(b => (b.getAttribute('aria-label') ?? '') + (b.hasAttribute('data-locked') ? ' (locked)' : ''))`,
 		false,
@@ -242,7 +257,12 @@ async function chooseModel(c: Cdp) {
 		`[...document.querySelectorAll('[data-model-option]')].map(e => (e.closest('[data-local-source]')?.getAttribute('data-local-source') ?? '-') + ' | ' + e.textContent.trim().slice(0, 50))`,
 		false,
 	);
-	results.pickerText = (await c.eval<string>(`(document.querySelector('[data-model-option]')?.parentElement?.parentElement?.parentElement?.innerText ?? '').slice(0, 1500)`, false)).replace(/\n+/g, " | ");
+	results.pickerText = (
+		await c.eval<string>(
+			`(document.querySelector('[data-model-option]')?.parentElement?.parentElement?.parentElement?.innerText ?? '').slice(0, 1500)`,
+			false,
+		)
+	).replace(/\n+/g, " | ");
 	await shot(c, "picker-open");
 	const want = JSON.stringify(values.model);
 	const picked = await c.eval<string>(
@@ -250,12 +270,18 @@ async function chooseModel(c: Cdp) {
 		false,
 	);
 	results.modelPicked = picked;
-	await waitFor(c, `document.querySelector('[data-kind=local-folder]')`, 10_000);
+	await waitFor(
+		c,
+		`document.querySelector('[data-kind=local-folder]')`,
+		10_000,
+	);
 	await press(c, { key: "Escape", code: "Escape", vk: 27 });
 	return Boolean(picked);
 }
 async function attach() {
-	const target = await pageTarget(port, 90_000, (u) => u.startsWith(stack.origin));
+	const target = await pageTarget(port, 90_000, (u) =>
+		u.startsWith(stack.origin),
+	);
 	const c = await Cdp.connect(target.webSocketDebuggerUrl);
 	await c.send("Network.enable");
 	return c;
@@ -322,7 +348,10 @@ try {
 		await c.send("Page.navigate", { url: stack.origin });
 		await waitFor(c, `document.body.innerText.includes('Continue')`, 60_000);
 		await c
-			.eval(`(() => { const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Continue'); if (b) b.click(); })()`, false)
+			.eval(
+				`(() => { const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()==='Continue'); if (b) b.click(); })()`,
+				false,
+			)
 			.catch(() => undefined);
 		for (let i = 0; ; i++) {
 			const st = await c
@@ -348,9 +377,10 @@ try {
 		const status = await (async () => {
 			for (let i = 0; i < 20; i++) {
 				try {
-					return await c.eval<{ providers?: string[]; claudeCode?: string | null }>(
-						`window.ytimesyDesktop.local.status()`,
-					);
+					return await c.eval<{
+						providers?: string[];
+						claudeCode?: string | null;
+					}>(`window.ytimesyDesktop.local.status()`);
 				} catch {
 					await delay(500);
 				}
@@ -374,13 +404,17 @@ try {
 	await delay(2500);
 	for (let i = 0; i < 120; i++) {
 		const open = await c
-			.eval<boolean>(`window.ytimesyDesktop.chats.list().then(r => r.available)`)
+			.eval<boolean>(
+				`window.ytimesyDesktop.chats.list().then(r => r.available)`,
+			)
 			.catch(() => false);
 		if (open) break;
 		await delay(500);
 	}
 	results.statusAfter = JSON.stringify(
-		await c.eval<unknown>(`window.ytimesyDesktop.local.status()`).catch(() => null),
+		await c
+			.eval<unknown>(`window.ytimesyDesktop.local.status()`)
+			.catch(() => null),
 	).slice(0, 600);
 	const turns: Record<string, unknown>[] = [];
 	results.turns = turns;
@@ -456,17 +490,29 @@ try {
 	if (values.fake) {
 		const log = join(out, "model-requests.jsonl");
 		const reqs = existsSync(log)
-			? readFileSync(log, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { body: string })
+			? readFileSync(log, "utf8")
+					.split("\n")
+					.filter(Boolean)
+					.map((l) => JSON.parse(l) as { body: string })
 			: [];
 		results.fakeRequests = reqs.length;
-		const first = reqs.length ? (JSON.parse(reqs[0].body) as { system?: unknown; tools?: { name: string }[] }) : null;
-		const sys = first ? (typeof first.system === "string" ? first.system : JSON.stringify(first.system)) : "";
+		const first = reqs.length
+			? (JSON.parse(reqs[0].body) as {
+					system?: unknown;
+					tools?: { name: string }[];
+				})
+			: null;
+		const sys = first
+			? typeof first.system === "string"
+				? first.system
+				: JSON.stringify(first.system)
+			: "";
 		writeFileSync(join(work, "harness-system-prompt.txt"), sys);
 		results.harnessPrompt = {
 			chars: sys.length,
 			artifactsParagraph: sys.includes("Artifacts: Use an inline artifact"),
 			showingVisuals: sys.includes("Showing visuals"),
-			artifactFenceExample: sys.includes("\`\`\`artifact"),
+			artifactFenceExample: sys.includes("```artifact"),
 			canvasStart: sys.indexOf("Showing visuals"),
 			artifactStart: sys.indexOf("Artifacts: "),
 			toolNames: (first?.tools ?? []).map((t) => t.name),
@@ -474,14 +520,19 @@ try {
 		};
 	}
 	if (route === "claude" && existsSync(argvLog)) {
-		const lines = readFileSync(argvLog, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]);
+		const lines = readFileSync(argvLog, "utf8")
+			.split("\n")
+			.filter(Boolean)
+			.map((l) => JSON.parse(l) as string[]);
 		results.claudeRuns = lines.length;
-		const sys = lines.map((a) => a[a.indexOf("--append-system-prompt") + 1] ?? "");
+		const sys = lines.map(
+			(a) => a[a.indexOf("--append-system-prompt") + 1] ?? "",
+		);
 		results.systemPrompts = sys.map((s) => ({
 			chars: s.length,
 			artifactsParagraph: s.includes("Artifacts: Use an inline artifact"),
 			showingVisuals: s.includes("Showing visuals"),
-			artifactFenceExample: s.includes("\`\`\`artifact"),
+			artifactFenceExample: s.includes("```artifact"),
 			canvasToolNamed: s.includes("mcp__ytimesy__canvas"),
 			artifactStart: s.indexOf("Artifacts: "),
 			canvasStart: s.indexOf("Showing visuals"),

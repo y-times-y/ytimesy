@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Writes e2e.yml's `files` (empty: every journey) and `shards` to GITHUB_OUTPUT.
+# Writes e2e.yml's gate_files / gate_shards and advisory_files / advisory_shards
+# to GITHUB_OUTPUT: the journeys to run, split by tier (tiers.json, tier-split.mjs).
 # BASE is the pull request's base branch, empty outside a pull request.
 set -euo pipefail
 
 dir=packages/desktop/e2e
 all() {
-	echo "files=" >>"$GITHUB_OUTPUT"
-	echo "shards=[1, 2, 3, 4, 5, 6, 7, 8]" >>"$GITHUB_OUTPUT"
+	node "$dir/tier-split.mjs" >>"$GITHUB_OUTPUT"
 	exit 0
 }
 [ -n "${BASE:-}" ] || all
@@ -26,7 +26,7 @@ deps_changed() {
 	done
 	return 1
 }
-if grep -qE "^($dir/(harness|global-setup|journey-set|vitest\.config)\.ts|$dir/plan-journeys\.sh|\.github/workflows/e2e(-linux)?\.yml|scripts/(ademark|rehearsal)/|pnpm-lock\.yaml)" <<<"$changed" || deps_changed; then
+if grep -qE "^($dir/(harness|global-setup|journey-set|vitest\.config)\.ts|$dir/(plan-journeys\.sh|tier-split\.mjs|tiers\.json)|\.github/workflows/e2e(-linux)?\.yml|scripts/(ademark|rehearsal)/|pnpm-lock\.yaml)" <<<"$changed" || deps_changed; then
 	all
 fi
 
@@ -44,8 +44,5 @@ for helper in $(grep -oE "^$dir/[^/]+\.ts$" <<<"$changed" || true); do
 done
 users=$(printf '%s\n' $users)
 files=$(printf '%s\n%s\n%s\n' "$core" "$own" "$users" | grep . | sort -u | tr '\n' ' ')
-echo "files=$files" >>"$GITHUB_OUTPUT"
-# About six journeys a shard keeps a job near five minutes.
-count=$(wc -w <<<"$files")
-if [ "$count" -le 14 ]; then shards="[1, 2]"; elif [ "$count" -le 28 ]; then shards="[1, 2, 3, 4]"; else shards="[1, 2, 3, 4, 5, 6, 7, 8]"; fi
-echo "shards=$shards" >>"$GITHUB_OUTPUT"
+# shellcheck disable=SC2086
+node "$dir/tier-split.mjs" $files >>"$GITHUB_OUTPUT"

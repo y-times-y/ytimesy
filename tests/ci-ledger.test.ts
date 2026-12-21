@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+	advisoryReport,
 	buildLedger,
 	type LedgerRun,
 	parseJobLog,
@@ -172,5 +173,41 @@ describe("buildLedger", () => {
 		);
 		expect(md).toContain("| a | mac | 1 | 1 | 0.0 | 3 | x \\| y |");
 		expect(md.split("#### Shards")[0]).not.toContain("| b |");
+	});
+});
+
+describe("advisoryReport", () => {
+	const history = buildLedger(runs);
+	it("names each failed advisory journey with its ledger line and says it does not block", () => {
+		const r = advisoryReport(
+			[
+				job("journeys (1)", "failure", [
+					["a", "fail", "boom"],
+					["b", "pass"],
+				]),
+				job("linux-advisory / journeys (2)", "success", [["a", "pass"]]),
+			],
+			history,
+		);
+		expect(r.failures).toHaveLength(1);
+		expect(r.text).toContain(
+			"ADVISORY: not blocking: a (mac, mac) failed: boom",
+		);
+		expect(r.text).toContain(
+			"ledger: failed 1 of 2 finished main runs (50.0% pass), last failure run 3",
+		);
+		expect(r.markdown).toContain("never retried");
+	});
+	it("says so when every advisory journey passed, and flags a shard that failed without a journey failure", () => {
+		expect(
+			advisoryReport(
+				[job("linux-advisory / journeys (1)", "success", [["a", "pass"]])],
+				history,
+			).text,
+		).toMatch(/passed/);
+		const t = advisoryReport([job("journeys (3)", "failure", [])], history);
+		expect(t.text).toContain(
+			"journeys (3) failed with no journey failure in its log",
+		);
 	});
 });

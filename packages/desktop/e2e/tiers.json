@@ -1,0 +1,140 @@
+{
+	"_doc": "Which journeys block (gate) and which only report (advisory). Rules and how a journey moves: docs/releases.md. Checked by tests/e2e-tiers.test.ts. Evidence comes from `pnpm ci:ledger`.",
+	"ledgerWindow": {
+		"runs": 30,
+		"newestRun": 50849498786,
+		"oldestRun": 49667121990,
+		"measured": "2026-12-21"
+	},
+	"gate": {
+		"rule": "Linux: no failure in the ledger window. A journey written with its fix starts here (it passed on its own pull request).",
+		"journeys": [
+			"background-work-here",
+			"browser-only-when-needed",
+			"chat-keeps-older-turns",
+			"computer-use-off",
+			"continue-session-claude-code",
+			"control-matrix",
+			"customization-off",
+			"finished-chat-on-return",
+			"first-launch-signed-out",
+			"helper-report-cards",
+			"helpers-panel-aligned",
+			"hover-model-local-chats",
+			"import-and-continue",
+			"inline-html-pages",
+			"model-per-chat",
+			"mods-backgrounds",
+			"mods-controls",
+			"mods-example-pictures",
+			"mods-pages",
+			"mods-plugins",
+			"mods-sandboxed",
+			"mods-self-check",
+			"mods-settings-simple",
+			"mods-styles",
+			"mods-theming",
+			"new-chat-slow-server",
+			"next-suggestion",
+			"open-every-thread",
+			"place-invariant",
+			"place-toggle-imported",
+			"push-approval-card",
+			"quiet-failures",
+			"send-and-come-back",
+			"send-shows-at-once",
+			"sidebar-nav-links",
+			"silent-turn-ends",
+			"subagents-here",
+			"super-agent-archive",
+			"super-agent-runs-threads",
+			"super-agent-wake",
+			"super-agent",
+			"terminal-links-and-fit",
+			"usage-local-chats",
+			"web-model-switch",
+			"web-parity",
+			"working-state-on-switch",
+			"worktree-dependencies",
+			"writer-helpers-save"
+		]
+	},
+	"advisory": {
+		"rule": "Runs and is reported, never blocks. Promote to gate after 20 consecutive green main runs on Linux; every entry names an owner and carries ledger evidence.",
+		"journeys": [
+			{
+				"journey": "customize-from-chat",
+				"owner": "area:mods",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 9 of 29 finished main runs failed (69% pass), last failure run 50643880260: Timed out after 30 s waiting for the turn's version"
+			},
+			{
+				"journey": "links-open-in-browser",
+				"owner": "area:chat-run",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 1 of 28 finished main runs failed (96.4% pass), last failure run 50672535749: expected { …(2) } to be null"
+			},
+			{
+				"journey": "messy-store",
+				"owner": "area:chat-run",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 4 of 28 finished main runs failed (85.7% pass), last failure run 50742573981: Test timed out in 240000ms."
+			},
+			{
+				"journey": "mods-parts",
+				"owner": "area:mods",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 3 of 29 finished main runs failed (89.7% pass), last failure run 50713485613: expected [ 'kept', null ] to deeply equal [ 'kept', 'kept' ]"
+			},
+			{
+				"journey": "mods-reply-blocks",
+				"owner": "area:mods",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 1 of 24 finished main runs failed (95.8% pass), last failure run 50096874430: Timed out after 30 s waiting for the tick, kept in the mod's storage"
+			},
+			{
+				"journey": "mods-small-slots",
+				"owner": "area:mods",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 1 of 23 finished main runs failed (95.7% pass), last failure run 49925332596: page.waitForSelector: Timeout 30000ms exceeded."
+			},
+			{
+				"journey": "queue-and-stop-here",
+				"owner": "area:chat-run",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 2 of 29 finished main runs failed (93.1% pass), last failure run 50643880260: imported anthropic: Working 8 s after Stop: expected { stop: true, row: true } to deeply equal { stop: false, row: false }"
+			},
+			{
+				"journey": "runner-crash-recovers",
+				"owner": "area:chat-run",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 3 of 11 finished main runs failed (72.7% pass), last failure run 50722678019: Timed out after 8 s waiting for the page to say Reconnecting while the runner is down"
+			},
+			{
+				"journey": "super-agents-several",
+				"owner": "area:super-agent",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 5 of 29 finished main runs failed (82.8% pass), last failure run 50197235556: Timed out after 20 s waiting for the + of the Super agent section"
+			},
+			{
+				"journey": "super-agents-talk",
+				"owner": "area:super-agent",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 5 of 29 finished main runs failed (82.8% pass), last failure run 50197235556: Timed out after 20 s waiting for the + of the Super agent section"
+			},
+			{
+				"journey": "working-thread",
+				"owner": "area:chat-run",
+				"reason": "Failed on Linux in the ledger window; stays out of the gate until 20 consecutive green main runs.",
+				"evidence": "linux 2 of 29 finished main runs failed (93.1% pass), last failure run 50332519951: expected 'done' to be 'working' // Object.is equality"
+			}
+		]
+	},
+	"macos": {
+		"tier": "advisory",
+		"owner": "area:macos-ci",
+		"reason": "The 3 macOS journey shards fail in most finished main runs, a different shard each time (hydration #418 invariant, 30 s timeouts): an instability of the macOS runner or harness, not one bug. They keep running on main pushes, nightly (cron) and by hand, never block a pull request or main, and are blocking only in the run before a desktop release (desktop.yml).",
+		"evidence": "Ledger window: macOS shard 1, 2, 3 pass 28.0%, 50.0%, 60.0% of finished main runs.",
+		"promote": "Each macOS shard has 20 consecutive green runs on main after the cause is fixed; then macOS journeys join the gate."
+	}
+}

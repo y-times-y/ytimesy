@@ -152,7 +152,9 @@ async function shot(c: Cdp, name: string) {
 		]);
 		writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
 	} catch (error) {
-		console.error(`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`);
+		console.error(
+			`[proof] shot ${name} skipped: ${String(error).slice(0, 80)}`,
+		);
 	}
 }
 async function attach() {
@@ -187,7 +189,10 @@ const sql = async (text: string, params: unknown[] = []) => {
 		client.on("error", () => undefined);
 		try {
 			await client.connect();
-			return (await client.query(text, params)).rows as Record<string, unknown>[];
+			return (await client.query(text, params)).rows as Record<
+				string,
+				unknown
+			>[];
 		} catch (error) {
 			results.lastSqlError = String(error).slice(0, 300);
 			await delay(500);
@@ -250,8 +255,8 @@ const pageText = (c: Cdp) =>
 
 try {
 	// ---- 1. first run: sign in (cookie), pair, store ---------------------------------------------
-	let app = start();
-	let c = await attach();
+	const app = start();
+	const c = await attach();
 	await c.send("Network.setCookie", {
 		name: "better-auth.session_token",
 		value: stack.cookie,
@@ -330,13 +335,19 @@ try {
 	results.addButtonShown = Boolean(
 		await c.eval(`document.querySelector('.sidebar-section-add')`, false),
 	);
-	await c.eval(`document.querySelector('.sidebar-section-add')?.click()`, false);
+	await c.eval(
+		`document.querySelector('.sidebar-section-add')?.click()`,
+		false,
+	);
 	results.projectPickerShown = await waitFor(
 		c,
 		`document.querySelector('[aria-label="Project"]')`,
 		15_000,
 	);
-	await c.eval(`document.querySelector('[aria-label="Project"]')?.click()`, false);
+	await c.eval(
+		`document.querySelector('[aria-label="Project"]')?.click()`,
+		false,
+	);
 	results.openFolderShown = await waitFor(
 		c,
 		`document.querySelector('.open-folder')`,
@@ -390,8 +401,13 @@ try {
 			false,
 		);
 	}
-	if (await waitFor(c, `document.querySelector('#session-harness-select')`, 8000)) {
-		await c.eval(`document.querySelector('#session-harness-select')?.click()`, false);
+	if (
+		await waitFor(c, `document.querySelector('#session-harness-select')`, 8000)
+	) {
+		await c.eval(
+			`document.querySelector('#session-harness-select')?.click()`,
+			false,
+		);
 		await waitFor(
 			c,
 			`document.querySelector('[data-local-source] [data-model-option]')`,

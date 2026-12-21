@@ -6,8 +6,8 @@
 // The permission state is the HELPER's own: it says what to enable for
 // "ytimesy Computer Tools" in System Settings, whatever started this script.
 import path from "node:path";
-import { createMcpClient } from "../../packages/desktop/src/computer/mcp-client.ts";
 import { startLaunchdHelper } from "../../packages/desktop/src/computer/launchd.ts";
+import { createMcpClient } from "../../packages/desktop/src/computer/mcp-client.ts";
 
 const app =
 	process.argv[2] ??
@@ -21,14 +21,16 @@ try {
 	await client.initialize();
 	console.log("tools:", (await client.listTools()).join(", "));
 	const apps = await client.callTool("list_apps", { page_size: 2 });
-	console.log(
-		"apps:",
-		JSON.stringify(apps.structuredContent).slice(0, 200),
-	);
+	console.log("apps:", JSON.stringify(apps.structuredContent).slice(0, 200));
 	const permissions = await client.callTool("permissions", {});
 	console.log("permissions:", JSON.stringify(permissions.structuredContent));
 } catch (error) {
-	console.error("failed:", (error as Error).message, "| helper stderr:", started.stderr());
+	console.error(
+		"failed:",
+		(error as Error).message,
+		"| helper stderr:",
+		started.stderr(),
+	);
 	process.exitCode = 1;
 } finally {
 	client.close();

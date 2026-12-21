@@ -948,9 +948,9 @@ if (!flags.offline && creds) {
 			? "journaled controller (resume on restart), systemd Restart=always, watchdog timer Persistent every 5 min, R2 backup timer, fault proxy"
 			: `missing ${missing.join(", ") || "timer/restart settings"}`,
 	});
-	const ledger = (
-		readFileSync(join(run, "lib.ts"), "utf8").match(/modelTotalCapUsd:\s*(\d+)/) ?? []
-	)[1];
+	const ledger = (readFileSync(join(run, "lib.ts"), "utf8").match(
+		/modelTotalCapUsd:\s*(\d+)/,
+	) ?? [])[1];
 	add({
 		item: "5",
 		name: "AWS Budget ytimesy-tb4-monthly (50/80/100% to the owner's email) exists",

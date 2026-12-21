@@ -12,8 +12,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import {
-	COMPOSER,
 	attachTo,
+	COMPOSER,
 	clickText,
 	enter,
 	nowMs,

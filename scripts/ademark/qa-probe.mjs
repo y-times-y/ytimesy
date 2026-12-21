@@ -26,6 +26,16 @@ const r = await send("Runtime.evaluate", {
 	returnByValue: true,
 	awaitPromise: true,
 });
-if (!r.result) { console.log("CDP error", JSON.stringify(r).slice(0,300)); process.exit(1); }
-console.log(r.exceptionDetails ? "EXC " + JSON.stringify(r.exceptionDetails).slice(0,300) : "", typeof r.result.value === "string" ? r.result.value : JSON.stringify(r.result.value));
+if (!r.result) {
+	console.log("CDP error", JSON.stringify(r).slice(0, 300));
+	process.exit(1);
+}
+console.log(
+	r.exceptionDetails
+		? "EXC " + JSON.stringify(r.exceptionDetails).slice(0, 300)
+		: "",
+	typeof r.result.value === "string"
+		? r.result.value
+		: JSON.stringify(r.result.value),
+);
 ws.close();

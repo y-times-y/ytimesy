@@ -68,8 +68,7 @@ try {
 			const sql = readFileSync(`supabase/migrations/${file}`, "utf8");
 			const plan = migrationPlan(sql);
 			if (!plan.transactional) {
-				for (const statement of plan.statements)
-					await client.query(statement);
+				for (const statement of plan.statements) await client.query(statement);
 				await client.query(
 					"insert into supabase_migrations.schema_migrations (version, statements, name) values ($1, $2, $3)",
 					[file.slice(0, 14), plan.statements, file.slice(15, -4)],

@@ -17,8 +17,8 @@ import {
 	newChatKey,
 	openApp,
 	pageText,
-	paneState,
 	pairProfile,
+	paneState,
 	sendText,
 	shot,
 	waitFor,
@@ -88,7 +88,9 @@ try {
 				(l) =>
 					!known.has(l) &&
 					!/second message with the server gone/.test(l) &&
-					/offline|reach|connect|try again|could not|couldn't|failed|unavailable/i.test(l),
+					/offline|reach|connect|try again|could not|couldn't|failed|unavailable/i.test(
+						l,
+					),
 			);
 		if (line) {
 			outcome = `line: ${line.slice(0, 120)}`;

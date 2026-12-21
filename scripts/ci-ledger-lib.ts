@@ -269,3 +269,80 @@ export function renderMarkdown(l: Ledger): string {
 		"",
 	].join("\n");
 }
+
+export interface AdvisoryFailure {
+	journey: string;
+	platform: Platform;
+	set: string;
+	assertion: string;
+	/** The ledger line: failures of the journey in the main runs the ledger covers. */
+	ledger: string;
+}
+
+/**
+ * The advisory report of one run: each journey that failed in an advisory job
+ * set, with its ledger line. `advisoryJobs` are the run's jobs of the sets
+ * that do not block; `history` is the ledger of finished main runs.
+ */
+export function advisoryReport(advisoryJobs: LedgerJob[], history: Ledger) {
+	const failures: AdvisoryFailure[] = [];
+	const seen = new Set<string>();
+	for (const job of advisoryJobs) {
+		const platform = platformOf(job.name);
+		for (const r of job.results) {
+			if (r.status !== "fail") continue;
+			const key = `${platform}|${r.journey}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			const h = history.journeys.find(
+				(x) => x.platform === platform && x.name === r.journey,
+			);
+			failures.push({
+				journey: r.journey,
+				platform,
+				set: setOf(job.name),
+				assertion: r.assertion,
+				ledger: h
+					? `failed ${h.failures} of ${h.runsSeen} finished main runs (${h.passRate.toFixed(1)}% pass), last failure run ${h.lastFailureRun ?? "none"}`
+					: "no ledger history for this journey",
+			});
+		}
+	}
+	const shardFailed = advisoryJobs.filter(
+		(j) =>
+			j.conclusion === "failure" && !j.results.some((r) => r.status === "fail"),
+	);
+	const lines = failures.map(
+		(f) =>
+			`ADVISORY: not blocking: ${f.journey} (${f.platform}, ${f.set}) failed: ${f.assertion}\n  ledger: ${f.ledger}`,
+	);
+	for (const j of shardFailed)
+		lines.push(
+			`ADVISORY: not blocking: ${j.name} failed with no journey failure in its log (timeout or runner)`,
+		);
+	const text = lines.length
+		? lines.join("\n")
+		: "Advisory set: every advisory journey that ran passed.";
+	const markdown = [
+		"### E2E advisory (never blocks)",
+		"",
+		...(lines.length
+			? [
+					"| journey | platform | assertion | ledger |",
+					"|---|---|---|---|",
+					...failures.map(
+						(f) =>
+							`| ${md(f.journey)} | ${f.platform} | ${md(f.assertion)} | ${md(f.ledger)} |`,
+					),
+					...shardFailed.map(
+						(j) =>
+							`| ${md(j.name)} | ${platformOf(j.name)} | shard failed, no journey failure in its log | - |`,
+					),
+					"",
+					"ADVISORY: not blocking. A failure here is never retried to turn green; it stays in this summary and in `pnpm ci:ledger`.",
+				]
+			: ["Every advisory journey that ran passed."]),
+		"",
+	].join("\n");
+	return { failures, shardFailed, text, markdown };
+}

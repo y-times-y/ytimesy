@@ -4,7 +4,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { attach, shot, stack, text } from "./qa-c-lib";
 
 const args = process.argv.slice(2);
-const name = args.find((a) => !a.startsWith("--") && args.indexOf(a) === 0) ?? "peek";
+const name =
+	args.find((a) => !a.startsWith("--") && args.indexOf(a) === 0) ?? "peek";
 const navAt = args.indexOf("--nav");
 const nAt = args.indexOf("--n");
 const c = await attach();

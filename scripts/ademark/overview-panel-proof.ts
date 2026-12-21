@@ -191,11 +191,19 @@ async function sendText(c: Cdp, message: string) {
 	}
 }
 async function strip(name: string) {
-	const rect = await C!.eval<{ x: number; y: number; width: number; height: number }>(
+	const rect = await C!.eval<{
+		x: number;
+		y: number;
+		width: number;
+		height: number;
+	}>(
 		`(() => { const r = document.querySelector('.inspector-toolbar').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 		false,
 	);
-	const { data } = await C!.send<{ data: string }>("Page.captureScreenshot", { format: "png", clip: { ...rect, scale: 3 } });
+	const { data } = await C!.send<{ data: string }>("Page.captureScreenshot", {
+		format: "png",
+		clip: { ...rect, scale: 3 },
+	});
 	writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
 }
 let C: Cdp | undefined;
@@ -363,11 +371,19 @@ try {
 		);
 		const wide = `document.querySelector('.workspace-inspector').getBoundingClientRect().width > 300`;
 		if (!(await waitFor(c, wide, 3000)))
-			await c.eval(`document.querySelector('.workspace-inspector-toggle').click()`, false);
+			await c.eval(
+				`document.querySelector('.workspace-inspector-toggle').click()`,
+				false,
+			);
 		results.panelOpened = await waitFor(c, wide, 20_000);
 		await delay(2000);
 		await shot(c, "4-overview");
-		const rect = await c.eval<{ x: number; y: number; width: number; height: number }>(
+		const rect = await c.eval<{
+			x: number;
+			y: number;
+			width: number;
+			height: number;
+		}>(
 			`(() => { const r = document.querySelector('.workspace-inspector').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 			false,
 		);
@@ -390,7 +406,13 @@ try {
 			false,
 		);
 		for (const type of ["mousePressed", "mouseReleased"])
-			await c.send("Input.dispatchMouseEvent", { type, x: plus.x, y: plus.y, button: "left", clickCount: 1 });
+			await c.send("Input.dispatchMouseEvent", {
+				type,
+				x: plus.x,
+				y: plus.y,
+				button: "left",
+				clickCount: 1,
+			});
 		await delay(500);
 		// Pick the Terminal-free first item with the mouse, as a user does.
 		const item = await c.eval<{ x: number; y: number }>(
@@ -398,7 +420,13 @@ try {
 			false,
 		);
 		for (const type of ["mousePressed", "mouseReleased"])
-			await c.send("Input.dispatchMouseEvent", { type, x: item.x, y: item.y, button: "left", clickCount: 1 });
+			await c.send("Input.dispatchMouseEvent", {
+				type,
+				x: item.x,
+				y: item.y,
+				button: "left",
+				clickCount: 1,
+			});
 		await delay(800);
 		await strip("7-after-mouse-click");
 		results.afterClickOutline = await c.eval(
@@ -406,11 +434,23 @@ try {
 			false,
 		);
 		// Keyboard focus (Tab onto it) must show a full ring.
-		await c.eval(`document.activeElement && document.activeElement.blur()`, false);
-		await c.eval(`document.querySelector('.inspector-tabs button').focus()`, false);
+		await c.eval(
+			`document.activeElement && document.activeElement.blur()`,
+			false,
+		);
+		await c.eval(
+			`document.querySelector('.inspector-tabs button').focus()`,
+			false,
+		);
 		for (let i = 0; i < 6; i++) {
 			await press(c, { key: "Tab", code: "Tab", vk: 9 });
-			if (await c.eval<boolean>(`document.activeElement === document.querySelector('.inspector-new-tab')`, false)) break;
+			if (
+				await c.eval<boolean>(
+					`document.activeElement === document.querySelector('.inspector-new-tab')`,
+					false,
+				)
+			)
+				break;
 		}
 		await delay(300);
 		await strip("8-plus-keyboard-focus");

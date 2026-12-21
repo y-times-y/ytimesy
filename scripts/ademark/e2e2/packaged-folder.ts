@@ -8,12 +8,7 @@
 //     scripts/ademark/e2e2/packaged-folder.ts --out <stack out> [--port 49400]
 // Needs a stack with the local-first flag OFF (the packaged app ignores the dev auto-confirm hooks).
 import { execFileSync, spawnSync } from "node:child_process";
-import {
-	mkdirSync,
-	readFileSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -21,8 +16,8 @@ import { parseArgs } from "node:util";
 import { Cdp, launch, pageTarget } from "../lib";
 import {
 	attachPort,
-	chooseLocal,
 	COMPOSER,
+	chooseLocal,
 	newChat,
 	sendText,
 	waitFor,
@@ -74,7 +69,8 @@ try {
 		],
 		{ encoding: "utf8", env: process.env, timeout: 240_000 },
 	);
-	results.setup = setup.stdout.trim().split("\n").slice(-1)[0] ?? setup.stderr.slice(-300);
+	results.setup =
+		setup.stdout.trim().split("\n").slice(-1)[0] ?? setup.stderr.slice(-300);
 
 	// The run: the packaged app, real HOME (the folder is under the real ~/Documents).
 	let app: { kill(): void };
@@ -157,7 +153,10 @@ try {
 		await delay(2000);
 	}
 	results.timeline = seen.filter(
-		(s, i) => i === 0 || s.state !== seen[i - 1]?.state || s.alert !== seen[i - 1]?.alert,
+		(s, i) =>
+			i === 0 ||
+			s.state !== seen[i - 1]?.state ||
+			s.alert !== seen[i - 1]?.alert,
 	);
 	results.answered = await c
 		.eval<boolean>(`document.body.innerText.includes('Hello there, friend.')`)
@@ -180,7 +179,9 @@ try {
 	);
 	results.tccLog = tcc.stdout
 		.split("\n")
-		.filter((l) => /Documents|kTCCServiceSystemPolicyDocumentsFolder|ytimesy/.test(l))
+		.filter((l) =>
+			/Documents|kTCCServiceSystemPolicyDocumentsFolder|ytimesy/.test(l),
+		)
 		.slice(0, 12);
 	c.close();
 	app.kill();
@@ -193,5 +194,8 @@ try {
 	}).includes(`e2e2-throwaway-${stamp}`);
 }
 console.log(JSON.stringify(results, null, 2));
-writeFileSync(join(out, "packaged-folder-results.json"), JSON.stringify(results, null, 2));
+writeFileSync(
+	join(out, "packaged-folder-results.json"),
+	JSON.stringify(results, null, 2),
+);
 process.exit(0);

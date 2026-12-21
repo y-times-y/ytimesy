@@ -12,8 +12,8 @@
 import {
 	copyFileSync,
 	mkdirSync,
-	readFileSync,
 	readdirSync,
+	readFileSync,
 	rmSync,
 	statSync,
 	writeFileSync,
@@ -108,11 +108,17 @@ try {
 	await c.eval(`window.ytimesyDesktop.local.agentSessions.importStart()`);
 	let imported = 0;
 	for (;;) {
-		const st = await c.eval<{ phase: string; imported: number; loading: number }>(
-			`window.ytimesyDesktop.local.agentSessions.importStatus()`,
-		);
+		const st = await c.eval<{
+			phase: string;
+			imported: number;
+			loading: number;
+		}>(`window.ytimesyDesktop.local.agentSessions.importStatus()`);
 		imported = st.imported;
-		if (st.phase !== "running" && st.imported >= copies.length && st.loading === 0)
+		if (
+			st.phase !== "running" &&
+			st.imported >= copies.length &&
+			st.loading === 0
+		)
 			break;
 		if (Date.now() - t0 > 240_000) throw new Error("import too slow");
 		await delay(800);
@@ -125,18 +131,29 @@ try {
 	results.listed = list;
 	const rows: Record<string, unknown>[] = [];
 	for (const chat of list.slice(0, 3)) {
-		const row: Record<string, unknown> = { id: chat.id.slice(0, 8), title: chat.title };
+		const row: Record<string, unknown> = {
+			id: chat.id.slice(0, 8),
+			title: chat.title,
+		};
 		const tOpen = Date.now();
 		// Opened the way a person does: the sidebar row (not a typed address).
 		await c.eval(
 			`(() => { const li = document.querySelector('li.sidebar-chat-row[data-chat-id="${chat.id}"]'); li?.scrollIntoView(); li?.querySelector('button.sidebar-chat')?.click(); })()`,
 			false,
 		);
-		row.titleShown = await waitFor(c, `document.querySelector('.session-title-copy')`, 60_000);
+		row.titleShown = await waitFor(
+			c,
+			`document.querySelector('.session-title-copy')`,
+			60_000,
+		);
 		row.openMs = Date.now() - tOpen;
 		await delay(2500);
 		row.pane = await paneState(c);
-		row.history = await c.eval<{ users: number; assistants: number; scrollHeight: number }>(
+		row.history = await c.eval<{
+			users: number;
+			assistants: number;
+			scrollHeight: number;
+		}>(
 			`(() => { const s = [...document.querySelectorAll('.welcome-panel *')].filter(e => { const o = getComputedStyle(e).overflowY; return (o === 'auto' || o === 'scroll') && e.scrollHeight > e.clientHeight + 50; }).sort((a, b) => b.scrollHeight - a.scrollHeight)[0]; return { users: document.querySelectorAll('[data-role=user]').length, assistants: document.querySelectorAll('[data-role=assistant]').length, scrollHeight: s ? s.scrollHeight : 0 }; })()`,
 			false,
 		);
@@ -170,7 +187,8 @@ try {
 		await delay(3500);
 		row.reload = {
 			address: addressBefore,
-			sameAddress: (await c.eval<string>("location.pathname", false)) === addressBefore,
+			sameAddress:
+				(await c.eval<string>("location.pathname", false)) === addressBefore,
 			pane: await paneState(c),
 			newChatComposer: await c.eval<boolean>(
 				`Boolean(document.querySelector('textarea[placeholder^="What would you like"]'))`,
@@ -199,7 +217,9 @@ try {
 		// the hang check: a spinner line that is still there 60 s after the send
 		await delay(1500);
 		const text = await pageText(c);
-		row.hangLines = ["Starting…", "Working on it…"].filter((s) => text.includes(s));
+		row.hangLines = ["Starting…", "Working on it…"].filter((s) =>
+			text.includes(s),
+		);
 		row.assistantsNow = (await assistantTexts(c)).length;
 		row.paneAfter = await paneState(c);
 		await shot(c, env.shots, `5-continued-${chat.id.slice(0, 6)}`);
