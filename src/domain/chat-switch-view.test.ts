@@ -3,6 +3,7 @@ import {
 	HELD_VIEW_FRESH_MS,
 	heldViewConfirmation,
 	liveChatTurnStatus,
+	openedTurnStatus,
 	overlayLiveStatus,
 } from "./chat-switch-view";
 import type { SessionTurnStatus } from "./session-item";
@@ -36,14 +37,39 @@ describe("liveChatTurnStatus", () => {
 		expect(liveChatTurnStatus({ listed: "idle", store: "completed" })).toBe(
 			undefined,
 		);
-		// The hub, when it speaks, still decides.
+		// The hub, when it speaks and the store does not run the chat, still decides.
 		expect(
 			liveChatTurnStatus({
-				hub: "completed",
+				hub: "running",
 				listed: "idle",
-				store: "running",
+				store: "completed",
 			}),
-		).toBe("completed");
+		).toBe("running");
+	});
+	// Found by the working-state simulation (tests/sim): the hub still held the
+	// last turn's "completed" while the server had not yet heard of the new
+	// turn this computer started, and that hid the running turn on a switch.
+	it("a running turn in the store is not hidden by an older hub status", () => {
+		for (const hub of ["completed", "failed", "idle"] as const)
+			expect(
+				liveChatTurnStatus({ hub, listed: "idle", store: "running" }),
+			).toBe("running");
+	});
+});
+
+describe("openedTurnStatus: what an opened chat shows before its read lands", () => {
+	it("is the store's running over a held idle view and a stale hub", () => {
+		expect(
+			openedTurnStatus(
+				{ hub: "completed", listed: "idle", store: "running" },
+				{ turnStatus: "completed" },
+			),
+		).toBe("running");
+	});
+	it("keeps the held view's status when nothing live disagrees, idle for a chat with no view", () => {
+		expect(openedTurnStatus({}, { turnStatus: "failed" })).toBe("failed");
+		expect(openedTurnStatus({})).toBe("idle");
+		expect(openedTurnStatus({ listed: "completed" })).toBe("completed");
 	});
 });
 

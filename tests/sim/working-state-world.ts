@@ -10,8 +10,8 @@ import {
 } from "../../packages/desktop/src/local/store-chats/chat-reads.ts";
 import { ChatStore } from "../../packages/desktop/src/local/store-chats/store.ts";
 import {
-	liveChatTurnStatus,
-	overlayLiveStatus,
+	HELD_VIEW_FRESH_MS,
+	openedTurnStatus,
 } from "../../src/domain/chat-switch-view";
 import {
 	type LocalChatListEntry,
@@ -141,8 +141,14 @@ export class World {
 		id: null,
 		turnStatus: "idle",
 	};
-	private held = new Map<string, { turnStatus: SessionTurnStatus }>();
+	/** When the shown view was last read (the open chat's read, a send's answer). */
+	private readAt = 0;
+	private held = new Map<
+		string,
+		{ turnStatus: SessionTurnStatus; heldAt: number }
+	>();
 	private lastPoll = 0;
+	private justSwitched = false;
 	private kinds = new Map<
 		string,
 		{ kind: Kind; token: string; at: number }[]
@@ -460,6 +466,7 @@ export class World {
 						turnStatus: (result.view as { turnStatus: SessionTurnStatus })
 							.turnStatus,
 					};
+				if ("view" in result) this.readAt = Date.now();
 				if (
 					"declined" in result &&
 					result.declined.startsWith("not-held-whole") &&
@@ -653,28 +660,39 @@ export class World {
 	/** workspace-home.tsx showChatView: the status shown when a chat is opened. */
 	switchTo(chatId: string) {
 		if (this.open && this.open !== chatId)
-			this.held.set(this.open, { turnStatus: this.session.turnStatus });
+			this.held.set(this.open, {
+				turnStatus: this.session.turnStatus,
+				heldAt: this.readAt,
+			});
 		this.open = chatId;
-		const live = liveChatTurnStatus({
-			hub: this.hub.turnStatus(chatId),
-			listed:
-				this.listedRows().find((r) => r.id === chatId)?.turnStatus ?? "idle",
-			store: this.storeChatTurnStatus(chatId),
-		});
-		const cached = this.held.get(chatId);
 		this.session = {
 			id: chatId,
-			turnStatus: cached
-				? overlayLiveStatus(cached as { turnStatus: SessionTurnStatus }, live)
-						.turnStatus
-				: (live ?? "idle"),
+			turnStatus: openedTurnStatus(
+				{
+					hub: this.hub.turnStatus(chatId),
+					listed:
+						this.listedRows().find((r) => r.id === chatId)?.turnStatus ??
+						"idle",
+					store: this.storeChatTurnStatus(chatId),
+					// The age of the held view, for a fix that weighs it (read by main's function too: ignored there).
+					heldFresh:
+						Date.now() - (this.held.get(chatId)?.heldAt ?? 0) <=
+						HELD_VIEW_FRESH_MS,
+				} as never,
+				this.held.get(chatId),
+			),
 		};
+		this.readAt = this.held.get(chatId)?.heldAt ?? 0;
+		this.justSwitched = true;
 		this.lastPoll = Date.now();
 	}
 	private poll() {
 		if (!this.open || !this.alive) return;
 		const info = this.store.chatInfo(this.open);
-		if (info) this.session = { id: this.open, turnStatus: turnStatusOf(info) };
+		if (info) {
+			this.session = { id: this.open, turnStatus: turnStatusOf(info) };
+			this.readAt = Date.now();
+		}
 		this.lastPoll = Date.now();
 	}
 	private rowKind(chatId: string): Kind {
@@ -710,6 +728,7 @@ export class World {
 		this.entries = await this.source.entries();
 		if (full || Date.now() - this.lastPoll >= POLL_MS) this.poll();
 		this.check(full);
+		this.justSwitched = false;
 	}
 
 	private check(full: boolean) {
@@ -740,6 +759,42 @@ export class World {
 						`(a) chat ${CHAT_IDS.indexOf(id as never)}: store turn running for ${Math.round((now - seen.runningSince) / 1000)}s, open view/Stop/header show done`,
 					);
 			}
+			// (a2) the page already knows the turn runs (its list says so): nothing it was told
+			// earlier (a hub "completed", the server list's idle) may show done, with no grace;
+			// the open chat is checked the moment it is opened (its own read lands after).
+			const pageKnows = this.entries.some(
+				(e) => e.id === id && e.complete && e.state === "running",
+			);
+			if (running && pageKnows && !connection) {
+				if (row === "done" && this.open !== id)
+					this.violations.push(
+						`(a) chat ${CHAT_IDS.indexOf(id as never)}: the page's list says running, sidebar row shows done`,
+					);
+				if (this.justSwitched && this.open === id && open === "done")
+					this.violations.push(
+						`(a) chat ${CHAT_IDS.indexOf(id as never)}: the page's list says running, the chat just opened shows done (hub says ${this.hub.turnStatus(id)})`,
+					);
+			}
+			// (i) a chat that ended while the person was elsewhere is not shown as working when
+			// they open it, when the page's list says it ended and the held view is older than a fresh read.
+			if (
+				this.justSwitched &&
+				this.open === id &&
+				!connection &&
+				this.held.get(id)?.turnStatus === "running" &&
+				now - (this.held.get(id)?.heldAt ?? 0) > HELD_VIEW_FRESH_MS &&
+				this.entries.some(
+					(e) =>
+						e.id === id &&
+						e.complete &&
+						(e.state === "idle" || e.state === "failed"),
+				) &&
+				this.hub.turnStatus(id) !== "running" &&
+				open === "working"
+			)
+				this.violations.push(
+					`(i) chat ${CHAT_IDS.indexOf(id as never)}: ended while away, the page's list says ended, the chat opened shows working from an old held view`,
+				);
 			// (d) once everything is quiet, what is shown equals the store.
 			const quiet =
 				this.alive &&

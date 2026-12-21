@@ -50,7 +50,7 @@ import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
 	heldViewConfirmation,
 	liveChatTurnStatus,
-	overlayLiveStatus,
+	openedTurnStatus,
 } from "#/domain/chat-switch-view";
 import {
 	type AgentTaskActivity,
@@ -4422,24 +4422,26 @@ export function WorkspaceHome({
 			if (cached.items.length === 0) setLoadingChatId(id);
 			// The held transcript may be minutes old; whether the chat is running
 			// comes from what the page knows now (the hub, then the sidebar).
+			const openedStatus = openedTurnStatus(
+				{
+					hub: userHubStore.turnStatus(id),
+					listed: listedChatTurnStatus(listed, id),
+					store: storeChatTurnStatus(id),
+				},
+				cached,
+			);
 			setSession(
-				overlayLiveStatus(
-					cached,
-					liveChatTurnStatus({
-						hub: userHubStore.turnStatus(id),
-						listed: listedChatTurnStatus(listed, id),
-						store: storeChatTurnStatus(id),
-					}),
-				),
+				openedStatus === cached.turnStatus
+					? cached
+					: { ...cached, turnStatus: openedStatus },
 			);
 			return;
 		}
-		const listedTurn =
-			liveChatTurnStatus({
-				hub: userHubStore.turnStatus(id),
-				listed: listedChatTurnStatus(listed, id),
-				store: storeChatTurnStatus(id),
-			}) ?? "idle";
+		const listedTurn = openedTurnStatus({
+			hub: userHubStore.turnStatus(id),
+			listed: listedChatTurnStatus(listed, id),
+			store: storeChatTurnStatus(id),
+		});
 		const listedModelId = listedChatModelId(listed, id);
 		setLoadingChatId(id);
 		setSession((current) => ({

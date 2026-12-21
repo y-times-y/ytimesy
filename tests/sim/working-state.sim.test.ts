@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import { World } from "./working-state-world";
+import { CHAT_IDS, World } from "./working-state-world";
 
 /**
  * Deterministic simulation of a chat's working state (docs/simulation-testing.md).
@@ -20,7 +20,7 @@ function event(
 	render: "none" | "page" | "full" = "page",
 ): Cmd {
 	return {
-		check: () => true,
+		check: async () => true,
 		toString: () => name,
 		async run(_model, w) {
 			await act(w);
@@ -75,6 +75,15 @@ const commands = [
 				][i] as string,
 			),
 		),
+	),
+	// The chat ends while the person is in the other one; they come back after a while.
+	chat.map((i) =>
+		event(`endWhileAway(chat ${i})`, async (w) => {
+			w.switchTo(CHAT_IDS[(i + 1) % 2] as string);
+			await w.finish(i);
+			await vi.advanceTimersByTimeAsync(6_000);
+			w.switchTo(CHAT_IDS[i] as string);
+		}),
 	),
 	fc.constant(event("pageRefresh", () => undefined, "full")),
 	fc.constantFrom(...MS).map((ms) =>
