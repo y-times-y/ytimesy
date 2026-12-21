@@ -47,6 +47,39 @@ describe("liveChatTurnStatus", () => {
 	});
 });
 
+// The opposite of that report (seen on a slow CI machine): a chat that had
+// ended while the person was elsewhere showed as working when opened again,
+// because the held view was read while it ran and the store's "not running"
+// was ignored altogether.
+describe("liveChatTurnStatus: a chat the store lists as ended", () => {
+	it("is idle when the held view is older than a few seconds (the store's ended is no longer behind)", () => {
+		expect(
+			liveChatTurnStatus({
+				listed: "idle",
+				store: "completed",
+				heldFresh: false,
+			}),
+		).toBe("idle");
+		expect(liveChatTurnStatus({ store: "failed", heldFresh: false })).toBe(
+			"idle",
+		);
+	});
+	it("leaves a view read a moment ago as it is (a turn that just started is not in the store yet)", () => {
+		expect(
+			liveChatTurnStatus({
+				listed: "idle",
+				store: "completed",
+				heldFresh: true,
+			}),
+		).toBeUndefined();
+	});
+	it("still takes the store's running first", () => {
+		expect(liveChatTurnStatus({ store: "running", heldFresh: false })).toBe(
+			"running",
+		);
+	});
+});
+
 describe("overlayLiveStatus: the status line never comes from the old snapshot", () => {
 	it("a cached running chat that has finished shows finished at first paint", () => {
 		const shown = overlayLiveStatus(view("running"), "completed");
