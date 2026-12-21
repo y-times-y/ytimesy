@@ -114,6 +114,7 @@ import {
 	whereItRunsView,
 	withLiveFolders,
 } from "#/domain/local-capabilities";
+import { localConnection } from "#/domain/local-connection";
 import { localOnlyActive } from "#/domain/local-first-active";
 import { newChatFolderProject } from "#/domain/local-projects";
 import {
@@ -2417,6 +2418,8 @@ export function SessionLauncher({
 			className="session-launcher"
 			aria-labelledby="session-title"
 			data-layout={followUpLayout ? "chat" : "empty"}
+			// The chat this view holds (absent until the page has taken it): what a driven run waits for.
+			data-open-chat={session.agentSessionId ?? undefined}
 		>
 			<h1 id="session-title" className="sr-only">
 				Session
@@ -2503,6 +2506,7 @@ export function SessionLauncher({
 					memoryActions={memoryActions}
 					items={timelineItems}
 					turnStatus={turnStatus}
+					connection={localConnection(localChats, modelPlaces.chatIsLocal)}
 					turnPhase={session.turnPhase}
 					fill={followUpLayout}
 					onOpenFile={onOpenFile}

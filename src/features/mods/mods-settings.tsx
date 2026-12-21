@@ -1,7 +1,12 @@
-import { History, Undo2 } from "lucide-react";
+import { Ellipsis, Undo2 } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
+import {
+	Popover,
+	PopoverContent,
+	PopoverTrigger,
+} from "#/components/ui/popover";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { ModsHistoryEntry } from "#/domain/mods-bridge";
 import { SettingsSwitch } from "../workspace/settings-switch";
@@ -13,10 +18,10 @@ import {
 	useCustomizations,
 	webSafeMode,
 } from "./customizations-store";
+import { useAllMods } from "./mod-host";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 import { PartsSettings } from "./parts-settings";
-import { PluginsSettings } from "./plugins-settings";
-import { ThemeContrastPreview } from "./theme-contrast-preview";
+import { AllowPluginsRow, PluginRows } from "./plugins-settings";
 
 /** The app's safe-mode keyboard shortcut (packages/desktop/src/mods/safe-mode.ts). */
 const SAFE_MODE_SHORTCUT_LABEL =
@@ -92,15 +97,23 @@ function VersionList(props: {
 	);
 }
 
-/** One customization's row: its name, its own actions, and on the desktop its versions. */
+/** One customization's row: its name and kind, a switch, and Versions, Reset and Remove behind one menu. */
 export function CustomizationRow(props: {
 	readonly path: string;
 	readonly title: string;
-	readonly meta: string;
+	readonly meta: ReactNode;
 	readonly actions?: ReactNode;
+	readonly onReset?: () => void;
+	readonly onRemove?: () => void;
 }) {
 	const [open, setOpen] = useState(false);
+	const [menu, setMenu] = useState(false);
 	const desktop = Boolean(desktopBridge()?.mods);
+	const hasMenu = desktop || props.onRemove;
+	const pick = (act: () => void) => () => {
+		setMenu(false);
+		act();
+	};
 	return (
 		<div className="settings-row-stack" data-mods-item={props.path}>
 			<div className="settings-row">
@@ -110,24 +123,68 @@ export function CustomizationRow(props: {
 				</div>
 				<div className="settings-row-actions">
 					{props.actions}
-					{desktop ? (
-						<Button
-							type="button"
-							size="sm"
-							variant="ghost"
-							aria-label={`Versions of ${props.title}`}
-							title="Versions"
-							aria-expanded={open}
-							onClick={() => setOpen(!open)}
-						>
-							<History size={16} strokeWidth={1.5} />
-						</Button>
+					{hasMenu ? (
+						<Popover open={menu} onOpenChange={setMenu}>
+							<PopoverTrigger asChild>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									aria-label={`More for ${props.title}`}
+									title="More"
+								>
+									<Ellipsis size={16} strokeWidth={1.5} />
+								</Button>
+							</PopoverTrigger>
+							<PopoverContent align="end" className="mods-menu w-40 gap-0 p-1">
+								{desktop ? (
+									<button
+										type="button"
+										className="mods-menu-item"
+										onClick={pick(() => setOpen(!open))}
+									>
+										Versions
+									</button>
+								) : null}
+								{props.onReset ? (
+									<button
+										type="button"
+										className="mods-menu-item"
+										data-mods-reset={props.path}
+										onClick={pick(props.onReset)}
+									>
+										Reset
+									</button>
+								) : null}
+								{props.onRemove ? (
+									<button
+										type="button"
+										className="mods-menu-item"
+										data-mods-remove={props.path}
+										onClick={pick(props.onRemove)}
+									>
+										Remove
+									</button>
+								) : null}
+							</PopoverContent>
+						</Popover>
 					) : null}
 				</div>
 			</div>
 			{open ? (
 				<VersionList path={props.path} onRestored={() => setOpen(false)} />
 			) : null}
+		</div>
+	);
+}
+
+function AllowPluginsGroup() {
+	const current = useCustomizations();
+	if (current.source !== "desktop" || !desktopBridge()?.mods?.setAllowPlugins)
+		return null;
+	return (
+		<div className="settings-group" data-mods="plugins">
+			<AllowPluginsRow />
 		</div>
 	);
 }
@@ -155,6 +212,7 @@ export function ModsSettings() {
 			applyCustomizations(next);
 		}
 	};
+	const hasAny = useAllMods().length > 0;
 	const undo = async () => {
 		const result = await mods?.undo().catch(() => null);
 		if (!result) toast.error("Could not undo.");
@@ -175,6 +233,7 @@ export function ModsSettings() {
 						type="button"
 						size="sm"
 						variant="ghost"
+						className="mods-undo"
 						data-mods="undo"
 						onClick={() => void undo()}
 					>
@@ -216,24 +275,23 @@ export function ModsSettings() {
 					</div>
 				</div>
 			</div>
-			<div className="settings-group" data-mods="styles">
-				{styles.length === 0 ? (
-					<p className="settings-row-meta mods-empty">No styles yet.</p>
-				) : (
-					styles.map((style) => (
-						<CustomizationRow
-							key={style.path}
-							path={style.path}
-							title={style.path.replace(/^styles\//, "")}
-							meta="Style"
-						/>
-					))
-				)}
+			<div className="settings-group" data-mods="mods">
+				{styles.map((style) => (
+					<CustomizationRow
+						key={style.path}
+						path={style.path}
+						title={style.path.replace(/^styles\//, "")}
+						meta="Style"
+					/>
+				))}
+				<ModsList />
+				<PluginRows />
+				{styles.length === 0 && !hasAny ? (
+					<p className="settings-row-meta mods-empty">Nothing yet.</p>
+				) : null}
 			</div>
-			<ModsList />
-			<ThemeContrastPreview />
+			<AllowPluginsGroup />
 			<PartsSettings />
-			<PluginsSettings />
 			<InstallFromGit />
 			<ExampleGallery />
 		</section>

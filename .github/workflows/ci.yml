@@ -3,8 +3,11 @@ name: CI
 # touches, types, the test suite, and the CLI packed and run as npm would ship
 # it. No secrets. Its `check` job is what every release waits for
 # (scripts/release-preflight.ts, docs/releases.md): keep the job's name.
-# The suite runs in 10 parallel shards (`tests`); `check` joins their reports
-# and applies the ratchet, so a red shard still reaches one verdict.
+# The suite runs in 6 parallel shards (`tests`) next to a `static` job (lint,
+# types, the packed CLI); `check` joins their results and applies the ratchet,
+# so a red shard still reaches one verdict. Hosted runners are capped at 20 at
+# a time for the whole organisation, so a job costs queue time for every other
+# run: fewer, fuller jobs finish sooner than many small ones.
 on:
   pull_request:
   push:
@@ -24,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -34,9 +37,9 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # The benchmark harness's two slow files run in their own job (below).
-      - name: Tests (shard ${{ matrix.shard }} of 10)
+      - name: Tests (shard ${{ matrix.shard }} of 6)
         run: |
-          pnpm exec vitest run --shard=${{ matrix.shard }}/10 --exclude tests/harbor-v2-trial.test.ts --exclude tests/evaluation-coordination.test.ts --reporter=json --outputFile=vitest-${{ matrix.shard }}.json || true
+          pnpm exec vitest run --shard=${{ matrix.shard }}/6 --exclude tests/harbor-v2-trial.test.ts --exclude tests/evaluation-coordination.test.ts --reporter=json --outputFile=vitest-${{ matrix.shard }}.json || true
           test -s vitest-${{ matrix.shard }}.json
       - uses: actions/upload-artifact@v4
         with:
@@ -50,10 +53,6 @@ jobs:
   benchmark-harness:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        file: [tests/harbor-v2-trial.test.ts, tests/evaluation-coordination.test.ts]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,28 +77,13 @@ jobs:
       - if: steps.touched.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
       - if: steps.touched.outputs.run == 'true'
-        run: pnpm exec vitest run ${{ matrix.file }}
-  # main has type errors today, so this reports and does not block. Make it
-  # blocking (drop continue-on-error) once `pnpm typecheck` passes on main.
-  types:
+        run: pnpm exec vitest run tests/harbor-v2-trial.test.ts tests/evaluation-coordination.test.ts
+  # Lint, types and the packed CLI in one job (one runner slot, one install).
+  # main has type errors today, so the types step reports and does not block.
+  # Make it blocking (drop continue-on-error) once `pnpm typecheck` passes on main.
+  static:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # Report only: the errors show in the log and as annotations, the job stays green.
-      - name: Types (report only)
-        continue-on-error: true
-        run: pnpm typecheck
-  check:
-    needs: tests
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -114,6 +98,32 @@ jobs:
       # files it touches. Drop --changed once `pnpm lint` passes on main.
       - name: Lint the changed files
         run: pnpm exec biome check --changed --since=origin/main --no-errors-on-unmatched
+      # What `npx ytimesy` would install, built from this commit.
+      - name: The packed CLI installs and runs
+        run: bash scripts/cli-pack-smoke.sh
+      # Report only: the errors show in the log and as annotations, the job stays green.
+      - name: Types (report only)
+        continue-on-error: true
+        run: pnpm typecheck
+  check:
+    needs: [tests, static]
+    # Runs when `static` failed too, so the verdict names it (a skipped required
+    # check would read as passing).
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Lint and the packed CLI passed
+        run: test "${{ needs.static.result }}" = success
+      - name: Every test shard ran
+        run: test "${{ needs.tests.result }}" = success
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@v4
         with:
           pattern: vitest-*
@@ -122,11 +132,8 @@ jobs:
       # fails on any other failing file; fix a listed file, then delete its line.
       - name: Tests
         run: |
-          node --import tsx scripts/merge-vitest-reports.ts vitest.json $(for n in 1 2 3 4 5 6 7 8 9 10; do echo vitest-$n.json; done)
+          node --import tsx scripts/merge-vitest-reports.ts vitest.json vitest-*.json
           if ! node --import tsx scripts/test-ratchet.ts vitest.json tests/known-failing.txt new-failures.txt; then
             echo "Running the new failures once more to tell a flaky file from a broken one"
             pnpm exec vitest run $(cat new-failures.txt)
           fi
-      # What `npx ytimesy` would install, built from this commit.
-      - name: The packed CLI installs and runs
-        run: bash scripts/cli-pack-smoke.sh

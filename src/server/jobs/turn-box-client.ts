@@ -1200,6 +1200,15 @@ export class TurnBoxTurnSession {
 		});
 	}
 
+	/**
+	 * Work that is alive outside the turn's items (the model's own process): the
+	 * local turn guard (local-turn-guard.ts) does not call a turn silent while it
+	 * is held. Here a no-op; the guard's view of the session replaces it.
+	 */
+	holdWork(): () => void {
+		return () => undefined;
+	}
+
 	/** Whether this turn was stopped (the person's Stop, or the computer's own cancel). */
 	wasStopped() {
 		return this.cancelled;

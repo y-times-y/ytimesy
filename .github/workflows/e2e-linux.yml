@@ -8,7 +8,10 @@
 # Called by e2e.yml on pull requests: these journeys are the pull request gate.
 # With `files` it runs only those journey files: a pull request's core and
 # changed journeys (e2e.yml), or a run by hand while fixing one journey:
-#   gh workflow run e2e-linux.yml --ref <branch> -f files="packages/desktop/e2e/journeys/x.e2e.ts"
+#   gh workflow run e2e-linux.yml --ref <branch> -f files="working-thread mods-parts"
+# (bare journey names or file paths; one runner, no plan job, no unit tests;
+# a fast re-check of a fix, merging still needs the normal full run).
+# `pnpm ci:failures <run-id|pr-number>` lists what failed.
 name: E2E Linux
 
 on:
@@ -38,7 +41,7 @@ permissions:
 
 concurrency:
   group: e2e-linux-${{ github.ref }}${{ inputs.files && '-files' || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   journeys:
@@ -98,7 +101,16 @@ jobs:
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
           FILES: ${{ inputs.files }}
         run: |
-          # FILES is a space-separated list, empty for all of them.
+          # FILES is a space-separated list of journey files or bare journey
+          # names (working-thread), empty for all of them.
+          resolved=""
+          for f in $FILES; do
+            case "$f" in
+              */*) resolved="$resolved $f" ;;
+              *) resolved="$resolved packages/desktop/e2e/journeys/${f%.e2e.ts}.e2e.ts" ;;
+            esac
+          done
+          FILES="${resolved# }"
           # shellcheck disable=SC2086
           xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
             pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}

@@ -891,6 +891,41 @@ export class Desktop {
 		return null;
 	}
 
+	/**
+	 * Records, in the page, every change of the group a chat's row is listed
+	 * under (read every 40 ms), so a flash of another group between two reads
+	 * of the journey is still seen. `groups()` is the list so far: [time ms, group or null].
+	 */
+	async watchGroup(chatId: string) {
+		const id = JSON.stringify(chatId);
+		await this.c.eval(
+			`(() => { const id = ${id}; const all = (window.__groupLog ??= {}); if (all[id]) return; const log = (all[id] = []); let last; setInterval(() => { let g = null; for (const grp of document.querySelectorAll('.sidebar-thread-group[data-group-name]')) if ([...grp.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].some((r) => r.getAttribute('data-chat-id') === id)) g = grp.getAttribute('data-group-name'); if (g !== last) { last = g; log.push([Math.round(performance.now()), g]); } }, 40); })()`,
+			false,
+		);
+		return {
+			groups: () =>
+				this.c.eval<[number, string | null][]>(
+					`window.__groupLog?.[${id}] ?? []`,
+					false,
+				),
+		};
+	}
+
+	/** Waits until a chat is listed under a group (the page shows what the app's store already holds a moment later). */
+	async waitForGroup(chatId: string, group: string, timeoutMs = 15_000) {
+		const end = Date.now() + timeoutMs;
+		let seen: string | null = null;
+		for (;;) {
+			seen = await this.groupOf(chatId);
+			if (seen === group) return;
+			if (Date.now() > end)
+				throw new Error(
+					`Chat ${chatId} was never listed under "${group}" (last: ${seen ?? "not listed"})`,
+				);
+			await delay(100);
+		}
+	}
+
 	/** A thread row of the sidebar as a person sees it (the same read as the browser's, web.ts). */
 	async row(chatId: string, timeoutMs = 20_000) {
 		await this.openSidebar();
@@ -1970,6 +2005,24 @@ function sourceModels(source: string) {
 }
 
 /**
+ * Forgets the account's saved customizations (mods, theme, part choices). The
+ * desktop app saves them to the account and the web applies them, and every
+ * journey of a shard is the same account: one that installs a part mod
+ * (mods-settings-simple) changed what the web showed the next one
+ * (messy-store: no chats listed, the computer offline, a 240 s timeout).
+ */
+async function resetAccountCustomizations(context: E2eContext) {
+	const client = new pg.Client({ connectionString: context.databaseUrl });
+	client.on("error", () => undefined);
+	await client.connect();
+	try {
+		await client.query("delete from user_customizations");
+	} finally {
+		await client.end().catch(() => undefined);
+	}
+}
+
+/**
  * Runs one journey on a fresh app and always closes it. On a failure the
  * page's picture and text are kept (E2E_ARTIFACTS).
  */
@@ -1979,6 +2032,7 @@ export async function journey(
 	body: (app: Desktop) => Promise<void>,
 	options: DesktopOptions = {},
 ) {
+	await resetAccountCustomizations(context);
 	const app = await Desktop.open(context, name, options);
 	try {
 		await body(app);
