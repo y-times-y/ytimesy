@@ -35,6 +35,15 @@ describe("modsDirectory", () => {
 });
 
 describe("the mods repo", () => {
+	it("its status fingerprint moves when a changed file is changed again (same name, same git status)", async () => {
+		const repo = await openModsRepo(root, []);
+		write("styles/a.css", "a { color: red; }\n");
+		const first = await repo.status();
+		expect(await repo.status()).toBe(first);
+		write("styles/a.css", "a { color: blue; }\n");
+		expect(await repo.status()).not.toBe(first);
+	});
+
 	it("starts as a git repo holding the guide, committed with the app's own non-routable identity", async () => {
 		const repo = await openModsRepo(root, [
 			{ path: "AGENTS.md", text: "# Guide\n" },

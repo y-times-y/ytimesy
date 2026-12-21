@@ -111,6 +111,26 @@ describe("the Customize guard", () => {
 		expect(calls.filter((call) => call.startsWith("check"))).toHaveLength(1);
 	});
 
+	it("a second app_customize write after a look needs a new look, and counts toward the critique", async () => {
+		const { guard, setStatus } = setup([PASS, PASS, PASS, PASS]);
+		await guard.start("t1");
+		await guard.afterTool("t1", "app_customize");
+		await looked(guard);
+		// Critique asked once after the look.
+		expect(await guard.beforeFinish("t1")).toContain(
+			"three concrete visual flaws",
+		);
+		await looked(guard);
+		// The same file written again: the folder's fingerprint moves (content), the status line does not.
+		setStatus("M styles/a.css #2");
+		await guard.afterTool("t1", "app_customize");
+		expect(await guard.beforeFinish("t1")).toContain("look again");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toContain(
+			"three concrete visual flaws",
+		);
+	});
+
 	it("checks a change made with app_customize, from any chat", async () => {
 		const { guard, calls } = setup([FAIL]);
 		const note = await guard.afterTool("t1", "app_customize");

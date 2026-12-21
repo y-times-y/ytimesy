@@ -179,10 +179,9 @@ export async function appCustomizeForClaude(
 				}
 				const result = await offered.call(input, { cwd: null });
 				if (!checks || !writes) return result;
-				// As the builder loop's afterTool for a file write (it counts as an edit even when the folder's status
-				// does not move, for a second write to the same file): what the change broke comes back with the write.
+				// As the builder loop's afterTool: what the change broke comes back with the write.
 				const note = await checks.customize
-					.afterTool(checks.turnId, "write")
+					.afterTool(checks.turnId, APP_CUSTOMIZE_TOOL)
 					.catch(() => null);
 				return note ? `${result}\n\n${note}` : result;
 			},
@@ -741,6 +740,13 @@ async function runClaudeCodeTurn(
 					...computerTurn?.tools,
 				},
 				// The finish rule: the CLI's Stop hook asks the app's self-check.
+				// Claude's own file edits in the mods folder (a Customize chat edits it directly).
+				...(checks && seeing && editsModsFolder
+					? {
+							afterTool: (tool: string) =>
+								checks.afterTool(turn.id, /edit/.test(tool) ? "edit" : tool),
+						}
+					: {}),
 				...(checks && seeing
 					? {
 							beforeFinish: async () =>

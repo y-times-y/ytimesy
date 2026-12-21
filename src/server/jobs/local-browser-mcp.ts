@@ -26,6 +26,8 @@ const CALL_TIMEOUT_MS = 90_000;
 
 /** Where the CLI's Stop hook posts (the settings file points here). */
 const STOP_HOOK_PATH = "/hook/stop";
+/** Where the CLI's PostToolUse hook posts after its own file edits. */
+const POST_TOOL_HOOK_PATH = "/hook/post-tool";
 /** The self-check may take a moment on a busy page. */
 const STOP_HOOK_TIMEOUT_S = 120;
 
@@ -212,9 +214,12 @@ export async function startLocalBrowserMcp(input: {
 	callTimeoutMs?: number;
 	/** Asked when the CLI is about to finish: a note sends it back to work (the Stop hook). */
 	beforeFinish?: () => Promise<string | null>;
+	/** Asked after the CLI's own file edit (its PostToolUse hook): a note goes to the model as context. */
+	afterTool?: (tool: string) => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	return startLoopbackMcp({
 		...(input.beforeFinish ? { beforeFinish: input.beforeFinish } : {}),
+		...(input.afterTool ? { afterTool: input.afterTool } : {}),
 		...(input.callTimeoutMs ? { callTimeoutMs: input.callTimeoutMs } : {}),
 		tools: {
 			...(input.browser
@@ -249,6 +254,7 @@ export async function startLoopbackMcp(input: {
 	 * keeps it working, null lets it finish.
 	 */
 	beforeFinish?: () => Promise<string | null>;
+	afterTool?: (tool: string) => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	const token = randomBytes(24).toString("base64url");
 	/** Calls in flight, by request id: each can be answered early (timeout, cancel, end of turn). */
@@ -269,7 +275,8 @@ export async function startLoopbackMcp(input: {
 			response.end(body === undefined ? undefined : JSON.stringify(body));
 		};
 		const hook = input.beforeFinish && request.url === STOP_HOOK_PATH;
-		if (!authorized(request) || (request.url !== "/mcp" && !hook))
+		const postTool = input.afterTool && request.url === POST_TOOL_HOOK_PATH;
+		if (!authorized(request) || (request.url !== "/mcp" && !hook && !postTool))
 			return reply(403);
 		if (request.method !== "POST") return reply(405);
 		let body = "";
@@ -287,6 +294,32 @@ export async function startLoopbackMcp(input: {
 				// The CLI's Stop hook: a reason keeps the model working; an error lets it finish.
 				void input.beforeFinish().then(
 					(reason) => reply(200, reason ? { decision: "block", reason } : {}),
+					() => reply(200, {}),
+				);
+				return;
+			}
+			if (postTool && input.afterTool) {
+				let name = "";
+				try {
+					name = String(
+						(JSON.parse(body) as { tool_name?: unknown }).tool_name ?? "",
+					).toLowerCase();
+				} catch {
+					// No name: the guard decides on its own.
+				}
+				void input.afterTool(name).then(
+					(note) =>
+						reply(
+							200,
+							note
+								? {
+										hookSpecificOutput: {
+											hookEventName: "PostToolUse",
+											additionalContext: note,
+										},
+									}
+								: {},
+						),
 					() => reply(200, {}),
 				);
 				return;
@@ -412,29 +445,51 @@ export async function startLoopbackMcp(input: {
 		}),
 		{ mode: 0o600 },
 	);
-	const settingsFile = input.beforeFinish
-		? path.join(
-				input.directory ?? os.tmpdir(),
-				`${input.filePrefix}-settings-${randomBytes(8).toString("hex")}.json`,
-			)
-		: undefined;
+	const settingsFile =
+		input.beforeFinish || input.afterTool
+			? path.join(
+					input.directory ?? os.tmpdir(),
+					`${input.filePrefix}-settings-${randomBytes(8).toString("hex")}.json`,
+				)
+			: undefined;
 	if (settingsFile)
 		fs.writeFileSync(
 			settingsFile,
 			JSON.stringify({
 				hooks: {
-					Stop: [
-						{
-							hooks: [
-								{
-									type: "http",
-									url: `http://127.0.0.1:${port}${STOP_HOOK_PATH}`,
-									timeout: STOP_HOOK_TIMEOUT_S,
-									headers: { Authorization: `Bearer ${token}` },
-								},
-							],
-						},
-					],
+					...(input.beforeFinish
+						? {
+								Stop: [
+									{
+										hooks: [
+											{
+												type: "http",
+												url: `http://127.0.0.1:${port}${STOP_HOOK_PATH}`,
+												timeout: STOP_HOOK_TIMEOUT_S,
+												headers: { Authorization: `Bearer ${token}` },
+											},
+										],
+									},
+								],
+							}
+						: {}),
+					...(input.afterTool
+						? {
+								PostToolUse: [
+									{
+										matcher: "Write|Edit|MultiEdit|NotebookEdit",
+										hooks: [
+											{
+												type: "http",
+												url: `http://127.0.0.1:${port}${POST_TOOL_HOOK_PATH}`,
+												timeout: STOP_HOOK_TIMEOUT_S,
+												headers: { Authorization: `Bearer ${token}` },
+											},
+										],
+									},
+								],
+							}
+						: {}),
 				},
 			}),
 			{ mode: 0o600 },

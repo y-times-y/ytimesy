@@ -150,7 +150,7 @@ describe("Claude Code's turn that changes ytimesy", () => {
 		expect(result).not.toContain('\\"base64\\"');
 		expect(events).toEqual([
 			"start",
-			"afterTool:write",
+			"afterTool:app_customize",
 			"beforeFinish",
 			"look:sidebar",
 			"beforeFinish",
