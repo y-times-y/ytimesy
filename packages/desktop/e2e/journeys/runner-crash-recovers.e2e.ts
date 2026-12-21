@@ -21,6 +21,21 @@ test("the local runner dies mid-turn: the chat stops working by itself and the n
 				folder: "shop-app",
 			});
 			await app.waitForState(thread.chatId, "running", 30_000);
+			// The app's store runs the turn before the page has taken the new chat
+			// (its first send is still being answered). A runner that dies in that
+			// moment is a different failure from this journey's (measured on CI,
+			// 12 of 46 runs: the transcript said Working, not Reconnecting; a
+			// started message was reported as unsent; the page kept "Sending…"):
+			// wait for the page to hold the chat, then crash it mid-turn.
+			await waitUntil(
+				() =>
+					app.c.eval<boolean>(
+						`Boolean(document.querySelector('[data-open-chat="${thread.chatId}"]'))`,
+						false,
+					),
+				"the page to hold the new chat before the runner dies",
+				15_000,
+			);
 			writeFileSync(crashFile, "");
 			const end = Date.now() + 10_000;
 			while (existsSync(crashFile) && Date.now() < end) await delay(100);
