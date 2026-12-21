@@ -51,7 +51,7 @@ import {
 	HELD_VIEW_FRESH_MS,
 	heldViewConfirmation,
 	liveChatTurnStatus,
-	overlayLiveStatus,
+	openedTurnStatus,
 } from "#/domain/chat-switch-view";
 import {
 	type AgentTaskActivity,
@@ -4428,27 +4428,29 @@ export function WorkspaceHome({
 			if (cached.items.length === 0) setLoadingChatId(id);
 			// The held transcript may be minutes old; whether the chat is running
 			// comes from what the page knows now (the hub, then the sidebar).
+			const openedStatus = openedTurnStatus(
+				{
+					hub: userHubStore.turnStatus(id),
+					listed: listedChatTurnStatus(listed, id),
+					store: storeChatTurnStatus(id),
+					heldFresh:
+						Date.now() - (viewHeldAt.current.get(id) ?? 0) <=
+						HELD_VIEW_FRESH_MS,
+				},
+				cached,
+			);
 			setSession(
-				overlayLiveStatus(
-					cached,
-					liveChatTurnStatus({
-						hub: userHubStore.turnStatus(id),
-						listed: listedChatTurnStatus(listed, id),
-						store: storeChatTurnStatus(id),
-						heldFresh:
-							Date.now() - (viewHeldAt.current.get(id) ?? 0) <=
-							HELD_VIEW_FRESH_MS,
-					}),
-				),
+				openedStatus === cached.turnStatus
+					? cached
+					: { ...cached, turnStatus: openedStatus },
 			);
 			return;
 		}
-		const listedTurn =
-			liveChatTurnStatus({
-				hub: userHubStore.turnStatus(id),
-				listed: listedChatTurnStatus(listed, id),
-				store: storeChatTurnStatus(id),
-			}) ?? "idle";
+		const listedTurn = openedTurnStatus({
+			hub: userHubStore.turnStatus(id),
+			listed: listedChatTurnStatus(listed, id),
+			store: storeChatTurnStatus(id),
+		});
 		const listedModelId = listedChatModelId(listed, id);
 		setLoadingChatId(id);
 		setSession((current) => ({

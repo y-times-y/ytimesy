@@ -1,4 +1,5 @@
 {
+	"tests/sim/working-state.sim.test.ts": 13,
 	"packages/desktop/e2e/journeys/background-work-here.e2e.ts": 51,
 	"packages/desktop/e2e/journeys/browser-only-when-needed.e2e.ts": 14,
 	"packages/desktop/e2e/journeys/chat-keeps-older-turns.e2e.ts": 92,

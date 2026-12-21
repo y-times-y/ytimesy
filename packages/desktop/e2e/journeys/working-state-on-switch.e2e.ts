@@ -91,3 +91,59 @@ test("a working chat never shows as done while it is switched away from and back
 		},
 		{ repos: ["shop-app"] },
 	));
+
+// Found by the working-state simulation (tests/sim): a chat the server also
+// knows (registered) still has the hub's "completed" of its last turn while
+// this computer runs the next one (the server has not heard of it yet). That
+// older status hid the running turn on a switch. The page's own hub store
+// (the module the page loaded) is told "completed" as the server's push
+// would tell it.
+const HUB_SAYS = (chatId: string, turnStatus: string) => `(async () => {
+	if (!window.__hubStore) {
+		const urls = performance.getEntriesByType('resource').map((r) => r.name).filter((n) => /\\.js(\\?|$)/.test(n));
+		for (const url of urls) {
+			const text = await (await fetch(url)).text();
+			if (!text.includes('noteHttpOk') || !text.includes('setRetry')) continue;
+			const mod = await import(url);
+			for (const value of Object.values(mod))
+				if (value && typeof value.receive === 'function' && typeof value.turnStatus === 'function') window.__hubStore = value;
+			if (window.__hubStore) break;
+		}
+	}
+	if (!window.__hubStore) return 'no hub store';
+	window.__hubStore.receive({ type: 'state', chats: { ${JSON.stringify(chatId)}: { turnStatus: ${JSON.stringify(turnStatus)} } } });
+	return window.__hubStore.turnStatus(${JSON.stringify(chatId)}) === ${JSON.stringify(turnStatus)} ? 'told' : 'not kept';
+})()`;
+
+test("a running chat never shows as done when the hub still holds the last turn's completed", () =>
+	journey(
+		context,
+		"working-state-hub-stale",
+		async (app) => {
+			const release = app.model.hold("Refactor the checkout");
+			const a = await app.startChatInAddedFolder("Refactor the checkout");
+			await app.waitForState(a.chatId, "running", 30_000);
+			const other = await app.threadByTitle("Thread 1");
+			await app.c.eval(SAMPLER(a.chatId), false);
+
+			for (let round = 0; round < 4; round++) {
+				await app.c.eval(`window.__samples = []`, false);
+				await app.clickThread(other);
+				await delay(200);
+				// The server's push for the turn before this one reaches the page now.
+				const told = await app.c.eval<string>(HUB_SAYS(a.chatId, "completed"));
+				expect(told, "the page's hub store took the push").toBe("told");
+				await app.clickThread(a.chatId);
+				await delay(3000);
+				const list = await samples(app);
+				const bad = wrong(list.filter((s) => s.open || s.group !== null));
+				expect(
+					bad.length,
+					`round ${round + 1}: a sample showed done or no Stop:\n${runs(list).join("\n")}`,
+				).toBe(0);
+			}
+			release();
+			await app.waitForState(a.chatId, "idle", 30_000);
+		},
+		{ repos: ["shop-app"] },
+	));

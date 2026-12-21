@@ -28,11 +28,13 @@ export function liveChatTurnStatus(input: {
 	 */
 	readonly heldFresh?: boolean;
 }): SessionTurnStatus | undefined {
+	// A running turn on this computer is certain; a hub status heard earlier
+	// ("completed" of the turn before, until the server hears of the new one)
+	// must not hide it.
+	if (input.store === "running") return "running";
 	if (input.hub) return input.hub;
-	if (input.store !== undefined) {
-		if (input.store === "running") return "running";
+	if (input.store !== undefined)
 		return input.heldFresh === false ? "idle" : undefined;
-	}
 	return input.listed;
 }
 
@@ -48,6 +50,20 @@ export function overlayLiveStatus<
 	if (live === undefined) return view;
 	if (isTurnRunning(live) === isTurnRunning(view.turnStatus)) return view;
 	return { ...view, turnStatus: live };
+}
+
+/**
+ * The turn status a chat opened on screen shows at once (before its own read
+ * lands): the live status laid over the held view's, or the live status alone
+ * for a chat the page holds no view of. The page and the working-state
+ * simulation (tests/sim) both call this.
+ */
+export function openedTurnStatus(
+	live: Parameters<typeof liveChatTurnStatus>[0],
+	held?: { readonly turnStatus: SessionTurnStatus },
+): SessionTurnStatus {
+	const status = liveChatTurnStatus(live);
+	return held ? overlayLiveStatus(held, status).turnStatus : (status ?? "idle");
 }
 
 /**

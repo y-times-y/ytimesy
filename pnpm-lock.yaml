@@ -288,6 +288,9 @@ importers:
       eventsource-parser:
         specifier: 3.1.1
         version: 3.1.1
+      fast-check:
+        specifier: 3.23.2
+        version: 3.23.2
       playwright-core:
         specifier: 1.63.0
         version: 1.63.0
