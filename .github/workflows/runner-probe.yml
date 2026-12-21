@@ -1,0 +1,18 @@
+# Temporary probe: do ubuntu-24.04-arm and ubuntu-slim have their own concurrency pools?
+name: Runner probe
+on:
+  pull_request:
+    paths: [".github/workflows/runner-probe.yml"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [ubuntu-latest, ubuntu-24.04-arm, ubuntu-slim]
+        n: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25]
+    runs-on: ${{ matrix.label }}
+    timeout-minutes: 5
+    steps:
+      - run: sleep 90
