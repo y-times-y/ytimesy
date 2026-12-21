@@ -2373,6 +2373,8 @@ export function SessionLauncher({
 			className="session-launcher"
 			aria-labelledby="session-title"
 			data-layout={followUpLayout ? "chat" : "empty"}
+			// The chat this view holds (absent until the page has taken it): what a driven run waits for.
+			data-open-chat={session.agentSessionId ?? undefined}
 		>
 			<h1 id="session-title" className="sr-only">
 				Session
