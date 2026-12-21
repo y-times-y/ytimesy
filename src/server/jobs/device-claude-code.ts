@@ -819,9 +819,32 @@ async function runClaudeCodeTurn(
 	const suggestionLine = new Promise<void>((resolve) => {
 		suggestionNow = resolve;
 	});
+	/** Tasks the CLI left running in the background: it answers again when they end. */
+	const openTasks = new Set<string>();
+	const trackTasks = (line: string) => {
+		if (!line.includes('"task_')) return;
+		try {
+			const event = JSON.parse(line) as Record<string, unknown>;
+			if (event.type !== "system" || typeof event.task_id !== "string") return;
+			if (event.subtype === "task_started") openTasks.add(event.task_id);
+			else if (event.subtype === "task_notification")
+				openTasks.delete(event.task_id);
+		} catch {}
+	};
+	/** Ends the wait for the CLI once its answer stands alone (no task left behind). */
+	let answeredTimer: ReturnType<typeof setTimeout> | undefined;
+	const answeredUnlessTasks = () => {
+		clearTimeout(answeredTimer);
+		// A task is announced right after the answer: look once it had the time to be.
+		answeredTimer = setTimeout(() => {
+			if (!openTasks.size) answeredNow();
+		}, 500);
+		answeredTimer.unref?.();
+	};
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
+		trackTasks(line);
 		for (const effect of claudeCodeEffects(line, key, {
 			toolName: (id) => tools.get(id),
 		})) {
@@ -869,8 +892,9 @@ async function runClaudeCodeTurn(
 				result = { ok: effect.result.ok, text: effect.result.text };
 				if (effect.result.sessionId)
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
-				// The CLI goes on to write its suggestion: the turn does not wait.
-				if (suggest && effect.result.ok) answeredNow();
+				// The CLI goes on to write its suggestion: the turn does not wait,
+				// unless it also left a task running (it answers again when it ends).
+				if (suggest && effect.result.ok) answeredUnlessTasks();
 			} else if (effect.kind === "suggestion") {
 				suggestion = cleanNextSuggestion(effect.text);
 				suggestionNow();
@@ -929,6 +953,7 @@ async function runClaudeCodeTurn(
 	const code = await Promise.race([exited, answeredLine.then(() => 0)]);
 	debugStep("claude:exited", { code, stderr: stderr.slice(-300) });
 	clearInterval(watch);
+	clearTimeout(answeredTimer);
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
 	items = applyApiProgress(items, turn.id, {

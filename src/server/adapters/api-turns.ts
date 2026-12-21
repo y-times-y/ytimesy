@@ -87,7 +87,7 @@ import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
 import { sessionItemsSql } from "./session-items-sql";
-import { suggestionWanted } from "./suggestion-wish";
+import { cloudSuggestionsOn, suggestionWanted } from "./suggestion-wish";
 import { trainingEligibleAtTurnStart } from "./training-consent";
 import { mirrorTurnHistory } from "./turn-history-mirror";
 import {
@@ -278,9 +278,12 @@ export function turnKeepsOwnItems(
 
 export function turnSettingsWithSuggestionWish(
 	settings: ApiTurnSettings | undefined,
+	executor: string = "device",
+	env: Readonly<Record<string, string | undefined>> = process.env,
 ): ApiTurnSettings {
 	const { suggest: _inherited, ...rest } = settings ?? {};
-	return suggestionWanted() ? { ...rest, suggest: true } : rest;
+	const allowed = executor === "device" || cloudSuggestionsOn(env);
+	return allowed && suggestionWanted() ? { ...rest, suggest: true } : rest;
 }
 
 export async function enqueueApiTurn(input: {
@@ -648,7 +651,7 @@ export async function enqueueApiTurn(input: {
 					jsonbText(written),
 					input.idempotencyKey ?? null,
 					executor,
-					JSON.stringify(turnSettingsWithSuggestionWish(input.settings)),
+					JSON.stringify(turnSettingsWithSuggestionWish(input.settings, executor)),
 					input.failover ? JSON.stringify(input.failover) : null,
 					input.routeId,
 					subscription ? "codex" : "api",
