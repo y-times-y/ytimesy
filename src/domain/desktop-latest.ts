@@ -29,11 +29,12 @@ const RETRY_MS = 30_000;
 export function latestDesktopResolver(input: {
 	readonly fetch: (url: string) => Promise<Response>;
 	readonly now: () => number;
-	readonly fallback: string;
+	/** Answered only while the feed has never been read; null when there is none. */
+	readonly fallback: string | null;
 }) {
 	let known: string | null = null;
 	let askAgainAt = Number.NEGATIVE_INFINITY;
-	return async function latest(): Promise<string> {
+	return async function latest(): Promise<string | null> {
 		const now = input.now();
 		if (now < askAgainAt) return known ?? input.fallback;
 		try {

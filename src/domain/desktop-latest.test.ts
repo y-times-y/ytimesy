@@ -84,4 +84,13 @@ describe("resolving the newest version", () => {
 		});
 		expect(await latest()).toBe("0.2.0");
 	});
+
+	it("answers null, not a made-up version, when there is no fallback and nothing was read", async () => {
+		const latest = latestDesktopResolver({
+			fetch: vi.fn(async () => new Response("nope", { status: 500 })),
+			now: () => 0,
+			fallback: null,
+		});
+		expect(await latest()).toBeNull();
+	});
 });
