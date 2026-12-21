@@ -698,9 +698,16 @@ export class Desktop {
 		if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
-			writeFileSync(desktop.claudeBin, fakeClaudeCli(desktop.modelUrl), {
-				mode: 0o755,
-			});
+			// E2E_REAL_CLAUDE=<path of the real CLI>: a run on the person's own login
+			// (the journey's HOME would hide it, so the CLI is started with the real one).
+			const real = process.env.E2E_REAL_CLAUDE;
+			writeFileSync(
+				desktop.claudeBin,
+				real
+					? `#!/bin/sh\nHOME=${JSON.stringify(process.env.HOME ?? "")} exec ${JSON.stringify(real)} "$@"\n`
+					: fakeClaudeCli(desktop.modelUrl),
+				{ mode: 0o755 },
+			);
 		}
 		await desktop.launch();
 		return desktop;
