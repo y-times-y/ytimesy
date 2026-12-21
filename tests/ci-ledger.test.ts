@@ -138,21 +138,22 @@ describe("buildLedger", () => {
 		});
 	});
 	it("counts a shard failed when its job failed, even with no journey failure in the log", () => {
-		expect(find(l.shards, "shard 1", "mac")).toMatchObject({
+		expect(find(l.shards, "mac shard 1", "mac")).toMatchObject({
 			runsSeen: 3,
 			failures: 2,
 			failedRuns: [3, 1],
 		});
-		expect(find(l.shards, "shard 1", "mac")?.assertion).toBe("a: boom");
+		expect(find(l.shards, "mac shard 1", "mac")?.assertion).toBe("a: boom");
 		const timeout = buildLedger([runs[2]]).shards.find(
 			(s) => s.platform === "mac",
 		);
 		expect(timeout?.assertion).toMatch(/no journey failure/);
-		expect(find(l.shards, "shard 1", "linux")?.failures).toBe(0);
+		expect(find(l.shards, "linux shard 1", "linux")?.failures).toBe(0);
 	});
 	it("sorts the worst pass rate first, and tells Linux from macOS by job name", () => {
 		expect(l.journeys[0]).toMatchObject({ name: "a", platform: "mac" });
 		expect(platformOf("linux / journeys (3)")).toBe("linux");
+		expect(platformOf("linux-advisory / journeys (3)")).toBe("linux");
 		expect(platformOf("journeys (3)")).toBe("mac");
 	});
 	it("renders Markdown with only the journeys that failed, and escapes table pipes", () => {

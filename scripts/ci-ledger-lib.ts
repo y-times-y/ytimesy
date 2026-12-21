@@ -18,7 +18,7 @@ export interface JourneyResult {
 
 export interface LedgerJob {
 	jobId: number;
-	/** `journeys (2)` is macOS, `linux / journeys (2)` is Linux. */
+	/** `journeys (2)` is macOS, `linux / journeys (2)` and `linux-advisory / journeys (2)` are Linux. */
 	name: string;
 	conclusion: "success" | "failure";
 	results: JourneyResult[];
@@ -108,10 +108,15 @@ export function parseJobLog(log: string): JourneyResult[] {
 }
 
 export function platformOf(jobName: string): Platform {
-	return jobName.startsWith("linux / ") ? "linux" : "mac";
+	return /^linux[\w-]* \/ /.test(jobName) ? "linux" : "mac";
 }
 
-const shardOf = (jobName: string) => jobName.match(/\((\d+)\)\s*$/)?.[1] ?? "?";
+/** The job set a shard belongs to: `linux`, `linux-advisory` or `mac`. */
+export const setOf = (jobName: string) =>
+	jobName.includes(" / ") ? jobName.split(" / ")[0] : "mac";
+
+const shardOf = (jobName: string) =>
+	`${setOf(jobName)} shard ${jobName.match(/\((\d+)\)\s*$/)?.[1] ?? "?"}`;
 
 function row(name: string, platform: Platform, seen: Map<number, string>): Row {
 	// seen: run id -> "" (passed) or the failure's assertion.
@@ -154,7 +159,7 @@ export function buildLedger(runs: LedgerRun[]): Ledger {
 	for (const run of runs) {
 		for (const job of run.jobs) {
 			const platform = platformOf(job.name);
-			const shardKey = `${platform}|shard ${shardOf(job.name)}`;
+			const shardKey = `${platform}|${shardOf(job.name)}`;
 			let shardAssertion: string | null = null;
 			for (const r of job.results) {
 				const key = `${platform}|${r.journey}`;
