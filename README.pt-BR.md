@@ -122,7 +122,7 @@ Veja o [README da CLI](packages/ytimesy-cli/README.md). Requer Node.js 22.13 ou 
 **Para trabalhar no código:**
 
 ```sh
-git clone <this repository> ytimesy && cd ytimesy
+git clone https://github.com/y-times-y/ytimesy.git ytimesy && cd ytimesy
 corepack enable
 pnpm install --frozen-lockfile
 pnpm test        # vitest

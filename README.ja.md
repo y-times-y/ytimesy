@@ -122,7 +122,7 @@ npx -y ytimesy@latest --help
 **コードに手を入れる:**
 
 ```sh
-git clone <this repository> ytimesy && cd ytimesy
+git clone https://github.com/y-times-y/ytimesy.git ytimesy && cd ytimesy
 corepack enable
 pnpm install --frozen-lockfile
 pnpm test        # vitest
