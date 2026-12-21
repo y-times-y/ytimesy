@@ -36,8 +36,7 @@ export type DiagnosticsInput = {
 			readonly changedTurns: number;
 			readonly turnsWithLook: number;
 			readonly looks: number;
-			readonly refusals: number;
-			readonly critiqueRounds: number;
+			readonly inspects: number;
 		};
 	};
 };

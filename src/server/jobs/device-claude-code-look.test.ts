@@ -9,9 +9,10 @@ import type { DeviceCustomize, DeviceExtraTool } from "./device-turn-ports";
 /**
  * Claude Code on this computer sees its own changes to ytimesy: `look` is an
  * MCP tool whose result is an image, a write through app_customize carries
- * the self-check's findings, and the CLI's Stop hook (--settings) asks the
- * app before the turn may finish. A fake `claude` does what the real one does:
- * reads --mcp-config and --settings, calls the tools, posts to the Stop hook.
+ * the self-check's findings, and `inspect` answers what the page has, and
+ * finishing is never refused: the app's end-of-turn step runs after the CLI
+ * exits. A fake `claude` does what the real one does: reads --mcp-config and
+ * calls the tools.
  */
 const folders: string[] = [];
 afterEach(() => {
@@ -39,16 +40,14 @@ const args = process.argv.slice(2);
 const after = (flag) => { const index = args.indexOf(flag); return index >= 0 ? args[index + 1] : ''; };
 (async () => {
   const server = JSON.parse(fs.readFileSync(after('--mcp-config'), 'utf8')).mcpServers.ytimesy;
-  const hook = JSON.parse(fs.readFileSync(after('--settings'), 'utf8')).hooks.Stop[0].hooks[0];
   const call = (method, params) => fetch(server.url, { method: 'POST', headers: { 'content-type': 'application/json', ...server.headers }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) }).then(r => r.json());
-  const stop = () => fetch(hook.url, { method: 'POST', headers: { 'content-type': 'application/json', ...hook.headers }, body: '{}' }).then(r => r.json());
   const log = [];
   const written = await call('tools/call', { name: 'app_customize', arguments: { action: 'write', path: 'styles/a.css', content: 'x' } });
   log.push('write: ' + written.result.content[0].text.replace(/\\n/g, ' | '));
-  log.push('stop1: ' + JSON.stringify(await stop()));
+  const inspected = await call('tools/call', { name: 'inspect', arguments: { point: { x: 40, y: 300 } } });
+  log.push('inspect: ' + inspected.result.content[0].text);
   const looked = await call('tools/call', { name: 'look', arguments: { screens: ['sidebar'] } });
   log.push('look: ' + looked.result.content.map(c => c.type === 'image' ? 'image ' + c.mimeType + ' ' + c.data : c.text).join(' / '));
-  log.push('stop2: ' + JSON.stringify(await stop()));
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: log.join(' ## '), session_id: '11111111-1111-4111-8111-111111111111' }));
 })();
 `;
@@ -79,7 +78,7 @@ function fakeSession(folder: string) {
 }
 
 describe("Claude Code's turn that changes ytimesy", () => {
-	it("gets look as an image, the self-check with the write, and the finish rule from the Stop hook", async () => {
+	it("gets look as an image, inspect as text, the self-check with the write, and is never kept from finishing", async () => {
 		const folder = repository();
 		const bin = path.join(folder, "..", `fake-claude-${path.basename(folder)}`);
 		fs.writeFileSync(bin, FAKE_CLAUDE, { mode: 0o755 });
@@ -87,7 +86,6 @@ describe("Claude Code's turn that changes ytimesy", () => {
 		const home = fs.mkdtempSync(path.join(os.tmpdir(), "ytimesy-cc-home-"));
 		folders.push(home);
 		const events: string[] = [];
-		let looked = false;
 		const customize: DeviceCustomize = {
 			owns: () => false,
 			start: async () => {
@@ -99,11 +97,14 @@ describe("Claude Code's turn that changes ytimesy", () => {
 			},
 			beforeFinish: async () => {
 				events.push("beforeFinish");
-				return looked ? null : "Not finished: call look now.";
+				return null;
+			},
+			inspect: async (request) => {
+				events.push(`inspect:${JSON.stringify(request)}`);
+				return "Elements at (40, 300): 1. aside OPAQUE LAYER";
 			},
 			look: async (screens) => {
 				events.push(`look:${screens.join(",")}`);
-				looked = true;
 				return {
 					text: "Sidebar shown.",
 					images: [{ label: "sidebar", base64: "SU1BR0U=" }],
@@ -136,23 +137,20 @@ describe("Claude Code's turn that changes ytimesy", () => {
 		const result = JSON.stringify(fake.finalized[0]);
 		// The write carries the self-check's finding.
 		expect(result).toContain("Self-check failed: white text on white.");
-		// Finishing before looking is refused; the reason is the app's own note.
-		expect(result).toContain(
-			'stop1: {\\"decision\\":\\"block\\",\\"reason\\":\\"Not finished: call look now.\\"}',
-		);
 		// look returned an image (the bytes reached the CLI side) and its text.
 		expect(result).toContain(
 			"Sidebar shown. / sidebar / image image/jpeg SU1BR0U=",
 		);
-		// After the look, the Stop hook lets the turn finish.
-		expect(result).toContain("stop2: {}");
+		// inspect returned the page's answer as text.
+		expect(result).toContain("inspect: Elements at (40, 300): 1. aside OPAQUE LAYER");
 		// The chat's item for the call does not keep the picture's bytes.
 		expect(result).not.toContain('\\"base64\\"');
 		expect(events).toEqual([
 			"start",
 			"afterTool:app_customize",
-			"beforeFinish",
+			'inspect:{"point":{"x":40,"y":300}}',
 			"look:sidebar",
+			// The turn ended without a look being asked for, and the CLI was never held back.
 			"beforeFinish",
 		]);
 	}, 30_000);

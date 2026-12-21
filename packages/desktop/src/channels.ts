@@ -170,7 +170,6 @@ export const CHANNELS = {
 	modsHistory: "ytimesy:mods-history",
 	modsRestore: "ytimesy:mods-restore",
 	modsSetSafeMode: "ytimesy:mods-set-safe-mode",
-	modsSetReviewBig: "ytimesy:mods-set-review-big",
 	/** The safe-mode shortcut, seen by the preload when the main process did not take it first. */
 	modsSafeModeShortcut: "ytimesy:mods-safe-mode-shortcut",
 	modsMarkGood: "ytimesy:mods-mark-good",

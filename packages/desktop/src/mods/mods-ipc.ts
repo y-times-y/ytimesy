@@ -18,6 +18,7 @@ import {
 	PLUGIN_API_SECTIONS,
 } from "../../../../src/domain/mods-guide.ts";
 import {
+	type InspectInput,
 	LOOK_SCREENS,
 	type LookScreen,
 } from "../../../../src/domain/mods-self-check.ts";
@@ -57,6 +58,25 @@ type Ipc = {
 		run: (event: IpcMainInvokeEvent, value: unknown) => unknown,
 	): void;
 };
+
+/** The model's inspect input, cleaned: a point, a selector or the map, and a screen. */
+function inspectRequest(value: unknown): InspectInput {
+	const input = object(value);
+	const point = object(input.point);
+	const x = Number(point.x);
+	const y = Number(point.y);
+	return {
+		...(Number.isFinite(x) && Number.isFinite(y) ? { point: { x, y } } : {}),
+		...(typeof input.selector === "string" && input.selector.trim()
+			? { selector: input.selector.slice(0, 300) }
+			: {}),
+		...(input.map === true ? { map: true } : {}),
+		...(typeof input.screen === "string" &&
+		(LOOK_SCREENS as readonly string[]).includes(input.screen)
+			? { screen: input.screen as LookScreen }
+			: {}),
+	};
+}
 
 const object = (value: unknown) =>
 	(value && typeof value === "object" ? value : {}) as Record<string, unknown>;
@@ -164,20 +184,6 @@ export async function startMods(input: {
 		fs.writeFileSync(offFile, JSON.stringify([...off].sort()));
 	};
 
-	// "Review big visual changes twice": on unless the person turned it off.
-	const reviewFile = path.join(input.userData, "mods-review.json");
-	const readReview = () => {
-		try {
-			const value = JSON.parse(fs.readFileSync(reviewFile, "utf8")) as {
-				bigChanges?: unknown;
-			};
-			return value.bigChanges !== false;
-		} catch {
-			return true;
-		}
-	};
-	let reviewBig = readReview();
-
 	// Full-access plugins (plugins/): each in its own process, only once allowed.
 	let pushLater: () => void = () => undefined;
 	const plugins = input.spawnPlugin
@@ -211,7 +217,6 @@ export async function startMods(input: {
 		styles: repo.readStyles(),
 		mods: folders.read(),
 		off: [...off].sort(),
-		reviewBigChanges: reviewBig,
 		...(plugins
 			? { allowPlugins: plugins.allowed(), plugins: plugins.views() }
 			: {}),
@@ -262,8 +267,9 @@ export async function startMods(input: {
 		return safeMode;
 	};
 
-	// The Customize chat's self-check: the page checked after each change, no
-	// finish while checks fail, the last good version back after three tries.
+	// The Customize chat's self-check: what a change did to the page, as
+	// information for the agent; the last good version goes back only when the
+	// page is broken at the end of the turn.
 	/** Turns that changed the app and have not ended yet (see checkpointAfterTurn). */
 	const openCustomizeTurns = new Set<string>();
 	const guard = createCustomizeGuard({
@@ -287,8 +293,6 @@ export async function startMods(input: {
 			push();
 		},
 		review: (review) => input.sendToApp(CHANNELS.modsReview, review),
-		size: () => repo.changeSize(),
-		critique: () => reviewBig,
 	});
 
 	const { ipc, fromApp } = input;
@@ -326,15 +330,6 @@ export async function startMods(input: {
 	handle(CHANNELS.modsSetSafeMode, ({ on }) =>
 		setSafeMode(on === true, "settings"),
 	);
-	handle(CHANNELS.modsSetReviewBig, ({ on }) => {
-		reviewBig = on !== false;
-		try {
-			fs.writeFileSync(reviewFile, JSON.stringify({ bigChanges: reviewBig }));
-		} catch {
-			// Read-only data folder: the choice lasts until the app quits.
-		}
-		push();
-	});
 	handle(CHANNELS.modsSafeModeShortcut, () =>
 		setSafeMode(!safeMode.on, "shortcut"),
 	);
@@ -456,10 +451,11 @@ export async function startMods(input: {
 		},
 		/** The Customize chat's calls (the local runner asks): its self-check and look tool. */
 		customize: async (call: {
-			readonly op: "start" | "afterTool" | "beforeFinish" | "look";
+			readonly op: "start" | "afterTool" | "beforeFinish" | "look" | "inspect";
 			readonly turnId: string;
 			readonly tool?: string;
 			readonly screens?: readonly string[];
+			readonly inspect?: unknown;
 		}): Promise<unknown> => {
 			if (safeMode.on) return null;
 			if (call.op === "start") {
@@ -474,6 +470,7 @@ export async function startMods(input: {
 				return noted(await guard.afterTool(call.turnId, call.tool ?? ""));
 			if (call.op === "beforeFinish")
 				return noted(await guard.beforeFinish(call.turnId));
+			if (call.op === "inspect") return guard.inspect(inspectRequest(call.inspect));
 			return guard.look(
 				(call.screens ?? []).filter((screen): screen is LookScreen =>
 					(LOOK_SCREENS as readonly string[]).includes(screen),

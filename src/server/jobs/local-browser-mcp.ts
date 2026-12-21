@@ -24,12 +24,10 @@ const MAX_BODY = 256 * 1024;
 /** No tool call may leave the CLI waiting longer than this: the layers below answer sooner, this is the backstop. */
 const CALL_TIMEOUT_MS = 90_000;
 
-/** Where the CLI's Stop hook posts (the settings file points here). */
-const STOP_HOOK_PATH = "/hook/stop";
 /** Where the CLI's PostToolUse hook posts after its own file edits. */
 const POST_TOOL_HOOK_PATH = "/hook/post-tool";
 /** The self-check may take a moment on a busy page. */
-const STOP_HOOK_TIMEOUT_S = 120;
+const POST_TOOL_HOOK_TIMEOUT_S = 120;
 
 const errorResult = (text: string) => ({
 	content: [{ type: "text", text }],
@@ -193,7 +191,7 @@ async function callTool(
 export type LocalBrowserMcp = {
 	/** `--mcp-config` value: a private file naming this server and its token. */
 	readonly configFile: string;
-	/** `--settings` value with the Stop hook: only when the server was given `beforeFinish`. */
+	/** `--settings` value with the PostToolUse hook: only when the server was given `afterTool`. */
 	readonly settingsFile?: string;
 	/** The tool names as Claude Code calls them. */
 	readonly toolNames: readonly string[];
@@ -212,13 +210,10 @@ export async function startLocalBrowserMcp(input: {
 	directory?: string;
 	/** How long a tool call may stay unanswered before it fails (default 90 s). */
 	callTimeoutMs?: number;
-	/** Asked when the CLI is about to finish: a note sends it back to work (the Stop hook). */
-	beforeFinish?: () => Promise<string | null>;
 	/** Asked after the CLI's own file edit (its PostToolUse hook): a note goes to the model as context. */
 	afterTool?: (tool: string) => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	return startLoopbackMcp({
-		...(input.beforeFinish ? { beforeFinish: input.beforeFinish } : {}),
 		...(input.afterTool ? { afterTool: input.afterTool } : {}),
 		...(input.callTimeoutMs ? { callTimeoutMs: input.callTimeoutMs } : {}),
 		tools: {
@@ -249,11 +244,6 @@ export async function startLoopbackMcp(input: {
 	directory?: string;
 	onCall?: (call: LoopbackToolCall) => void;
 	callTimeoutMs?: number;
-	/**
-	 * Asked when the CLI is about to finish (its Stop hook posts here): a note
-	 * keeps it working, null lets it finish.
-	 */
-	beforeFinish?: () => Promise<string | null>;
 	afterTool?: (tool: string) => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	const token = randomBytes(24).toString("base64url");
@@ -274,9 +264,8 @@ export async function startLoopbackMcp(input: {
 			response.writeHead(status, { "content-type": "application/json" });
 			response.end(body === undefined ? undefined : JSON.stringify(body));
 		};
-		const hook = input.beforeFinish && request.url === STOP_HOOK_PATH;
 		const postTool = input.afterTool && request.url === POST_TOOL_HOOK_PATH;
-		if (!authorized(request) || (request.url !== "/mcp" && !hook && !postTool))
+		if (!authorized(request) || (request.url !== "/mcp" && !postTool))
 			return reply(403);
 		if (request.method !== "POST") return reply(405);
 		let body = "";
@@ -290,14 +279,6 @@ export async function startLoopbackMcp(input: {
 		});
 		request.on("end", () => {
 			if (tooLarge) return;
-			if (hook && input.beforeFinish) {
-				// The CLI's Stop hook: a reason keeps the model working; an error lets it finish.
-				void input.beforeFinish().then(
-					(reason) => reply(200, reason ? { decision: "block", reason } : {}),
-					() => reply(200, {}),
-				);
-				return;
-			}
 			if (postTool && input.afterTool) {
 				let name = "";
 				try {
@@ -446,7 +427,7 @@ export async function startLoopbackMcp(input: {
 		{ mode: 0o600 },
 	);
 	const settingsFile =
-		input.beforeFinish || input.afterTool
+		input.afterTool
 			? path.join(
 					input.directory ?? os.tmpdir(),
 					`${input.filePrefix}-settings-${randomBytes(8).toString("hex")}.json`,
@@ -457,22 +438,6 @@ export async function startLoopbackMcp(input: {
 			settingsFile,
 			JSON.stringify({
 				hooks: {
-					...(input.beforeFinish
-						? {
-								Stop: [
-									{
-										hooks: [
-											{
-												type: "http",
-												url: `http://127.0.0.1:${port}${STOP_HOOK_PATH}`,
-												timeout: STOP_HOOK_TIMEOUT_S,
-												headers: { Authorization: `Bearer ${token}` },
-											},
-										],
-									},
-								],
-							}
-						: {}),
 					...(input.afterTool
 						? {
 								PostToolUse: [
@@ -482,7 +447,7 @@ export async function startLoopbackMcp(input: {
 											{
 												type: "http",
 												url: `http://127.0.0.1:${port}${POST_TOOL_HOOK_PATH}`,
-												timeout: STOP_HOOK_TIMEOUT_S,
+												timeout: POST_TOOL_HOOK_TIMEOUT_S,
 												headers: { Authorization: `Bearer ${token}` },
 											},
 										],

@@ -317,21 +317,24 @@ describe("a tool declared with a plain JSON schema (app_customize)", () => {
 	});
 });
 
-describe("the Stop hook endpoint (the finish rule)", () => {
-	it("answers a block with the app's note, lets a finish through, and wants the token", async () => {
-		let note: string | null = "Look first.";
-		running = await startLocalBrowserMcp({ beforeFinish: async () => note });
+describe("the hooks endpoint (information only)", () => {
+	it("has no Stop hook: nothing in the settings can keep the CLI from finishing, and the endpoint is gone", async () => {
+		running = await startLocalBrowserMcp({ afterTool: async () => null });
 		const settings = JSON.parse(
 			fs.readFileSync(running.settingsFile as string, "utf8"),
-		).hooks.Stop[0].hooks[0];
-		expect(settings.type).toBe("http");
-		const post = (headers: Record<string, string>) =>
-			fetch(settings.url, { method: "POST", headers, body: "{}" });
-		expect((await post({})).status).toBe(403);
-		const blocked = await (await post(settings.headers)).json();
-		expect(blocked).toEqual({ decision: "block", reason: "Look first." });
-		note = null;
-		expect(await (await post(settings.headers)).json()).toEqual({});
+		);
+		expect(Object.keys(settings.hooks)).toEqual(["PostToolUse"]);
+		const hook = settings.hooks.PostToolUse[0].hooks[0];
+		const stopUrl = hook.url.replace("/hook/post-tool", "/hook/stop");
+		expect(
+			(
+				await fetch(stopUrl, {
+					method: "POST",
+					headers: { "content-type": "application/json", ...hook.headers },
+					body: "{}",
+				})
+			).status,
+		).toBe(403);
 		const file = running.settingsFile as string;
 		await running.close();
 		running = undefined;
@@ -341,10 +344,9 @@ describe("the Stop hook endpoint (the finish rule)", () => {
 	it("a PostToolUse hook posts the tool's name and answers the note as context for the model", async () => {
 		const seen: string[] = [];
 		running = await startLocalBrowserMcp({
-			beforeFinish: async () => null,
 			afterTool: async (tool) => {
 				seen.push(tool);
-				return "Self-check failed: x";
+				return "Self-check found: x";
 			},
 		});
 		const hooks = JSON.parse(
@@ -363,12 +365,12 @@ describe("the Stop hook endpoint (the finish rule)", () => {
 		expect(answer).toEqual({
 			hookSpecificOutput: {
 				hookEventName: "PostToolUse",
-				additionalContext: "Self-check failed: x",
+				additionalContext: "Self-check found: x",
 			},
 		});
 	});
 
-	it("has no hook or settings file when the turn has no finish rule", async () => {
+	it("has no hook or settings file when the turn has no checks", async () => {
 		running = await startLocalBrowserMcp({});
 		expect(running.settingsFile).toBeUndefined();
 	});

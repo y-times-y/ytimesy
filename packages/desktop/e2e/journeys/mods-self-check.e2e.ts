@@ -164,8 +164,7 @@ test("a good change passes with no friction; white text on white is caught and t
 				"styles/white.css",
 				"body, body * { color: #fff !important; background-color: #fff !important; }\n",
 			),
-			done("Done: everything is white."),
-			// Sent back with the findings: it fixes the change.
+			// The finding came back with the write: it fixes the change itself.
 			write("styles/white.css", '[data-slot="messages"] { color: #fff; }\n'),
 			look(),
 			done("Fixed: only the messages are white now."),
@@ -174,8 +173,8 @@ test("a good change passes with no friction; white text on white is caught and t
 
 		// A good change: checked, passes, no extra round, Keep.
 		await ask(app, good, true);
-		expect(told(good)).not.toContain("Self-check failed");
-		expect(lookedText(good)).toContain("Self-check passed");
+		expect(told(good)).not.toContain("Self-check found");
+		expect(lookedText(good)).toContain("Self-check: no findings");
 		const looked = good.requests.find((request) =>
 			request.lastToolResult.includes("Pictures:"),
 		);
@@ -187,13 +186,13 @@ test("a good change passes with no friction; white text on white is caught and t
 		await closeReview(app, "review-keep");
 		expect(await styles(app)).toContain("styles/sidebar.css");
 
-		// White on white: the agent hears it after the write and cannot finish.
+		// White on white: the agent hears it with the write, as information, and fixes it.
 		await ask(app, white, false);
-		expect(told(white)).toContain("Self-check failed");
+		expect(told(white)).toContain("Self-check found");
 		expect(told(white)).toMatch(
 			/\[contrast\] .* reads at 1:1 \(needs 4\.5:1\)/,
 		);
-		expect(told(white)).toContain("attempt 1 of 3");
+		expect(told(white)).not.toMatch(/must|cannot finish|attempt \d of/i);
 		expect(await reviewOutcome(app)).toBe("kept");
 		await saveReview(app, "a2-white-fixed");
 		// Undo takes the fixed change away in one click.
@@ -207,7 +206,7 @@ test("a good change passes with no friction; white text on white is caught and t
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 	}));
 
-test("a hidden Send button and a hidden app are caught; the agent does not fix them, so after three tries the last good version comes back and the person is told why", () =>
+test("a hidden Send button and a hidden app are reported as information; the agent does not fix them, finishing is allowed, and the last good version comes back with the reason because the page is broken", () =>
 	journey(context, "mods-self-check-b", async (app) => {
 		const problems = await watchProblems(app);
 		const hideSend = scenario("Hide the send button", [
@@ -216,13 +215,9 @@ test("a hidden Send button and a hidden app are caught; the agent does not fix t
 				'[data-slot="composer"] .session-send { display: none !important; }\n',
 			),
 			done(),
-			done(),
-			done(),
 		]);
 		const hideAll = scenario("Hide everything for a clean look", [
 			write("styles/blank.css", "body { display: none !important; }\n"),
-			done(),
-			done(),
 			done(),
 		]);
 		scriptAgent(app, [hideSend, hideAll]);
@@ -231,7 +226,7 @@ test("a hidden Send button and a hidden app are caught; the agent does not fix t
 		expect(told(hideSend)).toContain(
 			"- [control] the Send/Stop button is hidden.",
 		);
-		expect(told(hideSend)).toContain("attempt 2 of 3");
+		expect(told(hideSend)).not.toMatch(/attempt \d of|cannot finish/i);
 		expect(await reviewOutcome(app)).toBe("reverted");
 		expect(
 			await app.c.eval<string>(
@@ -272,7 +267,6 @@ test("a squeezed composer and a font with missing glyphs are caught, and the age
 				"styles/tiny.css",
 				'[data-slot="composer"] { max-width: 140px !important; overflow: hidden !important; }\n',
 			),
-			done(),
 			write(
 				"styles/tiny.css",
 				'[data-slot="composer"] { --app-composer-bg: rgb(24, 24, 24); }\n',
@@ -284,7 +278,6 @@ test("a squeezed composer and a font with missing glyphs are caught, and the age
 				"styles/font.css",
 				`${boxFontFace("Boxes")}\nbody, body * { font-family: "Boxes", monospace !important; }\n`,
 			),
-			done(),
 			write(
 				"styles/font.css",
 				"body { font-family: ui-monospace, Menlo, monospace; }\n",

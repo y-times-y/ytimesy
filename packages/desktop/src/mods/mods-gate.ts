@@ -16,7 +16,6 @@ export const MODS_CHANNELS = [
 	CHANNELS.modsHistory,
 	CHANNELS.modsRestore,
 	CHANNELS.modsSetSafeMode,
-	CHANNELS.modsSetReviewBig,
 	CHANNELS.modsSafeModeShortcut,
 	CHANNELS.modsMarkGood,
 	CHANNELS.modsCrashed,

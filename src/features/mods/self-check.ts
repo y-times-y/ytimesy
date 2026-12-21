@@ -14,6 +14,7 @@ import type {
 	SelfCheckProblem,
 	SelfCheckResult,
 } from "#/domain/mods-self-check";
+import type { PixelCheck } from "#/domain/self-check-pixels";
 
 export type { SelfCheckProblem, SelfCheckResult };
 
@@ -71,7 +72,7 @@ function describe(element: Element) {
 	return `${region ? `${region} ` : ""}${element.tagName.toLowerCase()}${label ? ` "${label}"` : ""}`;
 }
 
-function colorReader(doc: Document) {
+export function colorReader(doc: Document) {
 	const canvas = doc.createElement("canvas");
 	canvas.width = canvas.height = 1;
 	const context = canvas.getContext("2d", {
@@ -268,12 +269,28 @@ function textElements(win: Window, doc: Document) {
 	return out;
 }
 
+/** Text over a picture or a scene: the CSS colours cannot say what is behind it, the window's pixels can. */
+const MAX_PIXEL_CHECKS = 60;
+
 function checkContrast(
 	win: Window,
 	elements: readonly Element[],
 	problems: SelfCheckProblem[],
+	pixels: PixelCheck[] = [],
 ) {
 	const read = colorReader(win.document);
+	const sceneOn = Boolean(win.document.documentElement.dataset.modBackground);
+	/** An image, or only see-through layers down to the page over a running scene, sits behind the text. */
+	const pictureBehind = (element: Element) => {
+		for (let node: Element | null = element; node; node = node.parentElement) {
+			const style = win.getComputedStyle(node);
+			if (style.backgroundImage !== "none" && style.backgroundImage !== "")
+				return true;
+			if (read(style.backgroundColor)[3] >= 0.99)
+				return sceneOn && (node.tagName === "HTML" || node.tagName === "BODY");
+		}
+		return sceneOn;
+	};
 	const backdrop = (element: Element): Rgba => {
 		const layers: Rgba[] = [];
 		for (let node: Element | null = element; node; node = node.parentElement) {
@@ -296,6 +313,20 @@ function checkContrast(
 		// WCAG leaves disabled controls out.
 		if ((element as HTMLButtonElement).disabled) continue;
 		if (element.closest("[disabled], [aria-disabled=true]")) continue;
+		if (pixels.length < MAX_PIXEL_CHECKS && pictureBehind(element)) {
+			const box = element.getBoundingClientRect();
+			const size = Number.parseFloat(style.fontSize);
+			const bold = Number(style.fontWeight) >= 700;
+			const color = read(style.color);
+			pixels.push({
+				key: `contrast:${describe(element)}`,
+				label: describe(element),
+				color: [color[0], color[1], color[2], color[3]],
+				rect: { x: box.x, y: box.y, w: box.width, h: box.height },
+				need: size >= 24 || (bold && size >= 18.66) ? AA_LARGE : AA_NORMAL,
+			});
+			continue;
+		}
 		const back = backdrop(element);
 		const text = over(read(style.color), back);
 		const ratio = contrastRatio(text, back);
@@ -500,17 +531,19 @@ function checkErrorScreen(doc: Document, problems: SelfCheckProblem[]) {
 export function inspectPage(win: Window): {
 	problems: SelfCheckProblem[];
 	looked: { controls: number; texts: number };
+	pixels?: PixelCheck[];
 } {
 	const doc = win.document;
 	const problems: SelfCheckProblem[] = [];
 	checkVisible(win, doc, problems);
 	const controls = checkControls(win, doc, problems);
 	const texts = textElements(win, doc);
-	checkContrast(win, texts, problems);
+	const pixels: PixelCheck[] = [];
+	checkContrast(win, texts, problems, pixels);
 	checkClippedAndOverlap(win, texts, problems);
 	checkGlyphs(win, doc, texts, problems);
 	checkErrorScreen(doc, problems);
-	return { problems, looked: { controls, texts: texts.length } };
+	return { problems, looked: { controls, texts: texts.length }, pixels };
 }
 
 /** The narrow-window checks: the controls still work and nothing spills sideways. */
@@ -595,17 +628,17 @@ export function checkChange(
 					(problem) => problem.key === "errors:screen",
 				) as SelfCheckProblem,
 			);
-	return { ok: problems.length === 0, problems, looked: after.looked };
-}
-
-/** The agent's view of a result: one line per problem, or a short pass. */
-export function selfCheckReport(result: SelfCheckResult) {
-	if (result.ok)
-		return `Self-check passed: the app stays readable and usable (${result.looked.controls} controls, ${result.looked.texts} texts checked).`;
-	return [
-		`Self-check failed: ${result.problems.length} problem${result.problems.length === 1 ? "" : "s"} this change adds.`,
-		...result.problems
-			.slice(0, 12)
-			.map((problem) => `- [${problem.kind}] ${problem.detail}`),
-	].join("\n");
+	return {
+		ok: problems.length === 0,
+		problems,
+		looked: after.looked,
+		...(after.pixels?.length
+			? {
+					pixels: {
+						viewport: { width: win.innerWidth, height: win.innerHeight },
+						items: after.pixels,
+					},
+				}
+			: {}),
+	};
 }
