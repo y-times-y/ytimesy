@@ -1254,11 +1254,19 @@ function current() {
 /** One hidden probe window per Customize turn, for the self-check's checks and pictures. */
 const probes = (() => {
 	let push: () => number = () => 0;
+	let wanted: string[] = [];
 	const host = createProbeHost({
 		open: async () => {
 			const visible = appPageWindow();
 			if (!visible) return null;
 			const [width = 1200, height = 800] = visible.getContentSize();
+			// What the person's page has on screen now: the probe is looked at once it has the same regions.
+			wanted = await visible.webContents
+				.executeJavaScript(
+					`["header","composer","sidebar","messages"].filter((slot) => document.querySelector('[data-slot="' + slot + '"]'))`,
+					true,
+				)
+				.catch(() => []);
 			return openProbeWindow({
 				appOrigin: APP_ORIGIN,
 				appVersion: APP_VERSION,
@@ -1274,7 +1282,7 @@ const probes = (() => {
 			while (Date.now() < end) {
 				const ready = await window.webContents
 					.executeJavaScript(
-						`Boolean(window[${JSON.stringify(SELF_CHECK_GLOBAL)}]?.ready?.())`,
+						`Boolean(window[${JSON.stringify(SELF_CHECK_GLOBAL)}]?.ready?.()) && ${JSON.stringify(wanted)}.every((slot) => document.querySelector('[data-slot="' + slot + '"]'))`,
 						true,
 					)
 					.catch(() => false);
