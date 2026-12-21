@@ -121,6 +121,13 @@ test("a clicked link reaches the browser once with its exact address; a refused 
 				(list) => list.length >= 3,
 			);
 			expect(opened(app)).toEqual([URL_TEXT, URL_TEXT, URL_TEXT]);
+			// The toast leaves on its own removal timer (200 ms in sonner, measured
+			// 208 ms on CI); a loaded runner can hold that timer past any fixed
+			// wait, so wait for the toast to be gone, then check it stays gone.
+			await until(
+				() => app.c.eval<unknown>(TOAST, false),
+				(toast) => toast === null,
+			);
 			await delay(1000);
 			expect(await app.c.eval(TOAST, false)).toBeNull();
 			void chat;
