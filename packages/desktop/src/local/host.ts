@@ -1153,6 +1153,7 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsMoveToComputer, (_event, value) =>
 		chats({ ...object(value), op: "move-to-computer" }),
 	);
+	handle(CHANNELS.chatsUsage, () => chats({ op: "usage" }));
 	handle(CHANNELS.chatsProjects, () => chats({ op: "projects" }));
 	handle(CHANNELS.chatsAddProject, (_event, value) =>
 		chats({ ...object(value), op: "add-project" }),

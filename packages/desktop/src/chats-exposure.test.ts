@@ -31,6 +31,7 @@ const READ_CHANNELS = [
 	"chatsSend",
 	"chatsQueued",
 	"chatsStop",
+	"chatsUsage",
 ] as const;
 
 it("exposes `chats` only on the app's origin, with no environment flag", () => {

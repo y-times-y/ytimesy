@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useMemo, useState } from "react";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import {
 	formatTokens,
 	type HeatmapFilter,
@@ -16,15 +17,10 @@ import {
 	type UsageDailyRow,
 	type UsageRange,
 	type UsageSummary,
+	withLocalUsage,
 } from "#/domain/usage-report";
 import { UsageHeatmap } from "./usage-heatmap";
 import { usageReportFn } from "./usage-report.fn";
-
-const SOURCE_LABELS: Record<string, string> = {
-	box: "Turn boxes",
-	"durable-object": "Durable Objects",
-	y2: "Y²",
-};
 
 function Change({ summary }: { summary: UsageSummary }) {
 	if (!summary.previous) return <span>all time</span>;
@@ -81,9 +77,12 @@ function BreakdownList({
 export function UsageReportView({
 	rows,
 	today,
+	computerCounted = true,
 }: {
 	rows: readonly UsageDailyRow[];
 	today: string;
+	/** False in a browser: it cannot read chats kept only on a computer. */
+	computerCounted?: boolean;
 }) {
 	const [range, setRange] = useState<UsageRange>("30d");
 	const [filter, setFilter] = useState<HeatmapFilter>("all");
@@ -171,8 +170,9 @@ export function UsageReportView({
 				most tokens.
 			</p>
 			<p className="settings-copy">
-				Counts chats run through ytimesy only. Usage on your own machine and the
-				cloud-machine-time limits are separate meters.
+				{computerCounted
+					? "Counts ytimesy chats, in the cloud and on your computer."
+					: "Chats kept only on this computer are counted in the desktop app."}
 			</p>
 			<div className="usage-report-lists">
 				<BreakdownList
@@ -185,24 +185,33 @@ export function UsageReportView({
 				/>
 				<BreakdownList title="By model" items={summary.byModel} />
 				<BreakdownList title="By project" items={summary.byProject} />
-				<BreakdownList
-					title="By where it ran"
-					items={summary.bySource}
-					label={(key, fallback) => SOURCE_LABELS[key] ?? fallback}
-				/>
 			</div>
 		</div>
 	);
 }
 
-export function UsageReport() {
+/** `cloud`: the account has cloud usage to read; without it only this computer's own is shown (desktop app). */
+export function UsageReport({ cloud = true }: { cloud?: boolean }) {
 	const read = useServerFn(usageReportFn);
 	const report = useQuery({
 		queryKey: ["usage-report"],
 		queryFn: () => read(),
+		enabled: cloud,
 		staleTime: 60_000,
 		retry: false,
 	});
+	// The desktop app adds the chats only this computer holds; a browser cannot.
+	const readLocal = desktopBridge()?.chats?.usage;
+	const local = useQuery({
+		queryKey: ["usage-report-local"],
+		queryFn: async () => (await readLocal?.())?.rows ?? [],
+		enabled: Boolean(readLocal),
+		staleTime: 60_000,
+		retry: false,
+	});
+	const today = report.data?.today ?? new Date().toISOString().slice(0, 10);
+	const ready = (!cloud || report.data) && (!readLocal || !local.isPending);
+	const failed = Boolean(cloud && report.error);
 	return (
 		<section className="settings-section" aria-label="Token usage">
 			<header className="settings-section-head">
@@ -211,10 +220,10 @@ export function UsageReport() {
 					<p>Tokens spent by your chats, by provider, model and project.</p>
 				</div>
 			</header>
-			{report.isPending ? (
+			{!ready && !failed ? (
 				<p className="settings-copy">Loading usage…</p>
 			) : null}
-			{report.error ? (
+			{failed ? (
 				<div className="settings-inline-error">
 					<p role="alert">Token usage is unavailable.</p>
 					<button
@@ -226,8 +235,12 @@ export function UsageReport() {
 					</button>
 				</div>
 			) : null}
-			{report.data ? (
-				<UsageReportView rows={report.data.rows} today={report.data.today} />
+			{ready && !failed ? (
+				<UsageReportView
+					rows={withLocalUsage(report.data?.rows ?? [], local.data ?? [])}
+					today={today}
+					computerCounted={Boolean(readLocal)}
+				/>
 			) : null}
 		</section>
 	);
