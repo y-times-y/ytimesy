@@ -49,67 +49,78 @@ for (const [name, screens] of [
 	["every screen", ["chat", "sidebar", "right-panel", "settings", "narrow"]],
 ] as const) {
 	test(`a Customize turn that writes three files and looks (${name}) changes nothing the person did not ask to change`, () =>
-		journey(context, `mods-calm-changes-${name.replace(" ", "-")}`, async (app) => {
-			const steps: Step[] = [
-				write("styles/calm.css", THEME),
-				write("pr-checklist/mod.json", MANIFEST),
-				write("pr-checklist/panel.html", PAGE),
-				look([...screens]),
-				{ text: "Done." },
-			];
-			let requests = 0;
-			app.model.script = (request) => {
-				if (!request.tools.includes("look")) return undefined;
-				if (!request.allUserText.includes(ASK)) return undefined;
-				requests++;
-				return steps.shift() ?? { text: "Done." };
-			};
-			await useKeyModelHere(app);
-			await openModsSettings(app);
-			await app.c.eval(CALM_RECORDER, false);
-			await askCustomize(app, ASK);
-			await waitUntil(
-				() =>
-					app.c.eval<boolean>(
-						"location.pathname.includes('/thread/')",
-						false,
-					),
-				"the Customize chat to open",
-			);
-			await waitUntil(
-				async () => requests > 0,
-				"the agent to start",
-				60_000,
-			);
-			const chatId =
-				(await app.chats()).find((chat) => chat.title?.includes(ASK))?.id ??
-				(await app.path()).split("/thread/")[1] ??
-				"";
-			await app.waitForState(chatId, "idle", 150_000);
-			await delay(1200);
-			const report = await calmReport(app);
-			const dir = process.env.E2E_SHOTS;
-			if (dir) {
-				mkdirSync(dir, { recursive: true });
-				writeFileSync(
-					`${dir}/timeline-${name.replace(" ", "-")}-${Date.now()}.json`,
-					JSON.stringify(report, null, 1),
+		journey(
+			context,
+			`mods-calm-changes-${name.replace(" ", "-")}`,
+			async (app) => {
+				const steps: Step[] = [
+					write("styles/calm.css", THEME),
+					write("pr-checklist/mod.json", MANIFEST),
+					write("pr-checklist/panel.html", PAGE),
+					look([...screens]),
+					{ text: "Done." },
+				];
+				let requests = 0;
+				app.model.script = (request) => {
+					if (!request.tools.includes("look")) return undefined;
+					if (!request.allUserText.includes(ASK)) return undefined;
+					requests++;
+					return steps.shift() ?? { text: "Done." };
+				};
+				await useKeyModelHere(app);
+				await openModsSettings(app);
+				await app.c.eval(CALM_RECORDER, false);
+				await askCustomize(app, ASK);
+				await waitUntil(
+					() =>
+						app.c.eval<boolean>(
+							"location.pathname.includes('/thread/')",
+							false,
+						),
+					"the Customize chat to open",
 				);
-			}
-			await shot(app, `calm-end-${name.replace(" ", "-")}`);
-			const { samples: _s, shifts: _h, ...numbers } = report;
-			console.error(`[calm] ${name}: ${JSON.stringify(numbers)}`);
-			// The window is squeezed to the narrow width (an emulated viewport) at most once, as the turn ends: never after each file written.
-			// (Asking to see the narrow screen is a second one.)
-			const squeezes = name === "chat" ? 2 : 4;
-			expect(report.widthChanges, "the window's width changed").toBeLessThanOrEqual(squeezes);
-			expect(report.sidebarChanges, "the sidebar opened or closed").toBeLessThanOrEqual(squeezes);
-			expect(report.shiftSum, "layout shift").toBeLessThan(0.5);
-			expect(report.scrollJumps, "the chat jumped").toBe(0);
-			if (name === "chat")
-				expect(report.panelChanges, "the right panel opened or closed").toBe(0);
-			else
+				await waitUntil(async () => requests > 0, "the agent to start", 60_000);
+				const chatId =
+					(await app.chats()).find((chat) => chat.title?.includes(ASK))?.id ??
+					(await app.path()).split("/thread/")[1] ??
+					"";
+				await app.waitForState(chatId, "idle", 150_000);
+				await delay(1200);
+				const report = await calmReport(app);
+				const dir = process.env.E2E_SHOTS;
+				if (dir) {
+					mkdirSync(dir, { recursive: true });
+					writeFileSync(
+						`${dir}/timeline-${name.replace(" ", "-")}-${Date.now()}.json`,
+						JSON.stringify(report, null, 1),
+					);
+				}
+				await shot(app, `calm-end-${name.replace(" ", "-")}`);
+				const { samples: _s, shifts: _h, ...numbers } = report;
+				console.error(`[calm] ${name}: ${JSON.stringify(numbers)}`);
+				// The window is squeezed to the narrow width (an emulated viewport) at most once, as the turn ends: never after each file written.
+				// (Asking to see the narrow screen is a second one.)
+				const squeezes = name === "chat" ? 2 : 4;
+				expect(
+					report.widthChanges,
+					"the window's width changed",
+				).toBeLessThanOrEqual(squeezes);
+				expect(
+					report.sidebarChanges,
+					"the sidebar opened or closed",
+				).toBeLessThanOrEqual(squeezes);
+				expect(report.shiftSum, "layout shift").toBeLessThan(0.5);
+				expect(report.scrollJumps, "the chat jumped").toBe(0);
+				if (name === "chat")
+					expect(report.panelChanges, "the right panel opened or closed").toBe(
+						0,
+					);
 				// A screen the agent asked to see opens once and goes back; a panel is never left open.
-				expect(report.panelChanges, "the right panel opened or closed").toBeLessThanOrEqual(2);
-		}));
+				else
+					expect(
+						report.panelChanges,
+						"the right panel opened or closed",
+					).toBeLessThanOrEqual(2);
+			},
+		));
 }
