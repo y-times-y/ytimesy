@@ -16,7 +16,12 @@ test("a working chat stays under Working while another chat is open, and moves t
 			const release = app.model.hold("Refactor the checkout");
 			const a = await app.startChatInAddedFolder("Refactor the checkout");
 			await app.waitForState(a.chatId, "running", 30_000);
-			expect(await app.groupOf(a.chatId)).toBe("working");
+			// The app's store runs the turn a few tens of ms before the page draws
+			// it (measured on CI: 33 and 41 ms), so wait for the page to say so.
+			// From then on it is watched every 40 ms: a flash of "Recently
+			// finished" between two checks below is seen too.
+			const watch = await app.watchGroup(a.chatId);
+			await app.waitForGroup(a.chatId, "working");
 
 			// They open another chat while it works: it stays under Working, never
 			// under Recently finished. (The list re-reads after the switch: the row
@@ -31,6 +36,15 @@ test("a working chat stays under Working while another chat is open, and moves t
 				expect(group, `check ${i + 1} while it works`).toBe("working");
 				await delay(1500);
 			}
+
+			// It never left Working since the page first showed it there (a moment
+			// with no row, while the list re-reads, is not a group).
+			const seen = await watch.groups();
+			const from = seen.findIndex(([, group]) => group === "working");
+			expect(
+				seen.slice(from).filter(([, group]) => group === "done"),
+				`the row's groups over time: ${JSON.stringify(seen)}`,
+			).toEqual([]);
 
 			// It ends: within a few seconds it is under Recently finished.
 			release();
