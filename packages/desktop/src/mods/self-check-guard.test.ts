@@ -158,7 +158,6 @@ describe("the Customize guard", () => {
 			"check:/mods",
 			"check:/mods:narrow",
 			"check:/mods",
-			"check:/mods",
 		]);
 	});
 
