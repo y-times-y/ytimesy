@@ -89,6 +89,7 @@ import {
 	devMockKeychain,
 	devPickChatFolder,
 	devRecoveryDialogs,
+	devTurnSilentMs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { modsDirectory } from "../mods/mods-repo.ts";
@@ -782,6 +783,14 @@ export async function startLocalChats(input: {
 			...(devCodexBackend({ packaged: app.isPackaged, env })
 				? {
 						codexBackend: devCodexBackend({
+							packaged: app.isPackaged,
+							env,
+						}),
+					}
+				: {}),
+			...(devTurnSilentMs({ packaged: app.isPackaged, env })
+				? {
+						devTurnSilentMs: devTurnSilentMs({
 							packaged: app.isPackaged,
 							env,
 						}),
