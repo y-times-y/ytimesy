@@ -81,3 +81,52 @@ test("an open mod panel is not blanked, removed or reloaded in view when its pag
 		},
 		{ repos: ["shop-app"] },
 	));
+
+const SKY_MANIFEST = JSON.stringify({
+	id: "deep-sea",
+	name: "Deep sea",
+	version: "1.0.0",
+	api: 1,
+	description: "A scene behind the app.",
+	slots: [{ type: "background", id: "sea", title: "Sea", entry: "sea.html" }],
+});
+const sea = (color: string) =>
+	`<body style="margin:0;background:${color}"></body>`;
+
+test("a background scene is not blanked or reloaded in view when the agent rewrites it", () =>
+	journey(context, "mods-frame-swap-background", async (app) => {
+		const folder = join(app.profile, "mods", "deep-sea");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "mod.json"), SKY_MANIFEST);
+		writeFileSync(join(folder, "sea.html"), sea("#06203a"));
+		await waitUntil(
+			() =>
+				app.c.eval<boolean>(
+					"Boolean(document.querySelector('.mod-background iframe[data-mod-loaded=true]'))",
+					false,
+				),
+			"the background to load",
+			60_000,
+		);
+		await delay(800);
+		await app.c.eval(
+			`(() => { const log = (window.__bg = []); setInterval(() => { const f = [...document.querySelectorAll('.mod-background iframe:not([data-mod-pending])')]; log.push([f.length, f.filter((x) => x.getAttribute('data-mod-loaded') === 'true').length]); }, 20); })()`,
+			false,
+		);
+		await delay(300);
+		for (const color of ["#0a4a6e", "#0e6b8f", "#021018"]) {
+			writeFileSync(join(folder, "sea.html"), sea(color));
+			await delay(1500);
+		}
+		const log = await app.c.eval<[number, number][]>("window.__bg", false);
+		const blank = log.filter(
+			([frames, loaded]) => frames < 1 || loaded < frames,
+		);
+		console.error(
+			`[frame-swap-bg] samples=${log.length} blank=${blank.length}`,
+		);
+		expect(
+			blank,
+			"the background was blank or not loaded at some moment",
+		).toEqual([]);
+	}));

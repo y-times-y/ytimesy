@@ -593,8 +593,7 @@ function ModBackgroundSlot() {
 			inert
 			data-mod-slot={placed.key}
 		>
-			<ModFrame
-				key={filesKey(placed.mod)}
+			<SwappingFrame
 				mod={placed.mod}
 				kind="page"
 				entry={placed.slot.entry}
