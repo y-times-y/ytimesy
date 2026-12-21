@@ -250,7 +250,11 @@ test("the example shader background, written by the agent, draws behind the app,
 			m.saturation >= SCENE_MIN_SATURATION &&
 			m.distinct >= SCENE_MIN_COLOURS;
 		let paint = await sceneMetrics(app);
-		for (let i = 0; i < 40 && !reads(paint); i++) {
+		const began = Date.now();
+		while (!reads(paint) && Date.now() - began < 25_000) {
+			console.error(
+				`[e2e] scene at ${Math.round((Date.now() - began) / 1000)} s ${JSON.stringify(paint)}`,
+			);
 			await delay(1000);
 			paint = await sceneMetrics(app);
 		}
