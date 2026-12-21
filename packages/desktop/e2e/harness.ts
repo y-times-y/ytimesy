@@ -1966,6 +1966,24 @@ function sourceModels(source: string) {
 }
 
 /**
+ * Forgets the account's saved customizations (mods, theme, part choices). The
+ * desktop app saves them to the account and the web applies them, and every
+ * journey of a shard is the same account: one that installs a part mod
+ * (mods-settings-simple) changed what the web showed the next one
+ * (messy-store: no chats listed, the computer offline, a 240 s timeout).
+ */
+async function resetAccountCustomizations(context: E2eContext) {
+	const client = new pg.Client({ connectionString: context.databaseUrl });
+	client.on("error", () => undefined);
+	await client.connect();
+	try {
+		await client.query("delete from user_customizations");
+	} finally {
+		await client.end().catch(() => undefined);
+	}
+}
+
+/**
  * Runs one journey on a fresh app and always closes it. On a failure the
  * page's picture and text are kept (E2E_ARTIFACTS).
  */
@@ -1975,6 +1993,7 @@ export async function journey(
 	body: (app: Desktop) => Promise<void>,
 	options: DesktopOptions = {},
 ) {
+	await resetAccountCustomizations(context);
 	const app = await Desktop.open(context, name, options);
 	try {
 		await body(app);
