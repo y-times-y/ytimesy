@@ -113,6 +113,14 @@ new version from the website").
 - Each installed app reads its channel's feed (`src/updates.ts`):
   `https://github.com/y-times-y/ytimesy/releases/download/desktop-<channel>/latest*.yml`.
   People choose Stable or Beta in Help › Updates.
+- **When it checks** (`src/updates.ts`): 15 seconds after launch, every hour,
+  and 15 seconds after the computer wakes from sleep (several wakes make one
+  check), so an app left open or minimized still finds a release. A failed check
+  is tried once more after 2 minutes (the hourly polls go on); a failed download
+  shows "failed" once and is tried again after 24 hours (the polls in between do
+  not restart it, "Check for Updates…" does). Nothing checks while a version is
+  downloading, ready or waiting for a manual download. There is no badge or
+  marker: the prompt is the page's own.
 - Downloads happen in the background; **installation happens only when the
   app quits** (or from "Restart to Update"). Every quit, including that one,
   asks first while a local chat is running on the computer, so an update never

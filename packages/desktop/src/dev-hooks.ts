@@ -346,7 +346,14 @@ export function devCliRegistry(input: { packaged: boolean; env: Env }) {
  * only appends how it was asked to YTIMESY_DEV_UPDATE_LOG, never replacing the
  * app. YTIMESY_DEV_UPDATE_CURRENT_VERSION stands in for the app's version (to
  * try the below-the-minimum case); YTIMESY_DEV_UPDATE_BUSY_FILE stands in for
- * a running local chat while that file exists. Never in an installed build.
+ * a running local chat while that file exists. For the check schedule:
+ * YTIMESY_DEV_UPDATE_AVAILABLE_FILE makes the version "published" only while
+ * that file exists (before it, a check finds nothing newer),
+ * YTIMESY_DEV_UPDATE_FAIL_CHECKS=<n> fails that many first checks,
+ * YTIMESY_DEV_UPDATE_POLL_MS / _RESUME_DELAY_MS / _RETRY_MS shorten the waits,
+ * and YTIMESY_DEV_UPDATE_WAKE_FILE, once written, is a wake from sleep (the
+ * file is removed again). Every check is appended to YTIMESY_DEV_UPDATE_LOG.
+ * Never in an installed build.
  */
 export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 	if (input.packaged) return undefined;
@@ -365,6 +372,14 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 			// A log that cannot be written is not worth failing the run for.
 		}
 	};
+	const availableFile =
+		input.env.YTIMESY_DEV_UPDATE_AVAILABLE_FILE || undefined;
+	const wakeFile = input.env.YTIMESY_DEV_UPDATE_WAKE_FILE || undefined;
+	let failChecks = Number(input.env.YTIMESY_DEV_UPDATE_FAIL_CHECKS) || 0;
+	const ms = (name: string) => {
+		const value = Number(input.env[name]);
+		return Number.isFinite(value) && value > 0 ? value : undefined;
+	};
 	const updater = Object.assign(emitter, {
 		autoDownload: false,
 		autoInstallOnAppQuit: false,
@@ -373,7 +388,17 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 		isUpdateSupported: (_info: { version: string }) => true,
 		setFeedURL: (_options: unknown) => {},
 		checkForUpdates: async () => {
+			record({ call: "check", at: Date.now() });
 			emitter.emit("checking-for-update");
+			if (failChecks > 0) {
+				failChecks -= 1;
+				emitter.emit("error", new Error("the feed is not answering"));
+				return null;
+			}
+			if (availableFile && !fs.existsSync(availableFile)) {
+				emitter.emit("update-not-available", { version: "0.0.0" });
+				return null;
+			}
 			emitter.emit("update-available", { version });
 			// An unsigned build only learns the version exists: nothing downloads.
 			if (installable) emitter.emit("update-downloaded", { version });
@@ -388,6 +413,25 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 		installable,
 		currentVersion: input.env.YTIMESY_DEV_UPDATE_CURRENT_VERSION || undefined,
 		firstCheckDelayMs: 1_000,
+		/** Shorter waits of the check schedule (undefined: the product's own). */
+		checkEveryMs: ms("YTIMESY_DEV_UPDATE_POLL_MS"),
+		resumeCheckDelayMs: ms("YTIMESY_DEV_UPDATE_RESUME_DELAY_MS"),
+		failedCheckRetryMs: ms("YTIMESY_DEV_UPDATE_RETRY_MS"),
+		/** Calls `wake` each time the wake file is written (then removes it). */
+		watchWake(wake: () => void) {
+			if (!wakeFile) return;
+			const timer = setInterval(() => {
+				if (!fs.existsSync(wakeFile)) return;
+				try {
+					fs.rmSync(wakeFile);
+				} catch {
+					return;
+				}
+				record({ call: "wake", at: Date.now() });
+				wake();
+			}, 200);
+			timer.unref();
+		},
 		/** A local chat "runs" while YTIMESY_DEV_UPDATE_BUSY_FILE exists. */
 		busy: () => (busyFile ? fs.existsSync(busyFile) : false),
 		/** Calls `changed` whenever that file appears or goes away. */
