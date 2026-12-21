@@ -3,10 +3,16 @@ import { CHANNELS } from "../channels.ts";
 /** What a call the hidden probe window will not make answers (the page ignores it: self-check-host.ts). */
 export const PROBE_REFUSAL = "The preview window does not do this";
 
-/** The only calls the hidden probe window may make: read the mods folder, listen to its changes, say what the app is. */
+/** The only calls the hidden probe window may make: read the mods folder and the local chats, listen to its changes, say what the app is. */
 export const PROBE_INVOKE: ReadonlySet<string> = new Set([
 	CHANNELS.modsRead,
 	CHANNELS.appInfo,
+	// Reading the local chat store (never writing), so a thread draws its messages.
+	CHANNELS.chatsList,
+	CHANNELS.chatsPage,
+	CHANNELS.chatsSince,
+	CHANNELS.chatsDetail,
+	CHANNELS.chatsBlob,
 ]);
 export const PROBE_LISTEN: ReadonlySet<string> = new Set([
 	CHANNELS.modsChanged,

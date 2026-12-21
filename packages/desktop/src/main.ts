@@ -1279,10 +1279,12 @@ const probes = (() => {
 		pageOn: (window) => electronSelfCheckPage(window, () => push()),
 		ready: async (window) => {
 			const end = Date.now() + PROBE_READY_MS;
+			// The regions the person's page has: waited for a few seconds, then looked at as it is.
+			const slotsUntil = Date.now() + 6000;
 			while (Date.now() < end) {
 				const ready = await window.webContents
 					.executeJavaScript(
-						`Boolean(window[${JSON.stringify(SELF_CHECK_GLOBAL)}]?.ready?.()) && ${JSON.stringify(wanted)}.every((slot) => document.querySelector('[data-slot="' + slot + '"]'))`,
+						`Boolean(window[${JSON.stringify(SELF_CHECK_GLOBAL)}]?.ready?.()) && (${Date.now() > slotsUntil} || ${JSON.stringify(wanted)}.every((slot) => document.querySelector('[data-slot="' + slot + '"]')))`,
 						true,
 					)
 					.catch(() => false);

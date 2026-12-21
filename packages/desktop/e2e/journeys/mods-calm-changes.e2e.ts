@@ -9,6 +9,7 @@ import {
 	calmReport,
 	openModsSettings,
 	pageWindows,
+	probePicture,
 	shot,
 	useKeyModelHere,
 	waitUntil,
@@ -94,6 +95,8 @@ for (const [name, screens] of [
 				// The hidden probe window is where the agent's checks and looks are drawn: watched while the turn runs.
 				let probesSeen = 0;
 				let extraVisible = 0;
+				let probeShots = 0;
+				let lastProbeShot = 0;
 				// With E2E_SHOTS set: a frame of the person's window every 400 ms (the evidence strip).
 				const stripDir = process.env.E2E_SHOTS;
 				let stripFrame = 0;
@@ -120,8 +123,29 @@ for (const [name, screens] of [
 				const watching = setInterval(() => {
 					void pageWindows(app).then(
 						({ visible, probes }) => {
-							probesSeen = Math.max(probesSeen, probes);
+							probesSeen = Math.max(probesSeen, probes.length);
 							if (visible > 1) extraVisible++;
+							// With E2E_SHOTS set: what the probe window shows (the pictures the agent gets are made from it).
+							const target = probes[0];
+							if (
+								stripDir &&
+								target &&
+								probeShots < 4 &&
+								Date.now() - lastProbeShot > 2500
+							) {
+								probeShots++;
+								lastProbeShot = Date.now();
+								const n = probeShots;
+								void probePicture(app, target.targetId).then(
+									(data) => {
+										writeFileSync(
+											`${stripDir}/probe-${name.replace(" ", "-")}-${n}.jpg`,
+											Buffer.from(data, "base64"),
+										);
+									},
+									() => undefined,
+								);
+							}
 						},
 						() => undefined,
 					);

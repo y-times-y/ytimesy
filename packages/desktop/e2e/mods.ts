@@ -633,16 +633,38 @@ export function calmClock(app: Desktop, wallMs: number) {
 		.then((start) => Math.round(wallMs - start));
 }
 
-/** The app's page targets: the person's window (no probe flag) and any hidden probe windows. */
+/** The app's page targets: the person's window (a page of the app without the probe flag) and any hidden probe windows. */
 export async function pageWindows(app: Desktop) {
 	const { targetInfos } = await app.c.send<{
-		targetInfos: { type: string; url: string }[];
+		targetInfos: { targetId: string; type: string; url: string }[];
 	}>("Target.getTargets");
-	const pages = targetInfos.filter((target) => target.type === "page");
+	const pages = targetInfos.filter(
+		(target) => target.type === "page" && /^https?:/.test(target.url),
+	);
 	return {
 		visible: pages.filter((target) => !/[?&]probe=1/.test(target.url)).length,
-		probes: pages.filter((target) => /[?&]probe=1/.test(target.url)).length,
+		probes: pages.filter((target) => /[?&]probe=1/.test(target.url)),
 	};
+}
+
+/** A picture of a hidden probe window (what the agent's pictures are made from), as JPEG base64. */
+export async function probePicture(app: Desktop, targetId: string) {
+	const { sessionId } = await app.c.send<{ sessionId: string }>(
+		"Target.attachToTarget",
+		{ targetId, flatten: true },
+	);
+	try {
+		const shot = await app.c.send<{ data: string }>(
+			"Page.captureScreenshot",
+			{ format: "jpeg", quality: 60 },
+			sessionId,
+		);
+		return shot.data;
+	} finally {
+		await app.c
+			.send("Target.detachFromTarget", { sessionId })
+			.catch(() => undefined);
+	}
 }
 
 export type CalmSummary = {
