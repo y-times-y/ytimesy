@@ -1465,6 +1465,24 @@ export class Desktop {
 		);
 	}
 
+	/** Types into the composer without sending. */
+	async typeInComposer(text: string) {
+		await must(this.c, COMPOSER, "the composer", 15_000);
+		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+		await this.c.send("Input.insertText", { text });
+		await delay(250);
+	}
+	/** What the composer holds now. */
+	composerText() {
+		return this.c.eval<string>(`${COMPOSER}?.value ?? ''`, false);
+	}
+	/** Clicks a sidebar row and returns at once (no settling), as a person does. */
+	async clickThread(chatId: string) {
+		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
+		await must(this.c, row, `the sidebar row of ${chatId}`, 20_000);
+		await this.c.eval(`(${row}).click()`, false);
+	}
+
 	/** Types a message into the composer and presses Enter. */
 	async send(text: string) {
 		this.model.sent.add(text);
