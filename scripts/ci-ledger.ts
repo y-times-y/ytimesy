@@ -1,0 +1,136 @@
+/**
+ * The flake ledger: how every journey and shard did over the last N finished
+ * runs of the E2E workflow.
+ *   pnpm ci:ledger [--runs 30] [--branch main] [--markdown]
+ * Prints a table (or Markdown), writes .ci-ledger.json (gitignored) and, when
+ * GITHUB_STEP_SUMMARY is set, appends the Markdown there. Needs only `gh auth`
+ * (or GITHUB_TOKEN). Per-job results are cached in .ci-ledger-cache/ so a
+ * second run only fetches new jobs. Rules for using it: docs/releases.md.
+ */
+import { execFile } from "node:child_process";
+import {
+	appendFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
+import { promisify } from "node:util";
+import {
+	buildLedger,
+	type JourneyResult,
+	type LedgerJob,
+	type LedgerRun,
+	parseJobLog,
+	renderMarkdown,
+	renderText,
+} from "./ci-ledger-lib";
+
+const REPO = "y-times-y/ytimesy";
+const CACHE = ".ci-ledger-cache";
+const run = promisify(execFile);
+
+const args = process.argv.slice(2);
+const opt = (name: string, fallback: string) => {
+	const i = args.indexOf(`--${name}`);
+	return i >= 0 ? (args[i + 1] ?? fallback) : fallback;
+};
+const wantRuns = Number(opt("runs", "30"));
+const branch = opt("branch", "main");
+
+const gh = async (...a: string[]) =>
+	(await run("gh", a, { encoding: "utf8", maxBuffer: 256 << 20 })).stdout;
+
+async function pool<T, R>(
+	items: T[],
+	n: number,
+	fn: (t: T) => Promise<R>,
+): Promise<R[]> {
+	const out: R[] = new Array(items.length);
+	let next = 0;
+	await Promise.all(
+		Array.from({ length: n }, async () => {
+			while (next < items.length) {
+				const i = next++;
+				out[i] = await fn(items[i]);
+			}
+		}),
+	);
+	return out;
+}
+
+async function jobResults(jobId: number): Promise<JourneyResult[]> {
+	const file = `${CACHE}/${jobId}.json`;
+	if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
+	const log = await gh("api", `repos/${REPO}/actions/jobs/${jobId}/logs`);
+	const results = parseJobLog(log);
+	mkdirSync(CACHE, { recursive: true });
+	writeFileSync(file, JSON.stringify(results));
+	return results;
+}
+
+async function main() {
+	// Over-fetch: cancelled runs (a newer push superseded them) are not finished results.
+	const listed = JSON.parse(
+		await gh(
+			"run",
+			"list",
+			"--repo",
+			REPO,
+			"--workflow",
+			"e2e.yml",
+			"--branch",
+			branch,
+			"--status",
+			"completed",
+			"--limit",
+			String(wantRuns * 3),
+			"--json",
+			"databaseId,conclusion,headSha,createdAt",
+		),
+	) as {
+		databaseId: number;
+		conclusion: string;
+		headSha: string;
+		createdAt: string;
+	}[];
+	const finished = listed
+		.filter((r) => r.conclusion === "success" || r.conclusion === "failure")
+		.slice(0, wantRuns);
+	const runs: LedgerRun[] = await pool(finished, 4, async (r) => {
+		const { jobs } = JSON.parse(
+			await gh(
+				"api",
+				`repos/${REPO}/actions/runs/${r.databaseId}/jobs?per_page=100`,
+			),
+		) as { jobs: { id: number; name: string; conclusion: string | null }[] };
+		const wanted = jobs.filter(
+			(j) =>
+				/journeys \(\d+\)$/.test(j.name) &&
+				(j.conclusion === "success" || j.conclusion === "failure"),
+		);
+		const ledgerJobs: LedgerJob[] = await pool(wanted, 4, async (j) => ({
+			jobId: j.id,
+			name: j.name,
+			conclusion: j.conclusion as "success" | "failure",
+			results: await jobResults(j.id),
+		}));
+		return {
+			runId: r.databaseId,
+			sha: r.headSha,
+			createdAt: r.createdAt,
+			jobs: ledgerJobs,
+		};
+	});
+	const ledger = buildLedger(runs);
+	writeFileSync(".ci-ledger.json", `${JSON.stringify(ledger, null, 2)}\n`);
+	const markdown = renderMarkdown(ledger);
+	console.log(args.includes("--markdown") ? markdown : renderText(ledger));
+	if (process.env.GITHUB_STEP_SUMMARY)
+		appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${markdown}\n`);
+}
+
+main().catch((e) => {
+	console.error(e instanceof Error ? e.message : e);
+	process.exit(1);
+});

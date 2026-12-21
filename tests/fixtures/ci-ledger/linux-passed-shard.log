@@ -1,0 +1,12 @@
+✓ 5786 modules transformed.
+✓ built in 3.31s
+✓ 8265 modules transformed.
+✓ built in 5.45s
+ ✓ packages/desktop/e2e/journeys/control-matrix.e2e.ts > control matrix, web: every control on a Mac chat opened from the browser does what it says, or is hidden or says why not 70837ms
+ ✓ packages/desktop/e2e/journeys/control-matrix.e2e.ts > control matrix, app: every control on a Mac chat in the app does what it says, and the browser sees it 33232ms
+ ✓ packages/desktop/e2e/journeys/control-matrix.e2e.ts > archive on a Mac chat in the app takes it off the list, here and in the browser 28004ms
+ ✓ packages/desktop/e2e/journeys/control-matrix.e2e.ts > from the web, after a reload on a Mac chat, one click on the Super agent row opens it and "+" starts a new chat 22434ms
+ ✓ packages/desktop/e2e/journeys/browser-only-when-needed.e2e.ts > a task that starts a dev server and runs its tests never opens the browser 8431ms
+ ↓ packages/desktop/e2e/journeys/browser-only-when-needed.e2e.ts > @mac the agent's navigation for a UI check opens the Browser tab; one while the person looks at Files only shows the indicator, which opens it
+ ✓ packages/desktop/e2e/journeys/mods-pages.e2e.ts > a mod's page has a sidebar entry with a count, opens full width in place of the chat, keeps its notes across a reload, shows on the web, and a broken page leaves the app as it was 21474ms
+ ✓ packages/desktop/e2e/journeys/place-toggle-imported.e2e.ts > an imported session runs on this computer: its row and its place toggle agree, from the first open 28760ms
