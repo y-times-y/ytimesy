@@ -29,7 +29,12 @@ const usage = (input: number | null, output: number | null, cache = 0) => ({
 	cacheReadTokens: cache,
 	cacheWriteTokens: null,
 });
-const turn = (chatId: string, n: number, apiUsage: unknown) => {
+const turn = (
+	chatId: string,
+	n: number,
+	apiUsage: unknown,
+	modelId?: string,
+) => {
 	const items = [
 		{ kind: "userMessage", id: `${chatId}-u${n}`, text: "hi", apiUsage },
 		{ kind: "agentMessage", id: `${chatId}-a${n}`, text: "ok" },
@@ -42,6 +47,7 @@ const turn = (chatId: string, n: number, apiUsage: unknown) => {
 		items: [items[0] as SessionItem],
 		messages: [{ role: "user", content: "hi" }],
 		messagesFrom: 0,
+		...(modelId ? { modelId } : {}),
 	});
 	store.finalizeTurn({
 		chatId,
@@ -86,4 +92,19 @@ it("leaves out a chat the server holds, so nothing counts twice", () => {
 		route: { modelId: "gpt-5.5", revision: "r" },
 	});
 	expect(store.localOnlyUsage()).toEqual([]);
+});
+
+it("counts each turn under the model it ran on when the chat switched models", () => {
+	turn("sw", 1, usage(100, 10), "gpt-5.5");
+	turn("sw", 2, usage(200, 20), "claude-opus-5-5");
+	turn("sw", 3, usage(300, 30));
+	store.setChatMeta("sw", {
+		localOnly: true,
+		route: { modelId: "claude-opus-5-5", revision: "r" },
+	});
+	const byModel = Object.fromEntries(
+		store.localOnlyUsage().map((r) => [r.modelId, r.inputTokens]),
+	);
+	// Turn 3 predates nothing: it has no model kept, so it takes the chat's last route.
+	expect(byModel).toEqual({ "gpt-5.5": 100, "claude-opus-5-5": 500 });
 });

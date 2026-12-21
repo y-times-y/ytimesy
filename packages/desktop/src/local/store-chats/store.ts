@@ -215,6 +215,11 @@ create table local_super_agent (
 create index local_super_agent_by_project on local_super_agent(project_id);
 `,
 	},
+	{
+		// The model a turn ran on (the Usage tab's per-turn attribution; absent on older turns).
+		version: 8,
+		sql: "alter table turn add column model_id text;",
+	},
 ];
 
 import {
@@ -813,6 +818,8 @@ export class ChatStore {
 		readonly items: readonly SessionItem[];
 		readonly messages: readonly unknown[];
 		readonly messagesFrom: number;
+		/** The model the turn runs on, kept with the turn for the Usage tab. */
+		readonly modelId?: string;
 	}) {
 		this.write("receipt", true, () => {
 			const existed = Boolean(
@@ -832,8 +839,8 @@ export class ChatStore {
 			}
 			this.nameChat(input.chatId, input.items);
 			this.prepare(
-				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at)
-				 values(?,?,?,?,?,?)
+				`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, model_id)
+				 values(?,?,?,?,?,?,?)
 				 on conflict(id) do update set state='running', owner_epoch=excluded.owner_epoch, first_item_id=excluded.first_item_id, run_attempts=run_attempts+1, ended_at=null`,
 			).run(
 				input.turnId,
@@ -842,6 +849,7 @@ export class ChatStore {
 				input.fromId ?? input.items[0]?.id ?? null,
 				input.epoch,
 				this.now(),
+				input.modelId ?? null,
 			);
 			this.prepare("update chat set state='running' where id=?").run(
 				input.chatId,
@@ -1648,7 +1656,8 @@ export class ChatStore {
 	 * the server holds no record of them), summed per UTC day and model for the
 	 * Usage tab. A chat the server holds (a computer chat registered with it, or
 	 * one moved to the cloud) is left out: the server's usage already counts it.
-	 * The model is the chat's last route; a turn with no counts is "unknown".
+	 * Each turn counts under the model it ran on (kept with the turn); a turn from
+	 * before that was kept uses the chat's last route. A turn with no counts is "unknown".
 	 */
 	localOnlyUsage(): LocalUsageRow[] {
 		const sums = new Map<string, LocalUsageRow>();
@@ -1658,16 +1667,26 @@ export class ChatStore {
 			const modelId = meta.route?.modelId ?? "unknown";
 			const turns = (
 				this.prepare(
-					"select first_item_id, started_at from turn where chat_id=? and first_item_id is not null order by started_at",
-				).all(chat.id) as { first_item_id: string; started_at: number }[]
+					"select first_item_id, started_at, model_id from turn where chat_id=? and first_item_id is not null order by started_at",
+				).all(chat.id) as {
+					first_item_id: string;
+					started_at: number;
+					model_id: string | null;
+				}[]
 			)
 				.map((turn) => ({
 					position: this.positionOfItem(chat.id, turn.first_item_id),
 					startedAt: Number(turn.started_at),
+					modelId: turn.model_id,
 				}))
 				.filter(
-					(turn): turn is { position: number; startedAt: number } =>
-						turn.position !== null,
+					(
+						turn,
+					): turn is {
+						position: number;
+						startedAt: number;
+						modelId: string | null;
+					} => turn.position !== null,
 				);
 			const rows = this.prepare(
 				"select position, body from item where chat_id=? and kind='userMessage' order by position",
@@ -1681,10 +1700,12 @@ export class ChatStore {
 				const day = new Date(turn?.startedAt ?? chat.updatedAt)
 					.toISOString()
 					.slice(0, 10);
-				const key = `${day}|${modelId}`;
+				// The turn's own model; turns from before it was kept use the chat's last route.
+				const turnModel = turn?.modelId ?? modelId;
+				const key = `${day}|${turnModel}`;
 				const sum = sums.get(key) ?? {
 					day,
-					modelId,
+					modelId: turnModel,
 					turns: 0,
 					unknownTurns: 0,
 					inputTokens: 0,
