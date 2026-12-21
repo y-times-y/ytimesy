@@ -40,6 +40,8 @@ export type ModsSnapshot = {
 	readonly off?: readonly string[];
 	/** "Allow full-access plugins" (Settings); off by default. */
 	readonly allowPlugins?: boolean;
+	/** "Review big visual changes twice" (Settings): the Customize chat critiques a theme or new panel before finishing. On unless turned off. */
+	readonly reviewBigChanges?: boolean;
 	/** Full-access plugins in the folder (desktop only). */
 	readonly plugins?: readonly PluginView[];
 };
@@ -134,6 +136,8 @@ export interface ModsBridge {
 	): Promise<ModDataAnswer>;
 	/** A plugin published, or its data went away (it stopped, was switched off, safe mode). */
 	onData?(listener: (event: ModDataEvent) => void): () => void;
+	/** "Review big visual changes twice". */
+	setReviewBigChanges?(on: boolean): Promise<void>;
 	/** "Allow full-access plugins". */
 	setAllowPlugins?(on: boolean): Promise<void>;
 	/** The person's answer to one plugin's full-access prompt. */

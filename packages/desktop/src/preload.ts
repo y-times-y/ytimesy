@@ -420,6 +420,8 @@ if (
 				ipcRenderer.removeListener(CHANNELS.modsData, forward);
 			};
 		},
+		setReviewBigChanges: (on) =>
+			ipcRenderer.invoke(CHANNELS.modsSetReviewBig, { on }),
 		setAllowPlugins: (on) =>
 			ipcRenderer.invoke(CHANNELS.pluginsSetAllowed, { on }),
 		trustPlugin: (folder, on) =>

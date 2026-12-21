@@ -1667,7 +1667,7 @@ export class ChatStore {
 			const modelId = meta.route?.modelId ?? "unknown";
 			const turns = (
 				this.prepare(
-					"select first_item_id, started_at, model_id from turn where chat_id=? and first_item_id is not null order by started_at",
+					"select first_item_id, started_at, model_id from turn where chat_id=? and first_item_id is not null and id not like 'import%' order by started_at",
 				).all(chat.id) as {
 					first_item_id: string;
 					started_at: number;
@@ -1694,9 +1694,13 @@ export class ChatStore {
 			for (const row of rows) {
 				const item = JSON.parse(
 					this.sealer.open(row.body, `item|${chat.id}|${row.position}`),
-				) as { apiUsage?: ApiTokenUsage };
-				if (!item.apiUsage) continue;
+				) as { apiUsage?: ApiTokenUsage; queued?: boolean };
 				const turn = turns.filter((t) => t.position <= row.position).at(-1);
+				// A message with no usage is a turn only when one ran here from it
+				// (not an imported session's history, not a message still queued): a
+				// route that reports no token count still ran a turn.
+				if (!item.apiUsage && (item.queued || turn?.position !== row.position))
+					continue;
 				const day = new Date(turn?.startedAt ?? chat.updatedAt)
 					.toISOString()
 					.slice(0, 10);
@@ -1713,16 +1717,20 @@ export class ChatStore {
 					cacheReadTokens: 0,
 				};
 				const usage = item.apiUsage;
-				const known = usage.inputTokens !== null && usage.outputTokens !== null;
+				const known =
+					usage !== undefined &&
+					usage.inputTokens !== null &&
+					usage.outputTokens !== null;
 				sums.set(key, {
 					...sum,
 					turns: sum.turns + 1,
 					unknownTurns: sum.unknownTurns + (known ? 0 : 1),
-					inputTokens: sum.inputTokens + (known ? (usage.inputTokens ?? 0) : 0),
+					inputTokens:
+						sum.inputTokens + (known ? (usage?.inputTokens ?? 0) : 0),
 					outputTokens:
-						sum.outputTokens + (known ? (usage.outputTokens ?? 0) : 0),
+						sum.outputTokens + (known ? (usage?.outputTokens ?? 0) : 0),
 					cacheReadTokens:
-						sum.cacheReadTokens + (known ? (usage.cacheReadTokens ?? 0) : 0),
+						sum.cacheReadTokens + (known ? (usage?.cacheReadTokens ?? 0) : 0),
 				});
 			}
 		}

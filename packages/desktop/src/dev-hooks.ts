@@ -71,6 +71,16 @@ export function devMockKeychain(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * Software WebGL (SwiftShader) for a driven run on a machine without a GPU,
+ * such as a Linux runner under xvfb, so pages that draw with WebGL (a shader
+ * background) draw as they do for a person. Never in an installed build.
+ */
+export function devSoftwareGl(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return false;
+	return input.env.YTIMESY_DEV_SOFTWARE_GL === "1";
+}
+
+/**
  * Run with no visible window and no focus theft (proof scripts, driven runs):
  * windows are created hidden, never shown or focused, and the macOS dock icon
  * is hidden. Never in an installed build.

@@ -1,6 +1,7 @@
 import { CANVAS_SANDBOX } from "./canvas";
 import { type FrameTheme, frameThemeStyle } from "./frame-theme";
 import { MOD_DATA_MESSAGES } from "./mod-data";
+import { modBuiltinFiles } from "./mod-builtins";
 import { isModFilePath, MOD_API_VERSION } from "./mod-manifest";
 
 /**
@@ -240,7 +241,8 @@ export function modPageDocument(
 	theme?: FrameTheme,
 	block?: ModBlockBoot,
 ) {
-	const page = inlineOwnFiles(html, files);
+	// The app's own files (mod-builtins.ts) are named like the mod's: they win, so a mod cannot shadow them.
+	const page = inlineOwnFiles(html, { ...files, ...modBuiltinFiles() });
 	const themed = headWith(theme);
 	const head = block
 		? themed.replace(

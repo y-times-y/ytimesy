@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { MOD_SHADERS_PATH } from "./mod-builtins";
 import { MOD_DATA_CODES, MOD_DATA_LIMITS } from "./mod-data";
 import { MOD_SDK_SCRIPT } from "./mod-frame";
 import {
@@ -10,6 +11,7 @@ import {
 	parseModManifest,
 } from "./mod-manifest";
 import { PART_KINDS } from "./mod-parts";
+import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
@@ -207,5 +209,50 @@ describe("the live data section", () => {
 		);
 		const script = /<script>([\s\S]*)<\/script>/.exec(panel ?? "")?.[1] ?? "";
 		expect(() => new Function("ytimesy", "document", script)).not.toThrow();
+	});
+});
+
+describe("the scenes section", () => {
+	it("tells a visual theme to use a shader or art background, keeps the readability rules, and carries a complete example", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		for (const words of [
+			"Scenes: shader and art backgrounds",
+			"Draw the scene with CSS and a canvas",
+			"4.5:1",
+			SHADER_EXAMPLE_ID,
+			"Make it read at a glance",
+			"50% opacity or more",
+			"scene.html",
+			"theme.css",
+		])
+			expect(skill?.text, words).toContain(words);
+	});
+
+	it("does not tell the agent to use the WebGL shader mount, and its example does not", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		const text = skill?.text ?? "";
+		// The guide names the bundle only to say not to use it.
+		expect(text).toContain("not reliable yet");
+		expect(text).not.toContain('<script src="ytimesy/shaders.js"></script>');
+		expect(text).not.toMatch(/ytimesyShaders\.mount\(/);
+		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("ytimesyShaders");
+		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("webgl");
+	});
+
+	it("the example manifest is valid and draws without the shader bundle", () => {
+		const manifest = parseModManifest(
+			JSON.parse(SHADER_EXAMPLE_FILES["mod.json"] ?? "{}"),
+		);
+		expect(manifest.ok).toBe(true);
+		if (manifest.ok && "slots" in manifest.manifest)
+			expect(
+				manifest.manifest.slots.map((slot: { type: string }) => slot.type),
+			).toEqual(["background", "theme"]);
+		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain(MOD_SHADERS_PATH);
+	});
+
+	it("the look rule says a turn cannot end without a look after the last edit", () => {
+		const [agents] = modsGuideFiles(MOD_API_SECTIONS);
+		expect(agents?.text).toContain("does not let a turn");
 	});
 });

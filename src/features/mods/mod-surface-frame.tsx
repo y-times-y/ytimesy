@@ -14,6 +14,7 @@ import {
 import type { LoadedMod } from "#/domain/mod-registry";
 import { useFrameTheme } from "./frame-theme";
 import { modRuntime } from "./mod-host";
+import { useModBuiltins } from "./use-mod-builtins";
 
 /**
  * One sandboxed frame of a mod's API 2 surface (a reply block, a page, an
@@ -46,10 +47,14 @@ export function SurfaceFrame(props: {
 	const contentWindow = useCallback(() => ref.current?.contentWindow, []);
 	const theme = useFrameTheme(contentWindow, loaded);
 	const blockJson = block ? JSON.stringify(block) : "";
+	const ready = useModBuiltins(mod.files[entry] ?? "");
 	// biome-ignore lint/correctness/useExhaustiveDependencies: blockJson stands for the block.
 	const document = useMemo(
-		() => modPageDocument(mod.files[entry] ?? "", mod.files, theme, block),
-		[mod, entry, theme, blockJson],
+		() =>
+			ready
+				? modPageDocument(mod.files[entry] ?? "", mod.files, theme, block)
+				: "",
+		[mod, entry, theme, blockJson, ready],
 	);
 	const min = autoHeight?.min ?? 0;
 	const max = autoHeight?.max ?? 0;

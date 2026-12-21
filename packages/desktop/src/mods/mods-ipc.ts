@@ -169,6 +169,20 @@ export async function startMods(input: {
 		fs.writeFileSync(offFile, JSON.stringify([...off].sort()));
 	};
 
+	// "Review big visual changes twice": on unless the person turned it off.
+	const reviewFile = path.join(input.userData, "mods-review.json");
+	const readReview = () => {
+		try {
+			const value = JSON.parse(fs.readFileSync(reviewFile, "utf8")) as {
+				bigChanges?: unknown;
+			};
+			return value.bigChanges !== false;
+		} catch {
+			return true;
+		}
+	};
+	let reviewBig = readReview();
+
 	// Full-access plugins (plugins/): each in its own process, only once allowed.
 	let pushLater: () => void = () => undefined;
 	// What plugins publish for panels (mod-data.ts): kept here, cleared when a plugin stops.
@@ -207,6 +221,7 @@ export async function startMods(input: {
 		styles: repo.readStyles(),
 		mods: folders.read(),
 		off: [...off].sort(),
+		reviewBigChanges: reviewBig,
 		...(plugins
 			? { allowPlugins: plugins.allowed(), plugins: plugins.views() }
 			: {}),
@@ -280,6 +295,8 @@ export async function startMods(input: {
 			push();
 		},
 		review: (review) => input.sendToApp(CHANNELS.modsReview, review),
+		size: () => repo.changeSize(),
+		critique: () => reviewBig,
 	});
 
 	const { ipc, fromApp } = input;
@@ -317,6 +334,15 @@ export async function startMods(input: {
 	handle(CHANNELS.modsSetSafeMode, ({ on }) =>
 		setSafeMode(on === true, "settings"),
 	);
+	handle(CHANNELS.modsSetReviewBig, ({ on }) => {
+		reviewBig = on !== false;
+		try {
+			fs.writeFileSync(reviewFile, JSON.stringify({ bigChanges: reviewBig }));
+		} catch {
+			// Read-only data folder: the choice lasts until the app quits.
+		}
+		push();
+	});
 	handle(CHANNELS.modsSafeModeShortcut, () =>
 		setSafeMode(!safeMode.on, "shortcut"),
 	);
@@ -449,6 +475,8 @@ export async function startMods(input: {
 		appCustomize,
 		safeMode: () => safeMode,
 		setSafeMode,
+		/** Customize turns and how often look ran, for Help > Diagnostics (counts only). */
+		customizeStats: () => guard.stats(),
 		/** How many customizations would apply now: styles, and mods that are on. */
 		count: () =>
 			repo.readStyles().length +

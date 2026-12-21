@@ -28,7 +28,18 @@ export type DiagnosticsInput = {
 	readonly crashes: readonly { reason: string; exitCode: number }[];
 	readonly keychain: boolean;
 	/** Customizations: how many apply now, and whether safe mode turned them off. */
-	readonly mods?: { readonly on: number; readonly safeMode: boolean };
+	readonly mods?: {
+		readonly on: number;
+		readonly safeMode: boolean;
+		/** Customize turns that changed something: how often `look` ran (counts only). */
+		readonly customize?: {
+			readonly changedTurns: number;
+			readonly turnsWithLook: number;
+			readonly looks: number;
+			readonly refusals: number;
+			readonly critiqueRounds: number;
+		};
+	};
 };
 
 export function diagnosticsReport(input: DiagnosticsInput) {
@@ -51,7 +62,11 @@ export function diagnosticsReport(input: DiagnosticsInput) {
 			keychain: input.keychain,
 		},
 		mods: input.mods
-			? { on: input.mods.on, safeMode: input.mods.safeMode }
+			? {
+					on: input.mods.on,
+					safeMode: input.mods.safeMode,
+					...(input.mods.customize ? { customize: input.mods.customize } : {}),
+				}
 			: null,
 		localChats: local
 			? {

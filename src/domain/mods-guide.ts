@@ -6,6 +6,7 @@ import {
 	MOD_ICONS,
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
+import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
 import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
 import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
@@ -107,7 +108,7 @@ const RULES_SECTION = `## Rules
 
 - Write only inside this folder. Never edit the app itself.
 - One change per request; keep files small and readable.
-- **Look at your work.** Call the \`look\` tool after every change and again before you finish. It shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
+- **Look at your work.** Call the \`look\` tool after every change and again before you finish: the app does not let a turn that changed something end until you have looked after your last edit. For a theme, a scene or a new panel it then asks you once to compare the picture with the request and fix three visible flaws. \`look\` shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
 - **The self-check.** After each change the app checks itself and tells you what your change broke: text contrast (WCAG AA, 4.5:1), the key controls (Send/Stop, the model picker, the place toggle, the sidebar toggle, Settings, the Customize box, safe mode) visible, not covered, not squeezed, and clickable, no cut-off or overlapping text, no missing glyphs in your fonts, no page errors, and a narrow window. Fix every finding. You cannot finish while it fails; after 3 failed attempts the app puts the last good version back by itself and tells the person why.
 - Each of your turns is saved as one version, so the person can undo it from Settings, Mods. They see before and after pictures with Keep and Undo.
 - If something breaks, the app goes back to the last working version by itself, and safe mode (Help menu, Option-Shift-Command-S or Ctrl+Alt+Shift+S, or \`--safe-mode\`) turns everything off.`;
@@ -194,6 +195,35 @@ export const THEME_SECTION: GuideSection = {
 	--app-code-keyword: #a3374a;
 	--app-code-string: #3f6b2a;
 }
+\`\`\``,
+};
+
+/** Shader and art backgrounds for visual themes and scenes. */
+export const SHADERS_SECTION: GuideSection = {
+	title: "Scenes: shader and art backgrounds",
+	body: `When the request is a visual theme or a scene ("pixel RPG", "deep sea", "paper and ink", "synthwave"), colours and fonts alone read as a recolour. Give it a scene: a \`background\` mod that draws behind the app, plus a \`theme\` whose regions stay readable on top. The same mod can hold both.
+
+- **Draw the scene with CSS and a canvas.** WebGL shader scenes are not reliable yet (the shader can leave the whole background blank), so do not use the app's shader bundle (\`ytimesyShaders\`, \`ytimesy/shaders.js\`) and do not write your own WebGL. Build the scene from CSS gradients (a base field plus a translucent overlay), inline SVG and a 2D \`<canvas>\`. Set the motion to calm, and still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`.
+- **What the page can hold.** The same page can hold inline SVG, CSS gradients, a \`<canvas>\`, and fonts or images embedded as \`data:\` URLs; stack them over a gradient field. A scene is layers: a sky or field, a horizon or texture, a few shapes. Pick one idea and draw it with care. Resize a \`<canvas>\` only when the window size changes, never on every frame.
+- **Make it read at a glance.** A person who asks for "deep sea" or "sunset" must see it in the first second, so build what they would name: for a deep sea a depth gradient from bright surface water to near-black, shafts of light and drifting particles; for a sunset a sun, a horizon, water or hills, warm light across the sky; for "calm blue" a rich blue field with soft moving light. Pick strong, visible values: saturated colours with a clear light-to-dark spread (at least three steps), light shafts or glows at 40 to 90% opacity, particles 1 to 4 px and bright. A glow at 5% opacity is invisible. The app puts a translucent layer over the scene (next point), which dulls it, so make the scene clearly more vivid and brighter than the look you want in the end, and put the loudest parts where the chat has no text. Calm motion only: slow drift, and no motion at all when \`prefers-reduced-motion\` is set.
+- **Keep regions readable.** The background shows through the chat page only as much as \`--app-bg\` lets it: a translucent colour tinted like the scene, \`rgba(3, 20, 38, 0.5)\` for a deep sea. The self-check judges a see-through surface against white, so keep it at 50% opacity or more (below about 45% the chat's code chips fail 4.5:1); if you need more of the scene to show, lighten the scene, not the veil. Keep the sidebar, panel and composer (\`--app-sidebar-bg\`, \`--app-panel-bg\`, \`--app-composer-bg\`) at 96% opacity or more. The contrast, scale, accent and spacing rules above still apply in full.
+- **Pair the scene with the type.** Choose a heading and a body face that fit the idea (embedded as \`data:\` fonts), set them with \`--app-font\`, and keep sizes on the app's scale.
+- **Look, then critique.** Call \`look\` on the chat and the sidebar. Compare with the request: is it recognisable at a glance, with a clear depth or light gradient, visible light and particles, and enough contrast and movement? If the picture is a near-flat colour or a faint glow, raise the colours, opacity and contrast until it is not; fix anything that reads as a flat recolour or as noise.
+
+One complete example, folder \`${SHADER_EXAMPLE_ID}/\`:
+
+\`\`\`json
+${SHADER_EXAMPLE_FILES["mod.json"]?.trim()}
+\`\`\`
+
+\`\`\`html
+<!-- scene.html -->
+${SHADER_EXAMPLE_FILES["scene.html"]?.trim()}
+\`\`\`
+
+\`\`\`css
+/* theme.css */
+${SHADER_EXAMPLE_FILES["theme.css"]?.trim()}
 \`\`\``,
 };
 
@@ -288,6 +318,7 @@ ${SURFACE_GUIDE.sections}
 - The composer can't be replaced: it owns the draft, attachments, mentions, commands, the model and Send, and typing must stay in the page itself. Add composer actions or commands instead.`,
 	},
 	THEME_SECTION,
+	SHADERS_SECTION,
 ];
 
 /** Full-access plugins (tier C, desktop only): written only when the person asks for one. */

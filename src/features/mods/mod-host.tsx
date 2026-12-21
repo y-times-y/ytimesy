@@ -65,6 +65,7 @@ import {
 import { createModRuntime, type ModServices } from "./mod-runtime";
 import { surfaceCall } from "./mod-surface-services";
 import { ModSurfacesHost } from "./mod-surfaces-host";
+import { useModBuiltins } from "./use-mod-builtins";
 import { USER_STYLES_GLOBAL } from "./user-styles";
 
 /**
@@ -423,12 +424,15 @@ export function ModFrame(props: {
 	const maxHeight = props.maxHeight ?? 400;
 	const inputText =
 		props.input === undefined ? null : JSON.stringify(props.input);
+	const ready = useModBuiltins(mod.files[entry ?? ""] ?? "");
 	const document = useMemo(
 		() =>
 			kind === "logic"
 				? modLogicDocument(mod.files[mod.manifest.main ?? ""] ?? "", theme)
-				: modPageDocument(mod.files[entry ?? ""] ?? "", mod.files, theme),
-		[mod, kind, entry, theme],
+				: ready
+					? modPageDocument(mod.files[entry ?? ""] ?? "", mod.files, theme)
+					: "",
+		[mod, kind, entry, theme, ready],
 	);
 	useEffect(() => {
 		const target = ref.current?.contentWindow;
