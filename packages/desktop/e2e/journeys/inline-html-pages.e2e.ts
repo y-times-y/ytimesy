@@ -38,23 +38,10 @@ async function frameColors(app: Desktop, frame: string) {
 		`(() => { const r = document.querySelector(${JSON.stringify(frame)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 		false,
 	);
-	// Under xvfb, Chromium holds a screenshot of this window until a second one is asked for (every other one
-	// stays pending, measured on the runner), so the same picture is asked for twice and the first answer is
-	// taken. A picture that never comes fails the step instead of hanging the journey.
-	const ask = () =>
-		app.c.send<{ data: string }>("Page.captureScreenshot", {
-			format: "png",
-			clip: { ...rect, scale: 1 },
-		});
-	const { data } = await Promise.race([
-		ask(),
-		delay(500).then(ask),
-		delay(20_000).then(() => {
-			throw new Error(
-				`no picture of the frame in 20 s (frame ${JSON.stringify(rect)})`,
-			);
-		}),
-	]);
+	const { data } = await app.c.send<{ data: string }>(
+		"Page.captureScreenshot",
+		{ format: "png", clip: { ...rect, scale: 1 } },
+	);
 	return app.c.eval<Record<string, number>>(
 		`new Promise((done) => { const image = new Image(); image.onload = () => { const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height; const context = canvas.getContext("2d"); context.drawImage(image, 0, 0); const pixels = context.getImageData(0, 0, image.width, image.height).data; const counts = {}; for (let at = 0; at < pixels.length; at += 4) { const key = "rgb(" + pixels[at] + ", " + pixels[at + 1] + ", " + pixels[at + 2] + ")"; counts[key] = (counts[key] || 0) + 1; } done(counts); }; image.src = "data:image/png;base64,${data}"; })`,
 	);
@@ -70,6 +57,94 @@ const pixelsOf = (counts: Record<string, number>, color: string) => {
 	}
 	return total;
 };
+
+type FrameColors = { bg: string; text: string; series: string };
+
+/**
+ * Whether the frame shows the app's colours: its background, its text colour
+ * (the page's first swatch) and a series colour (the chart's first bar).
+ * On macOS this counts pixels of a picture of the frame. On Linux CI the
+ * window is drawn by xvfb without a compositor that answers: a screenshot of it
+ * stays pending for tens of seconds (measured: every other Page.captureScreenshot,
+ * with or without bringToFront, focus emulation or page activity), so there the
+ * same colours are read from the frame's computed styles through the DOM and CSS
+ * domains, which need no picture. What the picture adds (that they are drawn)
+ * is checked on the Mac.
+ */
+async function frameShows(
+	app: Desktop,
+	frame: string,
+	want: FrameColors,
+): Promise<boolean> {
+	if (process.platform === "darwin") {
+		const colors = await frameColors(app, frame);
+		return (
+			pixelsOf(colors, want.bg) > 300 &&
+			pixelsOf(colors, want.text) > 300 &&
+			pixelsOf(colors, want.series) > 300
+		);
+	}
+	const styles = await frameStyles(app, frame);
+	const same = (have: string | undefined, color: string) => {
+		const a = (have?.match(/\d+/g) ?? []).map(Number);
+		const b = (color.match(/\d+/g) ?? []).map(Number);
+		return a.length >= 3 && b.every((v, i) => Math.abs((a[i] ?? 0) - v) <= 2);
+	};
+	return (
+		[styles.html, styles.body, styles.card].some((have) =>
+			same(have, want.bg),
+		) &&
+		same(styles.swatch, want.text) &&
+		same(styles.bar, want.series)
+	);
+}
+
+/** Computed colours of the frame's page, read through the DOM and CSS domains. */
+async function frameStyles(app: Desktop, frame: string) {
+	type Node = { nodeId: number; children?: Node[]; contentDocument?: Node };
+	await app.c.send("DOM.enable");
+	await app.c.send("CSS.enable");
+	const { root } = await app.c.send<{ root: Node }>("DOM.getDocument", {
+		depth: -1,
+		pierce: true,
+	});
+	const { nodeId: frameId } = await app.c.send<{ nodeId: number }>(
+		"DOM.querySelector",
+		{ nodeId: root.nodeId, selector: frame },
+	);
+	const find = (node: Node): Node | null => {
+		if (node.nodeId === frameId) return node;
+		for (const child of [
+			...(node.children ?? []),
+			...(node.contentDocument ? [node.contentDocument] : []),
+		]) {
+			const found = find(child);
+			if (found) return found;
+		}
+		return null;
+	};
+	const document = find(root)?.contentDocument;
+	const out: Record<string, string> = {};
+	if (!frameId || !document) return out;
+	const read = async (key: string, selector: string, property: string) => {
+		const { nodeId } = await app.c.send<{ nodeId: number }>(
+			"DOM.querySelector",
+			{ nodeId: document.nodeId, selector },
+		);
+		if (!nodeId) return;
+		const { computedStyle } = await app.c.send<{
+			computedStyle: { name: string; value: string }[];
+		}>("CSS.getComputedStyleForNode", { nodeId });
+		out[key] =
+			computedStyle.find((entry) => entry.name === property)?.value ?? "";
+	};
+	await read("html", "html", "background-color");
+	await read("body", "body", "background-color");
+	await read("card", ".yt-card", "background-color");
+	await read("swatch", ".yt-card > div:last-child > div", "background-color");
+	await read("bar", "#bar", "fill");
+	return out;
+}
 const FRAME = "[data-inline-html] iframe";
 const FIGURE = "[data-inline-html]";
 const figureHeight = (app: Desktop) =>
@@ -191,19 +266,14 @@ test("a page the agent previews and renders shows inline in the chat in the app'
 			await delay(800);
 			// The right colours, dark: the page's background and text are the app's, the swatch is the first series colour.
 			const dark = await appColors(app);
-			const darkColors = await frameColors(app, FRAME);
 			expect(
-				pixelsOf(darkColors, dark.bg),
-				"the page's background is the app's",
-			).toBeGreaterThan(300);
-			expect(
-				pixelsOf(darkColors, dark.text),
-				"the text colour is the app's",
-			).toBeGreaterThan(300);
-			expect(
-				pixelsOf(darkColors, "rgb(91, 156, 245)"),
-				"the first series colour",
-			).toBeGreaterThan(300);
+				await frameShows(app, FRAME, {
+					bg: dark.bg,
+					text: dark.text,
+					series: "rgb(91, 156, 245)",
+				}),
+				"the page shows the app's background, its text colour and the first series colour",
+			).toBe(true);
 			await app.c.eval(
 				`document.querySelector(${JSON.stringify(FIGURE)}).scrollIntoView({ block: 'center' })`,
 				false,
@@ -245,17 +315,19 @@ test("a page the agent previews and renders shows inline in the chat in the app'
 				async () => {
 					const light = await appColors(app);
 					if (light.bg === dark.bg) return false;
-					const colors = await frameColors(app, FRAME);
-					return (
-						pixelsOf(colors, light.bg) > 300 &&
-						pixelsOf(colors, light.text) > 300 &&
-						pixelsOf(colors, "rgb(37, 99, 235)") > 300
-					);
+					return frameShows(app, FRAME, {
+						bg: light.bg,
+						text: light.text,
+						series: "rgb(37, 99, 235)",
+					});
 				},
 				"the page in the light colours",
 				8_000,
 			).catch(async (error) => {
-				const colors = await frameColors(app, FRAME);
+				const colors =
+					process.platform === "darwin"
+						? await frameColors(app, FRAME)
+						: await frameStyles(app, FRAME);
 				console.log(
 					"[inline-html] light debug",
 					JSON.stringify(await appColors(app)),
