@@ -422,6 +422,10 @@ if (
 		},
 		setReviewBigChanges: (on) =>
 			ipcRenderer.invoke(CHANNELS.modsSetReviewBig, { on }),
+		answerPluginApproval: (id, answer) =>
+			ipcRenderer.invoke(CHANNELS.modsPluginApprovalAnswer, { id, answer }),
+		setAutoApprovePlugins: (on) =>
+			ipcRenderer.invoke(CHANNELS.modsSetAutoApprovePlugins, { on }),
 		setAllowPlugins: (on) =>
 			ipcRenderer.invoke(CHANNELS.pluginsSetAllowed, { on }),
 		trustPlugin: (folder, on) =>

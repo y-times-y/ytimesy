@@ -32,6 +32,8 @@ export const MODS_CHANNELS = [
 	CHANNELS.pluginsTrust,
 	CHANNELS.modsDataGet,
 	CHANNELS.modsDataCall,
+	CHANNELS.modsPluginApprovalAnswer,
+	CHANNELS.modsSetAutoApprovePlugins,
 ] as const;
 
 type Handler = (event: IpcMainInvokeEvent, value: unknown) => unknown;

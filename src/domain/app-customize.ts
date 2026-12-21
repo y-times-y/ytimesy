@@ -18,10 +18,13 @@ export const APP_CUSTOMIZE_ACTIONS = [
 	"read",
 	"write",
 	"delete",
+	"approve_plugin",
 ] as const;
+/** What approve_plugin answers (a card's result), as the agent reads it. */
+export type PluginApprovalStatus = "approved" | "declined" | "failed";
 export type AppCustomizeAction = (typeof APP_CUSTOMIZE_ACTIONS)[number];
 
-export const APP_CUSTOMIZE_DESCRIPTION = `Change ytimesy itself (the app this chat runs in), live: user styles (styles/<name>.css) and sandboxed mods (<id>/mod.json and the files it names) in the app's customizations folder. Use it only when the user asks to change ytimesy, never for their project. Start with action "guide" (how styles and mods work, and the files there now), then write. Paths are relative to that folder. Actions: guide, list, read (path), write (path, content: the whole file), delete (path: a file, or a mod's folder). The change shows in the app at once; each turn is one version the user can undo, and a mod that breaks goes back to its last working version.`;
+export const APP_CUSTOMIZE_DESCRIPTION = `Change ytimesy itself (the app this chat runs in), live: user styles (styles/<name>.css) and sandboxed mods (<id>/mod.json and the files it names) in the app's customizations folder. Use it only when the user asks to change ytimesy, never for their project. Start with action "guide" (how styles and mods work, and the files there now), then write. Paths are relative to that folder. Actions: guide, list, read (path), write (path, content: the whole file), delete (path: a file, or a mod's folder), approve_plugin (path: a full-access plugin's folder you wrote: shows the person an approval card and waits; returns approved or declined). The change shows in the app at once; each turn is one version the user can undo, and a mod that breaks goes back to its last working version.`;
 
 /** The tool's input, as JSON Schema (the desktop app offers it to its chats). */
 export const APP_CUSTOMIZE_INPUT_SCHEMA = {
