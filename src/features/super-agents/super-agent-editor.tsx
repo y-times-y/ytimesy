@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
+import { MenuSelect } from "#/components/ui/menu-select";
 import {
 	Popover,
 	PopoverContent,
@@ -31,7 +32,7 @@ import "./super-agents.css";
 const ICON = { size: 14, strokeWidth: 1.5 } as const;
 
 /** A project of this computer asks the app; a cloud project asks the server. */
-async function applyChange(
+export async function applySuperAgentChange(
 	projectId: string,
 	change: SuperAgentChange,
 ): Promise<SuperAgentAnswer> {
@@ -52,7 +53,7 @@ function useSuperAgentChange(projectId: string) {
 		run: async (change: SuperAgentChange) => {
 			setBusy(true);
 			try {
-				const answer = await applyChange(projectId, change);
+				const answer = await applySuperAgentChange(projectId, change);
 				if (!answer.ok) {
 					toast.error(answer.message);
 					return false;
@@ -134,7 +135,7 @@ export function AddSuperAgentButton(props: {
 	);
 }
 
-function AddForm(props: {
+export function AddForm(props: {
 	readonly projects: readonly { readonly id: string; readonly name: string }[];
 	readonly onDone: () => void;
 }) {
@@ -156,23 +157,22 @@ function AddForm(props: {
 	return (
 		<form className="super-agent-form" onSubmit={submit}>
 			<p className="super-agent-form-title">New Super agent</p>
-			<label className="super-agent-field">
+			<div className="super-agent-field">
 				<span>Project</span>
-				<select
+				<MenuSelect
 					name="super-agent-project"
 					aria-label="Project"
-					required
+					className="super-agent-picker"
+					menuClassName="super-agent-picker-menu"
 					value={projectId}
-					onChange={(event) => setProjectId(event.target.value)}
-				>
-					<option value="">Choose a project</option>
-					{props.projects.map((project) => (
-						<option key={project.id} value={project.id}>
-							{project.name}
-						</option>
-					))}
-				</select>
-			</label>
+					onValueChange={setProjectId}
+					placeholder="Choose a project"
+					options={props.projects.map((project) => ({
+						value: project.id,
+						label: project.name,
+					}))}
+				/>
+			</div>
 			<Fields
 				name={name}
 				role={role}

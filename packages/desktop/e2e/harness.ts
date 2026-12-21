@@ -1070,17 +1070,18 @@ export class Desktop {
 		const add = `document.querySelector('.super-agent-add')`;
 		await must(this.c, add, "the + of the Super agent section", 20_000);
 		await this.c.eval(`(${add}).click()`, false);
-		const select = `document.querySelector('.super-agent-popover select[name="super-agent-project"]')`;
-		await must(this.c, select, "the project select", 10_000);
-		await this.c.eval(
-			`(() => {
-				const field = ${select};
-				const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
-				set.call(field, ${JSON.stringify(projectId)});
-				field.dispatchEvent(new Event("input", { bubbles: true }));
-				field.dispatchEvent(new Event("change", { bubbles: true }));
-			})()`,
-			false,
+		// The app's own picker (never a browser select): open it, choose the project's row.
+		const trigger = `document.querySelector('.super-agent-popover [data-slot="menu-select-trigger"]')`;
+		await must(this.c, trigger, "the project picker", 10_000);
+		await this.c.eval(`(${trigger}).click()`, false);
+		const choice = `document.querySelector('[role="listbox"] [role="option"][data-value=${JSON.stringify(projectId)}]')`;
+		await must(this.c, choice, "the project in the picker", 10_000);
+		await this.c.eval(`(${choice}).click()`, false);
+		await must(
+			this.c,
+			`!document.querySelector('[role="listbox"]')`,
+			"the picker to close",
+			10_000,
 		);
 		await this.typeInto(
 			'.super-agent-popover input[name="super-agent-name"]',
@@ -1113,6 +1114,27 @@ export class Desktop {
 		);
 		if (!agent) throw new Error(`The store has no Super agent "${name}"`);
 		return agent;
+	}
+
+	/** Archives a Super agent from its row's Archive action; waits for the row to leave. */
+	async archiveSuperAgent(chatId: string) {
+		await this.openSidebar();
+		const button = `document.querySelector('.sidebar-y2-row[data-chat-id="${chatId}"] .sidebar-chat-archive')`;
+		await must(this.c, button, "the row's Archive action", 20_000);
+		await this.c.eval(`(${button}).click()`, false);
+		await must(
+			this.c,
+			`!document.querySelector('.sidebar-y2-row[data-chat-id="${chatId}"]')`,
+			"the archived Super agent's row to leave",
+			20_000,
+		);
+	}
+
+	/** Presses Undo on the toast an archive leaves. */
+	async undoToast() {
+		const undo = `[...document.querySelectorAll('[data-sonner-toast] button')].find((b) => b.textContent.trim() === 'Undo')`;
+		await must(this.c, undo, "the Undo on the archive toast", 10_000);
+		await this.c.eval(`(${undo}).click()`, false);
 	}
 
 	/** Opens a Super agent's settings from its row and saves a new name and role. */
@@ -1589,6 +1611,17 @@ export class Desktop {
 		} finally {
 			await client.end().catch(() => undefined);
 		}
+	}
+	/**
+	 * Puts an archived chat back in the database. The stack's seeded projects are
+	 * shared by every journey of a shard: one that archives a seeded chat leaves
+	 * the others a project that is not as seeded.
+	 */
+	async unarchiveChat(chatId: string) {
+		await this.quietRows(
+			"update agent_session set archived_at = null where id = $1",
+			[chatId],
+		);
 	}
 	/** The newest stored quiet failure's id: reports after it are this journey's. */
 	async quietFailureMark() {

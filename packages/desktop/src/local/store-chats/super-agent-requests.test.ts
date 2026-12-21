@@ -83,3 +83,29 @@ it("says why when it cannot add (the primary cannot be removed either)", () => {
 	expect(answer.ok).toBe(false);
 	expect(answer.message).toBeTruthy();
 });
+
+it("the page archives an added Super agent and restores it; each answer is the project's list", () => {
+	const project = store.addLocalProject("/code/shop-app");
+	const added = ask({
+		op: "super-agent",
+		change: { action: "add", projectId: project.id, name: "Scout" },
+	}) as { superAgents: { id: string }[] };
+	const id = added.superAgents[1]?.id as string;
+	const archived = ask({
+		op: "super-agent",
+		change: { action: "archive", id },
+	}) as { ok: true; superAgents: { id: string }[] };
+	expect(archived.superAgents.map((agent) => agent.id)).toEqual([
+		project.y2ChatId,
+	]);
+	const restored = ask({
+		op: "super-agent",
+		change: { action: "restore", id },
+	}) as { ok: true; superAgents: { id: string }[] };
+	expect(restored.superAgents.map((agent) => agent.id)).toContain(id);
+	const refused = ask({
+		op: "super-agent",
+		change: { action: "archive", id: project.y2ChatId },
+	}) as { ok: false; message: string };
+	expect(refused.ok).toBe(false);
+});
