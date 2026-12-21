@@ -46,7 +46,10 @@ const connections: FailoverConnection[] = [
 	},
 ];
 
-function childDecision(reason: NonNullable<ReturnType<typeof failoverReason>>) {
+function childDecision(
+	reason: NonNullable<ReturnType<typeof failoverReason>>,
+	alsoTried: readonly string[] = [],
+) {
 	const policy = turnFailoverPolicy({
 		enabled: true,
 		evaluation: false,
@@ -60,7 +63,7 @@ function childDecision(reason: NonNullable<ReturnType<typeof failoverReason>>) {
 		candidates: failoverCandidates({
 			original,
 			connections,
-			tried: [routeKey(original)],
+			tried: [routeKey(original), ...alsoTried],
 			excludedConnections: excludedFailoverConnections(null, original, reason),
 			sameModelOnly: policy === "same-model",
 		}),
@@ -76,7 +79,24 @@ it("moves a helper off a spent Claude plan to the closest model the user can sti
 		new ClaudeSubscriptionLimitReached(new Date(Date.now() + 45 * 60_000)),
 	);
 	expect(reason).toBe("usage-limit");
-	const decision = childDecision("usage-limit");
+	// The same-author sibling on the same plan (Opus 5.6) is the closest model;
+	// once it has failed the same way the helper leaves the plan.
+	const sibling = childDecision("usage-limit");
+	expect(sibling.kind).toBe("switch");
+	if (sibling.kind === "switch")
+		expect(sibling.candidate.route).toMatchObject({
+			connectionId: null,
+			modelId: "claude-opus-5-6",
+		});
+	const decision = childDecision("usage-limit", [
+		routeKey(
+			chosenRoute({
+				connection_id: null,
+				connection_revision: claudeCodeTurnRevision(),
+				model_id: "claude-opus-5-6",
+			}),
+		),
+	]);
 	expect(decision.kind).toBe("switch");
 	if (decision.kind === "switch")
 		expect(decision.candidate.route).toMatchObject({

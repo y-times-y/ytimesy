@@ -54,6 +54,7 @@ function fixture(
 	options: {
 		declineWith?: (r: LocalSendRequest) => string | null;
 		runsAlone?: (r: LocalSendRequest) => boolean;
+		now?: () => number;
 	} = {},
 ) {
 	const store = memoryStore();
@@ -77,8 +78,12 @@ function fixture(
 		},
 		dropped: (entry, reason) => dropped.push({ entry, reason }),
 		...(options.runsAlone ? { runsAlone: options.runsAlone } : {}),
+		...(options.now ? { now: options.now } : {}),
 	});
-	const finishTurn = async (ending?: { stopped?: boolean }) => {
+	const finishTurn = async (ending?: {
+		stopped?: boolean;
+		stoppedAt?: number | null;
+	}) => {
 		running = false;
 		await queue.turnEnded(CHAT, ending);
 	};
@@ -138,6 +143,26 @@ describe("the computer's queue", () => {
 		]);
 		// A send after the stop starts as a new one.
 		expect(await f.queue.submit(request(4))).toMatchObject({ started: true });
+	});
+
+	// Release smoke (2026-12-21): Stop on a Claude Code chat whose turn left a
+	// background task, then a message at once: the old turn was still ending, so
+	// the message waited, and the old turn's end dropped it as "stopped" (the
+	// person saw nothing). Only messages queued before the Stop are the stop's.
+	it("does not drop a message sent after the Stop while the stopped turn was still ending: it starts next", async () => {
+		let clock = 1000;
+		const f = fixture({ now: () => clock });
+		await f.queue.submit(request(1));
+		clock = 2000;
+		await f.queue.submit(request(2)); // waits behind the turn, before the Stop
+		clock = 3000; // the Stop
+		clock = 3500;
+		await f.queue.submit(request(3)); // sent after the Stop, the old turn still ending
+		await f.finishTurn({ stopped: true, stoppedAt: 3000 });
+		expect(f.dropped.map((d) => [d.entry.messageId, d.reason])).toEqual([
+			["msg-2", "stopped"],
+		]);
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-3"]);
 	});
 
 	it("starts a send at once when the chat is idle", async () => {

@@ -37,6 +37,8 @@ it("locks a model only when the installed CLI is older than a known minimum", ()
 
 it("allows unknown minimums, unknown models and unreadable versions", () => {
 	expect(modelCliMinimum("claude-code", "claude-opus-5-5")).toBe("unknown");
+	expect(modelCliMinimum("claude-code", "claude-opus-5-6")).toBe("unknown");
+	expect(modelCliMinimum("claude-code", "claude-sonnet-5-6")).toBe("unknown");
 	expect(
 		modelNeedsCliUpdate("claude-code", "claude-opus-5-5", "1.0.0"),
 	).toBeNull();

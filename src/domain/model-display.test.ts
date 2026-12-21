@@ -5,6 +5,8 @@ describe("modelDisplayName", () => {
 	it.each([
 		["claude-code/claude-sonnet-5-5", "Claude Sonnet 5.5"],
 		["claude-opus-5-5", "Claude Opus 5.5"],
+		["claude-opus-5-6", "Claude Opus 5.6"],
+		["claude-code/claude-sonnet-5-6", "Claude Sonnet 5.6"],
 		["gpt-6-luna", "GPT 6 Luna"],
 		["grok-4.7", "Grok 4.7"],
 		["gemini-3-pro", "Gemini 3 Pro"],

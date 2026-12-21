@@ -21,6 +21,8 @@ export const CLAUDE_CODE_LABEL = "Claude Agent";
 export const CLAUDE_CODE_MODELS: readonly ListedModel[] = [
 	{ id: "claude-opus-5-5", label: "Claude Opus 5.5" },
 	{ id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+	{ id: "claude-opus-5-6", label: "Claude Opus 5.6" },
+	{ id: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
 	{ id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
 	{ id: "claude-fable-5-2", label: "Claude Fable 5.2" },
 ];
@@ -41,6 +43,8 @@ function knownClaudeCodeModels() {
 export const CLAUDE_CODE_MODEL_EQUIVALENTS: Readonly<Record<string, string>> = {
 	"claude-opus-5-5": "anthropic/claude-opus-5.5",
 	"claude-sonnet-5-5": "anthropic/claude-sonnet-5.5",
+	"claude-opus-5-6": "anthropic/claude-opus-5.6",
+	"claude-sonnet-5-6": "anthropic/claude-sonnet-5.6",
 	"claude-haiku-5-5": "anthropic/claude-haiku-5.5",
 	"claude-fable-5-2": "anthropic/claude-fable-5.2",
 	"claude-fable-5-1": "anthropic/claude-fable-5.1",
