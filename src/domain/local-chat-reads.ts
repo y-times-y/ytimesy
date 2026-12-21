@@ -364,3 +364,14 @@ export function withLocalChats<
 	// A listed chat's other fields are all optional in the sidebar's rows.
 	return added.length ? [...chats, ...(added as unknown as Chat[])] : chats;
 }
+
+/** One day and model of the turns that ran on this computer alone (the Usage tab merges them in). */
+export type LocalUsageRow = {
+	readonly day: string;
+	readonly modelId: string;
+	readonly turns: number;
+	readonly unknownTurns: number;
+	readonly inputTokens: number;
+	readonly outputTokens: number;
+	readonly cacheReadTokens: number;
+};

@@ -21,6 +21,8 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import type { ApiTokenUsage } from "../../../../../src/domain/api-token-usage.ts";
+import type { LocalUsageRow } from "../../../../../src/domain/local-chat-reads.ts";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import { normalizeChatTitle } from "../../../../../src/domain/chat-title.ts";
 import { startsTurn } from "../../../../../src/domain/child-task-activity.ts";
@@ -1639,6 +1641,71 @@ export class ChatStore {
 			state: row.state,
 			runAttempts: Number(row.run_attempts),
 		}));
+	}
+
+	/**
+	 * The tokens of the turns that ran on this computer alone (local-only chats:
+	 * the server holds no record of them), summed per UTC day and model for the
+	 * Usage tab. A chat the server holds (a computer chat registered with it, or
+	 * one moved to the cloud) is left out: the server's usage already counts it.
+	 * The model is the chat's last route; a turn with no counts is "unknown".
+	 */
+	localOnlyUsage(): LocalUsageRow[] {
+		const sums = new Map<string, LocalUsageRow>();
+		for (const chat of this.chatInfos()) {
+			const meta = chat.meta;
+			if (!meta?.localOnly || meta.movedToCloud) continue;
+			const modelId = meta.route?.modelId ?? "unknown";
+			const turns = (
+				this.prepare(
+					"select first_item_id, started_at from turn where chat_id=? and first_item_id is not null order by started_at",
+				).all(chat.id) as { first_item_id: string; started_at: number }[]
+			)
+				.map((turn) => ({
+					position: this.positionOfItem(chat.id, turn.first_item_id),
+					startedAt: Number(turn.started_at),
+				}))
+				.filter(
+					(turn): turn is { position: number; startedAt: number } =>
+						turn.position !== null,
+				);
+			const rows = this.prepare(
+				"select position, body from item where chat_id=? and kind='userMessage' order by position",
+			).all(chat.id) as { position: number; body: Uint8Array }[];
+			for (const row of rows) {
+				const item = JSON.parse(
+					this.sealer.open(row.body, `item|${chat.id}|${row.position}`),
+				) as { apiUsage?: ApiTokenUsage };
+				if (!item.apiUsage) continue;
+				const turn = turns.filter((t) => t.position <= row.position).at(-1);
+				const day = new Date(turn?.startedAt ?? chat.updatedAt)
+					.toISOString()
+					.slice(0, 10);
+				const key = `${day}|${modelId}`;
+				const sum = sums.get(key) ?? {
+					day,
+					modelId,
+					turns: 0,
+					unknownTurns: 0,
+					inputTokens: 0,
+					outputTokens: 0,
+					cacheReadTokens: 0,
+				};
+				const usage = item.apiUsage;
+				const known = usage.inputTokens !== null && usage.outputTokens !== null;
+				sums.set(key, {
+					...sum,
+					turns: sum.turns + 1,
+					unknownTurns: sum.unknownTurns + (known ? 0 : 1),
+					inputTokens: sum.inputTokens + (known ? (usage.inputTokens ?? 0) : 0),
+					outputTokens:
+						sum.outputTokens + (known ? (usage.outputTokens ?? 0) : 0),
+					cacheReadTokens:
+						sum.cacheReadTokens + (known ? (usage.cacheReadTokens ?? 0) : 0),
+				});
+			}
+		}
+		return [...sums.values()].sort((a, b) => a.day.localeCompare(b.day));
 	}
 
 	// ---- phase 2: what the page reads ---------------------------------------------

@@ -1,3 +1,4 @@
+import type { LocalUsageRow } from "./local-chat-reads";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { SessionItem } from "./session-item";
 import type { DayTokens, UsageProvider } from "./usage-heatmap";
@@ -228,4 +229,35 @@ export function heatmapDays(
 		days.set(row.day, day);
 	}
 	return days;
+}
+
+/**
+ * The report's rows with the computer's own: chats the server holds no record
+ * of (local-only), read by the desktop app. One history: they add to the same
+ * days, providers and models, under a project of their own.
+ */
+export function withLocalUsage(
+	rows: readonly UsageDailyRow[],
+	local: readonly LocalUsageRow[],
+): readonly UsageDailyRow[] {
+	if (!local.length) return rows;
+	return [
+		...rows,
+		...local.map((row): UsageDailyRow => {
+			const modelId = row.modelId.split("/").pop() ?? row.modelId;
+			return {
+				day: row.day,
+				provider: usageProvider(modelId),
+				modelId,
+				projectId: "this-computer",
+				projectName: "This computer",
+				source: "box",
+				turns: row.turns,
+				unknownTurns: row.unknownTurns,
+				inputTokens: row.inputTokens,
+				outputTokens: row.outputTokens,
+				cacheReadTokens: row.cacheReadTokens,
+			};
+		}),
+	];
 }

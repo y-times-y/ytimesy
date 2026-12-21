@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { withLocalUsage } from "#/domain/usage-report";
 import { UsageReportView } from "./usage-report";
 
 const row = (over: object) => ({
@@ -53,5 +54,38 @@ describe("UsageReportView", () => {
 		expect(html).toMatch(/data-level="4" data-provider="openai"/);
 		expect(html).toContain("steps at");
 		expect(html.match(/usage-heatmap-swatch/g)).toHaveLength(5);
+	});
+
+	it("says in a browser that chats kept only on a computer are counted in the app", () => {
+		const browser = renderToStaticMarkup(
+			<UsageReportView rows={rows} today="2026-11-25" computerCounted={false} />,
+		);
+		expect(browser).toContain(
+			"Chats kept only on this computer are counted in the desktop app.",
+		);
+		expect(browser).not.toContain("on your computer");
+	});
+
+	it("adds the computer's own chats to the headline totals, with no split", () => {
+		const merged = renderToStaticMarkup(
+			<UsageReportView
+				rows={withLocalUsage(rows, [
+					{
+						day: "2026-11-24",
+						modelId: "local/codex/gpt-5.5",
+						turns: 4,
+						unknownTurns: 0,
+						inputTokens: 10000,
+						outputTokens: 0,
+						cacheReadTokens: 0,
+					},
+				])}
+				today="2026-11-25"
+			/>,
+		);
+		// 1.2K + 5.2K + 1.2K (cloud) + 10K (computer) = 17.6K, in one number.
+		expect(merged).toMatch(/<strong>17\.6K<\/strong><span>tokens spent/);
+		expect(merged).toContain("This computer");
+		expect(merged).not.toContain("By where it ran");
 	});
 });

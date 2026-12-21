@@ -174,6 +174,10 @@ export type ChatsRequest =
 			readonly folder: string;
 	  }
 	| {
+			/** The tokens of the chats this computer alone holds, per day and model (the Usage tab). */
+			readonly op: "usage";
+	  }
+	| {
 			/** The projects of this computer (local-only mode): folders the app holds as projects. */
 			readonly op: "projects";
 	  }
@@ -544,6 +548,8 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				? { op: "move-to-computer", chatId, folder }
 				: null;
 		}
+		case "usage":
+			return { op: "usage" };
 		case "projects":
 			return { op: "projects" };
 		case "add-project": {
@@ -669,6 +675,7 @@ export function answerChatsRequest(
 		if (request.op === "blob") return null;
 		if (request.op === "remember" || request.op === "hide") return false;
 		if (request.op === "rename") return null;
+		if (request.op === "usage") return { rows: [] };
 		if (request.op === "projects") return { projects: [] };
 		if (request.op === "add-project") return null;
 		if (request.op === "remove-project" || request.op === "set-project-y2")
@@ -701,6 +708,8 @@ export function answerChatsRequest(
 			case "move-to-computer":
 				// Needs this computer's identity: the runner worker answers it, never the store alone.
 				return null;
+			case "usage":
+				return { rows: store.localOnlyUsage() };
 			case "projects":
 				return {
 					projects: store.localProjects().map((project) => ({
@@ -778,6 +787,7 @@ export function answerChatsRequest(
 		if (request.op === "blob") return null;
 		if (request.op === "remember" || request.op === "hide") return false;
 		if (request.op === "rename") return null;
+		if (request.op === "usage") return { rows: [] };
 		if (request.op === "projects") return { projects: [] };
 		if (request.op === "add-project") return null;
 		if (request.op === "remove-project" || request.op === "set-project-y2")
