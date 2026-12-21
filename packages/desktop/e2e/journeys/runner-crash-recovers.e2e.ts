@@ -24,6 +24,17 @@ test("the local runner dies mid-turn: the chat stops working by itself and the n
 			writeFileSync(crashFile, "");
 			const end = Date.now() + 10_000;
 			while (existsSync(crashFile) && Date.now() < end) await delay(100);
+			// While the runner is down the chat says so instead of Working (the
+			// restart is held for a few seconds in this run), and never pulses.
+			await waitUntil(
+				() =>
+					app.c.eval<boolean>(
+						`document.body.innerText.includes('Reconnecting') && !document.querySelector('.session-working.session-shimmer')`,
+						false,
+					),
+				"the page to say Reconnecting while the runner is down",
+				8_000,
+			);
 			await app.waitForState(thread.chatId, "idle", 30_000);
 			// Its Super agent is told, without the person asking.
 			const told = () =>
@@ -64,7 +75,10 @@ test("the local runner dies mid-turn: the chat stops working by itself and the n
 			repos: ["shop-app"],
 			env: (dir) => {
 				crashFile = join(dir, "crash-runner");
-				return { YTIMESY_DEV_CRASH_RUNNER_FILE: crashFile };
+				return {
+					YTIMESY_DEV_CRASH_RUNNER_FILE: crashFile,
+					YTIMESY_DEV_RUNNER_RESTART_DELAY_MS: "6000",
+				};
 			},
 		},
 	));

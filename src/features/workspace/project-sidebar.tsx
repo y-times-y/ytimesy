@@ -21,6 +21,7 @@ import {
 	Plus,
 	Search,
 	TriangleAlert,
+	WifiOff,
 	X,
 } from "lucide-react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
@@ -42,6 +43,7 @@ import { MenuSelect } from "#/components/ui/menu-select";
 import { CHAT_TITLE_MAX } from "#/domain/chat-title";
 import { titleWithShortcut } from "#/domain/keyboard-shortcuts";
 import { isLocalProjectId } from "#/domain/local-chat-reads";
+import { localConnection } from "#/domain/local-connection";
 import {
 	computerTitle,
 	historyNote,
@@ -108,6 +110,7 @@ import {
 	accountInitials,
 } from "#/domain/workspace-settings";
 import { SUPER_AGENT_NAME, superAgentChatId } from "#/domain/y-squared";
+import { useLocalChats } from "#/features/local-devices/use-local-chats";
 import {
 	dropFirstPaintStyles,
 	FIRST_PAINT_ROWS_SCRIPT,
@@ -277,6 +280,7 @@ export function ProjectSidebar({
 	renderedAtMs,
 	account,
 }: ProjectSidebarProps) {
+	const localState = useLocalChats();
 	const sidebarToggle = useRef<HTMLButtonElement>(null);
 	const leftToggle = useRef<HTMLButtonElement>(null);
 	const sidebarHint = useShortcutHint("toggleSidebar");
@@ -620,6 +624,15 @@ export function ProjectSidebar({
 		});
 	}
 
+	/** A chat on this computer whose runner is restarting or gone is not drawn as Working. */
+	function chatConnection(chat: SidebarChat) {
+		return localConnection(
+			localState,
+			chat.localOnly === true ||
+				(Boolean(chat.deviceId) && chat.deviceId === localState?.deviceId),
+		);
+	}
+
 	function rowStatus(
 		chat: SidebarChat,
 		seen: { readonly keys: readonly string[]; readonly sinceMs: number | null },
@@ -628,6 +641,7 @@ export function ProjectSidebar({
 		const selected = chat.id === selectedChatId;
 		return sidebarChatStatus({
 			running,
+			connection: chatConnection(chat),
 			waitsForSetup: chat.waitsForSetup,
 			starting: chat.starting,
 			workingSince: chat.workingSince,
@@ -2003,6 +2017,17 @@ function SidebarChatStatusMark({
 					aria-label={label ?? undefined}
 				>
 					<MessageCircleQuestion size={14} strokeWidth={2} aria-hidden="true" />
+				</span>
+			);
+		case "connection":
+			return (
+				<span
+					className="sidebar-chat-status"
+					data-status={status.state}
+					role="img"
+					aria-label={label ?? undefined}
+				>
+					<WifiOff size={14} strokeWidth={2} aria-hidden="true" />
 				</span>
 			);
 		case "setup":

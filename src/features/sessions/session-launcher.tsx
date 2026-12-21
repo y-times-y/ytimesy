@@ -112,6 +112,7 @@ import {
 	whereItRunsView,
 	withLiveFolders,
 } from "#/domain/local-capabilities";
+import { localConnection } from "#/domain/local-connection";
 import { localOnlyActive } from "#/domain/local-first-active";
 import { newChatFolderProject } from "#/domain/local-projects";
 import {
@@ -2458,6 +2459,7 @@ export function SessionLauncher({
 					memoryActions={memoryActions}
 					items={timelineItems}
 					turnStatus={turnStatus}
+					connection={localConnection(localChats, modelPlaces.chatIsLocal)}
 					turnPhase={session.turnPhase}
 					fill={followUpLayout}
 					onOpenFile={onOpenFile}
