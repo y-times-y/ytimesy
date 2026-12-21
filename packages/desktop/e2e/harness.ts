@@ -1376,7 +1376,10 @@ export class Desktop {
 	 * A new chat in a folder added from the composer's folder picker ("Add
 	 * project folder…", answered with the first repository), then a first message.
 	 */
-	async startChatInAddedFolder(text: string, options: { model?: number } = {}) {
+	async startChatInAddedFolder(
+		text: string,
+		options: { model?: number; source?: string } = {},
+	) {
 		const name = this.options.repos?.[0];
 		if (!name) throw new Error("This journey has no repository to add");
 		await this.openSidebar();
@@ -1402,7 +1405,10 @@ export class Desktop {
 				15_000,
 			);
 		}
-		const model = await this.pickModel(options.model ?? 0);
+		const model = await this.pickModel(
+			options.model ?? 0,
+			options.source,
+		);
 		await this.send(text);
 		await must(
 			this.c,
