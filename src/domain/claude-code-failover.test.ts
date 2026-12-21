@@ -80,6 +80,8 @@ describe("Claude Code routes", () => {
 		expect(claudeCodeListedModels().map((model) => model.id)).toEqual([
 			"claude-code/claude-opus-5-5",
 			"claude-code/claude-sonnet-5-5",
+			"claude-code/claude-opus-5-6",
+			"claude-code/claude-sonnet-5-6",
 			"claude-code/claude-haiku-5-5",
 			"claude-code/claude-fable-5-2",
 		]);
