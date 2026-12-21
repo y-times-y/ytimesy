@@ -82,7 +82,9 @@ export function storeThreadSource(store: ChatStore): LocalThreadSource {
 			}
 			const newest = new Map<string, ThreadCanvas>();
 			for (const item of items) {
-				if (item.kind !== "canvas") continue;
+				// An inline page is part of the reply, not a canvas of the thread.
+				if (item.kind !== "canvas" || (item as { inline?: unknown }).inline)
+					continue;
 				const canvas = item as unknown as {
 					title?: string;
 					revision?: number;
@@ -113,7 +115,9 @@ export function storeThreadSource(store: ChatStore): LocalThreadSource {
 				| undefined;
 			let latest = 0;
 			for (const item of tail(store, id, info.itemCount)) {
-				if (item.kind !== "canvas") continue;
+				// An inline page is part of the reply, not a canvas of the thread.
+				if (item.kind !== "canvas" || (item as { inline?: unknown }).inline)
+					continue;
 				const canvas = item as unknown as {
 					id: string;
 					title?: string;

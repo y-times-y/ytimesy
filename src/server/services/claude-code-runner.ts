@@ -50,6 +50,11 @@ import {
 import { CLAUDE_AGENT_SDK_MODULE } from "#/domain/guest-cli-pin";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import {
+	HTML_PREVIEW_TOOL,
+	HTML_RENDER_TOOL,
+	htmlRenderInstructions,
+} from "#/domain/html-render";
+import {
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
@@ -497,6 +502,12 @@ export function systemPrompt(
 		reader
 			? ""
 			: canvasInstructions(`mcp__${CLAUDE_CODE_MCP_SERVER}__${CANVAS_TOOL}`),
+		reader
+			? ""
+			: htmlRenderInstructions({
+					preview: `mcp__${CLAUDE_CODE_MCP_SERVER}__${HTML_PREVIEW_TOOL}`,
+					render: `mcp__${CLAUDE_CODE_MCP_SERVER}__${HTML_RENDER_TOOL}`,
+				}),
 		reader ? "" : artifactInstructions(),
 		// open_customize reaches the CLI with the chat's tools (turnTools).
 		reader

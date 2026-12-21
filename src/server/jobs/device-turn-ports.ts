@@ -1,6 +1,7 @@
 import { jsonSchema, type ToolSet, tool } from "ai";
 import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
 import { latestCanvasRevision } from "#/domain/canvas";
+import type { HtmlPreviewPort } from "#/domain/html-render";
 import {
 	isLocalSignInProvider,
 	type LocalProvider,
@@ -237,6 +238,8 @@ export async function deviceTurnPorts(
 		readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
 		/** Seeing a change to ytimesy: look and the self-check, for any chat here (DeviceCustomize). */
 		readonly customize?: DeviceCustomize;
+		/** Draws an inline page for html_preview (the desktop app's offscreen window). */
+		readonly htmlPreview?: HtmlPreviewPort;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -396,6 +399,7 @@ export async function deviceTurnPorts(
 		loadModelConnection: (async (_userId: string, id: string) =>
 			connection(id)) as unknown as TurnPorts["loadModelConnection"],
 		variantOverride: DEVICE_VARIANT,
+		...(input.htmlPreview ? { htmlPreview: input.htmlPreview } : {}),
 		// The canvas tool numbers a revision from what this chat holds: the
 		// server keeps no canvas of a chat whose content stays here, so the
 		// number comes from this computer's own copy (without that, every turn

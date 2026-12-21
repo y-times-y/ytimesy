@@ -1,4 +1,6 @@
 import { type CanvasTheme, canvasThemeMessage } from "#/domain/canvas-kit";
+import { onThemeChanged } from "../mods/frame-theme";
+import { resolveColor } from "../mods/resolve-color";
 
 /**
  * The app's active theme as a canvas's kit variables, read from the page's
@@ -14,8 +16,9 @@ export function hostCanvasTheme(
 	const set = (name: string, value: string | undefined) => {
 		if (value) vars[name] = value;
 	};
-	set("bg", style.backgroundColor);
-	set("text", style.color);
+	// Plain rgb, however the theme wrote it (color-mix() and oklab stay as written otherwise).
+	set("bg", resolveColor(style.backgroundColor) ?? style.backgroundColor);
+	set("text", resolveColor(style.color) ?? style.color);
 	set("surface", token("--surface"));
 	set("muted", token("--text-muted"));
 	set("text-2", token("--list-text-secondary"));
@@ -56,10 +59,13 @@ export function followCanvasTheme(frame: HTMLIFrameElement): () => void {
 		});
 		observer.observe(document.documentElement, {
 			attributes: true,
-			attributeFilter: ["class", "style", "data-theme"],
+			attributeFilter: ["class", "style", "data-theme", "data-app-scheme"],
 		});
 	}
+	// A theme the customizations apply (a stylesheet, not an attribute) changes the colours too.
+	const stop = onThemeChanged(() => sendCanvasTheme(frame));
 	return () => {
+		stop();
 		frames.delete(frame);
 		if (!frames.size) {
 			observer?.disconnect();

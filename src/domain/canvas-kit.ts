@@ -42,6 +42,14 @@ export const CANVAS_THEME_KEYS: readonly string[] = TOKENS.map(
 	([name]) => name,
 );
 
+/** Every CSS variable the kit sets in a frame (what a guide may name). */
+export const CANVAS_KIT_VARIABLES: readonly string[] = [
+	...TOKENS.map(([name]) => `--yt-${name}`),
+	"--yt-radius",
+	"--yt-font",
+	"--yt-mono",
+];
+
 export type CanvasTheme = {
 	readonly mode: "dark" | "light";
 	/** Token name to a CSS color; only known names and plain color text are used. */
@@ -52,22 +60,27 @@ export type CanvasTheme = {
 const COLOR =
 	/^(?:#[0-9a-f]{3,8}|(?:rgb|rgba|hsl|hsla|oklch|oklab)\([0-9a-z%.,/\s-]{1,80}\)|[a-z]{3,20})$/i;
 
-/** The theme message the app sends a canvas, or null for anything else. */
+/**
+ * The theme message the app sends a canvas. Every token is in it: the app's
+ * value where it has one, else the kit's own for the mode. A frame made in
+ * dark mode and told "light" with only the app's few colours would keep its
+ * dark surfaces, accents and chart colours.
+ */
 export function canvasThemeMessage(theme: CanvasTheme) {
-	const vars: Record<string, string> = {};
+	const set: Record<string, string> = {};
 	for (const [name, value] of Object.entries(theme.vars ?? {}))
 		if (CANVAS_THEME_KEYS.includes(name) && COLOR.test(value.trim()))
-			vars[name] = value.trim();
+			set[name] = value.trim();
+	const light = theme.mode === "light";
+	const vars: Record<string, string> = {};
+	for (const [name, dark, bright] of TOKENS)
+		vars[name] = set[name] ?? (light ? bright : dark);
 	return { type: `${CHANNEL}theme`, mode: theme.mode, vars };
 }
 
 function tokenBlock(theme: CanvasTheme) {
 	const set = canvasThemeMessage(theme).vars;
-	const light = theme.mode === "light";
-	return TOKENS.map(
-		([name, dark, bright]) =>
-			`--yt-${name}:${set[name] ?? (light ? bright : dark)}`,
-	).join(";");
+	return TOKENS.map(([name]) => `--yt-${name}:${set[name]}`).join(";");
 }
 
 const CSS = `
@@ -230,9 +243,14 @@ function wide(){return d.scrollWidth>d.clientWidth+1}
 function send(){if(wide()&&!fit){fit=true;d.classList.add("yt-fit")}
 var r=d.getBoundingClientRect().height,v=Math.ceil(Math.max(r,d.scrollHeight>d.clientHeight+1?d.scrollHeight:0)),o=wide(),k=v+":"+o;
 if(k===last)return;last=k;up.postMessage({type:T,height:v,overflow:o},"*")}
-function start(){send();if(window.ResizeObserver){var o=new ResizeObserver(send);o.observe(d);if(document.body)o.observe(document.body)}
-window.addEventListener("load",send);if(document.fonts&&document.fonts.ready)document.fonts.ready.then(send)}
-if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",start);else start();
+var live=false;
+function go(){if(live)return;live=true;send();if(window.ResizeObserver){var o=new ResizeObserver(send);o.observe(d);if(document.body)o.observe(document.body)}}
+function ready(){var loaded=document.readyState==="complete",fonts=!(document.fonts&&document.fonts.ready);
+function check(){if(loaded&&fonts)go()}
+if(!loaded)window.addEventListener("load",function(){loaded=true;check()});
+if(!fonts)document.fonts.ready.then(function(){fonts=true;check()});
+window.setTimeout(go,3000);check()}
+ready();
 })();
 `;
 
