@@ -127,7 +127,7 @@ function lookRefusal(afterCritique: boolean) {
 }
 
 const CRITIQUE =
-	"Before you finish, compare the picture with the request. List three concrete visual flaws you can see (spacing, hierarchy, contrast, alignment, anything accidental or unfinished), fix them, then call look again. If, after the look, there is truly nothing left to fix, finish.";
+	"Before you finish, compare the picture with the request. Is it recognisable at a glance as what was asked, with a clear gradient of depth or light, visible shapes, light and particles, and enough contrast and movement (not a near-flat colour, not a faint glow)? List three concrete visual flaws you can see (spacing, hierarchy, contrast, alignment, flatness, anything accidental or unfinished), fix them, then call look again. If, after the look, there is truly nothing left to fix, finish.";
 
 function passNote(result: SelfCheckResult) {
 	return `Self-check passed: ${result.looked.controls} controls and ${result.looked.texts} texts still readable and usable.`;

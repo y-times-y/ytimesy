@@ -439,3 +439,47 @@ export async function clickInFrame(
 			clickCount: 1,
 		});
 }
+
+/**
+ * How much a scene reads: the picture's luminance spread (brightest minus
+ * darkest sample), how saturated its colour is, and how many distinct
+ * colours it has, over the page behind the chat (the right three fifths).
+ * A near-flat scene has a small spread and low saturation.
+ */
+export async function sceneMetrics(app: Desktop) {
+	const { data } = await app.c.send<{ data: string }>(
+		"Page.captureScreenshot",
+		{ format: "png" },
+	);
+	return app.c.eval<{
+		spread: number;
+		saturation: number;
+		distinct: number;
+		blueOverRed: number;
+	}>(
+		`(async () => {
+			const bin = atob(${JSON.stringify(data)});
+			const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+			const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+			const canvas = document.createElement("canvas");
+			canvas.width = bitmap.width;
+			canvas.height = bitmap.height;
+			const ctx = canvas.getContext("2d");
+			ctx.drawImage(bitmap, 0, 0);
+			const seen = new Set();
+			let lo = 255, hi = 0, sat = 0, red = 0, blue = 0, n = 0;
+			for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
+				const x = Math.floor(bitmap.width * (0.4 + 0.55 * (i + 0.5) / 12));
+				const y = Math.floor(bitmap.height * (0.08 + 0.8 * (j + 0.5) / 12));
+				const [r, g, b] = ctx.getImageData(x, y, 1, 1).data;
+				const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+				lo = Math.min(lo, lum); hi = Math.max(hi, lum);
+				sat += Math.max(r, g, b) - Math.min(r, g, b);
+				red += r; blue += b; n++;
+				seen.add((r >> 3) + "," + (g >> 3) + "," + (b >> 3));
+			}
+			return { spread: hi - lo, saturation: sat / n, distinct: seen.size, blueOverRed: (blue - red) / n };
+		})()`,
+		true,
+	);
+}

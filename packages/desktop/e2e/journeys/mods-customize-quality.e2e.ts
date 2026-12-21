@@ -8,6 +8,7 @@ import { type Desktop, journey, type ModelRequest } from "../harness";
 import {
 	askCustomize,
 	openModsSettings,
+	sceneMetrics,
 	shot,
 	useKeyModelHere,
 	waitUntil,
@@ -15,6 +16,10 @@ import {
 } from "../mods";
 
 const context = inject("e2e");
+
+// A scene that reads (measured on the deep sea example: spread 45, saturation 50); the old faint glow measured a spread under 1.
+const SCENE_MIN_SPREAD = 20;
+const SCENE_MIN_SATURATION = 25;
 
 // The Customize chat must look at its work before it finishes; a big visual
 // change (a theme, a new mod) is then critiqued once more; a small tweak is
@@ -199,38 +204,6 @@ test("a small tweak finishes after one look with no critique; with the setting o
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 	}));
 
-/** How varied the chat area's pixels are, and how blue it is: a gradient shows, a flat dark page does not. */
-async function chatAreaPaint(app: Desktop) {
-	const { data } = await app.c.send<{ data: string }>(
-		"Page.captureScreenshot",
-		{ format: "png" },
-	);
-	return app.c.eval<{ distinct: number; blueOverRed: number }>(
-		`(async () => {
-			const bin = atob(${JSON.stringify(data)});
-			const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-			const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
-			const canvas = document.createElement("canvas");
-			canvas.width = bitmap.width;
-			canvas.height = bitmap.height;
-			const ctx = canvas.getContext("2d");
-			ctx.drawImage(bitmap, 0, 0);
-			const seen = new Set();
-			let red = 0, blue = 0, n = 0;
-			// The right three fifths, upper half: the chat's empty area, past the sidebar.
-			for (let i = 0; i < 12; i++) for (let j = 0; j < 8; j++) {
-				const x = Math.floor(bitmap.width * (0.4 + 0.55 * (i + 0.5) / 12));
-				const y = Math.floor(bitmap.height * (0.08 + 0.4 * (j + 0.5) / 8));
-				const [r, g, b] = ctx.getImageData(x, y, 1, 1).data;
-				seen.add((r >> 3) + "," + (g >> 3) + "," + (b >> 3));
-				red += r; blue += b; n++;
-			}
-			return { distinct: seen.size, blueOverRed: (blue - red) / n };
-		})()`,
-		true,
-	);
-}
-
 test("the example shader background, written by the agent, draws behind the app, the page has no errors, and the text still passes the self-check", () =>
 	journey(context, "mods-customize-quality-c", async (app) => {
 		const problems = await watchProblems(app);
@@ -264,19 +237,28 @@ test("the example shader background, written by the agent, draws behind the app,
 				),
 			"the shader background to load",
 		);
-		// Let a few frames draw, then read the chat area's pixels.
-		await delay(1500);
+		// The scene must read at a glance: wait for it to draw, then measure the
+		// page behind the chat. A near-flat or faint scene (a spread of a few
+		// luminance steps, a grey wash) fails; so does one that never draws.
+		let paint = await sceneMetrics(app);
+		for (let i = 0; i < 12 && paint.spread < SCENE_MIN_SPREAD; i++) {
+			await delay(1500);
+			paint = await sceneMetrics(app);
+		}
 		await shot(app, "customize-quality-shader");
-		const paint = await chatAreaPaint(app);
-		// With WebGL (a Mac, or Linux with software GL) the shader draws: many
-		// distinct colours. Without it the scene draws its plain CSS gradient
-		// (ytimesyShaders.mount's fallback): fewer, but never a blank surface.
+		// With WebGL (a Mac, or Linux with software GL) the shader draws; without
+		// it ytimesyShaders.mount paints a plain CSS gradient and the scene's
+		// own canvas and gradient layers still draw: the same measure holds.
 		const webgl = await app.c.eval<boolean>(
 			'Boolean(document.createElement("canvas").getContext("webgl2"))',
 			false,
 		);
-		console.error(`[e2e] shader background: ${webgl ? "WebGL" : "fallback"}`);
-		expect(paint.distinct).toBeGreaterThanOrEqual(webgl ? 4 : 2);
+		console.error(
+			`[e2e] shader background: ${webgl ? "WebGL" : "fallback"} ${JSON.stringify(paint)}`,
+		);
+		expect(paint.spread).toBeGreaterThanOrEqual(SCENE_MIN_SPREAD);
+		expect(paint.saturation).toBeGreaterThanOrEqual(SCENE_MIN_SATURATION);
+		expect(paint.distinct).toBeGreaterThanOrEqual(8);
 		expect(paint.blueOverRed).toBeGreaterThan(8);
 
 		await keepReview(app);

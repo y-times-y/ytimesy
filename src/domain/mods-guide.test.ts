@@ -7,7 +7,7 @@ import {
 	parseModManifest,
 } from "./mod-manifest";
 import { PART_KINDS } from "./mod-parts";
-import { SHADER_EXAMPLE_FILES } from "./mod-shader-example";
+import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
@@ -142,7 +142,9 @@ describe("the scenes section", () => {
 			"ytimesyShaders.mount",
 			"meshGradient",
 			"4.5:1",
-			"aurora-desk",
+			SHADER_EXAMPLE_ID,
+			"Make it read at a glance",
+			"50% opacity or more",
 			"scene.html",
 			"theme.css",
 			// Without WebGL the mount draws a plain gradient and the page keeps working.
