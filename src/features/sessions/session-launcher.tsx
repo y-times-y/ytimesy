@@ -2732,6 +2732,7 @@ export function SessionLauncher({
 					</div>
 				) : null}
 				{!side &&
+				followUpLayout &&
 				!ySquaredKind &&
 				session.agentSessionId &&
 				!placement.data &&
@@ -2746,7 +2747,12 @@ export function SessionLauncher({
 						<ComputerUseBanner chatId={session.agentSessionId} />
 					</Suspense>
 				) : null}
-				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
+				{/* A chat with no message yet is placed by the picker above: never both. */}
+				{!side &&
+				followUpLayout &&
+				!ySquaredKind &&
+				session.agentSessionId &&
+				placement.data ? (
 					<ChatPlace
 						sessionId={session.agentSessionId}
 						placement={placement.data}
