@@ -39,7 +39,7 @@ describe("the plugin data hub", () => {
 	it("refuses bad keys, non-JSON and oversized values, keeping the old value", () => {
 		const { hub } = setup();
 		hub.publish("a", "k", "1");
-		for (const key of ["../x", "A", "", "x".repeat(65), "a b"])
+		for (const key of ["../x", "_a", "", "x".repeat(65), "a b"])
 			expect(hub.publish("a", key, "1")).toBe("bad-key");
 		expect(hub.publish("a", "k", "{nope")).toBe("not-json");
 		expect(hub.publish("a", "k", undefined)).toBe("not-json");

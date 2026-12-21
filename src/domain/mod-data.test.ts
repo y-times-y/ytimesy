@@ -88,7 +88,7 @@ describe("checkModCall for data", () => {
 	it("refuses bad keys, names and oversized arguments", () => {
 		for (const params of [
 			{ plugin: "pr-checks", key: "../etc" },
-			{ plugin: "pr-checks", key: "A" },
+			{ plugin: "pr-checks", key: "_a" },
 			{ plugin: "pr-checks", key: 5 },
 			{ plugin: "pr-checks", key: "x".repeat(65) },
 		])

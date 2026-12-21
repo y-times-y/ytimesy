@@ -106,7 +106,7 @@ async function activate(file: string) {
 				publish(key: string, value: unknown) {
 					if (typeof key !== "string" || !DATA_NAME.test(key))
 						throw new Error(
-							"A data key is lower case letters, digits, dots, dashes and underscores (64 at most).",
+							"A data key is letters, digits, dots, dashes and underscores, starting with a letter or digit (64 at most).",
 						);
 					const json = checkedJson(value, "data.publish");
 					const at = Date.now();
@@ -123,7 +123,7 @@ async function activate(file: string) {
 				handle(name: string, run: (args: unknown) => unknown) {
 					if (!DATA_NAME.test(String(name)) || typeof run !== "function")
 						throw new Error(
-							"A data handler needs a lower-case name and a function.",
+							"A data handler needs a name (letters, digits, dots, dashes, underscores) and a function.",
 						);
 					handlers.set(name, run);
 				},

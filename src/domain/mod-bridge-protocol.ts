@@ -145,7 +145,7 @@ function checkData(
 	});
 	if (method === "data.call") {
 		if (typeof params.name !== "string" || !DATA_NAME.test(params.name))
-			return bad("name must be a short lower-case handler name");
+			return bad("name must be a short handler name (letters, digits, . - _)");
 		let size = 0;
 		try {
 			size = JSON.stringify(params.args ?? null)?.length ?? 0;
@@ -160,7 +160,7 @@ function checkData(
 		};
 	}
 	if (typeof params.key !== "string" || !DATA_NAME.test(params.key))
-		return bad("key must be a short lower-case name");
+		return bad("key must be a short name (letters, digits, . - _)");
 	return { ok: true, call: { method, plugin, key: params.key } };
 }
 const needs = (

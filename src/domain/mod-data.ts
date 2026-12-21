@@ -24,8 +24,8 @@ export const MOD_DATA_LIMITS = {
 	maxPlugins: 8,
 } as const;
 
-/** A key or handler name: lower case, so it cannot collide by case or smuggle a path. */
-export const DATA_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+/** A key or handler name: letters, digits, dots, dashes, underscores; it cannot smuggle a path. */
+export const DATA_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /** Why a panel got no data; every one is a short, typed answer, never a hang. */
 export const MOD_DATA_CODES = [

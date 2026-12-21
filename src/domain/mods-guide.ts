@@ -357,7 +357,7 @@ exports.activate = (ytimesy) => {
 		body: `When a panel must show something that changes and only this computer can fetch (a pull request's checks, a build, a local service), use two parts: a plugin that gets the data and publishes it, and a mod whose panel shows it. The panel stays in the sandbox; the plugin has the access. Tell the person a plugin is needed: it has full access to this computer, and they must turn on "Allow full-access plugins" and allow this plugin in Settings, Mods. The panel shows "plugin not allowed" until they do. Changing a plugin that was allowed takes the allowance back: tell them to allow it again. Desktop only: on the web the panel gets "needs the desktop app".
 
 Plugin (\`ytimesy.data\`):
-- \`ytimesy.data.publish(key, json)\`: the latest value per key, JSON only, 256 KB at most, 10 a second at most. A key is lower case letters, digits, dots, dashes, underscores (64 at most). Publishing throws on a bad key, too large or not JSON.
+- \`ytimesy.data.publish(key, json)\`: the latest value per key, JSON only, 256 KB at most, 10 a second at most. A key (and a handler name) is letters, digits, dots, dashes, underscores, starting with a letter or digit (64 at most). Publishing throws on a bad key, too large or not JSON.
 - \`ytimesy.data.handle(name, async (args) => json)\`: a button in the panel calls it (\`ytimesy.data.call\`); same 120 s limit as a tool; the answer is JSON up to 256 KB.
 - An error nothing catches stops the plugin: catch errors from commands and publish them as data (\`{ error }\`) so the panel can show them.
 - When the plugin stops, crashes or is switched off, or in safe mode, its data is gone.

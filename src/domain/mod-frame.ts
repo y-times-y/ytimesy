@@ -1,7 +1,7 @@
 import { CANVAS_SANDBOX } from "./canvas";
 import { type FrameTheme, frameThemeStyle } from "./frame-theme";
-import { MOD_DATA_MESSAGES } from "./mod-data";
 import { modBuiltinFiles } from "./mod-builtins";
+import { MOD_DATA_MESSAGES } from "./mod-data";
 import { isModFilePath, MOD_API_VERSION } from "./mod-manifest";
 
 /**
