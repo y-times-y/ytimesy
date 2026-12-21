@@ -13,6 +13,7 @@ import {
 	type LocalChatSince,
 	type LocalProjectEntry,
 	type LocalProjectList,
+	type LocalUsageRow,
 } from "../../../../../src/domain/local-chat-reads.ts";
 import {
 	type IncomingAttachment,
@@ -646,6 +647,7 @@ export function answerChatsRequest(
 	| SearchAnswer
 	| LocalChatList
 	| LocalProjectList
+	| { readonly rows: readonly LocalUsageRow[] }
 	| LocalProjectEntry
 	| LocalChatPage
 	| LocalChatSince
