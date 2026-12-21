@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ModSource } from "../../../../src/domain/mod-registry";
 import type { PluginHost, PluginState } from "./plugin-host";
 import { createPluginsService } from "./plugins-service";
 
@@ -20,7 +19,7 @@ function setup(manifest: Record<string, unknown> = {}) {
 		path.join(root, "tests", "plugin.js"),
 		"exports.activate = () => {}",
 	);
-	const source: ModSource = {
+	const source: { folder: string; files: Record<string, string> } = {
 		folder: "tests",
 		files: {
 			"mod.json": JSON.stringify({

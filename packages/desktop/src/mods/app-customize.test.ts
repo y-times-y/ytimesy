@@ -227,6 +227,7 @@ describe("app_customize on the mods folder", () => {
 		const { run } = await setup({
 			trusted: () => false,
 			revoke: () => undefined,
+			approve: async () => ({ status: "approved" as const, note: "ok" }),
 		});
 		for (const bad of [
 			"../outside/plugin.js",
