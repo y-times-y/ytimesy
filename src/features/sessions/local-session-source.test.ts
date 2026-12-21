@@ -490,6 +490,30 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(answer).toHaveProperty("view");
 	});
 
+	it("a send the computer started is read back from the restarting runner, not taken for one that sent nothing", async () => {
+		// The runner died a moment after it started the turn (journey runner-crash-recovers,
+		// CI): the read of the chat that follows the start found no runner, the send
+		// was reported as "Nothing was sent" and the person saw an error for a message
+		// that ran.
+		const { source, bridge } = setup();
+		bridge.send.mockResolvedValue({ started: true } as never);
+		let misses = 2;
+		const page = bridge.page.getMockImplementation();
+		bridge.page.mockImplementation(async (input) => {
+			if (misses-- > 0) return { local: false, reason: "off" } as never;
+			return (page as (i: unknown) => Promise<never>)(input);
+		});
+		const answer = await source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text: "hi",
+			modelId: "local/claude-code/sonnet",
+			messageId: "m1",
+		});
+		expect(bridge.send).toHaveBeenCalledTimes(1);
+		expect(answer).toHaveProperty("view");
+	});
+
 	it("a new chat's first send records its model once the store holds the chat (it held nothing before the send)", async () => {
 		const { source, bridge } = setup();
 		let made = false;

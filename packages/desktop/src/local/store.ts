@@ -388,6 +388,8 @@ export class LocalChatsStore {
 		readonly status: LocalChatsState["runner"];
 		readonly running: number;
 		readonly message?: string;
+		/** The runner died and is starting again. */
+		readonly restarting?: boolean;
 	}): LocalChatsState {
 		// A saved connection this app cannot decrypt (the keychain item changed
 		// or was removed) is no connection: not paired, with the reason.
@@ -408,6 +410,7 @@ export class LocalChatsStore {
 			expiresAt: device?.expiresAt ?? null,
 			runner: runner.status,
 			running: runner.running,
+			...(runner.restarting ? { restarting: true } : {}),
 			...(runner.message ? { message: runner.message } : {}),
 			// Only a login this app could unseal: one the keychain cannot open is
 			// not connected (the runner holds no key for it, so a send would fail).

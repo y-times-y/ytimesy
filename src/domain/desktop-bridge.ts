@@ -617,6 +617,8 @@ export type LocalChatsState = {
 	/** When the identity must be renewed by (ms); null when not paired. */
 	readonly expiresAt: number | null;
 	readonly runner: "off" | "running" | "refused";
+	/** The runner stopped by itself and is starting again (the page shows Reconnecting, not Working). Absent in older apps. */
+	readonly restarting?: boolean;
 	/** Local chats running on this computer now. */
 	readonly running: number;
 	readonly message?: string;

@@ -533,7 +533,15 @@ export function createLocalSessionSource(options: {
 				// A new chat exists in the store only now: the note before the send
 				// found nothing to keep the model with.
 				if (input.newChat) await noteChatModel(input.chatId, input.modelId);
-				const page = await bridge.page({ chatId: input.chatId });
+				// The turn started: the read that follows may meet a runner that died
+				// a moment later. It is waited for like the list above; a send that
+				// started is never reported as one that sent nothing.
+				let page = await bridge.page({ chatId: input.chatId });
+				const readEnd = Date.now() + LIST_WAIT_MS;
+				while (!page.local && Date.now() < readEnd) {
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					page = await bridge.page({ chatId: input.chatId });
+				}
 				if (!page.local) return { declined: "started-but-unreadable" };
 				return { view: (await full(input.chatId, page)).view };
 			} catch (error) {

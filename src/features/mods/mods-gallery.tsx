@@ -1,5 +1,5 @@
 import { useServerFn } from "@tanstack/react-start";
-import { RotateCcw, Trash2 } from "lucide-react";
+import { TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
@@ -11,6 +11,7 @@ import {
 } from "#/domain/mod-manifest";
 import type { ModInstallPreview } from "#/domain/mods-bridge";
 import { SettingsSwitch } from "../workspace/settings-switch";
+import { kindWord } from "./customization-kind";
 import { saveMyCustomizationsFn } from "./customizations.fn";
 import { applyCustomizations } from "./customizations-host";
 import { customizationsStore, useCustomizations } from "./customizations-store";
@@ -18,26 +19,8 @@ import { EXAMPLE_MODS, type ExampleMod } from "./examples";
 import { useAllMods } from "./mod-host";
 import { CustomizationRow } from "./mods-settings";
 import { PART_EXAMPLE_MODS } from "./part-examples";
-
-const SLOT_WORDS: Record<string, string> = {
-	"panel.tab": "a right-panel tab",
-	"sidebar.section": "a sidebar section",
-	"composer.action": "a message box button",
-	"composer.command": "a slash command",
-	"message.action": "a button on replies",
-	"status.item": "a status item",
-	theme: "a theme",
-	"reply.block": "live blocks in replies",
-	page: "a page in the sidebar",
-	"command.palette": "command palette entries",
-	"thread.badge": "badges on threads",
-	"thread.action": "thread menu entries",
-	"selection.action": "actions on selected text",
-	overlay: "a floating card",
-	"composer.menu": "message box menu entries",
-	background: "a background behind the app",
-	part: "a built-in part, drawn its own way",
-};
+import { PLUGIN_EXAMPLES } from "./plugin-examples";
+import { useLowContrast } from "./use-low-contrast";
 
 /** The web keeps mods with the account: a change there is saved to it. */
 function useAccountSave() {
@@ -55,10 +38,11 @@ function useAccountSave() {
 	};
 }
 
-/** Every mod in the folder (or the account), with its switch, reset and remove. */
+/** Every mod in the folder (or the account): a switch, and Versions, Reset and Remove behind one menu. */
 export function ModsList() {
 	const current = useCustomizations();
 	const all = useAllMods();
+	const lowContrast = useLowContrast();
 	const mods = desktopBridge()?.mods;
 	const saveAccount = useAccountSave();
 	const off = new Set(
@@ -68,7 +52,6 @@ export function ModsList() {
 				? (current.account.off ?? [])
 				: [],
 	);
-	if (!all.length) return null;
 	const setOn = (folder: string, on: boolean) =>
 		mods?.setModOn
 			? mods.setModOn(folder, on)
@@ -86,51 +69,58 @@ export function ModsList() {
 					mods: (bundle.mods ?? []).filter((mod) => mod.folder !== folder),
 				}));
 	return (
-		<div className="settings-group" data-mods="mods">
-			{all.map((mod) => (
-				<CustomizationRow
-					key={mod.folder}
-					path={mod.folder}
-					title={mod.ok ? mod.manifest.name : mod.folder}
-					meta={
-						mod.ok
-							? mod.manifest.description || `Mod ${mod.manifest.version}`
-							: (mod.problems[0] ?? "Does not load")
-					}
-					actions={
-						<>
-							{mods?.reset ? (
-								<Button
-									type="button"
-									size="sm"
-									variant="ghost"
-									aria-label={`Reset ${mod.folder}`}
-									title="Reset to its first version"
-									data-mods-reset={mod.folder}
-									onClick={() =>
+		<>
+			{all.map((mod) => {
+				const themed =
+					mod.ok &&
+					!off.has(mod.folder) &&
+					mod.manifest.slots.some((slot) => slot.type === "theme");
+				return (
+					<CustomizationRow
+						key={mod.folder}
+						path={mod.folder}
+						title={mod.ok ? mod.manifest.name : mod.folder}
+						meta={
+							mod.ok ? (
+								<>
+									{kindWord(mod.manifest.slots.map((slot) => slot.type))}
+									{themed && lowContrast.length ? (
+										<span
+											className="mods-contrast-low"
+											data-mods="contrast"
+											data-low={lowContrast.map((row) => row.id).join(" ")}
+											title={lowContrast
+												.map((row) => `${row.label} ${row.ratio.toFixed(1)}:1`)
+												.join(", ")}
+										>
+											<TriangleAlert
+												size={13}
+												strokeWidth={1.5}
+												aria-hidden="true"
+											/>
+											Low contrast
+										</span>
+									) : null}
+								</>
+							) : (
+								(mod.problems[0] ?? "Does not load")
+							)
+						}
+						onReset={
+							mods?.reset
+								? () =>
 										void mods.reset?.(mod.folder).then(
 											() => toast("Reset to its first version."),
 											() => toast.error("Could not reset this mod."),
 										)
-									}
-								>
-									<RotateCcw size={16} strokeWidth={1.5} />
-								</Button>
-							) : null}
-							<Button
-								type="button"
-								size="sm"
-								variant="ghost"
-								aria-label={`Remove ${mod.folder}`}
-								title="Remove"
-								onClick={() =>
-									void remove(mod.folder).catch(() =>
-										toast.error("Could not remove this mod."),
-									)
-								}
-							>
-								<Trash2 size={16} strokeWidth={1.5} />
-							</Button>
+								: undefined
+						}
+						onRemove={() =>
+							void remove(mod.folder).catch(() =>
+								toast.error("Could not remove this mod."),
+							)
+						}
+						actions={
 							<SettingsSwitch
 								aria-label={`Turn ${mod.folder} on or off`}
 								data-mods-switch={mod.folder}
@@ -142,11 +132,11 @@ export function ModsList() {
 									)
 								}
 							/>
-						</>
-					}
-				/>
-			))}
-		</div>
+						}
+					/>
+				);
+			})}
+		</>
 	);
 }
 
@@ -237,13 +227,9 @@ export function InstallFromGit() {
 							))}
 						</ul>
 					)}
-					<p className="settings-row-meta">
-						Adds{" "}
-						{[
-							...new Set(preview.slots.map((slot) => SLOT_WORDS[slot] ?? slot)),
-						].join(", ") || "nothing visible"}
-						{preview.replaces ? ". Replaces the installed one." : "."}
-					</p>
+					{preview.replaces ? (
+						<p className="settings-row-meta">Replaces the installed one.</p>
+					) : null}
 					<div className="mods-preview-actions">
 						<Button
 							type="button"
@@ -271,7 +257,7 @@ export function InstallFromGit() {
 	);
 }
 
-function ExampleCard(props: {
+function ExampleRow(props: {
 	readonly example: ExampleMod;
 	readonly added: boolean;
 }) {
@@ -289,64 +275,55 @@ function ExampleCard(props: {
 					],
 				}));
 	return (
-		<li className="mods-example" data-mods-example={example.id}>
-			<div className="mods-example-shots">
-				<img
-					src={`/mods/examples/${example.id}-before.png`}
-					alt={`${example.name}, before`}
-					loading="lazy"
-					onError={(event) => {
-						event.currentTarget.hidden = true;
-					}}
-				/>
-				<img
-					src={`/mods/examples/${example.id}-after.png`}
-					alt={`${example.name}, after`}
-					loading="lazy"
-					onError={(event) => {
-						event.currentTarget.hidden = true;
-					}}
-				/>
-			</div>
-			<div className="mods-example-text">
+		<div className="settings-row" data-mods-example={example.id}>
+			<div className="settings-row-text">
 				<span className="settings-row-title">{example.name}</span>
 				<span className="settings-row-meta">{example.line}</span>
 			</div>
-			<Button
-				type="button"
-				size="sm"
-				variant="ghost"
-				disabled={props.added}
-				onClick={() =>
-					void add().then(
-						() => toast(`Added ${example.name}.`),
-						() => toast.error("Could not add it."),
-					)
-				}
-			>
-				{props.added ? "Added" : "Add"}
-			</Button>
-		</li>
+			<div className="settings-row-actions">
+				<Button
+					type="button"
+					size="sm"
+					variant="ghost"
+					disabled={props.added}
+					onClick={() =>
+						void add().then(
+							() => toast(`Added ${example.name}.`),
+							() => toast.error("Could not add it."),
+						)
+					}
+				>
+					{props.added ? "Added" : "Add"}
+				</Button>
+			</div>
+		</div>
 	);
 }
 
-/** Ready-made mods to add as they are, or to ask the Customize chat to change. */
+/** Ready-made mods to add as they are; plugins too, on the desktop. */
 export function ExampleGallery() {
 	const all = useAllMods();
 	const current = useCustomizations();
+	const plugins =
+		current.source === "desktop" ? (current.snapshot.plugins ?? []) : [];
+	const withPlugins = Boolean(desktopBridge()?.mods?.setAllowPlugins);
 	if (current.source === "loading") return null;
 	return (
-		<div className="mods-examples" data-mods="examples">
-			<h4 className="mods-subhead">Examples</h4>
-			<ul className="mods-example-list">
-				{[...EXAMPLE_MODS, ...PART_EXAMPLE_MODS].map((example) => (
-					<ExampleCard
-						key={example.id}
-						example={example}
-						added={all.some((mod) => mod.folder === example.id)}
-					/>
-				))}
-			</ul>
+		<div className="settings-group" data-mods="examples">
+			{[
+				...EXAMPLE_MODS,
+				...PART_EXAMPLE_MODS,
+				...(withPlugins ? PLUGIN_EXAMPLES : []),
+			].map((example) => (
+				<ExampleRow
+					key={example.id}
+					example={example}
+					added={
+						all.some((mod) => mod.folder === example.id) ||
+						plugins.some((plugin) => plugin.folder === example.id)
+					}
+				/>
+			))}
 		</div>
 	);
 }

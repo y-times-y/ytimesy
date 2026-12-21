@@ -34,6 +34,11 @@ export type SidebarChatStatus =
 			readonly waitingOn: Exclude<ChatWaitingOn, "failed">;
 	  }
 	| { readonly kind: "working"; readonly since: string | null }
+	/** The computer's runner is restarting or gone: the stale running note is not drawn as Working. */
+	| {
+			readonly kind: "connection";
+			readonly state: "reconnecting" | "offline";
+	  }
 	/** A message waits in the chat for the project's environment. */
 	| { readonly kind: "setup" }
 	| { readonly kind: "failed" }
@@ -57,9 +62,13 @@ export function sidebarChatStatus(input: {
 	readonly waitingOn?: ChatWaitingOn | null;
 	readonly pr?: SidebarPullRequest | null;
 	readonly unread?: boolean;
+	/** The runner of a chat on this computer is not up (local-connection.ts). */
+	readonly connection?: "reconnecting" | "offline" | null;
 }): SidebarChatStatus {
 	const waitingOn = input.waitingOn ?? null;
 	if (waitingOn && waitingOn !== "failed") return { kind: "asking", waitingOn };
+	if (input.connection && (input.running || input.starting))
+		return { kind: "connection", state: input.connection };
 	if (input.running || input.starting)
 		return { kind: "working", since: input.workingSince ?? null };
 	if (input.waitsForSetup) return { kind: "setup" };
@@ -98,6 +107,8 @@ export function sidebarChatStatusLabel(
 				? `Working · ${workingElapsed(since, nowMs)}`
 				: "Working";
 		}
+		case "connection":
+			return status.state === "reconnecting" ? "Reconnecting" : "Offline";
 		case "setup":
 			return "Waiting for setup";
 		case "failed":
