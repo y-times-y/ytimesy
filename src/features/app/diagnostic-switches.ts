@@ -19,6 +19,9 @@ const storageKey = (name: DiagnosticSwitchName) => `ytimesy-diagnostic-${name}`;
 
 export function diagnosticSwitchOn(name: DiagnosticSwitchName) {
 	if (typeof document === "undefined") return false;
+	// The hidden probe window never holds a live connection or a timed refresh.
+	if (name === "nolive" && document.documentElement.hasAttribute("data-probe"))
+		return true;
 	return document.documentElement.hasAttribute(
 		DIAGNOSTIC_SWITCHES.find((entry) => entry.name === name)?.attribute ?? "",
 	);
@@ -48,6 +51,9 @@ export function staticTranscriptRows<Row>(rows: readonly Row[], on: boolean) {
 function diagnosticBoot() {
 	try {
 		const query = new URLSearchParams(location.search);
+		// The hidden probe window (probe-mode.ts): on for this load only, never saved.
+		if (query.get("probe") === "1")
+			document.documentElement.setAttribute("data-probe", "1");
 		for (const [name, attribute] of [
 			["lite", "data-lite"],
 			["nolive", "data-nolive"],

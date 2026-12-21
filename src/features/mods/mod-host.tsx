@@ -394,6 +394,50 @@ function filesKey(mod: Extract<LoadedMod, { ok: true }>) {
 	});
 }
 
+/** A frame loading behind the one on screen: laid over it, not drawn, not clickable. */
+const PENDING_FRAME_STYLE = {
+	position: "absolute",
+	inset: 0,
+	width: "100%",
+	height: "100%",
+	visibility: "hidden",
+	pointerEvents: "none",
+} as const;
+
+/**
+ * A mod's frame the person can see, changed without a blink: when the mod's
+ * files change, the new version loads hidden behind the old one and takes its
+ * place only once it says it is ready. (A frame that never gets ready, or
+ * crashes, never replaces it; the mod goes back by itself, as before.)
+ */
+function SwappingFrame(props: {
+	readonly mod: Extract<LoadedMod, { ok: true }>;
+	readonly kind: "logic" | "page";
+	readonly entry?: string;
+	readonly title: string;
+	readonly autoHeight?: boolean;
+	readonly className?: string;
+	readonly slotKey?: string;
+}) {
+	const key = filesKey(props.mod);
+	const [shown, setShown] = useState({ key, mod: props.mod });
+	const pending = key === shown.key ? null : { key, mod: props.mod };
+	return (
+		<>
+			<ModFrame key={shown.key} {...props} mod={shown.mod} />
+			{pending ? (
+				<ModFrame
+					key={pending.key}
+					{...props}
+					mod={pending.mod}
+					pending
+					onLoaded={() => setShown(pending)}
+				/>
+			) : null}
+		</>
+	);
+}
+
 /** One sandboxed frame of a mod, registered with the runtime for as long as it is on the page. */
 export function ModFrame(props: {
 	readonly mod: Extract<LoadedMod, { ok: true }>;
@@ -410,6 +454,8 @@ export function ModFrame(props: {
 	readonly onCrash?: (message: string) => void;
 	/** With autoHeight: the tallest it grows (400 by default). */
 	readonly maxHeight?: number;
+	/** A new version loading behind the one on screen: hidden until it is ready (SwappingFrame). */
+	readonly pending?: boolean;
 }) {
 	const ref = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState<number | null>(null);
@@ -476,7 +522,11 @@ export function ModFrame(props: {
 			data-mod-frame={mod.folder}
 			data-mod-slot={props.slotKey}
 			data-mod-loaded={loaded ? "true" : undefined}
-			style={props.autoHeight ? { height: height ?? 0 } : undefined}
+			data-mod-pending={props.pending ? "true" : undefined}
+			style={{
+				...(props.autoHeight ? { height: height ?? 0 } : {}),
+				...(props.pending ? PENDING_FRAME_STYLE : {}),
+			}}
 		/>
 	);
 }
@@ -595,8 +645,7 @@ function ModBackgroundSlot() {
 			inert
 			data-mod-slot={placed.key}
 		>
-			<ModFrame
-				key={filesKey(placed.mod)}
+			<SwappingFrame
 				mod={placed.mod}
 				kind="page"
 				entry={placed.slot.entry}
@@ -663,14 +712,15 @@ function ModSidebarSectionsSlot() {
 		<>
 			{sidebarSections.map(({ mod, slot, key }) => (
 				<section
-					key={`${key}:${filesKey(mod)}`}
+					key={key}
 					className="sidebar-y-section mod-sidebar-section"
 					data-mod-slot={key}
+					style={{ position: "relative" }}
 				>
 					<div className="sidebar-status-heading sidebar-section-header">
 						<h3 className="sidebar-section-title">{slot.title}</h3>
 					</div>
-					<ModFrame
+					<SwappingFrame
 						mod={mod}
 						kind="page"
 						entry={slot.entry}
@@ -778,9 +828,12 @@ function ModPanelBodySlot(props: { readonly slotKey: string }) {
 	const placed = panelTabs.find((tab) => tab.key === props.slotKey);
 	if (!placed) return null;
 	return (
-		<section className="mod-panel" data-mod-slot={placed.key}>
-			<ModFrame
-				key={filesKey(placed.mod)}
+		<section
+			className="mod-panel"
+			data-mod-slot={placed.key}
+			style={{ position: "relative" }}
+		>
+			<SwappingFrame
 				mod={placed.mod}
 				kind="page"
 				entry={placed.slot.entry}

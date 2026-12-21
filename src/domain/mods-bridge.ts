@@ -48,8 +48,6 @@ export type ModsSnapshot = {
 	readonly autoApprovePlugins?: boolean;
 	/** Cards waiting for the person: agent-written plugins that ask to run. */
 	readonly pluginApprovals?: readonly PluginApprovalRequest[];
-	/** "Review big visual changes twice" (Settings): the Customize chat critiques a theme or new panel before finishing. On unless turned off. */
-	readonly reviewBigChanges?: boolean;
 	/** Full-access plugins in the folder (desktop only). */
 	readonly plugins?: readonly PluginView[];
 };
@@ -144,8 +142,6 @@ export interface ModsBridge {
 	): Promise<ModDataAnswer>;
 	/** A plugin published, or its data went away (it stopped, was switched off, safe mode). */
 	onData?(listener: (event: ModDataEvent) => void): () => void;
-	/** "Review big visual changes twice". */
-	setReviewBigChanges?(on: boolean): Promise<void>;
 	/** The person's click on that card; ignored unless the card is still waiting. */
 	answerPluginApproval?(
 		id: string,

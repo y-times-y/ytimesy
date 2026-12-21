@@ -1,12 +1,20 @@
 import type { ModsSnapshot } from "#/domain/mods-bridge";
 import {
+	type InspectInput,
+	type InspectReport,
 	type LookScreen,
 	SELF_CHECK_GLOBAL,
 	type SelfCheckResult,
 } from "#/domain/mods-self-check";
+import { probeMode } from "#/features/app/probe-mode";
 import { customizationsCss } from "./customizations-host";
 import { customizationsStore } from "./customizations-store";
-import { checkChange, inspectNarrow, inspectPage } from "./self-check";
+import { inspectPage } from "./inspect-page";
+import {
+	checkChange,
+	inspectPage as inspectChecks,
+	inspectNarrow,
+} from "./self-check";
 import { paintUserStyles } from "./user-styles";
 
 /**
@@ -17,12 +25,17 @@ import { paintUserStyles } from "./user-styles";
  */
 
 const MAX_ERRORS = 20;
+/** What the hidden probe window's preload answers to a call it will not make. */
+const PROBE_REFUSAL = "The preview window does not do this";
 let errors: string[] = [];
 let shownStamp = 0;
+/** The page has shown the folder at least once (the hidden probe waits for this). */
+let shownAny = false;
 let restoreScreen: (() => Promise<void>) | null = null;
 
 /** The desktop snapshot the page shows now carries this stamp. */
 export function noteShownStamp(stamp: number | undefined) {
+	shownAny = true;
 	if (typeof stamp === "number" && stamp > shownStamp) shownStamp = stamp;
 }
 
@@ -87,6 +100,8 @@ async function show(screen: LookScreen): Promise<() => Promise<void>> {
 }
 
 export type SelfCheckApi = {
+	/** The page shows the mods folder (a hidden probe window is ready to be looked at). */
+	ready(): boolean;
 	begin(): void;
 	check(
 		input: { readonly before: ModsSnapshot; readonly stamp: number },
@@ -95,6 +110,7 @@ export type SelfCheckApi = {
 	preview(before: ModsSnapshot | null): void;
 	show(screen: LookScreen): Promise<void>;
 	restore(): Promise<void>;
+	inspect(input: InspectInput): InspectReport;
 };
 
 /** Sets the page's self-check entry and records page errors; returns the undo. */
@@ -102,6 +118,12 @@ export function installSelfCheck(): () => void {
 	const onError = (event: ErrorEvent) => {
 		// A mod frame's errors are the mod's (it goes back by itself), not the page's.
 		if (event.filename?.startsWith("about:srcdoc")) return;
+		// The hidden probe window loads the page fresh: the server markup's hydration notice (known on main) is the load's, not the change's.
+		if (
+			probeMode() &&
+			/Minified React error #418|Hydration failed/.test(String(event.message))
+		)
+			return;
 		// Chromium's notice when a resize settles over two frames: not a fault (the narrow check resizes).
 		if (/ResizeObserver loop/.test(String(event.message))) return;
 		errors = [...errors, String(event.message || event.error)].slice(
@@ -110,6 +132,9 @@ export function installSelfCheck(): () => void {
 	};
 	const onRejection = (event: PromiseRejectionEvent) => {
 		const reason = event.reason;
+		// The hidden probe window refuses what it must not do (probe-window.ts): not a fault of the change.
+		if (reason instanceof Error && reason.message.startsWith(PROBE_REFUSAL))
+			return;
 		errors = [
 			...errors,
 			`Unhandled rejection: ${reason instanceof Error ? reason.message : String(reason)}`,
@@ -118,6 +143,7 @@ export function installSelfCheck(): () => void {
 	window.addEventListener("error", onError);
 	window.addEventListener("unhandledrejection", onRejection);
 	const api: SelfCheckApi = {
+		ready: () => shownAny,
 		begin() {
 			errors = [];
 		},
@@ -135,7 +161,7 @@ export function installSelfCheck(): () => void {
 				apply: paintUserStyles,
 				beforeCss: cssOf(input.before),
 				afterCss,
-				inspect: narrow ? inspectNarrow : inspectPage,
+				inspect: narrow ? inspectNarrow : inspectChecks,
 				pageErrors: narrow ? [] : errors,
 			});
 			// Each error counts once: a fix is judged by what happens after it.
@@ -150,6 +176,9 @@ export function installSelfCheck(): () => void {
 			restoreScreen = await show(screen);
 			await frames();
 			await new Promise((done) => setTimeout(done, 250));
+		},
+		inspect(input) {
+			return inspectPage(window, input);
 		},
 		async restore() {
 			const restore = restoreScreen;

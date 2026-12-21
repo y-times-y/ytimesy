@@ -13,6 +13,7 @@ import {
 } from "#/domain/mod-data";
 import type { ModEvent, WebModManifest } from "#/domain/mod-manifest";
 import type { SurfaceCall } from "#/domain/mod-surface-calls";
+import { probeMode } from "#/features/app/probe-mode";
 
 /**
  * The app's side of every mod frame on the page: which frame is which mod
@@ -353,6 +354,11 @@ export function createModRuntime(
 			if (message.kind === "crash") return crashed(frame, message.message);
 			if (message.kind === "resize") return frame.onResize?.(message.height);
 			const target = source as Target;
+			// A mod in the hidden probe window (probe-mode.ts) asks for nothing: no storage, network, send or surface.
+			if (probeMode())
+				return reply(target, message.id, {
+					error: "A preview does not run this.",
+				});
 			const checked = checkModCall(
 				frame.manifest,
 				message.method,

@@ -170,7 +170,6 @@ export const CHANNELS = {
 	modsHistory: "ytimesy:mods-history",
 	modsRestore: "ytimesy:mods-restore",
 	modsSetSafeMode: "ytimesy:mods-set-safe-mode",
-	modsSetReviewBig: "ytimesy:mods-set-review-big",
 	/** The safe-mode shortcut, seen by the preload when the main process did not take it first. */
 	modsSafeModeShortcut: "ytimesy:mods-safe-mode-shortcut",
 	modsMarkGood: "ytimesy:mods-mark-good",
@@ -200,4 +199,6 @@ export const PRELOAD_ARGUMENT = {
 	appVersion: "ytimesy-app-version",
 	/** A driven run's stand-in computer helper (dev-hooks.ts devComputerFake): the page gets the computer bridge on any system. */
 	devComputer: "ytimesy-dev-computer",
+	/** The hidden probe window for the Customize self-check (mods/probe-window.ts): a bridge that only reads. */
+	probe: "ytimesy-probe",
 } as const;

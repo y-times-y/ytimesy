@@ -40,7 +40,7 @@ import {
 	localMemoryPart,
 } from "#/domain/memory-core/prompt";
 import { latestUserText } from "#/domain/memory-core/request";
-import { LOOK_TOOL } from "#/domain/mods-self-check";
+import { INSPECT_TOOL, LOOK_TOOL } from "#/domain/mods-self-check";
 import {
 	cleanNextSuggestion,
 	nextSuggestionAllowed,
@@ -72,6 +72,7 @@ import {
 	appCustomizeWrites,
 	type DeviceCustomize,
 	type DeviceExtraTool,
+	inspectTool,
 	lookTool,
 } from "./device-turn-ports";
 import {
@@ -146,7 +147,7 @@ export type ClaudeCodeOnComputer = {
 	readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
 	/** The desktop app's offscreen window: draws an inline page for html_preview. */
 	readonly htmlPreview?: HtmlPreviewPort;
-	/** Seeing and checking a change to ytimesy itself: look, the self-check after a write, and the finish rule (its Stop hook). */
+	/** Seeing and checking a change to ytimesy itself: look, inspect, and the self-check after a write. */
 	readonly customize?: DeviceCustomize;
 	/** Folders the app owns and edits live (the mods folder): the CLI works there, not in a worktree. */
 	readonly worksInPlace?: (folder: string) => boolean;
@@ -743,27 +744,23 @@ async function runClaudeCodeTurn(
 				extraTools: {
 					...canvas,
 					...customize,
-					...(checks && seeing ? { [LOOK_TOOL.name]: lookTool(checks) } : {}),
+					...(checks && seeing
+						? {
+								[LOOK_TOOL.name]: lookTool(checks),
+								[INSPECT_TOOL.name]: inspectTool(checks),
+							}
+						: {}),
 					...memoryTools,
 					...askUserTools(),
 					...pushApproval,
 					...delegation,
 					...computerTurn?.tools,
 				},
-				// The finish rule: the CLI's Stop hook asks the app's self-check.
 				// Claude's own file edits in the mods folder (a Customize chat edits it directly).
 				...(checks && seeing && editsModsFolder
 					? {
 							afterTool: (tool: string) =>
 								checks.afterTool(turn.id, /edit/.test(tool) ? "edit" : tool),
-						}
-					: {}),
-				...(checks && seeing
-					? {
-							beforeFinish: async () =>
-								changedTheApp || editsModsFolder
-									? checks.beforeFinish(turn.id)
-									: null,
 						}
 					: {}),
 				onCall: (call) => {
@@ -810,6 +807,7 @@ async function runClaudeCodeTurn(
 						? appCustomizeInstructions(
 								named(APP_CUSTOMIZE_TOOL),
 								seeing ? named(LOOK_TOOL.name) : null,
+								seeing ? named(INSPECT_TOOL.name) : null,
 							)
 						: customizeInstructions(named(OPEN_CUSTOMIZE_TOOL)),
 					// Inline artifacts need no tool: the guidance is there whether or not the canvas is.
@@ -1090,6 +1088,9 @@ async function runClaudeCodeTurn(
 		reason: cancelled || lost ? "error" : "stop",
 	});
 	if (lost) return "failed";
+	// A turn that changed the app ends with its before/after pictures (and the last good version back if the page is broken).
+	if (checks && seeing && (changedTheApp || editsModsFolder))
+		await checks.beforeFinish(turn.id).catch(() => null);
 
 	const answer = (result as { ok: boolean; text: string } | null) ?? null;
 	if (cancelled) {

@@ -188,8 +188,7 @@ describe("diagnostics", () => {
 					changedTurns: 3,
 					turnsWithLook: 2,
 					looks: 5,
-					refusals: 1,
-					critiqueRounds: 1,
+					inspects: 2,
 				},
 			},
 		});
@@ -197,8 +196,7 @@ describe("diagnostics", () => {
 			changedTurns: 3,
 			turnsWithLook: 2,
 			looks: 5,
-			refusals: 1,
-			critiqueRounds: 1,
+			inspects: 2,
 		});
 	});
 });

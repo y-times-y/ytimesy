@@ -16,6 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
@@ -410,6 +411,8 @@ export type DesktopOptions = {
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
 	 */
 	claudeCode?: boolean;
+	/** The person's own `claude` CLI on this computer, not the stand-in (E2E_REAL_CLAUDE=1 runs only: a real model turn). */
+	realClaude?: string;
 	/**
 	 * A Codex CLI login on this computer (~/.codex/auth.json, a ChatGPT plan
 	 * sign-in): the app takes it into use by itself (auto-logins.ts), and the
@@ -717,7 +720,16 @@ export class Desktop {
 				}),
 			);
 		}
-		if (options.claudeCode) {
+		if (options.realClaude) {
+			// The CLI alone gets the person's real HOME, where it finds its login (a throwaway HOME signs it out).
+			desktop.claudeBin = join(desktop.dir, "bin", "claude");
+			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
+			writeFileSync(
+				desktop.claudeBin,
+				`#!/bin/sh\nHOME=${JSON.stringify(homedir())} exec ${JSON.stringify(options.realClaude)} "$@"\n`,
+				{ mode: 0o755 },
+			);
+		} else if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
 			writeFileSync(desktop.claudeBin, fakeClaudeCli(desktop.modelUrl), {

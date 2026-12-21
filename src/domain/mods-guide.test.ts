@@ -91,35 +91,79 @@ describe("the Customize guide", () => {
 	});
 });
 
-describe("the self-check in the guide", () => {
+describe("the guide gives facts, not gates", () => {
 	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
-	it("both files require look after every change and before finishing, and explain the checks and the way back", () => {
+	it("no longer contains the restraint rules, the process gates or the critique", () => {
+		for (const file of [agents, skill])
+			for (const gone of [
+				"Design brief",
+				"Keep the app's scales",
+				"steps of 4 px",
+				"At most 2 accent colours",
+				"One corner radius",
+				"Do not mix square and round",
+				"Change few things well",
+				"One change per request",
+				"Set tokens; target regions only when a token cannot do it",
+				"50% opacity or more",
+				"96% opacity or more",
+				"judges a see-through surface against white",
+				"You cannot finish while it fails",
+				"does not let a turn",
+				"after 3 failed attempts",
+				"Look at your work",
+				"Look, then critique",
+				"fix three visible flaws",
+				"Fix every finding",
+				"Fix every warning",
+			])
+				expect(file?.text, `${file?.path}: ${gone}`).not.toContain(gone);
+	});
+
+	it("has no must or checklist wording about taste", () => {
+		const text = skill?.text ?? "";
+		expect(text).not.toMatch(/\b(you must|must always|always call)\b/i);
+	});
+
+	it("keeps the safety net and the self-check as information", () => {
 		for (const file of [agents, skill])
 			for (const words of [
-				"Call the `look` tool after every change and again before you finish",
-				"You cannot finish while it fails",
-				"after 3 failed attempts the app puts the last good version back",
+				"## Safety net",
 				"Keep and Undo",
-				"safe mode",
+				"Safe mode",
+				"puts the last good version back",
+				"These are notes",
 			])
 				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
 	});
-});
 
-describe("the design brief in the guide", () => {
-	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
-	it("both files ask for the app's scales, two accents at most, one radius, contrast, a look against the request, and a one-line why", () => {
-		for (const file of [agents, skill])
-			for (const words of [
-				"## Design brief",
-				"Keep the app's scales",
-				"At most 2 accent colours",
-				"One corner radius",
-				"Meet contrast",
-				"compare the pictures with the request",
-				"End with one line:** what you changed and why it looks right",
-			])
-				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
+	it("says what the app is made of, what inspect and look do, and trusts the model's taste", () => {
+		const text = skill?.text ?? "";
+		for (const words of [
+			"## What the app is made of",
+			"Layers and which ones hide a scene",
+			"--list-text-secondary",
+			"`inspect`",
+			"Both are optional",
+			"What the sandbox allows",
+			"Allow full-access plugins",
+			"You have good taste",
+		])
+			expect(text, words).toContain(words);
+	});
+
+	it("carries pixel-art recipes and a worked pixel sidebar", () => {
+		const text = skill?.text ?? "";
+		for (const words of [
+			"image-rendering: pixelated",
+			"crispEdges",
+			"box-shadow",
+			"fillRect",
+			"background-repeat",
+			"A worked sidebar: pixel RPG",
+			"styles/pixel-rpg.css",
+		])
+			expect(text, words).toContain(words);
 	});
 });
 
@@ -137,6 +181,8 @@ describe("the Themes section", () => {
 			expect(skill?.text, words).toContain(words);
 	});
 });
+
+const modsGuide = () => modsGuideFiles(MOD_API_SECTIONS);
 
 describe("the live data section", () => {
 	const [, skill] = modsGuideFiles([
@@ -215,15 +261,14 @@ describe("the live data section", () => {
 });
 
 describe("the scenes section", () => {
-	it("tells a visual theme to use a shader or art background, keeps the readability rules, and carries a complete example", () => {
-		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+	it("explains how to put a scene behind a region, which layers to clear, and carries a complete example", () => {
+		const [, skill] = modsGuide();
 		for (const words of [
-			"Scenes: shader and art backgrounds",
-			"Draw the scene with CSS and a canvas",
-			"4.5:1",
+			"Scenes and pixel art",
+			"Behind a region or the whole app",
+			"clear those and the scene appears",
+			"`inspect` at a point",
 			SHADER_EXAMPLE_ID,
-			"Make it read at a glance",
-			"50% opacity or more",
 			"scene.html",
 			"theme.css",
 		])
@@ -231,10 +276,10 @@ describe("the scenes section", () => {
 	});
 
 	it("does not tell the agent to use the WebGL shader mount, and its example does not", () => {
-		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		const [, skill] = modsGuide();
 		const text = skill?.text ?? "";
-		// The guide names the bundle only to say not to use it.
-		expect(text).toContain("not reliable yet");
+		// The guide names the bundle only to say it can leave the background blank.
+		expect(text).toContain("can leave the background blank");
 		expect(text).not.toContain('<script src="ytimesy/shaders.js"></script>');
 		expect(text).not.toMatch(/ytimesyShaders\.mount\(/);
 		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("ytimesyShaders");
@@ -251,10 +296,5 @@ describe("the scenes section", () => {
 				manifest.manifest.slots.map((slot: { type: string }) => slot.type),
 			).toEqual(["background", "theme"]);
 		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain(MOD_SHADERS_PATH);
-	});
-
-	it("the look rule says a turn cannot end without a look after the last edit", () => {
-		const [agents] = modsGuideFiles(MOD_API_SECTIONS);
-		expect(agents?.text).toContain("does not let a turn");
 	});
 });

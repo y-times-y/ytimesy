@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseModManifest, type WebModManifest } from "#/domain/mod-manifest";
 import {
 	createModRuntime,
@@ -57,6 +57,38 @@ function setup(extra: Record<string, unknown> = {}) {
 		},
 	};
 }
+
+describe("the mod runtime in the hidden probe window", () => {
+	afterEach(() => vi.unstubAllGlobals());
+
+	it("answers no call a mod makes (no storage, network, send or surface), but still takes its ready", async () => {
+		vi.stubGlobal("document", {
+			documentElement: {
+				hasAttribute: (name: string) => name === "data-probe",
+			},
+		});
+		const { runtime, frame, replies, services } = setup({
+			capabilities: ["chat.read", "chat.send", "storage"],
+		});
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			id: 3,
+			method: "chat.send",
+			params: { text: "hi" },
+		});
+		await runtime.handleMessage(frame, {
+			ytimesyMod: 1,
+			id: 4,
+			method: "chat.read",
+		});
+		expect(replies().map((reply) => reply.error)).toEqual([
+			"A preview does not run this.",
+			"A preview does not run this.",
+		]);
+		expect(services.send).not.toHaveBeenCalled();
+		expect(services.readChat).not.toHaveBeenCalled();
+	});
+});
 
 describe("the mod runtime", () => {
 	it("ignores messages from anything that is not a registered mod frame", async () => {

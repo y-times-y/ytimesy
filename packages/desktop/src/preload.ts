@@ -4,12 +4,13 @@
  * exposes nothing unless the page is the app's origin; the main process
  * checks the sender's origin again on every call.
  */
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer as realIpcRenderer } from "electron";
 import type {
 	DesktopBridge,
 	HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { probeIpc, probeRefused } from "./mods/probe-ipc.ts";
 import { isSafeModeShortcut } from "./mods/safe-mode-shortcut.ts";
 
 function argument(name: string) {
@@ -18,6 +19,10 @@ function argument(name: string) {
 		.find((value) => value.startsWith(prefix))
 		?.slice(prefix.length);
 }
+
+/** The hidden probe window (mods/probe-window.ts) gets the same bridge, but its calls only read (mods/probe-ipc.ts). */
+const probe = process.argv.includes(`--${PRELOAD_ARGUMENT.probe}`);
+const ipcRenderer = probe ? probeIpc(realIpcRenderer) : realIpcRenderer;
 
 const appOrigin = argument(PRELOAD_ARGUMENT.appOrigin);
 const appVersion = argument(PRELOAD_ARGUMENT.appVersion) ?? "0.0.0";
@@ -32,6 +37,7 @@ if (
 ) {
 	const bridge: DesktopBridge = {
 		version: 1,
+		...(probe ? ({ probeRefused: () => probeRefused } as object) : {}),
 		platform: process.platform,
 		appVersion,
 		about: () => ipcRenderer.invoke(CHANNELS.appInfo),
@@ -420,8 +426,6 @@ if (
 				ipcRenderer.removeListener(CHANNELS.modsData, forward);
 			};
 		},
-		setReviewBigChanges: (on) =>
-			ipcRenderer.invoke(CHANNELS.modsSetReviewBig, { on }),
 		answerPluginApproval: (id, answer) =>
 			ipcRenderer.invoke(CHANNELS.modsPluginApprovalAnswer, { id, answer }),
 		setAutoApprovePlugins: (on) =>

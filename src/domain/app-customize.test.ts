@@ -112,7 +112,8 @@ describe("the chat agent's rule for changing ytimesy", () => {
 		const text = appCustomizeInstructions();
 		expect(text).toContain(APP_CUSTOMIZE_TOOL);
 		expect(text).toContain('"guide"');
-		expect(text).toContain("call look");
+		expect(text).toContain("look shows the app as pictures");
+		expect(text).toContain("inspect says what is on its page");
 		expect(text).toContain("never computer use");
 		expect(text).toContain("my app's sidebar");
 		expect(text).toContain('"Your project, or ytimesy itself?"');
