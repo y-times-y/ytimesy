@@ -157,6 +157,38 @@ describe("Claude Code's turn that changes ytimesy", () => {
 		]);
 	}, 30_000);
 
+	it("works in the app's own folder itself (the mods folder), not in a worktree copy", async () => {
+		const folder = repository();
+		const bin = path.join(folder, "..", `fake-claude-${path.basename(folder)}`);
+		fs.writeFileSync(
+			bin,
+			`#!/usr/bin/env node
+console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'cwd ' + require('node:fs').realpathSync(process.cwd()), session_id: '11111111-1111-4111-8111-111111111111' }));
+`,
+			{ mode: 0o755 },
+		);
+		folders.push(bin);
+		const home = fs.mkdtempSync(path.join(os.tmpdir(), "ytimesy-cc-home-"));
+		folders.push(home);
+		const run = async (inPlace: boolean) => {
+			const fake = fakeSession(folder);
+			await runClaudeCodeOnComputer(fake.value, {
+				allowed: () => true,
+				bin,
+				pollMs: 50,
+				...(inPlace ? { worksInPlace: () => true } : {}),
+				env: {
+					...process.env,
+					HOME: home,
+					YTIMESY_STATE_DIR: path.join(home, "state"),
+				},
+			});
+			return JSON.stringify(fake.finalized[0]);
+		};
+		expect(await run(true)).toContain(`cwd ${fs.realpathSync(folder)}"`);
+		expect(await run(false)).not.toContain(`cwd ${fs.realpathSync(folder)}"`);
+	}, 30_000);
+
 	it("offers no look and no Stop hook where the app has no checks", async () => {
 		const folder = repository();
 		const bin = path.join(folder, "..", `fake-claude-${path.basename(folder)}`);

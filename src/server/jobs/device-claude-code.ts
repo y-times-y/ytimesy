@@ -148,6 +148,8 @@ export type ClaudeCodeOnComputer = {
 	readonly htmlPreview?: HtmlPreviewPort;
 	/** Seeing and checking a change to ytimesy itself: look, the self-check after a write, and the finish rule (its Stop hook). */
 	readonly customize?: DeviceCustomize;
+	/** Folders the app owns and edits live (the mods folder): the CLI works there, not in a worktree. */
+	readonly worksInPlace?: (folder: string) => boolean;
 };
 
 /** app_customize from the app's own tools as an MCP tool for the CLI; open_customize without it. */
@@ -519,22 +521,30 @@ async function runClaudeCodeTurn(
 			if (error instanceof FolderAccessBlocked) return fail(error.message);
 			throw error;
 		}
-		worktree = await ensureChatWorktree(
-			folder,
-			turn.session_id,
-			baseEnv,
-			{
-				allowed: options.allowed,
-				confirmed: await lastMessageConfirmsGitSetup({
-					history: async () => ({ messages }),
-				}),
-				firstTurn: await isFirstUserTurn({
-					history: async () => ({ messages }),
-				}),
-				commitAuthor: portCommitAuthor(session),
-			},
-			options.chatBranch,
-		);
+		// The app's own folders (the mods folder) are edited live, never in a worktree copy.
+		worktree = options.worksInPlace?.(folder)
+			? {
+					repository: path.resolve(folder),
+					directory: path.resolve(folder),
+					branch: "",
+					inPlace: true,
+				}
+			: await ensureChatWorktree(
+					folder,
+					turn.session_id,
+					baseEnv,
+					{
+						allowed: options.allowed,
+						confirmed: await lastMessageConfirmsGitSetup({
+							history: async () => ({ messages }),
+						}),
+						firstTurn: await isFirstUserTurn({
+							history: async () => ({ messages }),
+						}),
+						commitAuthor: portCommitAuthor(session),
+					},
+					options.chatBranch,
+				);
 		workingDirectory = worktree.directory;
 		const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
 		// The agent's pushes to the default branch wait for the user's approval.
