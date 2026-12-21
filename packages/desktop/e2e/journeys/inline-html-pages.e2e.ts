@@ -38,29 +38,20 @@ async function frameColors(app: Desktop, frame: string) {
 		`(() => { const r = document.querySelector(${JSON.stringify(frame)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 		false,
 	);
-	const tryShot = async (label: string, params: object, method = "Page.captureScreenshot") => {
-		try {
-			await Promise.race([
-				app.c.send(method, params),
-				delay(8_000).then(() => {
-					throw new Error("timeout");
-				}),
-			]);
-			console.log("[inline-html] probe ok", label);
-		} catch (error) {
-			console.log("[inline-html] probe failed", label, String(error));
-		}
-	};
-	await tryShot("plain", { format: "png" });
-	await tryShot("clip", { format: "png", clip: { ...rect, scale: 1 } });
-	await tryShot("clip-nosurface", { format: "png", fromSurface: false, clip: { ...rect, scale: 1 } });
-	await tryShot("bringToFront", {}, "Page.bringToFront");
-	await tryShot("plain-after-front", { format: "png" });
-	await tryShot("clip-after-front", { format: "png", clip: { ...rect, scale: 1 } });
-	await tryShot("clip-jpeg", { format: "jpeg", quality: 80, clip: { ...rect, scale: 1 } });
-	throw new Error("probe done");
-	const { data } = { data: "" };
-	console.log("[inline-html] picture taken", JSON.stringify(rect));
+	// Under xvfb the window is not in front, and Chromium answers no picture of an unfocused window until it is brought to front.
+	await app.c.send("Page.bringToFront");
+	// A picture that never comes must fail the step, not hang the journey.
+	const { data } = await Promise.race([
+		app.c.send<{ data: string }>("Page.captureScreenshot", {
+			format: "png",
+			clip: { ...rect, scale: 1 },
+		}),
+		delay(20_000).then(() => {
+			throw new Error(
+				`no picture of the frame in 20 s (frame ${JSON.stringify(rect)})`,
+			);
+		}),
+	]);
 	return app.c.eval<Record<string, number>>(
 		`new Promise((done) => { const image = new Image(); image.onload = () => { const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height; const context = canvas.getContext("2d"); context.drawImage(image, 0, 0); const pixels = context.getImageData(0, 0, image.width, image.height).data; const counts = {}; for (let at = 0; at < pixels.length; at += 4) { const key = "rgb(" + pixels[at] + ", " + pixels[at + 1] + ", " + pixels[at + 2] + ")"; counts[key] = (counts[key] || 0) + 1; } done(counts); }; image.src = "data:image/png;base64,${data}"; })`,
 	);
