@@ -179,6 +179,27 @@ describe("diagnostics", () => {
 		expect(text).not.toContain("/home/");
 		expect(text).not.toContain("2.1.0");
 		expect(text).toContain('"version": "0.2.0"');
+		const withMods = diagnosticsReport({
+			...input,
+			mods: {
+				on: 2,
+				safeMode: false,
+				customize: {
+					changedTurns: 3,
+					turnsWithLook: 2,
+					looks: 5,
+					refusals: 1,
+					critiqueRounds: 1,
+				},
+			},
+		});
+		expect(withMods.mods?.customize).toEqual({
+			changedTurns: 3,
+			turnsWithLook: 2,
+			looks: 5,
+			refusals: 1,
+			critiqueRounds: 1,
+		});
 	});
 });
 
