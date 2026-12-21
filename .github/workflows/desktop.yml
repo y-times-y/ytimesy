@@ -32,6 +32,8 @@ on:
       - "src/server/edge/turn-box-fake-edge.ts"
       - ".github/workflows/desktop.yml"
   pull_request:
+    # `ready_for_review` so marking a draft ready starts the build the draft skipped.
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "packages/desktop/**"
       - "src/local-sessions/**"
@@ -116,8 +118,10 @@ jobs:
           if [ "$native" = true ]; then echo 'os=["macos-latest"]' >> "$GITHUB_OUTPUT"; else echo 'os=["ubuntu-latest"]' >> "$GITHUB_OUTPUT"; fi
   build:
     needs: [preflight, where]
-    # Runs when the preflight passed, or was skipped (not a release tag).
-    if: always() && needs.where.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build')
+    # Runs when the preflight passed, or was skipped (not a release tag). A draft
+    # pull request skips it: the Mac queue is the scarce resource, and the
+    # combined branch (not its draft pieces) is the one that needs the build.
+    if: always() && needs.where.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     strategy:
       fail-fast: false
       matrix:
