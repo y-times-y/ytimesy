@@ -698,9 +698,16 @@ export class Desktop {
 		if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
-			writeFileSync(desktop.claudeBin, fakeClaudeCli(desktop.modelUrl), {
-				mode: 0o755,
-			});
+			// E2E_REAL_CLAUDE=<path of the real CLI>: a run on the person's own login
+			// (the journey's HOME would hide it, so the CLI is started with the real one).
+			const real = process.env.E2E_REAL_CLAUDE;
+			writeFileSync(
+				desktop.claudeBin,
+				real
+					? `#!/bin/sh\nHOME=${JSON.stringify(process.env.HOME ?? "")} exec ${JSON.stringify(real)} "$@"\n`
+					: fakeClaudeCli(desktop.modelUrl),
+				{ mode: 0o755 },
+			);
 		}
 		await desktop.launch();
 		return desktop;
@@ -1388,7 +1395,10 @@ export class Desktop {
 	 * A new chat in a folder added from the composer's folder picker ("Add
 	 * project folder…", answered with the first repository), then a first message.
 	 */
-	async startChatInAddedFolder(text: string, options: { model?: number } = {}) {
+	async startChatInAddedFolder(
+		text: string,
+		options: { model?: number; source?: string } = {},
+	) {
 		const name = this.options.repos?.[0];
 		if (!name) throw new Error("This journey has no repository to add");
 		await this.openSidebar();
@@ -1414,7 +1424,10 @@ export class Desktop {
 				15_000,
 			);
 		}
-		const model = await this.pickModel(options.model ?? 0);
+		const model = await this.pickModel(
+			options.model ?? 0,
+			options.source,
+		);
 		await this.send(text);
 		await must(
 			this.c,
