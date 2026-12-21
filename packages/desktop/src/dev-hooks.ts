@@ -410,3 +410,20 @@ export function devCrashRunnerFile(input: { packaged: boolean; env: Env }) {
 	if (input.packaged) return undefined;
 	return input.env.YTIMESY_DEV_CRASH_RUNNER_FILE || undefined;
 }
+
+/** Shortens the bound after which a silent local turn is ended (e2e journeys). Never in an installed build. */
+export function devTurnSilentMs(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const ms = Number(input.env.YTIMESY_DEV_TURN_SILENT_MS);
+	return Number.isFinite(ms) && ms > 0 ? ms : undefined;
+}
+
+/** How long a dead runner waits before it starts again, so a driven run can see the connection state (e2e journeys). Never in an installed build. */
+export function devRunnerRestartDelayMs(input: {
+	packaged: boolean;
+	env: Env;
+}) {
+	if (input.packaged) return 0;
+	const ms = Number(input.env.YTIMESY_DEV_RUNNER_RESTART_DELAY_MS);
+	return Number.isFinite(ms) && ms > 0 ? ms : 0;
+}

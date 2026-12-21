@@ -2393,15 +2393,36 @@ export class ChatStore {
 	 * `settled` names each turn for the server's side (the runner tells it).
 	 * Content-free counts.
 	 */
-	recoverOrphans(epoch: string) {
+	recoverOrphans(
+		epoch: string,
+		/**
+		 * Present: the sweep of THIS launch's own turns instead of the last
+		 * launch's: a running turn older than `olderThanMs` that no run holds
+		 * (`live`) ended without settling, and is settled the same way.
+		 */
+		sweep?: {
+			readonly live: ReadonlySet<string>;
+			readonly olderThanMs: number;
+		},
+	) {
 		return this.write("recover", true, () => {
-			const turns = this.prepare(
-				"select id, chat_id, first_item_id from turn where state in ('running','resumable') and owner_epoch<>?",
-			).all(epoch) as {
-				id: string;
-				chat_id: string;
-				first_item_id: string | null;
-			}[];
+			const turns = (
+				sweep
+					? (this.prepare(
+							"select id, chat_id, first_item_id from turn where state in ('running','resumable') and owner_epoch=? and started_at<?",
+						).all(epoch, this.now() - sweep.olderThanMs) as {
+							id: string;
+							chat_id: string;
+							first_item_id: string | null;
+						}[])
+					: (this.prepare(
+							"select id, chat_id, first_item_id from turn where state in ('running','resumable') and owner_epoch<>?",
+						).all(epoch) as {
+							id: string;
+							chat_id: string;
+							first_item_id: string | null;
+						}[])
+			).filter((turn) => !sweep?.live.has(turn.id));
 			let interruptedCalls = 0;
 			let settledItems = 0;
 			const settled: { chatId: string; turnId: string }[] = [];
@@ -2413,8 +2434,12 @@ export class ChatStore {
 					"update chat set state='idle' where id=? and state in ('running','interrupted')",
 				).run(turn.chat_id);
 				const open = this.prepare(
-					"select request_id from tool_journal where chat_id=? and status='processing' and owner_epoch<>?",
-				).all(turn.chat_id, epoch) as { request_id: string }[];
+					sweep
+						? "select request_id from tool_journal where chat_id=? and status='processing' and ?=?"
+						: "select request_id from tool_journal where chat_id=? and status='processing' and owner_epoch<>?",
+				).all(turn.chat_id, ...(sweep ? [1, 1] : [epoch])) as {
+					request_id: string;
+				}[];
 				for (const call of open) {
 					this.closeCall(turn.chat_id, call.request_id, "interrupted", {
 						id: call.request_id,

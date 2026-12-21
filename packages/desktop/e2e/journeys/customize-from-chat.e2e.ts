@@ -154,12 +154,16 @@ test("a normal chat asked to change the app writes a style: the app changes live
 				"Undo to take the style away",
 			);
 			expect(await styles(app)).toEqual([]);
-			expect(
-				await app.c.eval<string>(
-					`${CARD}?.getAttribute('data-answer') ?? ''`,
-					false,
-				),
-			).toBe("undone");
+			// The style goes first; the card says "undone" once the restore calls
+			// have all returned, a moment later.
+			await waitUntil(
+				async () =>
+					(await app.c.eval<string>(
+						`${CARD}?.getAttribute('data-answer') ?? ''`,
+						false,
+					)) === "undone",
+				"the card to say the change is undone",
+			);
 			expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 		},
 		{ repos: ["shop-app"] },

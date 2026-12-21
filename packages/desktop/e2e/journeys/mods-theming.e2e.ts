@@ -132,18 +132,19 @@ test("a light theme: the whole app turns light from two colours, mod pages follo
 			const [r = 0, g = 0, b = 0] = (shown.match(/\d+/g) ?? []).map(Number);
 			expect(r + g + b, `${region} ${shown}`).toBeGreaterThan(600);
 		}
-		// The contrast check: Calm light meets AA.
+		// The contrast check: Calm light meets AA, so no warning shows on its row.
 		await waitUntil(
 			() =>
 				app.c.eval<boolean>(
-					`document.querySelector('[data-mods=contrast]')?.textContent.includes('Meets AA') ?? false`,
+					`Boolean(document.querySelector('[data-mods-item="calm-light"]'))`,
 					false,
 				),
-			"the contrast check",
+			"the theme's row",
 		);
+		await delay(500);
 		expect(
 			await app.c.eval<number>(
-				`document.querySelectorAll('[data-mods=contrast] [data-contrast=low]').length`,
+				`document.querySelectorAll('[data-mods=contrast]').length`,
 				false,
 			),
 		).toBe(0);
@@ -176,7 +177,7 @@ test("a light theme: the whole app turns light from two colours, mod pages follo
 		await waitUntil(
 			() =>
 				app.c.eval<boolean>(
-					`Boolean(document.querySelector('[data-mods=contrast] [data-contrast-pair=muted][data-contrast=low]'))`,
+					`document.querySelector('[data-mods-item="faint-text"] [data-mods=contrast]')?.getAttribute('data-low')?.split(' ').includes('muted') ?? false`,
 					false,
 				),
 			"the contrast warning",
