@@ -190,7 +190,11 @@ export function createCustomizeGuard(input: {
 			if (!(await input.dirty().catch(() => false))) return null;
 			// A turn continued after the app's own notice is a new turn: the narrow width is remembered by what was checked.
 			const fingerprint = await input.status().catch(() => "");
-			const narrow = fingerprint !== narrowChecked;
+			// Only a turn that changed the app squeezes the window (another turn ending while this one's change is being saved has nothing of its own to check).
+			const narrow =
+				turn.lastStatus !== null &&
+				fingerprint.trim() !== "" &&
+				fingerprint !== narrowChecked;
 			// Tried once per change, whatever came of it: a squeeze is never repeated for the same change.
 			if (narrow) narrowChecked = fingerprint;
 			const result = await check(narrow).catch(() => null);
