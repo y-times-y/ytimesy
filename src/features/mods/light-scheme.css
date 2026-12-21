@@ -708,6 +708,7 @@ html[data-app-scheme="light"] .mods-review-close { color: #5c5c5c; }
 html[data-app-scheme="light"] .mods-review-close:hover { background: #f0f0f0; color: #141414; }
 html[data-app-scheme="light"] .mods-review-shot img { border: 1px solid #d5d5d5; }
 html[data-app-scheme="light"] .mods-review-shot figcaption { color: #5c5c5c; }
+html[data-app-scheme="light"] .mods-undo { color: var(--text, #141414); }
 /* src/features/onboarding/first-run.css */
 html[data-app-scheme="light"] .first-run { background: #ffffff; color: #141414; }
 html[data-app-scheme="light"] .first-run-progress { color: #a3a3a3; }

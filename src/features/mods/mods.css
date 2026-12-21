@@ -249,3 +249,8 @@
 	justify-content: flex-end;
 	gap: 6px;
 }
+
+/* "Undo last change": normal text contrast, not the faint ghost grey. */
+.mods-undo {
+	color: var(--text, #ededed);
+}

@@ -233,6 +233,7 @@ export function ModsSettings() {
 						type="button"
 						size="sm"
 						variant="ghost"
+						className="mods-undo"
 						data-mods="undo"
 						onClick={() => void undo()}
 					>
