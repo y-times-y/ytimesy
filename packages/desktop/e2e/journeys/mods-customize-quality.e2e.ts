@@ -259,6 +259,25 @@ test("the example shader background, written by the agent, draws behind the app,
 			paint = await sceneMetrics(app);
 		}
 		await shot(app, "customize-quality-shader");
+		if (!reads(paint) && process.env.E2E_ARTIFACTS) {
+			// The failure artifact's own picture times out on a slow software-GL runner; keep this one.
+			const { mkdirSync, writeFileSync } = await import("node:fs");
+			mkdirSync(process.env.E2E_ARTIFACTS, { recursive: true });
+			const { data } = await app.c.send<{ data: string }>(
+				"Page.captureScreenshot",
+				{ format: "png" },
+			);
+			writeFileSync(
+				`${process.env.E2E_ARTIFACTS}/scene-not-reading.png`,
+				Buffer.from(data, "base64"),
+			);
+			console.error(
+				`[e2e] scene frames: ${await app.c.eval<string>(
+					`JSON.stringify([...document.querySelectorAll('.mod-background iframe')].map(f => { const d = f.contentDocument; return d ? { canvases: d.querySelectorAll('canvas').length, sea: getComputedStyle(d.querySelector('#sea') || d.body).backgroundImage.slice(0, 60), w: d.documentElement.clientWidth } : 'no document'; }))`,
+					false,
+				)}`,
+			);
+		}
 		// With WebGL (a Mac, or Linux with software GL) the shader draws; without
 		// it ytimesyShaders.mount paints a plain CSS gradient and the scene's
 		// own canvas and gradient layers still draw: the same measure holds.
