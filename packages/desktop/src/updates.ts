@@ -1,7 +1,8 @@
 /**
  * Auto-update (electron-updater): installed builds look at their channel's
- * feed (stable or beta, docs/desktop-release.md) shortly after launch and
- * every few hours, and download what it names in the background. A
+ * feed (stable or beta, docs/desktop-release.md) shortly after launch, every
+ * hour and when the computer wakes from sleep (a failed check is tried once
+ * more after two minutes, a failed download after a day), and download what it names in the background. A
  * downloaded update is offered once ("Install now" / "Remind me later", the
  * page's prompt); Install now quits, installs and starts the new version by
  * itself. Remind me later snoozes it (SNOOZE_MS, saved, so a relaunch does
@@ -50,8 +51,14 @@ export const UPDATE_FEEDS: Record<UpdateChannel, string> = {
  */
 export const DOWNLOAD_PAGE = "https://ytimesy.com/download";
 
-export const FIRST_CHECK_DELAY_MS = 30_000;
-export const CHECK_EVERY_MS = 4 * 60 * 60 * 1000;
+export const FIRST_CHECK_DELAY_MS = 15_000;
+export const CHECK_EVERY_MS = 60 * 60 * 1000;
+/** A Mac that wakes from sleep checks this long after (the network needs a moment). */
+export const RESUME_CHECK_DELAY_MS = 15_000;
+/** A failed check is tried once more this long after. */
+export const FAILED_CHECK_RETRY_MS = 2 * 60 * 1000;
+/** A failed download is tried again this long after. */
+export const FAILED_DOWNLOAD_RETRY_MS = 24 * 60 * 60 * 1000;
 /** How long "Remind me later" is quiet. */
 export const SNOOZE_MS = 4 * 60 * 60 * 1000;
 
@@ -156,6 +163,16 @@ export function startUpdates(input: {
 	 */
 	readonly versionPolicy?: () => Promise<DesktopVersionPolicy | null>;
 	readonly firstCheckDelayMs?: number;
+	/** Shorter waits for a driven run (the defaults above are the product's). */
+	readonly checkEveryMs?: number;
+	readonly resumeCheckDelayMs?: number;
+	readonly failedCheckRetryMs?: number;
+	readonly failedDownloadRetryMs?: number;
+	/**
+	 * Registers what runs when the computer wakes from sleep (Electron's
+	 * powerMonitor "resume"); injected so a test can fire it.
+	 */
+	readonly onResume?: (wake: () => void) => void;
 	readonly timers?: {
 		readonly setTimeout: typeof setTimeout;
 		readonly setInterval: typeof setInterval;
@@ -169,6 +186,8 @@ export function startUpdates(input: {
 	);
 	const busy = () => input.localBusy?.() ?? false;
 	const installable = input.installable !== false;
+	const downloadRetryMs =
+		input.failedDownloadRetryMs ?? FAILED_DOWNLOAD_RETRY_MS;
 	const current = input.currentVersion ?? MINIMUM_VERSION;
 	let channel: UpdateChannel = input.channel ?? "stable";
 	/** Set while the server says this app is below the oldest supported version. */
@@ -214,16 +233,38 @@ export function startUpdates(input: {
 		provider: "generic",
 		url: input.feedUrl ?? UPDATE_FEEDS[input.channel ?? "stable"],
 	});
+	// A failed check is tried once more soon (retryUsed: not again before the
+	// next scheduled check); a failed download waits a day, and scheduled checks
+	// do not start it again before then.
+	let retryUsed = false;
+	let retryTimer: ReturnType<typeof setTimeout> | undefined;
+	let downloadRetryAt = 0;
+	let downloadFailedShown = false;
+	let downloadRetryTimer: ReturnType<typeof setTimeout> | undefined;
+	let resumeTimer: ReturnType<typeof setTimeout> | undefined;
+	const okay = () => {
+		retryUsed = false;
+		clearTimeout(retryTimer);
+		retryTimer = undefined;
+	};
 	updater.on("checking-for-update", () => set({ kind: "checking" }));
-	updater.on("update-available", (info) =>
+	updater.on("update-available", (info) => {
+		okay();
 		set(
 			installable
 				? { kind: "downloading", version: info.version }
 				: { kind: "manual", version: info.version },
-		),
-	);
-	updater.on("update-not-available", () => set({ kind: "current" }));
+		);
+	});
+	updater.on("update-not-available", () => {
+		okay();
+		set({ kind: "current" });
+	});
 	updater.on("update-downloaded", (info) => {
+		okay();
+		downloadRetryAt = 0;
+		downloadFailedShown = false;
+		clearTimeout(downloadRetryTimer);
 		set({ kind: "ready", version: info.version });
 		input.report("update_ready");
 		input.notifyReady?.(info.version);
@@ -237,8 +278,33 @@ export function startUpdates(input: {
 			(error as { code?: string } | undefined)?.code ===
 			"ERR_UPDATER_CHANNEL_FILE_NOT_FOUND"
 		) {
+			okay();
 			set({ kind: "current" });
 			return;
+		}
+		if (state.kind === "downloading") {
+			// A failed download: once in the page, then a day's quiet.
+			const again = downloadFailedShown;
+			downloadFailedShown = true;
+			downloadRetryAt = Date.now() + downloadRetryMs;
+			clearTimeout(downloadRetryTimer);
+			downloadRetryTimer = timers.setTimeout(
+				() => void runCheck(),
+				downloadRetryMs,
+			);
+			(downloadRetryTimer as { unref?: () => void }).unref?.();
+			if (again) {
+				// Already shown: the state leaves "downloading" without a new event.
+				state = { kind: "failed", message: error?.message ?? "update failed" };
+				return;
+			}
+		} else if (!retryUsed && !retryTimer) {
+			retryTimer = timers.setTimeout(() => {
+				retryTimer = undefined;
+				retryUsed = true;
+				void runCheck();
+			}, input.failedCheckRetryMs ?? FAILED_CHECK_RETRY_MS);
+			(retryTimer as { unref?: () => void }).unref?.();
 		}
 		set({ kind: "failed", message: error?.message ?? "update failed" });
 		input.report("update_failed");
@@ -253,7 +319,8 @@ export function startUpdates(input: {
 		armSnoozeTimer();
 		input.onState(state);
 	};
-	const check = () => {
+	/** Asks the feed now; `scheduled` checks keep quiet while a failed download waits. */
+	const runCheck = (scheduled = false) => {
 		void checkPolicy();
 		if (
 			state.kind === "ready" ||
@@ -261,13 +328,33 @@ export function startUpdates(input: {
 			state.kind === "manual"
 		)
 			return;
+		if (scheduled && downloadRetryAt > Date.now()) return;
+		if (downloadRetryAt <= Date.now()) downloadRetryAt = 0;
 		void updater.checkForUpdates().catch(() => undefined);
 	};
+	const check = () => runCheck();
+	/** First check, hourly poll and wake: each starts a new failure window. */
+	const scheduledCheck = () => {
+		retryUsed = false;
+		runCheck(true);
+	};
 	const first = timers.setTimeout(
-		check,
+		scheduledCheck,
 		input.firstCheckDelayMs ?? FIRST_CHECK_DELAY_MS,
 	);
-	const every = timers.setInterval(check, CHECK_EVERY_MS);
+	const every = timers.setInterval(
+		scheduledCheck,
+		input.checkEveryMs ?? CHECK_EVERY_MS,
+	);
+	// Repeated wakes make one pending check.
+	input.onResume?.(() => {
+		if (resumeTimer) return;
+		resumeTimer = timers.setTimeout(() => {
+			resumeTimer = undefined;
+			scheduledCheck();
+		}, input.resumeCheckDelayMs ?? RESUME_CHECK_DELAY_MS);
+		(resumeTimer as { unref?: () => void }).unref?.();
+	});
 	// The server's minimum is asked at start too, not only with the first feed check.
 	void checkPolicy();
 	(first as { unref?: () => void }).unref?.();
