@@ -38,3 +38,7 @@ dist/
 scripts/.tmp-*
 
 client-version-watch.json
+
+# CI flake ledger (pnpm ci:ledger)
+.ci-ledger.json
+.ci-ledger-cache/

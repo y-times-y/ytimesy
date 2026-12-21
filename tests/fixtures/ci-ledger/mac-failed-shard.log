@@ -1,0 +1,15 @@
+✓ 5786 modules transformed.
+✓ built in 5.70s
+✓ 8265 modules transformed.
+✓ built in 9.67s
+ × packages/desktop/e2e/journeys/web-parity.e2e.ts > the web lists a chat of the computer as the same thread row, in the same group, as the app on it 42723ms
+   → Something went wrong in the app (shared invariants): {"toasts":[],"pageErrors":["Error: Minified React error #418; visit https://react.dev/errors/418?args[]=HTML&args[]= for the full message or use the non-minified dev environment for full errors and additional helpful warnings.\n    at ma (http://127.0.0.1:8917/assets/index-DIy2m1dW.js:11:32140)\n    at tl (http://127.0.0.1:8917/"],"models":
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > the web opens a chat of the computer, sees its transcript, and a message sent there runs on the computer, live 24637ms
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > the web lists the computer's projects with their Super agents, and each project's chats under it, as the app does 19439ms
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > from the web, a person opens a project's Super agent running on the computer and talks to it: its threads tool lists the project's threads 24814ms
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > from the web, a person starts a new chat in a project of the computer, on a model of the computer's own list: it runs there and answers live 40739ms
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > from the web, a person stops a turn running on the computer: it stops there and the row leaves Working 23092ms
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > the web page is reloaded while a chat on the computer runs: it shows it working again, then its reply 24270ms
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > new chats from other devices are off on the computer: a new chat from the web is refused in plain words and nothing starts; a follow-up in an existing chat still runs 29438ms
+ ✓ packages/desktop/e2e/journeys/web-parity.e2e.ts > from the web, a file attached to a message for a chat on the computer is never dropped silently 16889ms
+ Test Files  1 failed | 18 passed | 1 skipped (20)

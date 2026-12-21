@@ -27,6 +27,11 @@ on:
       shards:
         type: string
         default: "[1, 2, 3, 4, 5, 6, 7, 8]"
+      # The advisory set (packages/desktop/e2e/tiers.json): its journeys run
+      # and are reported, and a failure does not fail the run.
+      advisory:
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       set:
@@ -40,13 +45,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: e2e-linux-${{ github.ref }}${{ inputs.files && '-files' || '' }}
+  group: e2e-linux-${{ github.ref }}${{ inputs.files && '-files' || '' }}${{ inputs.advisory && '-advisory' || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   journeys:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    continue-on-error: ${{ inputs.advisory == true }}
     strategy:
       fail-fast: false
       matrix:
@@ -121,3 +127,10 @@ jobs:
           name: e2e-linux-failures-${{ matrix.shard }}
           path: ${{ runner.temp }}/e2e-artifacts
           if-no-files-found: ignore
+      # Never a retry: the failure stays in the log and artifacts; this line
+      # only says it does not block.
+      - name: Advisory verdict
+        if: failure() && inputs.advisory
+        run: |
+          echo "::warning::ADVISORY: not blocking. Shard ${{ matrix.shard }} of the advisory set failed; see the e2e-advisory summary and tiers.json."
+          echo "ADVISORY: not blocking: advisory shard ${{ matrix.shard }} failed" >> "$GITHUB_STEP_SUMMARY"
