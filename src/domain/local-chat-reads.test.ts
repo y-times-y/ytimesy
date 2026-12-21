@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
 	chatKnownHere,
 	isNeutralChatTitle,
@@ -7,6 +7,7 @@ import {
 	localNamedChatIds,
 	withLocalChats,
 	withLocalChatTitles,
+	withLocalRunning,
 } from "./local-chat-reads";
 
 const chats = [
@@ -143,4 +144,28 @@ it("lists the chats the person named", () => {
 		new Set(["a"]),
 	);
 	expect(localNamedChatIds(null).size).toBe(0);
+});
+
+describe("withLocalRunning: a chat the store runs is working in the list the server wrote", () => {
+	const entry = (id: string, state: string, complete = true) =>
+		({ id, state, complete, updatedAt: 1, itemsRev: 1 }) as never;
+	it("lists a chat the server calls idle as running while the store runs it", () => {
+		const server = [
+			{ id: "a", turnStatus: "idle" as const },
+			{ id: "b", turnStatus: "idle" as const },
+		];
+		const shown = withLocalRunning(server, [
+			entry("a", "running"),
+			entry("b", "idle"),
+		]);
+		expect(shown.map((chat) => chat.turnStatus)).toEqual(["running", "idle"]);
+	});
+	it("leaves the list as it is when nothing runs here", () => {
+		const server = [{ id: "a", turnStatus: "idle" as const }];
+		expect(withLocalRunning(server, [entry("a", "idle")])).toBe(server);
+		expect(withLocalRunning(server, null)).toBe(server);
+		expect(withLocalRunning(server, [entry("a", "running", false)])).toBe(
+			server,
+		);
+	});
 });

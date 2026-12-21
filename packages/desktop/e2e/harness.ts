@@ -1469,6 +1469,34 @@ export class Desktop {
 		);
 	}
 
+	/** Types into the composer without sending. */
+	async typeInComposer(text: string) {
+		// The composer redraws as a chat settles (as in send): type again until it holds the text.
+		for (let attempt = 0; attempt < 8; attempt++) {
+			try {
+				await must(this.c, COMPOSER, "the composer", 15_000);
+				await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+				await this.c.send("Input.insertText", { text });
+				await delay(400);
+				if ((await this.c.eval<string>(`${COMPOSER}.value`, false)) === text)
+					return;
+			} catch {
+				await delay(400);
+			}
+		}
+		throw new Error(`Could not type "${text}"`);
+	}
+	/** What the composer holds now. */
+	composerText() {
+		return this.c.eval<string>(`${COMPOSER}?.value ?? ''`, false);
+	}
+	/** Clicks a sidebar row and returns at once (no settling), as a person does. */
+	async clickThread(chatId: string) {
+		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
+		await must(this.c, row, `the sidebar row of ${chatId}`, 20_000);
+		await this.c.eval(`(${row}).click()`, false);
+	}
+
 	/** Types a message into the composer and presses Enter. */
 	async send(text: string) {
 		this.model.sent.add(text);
@@ -1803,6 +1831,8 @@ export class Desktop {
 		await this.c.send("Input.insertText", { text });
 		await delay(250);
 		await this.c.eval(SEND_TIMER(text), false);
+		// A moment of idle page for the timer's read of the machine's load.
+		await delay(300);
 		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
 		await waitFor(
 			this.c,

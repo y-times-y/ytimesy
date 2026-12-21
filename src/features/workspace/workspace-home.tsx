@@ -109,8 +109,10 @@ import {
 	isLocalProjectId,
 	localChatHeldWhole,
 	localNamedChatIds,
+	localTurnStatus,
 	withLocalChats,
 	withLocalChatTitles,
+	withLocalRunning,
 } from "#/domain/local-chat-reads";
 import { withWorktreeChanges } from "#/domain/local-file-edit";
 import { useLocalFirstActive } from "#/domain/local-first-active";
@@ -970,7 +972,7 @@ export function WorkspaceHome({
 			computerSidebar.chats.get(project.id) ??
 			withLocalChatTitles(
 				withLocalChats(
-					projectChatLists[index]?.data ?? [],
+					withLocalRunning(projectChatLists[index]?.data ?? [], localEntries),
 					// Only while the server's list cannot be read: when it answers, it decides
 					// which chats exist (an archived or deleted chat must not come back).
 					// A project of this computer has no server list: this computer's chats are all of it.
@@ -4396,6 +4398,14 @@ export function WorkspaceHome({
 		);
 	}
 
+	/** The status of a chat in this computer's store (the desktop app); absent for a chat it does not hold. */
+	function storeChatTurnStatus(id: string): SessionTurnStatus | undefined {
+		const entry = localEntries?.find(
+			(item) => item.id === id && item.complete && !item.movedToCloud,
+		);
+		return entry ? localTurnStatus(entry.state) : undefined;
+	}
+
 	/**
 	 * Puts an opened chat on screen at once: the view the page holds, else
 	 * an empty view the browser's cached copy fills; the open chat's server
@@ -4423,12 +4433,18 @@ export function WorkspaceHome({
 					liveChatTurnStatus({
 						hub: userHubStore.turnStatus(id),
 						listed: listedChatTurnStatus(listed, id),
+						store: storeChatTurnStatus(id),
 					}),
 				),
 			);
 			return;
 		}
-		const listedTurn = listedChatTurnStatus(listed, id);
+		const listedTurn =
+			liveChatTurnStatus({
+				hub: userHubStore.turnStatus(id),
+				listed: listedChatTurnStatus(listed, id),
+				store: storeChatTurnStatus(id),
+			}) ?? "idle";
 		const listedModelId = listedChatModelId(listed, id);
 		setLoadingChatId(id);
 		setSession((current) => ({

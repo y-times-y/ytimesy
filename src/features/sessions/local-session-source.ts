@@ -75,6 +75,8 @@ export const VIEW_FIELD_KEYS = [
 
 /** How long the list of local chats is trusted before it is read again. */
 export const LOCAL_LIST_TTL_MS = 3_000;
+/** How long a send waits for a restarting runner to list its chats. */
+const LIST_WAIT_MS = 8_000;
 
 /** The view fields the page keeps with the local copy (what a delta cannot carry). */
 const REMEMBERED = [
@@ -139,6 +141,8 @@ export function createLocalSessionSource(options: {
 	/** The server's opaque folder ids this computer can name (from the last list it answered). */
 	let folderPaths: Readonly<Record<string, string>> = {};
 	let listing: Promise<Map<string, LocalChatListEntry>> | null = null;
+	/** The last list read got no answer from the computer's runner. */
+	let listUnavailable = false;
 	/** Chats whose last read was local: their token is a local token. */
 	const local = new Set<string>();
 
@@ -151,8 +155,15 @@ export function createLocalSessionSource(options: {
 				if (result.available) {
 					for (const chat of result.chats) map.set(chat.id, chat);
 					folderPaths = result.folders ?? folderPaths;
+					listed = { at: now(), chats: map };
+				} else {
+					// A runner that restarts answers "not available" for a moment: that is
+					// not "this computer holds no chats", and is not kept as if it were.
+					listed = null;
+					listUnavailable = true;
+					return map;
 				}
-				listed = { at: now(), chats: map };
+				listUnavailable = false;
 				return map;
 			})
 			.catch(() => {
@@ -482,6 +493,16 @@ export function createLocalSessionSource(options: {
 			// The route id of a chat on a computer is `local/<provider>/<model>`.
 			if (!parseLocalRouteId(input.modelId))
 				return { declined: "not-a-local-route" };
+			// A runner that restarted a moment ago does not list yet: wait for it
+			// rather than take a chat held only here for one that is not.
+			if (!input.newChat) {
+				const end = Date.now() + LIST_WAIT_MS;
+				await chats();
+				while (listUnavailable && Date.now() < end) {
+					await new Promise((resolve) => setTimeout(resolve, 100));
+					await chats();
+				}
+			}
 			if (!input.newChat && !(await reads(input.chatId)))
 				return { declined: await whyNotRead(input.chatId) };
 			// Before the send: the view read after it already names this model.
