@@ -20,6 +20,7 @@ const context = inject("e2e");
 // A scene that reads (measured on the deep sea example: spread 45, saturation 50); the old faint glow measured a spread under 1.
 const SCENE_MIN_SPREAD = 20;
 const SCENE_MIN_SATURATION = 25;
+const SCENE_MIN_COLOURS = 8;
 
 // The Customize chat must look at its work before it finishes; a big visual
 // change (a theme, a new mod) is then critiqued once more; a small tweak is
@@ -240,9 +241,17 @@ test("the example shader background, written by the agent, draws behind the app,
 		// The scene must read at a glance: wait for it to draw, then measure the
 		// page behind the chat. A near-flat or faint scene (a spread of a few
 		// luminance steps, a grey wash) fails; so does one that never draws.
+		// The signal is the picture itself: the scene's gradient shows at once, its
+		// shader and canvas layers (shafts, particles) join when the page gets to
+		// draw them, which on a busy runner takes a while. Keep looking until the
+		// whole scene reads or the time is up.
+		const reads = (m: Awaited<ReturnType<typeof sceneMetrics>>) =>
+			m.spread >= SCENE_MIN_SPREAD &&
+			m.saturation >= SCENE_MIN_SATURATION &&
+			m.distinct >= SCENE_MIN_COLOURS;
 		let paint = await sceneMetrics(app);
-		for (let i = 0; i < 12 && paint.spread < SCENE_MIN_SPREAD; i++) {
-			await delay(1500);
+		for (let i = 0; i < 40 && !reads(paint); i++) {
+			await delay(1000);
 			paint = await sceneMetrics(app);
 		}
 		await shot(app, "customize-quality-shader");
@@ -258,7 +267,7 @@ test("the example shader background, written by the agent, draws behind the app,
 		);
 		expect(paint.spread).toBeGreaterThanOrEqual(SCENE_MIN_SPREAD);
 		expect(paint.saturation).toBeGreaterThanOrEqual(SCENE_MIN_SATURATION);
-		expect(paint.distinct).toBeGreaterThanOrEqual(8);
+		expect(paint.distinct).toBeGreaterThanOrEqual(SCENE_MIN_COLOURS);
 		expect(paint.blueOverRed).toBeGreaterThan(8);
 
 		await keepReview(app);
