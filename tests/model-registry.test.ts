@@ -106,4 +106,17 @@ describe("the model registry (src/domain/model-registry.ts)", () => {
 		]);
 		expect(MODEL_TIERS.fast[0]).toBe("openai/gpt-6-luna");
 	});
+
+	it("lists Claude 5.6 beside 5.5 without moving the 5.5 order", () => {
+		const frontier = MODEL_TIERS.frontier;
+		const balanced = MODEL_TIERS.balanced;
+		expect(frontier).toContain("anthropic/claude-opus-5.6");
+		expect(balanced).toContain("anthropic/claude-sonnet-5.6");
+		expect(frontier.indexOf("anthropic/claude-opus-5.6")).toBeGreaterThan(
+			frontier.indexOf("anthropic/claude-opus-5.5"),
+		);
+		expect(balanced.indexOf("anthropic/claude-sonnet-5.6")).toBeGreaterThan(
+			balanced.indexOf("anthropic/claude-sonnet-5.5"),
+		);
+	});
 });
