@@ -85,6 +85,7 @@ async function frameShows(
 		);
 	}
 	const styles = await frameStyles(app, frame);
+	console.log("[inline-html] frame styles", JSON.stringify({ styles, want }));
 	const same = (have: string | undefined, color: string) => {
 		const a = (have?.match(/\d+/g) ?? []).map(Number);
 		const b = (color.match(/\d+/g) ?? []).map(Number);
