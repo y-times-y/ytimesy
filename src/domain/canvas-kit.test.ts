@@ -147,8 +147,10 @@ describe("the inline frame's first report", () => {
 	function run(readyState: string) {
 		const posts: { height: number }[] = [];
 		const listeners: Record<string, (() => void)[]> = {};
-		const on = (name: string, fn: () => void) =>
-			(listeners[name] ??= []).push(fn);
+		const on = (name: string, fn: () => void) => {
+			listeners[name] ??= [];
+			listeners[name].push(fn);
+		};
 		const root = {
 			getBoundingClientRect: () => ({ height: 0 }),
 			scrollHeight: 0,
@@ -169,7 +171,15 @@ describe("the inline frame's first report", () => {
 			body: null,
 			querySelectorAll: () => [],
 			addEventListener: on,
-			fonts: { ready: { then: (fn: () => void) => (fontsReady = fn) } },
+			// The page script calls document.fonts.ready.then(...): the fake must be thenable.
+			fonts: {
+				ready: {
+					// biome-ignore lint/suspicious/noThenProperty: fake of the FontFaceSet promise
+					then: (fn: () => void) => {
+						fontsReady = fn;
+					},
+				},
+			},
 		};
 		const head = canvasKitHead(undefined, { inline: true });
 		const script = [...head.matchAll(/<script>([\s\S]*?)<\/script>/g)]
