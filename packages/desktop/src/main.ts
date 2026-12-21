@@ -21,6 +21,7 @@ import {
 	type MenuItemConstructorOptions,
 	Notification,
 	nativeImage,
+	powerMonitor,
 	screen,
 	session,
 	shell,
@@ -1954,8 +1955,25 @@ void app.whenReady().then(async () => {
 			channel: preferences.updateChannel,
 			currentVersion: fakeUpdate?.currentVersion ?? APP_VERSION,
 			...(fakeUpdate
-				? { firstCheckDelayMs: fakeUpdate.firstCheckDelayMs }
+				? {
+						firstCheckDelayMs: fakeUpdate.firstCheckDelayMs,
+						...(fakeUpdate.checkEveryMs
+							? { checkEveryMs: fakeUpdate.checkEveryMs }
+							: {}),
+						...(fakeUpdate.resumeCheckDelayMs
+							? { resumeCheckDelayMs: fakeUpdate.resumeCheckDelayMs }
+							: {}),
+						...(fakeUpdate.failedCheckRetryMs
+							? { failedCheckRetryMs: fakeUpdate.failedCheckRetryMs }
+							: {}),
+					}
 				: {}),
+			// A Mac that wakes from sleep checks soon after (the hook's wake file is
+			// the same path for a driven run).
+			onResume: (wake) => {
+				powerMonitor.on("resume", wake);
+				fakeUpdate?.watchWake(wake);
+			},
 			snooze: {
 				read: () => preferences.updateSnooze,
 				write: (value) => setPreferences({ updateSnooze: value }),

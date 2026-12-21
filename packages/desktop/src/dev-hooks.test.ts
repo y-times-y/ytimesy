@@ -171,7 +171,8 @@ it("a fake update downloads on the first check and records how it was installed"
 	void fake.updater.checkForUpdates();
 	expect(events).toEqual(["downloaded 9.9.9"]);
 	fake.updater.quitAndInstall(false, true);
-	expect(JSON.parse(fs.readFileSync(log, "utf8").trim())).toEqual({
+	const lines = fs.readFileSync(log, "utf8").trim().split("\n");
+	expect(JSON.parse(lines[lines.length - 1] as string)).toEqual({
 		call: "quitAndInstall",
 		isSilent: false,
 		isForceRunAfter: true,
@@ -325,4 +326,44 @@ describe("the computer use proof hooks", () => {
 		expect(devOpenExternal({ packaged: true, env })).toBeUndefined();
 		expect(devOpenExternal({ packaged: false, env: {} })).toBeUndefined();
 	});
+});
+
+it("a fake update can hide the version until a file exists, fail the first checks and take a wake from a file", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fake-update-"));
+	const available = path.join(dir, "published");
+	const log = path.join(dir, "calls.log");
+	const fake = devFakeUpdate({
+		packaged: false,
+		env: {
+			YTIMESY_DEV_UPDATE_READY: "9.9.9",
+			YTIMESY_DEV_UPDATE_LOG: log,
+			YTIMESY_DEV_UPDATE_AVAILABLE_FILE: available,
+			YTIMESY_DEV_UPDATE_FAIL_CHECKS: "1",
+			YTIMESY_DEV_UPDATE_POLL_MS: "5000",
+		},
+	});
+	if (!fake) throw new Error("expected a fake update");
+	const events: string[] = [];
+	for (const name of [
+		"error",
+		"update-not-available",
+		"update-downloaded",
+	] as const)
+		fake.updater.on(name, () => events.push(name));
+	await fake.updater.checkForUpdates();
+	await fake.updater.checkForUpdates();
+	fs.writeFileSync(available, "");
+	await fake.updater.checkForUpdates();
+	expect(events).toEqual([
+		"error",
+		"update-not-available",
+		"update-downloaded",
+	]);
+	expect(fake.checkEveryMs).toBe(5000);
+	expect(
+		fs
+			.readFileSync(log, "utf8")
+			.split("\n")
+			.filter((line) => line.includes('"check"')),
+	).toHaveLength(3);
 });

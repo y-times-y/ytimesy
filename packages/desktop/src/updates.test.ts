@@ -4,6 +4,8 @@ import {
 	atLeast,
 	CHECK_EVERY_MS,
 	DOWNLOAD_PAGE,
+	FAILED_CHECK_RETRY_MS,
+	FAILED_DOWNLOAD_RETRY_MS,
 	FIRST_CHECK_DELAY_MS,
 	MINIMUM_VERSION,
 	SNOOZE_MS,
@@ -296,8 +298,9 @@ it("a manual check ends in up to date, and a failure stays quiet", () => {
 	updater.emit("error", new Error("offline"));
 	expect(updates.view()).toEqual({ kind: "failed" });
 	vi.advanceTimersByTime(CHECK_EVERY_MS);
-	// The manual check, the first check after launch, and the interval's.
-	expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
+	// The manual check, the first check after launch, the retry of the failure
+	// and the interval's.
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(4);
 	vi.useRealTimers();
 });
 
@@ -321,4 +324,196 @@ it("tells the app once when an update has downloaded, and never for a failed or 
 it("sends a build that cannot install updates to the download page, not to the web app's front door", () => {
 	// ytimesy.com opens the web app for a signed-in person: no download there.
 	expect(DOWNLOAD_PAGE).toBe("https://ytimesy.com/download");
+});
+
+// ---- the check schedule ------------------------------------------------------------------------
+
+function scheduled(extra: Record<string, unknown> = {}) {
+	vi.useFakeTimers();
+	const updater = fakeUpdater();
+	const states: UpdateState[] = [];
+	const report = vi.fn();
+	let wake = () => {};
+	const updates = startUpdates({
+		updater: updater as never,
+		onState: (state) => states.push(state),
+		report,
+		onResume: (fn) => {
+			wake = fn;
+		},
+		...extra,
+	});
+	return { updater, states, report, updates, wake: () => wake() };
+}
+
+it("schedule: the first check is 15 seconds after launch and the poll is every hour", () => {
+	expect(FIRST_CHECK_DELAY_MS).toBe(15_000);
+	expect(CHECK_EVERY_MS).toBe(3_600_000);
+	const { updater } = scheduled();
+	vi.advanceTimersByTime(14_999);
+	expect(updater.checkForUpdates).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(1);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.advanceTimersByTime(CHECK_EVERY_MS - 15_000);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
+	vi.useRealTimers();
+});
+
+it("schedule: a wake from sleep checks 15 seconds later, and repeated wakes make one check", () => {
+	const { updater, wake } = scheduled({
+		firstCheckDelayMs: 10 * CHECK_EVERY_MS,
+	});
+	wake();
+	vi.advanceTimersByTime(5_000);
+	wake();
+	wake();
+	vi.advanceTimersByTime(9_999);
+	expect(updater.checkForUpdates).not.toHaveBeenCalled();
+	vi.advanceTimersByTime(1);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	// Later wakes start a new pending check.
+	updater.emit("update-not-available", {});
+	wake();
+	vi.advanceTimersByTime(15_000);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	vi.useRealTimers();
+});
+
+it("schedule: a failed check is tried once more after two minutes, and the hourly poll goes on", () => {
+	const { updater, report } = scheduled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	updater.emit("error", new Error("offline"));
+	expect(report).toHaveBeenCalledWith("update_failed");
+	vi.advanceTimersByTime(2 * 60 * 1000 - 1);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.advanceTimersByTime(1);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	// The hourly poll is still on its own clock.
+	updater.emit("update-not-available", {});
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	expect(updater.checkForUpdates.mock.calls.length).toBeGreaterThanOrEqual(3);
+	vi.useRealTimers();
+});
+
+it("schedule: a failed check does not retry more than once per failure window", () => {
+	const { updater } = scheduled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	updater.emit("error", new Error("offline"));
+	vi.advanceTimersByTime(FAILED_CHECK_RETRY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	// The retry fails too: no third try for two more minutes, or ten.
+	updater.emit("error", new Error("offline"));
+	vi.advanceTimersByTime(10 * 60 * 1000);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	// The next poll opens a new window: its failure retries once again.
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	const before = updater.checkForUpdates.mock.calls.length;
+	updater.emit("error", new Error("offline"));
+	vi.advanceTimersByTime(FAILED_CHECK_RETRY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(before + 1);
+	vi.useRealTimers();
+});
+
+it("schedule: a missing channel file is nothing newer and is not retried", () => {
+	const { updater } = scheduled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	updater.emit(
+		"error",
+		Object.assign(new Error("404"), {
+			code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",
+		}),
+	);
+	vi.advanceTimersByTime(FAILED_CHECK_RETRY_MS * 2);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.useRealTimers();
+});
+
+it("schedule: a failed download shows failed once and is tried again after a day, not at the hourly polls before", () => {
+	const { updater, states, report } = scheduled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	updater.emit("update-available", { version: "0.2.0" });
+	updater.emit("error", new Error("connection reset"));
+	expect(states.filter((s) => s.kind === "failed")).toHaveLength(1);
+	expect(report).toHaveBeenCalledTimes(1);
+	// No quick check retry for a download, and the polls of the day stay quiet.
+	vi.advanceTimersByTime(FAILED_CHECK_RETRY_MS * 2);
+	vi.advanceTimersByTime(
+		FAILED_DOWNLOAD_RETRY_MS - FAILED_CHECK_RETRY_MS * 2 - 1,
+	);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.advanceTimersByTime(1);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	// The retry fails again: no second "failed" in the page, and one more day of quiet.
+	updater.emit("update-available", { version: "0.2.0" });
+	updater.emit("error", new Error("connection reset"));
+	expect(states.filter((s) => s.kind === "failed")).toHaveLength(1);
+	expect(report).toHaveBeenCalledTimes(1);
+	vi.advanceTimersByTime(FAILED_DOWNLOAD_RETRY_MS - 1);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	vi.advanceTimersByTime(1);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
+	vi.useRealTimers();
+});
+
+it("schedule: the poll after a day's wait also retries a failed download, and a manual check never waits", () => {
+	const { updater, updates } = scheduled({
+		failedDownloadRetryMs: 90 * 60 * 1000,
+	});
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	updater.emit("update-available", { version: "0.2.0" });
+	updater.emit("error", new Error("connection reset"));
+	// The poll inside the wait does nothing, a manual check asks at once.
+	vi.advanceTimersByTime(CHECK_EVERY_MS - FIRST_CHECK_DELAY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	updates.menuAction();
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	vi.useRealTimers();
+});
+
+it("schedule: nothing checks while an update is downloading, ready or manual", () => {
+	const { updater, wake } = scheduled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	updater.emit("update-available", { version: "0.2.0" });
+	wake();
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	updater.emit("update-downloaded", { version: "0.2.0" });
+	wake();
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	vi.useRealTimers();
+});
+
+it("schedule: hourly polls inside the 24 hour window make no download attempt, and the first time after it retries exactly once", () => {
+	const { updater, states } = scheduled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	updater.emit("update-available", { version: "0.2.0" });
+	updater.emit("error", new Error("connection reset"));
+	expect(states.filter((s) => s.kind === "failed")).toHaveLength(1);
+	// 23 hourly polls fall inside the window: zero attempts.
+	vi.advanceTimersByTime(FAILED_DOWNLOAD_RETRY_MS - 60 * 60 * 1000);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	// Past the window (the timer and the poll land together): one retry, not two.
+	vi.advanceTimersByTime(60 * 60 * 1000 + 1_000);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	updater.emit("update-not-available", {});
+	// The normal hourly polls are back.
+	vi.advanceTimersByTime(CHECK_EVERY_MS);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(3);
+	vi.useRealTimers();
+});
+
+it("schedule: a manual check inside the 24 hour window still asks", () => {
+	const { updater, updates } = scheduled();
+	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
+	updater.emit("update-available", { version: "0.2.0" });
+	updater.emit("error", new Error("connection reset"));
+	vi.advanceTimersByTime(5 * 60 * 60 * 1000);
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
+	updates.menuAction();
+	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
+	vi.useRealTimers();
 });
