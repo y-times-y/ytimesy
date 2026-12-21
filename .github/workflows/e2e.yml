@@ -56,7 +56,9 @@ permissions:
 
 concurrency:
   group: e2e-${{ github.ref }}-${{ github.workflow }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # A newer push to main supersedes an older one's run (the newer commit holds
+  # everything the older had): nobody waits on 11 jobs of a commit already replaced.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
   # Which Linux journeys to run. A pull request: the core set
