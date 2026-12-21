@@ -439,6 +439,9 @@ export const CLAUDE_SUGGESTION = "Now run the tests";
 /** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
 export const CLAUDE_SLOW_START = "[start slowly]";
 
+/** A message that makes the fake Claude Code CLI take 4 s to exit after it is told to stop, as the real one does with background tasks to clean up. */
+export const CLAUDE_SLOW_EXIT = "[exit slowly]";
+
 /** While this file is in the journey's HOME, the fake Claude Code CLI says it is signed out (`claude auth status`). */
 export const CLAUDE_SIGNED_OUT_FILE = ".fake-claude-signed-out";
 
@@ -482,6 +485,12 @@ let prompt = '';
 process.stdin.on('data', (chunk) => { prompt += chunk; });
 process.stdin.on('end', async () => {
   const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
+  let inflight = '';
+  /** As the real CLI does when it is stopped mid-command: the call's result is an error, then it exits. */
+  process.on('SIGTERM', () => {
+    if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: [{ type: 'text', text: 'Exit code 143' }] }] } });
+    setTimeout(() => process.exit(143), prompt.includes(${JSON.stringify(CLAUDE_SLOW_EXIT)}) ? 4000 : 200);
+  });
   const asked = async (messages) => {
     let text = '';
     let tool = null;
@@ -507,7 +516,10 @@ process.stdin.on('end', async () => {
       if (!reply.tool) return reply;
       const { id, name, input } = reply.tool;
       out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
-      const result = await callTool(name, input).catch((error) => 'fake claude: ' + String(error));
+      inflight = id;
+      // A native command tool runs until the CLI is stopped (its result is then an error).
+      const result = name === 'Bash' ? await new Promise(() => { setInterval(() => {}, 1000); }) : await callTool(name, input).catch((error) => 'fake claude: ' + String(error));
+      inflight = '';
       out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } });
       messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name, input }] });
       messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: result }] }] });
