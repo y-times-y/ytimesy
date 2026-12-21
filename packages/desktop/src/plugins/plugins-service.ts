@@ -183,6 +183,8 @@ export function createPluginsService(input: {
 		},
 		call: (name: string, toolInput: unknown, cwd: string | null) =>
 			input.host.call(name, toolInput, cwd),
+		dataCall: (folder: string, name: string, args: unknown) =>
+			input.host.dataCall(folder, name, args),
 		hook: (event: PluginHookName, data: unknown) =>
 			input.host.hook(event, data),
 		stop: () => input.host.stopAll(),

@@ -132,7 +132,7 @@ describe("which full-access plugins run", () => {
 			root: path.join(dir, "mods"),
 			stateFile: path.join(dir, "plugins-trust.json"),
 			host: {
-				start: async () => ({ state: "running", tools: [] }),
+				start: async () => ({ state: "running", handlers: [], tools: [] }),
 				stop: () => undefined,
 				stopAll: () => undefined,
 				state: () => ({ state: "stopped" }),

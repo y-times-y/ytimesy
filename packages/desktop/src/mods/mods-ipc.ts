@@ -2,6 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import type { IpcMainInvokeEvent } from "electron";
 import { checkModCall } from "../../../../src/domain/mod-bridge-protocol.ts";
+import {
+	DATA_NAME,
+	type ModDataAnswer,
+} from "../../../../src/domain/mod-data.ts";
 import { loadMod } from "../../../../src/domain/mod-registry.ts";
 import {
 	type ReplyRenderer,
@@ -23,6 +27,7 @@ import {
 } from "../../../../src/domain/mods-self-check.ts";
 import { CHANNELS } from "../channels.ts";
 import type { PluginToolOffer } from "../local/runner-worker.ts";
+import { createDataHub } from "../plugins/data-hub.ts";
 import {
 	createPluginHost,
 	type PluginProcess,
@@ -166,12 +171,17 @@ export async function startMods(input: {
 
 	// Full-access plugins (plugins/): each in its own process, only once allowed.
 	let pushLater: () => void = () => undefined;
+	// What plugins publish for panels (mod-data.ts): kept here, cleared when a plugin stops.
+	const data = createDataHub({
+		onEvent: (event) => input.sendToApp(CHANNELS.modsData, event),
+	});
 	const plugins = input.spawnPlugin
 		? createPluginsService({
 				root,
 				stateFile: path.join(input.userData, "plugins-trust.json"),
 				host: createPluginHost({
 					spawn: input.spawnPlugin,
+					data,
 					onChange: () => pushLater(),
 				}),
 				sources: () => folders.read(),
@@ -376,6 +386,42 @@ export async function startMods(input: {
 	);
 	handle(CHANNELS.modsFetch, ({ folder, request }) =>
 		modFetch(folders, folderOf(folder), object(request)),
+	);
+	// Live data for panels: the page checked the mod's manifest; a plugin that is not running has no data.
+	const dataName = (value: unknown) =>
+		typeof value === "string" && DATA_NAME.test(value) ? value : null;
+	handle(CHANNELS.modsDataGet, ({ plugin, key }): ModDataAnswer => {
+		const folder = dataName(plugin);
+		const name = dataName(key);
+		if (!folder || !name) return { ok: false, code: "bad-request" };
+		const found = data.get(folder, name);
+		return found
+			? { ok: true, value: found.value, at: found.at }
+			: { ok: true, value: null };
+	});
+	handle(
+		CHANNELS.modsDataCall,
+		async ({ plugin, name, args }): Promise<ModDataAnswer> => {
+			const folder = dataName(plugin);
+			const handler = dataName(name);
+			if (!folder || !handler || !plugins)
+				return { ok: false, code: "bad-request" };
+			try {
+				return {
+					ok: true,
+					value: await plugins.dataCall(folder, handler, args),
+				};
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "failed";
+				return {
+					ok: false,
+					code: /not running|stopped|turned off/i.test(message)
+						? "plugin-not-running"
+						: "plugin-error",
+					message: message.slice(0, 300),
+				};
+			}
+		},
 	);
 	handle(CHANNELS.pluginsSetAllowed, async ({ on }) => {
 		await plugins?.setAllowed(on === true);

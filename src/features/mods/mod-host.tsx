@@ -34,6 +34,7 @@ import {
 import { toast } from "sonner";
 import { customizationsSignature } from "#/domain/account-customizations";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { ModDataError, pluginDataCode } from "#/domain/mod-data";
 import {
 	MOD_SANDBOX,
 	modLogicDocument,
@@ -108,6 +109,41 @@ function allowedHosts(): Record<string, string[]> {
 	}
 }
 
+/** Live plugin data reaches panels on the desktop only (mod-data.ts). */
+function desktopData(): ModServices["data"] {
+	return {
+		available: (pluginId) => {
+			const bridge = desktopBridge()?.mods;
+			if (!bridge?.dataGet) return "needs-desktop";
+			const current = customizationsStore.get();
+			return pluginDataCode(
+				current.source === "desktop"
+					? (current.snapshot.plugins ?? [])
+					: undefined,
+				pluginId,
+			);
+		},
+		async get(pluginId, key) {
+			const answer = await desktopBridge()?.mods?.dataGet?.(pluginId, key);
+			if (!answer) throw new ModDataError("needs-desktop");
+			if (!answer.ok) throw new ModDataError(answer.code, answer.message);
+			return answer.value === null || answer.value === undefined
+				? null
+				: { value: answer.value, at: answer.at ?? Date.now() };
+		},
+		async call(pluginId, name, args) {
+			const answer = await desktopBridge()?.mods?.dataCall?.(
+				pluginId,
+				name,
+				args,
+			);
+			if (!answer) throw new ModDataError("needs-desktop");
+			if (!answer.ok) throw new ModDataError(answer.code, answer.message);
+			return answer.value;
+		},
+	};
+}
+
 const services: ModServices = {
 	readChat: () => modPage.readChat(),
 	insert(text) {
@@ -175,6 +211,7 @@ const services: ModServices = {
 	listThreads: () => modPage.threads()?.list() ?? [],
 	openThread: (id) => modPage.threads()?.open(id) ?? false,
 	openFile: (path) => modPage.files()?.open(path) ?? false,
+	data: desktopData(),
 	loaded(folder) {
 		void desktopBridge()
 			?.mods?.markGood?.(folder)
@@ -473,6 +510,19 @@ export function ModHost() {
 			cancelAnimationFrame(frame);
 			stop();
 			stopTheme();
+		};
+	}, []);
+	// Live plugin data (desktop): published values reach subscribed panels, and a plugin's state change tells them why data stopped.
+	useEffect(() => {
+		const stopData = desktopBridge()?.mods?.onData?.((event) =>
+			modRuntime.dataPublished(event.plugin, event.key, event.data),
+		);
+		const stopState = customizationsStore.subscribe(
+			() => void modRuntime.dataAvailabilityChanged(),
+		);
+		return () => {
+			stopData?.();
+			stopState();
 		};
 	}, []);
 	useEffect(() => {

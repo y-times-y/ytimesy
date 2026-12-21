@@ -39,6 +39,13 @@ export type ToPlugin =
 			readonly id: number;
 			readonly event: PluginHookName;
 			readonly data: unknown;
+	  }
+	| {
+			/** A panel's call of a handler the plugin registered with `ytimesy.data.handle`. */
+			readonly type: "data-call";
+			readonly id: number;
+			readonly name: string;
+			readonly args: unknown;
 	  };
 
 /** Plugin process to app. */
@@ -47,6 +54,13 @@ export type FromPlugin =
 			readonly type: "ready";
 			readonly tools: readonly PluginToolInfo[];
 			readonly hooks: readonly PluginHookName[];
+			readonly handlers?: readonly string[];
+	  }
+	| {
+			/** `ytimesy.data.publish(key, json)`: the value as JSON text. */
+			readonly type: "publish";
+			readonly key: string;
+			readonly json: string;
 	  }
 	| {
 			readonly type: "result";

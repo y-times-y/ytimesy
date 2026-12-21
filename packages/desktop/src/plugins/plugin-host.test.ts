@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { createDataHub, type DataHubEvent } from "./data-hub";
 import { createPluginHost, type PluginProcess } from "./plugin-host";
 import type { FromPlugin } from "./plugin-protocol";
 
@@ -159,4 +160,121 @@ describe("the plugin host", () => {
 		await expect(waiting).rejects.toThrow(/turned off/);
 		expect(host.state("slow")).toEqual({ state: "stopped" });
 	}, 90_000);
+
+	describe("live data for panels", () => {
+		function withHub() {
+			const events: DataHubEvent[] = [];
+			const data = createDataHub({ onEvent: (event) => events.push(event) });
+			const host = createPluginHost({
+				spawn,
+				data,
+				timeouts: { activate: 60_000, call: 3000 },
+			});
+			return { host, data, events };
+		}
+		const waitFor = async (ready: () => boolean) => {
+			for (let i = 0; i < 60 && !ready(); i++)
+				await new Promise((r) => setTimeout(r, 100));
+			expect(ready()).toBe(true);
+		};
+		const COUNTER = `let n = 0;
+exports.activate = (y) => {
+	y.data.publish("count", { n });
+	y.data.handle("bump", (args) => ({ n: ++n, by: args && args.by }));
+	y.data.handle("boom", () => { throw new Error("nope"); });
+	y.data.handle("huge", () => "x".repeat(300 * 1024));
+	y.tools.register({ name: "flood", description: "", run: () => {
+		const out = [];
+		for (let i = 0; i < 12; i++) { try { y.data.publish("flood", i); out.push("ok"); } catch (e) { out.push(e.message); } }
+		return out.join("|");
+	} });
+	y.tools.register({ name: "badkey", description: "", run: () => { try { y.data.publish("../x", 1); } catch (e) { return e.message; } return "no error"; } });
+	y.tools.register({ name: "big", description: "", run: () => { try { y.data.publish("big", "x".repeat(300 * 1024)); } catch (e) { return e.message; } return "no error"; } });
+	y.tools.register({ name: "undef", description: "", run: () => { try { y.data.publish("u", undefined); } catch (e) { return e.message; } return "no error"; } });
+	y.tools.register({ name: "die", description: "", run: () => { setTimeout(() => process.exit(3)); return new Promise(() => {}); } });
+};`;
+
+		it("publishes JSON to the hub and answers a handler", async () => {
+			const { host, data } = withHub();
+			await host.start("pr-checks", plugin("counter", COUNTER));
+			await waitFor(() => data.get("pr-checks", "count") !== null);
+			expect(data.get("pr-checks", "count")?.value).toEqual({ n: 0 });
+			expect(await host.dataCall("pr-checks", "bump", { by: 2 })).toEqual({
+				n: 1,
+				by: 2,
+			});
+			host.stopAll();
+		}, 90_000);
+
+		it("refuses what a plugin has no handler for, and what throws or answers too much, without stopping it", async () => {
+			const { host } = withHub();
+			await host.start("pr-checks", plugin("counter", COUNTER));
+			await expect(host.dataCall("pr-checks", "missing", null)).rejects.toThrow(
+				/no handler/,
+			);
+			await expect(host.dataCall("pr-checks", "boom", null)).rejects.toThrow(
+				/nope/,
+			);
+			await expect(host.dataCall("pr-checks", "huge", null)).rejects.toThrow(
+				/256 KB/,
+			);
+			expect(host.state("pr-checks")).toMatchObject({ state: "running" });
+			await expect(host.dataCall("other", "bump", null)).rejects.toThrow(
+				/not running/,
+			);
+			host.stopAll();
+		}, 90_000);
+
+		it("limits keys, size, JSON and rate inside the plugin", async () => {
+			const { host } = withHub();
+			await host.start("pr-checks", plugin("counter", COUNTER));
+			const run = (tool: string) => host.call(`plugin_pr_checks_${tool}`, {});
+			expect(await run("badkey")).toMatch(/data key/);
+			expect(await run("big")).toMatch(/256 KB/);
+			expect(await run("undef")).toMatch(/JSON/);
+			const flood = (await run("flood")).split("|");
+			expect(
+				flood.filter((item) => item === "ok").length,
+			).toBeGreaterThanOrEqual(9);
+			expect(flood.at(-1)).toMatch(/limited to 10 a second/);
+			host.stopAll();
+		}, 90_000);
+
+		it("clears the data and tells panels when the plugin crashes or is stopped", async () => {
+			const { host, data, events } = withHub();
+			await host.start("pr-checks", plugin("counter", COUNTER));
+			await waitFor(() => data.get("pr-checks", "count") !== null);
+			await expect(host.call("plugin_pr_checks_die", {})).rejects.toThrow();
+			expect(data.get("pr-checks", "count")).toBeNull();
+			expect(events.at(-1)).toEqual({
+				plugin: "pr-checks",
+				key: "count",
+				data: null,
+			});
+			await expect(host.dataCall("pr-checks", "bump", null)).rejects.toThrow(
+				/not running/,
+			);
+			await host.start("pr-checks", plugin("counter", COUNTER));
+			await waitFor(() => data.get("pr-checks", "count") !== null);
+			host.stop("pr-checks");
+			expect(data.get("pr-checks", "count")).toBeNull();
+		}, 90_000);
+
+		it("a handler that never answers stops the plugin and rejects, never hangs", async () => {
+			const { host, data } = withHub();
+			await host.start(
+				"slow",
+				plugin(
+					"slowdata",
+					`exports.activate = (y) => { y.data.publish("k", 1); y.data.handle("wait", () => new Promise(() => {})); };`,
+				),
+			);
+			await waitFor(() => data.get("slow", "k") !== null);
+			await expect(host.dataCall("slow", "wait", null)).rejects.toThrow(
+				/did not answer/,
+			);
+			expect(host.state("slow")).toMatchObject({ state: "failed" });
+			expect(data.get("slow", "k")).toBeNull();
+		}, 90_000);
+	});
 });

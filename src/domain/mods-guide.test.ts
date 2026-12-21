@@ -1,5 +1,14 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { MOD_CAPABILITIES, MOD_EVENTS, MOD_SLOT_TYPES } from "./mod-manifest";
+import { MOD_DATA_CODES, MOD_DATA_LIMITS } from "./mod-data";
+import { MOD_SDK_SCRIPT } from "./mod-frame";
+import {
+	MOD_CAPABILITIES,
+	MOD_EVENTS,
+	MOD_SLOT_TYPES,
+	parseModManifest,
+} from "./mod-manifest";
 import { PART_KINDS } from "./mod-parts";
 import {
 	MOD_API_SECTIONS,
@@ -123,5 +132,80 @@ describe("the Themes section", () => {
 			"Mod pages follow the theme",
 		])
 			expect(skill?.text, words).toContain(words);
+	});
+});
+
+describe("the live data section", () => {
+	const [, skill] = modsGuideFiles([
+		...MOD_API_SECTIONS,
+		...PLUGIN_API_SECTIONS,
+	]);
+	const text = skill?.text ?? "";
+
+	it("names the plugin API, the panel API, the capability, the limits and every typed code", () => {
+		for (const words of [
+			"Live data: a plugin that publishes + a panel that shows it",
+			"ytimesy.data.publish(key, json)",
+			"ytimesy.data.handle(name",
+			"ytimesy.data.subscribe(pluginId, key, cb)",
+			"ytimesy.data.get(pluginId, key)",
+			"ytimesy.data.call(pluginId, name, args)",
+			"data.read",
+			'"data": ["pr-checks"]',
+			"256 KB",
+			"10 a second",
+			"Allow full-access plugins",
+			"needs the desktop app",
+			...MOD_DATA_CODES.map((code) => `\`${code}\``),
+		])
+			expect(text, words).toContain(words);
+		expect(MOD_DATA_LIMITS.maxBytes).toBe(256 * 1024);
+		expect(MOD_DATA_LIMITS.maxPerSecond).toBe(10);
+	});
+
+	it("matches what is implemented: the frame has get, subscribe and call; the plugin process has publish and handle; the capability exists", () => {
+		expect(MOD_CAPABILITIES).toContain("data.read");
+		expect(MOD_SDK_SCRIPT).toMatch(
+			/data: Object\.freeze\(\{\s*get:[\s\S]*call:[\s\S]*subscribe:/,
+		);
+		const worker = readFileSync(
+			path.join(
+				import.meta.dirname,
+				"../../packages/desktop/src/plugins/plugin-worker.ts",
+			),
+			"utf8",
+		);
+		expect(worker).toMatch(/publish\(key: string, value: unknown\)/);
+		expect(worker).toMatch(/handle\(name: string/);
+	});
+
+	it("its example manifests are valid and the mod reads the plugin it names", () => {
+		const manifests = [...text.matchAll(/`(\{ "id": "[^`]+\})`/g)].map(
+			(found) => JSON.parse(found[1] as string),
+		);
+		const plugin = manifests.find((item) => item.kind === "plugin");
+		const mod = manifests.find((item) => item.id === "pr-panel");
+		expect(plugin && parseModManifest(plugin).ok).toBe(true);
+		const parsed = mod && parseModManifest(mod);
+		expect(parsed?.ok).toBe(true);
+		expect(mod.data).toContain(plugin.id);
+	});
+
+	it("its example plugin and panel are valid JavaScript", () => {
+		const code = (lang: string) =>
+			[
+				...text.matchAll(new RegExp(`\`\`\`${lang}\\n([\\s\\S]*?)\`\`\``, "g")),
+			].map((found) => found[1] as string);
+		const plugin = code("js").find((item) =>
+			item.includes("ytimesy.data.publish"),
+		);
+		expect(
+			() => new Function("require", "exports", plugin ?? "throw 1"),
+		).not.toThrow();
+		const panel = code("html").find((item) =>
+			item.includes("ytimesy.data.subscribe"),
+		);
+		const script = /<script>([\s\S]*)<\/script>/.exec(panel ?? "")?.[1] ?? "";
+		expect(() => new Function("ytimesy", "document", script)).not.toThrow();
 	});
 });

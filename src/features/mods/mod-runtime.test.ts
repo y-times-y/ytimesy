@@ -359,3 +359,165 @@ describe("the mod runtime", () => {
 		expect(onCrash).toHaveBeenCalledWith("boom");
 	});
 });
+
+describe("live plugin data in the mod runtime", () => {
+	const mod = { capabilities: ["data.read"], data: ["pr-checks"] };
+	const call = (
+		runtime: ReturnType<typeof setup>["runtime"],
+		frame: object,
+		id: number,
+		method: string,
+		params: Record<string, unknown>,
+	) => runtime.handleMessage(frame, { ytimesyMod: 1, id, method, params });
+	function withData(
+		code: () => import("#/domain/mod-data").ModDataCode | null,
+	) {
+		const context = setup(mod);
+		const values = new Map<string, { value: unknown; at: number }>();
+		context.services.data = {
+			available: vi.fn(code),
+			get: vi.fn(async (plugin, key) => values.get(`${plugin}/${key}`) ?? null),
+			call: vi.fn(async (_plugin, name, args) => ({ name, args })),
+		};
+		return { ...context, values };
+	}
+
+	it("gets, calls and replays the last value on subscribe", async () => {
+		const { runtime, frame, replies, values } = withData(() => null);
+		values.set("pr-checks/checks", { value: { n: 3 }, at: 5 });
+		await call(runtime, frame, 1, "data.get", {
+			plugin: "pr-checks",
+			key: "checks",
+		});
+		await call(runtime, frame, 2, "data.subscribe", {
+			plugin: "pr-checks",
+			key: "checks",
+		});
+		await call(runtime, frame, 3, "data.call", {
+			plugin: "pr-checks",
+			name: "refresh",
+			args: { a: 1 },
+		});
+		expect(replies()).toEqual([
+			{ ytimesyMod: 1, id: 1, result: { value: { n: 3 }, at: 5 } },
+			{ ytimesyMod: 1, id: 2, result: { value: { n: 3 }, at: 5 } },
+			{ ytimesyMod: 1, id: 3, result: { name: "refresh", args: { a: 1 } } },
+		]);
+	});
+
+	it("tells a subscribed panel each new value, and when the data goes away", async () => {
+		const { runtime, frame, replies } = withData(() => null);
+		await call(runtime, frame, 1, "data.subscribe", {
+			plugin: "pr-checks",
+			key: "checks",
+		});
+		runtime.dataPublished("pr-checks", "checks", { value: 1, at: 9 });
+		runtime.dataPublished("pr-checks", "other", { value: 2, at: 9 });
+		runtime.dataPublished("pr-checks", "checks", null);
+		const events = replies().filter((message) => message.type === "event");
+		expect(events.map((event) => event.data)).toEqual([
+			{ plugin: "pr-checks", key: "checks", data: { value: 1, at: 9 } },
+			{ plugin: "pr-checks", key: "checks", code: "no-data" },
+		]);
+	});
+
+	it("answers a typed code, never a hang, when the plugin is not allowed or not running", async () => {
+		let code: "plugin-not-allowed" | "plugin-not-running" | null =
+			"plugin-not-allowed";
+		const { runtime, frame, replies } = withData(() => code);
+		await call(runtime, frame, 1, "data.get", {
+			plugin: "pr-checks",
+			key: "checks",
+		});
+		await call(runtime, frame, 2, "data.call", {
+			plugin: "pr-checks",
+			name: "refresh",
+		});
+		await call(runtime, frame, 3, "data.subscribe", {
+			plugin: "pr-checks",
+			key: "checks",
+		});
+		expect(
+			replies().map((reply) => [reply.id, reply.code, typeof reply.error]),
+		).toEqual([
+			[1, "plugin-not-allowed", "string"],
+			[2, "plugin-not-allowed", "string"],
+			[3, "plugin-not-allowed", "string"],
+		]);
+		// It becomes runnable: the subscribed panel hears the value (or no-data).
+		code = null;
+		await runtime.dataAvailabilityChanged();
+		// It stops again: the panel hears why.
+		code = "plugin-not-running";
+		await runtime.dataAvailabilityChanged();
+		const events = replies().filter((message) => message.type === "event");
+		expect(events.map((event) => event.data.code)).toEqual([
+			"no-data",
+			"plugin-not-running",
+		]);
+	});
+
+	it("refuses a mod that lacks the capability or does not list the plugin, and the web", async () => {
+		const plain = setup({});
+		await call(plain.runtime, plain.frame, 1, "data.get", {
+			plugin: "pr-checks",
+			key: "k",
+		});
+		const other = withData(() => null);
+		await call(other.runtime, other.frame, 1, "data.get", {
+			plugin: "evil",
+			key: "k",
+		});
+		const web = setup(mod);
+		await call(web.runtime, web.frame, 1, "data.get", {
+			plugin: "pr-checks",
+			key: "k",
+		});
+		expect(plain.replies()[0].code).toBe("no-capability");
+		expect(other.replies()[0].code).toBe("plugin-not-listed");
+		expect(other.services.data?.get).not.toHaveBeenCalled();
+		expect(web.replies()[0]).toMatchObject({
+			code: "needs-desktop",
+			error: expect.stringContaining("desktop app"),
+		});
+	});
+
+	it("turns a plugin's failure into plugin-error and bounds subscriptions", async () => {
+		const { runtime, frame, replies, services } = withData(() => null);
+		vi.mocked(services.data?.call ?? vi.fn()).mockRejectedValueOnce(
+			new Error("boom"),
+		);
+		await call(runtime, frame, 1, "data.call", {
+			plugin: "pr-checks",
+			name: "refresh",
+		});
+		expect(replies()[0]).toMatchObject({ code: "plugin-error" });
+		for (let i = 0; i < 21; i++)
+			await call(runtime, frame, 10 + i, "data.subscribe", {
+				plugin: "pr-checks",
+				key: `k${i}`,
+			});
+		expect(replies().at(-1)).toMatchObject({ code: "bad-request" });
+	});
+
+	it("drops a panel's subscriptions with its frame", async () => {
+		const context = withData(() => null);
+		const frame2 = { postMessage: vi.fn() };
+		const off = context.runtime.register(frame2, {
+			folder: "demo",
+			manifest: manifest(mod),
+			kind: "logic",
+		});
+		await call(context.runtime, frame2, 1, "data.subscribe", {
+			plugin: "pr-checks",
+			key: "checks",
+		});
+		off();
+		context.runtime.dataPublished("pr-checks", "checks", { value: 1, at: 1 });
+		expect(
+			frame2.postMessage.mock.calls.filter(
+				([message]) => message.type === "event",
+			),
+		).toEqual([]);
+	});
+});

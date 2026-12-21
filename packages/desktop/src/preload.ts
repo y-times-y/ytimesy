@@ -407,6 +407,19 @@ if (
 			ipcRenderer.invoke(CHANNELS.modsCancelInstall, { token }),
 		fetch: (folder, request) =>
 			ipcRenderer.invoke(CHANNELS.modsFetch, { folder, request }),
+		dataGet: (plugin, key) =>
+			ipcRenderer.invoke(CHANNELS.modsDataGet, { plugin, key }),
+		dataCall: (plugin, name, args) =>
+			ipcRenderer.invoke(CHANNELS.modsDataCall, { plugin, name, args }),
+		onData: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.modsData, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.modsData, forward);
+			};
+		},
 		setAllowPlugins: (on) =>
 			ipcRenderer.invoke(CHANNELS.pluginsSetAllowed, { on }),
 		trustPlugin: (folder, on) =>

@@ -184,6 +184,10 @@ export const CHANNELS = {
 	modsFetch: "ytimesy:mods-fetch",
 	pluginsSetAllowed: "ytimesy:plugins-set-allowed",
 	pluginsTrust: "ytimesy:plugins-trust",
+	modsDataGet: "ytimesy:mods-data-get",
+	modsDataCall: "ytimesy:mods-data-call",
+	/** Main to the page: a plugin published, or its data went away. */
+	modsData: "ytimesy:mods-data",
 } as const;
 
 /** Values the main process hands the preload script on its command line. */
