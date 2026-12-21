@@ -3,6 +3,7 @@ import { WorkspaceId } from "#/domain/ids";
 import { posixShellCommand } from "#/domain/posix-command";
 import type { SessionItem } from "#/domain/session-item";
 import { isSideChat } from "#/domain/side-chat";
+import { apiTurnSettings } from "../../domain/api-turn-settings";
 import { recordCloudProjectReport } from "../services/project-knowledge";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
 import type { TurnGitRuntime } from "../services/turn-publication";
@@ -18,6 +19,7 @@ import {
 	otherRunningTurnOnMachine,
 	replaceSettledTurnItem,
 } from "./api-turns";
+import { withSuggestionWish } from "./suggestion-wish";
 
 /**
  * Work the Durable Object's turn does inside `runApiTurn` that needs the
@@ -164,10 +166,14 @@ export async function afterBoxTurnSettled(
 			const { startQueuedUserTurn } = await import(
 				"../services/queued-user-messages"
 			);
-			nextTurnStarted = await startQueuedUserTurn(
-				machinesForAgentSession(deps.machines(), owner),
-				turn.user_id,
-				turn.session_id,
+			nextTurnStarted = await withSuggestionWish(
+				apiTurnSettings(turn.settings).suggest === true,
+				() =>
+					startQueuedUserTurn(
+						machinesForAgentSession(deps.machines(), owner),
+						turn.user_id,
+						turn.session_id,
+					),
 			);
 		});
 		await run("pause", async () => {
@@ -250,10 +256,14 @@ export async function afterDeviceTurnSettled(
 				const { startQueuedUserTurn } = await import(
 					"../services/queued-user-messages"
 				);
-				await startQueuedUserTurn(
-					machinesForAgentSession(machines(), owner),
-					turn.user_id,
-					turn.session_id,
+				await withSuggestionWish(
+					apiTurnSettings(turn.settings).suggest === true,
+					() =>
+						startQueuedUserTurn(
+							machinesForAgentSession(machines(), owner),
+							turn.user_id,
+							turn.session_id,
+						),
 				);
 			});
 	};

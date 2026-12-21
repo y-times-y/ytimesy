@@ -90,6 +90,7 @@ import {
 	routeRealtimeRequest,
 } from "../../realtime/worker";
 import { activeTurnHistory } from "../adapters/active-turn-history";
+import { withAfterTurn } from "../adapters/after-turn";
 import {
 	type ApiTurn,
 	abandonApiTurn,
@@ -1433,52 +1434,61 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			...(feed ? { feed: feed.feed } : {}),
 		});
 		try {
-			outcome = await withDatabaseScope(
-				this.env.HYPERDRIVE.connectionString,
+			outcome = await withAfterTurn(
+				// A settled turn's follow-up (its next message suggestion) has a
+				// database scope of its own: it never holds the step, or the next turn.
+				(work) =>
+					this.background(
+						withDatabaseScope(this.env.HYPERDRIVE.connectionString, work, null),
+					),
 				() =>
-					this.withLocalConversation(active, () =>
-						withBackgroundJobDispatcher(
-							async (job) => {
-								await startBackgroundJob(this.env, job);
-							},
-							() =>
-								withConversationProgressWake(
-									() => relayConversationDeliveriesOnce(active.sessionId),
+					withDatabaseScope(
+						this.env.HYPERDRIVE.connectionString,
+						() =>
+							this.withLocalConversation(active, () =>
+								withBackgroundJobDispatcher(
+									async (job) => {
+										await startBackgroundJob(this.env, job);
+									},
 									() =>
-										withTurnHistoryMirror(
-											// Everything the write reports, the transcript's revision
-											// included: dropped, the next turn cannot start from this copy.
-											(...written) => this.mirrorHistory(...written),
+										withConversationProgressWake(
+											() => relayConversationDeliveriesOnce(active.sessionId),
 											() =>
-												executeModelStep(
-													step,
+												withTurnHistoryMirror(
+													// Everything the write reports, the transcript's revision
+													// included: dropped, the next turn cannot start from this copy.
+													(...written) => this.mirrorHistory(...written),
 													() =>
-														withEc2Workspaces(
-															createFreestyleWorkspaceMachines(
-																Effect.runSync(readFreestyleApiKey()),
-															),
+														executeModelStep(
+															step,
+															() =>
+																withEc2Workspaces(
+																	createFreestyleWorkspaceMachines(
+																		Effect.runSync(readFreestyleApiKey()),
+																	),
+																),
+															{
+																claim: (claimed, resumed) =>
+																	timed("step:claim", () =>
+																		this.claim(claimed, resumed),
+																	),
+																complete: async (finished, result) => {
+																	if (!this.steps.finish(finished, result))
+																		throw new Error(
+																			"Conversation receipt was not saved.",
+																		);
+																},
+															},
+															AbortSignal.timeout(STEP_BUDGET_MS),
+															resume,
+															STEP_BUDGET_MS,
 														),
-													{
-														claim: (claimed, resumed) =>
-															timed("step:claim", () =>
-																this.claim(claimed, resumed),
-															),
-														complete: async (finished, result) => {
-															if (!this.steps.finish(finished, result))
-																throw new Error(
-																	"Conversation receipt was not saved.",
-																);
-														},
-													},
-													AbortSignal.timeout(STEP_BUDGET_MS),
-													resume,
-													STEP_BUDGET_MS,
 												),
 										),
 								),
-						),
+							),
+						null,
 					),
-				null,
 			);
 		} catch (error) {
 			// Unknown outcome: a started step keeps its receipt and is resumed next time.

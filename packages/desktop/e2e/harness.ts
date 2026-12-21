@@ -434,6 +434,8 @@ export type DesktopOptions = {
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
 export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
+/** What the fake Claude Code CLI predicts the next message is. */
+export const CLAUDE_SUGGESTION = "Now run the tests";
 /** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
 export const CLAUDE_SLOW_START = "[start slowly]";
 
@@ -452,7 +454,7 @@ function fakeClaudeCli(modelUrl: string) {
 const fs = require('node:fs');
 const path = require('node:path');
 const args = process.argv.slice(2);
-if (args.includes('--version')) { console.log('2.1.0 (Claude Code)'); process.exit(0); }
+if (args.includes('--version')) { console.log('2.1.353 (Claude Code)'); process.exit(0); }
 if (args[0] === 'auth' && args[1] === 'status') {
   const out = fs.existsSync(path.join(process.env.HOME || '', ${JSON.stringify(CLAUDE_SIGNED_OUT_FILE)}));
   console.log(JSON.stringify({ loggedIn: !out }));
@@ -525,6 +527,8 @@ process.stdin.on('end', async () => {
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   await listTools();
   answer(await ask(prompt));
+  // Asked with --prompt-suggestions, the real CLI predicts the next message after the result.
+  if (at('--prompt-suggestions') === 'true') out({ type: 'prompt_suggestion', suggestion: ${JSON.stringify(CLAUDE_SUGGESTION)}, session_id: session });
   // As the real CLI does with a task it left running in the background: the
   // first result comes at once, the process stays, and when the task ends the
   // agent answers again (a second result) before the CLI exits. The task's

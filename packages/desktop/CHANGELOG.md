@@ -7,6 +7,11 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [Unreleased]
+
+### Added
+- After a reply in a chat on this computer, the empty box suggests your next message in grey. Tab takes it into the box (it is never sent for you); typing dismisses it. On by default; Settings, Account, "Suggest next message" turns it off, and then no request is made. Claude Code chats use its own suggestion on Claude Code 2.1.321 or newer.
+
 ## [0.2.0-beta.8] - 2026-12-20
 
 ### Fixed

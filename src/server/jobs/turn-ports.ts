@@ -44,6 +44,7 @@ import type {
 import type { projectImportedSessions } from "../adapters/local-imports";
 import type { connectableMcpServers } from "../adapters/mcp-servers";
 import type { loadModelConnection } from "../adapters/model-connections";
+import type { deliverNextSuggestion } from "../adapters/next-suggestion-delivery";
 import type {
 	enabledPluginSkillIndex,
 	pluginSkillBody,
@@ -117,6 +118,10 @@ export interface TurnPorts {
 	readonly apiTurnCancelRequested: typeof apiTurnCancelRequested;
 	readonly reserveApiTokens: typeof reserveApiTokens;
 	readonly replaceSettledTurnItem: typeof replaceSettledTurnItem;
+	/** A finished turn's suggestion and its request's tokens (next-suggestion-delivery.ts). */
+	readonly deliverNextSuggestion: typeof deliverNextSuggestion;
+	/** A box keeps its edge connection open until a request started before finalize answered. */
+	readonly holdForRequest?: (request: Promise<unknown>) => void;
 	readonly otherRunningTurnOnMachine: typeof otherRunningTurnOnMachine;
 	readonly turnBoxToolIdentity: typeof turnBoxToolIdentity;
 	readonly recordTurnBoxToolIdentity: typeof recordTurnBoxToolIdentity;

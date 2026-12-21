@@ -9,6 +9,7 @@ import {
 	getQueuedMessages,
 	getSessionItemDetail,
 } from "./codex-session.fn";
+import { suggestionsOn } from "./next-suggestion-client";
 
 /**
  * The one seam where the page picks where a chat's transcript is read from
@@ -254,6 +255,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 	else {
 		const answer = await (await local).send({
 			...send,
+			...(suggestionsOn() ? { suggest: true as const } : {}),
 			chatId: send.chatId ?? crypto.randomUUID(),
 			...(newChat ? { newChat } : {}),
 		});

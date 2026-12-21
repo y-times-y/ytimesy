@@ -314,6 +314,16 @@ export async function deviceTurnPorts(
 	const checking = async () => changedTheApp || (await editsModsFolder());
 	const ports: TurnPorts = {
 		...box,
+		// A turn on this computer suggests in its own window: nothing of the
+		// text leaves it, and the server does not meter a computer's own turns.
+		deliverNextSuggestion: async (_turn, input) => {
+			if (input.text)
+				session.tapSuggestion({
+					chatId: session.turn.session_id,
+					messageId: input.item.id,
+					text: input.text,
+				});
+		},
 		// This computer's own tools join the turn's MCP listing: offered to the
 		// model like any MCP tool, run here (never on the edge), each call given
 		// the turn's working folder.

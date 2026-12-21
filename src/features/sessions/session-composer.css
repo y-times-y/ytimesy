@@ -95,6 +95,68 @@
 .session-composer textarea::placeholder {
 	color: rgba(255, 255, 255, 0.4);
 }
+/* The suggested next message shares the textarea's cell, so it takes no room. */
+.composer-input:has(.composer-suggestion) {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+}
+.composer-input:has(.composer-suggestion) textarea,
+.composer-suggestion {
+	grid-area: 1 / 1;
+}
+.composer-suggestion {
+	align-self: start;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	height: 18px;
+	padding: 0 4px;
+	font-size: 13px;
+	line-height: 18px;
+	color: rgba(255, 255, 255, 0.4);
+	pointer-events: none;
+}
+.composer-suggestion > span {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.composer-suggestion button {
+	flex: none;
+	padding: 0 6px;
+	font: inherit;
+	font-size: 11px;
+	line-height: 16px;
+	color: inherit;
+	background: transparent;
+	border: 1px solid rgba(255, 255, 255, 0.16);
+	border-radius: 5px;
+	cursor: pointer;
+	pointer-events: auto;
+}
+.composer-suggestion-tap {
+	display: none;
+}
+@media (pointer: coarse) {
+	.composer-suggestion-key {
+		display: none;
+	}
+	.composer-suggestion-tap {
+		display: inline;
+	}
+}
+html:not([data-suggestions="off"])
+	.session-composer
+	textarea[data-suggested]::placeholder {
+	color: transparent;
+}
+/* A draft (restored before the page is interactive, too) replaces it. */
+html[data-suggestions="off"] .composer-suggestion,
+.composer-input textarea:not(:placeholder-shown) ~ .composer-suggestion {
+	display: none;
+}
 .session-toolbar {
 	display: flex;
 	align-items: center;
@@ -3545,4 +3607,11 @@ button.helper-card:hover {
 .session-message-copy:focus-visible {
 	background: rgba(255, 255, 255, 0.08);
 	color: inherit;
+}
+.session-launcher[data-layout="chat"]
+	.session-composer:not(
+		:has(textarea[data-expanded="true"], .attachment-tiles, .slash-palette)
+	)
+	.composer-suggestion {
+	margin-top: 8px;
 }

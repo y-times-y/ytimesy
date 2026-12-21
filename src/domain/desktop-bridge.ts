@@ -263,6 +263,8 @@ export type LocalChatSendInput = {
 	readonly variant?: string;
 	/** Fast mode, when the composer chose it. */
 	readonly speed?: "fast";
+	/** The page shows next message suggestions (an older app ignores it). */
+	readonly suggest?: true;
 	/** The turn id the page chose (uuid): the relay events and the server's turn use it. */
 	readonly clientTurnId: string;
 	/** The message's id (uuid): its transcript item and the server's idempotency key. */

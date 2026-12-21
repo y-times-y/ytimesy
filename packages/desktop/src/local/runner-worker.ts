@@ -754,7 +754,7 @@ const runner = startDeviceRunner({
 			event: localRevision(event),
 		} satisfies RunnerWorkerMessage);
 		// A thread of a project here started or settled: its Super agent here is woken (y2-wakes.ts).
-		if (!event.refused) {
+		if (!event.refused && !event.suggestion) {
 			if (!event.settled)
 				y2Wakes?.started({ chatId: event.sessionId, turnId: event.turnId });
 			else
@@ -967,6 +967,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					modelId: request.modelId,
 					...(request.variant ? { variant: request.variant } : {}),
 					...(request.speed ? { speed: request.speed } : {}),
+					...(request.suggest === true ? { suggest: true as const } : {}),
 					clientTurnId: request.clientTurnId,
 					...(request.messageId ? { messageId: request.messageId } : {}),
 					...(request.newChat ? { newChat: request.newChat } : {}),

@@ -6,6 +6,7 @@ import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
 import { applyApiProgress } from "#/domain/api-progress";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
+import { apiTurnSettings } from "#/domain/api-turn-settings";
 import {
 	APP_CUSTOMIZE_TOOL,
 	appCustomizeInstructions,
@@ -39,6 +40,10 @@ import {
 } from "#/domain/memory-core/prompt";
 import { latestUserText } from "#/domain/memory-core/request";
 import {
+	cleanNextSuggestion,
+	nextSuggestionAllowed,
+} from "#/domain/next-suggestion";
+import {
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
@@ -49,6 +54,7 @@ import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
+import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -340,6 +346,24 @@ function stop(child: ChildProcess) {
 		child.kill("SIGTERM");
 	}
 }
+
+/** The first Claude Code build whose `--prompt-suggestions` ytimesy was tested with. */
+export const CLAUDE_CODE_SUGGESTIONS_VERSION = [2, 1, 321] as const;
+
+/** Whether `claude --version`'s line names a build that takes the flag: an older one refuses it. */
+export function claudeCodeSuggests(version: string | null) {
+	const parts = /^(\d+)\.(\d+)\.(\d+)/
+		.exec(version ?? "")
+		?.slice(1)
+		.map(Number);
+	if (!parts) return false;
+	for (const [index, least] of CLAUDE_CODE_SUGGESTIONS_VERSION.entries())
+		if (parts[index] !== least) return parts[index] > least;
+	return true;
+}
+
+/** A CLI still writing a suggestion after its answer: one per chat, ended by the next turn. */
+const suggesting = new Map<string, ChildProcess>();
 
 /** The CLI prints its first line within seconds; silence this long means it is stuck. */
 export const CLAUDE_CODE_START_BOUND_MS = 120_000;
@@ -748,6 +772,25 @@ async function runClaudeCodeTurn(
 			];
 			dirty = true;
 		});
+	const earlier = suggesting.get(turn.session_id);
+	if (earlier) stop(earlier);
+	suggesting.delete(turn.session_id);
+	// Asked for by the page that sent this message (next-suggestion.ts).
+	const suggest =
+		apiTurnSettings(turn.settings).suggest === true &&
+		claudeCodeSuggests(
+			await Promise.race([
+				installedClaudeVersion(
+					bin,
+					options.detectVersion ??
+						(() => claudeCodeInstalled({ env: baseEnv, bin })),
+				),
+				new Promise<null>((resolve) =>
+					setTimeout(resolve, 2_000, null).unref(),
+				),
+			]),
+		);
+	if (suggest) args.push("--prompt-suggestions", "true");
 	const launch = claudeLaunch(bin, args);
 	if ("error" in launch) {
 		closeBrowser();
@@ -790,9 +833,41 @@ async function runClaudeCodeTurn(
 	const startBound = options.startBoundMs ?? CLAUDE_CODE_START_BOUND_MS;
 	let heardFromCli = false;
 	let silent = false;
+	let suggestion: string | null = null;
+	let answeredNow = () => {};
+	const answeredLine = new Promise<void>((resolve) => {
+		answeredNow = resolve;
+	});
+	let suggestionNow = () => {};
+	const suggestionLine = new Promise<void>((resolve) => {
+		suggestionNow = resolve;
+	});
+	/** Tasks the CLI left running in the background: it answers again when they end. */
+	const openTasks = new Set<string>();
+	const trackTasks = (line: string) => {
+		if (!line.includes('"task_')) return;
+		try {
+			const event = JSON.parse(line) as Record<string, unknown>;
+			if (event.type !== "system" || typeof event.task_id !== "string") return;
+			if (event.subtype === "task_started") openTasks.add(event.task_id);
+			else if (event.subtype === "task_notification")
+				openTasks.delete(event.task_id);
+		} catch {}
+	};
+	/** Ends the wait for the CLI once its answer stands alone (no task left behind). */
+	let answeredTimer: ReturnType<typeof setTimeout> | undefined;
+	const answeredUnlessTasks = () => {
+		clearTimeout(answeredTimer);
+		// A task is announced right after the answer: look once it had the time to be.
+		answeredTimer = setTimeout(() => {
+			if (!openTasks.size) answeredNow();
+		}, 500);
+		answeredTimer.unref?.();
+	};
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
+		trackTasks(line);
 		for (const effect of claudeCodeEffects(line, key, {
 			toolName: (id) => tools.get(id),
 		})) {
@@ -840,6 +915,12 @@ async function runClaudeCodeTurn(
 				result = { ok: effect.result.ok, text: effect.result.text };
 				if (effect.result.sessionId)
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
+				// The CLI goes on to write its suggestion: the turn does not wait,
+				// unless it also left a task running (it answers again when it ends).
+				if (suggest && effect.result.ok) answeredUnlessTasks();
+			} else if (effect.kind === "suggestion") {
+				suggestion = cleanNextSuggestion(effect.text);
+				suggestionNow();
 			} else if (effect.kind === "api-error") {
 				apiError = effect.text;
 				if (effect.signedOut) signedOut = true;
@@ -892,9 +973,12 @@ async function runClaudeCodeTurn(
 			stop(child);
 		}
 	}, options.pollMs ?? 1_000);
-	const code = await exited.finally(releaseChild);
+	const code = await Promise.race([exited, answeredLine.then(() => 0)]).finally(
+		releaseChild,
+	);
 	debugStep("claude:exited", { code, stderr: stderr.slice(-300) });
 	clearInterval(watch);
+	clearTimeout(answeredTimer);
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
 	items = applyApiProgress(items, turn.id, {
@@ -972,5 +1056,28 @@ async function runClaudeCodeTurn(
 	await fileHelperReport(session, "completed", answer.text);
 	const saved = await session.finalize("completed", items, messages);
 	debugStep("claude:finalize-end", { saved: String(saved) });
+	if (
+		suggest &&
+		saved === "completed" &&
+		nextSuggestionAllowed({ wanted: true, helper: false, items })
+	) {
+		const request = [...items]
+			.reverse()
+			.find((item) => item.kind === "userMessage" && !item.queued);
+		suggesting.set(turn.session_id, child);
+		const bound = setTimeout(() => stop(child), NEXT_SUGGESTION_BOUND_MS);
+		bound.unref();
+		void Promise.race([suggestionLine, exited]).then(() => {
+			clearTimeout(bound);
+			const own = suggesting.get(turn.session_id) === child;
+			if (own) suggesting.delete(turn.session_id);
+			if (own && suggestion && request)
+				session.tapSuggestion({
+					chatId: turn.session_id,
+					messageId: request.id,
+					text: suggestion,
+				});
+		});
+	}
 	return saved ?? "failed";
 }

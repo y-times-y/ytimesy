@@ -32,6 +32,7 @@ import {
 } from "#/domain/api-turn-failure";
 import {
 	type ApiTurnSettings,
+	apiTurnSettings,
 	localTurnUsesFast,
 } from "#/domain/api-turn-settings";
 import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
@@ -106,9 +107,13 @@ import {
 	retriesSameRoute,
 	subscriptionLimitResetsAt,
 } from "#/domain/model-failover-reason";
-import { modelBilling } from "#/domain/model-pricing";
+import { longContextThreshold, modelBilling } from "#/domain/model-pricing";
 import { modelStepLimit } from "#/domain/model-workflow";
 import { MOVE_TO_CLOUD_TOOL } from "#/domain/move-to-cloud";
+import {
+	cleanNextSuggestion,
+	nextSuggestionAllowed,
+} from "#/domain/next-suggestion";
 import { posixShellCommand, posixShellQuoted } from "#/domain/posix-command";
 import {
 	agentSecretsEnvFile,
@@ -189,6 +194,7 @@ import type { ImportedSessionRow } from "../adapters/local-imports";
 import { nativeWebSearchTools } from "../adapters/native-web-search";
 import { queuedMessageSentNow } from "../adapters/peer-inbox-observation";
 import { nodePublicHost } from "../adapters/public-host";
+import { withSuggestionWish } from "../adapters/suggestion-wish";
 import { writePressure } from "../adapters/write-pressure-live";
 import {
 	agentCapturesNote,
@@ -200,7 +206,11 @@ import {
 	turnCommitsWorkspace,
 } from "../services/agent-tool-workspace";
 import { agentTurnInstructions } from "../services/agent-turn-instructions";
-import { runApiAgent, runApiAgentStep } from "../services/api-agent-runtime";
+import {
+	runApiAgent,
+	runApiAgentStep,
+	withApiModel,
+} from "../services/api-agent-runtime";
 import { apiAgentTools } from "../services/api-agent-tools";
 import { stopApiTurnCommands } from "../services/api-command-scope";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
@@ -245,6 +255,7 @@ import {
 import {
 	runCodexSubscriptionAgent,
 	runCodexSubscriptionAgentStep,
+	withCodexRuntime,
 } from "../services/codex-subscription-agent";
 import {
 	endsWithCompactCommand,
@@ -300,11 +311,16 @@ import {
 import { sessionAttachments } from "../services/message-attachments";
 import {
 	type ModelAgentInput,
+	type ModelAgentRuntime,
 	ModelSwitchAtCompaction,
 } from "../services/model-agent-loop";
 import { planModelFailover } from "../services/model-failover";
 import { modelRequestRecorder } from "../services/model-request-recorder";
 import { moveToCloudTools } from "../services/move-to-cloud-tool";
+import {
+	askNextSuggestion,
+	type NextSuggestionPrefix,
+} from "../services/next-message-suggestion";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { planTool } from "../services/plan-tool";
 import { pluginSkillTools } from "../services/plugin-skill-tools";
@@ -354,6 +370,7 @@ import { analyticsAgentRole } from "../services/turn-analytics";
 import type { CommittedTurn, PublishedTurn } from "../services/turn-commit";
 import { forgetTurnMemo, setTurnMemo, turnMemo } from "../services/turn-memo";
 import type { TurnMemory } from "../services/turn-memory";
+import { startNextSuggestion } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
 import {
 	type EarlyRequestReason,
@@ -651,6 +668,7 @@ async function runApiTurnAttempt(
 		apiTurnCancelRequested,
 		reserveApiTokens,
 		replaceSettledTurnItem,
+		deliverNextSuggestion,
 		otherRunningTurnOnMachine,
 		turnBoxToolIdentity,
 		recordTurnBoxToolIdentity,
@@ -1024,6 +1042,8 @@ async function runApiTurnAttempt(
 	/** The database heartbeat's last success; the lease holds 45 s past it. */
 	let lastDatabaseRenewal = Date.now();
 	let evaluation: EvaluationRun | null = null;
+	/** Told once how the turn settled (turn-next-suggestion.ts). */
+	let settleSuggestion: ReturnType<typeof startNextSuggestion> | undefined;
 	/**
 	 * The room let this turn's lease lapse (renewals came late: a box's port
 	 * call hung, the room restarted) though the turn is still running here.
@@ -2841,7 +2861,24 @@ async function runApiTurnAttempt(
 		const previousContext = recordedContextUsage(items)?.context;
 		// A checker's forced final step (guardSubagentStep): tools off for it.
 		let checkerFinal = false;
+		// Asked for by the sender's page, and only for a chat a person uses:
+		// never a subagent, a helper thread or an evaluation.
+		const suggestionWanted =
+			apiTurnSettings(turn.settings).suggest === true &&
+			!evaluation &&
+			!owner.agentRole &&
+			(!owner.parentSessionId || isSideChat(owner));
+		let suggestionPrefix: NextSuggestionPrefix | null = null;
+		/** A Claude Code run makes its own (the SDK's prompt suggestions). */
+		let claudeSuggestion: (() => Promise<string | null>) | undefined;
 		const agentInput: ModelAgentInput = {
+			...(suggestionWanted
+				? {
+						onSuggestionPrefix: (prefix: NextSuggestionPrefix) => {
+							suggestionPrefix = prefix;
+						},
+					}
+				: {}),
 			previousContext:
 				previousContext?.modelContextWindow && previousContext.last.totalTokens
 					? {
@@ -3478,6 +3515,7 @@ async function runApiTurnAttempt(
 						turnId: turn.id,
 						pullRequestNote: pullRequestNote(items) ?? undefined,
 						modelId: route.modelId,
+						...(suggestionWanted ? { promptSuggestions: true } : {}),
 						// The effort chosen in the picker (Claude Code's `effort`).
 						effort: apiReasoningEffort(turnReasoning) ?? undefined,
 						agentRole: owner.agentRole,
@@ -3576,6 +3614,7 @@ async function runApiTurnAttempt(
 					claudeResult.messages,
 					sentDuringRun,
 				);
+				claudeSuggestion = claudeResult.suggestion;
 				result = { ...claudeResult, messages };
 			} else
 				result = await timed("turn:runAgent", async () =>
@@ -3779,6 +3818,62 @@ async function runApiTurnAttempt(
 			messages = next.messages;
 			await saveCheckpoint();
 		}
+		// The suggestion request starts here, beside what is left of the turn.
+		const prefix = suggestionPrefix as NextSuggestionPrefix | null;
+		if (
+			(prefix || claudeSuggestion) &&
+			!abort.signal.aborted &&
+			nextSuggestionAllowed({
+				wanted: suggestionWanted,
+				helper: false,
+				items,
+			})
+		)
+			settleSuggestion = startNextSuggestion({
+				hold: ports.holdForRequest,
+				deliver: (answer) => deliverNextSuggestion(turn, answer),
+				request: claudeSuggestion
+					? async () => ({
+							text: cleanNextSuggestion(
+								(await (claudeSuggestion as () => Promise<string | null>)()) ??
+									"",
+							),
+							usage: null,
+						})
+					: async (signal) => {
+							const request = prefix as NextSuggestionPrefix;
+							if (!prepaidPlan)
+								await reserveApiTokens(
+									owner.userId,
+									owner.id,
+									Math.ceil(
+										Buffer.byteLength(
+											JSON.stringify(request.messages),
+											"utf8",
+										) / 3,
+									) + 2_000,
+								);
+							const input = { ...agentInput, signal };
+							const ask = (runtime: ModelAgentRuntime) =>
+								askNextSuggestion(request, runtime, {
+									signal,
+									longContextAbove: longContextThreshold(input.modelId),
+								});
+							const access = ports.modelAccess
+								? { modelAccess: ports.modelAccess }
+								: {};
+							return subscription
+								? withCodexRuntime({ ...input, ...access }, ask)
+								: withApiModel(
+										{
+											...input,
+											...access,
+											connectionId: route.connectionId as string,
+										},
+										ask,
+									);
+						},
+			});
 		// Decided once the answer is final: tools no longer run.
 		const changedWorkspace = !answerOnly();
 		// What the agent committed to ~/memory this turn, shown after its answer
@@ -4007,6 +4102,7 @@ async function runApiTurnAttempt(
 		const saved = await timed("turn:finalize", () =>
 			finalizeApiTurn(turn, "completed", items),
 		);
+		settleSuggestion?.({ items, completed: saved === "completed" });
 		// Bounded: a slow provider never holds the turn's settled state back.
 		await Promise.race([
 			releaseBoxTools(),
@@ -4056,10 +4152,9 @@ async function runApiTurnAttempt(
 			});
 			if (eventId) await enqueueAgentTaskEvent(eventId).catch(() => {});
 		}
-		const nextTurnStarted = await startQueuedUserTurn(
-			queueMachines,
-			turn.user_id,
-			turn.session_id,
+		const nextTurnStarted = await withSuggestionWish(
+			apiTurnSettings(turn.settings).suggest === true,
+			() => startQueuedUserTurn(queueMachines, turn.user_id, turn.session_id),
 		).catch(() => false);
 		await deliverHeldReports(owner.id, owner.parentSessionId, ports);
 		// An EC2 chat's work tree is pushed to its work-in-progress ref, so a
@@ -4727,10 +4822,9 @@ async function runApiTurnAttempt(
 		}
 		// Messages sent during the turn outlive its stop or failure: the first starts the next turn.
 		if (saved) {
-			await startQueuedUserTurn(
-				queueMachines,
-				turn.user_id,
-				turn.session_id,
+			await withSuggestionWish(
+				apiTurnSettings(turn.settings).suggest === true,
+				() => startQueuedUserTurn(queueMachines, turn.user_id, turn.session_id),
 			).catch(() => {});
 			await deliverHeldReports(
 				turn.session_id,
@@ -4747,6 +4841,8 @@ async function runApiTurnAttempt(
 		// Tools wait for the clone; a step that called none may end while it
 		// runs, so it is awaited before its token is released.
 		forgetLiveTurn();
+		// A turn that ended any other way suggests nothing.
+		settleSuggestion?.(null);
 		thinkingPause?.dispose();
 		clearTimeout(softTimer);
 		// A turn that ended at its answer lets its preparation finish, bounded

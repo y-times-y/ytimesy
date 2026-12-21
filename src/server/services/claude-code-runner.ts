@@ -145,6 +145,8 @@ export type ClaudeCodeFeed = {
 };
 
 export type ClaudeCodeStepInput = {
+	/** Ask the SDK for its next message suggestion. */
+	readonly promptSuggestions?: boolean;
 	/** The run's pushed output; without it (or its runner's hello) the step polls. */
 	readonly feed?: ClaudeCodeFeed;
 	/**
@@ -261,7 +263,29 @@ export type ClaudeCodeStepInput = {
 export type ClaudeCodeStepResult = {
 	readonly messages: ModelMessage[];
 	readonly outcome: "continue" | "completed";
+	/**
+	 * Set when the run was asked for a next message suggestion: the SDK writes
+	 * it after the result, so it is read beside the turn, never waited for.
+	 */
+	readonly suggestion?: () => Promise<string | null>;
 };
+
+/** Looks for the run's suggestion line for 10 s, or until the run exits. */
+export function claudeSuggestionScript(runDirectory: string) {
+	const out = quote(`${runDirectory}/out`);
+	const status = quote(`${runDirectory}/status`);
+	return `for i in $(seq 40); do done=; [ -f ${status} ] && done=1; grep -m1 '"type":"prompt_suggestion"' ${out} && exit 0; [ -n "$done" ] && exit 0; sleep 0.25; done`;
+}
+
+function suggestionOfRun(shell: ClaudeCodeShell, runDirectory: string) {
+	return async () => {
+		const read = await shell(claudeSuggestionScript(runDirectory), 15_000);
+		const line = parseJson(read.stdout.trim()) as {
+			suggestion?: unknown;
+		} | null;
+		return typeof line?.suggestion === "string" ? line.suggestion : null;
+	};
+}
 
 const RUNS = ".ytimesy/claude-runs";
 /** The files a run reads; a read-only helper gets its own copies. */
@@ -632,13 +656,16 @@ async function claudeCodeStep(
 						error instanceof Error ? error.message.slice(0, 200) : "unknown",
 				}),
 			);
-		return completeRun(
+		const completed = await completeRun(
 			input,
 			result,
 			home,
 			reader.apiError,
 			reader.contextTokens,
 		);
+		return input.promptSuggestions
+			? { ...completed, suggestion: suggestionOfRun(shell, runDirectory) }
+			: completed;
 	};
 	/** The run exited without a result: why, as the turn's failure. */
 	const exitedFailure = async (status: string, commit: number) => {
@@ -980,7 +1007,8 @@ class ClaudeLineReader {
 			} else if (effect.kind === "result") result = effect.result;
 			else if (effect.kind === "context")
 				this.contextTokens = effect.totalTokens;
-			else {
+			// The SDK script's suggestion is read apart (suggestionOfRun): it follows the result.
+			else if (effect.kind === "event") {
 				if (
 					effect.event.type === "text-delta" ||
 					effect.event.type === "reasoning-delta"
@@ -1300,6 +1328,7 @@ async function launchRun(
 			contents: JSON.stringify({
 				model: input.modelId,
 				effort: input.effort ?? null,
+				...(input.promptSuggestions ? { promptSuggestions: true } : {}),
 				disallowedTools: input.ySquared
 					? CLAUDE_RUNNER_Y_SQUARED_DISALLOWED_TOOLS
 					: CLAUDE_RUNNER_DISALLOWED_TOOLS,

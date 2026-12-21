@@ -1,4 +1,5 @@
 import { startsTurn } from "./child-task-activity";
+import type { LocalNextSuggestion } from "./next-suggestion";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 
 /**
@@ -19,6 +20,8 @@ export type LocalTurnProgress = {
 		/** The waiting message it is about: the page takes it off the chat. */
 		readonly messageId?: string;
 	};
+	/** Sent after the turn settled, with no items: its next message suggestion. */
+	readonly suggestion?: LocalNextSuggestion;
 	/**
 	 * The local store's revision of the chat once these items were committed
 	 * there (the commit comes before the event). Absent when no store holds it.
@@ -38,6 +41,17 @@ function refusalOf(value: unknown): LocalTurnProgress["refused"] | null {
 	};
 }
 
+function suggestionOf(value: unknown): LocalNextSuggestion | null {
+	if (!value || typeof value !== "object") return null;
+	const { chatId, messageId, text } = value as Record<string, unknown>;
+	return typeof chatId === "string" &&
+		typeof messageId === "string" &&
+		typeof text === "string" &&
+		text
+		? { chatId, messageId, text }
+		: null;
+}
+
 /** What came over the bridge, or null when it is not a local turn's items. */
 export function parseLocalTurnProgress(
 	value: unknown,
@@ -48,7 +62,8 @@ export function parseLocalTurnProgress(
 		return null;
 	const refused = refusalOf(event.refused);
 	if (!Array.isArray(event.items)) return null;
-	if (event.items.length === 0 && !refused) return null;
+	const suggestion = suggestionOf(event.suggestion);
+	if (event.items.length === 0 && !refused && !suggestion) return null;
 	for (const item of event.items)
 		if (
 			!item ||
@@ -67,6 +82,7 @@ export function parseLocalTurnProgress(
 			? { rev: event.rev }
 			: {}),
 		...(refused ? { refused } : {}),
+		...(suggestion ? { suggestion } : {}),
 		...(event.settled === "completed" ||
 		event.settled === "failed" ||
 		event.settled === "cancelled"

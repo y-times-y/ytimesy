@@ -21,6 +21,15 @@ describe("a send with files", () => {
 		...extra,
 	});
 
+	it("carries the page's wish for a suggestion, and only a true one", () => {
+		expect(parseChatsRequest(send({ suggest: true }))).toMatchObject({
+			suggest: true,
+		});
+		expect(parseChatsRequest(send({ suggest: "yes" }))).not.toHaveProperty(
+			"suggest",
+		);
+	});
+
 	it("is taken with its files, checked against the limits the server holds", () => {
 		const base64 = Buffer.from("hello").toString("base64");
 		expect(
