@@ -46,6 +46,21 @@ describe("a shader background without WebGL", () => {
 		expect(el.dataset.shaderFallback).toBe("true");
 	});
 
+	it("falls back when the GPU is a software renderer, which would draw it on the CPU and starve the page", () => {
+		for (const renderer of [
+			"ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)",
+			"llvmpipe (LLVM 15.0.7, 256 bits)",
+		]) {
+			const gl = {
+				getExtension: () => ({ UNMASKED_RENDERER_WEBGL: 37446 }),
+				getParameter: (name: number) => (name === 37446 ? renderer : ""),
+			};
+			const el = element();
+			expect(load(() => gl).mount(el, "meshGradient").fallback).toBe(true);
+			expect(el.dataset.shaderFallback).toBe("true");
+		}
+	});
+
 	it("still names an unknown shader", () => {
 		expect(() => load(() => null).mount(element(), "nope")).toThrow(
 			/Unknown shader/,

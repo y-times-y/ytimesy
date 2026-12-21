@@ -149,9 +149,25 @@ const SHADERS: Record<
 	},
 };
 
+/**
+ * WebGL that draws on the CPU (SwiftShader, llvmpipe: a machine without a GPU,
+ * a CI runner) runs an animated full-screen shader for a few frames a second at
+ * the cost of the whole page, so it counts as no WebGL: a still gradient does.
+ */
+const SOFTWARE_RENDERER =
+	/swiftshader|llvmpipe|softpipe|software|basic render/i;
+
 function hasWebGL2() {
 	try {
-		return Boolean(document.createElement("canvas").getContext("webgl2"));
+		const gl = document
+			.createElement("canvas")
+			.getContext("webgl2") as WebGL2RenderingContext | null;
+		if (!gl) return false;
+		const info = gl.getExtension?.("WEBGL_debug_renderer_info");
+		const renderer = info
+			? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL))
+			: "";
+		return !SOFTWARE_RENDERER.test(renderer);
 	} catch {
 		return false;
 	}
