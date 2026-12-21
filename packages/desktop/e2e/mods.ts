@@ -602,8 +602,8 @@ export const CALM_RECORDER = `(() => {
 			messagesBox: box('[data-slot=messages]'),
 			composerBox: box('[data-slot=composer]'),
 			panelBox: box('#workspace-inspector'),
-			frames: document.querySelectorAll('iframe[data-mod-slot]').length,
-			loaded: document.querySelectorAll('iframe[data-mod-slot][data-mod-loaded=true]').length,
+			frames: document.querySelectorAll('iframe[data-mod-slot]:not([data-mod-pending])').length,
+			loaded: document.querySelectorAll('iframe[data-mod-slot][data-mod-loaded=true]:not([data-mod-pending])').length,
 		};
 	};
 	setInterval(() => {
