@@ -6,13 +6,14 @@ import {
 	SELF_CHECK_GLOBAL,
 	type SelfCheckResult,
 } from "#/domain/mods-self-check";
+import { probeMode } from "#/features/app/probe-mode";
 import { customizationsCss } from "./customizations-host";
 import { customizationsStore } from "./customizations-store";
 import { inspectPage } from "./inspect-page";
 import {
 	checkChange,
-	inspectNarrow,
 	inspectPage as inspectChecks,
+	inspectNarrow,
 } from "./self-check";
 import { paintUserStyles } from "./user-styles";
 
@@ -24,12 +25,17 @@ import { paintUserStyles } from "./user-styles";
  */
 
 const MAX_ERRORS = 20;
+/** What the hidden probe window's preload answers to a call it will not make. */
+const PROBE_REFUSAL = "The preview window does not do this";
 let errors: string[] = [];
 let shownStamp = 0;
+/** The page has shown the folder at least once (the hidden probe waits for this). */
+let shownAny = false;
 let restoreScreen: (() => Promise<void>) | null = null;
 
 /** The desktop snapshot the page shows now carries this stamp. */
 export function noteShownStamp(stamp: number | undefined) {
+	shownAny = true;
 	if (typeof stamp === "number" && stamp > shownStamp) shownStamp = stamp;
 }
 
@@ -94,6 +100,8 @@ async function show(screen: LookScreen): Promise<() => Promise<void>> {
 }
 
 export type SelfCheckApi = {
+	/** The page shows the mods folder (a hidden probe window is ready to be looked at). */
+	ready(): boolean;
 	begin(): void;
 	check(
 		input: { readonly before: ModsSnapshot; readonly stamp: number },
@@ -110,6 +118,12 @@ export function installSelfCheck(): () => void {
 	const onError = (event: ErrorEvent) => {
 		// A mod frame's errors are the mod's (it goes back by itself), not the page's.
 		if (event.filename?.startsWith("about:srcdoc")) return;
+		// The hidden probe window loads the page fresh: the server markup's hydration notice (known on main) is the load's, not the change's.
+		if (
+			probeMode() &&
+			/Minified React error #418|Hydration failed/.test(String(event.message))
+		)
+			return;
 		// Chromium's notice when a resize settles over two frames: not a fault (the narrow check resizes).
 		if (/ResizeObserver loop/.test(String(event.message))) return;
 		errors = [...errors, String(event.message || event.error)].slice(
@@ -118,6 +132,9 @@ export function installSelfCheck(): () => void {
 	};
 	const onRejection = (event: PromiseRejectionEvent) => {
 		const reason = event.reason;
+		// The hidden probe window refuses what it must not do (probe-window.ts): not a fault of the change.
+		if (reason instanceof Error && reason.message.startsWith(PROBE_REFUSAL))
+			return;
 		errors = [
 			...errors,
 			`Unhandled rejection: ${reason instanceof Error ? reason.message : String(reason)}`,
@@ -126,6 +143,7 @@ export function installSelfCheck(): () => void {
 	window.addEventListener("error", onError);
 	window.addEventListener("unhandledrejection", onRejection);
 	const api: SelfCheckApi = {
+		ready: () => shownAny,
 		begin() {
 			errors = [];
 		},

@@ -618,13 +618,32 @@ export const CALM_RECORDER = `(() => {
 	new MutationObserver((records) => {
 		for (const r of records) {
 			if (r.type === 'childList') {
-				for (const n of r.addedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'added' });
-				for (const n of r.removedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'removed' });
+				for (const n of r.addedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) { const f = n.matches('iframe') ? n : n.querySelector('iframe'); const b = f.getBoundingClientRect(); calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'added', slot: f.getAttribute('data-mod-slot'), mod: f.getAttribute('data-mod-frame'), visible: b.width > 0 && b.height > 0 }); }
+				for (const n of r.removedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) { const f = n.matches('iframe') ? n : n.querySelector('iframe'); calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'removed', slot: f.getAttribute('data-mod-slot'), mod: f.getAttribute('data-mod-frame'), visible: false }); }
 			} else if (r.target.matches?.('iframe') && (r.attributeName === 'srcdoc' || r.attributeName === 'src' || (r.attributeName === 'data-mod-loaded' && r.target.getAttribute('data-mod-loaded') !== 'true')))
 				calm.frames.push({ t: Math.round(performance.now() - calm.start), what: r.attributeName === 'data-mod-loaded' ? 'unloaded' : r.attributeName + ' changed' });
 		}
 	}).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['srcdoc', 'src', 'data-mod-loaded'] });
 })()`;
+
+/** The recorder's clock (ms since it started) at a wall-clock time (Date.now()). */
+export function calmClock(app: Desktop, wallMs: number) {
+	return app.c
+		.eval<number>("performance.timeOrigin + window.__calm.start", false)
+		.then((start) => Math.round(wallMs - start));
+}
+
+/** The app's page targets: the person's window (no probe flag) and any hidden probe windows. */
+export async function pageWindows(app: Desktop) {
+	const { targetInfos } = await app.c.send<{
+		targetInfos: { type: string; url: string }[];
+	}>("Target.getTargets");
+	const pages = targetInfos.filter((target) => target.type === "page");
+	return {
+		visible: pages.filter((target) => !/[?&]probe=1/.test(target.url)).length,
+		probes: pages.filter((target) => /[?&]probe=1/.test(target.url)).length,
+	};
+}
 
 export type CalmSummary = {
 	shiftSum: number;
@@ -637,16 +656,40 @@ export type CalmSummary = {
 	scrollJumps: number;
 	samples: Record<string, unknown>[];
 	shifts: { t: number; value: number }[];
-	frames: { t: number; what: string }[];
+	frames: {
+		t: number;
+		what: string;
+		slot?: string | null;
+		mod?: string | null;
+		visible?: boolean;
+	}[];
 };
 
 /** What the recorder saw, summed up (a value is counted each time it changes between samples). */
-export async function calmReport(app: Desktop): Promise<CalmSummary> {
-	const raw = await app.c.eval<{
+export async function calmReport(
+	app: Desktop,
+	/** Only what happened after this many ms on the recorder's clock (the sample before it is the baseline). */
+	since = 0,
+): Promise<CalmSummary> {
+	const all = await app.c.eval<{
 		samples: Record<string, unknown>[];
 		shifts: { t: number; value: number }[];
-		frames: { t: number; what: string }[];
+		frames: {
+			t: number;
+			what: string;
+			slot?: string | null;
+			mod?: string | null;
+			visible?: boolean;
+		}[];
 	}>("window.__calm", false);
+	const first = all.samples.findIndex((s) => (s.t as number) > since);
+	const raw = {
+		samples: all.samples.slice(
+			Math.max(0, (first < 0 ? all.samples.length : first) - 1),
+		),
+		shifts: all.shifts.filter((s) => s.t >= since),
+		frames: all.frames.filter((f) => f.t >= since),
+	};
 	const changes = (field: string) => {
 		let count = 0;
 		for (let i = 1; i < raw.samples.length; i++)

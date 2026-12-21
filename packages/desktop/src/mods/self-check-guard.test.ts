@@ -114,6 +114,9 @@ function setup(results: SelfCheckResult[]) {
 		preview: async (before) => {
 			calls.push(before ? "preview:before" : "preview:now");
 		},
+		release: () => {
+			calls.push("release");
+		},
 	};
 	const guard = createCustomizeGuard({
 		page: () => page,
@@ -145,7 +148,20 @@ describe("the Customize guard", () => {
 		expect(calls).toEqual(["begin", "check:/mods"]);
 	});
 
-	it("squeezes the window to the narrow width once, as the turn ends, never after each file written or at a look", async () => {
+	it("lets the hidden window go when the turn ends, whether or not anything changed", async () => {
+		const changed = setup([PASS]);
+		await changed.guard.start("t1");
+		await changed.guard.afterTool("t1", "write");
+		await changed.guard.beforeFinish("t1");
+		expect(changed.calls.at(-1)).toBe("release");
+		const unchanged = setup([]);
+		unchanged.setDirty(false);
+		await unchanged.guard.start("t1");
+		await unchanged.guard.beforeFinish("t1");
+		expect(unchanged.calls.at(-1)).toBe("release");
+	});
+
+	it("checks the narrow width once, as the turn ends, never after each file written or at a look", async () => {
 		const { guard, calls } = setup([]);
 		await guard.start("t1");
 		await guard.afterTool("t1", "write");

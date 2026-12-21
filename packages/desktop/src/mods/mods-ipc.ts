@@ -149,7 +149,7 @@ export async function modFetch(
  */
 export async function startMods(input: {
 	readonly ipc: Ipc;
-	readonly fromApp: (event: IpcMainInvokeEvent) => void;
+	readonly fromApp: (event: IpcMainInvokeEvent, channel?: string) => void;
 	readonly userData: string;
 	readonly argv: readonly string[];
 	/** Sends to the app's own page(s) only. */
@@ -301,7 +301,7 @@ export async function startMods(input: {
 		run: (value: Record<string, unknown>) => unknown,
 	) =>
 		ipc.handle(channel, (event, value) => {
-			fromApp(event);
+			fromApp(event, channel);
 			return run(object(value));
 		});
 	handle(CHANNELS.modsRead, () => snapshot());
@@ -470,7 +470,8 @@ export async function startMods(input: {
 				return noted(await guard.afterTool(call.turnId, call.tool ?? ""));
 			if (call.op === "beforeFinish")
 				return noted(await guard.beforeFinish(call.turnId));
-			if (call.op === "inspect") return guard.inspect(inspectRequest(call.inspect));
+			if (call.op === "inspect")
+				return guard.inspect(inspectRequest(call.inspect));
 			return guard.look(
 				(call.screens ?? []).filter((screen): screen is LookScreen =>
 					(LOOK_SCREENS as readonly string[]).includes(screen),

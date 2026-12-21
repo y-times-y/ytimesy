@@ -39,3 +39,31 @@ it("the boot script turns saved and asked-for switches into html attributes", ()
 	expect([...attributes.keys()].sort()).toEqual(["data-lite", "data-nolive"]);
 	expect(store.get("ytimesy-diagnostic-lite")).toBe("1");
 });
+
+it("the boot script marks a probe page (?probe=1) for this load only, saving nothing", () => {
+	const attributes = new Map<string, string>();
+	const saved: string[] = [];
+	const run = new Function(
+		"location",
+		"localStorage",
+		"document",
+		"URLSearchParams",
+		DIAGNOSTIC_BOOT_SCRIPT,
+	);
+	run(
+		{ search: "?probe=1" },
+		{
+			getItem: () => null,
+			setItem: (key: string) => saved.push(key),
+			removeItem: () => undefined,
+		},
+		{
+			documentElement: {
+				setAttribute: (k: string, v: string) => attributes.set(k, v),
+			},
+		},
+		URLSearchParams,
+	);
+	expect([...attributes.keys()]).toEqual(["data-probe"]);
+	expect(saved).toEqual([]);
+});

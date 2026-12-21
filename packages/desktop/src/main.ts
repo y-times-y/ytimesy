@@ -41,6 +41,7 @@ import { isDesktopSignInProvider } from "../../../src/domain/desktop-sign-in.ts"
 import type { AppUpdateView } from "../../../src/domain/desktop-update.ts";
 import { reconnectDelayMs } from "../../../src/domain/hub-link.ts";
 import type { ReplyRenderer } from "../../../src/domain/mod-reply-blocks.ts";
+import { SELF_CHECK_GLOBAL } from "../../../src/domain/mods-self-check.ts";
 import {
 	createReportLimiter,
 	parseRendererReport,
@@ -102,6 +103,14 @@ import { setLaunchAtLogin, startedHidden } from "./login-item.ts";
 import { APP_CUSTOMIZE_OFFER } from "./mods/app-customize.ts";
 import { lazyMods } from "./mods/mods-gate.ts";
 import { type ModsService, startMods } from "./mods/mods-ipc.ts";
+import { PROBE_INVOKE } from "./mods/probe-ipc.ts";
+import {
+	createProbeHost,
+	isProbeContents,
+	isProbeWindow,
+	openProbeWindow,
+	PROBE_READY_MS,
+} from "./mods/probe-window.ts";
 import {
 	isSafeModeShortcut,
 	SAFE_MODE_ACCELERATOR,
@@ -233,7 +242,7 @@ else app.setAsDefaultProtocolClient(PROTOCOL);
 function openDeepLink(link: string) {
 	const target = deepLinkTarget(link, APP_ORIGIN);
 	if (!target) return;
-	const window = BrowserWindow.getAllWindows()[0];
+	const window = userWindows()[0];
 	if (window) {
 		void window.loadURL(target);
 		focus(window);
@@ -697,8 +706,7 @@ function hidesOnClose() {
 		tray !== null &&
 		preferences.keepRunningInTray &&
 		Boolean(local?.state().paired) &&
-		BrowserWindow.getAllWindows().filter((window) => window.isVisible())
-			.length <= 1
+		userWindows().filter((window) => window.isVisible()).length <= 1
 	);
 }
 
@@ -743,6 +751,13 @@ function hiddenRun() {
 	return devHideWindow({ packaged: app.isPackaged, env: process.env });
 }
 
+/** The person's windows: the hidden probe window (mods/probe-window.ts) is never one of them. */
+function userWindows() {
+	return BrowserWindow.getAllWindows().filter(
+		(window) => !isProbeWindow(window),
+	);
+}
+
 function createWindow(target = APP_ORIGIN, show = true) {
 	if (hiddenRun()) show = false;
 	const saved = readWindowState(app.getPath("userData"));
@@ -751,7 +766,7 @@ function createWindow(target = APP_ORIGIN, show = true) {
 		screen.getAllDisplays().map((display) => display.workArea),
 	);
 	// A second window opens beside the first, not on top of it.
-	const others = BrowserWindow.getAllWindows().length;
+	const others = userWindows().length;
 	const area = (
 		placed && saved.x !== undefined && saved.y !== undefined
 			? screen.getDisplayNearestPoint({ x: saved.x, y: saved.y })
@@ -984,10 +999,16 @@ function allowPermission(permission: string, origin: string | undefined) {
 // ---- the local bridge ------------------------------------------------------
 
 /** Only the app's own pages may use the bridge (the preload checks too). */
-function fromApp(event: {
-	readonly sender: WebContents;
-	readonly senderFrame?: { readonly url: string } | null;
-}) {
+function fromApp(
+	event: {
+		readonly sender: WebContents;
+		readonly senderFrame?: { readonly url: string } | null;
+	},
+	channel?: string,
+) {
+	// The hidden probe window only reads the mods folder (mods/probe-ipc.ts).
+	if (isProbeContents(event.sender) && !(channel && PROBE_INVOKE.has(channel)))
+		throw new Error("Not available on this page.");
 	// A page of the built-in browser never counts, whatever address it shows.
 	if (browser?.isBrowserContents(event.sender))
 		throw new Error("Not available on this page.");
@@ -1227,8 +1248,53 @@ function registerBridge() {
 // ---- the menu --------------------------------------------------------------
 
 function current() {
-	return BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+	return BrowserWindow.getFocusedWindow() ?? userWindows()[0];
 }
+
+/** One hidden probe window per Customize turn, for the self-check's checks and pictures. */
+const probes = (() => {
+	let push: () => number = () => 0;
+	const host = createProbeHost({
+		open: async () => {
+			const visible = appPageWindow();
+			if (!visible) return null;
+			const [width = 1200, height = 800] = visible.getContentSize();
+			return openProbeWindow({
+				appOrigin: APP_ORIGIN,
+				appVersion: APP_VERSION,
+				preload: path.join(__dirname, "preload.cjs"),
+				address: visible.webContents.getURL(),
+				size: { width, height },
+				signedIn: visible.webContents.session,
+			});
+		},
+		pageOn: (window) => electronSelfCheckPage(window, () => push()),
+		ready: async (window) => {
+			const end = Date.now() + PROBE_READY_MS;
+			while (Date.now() < end) {
+				const ready = await window.webContents
+					.executeJavaScript(
+						`Boolean(window[${JSON.stringify(SELF_CHECK_GLOBAL)}]?.ready?.())`,
+						true,
+					)
+					.catch(() => false);
+				if (ready) return;
+				await new Promise((done) => setTimeout(done, 50));
+			}
+			throw new Error(
+				"The preview window's page did not show the mods folder.",
+			);
+		},
+	});
+	return {
+		/** The probe-backed page; `next` is how the folder's state is sent now. */
+		pageFor: (next: () => number) => {
+			push = next;
+			return host.page;
+		},
+		close: host.close,
+	};
+})();
 
 /** The window showing the app's own page (the focused one first), for the Customize self-check. */
 function appPageWindow() {
@@ -1240,7 +1306,7 @@ function appPageWindow() {
 		);
 	const focused = BrowserWindow.getFocusedWindow();
 	if (showsApp(focused)) return focused;
-	return BrowserWindow.getAllWindows().find(showsApp) ?? null;
+	return userWindows().find(showsApp) ?? null;
 }
 
 function openInApp(pathAndQuery: string) {
@@ -1474,7 +1540,7 @@ app.on("activate", () => showWindow());
 
 /** The window again (from the tray, the Dock, a second start), or a new one. */
 function showWindow() {
-	const window = BrowserWindow.getAllWindows()[0];
+	const window = userWindows()[0];
 	if (window) focus(window);
 	else createWindow();
 }
@@ -1487,6 +1553,7 @@ function quit() {
 // Every way of quitting (the menu, the tray, an update's restart, the OS)
 // asks first while a local chat runs on this computer.
 app.on("before-quit", (event) => {
+	probes.close();
 	if (quitting) return;
 	const question = quitQuestion(local?.state() ?? null);
 	if (question) {
@@ -1562,7 +1629,7 @@ async function readBuildSigned(): Promise<boolean | null> {
 function guardUpdateHealth() {
 	const health = recordStart(USER_DATA, APP_VERSION);
 	setTimeout(() => {
-		const working = BrowserWindow.getAllWindows().some(
+		const working = userWindows().some(
 			(window) => !window.webContents.isCrashed(),
 		);
 		if (working) recordHealthy(USER_DATA, APP_VERSION);
@@ -1680,8 +1747,7 @@ void app.whenReady().then(async () => {
 	if (hiddenRun()) app.dock?.hide();
 	// A monitor unplugged or rescaled: every window stays reachable.
 	const recheck = () => {
-		for (const window of BrowserWindow.getAllWindows())
-			keepWindowOnScreen(window);
+		for (const window of userWindows()) keepWindowOnScreen(window);
 	};
 	screen.on("display-removed", recheck);
 	screen.on("display-metrics-changed", recheck);
@@ -1692,8 +1758,7 @@ void app.whenReady().then(async () => {
 	if (hasSavedChoice(USER_DATA)) await startCrashReporter();
 	// The usage choice can change in Settings without a page load: look again.
 	setInterval(() => {
-		for (const window of BrowserWindow.getAllWindows())
-			void readChoiceFrom(window.webContents);
+		for (const window of userWindows()) void readChoiceFrom(window.webContents);
 	}, 30_000).unref();
 	// git and gh as the user's terminal finds them (the hand-off pushes with them).
 	fixShellPath();
@@ -1730,6 +1795,7 @@ void app.whenReady().then(async () => {
 				fromApp,
 				userData: USER_DATA,
 				argv: process.argv,
+				// The hidden probe window gets the folder's changes too: it renders the pending change.
 				sendToApp: (channel, value) => {
 					for (const window of BrowserWindow.getAllWindows()) {
 						const contents = window.webContents;
@@ -1742,10 +1808,9 @@ void app.whenReady().then(async () => {
 				},
 				allowModsFolder: () => local?.allowModsFolder() ?? null,
 				// The Customize chat's self-check runs in the app's own page.
-				selfCheckPage: (push) => {
-					const window = appPageWindow();
-					return window ? electronSelfCheckPage(window, push) : null;
-				},
+				// The Customize chat's checks and pictures are made in a hidden probe window, never in the person's own (mods/probe-window.ts).
+				selfCheckPage: (push) =>
+					appPageWindow() ? probes.pageFor(push) : null,
 				onChanged: () => refreshChrome(),
 				// Each allowed full-access plugin runs in a utility process of its own:
 				// never in the page or in this process.
@@ -1791,7 +1856,7 @@ void app.whenReady().then(async () => {
 				sourceDir: path.join(__dirname, ".."),
 			}),
 		push: (event) => {
-			for (const window of BrowserWindow.getAllWindows())
+			for (const window of userWindows())
 				if (!window.isDestroyed())
 					window.webContents.send(CHANNELS.browserEvent, event);
 		},
@@ -1837,7 +1902,7 @@ void app.whenReady().then(async () => {
 				},
 			}),
 		push: (event) => {
-			for (const window of BrowserWindow.getAllWindows())
+			for (const window of userWindows())
 				if (!window.isDestroyed())
 					window.webContents.send(CHANNELS.computerEvent, event);
 		},
@@ -2008,7 +2073,7 @@ void app.whenReady().then(async () => {
 							: dialog.showMessageBox(options));
 					}
 				}
-				for (const window of BrowserWindow.getAllWindows())
+				for (const window of userWindows())
 					if (!window.isDestroyed())
 						window.webContents.send(CHANNELS.updateEvent, updateView());
 			},

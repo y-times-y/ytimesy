@@ -34,6 +34,8 @@ export type SelfCheckPage = {
 	show(screen: LookScreen): Promise<() => Promise<void>>;
 	/** Shows the page as `before` had it (null: as it is now again), without touching files. */
 	preview(before: ModsSnapshot | null): Promise<void>;
+	/** The turn is over: the hidden window the checks and pictures were made in is closed (the next use opens it again). */
+	release?(): void;
 };
 
 export type LookImage = { readonly label: string; readonly base64: string };
@@ -150,6 +152,35 @@ export function createCustomizeGuard(input: {
 		return page.check(await input.lastGood(), { narrow });
 	};
 
+	const finish = async (turnId: string): Promise<string | null> => {
+		const turn = turnOf(turnId);
+		if (turn.settled) return null;
+		if (!(await input.dirty().catch(() => false))) return null;
+		// A turn continued after the app's own notice is a new turn: the narrow width is remembered by what was checked.
+		const fingerprint = await input.status().catch(() => "");
+		const narrow = fingerprint !== narrowChecked;
+		// Tried once per change, whatever came of it: a squeeze is never repeated for the same change.
+		if (narrow) narrowChecked = fingerprint;
+		const result = await check(narrow).catch(() => null);
+		if (!result) return null;
+		const page = input.page();
+		turn.settled = true;
+		conclude(turn);
+		const broken = result.problems.filter((problem) =>
+			HARD_BREAKAGE.includes(problem.kind),
+		);
+		const after = (await page?.capture().catch(() => null)) ?? null;
+		if (broken.length) await input.revert();
+		input.review({
+			turnId,
+			outcome: broken.length ? "reverted" : "kept",
+			before: turn.before || null,
+			after,
+			problems: broken.map((problem) => problem.detail),
+		});
+		return null;
+	};
+
 	return {
 		/** Counts of turns and looks so far, for the app's diagnostics. */
 		stats: (): CustomizeStats => ({ ...stats }),
@@ -185,32 +216,11 @@ export function createCustomizeGuard(input: {
 		 * first and the person is told why.
 		 */
 		async beforeFinish(turnId: string): Promise<string | null> {
-			const turn = turnOf(turnId);
-			if (turn.settled) return null;
-			if (!(await input.dirty().catch(() => false))) return null;
-			// A turn continued after the app's own notice is a new turn: the narrow width is remembered by what was checked.
-			const fingerprint = await input.status().catch(() => "");
-			const narrow = fingerprint !== narrowChecked;
-			// Tried once per change, whatever came of it: a squeeze is never repeated for the same change.
-			if (narrow) narrowChecked = fingerprint;
-			const result = await check(narrow).catch(() => null);
-			if (!result) return null;
-			const page = input.page();
-			turn.settled = true;
-			conclude(turn);
-			const broken = result.problems.filter((problem) =>
-				HARD_BREAKAGE.includes(problem.kind),
-			);
-			const after = (await page?.capture().catch(() => null)) ?? null;
-			if (broken.length) await input.revert();
-			input.review({
-				turnId,
-				outcome: broken.length ? "reverted" : "kept",
-				before: turn.before || null,
-				after,
-				problems: broken.map((problem) => problem.detail),
-			});
-			return null;
+			try {
+				return await finish(turnId);
+			} finally {
+				input.page()?.release?.();
+			}
 		},
 
 		/** The `look` tool: pictures of standard screens, with and without the pending change. */

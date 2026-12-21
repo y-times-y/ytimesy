@@ -192,4 +192,6 @@ export const PRELOAD_ARGUMENT = {
 	appVersion: "ytimesy-app-version",
 	/** A driven run's stand-in computer helper (dev-hooks.ts devComputerFake): the page gets the computer bridge on any system. */
 	devComputer: "ytimesy-dev-computer",
+	/** The hidden probe window for the Customize self-check (mods/probe-window.ts): a bridge that only reads. */
+	probe: "ytimesy-probe",
 } as const;

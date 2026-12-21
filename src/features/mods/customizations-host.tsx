@@ -12,6 +12,7 @@ import {
 } from "#/domain/mod-registry";
 import type { ModsSnapshot } from "#/domain/mods-bridge";
 import { sanitizeThemeCss } from "#/domain/theme-css";
+import { probeMode } from "#/features/app/probe-mode";
 import { authClient } from "../auth/client";
 import { loadLightSchemeCss, showAppScheme } from "./app-scheme";
 import { customizationOnPage } from "./customization-on";
@@ -167,7 +168,7 @@ export function CustomizationsHost() {
 	// The desktop app's mods come from its folder; which mod draws each part
 	// is the account's (picked on any device).
 	useEffect(() => {
-		if (!userId || !desktopBridge()?.mods) return;
+		if (!userId || !desktopBridge()?.mods || probeMode()) return;
 		let live = true;
 		void readAccount().then(
 			(account) => {
@@ -182,7 +183,8 @@ export function CustomizationsHost() {
 
 	// The desktop app's folder follows the person: uploaded whenever it changed.
 	useEffect(() => {
-		if (!userId || !desktopBridge()?.mods) return;
+		// The hidden probe window shows a pending change: it never uploads it.
+		if (!userId || !desktopBridge()?.mods || probeMode()) return;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const upload = () => {
 			const current = customizationsStore.get();
