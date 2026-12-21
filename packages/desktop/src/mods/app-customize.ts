@@ -38,6 +38,16 @@ export function createAppCustomize(input: {
 	readonly safeMode: () => boolean;
 	/** A change was written: the page reloads its customizations. */
 	readonly onChanged: () => void;
+	/**
+	 * Full-access plugins: a chat may write a plugin that is not allowed yet.
+	 * Changing one the person allowed takes the allowance back first, so the
+	 * changed code never runs with full access until they allow it again.
+	 * Absent (no plugins here): a plugin folder is refused.
+	 */
+	readonly plugins?: {
+		trusted(folder: string): boolean;
+		revoke(folder: string): void;
+	};
 }) {
 	const { repo } = input;
 	const root = repo.root;
@@ -73,10 +83,14 @@ export function createAppCustomize(input: {
 	const target = (raw: unknown) => {
 		const found = appCustomizeTarget(raw);
 		if ("error" in found) throw new Error(found.error);
-		if (found.kind !== "style" && isPlugin(found.folder))
-			throw new Error(
-				`${found.folder} is a full-access plugin: change it from Settings, Mods, not from a chat.`,
-			);
+		if (found.kind !== "style" && isPlugin(found.folder)) {
+			if (!input.plugins)
+				throw new Error(
+					`${found.folder} is a full-access plugin: plugins are not available here.`,
+				);
+			if (input.plugins.trusted(found.folder))
+				input.plugins.revoke(found.folder);
+		}
 		return found;
 	};
 

@@ -138,6 +138,7 @@ export function createPluginsService(input: {
 	return {
 		sync,
 		allowed: () => saved.allowed,
+		isTrusted: (folder: string) => saved.trusted.includes(folder),
 		setAllowed(on: boolean) {
 			saved = { ...saved, allowed: on };
 			save();
@@ -183,6 +184,8 @@ export function createPluginsService(input: {
 		},
 		call: (name: string, toolInput: unknown, cwd: string | null) =>
 			input.host.call(name, toolInput, cwd),
+		dataCall: (folder: string, name: string, args: unknown) =>
+			input.host.dataCall(folder, name, args),
 		hook: (event: PluginHookName, data: unknown) =>
 			input.host.hook(event, data),
 		stop: () => input.host.stopAll(),

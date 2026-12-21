@@ -4,6 +4,7 @@
  * computer (`<userData>/mods`, a git repo the app owns), its history, and
  * safe mode. The page applies them; the app only reads and writes the folder.
  */
+import type { ModDataAnswer, ModDataEvent } from "./mod-data";
 import type { ModSource } from "./mod-registry";
 import type { CustomizeReview } from "./mods-self-check";
 
@@ -125,6 +126,16 @@ export interface ModsBridge {
 	cancelInstall?(token: string): Promise<void>;
 	/** A mod's `net.fetch`, made by the app (no cookies, listed hosts only). */
 	fetch?(folder: string, request: ModFetchRequest): Promise<ModFetchResponse>;
+	/** The last value an allowed, running plugin published under a key (mod-data.ts). */
+	dataGet?(plugin: string, key: string): Promise<ModDataAnswer>;
+	/** A mod's call of a plugin's data handler; the plugin answers JSON or a typed refusal. */
+	dataCall?(
+		plugin: string,
+		name: string,
+		args: unknown,
+	): Promise<ModDataAnswer>;
+	/** A plugin published, or its data went away (it stopped, was switched off, safe mode). */
+	onData?(listener: (event: ModDataEvent) => void): () => void;
 	/** "Review big visual changes twice". */
 	setReviewBigChanges?(on: boolean): Promise<void>;
 	/** "Allow full-access plugins". */

@@ -42,6 +42,7 @@ function setup(manifest: Record<string, unknown> = {}) {
 			started.push(folder);
 			const state: PluginState = {
 				state: "running",
+				handlers: [],
 				tools: [{ name: "run_tests", description: "", inputSchema: {} }],
 			};
 			running.set(folder, state);
@@ -132,7 +133,7 @@ describe("which full-access plugins run", () => {
 			root: path.join(dir, "mods"),
 			stateFile: path.join(dir, "plugins-trust.json"),
 			host: {
-				start: async () => ({ state: "running", tools: [] }),
+				start: async () => ({ state: "running", handlers: [], tools: [] }),
 				stop: () => undefined,
 				stopAll: () => undefined,
 				state: () => ({ state: "stopped" }),

@@ -1,6 +1,7 @@
 import { CANVAS_SANDBOX } from "./canvas";
 import { type FrameTheme, frameThemeStyle } from "./frame-theme";
 import { modBuiltinFiles } from "./mod-builtins";
+import { MOD_DATA_MESSAGES } from "./mod-data";
 import { isModFilePath, MOD_API_VERSION } from "./mod-manifest";
 
 /**
@@ -67,6 +68,18 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 			}
 			return;
 		}
+		if (message.type === "event" && message.name === "data") {
+			const update = message.data || {};
+			for (const watcher of dataWatchers.slice()) {
+				if (watcher.plugin !== update.plugin || watcher.key !== update.key) continue;
+				try {
+					watcher.handler(update.data
+						? { ok: true, value: update.data.value, at: update.data.at }
+						: { ok: false, code: update.code, message: DATA_TEXT[update.code] || "No data." });
+				} catch (error) { crash(error); }
+			}
+			return;
+		}
 		if (message.type === "event") {
 			last[message.name] = message.data;
 			for (const handler of handlers[message.name] || []) {
@@ -80,7 +93,11 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		const waiting = pending.get(message.id);
 		if (!waiting) return;
 		pending.delete(message.id);
-		if (message.error) waiting.reject(new Error(message.error));
+		if (message.error) {
+			const failure = new Error(message.error);
+			if (message.code) failure.code = message.code;
+			waiting.reject(failure);
+		}
 		else waiting.resolve(message.result);
 	});
 	addEventListener("load", () => {
@@ -89,6 +106,15 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		size();
 		if (typeof ResizeObserver === "function") new ResizeObserver(size).observe(document.documentElement);
 	});
+	const dataWatchers = [];
+	const DATA_TEXT = ${JSON.stringify(MOD_DATA_MESSAGES)};
+	const dataCall = (method, params) => call(method, params);
+	const dataStart = (watcher) => dataCall("data.subscribe", { plugin: watcher.plugin, key: watcher.key }).then(
+		(current) => watcher.handler(current
+			? { ok: true, value: current.value, at: current.at }
+			: { ok: false, code: "no-data", message: DATA_TEXT["no-data"] }),
+		(error) => watcher.handler({ ok: false, code: error.code || "plugin-error", message: error.message }),
+	);
 	window.ytimesy = Object.freeze({
 		api: ${MOD_API_VERSION},
 		on: (name, handler) => { (handlers[name] = handlers[name] || []).push(handler); },
@@ -118,6 +144,21 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 			onInput: (handler) => {
 				(handlers["part.input"] = handlers["part.input"] || []).push(handler);
 				if ("part.input" in last) handler(last["part.input"]);
+			},
+		}),
+		data: Object.freeze({
+			get: (plugin, key) => dataCall("data.get", { plugin, key }),
+			call: (plugin, name, args) => dataCall("data.call", { plugin, name, args: args === undefined ? null : args }),
+			subscribe: (plugin, key, handler) => {
+				const watcher = { plugin, key, handler };
+				dataWatchers.push(watcher);
+				dataStart(watcher);
+				return () => {
+					const at = dataWatchers.indexOf(watcher);
+					if (at >= 0) dataWatchers.splice(at, 1);
+					if (!dataWatchers.some((other) => other.plugin === plugin && other.key === key))
+						dataCall("data.unsubscribe", { plugin, key }).catch(() => undefined);
+				};
 			},
 		}),
 		app: Object.freeze({

@@ -1,3 +1,4 @@
+import { MOD_DATA_LIMITS } from "./mod-data";
 import { type PartSlot, parsePartSlot } from "./mod-parts";
 
 /**
@@ -55,6 +56,7 @@ export const MOD_CAPABILITIES = [
 	"net",
 	"threads.read",
 	"files.read",
+	"data.read",
 ] as const;
 export type ModCapability = (typeof MOD_CAPABILITIES)[number];
 
@@ -74,6 +76,7 @@ export const MOD_CAPABILITY_LABELS: Record<ModCapability, string> = {
 	net: "Reach the listed sites, after you allow it once",
 	"threads.read": "See your thread list and open threads",
 	"files.read": "See the files and changes it shows, and open files",
+	"data.read": "Show live data from the full-access plugins it lists",
 };
 
 /** Slots that show the mod's own page in a frame. */
@@ -169,6 +172,8 @@ export type WebModManifest = ManifestBase & {
 	readonly capabilities: readonly ModCapability[];
 	/** Host names `net` may reach (exact names, lower case). */
 	readonly net: readonly string[];
+	/** Plugin ids `data.read` may read live data from and call (mod-data.ts). */
+	readonly data: readonly string[];
 	/** The mod's logic file, run in a hidden sandboxed frame. */
 	readonly main: string | null;
 	readonly slots: readonly ModSlot[];
@@ -393,6 +398,23 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 	if (!capabilities.includes("net") && net.length)
 		problems.push('hosts in "net" need the "net" capability');
 
+	const data: string[] = [];
+	for (const plugin of Array.isArray(input.data) ? input.data : []) {
+		if (typeof plugin !== "string" || !ID.test(plugin))
+			problems.push(`data: ${JSON.stringify(plugin)} is not a plugin id`);
+		else if (!data.includes(plugin)) data.push(plugin);
+	}
+	if (input.data !== undefined && !Array.isArray(input.data))
+		problems.push("data must be a list of plugin ids");
+	if (data.length > MOD_DATA_LIMITS.maxPlugins)
+		problems.push(`data lists at most ${MOD_DATA_LIMITS.maxPlugins} plugins`);
+	if (capabilities.includes("data.read") && !data.length)
+		problems.push(
+			'the "data.read" capability needs the plugin ids it reads in "data"',
+		);
+	if (!capabilities.includes("data.read") && data.length)
+		problems.push('plugin ids in "data" need the "data.read" capability');
+
 	const main =
 		input.main === undefined || input.main === null ? null : input.main;
 	if (main !== null && !isModFilePath(main))
@@ -461,6 +483,7 @@ export function parseModManifest(raw: unknown): ParsedManifest {
 			description,
 			capabilities,
 			net,
+			data,
 			main: main as string | null,
 			slots,
 			events,

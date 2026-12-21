@@ -1,3 +1,4 @@
+import { MOD_DATA_CODES } from "./mod-data";
 import {
 	MOD_API_VERSION,
 	MOD_CAPABILITY_LABELS,
@@ -243,6 +244,7 @@ export const MOD_API_SECTIONS: readonly GuideSection[] = [
 	"description": "One line.",
 	"capabilities": ["storage"],
 	"net": [],
+	"data": [],
 	"main": "main.js",
 	"events": [],
 	"slots": [{ "type": "panel.tab", "id": "list", "title": "Checklist", "entry": "panel.html" }]
@@ -261,7 +263,7 @@ ${MOD_SLOT_TYPES.map((type) => `| \`${type}\` | ${SLOT_HELP[type]} |`).join("\n"
 
 ### Capabilities
 
-Ask only for what the mod needs; the person sees this list before installing.
+Ask only for what the mod needs; the person sees this list before installing. Data only this computer can reach (the person's signed-in \`gh\`, a local service, live status) is not for \`net\` and tokens: use a plugin that publishes it and a panel that shows it (section "Live data").
 
 | capability | allows |
 | --- | --- |
@@ -277,6 +279,7 @@ ${Object.entries(MOD_CAPABILITY_LABELS)
 - \`ytimesy.storage.get(key)\`, \`.set(key, value)\`, \`.remove(key)\`: strings, 256 KB per mod (storage)
 - \`ytimesy.net.fetch(url, { method, headers, body })\`: https to a host in \`net\`, after the person allows it once; \`{ status, text }\` (net)
 - \`ytimesy.status.set(slotId, text)\`
+- \`ytimesy.data.get(pluginId, key)\`, \`.subscribe(pluginId, key, cb)\`, \`.call(pluginId, name, args)\`: live data from a full-access plugin the mod lists in \`data\` (data.read; see "Live data" below)
 ${SURFACE_GUIDE.api}
 - \`ytimesy.on(name, handler)\`: turn events, when listed in \`events\`, reach \`main\` and the mod's pages: ${MOD_EVENTS.map((event) => `\`${event}\``).join(", ")} (\`turn.finished\` carries \`{ chatId, usage }\`). Always delivered to \`main\`: \`command\` and \`action\` for the mod's own slots. Every frame hears \`theme\`.
 - Theme: every page gets the app's live \`--app-*\` tokens as CSS variables (colours, fonts, and any extra \`--app-*\` a style sets on \`:root\`), so \`color: var(--app-accent)\` follows the person's theme. \`ytimesy.on("theme", tokens => ...)\` hears each change (for a canvas).
@@ -348,5 +351,57 @@ exports.activate = (ytimesy) => {
 - The agent sees a tool as \`plugin_<id>_<name>\`.
 - Limits: start in 10 s, a tool answers in 120 s, a hook in 5 s. A plugin that crashes or hangs is stopped; the app and the other plugins keep running.
 - Use only Node's built-in modules; there is no npm install here.`,
+	},
+	{
+		title: "Live data: a plugin that publishes + a panel that shows it",
+		body: `When a panel must show something that changes and only this computer can fetch (a pull request's checks, a build, a local service), use two parts: a plugin that gets the data and publishes it, and a mod whose panel shows it. The panel stays in the sandbox; the plugin has the access. Tell the person a plugin is needed: it has full access to this computer, and they must turn on "Allow full-access plugins" and allow this plugin in Settings, Mods. The panel shows "plugin not allowed" until they do. Changing a plugin that was allowed takes the allowance back: tell them to allow it again. Desktop only: on the web the panel gets "needs the desktop app".
+
+Plugin (\`ytimesy.data\`):
+- \`ytimesy.data.publish(key, json)\`: the latest value per key, JSON only, 256 KB at most, 10 a second at most. A key (and a handler name) is letters, digits, dots, dashes, underscores, starting with a letter or digit (64 at most). Publishing throws on a bad key, too large or not JSON.
+- \`ytimesy.data.handle(name, async (args) => json)\`: a button in the panel calls it (\`ytimesy.data.call\`); same 120 s limit as a tool; the answer is JSON up to 256 KB.
+- An error nothing catches stops the plugin: catch errors from commands and publish them as data (\`{ error }\`) so the panel can show them.
+- When the plugin stops, crashes or is switched off, or in safe mode, its data is gone.
+
+Panel (the mod lists the plugin): \`"capabilities": ["data.read"], "data": ["pr-checks"]\` in its \`mod.json\`.
+- \`ytimesy.data.subscribe(pluginId, key, cb)\` returns a function that stops it. The last value comes at once (also after a reload), then each new one. \`cb\` gets \`{ ok: true, value, at }\` or \`{ ok: false, code, message }\`.
+- \`ytimesy.data.get(pluginId, key)\` resolves \`{ value, at }\` or \`null\`; \`ytimesy.data.call(pluginId, name, args)\` resolves the handler's JSON. Both reject with an error that has a \`code\`.
+- codes: ${MOD_DATA_CODES.map((code) => `\`${code}\``).join(", ")}. Show \`message\` to the person for every code, and draw something sensible for \`no-data\` (nothing published yet) and for \`plugin-not-allowed\` or \`plugin-not-running\` (say what to do) instead of a blank page.
+
+\`pr-checks/mod.json\`: \`{ "id": "pr-checks", "name": "PR checks", "version": "1.0.0", "api": ${MOD_API_VERSION}, "kind": "plugin", "node": "plugin.js", "description": "Live checks of open pull requests." }\`
+
+\`pr-checks/plugin.js\`:
+
+\`\`\`js
+const { execFile } = require("node:child_process");
+const run = () => new Promise((resolve) => execFile("gh", ["pr", "list", "--json", "number,title"], { cwd: process.env.HOME, timeout: 20000 }, (error, out) => {
+	try { resolve(error ? { error: String(error.message).slice(0, 200) } : { prs: JSON.parse(out) }); } catch (e) { resolve({ error: "unreadable answer" }); }
+}));
+exports.activate = (ytimesy) => {
+	const tick = async () => ytimesy.data.publish("prs", await run());
+	tick();
+	setInterval(tick, 30000);
+	ytimesy.data.handle("refresh", async () => { await tick(); return { refreshed: true }; });
+};
+\`\`\`
+
+\`pr-panel/mod.json\`: \`{ "id": "pr-panel", "name": "PR panel", "version": "1.0.0", "api": ${MOD_API_VERSION}, "capabilities": ["data.read"], "data": ["pr-checks"], "slots": [{ "type": "panel.tab", "id": "prs", "title": "PRs", "entry": "panel.html" }] }\`
+
+\`pr-panel/panel.html\`:
+
+\`\`\`html
+<button id="refresh">Refresh</button>
+<div id="out" style="white-space:pre-wrap">Waiting for the plugin...</div>
+<script>
+const out = document.getElementById("out");
+ytimesy.data.subscribe("pr-checks", "prs", (update) => {
+	if (!update.ok) { out.textContent = update.message; return; }
+	if (update.value.error) { out.textContent = "Could not read pull requests: " + update.value.error; return; }
+	out.textContent = update.value.prs.length ? update.value.prs.map((pr) => "#" + pr.number + " " + pr.title).join("\\n") : "No open pull requests.";
+});
+document.getElementById("refresh").onclick = () => ytimesy.data.call("pr-checks", "refresh").catch((error) => { out.textContent = error.message; });
+</script>
+\`\`\`
+
+The panel's quality rules (look, self-check) apply as for any mod change: use the theme tokens and check the empty, error and loaded states.`,
 	},
 ];

@@ -117,14 +117,7 @@ export function appCustomizeProblems(
 			`mod.json is not valid JSON: ${error instanceof Error ? error.message : "it does not parse"}.`,
 		];
 	}
-	if (
-		raw &&
-		typeof raw === "object" &&
-		(raw as { kind?: unknown }).kind === "plugin"
-	)
-		return [
-			"Full-access plugins are added in Settings, Mods, not from a chat. Make a sandboxed mod instead.",
-		];
+	// A plugin's manifest is checked like a mod's; it only runs once the person allows it.
 	const parsed = parseModManifest(raw);
 	return parsed.ok ? [] : [...parsed.problems];
 }

@@ -277,6 +277,7 @@ describe("the public lists", () => {
 			"net",
 			"threads.read",
 			"files.read",
+			"data.read",
 		]);
 		expect([...MOD_EVENTS]).toEqual([
 			"turn.started",
