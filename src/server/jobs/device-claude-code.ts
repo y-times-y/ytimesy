@@ -901,6 +901,8 @@ async function runClaudeCodeTurn(
 	const releaseChild = session.holdWork?.() ?? (() => undefined);
 	debugStep("claude:spawned", { turn: turn.id.slice(0, 8) });
 
+	let cancelled = false;
+	let lost = false;
 	const tools = new Map<string, string>();
 	let offset = 0;
 	let buffer = "";
@@ -964,7 +966,15 @@ async function runClaudeCodeTurn(
 				});
 				if (effect.event.type === "tool-call")
 					tools.set(effect.event.id, effect.event.name);
-				items = applyApiProgress(items, turn.id, effect.event);
+				// The error the CLI answers a call with when the person stopped it is
+				// the stop, not a failure of the command: the chat does not show "Failed".
+				const event =
+					effect.event.type === "tool-result" &&
+					effect.event.failed &&
+					(cancelled || lost || session.wasStopped())
+						? { ...effect.event, failed: false }
+						: effect.event;
+				items = applyApiProgress(items, turn.id, event);
 				dirty = true;
 			} else if (effect.kind === "context") {
 				// The composer's context ring: how full the window is after this
@@ -1039,8 +1049,6 @@ async function runClaudeCodeTurn(
 	});
 
 	// Progress to the chat, and a Stop looked for, while Claude Code works.
-	let cancelled = false;
-	let lost = false;
 	const watch = setInterval(() => {
 		if (dirty) {
 			dirty = false;

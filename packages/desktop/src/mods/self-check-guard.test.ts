@@ -96,8 +96,8 @@ function setup(results: SelfCheckResult[]) {
 		begin: async () => {
 			calls.push("begin");
 		},
-		check: async (before) => {
-			calls.push(`check:${before.folder}`);
+		check: async (before, options) => {
+			calls.push(`check:${before.folder}${options?.narrow ? ":narrow" : ""}`);
 			return results.shift() ?? PASS;
 		},
 		capture: async () => `picture-${++pictures}`,
@@ -143,6 +143,23 @@ describe("the Customize guard", () => {
 		await guard.start("t1");
 		expect(await guard.afterTool("t1", "write")).toBeNull();
 		expect(calls).toEqual(["begin", "check:/mods"]);
+	});
+
+	it("squeezes the window to the narrow width once, as the turn ends, never after each file written or at a look", async () => {
+		const { guard, calls } = setup([]);
+		await guard.start("t1");
+		await guard.afterTool("t1", "write");
+		await guard.look(["chat"]);
+		await guard.beforeFinish("t1");
+		await guard.look(["chat"]);
+		await guard.beforeFinish("t1");
+		expect(calls.filter((call) => call.startsWith("check"))).toEqual([
+			"check:/mods",
+			"check:/mods",
+			"check:/mods:narrow",
+			"check:/mods",
+			"check:/mods",
+		]);
 	});
 
 	it("does not check after a read, nor again when nothing changed since", async () => {
