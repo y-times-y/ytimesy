@@ -165,7 +165,6 @@ export type UsageSummary = {
 	readonly byProvider: Breakdown;
 	readonly byModel: Breakdown;
 	readonly byProject: Breakdown;
-	readonly bySource: Breakdown;
 };
 
 /** Rows within [from, to] days (inclusive) of today, UTC. */
@@ -207,7 +206,6 @@ export function summarizeUsage(
 			key: r.projectId ?? "none",
 			label: r.projectName ?? "No project",
 		})),
-		bySource: breakdown(current, (r) => ({ key: r.source, label: r.source })),
 	};
 }
 

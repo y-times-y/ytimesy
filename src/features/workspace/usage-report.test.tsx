@@ -29,16 +29,12 @@ describe("UsageReportView", () => {
 	it("shows totals, the range switch and every breakdown, with no stray text", () => {
 		expect(html).toContain("tokens spent");
 		expect(html).toMatch(/aria-pressed="true"[^>]*>30 days/);
-		for (const name of [
-			"By provider",
-			"By model",
-			"By project",
-			"By where it ran",
-		])
+		for (const name of ["By provider", "By model", "By project"])
 			expect(html).toContain(`aria-label="${name}"`);
 		expect(html).not.toMatch(/biome|would add/);
 		expect(html).toContain("no token counts");
-		expect(html).toContain("separate meters");
+		expect(html).toContain("on your computer");
+		expect(html).not.toContain("By where it ran");
 		expect(html).toContain("Days are UTC");
 	});
 

@@ -20,12 +20,6 @@ import {
 import { UsageHeatmap } from "./usage-heatmap";
 import { usageReportFn } from "./usage-report.fn";
 
-const SOURCE_LABELS: Record<string, string> = {
-	box: "Turn boxes",
-	"durable-object": "Durable Objects",
-	y2: "Y²",
-};
-
 function Change({ summary }: { summary: UsageSummary }) {
 	if (!summary.previous) return <span>all time</span>;
 	if (summary.changeShare === null)
@@ -171,8 +165,7 @@ export function UsageReportView({
 				most tokens.
 			</p>
 			<p className="settings-copy">
-				Counts chats run through ytimesy only. Usage on your own machine and the
-				cloud-machine-time limits are separate meters.
+				Counts ytimesy chats, in the cloud and on your computer.
 			</p>
 			<div className="usage-report-lists">
 				<BreakdownList
@@ -185,11 +178,6 @@ export function UsageReportView({
 				/>
 				<BreakdownList title="By model" items={summary.byModel} />
 				<BreakdownList title="By project" items={summary.byProject} />
-				<BreakdownList
-					title="By where it ran"
-					items={summary.bySource}
-					label={(key, fallback) => SOURCE_LABELS[key] ?? fallback}
-				/>
 			</div>
 		</div>
 	);

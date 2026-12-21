@@ -77,7 +77,8 @@ beforeAll(async () => {
 	 create table auth_user(id text primary key, email text not null unique, "emailVerified" boolean not null default true);
 	 create table auth_session(id text primary key default gen_random_uuid()::text, "userId" text, "ipAddress" text, "userAgent" text, "createdAt" timestamptz default now());
 	 create table auth_account(id text primary key default gen_random_uuid()::text, "userId" text, "providerId" text, "accountId" text);
-	 create table usage_turn_counted(turn_id uuid primary key, user_id text not null references auth_user(id));`);
+	 create table usage_turn_counted(turn_id uuid primary key, user_id text not null references auth_user(id));
+	 create table api_turn(id uuid primary key, executor text not null);`);
 	await db.exec(
 		readFileSync("supabase/migrations/20261125150000_referral.sql", "utf8"),
 	);

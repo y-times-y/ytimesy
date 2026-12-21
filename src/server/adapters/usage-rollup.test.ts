@@ -63,12 +63,11 @@ it("never fails the caller when the write fails", async () => {
 	error.mockRestore();
 });
 
-it("leaves a turn on the owner's computer out of the usage rows", async () => {
+it("counts a turn run on the person's computer like any other", async () => {
 	const query = vi.fn(async () => ({ rows: [] }));
 	await recordTurnUsage("turn-5", "claude-opus-5-5", fact, {
 		query,
 	} as never);
 	const sql = (query.mock.calls[0] as unknown as [string, unknown[]])[0];
-	// The insert selects from api_turn: a device turn is filtered out there.
-	expect(sql).toContain("t.executor <> 'device'");
+	expect(sql).not.toContain("t.executor <> 'device'");
 });
