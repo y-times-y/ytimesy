@@ -255,6 +255,19 @@ test("the example scene background, written by the agent, draws behind the app, 
 		}
 		await shot(app, "customize-quality-scene");
 		console.error(`[e2e] scene background: ${JSON.stringify(paint)}`);
+		if (!reads(paint) && process.env.E2E_ARTIFACTS) {
+			// The failure artifact's own picture can time out; keep the one the measure saw.
+			const { mkdirSync, writeFileSync } = await import("node:fs");
+			mkdirSync(process.env.E2E_ARTIFACTS, { recursive: true });
+			const { data } = await app.c.send<{ data: string }>(
+				"Page.captureScreenshot",
+				{ format: "png" },
+			);
+			writeFileSync(
+				`${process.env.E2E_ARTIFACTS}/scene-not-reading.png`,
+				Buffer.from(data, "base64"),
+			);
+		}
 		expect(paint.spread).toBeGreaterThanOrEqual(SCENE_MIN_SPREAD);
 		expect(paint.saturation).toBeGreaterThanOrEqual(SCENE_MIN_SATURATION);
 		expect(paint.distinct).toBeGreaterThanOrEqual(SCENE_MIN_COLOURS);
