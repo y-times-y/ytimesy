@@ -69,7 +69,10 @@ export function dominantColor(
 	const x1 = Math.min(bitmap.width, Math.ceil(box.x + box.w));
 	const y1 = Math.min(bitmap.height, Math.ceil(box.y + box.h));
 	if (x1 <= x0 || y1 <= y0) return null;
-	const groups = new Map<number, { n: number; r: number; g: number; b: number }>();
+	const groups = new Map<
+		number,
+		{ n: number; r: number; g: number; b: number }
+	>();
 	for (let y = y0; y < y1; y++)
 		for (let x = x0; x < x1; x++) {
 			const i = (y * bitmap.width + x) * 4;
@@ -85,7 +88,8 @@ export function dominantColor(
 			groups.set(key, group);
 		}
 	let best: { n: number; r: number; g: number; b: number } | null = null;
-	for (const group of groups.values()) if (!best || group.n > best.n) best = group;
+	for (const group of groups.values())
+		if (!best || group.n > best.n) best = group;
 	if (!best) return null;
 	return [best.r / best.n, best.g / best.n, best.b / best.n];
 }

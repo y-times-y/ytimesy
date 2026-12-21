@@ -11,8 +11,8 @@ import { customizationsStore } from "./customizations-store";
 import { inspectPage } from "./inspect-page";
 import {
 	checkChange,
-	inspectNarrow,
 	inspectPage as inspectChecks,
+	inspectNarrow,
 } from "./self-check";
 import { paintUserStyles } from "./user-styles";
 

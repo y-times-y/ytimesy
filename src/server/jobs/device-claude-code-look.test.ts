@@ -142,7 +142,9 @@ describe("Claude Code's turn that changes ytimesy", () => {
 			"Sidebar shown. / sidebar / image image/jpeg SU1BR0U=",
 		);
 		// inspect returned the page's answer as text.
-		expect(result).toContain("inspect: Elements at (40, 300): 1. aside OPAQUE LAYER");
+		expect(result).toContain(
+			"inspect: Elements at (40, 300): 1. aside OPAQUE LAYER",
+		);
 		// The chat's item for the call does not keep the picture's bytes.
 		expect(result).not.toContain('\\"base64\\"');
 		expect(events).toEqual([

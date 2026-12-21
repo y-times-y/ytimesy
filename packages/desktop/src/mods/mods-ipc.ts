@@ -470,7 +470,8 @@ export async function startMods(input: {
 				return noted(await guard.afterTool(call.turnId, call.tool ?? ""));
 			if (call.op === "beforeFinish")
 				return noted(await guard.beforeFinish(call.turnId));
-			if (call.op === "inspect") return guard.inspect(inspectRequest(call.inspect));
+			if (call.op === "inspect")
+				return guard.inspect(inspectRequest(call.inspect));
 			return guard.look(
 				(call.screens ?? []).filter((screen): screen is LookScreen =>
 					(LOOK_SCREENS as readonly string[]).includes(screen),

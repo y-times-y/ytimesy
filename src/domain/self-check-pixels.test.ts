@@ -36,7 +36,8 @@ describe("contrast on the pixels behind text", () => {
 		const sky = bitmap(40, 20, (x, y) =>
 			x > 10 && x < 14 && y > 5 && y < 15 ? [255, 255, 255] : [30, 20, 80],
 		);
-		const [r = 0, g = 0, b = 0] = dominantColor(sky, { x: 0, y: 0, w: 40, h: 20 }) ?? [];
+		const [r = 0, g = 0, b = 0] =
+			dominantColor(sky, { x: 0, y: 0, w: 40, h: 20 }) ?? [];
 		expect([Math.round(r), Math.round(g), Math.round(b)]).toEqual([30, 20, 80]);
 	});
 
@@ -65,11 +66,15 @@ describe("contrast on the pixels behind text", () => {
 		const found = pixelContrast(scene, checks);
 		expect(found).toHaveLength(1);
 		expect(found[0]?.key).toBe("contrast:sidebar a");
-		expect(found[0]?.detail).toMatch(/reads at 1\.\d+:1 on the picture behind it/);
+		expect(found[0]?.detail).toMatch(
+			/reads at 1\.\d+:1 on the picture behind it/,
+		);
 	});
 
 	it("maps CSS pixels to a bitmap taken at twice the density", () => {
-		const picture = bitmap(200, 80, (x) => (x < 100 ? [255, 255, 255] : [0, 0, 0]));
+		const picture = bitmap(200, 80, (x) =>
+			x < 100 ? [255, 255, 255] : [0, 0, 0],
+		);
 		const found = pixelContrast(picture, {
 			viewport: { width: 100, height: 40 },
 			items: [

@@ -166,7 +166,8 @@ export function electronSelfCheckPage(
 		},
 		inspect: async (input: InspectInput, screen?: LookScreen) => {
 			await ready();
-			if (screen && screen !== "narrow") await call(`${api}.show(${JSON.stringify(screen)})`);
+			if (screen && screen !== "narrow")
+				await call(`${api}.show(${JSON.stringify(screen)})`);
 			try {
 				return await call<InspectReport>(
 					`${api}.inspect(${JSON.stringify(input)})`,
