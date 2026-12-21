@@ -5,13 +5,26 @@ export const HELD_VIEW_FRESH_MS = 5_000;
 
 /**
  * What the page knows now about a chat's turn, without reading it: the hub's
- * status (pushed the moment it changed) first, then the sidebar list's.
+ * status (pushed the moment it changed) first, then this computer's store, then
+ * the sidebar list's.
+ *
+ * A chat the app's store holds has one truth for a running turn: the store.
+ * The server's list never hears of a turn this computer runs, so it says idle
+ * for it; that idle must not be laid over the held view (the chat showed done
+ * for a moment, then working again). The store's running is certain; its
+ * "not running" may be a few seconds old, so it is no reason to change a held
+ * view (the open's own read settles that), and the list is not consulted.
  */
 export function liveChatTurnStatus(input: {
 	readonly hub?: SessionTurnStatus;
 	readonly listed?: SessionTurnStatus;
+	/** The status of the chat's entry in this computer's store; absent for a chat it does not hold. */
+	readonly store?: SessionTurnStatus;
 }): SessionTurnStatus | undefined {
-	return input.hub ?? input.listed;
+	if (input.hub) return input.hub;
+	if (input.store !== undefined)
+		return input.store === "running" ? "running" : undefined;
+	return input.listed;
 }
 
 /**
