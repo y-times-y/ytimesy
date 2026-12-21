@@ -8,6 +8,7 @@ import { type Desktop, journey, type ModelRequest } from "../harness";
 import {
 	askCustomize,
 	openModsSettings,
+	sceneFrameState,
 	sceneMetrics,
 	shot,
 	useKeyModelHere,
@@ -238,6 +239,9 @@ test("the example shader background, written by the agent, draws behind the app,
 				),
 			"the shader background to load",
 		);
+		console.error(
+			`[e2e] scene frame after load: ${await sceneFrameState(app)}`,
+		);
 		// The scene must read at a glance: wait for it to draw, then measure the
 		// page behind the chat. A near-flat or faint scene (a spread of a few
 		// luminance steps, a grey wash) fails; so does one that never draws.
@@ -256,7 +260,15 @@ test("the example shader background, written by the agent, draws behind the app,
 				`[e2e] scene at ${Math.round((Date.now() - began) / 1000)} s ${JSON.stringify(paint)}`,
 			);
 			await delay(1000);
-			paint = await sceneMetrics(app);
+			const next = await Promise.race([
+				sceneMetrics(app),
+				delay(20_000).then(() => null),
+			]);
+			if (!next) {
+				console.error("[e2e] a screenshot of the page got no answer in 20 s");
+				break;
+			}
+			paint = next;
 		}
 		await shot(app, "customize-quality-shader");
 		if (!reads(paint) && process.env.E2E_ARTIFACTS) {
@@ -271,29 +283,9 @@ test("the example shader background, written by the agent, draws behind the app,
 				`${process.env.E2E_ARTIFACTS}/scene-not-reading.png`,
 				Buffer.from(data, "base64"),
 			);
-			const tree = await app.c.send<{
-				frameTree: { childFrames?: { frame: { id: string } }[] };
-			}>("Page.getFrameTree", {});
-			for (const child of tree.frameTree.childFrames ?? []) {
-				try {
-					const world = await app.c.send<{ executionContextId: number }>(
-						"Page.createIsolatedWorld",
-						{ frameId: child.frame.id },
-					);
-					const out = await app.c.send<{ result: { value?: string } }>(
-						"Runtime.evaluate",
-						{
-							contextId: world.executionContextId,
-							returnByValue: true,
-							expression:
-								"JSON.stringify({ html: document.documentElement.outerHTML.length, ids: [...document.querySelectorAll('[id]')].map(e => e.id), canvases: document.querySelectorAll('canvas').length, sea: getComputedStyle(document.getElementById('sea') || document.body).backgroundImage.slice(0, 50), size: innerWidth + 'x' + innerHeight, shader: Boolean(document.querySelector('#sea canvas')), fallback: document.getElementById('sea')?.dataset.shaderFallback })",
-						},
-					);
-					console.error(`[e2e] scene frame: ${out.result.value}`);
-				} catch (error) {
-					console.error(`[e2e] scene frame: unreadable ${String(error)}`);
-				}
-			}
+			console.error(
+				`[e2e] scene frame at the end: ${await sceneFrameState(app)}`,
+			);
 			console.error(
 				`[e2e] scene boxes: ${await app.c.eval<string>(
 					`JSON.stringify([...document.querySelectorAll('.mod-background, .mod-background iframe')].map(e => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return { tag: e.tagName, w: Math.round(r.width), h: Math.round(r.height), opacity: c.opacity, display: c.display, loaded: e.dataset.modLoaded }; }))`,

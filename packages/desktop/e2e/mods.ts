@@ -483,3 +483,45 @@ export async function sceneMetrics(app: Desktop) {
 		true,
 	);
 }
+
+/**
+ * What the background mod's own page holds, read from an isolated world of its
+ * frame (works for a sandboxed srcdoc frame): size, ids, canvases, the shader's
+ * state and the GPU renderer it would draw with. Each call is bounded, so a page
+ * that stopped answering is itself the finding.
+ */
+export async function sceneFrameState(app: Desktop): Promise<string> {
+	const bounded = <T>(work: Promise<T>, ms = 10_000) =>
+		Promise.race([
+			work,
+			new Promise<T>((_, reject) =>
+				setTimeout(() => reject(new Error(`no answer in ${ms / 1000} s`)), ms),
+			),
+		]);
+	try {
+		const tree = await bounded(
+			app.c.send<{
+				frameTree: { childFrames?: { frame: { id: string; url?: string } }[] };
+			}>("Page.getFrameTree", {}),
+		);
+		const out: string[] = [];
+		for (const child of tree.frameTree.childFrames ?? []) {
+			const world = await bounded(
+				app.c.send<{ executionContextId: number }>("Page.createIsolatedWorld", {
+					frameId: child.frame.id,
+				}),
+			);
+			const result = await bounded(
+				app.c.send<{ result: { value?: string } }>("Runtime.evaluate", {
+					contextId: world.executionContextId,
+					returnByValue: true,
+					expression: `(() => { const sea = document.getElementById('sea'); let renderer = ''; try { const gl = document.createElement('canvas').getContext('webgl2'); const info = gl && gl.getExtension('WEBGL_debug_renderer_info'); renderer = gl ? (info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'webgl, no renderer info') : 'no webgl'; } catch (e) { renderer = String(e); } return JSON.stringify({ size: innerWidth + 'x' + innerHeight, ids: [...document.querySelectorAll('[id]')].map(e => e.id), canvases: document.querySelectorAll('canvas').length, shaderCanvas: Boolean(sea && sea.querySelector('canvas')), fallback: sea && sea.dataset.shaderFallback, state: document.readyState, hidden: document.hidden, renderer }); })()`,
+				}),
+			);
+			out.push(result.result.value ?? "no value");
+		}
+		return out.length ? out.join(" | ") : "no child frames";
+	} catch (error) {
+		return `unreadable: ${String(error)}`;
+	}
+}
