@@ -175,6 +175,12 @@ export type CanvasItem = {
 	 */
 	readonly ownerThreadId?: string;
 	readonly ownerItemId?: string;
+	/**
+	 * A page shown inline in the thread (html-render.ts), not a canvas of the
+	 * panel: drawn in the message at this height, never listed with the
+	 * chat's canvases. Older items have none.
+	 */
+	readonly inline?: { readonly height: number };
 };
 
 /** Memory lines this turn added: by the agent's own commits or the save hook after it. */

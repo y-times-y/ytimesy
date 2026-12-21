@@ -77,10 +77,14 @@ async function startStack(out: string) {
 			"--long",
 			"14",
 			"--local-only",
+			// The seeded person only: the second user's computer chats are held by the server (usage-local-chats.e2e.ts).
+			"--local-only-for",
+			"first-user",
 			"--hub",
 			// "Make the app your own" is on for the signed-in person only; the
 			// second user has it off (customization-off.e2e.ts).
 			"--second-user",
+			"--second-user-project",
 			"--customization",
 			"first-user",
 		],

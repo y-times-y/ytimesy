@@ -14,6 +14,11 @@ import {
 	type CodeModeResult,
 	storedCodeModeResult,
 } from "./code-mode";
+import {
+	HTML_PREVIEW_TOOL,
+	HTML_RENDER_TOOL,
+	renderedPage,
+} from "./html-render";
 import { SessionItemId } from "./ids";
 import {
 	REQUEST_COMPUTER_USE_TOOL,
@@ -206,6 +211,47 @@ function applyProgress(
 			? items.map((item) => (item.id === id ? canvasItem(id, shown) : item))
 			: [...items, canvasItem(id, shown)];
 		return withBoundedCanvasHistory(added);
+	} else if (
+		event.type === "tool-result" &&
+		event.name === HTML_RENDER_TOOL &&
+		renderedPage(event.output, event.failed)
+	) {
+		// A page shown inline is its own item in the thread: the canvas item, marked inline.
+		const page = renderedPage(event.output, event.failed);
+		if (!page) return [...items];
+		const shown: SessionItem = {
+			kind: "canvas",
+			id,
+			title: page.title,
+			revision: 1,
+			html: page.html,
+			inline: { height: page.height },
+		};
+		const added = existing
+			? items.map((item) => (item.id === id ? shown : item))
+			: [...items, shown];
+		return withBoundedCanvasHistory(added);
+	} else if (
+		event.type === "tool-call" &&
+		(event.name === HTML_RENDER_TOOL || event.name === HTML_PREVIEW_TOOL)
+	) {
+		// Its input is a whole page: the card keeps the title and the size.
+		const { title, html } = (event.input ?? {}) as {
+			title?: unknown;
+			html?: unknown;
+		};
+		next = {
+			kind: "dynamicToolCall",
+			id,
+			tool: event.name,
+			input: publicToolDetail({
+				...(typeof title === "string" ? { title: title.slice(0, 200) } : {}),
+				...(typeof html === "string"
+					? { size: `${Math.round(html.length / 102.4) / 10} KB` }
+					: {}),
+			}),
+			status: "inProgress",
+		};
 	} else if (event.type === "tool-call" && event.name === CANVAS_TOOL) {
 		// Its input is a whole document: the card shows the title until it is shown.
 		const { title, path } = (event.input ?? {}) as {

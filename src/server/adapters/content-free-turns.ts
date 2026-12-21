@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { neutralChatLabel } from "#/domain/content-home";
 import { localRevision, parseLocalRouteId } from "#/domain/local-route";
+import type { TurnUsageFact } from "#/domain/usage-report";
 import { apiReasoningEffort } from "./api-reasoning-effort";
 import type { ApiTurn } from "./api-turns";
 import { database } from "./database";
 import { noteSessionsChanged } from "./list-change-notes";
+import { recordTurnUsage } from "./usage-rollup";
 
 /**
  * Local-first chats, phase 3 (docs/design/local-first-chats.md, section 3.3,
@@ -243,30 +245,43 @@ export async function touchContentFreeTurn(
 }
 
 /**
- * Settles a content-free turn: its state and the chat's, nothing else. Returns
+ * Settles a content-free turn: its state and the chat's, and its token counts
+ * in the day's usage. Returns
  * the effective state (a stop that raced completion wins), null when the lease
  * moved.
  */
 export async function finalizeContentFreeTurn(
 	turn: Pick<ApiTurn, "id" | "lease_id">,
 	state: "completed" | "failed" | "cancelled",
+	/** Absent when the turn reported none (or the computer's app is older). */
+	usage?: Omit<TurnUsageFact, "known">,
 ) {
 	const result = await database().query<{
 		state: "completed" | "failed" | "cancelled";
 		session_id: string;
 		user_id: string;
+		model_id: string;
 	}>(
 		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,updated_at=now()
 		   where id=$1 and lease_id=$2 and state='running' and content_home='device'
-		   returning id,session_id,user_id,state)
+		   returning id,session_id,user_id,state,model_id)
 		 update agent_session s set turn_status=case when saved.state='cancelled' then 'idle' else saved.state end,
 		   task_state=case when s.parent_session_id is null then s.task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
 		   updated_at=now()
 		 from saved where s.id=saved.session_id
-		 returning saved.state,saved.session_id,saved.user_id`,
+		 returning saved.state,saved.session_id,saved.user_id,saved.model_id`,
 		[turn.id, turn.lease_id, state],
 	);
 	const row = result.rows[0];
-	if (row) noteSessionsChanged(row.user_id);
+	if (row) {
+		noteSessionsChanged(row.user_id);
+		await recordTurnUsage(turn.id, row.model_id, {
+			inputTokens: 0,
+			outputTokens: 0,
+			cacheReadTokens: 0,
+			...usage,
+			known: usage !== undefined,
+		});
+	}
 	return row?.state ?? null;
 }

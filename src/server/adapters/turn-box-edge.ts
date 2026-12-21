@@ -314,9 +314,13 @@ export function createTurnBoxEdgeOps(
 		finalize: (turn, input) =>
 			scope(async () => {
 				if (turn.content_home === "device") {
-					// State only: no items, messages or report are stored, and the
+					// State and counts only: no items, messages or report are stored, and the
 					// computer files its own helper reports and starts its own queue.
-					const settled = await finalizeContentFreeTurn(turn, input.state);
+					const settled = await finalizeContentFreeTurn(
+						turn,
+						input.state,
+						input.usage,
+					);
 					if (settled) await noteChat(turn, settledHubTurnStatus(settled), []);
 					return settled;
 				}

@@ -11,6 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * triggers refuse every content write for such a chat.
  */
 const holder = vi.hoisted(() => ({ db: null as unknown }));
+const recorded = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("./usage-rollup", () => ({ recordTurnUsage: recorded }));
 vi.mock("./database", () => ({
 	database: () => ({
 		query: (sql: string, values?: unknown[]) =>
@@ -204,8 +206,15 @@ describe("a chat whose content stays on the computer", () => {
 			await free.finalizeContentFreeTurn(
 				{ id: turnId, lease_id: lease },
 				"completed",
+				{ inputTokens: 12, outputTokens: 3, cacheReadTokens: 4 },
 			),
 		).toBe("completed");
+		expect(recorded).toHaveBeenCalledWith(turnId, "gpt-5", {
+			inputTokens: 12,
+			outputTokens: 3,
+			cacheReadTokens: 4,
+			known: true,
+		});
 		expect(await row("select turn_status from agent_session")).toEqual({
 			turn_status: "completed",
 		});
@@ -469,7 +478,7 @@ describe("the migration refuses content for a device chat", () => {
 		);
 		await db.query("insert into api_turn_message values($1,0,'{}')", [turnId]);
 		await db.query(
-			"update api_turn set items='[{\"id\":\"x\"}]'::jsonb where id=$1",
+			'update api_turn set items=\'[{"id":"x"}]\'::jsonb where id=$1',
 			[turnId],
 		);
 	});

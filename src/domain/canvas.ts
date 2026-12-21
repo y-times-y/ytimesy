@@ -123,7 +123,12 @@ export function latestCanvasRevision(
 	const key = canvasTitle(title);
 	let latest = 0;
 	for (const item of items)
-		if (item.kind === "canvas" && item.title === key && item.revision > latest)
+		if (
+			item.kind === "canvas" &&
+			!item.inline &&
+			item.title === key &&
+			item.revision > latest
+		)
 			latest = item.revision;
 	return latest;
 }
@@ -208,10 +213,13 @@ export function withBoundedCanvasHistory(
 				entry.item.kind === "canvas" && entry.item.html !== null,
 		);
 	const latestIndex = new Map<string, number>();
-	for (const { item, index } of canvases) latestIndex.set(item.title, index);
+	// An inline page has no revisions: each is the latest of itself.
+	const keyOf = (item: CanvasItem) =>
+		item.inline ? `#${item.id}` : item.title;
+	for (const { item, index } of canvases) latestIndex.set(keyOf(item), index);
 	const order = [...canvases].sort((a, b) => {
-		const aLatest = latestIndex.get(a.item.title) === a.index ? 0 : 1;
-		const bLatest = latestIndex.get(b.item.title) === b.index ? 0 : 1;
+		const aLatest = latestIndex.get(keyOf(a.item)) === a.index ? 0 : 1;
+		const bLatest = latestIndex.get(keyOf(b.item)) === b.index ? 0 : 1;
 		return aLatest - bLatest || b.index - a.index;
 	});
 	let used = 0;
@@ -239,7 +247,7 @@ export type CanvasThread = {
 export function chatCanvases(items: readonly SessionItem[]): CanvasThread[] {
 	const byTitle = new Map<string, CanvasItem[]>();
 	for (const item of items) {
-		if (item.kind !== "canvas") continue;
+		if (item.kind !== "canvas" || item.inline) continue;
 		const revisions = byTitle.get(item.title) ?? [];
 		// A re-read item (same id) replaces its earlier copy.
 		const same = revisions.findIndex((entry) => entry.id === item.id);

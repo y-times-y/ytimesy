@@ -290,7 +290,9 @@ export async function settleReferrals(now = new Date()): Promise<SettleResult> {
 		`update referral r set status='pending',qualified_at=$1,grant_after=$1::timestamptz + make_interval(mins => $2)
 		 from auth_user u
 		 where u.id=r.referred_user_id and r.status='attributed' and u."emailVerified"
-		  and exists (select 1 from usage_turn_counted t where t.user_id=r.referred_user_id)
+		  -- A turn on the person's own computer costs nothing and does not qualify.
+		  and exists (select 1 from usage_turn_counted t where t.user_id=r.referred_user_id
+		    and not exists (select 1 from api_turn a where a.id=t.turn_id and a.executor='device'))
 		 returning r.referred_user_id`,
 		[now, GRANT_DELAY_MINUTES],
 	);

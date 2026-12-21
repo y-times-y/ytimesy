@@ -133,6 +133,7 @@ import {
 	type CanvasFocus,
 	CanvasOpenContext,
 } from "../canvas/canvas-open-context";
+import { InlineHtmlCard, MemoInlineHtmlCard } from "../canvas/inline-html-card";
 import { HandoffCard } from "../local-import/handoff-card";
 import { ModMessageActions } from "../mods/mod-host";
 import { ModReplySegments } from "../mods/mod-reply-blocks";
@@ -480,6 +481,10 @@ export function SessionTimeline({
 								outcome={secretRequestOutcome(items, row.item.id)}
 								actions={stableSecretActions}
 							/>
+						) : row.kind === "item" &&
+							row.item.kind === "canvas" &&
+							row.item.inline ? (
+							<MemoInlineHtmlCard item={row.item} />
 						) : row.kind === "item" && row.item.kind === "canvas" ? (
 							<MemoCanvasCard
 								item={row.item}
@@ -861,7 +866,8 @@ function rowEstimate(row: TimelineRow): number {
 		item.kind === "computerUseRequest"
 	)
 		return 160;
-	if (item.kind === "canvas") return 100;
+	if (item.kind === "canvas")
+		return item.inline ? item.inline.height + 18 : 100;
 	return 34;
 }
 
@@ -1487,7 +1493,11 @@ function SessionItemView({
 		case "computerUseRequest":
 			return <ComputerUseRequestCard item={item} />;
 		case "canvas":
-			return <CanvasCard item={item} latest={false} />;
+			return item.inline ? (
+				<InlineHtmlCard item={item} />
+			) : (
+				<CanvasCard item={item} latest={false} />
+			);
 		case "planProposal":
 			return <PlanMessage text={item.text} onOpenFile={onOpenFile} />;
 		case "commandExecution": {

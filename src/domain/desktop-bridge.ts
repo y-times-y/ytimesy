@@ -35,6 +35,7 @@ import type {
 	LocalChatSince,
 	LocalProjectEntry,
 	LocalProjectList,
+	LocalUsageRow,
 	LocalViewNote,
 } from "./local-chat-reads";
 import type {
@@ -329,6 +330,11 @@ export interface LocalChatsReadBridge {
 	): () => void;
 	/** The chats this computer holds (titles, folder and branch as shown, whether the copy is whole). */
 	list(): Promise<LocalChatList>;
+	/**
+	 * The tokens of the chats this computer alone holds (the server has no record
+	 * of them), per day and model, for the Usage tab. Absent in an older app.
+	 */
+	usage?(): Promise<{ readonly rows: readonly LocalUsageRow[] }>;
 	/** The page a chat opens on, or (with `beforeId`) the turns before that item. */
 	page(input: {
 		readonly chatId: string;

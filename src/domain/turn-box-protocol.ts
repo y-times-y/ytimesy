@@ -387,6 +387,17 @@ export const finalizeRequest = z.object({
 	 */
 	publish: z.boolean().optional(),
 	/**
+	 * Token counts of a turn whose chat keeps its content on its computer:
+	 * numbers only, for the Usage page (its items are not sent).
+	 */
+	usage: z
+		.object({
+			inputTokens: z.number().int().min(0),
+			outputTokens: z.number().int().min(0),
+			cacheReadTokens: z.number().int().min(0),
+		})
+		.optional(),
+	/**
 	 * A computer's helper turn: its report for its lead, made on the computer
 	 * before the turn settled. The edge files it (and wakes the lead) once
 	 * the turn is settled in this state.

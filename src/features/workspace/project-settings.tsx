@@ -1189,12 +1189,10 @@ function UsageSection({
 					</div>
 				)}
 			</section>
-			{usesCloud ? (
-				<>
-					<UsageReport />
-					<InfrastructureUsage />
-				</>
+			{usesCloud || desktopBridge()?.chats?.usage ? (
+				<UsageReport cloud={usesCloud} />
 			) : null}
+			{usesCloud ? <InfrastructureUsage /> : null}
 		</>
 	);
 }

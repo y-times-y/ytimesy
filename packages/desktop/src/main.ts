@@ -90,6 +90,8 @@ import {
 	readSavedChoice,
 	saveChoice,
 } from "./diagnostics-reporter.ts";
+import { openElectronPreviewPage } from "./html-preview/electron-page.ts";
+import { createHtmlPreview } from "./html-preview/html-preview.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { PluginToolOffer } from "./local/runner-worker.ts";
@@ -1874,6 +1876,7 @@ void app.whenReady().then(async () => {
 			mods?.pluginHook("turn.started", { chatId: event.sessionId });
 		},
 		customize: (call) => (mods ? mods.customize(call) : Promise.resolve(null)),
+		htmlPreview: createHtmlPreview(openElectronPreviewPage),
 		pluginCall: (name, toolInput, cwd) =>
 			// Every chat here may change the app itself (app-customize.ts).
 			name === APP_CUSTOMIZE_TOOL && mods

@@ -46,6 +46,7 @@ import {
 	TURN_BOX_TUNNEL_LINK_PATHS,
 	TURN_BOX_TUNNEL_MAX_BODY_CHARS,
 } from "#/domain/turn-box-tunnel";
+import { turnUsageFact } from "#/domain/usage-report";
 import type { LocalNextSuggestion } from "../../domain/next-suggestion";
 import type { InboxRow } from "../edge/device-hub/device-hub-routes";
 import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
@@ -1720,12 +1721,13 @@ export class TurnBoxTurnSession {
 		// A local-only turn ends here: the store holds its final state (LocalTurnSession).
 		if (this.standalonePorts) return state;
 		await this.grantAnswered();
-		// State only for a chat whose content stays here: no items, messages or
-		// report leave the computer.
+		// State and token counts only for a chat whose content stays here: no
+		// items, messages or report leave the computer.
+		const { known, ...usage } = turnUsageFact(items);
 		const response = await this.post(
 			TURN_BOX_PATHS.finalize,
 			this.contentFree
-				? { state, from: "-", items: [] }
+				? { state, from: "-", items: [], ...(known ? { usage } : {}) }
 				: {
 						state,
 						...this.turnItems(items),

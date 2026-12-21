@@ -5,6 +5,7 @@
  * call must come from an app page; the page never gets a key or the identity
  * back, only LocalChatsState.
  */
+
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,6 +27,10 @@ import type {
 	DevicePairing,
 	LocalChatsState,
 } from "../../../../src/domain/desktop-bridge.ts";
+import type {
+	HtmlPreviewCapture,
+	HtmlPreviewPort,
+} from "../../../../src/domain/html-render.ts";
 import { capabilitiesFromState } from "../../../../src/domain/local-capabilities.ts";
 import {
 	isLocalCliProvider,
@@ -262,6 +267,8 @@ export async function startLocalChats(input: {
 		readonly tool?: string;
 		readonly screens?: readonly string[];
 	}) => Promise<unknown>;
+	/** Draws a chat's inline page in a hidden window of its own (html-preview/); absent: previews check structure only. */
+	readonly htmlPreview?: HtmlPreviewPort;
 	/** Every local turn's progress (its first one says the turn started: plugins' hooks). */
 	readonly onTurnProgress?: (event: {
 		readonly sessionId: string;
@@ -870,6 +877,38 @@ export async function startLocalChats(input: {
 						);
 					return;
 				}
+				// A chat's html_preview: the app draws the page in a hidden window.
+				if (message.type === "html-preview-call") {
+					const draw = input.htmlPreview;
+					const reply = (
+						outcome:
+							| { ok: true; value: HtmlPreviewCapture }
+							| { ok: false; error: string },
+					) =>
+						started.postMessage({
+							type: "html-preview-answer",
+							id: message.id,
+							...outcome,
+						} satisfies RunnerWorkerCommand);
+					if (!draw) reply({ ok: false, error: "No window to draw in." });
+					else
+						draw({
+							html: message.html,
+							mode: message.mode,
+							width: message.width,
+						}).then(
+							(value) => reply({ ok: true, value }),
+							(error: unknown) =>
+								reply({
+									ok: false,
+									error:
+										error instanceof Error
+											? error.message
+											: "The page could not be drawn.",
+								}),
+						);
+					return;
+				}
 				// A chat called a full-access plugin's tool: the app runs it in the plugin's process.
 				if (message.type === "plugin-call") {
 					const answer = (outcome: {
@@ -1153,6 +1192,7 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsMoveToComputer, (_event, value) =>
 		chats({ ...object(value), op: "move-to-computer" }),
 	);
+	handle(CHANNELS.chatsUsage, () => chats({ op: "usage" }));
 	handle(CHANNELS.chatsProjects, () => chats({ op: "projects" }));
 	handle(CHANNELS.chatsAddProject, (_event, value) =>
 		chats({ ...object(value), op: "add-project" }),

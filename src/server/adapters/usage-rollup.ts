@@ -10,7 +10,9 @@ const ZERO_PROJECT = "'00000000-0000-0000-0000-000000000000'::uuid";
 /**
  * Adds one settled turn to its day's usage. Counted once per turn, on the
  * turn's own day, with its project, source (box, Durable Object, Y²) from the
- * turn and its chat. Bookkeeping: it never throws; a failure is logged and
+ * turn and its chat. A turn run on the person's computer counts like any other
+ * (under `box`; the source is not shown). This is history only: allowances are
+ * metered elsewhere and never read it. Bookkeeping: it never throws; a failure is logged and
  * the turn's own settlement stands.
  */
 export async function recordTurnUsage(
@@ -43,7 +45,6 @@ export async function recordTurnUsage(
 			 where ${NOT_CANARY_CHAT}
 			   -- A turn on the owner's computer used none of our resources and is not
 			   -- usage we meter or show (docs/design/local-first-chats.md).
-			   and t.executor <> 'device'
 			 on conflict (user_id,day,provider,model_id,source,coalesce(project_id,${ZERO_PROJECT}))
 			 do update set turns=usage_daily.turns+1,
 			   unknown_turns=usage_daily.unknown_turns+excluded.unknown_turns,

@@ -46,6 +46,8 @@ const { values } = parseArgs({
 		"local-first": { type: "boolean", default: true },
 		// The local-only rollout (YTIMESY_LOCAL_ONLY): the web lists, reads, sends to and stops a computer's chats live through the hub.
 		"local-only": { type: "boolean", default: false },
+		// Who the local-only rollout is on: everyone ("*", the default) or only the seeded first user (the second user's computer chats are then held by the server).
+		"local-only-for": { type: "string", default: "*" },
 		// The REAL DeviceHub (wrangler dev --local) behind the edge URL, with the rehearsal database as its ops: the web Worker's signed reads/notifications and the computer's socket and inbox all go through it.
 		hub: { type: "boolean", default: false },
 		// The edge's once-a-minute lease sweep (production runs it from cron): every 10 s here, so a killed app's turn is requeued or failed as in production.
@@ -56,6 +58,8 @@ const { values } = parseArgs({
 		"fresh-user": { type: "boolean", default: false },
 		// A second signed-in user (stack.json `cookie2`): for proofs that another user is refused.
 		"second-user": { type: "boolean", default: false },
+		// The second user gets a repository project of their own, like the first (their computer chats are held by the server when they are off the local-only rollout).
+		"second-user-project": { type: "boolean", default: false },
 		// Who gets "make the app your own" (YTIMESY_CUSTOMIZATION_USERS, src/domain/customization-flag.ts):
 		// everyone by default here; "first-user" only the seeded person (the second user has it off); "" nobody.
 		customization: { type: "string", default: "*" },
@@ -180,11 +184,14 @@ async function seed() {
 	// A second user, signed in, with no computer: someone who must be refused the first user's.
 	let cookie2: string | undefined;
 	if (values["second-user"]) {
-		const other = `eval-second-${randomUUID().replaceAll("-", "").slice(0, 8)}`;
-		await database().query(
-			`insert into auth_user(id,name,email,"emailVerified") values($1,$2,$3,true)`,
-			[other, "Second user", `${other}@ytimesy-eval.invalid`],
-		);
+		let other = `eval-second-${randomUUID().replaceAll("-", "").slice(0, 8)}`;
+		if (values["second-user-project"]) {
+			other = (await createRehearsalUser(owner, "ademark-second", {})).userId;
+		} else
+			await database().query(
+				`insert into auth_user(id,name,email,"emailVerified") values($1,$2,$3,true)`,
+				[other, "Second user", `${other}@ytimesy-eval.invalid`],
+			);
 		await recordLegalAcceptance(other, "signup");
 		const otherToken = randomBytes(24).toString("base64url");
 		await database().query(
@@ -807,12 +814,23 @@ if (hubHarness) {
 const config = join(dist, "server", `wrangler.ademark-${port}.json`);
 await writeFile(config, JSON.stringify(built));
 const envFile = join(work, "worker.env");
+// Only the seeded first user is on the local-only rollout (the edge in this process and the Worker both read it).
+const localOnlyUsers =
+	values["local-only"] && values["local-only-for"] === "first-user"
+		? userId
+		: null;
+if (localOnlyUsers) process.env.YTIMESY_LOCAL_ONLY = localOnlyUsers;
 const customizationUsers =
 	values.customization === "first-user" ? userId : (values.customization ?? "");
 await writeFile(
 	envFile,
 	[
-		...workerEnv,
+		...workerEnv.filter(
+			([key]) => !(localOnlyUsers && key === "YTIMESY_LOCAL_ONLY"),
+		),
+		...(localOnlyUsers
+			? [["YTIMESY_LOCAL_ONLY", localOnlyUsers] as [string, string]]
+			: []),
 		["YTIMESY_CUSTOMIZATION_USERS", customizationUsers],
 		["DATABASE_URL", "hyperdrive"],
 	]
