@@ -215,6 +215,10 @@ function mount(element: HTMLElement, name: string, params: Params = {}) {
 			undefined,
 			Number(all.speed ?? 0),
 			Number(all.frame ?? 0),
+			// A backdrop does not need the library's 2x supersampling (4x the pixels at 1x dpr):
+			// on a machine that draws in software it starved the whole page, even screenshots.
+			Number(all.minPixelRatio ?? 1),
+			Number(all.maxPixelCount ?? 1_400_000),
 		);
 		return { dispose: () => mounted.dispose(), fallback: false };
 	} catch {
