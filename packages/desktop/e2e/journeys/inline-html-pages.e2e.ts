@@ -67,8 +67,8 @@ type FrameColors = { bg: string; text: string; series: string };
  * window is drawn by xvfb without a compositor that answers: a screenshot of it
  * stays pending for tens of seconds (measured: every other Page.captureScreenshot,
  * with or without bringToFront, focus emulation or page activity), so there the
- * same colours are read from the frame's computed styles through the DOM and CSS
- * domains, which need no picture. What the picture adds (that they are drawn)
+ * same colours are read from the frame's computed styles through its own target,
+ * which needs no picture. What the picture adds (that they are drawn)
  * is checked on the Mac.
  */
 async function frameShows(
@@ -85,7 +85,6 @@ async function frameShows(
 		);
 	}
 	const styles = await frameStyles(app);
-	console.log("[inline-html] frame styles", JSON.stringify({ styles, want }));
 	const same = (have: string | undefined, color: string) => {
 		const a = (have?.match(/\d+/g) ?? []).map(Number);
 		const b = (color.match(/\d+/g) ?? []).map(Number);
