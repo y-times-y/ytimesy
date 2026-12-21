@@ -887,6 +887,41 @@ export class Desktop {
 		return null;
 	}
 
+	/**
+	 * Records, in the page, every change of the group a chat's row is listed
+	 * under (read every 40 ms), so a flash of another group between two reads
+	 * of the journey is still seen. `groups()` is the list so far: [time ms, group or null].
+	 */
+	async watchGroup(chatId: string) {
+		const id = JSON.stringify(chatId);
+		await this.c.eval(
+			`(() => { const id = ${id}; const all = (window.__groupLog ??= {}); if (all[id]) return; const log = (all[id] = []); let last; setInterval(() => { let g = null; for (const grp of document.querySelectorAll('.sidebar-thread-group[data-group-name]')) if ([...grp.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].some((r) => r.getAttribute('data-chat-id') === id)) g = grp.getAttribute('data-group-name'); if (g !== last) { last = g; log.push([Math.round(performance.now()), g]); } }, 40); })()`,
+			false,
+		);
+		return {
+			groups: () =>
+				this.c.eval<[number, string | null][]>(
+					`window.__groupLog?.[${id}] ?? []`,
+					false,
+				),
+		};
+	}
+
+	/** Waits until a chat is listed under a group (the page shows what the app's store already holds a moment later). */
+	async waitForGroup(chatId: string, group: string, timeoutMs = 15_000) {
+		const end = Date.now() + timeoutMs;
+		let seen: string | null = null;
+		for (;;) {
+			seen = await this.groupOf(chatId);
+			if (seen === group) return;
+			if (Date.now() > end)
+				throw new Error(
+					`Chat ${chatId} was never listed under "${group}" (last: ${seen ?? "not listed"})`,
+				);
+			await delay(100);
+		}
+	}
+
 	/** A thread row of the sidebar as a person sees it (the same read as the browser's, web.ts). */
 	async row(chatId: string, timeoutMs = 20_000) {
 		await this.openSidebar();
