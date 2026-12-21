@@ -205,7 +205,7 @@ test("a small tweak finishes after one look with no critique; with the setting o
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 	}));
 
-test("the example shader background, written by the agent, draws behind the app, the page has no errors, and the text still passes the self-check", () =>
+test("the example scene background, written by the agent, draws behind the app, the page has no errors, and the text still passes the self-check", () =>
 	journey(context, "mods-customize-quality-c", async (app) => {
 		const problems = await watchProblems(app);
 		const files = SHADER_EXAMPLE_FILES;
@@ -236,35 +236,25 @@ test("the example shader background, written by the agent, draws behind the app,
 					"Boolean(document.querySelector('.mod-background iframe[data-mod-loaded=true]'))",
 					false,
 				),
-			"the shader background to load",
+			"the scene background to load",
 		);
 		// The scene must read at a glance: wait for it to draw, then measure the
 		// page behind the chat. A near-flat or faint scene (a spread of a few
 		// luminance steps, a grey wash) fails; so does one that never draws.
-		// The signal is the picture itself: the scene's gradient shows at once, its
-		// shader and canvas layers (shafts, particles) join when the page gets to
-		// draw them, which on a busy runner takes a while. Keep looking until the
-		// whole scene reads or the time is up.
+		// The scene is plain CSS and a 2D canvas, so it reads as soon as the page
+		// has drawn: look until it does, for at most 25 s, never longer.
 		const reads = (m: Awaited<ReturnType<typeof sceneMetrics>>) =>
 			m.spread >= SCENE_MIN_SPREAD &&
 			m.saturation >= SCENE_MIN_SATURATION &&
 			m.distinct >= SCENE_MIN_COLOURS;
+		const began = Date.now();
 		let paint = await sceneMetrics(app);
-		for (let i = 0; i < 40 && !reads(paint); i++) {
+		while (!reads(paint) && Date.now() - began < 25_000) {
 			await delay(1000);
 			paint = await sceneMetrics(app);
 		}
-		await shot(app, "customize-quality-shader");
-		// With WebGL (a Mac, or Linux with software GL) the shader draws; without
-		// it ytimesyShaders.mount paints a plain CSS gradient and the scene's
-		// own canvas and gradient layers still draw: the same measure holds.
-		const webgl = await app.c.eval<boolean>(
-			'Boolean(document.createElement("canvas").getContext("webgl2"))',
-			false,
-		);
-		console.error(
-			`[e2e] shader background: ${webgl ? "WebGL" : "fallback"} ${JSON.stringify(paint)}`,
-		);
+		await shot(app, "customize-quality-scene");
+		console.error(`[e2e] scene background: ${JSON.stringify(paint)}`);
 		expect(paint.spread).toBeGreaterThanOrEqual(SCENE_MIN_SPREAD);
 		expect(paint.saturation).toBeGreaterThanOrEqual(SCENE_MIN_SATURATION);
 		expect(paint.distinct).toBeGreaterThanOrEqual(SCENE_MIN_COLOURS);

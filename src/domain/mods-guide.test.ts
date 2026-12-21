@@ -138,22 +138,29 @@ describe("the scenes section", () => {
 		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
 		for (const words of [
 			"Scenes: shader and art backgrounds",
-			'<script src="ytimesy/shaders.js"></script>',
-			"ytimesyShaders.mount",
-			"meshGradient",
+			"Draw the scene with CSS and a canvas",
 			"4.5:1",
 			SHADER_EXAMPLE_ID,
 			"Make it read at a glance",
 			"50% opacity or more",
 			"scene.html",
 			"theme.css",
-			// Without WebGL the mount draws a plain gradient and the page keeps working.
-			"data-shader-fallback",
 		])
 			expect(skill?.text, words).toContain(words);
 	});
 
-	it("the example manifest is valid and its page names the built-in shader file", () => {
+	it("does not tell the agent to use the WebGL shader mount, and its example does not", () => {
+		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+		const text = skill?.text ?? "";
+		// The guide names the bundle only to say not to use it.
+		expect(text).toContain("not reliable yet");
+		expect(text).not.toContain('<script src="ytimesy/shaders.js"></script>');
+		expect(text).not.toMatch(/ytimesyShaders\.mount\(/);
+		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("ytimesyShaders");
+		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("webgl");
+	});
+
+	it("the example manifest is valid and draws without the shader bundle", () => {
 		const manifest = parseModManifest(
 			JSON.parse(SHADER_EXAMPLE_FILES["mod.json"] ?? "{}"),
 		);
@@ -162,7 +169,7 @@ describe("the scenes section", () => {
 			expect(
 				manifest.manifest.slots.map((slot: { type: string }) => slot.type),
 			).toEqual(["background", "theme"]);
-		expect(SHADER_EXAMPLE_FILES["scene.html"]).toContain(MOD_SHADERS_PATH);
+		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain(MOD_SHADERS_PATH);
 	});
 
 	it("the look rule says a turn cannot end without a look after the last edit", () => {

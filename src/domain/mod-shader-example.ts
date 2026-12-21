@@ -1,7 +1,5 @@
-import { MOD_SHADERS_PATH } from "./mod-builtins";
-
 /**
- * The guide's example of a shader scene (mods-guide.ts): a deep sea, with a
+ * The guide's example of a scene (mods-guide.ts): a deep sea, with a
  * clear depth gradient from bright surface water to the dark below, shafts of
  * light, and drifting marine snow, over a theme that keeps the sidebar, panel
  * and composer solid enough to read. Still when the person asks for reduced
@@ -49,18 +47,8 @@ export const SHADER_EXAMPLE_FILES: Readonly<Record<string, string>> = {
 <div id="sea"></div>
 <div id="depth"></div>
 <canvas id="fx"></canvas>
-<script src="${MOD_SHADERS_PATH}"></script>
 <script>
 	const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-	// After the first paint: the page shows its gradients at once and the shader joins when the GPU is ready.
-	requestAnimationFrame(() => setTimeout(() => {
-		ytimesyShaders.mount(document.getElementById("sea"), "meshGradient", {
-			colors: ["#0a7fc0", "#00c2d4", "#0646a0", "#18e0c8"],
-			speed: still ? 0 : 0.12,
-			distortion: 0.9,
-			swirl: 0.35,
-		});
-	}, 0));
 	const canvas = document.getElementById("fx");
 	const ctx = canvas.getContext("2d");
 	const flakes = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), r: 1.2 + Math.random() * 3, v: 0.004 + Math.random() * 0.01 }));
