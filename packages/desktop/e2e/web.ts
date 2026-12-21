@@ -102,7 +102,16 @@ export const TOAST_RECORDER = `(() => {
 export const SEND_TIMER = (text: string) => `(() => {
 	window.__e2eSendTimer?.stop();
 	const text = ${JSON.stringify(text)};
-	const t = { enterAt: 0, inPageAt: 0, bubbleAt: 0, workingAt: 0, bubbles: 0, maxBubbles: 0 };
+	const t = { enterAt: 0, inPageAt: 0, bubbleAt: 0, workingAt: 0, bubbles: 0, maxBubbles: 0, idleLateMs: 0 };
+	// How busy the machine is, read before Enter while nothing of the app runs:
+	// the most a 10 ms timer came late. A slow shared runner shows here; the
+	// app's own work after Enter does not.
+	let last = performance.now();
+	const probe = setInterval(() => {
+		const at = performance.now();
+		if (!t.enterAt) t.idleLateMs = Math.max(t.idleLateMs, at - last - 10);
+		last = at;
+	}, 10);
 	// Seen: painted (not visibility: hidden), inside the window and inside the
 	// transcript's scrolled view (a row below the fold is in the page but not seen).
 	const seen = (e) => {
@@ -135,7 +144,7 @@ export const SEND_TIMER = (text: string) => `(() => {
 	// A scroll moves rows into view without changing the page.
 	const onScroll = () => t.look();
 	document.addEventListener('scroll', onScroll, true);
-	t.stop = () => { observer.disconnect(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('scroll', onScroll, true); };
+	t.stop = () => { clearInterval(probe); observer.disconnect(); document.removeEventListener('keydown', onKey, true); document.removeEventListener('scroll', onScroll, true); };
 	window.__e2eSendTimer = t;
 })()`;
 
@@ -150,6 +159,8 @@ export type SendTiming = {
 	readonly unseenMs: number | null;
 	readonly bubbles: number;
 	readonly maxBubbles: number;
+	/** The most a 10 ms timer came late before Enter: how busy the machine was. */
+	readonly idleLateMs: number;
 };
 export const READ_SEND_TIMER = `(() => {
 	const t = window.__e2eSendTimer;
@@ -161,6 +172,7 @@ export const READ_SEND_TIMER = `(() => {
 		unseenMs: t.inPageAt && t.bubbleAt ? Math.round(t.bubbleAt - t.inPageAt) : null,
 		bubbles: t.bubbles,
 		maxBubbles: t.maxBubbles,
+		idleLateMs: Math.round(t.idleLateMs),
 	};
 })()`;
 
@@ -643,6 +655,8 @@ export class WebPage {
 		await composer.click();
 		await composer.fill(text);
 		await this.page.evaluate(SEND_TIMER(text));
+		// A moment of idle page for the timer's read of the machine's load.
+		await delay(300);
 		await composer.press("Enter");
 		await this.until(
 			() => this.sendTiming(),
