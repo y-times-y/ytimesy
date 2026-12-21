@@ -219,4 +219,4 @@ jobs:
       - name: Advisory report
         env:
           GH_TOKEN: ${{ github.token }}
-        run: pnpm ci:ledger --this-run ${{ github.run_id }} --runs 30 --branch main --markdown >/dev/null
+        run: pnpm ci:ledger --this-run ${{ github.run_id }} --runs 30 --branch main
