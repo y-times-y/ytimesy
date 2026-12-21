@@ -38,10 +38,19 @@ async function frameColors(app: Desktop, frame: string) {
 		`(() => { const r = document.querySelector(${JSON.stringify(frame)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 		false,
 	);
-	const { data } = await app.c.send<{ data: string }>(
-		"Page.captureScreenshot",
-		{ format: "png", clip: { ...rect, scale: 1 } },
-	);
+	// A picture that never comes (a window the runner does not draw) must fail the step, not hang the journey.
+	const { data } = await Promise.race([
+		app.c.send<{ data: string }>("Page.captureScreenshot", {
+			format: "png",
+			clip: { ...rect, scale: 1 },
+		}),
+		delay(20_000).then(() => {
+			throw new Error(
+				`no picture of the frame in 20 s (frame ${JSON.stringify(rect)})`,
+			);
+		}),
+	]);
+	console.log("[inline-html] picture taken", JSON.stringify(rect));
 	return app.c.eval<Record<string, number>>(
 		`new Promise((done) => { const image = new Image(); image.onload = () => { const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height; const context = canvas.getContext("2d"); context.drawImage(image, 0, 0); const pixels = context.getImageData(0, 0, image.width, image.height).data; const counts = {}; for (let at = 0; at < pixels.length; at += 4) { const key = "rgb(" + pixels[at] + ", " + pixels[at + 1] + ", " + pixels[at + 2] + ")"; counts[key] = (counts[key] || 0) + 1; } done(counts); }; image.src = "data:image/png;base64,${data}"; })`,
 	);
