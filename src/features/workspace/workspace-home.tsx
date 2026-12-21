@@ -122,6 +122,7 @@ import {
 } from "#/domain/local-progress";
 import { withLocalProjects } from "#/domain/local-projects";
 import { parseLocalRouteId } from "#/domain/local-route";
+import { rereadOnComputerStatus } from "#/domain/local-status-reread";
 import { localThreadRows } from "#/domain/local-thread-list";
 import { memoryHoldsLine } from "#/domain/memory-marker";
 import {
@@ -298,6 +299,7 @@ import {
 	computerHelperTasks,
 	readLocalHelperTasks,
 } from "#/features/sessions/local-helper-read";
+import { applySuperAgentChange } from "#/features/super-agents/super-agent-editor";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import {
@@ -3175,6 +3177,35 @@ export function WorkspaceHome({
 			}
 		});
 	}, [showLocalProgress]);
+	// A runner that restarted after a crash never ends the turn it was running:
+	// the open chat is read again when the computer's status changes.
+	const pageTurnRunning = useRef(false);
+	pageTurnRunning.current = session.turnStatus === "running";
+	useEffect(
+		() =>
+			rereadOnComputerStatus(
+				desktopBridge()?.local,
+				() => pageTurnRunning.current,
+				() => {
+					refetchOpenSession.current();
+					// The server's copy of the turn settles a little later (or never, for a
+					// chat only this computer holds): this computer's own store already
+					// says it ended.
+					const chatId = selectedSessionIdRef.current;
+					void readLocalChatEntries().then((entries) => {
+						const held = entries?.find((entry) => entry.id === chatId);
+						if (!held || held.state === "running") return;
+						setSession((current) =>
+							current.agentSessionId === chatId &&
+							current.turnStatus === "running"
+								? { ...current, turnStatus: "failed" }
+								: current,
+						);
+					});
+				},
+			),
+		[],
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-shown when the open chat, its status or its items change.
 	useEffect(() => {
 		showLocalProgress();
@@ -4194,6 +4225,11 @@ export function WorkspaceHome({
 			return;
 		}
 		removeChat.mutate({ projectId: selectedProject.id, sessionId: chatId });
+		leaveChat(chatId);
+	}
+
+	/** A chat that just left the lists: its cached view goes, and the open chat moves to a neighbour. */
+	function leaveChat(chatId: string) {
 		sessionViews.current.delete(chatId);
 		void chatCache?.forget([chatId]);
 		const nextId = selectedChatIdAfterDelete({
@@ -4217,6 +4253,52 @@ export function WorkspaceHome({
 				canSend: false,
 			}));
 		}
+	}
+
+	/**
+	 * Archives a Super agent: its row leaves the sidebar, its chat is kept
+	 * (Settings > Archived, or Undo here), and nothing makes a new one.
+	 */
+	function archiveSuperAgent(input: {
+		id: string;
+		projectId: string;
+		label: string;
+	}) {
+		const refresh = () =>
+			Promise.all(
+				[
+					["projects"],
+					LOCAL_PROJECTS_KEY,
+					["agent-sessions"],
+					["archived"],
+				].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+			);
+		void applySuperAgentChange(input.projectId, {
+			action: "archive",
+			id: input.id,
+		})
+			.then(async (answer) => {
+				if (!answer.ok) {
+					toast.error(answer.message);
+					return;
+				}
+				leaveChat(input.id);
+				void refresh();
+				toast(`Archived ${input.label}.`, {
+					action: {
+						label: "Undo",
+						onClick: () =>
+							void applySuperAgentChange(input.projectId, {
+								action: "restore",
+								id: input.id,
+							}).then((back) => {
+								if (!back.ok) toast.error(back.message);
+								return refresh();
+							}),
+					},
+				});
+			})
+			.catch(() => toast.error("Could not archive the Super agent."));
 	}
 
 	function removeProject(projectId: string) {
@@ -5535,6 +5617,7 @@ export function WorkspaceHome({
 							localRows={sidebarLocalRows}
 							// A browser cannot archive a chat on a computer: no button for one.
 							onArchiveLocal={computersLive ? undefined : archiveLocal}
+							onArchiveSuperAgent={archiveSuperAgent}
 							onRenameChat={renameLocal}
 							renameableChatIds={localHeldChatIds}
 							computersLive={computersLive}

@@ -24,7 +24,14 @@ export async function listProjects(userId: string): Promise<Project[]> {
 		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null
 		     and s.execution_place='cloud') end as "superAgents",
 		  case when p.y_enabled then (select coalesce(json_agg(s.id order by s.created_at),'[]'::json) from agent_session s
-		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null) end as "ySquaredIds"
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null) end as "ySquaredIds",
+		  -- The person archived the project's first Super agent: no row waits for a new one.
+		  case when p.y_enabled then (exists(select 1 from agent_session s
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is not null
+		     and s.execution_place='cloud' and s.super_agent_rank=0)
+		   and not exists(select 1 from agent_session s
+		   where s.user_id=p.user_id and s.project_id=p.id and s.chat_role='y2' and s.archived_at is null
+		     and s.execution_place='cloud' and s.super_agent_rank=0)) end as "ySquaredArchived"
 		 from project p where p.user_id=$1 and p.archived_at is null order by p.created_at`,
 		[userId],
 	);

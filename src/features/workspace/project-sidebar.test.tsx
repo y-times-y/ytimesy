@@ -747,6 +747,83 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(y2).toContain('aria-label="Add a Super agent"');
 		});
 
+		it("a Super agent row has an Archive action like a thread row's; the computer's first one has none", () => {
+			const archive = () => undefined;
+			const html = view(true, {
+				projects: [{ ...alpha, yEnabled: true }],
+				onArchiveSuperAgent: archive,
+			});
+			const { y2 } = sections(html);
+			expect(y2).toContain('aria-label="Archive Alpha"');
+			expect(y2).toContain('title="Archive Super agent"');
+			expect(y2).toContain('class="sidebar-chat-archive"');
+			// Without the handler there is no button.
+			expect(
+				sections(view(true, { projects: [{ ...alpha, yEnabled: true }] })).y2,
+			).not.toContain("Archive Alpha");
+			const local = { ...alpha, id: "local-0123456789abcdef", yEnabled: true };
+			const mine: SidebarChat[] = [
+				{ id: "y2", title: "Y²", role: "y2", updatedAt: at },
+			];
+			const onComputer = view(true, {
+				projects: [local],
+				chats: mine,
+				projectChats: [{ project: local, chats: mine }],
+				onArchiveSuperAgent: archive,
+			});
+			expect(sections(onComputer).y2).not.toContain("Archive ");
+		});
+
+		it("an archived Super agent leaves no row, and none waits for a new one", () => {
+			const project = { ...alpha, yEnabled: true, ySquaredArchived: true };
+			const rest: SidebarChat[] = [
+				{ id: "t1", title: "A thread", updatedAt: at },
+			];
+			const html = view(true, {
+				projects: [project],
+				chats: rest,
+				projectChats: [{ project, chats: rest }],
+			});
+			expect(html).not.toContain('data-role="y2"');
+			expect(html).not.toContain("data-pending");
+			expect(html).toContain('data-chat-id="t1"');
+		});
+
+		it("a Super agent the project no longer lists leaves its row at once, before the chat list is read again", () => {
+			const scout: SidebarChat = {
+				id: "y2-scout",
+				title: "Y²",
+				role: "y2",
+				updatedAt: at,
+			};
+			const chats: SidebarChat[] = [...alphaChats, scout];
+			const project = {
+				...alpha,
+				yEnabled: true,
+				// Scout was just archived: the project's list no longer holds it.
+				ySquaredIds: ["y2"],
+				superAgents: [
+					{
+						id: "y2",
+						projectId: alpha.id,
+						name: null,
+						role: null,
+						rank: 0,
+						askFirst: false,
+					},
+				],
+			};
+			const { y2 } = sections(
+				view(true, {
+					projects: [project],
+					chats,
+					projectChats: [{ project, chats }],
+				}),
+			);
+			expect(y2).toContain('data-chat-id="y2"');
+			expect(y2).not.toContain('data-chat-id="y2-scout"');
+		});
+
 		it("lists the Y threads flat: title, then a grey line with project, model, machine and PR", () => {
 			const { threads } = sections(view());
 			expect(threads).toContain('class="sidebar-chats sidebar-threads"');

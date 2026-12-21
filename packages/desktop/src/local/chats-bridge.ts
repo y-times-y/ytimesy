@@ -70,13 +70,21 @@ export function createChatsCall(
 		readonly onSendStalled?: (errorClass: string) => void;
 		/** Development only (dev-hooks.ts devHoldSends): a send is not handed to the worker. */
 		readonly holdSend?: () => boolean;
+		/** The store is in use here, so a missing runner is a restart, not "off". */
+		readonly expectWorker?: () => boolean;
+		/** How long a send waits for a restarting runner before it is refused. */
+		readonly waitForWorkerMs?: number;
 	} = {},
 ): ChatsCall {
 	let next = 0;
-	return (value) => {
+	/** The request once; `stalled` is set when the worker took the send and never answered. */
+	const once = (
+		value: unknown,
+		stalled: { value: boolean },
+	): Promise<unknown> | unknown => {
 		const request = parseChatsRequest(value);
 		const worker = getWorker();
-		if (!request || !worker) return Promise.resolve(miss(request));
+		if (!request || !worker) return miss(request);
 		const id = ++next;
 		return new Promise((resolve) => {
 			const done = (answer: unknown) => {
@@ -95,6 +103,7 @@ export function createChatsCall(
 			};
 			const timer = setTimeout(() => {
 				if (request.op === "send") {
+					stalled.value = true;
 					try {
 						options.onSendStalled?.(stalledSendClass(request.modelId));
 					} catch {
@@ -107,5 +116,26 @@ export function createChatsCall(
 			worker.on("message", listener);
 			worker.postMessage({ type: "chats-request", id, request });
 		});
+	};
+	return async (value) => {
+		const request = parseChatsRequest(value);
+		const end = Date.now() + (options.waitForWorkerMs ?? 0);
+		for (;;) {
+			const stalled = { value: false };
+			const answer = await once(value, stalled);
+			// A send made while the runner restarts after a crash waits for it: the
+			// runner is missing for a moment, then answers "off" until it is ready.
+			// Never after a send the worker took and did not answer (it may have
+			// started), and never for a runner the app has given up on. Reads do not wait.
+			const notReady =
+				request?.op === "send" &&
+				!stalled.value &&
+				(answer as { started?: unknown; reason?: unknown } | null)?.started ===
+					false &&
+				(answer as { reason?: unknown }).reason === "off";
+			if (!notReady || Date.now() >= end || !options.expectWorker?.())
+				return answer;
+			await new Promise((resolve) => setTimeout(resolve, 100));
+		}
 	};
 }

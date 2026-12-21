@@ -1,0 +1,14 @@
+# The journeys every pull request runs (e2e.yml), with the ones it changes: send,
+# continue, stop, the Super agent, the local runner. The full set runs on main,
+# nightly and before a desktop release.
+background-work-here
+continue-session-claude-code
+import-and-continue
+model-per-chat
+open-every-thread
+place-invariant
+runner-crash-recovers
+send-and-come-back
+super-agent
+super-agent-wake
+working-thread

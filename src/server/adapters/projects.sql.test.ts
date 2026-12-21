@@ -154,3 +154,23 @@ it("a folder on the computer is a project with no repository, an opaque handle a
 	expect("localFolderId" in listed[1]!).toBe(false);
 });
 const repo10 = () => repo(10, "web");
+
+it("tells the page a Y project's Super agent was archived, so no row waits for it", async () => {
+	const saved = await saveProject("u", repo(10, "web") as never, "main");
+	await db.query("update project set y_enabled=true where id=$1", [saved.id]);
+	const chat = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id,chat_role,execution_place) values ($1,'u',$2,'y2','cloud')",
+		[chat, saved.id],
+	);
+	const live = (await listProjects("u"))[0];
+	expect(live?.ySquaredId).toBe(chat);
+	expect(live?.ySquaredArchived).toBe(false);
+	await db.query("update agent_session set archived_at=now() where id=$1", [
+		chat,
+	]);
+	const archived = (await listProjects("u"))[0];
+	expect(archived?.ySquaredId).toBeNull();
+	expect(archived?.superAgents ?? []).toEqual([]);
+	expect(archived?.ySquaredArchived).toBe(true);
+});

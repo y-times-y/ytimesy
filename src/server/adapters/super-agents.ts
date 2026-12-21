@@ -192,6 +192,42 @@ export async function removeSuperAgent(
 	return true;
 }
 
+/**
+ * Brings an archived Super agent back (primary or added) into the project's
+ * list, with its history. Throws when it is not this user's Super agent, is
+ * not archived, a live one already holds the primary's place, or the project
+ * is full.
+ */
+export async function restoreSuperAgent(
+	userId: string,
+	id: string,
+): Promise<SuperAgent> {
+	const found = await database().query<Row>(
+		`select ${COLUMNS} from agent_session
+		 where user_id=$1 and id::text=$2 and chat_role='y2' and archived_at is not null
+		   and execution_place='cloud'`,
+		[userId, id],
+	);
+	const row = found.rows[0];
+	if (!row) throw new Error("That Super agent is not archived.");
+	const live = await listSuperAgents(userId, row.project_id);
+	if (live.length >= SUPER_AGENTS_PER_PROJECT)
+		throw new Error(
+			`This project already has ${SUPER_AGENTS_PER_PROJECT} Super agents.`,
+		);
+	if (row.super_agent_rank <= 0 && live.some((agent) => agent.rank <= 0))
+		throw new Error("This project already has its first Super agent.");
+	const restored = await database().query<Row>(
+		`update agent_session set archived_at=null
+		 where user_id=$1 and id::text=$2 and chat_role='y2' and archived_at is not null
+		 returning ${COLUMNS}`,
+		[userId, id],
+	);
+	noteSessionsChanged(userId, row.project_id);
+	noteProjectsChanged(userId);
+	return toAgent(restored.rows[0] as Row);
+}
+
 /** Records which Super agent started a thread (its wakes go to that agent). */
 export async function setThreadSuperAgent(
 	userId: string,

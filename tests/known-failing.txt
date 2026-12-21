@@ -15,7 +15,6 @@ src/features/landing/preview/preview-drift.test.tsx
 src/features/sessions/tool-mapping.test.ts
 src/features/workspace/environment-settings.test.tsx
 src/local-sessions/import-items.test.ts
-src/no-native-controls.test.ts
 src/server/adapters/agent-session-egress.test.ts
 src/server/adapters/agent-session-items.test.ts
 src/server/adapters/agent-session-pages.test.ts
@@ -23,7 +22,6 @@ src/server/adapters/held-for-setup.test.ts
 src/server/adapters/turn-cost-invariant.sql.test.ts
 src/server/claude-box-tools/server.test.ts
 src/server/jobs/api-turn-y-squared-matrix.test.ts
-src/server/jobs/api-turn.test.ts
 src/server/jobs/box-claude-turn-e2e.test.ts
 src/server/jobs/box-subscription-turn-e2e.test.ts
 src/server/jobs/box-turn-e2e.test.ts
