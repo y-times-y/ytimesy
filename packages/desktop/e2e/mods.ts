@@ -6,6 +6,10 @@
 import { existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { type Browser, chromium, type Page } from "playwright-core";
+import {
+	SCENE_LAYERS_EXPRESSION,
+	type SceneLayers,
+} from "../../../src/domain/mod-scene-check";
 import type { Desktop, E2eContext } from "./harness";
 
 const CHROME =
@@ -527,4 +531,36 @@ export async function sceneTargetState(app: Desktop): Promise<string> {
 	} catch (error) {
 		return `unreadable: ${String(error)}`;
 	}
+}
+
+/**
+ * The scene page's layers (gradients, canvas) read from inside its frame, by
+ * its own debugging target: no picture needed, so it works where a screenshot
+ * of a sandboxed frame is not reliable (a Linux runner under xvfb).
+ */
+export async function sceneLayers(app: Desktop): Promise<SceneLayers | null> {
+	const { targetInfos } = await app.c.send<{
+		targetInfos: { targetId: string; type: string }[];
+	}>("Target.getTargets");
+	for (const target of targetInfos.filter((t) => t.type === "iframe")) {
+		const { sessionId } = await app.c.send<{ sessionId: string }>(
+			"Target.attachToTarget",
+			{ targetId: target.targetId, flatten: true },
+		);
+		try {
+			const result = await app.c.send<{ result: { value?: SceneLayers } }>(
+				"Runtime.evaluate",
+				{ expression: SCENE_LAYERS_EXPRESSION, returnByValue: true },
+				sessionId,
+			);
+			if (
+				result.result.value?.canvasWidth !== undefined &&
+				result.result.value.sea
+			)
+				return result.result.value;
+		} finally {
+			await app.c.send("Target.detachFromTarget", { sessionId });
+		}
+	}
+	return null;
 }

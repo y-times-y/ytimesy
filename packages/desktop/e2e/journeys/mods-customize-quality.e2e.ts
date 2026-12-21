@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
+import { sceneLayerProblems } from "../../../../src/domain/mod-scene-check";
 import {
 	SHADER_EXAMPLE_FILES,
 	SHADER_EXAMPLE_ID,
@@ -8,8 +9,8 @@ import { type Desktop, journey, type ModelRequest } from "../harness";
 import {
 	askCustomize,
 	openModsSettings,
+	sceneLayers,
 	sceneMetrics,
-	sceneTargetState,
 	shot,
 	useKeyModelHere,
 	waitUntil,
@@ -242,39 +243,42 @@ test("the example scene background, written by the agent, draws behind the app, 
 		// The scene must read at a glance: wait for it to draw, then measure the
 		// page behind the chat. A near-flat or faint scene (a spread of a few
 		// luminance steps, a grey wash) fails; so does one that never draws.
-		// The scene is plain CSS and a 2D canvas, so it reads as soon as the page
-		// has drawn: look until it does, for at most 25 s, never longer.
-		const reads = (m: Awaited<ReturnType<typeof sceneMetrics>>) =>
-			m.spread >= SCENE_MIN_SPREAD &&
-			m.saturation >= SCENE_MIN_SATURATION &&
-			m.distinct >= SCENE_MIN_COLOURS;
-		const began = Date.now();
-		let paint = await sceneMetrics(app);
-		while (!reads(paint) && Date.now() - began < 25_000) {
-			await delay(1000);
-			paint = await sceneMetrics(app);
+		const pictureOfThePage =
+			process.platform === "darwin" && !process.env.E2E_FRAME_STYLES;
+		if (pictureOfThePage) {
+			// A Mac: look at the picture of the page behind the chat. A near-flat or
+			// faint scene (a spread of a few luminance steps, a grey wash) fails.
+			const reads = (m: Awaited<ReturnType<typeof sceneMetrics>>) =>
+				m.spread >= SCENE_MIN_SPREAD &&
+				m.saturation >= SCENE_MIN_SATURATION &&
+				m.distinct >= SCENE_MIN_COLOURS;
+			const began = Date.now();
+			let paint = await sceneMetrics(app);
+			while (!reads(paint) && Date.now() - began < 25_000) {
+				await delay(1000);
+				paint = await sceneMetrics(app);
+			}
+			await shot(app, "customize-quality-scene");
+			console.error(`[e2e] scene background: ${JSON.stringify(paint)}`);
+			expect(paint.spread).toBeGreaterThanOrEqual(SCENE_MIN_SPREAD);
+			expect(paint.saturation).toBeGreaterThanOrEqual(SCENE_MIN_SATURATION);
+			expect(paint.distinct).toBeGreaterThanOrEqual(SCENE_MIN_COLOURS);
+			expect(paint.blueOverRed).toBeGreaterThan(8);
+		} else {
+			// Linux under xvfb: a screenshot of a sandboxed frame stays pending there
+			// (inline-html-pages measured the same), so read the scene's layers from
+			// inside its frame: the deep-sea gradient stops, the depth overlay and a
+			// canvas that has drawn light and particles. The picture is checked on the Mac.
+			let found: string[] = ["the scene frame was not reachable"];
+			const began = Date.now();
+			while (found.length > 0 && Date.now() - began < 30_000) {
+				const layers = await sceneLayers(app);
+				if (layers) found = sceneLayerProblems(layers);
+				if (found.length > 0) await delay(500);
+			}
+			console.error(`[e2e] scene layers: ${found.join("; ") || "all drawn"}`);
+			expect(found).toEqual([]);
 		}
-		await shot(app, "customize-quality-scene");
-		console.error(`[e2e] scene background: ${JSON.stringify(paint)}`);
-		if (!reads(paint))
-			console.error(`[e2e] scene target: ${await sceneTargetState(app)}`);
-		if (!reads(paint) && process.env.E2E_ARTIFACTS) {
-			// The failure artifact's own picture can time out; keep the one the measure saw.
-			const { mkdirSync, writeFileSync } = await import("node:fs");
-			mkdirSync(process.env.E2E_ARTIFACTS, { recursive: true });
-			const { data } = await app.c.send<{ data: string }>(
-				"Page.captureScreenshot",
-				{ format: "png" },
-			);
-			writeFileSync(
-				`${process.env.E2E_ARTIFACTS}/scene-not-reading.png`,
-				Buffer.from(data, "base64"),
-			);
-		}
-		expect(paint.spread).toBeGreaterThanOrEqual(SCENE_MIN_SPREAD);
-		expect(paint.saturation).toBeGreaterThanOrEqual(SCENE_MIN_SATURATION);
-		expect(paint.distinct).toBeGreaterThanOrEqual(SCENE_MIN_COLOURS);
-		expect(paint.blueOverRed).toBeGreaterThan(8);
 
 		await keepReview(app);
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
