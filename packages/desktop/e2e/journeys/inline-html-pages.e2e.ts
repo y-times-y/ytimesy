@@ -76,7 +76,7 @@ async function frameShows(
 	frame: string,
 	want: FrameColors,
 ): Promise<boolean> {
-	if (process.platform === "darwin") {
+	if (process.platform === "darwin" && !process.env.E2E_FRAME_STYLES) {
 		const colors = await frameColors(app, frame);
 		return (
 			pixelsOf(colors, want.bg) > 300 &&
@@ -215,6 +215,21 @@ test("a page the agent previews and renders shows inline in the chat in the app'
 				"the inline page to load",
 				30_000,
 			);
+			await app.c.eval(
+				`[...document.querySelectorAll("button,summary,[role=button]")].find((e) => e.innerText.startsWith("Worked for"))?.click()`,
+				false,
+			);
+			await delay(600);
+			// The preview's step in the thread is a plain row, never its raw call or a picture's bytes.
+			const thread = await app.c.eval<string>(
+				"document.body.innerText.slice(document.body.innerText.indexOf('Session'))",
+				false,
+			);
+			expect(thread).toContain("Html preview");
+			expect(thread, "no raw tool call").not.toMatch(
+				/html_preview|"mode"|"html"|<svg|base64|iVBOR/,
+			);
+			await shot(app, "inline-html-00-expanded");
 			// The frame is the previewed height, and stays it once the page has loaded (no shift).
 			const first = await figureHeight(app);
 			await delay(1200);
