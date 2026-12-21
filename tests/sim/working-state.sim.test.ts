@@ -82,6 +82,8 @@ const commands = [
 			w.switchTo(CHAT_IDS[(i + 1) % 2] as string);
 			await w.finish(i);
 			await vi.advanceTimersByTimeAsync(6_000);
+			// The page keeps its list current while the person is elsewhere.
+			await w.render(false);
 			w.switchTo(CHAT_IDS[i] as string);
 		}),
 	),

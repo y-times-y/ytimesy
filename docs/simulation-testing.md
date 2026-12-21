@@ -14,13 +14,14 @@ First one: a chat's working state (`tests/sim/working-state.sim.test.ts`).
 
 | Id | Rule |
 | --- | --- |
-| a | A chat whose store turn has been running 3.5 s is never shown as done (row, Stop, header), unless the runner is reconnecting or offline. |
+| a | A chat whose store turn has been running 3.5 s is never shown as done (row, Stop, header), unless the runner is reconnecting or offline. With no grace at all: once the page's own list says running, a chat just opened never shows done, whatever the hub or the server list said before. |
 | b | A running turn with no sign of life for the bound (10 min + one check) is ended as failed. |
 | c | A turn with a running tool or a held child is never cut as silent. |
 | d | Once nothing has changed for 8 s and the page refreshed, what is shown equals the store. |
 | e | When a turn ends and a message waits, the next one starts. |
 | f | A row or open view never goes working, done, working with nothing changing in the store. |
 | g | A list read never loses a chat the store has held for a while. |
+| i | A chat that ended while the person was in another chat is not shown as working when they open it (the held view is older than a fresh read and the list says it ended). |
 | h | A send to a chat this computer holds is never declined as "not held" while the runner restarts. |
 
 ## Run it
@@ -62,7 +63,7 @@ Mutation check: put the old bug back in the real code (not in the test), run the
 
 ## What it does not cover
 
-The page glue in `World.switchTo` copies the status lines of `showChatView` in `workspace-home.tsx`. If that function changes, update the copy. Drawing, layout and real model runs stay with journeys.
+`World.switchTo` calls `openedTurnStatus` (src/domain/chat-switch-view.ts), the same function `showChatView` in `workspace-home.tsx` calls, so the status of an opened chat cannot drift. The inputs the page gathers (the list, the hub, the held view's age) are rebuilt in `World`. Drawing, layout and real model runs stay with journeys.
 
 ## CI
 
