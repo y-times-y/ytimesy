@@ -36,6 +36,8 @@ export function TaskInput({
 	textareaRef,
 	id,
 	draftKey,
+	suggestion,
+	onAcceptSuggestion,
 }: {
 	value: string;
 	onChange: (value: string) => void;
@@ -54,6 +56,9 @@ export function TaskInput({
 	 * textarea shows from the first paint, filled in by an inline script.
 	 */
 	draftKey?: string;
+	/** A suggested next message, grey in the empty box (next-suggestion.ts). */
+	suggestion?: string | null;
+	onAcceptSuggestion?: () => void;
 }) {
 	const hydrated = useHydrated();
 	const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -85,6 +90,7 @@ export function TaskInput({
 				}}
 				data-control="composer-input"
 				data-draft-key={draftKey}
+				data-suggested={suggestion ? "" : undefined}
 				// The draft script may fill and size the server's textarea before hydration.
 				suppressHydrationWarning={draftKey !== undefined}
 				aria-label={label}
@@ -114,6 +120,21 @@ export function TaskInput({
 					dangerouslySetInnerHTML={{ __html: COMPOSER_DRAFT_SCRIPT }}
 					suppressHydrationWarning
 				/>
+			) : null}
+			{/* Over the empty box, in the placeholder's place: nothing moves. */}
+			{suggestion ? (
+				<div className="composer-suggestion">
+					<span>{suggestion}</span>
+					<button
+						type="button"
+						aria-label="Use suggestion"
+						onMouseDown={(event) => event.preventDefault()}
+						onClick={onAcceptSuggestion}
+					>
+						<span className="composer-suggestion-key">Tab</span>
+						<span className="composer-suggestion-tap">Use</span>
+					</button>
+				</div>
 			) : null}
 		</div>
 	);

@@ -426,6 +426,35 @@ it("assigns one immutable executor when admitting a turn", async () => {
 	).rejects.toThrow("cannot change executor");
 });
 
+it("a cloud turn stores a suggestion request only when YTIMESY_SUGGESTIONS_CLOUD is on", async () => {
+	const { withSuggestionWish } = await import(
+		"../src/server/adapters/suggestion-wish"
+	);
+	const stored = async () =>
+		(
+			await query(
+				"select settings from api_turn where session_id=$1 order by created_at desc limit 1",
+				[sessionId],
+			)
+		).rows[0] as { settings: { suggest?: boolean } };
+	const sendFromPageThatWantsIt = async () => {
+		await withSuggestionWish(true, () => submit());
+		const row = await stored();
+		await query("update api_turn set state='completed' where session_id=$1", [
+			sessionId,
+		]);
+		await query("update agent_session set turn_status='idle' where id=$1", [
+			sessionId,
+		]);
+		return row.settings.suggest;
+	};
+	vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", "durable-object");
+	vi.stubEnv("YTIMESY_SUGGESTIONS_CLOUD", "");
+	expect(await sendFromPageThatWantsIt(), "switch off").toBeUndefined();
+	vi.stubEnv("YTIMESY_SUGGESTIONS_CLOUD", "1");
+	expect(await sendFromPageThatWantsIt(), "switch on").toBe(true);
+});
+
 it("queues a claimed turn again after a failed hand-off, fenced by the lease it was claimed with", async () => {
 	vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", "durable-object");
 	await submit();

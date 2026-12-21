@@ -498,3 +498,15 @@ describe("signed-out Claude Code", () => {
 		expect(effects[0]).toMatchObject({ kind: "api-error", signedOut: true });
 	});
 });
+
+describe("Claude Code prompt suggestions", () => {
+	it("reads the message that follows the result", () => {
+		expect(
+			claudeCodeEffects(
+				line({ type: "prompt_suggestion", suggestion: "Run the tests" }),
+				"0",
+				context,
+			),
+		).toEqual([{ kind: "suggestion", text: "Run the tests" }]);
+	});
+});

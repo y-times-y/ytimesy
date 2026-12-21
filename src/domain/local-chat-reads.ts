@@ -365,6 +365,17 @@ export function withLocalChats<
 	return added.length ? [...chats, ...(added as unknown as Chat[])] : chats;
 }
 
+/** One day and model of the turns that ran on this computer alone (the Usage tab merges them in). */
+export type LocalUsageRow = {
+	readonly day: string;
+	readonly modelId: string;
+	readonly turns: number;
+	readonly unknownTurns: number;
+	readonly inputTokens: number;
+	readonly outputTokens: number;
+	readonly cacheReadTokens: number;
+};
+
 /**
  * The server's list with a chat shown as running when this computer's store
  * runs it: the server never hears of a turn the app runs here and lists it as

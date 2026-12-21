@@ -56,6 +56,8 @@ const options = {
 if (Array.isArray(settings.builtInTools)) options.tools = settings.builtInTools;
 if (settings.resume) options.resume = settings.resume;
 if (settings.effort) options.effort = settings.effort;
+// The SDK writes it after the result line; the loop below reads to the end.
+if (settings.promptSuggestions) options.promptSuggestions = true;
 const inboxServer = mcpServers?.ytimesy;
 let boxTools = null;
 if (settings.boxTools?.module && inboxServer?.url) {

@@ -46,6 +46,8 @@ import {
 	TURN_BOX_TUNNEL_LINK_PATHS,
 	TURN_BOX_TUNNEL_MAX_BODY_CHARS,
 } from "#/domain/turn-box-tunnel";
+import { turnUsageFact } from "#/domain/usage-report";
+import type { LocalNextSuggestion } from "../../domain/next-suggestion";
 import type { InboxRow } from "../edge/device-hub/device-hub-routes";
 import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
 import { EdgeEndpoints } from "./turn-box-endpoints";
@@ -301,6 +303,8 @@ export type LocalProgressEvent = {
 	readonly items: readonly SessionItem[];
 	/** Set on the turn's last write. */
 	readonly settled?: "completed" | "failed" | "cancelled";
+	/** Sent after it, with no items: the settled turn's next message suggestion. */
+	readonly suggestion?: LocalNextSuggestion;
 	/**
 	 * A send the window started on this computer that the server then refused
 	 * (or never answered): the turn was cancelled and its copy removed; the
@@ -895,6 +899,8 @@ export class TurnBoxTurnSession {
 	private claudeBacklog: string[] = [];
 	private claudeTools: string | null = null;
 	private finished = false;
+	/** A request started before finalize that still travels the turn's socket. */
+	private held: Promise<unknown> | null = null;
 	private reconnecting = false;
 	/**
 	 * A computer's own send starts before the server has answered (local-first
@@ -1715,12 +1721,13 @@ export class TurnBoxTurnSession {
 		// A local-only turn ends here: the store holds its final state (LocalTurnSession).
 		if (this.standalonePorts) return state;
 		await this.grantAnswered();
-		// State only for a chat whose content stays here: no items, messages or
-		// report leave the computer.
+		// State and token counts only for a chat whose content stays here: no
+		// items, messages or report leave the computer.
+		const { known, ...usage } = turnUsageFact(items);
 		const response = await this.post(
 			TURN_BOX_PATHS.finalize,
 			this.contentFree
-				? { state, from: "-", items: [] }
+				? { state, from: "-", items: [], ...(known ? { usage } : {}) }
 				: {
 						state,
 						...this.turnItems(items),
@@ -1737,10 +1744,38 @@ export class TurnBoxTurnSession {
 		const body = (await response.json()) as { state?: typeof state };
 		// The socket is going away: calls after this (the box's last port
 		// writes) must not be sent on it, and go over HTTP.
-		this.tunnel?.closed();
+		const tunnel = this.tunnel;
+		const socket = this.socket;
+		const close = () => {
+			tunnel?.closed();
+			socket?.close();
+		};
 		this.tunnel = null;
-		this.socket?.close();
+		if (this.held) void this.held.finally(close);
+		else close();
 		return body.state ?? null;
+	}
+
+	/** Keeps the turn's socket open after finalize until `request` settled (bounded by its caller). */
+	holdForRequest(request: Promise<unknown>) {
+		this.held = request.catch(() => undefined);
+	}
+
+	/** Saves a settled turn's suggestion with the server, over HTTP. */
+	async postSuggestion(input: unknown) {
+		if (this.standalonePorts) return;
+		const response = await this.post(TURN_BOX_PATHS.suggestion, input);
+		await response.body?.cancel().catch(() => undefined);
+	}
+
+	/** Shows a suggestion in this computer's own window. */
+	tapSuggestion(suggestion: LocalNextSuggestion) {
+		this.options.onLocalProgress?.({
+			sessionId: this.turn.session_id,
+			turnId: this.turn.id,
+			items: [],
+			suggestion,
+		});
 	}
 
 	/** The turn's messages and items; the edge answers "not modified" for the version held. */

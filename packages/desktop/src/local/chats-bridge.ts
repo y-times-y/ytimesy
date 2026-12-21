@@ -37,6 +37,7 @@ function miss(request: ChatsRequest | null) {
 			ok: false,
 			message: "Open ytimesy on this computer to move the chat here.",
 		};
+	if (request?.op === "usage") return { rows: [] };
 	if (request?.op === "projects") return { projects: [] };
 	if (request?.op === "add-project") return null;
 	if (request?.op === "remove-project" || request?.op === "set-project-y2")

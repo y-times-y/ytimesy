@@ -208,3 +208,22 @@ describe("the open chat when its turn on this computer settles", () => {
 		).toBeNull();
 	});
 });
+
+describe("a next message suggestion from a chat on this computer", () => {
+	const event = {
+		sessionId: "s",
+		turnId: "t",
+		items: [],
+		suggestion: { chatId: "s", messageId: "m", text: "Run the tests" },
+	};
+
+	it("comes through with no items", () => {
+		expect(parseLocalTurnProgress(event)?.suggestion).toEqual(event.suggestion);
+	});
+
+	it("is dropped when malformed", () => {
+		expect(
+			parseLocalTurnProgress({ ...event, suggestion: { text: "x" } }),
+		).toBeNull();
+	});
+});

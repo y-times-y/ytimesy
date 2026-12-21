@@ -674,3 +674,20 @@ button.canvas-picker:hover {
 .canvas-compare-bar .canvas-picker {
 	max-width: 60%;
 }
+
+/* A page shown inline in the message (inline-html-card.tsx): the message is its frame. */
+.inline-html {
+	margin: 8px 0;
+	max-width: 100%;
+	overflow: hidden;
+	border: 1px solid var(--menu-border, #ffffff1c);
+	border-radius: 12px;
+	background: transparent;
+}
+.inline-html-frame {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: transparent;
+}

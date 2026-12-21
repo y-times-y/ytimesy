@@ -555,7 +555,13 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 		const { ports } = await setup();
 		const members = (value: object) =>
 			Object.keys(value)
-				.filter((key) => key !== "modelAccess" && key !== "flush")
+				.filter(
+					(key) =>
+						key !== "modelAccess" &&
+						key !== "flush" &&
+						// The box's own: it keeps the socket open for a suggestion.
+						key !== "holdForRequest",
+				)
 				.sort();
 		expect(members(ports)).toEqual(members(localTurnPorts));
 	});

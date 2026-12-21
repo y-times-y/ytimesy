@@ -15,6 +15,7 @@ import type { LocalAgent } from "./local-import-view";
 import type { MemoryRecall, SavedMemoryLine } from "./memory-marker";
 import type { MessageAttachment } from "./message-attachment";
 import type { FailoverReason } from "./model-failover";
+import type { NextSuggestion } from "./next-suggestion";
 import type { PushApprovalRequest, PushResult } from "./push-approval";
 import { visibleRuntimeUserText } from "./runtime-handoff";
 import type { RequestableSecretKind, RequestedSecret } from "./secret-request";
@@ -35,6 +36,8 @@ export type ToolActivityStatus =
 export type UserMessageItem = {
 	readonly contextUsage?: Pick<CodexUsage, "context" | "compacting">;
 	readonly apiUsage?: ApiTokenUsage;
+	/** The next message this turn suggested (next-suggestion.ts); not model history. */
+	readonly nextSuggestion?: NextSuggestion;
 	readonly kind: "userMessage";
 	readonly id: SessionItemId;
 	readonly text: string;
@@ -172,6 +175,12 @@ export type CanvasItem = {
 	 */
 	readonly ownerThreadId?: string;
 	readonly ownerItemId?: string;
+	/**
+	 * A page shown inline in the thread (html-render.ts), not a canvas of the
+	 * panel: drawn in the message at this height, never listed with the
+	 * chat's canvases. Older items have none.
+	 */
+	readonly inline?: { readonly height: number };
 };
 
 /** Memory lines this turn added: by the agent's own commits or the save hook after it. */

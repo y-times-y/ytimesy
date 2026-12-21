@@ -279,7 +279,11 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 					messagesFrom: inner.messagesFrom,
 				};
 				if (!received) {
-					store.receiveTurn({ ...input, epoch });
+					store.receiveTurn({
+						...input,
+						epoch,
+						modelId: inner.turn.model_id,
+					});
 					// What the chat runs on outlives this launch: a message another device
 					// sends after a restart continues it (a send needs the same route).
 					store.setChatMeta(chatId, {

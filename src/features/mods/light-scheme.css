@@ -561,6 +561,7 @@ html[data-app-scheme="light"] .canvas-note:hover { background: rgba(0, 0, 0, 0.0
 html[data-app-scheme="light"] .canvas-compare { background: rgba(0, 0, 0, 0.078); }
 html[data-app-scheme="light"] .canvas-compare-pane { background: #f7f7f7; }
 html[data-app-scheme="light"] .canvas-compare-bar { border-bottom: 1px solid rgba(0, 0, 0, 0.071); }
+html[data-app-scheme="light"] .inline-html { border: 1px solid var(--menu-border, rgba(0, 0, 0, 0.11)); }
 /* src/features/evidence/evidence.css */
 html[data-app-scheme="light"] .evidence-card { border: 1px solid rgba(0, 0, 0, 0.11); background: rgba(0, 0, 0, 0.016); color: #292929; }
 html[data-app-scheme="light"] .evidence-header { border-bottom: 1px solid rgba(0, 0, 0, 0.063); color: #141414; }
@@ -812,6 +813,8 @@ html[data-app-scheme="light"] .session-composer { background: #f3f3f3; box-shado
 html[data-app-scheme="light"] .session-composer:has(textarea:focus-visible) { box-shadow: inset 0 0 0 1px #7f7f7f; }
 html[data-app-scheme="light"] .session-composer textarea { color: #141414; }
 html[data-app-scheme="light"] .session-composer textarea::placeholder { color: rgba(0, 0, 0, 0.4); }
+html[data-app-scheme="light"] .composer-suggestion { color: rgba(0, 0, 0, 0.4); }
+html[data-app-scheme="light"] .composer-suggestion button { border: 1px solid rgba(0, 0, 0, 0.16); }
 html[data-app-scheme="light"] .child-task-card { border: 1px solid rgba(0, 0, 0, 0.086); background: rgba(0, 0, 0, 0.012); }
 html[data-app-scheme="light"] .child-task-card > summary:hover { background: rgba(0, 0, 0, 0.016); }
 html[data-app-scheme="light"] .child-task-card > summary:focus-visible { outline: 1px solid rgba(0, 0, 0, 0.439); }

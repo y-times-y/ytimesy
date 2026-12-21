@@ -1,6 +1,7 @@
 import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { type ServerAnalyticsEvent, serverAnalyticsEvents } from "./analytics";
+import type { ApiTokenUsage } from "./api-token-usage";
 import { deviceCapabilitiesSchema } from "./local-capabilities";
 import {
 	MESSAGE_ATTACHMENT_LIMITS,
@@ -29,6 +30,8 @@ export const TURN_BOX_PATHS = {
 	finalize: `${TURN_BOX_API_PREFIX}/finalize`,
 	history: `${TURN_BOX_API_PREFIX}/history`,
 	reserve: `${TURN_BOX_API_PREFIX}/reserve`,
+	/** A settled turn's next message suggestion (next-suggestion-delivery.ts). */
+	suggestion: `${TURN_BOX_API_PREFIX}/suggestion`,
 	cancel: `${TURN_BOX_API_PREFIX}/cancel`,
 	/** One lease-checked call of a turn "port" (see `boxPortArgs`). */
 	port: `${TURN_BOX_API_PREFIX}/port`,
@@ -384,6 +387,17 @@ export const finalizeRequest = z.object({
 	 */
 	publish: z.boolean().optional(),
 	/**
+	 * Token counts of a turn whose chat keeps its content on its computer:
+	 * numbers only, for the Usage page (its items are not sent).
+	 */
+	usage: z
+		.object({
+			inputTokens: z.number().int().min(0),
+			outputTokens: z.number().int().min(0),
+			cacheReadTokens: z.number().int().min(0),
+		})
+		.optional(),
+	/**
 	 * A computer's helper turn: its report for its lead, made on the computer
 	 * before the turn settled. The edge files it (and wakes the lead) once
 	 * the turn is settled in this state.
@@ -425,6 +439,15 @@ export const historyResponse = z.union([
 ]);
 export type TurnBoxHistoryResponse = z.infer<typeof historyResponse>;
 
+const tokenUsage = z.custom<ApiTokenUsage>(
+	(value) => !!value && typeof value === "object",
+);
+export const suggestionRequest = z.object({
+	itemId: z.string().min(1).max(200),
+	apiUsage: tokenUsage.optional(),
+	text: z.string().max(400).nullable(),
+	usage: tokenUsage.nullable(),
+});
 export const reserveRequest = z.object({
 	tokens: z.number().int().min(1).max(50_000_000),
 });

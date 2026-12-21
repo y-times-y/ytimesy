@@ -43,8 +43,8 @@ const count = (pattern: RegExp) => {
  * time.
  */
 const REWRITES_ALLOWED: Record<string, number> = {
-	// enqueue (a whole replacement), finalize and legacy progress and checkpoint (a turn whose row holds the whole array), replaced card, the stale-turn sweeps
-	"src/server/adapters/api-turns.ts": 5,
+	// enqueue (a whole replacement), finalize and legacy progress and checkpoint (a turn whose row holds the whole array), replaced card, patched suggestion item, the stale-turn sweeps
+	"src/server/adapters/api-turns.ts": 6,
 	"src/server/adapters/agent-sessions.ts": 2,
 	// idle-chat writers (compare-and-set against the effective chat)
 	"src/server/adapters/background-command-sessions.ts": 1,
