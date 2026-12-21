@@ -48,6 +48,7 @@ import {
 } from "#/domain/chat-address";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
+	HELD_VIEW_FRESH_MS,
 	heldViewConfirmation,
 	liveChatTurnStatus,
 	openedTurnStatus,
@@ -4427,6 +4428,9 @@ export function WorkspaceHome({
 					hub: userHubStore.turnStatus(id),
 					listed: listedChatTurnStatus(listed, id),
 					store: storeChatTurnStatus(id),
+					heldFresh:
+						Date.now() - (viewHeldAt.current.get(id) ?? 0) <=
+						HELD_VIEW_FRESH_MS,
 				},
 				cached,
 			);

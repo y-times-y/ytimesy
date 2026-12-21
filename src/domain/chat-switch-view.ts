@@ -20,13 +20,21 @@ export function liveChatTurnStatus(input: {
 	readonly listed?: SessionTurnStatus;
 	/** The status of the chat's entry in this computer's store; absent for a chat it does not hold. */
 	readonly store?: SessionTurnStatus;
+	/**
+	 * The held view was read within HELD_VIEW_FRESH_MS. A store that lists the
+	 * chat as ended contradicts a view read longer ago than that (the turn ended
+	 * since: it showed working when opened again); a fresher view may be of a
+	 * turn the store has not listed yet, so it stands.
+	 */
+	readonly heldFresh?: boolean;
 }): SessionTurnStatus | undefined {
 	// A running turn on this computer is certain; a hub status heard earlier
 	// ("completed" of the turn before, until the server hears of the new one)
 	// must not hide it.
 	if (input.store === "running") return "running";
 	if (input.hub) return input.hub;
-	if (input.store !== undefined) return undefined;
+	if (input.store !== undefined)
+		return input.heldFresh === false ? "idle" : undefined;
 	return input.listed;
 }
 
