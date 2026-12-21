@@ -85,6 +85,15 @@ async function customize(app: Desktop, ask: string, done: string) {
 		"the agent's answer",
 		60_000,
 	);
+	// The turn's version is saved when the turn ends, and a turn that changed
+	// something ends after the app's own look and critique rounds, which take
+	// longer than the first answer on a slow machine: wait for the chat to be idle.
+	const chatId = (await app.path()).split("/thread/")[1] ?? "";
+	const answered = Date.now();
+	await app.waitForState(chatId, "idle", 150_000);
+	console.error(
+		`[e2e] the turn ended ${((Date.now() - answered) / 1000).toFixed(1)} s after its answer`,
+	);
 }
 
 const modTab = (app: Desktop, key: string) =>
