@@ -364,3 +364,31 @@ export function withLocalChats<
 	// A listed chat's other fields are all optional in the sidebar's rows.
 	return added.length ? [...chats, ...(added as unknown as Chat[])] : chats;
 }
+
+/**
+ * The server's list with a chat shown as running when this computer's store
+ * runs it: the server never hears of a turn the app runs here and lists it as
+ * idle. Only ever to running (the store's "not running" can be seconds old).
+ * The same array when nothing changes.
+ */
+export function withLocalRunning<
+	Chat extends { readonly id: string; readonly turnStatus?: string },
+>(
+	chats: readonly Chat[],
+	entries: readonly LocalChatListEntry[] | null,
+): readonly Chat[] {
+	if (!entries?.length) return chats;
+	const running = new Set(
+		entries
+			.filter((entry) => entry.complete && entry.state === "running")
+			.map((entry) => entry.id),
+	);
+	if (!running.size) return chats;
+	let changed = false;
+	const next = chats.map((chat) => {
+		if (!running.has(chat.id) || chat.turnStatus === "running") return chat;
+		changed = true;
+		return { ...chat, turnStatus: "running" as const };
+	});
+	return changed ? next : chats;
+}
