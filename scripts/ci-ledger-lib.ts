@@ -314,7 +314,7 @@ export function advisoryReport(advisoryJobs: LedgerJob[], history: Ledger) {
 	);
 	const lines = failures.map(
 		(f) =>
-			`ADVISORY: not blocking: ${f.journey} (${f.platform}, ${f.set}) failed: ${f.assertion}\n  ledger: ${f.ledger}`,
+			`ADVISORY: not blocking: ${f.journey} (${f.set}) failed: ${f.assertion}\n  ledger: ${f.ledger}`,
 	);
 	for (const j of shardFailed)
 		lines.push(

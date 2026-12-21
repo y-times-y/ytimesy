@@ -66,7 +66,13 @@ async function pool<T, R>(
 async function jobResults(jobId: number): Promise<JourneyResult[]> {
 	const file = `${CACHE}/${jobId}.json`;
 	if (existsSync(file)) return JSON.parse(readFileSync(file, "utf8"));
-	const log = await gh("api", `repos/${REPO}/actions/jobs/${jobId}/logs`);
+	const path = `repos/${REPO}/actions/jobs/${jobId}/logs`;
+	// A newer gh refuses a log with colour codes unless told to print it.
+	const log = await gh("api", path).catch((e: unknown) =>
+		/escape sequences/.test(String(e))
+			? gh("api", "--allow-escape-sequences", path)
+			: Promise.reject(e),
+	);
 	const results = parseJobLog(log);
 	mkdirSync(CACHE, { recursive: true });
 	writeFileSync(file, JSON.stringify(results));
@@ -161,7 +167,13 @@ async function thisRun(id: string) {
 
 async function main() {
 	const id = opt("this-run", "");
-	if (id) return thisRun(id);
+	// The advisory report never fails a run: if it cannot read the logs it says so.
+	if (id)
+		return thisRun(id).catch((e: unknown) => {
+			console.log(
+				`Advisory report unavailable: ${e instanceof Error ? e.message : e}`,
+			);
+		});
 	const runs = await history(null);
 	const ledger = buildLedger(runs);
 	writeFileSync(".ci-ledger.json", `${JSON.stringify(ledger, null, 2)}\n`);

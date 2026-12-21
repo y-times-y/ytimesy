@@ -190,9 +190,7 @@ describe("advisoryReport", () => {
 			history,
 		);
 		expect(r.failures).toHaveLength(1);
-		expect(r.text).toContain(
-			"ADVISORY: not blocking: a (mac, mac) failed: boom",
-		);
+		expect(r.text).toContain("ADVISORY: not blocking: a (mac) failed: boom");
 		expect(r.text).toContain(
 			"ledger: failed 1 of 2 finished main runs (50.0% pass), last failure run 3",
 		);
