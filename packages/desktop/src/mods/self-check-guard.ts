@@ -11,10 +11,15 @@ export type SelfCheckPage = {
 	/** A Customize turn starts: page errors from before it no longer count. */
 	begin(): Promise<void>;
 	/**
-	 * The change on the page judged against `before` (the last good version);
-	 * `narrow`: also at a narrow window width.
+	 * The change on the page judged against `before` (the last good version).
+	 * `narrow`: also at a narrow window width, which squeezes the person's
+	 * window for a moment (an emulated viewport): asked only when the turn
+	 * is about to end, never after each file the agent writes.
 	 */
-	check(before: ModsSnapshot): Promise<SelfCheckResult>;
+	check(
+		before: ModsSnapshot,
+		options?: { readonly narrow?: boolean },
+	): Promise<SelfCheckResult>;
 	/** A picture of the window as it is (JPEG, base64), or null when none can be taken. */
 	capture(): Promise<string | null>;
 	/** Puts a standard screen up; the returned function puts things back. */
@@ -159,6 +164,8 @@ export function createCustomizeGuard(input: {
 }) {
 	const max = input.maxAttempts ?? MAX_FINISH_ATTEMPTS;
 	const turns = new Map<string, Turn>();
+	/** The folder's change (its status) the narrow width was last checked on. */
+	let narrowChecked: string | null = null;
 	/** The turn `start` last began: `look` carries no turn id of its own. */
 	let current: string | null = null;
 	const stats = {
@@ -200,10 +207,11 @@ export function createCustomizeGuard(input: {
 		}
 		return turn;
 	};
-	const check = async () => {
+	/** Wide only unless `narrow`: the narrow width squeezes the visible window, so it is checked once, as the turn ends. */
+	const check = async (narrow = false) => {
 		const page = input.page();
 		if (!page) return null;
-		return page.check(await input.lastGood());
+		return page.check(await input.lastGood(), { narrow });
 	};
 
 	/**
@@ -281,7 +289,12 @@ export function createCustomizeGuard(input: {
 			const turn = turnOf(turnId);
 			if (turn.settled) return null;
 			if (!(await input.dirty().catch(() => false))) return null;
-			const result = await check().catch(() => null);
+			// A turn continued after the app's own notice is a new turn: the narrow width is remembered by what was checked.
+			const fingerprint = await input.status().catch(() => "");
+			const narrow = fingerprint !== narrowChecked;
+			// Tried once per change, whatever came of it: a squeeze is never repeated for the same change.
+			if (narrow) narrowChecked = fingerprint;
+			const result = await check(narrow).catch(() => null);
 			if (!result) return null;
 			const page = input.page();
 			if (result.ok) {

@@ -91,14 +91,17 @@ export function electronSelfCheckPage(
 			await ready();
 			await call(`${api}.begin()`);
 		},
-		check: async (before: ModsSnapshot) => {
+		check: async (before: ModsSnapshot, options?: { narrow?: boolean }) => {
 			await ready();
 			const stamp = push();
 			const input = JSON.stringify({ before, stamp });
 			const wide = await call<SelfCheckResult>(`${api}.check(${input})`);
-			const atNarrow = await narrow(() =>
-				call<SelfCheckResult>(`${api}.check(${input}, true)`),
-			);
+			// The narrow width squeezes the window on screen: only when asked.
+			const atNarrow = options?.narrow
+				? await narrow(() =>
+						call<SelfCheckResult>(`${api}.check(${input}, true)`),
+					)
+				: null;
 			const problems: SelfCheckProblem[] = [
 				...wide.problems,
 				...(atNarrow?.problems ?? []).filter(
