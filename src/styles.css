@@ -7048,14 +7048,10 @@ body:has([data-new-version]) .usage-warning-banner {
 .account-pin span {
 	color: #8a8a8a;
 }
-.account-pin select {
-	background: #ffffff08;
-	border: 1px solid #ffffff1a;
-	border-radius: 8px;
-	color: #ededed;
-	font: inherit;
+.account-pin .menu-select-trigger {
 	max-width: 15rem;
-	padding: 3px 8px;
+	height: 28px;
+	font: inherit;
 }
 
 /* One route's own error panel (features/app/app-status.tsx RouteError). */
