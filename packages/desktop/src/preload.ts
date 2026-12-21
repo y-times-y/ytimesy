@@ -407,6 +407,8 @@ if (
 			ipcRenderer.invoke(CHANNELS.modsCancelInstall, { token }),
 		fetch: (folder, request) =>
 			ipcRenderer.invoke(CHANNELS.modsFetch, { folder, request }),
+		setReviewBigChanges: (on) =>
+			ipcRenderer.invoke(CHANNELS.modsSetReviewBig, { on }),
 		setAllowPlugins: (on) =>
 			ipcRenderer.invoke(CHANNELS.pluginsSetAllowed, { on }),
 		trustPlugin: (folder, on) =>

@@ -13,6 +13,7 @@
 			"packages/*/build.mjs",
 			"packages/desktop/e2e/**",
 			"!scripts/setup-github-app.mjs",
+			"!src/domain/mod-shaders-bundle.ts",
 			"*.json",
 			"vite.config.ts",
 			"vitest.config.ts",

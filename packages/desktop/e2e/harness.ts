@@ -582,6 +582,10 @@ export class Desktop {
 	readonly profile: string;
 	private readonly sessionsHome: string;
 	private app?: Launched;
+	/** The app's remote-debugging port (for reading a sandboxed frame's own target). */
+	get debugPort() {
+		return this.app?.port;
+	}
 	private cdp?: Cdp;
 	private modelUrl = "";
 	/** The fake Claude Code CLI, when the journey asked for one. */

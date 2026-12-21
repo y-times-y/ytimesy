@@ -44,19 +44,32 @@ const CHECKLIST_MANIFEST = JSON.stringify(
 const CHECKLIST_PAGE = `<ul><li><label><input type="checkbox"> Tests pass</label></li></ul>
 <script>ytimesy.storage.get("done").then(() => {});</script>`;
 
-/** The scripted agent writes these files in order, one tool call each, then says it is done. */
+/**
+ * The scripted agent writes these files in order, one tool call each, looks at
+ * the result (the app does not let a turn that changed something finish
+ * without), and says it is done. When the app then sends a notice of its own
+ * (a critique of a big change such as a new mod, a refused finish), a user
+ * text that does not carry the request, it looks once more and says it again.
+ */
 function agentWrites(
 	app: Desktop,
 	ask: string,
 	files: [string, string][],
 	done: string,
 ) {
+	const look = { tool: { name: "look", input: { screens: ["chat"] } } };
 	app.model.script = (request) => {
-		if (!request.lastUser.includes(ask)) return undefined;
-		const next = files[request.toolsSince];
-		return next
-			? { tool: { name: "write", input: { path: next[0], content: next[1] } } }
-			: { text: done };
+		if (!request.tools.includes("look")) return undefined;
+		if (request.lastUser.includes(ask)) {
+			const next = files[request.toolsSince];
+			if (next)
+				return {
+					tool: { name: "write", input: { path: next[0], content: next[1] } },
+				};
+			return request.toolsSince > files.length ? { text: done } : look;
+		}
+		if (!request.allUserText.includes(ask)) return undefined;
+		return request.toolsSince > 0 ? { text: done } : look;
 	};
 }
 
@@ -71,6 +84,15 @@ async function customize(app: Desktop, ask: string, done: string) {
 			),
 		"the agent's answer",
 		60_000,
+	);
+	// The turn's version is saved when the turn ends, and a turn that changed
+	// something ends after the app's own look and critique rounds, which take
+	// longer than the first answer on a slow machine: wait for the chat to be idle.
+	const chatId = (await app.path()).split("/thread/")[1] ?? "";
+	const answered = Date.now();
+	await app.waitForState(chatId, "idle", 150_000);
+	console.error(
+		`[e2e] the turn ended ${((Date.now() - answered) / 1000).toFixed(1)} s after its answer`,
 	);
 }
 
