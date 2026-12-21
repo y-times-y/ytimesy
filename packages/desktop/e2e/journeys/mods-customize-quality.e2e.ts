@@ -287,6 +287,28 @@ test("the example shader background, written by the agent, draws behind the app,
 				`[e2e] scene frame at the end: ${await sceneFrameState(app)}`,
 			);
 			console.error(
+				`[e2e] scene covers: ${await app.c.eval<string>(
+					`JSON.stringify({ attr: document.documentElement.hasAttribute('data-mod-background'), main: getComputedStyle(document.querySelector('.workspace-main') || document.body).backgroundColor, bodyBg: getComputedStyle(document.body).backgroundColor, top: (() => { const e = document.elementFromPoint(innerWidth * 0.6, innerHeight * 0.5); return e ? e.tagName + '.' + String(e.className).slice(0, 40) : null; })() })`,
+					false,
+				)}`,
+			);
+			// Bring the scene to the front: does its frame paint at all?
+			await app.c.eval<boolean>(
+				"(() => { const e = document.querySelector('.mod-background'); if (e) e.style.zIndex = '99999'; return true; })()",
+				false,
+			);
+			await delay(500);
+			const front = await sceneMetrics(app);
+			console.error(`[e2e] scene in front: ${JSON.stringify(front)}`);
+			const { data: frontPng } = await app.c.send<{ data: string }>(
+				"Page.captureScreenshot",
+				{ format: "png" },
+			);
+			writeFileSync(
+				`${process.env.E2E_ARTIFACTS}/scene-in-front.png`,
+				Buffer.from(frontPng, "base64"),
+			);
+			console.error(
 				`[e2e] scene boxes: ${await app.c.eval<string>(
 					`JSON.stringify([...document.querySelectorAll('.mod-background, .mod-background iframe')].map(e => { const r = e.getBoundingClientRect(); const c = getComputedStyle(e); return { tag: e.tagName, w: Math.round(r.width), h: Math.round(r.height), opacity: c.opacity, display: c.display, loaded: e.dataset.modLoaded }; }))`,
 					false,

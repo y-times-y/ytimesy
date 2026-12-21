@@ -329,6 +329,8 @@ export async function shot(app: Desktop, name: string) {
  */
 type DomNode = {
 	nodeId: number;
+	nodeName?: string;
+	attributes?: string[];
 	children?: DomNode[];
 	contentDocument?: DomNode;
 };
@@ -499,28 +501,47 @@ export async function sceneFrameState(app: Desktop): Promise<string> {
 			),
 		]);
 	try {
-		const tree = await bounded(
-			app.c.send<{
-				frameTree: { childFrames?: { frame: { id: string; url?: string } }[] };
-			}>("Page.getFrameTree", {}),
+		const { root } = await bounded(
+			app.c.send<{ root: DomNode }>("DOM.getDocument", {
+				depth: -1,
+				pierce: true,
+			}),
 		);
+		const frames: DomNode[] = [];
+		const seen: string[] = [];
+		const walk = (node: DomNode, under: boolean) => {
+			const inside =
+				under ||
+				(node.attributes ?? []).some((value) => value === "mod-background");
+			if (node.nodeName === "IFRAME") {
+				seen.push(
+					`iframe(${(node.attributes ?? []).filter((v) => v.startsWith("mod-")).join(",")} doc=${Boolean(node.contentDocument)})`,
+				);
+				if (inside && node.contentDocument) frames.push(node.contentDocument);
+			}
+			for (const child of node.children ?? []) walk(child, inside);
+			if (node.contentDocument) walk(node.contentDocument, inside);
+		};
+		walk(root, false);
 		const out: string[] = [];
-		for (const child of tree.frameTree.childFrames ?? []) {
-			const world = await bounded(
-				app.c.send<{ executionContextId: number }>("Page.createIsolatedWorld", {
-					frameId: child.frame.id,
+		for (const document of frames) {
+			const object = await bounded(
+				app.c.send<{ object: { objectId: string } }>("DOM.resolveNode", {
+					nodeId: document.nodeId,
 				}),
 			);
 			const result = await bounded(
-				app.c.send<{ result: { value?: string } }>("Runtime.evaluate", {
-					contextId: world.executionContextId,
+				app.c.send<{ result: { value?: string } }>("Runtime.callFunctionOn", {
+					objectId: object.object.objectId,
 					returnByValue: true,
-					expression: `(() => { const sea = document.getElementById('sea'); let renderer = ''; try { const gl = document.createElement('canvas').getContext('webgl2'); const info = gl && gl.getExtension('WEBGL_debug_renderer_info'); renderer = gl ? (info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'webgl, no renderer info') : 'no webgl'; } catch (e) { renderer = String(e); } return JSON.stringify({ size: innerWidth + 'x' + innerHeight, ids: [...document.querySelectorAll('[id]')].map(e => e.id), canvases: document.querySelectorAll('canvas').length, shaderCanvas: Boolean(sea && sea.querySelector('canvas')), fallback: sea && sea.dataset.shaderFallback, state: document.readyState, hidden: document.hidden, renderer }); })()`,
+					functionDeclaration: `function () { const document = this; const sea = document.getElementById('sea'); let renderer = ''; try { const gl = document.createElement('canvas').getContext('webgl2'); const info = gl && gl.getExtension('WEBGL_debug_renderer_info'); renderer = gl ? (info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : 'webgl, no renderer info') : 'no webgl'; } catch (e) { renderer = String(e); } const view = document.defaultView; return JSON.stringify({ size: view.innerWidth + 'x' + view.innerHeight, ids: [...document.querySelectorAll('[id]')].map(e => e.id), canvases: document.querySelectorAll('canvas').length, shaderCanvas: Boolean(sea && sea.querySelector('canvas')), fallback: sea && sea.dataset.shaderFallback, state: document.readyState, hidden: document.hidden, renderer }); }`,
 				}),
 			);
 			out.push(result.result.value ?? "no value");
 		}
-		return out.length ? out.join(" | ") : "no child frames";
+		return out.length
+			? out.join(" | ")
+			: `no background frame document; iframes: ${seen.join(" ")}`;
 	} catch (error) {
 		return `unreadable: ${String(error)}`;
 	}
