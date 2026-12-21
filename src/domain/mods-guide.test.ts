@@ -155,8 +155,8 @@ describe("the guide gives facts, not gates", () => {
 			"box-shadow",
 			"fillRect",
 			"background-repeat",
-			"A worked sidebar: pixel RPG",
-			"styles/pixel-rpg.css",
+			"A worked example: a lighthouse sidebar",
+			"styles/lighthouse.css",
 		])
 			expect(text, words).toContain(words);
 	});

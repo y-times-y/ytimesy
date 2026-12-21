@@ -234,40 +234,30 @@ export const SHADERS_SECTION: GuideSection = {
 - Tiles: hard-stop gradients give bricks, checks and stripes, \`linear-gradient(90deg, #0004 2px, #0000 2px)\` with \`background-size: 16px 16px\`; a \`data:\` SVG tile repeated with \`background-repeat: repeat\` gives stars, grass or water.
 - Pixel text: embed a font as a \`data:\` URL; without one, a bold \`ui-monospace\`, upper case, with \`letter-spacing\` and a hard \`text-shadow: 2px 2px 0 #000\`.
 
-### A worked sidebar: pixel RPG
+### A worked example: a lighthouse sidebar
 
-\`styles/pixel-rpg.css\` makes the sidebar a night-sky castle map with golden labels. Every other region keeps its look.
+One style file, three background layers (a lighthouse sprite, a star tile, a sky gradient) and row colours. It shows the mechanics; the motif is only an example. A scene can have as many layers as the idea needs (sky, moon, far hills, trees, buildings, ground, foreground), each its own \`url()\` or gradient in the same declaration, and each can be as detailed as you care to draw.
 
 \`\`\`css
+/* styles/lighthouse.css */
 [data-slot="sidebar"] {
-	--app-sidebar-bg: #1a1033;
-	--app-font: ui-monospace, "SF Mono", Menlo, monospace;
-	--app-radius: 0px;
-	--list-text-strong: #fff2b8;
-	--list-text-secondary: #e6d9ff;
-	--list-text-muted: #b9a5e8;
-	--list-heading-color: #ffd34d;
-	--list-icon-color: #ffd34d;
-	--list-hover-bg: #3b2578;
-	--list-selected-bg: #5a35a8;
-	background-color: #1a1033;
+	--app-sidebar-bg: #0b1a2e;
+	--list-text-strong: #ffffff;
+	--list-text-secondary: #cfe6ff;
+	--list-text-muted: #9fc0e6;
+	--list-heading-color: #ffe08a;
+	--list-icon-color: #ffe08a;
+	--list-hover-bg: #1f3a63;
+	--list-selected-bg: #2c5088;
+	background-color: #0b1a2e;
 	background-image:
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 14' shape-rendering='crispEdges'%3E%3Crect x='0' y='12' width='24' height='2' fill='%232d6a3a'/%3E%3Crect x='9' y='4' width='6' height='8' fill='%238a7fb0'/%3E%3Crect x='9' y='2' width='2' height='2' fill='%238a7fb0'/%3E%3Crect x='13' y='2' width='2' height='2' fill='%238a7fb0'/%3E%3Crect x='11' y='8' width='2' height='4' fill='%231a1033'/%3E%3Crect x='10' y='5' width='1' height='1' fill='%23ffd34d'/%3E%3Crect x='13' y='5' width='1' height='1' fill='%23ffd34d'/%3E%3C/svg%3E"),
-		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Crect x='4' y='6' width='1' height='1' fill='%23fff2b8'/%3E%3Crect x='19' y='3' width='1' height='1' fill='%23fff'/%3E%3Crect x='26' y='15' width='1' height='1' fill='%23fff2b8'/%3E%3Crect x='11' y='22' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"),
-		linear-gradient(#1a1033, #3a1d6e);
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 20' shape-rendering='crispEdges'%3E%3Crect x='4' y='6' width='4' height='12' fill='%23e8e8e8'/%3E%3Crect x='4' y='9' width='4' height='2' fill='%23c0392b'/%3E%3Crect x='4' y='13' width='4' height='2' fill='%23c0392b'/%3E%3Crect x='3' y='4' width='6' height='2' fill='%23333'/%3E%3Crect x='5' y='2' width='2' height='2' fill='%23ffe08a'/%3E%3Crect x='0' y='18' width='12' height='2' fill='%232b3a4a'/%3E%3C/svg%3E"),
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Crect x='4' y='6' width='1' height='1' fill='%23fff'/%3E%3Crect x='19' y='3' width='1' height='1' fill='%23ffe08a'/%3E%3Crect x='26' y='15' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"),
+		linear-gradient(#0b1a2e, #1d4f7a);
 	background-repeat: no-repeat, repeat, no-repeat;
-	background-size: 192px auto, 96px 96px, 100% 100%;
-	background-position: center bottom, 0 0, 0 0;
+	background-size: 84px auto, 96px 96px, 100% 100%;
+	background-position: right 24px bottom 0, 0 0, 0 0;
 	image-rendering: pixelated;
-}
-[data-slot="sidebar"] .sidebar-nav-item,
-[data-slot="sidebar"] .sidebar-chat {
-	border: 2px solid transparent;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-}
-[data-slot="sidebar"] .sidebar-nav-item[aria-current="page"] {
-	border-color: #ffd34d;
 }
 \`\`\`
 
