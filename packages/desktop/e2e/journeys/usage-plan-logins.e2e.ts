@@ -67,7 +67,7 @@ test("turns on a Claude Code login and a Codex login are all counted in the app'
 			).toBeGreaterThan(0);
 			expect(
 				sum(claudeRows, "unknownTurns"),
-				"Claude Code turns without counts",
+				`Claude Code turns without counts (rows: ${JSON.stringify(usage.rows)})`,
 			).toBe(0);
 			expect(sum(codexRows, "inputTokens"), "Codex tokens").toBeGreaterThan(0);
 
