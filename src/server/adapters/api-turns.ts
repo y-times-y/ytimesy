@@ -651,7 +651,9 @@ export async function enqueueApiTurn(input: {
 					jsonbText(written),
 					input.idempotencyKey ?? null,
 					executor,
-					JSON.stringify(turnSettingsWithSuggestionWish(input.settings, executor)),
+					JSON.stringify(
+						turnSettingsWithSuggestionWish(input.settings, executor),
+					),
 					input.failover ? JSON.stringify(input.failover) : null,
 					input.routeId,
 					subscription ? "codex" : "api",
