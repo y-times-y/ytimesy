@@ -14,7 +14,9 @@ cloud-machine part is not built.
 - On a pull request, `.github/workflows/e2e.yml` runs, through
   `e2e-linux.yml` in 2 jobs, the core journeys
   (`packages/desktop/e2e/core-journeys.txt`) and the ones the pull request adds
-  or changes (`packages/desktop/e2e/plan-journeys.sh`). That is the gate.
+  or changes (`packages/desktop/e2e/plan-journeys.sh`), split by tier
+  (`packages/desktop/e2e/tiers.json`): the gate journeys block, the advisory ones
+  are reported only (docs/releases.md).
 - On a push to main, and on a pull request that changes the harness, these
   workflows or the dependencies, it runs every Linux journey in 8 jobs. The
   macOS journeys run on main, nightly and before a release.

@@ -29,23 +29,57 @@ so a red pull request cannot be merged.
 ### User journeys (`e2e`)
 
 `.github/workflows/e2e.yml` runs the desktop app's user journeys
-(`packages/desktop/e2e/journeys`). A pull request that touches `src/` or
-`packages/desktop/` runs, on Linux (`e2e-linux.yml`, ubuntu under xvfb, 2
-jobs), the core journeys (`packages/desktop/e2e/core-journeys.txt`) and every
-journey it adds or changes: they are the gate. Pushes to main run all of them
-on Linux (8 jobs) and on macOS (3 jobs), as does the nightly run, and a desktop
-release runs the full macOS set before its draft is made. A pull request that
-changes the harness, these workflows or the dependencies runs all of them too.
-Another journey can therefore break after a merge: whoever turns `main` red
-fixes or reverts it first. A journey that needs a real macOS (Keychain, Dock, native menus,
+(`packages/desktop/e2e/journeys`) in two tiers, listed in
+`packages/desktop/e2e/tiers.json` (checked by `tests/e2e-tiers.test.ts`: a
+journey file in neither tier, or an advisory entry without an owner, a reason
+and ledger evidence, fails the suite).
+
+- **Gate (blocks).** The stable journeys. A pull request that touches `src/` or
+  `packages/desktop/` runs, on Linux (`e2e-linux.yml`, ubuntu under xvfb), the
+  core journeys (`packages/desktop/e2e/core-journeys.txt`) and every journey it
+  adds or changes, as far as they are gate journeys. Pushes to main run every
+  gate journey (8 jobs). A pull request that changes the harness, these
+  workflows, `tiers.json` or the dependencies runs all of them. The job named
+  `e2e` passes when every gate job that ran passes.
+- **Advisory (reported, never blocks).** The journeys that failed on Linux in the
+  flake ledger window, each with an owner and its ledger line in `tiers.json`,
+  and the 3 macOS shards (the `macos` entry of `tiers.json`: they were unstable
+  in a different place every run until the cause is fixed). They run as their
+  own jobs (`linux-advisory`, `journeys`) with `continue-on-error`, and the job
+  named `e2e-advisory` prints "ADVISORY: not blocking" for each failed journey
+  with its ledger line, in the run's summary. The macOS shards run on pushes to
+  main, nightly (cron) and by hand. Before a desktop release (a tag) nothing is
+  advisory: every journey, macOS included, blocks the draft.
+
+Another journey can break after a merge: whoever turns `main` red fixes or
+reverts it first. A journey that needs a real macOS (Keychain, Dock, native menus,
 signing, launchd) carries `@mac` in its name; `E2E_SET=linux|mac|all` picks the
-group (`packages/desktop/e2e/journey-set.ts`). None is tagged yet. The job
-named `e2e` passes when every journey job that ran passes. Linux setup is in
+group (`packages/desktop/e2e/journey-set.ts`). None is tagged yet. Linux setup is in
 `docs/linux-journeys.md`. Each journey is a short test of what a person does and sees, in the real
 app built from the commit (hidden), against the local stack with a scripted
 model. Run them locally with `pnpm e2e:desktop` after
 `YTIMESY_TARGET=cloudflare pnpm build` and `(cd packages/desktop && pnpm build)`
 (Docker for the throwaway database; nothing is left behind).
+
+**Moving a journey between tiers, by ledger evidence only.** Read the evidence
+with `pnpm ci:ledger [--runs 30] [--branch main]` (needs only `gh auth`): per
+journey and platform the runs seen, failures, pass rate, the last failing run
+id and its assertion line, then the same per shard (`mac shard 2`,
+`linux-advisory shard 1`). It writes `.ci-ledger.json` (not committed) and
+appends Markdown to `$GITHUB_STEP_SUMMARY` when that is set.
+
+- A journey written with its fix starts in the gate: it passed on its own pull
+  request. A new journey must be placed in `tiers.json`.
+- Promote advisory to gate: 20 consecutive green finished main runs of that
+  journey on its platform in the ledger. Move the entry in `tiers.json`; the pull
+  request body quotes the ledger line.
+- Demote gate to advisory: one deterministic red on its own (a re-run of that
+  journey alone with `e2e-linux.yml files=...` fails the same way) or a failure
+  in the ledger that no pull request in flight explains. Add the entry with an
+  owner, a reason and the ledger line, and open the issue for the fix.
+- **Failures are never retried to turn green.** No test retries, no re-run
+  until it passes: the first failure's log and artifacts are the evidence. An
+  advisory failure stays visible in the run's summary and in the ledger.
 
 Fast re-check of a fix (one runner, only the named journeys, no plan job or unit tests; merging still needs the normal full run): `gh workflow run e2e-linux.yml --ref <branch> -f files="working-thread mods-parts"`. What failed in a run, grouped by error, without reading logs: `pnpm ci:failures <run-id|pr-number|branch>`.
 
@@ -65,7 +99,7 @@ again.
   never retry a journey to make it pass: a flaky journey is a bug of the
   journey or of the app.
 
-Make the `e2e` job a required status check on `main` too.
+Make the `e2e` job (the gate) a required status check on `main` too. `e2e-advisory` is never required.
 
 Every night `.github/workflows/nightly-qa.yml` runs the whole suite on the
 latest main, then an agent that explores and opens draft PRs with failing
