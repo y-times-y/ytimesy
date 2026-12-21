@@ -42,6 +42,7 @@ function setup(manifest: Record<string, unknown> = {}) {
 			started.push(folder);
 			const state: PluginState = {
 				state: "running",
+				handlers: [],
 				tools: [{ name: "run_tests", description: "", inputSchema: {} }],
 			};
 			running.set(folder, state);

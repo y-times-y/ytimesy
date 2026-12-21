@@ -263,7 +263,7 @@ ${MOD_SLOT_TYPES.map((type) => `| \`${type}\` | ${SLOT_HELP[type]} |`).join("\n"
 
 ### Capabilities
 
-Ask only for what the mod needs; the person sees this list before installing.
+Ask only for what the mod needs; the person sees this list before installing. Data only this computer can reach (the person's signed-in \`gh\`, a local service, live status) is not for \`net\` and tokens: use a plugin that publishes it and a panel that shows it (section "Live data").
 
 | capability | allows |
 | --- | --- |
@@ -354,7 +354,7 @@ exports.activate = (ytimesy) => {
 	},
 	{
 		title: "Live data: a plugin that publishes + a panel that shows it",
-		body: `When a panel must show something that changes and only this computer can fetch (a pull request's checks, a build, a local service), use two parts: a plugin that gets the data and publishes it, and a mod whose panel shows it. The panel stays in the sandbox; the plugin has the access. Tell the person a plugin is needed: it has full access to this computer, and they must turn on "Allow full-access plugins" and allow this plugin in Settings, Mods. The panel shows "plugin not allowed" until they do. Desktop only: on the web the panel gets "needs the desktop app".
+		body: `When a panel must show something that changes and only this computer can fetch (a pull request's checks, a build, a local service), use two parts: a plugin that gets the data and publishes it, and a mod whose panel shows it. The panel stays in the sandbox; the plugin has the access. Tell the person a plugin is needed: it has full access to this computer, and they must turn on "Allow full-access plugins" and allow this plugin in Settings, Mods. The panel shows "plugin not allowed" until they do. Changing a plugin that was allowed takes the allowance back: tell them to allow it again. Desktop only: on the web the panel gets "needs the desktop app".
 
 Plugin (\`ytimesy.data\`):
 - \`ytimesy.data.publish(key, json)\`: the latest value per key, JSON only, 256 KB at most, 10 a second at most. A key is lower case letters, digits, dots, dashes, underscores (64 at most). Publishing throws on a bad key, too large or not JSON.

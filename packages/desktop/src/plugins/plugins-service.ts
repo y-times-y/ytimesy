@@ -138,6 +138,7 @@ export function createPluginsService(input: {
 	return {
 		sync,
 		allowed: () => saved.allowed,
+		isTrusted: (folder: string) => saved.trusted.includes(folder),
 		setAllowed(on: boolean) {
 			saved = { ...saved, allowed: on };
 			save();

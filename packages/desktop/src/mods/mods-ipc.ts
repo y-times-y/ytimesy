@@ -466,6 +466,14 @@ export async function startMods(input: {
 			guide.find((file) => file.path.endsWith("SKILL.md"))?.text ?? "",
 		safeMode: () => safeMode.on,
 		onChanged: () => push(),
+		...(plugins
+			? {
+					plugins: {
+						trusted: (folder: string) => plugins.isTrusted(folder),
+						revoke: (folder: string) => void plugins.trust(folder, false),
+					},
+				}
+			: {}),
 	});
 
 	return {
