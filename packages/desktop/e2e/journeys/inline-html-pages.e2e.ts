@@ -38,34 +38,23 @@ async function frameColors(app: Desktop, frame: string) {
 		`(() => { const r = document.querySelector(${JSON.stringify(frame)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 		false,
 	);
-	const clip = { format: "png", clip: { ...rect, scale: 1 } };
-	const nudged = async (label: string) => {
-		const t = Date.now();
-		let done = false;
-		const shot = app.c.send<{ data: string }>("Page.captureScreenshot", clip).finally(() => { done = true; });
-		const nudge = (async () => {
-			let n = 0;
-			while (!done) {
-				await delay(250);
-				if (done) break;
-				n++;
-				await app.c.eval(`document.documentElement.style.outlineOffset = "${n % 2}px"; void document.body.offsetHeight`, false);
-			}
-			return n;
-		})();
-		try {
-			await Promise.race([shot, delay(10_000).then(() => { throw new Error("timeout"); })]);
-			console.log("[inline-html] probe ok", label, Date.now() - t, "nudges", await nudge);
-		} catch (error) {
-			done = true;
-			console.log("[inline-html] probe failed", label, String(error));
-		}
-	};
-	await nudged("n1");
-	await nudged("n2");
-	await nudged("n3");
-	throw new Error("probe done");
-	const { data } = { data: "" };
+	// Under xvfb, Chromium holds a screenshot of this window until a second one is asked for (every other one
+	// stays pending, measured on the runner), so the same picture is asked for twice and the first answer is
+	// taken. A picture that never comes fails the step instead of hanging the journey.
+	const ask = () =>
+		app.c.send<{ data: string }>("Page.captureScreenshot", {
+			format: "png",
+			clip: { ...rect, scale: 1 },
+		});
+	const { data } = await Promise.race([
+		ask(),
+		delay(500).then(ask),
+		delay(20_000).then(() => {
+			throw new Error(
+				`no picture of the frame in 20 s (frame ${JSON.stringify(rect)})`,
+			);
+		}),
+	]);
 	return app.c.eval<Record<string, number>>(
 		`new Promise((done) => { const image = new Image(); image.onload = () => { const canvas = document.createElement("canvas"); canvas.width = image.width; canvas.height = image.height; const context = canvas.getContext("2d"); context.drawImage(image, 0, 0); const pixels = context.getImageData(0, 0, image.width, image.height).data; const counts = {}; for (let at = 0; at < pixels.length; at += 4) { const key = "rgb(" + pixels[at] + ", " + pixels[at + 1] + ", " + pixels[at + 2] + ")"; counts[key] = (counts[key] || 0) + 1; } done(counts); }; image.src = "data:image/png;base64,${data}"; })`,
 	);
