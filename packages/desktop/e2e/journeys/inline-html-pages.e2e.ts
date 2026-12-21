@@ -38,23 +38,32 @@ async function frameColors(app: Desktop, frame: string) {
 		`(() => { const r = document.querySelector(${JSON.stringify(frame)}).getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height }; })()`,
 		false,
 	);
-	console.log("[inline-html] state", await app.c.eval<string>(`JSON.stringify({ vis: document.visibilityState, focus: document.hasFocus() })`, false));
-	const probe = async (label: string, run: () => Promise<unknown>) => {
+	const clip = { format: "png", clip: { ...rect, scale: 1 } };
+	const nudged = async (label: string) => {
 		const t = Date.now();
+		let done = false;
+		const shot = app.c.send<{ data: string }>("Page.captureScreenshot", clip).finally(() => { done = true; });
+		const nudge = (async () => {
+			let n = 0;
+			while (!done) {
+				await delay(250);
+				if (done) break;
+				n++;
+				await app.c.eval(`document.documentElement.style.outlineOffset = "${n % 2}px"; void document.body.offsetHeight`, false);
+			}
+			return n;
+		})();
 		try {
-			await Promise.race([run(), delay(6_000).then(() => { throw new Error("timeout"); })]);
-			console.log("[inline-html] probe ok", label, Date.now() - t);
+			await Promise.race([shot, delay(10_000).then(() => { throw new Error("timeout"); })]);
+			console.log("[inline-html] probe ok", label, Date.now() - t, "nudges", await nudge);
 		} catch (error) {
+			done = true;
 			console.log("[inline-html] probe failed", label, String(error));
 		}
 	};
-	const clip = { format: "png", clip: { ...rect, scale: 1 } };
-	await probe("focus-emulation", () => app.c.send("Emulation.setFocusEmulationEnabled", { enabled: true }));
-	await probe("clip1", () => app.c.send("Page.captureScreenshot", clip));
-	await probe("clip2", () => app.c.send("Page.captureScreenshot", clip));
-	await probe("front", () => app.c.send("Page.bringToFront"));
-	await probe("clip3", () => app.c.send("Page.captureScreenshot", clip));
-	await probe("plain", () => app.c.send("Page.captureScreenshot", { format: "png" }));
+	await nudged("n1");
+	await nudged("n2");
+	await nudged("n3");
 	throw new Error("probe done");
 	const { data } = { data: "" };
 	return app.c.eval<Record<string, number>>(
