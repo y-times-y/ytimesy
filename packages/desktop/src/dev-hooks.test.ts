@@ -13,6 +13,7 @@ import {
 	devOpenExternal,
 	devPickChatFolder,
 	devSessionCookie,
+	devSoftwareGl,
 	localModelBaseUrl,
 	suppressNativeDialogs,
 } from "./dev-hooks.ts";
@@ -366,4 +367,11 @@ it("a fake update can hide the version until a file exists, fail the first check
 			.split("\n")
 			.filter((line) => line.includes('"check"')),
 	).toHaveLength(3);
+});
+
+it("software WebGL is for a driven run only, never an installed build", () => {
+	const env = { YTIMESY_DEV_SOFTWARE_GL: "1" };
+	expect(devSoftwareGl({ packaged: true, env })).toBe(false);
+	expect(devSoftwareGl({ packaged: false, env })).toBe(true);
+	expect(devSoftwareGl({ packaged: false, env: {} })).toBe(false);
 });

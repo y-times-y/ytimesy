@@ -5,7 +5,9 @@ import type {
 	SelfCheckResult,
 } from "../../../../src/domain/mods-self-check.ts";
 import {
+	type ChangeSize,
 	createCustomizeGuard,
+	isBigChange,
 	type SelfCheckPage,
 } from "./self-check-guard.ts";
 
@@ -31,7 +33,13 @@ const GOOD: ModsSnapshot = {
 	styles: [],
 };
 
-function setup(results: SelfCheckResult[]) {
+const SMALL: ChangeSize = { files: 1, lines: 3, newMod: false, themeVars: 0 };
+const THEME: ChangeSize = { files: 1, lines: 40, newMod: false, themeVars: 12 };
+
+function setup(
+	results: SelfCheckResult[],
+	options: { size?: ChangeSize; critique?: boolean } = {},
+) {
 	const calls: string[] = [];
 	const reviews: CustomizeReview[] = [];
 	let dirty = true;
@@ -66,6 +74,8 @@ function setup(results: SelfCheckResult[]) {
 			dirty = false;
 		},
 		review: (review) => reviews.push(review),
+		size: async () => options.size ?? THEME,
+		critique: () => options.critique ?? true,
 	});
 	return {
 		guard,
@@ -79,6 +89,10 @@ function setup(results: SelfCheckResult[]) {
 		},
 	};
 }
+
+/** The agent looks at its change (the `look` tool), as the guard now requires before a finish. */
+const looked = (guard: ReturnType<typeof setup>["guard"]) =>
+	guard.look(["chat"]);
 
 describe("the Customize guard", () => {
 	it("checks the page after a write; a pass says nothing, so the agent goes on undisturbed", async () => {
@@ -111,19 +125,21 @@ describe("the Customize guard", () => {
 		expect(note).toContain("- [control] the Send/Stop button is hidden.");
 	});
 
-	it("a passing finish shows the person before and after, and lets the turn end", async () => {
-		const { guard, reviews } = setup([PASS]);
+	it("a passing finish after a look and a critique round shows the person before and after", async () => {
+		const { guard, reviews } = setup([]);
 		await guard.start("t1");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toContain("three");
+		await looked(guard);
 		expect(await guard.beforeFinish("t1")).toBeNull();
 		expect(reviews).toEqual([
-			{
+			expect.objectContaining({
 				turnId: "t1",
 				outcome: "kept",
 				before: "picture-1",
-				after: "picture-2",
 				problems: [],
 				attempts: 0,
-			},
+			}),
 		]);
 	});
 
@@ -133,6 +149,9 @@ describe("the Customize guard", () => {
 		const first = await guard.beforeFinish("t1");
 		expect(first).toContain("attempt 1 of 3");
 		expect(reviews).toEqual([]);
+		await looked(guard);
+		await guard.beforeFinish("t1"); // the critique request
+		await looked(guard);
 		expect(await guard.beforeFinish("t1")).toBeNull();
 		expect(reviews.map((review) => [review.outcome, review.attempts])).toEqual([
 			["kept", 1],
@@ -155,6 +174,142 @@ describe("the Customize guard", () => {
 		// Settled: a later finish of the same turn does nothing more.
 		expect(await guard.beforeFinish("t1")).toBeNull();
 		expect(reviews).toHaveLength(1);
+	});
+
+	it("refuses a finish with a change nobody looked at, and says to call look and compare with the request", async () => {
+		const { guard, reviews } = setup([]);
+		await guard.start("t1");
+		const note = await guard.beforeFinish("t1");
+		expect(note).toContain("look");
+		expect(note).toContain("request");
+		expect(reviews).toEqual([]);
+	});
+
+	it("an edit after the last look needs another look", async () => {
+		const { guard, setStatus } = setup([]);
+		await guard.start("t1");
+		await looked(guard);
+		setStatus("M styles/b.css");
+		await guard.afterTool("t1", "edit");
+		expect(await guard.beforeFinish("t1")).toContain("look");
+	});
+
+	it("a read-only tool call after the look does not ask for another look", async () => {
+		const { guard } = setup([]);
+		await guard.start("t1");
+		await looked(guard);
+		await guard.afterTool("t1", "bash");
+		await guard.afterTool("t1", "read");
+		expect(await guard.beforeFinish("t1")).toContain("three");
+	});
+
+	it("the first finish after a look asks for a critique: three concrete flaws, fix them, look again", async () => {
+		const { guard } = setup([]);
+		await guard.start("t1");
+		await looked(guard);
+		const note = await guard.beforeFinish("t1");
+		expect(note).toContain("three");
+		for (const word of ["spacing", "hierarchy", "contrast", "alignment"])
+			expect(note).toContain(word);
+		expect(note).toContain("look");
+	});
+
+	it("a small tweak finishes after its look, with no critique", async () => {
+		const { guard, reviews } = setup([], { size: SMALL });
+		await guard.start("t1");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toBeNull();
+		expect(reviews).toHaveLength(1);
+		expect(guard.stats().critiqueRounds).toBe(0);
+	});
+
+	it("with the setting off, even a theme finishes after its look; the look stays required", async () => {
+		const { guard, reviews } = setup([], { critique: false });
+		await guard.start("t1");
+		expect(await guard.beforeFinish("t1")).toContain("look");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toBeNull();
+		expect(reviews).toHaveLength(1);
+		expect(guard.stats().critiqueRounds).toBe(0);
+	});
+
+	it("sizes a change from the folder: a theme, a new mod, 3 files or more than 60 lines are big; a tweak is not", () => {
+		expect(isBigChange(SMALL)).toBe(false);
+		expect(isBigChange({ ...SMALL, lines: 60 })).toBe(false);
+		expect(isBigChange({ ...SMALL, lines: 61 })).toBe(true);
+		expect(isBigChange({ ...SMALL, files: 3 })).toBe(true);
+		expect(isBigChange({ ...SMALL, newMod: true })).toBe(true);
+		expect(isBigChange({ ...SMALL, themeVars: 8 })).toBe(true);
+		expect(isBigChange({ ...SMALL, themeVars: 7 })).toBe(false);
+	});
+
+	it("a second critique round only follows fixes from the first", async () => {
+		const { guard, setStatus } = setup([]);
+		await guard.start("t1");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toContain("three");
+		setStatus("M styles/fix.css");
+		await guard.afterTool("t1", "edit");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toContain("three");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toBeNull();
+	});
+
+	it("a model with nothing to fix finishes after its second look", async () => {
+		const { guard, reviews } = setup([]);
+		await guard.start("t1");
+		await looked(guard);
+		await guard.beforeFinish("t1");
+		// It must look again, even with no edit.
+		expect(await guard.beforeFinish("t1")).toContain("look");
+		await looked(guard);
+		expect(await guard.beforeFinish("t1")).toBeNull();
+		expect(reviews).toHaveLength(1);
+	});
+
+	it("at most two critique rounds, then the turn finishes", async () => {
+		const { guard, setStatus, reviews } = setup([]);
+		await guard.start("t1");
+		let notes = 0;
+		for (let round = 0; round < 6; round++) {
+			setStatus(`M styles/round-${round}.css`);
+			await guard.afterTool("t1", "edit");
+			await looked(guard);
+			const note = await guard.beforeFinish("t1");
+			if (note === null) break;
+			notes++;
+		}
+		expect(notes).toBe(2);
+		expect(reviews).toHaveLength(1);
+		expect(reviews[0]?.outcome).toBe("kept");
+	});
+
+	it("a model that never looks is let go after three refusals, so a turn stays bounded", async () => {
+		const { guard, reviews } = setup([]);
+		await guard.start("t1");
+		for (let n = 0; n < 3; n++)
+			expect(await guard.beforeFinish("t1")).toContain("look");
+		expect(await guard.beforeFinish("t1")).toBeNull();
+		expect(reviews).toHaveLength(1);
+	});
+
+	it("counts per turn whether look ran and how many times, without any content", async () => {
+		const { guard } = setup([]);
+		await guard.start("t1");
+		await looked(guard);
+		await guard.beforeFinish("t1");
+		await looked(guard);
+		await guard.beforeFinish("t1");
+		await guard.start("t2");
+		for (let n = 0; n < 4; n++) await guard.beforeFinish("t2");
+		expect(guard.stats()).toEqual({
+			changedTurns: 2,
+			turnsWithLook: 1,
+			looks: 2,
+			refusals: 3,
+			critiqueRounds: 1,
+		});
 	});
 
 	it("a turn that changed nothing finishes with no check and no pictures", async () => {

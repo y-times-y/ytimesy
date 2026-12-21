@@ -108,3 +108,37 @@ it("counts each turn under the model it ran on when the chat switched models", (
 	// Turn 3 predates nothing: it has no model kept, so it takes the chat's last route.
 	expect(byModel).toEqual({ "gpt-5.5": 100, "claude-opus-5-5": 500 });
 });
+
+it("counts a turn whose route reported no token count as a turn with tokens not reported", () => {
+	// A plan login's turn can end with no usage on its message.
+	turn("plan", 1, undefined, "claude-opus-5-5");
+	turn("plan", 2, usage(40, 4), "claude-opus-5-5");
+	store.setChatMeta("plan", {
+		localOnly: true,
+		route: { modelId: "claude-opus-5-5", revision: "r" },
+	});
+	const [row] = store.localOnlyUsage();
+	expect(row).toMatchObject({
+		turns: 2,
+		unknownTurns: 1,
+		inputTokens: 40,
+		outputTokens: 4,
+	});
+});
+
+it("does not count an imported session's messages as turns that ran here", () => {
+	store.importHistory({
+		chatId: "imp",
+		turnId: "import-imp",
+		items: [
+			{ kind: "userMessage", id: "i0", text: "old question" },
+			{ kind: "agentMessage", id: "i1", text: "old answer" },
+		] as never,
+		messages: [{ role: "user", content: "old question" }],
+		title: "Imported",
+		source: "Claude Code",
+		folder: "/work/app",
+	});
+	store.setChatMeta("imp", { localOnly: true });
+	expect(store.localOnlyUsage()).toEqual([]);
+});

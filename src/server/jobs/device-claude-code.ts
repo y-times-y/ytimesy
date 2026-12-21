@@ -5,6 +5,7 @@ import path from "node:path";
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
 import { applyApiProgress } from "#/domain/api-progress";
+import { type ApiTokenUsage, addApiTokenUsage } from "#/domain/api-token-usage";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
 import { apiTurnSettings } from "#/domain/api-turn-settings";
 import {
@@ -829,6 +830,7 @@ async function runClaudeCodeTurn(
 	let apiError = "";
 	let signedOut = false;
 	let contextTokens: number | null = null;
+	let turnUsage: ApiTokenUsage | null = null;
 	let contextWindow: number | null = null;
 	let stderr = "";
 	const spawnedAt = Date.now();
@@ -919,6 +921,16 @@ async function runClaudeCodeTurn(
 							last: { totalTokens: contextTokens },
 							modelContextWindow: contextWindow,
 						},
+					});
+					dirty = true;
+				}
+				// The CLI's token counts for the run (a turn that left a task running
+				// answers twice: the counts of both results add up).
+				if (effect.result.usage) {
+					turnUsage = addApiTokenUsage(turnUsage, effect.result.usage);
+					items = applyApiProgress(items, turn.id, {
+						type: "usage",
+						usage: turnUsage,
 					});
 					dirty = true;
 				}
