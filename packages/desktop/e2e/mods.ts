@@ -483,3 +483,48 @@ export async function sceneMetrics(app: Desktop) {
 		true,
 	);
 }
+
+/**
+ * The background mod's page read from its own debugging target (a sandboxed
+ * srcdoc frame is its own target, not reachable through the page's DOM).
+ */
+export async function sceneTargetState(app: Desktop): Promise<string> {
+	try {
+		const port = app.debugPort;
+		const list = (await (
+			await fetch(`http://127.0.0.1:${port}/json/list`)
+		).json()) as { type: string; url: string; webSocketDebuggerUrl?: string }[];
+		const frames = list.filter(
+			(target) => target.type === "iframe" && target.webSocketDebuggerUrl,
+		);
+		const out: string[] = [`targets: ${list.map((t) => t.type).join(",")}`];
+		for (const frame of frames) {
+			const socket = new WebSocket(frame.webSocketDebuggerUrl ?? "");
+			const value = await new Promise<string>((resolve) => {
+				const timer = setTimeout(() => resolve("no answer in 10 s"), 10_000);
+				socket.onopen = () =>
+					socket.send(
+						JSON.stringify({
+							id: 1,
+							method: "Runtime.evaluate",
+							params: {
+								returnByValue: true,
+								expression:
+									"JSON.stringify({ url: location.href.slice(0, 40), html: document.documentElement.outerHTML.length, state: document.readyState, size: innerWidth + 'x' + innerHeight, ids: [...document.querySelectorAll('[id]')].map(e => e.id), seaBg: (document.getElementById('sea') ? getComputedStyle(document.getElementById('sea')).backgroundImage.slice(0, 60) : null), canvas: (document.getElementById('fx') ? document.getElementById('fx').width + 'x' + document.getElementById('fx').height : null), hidden: document.hidden, visibility: document.visibilityState, scripts: document.scripts.length })",
+							},
+						}),
+					);
+				socket.onmessage = (event) => {
+					clearTimeout(timer);
+					resolve(String(event.data).slice(0, 700));
+				};
+				socket.onerror = () => resolve("socket error");
+			});
+			socket.close();
+			out.push(value);
+		}
+		return out.join(" | ");
+	} catch (error) {
+		return `unreadable: ${String(error)}`;
+	}
+}

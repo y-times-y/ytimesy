@@ -9,6 +9,7 @@ import {
 	askCustomize,
 	openModsSettings,
 	sceneMetrics,
+	sceneTargetState,
 	shot,
 	useKeyModelHere,
 	waitUntil,
@@ -255,6 +256,8 @@ test("the example scene background, written by the agent, draws behind the app, 
 		}
 		await shot(app, "customize-quality-scene");
 		console.error(`[e2e] scene background: ${JSON.stringify(paint)}`);
+		if (!reads(paint))
+			console.error(`[e2e] scene target: ${await sceneTargetState(app)}`);
 		if (!reads(paint) && process.env.E2E_ARTIFACTS) {
 			// The failure artifact's own picture can time out; keep the one the measure saw.
 			const { mkdirSync, writeFileSync } = await import("node:fs");
