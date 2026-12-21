@@ -1799,6 +1799,8 @@ export class Desktop {
 		await this.c.send("Input.insertText", { text });
 		await delay(250);
 		await this.c.eval(SEND_TIMER(text), false);
+		// A moment of idle page for the timer's read of the machine's load.
+		await delay(300);
 		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
 		await waitFor(
 			this.c,

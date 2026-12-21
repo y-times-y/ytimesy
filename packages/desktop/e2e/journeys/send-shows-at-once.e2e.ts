@@ -21,17 +21,20 @@ const UNSEEN_MS = 20;
 function expectShownAtOnce(timing: SendTiming | null, where: string) {
 	console.log(`[e2e] ${where}: ${JSON.stringify(timing)}`);
 	const seen = JSON.stringify(timing);
+	// The budgets hold on an idle machine; a shared runner that was already late
+	// to run a 10 ms timer before Enter (idleLateMs) gets that much more.
+	const slack = timing?.idleLateMs ?? 0;
 	expect(timing?.bubbleMs, `${where}: the message shows (${seen})`).not.toBe(
 		null,
 	);
 	expect(
 		timing?.bubbleMs ?? Number.POSITIVE_INFINITY,
 		`${where}: the message shows within ${BUBBLE_MS} ms of Enter (${seen})`,
-	).toBeLessThanOrEqual(BUBBLE_MS);
+	).toBeLessThanOrEqual(BUBBLE_MS + slack);
 	expect(
 		timing?.workingMs ?? Number.POSITIVE_INFINITY,
 		`${where}: the working line shows within ${WORKING_MS} ms of Enter (${seen})`,
-	).toBeLessThanOrEqual(WORKING_MS);
+	).toBeLessThanOrEqual(WORKING_MS + slack);
 	// Seen the moment it is in the transcript: not held unpainted for frames
 	// (a slow or busy computer makes each frame long).
 	expect(
