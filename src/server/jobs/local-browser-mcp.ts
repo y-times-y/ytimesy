@@ -24,6 +24,11 @@ const MAX_BODY = 256 * 1024;
 /** No tool call may leave the CLI waiting longer than this: the layers below answer sooner, this is the backstop. */
 const CALL_TIMEOUT_MS = 90_000;
 
+/** Where the CLI's Stop hook posts (the settings file points here). */
+const STOP_HOOK_PATH = "/hook/stop";
+/** The self-check may take a moment on a busy page. */
+const STOP_HOOK_TIMEOUT_S = 120;
+
 const errorResult = (text: string) => ({
 	content: [{ type: "text", text }],
 	isError: true,
@@ -143,7 +148,23 @@ async function callTool(
 				content: [{ type: "image", data: value.base64, mimeType: "image/png" }],
 			};
 		}
-		onCall?.({ id, name, input, output, failed: false, phase: "end" });
+		// A picture's bytes stay out of the chat's item (look: the text and how many).
+		const pictures = (output as { images?: unknown } | null)?.images;
+		onCall?.({
+			id,
+			name,
+			input,
+			output: Array.isArray(pictures)
+				? {
+						...(output as object),
+						images: pictures.map((picture) => ({
+							label: (picture as { label?: unknown })?.label,
+						})),
+					}
+				: output,
+			failed: false,
+			phase: "end",
+		});
 		const shaped = definition.toModelOutput
 			? modelContent(
 					await definition.toModelOutput({
@@ -170,6 +191,8 @@ async function callTool(
 export type LocalBrowserMcp = {
 	/** `--mcp-config` value: a private file naming this server and its token. */
 	readonly configFile: string;
+	/** `--settings` value with the Stop hook: only when the server was given `beforeFinish`. */
+	readonly settingsFile?: string;
 	/** The tool names as Claude Code calls them. */
 	readonly toolNames: readonly string[];
 	close(): Promise<void>;
@@ -187,8 +210,11 @@ export async function startLocalBrowserMcp(input: {
 	directory?: string;
 	/** How long a tool call may stay unanswered before it fails (default 90 s). */
 	callTimeoutMs?: number;
+	/** Asked when the CLI is about to finish: a note sends it back to work (the Stop hook). */
+	beforeFinish?: () => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	return startLoopbackMcp({
+		...(input.beforeFinish ? { beforeFinish: input.beforeFinish } : {}),
 		...(input.callTimeoutMs ? { callTimeoutMs: input.callTimeoutMs } : {}),
 		tools: {
 			...(input.browser
@@ -218,6 +244,11 @@ export async function startLoopbackMcp(input: {
 	directory?: string;
 	onCall?: (call: LoopbackToolCall) => void;
 	callTimeoutMs?: number;
+	/**
+	 * Asked when the CLI is about to finish (its Stop hook posts here): a note
+	 * keeps it working, null lets it finish.
+	 */
+	beforeFinish?: () => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	const token = randomBytes(24).toString("base64url");
 	/** Calls in flight, by request id: each can be answered early (timeout, cancel, end of turn). */
@@ -237,7 +268,9 @@ export async function startLoopbackMcp(input: {
 			response.writeHead(status, { "content-type": "application/json" });
 			response.end(body === undefined ? undefined : JSON.stringify(body));
 		};
-		if (!authorized(request) || request.url !== "/mcp") return reply(403);
+		const hook = input.beforeFinish && request.url === STOP_HOOK_PATH;
+		if (!authorized(request) || (request.url !== "/mcp" && !hook))
+			return reply(403);
 		if (request.method !== "POST") return reply(405);
 		let body = "";
 		let tooLarge = false;
@@ -250,6 +283,14 @@ export async function startLoopbackMcp(input: {
 		});
 		request.on("end", () => {
 			if (tooLarge) return;
+			if (hook && input.beforeFinish) {
+				// The CLI's Stop hook: a reason keeps the model working; an error lets it finish.
+				void input.beforeFinish().then(
+					(reason) => reply(200, reason ? { decision: "block", reason } : {}),
+					() => reply(200, {}),
+				);
+				return;
+			}
 			let message: JsonRpc;
 			try {
 				message = JSON.parse(body) as JsonRpc;
@@ -371,8 +412,36 @@ export async function startLoopbackMcp(input: {
 		}),
 		{ mode: 0o600 },
 	);
+	const settingsFile = input.beforeFinish
+		? path.join(
+				input.directory ?? os.tmpdir(),
+				`${input.filePrefix}-settings-${randomBytes(8).toString("hex")}.json`,
+			)
+		: undefined;
+	if (settingsFile)
+		fs.writeFileSync(
+			settingsFile,
+			JSON.stringify({
+				hooks: {
+					Stop: [
+						{
+							hooks: [
+								{
+									type: "http",
+									url: `http://127.0.0.1:${port}${STOP_HOOK_PATH}`,
+									timeout: STOP_HOOK_TIMEOUT_S,
+									headers: { Authorization: `Bearer ${token}` },
+								},
+							],
+						},
+					],
+				},
+			}),
+			{ mode: 0o600 },
+		);
 	return {
 		configFile,
+		...(settingsFile ? { settingsFile } : {}),
 		toolNames: Object.keys(tools).map(
 			(name) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`,
 		),
@@ -382,6 +451,7 @@ export async function startLoopbackMcp(input: {
 				for (const finish of [...pending.values()])
 					finish(errorResult("This turn is over."));
 				fs.rmSync(configFile, { force: true });
+				if (settingsFile) fs.rmSync(settingsFile, { force: true });
 				server.closeAllConnections();
 				server.close(() => resolve());
 			}),

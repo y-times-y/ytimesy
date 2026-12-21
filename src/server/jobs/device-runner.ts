@@ -398,6 +398,7 @@ async function runDeviceTurnWatched(
 			...(options.computer ? { computer: options.computer, origin } : {}),
 			...(options.memoryDir ? { memoryDir: options.memoryDir } : {}),
 			...(options.extraTools ? { extraTools: options.extraTools } : {}),
+			...(options.customize ? { customize: options.customize } : {}),
 			...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load

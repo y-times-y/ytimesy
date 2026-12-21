@@ -314,3 +314,30 @@ describe("a tool declared with a plain JSON schema (app_customize)", () => {
 		expect(got).toEqual([{ request: "blue" }]);
 	});
 });
+
+describe("the Stop hook endpoint (the finish rule)", () => {
+	it("answers a block with the app's note, lets a finish through, and wants the token", async () => {
+		let note: string | null = "Look first.";
+		running = await startLocalBrowserMcp({ beforeFinish: async () => note });
+		const settings = JSON.parse(
+			fs.readFileSync(running.settingsFile as string, "utf8"),
+		).hooks.Stop[0].hooks[0];
+		expect(settings.type).toBe("http");
+		const post = (headers: Record<string, string>) =>
+			fetch(settings.url, { method: "POST", headers, body: "{}" });
+		expect((await post({})).status).toBe(403);
+		const blocked = await (await post(settings.headers)).json();
+		expect(blocked).toEqual({ decision: "block", reason: "Look first." });
+		note = null;
+		expect(await (await post(settings.headers)).json()).toEqual({});
+		const file = running.settingsFile as string;
+		await running.close();
+		running = undefined;
+		expect(fs.existsSync(file)).toBe(false);
+	});
+
+	it("has no hook or settings file when the turn has no finish rule", async () => {
+		running = await startLocalBrowserMcp({});
+		expect(running.settingsFile).toBeUndefined();
+	});
+});

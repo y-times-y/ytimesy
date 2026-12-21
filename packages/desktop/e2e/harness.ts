@@ -471,7 +471,22 @@ const callTool = async (name, input) => {
   if (!mcp) return 'fake claude: no MCP server';
   const response = await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(mcp.headers || {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name: name.split('__').pop(), arguments: input } }) });
   const body = await response.json();
-  return ((body.result && body.result.content) || []).map((part) => part.text || '').join('') || JSON.stringify(body.error || body.result || null);
+  // A picture the tool returned reaches the model as an image: the scripted model is told its type and size.
+  return ((body.result && body.result.content) || []).map((part) => part.type === 'image' ? '[image ' + part.mimeType + ' ' + String(part.data || '').length + ' base64 chars]' : (part.text || '')).join('') || JSON.stringify(body.error || body.result || null);
+};
+/** The Stop hook the turn passed (--settings), as the real CLI runs it when the model stops: a block sends the reason back to the model. */
+const stopHook = (() => {
+  const file = at('--settings');
+  if (!file) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0]; } catch { return null; }
+})();
+const stopped = async () => {
+  if (!stopHook) return null;
+  try {
+    const response = await fetch(stopHook.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(stopHook.headers || {}) }, body: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false }) });
+    const body = await response.json();
+    return body && body.decision === 'block' ? String(body.reason || '') : null;
+  } catch { return null; }
 };
 /** As the real CLI does before a turn: it asks the server for its tools (--mcp-config). */
 const listTools = async () => {
@@ -504,7 +519,14 @@ process.stdin.on('end', async () => {
     const messages = [{ role: 'user', content }];
     for (let step = 0; step < 12; step++) {
       const reply = await asked(messages);
-      if (!reply.tool) return reply;
+      if (!reply.tool) {
+        const reason = reply.error ? null : await stopped();
+        if (!reason) return reply;
+        // The real CLI keeps the model working with the hook's reason as the next message.
+        messages.push({ role: 'assistant', content: [{ type: 'text', text: reply.text || '.' }] });
+        messages.push({ role: 'user', content: [{ type: 'text', text: 'Stop hook feedback: ' + reason }] });
+        continue;
+      }
       const { id, name, input } = reply.tool;
       out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
       const result = await callTool(name, input).catch((error) => 'fake claude: ' + String(error));

@@ -164,14 +164,14 @@ export type DeviceCustomize = {
 };
 
 /** A write or delete through app_customize: the turn is changing the app. */
-function appCustomizeWrites(input: unknown) {
+export function appCustomizeWrites(input: unknown) {
 	if (!input || typeof input !== "object") return false;
 	const action = (input as { action?: unknown }).action;
 	return action === "write" || action === "delete";
 }
 
 /** The `look` tool: pictures for the model, as images it sees. */
-function lookTool(customize: DeviceCustomize) {
+export function lookTool(customize: DeviceCustomize) {
 	return tool({
 		description: LOOK_TOOL.description,
 		inputSchema: jsonSchema<{ screens?: string[] }>(
