@@ -52,7 +52,8 @@ function scriptAgent(app: Desktop, scenarios: Scenario[]) {
 const told = (s: Scenario) => s.requests.at(-1)?.allUserText ?? "";
 const results = (s: Scenario) =>
 	s.requests.map((request) => request.lastToolResult).join("\n");
-const GATES = /three concrete visual flaws|did not look at the result|Not finished|cannot finish/;
+const GATES =
+	/three concrete visual flaws|did not look at the result|Not finished|cannot finish/;
 const inspect = (input: object): Step => ({
 	tool: { name: "inspect", input },
 });

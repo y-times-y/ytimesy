@@ -39,9 +39,6 @@ type Scenario = {
 const write = (path: string, content: string): Step => ({
 	tool: { name: "write", input: { path, content } },
 });
-const look = (screens: string[] = ["chat"]): Step => ({
-	tool: { name: "look", input: { screens } },
-});
 const done = (text = "Done."): Step => ({ text });
 const inspect = (input: object): Step => ({
 	tool: { name: "inspect", input },
@@ -71,7 +68,8 @@ function scriptAgent(app: Desktop, scenarios: Scenario[]) {
 
 /** Everything the agent was told over the turn (the app's notices included): each request holds the whole conversation, so the last one has it all. */
 const told = (s: Scenario) => s.requests.at(-1)?.allUserText ?? "";
-const GATES = /three concrete visual flaws|did not look at the result|Not finished|cannot finish/;
+const GATES =
+	/three concrete visual flaws|did not look at the result|Not finished|cannot finish/;
 
 async function ask(app: Desktop, s: Scenario, first: boolean) {
 	if (first) {

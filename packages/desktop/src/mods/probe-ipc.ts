@@ -45,11 +45,11 @@ export type RendererIpc = {
 export const probeRefused: string[] = [];
 export function probeIpc(real: RendererIpc): RendererIpc {
 	return {
-		invoke: (channel, ...args) =>
-			PROBE_INVOKE.has(channel)
-				? real.invoke(channel, ...args)
-				: (probeRefused.push(channel),
-					Promise.reject(new Error(`${PROBE_REFUSAL} (${channel}).`))),
+		invoke: (channel, ...args) => {
+			if (PROBE_INVOKE.has(channel)) return real.invoke(channel, ...args);
+			probeRefused.push(channel);
+			return Promise.reject(new Error(`${PROBE_REFUSAL} (${channel}).`));
+		},
 		send: () => undefined,
 		on: (channel, listener) =>
 			PROBE_LISTEN.has(channel) ? real.on(channel, listener) : undefined,

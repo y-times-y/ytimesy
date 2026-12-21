@@ -3,13 +3,29 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const made: FakeWindow[] = [];
 let nextId = 1;
 
+type FakeOptions = {
+	show: boolean;
+	focusable: boolean;
+	skipTaskbar: boolean;
+	frame: boolean;
+	width: number;
+	height: number;
+	useContentSize: boolean;
+	webPreferences: {
+		partition: string;
+		sandbox: boolean;
+		preload: string;
+		additionalArguments: string[];
+	};
+};
+
 class FakeWindow {
-	readonly options: Record<string, any>;
+	readonly options: FakeOptions;
 	readonly calls: string[] = [];
 	destroyed = false;
 	readonly handlers = new Map<string, () => void>();
-	readonly webContents: any;
-	constructor(options: Record<string, any>) {
+	readonly webContents: Record<string, unknown> & { id: number };
+	constructor(options: FakeOptions) {
 		this.options = options;
 		made.push(this);
 		const calls = this.calls;
@@ -88,7 +104,7 @@ const signedIn = {
 			},
 		],
 	},
-} as any;
+} as never;
 
 const open = () =>
 	openProbeWindow({
@@ -142,10 +158,10 @@ describe("the hidden probe window", () => {
 
 	it("is known to the app as a probe, and not after it is closed", async () => {
 		const window = (await open()) as unknown as FakeWindow;
-		expect(isProbeContents(window.webContents)).toBe(true);
+		expect(isProbeContents(window.webContents as never)).toBe(true);
 		expect(isProbeWindow(window as never)).toBe(true);
 		window.destroy();
-		expect(isProbeContents(window.webContents)).toBe(false);
+		expect(isProbeContents(window.webContents as never)).toBe(false);
 	});
 
 	it("addresses the page with ?probe=1 and no fragment", () => {

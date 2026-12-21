@@ -3,10 +3,7 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-	type InspectReport,
-	inspectText,
-} from "../../domain/mods-self-check";
+import { type InspectReport, inspectText } from "../../domain/mods-self-check";
 
 /**
  * The inspect tool in a real browser, on a small page shaped like the app:

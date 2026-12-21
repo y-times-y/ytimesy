@@ -214,10 +214,9 @@ export function inspectPage(win: Window, input: InspectInput): InspectReport {
 				name: region.name,
 				selector: region.selector,
 				tokens: region.tokens,
-				element:
-					element && element.getClientRects().length
-						? inspectOne(win, element)
-						: null,
+				element: element?.getClientRects().length
+					? inspectOne(win, element)
+					: null,
 			};
 		}),
 		note: `Page attributes: data-customization=${dataset.customization ?? "off"}, data-app-scheme=${dataset.appScheme ?? "dark"}, data-agent-turn=${dataset.agentTurn ?? "idle"}. Row text colours (--list-text-secondary and the other --list-* tokens) derive from --app-ink and --app-canvas; set them on [data-slot="sidebar"] to change the sidebar only.`,

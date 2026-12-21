@@ -426,13 +426,12 @@ export async function startLoopbackMcp(input: {
 		}),
 		{ mode: 0o600 },
 	);
-	const settingsFile =
-		input.afterTool
-			? path.join(
-					input.directory ?? os.tmpdir(),
-					`${input.filePrefix}-settings-${randomBytes(8).toString("hex")}.json`,
-				)
-			: undefined;
+	const settingsFile = input.afterTool
+		? path.join(
+				input.directory ?? os.tmpdir(),
+				`${input.filePrefix}-settings-${randomBytes(8).toString("hex")}.json`,
+			)
+		: undefined;
 	if (settingsFile)
 		fs.writeFileSync(
 			settingsFile,
