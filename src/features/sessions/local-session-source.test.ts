@@ -459,6 +459,37 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
 	});
 
+	it("a list the restarting runner could not answer is not taken for 'no chats': a send waits for it and is asked of the runner", async () => {
+		const { source, bridge } = setup();
+		const held = {
+			available: true as const,
+			chats: [
+				{
+					id: CHAT,
+					title: "local title",
+					state: "idle" as const,
+					updatedAt: 1,
+					itemsRev: 4,
+					complete: true,
+				},
+			],
+		};
+		bridge.list
+			.mockResolvedValueOnce({ available: false } as never)
+			.mockResolvedValueOnce({ available: false } as never)
+			.mockResolvedValue(held as never);
+		bridge.send.mockResolvedValue({ started: true } as never);
+		const answer = await source.send({
+			chatId: CHAT,
+			harnessId: "api",
+			text: "hi",
+			modelId: "local/claude-code/sonnet",
+			messageId: "m1",
+		});
+		expect(bridge.send).toHaveBeenCalledTimes(1);
+		expect(answer).toHaveProperty("view");
+	});
+
 	it("a new chat's first send records its model once the store holds the chat (it held nothing before the send)", async () => {
 		const { source, bridge } = setup();
 		let made = false;
