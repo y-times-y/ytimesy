@@ -47,6 +47,8 @@ model. Run them locally with `pnpm e2e:desktop` after
 `YTIMESY_TARGET=cloudflare pnpm build` and `(cd packages/desktop && pnpm build)`
 (Docker for the throwaway database; nothing is left behind).
 
+Fast re-check of a fix (one runner, only the named journeys, no plan job or unit tests; merging still needs the normal full run): `gh workflow run e2e-linux.yml --ref <branch> -f files="working-thread mods-parts"`. What failed in a run, grouped by error, without reading logs: `pnpm ci:failures <run-id|pr-number|branch>`.
+
 **The rule: every bug a person reports in the app gets a journey that fails
 first, then the fix. A fix is not done until its journey passes in CI.** A
 unit test or a one-off proof script is not enough on its own: it never runs
