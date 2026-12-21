@@ -264,6 +264,8 @@ export async function startMods(input: {
 
 	// The Customize chat's self-check: the page checked after each change, no
 	// finish while checks fail, the last good version back after three tries.
+	/** Turns that changed the app and have not ended yet (see checkpointAfterTurn). */
+	const openCustomizeTurns = new Set<string>();
 	const guard = createCustomizeGuard({
 		page: () => input.selfCheckPage?.(push) ?? null,
 		dirty: () => repo.dirty(),
@@ -436,7 +438,17 @@ export async function startMods(input: {
 			repo.readStyles().length +
 			folders.read().filter((mod) => !off.has(mod.folder)).length,
 		/** One version per agent turn: what the turn left in the folder, under the person's request. */
-		checkpointAfterTurn: async (items: readonly unknown[]) => {
+		checkpointAfterTurn: async (items: readonly unknown[], turnId?: string) => {
+			// Another chat's turn (a Super agent's wake) ending while a Customize turn
+			// is still changing the app must not save its unfinished change as a
+			// version: the self-check's revert goes back to the last saved one. The
+			// Customize turn's own end saves it.
+			if (
+				turnId &&
+				!openCustomizeTurns.delete(turnId) &&
+				openCustomizeTurns.size
+			)
+				return;
 			const made = await repo
 				.checkpoint(turnCheckpointLabel(items))
 				.catch(() => null);
@@ -450,7 +462,10 @@ export async function startMods(input: {
 			readonly screens?: readonly string[];
 		}): Promise<unknown> => {
 			if (safeMode.on) return null;
-			if (call.op === "start") return guard.start(call.turnId);
+			if (call.op === "start") {
+				openCustomizeTurns.add(call.turnId);
+				return guard.start(call.turnId);
+			}
 			const noted = (note: string | null) => {
 				if (note) console.info(`[mods self-check] ${call.op}: ${note}`);
 				return note;

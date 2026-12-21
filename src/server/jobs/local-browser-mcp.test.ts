@@ -284,7 +284,9 @@ describe("a tool declared with a plain JSON schema (app_customize)", () => {
 			extraTools: {
 				app_customize: tool({
 					description: "Change the app",
-					inputSchema: jsonSchema(schema as Parameters<typeof jsonSchema>[0]),
+					inputSchema: jsonSchema(
+						schema as unknown as Parameters<typeof jsonSchema>[0],
+					),
 					execute: async (input: unknown) => {
 						got.push(input);
 						return "done";
@@ -312,5 +314,62 @@ describe("a tool declared with a plain JSON schema (app_customize)", () => {
 		});
 		expect(called.result.content[0].text).toContain("done");
 		expect(got).toEqual([{ request: "blue" }]);
+	});
+});
+
+describe("the Stop hook endpoint (the finish rule)", () => {
+	it("answers a block with the app's note, lets a finish through, and wants the token", async () => {
+		let note: string | null = "Look first.";
+		running = await startLocalBrowserMcp({ beforeFinish: async () => note });
+		const settings = JSON.parse(
+			fs.readFileSync(running.settingsFile as string, "utf8"),
+		).hooks.Stop[0].hooks[0];
+		expect(settings.type).toBe("http");
+		const post = (headers: Record<string, string>) =>
+			fetch(settings.url, { method: "POST", headers, body: "{}" });
+		expect((await post({})).status).toBe(403);
+		const blocked = await (await post(settings.headers)).json();
+		expect(blocked).toEqual({ decision: "block", reason: "Look first." });
+		note = null;
+		expect(await (await post(settings.headers)).json()).toEqual({});
+		const file = running.settingsFile as string;
+		await running.close();
+		running = undefined;
+		expect(fs.existsSync(file)).toBe(false);
+	});
+
+	it("a PostToolUse hook posts the tool's name and answers the note as context for the model", async () => {
+		const seen: string[] = [];
+		running = await startLocalBrowserMcp({
+			beforeFinish: async () => null,
+			afterTool: async (tool) => {
+				seen.push(tool);
+				return "Self-check failed: x";
+			},
+		});
+		const hooks = JSON.parse(
+			fs.readFileSync(running.settingsFile as string, "utf8"),
+		).hooks.PostToolUse[0];
+		expect(hooks.matcher).toBe("Write|Edit|MultiEdit|NotebookEdit");
+		const hook = hooks.hooks[0];
+		const answer = await (
+			await fetch(hook.url, {
+				method: "POST",
+				headers: { "content-type": "application/json", ...hook.headers },
+				body: JSON.stringify({ tool_name: "Edit" }),
+			})
+		).json();
+		expect(seen).toEqual(["edit"]);
+		expect(answer).toEqual({
+			hookSpecificOutput: {
+				hookEventName: "PostToolUse",
+				additionalContext: "Self-check failed: x",
+			},
+		});
+	});
+
+	it("has no hook or settings file when the turn has no finish rule", async () => {
+		running = await startLocalBrowserMcp({});
+		expect(running.settingsFile).toBeUndefined();
 	});
 });

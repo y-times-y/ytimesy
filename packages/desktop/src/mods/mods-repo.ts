@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -225,8 +226,31 @@ export async function openModsRepo(root: string, guide: readonly GuideFile[]) {
 			}
 			return { files, lines, newMod, themeVars };
 		},
-		/** The unsaved changes as git lists them (a cheap fingerprint). */
-		status: () => git(["status", "--porcelain=v1", "--untracked-files=all"]),
+		/**
+		 * The unsaved changes as a cheap fingerprint: git's list plus each listed
+		 * file's content hash, so writing the same file again moves it too.
+		 */
+		status: async () => {
+			const listed = await git([
+				"status",
+				"--porcelain=v1",
+				"--untracked-files=all",
+			]);
+			const hashes = listed
+				.split("\n")
+				.filter(Boolean)
+				.map((row) => {
+					const name = row.slice(3).replace(/^.* -> /, "");
+					try {
+						return createHash("sha1")
+							.update(fs.readFileSync(path.join(root, name)))
+							.digest("hex");
+					} catch {
+						return "gone";
+					}
+				});
+			return `${listed}\n${hashes.join("\n")}`;
+		},
 		/**
 		 * The last saved version's files in a fresh folder (read, then
 		 * removed by `done`): what the page showed before the unsaved changes.

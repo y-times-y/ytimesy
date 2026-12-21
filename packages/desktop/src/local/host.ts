@@ -278,6 +278,7 @@ export async function startLocalChats(input: {
 	/** A local turn ended (completed, failed or stopped): the mods folder takes its checkpoint. */
 	readonly onTurnSettled?: (event: {
 		readonly sessionId: string;
+		readonly turnId?: string;
 		readonly items: readonly unknown[];
 	}) => void;
 	/**

@@ -1876,7 +1876,7 @@ void app.whenReady().then(async () => {
 		allowEdge: (origin) => edgeAllowed(origin, APP_ORIGIN, app.isPackaged),
 		onChange: () => scheduleRefresh(),
 		onTurnSettled: (event) => {
-			void mods?.checkpointAfterTurn(event.items);
+			void mods?.checkpointAfterTurn(event.items, event.turnId);
 			mods?.pluginHook("turn.finished", {
 				chatId: event.sessionId,
 				outcome: (event as { settled?: string }).settled ?? null,

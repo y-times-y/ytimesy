@@ -45,8 +45,13 @@ export const APP_CUSTOMIZE_INPUT_SCHEMA = {
 /** The chat agent's rule: ytimesy itself goes to app_customize, the user's project to code. */
 export function appCustomizeInstructions(
 	toolName: string = APP_CUSTOMIZE_TOOL,
+	/** The look tool's name where this route has one; null where it has none (no pictures are promised then). */
+	lookName: string | null = "look",
 ): string {
-	return `Changing ytimesy itself: ytimesy's own interface (its look, background, sidebar, panels, buttons, layout) is changed with ${toolName}, live, never by editing this repository. When the user asks to change ytimesy itself ("ytimesy's sidebar", "this app", "add a panel to ytimesy", "make the background Mario-style"), call ${toolName} with action "guide" first, follow that guide, then say in one line what changed (they can undo it). After a write or delete, call look to see the app. That is how you check ytimesy, never computer use. The app also checks the change before you finish. A request about the user's own project UI ("my app's sidebar") is normal coding work in this repository. If it is unclear which they mean, ask one short question: "Your project, or ytimesy itself?" In ytimesy's own source code, changes are normal coding work.`;
+	const check = lookName
+		? `After a write or delete, call ${lookName} to see the app. That is how you check ytimesy, never computer use. The app also checks the change before you finish.`
+		: "After a write or delete, the app checks the change and tells you what it broke.";
+	return `Changing ytimesy itself: ytimesy's own interface (its look, background, sidebar, panels, buttons, layout) is changed with ${toolName}, live, never by editing this repository. When the user asks to change ytimesy itself ("ytimesy's sidebar", "this app", "add a panel to ytimesy", "make the background Mario-style"), call ${toolName} with action "guide" first, follow that guide, then say in one line what changed (they can undo it). ${check} A request about the user's own project UI ("my app's sidebar") is normal coding work in this repository. If it is unclear which they mean, ask one short question: "Your project, or ytimesy itself?" In ytimesy's own source code, changes are normal coding work.`;
 }
 
 const STYLE_NAME = /^[\w.-]{1,80}\.css$/;
