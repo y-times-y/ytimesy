@@ -693,6 +693,7 @@ html[data-app-scheme="light"] .mod-overlay-title { color: #707070; }
 html[data-app-scheme="light"] .mod-overlay-close { color: #858585; }
 html[data-app-scheme="light"] .mod-overlay-close:hover { background: rgba(0, 0, 0, 0.078); color: #141414; }
 /* src/features/mods/mods.css */
+html[data-app-scheme="light"] .mods-menu-item:hover { background: var(--list-hover, rgba(0, 0, 0, 0.06)); }
 html[data-app-scheme="light"] .mods-version-label { color: #292929; }
 html[data-app-scheme="light"] .mod-status-item { color: #575757; }
 html[data-app-scheme="light"] .mod-question { border: 1px solid #d5d5d5; background: #f6f6f6; box-shadow: 0 16px 48px rgba(0, 0, 0, 0.175); }
@@ -702,17 +703,13 @@ html[data-app-scheme="light"] .mod-question-meta { color: #6c6c6c; }
 html[data-app-scheme="light"] .mods-install-input { border: 1px solid #d5d5d5; background: #fafafa; color: #141414; }
 html[data-app-scheme="light"] .mods-preview-list { color: #292929; }
 html[data-app-scheme="light"] .mods-preview-warning { color: #743f00; }
-html[data-app-scheme="light"] .mods-subhead { color: #292929; }
-html[data-app-scheme="light"] .mods-example { border: 1px solid #dbdbdb; background: #f8f8f8; }
-html[data-app-scheme="light"] .mods-example-shots img { background: #f5f5f5; }
-html[data-app-scheme="light"] .mods-contrast-label { color: var(--list-text-secondary, #545454); }
-html[data-app-scheme="light"] .mods-contrast-ratio { color: var(--list-text, #191919); }
 html[data-app-scheme="light"] .mods-contrast-low { color: #7e3600; }
 html[data-app-scheme="light"] .mods-review { border: 1px solid #d5d5d5; background: #f6f6f6; color: #141414; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.158); }
 html[data-app-scheme="light"] .mods-review-close { color: #5c5c5c; }
 html[data-app-scheme="light"] .mods-review-close:hover { background: #f0f0f0; color: #141414; }
 html[data-app-scheme="light"] .mods-review-shot img { border: 1px solid #d5d5d5; }
 html[data-app-scheme="light"] .mods-review-shot figcaption { color: #5c5c5c; }
+html[data-app-scheme="light"] .mods-undo { color: var(--text, #141414); }
 /* src/features/onboarding/first-run.css */
 html[data-app-scheme="light"] .first-run { background: #ffffff; color: #141414; }
 html[data-app-scheme="light"] .first-run-progress { color: #a3a3a3; }

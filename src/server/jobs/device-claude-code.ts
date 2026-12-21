@@ -773,6 +773,8 @@ async function runClaudeCodeTurn(
 		stdio: ["pipe", "pipe", "pipe"],
 	});
 	child.stdin?.end(prompt);
+	// The CLI process is live work for the turn's silence bound until it exits.
+	const releaseChild = session.holdWork?.() ?? (() => undefined);
 	debugStep("claude:spawned", { turn: turn.id.slice(0, 8) });
 
 	const tools = new Map<string, string>();
@@ -890,7 +892,7 @@ async function runClaudeCodeTurn(
 			stop(child);
 		}
 	}, options.pollMs ?? 1_000);
-	const code = await exited;
+	const code = await exited.finally(releaseChild);
 	debugStep("claude:exited", { code, stderr: stderr.slice(-300) });
 	clearInterval(watch);
 	closeBrowser();

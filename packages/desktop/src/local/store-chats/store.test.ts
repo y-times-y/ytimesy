@@ -416,6 +416,49 @@ describe("recovery after a crash", () => {
 		next.close();
 	});
 
+	it("settles a running turn of this launch that no run holds any more (the sidebar follows the store)", () => {
+		let now = 10_000;
+		const store = ChatStore.open(dir, KEY, { now: () => now });
+		store.receiveTurn({
+			chatId: "c1",
+			turnId: "t1",
+			epoch: "e1",
+			fromId: "u1",
+			items: [userItem()],
+			messages: [],
+			messagesFrom: 0,
+		});
+		store.receiveTurn({
+			chatId: "c2",
+			turnId: "t2",
+			epoch: "e1",
+			fromId: "u1",
+			items: [userItem()],
+			messages: [],
+			messagesFrom: 0,
+		});
+		// Too young: a run may be about to write.
+		now = 10_500;
+		expect(
+			store.recoverOrphans("e1", { live: new Set(["t2"]), olderThanMs: 60_000 })
+				.turns,
+		).toBe(0);
+		now = 100_000;
+		const swept = store.recoverOrphans("e1", {
+			live: new Set(["t2"]),
+			olderThanMs: 60_000,
+		});
+		// Only the turn no run holds.
+		expect(swept.settled).toEqual([{ chatId: "c1", turnId: "t1" }]);
+		expect(store.chats().find((chat) => chat.id === "c1")?.state).toBe("idle");
+		expect(store.chats().find((chat) => chat.id === "c2")?.state).toBe(
+			"running",
+		);
+		expect(
+			store.items("c1").map((row) => (row.item as { kind: string }).kind),
+		).toEqual(["userMessage", "notice"]);
+	});
+
 	it("settles what an earlier build left: a resumable turn and a chat marked interrupted", () => {
 		crashedTurn();
 		const raw = new DatabaseSync(path.join(dir, "chats.db"));

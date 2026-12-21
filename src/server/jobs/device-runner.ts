@@ -65,6 +65,11 @@ import {
 	startLocalSend,
 } from "./local-send";
 import { settleInterrupted } from "./local-settle";
+import {
+	guardLocalTurn,
+	type LocalTurnGuardOptions,
+	liveLocalTurns,
+} from "./local-turn-guard";
 import type { LocalTurnHooks } from "./local-turn-hooks";
 import { createLocalTurnRegistry } from "./local-turn-registry";
 import {
@@ -154,6 +159,8 @@ export type DeviceRunnerOptions = {
 	readonly htmlPreview?: HtmlPreviewPort;
 	/** Another base URL for a provider (a local proxy the user runs; tests). */
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
+	/** The bounds of the guard around a turn this window started (local-turn-guard.ts); the defaults in the app. */
+	readonly turnGuard?: LocalTurnGuardOptions;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
 	readonly browser?: LocalBrowserLink;
 	/** The desktop app's opt-in computer use on a Mac (the agent's computer tools drive its helper). */
@@ -326,6 +333,7 @@ export async function runDeviceTurn(
 		| "confirmMove"
 		| "run"
 		| "modelBaseUrl"
+		| "turnGuard"
 	>,
 	/** Where the turn was started: only a turn started in this window uses computer use without a fresh yes for every app. */
 	origin: TurnOrigin = "remote",
@@ -348,7 +356,30 @@ async function runDeviceTurnOnSession(
 	options: Parameters<typeof runDeviceTurn>[1],
 	origin: TurnOrigin,
 ) {
-	const session = options.local?.session(claimed) ?? claimed;
+	const stored = options.local?.session(claimed) ?? claimed;
+	// A turn this window started always ends in the store (local-turn-guard.ts).
+	// A claimed one is the server's to settle (its lease expires and it is given
+	// back), so it is not guarded here.
+	if (origin !== "window") {
+		liveLocalTurns.add(stored.turn.id);
+		try {
+			return await runDeviceTurnWatched(stored, options, origin);
+		} finally {
+			liveLocalTurns.delete(stored.turn.id);
+		}
+	}
+	return guardLocalTurn(
+		stored,
+		(watched) => runDeviceTurnWatched(watched, options, origin),
+		options.turnGuard,
+	);
+}
+
+async function runDeviceTurnWatched(
+	session: TurnBoxTurnSession,
+	options: Parameters<typeof runDeviceTurn>[1],
+	origin: TurnOrigin,
+) {
 	// Claude Code: the user's own CLI runs the whole turn in the worktree.
 	if (
 		parseLocalRevision(session.turn.connection_revision)?.provider ===

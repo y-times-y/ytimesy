@@ -81,6 +81,10 @@ import {
 	KIND_ICONS,
 	KIND_TAGS,
 } from "#/domain/helper-names";
+import {
+	LOCAL_CONNECTION_LABEL,
+	type LocalConnection,
+} from "#/domain/local-connection";
 import { mcpResult } from "#/domain/mcp-call-view";
 import { customizeRequestOf } from "#/domain/open-customize";
 import { isPastedText } from "#/domain/pasted-text";
@@ -205,6 +209,7 @@ export function SessionTimeline({
 	items: allItems,
 	turnStatus,
 	turnPhase,
+	connection,
 	fill = false,
 	onOpenFile,
 	onOpenCanvas,
@@ -287,6 +292,8 @@ export function SessionTimeline({
 	turnStatus: SessionTurnStatus;
 	/** What the running turn waits on, when the server knows (turn-phase.ts). */
 	turnPhase?: TurnPhase;
+	/** This computer's runner is restarting or gone: the working line says so and does not pulse. */
+	connection?: LocalConnection;
 	fill?: boolean;
 	onOpenFile?: OpenFile;
 	/** Opens a canvas card's canvas in the right panel; cards have no Open without it. */
@@ -550,7 +557,9 @@ export function SessionTimeline({
 			key: "working",
 			kind: "working",
 			estimate: 30,
-			content: awaitingFirstActivity ? (
+			content: connection ? (
+				<p className="session-working">{LOCAL_CONNECTION_LABEL[connection]}</p>
+			) : awaitingFirstActivity ? (
 				<StartingTurn
 					key={lastItem?.id ?? "empty"}
 					phase={turnPhase}

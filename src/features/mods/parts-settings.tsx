@@ -15,6 +15,11 @@ import { useStoppedParts } from "./mod-parts";
 import { partChoices, usePartChoices } from "./part-choices";
 import { saveMyPartChoicesFn } from "./part-choices.fn";
 
+/** "Part (Mod)", or the name once when both are the same. */
+export function partOptionLabel(part: string, mod: string) {
+	return part === mod ? part : `${part} (${mod})`;
+}
+
 /**
  * Settings, Mods: which mod draws each part a mod can replace, or the
  * built-in one. The pick is kept with the account, so every device follows.
@@ -87,7 +92,10 @@ export function PartsSettings() {
 									{ value: PART_BUILTIN, label: "Built-in" },
 									...offers.map((placed) => ({
 										value: placed.key,
-										label: `${placed.slot.title} (${placed.mod.manifest.name})`,
+										label: partOptionLabel(
+											placed.slot.title,
+											placed.mod.manifest.name,
+										),
 									})),
 								]}
 							/>

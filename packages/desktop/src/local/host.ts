@@ -94,6 +94,8 @@ import {
 	devMockKeychain,
 	devPickChatFolder,
 	devRecoveryDialogs,
+	devRunnerRestartDelayMs,
+	devTurnSilentMs,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { modsDirectory } from "../mods/mods-repo.ts";
@@ -529,6 +531,7 @@ export async function startLocalChats(input: {
 		status: LocalChatsState["runner"];
 		running: number;
 		message?: string;
+		restarting?: boolean;
 	} = { status: "off", running: 0 };
 
 	/** A ChatGPT sign-in in progress, or why the last one failed. */
@@ -789,6 +792,14 @@ export async function startLocalChats(input: {
 			...(devCodexBackend({ packaged: app.isPackaged, env })
 				? {
 						codexBackend: devCodexBackend({
+							packaged: app.isPackaged,
+							env,
+						}),
+					}
+				: {}),
+			...(devTurnSilentMs({ packaged: app.isPackaged, env })
+				? {
+						devTurnSilentMs: devTurnSilentMs({
 							packaged: app.isPackaged,
 							env,
 						}),
@@ -1066,7 +1077,15 @@ export async function startLocalChats(input: {
 				// A new epoch: the next runner's store settles the turns the dead one
 				// left running, so no chat stays "working" with nobody working it.
 				launchEpoch = crypto.randomUUID();
-				startRunner();
+				// The page shows Reconnecting, not Working, until the new runner is up.
+				runner = { status: "off", running: 0, restarting: true };
+				broadcast();
+				const delay = devRunnerRestartDelayMs({
+					packaged: app.isPackaged,
+					env,
+				});
+				if (delay) setTimeout(startRunner, delay).unref();
+				else startRunner();
 				return;
 			}
 			runnerGaveUp = true;

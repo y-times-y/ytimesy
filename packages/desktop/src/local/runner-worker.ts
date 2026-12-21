@@ -32,6 +32,7 @@ import {
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
 import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
+import { liveLocalTurns } from "../../../../src/server/jobs/local-turn-guard.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
 import {
 	type BrowserToMain,
@@ -104,6 +105,8 @@ export type RunnerWorkerData = {
 	 */
 	/** Development only: the runner throws when this file appears (e2e journeys). */
 	readonly devCrashFile?: string;
+	/** A shorter silence bound for a driven run (never in an installed build). */
+	readonly devTurnSilentMs?: number;
 	readonly localStore?: {
 		readonly directory: string;
 		readonly keyHex: string;
@@ -607,6 +610,20 @@ let runnerRef: Pick<
 
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
+	// A local turn always ends in the store: see src/server/jobs/local-turn-guard.ts.
+	turnGuard: {
+		...(data.devTurnSilentMs
+			? {
+					silentMs: data.devTurnSilentMs,
+					checkMs: Math.max(200, Math.floor(data.devTurnSilentMs / 4)),
+					stopGraceMs: data.devTurnSilentMs,
+				}
+			: {}),
+		onUnsettled: (info) =>
+			console.warn(
+				JSON.stringify({ ytimesy: "local-turn-unsettled", ...info }),
+			),
+	},
 	edgeUrl: data.edgeUrl,
 	identity: data.identity,
 	logins: {
@@ -767,6 +784,45 @@ if (local && runner.startLocal && data.localStore?.localOnly) {
 		submit: (request) => startLocal(request),
 	});
 	for (const turn of cutOff) y2Wakes.settled({ ...turn, settled: "failed" });
+}
+
+/**
+ * The sidebar follows the store: a turn of this launch the store holds as
+ * running that no run holds any more (it ended without settling) is settled
+ * as interrupted, its Super agent is told and the server's side is settled.
+ * The guard around each turn (local-turn-guard.ts) settles them as they end;
+ * this is the safety net behind it, for what no guard saw.
+ */
+const ABANDONED_TURN_AFTER_MS = 2 * 60_000;
+if (local && data.localStore) {
+	const sweepStore = local.store;
+	const sweepEpoch = data.localStore.epoch;
+	setInterval(() => {
+		try {
+			const { settled, ...swept } = sweepStore.recoverOrphans(sweepEpoch, {
+				live: liveLocalTurns,
+				olderThanMs: ABANDONED_TURN_AFTER_MS,
+			});
+			if (!settled.length) return;
+			console.log(JSON.stringify({ ytimesy: "local-turn-swept", ...swept }));
+			for (const turn of settled) {
+				if (!sweepStore.chatInfo(turn.chatId)?.meta?.localOnly)
+					keepForSettling(sweepStore, turn, { contentFree: true });
+				y2Wakes?.settled({ ...turn, settled: "failed" });
+				parentPort?.postMessage({
+					type: "turn-progress",
+					event: {
+						sessionId: turn.chatId,
+						turnId: turn.turnId,
+						items: [],
+						settled: "failed",
+					},
+				} satisfies RunnerWorkerMessage);
+			}
+		} catch {
+			// The next pass.
+		}
+	}, 30_000).unref();
 }
 
 /**
