@@ -35,6 +35,15 @@ describe("modsDirectory", () => {
 });
 
 describe("the mods repo", () => {
+	it("its status fingerprint moves when a changed file is changed again (same name, same git status)", async () => {
+		const repo = await openModsRepo(root, []);
+		write("styles/a.css", "a { color: red; }\n");
+		const first = await repo.status();
+		expect(await repo.status()).toBe(first);
+		write("styles/a.css", "a { color: blue; }\n");
+		expect(await repo.status()).not.toBe(first);
+	});
+
 	it("starts as a git repo holding the guide, committed with the app's own non-routable identity", async () => {
 		const repo = await openModsRepo(root, [
 			{ path: "AGENTS.md", text: "# Guide\n" },
@@ -135,28 +144,5 @@ describe("the mods repo", () => {
 			if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
 			else process.env.GIT_CONFIG_GLOBAL = previous;
 		}
-	});
-
-	it("sizes the unsaved change: files, lines, a new mod, and custom properties set", async () => {
-		const repo = await openModsRepo(root, []);
-		expect(await repo.changeSize()).toEqual({
-			files: 0,
-			lines: 0,
-			newMod: false,
-			themeVars: 0,
-		});
-		write("styles/a.css", "body { color: red; }\n");
-		expect(await repo.changeSize()).toEqual({
-			files: 1,
-			lines: 1,
-			newMod: false,
-			themeVars: 0,
-		});
-		await repo.checkpoint("a");
-		write("styles/a.css", ":root {\n--bg: #111;\n--fg: #eee;\n}\n");
-		write("band/mod.json", "{}\n");
-		const size = await repo.changeSize();
-		expect(size).toMatchObject({ files: 2, newMod: true, themeVars: 2 });
-		expect(size.lines).toBeGreaterThanOrEqual(5);
 	});
 });

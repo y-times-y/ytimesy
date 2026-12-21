@@ -1,12 +1,15 @@
 import type { BrowserWindow } from "electron";
 import type { ModsSnapshot } from "../../../../src/domain/mods-bridge.ts";
 import {
+	type InspectInput,
+	type InspectReport,
 	type LookScreen,
 	NARROW_WIDTH,
 	SELF_CHECK_GLOBAL,
 	type SelfCheckProblem,
 	type SelfCheckResult,
 } from "../../../../src/domain/mods-self-check.ts";
+import { pixelContrast } from "../../../../src/domain/self-check-pixels.ts";
 import type { SelfCheckPage } from "./self-check-guard.ts";
 
 /** Widest picture handed to the agent (the model scales larger ones down anyway). */
@@ -91,16 +94,43 @@ export function electronSelfCheckPage(
 			await ready();
 			await call(`${api}.begin()`);
 		},
-		check: async (before: ModsSnapshot) => {
+		check: async (before: ModsSnapshot, options?: { narrow?: boolean }) => {
 			await ready();
 			const stamp = push();
 			const input = JSON.stringify({ before, stamp });
 			const wide = await call<SelfCheckResult>(`${api}.check(${input})`);
-			const atNarrow = await narrow(() =>
-				call<SelfCheckResult>(`${api}.check(${input}, true)`),
-			);
+			// The narrow width squeezes the window on screen: only when asked.
+			const atNarrow = options?.narrow
+				? await narrow(() =>
+						call<SelfCheckResult>(`${api}.check(${input}, true)`),
+					)
+				: null;
+			// Text over a picture or scene is judged on the window's own pixels.
+			const onPixels: SelfCheckProblem[] = [];
+			if (wide.pixels?.items.length && !contents.isDestroyed()) {
+				try {
+					const image = await contents.capturePage(undefined, {
+						stayHidden: true,
+						stayAwake: true,
+					});
+					const { width, height } = image.getSize();
+					if (!image.isEmpty())
+						for (const finding of pixelContrast(
+							{ data: image.toBitmap(), width, height },
+							wide.pixels,
+						))
+							onPixels.push({
+								kind: "contrast",
+								key: finding.key,
+								detail: finding.detail,
+							});
+				} catch {
+					// No picture: the text over a picture is simply not judged.
+				}
+			}
 			const problems: SelfCheckProblem[] = [
 				...wide.problems,
+				...onPixels,
 				...(atNarrow?.problems ?? []).filter(
 					(problem) => !wide.problems.some((seen) => seen.key === problem.key),
 				),
@@ -133,6 +163,19 @@ export function electronSelfCheckPage(
 			return async () => {
 				await call(`${api}.restore()`).catch(() => undefined);
 			};
+		},
+		inspect: async (input: InspectInput, screen?: LookScreen) => {
+			await ready();
+			if (screen && screen !== "narrow")
+				await call(`${api}.show(${JSON.stringify(screen)})`);
+			try {
+				return await call<InspectReport>(
+					`${api}.inspect(${JSON.stringify(input)})`,
+				);
+			} finally {
+				if (screen && screen !== "narrow")
+					await call(`${api}.restore()`).catch(() => undefined);
+			}
 		},
 		preview: async (before: ModsSnapshot | null) => {
 			await ready();

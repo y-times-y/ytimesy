@@ -120,6 +120,19 @@ describe.skipIf(!CHROME)("the Customize self-check", () => {
 		);
 	});
 
+	it("text over a gradient is handed to the app to judge on the real pixels, not judged against the CSS colour behind the picture", async () => {
+		const page = await open();
+		const result = await checkChange(
+			page,
+			// The CSS colour says dark; the gradient on top is pale.
+			"[data-slot=sidebar] { background-color: #0a0a0a; background-image: linear-gradient(#e6f4ff, #cfe8ff); } [data-slot=sidebar] p { color: #ababab; }",
+		);
+		expect(result.problems.filter((p) => p.kind === "contrast")).toEqual([]);
+		const labels = result.pixels?.items.map((item) => item.label) ?? [];
+		expect(labels.some((label) => label.startsWith("sidebar p"))).toBe(true);
+		expect(result.pixels?.viewport.width).toBe(1000);
+	});
+
 	it("a hidden Send button fails", async () => {
 		const page = await open();
 		const result = await checkChange(

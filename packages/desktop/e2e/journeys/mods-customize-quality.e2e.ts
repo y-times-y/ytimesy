@@ -24,14 +24,15 @@ const SCENE_MIN_SPREAD = 20;
 const SCENE_MIN_SATURATION = 25;
 const SCENE_MIN_COLOURS = 8;
 
-// The Customize chat must look at its work before it finishes; a big visual
-// change (a theme, a new mod) is then critiqued once more; a small tweak is
-// not; and the setting "Review big visual changes twice" turns the critique off.
+// The Customize chat is free: it may finish without a look, a big visual change
+// is not critiqued, the old setting "Review big visual changes twice" is gone,
+// and `inspect` tells it what is on the page so it can clear what hides its work.
 
 type Step = { tool: { name: string; input: unknown } } | { text: string };
+type Move = Step | ((request: ModelRequest) => Step);
 type Scenario = {
 	readonly ask: string;
-	readonly steps: Step[];
+	readonly steps: Move[];
 	readonly requests: (ModelRequest & { toolsSince: number })[];
 };
 
@@ -42,7 +43,10 @@ const look = (screens: string[] = ["chat"]): Step => ({
 	tool: { name: "look", input: { screens } },
 });
 const done = (text = "Done."): Step => ({ text });
-const scenario = (ask: string, steps: Step[]): Scenario => ({
+const inspect = (input: object): Step => ({
+	tool: { name: "inspect", input },
+});
+const scenario = (ask: string, steps: Move[]): Scenario => ({
 	ask,
 	steps,
 	requests: [],
@@ -60,14 +64,15 @@ function scriptAgent(app: Desktop, scenarios: Scenario[]) {
 				) ?? null;
 		if (!active) return undefined;
 		active.requests.push(request);
-		return active.steps.shift() ?? { text: "Done." };
+		const move = active.steps.shift() ?? { text: "Done." };
+		return typeof move === "function" ? move(request) : move;
 	};
 }
 
 /** Everything the agent was told over the turn (the app's notices included): each request holds the whole conversation, so the last one has it all. */
 const told = (s: Scenario) => s.requests.at(-1)?.allUserText ?? "";
-const CRITIQUE = "three concrete visual flaws";
-const REFUSAL = "did not look at the result";
+const GATES =
+	/three concrete visual flaws|did not look at the result|Not finished|cannot finish/;
 
 async function ask(app: Desktop, s: Scenario, first: boolean) {
 	if (first) {
@@ -121,93 +126,100 @@ const THEME = (accent: string) =>
 }
 `;
 
-test("a turn that finishes without look is sent back; a theme then gets one critique, the fixes get a second, and it ends kept", () =>
+test("a theme finishes with no look and no critique: the turn ends kept after one write", () =>
 	journey(context, "mods-customize-quality-a", async (app) => {
 		const problems = await watchProblems(app);
 		const theme = scenario("Make it a calm night theme", [
 			write("styles/night.css", THEME("#6cc4b8")),
 			done("Done: a calm night theme."),
-			look(),
-			done("It looks right."),
-			write("styles/night.css", THEME("#78d0c4")),
-			look(),
-			done("Fixed the accent."),
-			look(),
-			done("Done."),
 		]);
 		scriptAgent(app, [theme]);
 		await ask(app, theme, true);
 
-		const text = told(theme);
-		// Refused once for want of a look, then asked to critique.
-		expect(text).toContain(REFUSAL);
-		expect(text.indexOf(REFUSAL)).toBeLessThan(text.indexOf(CRITIQUE));
-		expect(text).toContain(CRITIQUE);
-		// Two critique rounds, no more.
-		expect(text.split(CRITIQUE).length - 1).toBe(2);
+		// No refusal, no critique, no second round: write, then done.
+		expect(told(theme)).not.toMatch(GATES);
+		expect(theme.requests).toHaveLength(2);
 		expect(await reviewOutcome(app)).toBe("kept");
 		await shot(app, "customize-quality-a");
 		await keepReview(app);
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 	}));
 
-test("a small tweak finishes after one look with no critique; with the setting off, a theme does too, and the look is still required", () =>
+test("the review switch is gone from Settings, and inspect shows the opaque layer over the sidebar, which the agent then clears", () =>
 	journey(context, "mods-customize-quality-b", async (app) => {
 		const problems = await watchProblems(app);
-		const tweak = scenario("Make the accent teal", [
-			write("styles/accent.css", ":root { --app-accent: #6cc4b8; }\n"),
-			look(),
-			done("Done."),
+		const SEED = '[data-slot="sidebar"] { background: #123456 !important; }\n';
+		const CLEAR =
+			'[data-slot="sidebar"] { background: transparent !important; }\n';
+		const seed = scenario("Paint the sidebar navy", [
+			write("styles/sidebar.css", SEED),
+			// Where the sidebar is: the sidebar screen opens it first.
+			inspect({ point: { x: 40, y: 300 }, screen: "sidebar" }),
+			(request) =>
+				request.lastToolResult.includes("OPAQUE LAYER") &&
+				request.lastToolResult.includes('data-slot="sidebar"')
+					? write("styles/sidebar.css", CLEAR)
+					: done("The inspect answer did not name the sidebar layer."),
+			done("Cleared the layer over the scene."),
 		]);
-		const quiet = scenario("Make it a quiet night theme", [
-			write("styles/quiet.css", THEME("#6cc4b8")),
-			done(),
-			look(),
-			done("Done."),
+		const mapped = scenario("Show me the app map", [
+			inspect({}),
+			done("Mapped."),
 		]);
-		scriptAgent(app, [tweak, quiet]);
+		scriptAgent(app, [seed, mapped]);
+		await ask(app, seed, true);
 
-		await ask(app, tweak, true);
-		expect(told(tweak)).not.toContain(CRITIQUE);
-		expect(told(tweak)).not.toContain(REFUSAL);
-		expect(await reviewOutcome(app)).toBe("kept");
+		const answer = seed.requests
+			.map((request) => request.lastToolResult)
+			.find((text) => text.startsWith("Elements at (40, 300)"));
+		expect(answer).toBeDefined();
+		// The stack, top to bottom, with the sidebar's own opaque paint.
+		expect(answer).toContain('[data-slot="sidebar"]');
+		expect(answer).toContain("OPAQUE LAYER: rgba(18, 52, 86, 1)");
+		expect(answer).toMatch(/The topmost is \d+\./);
+		// The agent cleared it, and the page shows it.
+		expect(told(seed)).not.toMatch(GATES);
+		await waitUntil(
+			async () =>
+				(await app.c.eval<string>(
+					"getComputedStyle(document.querySelector('[data-slot=sidebar]')).backgroundColor",
+					false,
+				)) === "rgba(0, 0, 0, 0)",
+			"the sidebar's layer to be see-through",
+		);
 		await keepReview(app);
 
-		// The switch is in Settings, Mods, on by default, and a click turns it off.
+		// The app map names the regions, selectors and tokens.
+		await ask(app, mapped, false);
+		const map = mapped.requests.find((request) =>
+			request.lastToolResult.startsWith("App map"),
+		)?.lastToolResult;
+		for (const words of [
+			"sidebar:",
+			"sidebar nav items:",
+			"--app-sidebar-bg",
+			"--list-text-secondary",
+			".workspace-main",
+		])
+			expect(map, words).toContain(words);
+
+		// The old setting is gone: no row, nothing in the snapshot.
 		await openModsSettings(app);
-		const switchState = () =>
-			app.c.eval<string | null>(
-				"document.querySelector('[data-mods=review-big-changes]')?.getAttribute('data-state') ?? null",
-				false,
-			);
-		await waitUntil(
-			async () => (await switchState()) !== null,
-			"the review switch",
-		);
-		expect(await switchState()).toBe("checked");
-		await app.c.eval(
-			"document.querySelector('[data-mods=review-big-changes]')?.click()",
-			false,
-		);
-		await waitUntil(
-			async () => (await switchState()) === "unchecked",
-			"the switch to turn off",
-		);
 		expect(
 			await app.c.eval<boolean>(
-				"window.ytimesyDesktop.mods.read().then(s => s.reviewBigChanges)",
+				"document.querySelector('[data-mods=review-big-changes]') === null",
+				false,
 			),
-		).toBe(false);
-
-		await ask(app, quiet, false);
-		expect(told(quiet)).toContain(REFUSAL);
-		expect(told(quiet)).not.toContain(CRITIQUE);
-		expect(await reviewOutcome(app)).toBe("kept");
-		await keepReview(app);
+		).toBe(true);
+		expect(
+			await app.c.eval<boolean>(
+				"window.ytimesyDesktop.mods.read().then(s => !('reviewBigChanges' in s))",
+			),
+		).toBe(true);
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 	}));
 
-test("the example scene background, written by the agent, draws behind the app, the page has no errors, and the text still passes the self-check", () =>
+test("the example scene background, written by the agent, draws behind the app, the page has no errors, and the page is not broken", () =>
 	journey(context, "mods-customize-quality-c", async (app) => {
 		const problems = await watchProblems(app);
 		const files = SHADER_EXAMPLE_FILES;
@@ -215,22 +227,15 @@ test("the example scene background, written by the agent, draws behind the app, 
 			write(`${SHADER_EXAMPLE_ID}/mod.json`, files["mod.json"] ?? ""),
 			write(`${SHADER_EXAMPLE_ID}/scene.html`, files["scene.html"] ?? ""),
 			write(`${SHADER_EXAMPLE_ID}/theme.css`, files["theme.css"] ?? ""),
-			look(["chat", "sidebar"]),
-			done("Done."),
-			look(["chat"]),
 			done("Done."),
 		]);
 		scriptAgent(app, [scene]);
 		await ask(app, scene, true);
 
 		expect(await reviewOutcome(app)).toBe("kept");
-		// The self-check ran on the page with the scene and the theme: it passes (contrast included).
-		const lookResults = scene.requests
-			.map((request) => request.lastToolResult)
-			.join("\n");
-		expect(lookResults).toContain("Self-check passed");
-		expect(told(scene)).not.toContain("Self-check failed");
-		expect(told(scene)).toContain(CRITIQUE);
+		// The self-check ran on the page with the scene and the theme; it found nothing broken.
+		expect(told(scene)).not.toMatch(/\[(errors|visible|control)\]/);
+		expect(told(scene)).not.toMatch(GATES);
 
 		await waitUntil(
 			() =>

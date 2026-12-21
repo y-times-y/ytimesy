@@ -92,25 +92,44 @@ While a turn runs in the open chat, the page's root has \`data-agent-turn="runni
 }
 \`\`\``;
 
-/** The taste brief: a change must look designed, not only pass the checks. */
-const DESIGN_SECTION = `## Design brief (follow it for every visual change)
+/** What the app is made of: facts the agent cannot see from the folder. */
+const APP_SECTION = `## What the app is made of
 
-- **Keep the app's scales.** Spacing in steps of 4 px (4, 8, 12, 16, 24); row height 34 px by default (26 px is compact, 40 px is roomy). Type sizes: 12, 13 (lists and menus), 14 (messages), 16 and 20 for titles. Change a size by moving along these scales, never to odd values like 15.5 px.
-- **At most 2 accent colours,** used for focus, links and the selected row. Everything else comes from the background, surface, border and text tokens. Pick backgrounds and text first; accents last.
-- **One corner radius** for rows, cards, buttons and the composer (\`--app-radius\`, 8 px by default). Do not mix square and round corners.
-- **Meet contrast.** Text and buttons at 4.5:1 or more against what is behind them, including the selected and hovered rows and muted text. Large text (24 px, or 18.66 px bold) at 3:1.
-- **Change few things well.** Prefer tokens over new rules; keep the layout, icons and controls where they are unless the request is about them.
-- **Check before you finish.** Call \`look\` on the screens your change touches and compare the pictures with the request: does it read as asked (calm, compact, high contrast, ...), are the sidebar, chat and composer consistent with each other, and does anything look accidental? Fix what does not.
-- **End with one line:** what you changed and why it looks right for the request.`;
+You have good taste and all of CSS, SVG and canvas. Make the change as good as you can imagine, as bold or as quiet as the request asks.
 
-const RULES_SECTION = `## Rules
+### Layers and which ones hide a scene
 
-- Write only inside this folder. Never edit the app itself.
-- One change per request; keep files small and readable.
-- **Look at your work.** Call the \`look\` tool after every change and again before you finish: the app does not let a turn that changed something end until you have looked after your last edit. For a theme, a scene or a new panel it then asks you once to compare the picture with the request and fix three visible flaws. \`look\` shows the app on this computer, with and without your change (screens: chat, sidebar, right-panel, settings, narrow).
-- **The self-check.** After each change the app checks itself and tells you what your change broke: text contrast (WCAG AA, 4.5:1), the key controls (Send/Stop, the model picker, the place toggle, the sidebar toggle, Settings, the Customize box, safe mode) visible, not covered, not squeezed, and clickable, no cut-off or overlapping text, no missing glyphs in your fonts, no page errors, and a narrow window. Fix every finding. You cannot finish while it fails; after 3 failed attempts the app puts the last good version back by itself and tells the person why.
-- Each of your turns is saved as one version, so the person can undo it from Settings, Mods. They see before and after pictures with Keep and Undo.
-- If something breaks, the app goes back to the last working version by itself, and safe mode (Help menu, Option-Shift-Command-S or Ctrl+Alt+Shift+S, or \`--safe-mode\`) turns everything off.`;
+The page is painted bottom to top. A \`background\` mod (a page drawn behind everything) shows only where every layer over it is see-through.
+
+| Layer | Painted by | Built-in |
+| --- | --- | --- |
+| page root (\`html\`) | \`--app-bg\` | opaque \`#080808\` |
+| the chat page (\`.workspace-main\`, \`.welcome-panel\`) | \`--app-bg\`, once a background mod runs | opaque |
+| \`[data-slot="sidebar"]\` | \`--app-sidebar-bg\` | opaque \`#0a0a0a\` (translucent on macOS: \`rgba(10,10,10,.55)\` over the window) |
+| \`[data-slot="right-panel"]\` | \`--app-panel-bg\` | opaque |
+| \`[data-slot="composer"] .session-composer\` | \`--app-composer-bg\` | opaque \`#1a1a1a\` |
+| rows, menus, cards, code chips | \`--list-*\`, \`--menu-bg\`, \`--app-surface\` | mostly see-through or tinted |
+
+\`transparent\` or an \`rgba()\` value in a token lets what is below show. Any element can also carry its own \`background-image\` (gradients, \`data:\` URLs), so a scene can live on the sidebar itself, with no background mod.
+
+### Row text and icons
+
+The sidebar's nav items (\`.sidebar-nav-item\`), thread rows (\`.sidebar-chat\`), headings and icons take their colours from \`--list-text-strong\` (follows \`--app-text\`), \`--list-text-secondary\`, \`--list-text-muted\`, \`--list-heading-color\`, \`--list-icon-color\`, \`--list-hover-bg\` and \`--list-selected-bg\`. \`--list-text-secondary\`, the icon colour, hover and selected derive from \`--app-ink\` and \`--app-canvas\`; setting \`--app-text\` alone leaves nav labels at the built-in grey. Set any of them on \`[data-slot="sidebar"]\` to change the sidebar only.
+
+### What you can ask the app
+
+\`inspect\` answers from the running page: \`{ point: { x, y } }\` lists every element at that point from top to bottom (classes, \`data-*\`, box, computed background and image, opacity, z-index, the token a colour matches) and marks the opaque layers; \`{ selector }\` gives matches with computed styles; with no input it returns the app map (regions, selectors, tokens). \`look\` returns pictures of chat, sidebar, right-panel, settings and narrow, with and without your change. Both are optional.
+
+### What the sandbox allows
+
+A mod page and a style run offline: no network, \`data:\` URLs for images and fonts, capabilities from the manifest (below). Pages are 2D: CSS, inline SVG, canvas. Live data (PR checks, git, tests, builds) comes from a full-access plugin on this computer that a panel mod shows; the person turns on "Allow full-access plugins" first. Say when data is a placeholder.`;
+
+const RULES_SECTION = `## Safety net
+
+- Write only inside this folder; the app itself is not yours to edit.
+- Each of your turns is saved as one version. The person sees before and after pictures with Keep and Undo, and can restore any version from Settings, Mods.
+- After a change the app checks the page and puts what it found in the result of your write and of \`look\` (for example "Send is no longer clickable", "page error: ...", "text X reads at 1.2:1 on its background", measured on the pixels behind the text). These are notes; you decide what to do with them.
+- If the page is broken when your turn ends (a page error, the app not on screen, a key control unusable), the app puts the last good version back and tells the person why. Safe mode (Help menu, Option-Shift-Command-S or Ctrl+Alt+Shift+S, or \`--safe-mode\`) turns everything off.`;
 
 /** Sections the mod API adds (tier B) and the plugin API (tier C). */
 export type GuideSection = { readonly title: string; readonly body: string };
@@ -118,17 +137,15 @@ export type GuideSection = { readonly title: string; readonly body: string };
 export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const sections = [
 		STYLES_SECTION,
-		DESIGN_SECTION,
+		APP_SECTION,
 		...extra.map((section) => `## ${section.title}\n\n${section.body}`),
 		RULES_SECTION,
 	].join("\n\n");
 	const agents = `# Customizations for ytimesy
 
-This folder holds the person's changes to the ytimesy app. The app watches it and applies every saved file live. Read \`${SKILL_PATH}\` completely before changing anything.
+This folder holds the person's changes to the ytimesy app. The app watches it and applies every saved file live. \`${SKILL_PATH}\` has the app's layers, hooks and tokens, the mods API and drawing recipes.
 
 ${RULES_SECTION}
-
-${DESIGN_SECTION}
 `;
 	const skill = `---
 name: customize-ytimesy
@@ -168,7 +185,7 @@ const SLOT_HELP: Record<(typeof MOD_SLOT_TYPES)[number], string> = {
 /** Themes: the base colours, the light look, fonts, code and terminal colours. */
 export const THEME_SECTION: GuideSection = {
 	title: "Themes",
-	body: `A theme is a mod with a \`theme\` slot: one CSS file the app adds to its page. Set tokens; target regions only when a token cannot do it.
+	body: `A theme is a mod with a \`theme\` slot: one CSS file the app adds to its page.
 
 - **Two base colours.** \`--app-canvas\` (background) and \`--app-ink\` (text) set every neutral at once: backgrounds, surfaces, borders, hovers, secondary text. Add \`--app-accent\` and you have a full theme. Any single token you set (for example \`--app-sidebar-bg\`) still wins over the derived one.
 - **Light themes.** Add \`"scheme": "light"\` to the theme slot and \`"api": 2\` to \`mod.json\`. The app switches to its built-in light look, so the theme only sets its colours; never write light overrides for the app's own parts.
@@ -178,7 +195,7 @@ export const THEME_SECTION: GuideSection = {
 - **Shape.** \`--app-radius\` (rows), \`--app-radius-lg\` (menus, popovers, cards), \`--app-shadow\` (menus and popovers).
 - **The logo.** \`--app-mark-1\` to \`--app-mark-5\` are the Y's five facets, from the main body to the highlight. \`--app-mark-ink\` is the word "times" and the Y² outline. Set the five together. One colour on all five flattens the mark.
 - **Mod pages follow the theme.** Each mod frame gets the resolved \`--app-bg\`, \`--app-text\`, \`--app-text-muted\`, \`--app-accent\`, \`--app-surface\`, \`--app-border\`, \`--app-font\`, \`--app-font-mono\`, \`--app-radius\` and \`color-scheme\`, updated live. Style mod pages with these variables, never fixed colours.
-- **Contrast.** Settings, Mods shows the running theme's contrast and warns below WCAG AA (4.5:1 for text, 3:1 for the accent). Fix every warning before you finish.
+- **Contrast.** Settings, Mods shows the running theme's contrast against WCAG AA (4.5:1 for text, 3:1 for the accent).
 
 \`\`\`json
 { "id": "calm-light", "name": "Calm light", "version": "1.0.0", "api": 2,
@@ -197,19 +214,54 @@ export const THEME_SECTION: GuideSection = {
 \`\`\``,
 };
 
-/** Shader and art backgrounds for visual themes and scenes. */
+/** Scenes, pixel art and the worked sidebar example. */
 export const SHADERS_SECTION: GuideSection = {
-	title: "Scenes: shader and art backgrounds",
-	body: `When the request is a visual theme or a scene ("pixel RPG", "deep sea", "paper and ink", "synthwave"), colours and fonts alone read as a recolour. Give it a scene: a \`background\` mod that draws behind the app, plus a \`theme\` whose regions stay readable on top. The same mod can hold both.
+	title: "Scenes and pixel art",
+	body: `A scene is any picture you draw into the app: a gradient sky, a pixel castle, a deep sea. It can live on one region (a \`background-image\` on \`[data-slot="sidebar"]\`), or behind the whole app as a \`background\` mod.
 
-- **Draw the scene with CSS and a canvas.** WebGL shader scenes are not reliable yet (the shader can leave the whole background blank), so do not use the app's shader bundle (\`ytimesyShaders\`, \`ytimesy/shaders.js\`) and do not write your own WebGL. Build the scene from CSS gradients (a base field plus a translucent overlay), inline SVG and a 2D \`<canvas>\`. Set the motion to calm, and still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`.
-- **What the page can hold.** The same page can hold inline SVG, CSS gradients, a \`<canvas>\`, and fonts or images embedded as \`data:\` URLs; stack them over a gradient field. A scene is layers: a sky or field, a horizon or texture, a few shapes. Pick one idea and draw it with care. Resize a \`<canvas>\` only when the window size changes, never on every frame.
-- **Make it read at a glance.** A person who asks for "deep sea" or "sunset" must see it in the first second, so build what they would name: for a deep sea a depth gradient from bright surface water to near-black, shafts of light and drifting particles; for a sunset a sun, a horizon, water or hills, warm light across the sky; for "calm blue" a rich blue field with soft moving light. Pick strong, visible values: saturated colours with a clear light-to-dark spread (at least three steps), light shafts or glows at 40 to 90% opacity, particles 1 to 4 px and bright. A glow at 5% opacity is invisible. The app puts a translucent layer over the scene (next point), which dulls it, so make the scene clearly more vivid and brighter than the look you want in the end, and put the loudest parts where the chat has no text. Calm motion only: slow drift, and no motion at all when \`prefers-reduced-motion\` is set.
-- **Keep regions readable.** The background shows through the chat page only as much as \`--app-bg\` lets it: a translucent colour tinted like the scene, \`rgba(3, 20, 38, 0.5)\` for a deep sea. The self-check judges a see-through surface against white, so keep it at 50% opacity or more (below about 45% the chat's code chips fail 4.5:1); if you need more of the scene to show, lighten the scene, not the veil. Keep the sidebar, panel and composer (\`--app-sidebar-bg\`, \`--app-panel-bg\`, \`--app-composer-bg\`) at 96% opacity or more. The contrast, scale, accent and spacing rules above still apply in full.
-- **Pair the scene with the type.** Choose a heading and a body face that fit the idea (embedded as \`data:\` fonts), set them with \`--app-font\`, and keep sizes on the app's scale.
-- **Look, then critique.** Call \`look\` on the chat and the sidebar. Compare with the request: is it recognisable at a glance, with a clear depth or light gradient, visible light and particles, and enough contrast and movement? If the picture is a near-flat colour or a faint glow, raise the colours, opacity and contrast until it is not; fix anything that reads as a flat recolour or as noise.
+### Behind a region or the whole app
 
-One complete example, folder \`${SHADER_EXAMPLE_ID}/\`:
+- **On one element:** \`background-image\` takes several layers (gradients, \`data:\` SVG or PNG), each with its own \`background-size\`, \`background-position\` and \`background-repeat\`. The element's token must be a plain colour or \`transparent\`, or its own \`background\` shorthand replaces your layers.
+- **Behind everything:** a \`background\` mod draws a page behind the app (fixed, no clicks). It shows through a layer only when that layer is see-through: set \`--app-bg\`, \`--app-sidebar-bg\`, \`--app-panel-bg\` or \`--app-composer-bg\` to \`transparent\` or an \`rgba()\` colour. \`inspect\` at a point lists the layers over it and marks the opaque ones; clear those and the scene appears.
+- WebGL (\`ytimesyShaders\`, \`ytimesy/shaders.js\`) can leave the background blank; 2D canvas, SVG and CSS are reliable. Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
+
+### Pixel art in CSS, SVG and canvas
+
+- Crisp scaling: \`image-rendering: pixelated\` on images, canvases and \`background-image\` layers; \`shape-rendering="crispEdges"\` on SVG.
+- SVG rect grid: \`<svg viewBox="0 0 16 12" xmlns="http://www.w3.org/2000/svg" shape-rendering="crispEdges"><rect x="3" y="2" width="1" height="1" fill="#fc3"/>...</svg>\` as a \`data:image/svg+xml\` URL (encode \`#\` as \`%23\`), sized with \`background-size: 96px auto\`: one rect is one art pixel.
+- \`box-shadow\` sprite: a 4 px square whose shadows are the other pixels, \`box-shadow: 4px 0 #fc3, 8px 0 #fc3, 0 4px #c63;\`.
+- Small canvas scaled up: a 64x48 canvas drawn with \`fillRect\`, shown with \`width: 256px; image-rendering: pixelated\`; \`canvas.toDataURL()\` turns it into a tile.
+- Tiles: hard-stop gradients give bricks, checks and stripes, \`linear-gradient(90deg, #0004 2px, #0000 2px)\` with \`background-size: 16px 16px\`; a \`data:\` SVG tile repeated with \`background-repeat: repeat\` gives stars, grass or water.
+- Pixel text: embed a font as a \`data:\` URL; without one, a bold \`ui-monospace\`, upper case, with \`letter-spacing\` and a hard \`text-shadow: 2px 2px 0 #000\`.
+
+### A worked example: a lighthouse sidebar
+
+One style file, three background layers (a lighthouse sprite, a star tile, a sky gradient) and row colours. It shows the mechanics; the motif is only an example. A scene can have as many layers as the idea needs (sky, moon, far hills, trees, buildings, ground, foreground), each its own \`url()\` or gradient in the same declaration, and each can be as detailed as you care to draw.
+
+\`\`\`css
+/* styles/lighthouse.css */
+[data-slot="sidebar"] {
+	--app-sidebar-bg: #0b1a2e;
+	--list-text-strong: #ffffff;
+	--list-text-secondary: #cfe6ff;
+	--list-text-muted: #9fc0e6;
+	--list-heading-color: #ffe08a;
+	--list-icon-color: #ffe08a;
+	--list-hover-bg: #1f3a63;
+	--list-selected-bg: #2c5088;
+	background-color: #0b1a2e;
+	background-image:
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 20' shape-rendering='crispEdges'%3E%3Crect x='4' y='6' width='4' height='12' fill='%23e8e8e8'/%3E%3Crect x='4' y='9' width='4' height='2' fill='%23c0392b'/%3E%3Crect x='4' y='13' width='4' height='2' fill='%23c0392b'/%3E%3Crect x='3' y='4' width='6' height='2' fill='%23333'/%3E%3Crect x='5' y='2' width='2' height='2' fill='%23ffe08a'/%3E%3Crect x='0' y='18' width='12' height='2' fill='%232b3a4a'/%3E%3C/svg%3E"),
+		url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Crect x='4' y='6' width='1' height='1' fill='%23fff'/%3E%3Crect x='19' y='3' width='1' height='1' fill='%23ffe08a'/%3E%3Crect x='26' y='15' width='1' height='1' fill='%23fff'/%3E%3C/svg%3E"),
+		linear-gradient(#0b1a2e, #1d4f7a);
+	background-repeat: no-repeat, repeat, no-repeat;
+	background-size: 84px auto, 96px 96px, 100% 100%;
+	background-position: right 24px bottom 0, 0 0, 0 0;
+	image-rendering: pixelated;
+}
+\`\`\`
+
+The same idea behind the whole app is a \`background\` mod (a \`scene.html\` drawn with a canvas or SVG) plus a theme that makes the layers over it see-through. A complete example, folder \`${SHADER_EXAMPLE_ID}/\` (a deep sea with light shafts and drifting particles):
 
 \`\`\`json
 ${SHADER_EXAMPLE_FILES["mod.json"]?.trim()}

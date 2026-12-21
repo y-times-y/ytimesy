@@ -18,7 +18,6 @@ import {
 	useCustomizations,
 	webSafeMode,
 } from "./customizations-store";
-import { CustomizeReviewSettings } from "./customize-review-settings";
 import { useAllMods } from "./mod-host";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 import { PartsSettings } from "./parts-settings";
@@ -293,7 +292,6 @@ export function ModsSettings() {
 			</div>
 			<AllowPluginsGroup />
 			<PartsSettings />
-			<CustomizeReviewSettings />
 			<InstallFromGit />
 			<ExampleGallery />
 		</section>

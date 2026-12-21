@@ -266,6 +266,7 @@ export async function startLocalChats(input: {
 		readonly turnId: string;
 		readonly tool?: string;
 		readonly screens?: readonly string[];
+		readonly inspect?: unknown;
 	}) => Promise<unknown>;
 	/** Draws a chat's inline page in a hidden window of its own (html-preview/); absent: previews check structure only. */
 	readonly htmlPreview?: HtmlPreviewPort;
@@ -278,6 +279,7 @@ export async function startLocalChats(input: {
 	/** A local turn ended (completed, failed or stopped): the mods folder takes its checkpoint. */
 	readonly onTurnSettled?: (event: {
 		readonly sessionId: string;
+		readonly turnId?: string;
 		readonly items: readonly unknown[];
 	}) => void;
 	/**
@@ -864,6 +866,7 @@ export async function startLocalChats(input: {
 							turnId: message.turnId,
 							...(message.tool ? { tool: message.tool } : {}),
 							...(message.screens ? { screens: message.screens } : {}),
+							...(message.inspect ? { inspect: message.inspect } : {}),
 						}).then(
 							(value) => answer({ ok: true, value }),
 							(error: unknown) =>

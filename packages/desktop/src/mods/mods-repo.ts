@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -192,41 +193,30 @@ export async function openModsRepo(root: string, guide: readonly GuideFile[]) {
 				await git(["clean", "-fdq"]);
 			}),
 		/**
-		 * How big the unsaved change is: files, lines added plus removed, whether
-		 * a mod is new, and how many custom properties it sets (a theme sets many).
+		 * The unsaved changes as a cheap fingerprint: git's list plus each listed
+		 * file's content hash, so writing the same file again moves it too.
 		 */
-		changeSize: async () => {
-			const numstat = await git(["diff", "HEAD", "--numstat"]);
-			const added = await git(["diff", "HEAD", "-U0", "--no-color"]);
-			const others = await git(["ls-files", "--others", "--exclude-standard"]);
-			let files = 0;
-			let lines = 0;
-			for (const row of numstat.split("\n").filter(Boolean)) {
-				const [plus = "0", minus = "0"] = row.split("\t");
-				files++;
-				lines += (Number(plus) || 0) + (Number(minus) || 0);
-			}
-			const customProperty = /^\s*--[\w-]+\s*:/;
-			let themeVars = [...added.split("\n")].filter(
-				(line) => line.startsWith("+") && customProperty.test(line.slice(1)),
-			).length;
-			let newMod = false;
-			for (const name of others.split("\n").filter(Boolean)) {
-				files++;
-				if (/^[^/]+\/mod\.json$/.test(name)) newMod = true;
-				try {
-					const text = fs.readFileSync(path.join(root, name), "utf8");
-					const rows = text.replace(/\n$/, "").split("\n");
-					lines += rows.length;
-					themeVars += rows.filter((row) => customProperty.test(row)).length;
-				} catch {
-					// Unreadable or gone: it still counts as a file.
-				}
-			}
-			return { files, lines, newMod, themeVars };
+		status: async () => {
+			const listed = await git([
+				"status",
+				"--porcelain=v1",
+				"--untracked-files=all",
+			]);
+			const hashes = listed
+				.split("\n")
+				.filter(Boolean)
+				.map((row) => {
+					const name = row.slice(3).replace(/^.* -> /, "");
+					try {
+						return createHash("sha1")
+							.update(fs.readFileSync(path.join(root, name)))
+							.digest("hex");
+					} catch {
+						return "gone";
+					}
+				});
+			return `${listed}\n${hashes.join("\n")}`;
 		},
-		/** The unsaved changes as git lists them (a cheap fingerprint). */
-		status: () => git(["status", "--porcelain=v1", "--untracked-files=all"]),
 		/**
 		 * The last saved version's files in a fresh folder (read, then
 		 * removed by `done`): what the page showed before the unsaved changes.

@@ -564,3 +564,116 @@ export async function sceneLayers(app: Desktop): Promise<SceneLayers | null> {
 	}
 	return null;
 }
+
+/**
+ * Watches the page while the agent works, for the calm-changes journey: what
+ * moves on screen that the person did not move. Sampled in the page every
+ * 40 ms (the right panel, the sidebar, the window's width, the chat's scroll,
+ * the focused element, the regions' boxes, the mod frames), plus every layout
+ * shift the browser reports and every mod frame that is added or reloaded.
+ */
+export const CALM_RECORDER = `(() => {
+	if (window.__calm) return;
+	const calm = { start: performance.now(), samples: [], shifts: [], frames: [], last: '' };
+	window.__calm = calm;
+	const box = (selector) => {
+		const el = document.querySelector(selector);
+		if (!el) return null;
+		const r = el.getBoundingClientRect();
+		return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+	};
+	const snap = () => {
+		const toggle = document.querySelector('.workspace-inspector-toggle');
+		const inspector = document.querySelector('#workspace-inspector');
+		const messages = document.querySelector('[data-slot=messages]');
+		const scroller = messages && (messages.scrollHeight > messages.clientHeight ? messages : messages.querySelector('[data-slot=messages-scroll]') || messages);
+		const active = document.activeElement;
+		return {
+			t: Math.round(performance.now() - calm.start),
+			width: innerWidth,
+			panelOpen: toggle ? toggle.getAttribute('aria-expanded') === 'true' : null,
+			panelHidden: inspector ? inspector.getAttribute('aria-hidden') : null,
+			panelTab: document.querySelector('[data-slot=right-panel-tab][aria-selected=true], [data-slot=right-panel-tab][data-active=true]')?.textContent?.trim() ?? null,
+			sidebar: document.documentElement.dataset.sidebar ?? null,
+			settings: Boolean(document.querySelector('[data-slot=settings]')),
+			focus: active ? active.tagName.toLowerCase() + (active.getAttribute('data-slot') ? '[' + active.getAttribute('data-slot') + ']' : '') + (active.className && typeof active.className === 'string' ? '.' + active.className.split(' ')[0] : '') : null,
+			scroll: scroller ? Math.round(scroller.scrollTop) : null,
+			sidebarBox: box('[data-slot=sidebar]'),
+			messagesBox: box('[data-slot=messages]'),
+			composerBox: box('[data-slot=composer]'),
+			panelBox: box('#workspace-inspector'),
+			frames: document.querySelectorAll('iframe[data-mod-slot]').length,
+			loaded: document.querySelectorAll('iframe[data-mod-slot][data-mod-loaded=true]').length,
+		};
+	};
+	setInterval(() => {
+		const s = snap();
+		const key = JSON.stringify({ ...s, t: 0 });
+		if (key !== calm.last) { calm.last = key; calm.samples.push(s); }
+	}, 40);
+	new PerformanceObserver((list) => {
+		for (const e of list.getEntries())
+			if (!e.hadRecentInput) calm.shifts.push({ t: Math.round(e.startTime - calm.start), value: e.value });
+	}).observe({ type: 'layout-shift', buffered: true });
+	new MutationObserver((records) => {
+		for (const r of records) {
+			if (r.type === 'childList') {
+				for (const n of r.addedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'added' });
+				for (const n of r.removedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'removed' });
+			} else if (r.target.matches?.('iframe') && (r.attributeName === 'srcdoc' || r.attributeName === 'src' || (r.attributeName === 'data-mod-loaded' && r.target.getAttribute('data-mod-loaded') !== 'true')))
+				calm.frames.push({ t: Math.round(performance.now() - calm.start), what: r.attributeName === 'data-mod-loaded' ? 'unloaded' : r.attributeName + ' changed' });
+		}
+	}).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['srcdoc', 'src', 'data-mod-loaded'] });
+})()`;
+
+export type CalmSummary = {
+	shiftSum: number;
+	panelChanges: number;
+	sidebarChanges: number;
+	settingsChanges: number;
+	widthChanges: number;
+	frameEvents: number;
+	focusChanges: number;
+	scrollJumps: number;
+	samples: Record<string, unknown>[];
+	shifts: { t: number; value: number }[];
+	frames: { t: number; what: string }[];
+};
+
+/** What the recorder saw, summed up (a value is counted each time it changes between samples). */
+export async function calmReport(app: Desktop): Promise<CalmSummary> {
+	const raw = await app.c.eval<{
+		samples: Record<string, unknown>[];
+		shifts: { t: number; value: number }[];
+		frames: { t: number; what: string }[];
+	}>("window.__calm", false);
+	const changes = (field: string) => {
+		let count = 0;
+		for (let i = 1; i < raw.samples.length; i++)
+			if (raw.samples[i]?.[field] !== raw.samples[i - 1]?.[field]) count++;
+		return count;
+	};
+	let scrollJumps = 0;
+	for (let i = 1; i < raw.samples.length; i++) {
+		const a = raw.samples[i - 1]?.scroll;
+		const b = raw.samples[i]?.scroll;
+		if (typeof a === "number" && typeof b === "number" && b < a - 40)
+			scrollJumps++;
+	}
+	return {
+		shiftSum:
+			Math.round(
+				raw.shifts
+					.filter((s) => s.t >= 0)
+					.reduce((sum, s) => sum + s.value, 0) * 1000,
+			) / 1000,
+		panelChanges: changes("panelOpen"),
+		sidebarChanges: changes("sidebar"),
+		settingsChanges: changes("settings"),
+		widthChanges: changes("width"),
+		frameEvents: raw.frames.length,
+		focusChanges: changes("focus"),
+		scrollJumps,
+		...raw,
+	};
+}

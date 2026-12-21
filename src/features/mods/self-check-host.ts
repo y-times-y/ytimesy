@@ -1,12 +1,19 @@
 import type { ModsSnapshot } from "#/domain/mods-bridge";
 import {
+	type InspectInput,
+	type InspectReport,
 	type LookScreen,
 	SELF_CHECK_GLOBAL,
 	type SelfCheckResult,
 } from "#/domain/mods-self-check";
 import { customizationsCss } from "./customizations-host";
 import { customizationsStore } from "./customizations-store";
-import { checkChange, inspectNarrow, inspectPage } from "./self-check";
+import { inspectPage } from "./inspect-page";
+import {
+	checkChange,
+	inspectPage as inspectChecks,
+	inspectNarrow,
+} from "./self-check";
 import { paintUserStyles } from "./user-styles";
 
 /**
@@ -95,6 +102,7 @@ export type SelfCheckApi = {
 	preview(before: ModsSnapshot | null): void;
 	show(screen: LookScreen): Promise<void>;
 	restore(): Promise<void>;
+	inspect(input: InspectInput): InspectReport;
 };
 
 /** Sets the page's self-check entry and records page errors; returns the undo. */
@@ -135,7 +143,7 @@ export function installSelfCheck(): () => void {
 				apply: paintUserStyles,
 				beforeCss: cssOf(input.before),
 				afterCss,
-				inspect: narrow ? inspectNarrow : inspectPage,
+				inspect: narrow ? inspectNarrow : inspectChecks,
 				pageErrors: narrow ? [] : errors,
 			});
 			// Each error counts once: a fix is judged by what happens after it.
@@ -150,6 +158,9 @@ export function installSelfCheck(): () => void {
 			restoreScreen = await show(screen);
 			await frames();
 			await new Promise((done) => setTimeout(done, 250));
+		},
+		inspect(input) {
+			return inspectPage(window, input);
 		},
 		async restore() {
 			const restore = restoreScreen;
