@@ -15,8 +15,14 @@ it("finds the connected Claude subscription's models in a picker search", () => 
 			label,
 		})),
 	).toEqual([{ id: "claude-code/claude-opus-5-5", label: "Claude Opus 5.5" }]);
-	expect(claudeCodeSearchMatches(models, "claude")).toHaveLength(4);
-	expect(claudeCodeSearchMatches(models, "anthropic")).toHaveLength(4);
+	expect(claudeCodeSearchMatches(models, "claude")).toHaveLength(6);
+	expect(claudeCodeSearchMatches(models, "anthropic")).toHaveLength(6);
+	expect(
+		claudeCodeSearchMatches(models, "Opus 5.6").map(({ id }) => id),
+	).toEqual(["claude-code/claude-opus-5-6"]);
+	expect(
+		claudeCodeSearchMatches(models, "Sonnet 5.6").map(({ id }) => id),
+	).toEqual(["claude-code/claude-sonnet-5-6"]);
 	expect(claudeCodeSearchMatches(models, "Fable 5.1")).toEqual([]);
 	expect(
 		claudeCodeSearchMatches(models, "Fable 5.2").map(({ id, label }) => ({
@@ -44,6 +50,11 @@ it("hides the locked API-key copy of a model the subscription covers", () => {
 	);
 	expect(covered).toEqual(["anthropic/claude-opus-5.5"]);
 	expect(locked.map((model) => model.label)).not.toContain("Claude Opus 5.5");
+	expect(
+		claudeCodeCoveredOpenRouterIds(
+			claudeCodeSearchMatches(claudeCodeListedModels(), "5.6"),
+		).sort(),
+	).toEqual(["anthropic/claude-opus-5.6", "anthropic/claude-sonnet-5.6"]);
 	expect(claudeCodeCoveredOpenRouterIds([])).toEqual([]);
 });
 

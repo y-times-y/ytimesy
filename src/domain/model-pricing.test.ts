@@ -21,6 +21,10 @@ describe("pricedModelId", () => {
 	it("maps Claude's direct and Bedrock ids onto the catalog id", () => {
 		expect(pricedModelId("claude-opus-5-5")).toBe("claude-opus-5.5");
 		expect(pricedModelId("claude-sonnet-5-5")).toBe("claude-sonnet-5.5");
+		expect(pricedModelId("claude-opus-5-6")).toBe("claude-opus-5.6");
+		expect(pricedModelId("us.anthropic.claude-sonnet-5-6-v1:0")).toBe(
+			"claude-sonnet-5.6",
+		);
 		expect(pricedModelId("anthropic.claude-opus-5-5")).toBe("claude-opus-5.5");
 		expect(pricedModelId("us.anthropic.claude-opus-5-5-v1:0")).toBe(
 			"claude-opus-5.5",
@@ -102,6 +106,14 @@ describe("price table", () => {
 		expect(modelPrice("gpt-6-luna")).toBe(luna);
 		expect(modelPrice("codex:gpt-6-luna")).toBe(luna);
 		expect(modelPrice("claude-opus-5-5")).toMatchObject({ input: 4 });
+		expect(modelPrice("claude-opus-5-6")).toMatchObject({
+			input: 4,
+			output: 20,
+		});
+		expect(modelPrice("anthropic/claude-sonnet-5.6")).toMatchObject({
+			input: 2,
+			output: 10,
+		});
 		expect(modelPrice("gemini-3.8-flash")).toMatchObject({ input: 0.75 });
 		const terra = modelPrice("openai/gpt-6.1-terra");
 		expect(terra).toMatchObject({

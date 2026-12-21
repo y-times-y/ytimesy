@@ -28,6 +28,8 @@ export const CLAUDE_CODE_MODEL_MINIMUMS: Readonly<Record<string, CliMinimum>> =
 	{
 		"claude-opus-5-5": "unknown",
 		"claude-sonnet-5-5": "unknown",
+		"claude-opus-5-6": "unknown",
+		"claude-sonnet-5-6": "unknown",
 		"claude-haiku-5-5": "unknown",
 		"claude-fable-5-1": "unknown",
 		"claude-fable-5-2": "2.1.321",
