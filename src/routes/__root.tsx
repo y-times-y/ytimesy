@@ -29,6 +29,7 @@ import { CustomizationsHost } from "../features/mods/customizations-host";
 import { CustomizeReviewCard } from "../features/mods/customize-review";
 import { ModHost } from "../features/mods/mod-host";
 import { USER_STYLES_BOOT_SCRIPT } from "../features/mods/user-styles";
+import { SUGGESTION_BOOT_SCRIPT } from "../features/sessions/next-suggestion-client";
 import { ReconnectingNotice } from "../features/workspace/reconnecting-notice";
 import { followOtherTabSaves } from "../lib/optimistic-mutation";
 import appCss from "../styles.css?url";
@@ -179,6 +180,12 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 				<script
 					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
 					dangerouslySetInnerHTML={{ __html: DIAGNOSTIC_BOOT_SCRIPT }}
+					suppressHydrationWarning
+				/>
+				{/* Suggestions turned off hide before the first paint; on, the server is told. */}
+				<script
+					// biome-ignore lint/security/noDangerouslySetInnerHtml: our own constant script, no user input.
+					dangerouslySetInnerHTML={{ __html: SUGGESTION_BOOT_SCRIPT }}
 					suppressHydrationWarning
 				/>
 				<HeadContent />

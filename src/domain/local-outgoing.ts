@@ -57,6 +57,7 @@ export type QueuedSend = {
 	readonly modelId: string;
 	readonly variant?: string;
 	readonly speed?: "fast";
+	readonly suggest?: true;
 	readonly attachments?: readonly QueuedAttachment[];
 	readonly queuedAt: number;
 };

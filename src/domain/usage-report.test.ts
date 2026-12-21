@@ -6,6 +6,7 @@ import {
 	turnUsageFact,
 	type UsageDailyRow,
 	usageProvider,
+	withLocalUsage,
 } from "./usage-report";
 
 const row = (over: Partial<UsageDailyRow>): UsageDailyRow => ({
@@ -134,5 +135,46 @@ describe("heatmapDays", () => {
 			turns: 3,
 			unknownTurns: 0,
 		});
+	});
+});
+
+describe("withLocalUsage", () => {
+	const server = {
+		day: "2026-11-24",
+		provider: "openai",
+		modelId: "gpt-5.5",
+		projectId: "p",
+		projectName: "acme/app",
+		source: "box",
+		turns: 2,
+		unknownTurns: 0,
+		inputTokens: 1000,
+		outputTokens: 200,
+		cacheReadTokens: 300,
+	} as const;
+	const local = {
+		day: "2026-11-24",
+		modelId: "local/codex/gpt-5.5",
+		turns: 3,
+		unknownTurns: 1,
+		inputTokens: 500,
+		outputTokens: 50,
+		cacheReadTokens: 10,
+	};
+	it("adds the computer's own chats to the same totals and provider", () => {
+		const rows = withLocalUsage([server], [local]);
+		const summary = summarizeUsage(rows, "30d", "2026-11-25");
+		expect(summary.current).toMatchObject({
+			turns: 5,
+			unknownTurns: 1,
+			inputTokens: 1500,
+			outputTokens: 250,
+			totalTokens: 1750,
+		});
+		expect(summary.byProvider).toHaveLength(1);
+		expect(summary.byModel.map((m) => m.key)).toEqual(["gpt-5.5"]);
+	});
+	it("leaves the rows alone when the computer has none", () => {
+		expect(withLocalUsage([server], [])).toEqual([server]);
 	});
 });

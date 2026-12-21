@@ -1,6 +1,13 @@
-import { type Ref, useCallback, useEffect, useMemo, useRef } from "react";
+import {
+	type Ref,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { CANVAS_SANDBOX, canvasDocument } from "#/domain/canvas";
-import { frameReport } from "#/domain/canvas-kit";
+import { type CanvasTheme, frameReport } from "#/domain/canvas-kit";
 import { followCanvasTheme, sendCanvasTheme } from "./canvas-theme";
 
 /**
@@ -21,6 +28,7 @@ export function CanvasFrame({
 	lazy,
 	inline,
 	onHeight,
+	initialTheme,
 }: {
 	html: string;
 	title: string;
@@ -36,6 +44,12 @@ export function CanvasFrame({
 	/** An inline card: the document reports its content height through `onHeight`. */
 	inline?: boolean;
 	onHeight?: (height: number, overflow: boolean) => void;
+	/**
+	 * The theme the document is made with, so its first paint is right (a light
+	 * app never shows a dark frame first). Client-only: given where the frame
+	 * is not part of the server's page. Later changes are sent as messages.
+	 */
+	initialTheme?: CanvasTheme;
 }) {
 	const own = useRef<HTMLIFrameElement | null>(null);
 	const attach = useCallback(
@@ -61,9 +75,11 @@ export function CanvasFrame({
 		window.addEventListener("message", listen);
 		return () => window.removeEventListener("message", listen);
 	}, [onHeight]);
+	// Taken once: a new theme reaches the running frame as a message, not a new document.
+	const [theme] = useState(initialTheme);
 	const document = useMemo(
-		() => canvasDocument(html, undefined, { inline }),
-		[html, inline],
+		() => canvasDocument(html, theme, { inline }),
+		[html, inline, theme],
 	);
 	return (
 		<iframe

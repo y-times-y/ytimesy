@@ -21,6 +21,7 @@ import {
 	type MenuItemConstructorOptions,
 	Notification,
 	nativeImage,
+	powerMonitor,
 	screen,
 	session,
 	shell,
@@ -91,6 +92,8 @@ import {
 	readSavedChoice,
 	saveChoice,
 } from "./diagnostics-reporter.ts";
+import { openElectronPreviewPage } from "./html-preview/electron-page.ts";
+import { createHtmlPreview } from "./html-preview/html-preview.ts";
 import { startLocalChats, systemKeychain } from "./local/host.ts";
 import { chatWorktreeToReveal } from "./local/reveal.ts";
 import type { PluginToolOffer } from "./local/runner-worker.ts";
@@ -1886,6 +1889,7 @@ void app.whenReady().then(async () => {
 			mods?.pluginHook("turn.started", { chatId: event.sessionId });
 		},
 		customize: (call) => (mods ? mods.customize(call) : Promise.resolve(null)),
+		htmlPreview: createHtmlPreview(openElectronPreviewPage),
 		pluginCall: (name, toolInput, cwd) =>
 			// Every chat here may change the app itself (app-customize.ts).
 			name === APP_CUSTOMIZE_TOOL && mods
@@ -1963,8 +1967,25 @@ void app.whenReady().then(async () => {
 			channel: preferences.updateChannel,
 			currentVersion: fakeUpdate?.currentVersion ?? APP_VERSION,
 			...(fakeUpdate
-				? { firstCheckDelayMs: fakeUpdate.firstCheckDelayMs }
+				? {
+						firstCheckDelayMs: fakeUpdate.firstCheckDelayMs,
+						...(fakeUpdate.checkEveryMs
+							? { checkEveryMs: fakeUpdate.checkEveryMs }
+							: {}),
+						...(fakeUpdate.resumeCheckDelayMs
+							? { resumeCheckDelayMs: fakeUpdate.resumeCheckDelayMs }
+							: {}),
+						...(fakeUpdate.failedCheckRetryMs
+							? { failedCheckRetryMs: fakeUpdate.failedCheckRetryMs }
+							: {}),
+					}
 				: {}),
+			// A Mac that wakes from sleep checks soon after (the hook's wake file is
+			// the same path for a driven run).
+			onResume: (wake) => {
+				powerMonitor.on("resume", wake);
+				fakeUpdate?.watchWake(wake);
+			},
 			snooze: {
 				read: () => preferences.updateSnooze,
 				write: (value) => setPreferences({ updateSnooze: value }),

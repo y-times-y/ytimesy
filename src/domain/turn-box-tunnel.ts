@@ -89,6 +89,7 @@ export const TURN_BOX_TUNNEL_TURN_PATHS: ReadonlySet<string> = new Set([
 	TURN_BOX_PATHS.finalize,
 	TURN_BOX_PATHS.history,
 	TURN_BOX_PATHS.reserve,
+	TURN_BOX_PATHS.suggestion,
 	TURN_BOX_PATHS.cancel,
 	TURN_BOX_PATHS.port,
 ]);

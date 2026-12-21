@@ -160,6 +160,8 @@ export async function runClaudeCodeTurnStep(input: {
 	readonly modelId: string;
 	/** The reasoning effort the user chose; the model's own default when absent. */
 	readonly effort?: string;
+	/** Ask the SDK for its next message suggestion. */
+	readonly promptSuggestions?: boolean;
 	readonly agentRole: SubagentRole | null | undefined;
 	/** The pull request the platform opened for this chat (pullRequestNote). */
 	readonly pullRequestNote?: string;
@@ -349,6 +351,7 @@ export async function runClaudeCodeTurnStep(input: {
 		: () => {};
 	try {
 		const result = await runClaudeCodeStep({
+			...(input.promptSuggestions ? { promptSuggestions: true } : {}),
 			...(feed ? { feed } : {}),
 			...(input.pullRequestNote
 				? { pullRequestNote: input.pullRequestNote }

@@ -139,6 +139,32 @@ it("keeps replace on a secret request, so the card can say it replaces a value",
 	expect(second?.replace).toBeUndefined();
 });
 
+describe("an html_preview result", () => {
+	it("keeps no picture bytes in the stored item, and the card shows the call it made", () => {
+		const called = applyApiProgress([], "turn", {
+			type: "tool-call",
+			id: "p1",
+			name: "html_preview",
+			input: { html: "<p>x</p>", mode: "dark" },
+		});
+		const items = applyApiProgress(called, "turn", {
+			type: "tool-result",
+			id: "p1",
+			name: "html_preview",
+			failed: false,
+			output: {
+				contentHeight: 328,
+				base64: "A".repeat(90_000),
+				mediaType: "image/png",
+			},
+		});
+		const stored = JSON.stringify(items);
+		expect(stored).not.toContain("AAAAAAAA");
+		expect(stored).toContain("not stored");
+		expect(stored.length).toBeLessThan(2_000);
+	});
+});
+
 describe("a viewed image's tool result", () => {
 	it("keeps only what the image is in the card and the transcript, never its base64", () => {
 		const items = applyApiProgress([], "turn", {

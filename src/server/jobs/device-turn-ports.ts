@@ -1,6 +1,7 @@
 import { jsonSchema, type ToolSet, tool } from "ai";
 import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
 import { latestCanvasRevision } from "#/domain/canvas";
+import type { HtmlPreviewPort } from "#/domain/html-render";
 import {
 	isLocalSignInProvider,
 	type LocalProvider,
@@ -237,6 +238,8 @@ export async function deviceTurnPorts(
 		readonly extraTools?: () => Promise<readonly DeviceExtraTool[]>;
 		/** Seeing a change to ytimesy: look and the self-check, for any chat here (DeviceCustomize). */
 		readonly customize?: DeviceCustomize;
+		/** Draws an inline page for html_preview (the desktop app's offscreen window). */
+		readonly htmlPreview?: HtmlPreviewPort;
 	},
 ): Promise<BoxTurnPorts> {
 	const box = boxTurnPorts(session);
@@ -311,6 +314,16 @@ export async function deviceTurnPorts(
 	const checking = async () => changedTheApp || (await editsModsFolder());
 	const ports: TurnPorts = {
 		...box,
+		// A turn on this computer suggests in its own window: nothing of the
+		// text leaves it, and the server does not meter a computer's own turns.
+		deliverNextSuggestion: async (_turn, input) => {
+			if (input.text)
+				session.tapSuggestion({
+					chatId: session.turn.session_id,
+					messageId: input.item.id,
+					text: input.text,
+				});
+		},
 		// This computer's own tools join the turn's MCP listing: offered to the
 		// model like any MCP tool, run here (never on the edge), each call given
 		// the turn's working folder.
@@ -396,6 +409,7 @@ export async function deviceTurnPorts(
 		loadModelConnection: (async (_userId: string, id: string) =>
 			connection(id)) as unknown as TurnPorts["loadModelConnection"],
 		variantOverride: DEVICE_VARIANT,
+		...(input.htmlPreview ? { htmlPreview: input.htmlPreview } : {}),
 		// The canvas tool numbers a revision from what this chat holds: the
 		// server keeps no canvas of a chat whose content stays here, so the
 		// number comes from this computer's own copy (without that, every turn

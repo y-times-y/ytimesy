@@ -51,7 +51,7 @@ import {
 	HELD_VIEW_FRESH_MS,
 	heldViewConfirmation,
 	liveChatTurnStatus,
-	overlayLiveStatus,
+	openedTurnStatus,
 } from "#/domain/chat-switch-view";
 import {
 	type AgentTaskActivity,
@@ -405,6 +405,7 @@ import {
 	preferredSessionModelId,
 	sessionModelsFromListed,
 } from "../sessions/model-capabilities";
+import { noteLocalSuggestion } from "../sessions/next-suggestion-client";
 import {
 	OPEN_CUSTOMIZE_EVENT,
 	type OpenCustomizeDetail,
@@ -3160,6 +3161,10 @@ export function WorkspaceHome({
 					refetchOpenSession.current();
 				return;
 			}
+			if (event.suggestion) {
+				noteLocalSuggestion(event.suggestion);
+				return;
+			}
 			noteLocalTurnStarted(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();
@@ -4423,27 +4428,29 @@ export function WorkspaceHome({
 			if (cached.items.length === 0) setLoadingChatId(id);
 			// The held transcript may be minutes old; whether the chat is running
 			// comes from what the page knows now (the hub, then the sidebar).
+			const openedStatus = openedTurnStatus(
+				{
+					hub: userHubStore.turnStatus(id),
+					listed: listedChatTurnStatus(listed, id),
+					store: storeChatTurnStatus(id),
+					heldFresh:
+						Date.now() - (viewHeldAt.current.get(id) ?? 0) <=
+						HELD_VIEW_FRESH_MS,
+				},
+				cached,
+			);
 			setSession(
-				overlayLiveStatus(
-					cached,
-					liveChatTurnStatus({
-						hub: userHubStore.turnStatus(id),
-						listed: listedChatTurnStatus(listed, id),
-						store: storeChatTurnStatus(id),
-						heldFresh:
-							Date.now() - (viewHeldAt.current.get(id) ?? 0) <=
-							HELD_VIEW_FRESH_MS,
-					}),
-				),
+				openedStatus === cached.turnStatus
+					? cached
+					: { ...cached, turnStatus: openedStatus },
 			);
 			return;
 		}
-		const listedTurn =
-			liveChatTurnStatus({
-				hub: userHubStore.turnStatus(id),
-				listed: listedChatTurnStatus(listed, id),
-				store: storeChatTurnStatus(id),
-			}) ?? "idle";
+		const listedTurn = openedTurnStatus({
+			hub: userHubStore.turnStatus(id),
+			listed: listedChatTurnStatus(listed, id),
+			store: storeChatTurnStatus(id),
+		});
 		const listedModelId = listedChatModelId(listed, id);
 		setLoadingChatId(id);
 		setSession((current) => ({

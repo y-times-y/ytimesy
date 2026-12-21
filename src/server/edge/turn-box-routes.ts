@@ -26,13 +26,17 @@ import {
 	proxyTurnBoxModel,
 	type TurnBoxModelAuthorization,
 } from "../../domain/turn-box-model-proxy";
+import type {
+	DeviceMoveAnswer,
+	DeviceMoveRequest,
+} from "../../domain/turn-box-protocol";
 import {
 	type BoxPortOp,
 	boxPortArgs,
 	checkpointRequest,
 	claimRequest,
-	deviceRegisterRequest,
 	deviceMoveRequest,
+	deviceRegisterRequest,
 	deviceStartRequest,
 	finalizeRequest,
 	historyRequest,
@@ -40,6 +44,7 @@ import {
 	progressRequest,
 	registerRequest,
 	reserveRequest,
+	suggestionRequest,
 	TURN_BOX_API_PREFIX,
 	TURN_BOX_CLAIM_RECHECK_MS,
 	TURN_BOX_CLAUDE_MESSAGE_TAIL,
@@ -50,10 +55,6 @@ import {
 	TURN_BOX_PATHS,
 	TurnBoxPortForbidden,
 	type TurnBoxTurnIdentity,
-} from "../../domain/turn-box-protocol";
-import type {
-	DeviceMoveAnswer,
-	DeviceMoveRequest,
 } from "../../domain/turn-box-protocol";
 import {
 	boxTurnUsers,
@@ -179,6 +180,11 @@ export interface TurnBoxEdgeOps {
 		input: z.infer<typeof finalizeRequest>,
 	): Promise<"completed" | "failed" | "cancelled" | null>;
 	cancelRequested(turn: ApiTurn): Promise<boolean>;
+	/** A settled turn's suggestion, fenced on the grant's lease. */
+	suggestion?(
+		grant: TurnBoxGrant,
+		input: z.infer<typeof suggestionRequest>,
+	): Promise<boolean>;
 	reserve(
 		grant: Pick<TurnBoxGrant, "userId" | "sessionId">,
 		tokens: number,
@@ -773,6 +779,14 @@ export async function routeTurnBoxEdge(
 			vm: deps.vm,
 			log,
 		});
+	}
+
+	// Sent after finalize: the running-lease check below would refuse it.
+	if (path === TURN_BOX_PATHS.suggestion && request.method === "POST") {
+		const input = suggestionRequest.safeParse(await readJson(request));
+		if (!input.success) return refuse("bad-request", 400);
+		const saved = await deps.ops.suggestion?.(grant, input.data);
+		return saved ? json({ ok: true }) : refuse("lease-lost", 409);
 	}
 
 	const routes = new Set<string>([

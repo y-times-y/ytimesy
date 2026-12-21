@@ -38,6 +38,7 @@ import {
 import { projectImportedSessions } from "../adapters/local-imports";
 import { connectableMcpServers } from "../adapters/mcp-servers";
 import { loadModelConnection } from "../adapters/model-connections";
+import { deliverNextSuggestion } from "../adapters/next-suggestion-delivery";
 import {
 	enabledPluginSkillIndex,
 	pluginSkillBody,
@@ -110,6 +111,7 @@ export const localTurnPorts: TurnPorts = {
 	apiTurnCancelRequested: lazy(() => apiTurnCancelRequested),
 	reserveApiTokens: lazy(() => reserveApiTokens),
 	replaceSettledTurnItem: lazy(() => replaceSettledTurnItem),
+	deliverNextSuggestion: lazy(() => deliverNextSuggestion),
 	otherRunningTurnOnMachine: lazy(() => otherRunningTurnOnMachine),
 	turnBoxToolIdentity: lazy(() => turnBoxToolIdentity),
 	recordTurnBoxToolIdentity: lazy(() => recordTurnBoxToolIdentity),

@@ -92,6 +92,8 @@ export type LocalSendRequest = {
 	readonly variant?: string;
 	/** Fast mode, when the composer chose it. */
 	readonly speed?: "fast";
+	/** The page shows next message suggestions. */
+	readonly suggest?: true;
 	/** The turn id the page chose (so the answer, the relay events and the server agree). */
 	readonly clientTurnId: string;
 	/** The message's id (its transcript item and idempotency key); made here when absent. */
@@ -466,11 +468,13 @@ export function localSendDeclined(
 export function localTurnSettings(request: {
 	readonly variant?: string | undefined;
 	readonly speed?: "fast" | undefined;
+	readonly suggest?: true | undefined;
 }) {
 	const effort = apiReasoningEffort(request.variant);
 	return {
 		...(effort ? { reasoning: effort } : {}),
 		...(request.speed === "fast" ? { speed: "fast" as const } : {}),
+		...(request.suggest ? { suggest: true as const } : {}),
 	};
 }
 

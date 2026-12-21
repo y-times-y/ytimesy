@@ -81,6 +81,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			messageId: entry.messageId,
 			...(entry.variant ? { variant: entry.variant } : {}),
 			...(entry.speed ? { speed: entry.speed } : {}),
+			...(entry.suggest ? { suggest: entry.suggest } : {}),
 			...(files.length ? { attachments: files } : {}),
 		};
 	}
@@ -104,6 +105,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			modelId: request.modelId,
 			...(request.variant ? { variant: request.variant } : {}),
 			...(request.speed ? { speed: request.speed } : {}),
+			...(request.suggest ? { suggest: request.suggest } : {}),
 			...(attachments.length ? { attachments } : {}),
 			queuedAt: now(),
 		});

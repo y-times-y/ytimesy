@@ -325,6 +325,7 @@ if (
 		rename: (input) => ipcRenderer.invoke(CHANNELS.chatsRename, input),
 		moveToComputer: (input) =>
 			ipcRenderer.invoke(CHANNELS.chatsMoveToComputer, input),
+		usage: () => ipcRenderer.invoke(CHANNELS.chatsUsage),
 		projects: () => ipcRenderer.invoke(CHANNELS.chatsProjects),
 		addProject: (input) => ipcRenderer.invoke(CHANNELS.chatsAddProject, input),
 		removeProject: (input) =>

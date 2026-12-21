@@ -138,6 +138,8 @@ jobs:
       - name: Electron libraries and xvfb
         if: runner.os == 'Linux'
         run: |
+          # The runner image's Microsoft package source can answer 403 and fail the update; nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 \

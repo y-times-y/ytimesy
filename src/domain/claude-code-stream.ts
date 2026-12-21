@@ -44,6 +44,8 @@ export type ClaudeCodeEffect =
 			readonly failedMcpServers: readonly string[];
 	  }
 	| { readonly kind: "result"; readonly result: ClaudeCodeResult }
+	/** The next message Claude Code predicts (`--prompt-suggestions`), after the result. */
+	| { readonly kind: "suggestion"; readonly text: string }
 	/** The context one model call used (its whole input and output), from an assistant line's usage. */
 	| { readonly kind: "context"; readonly totalTokens: number }
 	/** Claude Code's own API error, written as an assistant line: never the agent's reply. */
@@ -296,6 +298,10 @@ export function claudeCodeEffects(
 			},
 		];
 	}
+	if (event.type === "prompt_suggestion")
+		return typeof event.suggestion === "string"
+			? [{ kind: "suggestion", text: event.suggestion }]
+			: [];
 	if (event.type === "result") {
 		const text = typeof event.result === "string" ? event.result : "";
 		const ok =

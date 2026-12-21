@@ -157,11 +157,23 @@ export class Cdp {
 		});
 		return new Cdp(ws);
 	}
-	send<T = any>(method: string, params: object = {}): Promise<T> {
+	/** `sessionId`: a target attached with Target.attachToTarget({ flatten: true }), e.g. a frame in its own process. */
+	send<T = any>(
+		method: string,
+		params: object = {},
+		sessionId?: string,
+	): Promise<T> {
 		const id = ++this.id;
 		return new Promise((resolve, reject) => {
 			this.waiting.set(id, { resolve, reject });
-			this.ws.send(JSON.stringify({ id, method, params }));
+			this.ws.send(
+				JSON.stringify({
+					id,
+					method,
+					params,
+					...(sessionId ? { sessionId } : {}),
+				}),
+			);
 		});
 	}
 	on(method: string, handler: (p: any) => void) {

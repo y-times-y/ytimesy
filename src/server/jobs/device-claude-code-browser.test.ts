@@ -157,9 +157,9 @@ describe("Claude Code's turn with the built-in browser", () => {
 				YTIMESY_STATE_DIR: path.join(home, "state"),
 			},
 		});
-		// Only the canvas, ask_user, open_customize and request_push_approval are on the server then: the browser's tools are not.
+		// Only the canvas, the two inline page tools, ask_user, open_customize and request_push_approval are on the server then: the browser's tools are not.
 		expect(JSON.stringify(fake.finalized[0])).toContain(
-			"4 tools; Unknown tool",
+			"6 tools; Unknown tool",
 		);
 	}, 30_000);
 });
