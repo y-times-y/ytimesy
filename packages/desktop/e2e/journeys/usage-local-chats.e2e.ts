@@ -2,8 +2,9 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey, pairBaseProfile } from "../harness";
+import { journey, pairBaseProfile } from "../harness";
 import { openModsSettings, waitUntil } from "../mods";
+import { headline, openUsage } from "../usage-tab";
 
 const context = inject("e2e");
 
@@ -11,49 +12,6 @@ const context = inject("e2e");
 // in total, in the cloud and on their computer. A chat only this computer
 // holds has no server record, so the app reads its tokens from its own store
 // and the tab merges them in, without sending anything off the computer.
-
-async function openUsage(app: Desktop) {
-	await app.openSidebar();
-	await app.c.eval(
-		`document.querySelector('[data-slot=sidebar] button.sidebar-account')?.click()`,
-		false,
-	);
-	await waitUntil(
-		() =>
-			app.c.eval<boolean>(
-				`Boolean(document.querySelector('.settings-nav'))`,
-				false,
-			),
-		"Settings",
-	);
-	await app.c.eval(
-		`[...document.querySelectorAll('.settings-nav button')].find(b => /^usage$/i.test(b.textContent.trim()))?.click()`,
-		false,
-	);
-	await waitUntil(
-		() =>
-			app.c.eval<boolean>(
-				`Boolean(document.querySelector('.usage-report-figures'))`,
-				false,
-			),
-		"the token report",
-	);
-}
-
-/** The report's headline: tokens spent and turns, as shown. */
-const headline = (app: Desktop) =>
-	app.c.eval<{ tokens: string; turns: number; text: string }>(
-		`(() => {
-			const figures = [...document.querySelectorAll('.usage-report-figures > div')];
-			const of = (label) => figures.find((f) => f.textContent.includes(label))?.querySelector('strong')?.textContent ?? '';
-			return {
-				tokens: of('tokens spent'),
-				turns: Number(of('turns')),
-				text: document.querySelector('.usage-report')?.textContent ?? '',
-			};
-		})()`,
-		false,
-	);
 
 test("a chat kept only on this computer is counted in the Usage tab, once, with the total in one number", () =>
 	journey(
