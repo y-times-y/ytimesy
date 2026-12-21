@@ -202,7 +202,11 @@ export type LocalSendDeps = {
 	readonly ended?: (
 		chatId: string,
 		turnId: string,
-		outcome?: { readonly stopped: boolean },
+		outcome?: {
+			readonly stopped: boolean;
+			/** When the stop was learned (ms), so a message sent after it is not dropped. */
+			readonly stoppedAt?: number | null;
+		},
 	) => void;
 	/** The registration's longest wait between two tries (default 10 s). */
 	readonly retryMaxMs?: number;
@@ -600,6 +604,7 @@ export async function startLocalSend(
 			.then(() =>
 				deps.ended?.(request.chatId, request.clientTurnId, {
 					stopped: standalone.wasStopped(),
+					stoppedAt: standalone.stoppedAt?.() ?? null,
 				}),
 			);
 		return { started: true, turnId: request.clientTurnId, messageId };
@@ -659,6 +664,7 @@ export async function startLocalSend(
 		ended = true;
 		deps.ended?.(request.chatId, request.clientTurnId, {
 			stopped: session.wasStopped(),
+			stoppedAt: session.stoppedAt?.() ?? null,
 		});
 	});
 	/**
