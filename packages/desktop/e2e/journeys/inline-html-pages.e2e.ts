@@ -84,7 +84,7 @@ async function frameShows(
 			pixelsOf(colors, want.series) > 300
 		);
 	}
-	const styles = await frameStyles(app, frame);
+	const styles = await frameStyles(app);
 	console.log("[inline-html] frame styles", JSON.stringify({ styles, want }));
 	const same = (have: string | undefined, color: string) => {
 		const a = (have?.match(/\d+/g) ?? []).map(Number);
@@ -100,51 +100,34 @@ async function frameShows(
 	);
 }
 
-/** Computed colours of the frame's page, read through the DOM and CSS domains. */
-async function frameStyles(app: Desktop, frame: string) {
-	type Node = { nodeId: number; children?: Node[]; contentDocument?: Node };
-	await app.c.send("DOM.enable");
-	await app.c.send("CSS.enable");
-	const { root } = await app.c.send<{ root: Node }>("DOM.getDocument", {
-		depth: -1,
-		pierce: true,
-	});
-	const { nodeId: frameId } = await app.c.send<{ nodeId: number }>(
-		"DOM.querySelector",
-		{ nodeId: root.nodeId, selector: frame },
-	);
-	const find = (node: Node): Node | null => {
-		if (node.nodeId === frameId) return node;
-		for (const child of [
-			...(node.children ?? []),
-			...(node.contentDocument ? [node.contentDocument] : []),
-		]) {
-			const found = find(child);
-			if (found) return found;
-		}
-		return null;
-	};
-	const document = find(root)?.contentDocument;
-	const out: Record<string, string> = {};
-	if (!frameId || !document) return out;
-	const read = async (key: string, selector: string, property: string) => {
-		const { nodeId } = await app.c.send<{ nodeId: number }>(
-			"DOM.querySelector",
-			{ nodeId: document.nodeId, selector },
+/**
+ * Computed colours of the frame's page. The frame is sandboxed, so it lives in
+ * its own process: its document is not in the page's DOM tree, and it is
+ * reached as its own target.
+ */
+async function frameStyles(app: Desktop) {
+	const { targetInfos } = await app.c.send<{
+		targetInfos: { targetId: string; type: string }[];
+	}>("Target.getTargets");
+	for (const target of targetInfos.filter((t) => t.type === "iframe")) {
+		const { sessionId } = await app.c.send<{ sessionId: string }>(
+			"Target.attachToTarget",
+			{ targetId: target.targetId, flatten: true },
 		);
-		if (!nodeId) return;
-		const { computedStyle } = await app.c.send<{
-			computedStyle: { name: string; value: string }[];
-		}>("CSS.getComputedStyleForNode", { nodeId });
-		out[key] =
-			computedStyle.find((entry) => entry.name === property)?.value ?? "";
-	};
-	await read("html", "html", "background-color");
-	await read("body", "body", "background-color");
-	await read("card", ".yt-card", "background-color");
-	await read("swatch", ".yt-card > div:last-child > div", "background-color");
-	await read("bar", "#bar", "fill");
-	return out;
+		const result = await app.c.send<{
+			result: { value?: Record<string, string> };
+		}>(
+			"Runtime.evaluate",
+			{
+				expression: `(() => { const bar = document.querySelector("#bar"); if (!bar) return null; const bg = (selector) => { const e = document.querySelector(selector); return e ? getComputedStyle(e).backgroundColor : ""; }; return { html: bg("html"), body: bg("body"), card: bg(".yt-card"), swatch: bg(".yt-card > div:last-child > div"), bar: getComputedStyle(bar).fill }; })()`,
+				returnByValue: true,
+			},
+			sessionId,
+		);
+		await app.c.send("Target.detachFromTarget", { sessionId });
+		if (result.result.value) return result.result.value;
+	}
+	return {} as Record<string, string>;
 }
 const FRAME = "[data-inline-html] iframe";
 const FIGURE = "[data-inline-html]";
@@ -328,7 +311,7 @@ test("a page the agent previews and renders shows inline in the chat in the app'
 				const colors =
 					process.platform === "darwin"
 						? await frameColors(app, FRAME)
-						: await frameStyles(app, FRAME);
+						: await frameStyles(app);
 				console.log(
 					"[inline-html] light debug",
 					JSON.stringify(await appColors(app)),
