@@ -58,7 +58,11 @@ describe("UsageReportView", () => {
 
 	it("says in a browser that chats kept only on a computer are counted in the app", () => {
 		const browser = renderToStaticMarkup(
-			<UsageReportView rows={rows} today="2026-11-25" computerCounted={false} />,
+			<UsageReportView
+				rows={rows}
+				today="2026-11-25"
+				computerCounted={false}
+			/>,
 		);
 		expect(browser).toContain(
 			"Chats kept only on this computer are counted in the desktop app.",

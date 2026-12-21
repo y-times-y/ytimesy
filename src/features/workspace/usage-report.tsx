@@ -210,8 +210,7 @@ export function UsageReport({ cloud = true }: { cloud?: boolean }) {
 		retry: false,
 	});
 	const today = report.data?.today ?? new Date().toISOString().slice(0, 10);
-	const ready =
-		(!cloud || report.data) && (!readLocal || !local.isPending);
+	const ready = (!cloud || report.data) && (!readLocal || !local.isPending);
 	const failed = Boolean(cloud && report.error);
 	return (
 		<section className="settings-section" aria-label="Token usage">
