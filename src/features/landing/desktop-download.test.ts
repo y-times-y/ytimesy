@@ -5,15 +5,14 @@ import {
 	DESKTOP_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_URL,
 	DESKTOP_RELEASES_URL,
-	DESKTOP_VERSION,
 } from "./desktop-download";
 
 const installerName = readFileSync(
 	new URL("../../../packages/desktop/electron-builder.yml", import.meta.url),
 	"utf8",
 ).match(/^dmg:\s*\n\s+artifactName: (.+)$/m)?.[1];
-const changelog = readFileSync(
-	new URL("../../../packages/desktop/CHANGELOG.md", import.meta.url),
+const route = readFileSync(
+	new URL("../../routes/download_.mac.ts", import.meta.url),
 	"utf8",
 );
 
@@ -36,9 +35,8 @@ it("redirects to the installer the release workflow publishes (the DMG's own nam
 	);
 });
 
-it("falls back to a version that was really released (it may lag, it must exist)", () => {
-	const released = [...changelog.matchAll(/^##\s+\[([^\]\s]+)\]/gm)].map(
-		(match) => match[1],
-	);
-	expect(released).toContain(DESKTOP_VERSION);
+it("keeps no version constant that can go stale: with the feed unread, the button goes to the releases page", () => {
+	expect(route).toContain("fallback: null");
+	expect(route).toContain("DESKTOP_RELEASES_URL");
+	expect(route).not.toMatch(/DESKTOP_VERSION/);
 });

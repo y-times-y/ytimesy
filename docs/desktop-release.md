@@ -252,7 +252,81 @@ TMPDIR=/private/tmp/c HARNESS_APP=<…/ytimesy.app/Contents/MacOS/ytimesy> node 
 The site's Download button and the README link `https://ytimesy.com/download/mac`.
 That address redirects to the DMG of the version the `desktop-stable` feed names
 (`src/domain/desktop-latest.ts`, read at most every five minutes), so promoting
-a release is what moves the link. `DESKTOP_VERSION` in
-`src/features/landing/desktop-download.ts` is only the fallback while the feed
-cannot be read; it must be a version that was released and may lag.
+a release is what moves the link. There is no version constant to keep in step:
+while the feed has never been readable, the address sends people to the
+releases page.
+
+## Beta nightly (off by default)
+
+`.github/workflows/desktop-beta-nightly.yml` builds a signed, notarized macOS
+installer from `main` and publishes it to its own update feed, the release
+`desktop-beta-nightly`. Today it does nothing by itself: it has only a manual
+trigger and its schedule is commented out.
+
+**What it does.** One run: (1) the plan job reads the newest `desktop-v*` tag,
+picks the version, and checks the gates; (2) if they pass, it calls
+`desktop.yml` (the same build, helper builds, signing, notarization and smoke
+tests as a tag, with the same secrets) with that version; (3) the publish job
+uploads the installers, a per-version copy of the update file
+(`nightly-<version>.latest-mac.yml`), and last `latest-mac.yml`, then records the
+commit, the E2E run id and the build id in the release notes, and drops
+installers beyond the newest 10 versions (a version a channel feed names is
+kept). It refuses to publish an unsigned build.
+
+**Version.** `<newest released>.nightly.<run number>.g<sha7>`, for example
+`0.2.0-beta.9.nightly.412.g0cacfd7`. By semver order it is newer than
+`0.2.0-beta.9` and every earlier nightly, older than `0.2.0-beta.10` and than
+`0.2.0`. After a stable release the base is the next minor's `0.3.0-beta.0`.
+It is tested (`tests/desktop-beta-nightly.test.ts`), including against the
+`semver` package electron-updater uses.
+
+**Gates.** It builds only when all hold, otherwise the run fails with the
+reason: it runs on `main`; the `CI` workflow's `check` job is green on that
+commit; the newest finished E2E run on main (its `e2e` job; pushes and the daily
+10:00 UTC run) is green, and an older green run counts only when no file that
+starts E2E changed since; main moved since the last nightly. `force` overrides
+the E2E gate and the moved check, never CI. These gates add to, and do not
+repeat, what already runs: `ci.yml` (tests, types), `e2e.yml` (the user
+journeys: on every push to main and daily on macOS) and `nightly-qa.yml` (02:00
+Pacific: the whole journey suite plus a real-agent run).
+
+**Dry run.** `dry_run` (default true) runs only the plan on Linux and prints the
+version, the feed name and each gate's decision. It builds, signs and uploads
+nothing. Run the workflow with `dry_run` off for a real build.
+
+**Turn the schedule on (owner).** In the workflow, remove the `#` from the
+`schedule:` and `- cron: "0 */6 * * *"` lines (every 6 hours; it builds only
+when main moved and the gates are green). Turn it off by putting them back.
+
+**Who gets it.** Nobody. No installed app reads `desktop-beta-nightly` (the
+app's channels are Stable and Beta). Builds there reach people only by a
+promotion, and the Settings "Update channel" choice is a later change.
+
+**Promote.** Always by a person:
+- To Beta: Actions, Desktop, Run workflow, action `promote`, source
+  `beta-nightly`, version `<the nightly version>`, channel `beta`. It copies that
+  build's update file to `desktop-beta`, with URLs rewritten to the nightly
+  release, so a promoted version must not be pruned (it is kept while the feed
+  names it). A nightly build never goes to Stable by itself.
+- To Stable: tag the same commit (it is recorded in the nightly's notes) as
+  `desktop-v<x.y.z>` and follow the release steps above: the changelog section
+  and the preflight are required as always, and the installers are rebuilt with
+  that version, then published and promoted by hand. A Stable build is the same
+  commit a nightly already ran, not the same bytes.
+
+**Roll back.** Promote an earlier version to Beta (a nightly's saved update file
+or a `desktop-v` release); the feed is authoritative. To stop offering nightlies
+altogether, put the `schedule:` lines back and delete `latest-mac.yml` from the
+`desktop-beta-nightly` release.
+
+**Cost.** The repository is public, so macOS runner minutes are free
+(`nightly-qa.yml` notes the same), but the organization has only 5 macOS jobs at
+a time, shared with every pull request's desktop build. A run holds one Mac for
+the build and smoke tests; every 6 hours, only when main moved.
+
+**Safety.** The workflow writes to the `desktop-beta-nightly` release only (a
+test asserts it names no other feed), reads no secret itself (the signing
+secrets go to the called `desktop.yml` build, under the same names the tag flow
+uses), is manual-only until the schedule lines are uncommented, and cannot
+reach any installed app until a person promotes a build.
 

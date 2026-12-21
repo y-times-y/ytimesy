@@ -36,6 +36,8 @@ files (`latest*.yml`) name it. The `version` in the repository's
 - **Beta**: every release, pre-releases included (Help > Updates > Beta).
   A build starts on the channel its version implies until the person picks one: a pre-release (`0.2.0-beta.1`) starts on Beta, so the first public beta finds its own updates; a release starts on Stable. The choice is saved only when made in Help > Updates.
 
+The Beta nightly (`desktop-beta-nightly`, [desktop-release.md](desktop-release.md#beta-nightly-off-by-default)) is a build feed that no app follows; a person promotes one of its builds to Beta.
+
 A channel is a GitHub release that holds one set of update files
 (`desktop-stable`, `desktop-beta`). **Promote** (the Desktop workflow's `promote`
 action) copies a published version's update files there, so choosing what each

@@ -1,0 +1,165 @@
+# The Beta nightly: a signed, notarized macOS build of main, published to its
+# own update feed. OFF until the owner turns it on (docs/desktop-release.md,
+# "Beta nightly (off by default)").
+#
+# - Triggers: by hand only. The schedule below is commented out; removing the
+#   `#` from those two lines is what turns the automatic build on.
+# - It builds only when the latest `CI` run's `check` job on this commit is
+#   green and the newest E2E run on main (its `e2e` job) is green (or `force`
+#   is passed for the E2E gate only), and only when main moved since the last
+#   nightly (or `force`).
+# - It publishes ONLY to the release `desktop-beta-nightly`: installers, a
+#   per-version copy of the update file, and last the update file apps read.
+#   No installed app reads that feed (no channel points at it), so a build
+#   reaches nobody until a person promotes it to Beta (Desktop workflow,
+#   promote, source beta-nightly). Stable is never touched from here.
+# - `dry_run: true` runs the plan on Linux and prints the version, the feed and
+#   the gate decisions; it signs, builds and uploads nothing.
+# - The build and signing steps are desktop.yml's (called, not copied), with
+#   the same secrets; this file reads none itself.
+name: Desktop Beta nightly
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Plan only: print the version, the feed and the gate decisions; build and publish nothing"
+        type: boolean
+        default: true
+      force:
+        description: "Build although the E2E gate is red or main has not moved (CI must still be green)"
+        type: boolean
+        default: false
+  # To turn the automatic build on, uncomment these two lines (every 6 hours;
+  # it builds only when main moved and the gates are green):
+  # schedule:
+  #   - cron: "0 */6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-beta-nightly
+  cancel-in-progress: false
+
+env:
+  FEED: desktop-beta-nightly
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
+      e2eRun: ${{ steps.plan.outputs.e2eRun }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Version and gates
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NIGHTLY_FORCE: ${{ inputs.force }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -o pipefail
+          if ! node --import tsx scripts/desktop-nightly.ts plan | tee plan.json; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "Dry run: a real run would stop here."
+            else
+              exit 1
+            fi
+          fi
+          {
+            echo "### Beta nightly plan (dry run: $DRY_RUN)"
+            echo '```json'
+            cat plan.json
+            echo '```'
+            echo "Feed: $FEED (nothing else is ever written)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # desktop.yml's build, sign, notarize and smoke-test steps, on macOS.
+  # Skipped on a dry run. It makes workflow artifacts only; nothing is public.
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true' && !inputs.dry_run
+    # The called workflow also holds jobs that write releases (they are skipped
+    # here); GitHub requires the caller to allow what they ask for.
+    permissions:
+      contents: write
+      checks: read
+    uses: ./.github/workflows/desktop.yml
+    with:
+      build_version: ${{ needs.plan.outputs.version }}
+    secrets: inherit
+
+  publish:
+    needs: [plan, build]
+    if: needs.plan.outputs.build == 'true' && !inputs.dry_run && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v4
+        with:
+          name: ytimesy-desktop-macOS
+          path: artifacts
+      # An unsigned build cannot update itself: never offer one on a feed.
+      - name: Refuse an unsigned build
+        env:
+          SIGNED: ${{ secrets.DESKTOP_MAC_CSC_LINK != '' && secrets.DESKTOP_APPLE_ID != '' }}
+        run: |
+          [ "$SIGNED" = true ] || { echo "No signing secrets: not publishing an unsigned nightly."; exit 1; }
+      - name: Publish to the nightly feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          E2E_RUN: ${{ needs.plan.outputs.e2eRun }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          ls -la artifacts
+          grep -q "^version: ${VERSION}\$" artifacts/latest-mac.yml || { echo "The built update file does not name ${VERSION}."; exit 1; }
+          if ! gh release view "$FEED" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$FEED" --repo "$GITHUB_REPOSITORY" --prerelease \
+              --title "Desktop update feed: Beta nightly" \
+              --notes "Signed builds of main. No installed app reads this feed; a person promotes a build to Beta (Desktop workflow, promote, source beta-nightly)."
+          fi
+          # Installers first, the update file last: the feed flips only when the files it names exist.
+          gh release upload "$FEED" artifacts/*.dmg artifacts/*.zip artifacts/*.blockmap --repo "$GITHUB_REPOSITORY" --clobber
+          cp artifacts/latest-mac.yml "artifacts/nightly-${VERSION}.latest-mac.yml"
+          gh release upload "$FEED" "artifacts/nightly-${VERSION}.latest-mac.yml" --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$FEED" artifacts/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
+          gh release edit "$FEED" --repo "$GITHUB_REPOSITORY" --notes "Latest nightly: ${VERSION}
+          Commit: ${SHA}
+          E2E run: ${E2E_RUN} (force: ${FORCE})
+          Build: ${GITHUB_RUN_ID} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})
+
+          No installed app reads this feed. A person promotes a build to Beta: Desktop workflow, promote, source beta-nightly, version ${VERSION}."
+          node --import tsx scripts/desktop-nightly.ts prune
