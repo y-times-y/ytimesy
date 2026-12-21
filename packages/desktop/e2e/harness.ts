@@ -418,6 +418,18 @@ export type DesktopOptions = {
 	codexCli?: boolean;
 	/** Extra environment for the app (development hooks), given the journey's folder. */
 	env?: (dir: string) => Record<string, string>;
+	/**
+	 * A first launch: an empty profile (no session, nothing saved), watched from
+	 * the first page on (`early` runs on the first page the app opens, the
+	 * loading screen's, before the app's own address loads) and ready when
+	 * `settled` is true on the page. `origin` points the app somewhere other
+	 * than the stack (a slow server, a closed port).
+	 */
+	firstLaunch?: {
+		origin?: string;
+		early: (c: Cdp) => Promise<void>;
+		settled: string;
+	};
 };
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
@@ -599,7 +611,8 @@ export class Desktop {
 		this.profile = join(this.dir, "profile");
 		mkdirSync(this.home, { recursive: true });
 		writeFileSync(join(this.home, ".gitconfig"), "");
-		copyProfile(context.baseProfile, this.profile);
+		if (options.firstLaunch) mkdirSync(this.profile, { recursive: true });
+		else copyProfile(context.baseProfile, this.profile);
 		for (const name of options.repos ?? [])
 			this.repos[name] = this.makeRepo(name);
 		this.sessionsHome = join(this.dir, "sessions-home");
@@ -688,7 +701,11 @@ export class Desktop {
 	}
 
 	private async launch() {
-		this.app = await launchApp(this.context, {
+		const first = this.options.firstLaunch;
+		const context = first?.origin
+			? { ...this.context, origin: first.origin }
+			: this.context;
+		this.app = await launchApp(context, {
 			profile: this.profile,
 			home: this.home,
 			modelUrl: this.modelUrl,
@@ -717,7 +734,12 @@ export class Desktop {
 			},
 		});
 		this.loading = true;
-		this.cdp = await attach(this.context, this.app);
+		if (first) {
+			const target = await pageTarget(this.app.port, 90_000);
+			this.cdp = await Cdp.connect(target.webSocketDebuggerUrl);
+			await this.cdp.send("Runtime.enable");
+			await first.early(this.cdp);
+		} else this.cdp = await attach(this.context, this.app);
 		this.cdp.on("Runtime.exceptionThrown", (p) => {
 			const error = String(
 				p.exceptionDetails?.exception?.description ??
@@ -796,6 +818,13 @@ export class Desktop {
 	/** The page is loaded, its composer shows and the chat store is open. */
 	async ready() {
 		this.loading = true;
+		const first = this.options.firstLaunch;
+		if (first) {
+			await must(this.c, first.settled, "the first page to settle", 90_000);
+			await delay(1500);
+			this.loading = false;
+			return;
+		}
 		await must(this.c, COMPOSER, "the composer", 90_000);
 		await storeOpen(this.c);
 		await this.recordErrorToasts();
