@@ -106,10 +106,24 @@ export function mergeLocalTurnItems(
 	if (!first) return null;
 	const at = current.findIndex((item) => item.id === first.id);
 	if (at < 0) return null;
-	const tail = current.slice(at);
+	const ownIds = new Set(turnItems.map((item) => item.id));
+	// A message sent mid-turn waits in the view's tail (the runner's copy never
+	// holds it until it starts): it stays shown, after the turn's items.
+	const waiting = current
+		.slice(at)
+		.filter(
+			(item) =>
+				item.kind === "userMessage" &&
+				item.queued === true &&
+				!ownIds.has(item.id),
+		);
+	// The waiting copies are not the turn's own: they do not count toward its size.
+	const tail = current
+		.slice(at)
+		.filter((item) => !(item.kind === "userMessage" && item.queued === true));
 	if (JSON.stringify(turnItems).length <= JSON.stringify(tail).length)
 		return null;
-	return [...current.slice(0, at), ...turnItems];
+	return [...current.slice(0, at), ...turnItems, ...waiting];
 }
 
 /**

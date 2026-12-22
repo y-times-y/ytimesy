@@ -168,6 +168,7 @@ import {
 	fileChangesFromSessionItems,
 	heldForSetupMessage,
 	isTurnRunning,
+	itemsWithProgress,
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
@@ -3299,7 +3300,10 @@ export function WorkspaceHome({
 				if (!progressMatchesTurn(current.items, next.items)) return current;
 				const updated = {
 					...current,
-					items: withLivePreviews(next.items, stillPreviewed),
+					items: itemsWithProgress(
+						current.items,
+						withLivePreviews(next.items, stillPreviewed),
+					),
 					hasOlderItems: next.hasOlderItems,
 					turnStatus: progress.turnStatus,
 					turnPhase: progress.phase,

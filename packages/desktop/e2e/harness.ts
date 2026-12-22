@@ -631,6 +631,8 @@ export class Desktop {
 	readonly repos: Record<string, string> = {};
 	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
+	/** The page's console lines (`[local-send] ...`), for a journey that asserts why a send went the server's way. */
+	readonly consoleLines: string[] = [];
 	/**
 	 * Errors thrown while the page was still loading (before `ready()`): main
 	 * throws a React hydration error (#418) at the app's first load today,
@@ -803,6 +805,12 @@ export class Desktop {
 			if (this.loading && error.includes("Minified React error #418"))
 				this.loadErrors.push(error);
 			else this.pageErrors.push(error);
+		});
+		this.cdp.on("Runtime.consoleAPICalled", (p) => {
+			const line = ((p.args ?? []) as { value?: unknown }[])
+				.map((a) => String(a.value ?? ""))
+				.join(" ");
+			if (line.startsWith("[local-send]")) this.consoleLines.push(line);
 		});
 		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
 		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -1422,7 +1430,10 @@ export class Desktop {
 	 * A new chat in a folder added from the composer's folder picker ("Add
 	 * project folder…", answered with the first repository), then a first message.
 	 */
-	async startChatInAddedFolder(text: string, options: { model?: number } = {}) {
+	async startChatInAddedFolder(
+		text: string,
+		options: { model?: number; source?: string } = {},
+	) {
 		const name = this.options.repos?.[0];
 		if (!name) throw new Error("This journey has no repository to add");
 		await this.openSidebar();
@@ -1448,7 +1459,7 @@ export class Desktop {
 				15_000,
 			);
 		}
-		const model = await this.pickModel(options.model ?? 0);
+		const model = await this.pickModel(options.model ?? 0, options.source);
 		await this.send(text);
 		await must(
 			this.c,
