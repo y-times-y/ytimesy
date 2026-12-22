@@ -10,6 +10,7 @@ import {
 	SCENE_LAYERS_EXPRESSION,
 	type SceneLayers,
 } from "../../../src/domain/mod-scene-check";
+import { EXAMPLE_MODS } from "../../../src/features/mods/examples";
 import type { Desktop, E2eContext } from "./harness";
 
 const CHROME =
@@ -194,6 +195,15 @@ export async function closeSettings(app: Desktop) {
 		windowsVirtualKeyCode: 27,
 	});
 	await delay(400);
+}
+
+/** Adds one of the ready-made mods the journeys use (the app does not list them). */
+export async function addExample(app: Desktop, id: string) {
+	const example = EXAMPLE_MODS.find((candidate) => candidate.id === id);
+	if (!example) throw new Error(`No example mod "${id}"`);
+	await app.c.eval(
+		`window.ytimesyDesktop.mods.add(${JSON.stringify(id)}, ${JSON.stringify(example.files)})`,
+	);
 }
 
 /** Starts a Customize chat with the request sent. Settings has no prompt box. */

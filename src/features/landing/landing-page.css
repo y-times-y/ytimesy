@@ -335,6 +335,13 @@
 		min-height: 0;
 	}
 }
+/* The button that opens a closed sidebar sits where the open one has its logo:
+   the app hides it while the sidebar is open, and so does the picture. */
+@container (min-width: 900px) {
+	.landing-preview .left-sidebar-toggle {
+		display: none;
+	}
+}
 @container (min-width: 900px) and (max-width: 1099px) {
 	.landing-preview > .workspace-shell {
 		grid-template-columns: 240px minmax(0, 1fr);

@@ -8,7 +8,7 @@ import { SURFACE_EXAMPLE_MODS } from "./surface-examples";
 export type ExampleMod = {
 	readonly id: string;
 	readonly name: string;
-	/** One short line for the gallery. */
+	/** One short line on what it does. */
 	readonly line: string;
 	readonly files: Readonly<Record<string, string>>;
 };

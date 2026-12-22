@@ -703,9 +703,10 @@ html[data-app-scheme="light"] .mod-question { border: 1px solid #d5d5d5; backgro
 html[data-app-scheme="light"] .mod-question-title { color: #141414; }
 html[data-app-scheme="light"] .mod-question-text { background: #fafafa; color: #292929; }
 html[data-app-scheme="light"] .mod-question-meta { color: #6c6c6c; }
-html[data-app-scheme="light"] .mods-install-input { border: 1px solid #d5d5d5; background: #fafafa; color: #141414; }
-html[data-app-scheme="light"] .mods-preview-list { color: #292929; }
-html[data-app-scheme="light"] .mods-preview-warning { color: #743f00; }
+html[data-app-scheme="light"] .mods-idea { color: #141414; }
+html[data-app-scheme="light"] .mods-idea + .mods-idea { border-top: 1px solid #d5d5d5; }
+html[data-app-scheme="light"] .mods-idea svg { color: #6c6c6c; }
+html[data-app-scheme="light"] .mods-idea:hover, html[data-app-scheme="light"] .mods-idea:focus-visible { background: #f3f3f3; }
 html[data-app-scheme="light"] .mods-contrast-low { color: #7e3600; }
 html[data-app-scheme="light"] .mods-review { border: 1px solid #d5d5d5; background: #f6f6f6; color: #141414; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.158); }
 html[data-app-scheme="light"] .mods-review-close { color: #5c5c5c; }

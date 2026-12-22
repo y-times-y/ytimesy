@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { expect, inject, test } from "vitest";
 import { journey, pairBaseProfile } from "../harness";
-import { openModsSettings, waitUntil } from "../mods";
+import { addExample, openModsSettings, waitUntil } from "../mods";
 import { headline, openUsage } from "../usage-tab";
 
 const context = inject("e2e");
@@ -50,10 +50,7 @@ test("a chat kept only on this computer is counted in the Usage tab, once, with 
 			};
 			await picture("dark");
 			await openModsSettings(app);
-			await app.c.eval(
-				`[...document.querySelectorAll('[data-mods-example="calm-light"] button')].find(b => b.textContent.trim() === 'Add').click()`,
-				false,
-			);
+			await addExample(app, "calm-light");
 			await waitUntil(
 				() =>
 					app.c.eval<boolean>(

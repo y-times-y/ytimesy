@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { type Desktop, journey } from "../harness";
 import {
+	addExample,
 	clickInMods,
 	closeSettings,
 	openModsSettings,
@@ -108,12 +109,9 @@ test("a light theme: the whole app turns light from two colours, mod pages follo
 			throw new Error(`${error.message}: ${state} ${mods}`);
 		});
 
-		// The person adds Calm light from the examples.
+		// Calm light is added while Settings is open.
 		await openModsSettings(app);
-		await app.c.eval(
-			`[...document.querySelectorAll('[data-mods-example="calm-light"] button')].find(b => b.textContent.trim() === 'Add').click()`,
-			false,
-		);
+		await addExample(app, "calm-light");
 		await waitUntil(() => lightPage(app), "the light look", 30_000);
 		await waitUntil(
 			async () => (await color(app, "html", "background-color")) === CANVAS,

@@ -1,10 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { type Desktop, journey } from "../harness";
 import {
+	addExample,
 	askCustomize,
 	clickInMods,
 	closeSettings,
@@ -189,10 +187,7 @@ test("a change that crashes the mod goes back to its last working version by its
 			const problems = await watchProblems(app);
 			// The checklist from the examples, working.
 			await openModsSettings(app);
-			await app.c.eval(
-				`document.querySelector('[data-mods-example="pr-checklist"] button').click()`,
-				false,
-			);
+			await addExample(app, "pr-checklist");
 			await waitUntil(
 				() => modTab(app, "pr-checklist:list"),
 				"the example's tab",
@@ -289,10 +284,7 @@ test("a mod reaches only what it declared, a mod's send waits for the person, an
 
 			// A mod that listens to turn events hears this chat's next turn.
 			await openModsSettings(app);
-			await app.c.eval(
-				`document.querySelector('[data-mods-example="turn-cost"] button').click()`,
-				false,
-			);
+			await addExample(app, "turn-cost");
 			await closeSettings(app);
 			await waitUntil(
 				() =>
@@ -316,10 +308,7 @@ test("a mod reaches only what it declared, a mod's send waits for the person, an
 
 			// A mod with "chat.send": nothing goes until the person says Send.
 			await openModsSettings(app);
-			await app.c.eval(
-				`document.querySelector('[data-mods-example="ask-for-tests"] button').click()`,
-				false,
-			);
+			await addExample(app, "ask-for-tests");
 			await closeSettings(app);
 			const button = `document.querySelector('[data-mod-slot="ask-for-tests:tests"]')`;
 			await waitUntil(
@@ -390,89 +379,29 @@ test("a mod reaches only what it declared, a mod's send waits for the person, an
 		{ repos: ["shop-app"] },
 	));
 
-test("install from a git address shows what the mod can do before anything is installed", () =>
-	journey(context, "mods-install", async (app) => {
+test("Settings, Mods offers ideas, not ready-made mods: an idea opens a Customize chat with its words in the message box, and nothing is sent", () =>
+	journey(context, "mods-ideas", async (app) => {
 		const problems = await watchProblems(app);
-		const repo = join(app.dir, "shared-mod");
-		mkdirSync(repo, { recursive: true });
-		writeFileSync(
-			join(repo, "mod.json"),
-			JSON.stringify({
-				id: "repo-glance",
-				name: "Repo glance",
-				version: "0.3.0",
-				api: 1,
-				description: "Open pull requests at a glance.",
-				capabilities: ["chat.read", "net"],
-				net: ["api.github.com"],
-				slots: [
-					{
-						type: "sidebar.section",
-						id: "glance",
-						title: "Glance",
-						entry: "glance.html",
-					},
-				],
-			}),
-		);
-		writeFileSync(join(repo, "glance.html"), "<p>3 open pull requests</p>");
-		const env = {
-			...process.env,
-			GIT_CONFIG_GLOBAL: "/dev/null",
-			GIT_AUTHOR_NAME: "E2E",
-			GIT_AUTHOR_EMAIL: "e2e@example.invalid",
-			GIT_COMMITTER_NAME: "E2E",
-			GIT_COMMITTER_EMAIL: "e2e@example.invalid",
-		};
-		for (const args of [
-			["init", "-q", "-b", "main"],
-			["add", "."],
-			["commit", "-qm", "mod"],
-		])
-			execFileSync("git", args, { cwd: repo, env });
-
 		await openModsSettings(app);
-		const input = `document.querySelector('[data-mods=install] input')`;
-		await app.c.eval(`${input}.focus()`, false);
-		await app.c.send("Input.insertText", { text: `file://${repo}` });
-		await clickInMods(app, "Look");
-		await waitUntil(
-			() =>
-				app.c.eval<boolean>(
-					`Boolean(document.querySelector('[data-mods=install-preview]'))`,
-					false,
-				),
-			"the preview",
-		);
-		const capabilities = await app.c.eval<string[]>(
-			`[...document.querySelectorAll('[data-mods=capabilities] li')].map(li => li.textContent)`,
+		const page = await app.c.eval<{ ideas: string[]; old: number }>(
+			`({ ideas: [...document.querySelectorAll('[data-mods-idea]')].map(b => b.textContent.trim()), old: document.querySelectorAll('[data-mods=examples], [data-mods=install]').length })`,
 			false,
 		);
-		expect(capabilities).toEqual([
-			"Read the open chat",
-			"Reach the listed sites, after you allow it once: api.github.com",
-		]);
-		await shot(app, "b-06-install-preview");
-		// Nothing is installed until Install.
-		expect(
-			await app.c.eval<string[]>(
-				"window.ytimesyDesktop.mods.read().then(s => s.mods.map(m => m.folder))",
-			),
-		).not.toContain("repo-glance");
-		await clickInMods(app, "Install");
+		expect(page.old, "no ready-made list and no address box").toBe(0);
+		expect(page.ideas.length).toBeGreaterThanOrEqual(3);
+		await shot(app, "b-06-ideas");
+		const idea = page.ideas[0] as string;
+		await clickInMods(app, idea);
 		await waitUntil(
 			() =>
 				app.c.eval<boolean>(
-					`Boolean(document.querySelector('[data-mods-item="repo-glance"]'))`,
+					`!document.querySelector('[data-mods=settings]') && [...document.querySelectorAll('textarea')].some(t => t.value === ${JSON.stringify(idea)})`,
 					false,
 				),
-			"the installed mod in the list",
+			"the idea waiting in the message box",
 		);
-		await closeSettings(app);
-		await waitUntil(
-			() => modLoaded(app, "repo-glance:glance"),
-			"the installed mod's sidebar section",
-		);
-		await shot(app, "b-07-installed");
+		await shot(app, "b-07-idea-in-box");
+		await delay(1500);
+		expect(app.model.requestsFor(idea), "nothing is sent").toEqual([]);
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 	}));
