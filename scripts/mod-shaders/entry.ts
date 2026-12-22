@@ -6,8 +6,11 @@
  * into src/domain/mod-shaders-bundle.ts.
  */
 import {
+	DitheringShapes,
+	DitheringTypes,
 	defaultObjectSizing,
 	defaultPatternSizing,
+	ditheringFragmentShader,
 	getShaderColorFromString,
 	getShaderNoiseTexture,
 	godRaysFragmentShader,
@@ -35,10 +38,20 @@ const SIZING = new Set([
 	"worldHeight",
 ]);
 
-/** Each shader: its source, the defaults a plain mount uses, and whether it needs the noise texture. */
+/**
+ * Each shader: its source, the defaults a plain mount uses, whether it needs
+ * the noise texture, the settings that are one of a set of names, and the
+ * uniform of a setting whose name differs.
+ */
 const SHADERS: Record<
 	string,
-	{ fragment: string; defaults: Params; noise?: boolean }
+	{
+		fragment: string;
+		defaults: Params;
+		noise?: boolean;
+		choices?: Record<string, Readonly<Record<string, number>>>;
+		uniforms?: Record<string, string>;
+	}
 > = {
 	meshGradient: {
 		fragment: meshGradientFragmentShader,
@@ -147,6 +160,21 @@ const SHADERS: Record<
 			speed: 0.75,
 		},
 	},
+	dithering: {
+		fragment: ditheringFragmentShader,
+		defaults: {
+			...defaultPatternSizing,
+			speed: 1,
+			scale: 0.6,
+			colorBack: "#000000",
+			colorFront: "#00b2ff",
+			shape: "warp",
+			type: "4x4",
+			size: 2,
+		},
+		choices: { shape: DitheringShapes, type: DitheringTypes },
+		uniforms: { size: "u_pxSize" },
+	},
 };
 
 function hasWebGL2() {
@@ -189,12 +217,19 @@ function mount(element: HTMLElement, name: string, params: Params = {}) {
 			`Unknown shader "${name}". Use one of: ${Object.keys(SHADERS).join(", ")}.`,
 		);
 	const all: Params = { ...shader.defaults, ...params };
+	for (const [key, names] of Object.entries(shader.choices ?? {}))
+		if (!Object.hasOwn(names, String(all[key])))
+			throw new Error(
+				`Unknown ${key} "${all[key]}" for ${name}. Use one of: ${Object.keys(names).join(", ")}.`,
+			);
 	if (!hasWebGL2()) return fallback(element, all);
 	const uniforms: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(all)) {
 		if (key === "speed" || key === "frame") continue;
 		if (key === "fit")
 			uniforms.u_fit = ShaderFitOptions[value as keyof typeof ShaderFitOptions];
+		else if (shader.choices?.[key])
+			uniforms[`u_${key}`] = shader.choices[key][String(value)];
 		else if (Array.isArray(value)) {
 			uniforms[`u_${key}`] = value.map((color) =>
 				getShaderColorFromString(String(color)),
@@ -203,24 +238,45 @@ function mount(element: HTMLElement, name: string, params: Params = {}) {
 		} else if (typeof value === "string")
 			uniforms[`u_${key}`] = getShaderColorFromString(value);
 		else if (typeof value === "number" || typeof value === "boolean")
-			uniforms[`u_${key}`] = Number(value);
+			uniforms[shader.uniforms?.[key] ?? `u_${key}`] = Number(value);
 		else if (!SIZING.has(key)) continue;
 	}
-	if (shader.noise) uniforms.u_noiseTexture = getShaderNoiseTexture();
-	try {
-		const mounted = new ShaderMount(
-			element,
-			shader.fragment,
-			uniforms as never,
-			undefined,
-			Number(all.speed ?? 0),
-			Number(all.frame ?? 0),
-		);
-		return { dispose: () => mounted.dispose(), fallback: false };
-	} catch {
-		element.replaceChildren();
-		return fallback(element, all);
+	let dispose: () => void = () => undefined;
+	let disposed = false;
+	const start = () => {
+		if (disposed) return false;
+		try {
+			const mounted = new ShaderMount(
+				element,
+				shader.fragment,
+				uniforms as never,
+				undefined,
+				Number(all.speed ?? 0),
+				Number(all.frame ?? 0),
+			);
+			dispose = () => mounted.dispose();
+			return false;
+		} catch {
+			element.replaceChildren();
+			fallback(element, all);
+			return true;
+		}
+	};
+	const stop = () => {
+		disposed = true;
+		dispose();
+	};
+	const noise = shader.noise ? getShaderNoiseTexture() : undefined;
+	if (noise) {
+		uniforms.u_noiseTexture = noise;
+		// The noise is a picture, and a shader started before it has loaded throws.
+		if (!noise.complete) {
+			noise.onload = () => start();
+			noise.onerror = () => fallback(element, all);
+			return { dispose: stop, fallback: false };
+		}
 	}
+	return { fallback: start(), dispose: stop };
 }
 
 (globalThis as Record<string, unknown>).ytimesyShaders = Object.freeze({

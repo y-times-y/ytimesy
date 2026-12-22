@@ -12,6 +12,7 @@ import {
 } from "./mod-manifest";
 import { PART_KINDS } from "./mod-parts";
 import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
+import { SHADER_HELP } from "./mod-shader-help";
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
@@ -275,15 +276,14 @@ describe("the scenes section", () => {
 			expect(skill?.text, words).toContain(words);
 	});
 
-	it("does not tell the agent to use the WebGL shader mount, and its example does not", () => {
+	it("shows how to mount the dithering shader", () => {
 		const [, skill] = modsGuide();
 		const text = skill?.text ?? "";
-		// The guide names the bundle only to say it can leave the background blank.
-		expect(text).toContain("can leave the background blank");
-		expect(text).not.toContain('<script src="ytimesy/shaders.js"></script>');
-		expect(text).not.toMatch(/ytimesyShaders\.mount\(/);
-		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("ytimesyShaders");
-		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("webgl");
+		expect(text).toContain('<script src="ytimesy/shaders.js"></script>');
+		expect(text).toMatch(/ytimesyShaders\.mount\(/);
+		for (const name of Object.keys(SHADER_HELP))
+			expect(text, name).toContain(`"${name}"`);
+		expect(text).not.toContain("can leave the background blank");
 	});
 
 	it("the example manifest is valid and draws without the shader bundle", () => {
