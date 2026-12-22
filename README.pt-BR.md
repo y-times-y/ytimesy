@@ -21,7 +21,7 @@
 
 **O ytimesy é um engenheiro de software de IA.** Use na nuvem, em qualquer navegador, ou no app desktop para Mac, para rodar chats no seu próprio computador com o seu Claude Code, ChatGPT ou chave de API. Mova um chat de um para o outro quando quiser.
 
-<img src="docs/images/hero.png" alt="O app do ytimesy: o Super agent acima da lista de threads agrupadas em Needs you (precisam de você), Working (em andamento) e Recently finished (concluídas recentemente), o chat do Super agent e uma Overview (visão geral) do que precisa de você" width="900">
+<img src="docs/images/hero.svg" alt="O app do ytimesy com o Super agent e suas threads. Um pedido é digitado e o app inteiro muda para aquele visual: planetas gigantes, uma página de mangá, uma tarde de verão, uma vila em 16 bits, e de volta ao clássico" width="900">
 
 </div>
 
@@ -42,6 +42,14 @@ O que o app desktop acrescenta ao ytimesy:
 - **Seu computador ou a nuvem.** Para mover um chat para a nuvem, basta pedir ao agente: ele monta um plano, você aprova, e só então algo é enviado. O ytimesy também funciona inteiramente na nuvem, sem Mac nenhum: os chats na nuvem rodam em máquinas na nuvem a qualquer hora, de qualquer navegador.
 
 ## Por que o ytimesy
+
+### Falta alguma coisa? Peça, e o app cria.
+
+No app desktop, abra Configurações, Mods e diga o que você quer. Não há fork para manter atualizado nem nada para compilar.
+
+- **Mods mudam o app:** um visual novo, um painel, um botão ou uma página inteira. Eles rodam isolados, só acessam o que declaram e acompanham a sua conta na web.
+- **Plugins dão novas capacidades:** ler arquivos, executar comandos, usar as suas próprias ferramentas. Eles ficam no seu computador, e nenhum roda até você permitir.
+- **Nada é definitivo.** Desfaça qualquer mudança. Um mod que falha volta para a última versão que funcionava.
 
 ### Nosso próprio harness. A sua assinatura.
 

@@ -21,7 +21,7 @@
 
 **ytimesy is an AI software engineer.** Use it in the cloud from any browser, or in the desktop app for Mac to run chats on your own computer with your own Claude Code, ChatGPT or API key. Move a chat between the two when you like.
 
-<img src="docs/images/hero.png" alt="The ytimesy app: the Super agent above the Threads list grouped into Needs you, Working and Recently finished, the Super agent's chat, and an Overview of what needs you" width="900">
+<img src="docs/images/hero.svg" alt="The ytimesy app with the Super agent and its threads. A request is typed and the whole app changes into that look: giant planets, a manga page, a summer evening, a 16-bit village, and back to classic" width="900">
 
 </div>
 
@@ -42,6 +42,14 @@ What the desktop app adds to ytimesy:
 - **Your computer or the cloud.** Move a chat to the cloud by asking the agent: it makes a plan, you approve it, and only then is anything uploaded. ytimesy also works entirely in the cloud with no Mac at all: cloud chats run on cloud machines at any time, from any browser.
 
 ## Why ytimesy
+
+### Missing something? Ask, and the app builds it.
+
+In the desktop app, open Settings, Mods and say what you want. There is no fork to keep up to date and nothing to compile.
+
+- **Mods change the app:** a new look, a panel, a button or a whole page. They run locked down, reach only what they declare, and follow your account to the web.
+- **Plugins give it new abilities:** reading files, running commands, using your own tools. They stay on your computer, and none runs until you allow it.
+- **Nothing is permanent.** Undo any change. A mod that crashes goes back to its last working version.
 
 ### Our own harness. Your subscription.
 
