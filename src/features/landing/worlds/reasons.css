@@ -193,6 +193,10 @@
 	background: #efe2c4;
 	color: #1a2438;
 }
+.reason-calm .reason-words p {
+	max-width: 34em;
+	text-wrap: balance;
+}
 .reason-calm h2 {
 	font-family: "Iowan Old Style", "Palatino Nova", Palatino, Georgia, serif;
 	letter-spacing: -0.02em;
@@ -213,6 +217,35 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
+	font-weight: 600;
+}
+.reason-ask-you {
+	justify-self: end;
+	max-width: 85%;
+	padding: 10px 14px;
+	border-radius: 4px;
+	background: #15305a;
+	color: #fbf3df;
+}
+.reason-ask ul {
+	margin: 0;
+	padding: 0;
+	border-top: 1px solid #1a243833;
+	list-style: none;
+}
+.reason-ask li {
+	display: flex;
+	justify-content: space-between;
+	gap: 16px;
+	padding: 9px 0;
+	border-bottom: 1px solid #1a243833;
+	font-size: 15px;
+}
+.reason-ask li strong {
+	font-weight: 600;
+}
+.reason-ask li:last-child span {
+	color: #a82a1e;
 	font-weight: 600;
 }
 .reason-ask-question {

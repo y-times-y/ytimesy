@@ -37,7 +37,7 @@ it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and sup
 		"Tell it to change.",
 		"You already pay for AI. Use that.",
 		"Close your laptop. It keeps going.",
-		"Ten agents. One conversation.",
+		"Stop babysitting your agents.",
 	]) {
 		expect(flat).toContain(reason);
 		expect(flat.indexOf(reason)).toBeLessThan(flat.indexOf("58.5%"));

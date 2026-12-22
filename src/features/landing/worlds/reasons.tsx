@@ -1,9 +1,10 @@
-import { Check, Laptop, MessageCircleQuestion } from "lucide-react";
+import { Check, Laptop } from "lucide-react";
 import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
 import { ClaudeMark } from "#/features/sessions/claude-mark";
 import { CodexMark } from "#/features/sessions/codex-mark";
 import { GrokMark } from "#/features/sessions/grok-mark";
 import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
+import { YSquaredMark } from "#/features/workspace/y-squared-mark";
 import "./reasons.css";
 import { WorldScene } from "./world-scene";
 import { WORLDS } from "./worlds";
@@ -23,6 +24,12 @@ const NIGHT = [
 	{ time: "2:40 AM", title: "Billing page", state: "Pull request ready" },
 	{ time: "3:05 AM", title: "Rate-limit the public API", state: null },
 	{ time: "3:21 AM", title: "Onboarding emails", state: null },
+];
+
+const CREW = [
+	{ title: "Dark mode", state: "Pull request ready" },
+	{ title: "Billing page", state: "Fixing a failing test" },
+	{ title: "New emails", state: "Needs you" },
 ];
 
 /**
@@ -102,20 +109,34 @@ export function Reasons() {
 			<section className="reason reason-calm" aria-labelledby="reason-calm">
 				<WorldScene id="woodblock-sea" />
 				<div className="reason-words">
-					<h2 id="reason-calm">Ten agents. One conversation.</h2>
-					<p>A Super agent watches them all and comes to you with decisions.</p>
+					<h2 id="reason-calm">Stop babysitting your agents.</h2>
+					<p>
+						Tell the Super agent what you want. It runs the threads and brings
+						you the decisions.
+					</p>
 				</div>
 				<div className="reason-ask" aria-hidden="true">
+					<p className="reason-ask-you">
+						Ship dark mode, the billing page and the new emails.
+					</p>
 					<p className="reason-ask-from">
-						<MessageCircleQuestion size={16} strokeWidth={1.5} />
+						<YSquaredMark size={20} />
 						Super agent
 					</p>
-					<p>Nine threads are fine. Onboarding emails needs one answer:</p>
+					<p>On it. Three threads, one needs you.</p>
+					<ul>
+						{CREW.map((thread) => (
+							<li key={thread.title}>
+								<strong>{thread.title}</strong>
+								<span>{thread.state}</span>
+							</li>
+						))}
+					</ul>
 					<p className="reason-ask-question">
-						Send them in the account's language, or always in English?
+						Send emails in each person's language, or always in English?
 					</p>
 					<p className="reason-ask-options">
-						<span>Account's language</span>
+						<span>Their language</span>
 						<span>Always English</span>
 					</p>
 				</div>
