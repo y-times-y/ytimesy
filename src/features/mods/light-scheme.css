@@ -9,6 +9,7 @@ html[data-app-scheme="light"] ::selection { background: #212121; color: #eeeeee;
 html[data-app-scheme="light"] .workspace-shell { background: #fbfbfb; }
 :where(html[data-app-scheme="light"]) .project-sidebar { background: #fbfbfb; }
 html[data-app-scheme="light"] .brand { color: #141414; }
+html[data-app-scheme="light"] .brand-mark { --mark-1: var(--app-mark-1, #141414); --mark-2: var(--app-mark-2, #595959); --mark-3: var(--app-mark-3, #303030); --mark-4: var(--app-mark-4, #444444); --mark-5: var(--app-mark-5, #141414); }
 html[data-app-scheme="light"] .wordmark-times { color: var(--app-mark-ink, #141414); }
 html[data-app-scheme="light"] .sidebar-section { color: #4a4a4a; }
 html[data-app-scheme="light"] .sidebar-status-count { color: #a3a3a3; }
