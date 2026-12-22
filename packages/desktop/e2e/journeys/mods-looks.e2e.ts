@@ -26,7 +26,7 @@ const state = (app: Desktop) =>
 	);
 
 test(
-	"Settings, Mods: every look turns on with one click, one at a time, changes start in a chat, and a second click brings the app's own look back",
+	"Settings, Mods: every look turns on with one click, one at a time, changes start in a chat, and Classic brings the app's own look back",
 	() =>
 		journey(
 			context,
@@ -76,10 +76,10 @@ test(
 
 				// The app's own look comes back, and the look's files stay for next time.
 				await openModsSettings(app);
-				await click(app, last.id);
+				await click(app, "classic");
 				await waitUntil(async () => {
 					const now = await state(app);
-					return now.on.length === 0 && now.scenes.length === 0;
+					return now.on.join() === "classic" && now.scenes.length === 0;
 				}, "the built-in look");
 				expect(
 					await app.c.eval<string[]>(

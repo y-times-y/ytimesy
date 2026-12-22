@@ -32,24 +32,18 @@ it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and sup
 	expect(text).toContain("AI Software Engineer in the Cloud");
 	expect(text).toContain("Terminal-Bench 4.0");
 	const flat = text.replace(/\s+/g, " ");
-	// The four reasons, before any number.
 	for (const reason of [
-		"Tell it to change.",
-		"You already pay for AI. Use that.",
-		"Close your laptop. It keeps going.",
-		"Stop babysitting your agents.",
-	]) {
-		expect(flat).toContain(reason);
-		expect(flat.indexOf(reason)).toBeLessThan(flat.indexOf("58.5%"));
-	}
-	// The benchmark: all three runs with their cost, said as the tie it is.
-	for (const value of [
-		"ytimesy xhigh 58.5% $7.47 per attempt",
-		"Codex max 58.2% $9.90 per attempt",
-		"Codex xhigh 57.9% $7.12 per attempt",
-		"The score differences are within noise.",
+		"The app builds it.",
+		"Our own harness. Your subscription.",
+		"Flip to Cloud. Close your laptop.",
+		"One chat runs every agent.",
+		"What will you turn it into?",
 	])
-		expect(flat).toContain(value);
+		expect(flat).toContain(reason);
+	// A tie within noise is said as a tie.
+	expect(flat).toContain(
+		"Level with Codex on the same model: 58.5% to 58.2% on Terminal-Bench 4.0.",
+	);
 	expect(text).not.toContain("Preliminary");
 	expect(html).toContain('href="/blog/harness-1-0"');
 	expect(html).toContain('href="/auth/sign-in"');

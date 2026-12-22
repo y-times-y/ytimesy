@@ -1,8 +1,11 @@
 import { ArrowUp, Pause, Play } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { revealPath } from "./reveal";
-import { WORLDS, type World } from "./worlds";
+import { CLASSIC, WORLDS, type World } from "./worlds";
 import "./live-hero.css";
+
+/** What the page can be: the classic look, then every world. */
+const PICKS = [CLASSIC, ...WORLDS] as const;
 
 const REVEAL_MS = 1150;
 const HOLD_MS = 6500;
@@ -59,17 +62,23 @@ const tell = (frame: HTMLIFrameElement, event: string) =>
 		?.querySelector("iframe")
 		?.contentWindow?.postMessage({ world: event }, "*");
 
-function open(frame: HTMLIFrameElement, world: World, signal: AbortSignal) {
+/** Opens a world over the page, or takes it away again (`leave`) the way it came. */
+function open(
+	frame: HTMLIFrameElement,
+	world: World,
+	signal: AbortSignal,
+	leave = false,
+) {
 	const { width, height } = frame.getBoundingClientRect();
 	return new Promise<void>((done) => {
 		const start = performance.now();
 		const step = (now: number) => {
 			const t = calm() || signal.aborted ? 1 : (now - start) / REVEAL_MS;
 			if (t >= 1) {
-				frame.style.clipPath = "none";
+				frame.style.clipPath = leave ? "inset(100% 0 0 0)" : "none";
 				return done();
 			}
-			frame.style.clipPath = `path("${revealPath(world.reveal, t, width, height) || "M0 0Z"}")`;
+			frame.style.clipPath = `path("${revealPath(world.reveal, leave ? 1 - t : t, width, height) || "M0 0Z"}")`;
 			requestAnimationFrame(step);
 		};
 		requestAnimationFrame(step);
@@ -87,7 +96,7 @@ export function LiveHero() {
 	const stage = useRef<HTMLDivElement>(null);
 	const run = useRef<AbortController | null>(null);
 	const [ask, setAsk] = useState("");
-	const [shown, setShown] = useState<string | null>(null);
+	const [shown, setShown] = useState<string>(CLASSIC.id);
 	const [playing, setPlaying] = useState(false);
 
 	const start = (from: number, once: boolean) => {
@@ -99,14 +108,14 @@ export function LiveHero() {
 		void (async () => {
 			const box = stage.current;
 			if (!box) return;
-			for (let i = from; ; i = (i + 1) % WORLDS.length) {
-				const world = WORLDS[i] as World;
+			for (let i = from; ; i = (i + 1) % PICKS.length) {
+				const world = PICKS[i] as (typeof PICKS)[number];
 				if (!once) await inView(box, signal);
 				for (const left of box.querySelectorAll<HTMLElement>(
 					"iframe:not([data-open])",
 				))
 					left.remove();
-				const ready = prepare(world, box);
+				const ready = world.id === "classic" ? null : prepare(world, box);
 				if (!once) {
 					for (let end = 1; end <= world.ask.length; end++) {
 						setAsk(world.ask.slice(0, end));
@@ -116,11 +125,20 @@ export function LiveHero() {
 				} else setAsk(world.ask);
 				const frame = await ready;
 				if (signal.aborted) return;
-				const before = box.querySelectorAll("iframe[data-open]");
-				frame.dataset.open = "true";
+				const before =
+					box.querySelectorAll<HTMLIFrameElement>("iframe[data-open]");
 				setShown(world.id);
-				tell(frame, "message.sent");
-				await open(frame, world, signal);
+				if (frame && world.id !== "classic") {
+					frame.dataset.open = "true";
+					tell(frame, "message.sent");
+					await open(frame, world, signal);
+				} else {
+					// The page itself is the classic look: the worlds over it leave.
+					const top = before[before.length - 1];
+					const was = WORLDS.find((other) => other.id === top?.dataset.world);
+					for (const under of before) if (under !== top) under.remove();
+					if (top && was) await open(top, was, signal, true);
+				}
 				for (const old of before) old.remove();
 				if (once) return;
 				await wait(HOLD_MS, signal);
@@ -135,7 +153,10 @@ export function LiveHero() {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: starts once, after the page has settled.
 	useEffect(() => {
 		if (calm()) return;
-		const timer = setTimeout(() => start(0, false), 1400);
+		const timer = setTimeout(() => {
+			// A look picked before the show began stays.
+			if (!run.current) start(1, false);
+		}, 3000);
 		return () => {
 			clearTimeout(timer);
 			run.current?.abort();
@@ -153,7 +174,7 @@ export function LiveHero() {
 					<ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
 				</div>
 				<div className="world-picks">
-					{WORLDS.map((world, index) => (
+					{PICKS.map((world, index) => (
 						<button
 							key={world.id}
 							type="button"
@@ -183,8 +204,8 @@ export function LiveHero() {
 								setPlaying(false);
 								return;
 							}
-							const at = WORLDS.findIndex((world) => world.id === shown);
-							start((at + 1) % WORLDS.length, false);
+							const at = PICKS.findIndex((world) => world.id === shown);
+							start((at + 1) % PICKS.length, false);
 						}}
 					>
 						{playing ? (

@@ -46,3 +46,10 @@ export const WORLDS = [
 }[];
 
 export type World = (typeof WORLDS)[number];
+
+/** The app's own look: the page as it is without a world over it. */
+export const CLASSIC = {
+	id: "classic",
+	name: "Classic",
+	ask: "Back to the classic look",
+} as const;

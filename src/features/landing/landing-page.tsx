@@ -1,20 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import {
-	ArrowUpRight,
-	BookmarkPlus,
-	Camera,
-	Check,
-	CornerDownRight,
-	X,
-} from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { Wordmark } from "#/components/brand/wordmark";
 import { YtimesyBrand } from "#/features/auth/onboarding-shell";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
 import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
-import { BENCH_COLUMNS, BENCHMARK, HARNESS_POST_PATH } from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
 import "./landing-page.css";
 import { PREVIEW } from "./preview/preview.gen";
@@ -159,8 +150,6 @@ export function LandingPage() {
 					<LiveHero />
 				</div>
 				<Reasons />
-				<Features />
-				<Benchmark />
 				<div className="landing-close-world">
 					<WorldScene id="golden-plain" />
 					<section className="landing-close" aria-labelledby="landing-close">
@@ -201,171 +190,6 @@ export function AppPreview() {
 			// biome-ignore lint/security/noDangerouslySetInnerHtml: markup generated from our own components by pnpm previews, never user input
 			dangerouslySetInnerHTML={{ __html: PREVIEW["super-agent"] }}
 		/>
-	);
-}
-
-/** The benchmark in one row, a tie said as a tie; the post has the whole table. */
-function Benchmark() {
-	return (
-		<section className="proof" aria-labelledby="landing-bench-title">
-			<h2 id="landing-bench-title">
-				Our own agent, level with Codex.
-				<br />
-				<span className="landing-dim">Same model, Terminal-Bench 4.0.</span>
-			</h2>
-			<dl>
-				{BENCH_COLUMNS.map((run) => (
-					<div key={run.job}>
-						<dt>
-							{run.agent} {run.effort}
-						</dt>
-						<dd>
-							{run.score.toFixed(1)}%
-							<small>${run.cost.toFixed(2)} per attempt</small>
-						</dd>
-					</div>
-				))}
-			</dl>
-			<p className="proof-note">
-				{BENCHMARK.setup}. The score differences are within noise.{" "}
-				<a href={HARNESS_POST_PATH}>All the numbers</a>
-			</p>
-		</section>
-	);
-}
-
-function Tile({
-	title,
-	className,
-	children,
-}: {
-	title: string;
-	className?: string;
-	children: ReactNode;
-}) {
-	return (
-		<li className={`tile ${className ?? ""}`}>
-			<div className="tile-visual" aria-hidden="true">
-				{children}
-			</div>
-			<h3>{title}</h3>
-		</li>
-	);
-}
-
-/** A real run: our own front page, tested and recorded in Chrome (public/landing). */
-const RUN_STEPS = [
-	"Open the front page",
-	"Scroll to the benchmark",
-	"Open Sign in",
-	"Screenshot each step",
-];
-const EVIDENCE_SHOTS = ["1-front", "2-benchmark", "3-signin"];
-
-const MEMORIES = [
-	"Use pnpm, not npm",
-	"Every API route checks the session first",
-	"Keep commits small, one change each",
-];
-
-function Features() {
-	return (
-		<section className="landing-features" aria-labelledby="landing-features">
-			<h2 id="landing-features">Proof, not promises.</h2>
-			<ul className="tiles">
-				<Tile title="Tests in a real browser" className="tile-wide">
-					<div className="tv-run">
-						<div className="tv-run-video">
-							<p className="tv-browser-bar">
-								<span />
-								<span />
-								<span />
-								<span className="tv-url">localhost:8793</span>
-								<span className="tv-rec">
-									<span />
-									REC
-								</span>
-							</p>
-							<video
-								src="/landing/run.mp4"
-								poster="/landing/poster.jpg"
-								autoPlay
-								muted
-								loop
-								playsInline
-								preload="metadata"
-							/>
-						</div>
-						<ol className="tv-run-steps">
-							{RUN_STEPS.map((step) => (
-								<li key={step}>
-									<Check size={13} strokeWidth={2.6} />
-									{step}
-								</li>
-							))}
-						</ol>
-					</div>
-				</Tile>
-				<Tile title="Fixes failing checks on its own">
-					<div className="tv-checks">
-						<p data-state="failed">
-							<X size={13} strokeWidth={2.6} />
-							test
-							<span>failed</span>
-						</p>
-						<p className="tv-wake">
-							<CornerDownRight size={13} />
-							Picked up by the chat
-						</p>
-						<p data-state="passed">
-							<Check size={13} strokeWidth={2.6} />
-							test
-							<span>passed</span>
-						</p>
-					</div>
-				</Tile>
-				<Tile title="Remembers how you work">
-					<div className="tv-memory">
-						<p className="tv-memory-head">
-							<BookmarkPlus size={14} strokeWidth={1.5} />
-							Saved 3 memories
-						</p>
-						{MEMORIES.map((line) => (
-							<p key={line} className="tv-memory-line">
-								<span>{line}</span>
-								<span className="tv-memory-meta">
-									MEMORY.md
-									<span>Undo</span>
-								</span>
-							</p>
-						))}
-					</div>
-				</Tile>
-				<Tile title="Screenshots and video in your PR" className="tile-wide">
-					<section className="evidence-card" data-status="captured">
-						<header className="evidence-header">
-							<Camera size={14} />
-							<strong>Evidence for web#131</strong>
-							<span className="evidence-status" data-status="captured">
-								Captured
-							</span>
-						</header>
-						<div className="evidence-body">
-							<p className="evidence-note">
-								3 screenshots, 9 s screen recording
-							</p>
-							<ul className="evidence-thumbnails">
-								{EVIDENCE_SHOTS.map((shot) => (
-									<li key={shot}>
-										<img src={`/landing/${shot}.webp`} alt="" loading="lazy" />
-									</li>
-								))}
-							</ul>
-						</div>
-					</section>
-				</Tile>
-			</ul>
-		</section>
 	);
 }
 

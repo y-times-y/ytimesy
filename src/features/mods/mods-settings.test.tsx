@@ -23,8 +23,8 @@ it("does not ask you to describe a change", () => {
 it("is rows, and one picture for each look; no sub-headings", () => {
 	const html = renderToStaticMarkup(<ModsSettings />);
 	expect(html).toContain(">Safe mode<");
-	expect(html.match(/<img/g)).toHaveLength(LOOKS.length);
-	expect(html.match(/data-mods-look=/g)).toHaveLength(LOOKS.length);
+	expect(html.match(/<img/g)).toHaveLength(LOOKS.length + 1);
+	expect(html.match(/data-mods-look=/g)).toHaveLength(LOOKS.length + 1);
 	expect(html).not.toContain("<h4");
 	expect(html).not.toContain("Full-access plugins");
 	expect(html).not.toContain("mods-contrast-rows");

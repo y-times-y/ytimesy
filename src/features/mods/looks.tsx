@@ -58,6 +58,17 @@ export function Looks() {
 			setBusy(null);
 		}
 	};
+	const classic = async () => {
+		if (!current) return;
+		setBusy("classic");
+		try {
+			await setOn(current.id, false);
+		} catch {
+			toast.error("Could not change the look.");
+		} finally {
+			setBusy(null);
+		}
+	};
 	const change = () => {
 		if (!current) return;
 		const detail: OpenCustomizeDetail = {
@@ -71,33 +82,38 @@ export function Looks() {
 		<section className="settings-group" data-mods="looks" aria-label="Looks">
 			<p className="settings-row-meta mods-ideas-label">Looks</p>
 			<div className="mods-looks">
-				{LOOKS.map((look) => (
-					<button
-						key={look.id}
-						type="button"
-						className="mods-look"
-						data-mods-look={look.id}
-						aria-pressed={isOn(look.id)}
-						aria-busy={busy === look.id}
-						disabled={busy !== null}
-						onClick={() => void pick(look)}
-					>
-						<img
-							src={`/looks/${look.id}.webp`}
-							alt=""
-							width={480}
-							height={300}
-							loading="lazy"
-							decoding="async"
-						/>
-						<span>
-							{look.name}
-							{isOn(look.id) ? (
-								<Check size={14} strokeWidth={2} aria-hidden="true" />
-							) : null}
-						</span>
-					</button>
-				))}
+				{[{ id: "classic", name: "Classic" } as const, ...LOOKS].map((look) => {
+					const on = look.id === "classic" ? !current : isOn(look.id);
+					return (
+						<button
+							key={look.id}
+							type="button"
+							className="mods-look"
+							data-mods-look={look.id}
+							aria-pressed={on}
+							aria-busy={busy === look.id}
+							disabled={busy !== null}
+							onClick={() =>
+								void (look.id === "classic" ? classic() : pick(look))
+							}
+						>
+							<img
+								src={`/looks/${look.id}.webp`}
+								alt=""
+								width={480}
+								height={300}
+								loading="lazy"
+								decoding="async"
+							/>
+							<span>
+								{look.name}
+								{on ? (
+									<Check size={14} strokeWidth={2} aria-hidden="true" />
+								) : null}
+							</span>
+						</button>
+					);
+				})}
 			</div>
 			{current && desktopBridge()?.mods ? (
 				<button
