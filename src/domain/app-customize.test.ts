@@ -79,22 +79,22 @@ describe("what app_customize accepts", () => {
 		).toBeGreaterThan(0);
 	});
 
-	it("leaves full-access plugins to Settings, Mods", () => {
+	it("accepts a full-access plugin's manifest (it runs only once the person allows it) and checks it", () => {
 		const target = appCustomizeTarget("helper/mod.json");
 		if ("error" in target) throw new Error(target.error);
+		const plugin = {
+			id: "helper",
+			name: "Helper",
+			version: "1.0.0",
+			api: 2,
+			kind: "plugin",
+			node: "plugin.js",
+		};
+		expect(appCustomizeProblems(target, JSON.stringify(plugin))).toEqual([]);
 		expect(
-			appCustomizeProblems(
-				target,
-				JSON.stringify({
-					id: "helper",
-					name: "Helper",
-					version: "1.0.0",
-					api: 1,
-					kind: "plugin",
-					node: "main.js",
-				}),
-			).join(" "),
-		).toMatch(/plugin/i);
+			appCustomizeProblems(target, JSON.stringify({ ...plugin, node: "../x" }))
+				.length,
+		).toBeGreaterThan(0);
 	});
 
 	it("bounds a file's size", () => {
@@ -112,7 +112,8 @@ describe("the chat agent's rule for changing ytimesy", () => {
 		const text = appCustomizeInstructions();
 		expect(text).toContain(APP_CUSTOMIZE_TOOL);
 		expect(text).toContain('"guide"');
-		expect(text).toContain("call look");
+		expect(text).toContain("look shows the app as pictures");
+		expect(text).toContain("inspect says what is on its page");
 		expect(text).toContain("never computer use");
 		expect(text).toContain("my app's sidebar");
 		expect(text).toContain('"Your project, or ytimesy itself?"');

@@ -16,7 +16,6 @@ export const MODS_CHANNELS = [
 	CHANNELS.modsHistory,
 	CHANNELS.modsRestore,
 	CHANNELS.modsSetSafeMode,
-	CHANNELS.modsSetReviewBig,
 	CHANNELS.modsSafeModeShortcut,
 	CHANNELS.modsMarkGood,
 	CHANNELS.modsCrashed,
@@ -30,6 +29,10 @@ export const MODS_CHANNELS = [
 	CHANNELS.modsFetch,
 	CHANNELS.pluginsSetAllowed,
 	CHANNELS.pluginsTrust,
+	CHANNELS.modsDataGet,
+	CHANNELS.modsDataCall,
+	CHANNELS.modsPluginApprovalAnswer,
+	CHANNELS.modsSetAutoApprovePlugins,
 ] as const;
 
 type Handler = (event: IpcMainInvokeEvent, value: unknown) => unknown;

@@ -12,6 +12,7 @@ describe("workspace settings", () => {
 	it("lists the essential settings sections", () => {
 		expect(settingsNavItems().map((item) => item.id)).toEqual([
 			"account",
+			"chat",
 			"privacy",
 			"memory",
 			"github",
@@ -40,6 +41,7 @@ describe("workspace settings", () => {
 			settingsNavItems({ customization: true }).map((item) => item.id),
 		).toEqual([
 			"account",
+			"chat",
 			"privacy",
 			"memory",
 			"github",

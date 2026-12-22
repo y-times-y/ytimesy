@@ -1167,6 +1167,7 @@ export function LocalSourceRail({
 				<button
 					key={section.id}
 					type="button"
+					data-provider-section={section.id}
 					className={section.plan ? "model-provider-subscription" : undefined}
 					data-locked={section.locked || undefined}
 					title={

@@ -16,6 +16,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
@@ -410,6 +411,8 @@ export type DesktopOptions = {
 	 * model (so `hold` and the "Echo: <message>" reply work as on the key).
 	 */
 	claudeCode?: boolean;
+	/** The person's own `claude` CLI on this computer, not the stand-in (E2E_REAL_CLAUDE=1 runs only: a real model turn). */
+	realClaude?: string;
 	/**
 	 * A Codex CLI login on this computer (~/.codex/auth.json, a ChatGPT plan
 	 * sign-in): the app takes it into use by itself (auto-logins.ts), and the
@@ -474,7 +477,22 @@ const callTool = async (name, input) => {
   if (!mcp) return 'fake claude: no MCP server';
   const response = await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(mcp.headers || {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: Date.now(), method: 'tools/call', params: { name: name.split('__').pop(), arguments: input } }) });
   const body = await response.json();
-  return ((body.result && body.result.content) || []).map((part) => part.text || '').join('') || JSON.stringify(body.error || body.result || null);
+  // A picture the tool returned reaches the model as an image: the scripted model is told its type and size.
+  return ((body.result && body.result.content) || []).map((part) => part.type === 'image' ? '[image ' + part.mimeType + ' ' + String(part.data || '').length + ' base64 chars]' : (part.text || '')).join('') || JSON.stringify(body.error || body.result || null);
+};
+/** The Stop hook the turn passed (--settings), as the real CLI runs it when the model stops: a block sends the reason back to the model. */
+const stopHook = (() => {
+  const file = at('--settings');
+  if (!file) return null;
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')).hooks.Stop[0].hooks[0]; } catch { return null; }
+})();
+const stopped = async () => {
+  if (!stopHook) return null;
+  try {
+    const response = await fetch(stopHook.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(stopHook.headers || {}) }, body: JSON.stringify({ hook_event_name: 'Stop', stop_hook_active: false }) });
+    const body = await response.json();
+    return body && body.decision === 'block' ? String(body.reason || '') : null;
+  } catch { return null; }
 };
 /** As the real CLI does before a turn: it asks the server for its tools (--mcp-config). */
 const listTools = async () => {
@@ -513,7 +531,14 @@ process.stdin.on('end', async () => {
     const messages = [{ role: 'user', content }];
     for (let step = 0; step < 12; step++) {
       const reply = await asked(messages);
-      if (!reply.tool) return reply;
+      if (!reply.tool) {
+        const reason = reply.error ? null : await stopped();
+        if (!reason) return reply;
+        // The real CLI keeps the model working with the hook's reason as the next message.
+        messages.push({ role: 'assistant', content: [{ type: 'text', text: reply.text || '.' }] });
+        messages.push({ role: 'user', content: [{ type: 'text', text: 'Stop hook feedback: ' + reason }] });
+        continue;
+      }
       const { id, name, input } = reply.tool;
       out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
       inflight = id;
@@ -606,6 +631,8 @@ export class Desktop {
 	readonly repos: Record<string, string> = {};
 	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
+	/** The page's console lines (`[local-send] ...`), for a journey that asserts why a send went the server's way. */
+	readonly consoleLines: string[] = [];
 	/**
 	 * Errors thrown while the page was still loading (before `ready()`): main
 	 * throws a React hydration error (#418) at the app's first load today,
@@ -695,7 +722,16 @@ export class Desktop {
 				}),
 			);
 		}
-		if (options.claudeCode) {
+		if (options.realClaude) {
+			// The CLI alone gets the person's real HOME, where it finds its login (a throwaway HOME signs it out).
+			desktop.claudeBin = join(desktop.dir, "bin", "claude");
+			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
+			writeFileSync(
+				desktop.claudeBin,
+				`#!/bin/sh\nHOME=${JSON.stringify(homedir())} exec ${JSON.stringify(options.realClaude)} "$@"\n`,
+				{ mode: 0o755 },
+			);
+		} else if (options.claudeCode) {
 			desktop.claudeBin = join(desktop.dir, "bin", "claude");
 			mkdirSync(join(desktop.dir, "bin"), { recursive: true });
 			writeFileSync(desktop.claudeBin, fakeClaudeCli(desktop.modelUrl), {
@@ -769,6 +805,12 @@ export class Desktop {
 			if (this.loading && error.includes("Minified React error #418"))
 				this.loadErrors.push(error);
 			else this.pageErrors.push(error);
+		});
+		this.cdp.on("Runtime.consoleAPICalled", (p) => {
+			const line = ((p.args ?? []) as { value?: unknown }[])
+				.map((a) => String(a.value ?? ""))
+				.join(" ");
+			if (line.startsWith("[local-send]")) this.consoleLines.push(line);
 		});
 		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
 		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
@@ -1388,7 +1430,15 @@ export class Desktop {
 	 * A new chat in a folder added from the composer's folder picker ("Add
 	 * project folder…", answered with the first repository), then a first message.
 	 */
-	async startChatInAddedFolder(text: string, options: { model?: number } = {}) {
+	async startChatInAddedFolder(
+		text: string,
+		options: {
+			model?: number;
+			source?: string;
+			noWait?: boolean;
+			raw?: boolean;
+		} = {},
+	) {
 		const name = this.options.repos?.[0];
 		if (!name) throw new Error("This journey has no repository to add");
 		await this.openSidebar();
@@ -1414,8 +1464,19 @@ export class Desktop {
 				15_000,
 			);
 		}
-		const model = await this.pickModel(options.model ?? 0);
+		const model = await this.pickModel(options.model ?? 0, options.source);
+		if (options.raw) {
+			// The first Enter, and on at once: nothing waits for the message to show.
+			this.model.sent.add(text);
+			await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+			await this.c.send("Input.insertText", { text });
+			await delay(150);
+			await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+			return { chatId: "", model };
+		}
 		await this.send(text);
+		// A journey that acts again straight after the send (no wait for the chat to open).
+		if (options.noWait) return { chatId: "", model };
 		await must(
 			this.c,
 			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
@@ -1497,9 +1558,12 @@ export class Desktop {
 			`document.querySelector('#session-harness-select').click()`,
 			false,
 		);
+		// The picker opens on the chosen model's source. Opened before this
+		// computer's logins were read, that is another source, and it stays on it:
+		// a person then clicks the source they want, and so does this.
 		await must(
 			this.c,
-			`${sourceModels(source)}.length`,
+			`(() => { if (${sourceModels(source)}.length) return true; const tab = document.querySelector('[data-provider-section="${source}"]:not([data-locked])'); if (tab && tab.getAttribute('aria-pressed') !== 'true') tab.click(); return false; })()`,
 			`the ${source} models in the picker`,
 			timeoutMs,
 		);

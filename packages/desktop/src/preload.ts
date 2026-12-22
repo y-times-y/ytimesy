@@ -4,12 +4,13 @@
  * exposes nothing unless the page is the app's origin; the main process
  * checks the sender's origin again on every call.
  */
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer as realIpcRenderer } from "electron";
 import type {
 	DesktopBridge,
 	HandoffRequest,
 } from "../../../src/domain/desktop-bridge.ts";
 import { CHANNELS, PRELOAD_ARGUMENT } from "./channels.ts";
+import { probeIpc, probeRefused } from "./mods/probe-ipc.ts";
 import { isSafeModeShortcut } from "./mods/safe-mode-shortcut.ts";
 
 function argument(name: string) {
@@ -18,6 +19,10 @@ function argument(name: string) {
 		.find((value) => value.startsWith(prefix))
 		?.slice(prefix.length);
 }
+
+/** The hidden probe window (mods/probe-window.ts) gets the same bridge, but its calls only read (mods/probe-ipc.ts). */
+const probe = process.argv.includes(`--${PRELOAD_ARGUMENT.probe}`);
+const ipcRenderer = probe ? probeIpc(realIpcRenderer) : realIpcRenderer;
 
 const appOrigin = argument(PRELOAD_ARGUMENT.appOrigin);
 const appVersion = argument(PRELOAD_ARGUMENT.appVersion) ?? "0.0.0";
@@ -32,6 +37,7 @@ if (
 ) {
 	const bridge: DesktopBridge = {
 		version: 1,
+		...(probe ? ({ probeRefused: () => probeRefused } as object) : {}),
 		platform: process.platform,
 		appVersion,
 		about: () => ipcRenderer.invoke(CHANNELS.appInfo),
@@ -407,8 +413,23 @@ if (
 			ipcRenderer.invoke(CHANNELS.modsCancelInstall, { token }),
 		fetch: (folder, request) =>
 			ipcRenderer.invoke(CHANNELS.modsFetch, { folder, request }),
-		setReviewBigChanges: (on) =>
-			ipcRenderer.invoke(CHANNELS.modsSetReviewBig, { on }),
+		dataGet: (plugin, key) =>
+			ipcRenderer.invoke(CHANNELS.modsDataGet, { plugin, key }),
+		dataCall: (plugin, name, args) =>
+			ipcRenderer.invoke(CHANNELS.modsDataCall, { plugin, name, args }),
+		onData: (listener) => {
+			const forward = (_event: unknown, value: unknown) => {
+				if (value && typeof value === "object") listener(value as never);
+			};
+			ipcRenderer.on(CHANNELS.modsData, forward);
+			return () => {
+				ipcRenderer.removeListener(CHANNELS.modsData, forward);
+			};
+		},
+		answerPluginApproval: (id, answer) =>
+			ipcRenderer.invoke(CHANNELS.modsPluginApprovalAnswer, { id, answer }),
+		setAutoApprovePlugins: (on) =>
+			ipcRenderer.invoke(CHANNELS.modsSetAutoApprovePlugins, { on }),
 		setAllowPlugins: (on) =>
 			ipcRenderer.invoke(CHANNELS.pluginsSetAllowed, { on }),
 		trustPlugin: (folder, on) =>

@@ -142,3 +142,40 @@ it("does not count an imported session's messages as turns that ran here", () =>
 	store.setChatMeta("imp", { localOnly: true });
 	expect(store.localOnlyUsage()).toEqual([]);
 });
+
+it("leaves out a turn that is still running, then counts it with its tokens once it ends", () => {
+	// A Super agent's wake runs while the person opens the Usage tab: it has no count yet, which is not "not reported".
+	turn("live", 1, usage(40, 4), "claude-opus-5-5");
+	store.setChatMeta("live", {
+		localOnly: true,
+		route: { modelId: "claude-opus-5-5", revision: "r" },
+	});
+	const asked = {
+		kind: "userMessage",
+		id: "live-u2",
+		text: "hi",
+	} as unknown as SessionItem;
+	store.receiveTurn({
+		chatId: "live",
+		turnId: "live-t2",
+		epoch: "e",
+		fromId: "live-u2",
+		items: [asked],
+		messages: [{ role: "user", content: "hi" }],
+		messagesFrom: 0,
+		modelId: "claude-opus-5-5",
+	});
+	expect(store.localOnlyUsage()).toMatchObject([
+		{ turns: 1, unknownTurns: 0, inputTokens: 40 },
+	]);
+	store.finalizeTurn({
+		chatId: "live",
+		turnId: "live-t2",
+		state: "completed",
+		fromId: "live-u2",
+		items: [{ ...asked, apiUsage: usage(60, 6) } as unknown as SessionItem],
+	});
+	expect(store.localOnlyUsage()).toMatchObject([
+		{ turns: 2, unknownTurns: 0, inputTokens: 100 },
+	]);
+});

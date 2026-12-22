@@ -4,6 +4,10 @@ import path from "node:path";
 import { parseModManifest } from "../../../../src/domain/mod-manifest.ts";
 import type { ModSource } from "../../../../src/domain/mod-registry.ts";
 import type { PluginView } from "../../../../src/domain/mods-bridge.ts";
+import {
+	type PluginApprovalRequest,
+	pluginCodeFacts,
+} from "../../../../src/domain/plugin-approval.ts";
 import type { PluginHost } from "./plugin-host.ts";
 import type { PluginHookName } from "./plugin-protocol.ts";
 
@@ -15,7 +19,14 @@ import type { PluginHookName } from "./plugin-protocol.ts";
  * not start. A plugin's process starts again when its files change.
  */
 
-type Saved = { readonly allowed: boolean; readonly trusted: readonly string[] };
+type Saved = {
+	readonly allowed: boolean;
+	readonly trusted: readonly string[];
+	/** The plugin's files as the person allowed them (a hash per folder); changed files need a new allowance. */
+	readonly signatures: Readonly<Record<string, string>>;
+	/** "Always approve plugins": an agent's plugin runs without a card (default off). */
+	readonly autoApprove: boolean;
+};
 
 export function readPluginTrust(file: string): Saved {
 	try {
@@ -27,9 +38,19 @@ export function readPluginTrust(file: string): Saved {
 						(item): item is string => typeof item === "string",
 					)
 				: [],
+			autoApprove: value.autoApprove === true,
+			signatures:
+				value.signatures && typeof value.signatures === "object"
+					? Object.fromEntries(
+							Object.entries(value.signatures).filter(
+								(entry): entry is [string, string] =>
+									typeof entry[1] === "string",
+							),
+						)
+					: {},
 		};
 	} catch {
-		return { allowed: false, trusted: [] };
+		return { allowed: false, trusted: [], signatures: {}, autoApprove: false };
 	}
 }
 
@@ -105,10 +126,29 @@ export function createPluginsService(input: {
 		fs.writeFileSync(input.stateFile, JSON.stringify(saved));
 	};
 	const current = () => pluginsIn(input.root, input.sources());
+	/**
+	 * Allowed means these files: a plugin whose files changed since the person
+	 * allowed it (a chat rewrote it, a pull changed it) is blocked until they
+	 * allow it again. An allowance saved before signatures existed is taken as
+	 * covering the files now.
+	 */
+	const allowedAsIs = (plugin: Plugin) => {
+		if (!saved.trusted.includes(plugin.folder)) return false;
+		const signature = saved.signatures[plugin.folder];
+		if (signature === undefined) {
+			saved = {
+				...saved,
+				signatures: { ...saved.signatures, [plugin.folder]: plugin.signature },
+			};
+			save();
+			return true;
+		}
+		return signature === plugin.signature;
+	};
 	const mayRun = (plugin: Plugin) =>
 		saved.allowed &&
 		!input.safeMode() &&
-		saved.trusted.includes(plugin.folder) &&
+		allowedAsIs(plugin) &&
 		!input.off().has(plugin.folder) &&
 		plugin.file !== null;
 
@@ -138,6 +178,44 @@ export function createPluginsService(input: {
 	return {
 		sync,
 		allowed: () => saved.allowed,
+		autoApprove: () => saved.autoApprove,
+		setAutoApprove(on: boolean) {
+			saved = { ...saved, autoApprove: on };
+			save();
+		},
+		/** The plugin as the approval card shows it; null when there is no such plugin. */
+		describe(folder: string): PluginApprovalRequest | null {
+			const plugin = current().find((candidate) => candidate.folder === folder);
+			if (!plugin) return null;
+			let code = "";
+			try {
+				code = plugin.file ? fs.readFileSync(plugin.file, "utf8") : "";
+			} catch {
+				// unreadable: the card says nothing about its code
+			}
+			return {
+				id: "",
+				folder,
+				name: plugin.name,
+				description: plugin.description,
+				file: plugin.file ?? "",
+				...pluginCodeFacts(code),
+			};
+		},
+		/** Whether this plugin, as its files are now, is waiting for the person. */
+		needsApproval(folder: string) {
+			const plugin = current().find((candidate) => candidate.folder === folder);
+			return (
+				Boolean(plugin) && !(saved.allowed && allowedAsIs(plugin as Plugin))
+			);
+		},
+		/** Approves this plugin's current code (and turns plugins on for it); resolves with how it started. */
+		async approve(folder: string) {
+			saved = { ...saved, allowed: true };
+			await this.trust(folder, true);
+			return this.views().find((view) => view.folder === folder) ?? null;
+		},
+		isTrusted: (folder: string) => saved.trusted.includes(folder),
 		setAllowed(on: boolean) {
 			saved = { ...saved, allowed: on };
 			save();
@@ -146,7 +224,13 @@ export function createPluginsService(input: {
 		/** The person allowed (or took back) full access for this plugin. */
 		trust(folder: string, on: boolean) {
 			const trusted = saved.trusted.filter((item) => item !== folder);
-			saved = { ...saved, trusted: on ? [...trusted, folder] : trusted };
+			const { [folder]: _gone, ...others } = saved.signatures;
+			const now = current().find((plugin) => plugin.folder === folder);
+			saved = {
+				...saved,
+				trusted: on ? [...trusted, folder] : trusted,
+				signatures: on && now ? { ...others, [folder]: now.signature } : others,
+			};
 			save();
 			return sync();
 		},
@@ -162,10 +246,10 @@ export function createPluginsService(input: {
 					name: plugin.name,
 					version: plugin.version,
 					description: plugin.description,
-					trusted: saved.trusted.includes(plugin.folder),
+					trusted: allowedAsIs(plugin),
 					state: plugin.problem
 						? "failed"
-						: !saved.allowed || !saved.trusted.includes(plugin.folder)
+						: !saved.allowed || !allowedAsIs(plugin)
 							? "blocked"
 							: input.safeMode() || input.off().has(plugin.folder)
 								? "off"
@@ -183,6 +267,8 @@ export function createPluginsService(input: {
 		},
 		call: (name: string, toolInput: unknown, cwd: string | null) =>
 			input.host.call(name, toolInput, cwd),
+		dataCall: (folder: string, name: string, args: unknown) =>
+			input.host.dataCall(folder, name, args),
 		hook: (event: PluginHookName, data: unknown) =>
 			input.host.hook(event, data),
 		stop: () => input.host.stopAll(),

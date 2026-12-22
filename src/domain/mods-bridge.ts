@@ -4,8 +4,13 @@
  * computer (`<userData>/mods`, a git repo the app owns), its history, and
  * safe mode. The page applies them; the app only reads and writes the folder.
  */
+import type { ModDataAnswer, ModDataEvent } from "./mod-data";
 import type { ModSource } from "./mod-registry";
 import type { CustomizeReview } from "./mods-self-check";
+import type {
+	PluginApprovalAnswer,
+	PluginApprovalRequest,
+} from "./plugin-approval";
 
 /** Why customizations are off right now; null when they are on. */
 export type SafeModeReason =
@@ -39,8 +44,10 @@ export type ModsSnapshot = {
 	readonly off?: readonly string[];
 	/** "Allow full-access plugins" (Settings); off by default. */
 	readonly allowPlugins?: boolean;
-	/** "Review big visual changes twice" (Settings): the Customize chat critiques a theme or new panel before finishing. On unless turned off. */
-	readonly reviewBigChanges?: boolean;
+	/** "Always approve plugins": an agent's plugin runs without a card; off by default. */
+	readonly autoApprovePlugins?: boolean;
+	/** Cards waiting for the person: agent-written plugins that ask to run. */
+	readonly pluginApprovals?: readonly PluginApprovalRequest[];
 	/** Full-access plugins in the folder (desktop only). */
 	readonly plugins?: readonly PluginView[];
 };
@@ -125,8 +132,23 @@ export interface ModsBridge {
 	cancelInstall?(token: string): Promise<void>;
 	/** A mod's `net.fetch`, made by the app (no cookies, listed hosts only). */
 	fetch?(folder: string, request: ModFetchRequest): Promise<ModFetchResponse>;
-	/** "Review big visual changes twice". */
-	setReviewBigChanges?(on: boolean): Promise<void>;
+	/** The last value an allowed, running plugin published under a key (mod-data.ts). */
+	dataGet?(plugin: string, key: string): Promise<ModDataAnswer>;
+	/** A mod's call of a plugin's data handler; the plugin answers JSON or a typed refusal. */
+	dataCall?(
+		plugin: string,
+		name: string,
+		args: unknown,
+	): Promise<ModDataAnswer>;
+	/** A plugin published, or its data went away (it stopped, was switched off, safe mode). */
+	onData?(listener: (event: ModDataEvent) => void): () => void;
+	/** The person's click on that card; ignored unless the card is still waiting. */
+	answerPluginApproval?(
+		id: string,
+		answer: PluginApprovalAnswer,
+	): Promise<void>;
+	/** "Always approve plugins" (Settings, Mods): agent-written plugins run without a card. */
+	setAutoApprovePlugins?(on: boolean): Promise<void>;
 	/** "Allow full-access plugins". */
 	setAllowPlugins?(on: boolean): Promise<void>;
 	/** The person's answer to one plugin's full-access prompt. */

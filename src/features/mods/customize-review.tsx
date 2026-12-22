@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { Blocks, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "#/components/ui/button";
@@ -19,8 +19,6 @@ export function CustomizeReviewCard() {
 		return mods.onReview(setReview);
 	}, []);
 	if (!review) return null;
-	const reverted = review.outcome === "reverted";
-	const why = review.problems.join("\n");
 	const undo = async () => {
 		setUndoing(true);
 		const result = await desktopBridge()
@@ -30,6 +28,29 @@ export function CustomizeReviewCard() {
 		if (!result) toast.error("Could not undo.");
 		setReview(null);
 	};
+	return (
+		<CustomizeReviewView
+			review={review}
+			undoing={undoing}
+			onUndo={() => void undo()}
+			onClose={() => setReview(null)}
+		/>
+	);
+}
+
+export function CustomizeReviewView({
+	review,
+	undoing,
+	onUndo,
+	onClose,
+}: {
+	readonly review: CustomizeReview;
+	readonly undoing: boolean;
+	readonly onUndo: () => void;
+	readonly onClose: () => void;
+}) {
+	const reverted = review.outcome === "reverted";
+	const why = review.problems.join("\n");
 	const picture = (label: string, data: string | null) =>
 		data ? (
 			<figure className="mods-review-shot">
@@ -42,7 +63,6 @@ export function CustomizeReviewCard() {
 			className="mods-review"
 			data-mods="review"
 			data-outcome={review.outcome}
-			data-attempts={review.attempts}
 			aria-label="Your change"
 		>
 			<header className="mods-review-head">
@@ -56,15 +76,24 @@ export function CustomizeReviewCard() {
 					className="mods-review-close"
 					aria-label="Close and keep"
 					title="Close (keeps the change)"
-					onClick={() => setReview(null)}
+					onClick={onClose}
 				>
 					<X size={14} strokeWidth={1.5} />
 				</button>
 			</header>
-			<div className="mods-review-shots">
-				{picture("Before", review.before)}
-				{picture(reverted ? "Your change (not kept)" : "After", review.after)}
-			</div>
+			{(review.plugins ?? []).map((plugin) => (
+				<div className="mods-review-plugin" key={plugin.name}>
+					<Blocks size={16} strokeWidth={1.5} aria-hidden="true" />
+					<span>{plugin.name}</span>
+					<span className="mods-review-kind">Plugin {plugin.change}</span>
+				</div>
+			))}
+			{review.before || review.after ? (
+				<div className="mods-review-shots">
+					{picture("Before", review.before)}
+					{picture(reverted ? "Your change (not kept)" : "After", review.after)}
+				</div>
+			) : null}
 			{reverted ? null : (
 				<div className="mods-review-actions">
 					<Button
@@ -73,7 +102,7 @@ export function CustomizeReviewCard() {
 						variant="ghost"
 						data-mods="review-undo"
 						disabled={undoing}
-						onClick={() => void undo()}
+						onClick={onUndo}
 					>
 						Undo
 					</Button>
@@ -81,7 +110,7 @@ export function CustomizeReviewCard() {
 						type="button"
 						size="sm"
 						data-mods="review-keep"
-						onClick={() => setReview(null)}
+						onClick={onClose}
 					>
 						Keep
 					</Button>

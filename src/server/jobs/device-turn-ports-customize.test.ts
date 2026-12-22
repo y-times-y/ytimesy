@@ -25,6 +25,7 @@ function customize(): DeviceCustomize & {
 			this.finishes++;
 			return null;
 		},
+		inspect: async () => "",
 		look: async () => ({ text: "pictures", images: [] }),
 	};
 }

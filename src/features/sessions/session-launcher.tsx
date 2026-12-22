@@ -302,6 +302,7 @@ import {
 	noteChatModel,
 } from "./session-source";
 import { SessionTimeline } from "./session-timeline";
+import { showChatModel } from "./shown-chat-model";
 import { SideChatFrame, useSideChat } from "./side-chat-panel";
 import { SlashCommandPalette } from "./slash-command-palette";
 import { useStableCallback } from "./stable-callbacks";
@@ -1630,6 +1631,27 @@ export function SessionLauncher({
 			ySquaredKind === "computer" ||
 			localModelChosen ||
 			(!newChat && modelPlaces.chatIsLocal));
+	// The sidebar's row shows this chat's selected model and, before its first
+	// message, where it will run.
+	const shownPlace = localModelChosen && target ? "device" : "cloud";
+	useEffect(() => {
+		const chatId = session.agentSessionId;
+		if (side || ySquaredKind || opening || !chatId || !modelId) return;
+		return showChatModel(
+			chatId,
+			followUpLayout
+				? { modelId, unsent: false }
+				: { modelId, unsent: true, place: shownPlace },
+		);
+	}, [
+		side,
+		ySquaredKind,
+		opening,
+		session.agentSessionId,
+		modelId,
+		followUpLayout,
+		shownPlace,
+	]);
 	// Set once the person picks a place; the desktop default then stays out.
 	const explicitWhere = useRef(false);
 	// Opening or sending in a chat ends that draft: the next new chat starts from the default again.
@@ -2732,6 +2754,7 @@ export function SessionLauncher({
 					</div>
 				) : null}
 				{!side &&
+				followUpLayout &&
 				!ySquaredKind &&
 				session.agentSessionId &&
 				!placement.data &&
@@ -2746,7 +2769,12 @@ export function SessionLauncher({
 						<ComputerUseBanner chatId={session.agentSessionId} />
 					</Suspense>
 				) : null}
-				{!side && !ySquaredKind && session.agentSessionId && placement.data ? (
+				{/* A chat with no message yet is placed by the picker above: never both. */}
+				{!side &&
+				followUpLayout &&
+				!ySquaredKind &&
+				session.agentSessionId &&
+				placement.data ? (
 					<ChatPlace
 						sessionId={session.agentSessionId}
 						placement={placement.data}
@@ -2942,7 +2970,7 @@ export function SessionLauncher({
 								if (helperError) setHelperError(null);
 							}}
 							onSubmit={selectedHelper ? sendDraftToHelper : sendDraft}
-							disabled={busy && !selectedHelper}
+							busy={busy && !selectedHelper}
 							placeholder={
 								selectedHelper
 									? `Message ${selectedHelper.name}…`

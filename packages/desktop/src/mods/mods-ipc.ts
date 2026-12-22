@@ -1,7 +1,12 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { IpcMainInvokeEvent } from "electron";
 import { checkModCall } from "../../../../src/domain/mod-bridge-protocol.ts";
+import {
+	DATA_NAME,
+	type ModDataAnswer,
+} from "../../../../src/domain/mod-data.ts";
 import { loadMod } from "../../../../src/domain/mod-registry.ts";
 import {
 	type ReplyRenderer,
@@ -18,11 +23,17 @@ import {
 	PLUGIN_API_SECTIONS,
 } from "../../../../src/domain/mods-guide.ts";
 import {
+	type InspectInput,
 	LOOK_SCREENS,
 	type LookScreen,
 } from "../../../../src/domain/mods-self-check.ts";
+import type {
+	PluginApprovalAnswer,
+	PluginApprovalRequest,
+} from "../../../../src/domain/plugin-approval.ts";
 import { CHANNELS } from "../channels.ts";
 import type { PluginToolOffer } from "../local/runner-worker.ts";
+import { createDataHub } from "../plugins/data-hub.ts";
 import {
 	createPluginHost,
 	type PluginProcess,
@@ -57,6 +68,25 @@ type Ipc = {
 		run: (event: IpcMainInvokeEvent, value: unknown) => unknown,
 	): void;
 };
+
+/** The model's inspect input, cleaned: a point, a selector or the map, and a screen. */
+function inspectRequest(value: unknown): InspectInput {
+	const input = object(value);
+	const point = object(input.point);
+	const x = Number(point.x);
+	const y = Number(point.y);
+	return {
+		...(Number.isFinite(x) && Number.isFinite(y) ? { point: { x, y } } : {}),
+		...(typeof input.selector === "string" && input.selector.trim()
+			? { selector: input.selector.slice(0, 300) }
+			: {}),
+		...(input.map === true ? { map: true } : {}),
+		...(typeof input.screen === "string" &&
+		(LOOK_SCREENS as readonly string[]).includes(input.screen)
+			? { screen: input.screen as LookScreen }
+			: {}),
+	};
+}
 
 const object = (value: unknown) =>
 	(value && typeof value === "object" ? value : {}) as Record<string, unknown>;
@@ -164,28 +194,19 @@ export async function startMods(input: {
 		fs.writeFileSync(offFile, JSON.stringify([...off].sort()));
 	};
 
-	// "Review big visual changes twice": on unless the person turned it off.
-	const reviewFile = path.join(input.userData, "mods-review.json");
-	const readReview = () => {
-		try {
-			const value = JSON.parse(fs.readFileSync(reviewFile, "utf8")) as {
-				bigChanges?: unknown;
-			};
-			return value.bigChanges !== false;
-		} catch {
-			return true;
-		}
-	};
-	let reviewBig = readReview();
-
 	// Full-access plugins (plugins/): each in its own process, only once allowed.
 	let pushLater: () => void = () => undefined;
+	// What plugins publish for panels (mod-data.ts): kept here, cleared when a plugin stops.
+	const data = createDataHub({
+		onEvent: (event) => input.sendToApp(CHANNELS.modsData, event),
+	});
 	const plugins = input.spawnPlugin
 		? createPluginsService({
 				root,
 				stateFile: path.join(input.userData, "plugins-trust.json"),
 				host: createPluginHost({
 					spawn: input.spawnPlugin,
+					data,
 					onChange: () => pushLater(),
 				}),
 				sources: () => folders.read(),
@@ -202,6 +223,66 @@ export async function startMods(input: {
 			})
 		: null;
 
+	// Approval cards for plugins an agent wrote: the page shows them from the snapshot and answers with a click.
+	const approvals = new Map<
+		string,
+		{
+			readonly request: PluginApprovalRequest;
+			readonly resolve: (answer: PluginApprovalAnswer) => void;
+		}
+	>();
+	const APPROVAL_WAIT_MS = 10 * 60_000;
+	type Verdict = {
+		readonly status: "approved" | "declined" | "failed";
+		readonly note: string;
+	};
+	const approveNow = async (folder: string): Promise<Verdict> => {
+		const view = await plugins?.approve(folder);
+		push();
+		if (view?.state === "running")
+			return {
+				status: "approved",
+				note: "Approved: the plugin is running now. Its data and tools are live.",
+			};
+		return {
+			status: "failed",
+			note: `Approved, but the plugin did not start: ${view?.message ?? view?.state ?? "unknown"}. Fix the plugin and ask again.`,
+		};
+	};
+	const askApproval = async (folder: string): Promise<Verdict> => {
+		if (!plugins)
+			return { status: "failed", note: "Plugins are not available here." };
+		if (safeMode.on)
+			return {
+				status: "declined",
+				note: "Safe mode is on, so no plugin runs. Tell the person to turn it off in Settings, Mods.",
+			};
+		const request = plugins.describe(folder);
+		if (!request) return { status: "failed", note: `No plugin ${folder}.` };
+		if (!plugins.needsApproval(folder))
+			return { status: "approved", note: "Already approved and running." };
+		if (plugins.autoApprove()) return approveNow(folder);
+		const id = randomUUID();
+		const answer = await new Promise<PluginApprovalAnswer>((resolve) => {
+			const timer = setTimeout(() => finish("decline"), APPROVAL_WAIT_MS);
+			const finish = (value: PluginApprovalAnswer) => {
+				clearTimeout(timer);
+				approvals.delete(id);
+				resolve(value);
+			};
+			approvals.set(id, { request: { ...request, id }, resolve: finish });
+			push();
+		});
+		push();
+		if (answer === "decline")
+			return {
+				status: "declined",
+				note: "The person did not approve the plugin. It is written but does not run. Say so, and offer what they can do: approve it later in Settings, Mods, or change what it does.",
+			};
+		if (answer === "always") plugins.setAutoApprove(true);
+		return approveNow(folder);
+	};
+
 	/** Each snapshot sent is numbered: the page says which one it shows (self-check). */
 	let stamp = 0;
 	const snapshot = (): ModsSnapshot => ({
@@ -211,9 +292,13 @@ export async function startMods(input: {
 		styles: repo.readStyles(),
 		mods: folders.read(),
 		off: [...off].sort(),
-		reviewBigChanges: reviewBig,
 		...(plugins
-			? { allowPlugins: plugins.allowed(), plugins: plugins.views() }
+			? {
+					allowPlugins: plugins.allowed(),
+					autoApprovePlugins: plugins.autoApprove(),
+					pluginApprovals: [...approvals.values()].map((a) => a.request),
+					plugins: plugins.views(),
+				}
 			: {}),
 	});
 	const renderers = () =>
@@ -262,8 +347,11 @@ export async function startMods(input: {
 		return safeMode;
 	};
 
-	// The Customize chat's self-check: the page checked after each change, no
-	// finish while checks fail, the last good version back after three tries.
+	// The Customize chat's self-check: what a change did to the page, as
+	// information for the agent; the last good version goes back only when the
+	// page is broken at the end of the turn.
+	/** Turns that changed the app and have not ended yet (see checkpointAfterTurn). */
+	const openCustomizeTurns = new Set<string>();
 	const guard = createCustomizeGuard({
 		page: () => input.selfCheckPage?.(push) ?? null,
 		dirty: () => repo.dirty(),
@@ -280,13 +368,15 @@ export async function startMods(input: {
 				saved.done();
 			}
 		},
+		current: () => ({
+			styles: readStylesIn(root),
+			mods: readModSources(root),
+		}),
 		revert: async () => {
 			await repo.discard();
 			push();
 		},
 		review: (review) => input.sendToApp(CHANNELS.modsReview, review),
-		size: () => repo.changeSize(),
-		critique: () => reviewBig,
 	});
 
 	const { ipc, fromApp } = input;
@@ -324,15 +414,6 @@ export async function startMods(input: {
 	handle(CHANNELS.modsSetSafeMode, ({ on }) =>
 		setSafeMode(on === true, "settings"),
 	);
-	handle(CHANNELS.modsSetReviewBig, ({ on }) => {
-		reviewBig = on !== false;
-		try {
-			fs.writeFileSync(reviewFile, JSON.stringify({ bigChanges: reviewBig }));
-		} catch {
-			// Read-only data folder: the choice lasts until the app quits.
-		}
-		push();
-	});
 	handle(CHANNELS.modsSafeModeShortcut, () =>
 		setSafeMode(!safeMode.on, "shortcut"),
 	);
@@ -403,6 +484,53 @@ export async function startMods(input: {
 	handle(CHANNELS.modsFetch, ({ folder, request }) =>
 		modFetch(folders, folderOf(folder), object(request)),
 	);
+	// Live data for panels: the page checked the mod's manifest; a plugin that is not running has no data.
+	const dataName = (value: unknown) =>
+		typeof value === "string" && DATA_NAME.test(value) ? value : null;
+	handle(CHANNELS.modsDataGet, ({ plugin, key }): ModDataAnswer => {
+		const folder = dataName(plugin);
+		const name = dataName(key);
+		if (!folder || !name) return { ok: false, code: "bad-request" };
+		const found = data.get(folder, name);
+		return found
+			? { ok: true, value: found.value, at: found.at }
+			: { ok: true, value: null };
+	});
+	handle(
+		CHANNELS.modsDataCall,
+		async ({ plugin, name, args }): Promise<ModDataAnswer> => {
+			const folder = dataName(plugin);
+			const handler = dataName(name);
+			if (!folder || !handler || !plugins)
+				return { ok: false, code: "bad-request" };
+			try {
+				return {
+					ok: true,
+					value: await plugins.dataCall(folder, handler, args),
+				};
+			} catch (error) {
+				const message = error instanceof Error ? error.message : "failed";
+				return {
+					ok: false,
+					code: /not running|stopped|turned off/i.test(message)
+						? "plugin-not-running"
+						: "plugin-error",
+					message: message.slice(0, 300),
+				};
+			}
+		},
+	);
+	handle(CHANNELS.modsPluginApprovalAnswer, ({ id, answer }) => {
+		const waiting = typeof id === "string" ? approvals.get(id) : undefined;
+		if (!waiting) return;
+		waiting.resolve(
+			answer === "approve" || answer === "always" ? answer : "decline",
+		);
+	});
+	handle(CHANNELS.modsSetAutoApprovePlugins, ({ on }) => {
+		plugins?.setAutoApprove(on === true);
+		push();
+	});
 	handle(CHANNELS.pluginsSetAllowed, async ({ on }) => {
 		await plugins?.setAllowed(on === true);
 		push();
@@ -420,6 +548,15 @@ export async function startMods(input: {
 			guide.find((file) => file.path.endsWith("SKILL.md"))?.text ?? "",
 		safeMode: () => safeMode.on,
 		onChanged: () => push(),
+		...(plugins
+			? {
+					plugins: {
+						trusted: (folder: string) => plugins.isTrusted(folder),
+						revoke: (folder: string) => void plugins.trust(folder, false),
+						approve: askApproval,
+					},
+				}
+			: {}),
 	});
 
 	return {
@@ -436,7 +573,17 @@ export async function startMods(input: {
 			repo.readStyles().length +
 			folders.read().filter((mod) => !off.has(mod.folder)).length,
 		/** One version per agent turn: what the turn left in the folder, under the person's request. */
-		checkpointAfterTurn: async (items: readonly unknown[]) => {
+		checkpointAfterTurn: async (items: readonly unknown[], turnId?: string) => {
+			// Another chat's turn (a Super agent's wake) ending while a Customize turn
+			// is still changing the app must not save its unfinished change as a
+			// version: the self-check's revert goes back to the last saved one. The
+			// Customize turn's own end saves it.
+			if (
+				turnId &&
+				!openCustomizeTurns.delete(turnId) &&
+				openCustomizeTurns.size
+			)
+				return;
 			const made = await repo
 				.checkpoint(turnCheckpointLabel(items))
 				.catch(() => null);
@@ -444,13 +591,17 @@ export async function startMods(input: {
 		},
 		/** The Customize chat's calls (the local runner asks): its self-check and look tool. */
 		customize: async (call: {
-			readonly op: "start" | "afterTool" | "beforeFinish" | "look";
+			readonly op: "start" | "afterTool" | "beforeFinish" | "look" | "inspect";
 			readonly turnId: string;
 			readonly tool?: string;
 			readonly screens?: readonly string[];
+			readonly inspect?: unknown;
 		}): Promise<unknown> => {
 			if (safeMode.on) return null;
-			if (call.op === "start") return guard.start(call.turnId);
+			if (call.op === "start") {
+				openCustomizeTurns.add(call.turnId);
+				return guard.start(call.turnId);
+			}
 			const noted = (note: string | null) => {
 				if (note) console.info(`[mods self-check] ${call.op}: ${note}`);
 				return note;
@@ -459,6 +610,8 @@ export async function startMods(input: {
 				return noted(await guard.afterTool(call.turnId, call.tool ?? ""));
 			if (call.op === "beforeFinish")
 				return noted(await guard.beforeFinish(call.turnId));
+			if (call.op === "inspect")
+				return guard.inspect(inspectRequest(call.inspect));
 			return guard.look(
 				(call.screens ?? []).filter((screen): screen is LookScreen =>
 					(LOOK_SCREENS as readonly string[]).includes(screen),

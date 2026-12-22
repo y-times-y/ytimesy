@@ -7,10 +7,34 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
-## [Unreleased]
+## [0.2.0-beta.9] - 2026-12-21
 
 ### Added
-- After a reply in a chat on this computer, the empty box suggests your next message in grey. Tab takes it into the box (it is never sent for you); typing dismisses it. On by default; Settings, Account, "Suggest next message" turns it off, and then no request is made. Claude Code chats use its own suggestion on Claude Code 2.1.321 or newer.
+- Claude Opus 5.6 and Sonnet 5.6, at the top of the model list.
+- Plugins an agent writes for you show an approval card: Approve, Always approve plugins, or Decline. Nothing runs until you allow it.
+- A plugin can feed live data to a panel, so a chat can build you a panel that stays up to date.
+- Claude Code chats can change ytimesy as well as our own agent does: they see the result, get the same check, and fix what is wrong before they finish.
+- Dithered artwork for backgrounds and panels.
+- After a reply in a chat on this computer, the empty box suggests your next message in grey. Tab takes it into the box (it is never sent for you); typing dismisses it. On by default; Settings, Chat, "Suggest next message" turns it off, and then no request is made. Claude Code chats use its own suggestion on Claude Code 2.1.321 or newer.
+- Pages and charts an agent makes show inside the reply, in your theme.
+- The Usage tab has one history for cloud and computer chats.
+- A chat's row in the sidebar shows its model's logo and where it runs.
+
+### Changed
+- While an agent changes the app, your window stays still: it checks its work in a hidden window, and a changed panel or background swaps without a blink.
+- Agents have more freedom in how they design a change.
+- The card after a change shows the part that changed, and names a plugin when nothing visible changed.
+- Settings, Mods has simpler rows, and "Suggest next message" is under Settings, Chat.
+- Updates are checked shortly after the app opens, every hour, and when your computer wakes.
+
+### Fixed
+- A message sent while an agent works stays visible until its turn starts.
+- Typing right after you start a chat no longer loses letters or the cursor.
+- A message sent after Stop is no longer dropped.
+- Art in the sidebar and other regions shows.
+- A chat that has ended no longer shows as working, and one still running no longer shows as done.
+- Every finished turn counts in Usage, on Claude and ChatGPT plans too.
+- With a mod on, "Follow up…" no longer shows through under the suggested message.
 
 ## [0.2.0-beta.8] - 2026-12-20
 

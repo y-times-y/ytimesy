@@ -1,3 +1,4 @@
+import { DATA_NAME, MOD_DATA_LIMITS, type ModDataCode } from "./mod-data";
 import type { WebModManifest } from "./mod-manifest";
 import { checkPartCall, type PartCall } from "./mod-parts";
 import {
@@ -94,14 +95,74 @@ export type ModCall =
 			readonly slot: string;
 			readonly text: string;
 	  }
+	| {
+			readonly method: "data.get" | "data.subscribe" | "data.unsubscribe";
+			readonly plugin: string;
+			readonly key: string;
+	  }
+	| {
+			readonly method: "data.call";
+			readonly plugin: string;
+			readonly name: string;
+			readonly args: unknown;
+	  }
 	| SurfaceCall
 	| PartCall;
 
 export type CheckedCall =
 	| { readonly ok: true; readonly call: ModCall }
-	| { readonly ok: false; readonly reason: string };
+	| {
+			readonly ok: false;
+			readonly reason: string;
+			/** A typed reason a data call's page can show (mod-data.ts). */
+			readonly code?: ModDataCode;
+	  };
 
 const refused = (reason: string): CheckedCall => ({ ok: false, reason });
+
+function checkData(
+	manifest: WebModManifest,
+	method: "data.get" | "data.subscribe" | "data.unsubscribe" | "data.call",
+	params: Record<string, unknown>,
+): CheckedCall {
+	if (!needs(manifest, "data.read"))
+		return {
+			ok: false,
+			reason: 'this mod did not ask for "data.read"',
+			code: "no-capability",
+		};
+	const plugin = typeof params.plugin === "string" ? params.plugin : "";
+	if (!manifest.data.includes(plugin))
+		return {
+			ok: false,
+			reason: `this mod does not list ${JSON.stringify(plugin.slice(0, 40))} in its data`,
+			code: "plugin-not-listed",
+		};
+	const bad = (reason: string): CheckedCall => ({
+		ok: false,
+		reason,
+		code: "bad-request",
+	});
+	if (method === "data.call") {
+		if (typeof params.name !== "string" || !DATA_NAME.test(params.name))
+			return bad("name must be a short handler name (letters, digits, . - _)");
+		let size = 0;
+		try {
+			size = JSON.stringify(params.args ?? null)?.length ?? 0;
+		} catch {
+			return bad("args must be JSON");
+		}
+		if (size > MOD_DATA_LIMITS.maxArgsBytes)
+			return bad("args are larger than 64 KB");
+		return {
+			ok: true,
+			call: { method, plugin, name: params.name, args: params.args ?? null },
+		};
+	}
+	if (typeof params.key !== "string" || !DATA_NAME.test(params.key))
+		return bad("key must be a short name (letters, digits, . - _)");
+	return { ok: true, call: { method, plugin, key: params.key } };
+}
 const needs = (
 	manifest: WebModManifest,
 	capability: WebModManifest["capabilities"][number],
@@ -200,6 +261,11 @@ export function checkModCall(
 		}
 		case "net.fetch":
 			return checkFetch(manifest, params);
+		case "data.get":
+		case "data.subscribe":
+		case "data.unsubscribe":
+		case "data.call":
+			return checkData(manifest, method, params);
 		case "status.set": {
 			const slot = manifest.slots.find(
 				(candidate) =>

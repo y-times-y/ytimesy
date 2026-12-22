@@ -20,7 +20,9 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(path.dirname(root), { recursive: true, force: true }));
 
-async function setup() {
+async function setup(
+	plugins?: Parameters<typeof createAppCustomize>[0]["plugins"],
+) {
 	const repo = await openModsRepo(root, [
 		{ path: "AGENTS.md", text: "# Guide\n" },
 		{
@@ -34,6 +36,7 @@ async function setup() {
 		guide: () => "# Customize ytimesy\nStyles go in styles/.",
 		safeMode: () => safe,
 		onChanged: () => changed.push("pushed"),
+		...(plugins ? { plugins } : {}),
 	});
 	return { repo, run, changed };
 }
@@ -144,7 +147,7 @@ describe("app_customize on the mods folder", () => {
 			content: "<p>Cost</p>",
 		});
 		expect(existsSync(path.join(root, "cost-panel", "panel.html"))).toBe(true);
-		// An existing plugin (installed from Settings) is not a chat's to change.
+		// Without plugin support here, a plugin folder is refused.
 		mkdirSync(path.join(root, "helper"));
 		writeFileSync(
 			path.join(root, "helper", "mod.json"),
@@ -156,6 +159,86 @@ describe("app_customize on the mods folder", () => {
 		await expect(run({ action: "delete", path: "helper" })).rejects.toThrow(
 			/plugin/i,
 		);
+	});
+
+	it("lets a chat write a plugin that is not allowed, and takes the allowance back when it changes one that is", async () => {
+		const revoked: string[] = [];
+		const trusted = new Set(["allowed-one"]);
+		const { run } = await setup({
+			trusted: (folder: string) => trusted.has(folder),
+			revoke: (folder: string) => {
+				trusted.delete(folder);
+				revoked.push(folder);
+			},
+			approve: async () => ({ status: "approved" as const, note: "ok" }),
+		});
+		for (const folder of ["new-one", "allowed-one"]) {
+			mkdirSync(path.join(root, folder));
+			writeFileSync(
+				path.join(root, folder, "mod.json"),
+				JSON.stringify({ kind: "plugin", node: "plugin.js" }),
+			);
+		}
+		await run({ action: "write", path: "new-one/plugin.js", content: "x" });
+		expect(revoked).toEqual([]);
+		await run({ action: "write", path: "allowed-one/plugin.js", content: "y" });
+		expect(revoked).toEqual(["allowed-one"]);
+		expect(
+			readFileSync(path.join(root, "allowed-one", "plugin.js"), "utf8"),
+		).toBe("y");
+	});
+
+	it("approve_plugin asks for approval of a plugin folder and answers what the person decided; it refuses anything else", async () => {
+		const approved: string[] = [];
+		const { run } = await setup({
+			trusted: () => false,
+			revoke: () => undefined,
+			approve: async (folder: string) => {
+				approved.push(folder);
+				return { status: "declined" as const, note: "no" };
+			},
+		});
+		mkdirSync(path.join(root, "helper"));
+		writeFileSync(
+			path.join(root, "helper", "mod.json"),
+			JSON.stringify({ kind: "plugin", node: "plugin.js" }),
+		);
+		expect(
+			JSON.parse(await run({ action: "approve_plugin", path: "helper" })),
+		).toEqual({ status: "declined", note: "no" });
+		expect(approved).toEqual(["helper"]);
+		// A mod, a style, a file or a path outside is not approved as a plugin.
+		await run({
+			action: "write",
+			path: "cost-panel/mod.json",
+			content: MANIFEST,
+		});
+		for (const path of [
+			"cost-panel",
+			"helper/plugin.js",
+			"styles/x.css",
+			"../x",
+		])
+			await expect(run({ action: "approve_plugin", path })).rejects.toThrow();
+		expect(approved).toEqual(["helper"]);
+	});
+
+	it("refuses path tricks aimed at a plugin's folder", async () => {
+		const { run } = await setup({
+			trusted: () => false,
+			revoke: () => undefined,
+			approve: async () => ({ status: "approved" as const, note: "ok" }),
+		});
+		for (const bad of [
+			"../outside/plugin.js",
+			"helper/../../outside/plugin.js",
+			"/etc/plugin.js",
+			".git/hooks/pre-commit",
+		])
+			await expect(
+				run({ action: "write", path: bad, content: "x" }),
+			).rejects.toThrow();
+		expect(existsSync(path.join(path.dirname(root), "outside"))).toBe(false);
 	});
 
 	it("deletes a style or a whole mod, and refuses what is not there", async () => {

@@ -78,3 +78,14 @@ it("lists Claude's effort levels on every subscription model so the picker can s
 		expect(model.reasoning?.defaultLevelId).toBe("medium");
 	}
 });
+
+it("lists the newest models first, so Opus 5.6 is at the top of the picker", () => {
+	expect(claudeCodeListedModels().map(({ label }) => label)).toEqual([
+		"Claude Opus 5.6",
+		"Claude Sonnet 5.6",
+		"Claude Opus 5.5",
+		"Claude Sonnet 5.5",
+		"Claude Haiku 5.5",
+		"Claude Fable 5.2",
+	]);
+});

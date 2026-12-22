@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { MOD_SHADERS_PATH } from "./mod-builtins";
+import { MOD_DATA_CODES, MOD_DATA_LIMITS } from "./mod-data";
+import { MOD_SDK_SCRIPT } from "./mod-frame";
 import {
 	MOD_CAPABILITIES,
 	MOD_EVENTS,
@@ -8,6 +12,7 @@ import {
 } from "./mod-manifest";
 import { PART_KINDS } from "./mod-parts";
 import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
+import { SHADER_HELP } from "./mod-shader-help";
 import {
 	MOD_API_SECTIONS,
 	modsGuideFiles,
@@ -26,7 +31,8 @@ describe("the plugin section", () => {
 			"tools.register",
 			"hooks.on",
 			"plugin_<id>_<name>",
-			"Allow full-access plugins",
+			"approve_plugin",
+			"Always approve plugins",
 		])
 			expect(skill?.text, words).toContain(words);
 	});
@@ -86,35 +92,79 @@ describe("the Customize guide", () => {
 	});
 });
 
-describe("the self-check in the guide", () => {
+describe("the guide gives facts, not gates", () => {
 	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
-	it("both files require look after every change and before finishing, and explain the checks and the way back", () => {
+	it("no longer contains the restraint rules, the process gates or the critique", () => {
+		for (const file of [agents, skill])
+			for (const gone of [
+				"Design brief",
+				"Keep the app's scales",
+				"steps of 4 px",
+				"At most 2 accent colours",
+				"One corner radius",
+				"Do not mix square and round",
+				"Change few things well",
+				"One change per request",
+				"Set tokens; target regions only when a token cannot do it",
+				"50% opacity or more",
+				"96% opacity or more",
+				"judges a see-through surface against white",
+				"You cannot finish while it fails",
+				"does not let a turn",
+				"after 3 failed attempts",
+				"Look at your work",
+				"Look, then critique",
+				"fix three visible flaws",
+				"Fix every finding",
+				"Fix every warning",
+			])
+				expect(file?.text, `${file?.path}: ${gone}`).not.toContain(gone);
+	});
+
+	it("has no must or checklist wording about taste", () => {
+		const text = skill?.text ?? "";
+		expect(text).not.toMatch(/\b(you must|must always|always call)\b/i);
+	});
+
+	it("keeps the safety net and the self-check as information", () => {
 		for (const file of [agents, skill])
 			for (const words of [
-				"Call the `look` tool after every change and again before you finish",
-				"You cannot finish while it fails",
-				"after 3 failed attempts the app puts the last good version back",
+				"## Safety net",
 				"Keep and Undo",
-				"safe mode",
+				"Safe mode",
+				"puts the last good version back",
+				"These are notes",
 			])
 				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
 	});
-});
 
-describe("the design brief in the guide", () => {
-	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
-	it("both files ask for the app's scales, two accents at most, one radius, contrast, a look against the request, and a one-line why", () => {
-		for (const file of [agents, skill])
-			for (const words of [
-				"## Design brief",
-				"Keep the app's scales",
-				"At most 2 accent colours",
-				"One corner radius",
-				"Meet contrast",
-				"compare the pictures with the request",
-				"End with one line:** what you changed and why it looks right",
-			])
-				expect(file?.text, `${file?.path}: ${words}`).toContain(words);
+	it("says what the app is made of, what inspect and look do, and trusts the model's taste", () => {
+		const text = skill?.text ?? "";
+		for (const words of [
+			"## What the app is made of",
+			"Layers and which ones hide a scene",
+			"--list-text-secondary",
+			"`inspect`",
+			"Both are optional",
+			"What the sandbox allows",
+			"Allow full-access plugins",
+			"You have good taste",
+		])
+			expect(text, words).toContain(words);
+	});
+
+	it("carries pixel-art recipes and a worked pixel sidebar", () => {
+		const text = skill?.text ?? "";
+		for (const words of [
+			"image-rendering: pixelated",
+			"crispEdges",
+			"box-shadow",
+			"fillRect",
+			"background-repeat",
+			"A worked sidebar: pixel RPG",
+			"styles/pixel-rpg.css",
+		])
+			expect(text, words).toContain(words);
 	});
 });
 
@@ -133,31 +183,107 @@ describe("the Themes section", () => {
 	});
 });
 
-describe("the scenes section", () => {
-	it("tells a visual theme to use a shader or art background, keeps the readability rules, and carries a complete example", () => {
-		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+const modsGuide = () => modsGuideFiles(MOD_API_SECTIONS);
+
+describe("the live data section", () => {
+	const [, skill] = modsGuideFiles([
+		...MOD_API_SECTIONS,
+		...PLUGIN_API_SECTIONS,
+	]);
+	const text = skill?.text ?? "";
+
+	it("names the plugin API, the panel API, the capability, the limits and every typed code", () => {
 		for (const words of [
-			"Scenes: shader and art backgrounds",
-			"Draw the scene with CSS and a canvas",
-			"4.5:1",
+			"Live data: a plugin that publishes + a panel that shows it",
+			"ytimesy.data.publish(key, json)",
+			"ytimesy.data.handle(name",
+			"ytimesy.data.subscribe(pluginId, key, cb)",
+			"ytimesy.data.get(pluginId, key)",
+			"ytimesy.data.call(pluginId, name, args)",
+			"data.read",
+			'"data": ["pr-checks"]',
+			"256 KB",
+			"10 a second",
+			"approve_plugin",
+			"a card will ask them to approve it",
+			"needs the desktop app",
+			...MOD_DATA_CODES.map((code) => `\`${code}\``),
+		])
+			expect(text, words).toContain(words);
+		expect(MOD_DATA_LIMITS.maxBytes).toBe(256 * 1024);
+		expect(MOD_DATA_LIMITS.maxPerSecond).toBe(10);
+	});
+
+	it("matches what is implemented: the frame has get, subscribe and call; the plugin process has publish and handle; the capability exists", () => {
+		expect(MOD_CAPABILITIES).toContain("data.read");
+		expect(MOD_SDK_SCRIPT).toMatch(
+			/data: Object\.freeze\(\{\s*get:[\s\S]*call:[\s\S]*subscribe:/,
+		);
+		const worker = readFileSync(
+			path.join(
+				import.meta.dirname,
+				"../../packages/desktop/src/plugins/plugin-worker.ts",
+			),
+			"utf8",
+		);
+		expect(worker).toMatch(/publish\(key: string, value: unknown\)/);
+		expect(worker).toMatch(/handle\(name: string/);
+	});
+
+	it("its example manifests are valid and the mod reads the plugin it names", () => {
+		const manifests = [...text.matchAll(/`(\{ "id": "[^`]+\})`/g)].map(
+			(found) => JSON.parse(found[1] as string),
+		);
+		const plugin = manifests.find((item) => item.kind === "plugin");
+		const mod = manifests.find((item) => item.id === "pr-panel");
+		expect(plugin && parseModManifest(plugin).ok).toBe(true);
+		const parsed = mod && parseModManifest(mod);
+		expect(parsed?.ok).toBe(true);
+		expect(mod.data).toContain(plugin.id);
+	});
+
+	it("its example plugin and panel are valid JavaScript", () => {
+		const code = (lang: string) =>
+			[
+				...text.matchAll(new RegExp(`\`\`\`${lang}\\n([\\s\\S]*?)\`\`\``, "g")),
+			].map((found) => found[1] as string);
+		const plugin = code("js").find((item) =>
+			item.includes("ytimesy.data.publish"),
+		);
+		expect(
+			() => new Function("require", "exports", plugin ?? "throw 1"),
+		).not.toThrow();
+		const panel = code("html").find((item) =>
+			item.includes("ytimesy.data.subscribe"),
+		);
+		const script = /<script>([\s\S]*)<\/script>/.exec(panel ?? "")?.[1] ?? "";
+		expect(() => new Function("ytimesy", "document", script)).not.toThrow();
+	});
+});
+
+describe("the scenes section", () => {
+	it("explains how to put a scene behind a region, which layers to clear, and carries a complete example", () => {
+		const [, skill] = modsGuide();
+		for (const words of [
+			"Scenes and pixel art",
+			"Behind a region or the whole app",
+			"clear those and the scene appears",
+			"`inspect` at a point",
 			SHADER_EXAMPLE_ID,
-			"Make it read at a glance",
-			"50% opacity or more",
 			"scene.html",
 			"theme.css",
 		])
 			expect(skill?.text, words).toContain(words);
 	});
 
-	it("does not tell the agent to use the WebGL shader mount, and its example does not", () => {
-		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);
+	it("shows how to mount the dithering shader", () => {
+		const [, skill] = modsGuide();
 		const text = skill?.text ?? "";
-		// The guide names the bundle only to say not to use it.
-		expect(text).toContain("not reliable yet");
-		expect(text).not.toContain('<script src="ytimesy/shaders.js"></script>');
-		expect(text).not.toMatch(/ytimesyShaders\.mount\(/);
-		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("ytimesyShaders");
-		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain("webgl");
+		expect(text).toContain('<script src="ytimesy/shaders.js"></script>');
+		expect(text).toMatch(/ytimesyShaders\.mount\(/);
+		for (const name of Object.keys(SHADER_HELP))
+			expect(text, name).toContain(`"${name}"`);
+		expect(text).not.toContain("can leave the background blank");
 	});
 
 	it("the example manifest is valid and draws without the shader bundle", () => {
@@ -170,10 +296,5 @@ describe("the scenes section", () => {
 				manifest.manifest.slots.map((slot: { type: string }) => slot.type),
 			).toEqual(["background", "theme"]);
 		expect(SHADER_EXAMPLE_FILES["scene.html"]).not.toContain(MOD_SHADERS_PATH);
-	});
-
-	it("the look rule says a turn cannot end without a look after the last edit", () => {
-		const [agents] = modsGuideFiles(MOD_API_SECTIONS);
-		expect(agents?.text).toContain("does not let a turn");
 	});
 });

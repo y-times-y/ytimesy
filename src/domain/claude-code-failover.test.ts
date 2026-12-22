@@ -78,10 +78,10 @@ describe("Claude Code routes", () => {
 		expect(parseClaudeCodeRouteId("claude-code/gpt-6.1-sol")).toBeNull();
 		expect(parseClaudeCodeRouteId("api/x/claude-opus-5-5")).toBeNull();
 		expect(claudeCodeListedModels().map((model) => model.id)).toEqual([
-			"claude-code/claude-opus-5-5",
-			"claude-code/claude-sonnet-5-5",
 			"claude-code/claude-opus-5-6",
 			"claude-code/claude-sonnet-5-6",
+			"claude-code/claude-opus-5-5",
+			"claude-code/claude-sonnet-5-5",
 			"claude-code/claude-haiku-5-5",
 			"claude-code/claude-fable-5-2",
 		]);

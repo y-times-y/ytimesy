@@ -177,6 +177,7 @@ export type RunnerWorkerMessage =
 			readonly turnId: string;
 			readonly tool?: string;
 			readonly screens?: readonly string[];
+			readonly inspect?: unknown;
 	  }
 	/** A chat's html_preview asks the app to draw a page in a hidden window of its own. */
 	| {
@@ -342,7 +343,12 @@ const htmlPreview: HtmlPreviewPort = (input) =>
 	});
 
 /** What the Customize chat asks the app (packages/desktop/src/mods/self-check-guard.ts). */
-export type CustomizeOp = "start" | "afterTool" | "beforeFinish" | "look";
+export type CustomizeOp =
+	| "start"
+	| "afterTool"
+	| "beforeFinish"
+	| "look"
+	| "inspect";
 let nextCustomizeCall = 1;
 const customizeCalls = new Map<
 	number,
@@ -351,7 +357,11 @@ const customizeCalls = new Map<
 const askApp = (
 	op: CustomizeOp,
 	turnId: string,
-	extra: { tool?: string; screens?: readonly string[] } = {},
+	extra: {
+		tool?: string;
+		screens?: readonly string[];
+		inspect?: unknown;
+	} = {},
 ) =>
 	new Promise<unknown>((resolve, reject) => {
 		const id = nextCustomizeCall++;
@@ -379,6 +389,8 @@ const customize: DeviceCustomize = {
 		noteOrNull(await askApp("afterTool", turnId, { tool })),
 	beforeFinish: async (turnId) =>
 		noteOrNull(await askApp("beforeFinish", turnId)),
+	inspect: async (request) =>
+		String((await askApp("inspect", "", { inspect: request })) ?? ""),
 	look: async (screens) => {
 		const value = (await askApp("look", "", { screens })) as {
 			text?: unknown;

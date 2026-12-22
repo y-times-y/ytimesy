@@ -2,7 +2,6 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { ModSource } from "../../../../src/domain/mod-registry";
 import type { PluginHost, PluginState } from "./plugin-host";
 import { createPluginsService } from "./plugins-service";
 
@@ -20,7 +19,7 @@ function setup(manifest: Record<string, unknown> = {}) {
 		path.join(root, "tests", "plugin.js"),
 		"exports.activate = () => {}",
 	);
-	const source: ModSource = {
+	const source: { folder: string; files: Record<string, string> } = {
 		folder: "tests",
 		files: {
 			"mod.json": JSON.stringify({
@@ -42,6 +41,7 @@ function setup(manifest: Record<string, unknown> = {}) {
 			started.push(folder);
 			const state: PluginState = {
 				state: "running",
+				handlers: [],
 				tools: [{ name: "run_tests", description: "", inputSchema: {} }],
 			};
 			running.set(folder, state);
@@ -73,6 +73,7 @@ function setup(manifest: Record<string, unknown> = {}) {
 		onTools: (tools) => offered.push(tools.map((tool) => tool.name)),
 	});
 	return {
+		source,
 		service,
 		started,
 		offered,
@@ -105,6 +106,67 @@ describe("which full-access plugins run", () => {
 		expect(offered.at(-1)).toEqual([]);
 	});
 
+	it("changed code never runs without a new allowance: a rewritten plugin is stopped and blocked until it is allowed again", async () => {
+		const { service, started, running, source } = setup();
+		await service.setAllowed(true);
+		await service.trust("tests", true);
+		expect(started).toEqual(["tests"]);
+		// A chat (or a pull) rewrites the plugin's file.
+		source.files["plugin.js"] = "exports.activate = () => { /* changed */ }";
+		await service.sync();
+		expect(running.size).toBe(0);
+		expect(started).toEqual(["tests"]);
+		expect(service.views()[0]).toMatchObject({
+			state: "blocked",
+			trusted: false,
+		});
+		// Syncing again (any later change) still does not start it.
+		await service.sync();
+		expect(started).toEqual(["tests"]);
+		// The person allows the new code.
+		await service.trust("tests", true);
+		expect(started).toEqual(["tests", "tests"]);
+		expect(service.views()[0]?.state).toBe("running");
+	});
+
+	it("a plugin written and allowed in one go runs only the files as allowed: a later rewrite is blocked", async () => {
+		const { service, started, source } = setup();
+		await service.setAllowed(true);
+		source.files["plugin.js"] = "v1";
+		await service.trust("tests", true);
+		source.files["plugin.js"] = "v2";
+		await service.sync();
+		expect(started).toEqual(["tests"]);
+		expect(service.views()[0]?.state).toBe("blocked");
+	});
+
+	it("an allowance saved before files were tracked covers the files as they are now", async () => {
+		const first = setup();
+		const { writeFileSync: write } = await import("node:fs");
+		write(
+			path.join(dir, "plugins-trust.json"),
+			JSON.stringify({ allowed: true, trusted: ["tests"] }),
+		);
+		const again = createPluginsService({
+			root: path.join(dir, "mods"),
+			stateFile: path.join(dir, "plugins-trust.json"),
+			host: {
+				start: async () => ({ state: "running", handlers: [], tools: [] }),
+				stop: () => undefined,
+				stopAll: () => undefined,
+				state: () => ({ state: "running", handlers: [], tools: [] }),
+				tools: () => [],
+				call: async () => "",
+				hook: () => undefined,
+			} as unknown as PluginHost,
+			sources: () => [first.source],
+			safeMode: () => false,
+			off: () => new Set(),
+			onTools: () => undefined,
+		});
+		expect(again.views()[0]).toMatchObject({ trusted: true, state: "running" });
+	});
+
 	it("safe mode stops every plugin", async () => {
 		const { service, setSafe, running } = setup();
 		await service.setAllowed(true);
@@ -132,7 +194,7 @@ describe("which full-access plugins run", () => {
 			root: path.join(dir, "mods"),
 			stateFile: path.join(dir, "plugins-trust.json"),
 			host: {
-				start: async () => ({ state: "running", tools: [] }),
+				start: async () => ({ state: "running", handlers: [], tools: [] }),
 				stop: () => undefined,
 				stopAll: () => undefined,
 				state: () => ({ state: "stopped" }),

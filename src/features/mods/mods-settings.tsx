@@ -18,11 +18,14 @@ import {
 	useCustomizations,
 	webSafeMode,
 } from "./customizations-store";
-import { CustomizeReviewSettings } from "./customize-review-settings";
 import { useAllMods } from "./mod-host";
 import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
 import { PartsSettings } from "./parts-settings";
-import { AllowPluginsRow, PluginRows } from "./plugins-settings";
+import {
+	AllowPluginsRow,
+	AutoApprovePluginsRow,
+	PluginRows,
+} from "./plugins-settings";
 
 /** The app's safe-mode keyboard shortcut (packages/desktop/src/mods/safe-mode.ts). */
 const SAFE_MODE_SHORTCUT_LABEL =
@@ -186,6 +189,7 @@ function AllowPluginsGroup() {
 	return (
 		<div className="settings-group" data-mods="plugins">
 			<AllowPluginsRow />
+			<AutoApprovePluginsRow />
 		</div>
 	);
 }
@@ -293,7 +297,6 @@ export function ModsSettings() {
 			</div>
 			<AllowPluginsGroup />
 			<PartsSettings />
-			<CustomizeReviewSettings />
 			<InstallFromGit />
 			<ExampleGallery />
 		</section>

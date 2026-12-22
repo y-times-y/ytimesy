@@ -1,3 +1,4 @@
+import type { DataHub } from "./data-hub.ts";
 import {
 	agentToolName,
 	type FromPlugin,
@@ -25,7 +26,11 @@ export type PluginProcess = {
 
 export type PluginState =
 	| { readonly state: "starting" }
-	| { readonly state: "running"; readonly tools: readonly PluginToolInfo[] }
+	| {
+			readonly state: "running";
+			readonly tools: readonly PluginToolInfo[];
+			readonly handlers: readonly string[];
+	  }
 	| { readonly state: "stopped" }
 	| { readonly state: "failed"; readonly message: string };
 
@@ -46,6 +51,8 @@ export function createPluginHost(input: {
 	readonly spawn: (folder: string) => PluginProcess;
 	readonly timeouts?: Partial<typeof PLUGIN_TIMEOUTS>;
 	readonly onChange?: () => void;
+	/** Where a plugin's published data goes; a stopped plugin's data is cleared. */
+	readonly data?: DataHub;
 }) {
 	const timeouts = { ...PLUGIN_TIMEOUTS, ...input.timeouts };
 	const plugins = new Map<string, Running>();
@@ -54,6 +61,7 @@ export function createPluginHost(input: {
 	const settle = (plugin: Running, state: PluginState) => {
 		plugin.state = state;
 		if (state.state === "failed" || state.state === "stopped") {
+			input.data?.clear(plugin.folder);
 			const reason =
 				state.state === "failed"
 					? `The plugin stopped: ${state.message}`
@@ -132,7 +140,11 @@ export function createPluginHost(input: {
 					if (message.type === "ready") {
 						clearTimeout(timer);
 						plugin.hooks = message.hooks;
-						settle(plugin, { state: "running", tools: message.tools });
+						settle(plugin, {
+							state: "running",
+							tools: message.tools,
+							handlers: message.handlers ?? [],
+						});
 						resolve(plugin.state);
 						return;
 					}
@@ -140,6 +152,14 @@ export function createPluginHost(input: {
 						clearTimeout(timer);
 						fail(plugin, message.message);
 						resolve(plugin.state);
+						return;
+					}
+					if (message.type === "publish") {
+						if (
+							plugin.state.state === "running" ||
+							plugin.state.state === "starting"
+						)
+							input.data?.publish(plugin.folder, message.key, message.json);
 						return;
 					}
 					const waiting = plugin.pending.get(message.id);
@@ -203,6 +223,20 @@ export function createPluginHost(input: {
 				},
 				timeouts.call,
 			);
+		},
+		/** A panel's call of a plugin's data handler: JSON in, JSON out; rejects with a short reason. */
+		async dataCall(folder: string, name: string, args: unknown) {
+			const plugin = plugins.get(folder);
+			if (!plugin || plugin.state.state !== "running")
+				throw new Error("The plugin is not running.");
+			if (!plugin.state.handlers.includes(name))
+				throw new Error(`The plugin has no handler "${name}".`);
+			const json = await request(
+				plugin,
+				{ type: "data-call", id: nextId++, name, args },
+				timeouts.call,
+			);
+			return JSON.parse(json) as unknown;
 		},
 		/** A turn event to every running plugin that listens; a slow or failing hook never holds anything up. */
 		hook(event: PluginHookName, data: unknown) {

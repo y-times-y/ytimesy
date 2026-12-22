@@ -5,8 +5,15 @@ import {
 	modCrashDecision,
 	parseFrameMessage,
 } from "#/domain/mod-bridge-protocol";
+import {
+	MOD_DATA_LIMITS,
+	type ModDataCode,
+	ModDataError,
+	type ModDataValue,
+} from "#/domain/mod-data";
 import type { ModEvent, WebModManifest } from "#/domain/mod-manifest";
 import type { SurfaceCall } from "#/domain/mod-surface-calls";
+import { probeMode } from "#/features/app/probe-mode";
 
 /**
  * The app's side of every mod frame on the page: which frame is which mod
@@ -98,6 +105,23 @@ export type ModServices = {
 	openThread?(id: string): boolean;
 	/** Opens a file of the open chat in the right panel. */
 	openFile?(path: string): boolean;
+	/**
+	 * Live data from full-access plugins (desktop only; absent on the web, where
+	 * a data call answers "needs the desktop app"). `available` says why a
+	 * plugin cannot be read right now (null: it can).
+	 */
+	data?: {
+		available(pluginId: string): ModDataCode | null;
+		get(pluginId: string, key: string): Promise<ModDataValue | null>;
+		call(pluginId: string, name: string, args: unknown): Promise<unknown>;
+	};
+};
+
+/** One panel's subscription to one plugin key. */
+type DataSub = {
+	readonly plugin: string;
+	readonly key: string;
+	code: ModDataCode | null;
 };
 
 type Frame = {
@@ -132,6 +156,8 @@ export function createModRuntime(
 	now: () => number = Date.now,
 ) {
 	const frames = new Map<Target, Frame>();
+	const dataSubs = new Map<Target, Map<string, DataSub>>();
+	const subKey = (plugin: string, key: string) => `${plugin}/${key}`;
 	const crashes = new Map<string, ModCrash[]>();
 	const reverting = new Set<string>();
 	/**
@@ -149,12 +175,74 @@ export function createModRuntime(
 	const reply = (
 		target: Target,
 		id: number,
-		outcome: { result?: unknown; error?: string },
+		outcome: { result?: unknown; error?: string; code?: ModDataCode },
 	) => target.postMessage({ ytimesyMod: 1, id, ...outcome }, "*");
 
-	async function perform(frame: Frame, call: ModCall): Promise<unknown> {
+	const dataOf = () => {
+		if (!services.data) throw new ModDataError("needs-desktop");
+		return services.data;
+	};
+	const dataEvent = (
+		target: Target,
+		plugin: string,
+		key: string,
+		outcome: { data: ModDataValue } | { code: ModDataCode },
+	) =>
+		target.postMessage(
+			{
+				ytimesyMod: 1,
+				type: "event",
+				name: "data",
+				data: { plugin, key, ...outcome },
+			},
+			"*",
+		);
+
+	async function perform(
+		target: Target,
+		frame: Frame,
+		call: ModCall,
+	): Promise<unknown> {
 		const { folder, manifest } = frame;
 		switch (call.method) {
+			case "data.get": {
+				const data = dataOf();
+				const code = data.available(call.plugin);
+				if (code) throw new ModDataError(code);
+				return data.get(call.plugin, call.key);
+			}
+			case "data.call": {
+				const data = dataOf();
+				const code = data.available(call.plugin);
+				if (code) throw new ModDataError(code);
+				try {
+					return await data.call(call.plugin, call.name, call.args);
+				} catch (error) {
+					if (error instanceof ModDataError) throw error;
+					throw new ModDataError(
+						"plugin-error",
+						error instanceof Error ? error.message : undefined,
+					);
+				}
+			}
+			case "data.subscribe": {
+				const data = dataOf();
+				const subs = dataSubs.get(target) ?? new Map<string, DataSub>();
+				dataSubs.set(target, subs);
+				const id = subKey(call.plugin, call.key);
+				if (!subs.has(id) && subs.size >= MOD_DATA_LIMITS.maxSubscriptions)
+					throw new ModDataError(
+						"bad-request",
+						`At most ${MOD_DATA_LIMITS.maxSubscriptions} subscriptions.`,
+					);
+				const code = data.available(call.plugin);
+				subs.set(id, { plugin: call.plugin, key: call.key, code });
+				if (code) throw new ModDataError(code);
+				return data.get(call.plugin, call.key);
+			}
+			case "data.unsubscribe":
+				dataSubs.get(target)?.delete(subKey(call.plugin, call.key));
+				return true;
 			case "chat.read":
 				return services.readChat();
 			case "composer.insert":
@@ -236,7 +324,10 @@ export function createModRuntime(
 			};
 			frames.set(target, record);
 			return () => {
-				if (frames.get(target) === record) frames.delete(target);
+				if (frames.get(target) === record) {
+					frames.delete(target);
+					dataSubs.delete(target);
+				}
 			};
 		},
 		/** The mod's files changed (a reload): it may be judged again. */
@@ -263,22 +354,65 @@ export function createModRuntime(
 			if (message.kind === "crash") return crashed(frame, message.message);
 			if (message.kind === "resize") return frame.onResize?.(message.height);
 			const target = source as Target;
+			// A mod in the hidden probe window (probe-mode.ts) asks for nothing: no storage, network, send or surface.
+			if (probeMode())
+				return reply(target, message.id, {
+					error: "A preview does not run this.",
+				});
 			const checked = checkModCall(
 				frame.manifest,
 				message.method,
 				message.params,
 			);
 			if (!checked.ok)
-				return reply(target, message.id, { error: checked.reason });
+				return reply(target, message.id, {
+					error: checked.reason,
+					...(checked.code ? { code: checked.code } : {}),
+				});
 			try {
 				reply(target, message.id, {
-					result: await perform(frame, checked.call),
+					result: await perform(target, frame, checked.call),
 				});
 			} catch (error) {
 				reply(target, message.id, {
 					error: error instanceof Error ? error.message : "Refused.",
+					...(error instanceof ModDataError ? { code: error.code } : {}),
 				});
 			}
+		},
+		/** A plugin published (data) or its data went away (null): every panel subscribed to it hears. */
+		dataPublished(plugin: string, key: string, data: ModDataValue | null) {
+			for (const [target, subs] of dataSubs) {
+				const sub = subs.get(subKey(plugin, key));
+				if (!sub || sub.code) continue;
+				dataEvent(target, plugin, key, data ? { data } : { code: "no-data" });
+			}
+		},
+		/**
+		 * The plugins' states changed (allowed, off, crashed, safe mode): panels
+		 * subscribed to a plugin hear the typed reason, or, when it is readable
+		 * again, the value it has.
+		 */
+		async dataAvailabilityChanged() {
+			const data = services.data;
+			if (!data) return;
+			for (const [target, subs] of dataSubs)
+				for (const sub of subs.values()) {
+					const code = data.available(sub.plugin);
+					if (code === sub.code) continue;
+					sub.code = code;
+					if (code) {
+						dataEvent(target, sub.plugin, sub.key, { code });
+						continue;
+					}
+					const current = await data.get(sub.plugin, sub.key).catch(() => null);
+					dataEvent(
+						target,
+						sub.plugin,
+						sub.key,
+						current ? { data: current } : { code: "no-data" },
+					);
+				}
 		},
 		/** A frame that never said it loaded: counts as a crash while loading. */
 		checkLoadTimeouts() {

@@ -10,7 +10,12 @@ import {
 	parseLocalRevision,
 } from "#/domain/local-route";
 import type { PublicModelConnection } from "#/domain/model-connection";
-import { LOOK_SCREENS, LOOK_TOOL } from "#/domain/mods-self-check";
+import {
+	INSPECT_TOOL,
+	type InspectInput,
+	LOOK_SCREENS,
+	LOOK_TOOL,
+} from "#/domain/mods-self-check";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
@@ -153,7 +158,10 @@ export type DeviceCustomize = {
 	readonly owns: (folder: string) => boolean;
 	readonly start: (turnId: string) => Promise<void>;
 	readonly afterTool: (turnId: string, tool: string) => Promise<string | null>;
+	/** The turn ends: the person's before/after pictures, and the last good version back if the page is broken. Always null: it never keeps a turn open. */
 	readonly beforeFinish: (turnId: string) => Promise<string | null>;
+	/** What the app's page has at a point, for a selector, or as the app map (text). */
+	readonly inspect: (request: InspectInput) => Promise<string>;
 	readonly look: (screens: readonly string[]) => Promise<{
 		readonly text: string;
 		readonly images: readonly {
@@ -164,14 +172,29 @@ export type DeviceCustomize = {
 };
 
 /** A write or delete through app_customize: the turn is changing the app. */
-function appCustomizeWrites(input: unknown) {
+export function appCustomizeWrites(input: unknown) {
 	if (!input || typeof input !== "object") return false;
 	const action = (input as { action?: unknown }).action;
 	return action === "write" || action === "delete";
 }
 
+/** The `inspect` tool: what the page has, as text. */
+export function inspectTool(customize: DeviceCustomize) {
+	return tool({
+		description: INSPECT_TOOL.description,
+		inputSchema: jsonSchema<InspectInput>(
+			INSPECT_TOOL.inputSchema as unknown as Parameters<typeof jsonSchema>[0],
+		),
+		execute: async (args: InspectInput) => customize.inspect(args),
+		toModelOutput: ({ output }) => ({
+			type: "content",
+			value: [{ type: "text", text: output }],
+		}),
+	});
+}
+
 /** The `look` tool: pictures for the model, as images it sees. */
-function lookTool(customize: DeviceCustomize) {
+export function lookTool(customize: DeviceCustomize) {
 	return tool({
 		description: LOOK_TOOL.description,
 		inputSchema: jsonSchema<{ screens?: string[] }>(
@@ -372,6 +395,7 @@ export async function deviceTurnPorts(
 							if (await editsModsFolder())
 								await customize.start(turnId).catch(() => undefined);
 							tools[LOOK_TOOL.name] = lookTool(customize);
+							tools[INSPECT_TOOL.name] = inspectTool(customize);
 						}
 						return { ...base, tools };
 					},

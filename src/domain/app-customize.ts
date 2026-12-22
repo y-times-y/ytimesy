@@ -18,10 +18,13 @@ export const APP_CUSTOMIZE_ACTIONS = [
 	"read",
 	"write",
 	"delete",
+	"approve_plugin",
 ] as const;
+/** What approve_plugin answers (a card's result), as the agent reads it. */
+export type PluginApprovalStatus = "approved" | "declined" | "failed";
 export type AppCustomizeAction = (typeof APP_CUSTOMIZE_ACTIONS)[number];
 
-export const APP_CUSTOMIZE_DESCRIPTION = `Change ytimesy itself (the app this chat runs in), live: user styles (styles/<name>.css) and sandboxed mods (<id>/mod.json and the files it names) in the app's customizations folder. Use it only when the user asks to change ytimesy, never for their project. Start with action "guide" (how styles and mods work, and the files there now), then write. Paths are relative to that folder. Actions: guide, list, read (path), write (path, content: the whole file), delete (path: a file, or a mod's folder). The change shows in the app at once; each turn is one version the user can undo, and a mod that breaks goes back to its last working version.`;
+export const APP_CUSTOMIZE_DESCRIPTION = `Change ytimesy itself (the app this chat runs in), live: user styles (styles/<name>.css) and sandboxed mods (<id>/mod.json and the files it names) in the app's customizations folder. Use it only when the user asks to change ytimesy, never for their project. Start with action "guide" (how styles and mods work, and the files there now), then write. Paths are relative to that folder. Actions: guide, list, read (path), write (path, content: the whole file), delete (path: a file, or a mod's folder), approve_plugin (path: a full-access plugin's folder you wrote: shows the person an approval card and waits; returns approved or declined). The change shows in the app at once; each turn is one version the user can undo, and a mod that breaks goes back to its last working version.`;
 
 /** The tool's input, as JSON Schema (the desktop app offers it to its chats). */
 export const APP_CUSTOMIZE_INPUT_SCHEMA = {
@@ -45,8 +48,15 @@ export const APP_CUSTOMIZE_INPUT_SCHEMA = {
 /** The chat agent's rule: ytimesy itself goes to app_customize, the user's project to code. */
 export function appCustomizeInstructions(
 	toolName: string = APP_CUSTOMIZE_TOOL,
+	/** The look tool's name where this route has one; null where it has none (no pictures are promised then). */
+	lookName: string | null = "look",
+	/** The inspect tool's name, where this route has one. */
+	inspectName: string | null = lookName ? "inspect" : null,
 ): string {
-	return `Changing ytimesy itself: ytimesy's own interface (its look, background, sidebar, panels, buttons, layout) is changed with ${toolName}, live, never by editing this repository. When the user asks to change ytimesy itself ("ytimesy's sidebar", "this app", "add a panel to ytimesy", "make the background Mario-style"), call ${toolName} with action "guide" first, follow that guide, then say in one line what changed (they can undo it). After a write or delete, call look to see the app. That is how you check ytimesy, never computer use. The app also checks the change before you finish. A request about the user's own project UI ("my app's sidebar") is normal coding work in this repository. If it is unclear which they mean, ask one short question: "Your project, or ytimesy itself?" In ytimesy's own source code, changes are normal coding work.`;
+	const check = lookName
+		? `${lookName} shows the app as pictures${inspectName ? ` and ${inspectName} says what is on its page` : ""}; they are how you see ytimesy, never computer use. The app tells you what a change broke.`
+		: "After a write or delete, the app tells you what the change broke.";
+	return `Changing ytimesy itself: ytimesy's own interface (its look, background, sidebar, panels, buttons, layout) is changed with ${toolName}, live, never by editing this repository. When the user asks to change ytimesy itself ("ytimesy's sidebar", "this app", "add a panel to ytimesy", "make the background Mario-style"), call ${toolName} with action "guide" first, follow that guide, then say in one line what changed (they can undo it). ${check} A request about the user's own project UI ("my app's sidebar") is normal coding work in this repository. If it is unclear which they mean, ask one short question: "Your project, or ytimesy itself?" In ytimesy's own source code, changes are normal coding work.`;
 }
 
 const STYLE_NAME = /^[\w.-]{1,80}\.css$/;
@@ -112,14 +122,7 @@ export function appCustomizeProblems(
 			`mod.json is not valid JSON: ${error instanceof Error ? error.message : "it does not parse"}.`,
 		];
 	}
-	if (
-		raw &&
-		typeof raw === "object" &&
-		(raw as { kind?: unknown }).kind === "plugin"
-	)
-		return [
-			"Full-access plugins are added in Settings, Mods, not from a chat. Make a sandboxed mod instead.",
-		];
+	// A plugin's manifest is checked like a mod's; it only runs once the person allows it.
 	const parsed = parseModManifest(raw);
 	return parsed.ok ? [] : [...parsed.problems];
 }

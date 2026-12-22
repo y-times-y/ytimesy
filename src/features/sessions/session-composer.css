@@ -150,7 +150,8 @@
 html:not([data-suggestions="off"])
 	.session-composer
 	textarea[data-suggested]::placeholder {
-	color: transparent;
+	/* A mod's own placeholder colour must not bring it back under the suggestion. */
+	opacity: 0 !important;
 }
 /* A draft (restored before the page is interactive, too) replaces it. */
 html[data-suggestions="off"] .composer-suggestion,
@@ -2187,7 +2188,6 @@ details[open] > summary .session-activity-chevron {
 	min-height: 44px;
 	border-radius: 16px;
 	padding: 10px;
-	background: #1a1a1a;
 	box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .session-launcher[data-layout="chat"]

@@ -90,6 +90,40 @@ export function AllowPluginsRow() {
 	);
 }
 
+/** "Approve plugins automatically": agent-written plugins run without a card (off by default). */
+export function AutoApprovePluginsRow() {
+	const current = useCustomizations();
+	const mods = desktopBridge()?.mods;
+	if (current.source !== "desktop" || !mods?.setAutoApprovePlugins) return null;
+	return (
+		<div className="settings-row">
+			<div className="settings-row-text">
+				<label htmlFor="auto-approve-plugins" className="settings-row-title">
+					Approve plugins automatically
+				</label>
+				<span
+					className="settings-row-meta"
+					title="Agent-written plugins run with full access to this computer, without asking."
+				>
+					Agent-written plugins run without asking.
+				</span>
+			</div>
+			<div className="settings-row-actions">
+				<SettingsSwitch
+					id="auto-approve-plugins"
+					data-mods="auto-approve-plugins"
+					checked={current.snapshot.autoApprovePlugins === true}
+					onCheckedChange={(on) =>
+						void mods
+							.setAutoApprovePlugins?.(on)
+							.catch(() => toast.error("Could not change plugins."))
+					}
+				/>
+			</div>
+		</div>
+	);
+}
+
 /** The plugins as rows of the customizations list: Allow or Revoke, and the prompt before full access. */
 export function PluginRows() {
 	const current = useCustomizations();

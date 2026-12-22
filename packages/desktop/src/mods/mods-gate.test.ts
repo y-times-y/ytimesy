@@ -56,7 +56,8 @@ describe("the desktop's mods service starts only when the page asks (customizati
 				([key]) =>
 					(key.startsWith("mods") || key.startsWith("plugins")) &&
 					key !== "modsChanged" &&
-					key !== "modsReview",
+					key !== "modsReview" &&
+					key !== "modsData",
 			)
 			.map(([, channel]) => channel)
 			.sort();

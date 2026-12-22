@@ -105,3 +105,52 @@ describe("the composer's model across a thread switch", () => {
 		expect(modelButton("chat-b", SONNET)).not.toContain("Opus");
 	});
 });
+
+/** The place controls an open page draws above its message box. */
+function placeRows(items: SessionItem[], place: "cloud" | "device") {
+	const client = new QueryClient();
+	client.setQueryData(DEVICES_KEY, { enabled: true, devices: [computer] });
+	client.setQueryData(
+		chatPlacementKey("chat-place"),
+		place === "cloud"
+			? { place }
+			: { place, deviceId: "dev-1", folder: "/Users/me/ytimesy" },
+	);
+	const html = renderToStaticMarkup(
+		<QueryClientProvider client={client}>
+			<SessionLauncher
+				session={{ ...session("chat-place", OPUS), items }}
+				busy={false}
+				harnessId="api"
+				onHarnessIdChange={() => {}}
+				onSend={() => undefined}
+				onConnect={() => {}}
+				onStop={() => {}}
+				onOpenInspector={() => {}}
+				projects={[]}
+				selectedProject={undefined}
+				onSelectProject={() => {}}
+			/>
+		</QueryClientProvider>,
+	);
+	return {
+		picker: html.includes('data-kind="where-it-runs"'),
+		toggle: html.includes('data-kind="chat-place"'),
+	};
+}
+
+describe("where a chat runs is asked in one place", () => {
+	it.each(["cloud", "device"] as const)(
+		"a chat with no message shows only the new-chat picker, even once its place (%s) is known",
+		(place) => {
+			expect(placeRows([], place)).toEqual({ picker: true, toggle: false });
+		},
+	);
+
+	it.each(["cloud", "device"] as const)(
+		"a chat with messages (%s) shows only the toggle",
+		(place) => {
+			expect(placeRows(sent, place)).toEqual({ picker: false, toggle: true });
+		},
+	);
+});

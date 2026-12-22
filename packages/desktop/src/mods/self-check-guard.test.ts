@@ -2,12 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { ModsSnapshot } from "../../../../src/domain/mods-bridge.ts";
 import type {
 	CustomizeReview,
+	InspectInput,
+	InspectReport,
 	SelfCheckResult,
 } from "../../../../src/domain/mods-self-check.ts";
 import {
-	type ChangeSize,
 	createCustomizeGuard,
-	isBigChange,
 	type SelfCheckPage,
 } from "./self-check-guard.ts";
 
@@ -16,7 +16,18 @@ const PASS: SelfCheckResult = {
 	problems: [],
 	looked: { controls: 5, texts: 40 },
 };
-const FAIL: SelfCheckResult = {
+const SOFT: SelfCheckResult = {
+	ok: false,
+	problems: [
+		{
+			kind: "contrast",
+			key: "contrast:sidebar a",
+			detail: 'sidebar a "Chats" reads at 1.2:1 (needs 4.5:1).',
+		},
+	],
+	looked: { controls: 5, texts: 40 },
+};
+const HARD: SelfCheckResult = {
 	ok: false,
 	problems: [
 		{
@@ -32,28 +43,68 @@ const GOOD: ModsSnapshot = {
 	safeMode: { on: false, reason: null },
 	styles: [],
 };
+const REPORT: InspectReport = {
+	kind: "point",
+	query: "(40, 300) in a 1200x800 window",
+	scene: true,
+	elements: [
+		{
+			tag: "nav",
+			id: "",
+			classes: ["sidebar-nav"],
+			data: {},
+			role: "",
+			box: { x: 0, y: 200, w: 240, h: 300 },
+			backgroundColor: "rgba(0, 0, 0, 0)",
+			backgroundImage: "none",
+			color: "rgb(171, 171, 171)",
+			opacity: "1",
+			zIndex: "auto",
+			position: "static",
+			token: "",
+			opaque: false,
+			paint: "nothing (see-through)",
+		},
+		{
+			tag: "aside",
+			id: "",
+			classes: [],
+			data: { slot: "sidebar" },
+			role: "",
+			box: { x: 0, y: 0, w: 240, h: 800 },
+			backgroundColor: "rgba(26, 16, 51, 1)",
+			backgroundImage: "none",
+			color: "rgb(237, 237, 237)",
+			opacity: "1",
+			zIndex: "auto",
+			position: "relative",
+			token: "--app-sidebar-bg",
+			opaque: true,
+			paint: "rgba(26, 16, 51, 1)",
+		},
+	],
+};
 
-const SMALL: ChangeSize = { files: 1, lines: 3, newMod: false, themeVars: 0 };
-const THEME: ChangeSize = { files: 1, lines: 40, newMod: false, themeVars: 12 };
-
-function setup(
-	results: SelfCheckResult[],
-	options: { size?: ChangeSize; critique?: boolean } = {},
-) {
+function setup(results: SelfCheckResult[], now: ModsSnapshot = GOOD) {
 	const calls: string[] = [];
 	const reviews: CustomizeReview[] = [];
+	const inspected: { input: InspectInput; screen?: string }[] = [];
 	let dirty = true;
-	let status = "M styles/a.css";
+	const status = "M styles/a.css";
 	let pictures = 0;
 	const page: SelfCheckPage = {
 		begin: async () => {
 			calls.push("begin");
 		},
-		check: async (before) => {
-			calls.push(`check:${before.folder}`);
+		check: async (before, options) => {
+			calls.push(`check:${before.folder}${options?.narrow ? ":narrow" : ""}`);
 			return results.shift() ?? PASS;
 		},
 		capture: async () => `picture-${++pictures}`,
+		inspect: async (input, screen) => {
+			inspected.push({ input, ...(screen ? { screen } : {}) });
+			return REPORT;
+		},
 		show: async (screen) => {
 			calls.push(`show:${screen}`);
 			return async () => {
@@ -63,36 +114,32 @@ function setup(
 		preview: async (before) => {
 			calls.push(before ? "preview:before" : "preview:now");
 		},
+		release: () => {
+			calls.push("release");
+		},
 	};
 	const guard = createCustomizeGuard({
 		page: () => page,
 		dirty: async () => dirty,
 		status: async () => status,
 		lastGood: async () => GOOD,
+		current: () => now,
 		revert: async () => {
 			calls.push("revert");
 			dirty = false;
 		},
 		review: (review) => reviews.push(review),
-		size: async () => options.size ?? THEME,
-		critique: () => options.critique ?? true,
 	});
 	return {
 		guard,
 		calls,
 		reviews,
+		inspected,
 		setDirty: (next: boolean) => {
 			dirty = next;
 		},
-		setStatus: (next: string) => {
-			status = next;
-		},
 	};
 }
-
-/** The agent looks at its change (the `look` tool), as the guard now requires before a finish. */
-const looked = (guard: ReturnType<typeof setup>["guard"]) =>
-	guard.look(["chat"]);
 
 describe("the Customize guard", () => {
 	it("checks the page after a write; a pass says nothing, so the agent goes on undisturbed", async () => {
@@ -100,6 +147,35 @@ describe("the Customize guard", () => {
 		await guard.start("t1");
 		expect(await guard.afterTool("t1", "write")).toBeNull();
 		expect(calls).toEqual(["begin", "check:/mods"]);
+	});
+
+	it("lets the hidden window go when the turn ends, whether or not anything changed", async () => {
+		const changed = setup([PASS]);
+		await changed.guard.start("t1");
+		await changed.guard.afterTool("t1", "write");
+		await changed.guard.beforeFinish("t1");
+		expect(changed.calls.at(-1)).toBe("release");
+		const unchanged = setup([]);
+		unchanged.setDirty(false);
+		await unchanged.guard.start("t1");
+		await unchanged.guard.beforeFinish("t1");
+		expect(unchanged.calls.at(-1)).toBe("release");
+	});
+
+	it("checks the narrow width once, as the turn ends, never after each file written or at a look", async () => {
+		const { guard, calls } = setup([]);
+		await guard.start("t1");
+		await guard.afterTool("t1", "write");
+		await guard.look(["chat"]);
+		await guard.beforeFinish("t1");
+		await guard.look(["chat"]);
+		await guard.beforeFinish("t1");
+		expect(calls.filter((call) => call.startsWith("check"))).toEqual([
+			"check:/mods",
+			"check:/mods",
+			"check:/mods:narrow",
+			"check:/mods",
+		]);
 	});
 
 	it("does not check after a read, nor again when nothing changed since", async () => {
@@ -111,239 +187,353 @@ describe("the Customize guard", () => {
 		expect(calls.filter((call) => call.startsWith("check"))).toHaveLength(1);
 	});
 
-	it("checks a change made with app_customize, from any chat", async () => {
-		const { guard, calls } = setup([FAIL]);
+	it("reports findings as information, not as a demand", async () => {
+		const { guard } = setup([SOFT]);
 		const note = await guard.afterTool("t1", "app_customize");
-		expect(note).toContain("Self-check failed");
-		expect(calls.filter((call) => call.startsWith("check"))).toHaveLength(1);
+		expect(note).toContain("reads at 1.2:1");
+		expect(note).toContain("finish whenever you are happy with it");
+		expect(note).not.toMatch(/cannot finish|must|refuse/i);
 	});
 
-	it("gives the failures back after a change, as a result the agent must address", async () => {
-		const { guard } = setup([FAIL]);
-		const note = await guard.afterTool("t1", "write");
-		expect(note).toContain("Self-check failed");
-		expect(note).toContain("- [control] the Send/Stop button is hidden.");
+	it("never refuses to finish: no look, no critique, findings left unfixed", async () => {
+		for (const result of [PASS, SOFT]) {
+			const { guard, reviews } = setup([result]);
+			await guard.start("t1");
+			await guard.afterTool("t1", "write");
+			// No look at all, and a first finish.
+			expect(await guard.beforeFinish("t1")).toBeNull();
+			expect(reviews).toHaveLength(1);
+			expect(reviews[0]?.outcome).toBe("kept");
+		}
 	});
 
-	it("a passing finish after a look and a critique round shows the person before and after", async () => {
-		const { guard, reviews } = setup([]);
+	it("never returns a note from beforeFinish, whatever the page looks like", async () => {
+		for (const result of [PASS, SOFT, HARD]) {
+			const { guard } = setup([result, result, result, result]);
+			await guard.start("t0");
+			for (let i = 0; i < 4; i++)
+				expect(await guard.beforeFinish(`t${i}`)).toBeNull();
+		}
+	});
+
+	it("puts the last good version back only when the page is broken, and tells the person why", async () => {
+		const { guard, calls, reviews } = setup([HARD, HARD]);
 		await guard.start("t1");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toContain("three");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(reviews).toEqual([
-			expect.objectContaining({
-				turnId: "t1",
-				outcome: "kept",
-				before: "picture-1",
-				problems: [],
-				attempts: 0,
-			}),
-		]);
-	});
-
-	it("a failing finish sends the agent back; fixed on the second try, it ends kept", async () => {
-		const { guard, reviews } = setup([FAIL, PASS]);
-		await guard.start("t1");
-		const first = await guard.beforeFinish("t1");
-		expect(first).toContain("attempt 1 of 3");
-		expect(reviews).toEqual([]);
-		await looked(guard);
-		await guard.beforeFinish("t1"); // the critique request
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(reviews.map((review) => [review.outcome, review.attempts])).toEqual([
-			["kept", 1],
-		]);
-	});
-
-	it("after three failed finishes the change goes back by itself and the person is told why", async () => {
-		const { guard, calls, reviews } = setup([FAIL, FAIL, FAIL]);
-		await guard.start("t1");
-		expect(await guard.beforeFinish("t1")).toContain("attempt 1 of 3");
-		expect(await guard.beforeFinish("t1")).toContain("attempt 2 of 3");
+		await guard.afterTool("t1", "write");
 		expect(await guard.beforeFinish("t1")).toBeNull();
 		expect(calls).toContain("revert");
-		expect(reviews).toEqual([
-			expect.objectContaining({
-				outcome: "reverted",
-				problems: ["the Send/Stop button is hidden."],
-			}),
-		]);
-		// Settled: a later finish of the same turn does nothing more.
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(reviews).toHaveLength(1);
-	});
-
-	it("refuses a finish with a change nobody looked at, and says to call look and compare with the request", async () => {
-		const { guard, reviews } = setup([]);
-		await guard.start("t1");
-		const note = await guard.beforeFinish("t1");
-		expect(note).toContain("look");
-		expect(note).toContain("request");
-		expect(reviews).toEqual([]);
-	});
-
-	it("an edit after the last look needs another look", async () => {
-		const { guard, setStatus } = setup([]);
-		await guard.start("t1");
-		await looked(guard);
-		setStatus("M styles/b.css");
-		await guard.afterTool("t1", "edit");
-		expect(await guard.beforeFinish("t1")).toContain("look");
-	});
-
-	it("a read-only tool call after the look does not ask for another look", async () => {
-		const { guard } = setup([]);
-		await guard.start("t1");
-		await looked(guard);
-		await guard.afterTool("t1", "bash");
-		await guard.afterTool("t1", "read");
-		expect(await guard.beforeFinish("t1")).toContain("three");
-	});
-
-	it("the first finish after a look asks for a critique: three concrete flaws, fix them, look again", async () => {
-		const { guard } = setup([]);
-		await guard.start("t1");
-		await looked(guard);
-		const note = await guard.beforeFinish("t1");
-		expect(note).toContain("three");
-		for (const word of ["spacing", "hierarchy", "contrast", "alignment"])
-			expect(note).toContain(word);
-		expect(note).toContain("look");
-	});
-
-	it("a small tweak finishes after its look, with no critique", async () => {
-		const { guard, reviews } = setup([], { size: SMALL });
-		await guard.start("t1");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(reviews).toHaveLength(1);
-		expect(guard.stats().critiqueRounds).toBe(0);
-	});
-
-	it("with the setting off, even a theme finishes after its look; the look stays required", async () => {
-		const { guard, reviews } = setup([], { critique: false });
-		await guard.start("t1");
-		expect(await guard.beforeFinish("t1")).toContain("look");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(reviews).toHaveLength(1);
-		expect(guard.stats().critiqueRounds).toBe(0);
-	});
-
-	it("sizes a change from the folder: a theme, a new mod, 3 files or more than 60 lines are big; a tweak is not", () => {
-		expect(isBigChange(SMALL)).toBe(false);
-		expect(isBigChange({ ...SMALL, lines: 60 })).toBe(false);
-		expect(isBigChange({ ...SMALL, lines: 61 })).toBe(true);
-		expect(isBigChange({ ...SMALL, files: 3 })).toBe(true);
-		expect(isBigChange({ ...SMALL, newMod: true })).toBe(true);
-		expect(isBigChange({ ...SMALL, themeVars: 8 })).toBe(true);
-		expect(isBigChange({ ...SMALL, themeVars: 7 })).toBe(false);
-	});
-
-	it("a second critique round only follows fixes from the first", async () => {
-		const { guard, setStatus } = setup([]);
-		await guard.start("t1");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toContain("three");
-		setStatus("M styles/fix.css");
-		await guard.afterTool("t1", "edit");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toContain("three");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toBeNull();
-	});
-
-	it("a model with nothing to fix finishes after its second look", async () => {
-		const { guard, reviews } = setup([]);
-		await guard.start("t1");
-		await looked(guard);
-		await guard.beforeFinish("t1");
-		// It must look again, even with no edit.
-		expect(await guard.beforeFinish("t1")).toContain("look");
-		await looked(guard);
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(reviews).toHaveLength(1);
-	});
-
-	it("at most two critique rounds, then the turn finishes", async () => {
-		const { guard, setStatus, reviews } = setup([]);
-		await guard.start("t1");
-		let notes = 0;
-		for (let round = 0; round < 6; round++) {
-			setStatus(`M styles/round-${round}.css`);
-			await guard.afterTool("t1", "edit");
-			await looked(guard);
-			const note = await guard.beforeFinish("t1");
-			if (note === null) break;
-			notes++;
-		}
-		expect(notes).toBe(2);
-		expect(reviews).toHaveLength(1);
-		expect(reviews[0]?.outcome).toBe("kept");
-	});
-
-	it("a model that never looks is let go after three refusals, so a turn stays bounded", async () => {
-		const { guard, reviews } = setup([]);
-		await guard.start("t1");
-		for (let n = 0; n < 3; n++)
-			expect(await guard.beforeFinish("t1")).toContain("look");
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(reviews).toHaveLength(1);
-	});
-
-	it("counts per turn whether look ran and how many times, without any content", async () => {
-		const { guard } = setup([]);
-		await guard.start("t1");
-		await looked(guard);
-		await guard.beforeFinish("t1");
-		await looked(guard);
-		await guard.beforeFinish("t1");
-		await guard.start("t2");
-		for (let n = 0; n < 4; n++) await guard.beforeFinish("t2");
-		expect(guard.stats()).toEqual({
-			changedTurns: 2,
-			turnsWithLook: 1,
-			looks: 2,
-			refusals: 3,
-			critiqueRounds: 1,
+		expect(reviews[0]).toMatchObject({
+			outcome: "reverted",
+			problems: ["the Send/Stop button is hidden."],
 		});
 	});
 
-	it("a turn that changed nothing finishes with no check and no pictures", async () => {
-		const { guard, calls, reviews, setDirty } = setup([FAIL]);
-		setDirty(false);
-		expect(await guard.beforeFinish("t1")).toBeNull();
-		expect(calls).toEqual([]);
-		expect(reviews).toEqual([]);
+	it("keeps a change whose findings are only about taste or contrast", async () => {
+		const { guard, calls, reviews } = setup([SOFT]);
+		await guard.beforeFinish("t1");
+		expect(calls).not.toContain("revert");
+		expect(reviews[0]?.outcome).toBe("kept");
 	});
 
-	it("look shows each screen with and without the change, then puts the screen back", async () => {
-		const { guard, calls } = setup([PASS]);
-		const result = await guard.look(["sidebar"]);
+	it("ends a turn that changed nothing without a review", async () => {
+		const { guard, reviews, setDirty } = setup([PASS]);
+		setDirty(false);
+		expect(await guard.beforeFinish("t1")).toBeNull();
+		expect(reviews).toHaveLength(0);
+	});
+
+	it("concludes a turn once, however often it is asked", async () => {
+		const { guard, reviews } = setup([PASS, PASS]);
+		await guard.beforeFinish("t1");
+		await guard.beforeFinish("t1");
+		expect(reviews).toHaveLength(1);
+	});
+
+	it("look shows the change and the version without it, and the findings as text", async () => {
+		const { guard, calls } = setup([SOFT]);
+		await guard.start("t1");
+		const result = await guard.look(["chat"]);
 		expect(result.images.map((image) => image.label)).toEqual([
-			"sidebar, with your change",
-			"sidebar, without your change",
+			"chat, with your change",
+			"chat, without your change",
 		]);
-		expect(calls).toEqual([
+		expect(result.text).toContain("reads at 1.2:1");
+		expect(calls).toContain("preview:before");
+	});
+
+	it("a look and the check after a write take turns: the check never repaints the page under a picture", async () => {
+		const log: string[] = [];
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		let css = "after";
+		const guard = createCustomizeGuard({
+			page: () => ({
+				begin: async () => {},
+				check: async () => {
+					await tick();
+					css = "after";
+					await tick();
+					return PASS;
+				},
+				capture: async () => {
+					await tick();
+					log.push(css);
+					return css;
+				},
+				inspect: async () => REPORT,
+				show: async () => async () => {},
+				preview: async (before) => {
+					css = before ? "before" : "after";
+					await tick();
+				},
+			}),
+			dirty: async () => true,
+			status: async () => "M styles/a.css",
+			lastGood: async () => GOOD,
+			current: () => GOOD,
+			revert: async () => {},
+			review: () => {},
+		});
+		for (const wait of [0, 5, 10, 15]) {
+			const looked = guard.look(["chat"]);
+			await new Promise((done) => setTimeout(done, wait));
+			const [result] = await Promise.all([
+				looked,
+				guard.afterTool(`t${wait}`, "write"),
+			]);
+			expect(result.images.map((image) => image.base64)).toEqual([
+				"after",
+				"before",
+			]);
+		}
+	});
+
+	it("an inspect that opens a screen waits for a look to finish, so it never closes the sidebar under a picture", async () => {
+		const log: string[] = [];
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		const guard = createCustomizeGuard({
+			page: () => ({
+				begin: async () => {},
+				check: async () => PASS,
+				capture: async () => {
+					await tick();
+					log.push("picture");
+					return "picture";
+				},
+				inspect: async () => {
+					log.push("inspect");
+					return REPORT;
+				},
+				show: async () => {
+					await tick();
+					return async () => {
+						log.push("restore");
+					};
+				},
+				preview: async () => {},
+			}),
+			dirty: async () => true,
+			status: async () => "",
+			lastGood: async () => GOOD,
+			current: () => GOOD,
+			revert: async () => {},
+			review: () => {},
+		});
+		const looked = guard.look(["sidebar"]);
+		await tick();
+		await Promise.all([looked, guard.inspect({ screen: "sidebar" })]);
+		expect(log).toEqual(["picture", "picture", "restore", "inspect"]);
+	});
+
+	it("the person's before and after are of the screen the change is on", async () => {
+		const { guard, calls, reviews } = setup([PASS, PASS], {
+			...GOOD,
+			styles: [
+				{ path: "styles/a.css", css: '[data-slot="sidebar"] { color: red; }' },
+			],
+		});
+		await guard.start("t1");
+		calls.length = 0;
+		await guard.afterTool("t1", "write");
+		await guard.beforeFinish("t1");
+		expect(
+			calls.filter((call) => /^(show|restore|preview)/.test(call)),
+		).toEqual([
 			"show:sidebar",
 			"preview:before",
 			"preview:now",
 			"restore:sidebar",
-			"check:/mods",
 		]);
-		expect(result.text).toContain("Self-check passed");
+		// picture-1 was the turn's start (the chat, its sidebar closed).
+		expect(reviews[0]).toMatchObject({
+			after: "picture-2",
+			before: "picture-3",
+		});
+	});
+
+	describe("the person's card, by what changed", () => {
+		const mod = (folder: string, manifest: object, code = "") => ({
+			folder,
+			files: { "mod.json": JSON.stringify(manifest), "index.js": code },
+		});
+		const plugin = (code = "") =>
+			mod("weather", { id: "weather", name: "Weather", kind: "plugin" }, code);
+		const reviewOf = async (now: ModsSnapshot) => {
+			const { guard, reviews } = setup([PASS], now);
+			await guard.start("t1");
+			await guard.beforeFinish("t1");
+			return reviews[0];
+		};
+
+		it("a plugin has nothing to picture: the card names it instead", async () => {
+			expect(await reviewOf({ ...GOOD, mods: [plugin()] })).toMatchObject({
+				outcome: "kept",
+				before: null,
+				after: null,
+				plugins: [{ name: "Weather", change: "added" }],
+			});
+		});
+
+		it("a plugin with a visible change: both the pictures and its name", async () => {
+			const review = await reviewOf({
+				...GOOD,
+				mods: [plugin()],
+				styles: [
+					{ path: "styles/a.css", css: ".sidebar-chat { color: red; }" },
+				],
+			});
+			expect(review?.before).toBeTruthy();
+			expect(review?.after).toBeTruthy();
+			expect(review?.plugins).toEqual([{ name: "Weather", change: "added" }]);
+		});
+
+		it("a new panel tab cannot be taken out of the page: only the after picture, with the panel open", async () => {
+			const review = await reviewOf({
+				...GOOD,
+				mods: [
+					mod("notes", {
+						id: "notes",
+						name: "Notes",
+						kind: "mod",
+						slots: [{ type: "panel.tab" }],
+					}),
+				],
+			});
+			expect(review).toMatchObject({ before: null, plugins: [] });
+			expect(review?.after).toBeTruthy();
+		});
+	});
+
+	describe("look with no screens named", () => {
+		const styled = (css: string): ModsSnapshot => ({
+			...GOOD,
+			styles: [{ path: "styles/a.css", css }],
+		});
+		const shown = async (now: ModsSnapshot) => {
+			const { guard, calls } = setup([], now);
+			const { text } = await guard.look([]);
+			return {
+				text,
+				screens: calls
+					.filter((call) => call.startsWith("show:"))
+					.map((call) => call.slice(5)),
+			};
+		};
+
+		it("shows the regions the change is on: a sidebar change opens the sidebar", async () => {
+			for (const css of [
+				'[data-slot="sidebar"] { background-image: none; }',
+				".sidebar-chat { color: red; }",
+				":root { --list-hover-bg: red; }",
+				":root { --app-canvas: #000; }",
+			])
+				expect((await shown(styled(css))).screens, css).toEqual(["sidebar"]);
+			const several = await shown(
+				styled(
+					'[data-slot="sidebar"], [data-slot="right-panel"], [data-slot="settings"] { color: red; }',
+				),
+			);
+			expect(several.screens).toEqual(["sidebar", "right-panel", "settings"]);
+		});
+
+		it("shows the chat for any other change, and when nothing is pending", async () => {
+			const composer = styled('[data-slot="composer"] { color: red; }');
+			expect((await shown(composer)).screens).toEqual(["chat"]);
+			expect((await shown(GOOD)).screens).toEqual(["chat"]);
+		});
+
+		it("says what the chat picture leaves out and which screens it did not show", async () => {
+			const { text } = await shown(GOOD);
+			expect(text).toContain("a closed sidebar or right panel is not in it");
+			expect(text).toContain(
+				"Not shown: sidebar (opened), right-panel (opened), settings, narrow",
+			);
+			const sidebar = await shown(styled(".sidebar-chat { color: red; }"));
+			expect(sidebar.text).not.toContain("a closed sidebar");
+			expect(sidebar.text).toContain("Not shown: chat, right-panel (opened)");
+		});
 	});
 
 	it("look with nothing pending shows the current version only", async () => {
 		const { guard, setDirty } = setup([]);
 		setDirty(false);
-		const result = await guard.look([]);
+		const result = await guard.look(["sidebar"]);
 		expect(result.images.map((image) => image.label)).toEqual([
-			"chat, with your change",
+			"sidebar, with your change",
 		]);
 		expect(result.text).toContain("No unsaved change");
+	});
+
+	it("counts looks and inspects, nothing else", async () => {
+		const { guard } = setup([PASS, PASS]);
+		await guard.start("t1");
+		await guard.afterTool("t1", "write");
+		await guard.look(["chat"]);
+		await guard.inspect({ map: true });
+		await guard.beforeFinish("t1");
+		expect(guard.stats()).toEqual({
+			changedTurns: 1,
+			turnsWithLook: 1,
+			looks: 1,
+			inspects: 1,
+		});
+	});
+});
+
+describe("the inspect tool", () => {
+	it("answers a point with the element stack, top to bottom, and names the opaque layer", async () => {
+		const { guard, inspected } = setup([]);
+		const text = await guard.inspect({
+			point: { x: 40, y: 300 },
+			screen: "sidebar",
+		});
+		expect(inspected).toEqual([
+			{
+				input: { point: { x: 40, y: 300 }, screen: "sidebar" },
+				screen: "sidebar",
+			},
+		]);
+		expect(text).toContain("Elements at (40, 300) in a 1200x800 window");
+		expect(text.indexOf("1. nav.sidebar-nav")).toBeLessThan(
+			text.indexOf('2. aside[data-slot="sidebar"]'),
+		);
+		expect(text).toContain(
+			"background-color rgba(26, 16, 51, 1) (--app-sidebar-bg)",
+		);
+		expect(text).toContain("OPAQUE LAYER");
+		expect(text).toContain("The topmost is 2.");
+		expect(text).toContain("A background scene mod is running");
+	});
+
+	it("says so when the window is not open", async () => {
+		const guard = createCustomizeGuard({
+			page: () => null,
+			dirty: async () => false,
+			status: async () => "",
+			lastGood: async () => GOOD,
+			current: () => GOOD,
+			revert: async () => undefined,
+			review: () => undefined,
+		});
+		expect(await guard.inspect({ map: true })).toContain("not open");
 	});
 });

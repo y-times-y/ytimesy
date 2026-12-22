@@ -38,6 +38,21 @@ export function createAppCustomize(input: {
 	readonly safeMode: () => boolean;
 	/** A change was written: the page reloads its customizations. */
 	readonly onChanged: () => void;
+	/**
+	 * Full-access plugins: a chat may write a plugin that is not allowed yet.
+	 * Changing one the person allowed takes the allowance back first, so the
+	 * changed code never runs with full access until they allow it again.
+	 * Absent (no plugins here): a plugin folder is refused.
+	 */
+	readonly plugins?: {
+		trusted(folder: string): boolean;
+		revoke(folder: string): void;
+		/** The approval card for a plugin: resolves when the person answered (or it was approved already). */
+		approve(folder: string): Promise<{
+			readonly status: "approved" | "declined" | "failed";
+			readonly note: string;
+		}>;
+	};
 }) {
 	const { repo } = input;
 	const root = repo.root;
@@ -73,10 +88,14 @@ export function createAppCustomize(input: {
 	const target = (raw: unknown) => {
 		const found = appCustomizeTarget(raw);
 		if ("error" in found) throw new Error(found.error);
-		if (found.kind !== "style" && isPlugin(found.folder))
-			throw new Error(
-				`${found.folder} is a full-access plugin: change it from Settings, Mods, not from a chat.`,
-			);
+		if (found.kind !== "style" && isPlugin(found.folder)) {
+			if (!input.plugins)
+				throw new Error(
+					`${found.folder} is a full-access plugin: plugins are not available here.`,
+				);
+			if (input.plugins.trusted(found.folder))
+				input.plugins.revoke(found.folder);
+		}
 		return found;
 	};
 
@@ -157,9 +176,19 @@ export function createAppCustomize(input: {
 				});
 				return changed("delete", found.path);
 			}
+			case "approve_plugin": {
+				const found = appCustomizeTarget(call.path);
+				if ("error" in found || found.kind !== "folder")
+					throw new Error(
+						'approve_plugin needs the plugin\'s folder, for example "pr-checks".',
+					);
+				if (!input.plugins || !isPlugin(found.folder))
+					throw new Error(`${found.folder} is not a full-access plugin here.`);
+				return JSON.stringify(await input.plugins.approve(found.folder));
+			}
 			default:
 				throw new Error(
-					'action is one of "guide", "list", "read", "write" or "delete".',
+					'action is one of "guide", "list", "read", "write", "delete" or "approve_plugin".',
 				);
 		}
 	};

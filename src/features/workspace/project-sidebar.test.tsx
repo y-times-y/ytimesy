@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Project } from "#/domain/projects";
 import {
 	CHAT_SEEN_SINCE_STORAGE_KEY,
@@ -10,7 +10,15 @@ import {
 	type SidebarChat,
 } from "#/domain/sidebar-chats";
 import { RenderAsHydrated } from "../app/first-paint";
+import type { ShownChatModel } from "../sessions/shown-chat-model";
 import { ProjectSidebar } from "./project-sidebar";
+
+/** What open composers show; static markup never subscribes to the store. */
+const composers = new Map<string, ShownChatModel>();
+vi.mock("../sessions/shown-chat-model", async (original) => ({
+	...(await original<typeof import("../sessions/shown-chat-model")>()),
+	useShownChatModels: () => composers,
+}));
 
 const project = (id: string, name: string): Project => ({
 	id,
@@ -838,7 +846,10 @@ describe("Y projects: the Y² and Threads sections", () => {
 			);
 			expect(shipped).toContain("<span>Alpha</span>");
 			expect(shipped).toContain('data-meta="model"');
-			expect(shipped).toContain('title="gpt-5"');
+			expect(shipped).toContain('title="GPT 5"');
+			// The model's own mark, not a generic chip.
+			expect(shipped).toContain('data-provider="openai"');
+			expect(shipped).not.toContain("lucide-cpu");
 			expect(shipped).toContain('data-meta="machine"');
 			// The PR badge sits on the second line, outside the button.
 			expect(shipped).toContain('class="sidebar-chat-meta-end"');
@@ -853,6 +864,36 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(plainRow.slice(0, plainRow.indexOf("</li>"))).not.toContain(
 				"data-meta=",
 			);
+		});
+
+		it("a chat with nothing sent shows the model and the place its composer has selected, not the server's default", () => {
+			const unsent: SidebarChat = {
+				id: "unsent",
+				title: "New session",
+				executionPlace: "cloud",
+				workspaceId: "w1",
+				listedModelId: "gpt-5",
+				updatedAt: at,
+			};
+			const chats = [...alphaChats, unsent];
+			const row = () => {
+				const { threads } = sections(
+					view(true, { chats, projectChats: [{ project: alpha, chats }] }),
+				);
+				const from = threads.slice(threads.indexOf('data-chat-id="unsent"'));
+				return from.slice(0, from.indexOf("</li>"));
+			};
+			expect(row()).toContain('data-meta="machine"');
+			composers.set("unsent", {
+				modelId: "local/claude-code/claude-opus-5-5",
+				unsent: true,
+				place: "device",
+			});
+			expect(row()).toContain('data-meta="computer"');
+			expect(row()).not.toContain('data-meta="machine"');
+			expect(row()).toContain('data-provider="claude-code"');
+			expect(row()).toContain('title="Claude Opus 5.5"');
+			composers.clear();
 		});
 
 		it("orders Needs you, then Working, then Done, and folds the rest into Settled", () => {

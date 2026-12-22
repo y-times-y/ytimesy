@@ -564,3 +564,205 @@ export async function sceneLayers(app: Desktop): Promise<SceneLayers | null> {
 	}
 	return null;
 }
+
+/**
+ * Watches the page while the agent works, for the calm-changes journey: what
+ * moves on screen that the person did not move. Sampled in the page every
+ * 40 ms (the right panel, the sidebar, the window's width, the chat's scroll,
+ * the focused element, the regions' boxes, the mod frames), plus every layout
+ * shift the browser reports and every mod frame that is added or reloaded.
+ */
+export const CALM_RECORDER = `(() => {
+	if (window.__calm) return;
+	const calm = { start: performance.now(), samples: [], shifts: [], frames: [], last: '' };
+	window.__calm = calm;
+	const box = (selector) => {
+		const el = document.querySelector(selector);
+		if (!el) return null;
+		const r = el.getBoundingClientRect();
+		return [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)];
+	};
+	const snap = () => {
+		const toggle = document.querySelector('.workspace-inspector-toggle');
+		const inspector = document.querySelector('#workspace-inspector');
+		const messages = document.querySelector('[data-slot=messages]');
+		const scroller = messages && (messages.scrollHeight > messages.clientHeight ? messages : messages.querySelector('[data-slot=messages-scroll]') || messages);
+		const active = document.activeElement;
+		return {
+			t: Math.round(performance.now() - calm.start),
+			width: innerWidth,
+			panelOpen: toggle ? toggle.getAttribute('aria-expanded') === 'true' : null,
+			panelHidden: inspector ? inspector.getAttribute('aria-hidden') : null,
+			panelTab: document.querySelector('[data-slot=right-panel-tab][aria-selected=true], [data-slot=right-panel-tab][data-active=true]')?.textContent?.trim() ?? null,
+			sidebar: document.documentElement.dataset.sidebar ?? null,
+			settings: Boolean(document.querySelector('[data-slot=settings]')),
+			focus: active ? active.tagName.toLowerCase() + (active.getAttribute('data-slot') ? '[' + active.getAttribute('data-slot') + ']' : '') + (active.className && typeof active.className === 'string' ? '.' + active.className.split(' ')[0] : '') : null,
+			scroll: scroller ? Math.round(scroller.scrollTop) : null,
+			sidebarBox: box('[data-slot=sidebar]'),
+			messagesBox: box('[data-slot=messages]'),
+			composerBox: box('[data-slot=composer]'),
+			panelBox: box('#workspace-inspector'),
+			frames: document.querySelectorAll('iframe[data-mod-slot]:not([data-mod-pending])').length,
+			loaded: document.querySelectorAll('iframe[data-mod-slot][data-mod-loaded=true]:not([data-mod-pending])').length,
+		};
+	};
+	setInterval(() => {
+		const s = snap();
+		const key = JSON.stringify({ ...s, t: 0 });
+		if (key !== calm.last) { calm.last = key; calm.samples.push(s); }
+	}, 40);
+	new PerformanceObserver((list) => {
+		for (const e of list.getEntries())
+			if (!e.hadRecentInput) calm.shifts.push({ t: Math.round(e.startTime - calm.start), value: e.value });
+	}).observe({ type: 'layout-shift', buffered: true });
+	new MutationObserver((records) => {
+		for (const r of records) {
+			if (r.type === 'childList') {
+				for (const n of r.addedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) { const f = n.matches('iframe') ? n : n.querySelector('iframe'); const b = f.getBoundingClientRect(); calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'added', slot: f.getAttribute('data-mod-slot'), mod: f.getAttribute('data-mod-frame'), visible: b.width > 0 && b.height > 0 }); }
+				for (const n of r.removedNodes) if (n.nodeType === 1 && (n.matches?.('iframe') || n.querySelector?.('iframe'))) { const f = n.matches('iframe') ? n : n.querySelector('iframe'); calm.frames.push({ t: Math.round(performance.now() - calm.start), what: 'removed', slot: f.getAttribute('data-mod-slot'), mod: f.getAttribute('data-mod-frame'), visible: false }); }
+			} else if (r.target.matches?.('iframe') && (r.attributeName === 'srcdoc' || r.attributeName === 'src' || (r.attributeName === 'data-mod-loaded' && r.target.getAttribute('data-mod-loaded') !== 'true')))
+				calm.frames.push({ t: Math.round(performance.now() - calm.start), what: r.attributeName === 'data-mod-loaded' ? 'unloaded' : r.attributeName + ' changed' });
+		}
+	}).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['srcdoc', 'src', 'data-mod-loaded'] });
+})()`;
+
+/** The recorder's clock (ms since it started) at a wall-clock time (Date.now()). */
+export function calmClock(app: Desktop, wallMs: number) {
+	return app.c
+		.eval<number>("performance.timeOrigin + window.__calm.start", false)
+		.then((start) => Math.round(wallMs - start));
+}
+
+/** The app's page targets: the person's window (a page of the app without the probe flag) and any hidden probe windows. */
+export async function pageWindows(app: Desktop) {
+	const { targetInfos } = await app.c.send<{
+		targetInfos: { targetId: string; type: string; url: string }[];
+	}>("Target.getTargets");
+	const pages = targetInfos.filter(
+		(target) => target.type === "page" && /^https?:/.test(target.url),
+	);
+	return {
+		visible: pages.filter((target) => !/[?&]probe=1/.test(target.url)).length,
+		probes: pages.filter((target) => /[?&]probe=1/.test(target.url)),
+	};
+}
+
+/** The probe window's address and the calls its bridge refused (diagnostics). */
+export async function probeInfo(app: Desktop, targetId: string) {
+	const { sessionId } = await app.c.send<{ sessionId: string }>(
+		"Target.attachToTarget",
+		{ targetId, flatten: true },
+	);
+	try {
+		const result = await app.c.send<{ result: { value?: unknown } }>(
+			"Runtime.evaluate",
+			{
+				expression:
+					"JSON.stringify({ href: location.href, refused: window.ytimesyDesktop?.probeRefused?.() ?? null, slots: [...document.querySelectorAll('[data-slot]')].map((e) => e.getAttribute('data-slot')).slice(0, 40) })",
+				returnByValue: true,
+			},
+			sessionId,
+		);
+		return String(result.result.value);
+	} finally {
+		await app.c
+			.send("Target.detachFromTarget", { sessionId })
+			.catch(() => undefined);
+	}
+}
+
+/** A picture of a hidden probe window (what the agent's pictures are made from), as JPEG base64. */
+export async function probePicture(app: Desktop, targetId: string) {
+	const { sessionId } = await app.c.send<{ sessionId: string }>(
+		"Target.attachToTarget",
+		{ targetId, flatten: true },
+	);
+	try {
+		const shot = await app.c.send<{ data: string }>(
+			"Page.captureScreenshot",
+			{ format: "jpeg", quality: 60 },
+			sessionId,
+		);
+		return shot.data;
+	} finally {
+		await app.c
+			.send("Target.detachFromTarget", { sessionId })
+			.catch(() => undefined);
+	}
+}
+
+export type CalmSummary = {
+	shiftSum: number;
+	panelChanges: number;
+	sidebarChanges: number;
+	settingsChanges: number;
+	widthChanges: number;
+	frameEvents: number;
+	focusChanges: number;
+	scrollJumps: number;
+	samples: Record<string, unknown>[];
+	shifts: { t: number; value: number }[];
+	frames: {
+		t: number;
+		what: string;
+		slot?: string | null;
+		mod?: string | null;
+		visible?: boolean;
+	}[];
+};
+
+/** What the recorder saw, summed up (a value is counted each time it changes between samples). */
+export async function calmReport(
+	app: Desktop,
+	/** Only what happened after this many ms on the recorder's clock (the sample before it is the baseline). */
+	since = 0,
+): Promise<CalmSummary> {
+	const all = await app.c.eval<{
+		samples: Record<string, unknown>[];
+		shifts: { t: number; value: number }[];
+		frames: {
+			t: number;
+			what: string;
+			slot?: string | null;
+			mod?: string | null;
+			visible?: boolean;
+		}[];
+	}>("window.__calm", false);
+	const first = all.samples.findIndex((s) => (s.t as number) > since);
+	const raw = {
+		samples: all.samples.slice(
+			Math.max(0, (first < 0 ? all.samples.length : first) - 1),
+		),
+		shifts: all.shifts.filter((s) => s.t >= since),
+		frames: all.frames.filter((f) => f.t >= since),
+	};
+	const changes = (field: string) => {
+		let count = 0;
+		for (let i = 1; i < raw.samples.length; i++)
+			if (raw.samples[i]?.[field] !== raw.samples[i - 1]?.[field]) count++;
+		return count;
+	};
+	let scrollJumps = 0;
+	for (let i = 1; i < raw.samples.length; i++) {
+		const a = raw.samples[i - 1]?.scroll;
+		const b = raw.samples[i]?.scroll;
+		if (typeof a === "number" && typeof b === "number" && b < a - 40)
+			scrollJumps++;
+	}
+	return {
+		shiftSum:
+			Math.round(
+				raw.shifts
+					.filter((s) => s.t >= 0)
+					.reduce((sum, s) => sum + s.value, 0) * 1000,
+			) / 1000,
+		panelChanges: changes("panelOpen"),
+		sidebarChanges: changes("sidebar"),
+		settingsChanges: changes("settings"),
+		widthChanges: changes("width"),
+		frameEvents: raw.frames.length,
+		focusChanges: changes("focus"),
+		scrollJumps,
+		...raw,
+	};
+}
