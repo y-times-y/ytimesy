@@ -7132,6 +7132,9 @@ html[data-desktop-platform="darwin"] .workspace-shell {
 html[data-desktop-platform="darwin"] .project-sidebar {
 	position: relative;
 	padding: 40px 8px 10px;
+}
+/* No weight from the page condition: a user style on the sidebar wins. */
+:where(html[data-desktop-platform="darwin"]) .project-sidebar {
 	background: rgba(10, 10, 10, 0.55);
 }
 html[data-desktop-platform="darwin"][data-sidebar="open"]

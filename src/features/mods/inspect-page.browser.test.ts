@@ -59,6 +59,23 @@ const inspect = (page: Page, input: object) =>
 	) as Promise<InspectReport>;
 
 describe.skipIf(!CHROME)("the inspect tool", () => {
+	it("says when the element is in a closed sidebar, and how to see it open", async () => {
+		const page = await open();
+		const text = async () =>
+			inspectText(await inspect(page, { selector: ".sidebar-nav-item" }));
+		await page.evaluate(() => {
+			document.documentElement.dataset.sidebar = "closed";
+		});
+		expect(await text()).toContain(
+			'The sidebar is closed now, so this is not on screen; screen: "sidebar" opens it.',
+		);
+		await page.evaluate(() => {
+			document.documentElement.dataset.sidebar = "open";
+		});
+		expect(await text()).not.toContain("closed");
+		await page.close();
+	});
+
 	beforeAll(async () => {
 		const bundled = await build({
 			entryPoints: [join(import.meta.dirname, "inspect-page.ts")],

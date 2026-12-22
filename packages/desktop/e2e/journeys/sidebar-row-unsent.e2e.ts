@@ -44,6 +44,21 @@ async function until(
 	return now;
 }
 
+/** The project the sidebar's "+" starts a chat in. */
+async function newChatIn(app: Desktop, project: string) {
+	const label = `document.querySelector('.sidebar-section-add')?.getAttribute('aria-label')`;
+	const end = Date.now() + 15_000;
+	while (Date.now() < end) {
+		if (
+			(await app.c.eval<string | null>(label, false)) ===
+			`New chat in ${project}`
+		)
+			return;
+		await delay(200);
+	}
+	expect(await app.c.eval(label, false)).toBe(`New chat in ${project}`);
+}
+
 async function choose(app: Desktop, place: string) {
 	await app.c.eval(`${PICKER}?.click()`, false);
 	await delay(400);
@@ -59,9 +74,12 @@ test("a chat with nothing sent: its sidebar row shows the composer's place and m
 		"sidebar-row-unsent",
 		async (app) => {
 			await app.addProjectFromFolder();
+			// The app goes to the folder's project once it is listed; leave it only after that.
+			await newChatIn(app, "notes-app");
 			// A chat in the cloud project, whose record exists before any message.
 			await app.threadByTitle("Thread 1").then((id) => app.openThread(id));
 			await app.openSidebar();
+			await newChatIn(app, "ytimesy");
 			await app.c.eval(
 				`document.querySelector('.sidebar-section-add')?.click()`,
 				false,

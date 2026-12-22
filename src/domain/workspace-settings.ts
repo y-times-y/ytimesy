@@ -4,6 +4,7 @@ import type { UserAgentAccount } from "./user-agent-account";
 
 export type SettingsSection =
 	| "account"
+	| "chat"
 	| "privacy"
 	| "memory"
 	| "github"
@@ -48,6 +49,7 @@ export function settingsNavItems(
 }[] {
 	const all = [
 		{ id: "account", label: "Account" },
+		{ id: "chat", label: "Chat" },
 		{ id: "privacy", label: "Privacy" },
 		{ id: "memory", label: "Memory" },
 		{ id: "github", label: "GitHub" },

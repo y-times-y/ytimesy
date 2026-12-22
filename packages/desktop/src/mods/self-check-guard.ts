@@ -92,6 +92,100 @@ function passNote(result: SelfCheckResult) {
 	return `Self-check: no findings (${result.looked.controls} controls and ${result.looked.texts} texts readable and usable).`;
 }
 
+type Files = Pick<ModsSnapshot, "styles" | "mods">;
+
+/** Which screen a change shows on, by what its files name. The sidebar's and the panel's pictures have the chat in them too. */
+const SCREEN_OF: readonly (readonly [LookScreen, RegExp])[] = [
+	[
+		"sidebar",
+		/sidebar|thread-(row|list)|super-agent-row|--list-|--app-(canvas|ink|row-height)/,
+	],
+	["right-panel", /right-panel|panel\.tab|workspace-inspector|--app-panel-bg/],
+	["settings", /data-slot=\\*["']?settings/],
+];
+
+type PluginChange = NonNullable<CustomizeReview["plugins"]>[number];
+
+/** What the folder's unsaved changes are, by the files that differ from the last good version. */
+function changesOf(now: Files, before: Files) {
+	const byName = (files: Files) =>
+		new Map<string, { text: string; manifest: Record<string, unknown> | null }>(
+			[
+				...files.styles.map(
+					(style) =>
+						[
+							style.path,
+							{ text: JSON.stringify(style), manifest: null },
+						] as const,
+				),
+				...(files.mods ?? []).map((mod) => {
+					let manifest: Record<string, unknown> = {};
+					try {
+						manifest = Object(JSON.parse(mod.files["mod.json"] ?? "{}"));
+					} catch {
+						// A broken manifest: treated as a mod with no slots.
+					}
+					return [
+						`${mod.folder}/`,
+						{ text: JSON.stringify(mod), manifest },
+					] as const;
+				}),
+			],
+		);
+	const old = byName(before);
+	const current = byName(now);
+	const texts: string[] = [];
+	const plugins: PluginChange[] = [];
+	let visible = false;
+	// The page can be shown without a style or a theme, not without a mod that draws.
+	let canShowBefore = true;
+	for (const name of new Set([...old.keys(), ...current.keys()])) {
+		const was = old.get(name);
+		const is = current.get(name);
+		if (was?.text === is?.text) continue;
+		const manifest = (is ?? was)?.manifest ?? null;
+		if (manifest?.kind === "plugin") {
+			plugins.push({
+				name: String(manifest.name ?? name.slice(0, -1)),
+				change: !was ? "added" : !is ? "removed" : "updated",
+			});
+			continue;
+		}
+		visible = true;
+		texts.push(was?.text ?? "", is?.text ?? "");
+		if (!manifest) continue;
+		const slots = Array.isArray(manifest.slots) ? manifest.slots : [];
+		if (!slots.length || slots.some((slot) => Object(slot).type !== "theme"))
+			canShowBefore = false;
+	}
+	const changed = texts.join("\n");
+	const found = SCREEN_OF.filter(([, names]) => names.test(changed));
+	const screens: LookScreen[] = found.length
+		? found.map(([screen]) => screen)
+		: ["chat"];
+	return { screens, plugins, visible, canShowBefore };
+}
+
+/** What the pictures leave out, so the agent need not guess why something is missing from one. */
+function screensNote(shown: readonly LookScreen[]) {
+	const others = LOOK_SCREENS.filter((screen) => !shown.includes(screen)).map(
+		(screen) =>
+			screen === "sidebar" || screen === "right-panel"
+				? `${screen} (opened)`
+				: screen,
+	);
+	return [
+		shown.includes("chat")
+			? "chat is the window as the person has it: a closed sidebar or right panel is not in it."
+			: "",
+		others.length
+			? `Not shown: ${others.join(", ")} (name them in screens).`
+			: "",
+	]
+		.filter(Boolean)
+		.join(" ");
+}
+
 /**
  * The Customize chat's guard. It tells the agent what a change did to the
  * page (information after each write and in `look`), answers `inspect`, and
@@ -108,6 +202,8 @@ export function createCustomizeGuard(input: {
 	readonly status: () => Promise<string>;
 	/** The last good version (the folder's newest saved version). */
 	readonly lastGood: () => Promise<ModsSnapshot>;
+	/** The folder's files as they are now, unsaved changes included. */
+	readonly current: () => Files;
 	/** Puts the last good version back (drops the unsaved changes). */
 	readonly revert: () => Promise<void>;
 	/** Shows the person the end of the turn. */
@@ -145,11 +241,63 @@ export function createCustomizeGuard(input: {
 		}
 		return turn;
 	};
+	/** One piece of work on the page at a time: a check repaints the styles, which must not happen under a look (an agent sends a write and a look together). */
+	let last: Promise<unknown> = Promise.resolve();
+	const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+		const next = last.then(work, work);
+		last = next.catch(() => undefined);
+		return next;
+	};
 	/** Wide only unless `narrow`: the narrow width squeezes the visible window, so it is checked once, as the turn ends. */
 	const check = async (narrow = false) => {
 		const page = input.page();
 		if (!page) return null;
-		return page.check(await input.lastGood(), { narrow });
+		const lastGood = await input.lastGood();
+		return inTurn(() => page.check(lastGood, { narrow }));
+	};
+	/** A screen's pictures, now and (when `before` is given) as it was. */
+	const pictures = (
+		page: SelfCheckPage,
+		screen: LookScreen,
+		before: ModsSnapshot | null,
+	) =>
+		inTurn(async () => {
+			const restore = await page.show(screen);
+			try {
+				const now = await page.capture();
+				if (!before) return { now, was: null };
+				await page.preview(before);
+				try {
+					return { now, was: await page.capture() };
+				} finally {
+					await page.preview(null);
+				}
+			} finally {
+				await restore();
+			}
+		});
+	/** The turn's end for the person: on the screen the change is on. */
+	const reviewPictures = async (page: SelfCheckPage, turn: Turn) => {
+		const lastGood = await input.lastGood();
+		const { screens, visible, canShowBefore } = changesOf(
+			input.current(),
+			lastGood,
+		);
+		// Only plugins changed: there is nothing to see.
+		if (!visible) return null;
+		const [screen = "chat"] = screens;
+		// The chat's own picture was taken as the turn began.
+		if (screen === "chat")
+			return {
+				before: turn.before || null,
+				after: await inTurn(() => page.capture()),
+			};
+		const { now, was } = await pictures(
+			page,
+			screen,
+			canShowBefore ? lastGood : null,
+		);
+		return { before: was, after: now };
 	};
 
 	const finish = async (turnId: string): Promise<string | null> => {
@@ -169,13 +317,20 @@ export function createCustomizeGuard(input: {
 		const broken = result.problems.filter((problem) =>
 			HARD_BREAKAGE.includes(problem.kind),
 		);
-		const after = (await page?.capture().catch(() => null)) ?? null;
+		const shown = page
+			? await reviewPictures(page, turn).catch(() => null)
+			: null;
+		const plugins = await input
+			.lastGood()
+			.then((lastGood) => changesOf(input.current(), lastGood).plugins)
+			.catch(() => []);
 		if (broken.length) await input.revert();
 		input.review({
 			turnId,
 			outcome: broken.length ? "reverted" : "kept",
-			before: turn.before || null,
-			after,
+			before: shown?.before ?? null,
+			after: shown?.after ?? null,
+			plugins,
 			problems: broken.map((problem) => problem.detail),
 		});
 		return null;
@@ -237,36 +392,29 @@ export function createCustomizeGuard(input: {
 					text: "The app's window is not open, so there is nothing to look at.",
 					images: [],
 				};
-			const wanted = screens.length
-				? screens.filter((screen) => LOOK_SCREENS.includes(screen))
-				: (["chat"] as const);
 			const lastGood = await input.lastGood();
+			const named = screens.filter((screen) => LOOK_SCREENS.includes(screen));
+			const wanted = named.length
+				? named
+				: changesOf(input.current(), lastGood).screens;
 			const changed = await input.dirty().catch(() => false);
 			const images: LookImage[] = [];
 			for (const screen of wanted) {
-				const restore = await page.show(screen);
-				try {
-					const now = await page.capture();
-					if (now)
-						images.push({ label: `${screen}, with your change`, base64: now });
-					if (changed) {
-						await page.preview(lastGood);
-						const without = await page.capture();
-						await page.preview(null);
-						if (without)
-							images.push({
-								label: `${screen}, without your change`,
-								base64: without,
-							});
-					}
-				} finally {
-					await restore();
-				}
+				const { now, was } = await pictures(
+					page,
+					screen,
+					changed ? lastGood : null,
+				);
+				if (now)
+					images.push({ label: `${screen}, with your change`, base64: now });
+				if (was)
+					images.push({ label: `${screen}, without your change`, base64: was });
 			}
 			const result = changed ? await check().catch(() => null) : null;
 			return {
 				text: [
 					`Pictures: ${images.map((image) => image.label).join("; ") || "none (the window could not be captured)"}.`,
+					screensNote(wanted),
 					changed
 						? result
 							? result.ok
@@ -288,7 +436,9 @@ export function createCustomizeGuard(input: {
 				return "The app's window is not open, so there is nothing to inspect.";
 			if (current) turnOf(current).inspects++;
 			try {
-				return inspectText(await page.inspect(request, request.screen));
+				return inspectText(
+					await inTurn(() => page.inspect(request, request.screen)),
+				);
 			} catch (error) {
 				return `Could not inspect the page: ${error instanceof Error ? error.message : "no answer"}.`;
 			}

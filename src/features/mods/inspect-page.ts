@@ -185,21 +185,26 @@ export function inspectPage(win: Window, input: InspectInput): InspectReport {
 	}
 	if (input.selector) {
 		let found: Element[] = [];
-		let note: string | undefined;
+		const notes: string[] = [];
 		try {
 			found = [...doc.querySelectorAll(input.selector)];
 		} catch {
-			note = "That is not a valid CSS selector.";
+			notes.push("That is not a valid CSS selector.");
 		}
+		if (found.length > 8) notes.push(`${found.length - 8} more not shown.`);
+		if (
+			doc.documentElement.dataset.sidebar === "closed" &&
+			found.some((element) => element.closest('[data-slot="sidebar"]'))
+		)
+			notes.push(
+				'The sidebar is closed now, so this is not on screen; screen: "sidebar" opens it.',
+			);
 		return {
 			kind: "selector",
 			query: input.selector,
 			scene,
 			elements: found.slice(0, 8).map((element) => inspectOne(win, element)),
-			...(found.length > 8
-				? { note: `${found.length - 8} more not shown.` }
-				: {}),
-			...(note ? { note } : {}),
+			...(notes.length ? { note: notes.join(" ") } : {}),
 		};
 	}
 	const dataset = doc.documentElement.dataset;

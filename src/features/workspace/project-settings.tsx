@@ -11,6 +11,7 @@ import {
 	Laptop,
 	LifeBuoy,
 	Mail,
+	MessageSquare,
 	Palette,
 	Plug,
 	Shield,
@@ -136,6 +137,7 @@ type AccountView = {
 
 const sectionIcon = {
 	account: User,
+	chat: MessageSquare,
 	privacy: Shield,
 	memory: BookMarked,
 	github: GithubMark,
@@ -326,16 +328,19 @@ export function ProjectSettings({
 						<ScrollArea.Viewport className="settings-scroll-viewport">
 							<div className="settings-body">
 								{section === "account" ? (
-									<>
-										<AccountSection
-											loading={account.isPending}
-											error={account.error?.message}
-											user={user}
-											signInMethods={account.data?.signInMethods}
-											onSignOut={onSignOut}
-										/>
+									<AccountSection
+										loading={account.isPending}
+										error={account.error?.message}
+										user={user}
+										signInMethods={account.data?.signInMethods}
+										onSignOut={onSignOut}
+									/>
+								) : null}
+								{section === "chat" ? (
+									<section className="settings-section">
+										<SettingsHeader title="Chat" />
 										<NextSuggestionSettings />
-									</>
+									</section>
 								) : null}
 								{section === "privacy" ? (
 									<>

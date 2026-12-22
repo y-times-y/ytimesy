@@ -163,3 +163,64 @@ test("Claude Code: white text on white is reported with the write, the CLI fixes
 		},
 		{ repos: ["look-app"], claudeCode: true },
 	));
+
+test("Claude Code: a sidebar change made with the sidebar closed is pictured with it open, for the agent and on the person's card", () =>
+	journey(
+		context,
+		"mods-claude-code-look-d",
+		async (app) => {
+			await app.addProjectFromFolder();
+			const art = scenario("Give the sidebar a red scene", [
+				write(
+					"styles/scene.css",
+					'[data-slot="sidebar"] { background-image: linear-gradient(rgb(200, 0, 0), rgb(200, 0, 0)); }\n',
+				),
+				{ tool: { name: "look", input: {} } },
+				done("Done."),
+			]);
+			scriptAgent(app, [art]);
+			// The composer opens a new chat from the sidebar, so it is closed as the turn starts.
+			const { chatId } = await app.startChat(art.ask, {
+				source: "claude-code",
+			});
+			await app.c.eval(
+				"document.documentElement.dataset.sidebar === 'open' && document.querySelector('.sidebar-brand-toggle')?.click()",
+				false,
+			);
+			await app.waitForState(chatId, "idle", 150_000);
+			await waitUntil(
+				async () => (await reviewOutcome(app)) === "kept",
+				"the review card",
+			);
+			expect(results(art)).toContain(
+				"Pictures: sidebar, with your change; sidebar, without your change.",
+			);
+			// The card's pictures, read near the left edge, half way down: red after, not before.
+			const reds = await app.c.eval<boolean[]>(
+				`(async () => {
+					const out = [];
+					for (const img of document.querySelectorAll('[data-mods=review] img')) {
+						await img.decode();
+						const canvas = document.createElement('canvas');
+						canvas.width = img.naturalWidth;
+						canvas.height = img.naturalHeight;
+						const context = canvas.getContext('2d');
+						context.drawImage(img, 0, 0);
+						const [r, g] = context.getImageData(Math.round(canvas.width * 0.01), Math.round(canvas.height * 0.7), 1, 1).data;
+						out.push(r > 120 && g < 60);
+					}
+					return out;
+				})()`,
+				true,
+			);
+			expect(reds, "before, after").toEqual([false, true]);
+			// The person's own sidebar was never opened for it.
+			expect(
+				await app.c.eval<string>(
+					"document.documentElement.dataset.sidebar",
+					false,
+				),
+			).toBe("closed");
+		},
+		{ repos: ["look-app"], claudeCode: true },
+	));

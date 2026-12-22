@@ -224,6 +224,7 @@ export const SHADERS_SECTION: GuideSection = {
 
 - **On one element:** \`background-image\` takes several layers (gradients, \`data:\` SVG or PNG), each with its own \`background-size\`, \`background-position\` and \`background-repeat\`. The element's token must be a plain colour or \`transparent\`, or its own \`background\` shorthand replaces your layers.
 - **Behind everything:** a \`background\` mod draws a page behind the app (fixed, no clicks). It shows through a layer only when that layer is see-through: set \`--app-bg\`, \`--app-sidebar-bg\`, \`--app-panel-bg\` or \`--app-composer-bg\` to \`transparent\` or an \`rgba()\` colour. \`inspect\` at a point lists the layers over it and marks the opaque ones; clear those and the scene appears.
+- **Room for art:** a background is drawn under a region's rows and text, so detailed art there runs behind the words. The sidebar is a column: its list scrolls and takes the free height, and the account row is last. \`padding-bottom\` (or \`padding-top\`) on \`[data-slot="sidebar"]\` keeps a strip with no rows in it, and art of that height at \`center bottom\` stays clear of them. Plain texture (sky, stars, a gradient) can fill the rest.
 - WebGL (\`ytimesyShaders\`, \`ytimesy/shaders.js\`) can leave the background blank; 2D canvas, SVG and CSS are reliable. Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
 
 ### Pixel art in CSS, SVG and canvas
@@ -260,6 +261,8 @@ export const SHADERS_SECTION: GuideSection = {
 	background-size: 192px auto, 96px 96px, 100% 100%;
 	background-position: center bottom, 0 0, 0 0;
 	image-rendering: pixelated;
+	/* The castle's own strip (192x112): the list ends above it. */
+	padding-bottom: 120px;
 }
 [data-slot="sidebar"] .sidebar-nav-item,
 [data-slot="sidebar"] .sidebar-chat {

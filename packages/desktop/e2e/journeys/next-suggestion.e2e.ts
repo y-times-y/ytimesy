@@ -38,6 +38,15 @@ async function turnSuggestionsOff(app: Desktop) {
 		`document.querySelector('[data-slot=sidebar] button.sidebar-account')?.click()`,
 		false,
 	);
+	const TAB = `[...document.querySelectorAll('.settings-nav button')].find(e => e.textContent.trim() === 'Chat')`;
+	await until("the Chat settings", () =>
+		app.c.eval<boolean>(`Boolean(${TAB})`, false),
+	);
+	expect(
+		await app.c.eval<boolean>(`Boolean(${SWITCH})`, false),
+		"not under Account",
+	).toBe(false);
+	await app.c.eval(`${TAB}.click()`, false);
 	await until("the setting", () =>
 		app.c.eval<boolean>(`Boolean(${SWITCH})`, false),
 	);

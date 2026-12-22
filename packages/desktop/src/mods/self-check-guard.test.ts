@@ -85,7 +85,7 @@ const REPORT: InspectReport = {
 	],
 };
 
-function setup(results: SelfCheckResult[]) {
+function setup(results: SelfCheckResult[], now: ModsSnapshot = GOOD) {
 	const calls: string[] = [];
 	const reviews: CustomizeReview[] = [];
 	const inspected: { input: InspectInput; screen?: string }[] = [];
@@ -123,6 +123,7 @@ function setup(results: SelfCheckResult[]) {
 		dirty: async () => dirty,
 		status: async () => status,
 		lastGood: async () => GOOD,
+		current: () => now,
 		revert: async () => {
 			calls.push("revert");
 			dirty = false;
@@ -258,6 +259,218 @@ describe("the Customize guard", () => {
 		]);
 		expect(result.text).toContain("reads at 1.2:1");
 		expect(calls).toContain("preview:before");
+	});
+
+	it("a look and the check after a write take turns: the check never repaints the page under a picture", async () => {
+		const log: string[] = [];
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		let css = "after";
+		const guard = createCustomizeGuard({
+			page: () => ({
+				begin: async () => {},
+				check: async () => {
+					await tick();
+					css = "after";
+					await tick();
+					return PASS;
+				},
+				capture: async () => {
+					await tick();
+					log.push(css);
+					return css;
+				},
+				inspect: async () => REPORT,
+				show: async () => async () => {},
+				preview: async (before) => {
+					css = before ? "before" : "after";
+					await tick();
+				},
+			}),
+			dirty: async () => true,
+			status: async () => "M styles/a.css",
+			lastGood: async () => GOOD,
+			current: () => GOOD,
+			revert: async () => {},
+			review: () => {},
+		});
+		for (const wait of [0, 5, 10, 15]) {
+			const looked = guard.look(["chat"]);
+			await new Promise((done) => setTimeout(done, wait));
+			const [result] = await Promise.all([
+				looked,
+				guard.afterTool(`t${wait}`, "write"),
+			]);
+			expect(result.images.map((image) => image.base64)).toEqual([
+				"after",
+				"before",
+			]);
+		}
+	});
+
+	it("an inspect that opens a screen waits for a look to finish, so it never closes the sidebar under a picture", async () => {
+		const log: string[] = [];
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		const guard = createCustomizeGuard({
+			page: () => ({
+				begin: async () => {},
+				check: async () => PASS,
+				capture: async () => {
+					await tick();
+					log.push("picture");
+					return "picture";
+				},
+				inspect: async () => {
+					log.push("inspect");
+					return REPORT;
+				},
+				show: async () => {
+					await tick();
+					return async () => {
+						log.push("restore");
+					};
+				},
+				preview: async () => {},
+			}),
+			dirty: async () => true,
+			status: async () => "",
+			lastGood: async () => GOOD,
+			current: () => GOOD,
+			revert: async () => {},
+			review: () => {},
+		});
+		const looked = guard.look(["sidebar"]);
+		await tick();
+		await Promise.all([looked, guard.inspect({ screen: "sidebar" })]);
+		expect(log).toEqual(["picture", "picture", "restore", "inspect"]);
+	});
+
+	it("the person's before and after are of the screen the change is on", async () => {
+		const { guard, calls, reviews } = setup([PASS, PASS], {
+			...GOOD,
+			styles: [
+				{ path: "styles/a.css", css: '[data-slot="sidebar"] { color: red; }' },
+			],
+		});
+		await guard.start("t1");
+		calls.length = 0;
+		await guard.afterTool("t1", "write");
+		await guard.beforeFinish("t1");
+		expect(
+			calls.filter((call) => /^(show|restore|preview)/.test(call)),
+		).toEqual([
+			"show:sidebar",
+			"preview:before",
+			"preview:now",
+			"restore:sidebar",
+		]);
+		// picture-1 was the turn's start (the chat, its sidebar closed).
+		expect(reviews[0]).toMatchObject({
+			after: "picture-2",
+			before: "picture-3",
+		});
+	});
+
+	describe("the person's card, by what changed", () => {
+		const mod = (folder: string, manifest: object, code = "") => ({
+			folder,
+			files: { "mod.json": JSON.stringify(manifest), "index.js": code },
+		});
+		const plugin = (code = "") =>
+			mod("weather", { id: "weather", name: "Weather", kind: "plugin" }, code);
+		const reviewOf = async (now: ModsSnapshot) => {
+			const { guard, reviews } = setup([PASS], now);
+			await guard.start("t1");
+			await guard.beforeFinish("t1");
+			return reviews[0];
+		};
+
+		it("a plugin has nothing to picture: the card names it instead", async () => {
+			expect(await reviewOf({ ...GOOD, mods: [plugin()] })).toMatchObject({
+				outcome: "kept",
+				before: null,
+				after: null,
+				plugins: [{ name: "Weather", change: "added" }],
+			});
+		});
+
+		it("a plugin with a visible change: both the pictures and its name", async () => {
+			const review = await reviewOf({
+				...GOOD,
+				mods: [plugin()],
+				styles: [
+					{ path: "styles/a.css", css: ".sidebar-chat { color: red; }" },
+				],
+			});
+			expect(review?.before).toBeTruthy();
+			expect(review?.after).toBeTruthy();
+			expect(review?.plugins).toEqual([{ name: "Weather", change: "added" }]);
+		});
+
+		it("a new panel tab cannot be taken out of the page: only the after picture, with the panel open", async () => {
+			const review = await reviewOf({
+				...GOOD,
+				mods: [
+					mod("notes", {
+						id: "notes",
+						name: "Notes",
+						kind: "mod",
+						slots: [{ type: "panel.tab" }],
+					}),
+				],
+			});
+			expect(review).toMatchObject({ before: null, plugins: [] });
+			expect(review?.after).toBeTruthy();
+		});
+	});
+
+	describe("look with no screens named", () => {
+		const styled = (css: string): ModsSnapshot => ({
+			...GOOD,
+			styles: [{ path: "styles/a.css", css }],
+		});
+		const shown = async (now: ModsSnapshot) => {
+			const { guard, calls } = setup([], now);
+			const { text } = await guard.look([]);
+			return {
+				text,
+				screens: calls
+					.filter((call) => call.startsWith("show:"))
+					.map((call) => call.slice(5)),
+			};
+		};
+
+		it("shows the regions the change is on: a sidebar change opens the sidebar", async () => {
+			for (const css of [
+				'[data-slot="sidebar"] { background-image: none; }',
+				".sidebar-chat { color: red; }",
+				":root { --list-hover-bg: red; }",
+				":root { --app-canvas: #000; }",
+			])
+				expect((await shown(styled(css))).screens, css).toEqual(["sidebar"]);
+			const several = await shown(
+				styled(
+					'[data-slot="sidebar"], [data-slot="right-panel"], [data-slot="settings"] { color: red; }',
+				),
+			);
+			expect(several.screens).toEqual(["sidebar", "right-panel", "settings"]);
+		});
+
+		it("shows the chat for any other change, and when nothing is pending", async () => {
+			const composer = styled('[data-slot="composer"] { color: red; }');
+			expect((await shown(composer)).screens).toEqual(["chat"]);
+			expect((await shown(GOOD)).screens).toEqual(["chat"]);
+		});
+
+		it("says what the chat picture leaves out and which screens it did not show", async () => {
+			const { text } = await shown(GOOD);
+			expect(text).toContain("a closed sidebar or right panel is not in it");
+			expect(text).toContain(
+				"Not shown: sidebar (opened), right-panel (opened), settings, narrow",
+			);
+			const sidebar = await shown(styled(".sidebar-chat { color: red; }"));
+			expect(sidebar.text).not.toContain("a closed sidebar");
+			expect(sidebar.text).toContain("Not shown: chat, right-panel (opened)");
+		});
 	});
 
 	it("look with nothing pending shows the current version only", async () => {

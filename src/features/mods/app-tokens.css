@@ -63,8 +63,10 @@
 		background: var(--app-sidebar-bg, #0c0c0c);
 	}
 }
-/* The Mac app's translucent sidebar keeps its look until a style sets the token. */
-html[data-desktop-platform="darwin"] [data-slot="sidebar"] {
+/* The Mac app's translucent sidebar keeps its look until a style sets the token.
+   The page conditions on a region's own background sit in :where(), here and
+   below: a user style on the region's plain selector must win over them. */
+:where(html[data-desktop-platform="darwin"]) [data-slot="sidebar"] {
 	background: var(--app-sidebar-bg, rgba(10, 10, 10, 0.55));
 }
 /* The logo's five facets and the word between them. A style sets
@@ -172,19 +174,16 @@ html[data-customization="on"].dark {
 		var(--app-derived-border, oklch(1 0 0 / 10%))
 	);
 }
-html[data-customization="on"] [data-slot="sidebar"] {
+:where(html[data-customization="on"]) [data-slot="sidebar"] {
 	background: var(--app-sidebar-bg, var(--app-derived-sidebar, #0a0a0a));
 }
-html[data-customization="on"] [data-slot="right-panel"] {
+:where(html[data-customization="on"]) [data-slot="right-panel"] {
 	background: var(--app-panel-bg, var(--app-derived-sidebar, #0a0a0a));
 }
-html[data-customization="on"] [data-slot="composer"] .session-composer,
-html[data-customization="on"]
-	.session-launcher[data-layout="chat"]
-	.session-composer {
+:where(html[data-customization="on"]) [data-slot="composer"] .session-composer {
 	background: var(--app-composer-bg, var(--app-derived-composer, #1a1a1a));
 }
-html[data-customization="on"][data-desktop-platform="darwin"]
+:where(html[data-customization="on"][data-desktop-platform="darwin"])
 	[data-slot="sidebar"] {
 	background: var(
 		--app-sidebar-bg,
