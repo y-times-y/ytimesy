@@ -21,7 +21,7 @@
 
 **ytimesy は AI ソフトウェアエンジニアです。** どのブラウザからでもクラウドで使えます。Mac 用デスクトップアプリなら、自分の Claude Code、ChatGPT、API キーを使って、自分のコンピューター上でチャットを動かせます。チャットは両者のあいだでいつでも移せます。
 
-<img src="docs/images/hero.png" alt="ytimesy アプリの画面。Needs you（対応待ち）、Working（作業中）、Recently finished（最近完了）に分類されたスレッド一覧の上に Super agent があり、Super agent のチャットと、対応が必要な項目をまとめた Overview（概要）が並ぶ" width="900">
+<img src="docs/images/hero.svg" alt="Super agent とスレッドが並ぶ ytimesy アプリ。要望を入力すると、アプリ全体がその見た目に変わる。巨大な惑星、漫画のページ、夏の夕暮れ、16 ビットの村、そして元の見た目へ" width="900">
 
 </div>
 

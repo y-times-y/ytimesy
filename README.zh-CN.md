@@ -21,7 +21,7 @@
 
 **ytimesy 是一名 AI 软件工程师。** 你可以在任意浏览器里通过云端使用它，也可以用 Mac 桌面应用，凭自己的 Claude Code、ChatGPT 或 API 密钥在自己的电脑上运行对话。两边的对话可以随时互相迁移。
 
-<img src="docs/images/hero.png" alt="ytimesy 应用界面：Super agent 位于线程列表上方，列表分为 Needs you（需要你处理）、Working（进行中）和 Recently finished（最近完成）三组；旁边是 Super agent 的对话，以及汇总待处理事项的 Overview（概览）" width="900">
+<img src="docs/images/hero.svg" alt="ytimesy 应用界面，包含 Super agent 及其线程。输入一句要求，整个应用就变成那种外观：巨大的行星、漫画页面、夏日傍晚、16 位像素村庄，再回到经典外观" width="900">
 
 </div>
 

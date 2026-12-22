@@ -21,7 +21,7 @@
 
 **O ytimesy é um engenheiro de software de IA.** Use na nuvem, em qualquer navegador, ou no app desktop para Mac, para rodar chats no seu próprio computador com o seu Claude Code, ChatGPT ou chave de API. Mova um chat de um para o outro quando quiser.
 
-<img src="docs/images/hero.png" alt="O app do ytimesy: o Super agent acima da lista de threads agrupadas em Needs you (precisam de você), Working (em andamento) e Recently finished (concluídas recentemente), o chat do Super agent e uma Overview (visão geral) do que precisa de você" width="900">
+<img src="docs/images/hero.svg" alt="O app do ytimesy com o Super agent e suas threads. Um pedido é digitado e o app inteiro muda para aquele visual: planetas gigantes, uma página de mangá, uma tarde de verão, uma vila em 16 bits, e de volta ao clássico" width="900">
 
 </div>
 

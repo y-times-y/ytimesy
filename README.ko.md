@@ -21,7 +21,7 @@
 
 **ytimesy는 AI 소프트웨어 엔지니어입니다.** 어떤 브라우저에서든 클라우드로 사용할 수 있고, Mac용 데스크톱 앱에서는 내 Claude Code, ChatGPT 또는 API 키로 내 컴퓨터에서 채팅을 실행할 수 있습니다. 채팅은 원할 때 둘 사이를 오갈 수 있습니다.
 
-<img src="docs/images/hero.png" alt="ytimesy 앱 화면: Needs you(확인 필요), Working(작업 중), Recently finished(최근 완료)로 묶인 스레드 목록 위의 Super agent, Super agent의 채팅, 그리고 확인이 필요한 항목을 모아 보여 주는 Overview(개요)" width="900">
+<img src="docs/images/hero.svg" alt="Super agent와 스레드가 있는 ytimesy 앱. 요청을 입력하면 앱 전체가 그 모습으로 바뀜: 거대한 행성, 만화 페이지, 여름 저녁, 16비트 마을, 그리고 다시 기본 모습" width="900">
 
 </div>
 
