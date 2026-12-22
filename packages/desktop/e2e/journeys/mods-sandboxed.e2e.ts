@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
+import { MOD_IDEAS } from "../../../../src/features/mods/mod-ideas";
 import { type Desktop, journey } from "../harness";
 import {
 	addExample,
@@ -390,18 +391,20 @@ test("Settings, Mods offers ideas, not ready-made mods: an idea opens a Customiz
 		expect(page.old, "no ready-made list and no address box").toBe(0);
 		expect(page.ideas.length).toBeGreaterThanOrEqual(3);
 		await shot(app, "b-06-ideas");
-		const idea = page.ideas[0] as string;
-		await clickInMods(app, idea);
+		expect(page.ideas).toEqual(MOD_IDEAS.map((idea) => idea.name));
+		const [idea] = MOD_IDEAS;
+		if (!idea) throw new Error("No ideas");
+		await clickInMods(app, idea.name);
 		await waitUntil(
 			() =>
 				app.c.eval<boolean>(
-					`!document.querySelector('[data-mods=settings]') && [...document.querySelectorAll('textarea')].some(t => t.value === ${JSON.stringify(idea)})`,
+					`!document.querySelector('[data-mods=settings]') && [...document.querySelectorAll('textarea')].some(t => t.value === ${JSON.stringify(idea.request)})`,
 					false,
 				),
 			"the idea waiting in the message box",
 		);
 		await shot(app, "b-07-idea-in-box");
 		await delay(1500);
-		expect(app.model.requestsFor(idea), "nothing is sent").toEqual([]);
+		expect(app.model.requestsFor(idea.request), "nothing is sent").toEqual([]);
 		expect(await problems()).toEqual({ toasts: [], pageErrors: [] });
 	}));

@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
+import { CUSTOMIZE_REQUEST_LIMIT } from "#/domain/open-customize";
 import { MOD_IDEAS } from "./mod-ideas";
 import { ModsSettings } from "./mods-settings";
 
@@ -49,4 +50,8 @@ it("offers a few ideas to ask for in the desktop app; the web cannot make change
 	expect(html.match(/data-mods-idea=/g)).toHaveLength(MOD_IDEAS.length);
 	expect(MOD_IDEAS.length).toBeGreaterThanOrEqual(3);
 	expect(MOD_IDEAS.length).toBeLessThanOrEqual(4);
+	for (const idea of MOD_IDEAS)
+		expect(idea.request.length, idea.name).toBeLessThanOrEqual(
+			CUSTOMIZE_REQUEST_LIMIT,
+		);
 });
