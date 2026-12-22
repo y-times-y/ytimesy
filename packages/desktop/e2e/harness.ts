@@ -1432,7 +1432,7 @@ export class Desktop {
 	 */
 	async startChatInAddedFolder(
 		text: string,
-		options: { model?: number; source?: string } = {},
+		options: { model?: number; source?: string; noWait?: boolean } = {},
 	) {
 		const name = this.options.repos?.[0];
 		if (!name) throw new Error("This journey has no repository to add");
@@ -1461,6 +1461,8 @@ export class Desktop {
 		}
 		const model = await this.pickModel(options.model ?? 0, options.source);
 		await this.send(text);
+		// A journey that acts again straight after the send (no wait for the chat to open).
+		if (options.noWait) return { chatId: "", model };
 		await must(
 			this.c,
 			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,

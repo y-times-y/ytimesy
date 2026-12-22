@@ -73,6 +73,20 @@ describe("a local turn's items shown before the server has them", () => {
 		).toEqual([earlier, user, tool, sent]);
 	});
 
+	it("does not bring back a waiting message the person removed", () => {
+		const tool = {
+			kind: "dynamicToolCall",
+			id: "t1",
+			tool: "bash",
+		} as unknown as SessionItem;
+		// The view no longer holds it (removed): the runner's next copy never adds it.
+		expect(mergeLocalTurnItems([earlier, user], [user, tool])).toEqual([
+			earlier,
+			user,
+			tool,
+		]);
+	});
+
 	it("never rolls the view back to an older copy", () => {
 		const shown = [earlier, user, agent("Hello there")];
 		expect(mergeLocalTurnItems(shown, [user, agent("Hello")])).toBeNull();

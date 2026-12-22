@@ -622,6 +622,23 @@ describe("queued user messages", () => {
 		expect(after.map((item) => item.id)).toEqual(["t1", "m1", "q1"]);
 		expect(after.filter(isQueuedUserMessage)).toHaveLength(0);
 	});
+	it("does not bring back a waiting message the person removed when the next live snapshot arrives", () => {
+		const turn = {
+			kind: "userMessage",
+			id: SessionItemId("t1"),
+			text: "Run sleep",
+		} as SessionItem;
+		const tool = {
+			kind: "agentMessage",
+			id: SessionItemId("m1"),
+			text: "ok",
+		} as SessionItem;
+		// Removed: the shown items no longer hold the waiting row.
+		expect(itemsWithProgress([turn], [turn, tool]).map((i) => i.id)).toEqual([
+			"t1",
+			"m1",
+		]);
+	});
 	it("marks the browser's own copy of a send made during a run", () => {
 		expect(
 			markedQueuedSend([delivered], "a").filter(isQueuedUserMessage),
