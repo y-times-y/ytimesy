@@ -7,6 +7,7 @@ import {
 	MOD_SLOT_TYPES,
 } from "./mod-manifest";
 import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
+import { SHADER_HELP } from "./mod-shader-help";
 import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
 import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
 
@@ -225,7 +226,20 @@ export const SHADERS_SECTION: GuideSection = {
 - **On one element:** \`background-image\` takes several layers (gradients, \`data:\` SVG or PNG), each with its own \`background-size\`, \`background-position\` and \`background-repeat\`. The element's token must be a plain colour or \`transparent\`, or its own \`background\` shorthand replaces your layers.
 - **Behind everything:** a \`background\` mod draws a page behind the app (fixed, no clicks). It shows through a layer only when that layer is see-through: set \`--app-bg\`, \`--app-sidebar-bg\`, \`--app-panel-bg\` or \`--app-composer-bg\` to \`transparent\` or an \`rgba()\` colour. \`inspect\` at a point lists the layers over it and marks the opaque ones; clear those and the scene appears.
 - **Room for art:** a background is drawn under a region's rows and text, so detailed art there runs behind the words. The sidebar is a column: its list scrolls and takes the free height, and the account row is last. \`padding-bottom\` (or \`padding-top\`) on \`[data-slot="sidebar"]\` keeps a strip with no rows in it, and art of that height at \`center bottom\` stays clear of them. Plain texture (sky, stars, a gradient) can fill the rest.
-- WebGL (\`ytimesyShaders\`, \`ytimesy/shaders.js\`) can leave the background blank; 2D canvas, SVG and CSS are reliable. Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
+- **Dithering:** the app ships a two-colour dithering shader for a mod's page (a \`background\` or a panel). It moves on the GPU, needs no network and takes your colours:
+
+\`\`\`html
+<div id="art" style="position:fixed;inset:0"></div>
+<script src="ytimesy/shaders.js"></script>
+<script>
+ytimesyShaders.mount(document.getElementById("art"), "dithering", {
+	colorBack: "#f3ead7", colorFront: "#e4502e", shape: "wave", type: "4x4", size: 3, speed: 0.4,
+});
+</script>
+\`\`\`
+
+  Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. Any other art is yours to draw: CSS, SVG or a 2D canvas.
+- Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
 
 ### Pixel art in CSS, SVG and canvas
 
