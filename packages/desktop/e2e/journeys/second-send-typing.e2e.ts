@@ -63,12 +63,14 @@ for (const held of [true, false])
 							sofar += ch;
 							const snap = JSON.parse(
 								await app.c.eval<string>(
-									`JSON.stringify((() => { const c = ${COMPOSER}; return { tag: c?.dataset.tag ?? null, value: c?.value ?? null, focus: Boolean(c) && document.activeElement === c, path: location.pathname.slice(0, 16) }; })())`,
+									`JSON.stringify((() => { const c = ${COMPOSER}; return { tag: c?.dataset.tag ?? null, value: c?.value ?? null, dis: c?.disabled, act: document.activeElement?.tagName, focus: Boolean(c) && document.activeElement === c, path: location.pathname.slice(0, 16) }; })())`,
 									false,
 								),
 							) as {
 								tag: string | null;
 								value: string | null;
+								dis?: boolean;
+								act?: string;
 								focus: boolean;
 								path: string;
 							};
@@ -77,7 +79,7 @@ for (const held of [true, false])
 							if (snap.value !== sofar && !broken)
 								broken = `after ${JSON.stringify(sofar)} the box holds ${JSON.stringify(snap.value)}`;
 							lines.push(
-								`${Date.now() - t0} ms key ${JSON.stringify(ch)} tag=${snap.tag} focus=${snap.focus} value=${JSON.stringify(snap.value)} path=${snap.path}`,
+								`${Date.now() - t0} ms key ${JSON.stringify(ch)} tag=${snap.tag} focus=${snap.focus} disabled=${snap.dis} active=${snap.act} value=${JSON.stringify(snap.value)} path=${snap.path}`,
 							);
 							await delay(50);
 						}
@@ -115,6 +117,7 @@ for (const held of [true, false])
 								lines.join("\n"),
 							);
 						console.log(`[e2e] ${name} ${head}`);
+						if (broken || focusLost) console.log(lines.join("\n"));
 						release();
 						expect(broken, `${name}: every character stays, in order`).toBe("");
 						expect(focusLost, `${name}: focus kept`).toBe(false);
