@@ -12,6 +12,11 @@ export type ThemeColors = {
 	readonly accent: string;
 	readonly bg: string;
 	readonly surface: string;
+	/**
+	 * What lies under a see-through page: the theme's base colour. A look that
+	 * draws a scene behind the app makes the page transparent.
+	 */
+	readonly base?: string;
 };
 
 export const THEME_CONTRAST_PAIRS = [
@@ -97,10 +102,16 @@ export function contrastRatio(fg: Rgba, bg: Rgba): number {
 }
 
 export function themeContrastReport(colors: ThemeColors): ContrastRow[] {
+	const base = colors.base ? parseRgb(colors.base) : null;
+	const page = parseRgb(colors.bg);
+	const under = page && base ? over(page, base) : page;
 	return THEME_CONTRAST_PAIRS.flatMap((pair) => {
 		const fg = parseRgb(colors[pair.fg]);
-		const bg = parseRgb(colors[pair.bg]);
-		if (!fg || !bg) return [];
+		const own = parseRgb(colors[pair.bg]);
+		if (!fg || !own || !under) return [];
+		const bg = pair.bg === "bg" ? under : over(own, under);
+		// Nothing solid to read against: only the scene, which is not one colour.
+		if (pair.bg === "bg" && bg[3] === 0) return [];
 		const ratio = Math.round(contrastRatio(fg, bg) * 100) / 100;
 		return [
 			{
