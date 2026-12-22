@@ -63,7 +63,7 @@ for (const held of [true, false])
 							sofar += ch;
 							const snap = JSON.parse(
 								await app.c.eval<string>(
-									`JSON.stringify((() => { const c = ${COMPOSER}; return { tag: c?.dataset.tag ?? null, value: c?.value ?? null, dis: c?.disabled, act: (() => { const a = document.activeElement; return `${a?.tagName}[${a?.getAttribute('aria-label') ?? ''}|${String(a?.className ?? '').slice(0, 40)}|${(a?.textContent ?? '').slice(0, 20)}|${a?.closest('[data-kind],[role=dialog],[role=menu],form')?.getAttribute('data-kind') ?? a?.parentElement?.className?.toString().slice(0, 30)}]`; })(), focus: Boolean(c) && document.activeElement === c, path: location.pathname.slice(0, 16) }; })())`,
+									`JSON.stringify((() => { const c = ${COMPOSER}; return { tag: c?.dataset.tag ?? null, value: c?.value ?? null, dis: c?.disabled, act: (() => { const a = document.activeElement; return [a?.tagName, a?.getAttribute('aria-label'), String(a?.className || '').slice(0, 40), (a?.textContent || '').slice(0, 20), String(a?.parentElement?.className || '').slice(0, 30)].join('|'); })(), focus: Boolean(c) && document.activeElement === c, path: location.pathname.slice(0, 16) }; })())`,
 									false,
 								),
 							) as 
