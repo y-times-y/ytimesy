@@ -40,6 +40,25 @@ export function probeAddress(address: string) {
 	return url.toString();
 }
 
+/**
+ * Windows that are closing. Destroying a window rejects its page's pending
+ * scripts from inside the page's destructor, where `isDestroyed()` still says
+ * false: work that then takes a picture (`capturePage`) crashes the whole app
+ * on macOS. So the work asks here, and this is set before anything is torn down.
+ */
+const closing = new WeakSet<BrowserWindow>();
+
+/** The probe window is going away or gone: nothing may be asked of it or its page. */
+export function isProbeClosing(window: BrowserWindow) {
+	return closing.has(window) || window.isDestroyed();
+}
+
+function destroyProbe(window: BrowserWindow) {
+	if (window.isDestroyed()) return;
+	closing.add(window);
+	window.destroy();
+}
+
 export type ProbeOpen = {
 	readonly appOrigin: string;
 	readonly appVersion: string;
@@ -89,6 +108,8 @@ export async function openProbeWindow(
 	probeContents.add(contents.id);
 	const id = contents.id;
 	window.once("closed", () => probeContents.delete(id));
+	// Closed by something else (the app quitting closes every window).
+	window.once("close", () => closing.add(window));
 	// Whatever asks to show it, it stays hidden.
 	window.on("show", () => window.hide());
 	contents.setAudioMuted(true);
@@ -123,7 +144,7 @@ export async function openProbeWindow(
 			void contents.loadURL(probeAddress(input.address));
 		});
 	} catch (error) {
-		if (!window.isDestroyed()) window.destroy();
+		destroyProbe(window);
 		throw error;
 	}
 	return window;
@@ -157,7 +178,7 @@ export function createProbeHost(input: {
 		const was = opened;
 		opened = null;
 		void was?.then((probe) => {
-			if (probe && !probe.window.isDestroyed()) probe.window.destroy();
+			if (probe) destroyProbe(probe.window);
 		});
 	};
 	const touch = () => {

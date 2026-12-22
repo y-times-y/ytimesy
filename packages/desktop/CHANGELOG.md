@@ -35,6 +35,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - A chat that has ended no longer shows as working, and one still running no longer shows as done.
 - Every finished turn counts in Usage, on Claude and ChatGPT plans too.
 - With a mod on, "Follow up…" no longer shows through under the suggested message.
+- On a Mac, the app no longer closes by itself when a chat that changes the app ends while a picture is being taken.
 
 ## [0.2.0-beta.8] - 2026-12-20
 

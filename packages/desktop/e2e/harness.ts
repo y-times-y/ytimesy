@@ -789,6 +789,7 @@ export class Desktop {
 					: {}),
 			},
 		});
+		this.watchForCrash(this.app);
 		this.loading = true;
 		if (first) {
 			const target = await pageTarget(this.app.port, 90_000);
@@ -2059,6 +2060,22 @@ export class Desktop {
 	}
 
 	/** A screenshot and the page's text for a failed journey (E2E_ARTIFACTS, uploaded by CI). */
+	private reportCrash: (error: Error) => void = () => undefined;
+	/** Rejects when the app's own process crashes: a journey then fails at once, not when its next wait runs out. */
+	readonly crashed = new Promise<never>((_, reject) => {
+		this.reportCrash = reject;
+	});
+	private watchForCrash(app: Launched) {
+		// Only a running journey listens; a crash outside one is no unhandled rejection.
+		this.crashed.catch(() => undefined);
+		void app.closed.then(() => {
+			const signal = app.child.signalCode;
+			// SIGTERM and SIGKILL are the harness's own quit and kill.
+			if (signal && signal !== "SIGTERM" && signal !== "SIGKILL")
+				this.reportCrash(new Error(`The app crashed (${signal})`));
+		});
+	}
+
 	async keepEvidence(label: string) {
 		const dir = process.env.E2E_ARTIFACTS;
 		if (!dir || !this.cdp) return;
@@ -2100,9 +2117,17 @@ export class Desktop {
 		this.cdp?.close();
 		this.app?.kill();
 		await this.model.stop();
+		await Promise.race([this.app?.closed, delay(5000)]);
 		await delay(300);
+		// The app's helpers end a moment after it and can still write here: a
+		// folder that is not empty yet is tried again, not a failed journey.
 		if (process.env.E2E_KEEP !== "1")
-			rmSync(this.dir, { recursive: true, force: true });
+			rmSync(this.dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 10,
+				retryDelay: 200,
+			});
 	}
 }
 
@@ -2144,7 +2169,7 @@ export async function journey(
 	await resetAccountCustomizations(context);
 	const app = await Desktop.open(context, name, options);
 	try {
-		await body(app);
+		await Promise.race([body(app), app.crashed]);
 		await app.checkInvariants();
 	} catch (error) {
 		await app.keepEvidence("failed");

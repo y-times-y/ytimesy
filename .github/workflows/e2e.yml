@@ -88,17 +88,18 @@ jobs:
       files: ${{ needs.plan.outputs.files }}
       shards: ${{ needs.plan.outputs.shards }}
 
-  # The journeys no longer fit one 15-minute job: three shards run side by side,
-  # and the job named e2e (the one people and scripts read) passes only when all do.
+  # About 66 minutes of journeys on a Mac (tests/slow-files.json), four shards of
+  # about 17 plus five of setup. The job named e2e (the one people and scripts
+  # read) passes only when all do.
   journeys:
     # Not on a pull request: the Linux journeys gate those.
     if: ${{ github.event_name != 'pull_request' }}
     runs-on: macos-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -140,12 +141,15 @@ jobs:
         run: |
           git config --global user.name "CI"
           git config --global user.email "ci@example.com"
+      # The step has the time limit, not the job: a step out of time is a failure
+      # and its artifacts are kept, a job out of time is cancelled without them.
       - name: Journeys
+        timeout-minutes: 28
         env:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
           E2E_SET: all
-        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/3
+        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/4
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -158,8 +162,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       # A job that did not run (skipped) is fine; one that ran must have passed.
+      # Anything else fails, by name or not: a job out of time was "abandoned".
       - name: Every journey job that ran passed
         run: |
-          test "${{ needs.plan.result }}" != "failure" -a "${{ needs.plan.result }}" != "cancelled"
-          test "${{ needs.linux.result }}" != "failure" -a "${{ needs.linux.result }}" != "cancelled"
-          test "${{ needs.journeys.result }}" != "failure" -a "${{ needs.journeys.result }}" != "cancelled"
+          for result in "plan=${{ needs.plan.result }}" "linux=${{ needs.linux.result }}" "journeys=${{ needs.journeys.result }}"; do
+            echo "$result"
+            case "${result#*=}" in success | skipped) ;; *) exit 1 ;; esac
+          done

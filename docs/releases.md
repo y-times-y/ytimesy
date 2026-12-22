@@ -33,7 +33,7 @@ so a red pull request cannot be merged.
 `packages/desktop/` runs, on Linux (`e2e-linux.yml`, ubuntu under xvfb, 2
 jobs), the core journeys (`packages/desktop/e2e/core-journeys.txt`) and every
 journey it adds or changes: they are the gate. Pushes to main run all of them
-on Linux (8 jobs) and on macOS (3 jobs), as does the nightly run, and a desktop
+on Linux (8 jobs) and on macOS (4 jobs), as does the nightly run, and a desktop
 release runs the full macOS set before its draft is made. A pull request that
 changes the harness, these workflows or the dependencies runs all of them too.
 Another journey can therefore break after a merge: whoever turns `main` red
