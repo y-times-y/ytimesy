@@ -213,6 +213,16 @@
 .harness-fuel li > :first-child {
 	height: 30px;
 }
+.harness-fuel li {
+	align-content: start;
+}
+.harness-fuel small {
+	display: block;
+	margin-top: 2px;
+	color: #a3a3a3;
+	font-size: 13px;
+	line-height: 1.3;
+}
 .harness-core {
 	padding: 20px 40px;
 	border-radius: 18px;

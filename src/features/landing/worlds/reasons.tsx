@@ -1,5 +1,5 @@
 import { Bookmark, GitFork, KeyRound, MonitorPlay, Wrench } from "lucide-react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { ClaudeMark } from "#/features/sessions/claude-mark";
 import { CodexMark } from "#/features/sessions/codex-mark";
 import { GrokMark } from "#/features/sessions/grok-mark";
@@ -13,9 +13,13 @@ import { CrewFeed } from "./crew-feed";
 import { WorldScene } from "./world-scene";
 
 /** What the harness runs on: the plan or key the person already has. */
-const FUEL = [
+const FUEL: readonly { name: string; via?: string; mark: ReactNode }[] = [
 	{ name: "ChatGPT plan", mark: <CodexMark size={30} /> },
-	{ name: "Claude plan", mark: <ClaudeMark size={30} /> },
+	{
+		name: "Claude plan",
+		via: "through Claude Code",
+		mark: <ClaudeMark size={30} />,
+	},
 	{ name: "Grok plan", mark: <GrokMark size={27} /> },
 	{ name: "API keys", mark: <KeyRound size={27} strokeWidth={1.75} /> },
 ];
@@ -125,7 +129,10 @@ export function Reasons() {
 						{FUEL.map((fuel) => (
 							<li key={fuel.name}>
 								{fuel.mark}
-								<span>{fuel.name}</span>
+								<span>
+									{fuel.name}
+									{fuel.via ? <small>{fuel.via}</small> : null}
+								</span>
 							</li>
 						))}
 					</ul>
