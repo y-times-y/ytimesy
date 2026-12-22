@@ -1,5 +1,7 @@
 import { Box, Server } from "lucide-react";
+import { isClaudeCodeRoute } from "#/domain/claude-code-route";
 import { parseLocalRouteId } from "#/domain/local-route";
+import { parseModelRouteId } from "#/domain/model-connection";
 import { ClaudeMark } from "./claude-mark";
 import { GrokMark } from "./grok-mark";
 import icons from "./model-provider-icons.json";
@@ -45,6 +47,23 @@ export function triggerLogoProvider(
 	if (local) return local.provider;
 	if (isClaudeCodeRoute) return "anthropic";
 	return route ? modelLogoProvider(route.modelId) : null;
+}
+
+/**
+ * The mark for a chat's recorded model, whatever its form (a computer's route,
+ * a key's route, a plan's bare id), or null when its maker is not known.
+ */
+export function chatModelLogoProvider(modelId: string): string | null {
+	const routed = triggerLogoProvider(
+		modelId,
+		parseModelRouteId(modelId),
+		isClaudeCodeRoute(modelId),
+	);
+	if (routed) return routed;
+	const maker = modelLogoProvider(modelId);
+	return maker === "openrouter" && !modelId.startsWith("openrouter/")
+		? null
+		: maker;
 }
 
 // Curated local subset of Simple Icons 1.2.97 (CC0); no remote image requests.
