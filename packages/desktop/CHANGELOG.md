@@ -36,6 +36,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - Every finished turn counts in Usage, on Claude and ChatGPT plans too.
 - With a mod on, "Follow up…" no longer shows through under the suggested message.
 - A chart or another mod view that loaded while the app was slow to start no longer says it could not be drawn.
+- A new chat's first message no longer stays on "Sending…" in an empty cloud chat while it runs in another chat on this computer.
 - On a Mac, the app no longer closes by itself when a chat that changes the app ends while a picture is being taken.
 
 ## [0.2.0-beta.8] - 2026-12-20

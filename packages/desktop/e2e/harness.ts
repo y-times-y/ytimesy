@@ -1438,6 +1438,8 @@ export class Desktop {
 			source?: string;
 			noWait?: boolean;
 			raw?: boolean;
+			/** Presses Enter another way (answerOnEnter). */
+			enter?: () => Promise<void>;
 		} = {},
 	) {
 		const name = this.options.repos?.[0];
@@ -1475,7 +1477,7 @@ export class Desktop {
 			await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
 			return { chatId: "", model };
 		}
-		await this.send(text);
+		await this.send(text, options.enter);
 		// A journey that acts again straight after the send (no wait for the chat to open).
 		if (options.noWait) return { chatId: "", model };
 		await must(
@@ -1643,7 +1645,10 @@ export class Desktop {
 	}
 
 	/** Types a message into the composer and presses Enter. */
-	async send(text: string) {
+	async send(
+		text: string,
+		enter = () => press(this.c, { key: "Enter", code: "Enter", vk: 13 }),
+	) {
 		this.model.sent.add(text);
 		for (let attempt = 0; attempt < 8; attempt++) {
 			try {
@@ -1656,7 +1661,7 @@ export class Desktop {
 					if ((await this.c.eval<string>(`${COMPOSER}.value`, false)) !== text)
 						continue;
 				}
-				await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+				await enter();
 				if (
 					await waitFor(
 						this.c,
@@ -1862,6 +1867,63 @@ export class Desktop {
 		);
 		return async () => {
 			await this.c.eval(`window[${JSON.stringify(key)}]?.()`, false);
+		};
+	}
+
+	/**
+	 * Holds the answer of the next server call whose address or body names
+	 * `text`, and lets it reach the page with the next Enter pressed there: the
+	 * moment between a message's Enter and its send. `enter` presses it with the
+	 * app's main process paused for a second, so the page has the answer before
+	 * anything it asks the app for (the folder's project), every time.
+	 */
+	async answerOnEnter(text: string) {
+		await this.c.eval(
+			`(() => {
+				const real = window.fetch;
+				window.__answerOnEnter = "waiting for the call";
+				window.fetch = async (...args) => {
+					const request = args[0];
+					let address = String(request?.url ?? request);
+					try { address = decodeURIComponent(address); } catch {}
+					const named = (address + String(args[1]?.body ?? "")).includes(${JSON.stringify(text)});
+					if (!named || window.__answerOnEnter !== "waiting for the call") return real(...args);
+					window.__answerOnEnter = "held";
+					const entered = new Promise((done) => {
+						const onKey = (event) => {
+							if (event.key !== "Enter") return;
+							window.removeEventListener("keydown", onKey, true);
+							done();
+						};
+						window.addEventListener("keydown", onKey, true);
+					});
+					const answer = await real(...args);
+					const body = await answer.arrayBuffer();
+					await entered;
+					window.__answerOnEnter = "landed";
+					return new Response(body, { status: answer.status, headers: answer.headers });
+				};
+			})()`,
+			false,
+		);
+		return {
+			enter: async () => {
+				const pid = this.app?.pid;
+				if (!pid) throw new Error("The app is not running");
+				await this.c.eval(
+					`setTimeout(() => ${COMPOSER}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true })), 500)`,
+					false,
+				);
+				process.kill(pid, "SIGSTOP");
+				try {
+					await delay(1500);
+				} finally {
+					process.kill(pid, "SIGCONT");
+				}
+			},
+			landed: async () =>
+				(await this.c.eval<string>("window.__answerOnEnter", false)) ===
+				"landed",
 		};
 	}
 

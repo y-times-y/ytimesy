@@ -395,6 +395,27 @@ export function isTurnRunning(status: SessionTurnStatus): boolean {
 }
 
 /**
+ * The chat open as a message goes out. The composer may wait between Enter and
+ * the send (it makes the folder's project first), so what it showed at Enter
+ * can be old: a new chat whose id landed in that wait is the open chat. Without
+ * it the message went to a chat of its own and the page stayed on the empty one.
+ * Any other chat opened meanwhile never takes the message.
+ */
+export function openChatForSend(input: {
+	/** The open chat when Enter was pressed. */
+	readonly shownChatId?: string | null;
+	/** The open chat now. */
+	readonly selectedChatId?: string | null;
+	/** The chat New chat made last. */
+	readonly createdChatId?: string | null;
+}): string | undefined {
+	if (input.shownChatId) return input.shownChatId;
+	return input.selectedChatId && input.selectedChatId === input.createdChatId
+		? input.selectedChatId
+		: undefined;
+}
+
+/**
  * Where the composer submit goes. A running chat keeps the follow-up: treating
  * it as a new-chat draft dropped the session id and the server opened another
  * chat. A turn already on screen whose id has not landed yet is held, so a

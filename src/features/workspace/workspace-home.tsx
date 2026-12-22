@@ -173,6 +173,7 @@ import {
 	lastUserMessageText,
 	markedQueuedSend,
 	messageDelivered,
+	openChatForSend,
 	type SendRecord,
 	type SessionTurnStatus,
 	sendsAfterView,
@@ -6125,8 +6126,12 @@ export function WorkspaceHome({
 														const previousTurnStatus = session.turnStatus;
 														// A running chat keeps the follow-up. Clearing its id here is
 														// what opened a second thread.
-														const openChatId =
-															session.agentSessionId ?? activeSessionId;
+														const openChatId = openChatForSend({
+															shownChatId:
+																session.agentSessionId ?? activeSessionId,
+															selectedChatId: selectedSessionIdRef.current,
+															createdChatId: createdChatId.current,
+														});
 														const target = composerSubmitTarget({
 															newChatDraft: composerDraftRef.current,
 															openChatId,

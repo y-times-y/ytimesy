@@ -33,3 +33,27 @@ test("a new chat sent to a folder on this computer stays open when the server's 
 		},
 		{ repos: ["shop-app"] },
 	));
+
+// Seen on a Mac runner (working-thread): the answer landed after Enter, while
+// the app was still making the folder's project. The message ran in a chat the
+// page did not open; the page showed the empty cloud chat with "Sending…".
+test("a new chat's message sent just before the server's new empty chat arrives runs in the chat on screen", () =>
+	journey(
+		context,
+		"new-chat-answer-mid-send",
+		async (app) => {
+			const answer = await app.answerOnEnter("avoidSessionIds");
+			const { chatId } = await app.startChatInAddedFolder("Set up the linter", {
+				enter: answer.enter,
+			});
+			expect(await answer.landed(), "the answer landed with Enter").toBe(true);
+			await app.waitForReply(chatId, "Set up the linter");
+			expect(await app.path(), "the chat the message went to").toContain(
+				chatId,
+			);
+			const { toasts, pageErrors } = await app.problems();
+			expect(toasts, "error toasts").toEqual([]);
+			expect(pageErrors, "page errors").toEqual([]);
+		},
+		{ repos: ["shop-app"] },
+	));
