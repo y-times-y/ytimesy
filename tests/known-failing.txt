@@ -13,7 +13,6 @@ packages/ytimesy-cli/src/repo-snapshot.test.ts
 src/domain/subagent-reader.test.ts
 src/features/landing/preview/preview-drift.test.tsx
 src/features/sessions/tool-mapping.test.ts
-src/features/workspace/environment-settings.test.tsx
 src/local-sessions/import-items.test.ts
 src/server/adapters/agent-session-egress.test.ts
 src/server/adapters/agent-session-items.test.ts
