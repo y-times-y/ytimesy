@@ -4,6 +4,10 @@ import {
 	type DeviceCapabilities,
 } from "./local-capabilities";
 import { localProviderLabel } from "./local-route";
+import {
+	type RouteUnavailable,
+	routeUnavailableText,
+} from "./route-unavailable";
 import type { ThreadModel, ThreadModelChoices } from "./y-squared-models";
 
 /**
@@ -28,14 +32,34 @@ export const COMPUTER_CLOUD_THREAD_REFUSAL =
 
 /**
  * What the computer knows about its logins beyond the models it offers: why a
- * provider is missing from the list. Only states, never a credential.
+ * provider is missing from the list, or why its models cannot run now. Only
+ * states and times, never a credential.
  */
 export type ComputerLogins = {
 	/** The Claude Code CLI: not installed, signed in, signed out, or not asked yet. */
 	readonly claudeCode?: "missing" | "signed-in" | "signed-out" | "unknown";
 	/** A Codex CLI login (~/.codex) was found but could not be taken into use: expired or unreadable. */
 	readonly codexCliUnusable?: boolean;
+	/**
+	 * A plan that hit its usage limit on this computer, and when it resets
+	 * (null: unknown, kept for an hour). Its models are listed, not usable.
+	 */
+	readonly limits?: Partial<Record<"claude-code" | "codex", number | null>>;
 };
+
+/** The typed reasons the computer offers no model now (route-unavailable.ts). */
+export function computerNoModelReasons(
+	caps: DeviceCapabilities | null,
+	logins: ComputerLogins = {},
+): RouteUnavailable[] {
+	if (!caps) return [{ kind: "not-reported" }];
+	const reasons: RouteUnavailable[] = [];
+	if (logins.claudeCode === "signed-out")
+		reasons.push({ kind: "signed-out", login: "claude-code" });
+	if (logins.codexCliUnusable)
+		reasons.push({ kind: "login-expired", login: "codex-cli" });
+	return reasons.length ? reasons : [{ kind: "no-login", where: "computer" }];
+}
 
 /**
  * Why the computer offers no model, in words the person can act on. Never a
@@ -44,40 +68,51 @@ export type ComputerLogins = {
 export function computerNoModelReason(
 	caps: DeviceCapabilities | null,
 	logins: ComputerLogins = {},
+	now = Date.now(),
 ): string {
-	if (!caps)
-		return "This computer has not reported its models yet: the ytimesy app on it is closed or still starting. Tell the person to open the app there; no thread can run until it reports.";
-	const reasons: string[] = [];
-	if (logins.claudeCode === "signed-out")
-		reasons.push(
-			"Claude Code on this computer is signed out: run `claude` in a terminal and sign in again (or /login inside it)",
-		);
-	if (logins.codexCliUnusable)
-		reasons.push(
-			"the ChatGPT login of the Codex CLI on this computer is not in use: it has expired or cannot be read (run `codex login` again), or it was turned off in Settings > This computer",
-		);
-	if (reasons.length)
-		return `No thread can run on this computer now: ${reasons.join("; ")}.`;
-	return "There is no model login on this computer: no Claude Code sign-in, no ChatGPT (Codex) sign-in and no API key. Tell the person to sign in to Claude Code or Codex, or add a key, in Settings > This computer.";
+	const reasons = computerNoModelReasons(caps, logins).map((reason) =>
+		routeUnavailableText(reason, now),
+	);
+	return `No thread can run on this computer now: ${reasons.join("; ")}.`;
 }
+
+const PLAN: Record<"claude-code" | "codex", "Claude" | "ChatGPT"> = {
+	"claude-code": "Claude",
+	codex: "ChatGPT",
+};
+/** A limit with no known reset is assumed to last this long after it was hit. */
+export const UNKNOWN_RESET_MS = 60 * 60_000;
 
 /** The model choices a computer's Y² has: the computer's own models, nothing else. */
 export function computerThreadChoices(
 	caps: DeviceCapabilities | null,
 	enabled: boolean,
 	logins?: ComputerLogins,
+	now = Date.now(),
 ): ThreadModelChoices {
+	const limited = (provider: string): RouteUnavailable | null => {
+		if (provider !== "claude-code" && provider !== "codex") return null;
+		const limits = logins?.limits ?? {};
+		if (!(provider in limits)) return null;
+		const resetsAt = limits[provider] ?? null;
+		if (resetsAt !== null && resetsAt <= now) return null;
+		return { kind: "usage-limit", plan: PLAN[provider], resetsAt };
+	};
 	const models: ThreadModel[] = caps
-		? capabilityModels(caps).map((model) => ({
-				id: model.id,
-				label: model.label,
-				harness: "api",
-				route: `${localProviderLabel(model.provider)} on this computer`,
-				tier: null,
-				reasoning: model.reasoning?.levels.map((level) => level.id) ?? [],
-				speeds: [],
-				usable: true,
-			}))
+		? capabilityModels(caps).map((model) => {
+				const spent = limited(model.provider);
+				return {
+					id: model.id,
+					label: model.label,
+					harness: "api",
+					route: `${localProviderLabel(model.provider)} on this computer`,
+					tier: null,
+					reasoning: model.reasoning?.levels.map((level) => level.id) ?? [],
+					speeds: [],
+					usable: !spent,
+					...(spent ? { unavailable: routeUnavailableText(spent, now) } : {}),
+				};
+			})
 		: [];
 	return {
 		enabled,
@@ -85,7 +120,7 @@ export function computerThreadChoices(
 		models,
 		...(models.length
 			? {}
-			: { noneReason: computerNoModelReason(caps, logins) }),
+			: { noneReason: computerNoModelReason(caps, logins, now) }),
 	};
 }
 

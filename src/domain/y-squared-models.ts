@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AgentProviderId } from "./agent-provider";
+import { routeUnavailableText } from "./route-unavailable";
 
 /**
  * Which model a thread runs on is Y²'s call (docs/y.md, "Choosing a thread's
@@ -52,8 +53,7 @@ export type ThreadModelChoices = {
 };
 
 /** The account has no route at all: the reason, never a bare "no model". */
-export const NO_ACCOUNT_MODEL_REASON =
-	"This account has no model sign-in or key: no ChatGPT or Claude plan is signed in and no API key is saved, so no thread can run. Tell the person to connect one in Settings > Models.";
+export const NO_ACCOUNT_MODEL_REASON = `No thread can run: ${routeUnavailableText({ kind: "no-login", where: "account" })}.`;
 
 export const Y_SQUARED_MODEL_CHOICE_OFF =
 	'Choosing models is switched off for this project (Project settings > Y² > "Let Y² choose a thread\'s model"). Threads use the default model. Tell the person once if they asked for a model, and that the switch is there.';

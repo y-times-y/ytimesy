@@ -103,6 +103,8 @@ describe("the schedule tool", () => {
 				},
 			),
 		).toContain("already has 10 active schedules");
-		expect(await run(null, { action: "list" })).toContain("not available here");
+		expect(await run(null, { action: "list" })).toContain(
+			"cannot schedule wake-ups yet",
+		);
 	});
 });
