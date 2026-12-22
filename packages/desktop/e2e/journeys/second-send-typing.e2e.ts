@@ -66,13 +66,14 @@ for (const held of [true, false])
 									`JSON.stringify((() => { const c = ${COMPOSER}; return { tag: c?.dataset.tag ?? null, value: c?.value ?? null, dis: c?.disabled, act: (() => { const a = document.activeElement; return [a?.tagName, a?.getAttribute('aria-label'), String(a?.className || '').slice(0, 40), (a?.textContent || '').slice(0, 20), String(a?.parentElement?.className || '').slice(0, 30)].join('|'); })(), focus: Boolean(c) && document.activeElement === c, path: location.pathname.slice(0, 16) }; })())`,
 									false,
 								),
-							) as 
+							) as {
 								tag: string | null;
 								value: string | null;
 								dis?: boolean;
 								act?: string;
 								focus: boolean;
-								path: string;;
+								path: string;
+							};
 							if (snap.tag !== "tagged") remounted = true;
 							if (!snap.focus) focusLost = true;
 							if (snap.value !== sofar && !broken)
