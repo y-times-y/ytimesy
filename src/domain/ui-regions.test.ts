@@ -150,6 +150,19 @@ describe("the customization hooks (user styles and themes depend on these names)
 			else expect(readers, token).toContain(`"${token}"`);
 	});
 
+	// The token sheet loads only with the customization flag, so a signed-out
+	// visitor never gets it: without these in styles.css every logo is black.
+	it("the logo's colours are in the app's own sheet, the same as the token sheet's", () => {
+		const facets = (file: string) =>
+			readFileSync(join(SRC, file), "utf8").match(
+				/--mark-[1-5]:\s*var\(--app-mark-[1-5], #[0-9a-f]{6}\)/g,
+			);
+		expect(facets("styles.css")).toHaveLength(5);
+		expect(facets("styles.css")).toEqual(
+			facets("features/mods/app-tokens.css"),
+		);
+	});
+
 	it("the token sheet is linked after the app's own sheet, so its rules win", () => {
 		const root = readFileSync(join(SRC, "routes/__root.tsx"), "utf8");
 		expect(root.indexOf("href: appTokensCss")).toBeGreaterThan(

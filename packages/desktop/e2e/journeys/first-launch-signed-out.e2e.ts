@@ -35,6 +35,16 @@ test("The loading screen the app shows while the page loads holds no front page 
 	);
 });
 
+/** The fill of every facet of every logo on the page; a colour that is not defined paints black. */
+const LOGO_FILLS = `[...document.querySelectorAll('.brand-mark path')].map((facet) => getComputedStyle(facet).fill)`;
+
+function expectLogoShows(fills: string[]) {
+	expect(fills.length, "the page shows the logo").toBeGreaterThan(0);
+	expect(fills, "no part of the logo is black on the dark page").not.toContain(
+		"rgb(0, 0, 0)",
+	);
+}
+
 /** Settled: the sign-in card shows. */
 const CARD_SHOWS = SIGN_IN_CARD;
 
@@ -102,12 +112,13 @@ test("A first launch, signed out with an empty profile, shows the sign-in card a
 	return journey(
 		context,
 		"first-launch-signed-out",
-		async () => {
+		async (app: Desktop) => {
 			await sampledForSettle(watch);
 			const seen = expectNeverLanding(watch);
 			expect(seen.cardSeen, "the sign-in card was shown").toBe(true);
 			const last = watch.samples.at(-1);
 			expect(last?.card, "the sign-in card shows at the end").toBe(true);
+			expectLogoShows(await app.c.eval<string[]>(LOGO_FILLS, false));
 		},
 		{
 			firstLaunch: {
@@ -280,6 +291,7 @@ test("The same check on a plain browser tab sees the website's front page (the c
 			]),
 		);
 		expect(seen.cardSeen, "no sign-in card on the front page").toBe(false);
+		expectLogoShows(await page.evaluate<string[]>(LOGO_FILLS));
 	} finally {
 		await browser.close();
 	}
