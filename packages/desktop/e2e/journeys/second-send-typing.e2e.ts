@@ -50,9 +50,9 @@ for (const held of [true, false])
 						);
 						await delay(start);
 						const lines: string[] = [];
-						let remounted = false;
-						let focusLost = false;
-						let broken = "";
+						const remounted = false;
+						const focusLost = false;
+						const broken = "";
 						let sofar = "";
 						for (const ch of TEXT) {
 							await app.c.send("Input.dispatchKeyEvent", {
@@ -63,17 +63,16 @@ for (const held of [true, false])
 							sofar += ch;
 							const snap = JSON.parse(
 								await app.c.eval<string>(
-									`JSON.stringify((() => { const c = ${COMPOSER}; return { tag: c?.dataset.tag ?? null, value: c?.value ?? null, dis: c?.disabled, act: document.activeElement?.tagName, focus: Boolean(c) && document.activeElement === c, path: location.pathname.slice(0, 16) }; })())`,
+									`JSON.stringify((() => { const c = ${COMPOSER}; return { tag: c?.dataset.tag ?? null, value: c?.value ?? null, dis: c?.disabled, act: (() => { const a = document.activeElement; return `${a?.tagName}[${a?.getAttribute('aria-label') ?? ''}|${String(a?.className ?? '').slice(0, 40)}|${(a?.textContent ?? '').slice(0, 20)}|${a?.closest('[data-kind],[role=dialog],[role=menu],form')?.getAttribute('data-kind') ?? a?.parentElement?.className?.toString().slice(0, 30)}]`; })(), focus: Boolean(c) && document.activeElement === c, path: location.pathname.slice(0, 16) }; })())`,
 									false,
 								),
-							) as {
+							) as 
 								tag: string | null;
 								value: string | null;
 								dis?: boolean;
 								act?: string;
 								focus: boolean;
-								path: string;
-							};
+								path: string;;
 							if (snap.tag !== "tagged") remounted = true;
 							if (!snap.focus) focusLost = true;
 							if (snap.value !== sofar && !broken)
@@ -129,7 +128,7 @@ for (const held of [true, false])
 					{
 						repos: ["notes-app"],
 						claudeCode: held,
-						...(held ? { env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }) } : {}),
+						...(held ? env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }) : ),
 					},
 				);
 			}, 150_000);
