@@ -1,3 +1,5 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { NEXT_SUGGESTION_PROMPT } from "../../../../src/domain/next-suggestion";
@@ -88,6 +90,25 @@ for (const source of ["anthropic", "claude-code"] as const) {
 					async () => (await suggestion(app)) === predicted,
 				);
 				await app.shot(`next-suggestion-${source}`);
+
+				// A mod that colours the placeholder must not bring it back under the suggestion.
+				const styles = join(app.profile, "mods", "styles");
+				mkdirSync(styles, { recursive: true });
+				writeFileSync(
+					join(styles, "placeholder.css"),
+					'[data-control="composer-input"]::placeholder { color: rgb(1, 2, 3) !important; opacity: 1; }',
+				);
+				const placeholder = (property: "color" | "opacity") =>
+					app.c.eval<string>(
+						`getComputedStyle(${BOX}, "::placeholder").${property}`,
+						false,
+					);
+				await until(
+					"the mod's placeholder colour",
+					async () => (await placeholder("color")) === "rgb(1, 2, 3)",
+				);
+				expect(await suggestion(app)).toBe(predicted);
+				expect(await placeholder("opacity"), "still hidden").toBe("0");
 				expect(await draft(app), "grey text is not a draft").toBe("");
 
 				await pressTab(app);

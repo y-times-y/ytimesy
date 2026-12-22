@@ -34,6 +34,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - Art in the sidebar and other regions shows.
 - A chat that has ended no longer shows as working, and one still running no longer shows as done.
 - Every finished turn counts in Usage, on Claude and ChatGPT plans too.
+- With a mod on, "Follow up…" no longer shows through under the suggested message.
 
 ## [0.2.0-beta.8] - 2026-12-20
 

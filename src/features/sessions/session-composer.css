@@ -150,7 +150,8 @@
 html:not([data-suggestions="off"])
 	.session-composer
 	textarea[data-suggested]::placeholder {
-	color: transparent;
+	/* A mod's own placeholder colour must not bring it back under the suggestion. */
+	opacity: 0 !important;
 }
 /* A draft (restored before the page is interactive, too) replaces it. */
 html[data-suggestions="off"] .composer-suggestion,
