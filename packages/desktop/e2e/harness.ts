@@ -14,7 +14,13 @@
  * model on loopback, and the only key it holds is a fake one.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -432,7 +438,7 @@ export type DesktopOptions = {
 	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
 	 */
 	codexCli?: boolean;
-	/** Lets the journey hold the app's answer to a send (holdAppSends). */
+	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
 	slowApp?: boolean;
 	/** Extra environment for the app (development hooks), given the journey's folder. */
 	env?: (dir: string) => Record<string, string>;
@@ -452,18 +458,35 @@ export type DesktopOptions = {
 
 /** While this file is in the journey's HOME, the app does not answer a send (`slowApp`). */
 const HOLD_SENDS_FILE = ".hold-sends";
+/** When this file appears there, the app tells its pages the computer's status once more (`slowApp`). */
+const REPEAT_STATUS_FILE = ".repeat-status";
 /** Loaded into the app before its own code: its "chats-send" handler waits while the file above exists. */
 const HOLD_SENDS_CODE = `
 const fs = require("node:fs");
 const path = require("node:path");
 const Module = require("node:module");
 const file = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_SENDS_FILE)});
+const statusFile = path.join(process.env.HOME || "", ${JSON.stringify(REPEAT_STATUS_FILE)});
 const load = Module._load;
 let wrapped = false;
 Module._load = function (request, ...rest) {
 	const loaded = load.call(this, request, ...rest);
 	if (request !== "electron" || wrapped || !loaded || !loaded.ipcMain) return loaded;
 	wrapped = true;
+	loaded.app.on("web-contents-created", (_event, contents) => {
+		const send = contents.send.bind(contents);
+		let status;
+		contents.send = (channel, ...args) => {
+			if (channel === "ytimesy:local-state") status = args;
+			return send(channel, ...args);
+		};
+		const timer = setInterval(() => {
+			if (contents.isDestroyed()) return clearInterval(timer);
+			if (!status || !fs.existsSync(statusFile)) return;
+			fs.rmSync(statusFile, { force: true });
+			send("ytimesy:local-state", ...status);
+		}, 50);
+	});
 	const handle = loaded.ipcMain.handle.bind(loaded.ipcMain);
 	loaded.ipcMain.handle = (channel, answer) =>
 		handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
@@ -1988,6 +2011,17 @@ export class Desktop {
 		const file = join(this.home, HOLD_SENDS_FILE);
 		writeFileSync(file, "");
 		return () => rmSync(file, { force: true });
+	}
+
+	/** The app tells its page the computer's status again, as it does on any change (`slowApp`). */
+	async repeatComputerStatus() {
+		const file = join(this.home, REPEAT_STATUS_FILE);
+		writeFileSync(file, "");
+		const end = Date.now() + 10_000;
+		while (existsSync(file)) {
+			if (Date.now() > end) throw new Error("The status was not repeated");
+			await delay(50);
+		}
 	}
 
 	/**

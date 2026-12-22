@@ -1,6 +1,9 @@
 import { expect, it } from "vitest";
 import { SessionItemId } from "./ids";
-import { reconcileOpenView } from "./open-view-reconcile";
+import {
+	computerSaysTurnEnded,
+	reconcileOpenView,
+} from "./open-view-reconcile";
 import {
 	itemsWithSendRegistered,
 	type SessionItem,
@@ -78,4 +81,137 @@ it("keeps the message through a view read before the store held it, and shows it
 	// The record is confirmed by that view, so a stale view later cannot bring a second copy.
 	const confirmed = sendsAfterView(sends, stored.items, now + 120);
 	expect(confirmed[0]?.confirmedAt).toBe(now + 120);
+});
+
+// CI, 2026-12-22: Stop was gone while a send waited for its answer.
+const user = (id: string, queued = false): SessionItem => ({
+	kind: "userMessage",
+	id: SessionItemId(id),
+	text: id,
+	...(queued ? { queued: true as const } : {}),
+});
+const reply = (id: string): SessionItem => ({
+	kind: "agentMessage",
+	id: SessionItemId(id),
+	text: id,
+});
+const now = 100_000;
+const send = (id: string, confirmedAt?: number) => ({
+	id,
+	text: id,
+	sentAt: now - 5_000,
+	...(confirmedAt ? { confirmedAt } : {}),
+});
+const before = [user("ask"), reply("answer")];
+const waiting: View = {
+	agentSessionId: "chat",
+	items: [...before, user("first"), user("second", true)],
+	turnStatus: "running",
+};
+const unanswered = [send("first"), send("second")];
+
+for (const turnStatus of ["idle", "completed", "failed"] as const) {
+	const read = (
+		items: readonly SessionItem[],
+		sends = unanswered,
+		stopRequested = false,
+		current = waiting,
+	) =>
+		reconcileOpenView({
+			current,
+			received: { agentSessionId: "chat", items, turnStatus },
+			progressFresh: false,
+			stopRequested,
+			sends,
+			now,
+		});
+
+	it(`a view without the unanswered message does not end its turn (${turnStatus})`, () => {
+		const shown = read(before) ?? waiting;
+		expect(shown.turnStatus).toBe("running");
+		expect(shown.items.map((item) => item.id)).toEqual(
+			waiting.items.map((item) => item.id),
+		);
+	});
+
+	it(`a view that holds the message with its turn ended ends it (${turnStatus})`, () => {
+		const ended = read(
+			[...before, user("first"), reply("done")],
+			[send("first")],
+			false,
+			{ ...waiting, items: [...before, user("first")] },
+		);
+		expect(ended?.turnStatus).toBe(turnStatus);
+	});
+
+	it(`this computer's store ends the turn only when it holds the message (${turnStatus})`, () => {
+		const says = (
+			items: readonly SessionItem[],
+			sends: ReturnType<typeof send>[],
+			current = waiting,
+		) =>
+			computerSaysTurnEnded({
+				current,
+				store: { items, turnStatus },
+				sends,
+				now,
+			});
+		expect(says(before, unanswered), "neither message").toBe(false);
+		expect(
+			says(before, [send("first", now), send("second", now)]),
+			"the server has it, this computer not yet",
+		).toBe(false);
+		expect(
+			says([...before, user("first")], [send("first", now), send("second")]),
+			"the next one is unanswered",
+		).toBe(false);
+		// A crash: the store holds the message; one waiting behind it does not count.
+		expect(
+			says(
+				[...before, user("first")],
+				[send("first", now), send("second", now)],
+			),
+			"a crashed turn",
+		).toBe(true);
+		expect(says([...before, user("first")], []), "sent long ago").toBe(true);
+	});
+}
+
+it("a pressed Stop still ends a turn whose message the view lacks", () => {
+	const stopped = reconcileOpenView({
+		current: waiting,
+		received: { agentSessionId: "chat", items: before, turnStatus: "idle" },
+		progressFresh: false,
+		stopRequested: true,
+		sends: unanswered,
+		now,
+	});
+	expect(stopped?.turnStatus).toBe("idle");
+});
+
+it("a failed send no longer holds the turn: its message left the page", () => {
+	const ended = reconcileOpenView({
+		current: { ...waiting, items: before },
+		received: {
+			agentSessionId: "chat",
+			items: before,
+			turnStatus: "completed",
+		},
+		progressFresh: false,
+		stopRequested: false,
+		sends: unanswered,
+		now,
+	});
+	// The guard for the last message shown decides, as before this rule.
+	expect(ended?.turnStatus).toBe("completed");
+});
+
+it("a store still running the turn says nothing", () => {
+	expect(
+		computerSaysTurnEnded({
+			current: waiting,
+			store: { items: waiting.items, turnStatus: "running" },
+			sends: [],
+		}),
+	).toBe(false);
 });

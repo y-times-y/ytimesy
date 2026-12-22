@@ -930,6 +930,26 @@ function holdsSend(items: readonly SessionItem[], send: SendRecord) {
 }
 
 /**
+ * Whether a message shown as sent is still unanswered and `items` (what a
+ * server or store holds) lacks it: they are from before the send, so they
+ * cannot tell how its turn went.
+ */
+export function sendUnanswered(
+	shown: readonly SessionItem[],
+	items: readonly SessionItem[],
+	sends: readonly SendRecord[],
+	now: number = Date.now(),
+): boolean {
+	return sends.some(
+		(send) =>
+			send.confirmedAt === undefined &&
+			now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS &&
+			holdsSend(shown, send) &&
+			!holdsSend(items, send),
+	);
+}
+
+/**
  * The records after a server view arrived (pass the items the server sent,
  * never the items shown, which include kept sends): sends it holds become
  * confirmed, and old ones (never held for the whole grace, or confirmed long

@@ -75,6 +75,7 @@ function slowChat(
 				repos: ["notes-app"],
 				claudeCode: true,
 				expectedToasts: fails ? [/^Failed to fetch$/] : [],
+				slowApp: true,
 				env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }),
 			},
 		);
@@ -118,6 +119,18 @@ async function stopWithOneWaiting(
 	await enter(app, FIRST);
 	await enter(app, SECOND);
 	expect(await box(app)).toBe("");
+	// The page reads the server and this computer's store again while neither
+	// holds the message: the turn it waits for has not ended.
+	await app.repeatComputerStatus();
+	const reads = Date.now() + 8000;
+	while (Date.now() < reads) {
+		await app.c.eval(`window.dispatchEvent(new Event("focus"))`, false);
+		expect(
+			await app.c.eval<boolean>(`Boolean(${STOP})`, false),
+			"Stop while the send is unanswered",
+		).toBe(true);
+		await delay(250);
+	}
 	await app.c.eval(`${STOP}.click()`, false);
 	await until("the waiting text in the box", async () =>
 		(await box(app)).includes(SECOND),

@@ -136,7 +136,10 @@ import {
 import { newThreadInput } from "#/domain/mod-part-inputs";
 import { openChatCookie } from "#/domain/open-chat-cookie";
 import { customizePrefillFromSearch } from "#/domain/open-customize";
-import { reconcileOpenView } from "#/domain/open-view-reconcile";
+import {
+	computerSaysTurnEnded,
+	reconcileOpenView,
+} from "#/domain/open-view-reconcile";
 import {
 	projectSetupChat,
 	setupComposerPlaceholder,
@@ -431,6 +434,7 @@ import {
 	onComputerChat,
 	readComputerHelpers,
 	readLocalChatEntries,
+	readLocalChatPage,
 	readOlderSessionItems,
 	readSession,
 	readSessionDelta,
@@ -3197,12 +3201,16 @@ export function WorkspaceHome({
 					// chat only this computer holds): this computer's own store already
 					// says it ended.
 					const chatId = selectedSessionIdRef.current;
-					void readLocalChatEntries().then((entries) => {
-						const held = entries?.find((entry) => entry.id === chatId);
-						if (!held || held.state === "running") return;
+					if (!chatId) return;
+					void readLocalChatPage(chatId).then((store) => {
+						if (!store) return;
 						setSession((current) =>
 							current.agentSessionId === chatId &&
-							current.turnStatus === "running"
+							computerSaysTurnEnded({
+								current,
+								store,
+								sends: sendsRef.current,
+							})
 								? { ...current, turnStatus: "failed" }
 								: current,
 						);
