@@ -43,6 +43,14 @@ What the desktop app adds to ytimesy:
 
 ## Why ytimesy
 
+### Missing something? Ask, and the app builds it.
+
+In the desktop app, open Settings, Mods and say what you want. There is no fork to keep up to date and nothing to compile.
+
+- **Mods change the app:** a new look, a panel, a button or a whole page. They run locked down, reach only what they declare, and follow your account to the web.
+- **Plugins give it new abilities:** reading files, running commands, using your own tools. They stay on your computer, and none runs until you allow it.
+- **Nothing is permanent.** Undo any change. A mod that crashes goes back to its last working version.
+
 ### Our own harness. Your subscription.
 
 ytimesy is the agent, not a window onto someone else's. It runs on the ChatGPT or Grok plan you already pay for, or your own API keys. A Claude plan runs through Claude Code, with ytimesy's tools added.
