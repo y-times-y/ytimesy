@@ -9,6 +9,7 @@ import { BENCHMARK, HARNESS_POST_PATH } from "../landing-facts";
 import "./reasons.css";
 import { AskedFor } from "./asked-for";
 import { CloudMove } from "./cloud-move";
+import { CrewFeed } from "./crew-feed";
 import { WorldScene } from "./world-scene";
 
 /** What the harness runs on: the plan or key the person already has. */
@@ -163,10 +164,10 @@ export function Reasons() {
 			<section className="reason reason-calm" aria-labelledby="reason-calm">
 				<WorldScene id="planets" />
 				<div className="reason-words">
-					<h2 id="reason-calm">One chat runs every agent.</h2>
+					<h2 id="reason-calm">Every project gets its own bot.</h2>
 					<p>
-						The Super agent starts your threads, follows each one and comes to
-						you only for a decision.
+						The Super agent coordinates all your chats. It watches them, fixes
+						what it can and pings you first.
 					</p>
 				</div>
 				<div className="crew">
@@ -189,16 +190,7 @@ export function Reasons() {
 							</li>
 						))}
 					</ul>
-					<div className="crew-ask">
-						<p>
-							<strong>Emails</strong> asks: each person's language, or always
-							English?
-						</p>
-						<p className="crew-options" aria-hidden="true">
-							<span>Their language</span>
-							<span>Always English</span>
-						</p>
-					</div>
+					<CrewFeed />
 				</div>
 			</section>
 		</div>

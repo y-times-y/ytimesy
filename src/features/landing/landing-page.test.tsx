@@ -36,7 +36,7 @@ it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and sup
 		"The app builds it.",
 		"Our own harness. Your subscription.",
 		"Flip to Cloud. Close your laptop.",
-		"One chat runs every agent.",
+		"Every project gets its own bot.",
 		"What will you turn it into?",
 	])
 		expect(flat).toContain(reason);
