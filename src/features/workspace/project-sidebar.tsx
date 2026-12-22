@@ -51,6 +51,7 @@ import {
 	type LocalThreadRow,
 } from "#/domain/local-thread-list";
 import { threadListInput } from "#/domain/mod-part-inputs";
+import { modelDisplayName } from "#/domain/model-display";
 import { type Project, projectDisplayName } from "#/domain/projects";
 import { isTurnRunning, type SessionTurnStatus } from "#/domain/session-item";
 import {
@@ -123,6 +124,14 @@ import { modPage } from "../mods/mod-page";
 import { ModPart } from "../mods/mod-parts";
 import { ModThreadRowExtras } from "../mods/mod-small-slots";
 import { requestJson } from "../projects/api";
+import {
+	chatModelLogoProvider,
+	ModelProviderLogo,
+} from "../sessions/model-provider-logo";
+import {
+	useShownChatModels,
+	withShownModel,
+} from "../sessions/shown-chat-model";
 import {
 	AddSuperAgentButton,
 	SuperAgentSettingsButton,
@@ -286,6 +295,7 @@ export function ProjectSidebar({
 	const sidebarHint = useShortcutHint("toggleSidebar");
 	const newChatHint = useShortcutHint("newChat");
 	const searchHint = useShortcutHint("searchSidebar");
+	const shownModels = useShownChatModels();
 	const [nowMs, setNowMs] = useState(() => renderedAtMs ?? Date.now());
 	const rename = useInlineRename((chatId, title) =>
 		onRenameChat?.(chatId, title),
@@ -1304,7 +1314,7 @@ export function ProjectSidebar({
 	}
 
 	function chatRow(
-		chat: SidebarChat,
+		listed: SidebarChat,
 		{
 			project,
 			pastFold = false,
@@ -1321,6 +1331,11 @@ export function ProjectSidebar({
 			search?: RowSearch;
 		} = {},
 	) {
+		// The open composer's model, and a not yet sent chat's place, come first.
+		const chat = withShownModel(listed, shownModels.get(listed.id));
+		const modelLogo = chat.listedModelId
+			? chatModelLogoProvider(chat.listedModelId)
+			: null;
 		// A chat only this computer holds has no server copy (nothing to warm up) and hangs under a folder, not a project.
 		const localOnly = chat.localOnly === true;
 		const note = historyNote(chat.history);
@@ -1517,10 +1532,17 @@ export function ProjectSidebar({
 												className="sidebar-chat-meta-icon"
 												data-control="thread-badge"
 												data-meta="model"
-												title={chat.listedModelId}
+												data-provider={modelLogo ?? undefined}
+												title={modelDisplayName(chat.listedModelId)}
 											>
-												<Cpu size={12} strokeWidth={1.5} aria-hidden="true" />
-												<span className="sr-only">{chat.listedModelId}</span>
+												{modelLogo ? (
+													<ModelProviderLogo provider={modelLogo} size={12} />
+												) : (
+													<Cpu size={12} strokeWidth={1.5} aria-hidden="true" />
+												)}
+												<span className="sr-only">
+													{modelDisplayName(chat.listedModelId)}
+												</span>
 											</span>
 										) : null}
 										{chatRunsOnComputer(chat) ? (
