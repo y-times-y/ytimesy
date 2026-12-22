@@ -357,6 +357,8 @@
 	}
 	addEventListener("resize", size);
 	size();
+	// The page can open before it has a size, without a resize event after.
+	setInterval(() => { if (Math.max(1, innerWidth) !== W || Math.max(1, innerHeight) !== H) size(); }, 250);
 
 	// 30 pictures a second: enough to roll, light on the machine.
 	let before = 0, running = false;

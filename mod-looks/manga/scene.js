@@ -68,7 +68,7 @@ function roof(g){const r=rng(7);
   g.fillStyle=PAPER;g.lineWidth=3.5;g.fillRect(px,py,360*S,20*S);g.strokeRect(px,py,360*S,20*S);
   for(let i=0;i<26;i++){g.lineWidth=.8+r();const a=px+r()*330*S,b=py+(4+r()*13)*S;g.beginPath();g.moveTo(a,b);g.lineTo(a+(6+r()*26)*S,b+r());g.stroke()}
 }
-function resize(){D=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;S=clamp(H/880,.62,1.3);cv.width=Math.round(W*D);cv.height=Math.round(H*D);lit=[];layer('sky',sky);layer('far',far);layer('mid',mid);layer('roof',roof);if(still)frame(4)}
+function resize(){D=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;S=clamp(H/880,.62,1.3);cv.width=Math.round(W*D);cv.height=Math.round(H*D);lit=[];layer('sky',sky);layer('far',far);layer('mid',mid);layer('roof',roof);if(still&&W&&H)frame(4)}
 
 // ---- moving things
 const clouds=[[.02,.17,1.1],[.42,.3,.8],[.78,.52,1.25],[.6,.1,.6]].map(([x,y,s],i)=>({x,y,s,r:rng(i+90)}));
@@ -179,6 +179,8 @@ function frame(t){T=t;busy+=(busyT-busy)*.06;stage+=(stageT-stage)*.16;
 }
 const page=matchMedia('(prefers-color-scheme: dark)');stageT=stage=page.matches?1:0;page.addEventListener('change',()=>{stageT=page.matches?1:0;if(still){stage=stageT;frame(4)}});
 addEventListener('resize',()=>{pat={};resize()});resize();
+// The page can open before it has a size, without a resize event after.
+setInterval(()=>{if(innerWidth!==W||innerHeight!==H){pat={};resize()}},250);
 if(!still){(function loop(ms){requestAnimationFrame(loop);if(document.hidden||ms-last<1000/25)return;last=ms;frame(ms/1000+20)})(0)}
 const y=window.ytimesy;
 if(y){const mood=t=>{const v=t&&(t['--app-mood']??t.mood);if(v!=null)setBusy(+v)};try{y.on('theme',mood)}catch(e){}}

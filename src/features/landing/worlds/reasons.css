@@ -213,6 +213,9 @@
 	line-height: 1.45;
 	text-align: left;
 }
+.reason-ask .y2-mark {
+	filter: invert(1);
+}
 .reason-ask-from {
 	display: flex;
 	align-items: center;
@@ -371,6 +374,11 @@
 		height: auto;
 		border-radius: 6px;
 		clip-path: none;
+	}
+	.reason-calm .reason-words p {
+		padding: 8px 12px;
+		border-radius: 4px;
+		background: #faf3e0;
 	}
 	.reason-plans {
 		grid-template-columns: repeat(2, 1fr);
