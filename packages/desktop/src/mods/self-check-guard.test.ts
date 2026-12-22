@@ -261,6 +261,78 @@ describe("the Customize guard", () => {
 		expect(calls).toContain("preview:before");
 	});
 
+	it("a look and the check after a write take turns: the check never repaints the page under a picture", async () => {
+		const log: string[] = [];
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		let css = "after";
+		const guard = createCustomizeGuard({
+			page: () => ({
+				begin: async () => {},
+				check: async () => {
+					await tick();
+					css = "after";
+					await tick();
+					return PASS;
+				},
+				capture: async () => {
+					await tick();
+					log.push(css);
+					return css;
+				},
+				inspect: async () => REPORT,
+				show: async () => async () => {},
+				preview: async (before) => {
+					css = before ? "before" : "after";
+					await tick();
+				},
+			}),
+			dirty: async () => true,
+			status: async () => "M styles/a.css",
+			lastGood: async () => GOOD,
+			current: () => GOOD,
+			revert: async () => {},
+			review: () => {},
+		});
+		for (const wait of [0, 5, 10, 15]) {
+			const looked = guard.look(["chat"]);
+			await new Promise((done) => setTimeout(done, wait));
+			const [result] = await Promise.all([
+				looked,
+				guard.afterTool(`t${wait}`, "write"),
+			]);
+			expect(result.images.map((image) => image.base64)).toEqual([
+				"after",
+				"before",
+			]);
+		}
+	});
+
+	it("the person's before and after are of the screen the change is on", async () => {
+		const { guard, calls, reviews } = setup([PASS, PASS], {
+			...GOOD,
+			styles: [
+				{ path: "styles/a.css", css: '[data-slot="sidebar"] { color: red; }' },
+			],
+		});
+		await guard.start("t1");
+		calls.length = 0;
+		await guard.afterTool("t1", "write");
+		await guard.beforeFinish("t1");
+		expect(
+			calls.filter((call) => /^(show|restore|preview)/.test(call)),
+		).toEqual([
+			"show:sidebar",
+			"preview:before",
+			"preview:now",
+			"restore:sidebar",
+		]);
+		// picture-1 was the turn's start (the chat, its sidebar closed).
+		expect(reviews[0]).toMatchObject({
+			after: "picture-2",
+			before: "picture-3",
+		});
+	});
+
 	describe("look with no screens named", () => {
 		const styled = (css: string): ModsSnapshot => ({
 			...GOOD,

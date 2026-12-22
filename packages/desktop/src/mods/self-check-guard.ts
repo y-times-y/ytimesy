@@ -193,11 +193,50 @@ export function createCustomizeGuard(input: {
 		}
 		return turn;
 	};
+	/** One piece of work on the page at a time: a check repaints the styles, which must not happen under a look (an agent sends a write and a look together). */
+	let last: Promise<unknown> = Promise.resolve();
+	const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+		const next = last.then(work, work);
+		last = next.catch(() => undefined);
+		return next;
+	};
 	/** Wide only unless `narrow`: the narrow width squeezes the visible window, so it is checked once, as the turn ends. */
 	const check = async (narrow = false) => {
 		const page = input.page();
 		if (!page) return null;
-		return page.check(await input.lastGood(), { narrow });
+		const lastGood = await input.lastGood();
+		return inTurn(() => page.check(lastGood, { narrow }));
+	};
+	/** A screen's pictures, now and (when `before` is given) as it was. */
+	const pictures = (
+		page: SelfCheckPage,
+		screen: LookScreen,
+		before: ModsSnapshot | null,
+	) =>
+		inTurn(async () => {
+			const restore = await page.show(screen);
+			try {
+				const now = await page.capture();
+				if (!before) return { now, was: null };
+				await page.preview(before);
+				try {
+					return { now, was: await page.capture() };
+				} finally {
+					await page.preview(null);
+				}
+			} finally {
+				await restore();
+			}
+		});
+	/** The turn's end for the person: on the screen the change is on. */
+	const reviewPictures = async (page: SelfCheckPage, turn: Turn) => {
+		const lastGood = await input.lastGood();
+		const [screen = "chat"] = screensOf(input.current(), lastGood);
+		// The chat's own picture was taken as the turn began.
+		if (screen === "chat")
+			return { before: turn.before || null, after: await page.capture() };
+		const { now, was } = await pictures(page, screen, lastGood);
+		return { before: was, after: now };
 	};
 
 	const finish = async (turnId: string): Promise<string | null> => {
@@ -217,13 +256,15 @@ export function createCustomizeGuard(input: {
 		const broken = result.problems.filter((problem) =>
 			HARD_BREAKAGE.includes(problem.kind),
 		);
-		const after = (await page?.capture().catch(() => null)) ?? null;
+		const shown = page
+			? await reviewPictures(page, turn).catch(() => null)
+			: null;
 		if (broken.length) await input.revert();
 		input.review({
 			turnId,
 			outcome: broken.length ? "reverted" : "kept",
-			before: turn.before || null,
-			after,
+			before: shown?.before ?? null,
+			after: shown?.after ?? null,
 			problems: broken.map((problem) => problem.detail),
 		});
 		return null;
@@ -293,24 +334,15 @@ export function createCustomizeGuard(input: {
 			const changed = await input.dirty().catch(() => false);
 			const images: LookImage[] = [];
 			for (const screen of wanted) {
-				const restore = await page.show(screen);
-				try {
-					const now = await page.capture();
-					if (now)
-						images.push({ label: `${screen}, with your change`, base64: now });
-					if (changed) {
-						await page.preview(lastGood);
-						const without = await page.capture();
-						await page.preview(null);
-						if (without)
-							images.push({
-								label: `${screen}, without your change`,
-								base64: without,
-							});
-					}
-				} finally {
-					await restore();
-				}
+				const { now, was } = await pictures(
+					page,
+					screen,
+					changed ? lastGood : null,
+				);
+				if (now)
+					images.push({ label: `${screen}, with your change`, base64: now });
+				if (was)
+					images.push({ label: `${screen}, without your change`, base64: was });
 			}
 			const result = changed ? await check().catch(() => null) : null;
 			return {
