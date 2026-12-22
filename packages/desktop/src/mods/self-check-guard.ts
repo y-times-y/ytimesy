@@ -100,22 +100,70 @@ const SCREEN_OF: readonly (readonly [LookScreen, RegExp])[] = [
 		"sidebar",
 		/sidebar|thread-(row|list)|super-agent-row|--list-|--app-(canvas|ink|row-height)/,
 	],
-	["right-panel", /right-panel|workspace-inspector|--app-panel-bg/],
+	["right-panel", /right-panel|panel\.tab|workspace-inspector|--app-panel-bg/],
 	["settings", /data-slot=\\*["']?settings/],
 ];
 
-/** The screens to picture when none is named: where the files changed since the last good version draw. */
-function screensOf(now: Files, before: Files): LookScreen[] {
-	const texts = (files: Files) =>
-		[...files.styles, ...(files.mods ?? [])].map((file) =>
-			JSON.stringify(file),
+type PluginChange = NonNullable<CustomizeReview["plugins"]>[number];
+
+/** What the folder's unsaved changes are, by the files that differ from the last good version. */
+function changesOf(now: Files, before: Files) {
+	const byName = (files: Files) =>
+		new Map<string, { text: string; manifest: Record<string, unknown> | null }>(
+			[
+				...files.styles.map(
+					(style) =>
+						[
+							style.path,
+							{ text: JSON.stringify(style), manifest: null },
+						] as const,
+				),
+				...(files.mods ?? []).map((mod) => {
+					let manifest: Record<string, unknown> = {};
+					try {
+						manifest = Object(JSON.parse(mod.files["mod.json"] ?? "{}"));
+					} catch {
+						// A broken manifest: treated as a mod with no slots.
+					}
+					return [
+						`${mod.folder}/`,
+						{ text: JSON.stringify(mod), manifest },
+					] as const;
+				}),
+			],
 		);
-	const old = new Set(texts(before));
-	const changed = texts(now)
-		.filter((file) => !old.has(file))
-		.join("\n");
+	const old = byName(before);
+	const current = byName(now);
+	const texts: string[] = [];
+	const plugins: PluginChange[] = [];
+	let visible = false;
+	// The page can be shown without a style or a theme, not without a mod that draws.
+	let canShowBefore = true;
+	for (const name of new Set([...old.keys(), ...current.keys()])) {
+		const was = old.get(name);
+		const is = current.get(name);
+		if (was?.text === is?.text) continue;
+		const manifest = (is ?? was)?.manifest ?? null;
+		if (manifest?.kind === "plugin") {
+			plugins.push({
+				name: String(manifest.name ?? name.slice(0, -1)),
+				change: !was ? "added" : !is ? "removed" : "updated",
+			});
+			continue;
+		}
+		visible = true;
+		texts.push(was?.text ?? "", is?.text ?? "");
+		if (!manifest) continue;
+		const slots = Array.isArray(manifest.slots) ? manifest.slots : [];
+		if (!slots.length || slots.some((slot) => Object(slot).type !== "theme"))
+			canShowBefore = false;
+	}
+	const changed = texts.join("\n");
 	const found = SCREEN_OF.filter(([, names]) => names.test(changed));
-	return found.length ? found.map(([screen]) => screen) : ["chat"];
+	const screens: LookScreen[] = found.length
+		? found.map(([screen]) => screen)
+		: ["chat"];
+	return { screens, plugins, visible, canShowBefore };
 }
 
 /** What the pictures leave out, so the agent need not guess why something is missing from one. */
@@ -231,11 +279,24 @@ export function createCustomizeGuard(input: {
 	/** The turn's end for the person: on the screen the change is on. */
 	const reviewPictures = async (page: SelfCheckPage, turn: Turn) => {
 		const lastGood = await input.lastGood();
-		const [screen = "chat"] = screensOf(input.current(), lastGood);
+		const { screens, visible, canShowBefore } = changesOf(
+			input.current(),
+			lastGood,
+		);
+		// Only plugins changed: there is nothing to see.
+		if (!visible) return null;
+		const [screen = "chat"] = screens;
 		// The chat's own picture was taken as the turn began.
 		if (screen === "chat")
-			return { before: turn.before || null, after: await page.capture() };
-		const { now, was } = await pictures(page, screen, lastGood);
+			return {
+				before: turn.before || null,
+				after: await inTurn(() => page.capture()),
+			};
+		const { now, was } = await pictures(
+			page,
+			screen,
+			canShowBefore ? lastGood : null,
+		);
 		return { before: was, after: now };
 	};
 
@@ -259,12 +320,17 @@ export function createCustomizeGuard(input: {
 		const shown = page
 			? await reviewPictures(page, turn).catch(() => null)
 			: null;
+		const plugins = await input
+			.lastGood()
+			.then((lastGood) => changesOf(input.current(), lastGood).plugins)
+			.catch(() => []);
 		if (broken.length) await input.revert();
 		input.review({
 			turnId,
 			outcome: broken.length ? "reverted" : "kept",
 			before: shown?.before ?? null,
 			after: shown?.after ?? null,
+			plugins,
 			problems: broken.map((problem) => problem.detail),
 		});
 		return null;
@@ -330,7 +396,7 @@ export function createCustomizeGuard(input: {
 			const named = screens.filter((screen) => LOOK_SCREENS.includes(screen));
 			const wanted = named.length
 				? named
-				: screensOf(input.current(), lastGood);
+				: changesOf(input.current(), lastGood).screens;
 			const changed = await input.dirty().catch(() => false);
 			const images: LookImage[] = [];
 			for (const screen of wanted) {

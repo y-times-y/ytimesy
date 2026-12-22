@@ -237,8 +237,20 @@ html[data-mod-background] .welcome-panel {
 }
 .mods-review-shots {
 	display: grid;
-	grid-template-columns: 1fr 1fr;
+	grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
 	gap: 8px;
+}
+.mods-review-plugin {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13px;
+	line-height: 18px;
+}
+.mods-review-kind {
+	margin-left: auto;
+	font-size: 12px;
+	color: #a3a3a3;
 }
 .mods-review-shot {
 	margin: 0;

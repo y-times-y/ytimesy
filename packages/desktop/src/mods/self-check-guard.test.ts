@@ -370,6 +370,59 @@ describe("the Customize guard", () => {
 		});
 	});
 
+	describe("the person's card, by what changed", () => {
+		const mod = (folder: string, manifest: object, code = "") => ({
+			folder,
+			files: { "mod.json": JSON.stringify(manifest), "index.js": code },
+		});
+		const plugin = (code = "") =>
+			mod("weather", { id: "weather", name: "Weather", kind: "plugin" }, code);
+		const reviewOf = async (now: ModsSnapshot) => {
+			const { guard, reviews } = setup([PASS], now);
+			await guard.start("t1");
+			await guard.beforeFinish("t1");
+			return reviews[0];
+		};
+
+		it("a plugin has nothing to picture: the card names it instead", async () => {
+			expect(await reviewOf({ ...GOOD, mods: [plugin()] })).toMatchObject({
+				outcome: "kept",
+				before: null,
+				after: null,
+				plugins: [{ name: "Weather", change: "added" }],
+			});
+		});
+
+		it("a plugin with a visible change: both the pictures and its name", async () => {
+			const review = await reviewOf({
+				...GOOD,
+				mods: [plugin()],
+				styles: [
+					{ path: "styles/a.css", css: ".sidebar-chat { color: red; }" },
+				],
+			});
+			expect(review?.before).toBeTruthy();
+			expect(review?.after).toBeTruthy();
+			expect(review?.plugins).toEqual([{ name: "Weather", change: "added" }]);
+		});
+
+		it("a new panel tab cannot be taken out of the page: only the after picture, with the panel open", async () => {
+			const review = await reviewOf({
+				...GOOD,
+				mods: [
+					mod("notes", {
+						id: "notes",
+						name: "Notes",
+						kind: "mod",
+						slots: [{ type: "panel.tab" }],
+					}),
+				],
+			});
+			expect(review).toMatchObject({ before: null, plugins: [] });
+			expect(review?.after).toBeTruthy();
+		});
+	});
+
 	describe("look with no screens named", () => {
 		const styled = (css: string): ModsSnapshot => ({
 			...GOOD,

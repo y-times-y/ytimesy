@@ -54,6 +54,11 @@ export type CustomizeReview = {
 	/** JPEG, base64: the window before the turn, and after it (when it went back: the change that was caught). */
 	readonly before: string | null;
 	readonly after: string | null;
+	/** Full-access plugins the turn changed: they draw nothing, so the card names them. Absent in older apps. */
+	readonly plugins?: readonly {
+		readonly name: string;
+		readonly change: "added" | "updated" | "removed";
+	}[];
 	/** Why it went back (the self-check's findings). */
 	readonly problems: readonly string[];
 };
