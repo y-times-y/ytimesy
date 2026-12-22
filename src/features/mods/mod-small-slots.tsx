@@ -6,7 +6,11 @@ import {
 	PopoverTrigger,
 } from "#/components/ui/popover";
 import { chordMatches } from "#/domain/keyboard-shortcuts";
-import type { SidebarChat } from "#/domain/sidebar-chats";
+import {
+	type ProjectChats,
+	recentSidebarChats,
+	type SidebarChat,
+} from "#/domain/sidebar-chats";
 import {
 	type CommandPaletteItem,
 	currentShortcutPlatform,
@@ -185,6 +189,20 @@ export function modThreadOf(
 					: "idle",
 		updatedAt: Number.isFinite(updated) ? updated : 0,
 	};
+}
+
+/**
+ * Every thread of these projects as a mod sees it: the ones the sidebar's
+ * Threads list shows, newest first, so never a project's Super agent chat
+ * (its stored title can be an internal wake).
+ */
+export function modThreadsOf<P extends { readonly id: string }>(
+	groups: readonly ProjectChats<P>[],
+	nameOf: (project: P) => string | null,
+): readonly ModThread[] {
+	return recentSidebarChats(groups).map(({ chat, project }) =>
+		modThreadOf(chat, nameOf(project)),
+	);
 }
 
 // ---- selected text ------------------------------------------------------------------------------

@@ -15,7 +15,7 @@ import { surfaceSlotsStore } from "./mod-surfaces-store";
 vi.mock("./mod-host", () => ({ modRuntime: { emit: vi.fn() } }));
 
 const { ModReplySegments } = await import("./mod-reply-blocks");
-const { modThreadOf } = await import("./mod-small-slots");
+const { modThreadOf, modThreadsOf } = await import("./mod-small-slots");
 
 describe("a reply with no block a mod draws", () => {
 	it("renders exactly as before: one Markdown segment with the reply's own key (the server's page too)", () => {
@@ -99,6 +99,25 @@ describe("the surfaces' calls on the page", () => {
 		]);
 		remove();
 		expect(surfaceCall("m", { method: "threads.list" })).toEqual([]);
+	});
+
+	it("leaves a project's Super agent chat out, as the sidebar's thread list does", () => {
+		const chat = (id: string, title: string, role?: "y2") =>
+			({ id, title, role, updatedAt: "2026-12-01T10:00:00.000Z" }) as never;
+		const listed = modThreadsOf(
+			[
+				{
+					project: { id: "p1", name: "shop-app" },
+					chats: [
+						chat("y2", "\u2063ytimesy-child-event:y2:1797902830506", "y2"),
+						chat("c1", "Fix login"),
+					],
+				},
+			],
+			(project) => project.name,
+		);
+		expect(listed.map((thread) => thread.title)).toEqual(["Fix login"]);
+		expect(listed[0]?.project).toBe("shop-app");
 	});
 });
 

@@ -336,7 +336,7 @@ import {
 import { modRuntime } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
 import { ModPart } from "../mods/mod-parts";
-import { modThreadOf, useModPaletteItems } from "../mods/mod-small-slots";
+import { modThreadsOf, useModPaletteItems } from "../mods/mod-small-slots";
 import { modThreads } from "../mods/mod-surface-services";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
@@ -1996,9 +1996,7 @@ export function WorkspaceHome({
 	useEffect(
 		() =>
 			modThreads.setReader(() =>
-				chatsForMods.current.flatMap(({ project, chats: listed }) =>
-					listed.map((chat) => modThreadOf(chat, projectDisplayName(project))),
-				),
+				modThreadsOf(chatsForMods.current, projectDisplayName),
 			),
 		[],
 	);
