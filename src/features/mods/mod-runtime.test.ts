@@ -233,6 +233,24 @@ describe("the mod runtime", () => {
 		);
 	});
 
+	it('a frame whose one "ready" came before the page listened is asked again, and is not called crashed', async () => {
+		const { runtime, services, frame, replies, tick } = setup();
+		// A slow page load: the frame said "ready" to nobody. It answers when asked.
+		frame.postMessage.mockImplementation((message: { type?: string }) => {
+			if (message.type === "are-you-ready")
+				void runtime.handleMessage(frame, { ytimesyMod: 1, type: "ready" });
+		});
+		tick(2000);
+		runtime.checkLoadTimeouts();
+		await Promise.resolve();
+		expect(services.loaded).toHaveBeenCalledWith("demo");
+		tick(LOAD_TIMEOUT_MS + 1);
+		runtime.checkLoadTimeouts();
+		expect(services.crashed).not.toHaveBeenCalled();
+		// Asked only while it has not answered.
+		expect(replies()).toEqual([{ ytimesyMod: 1, type: "are-you-ready" }]);
+	});
+
 	it("a loaded frame registered again (another mod was added, its own files did not change) is still loaded", async () => {
 		const { runtime, services, frame, tick } = setup();
 		await runtime.handleMessage(frame, { ytimesyMod: 1, type: "ready" });
