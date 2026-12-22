@@ -1,0 +1,25 @@
+/* Fit and finish, loaded last. */
+/* replies use the whole column, over a solid colour so text never depends on the scene */
+[data-slot="message"][data-role="assistant"] { width: 100% !important; max-width: 100% !important; background-color: #14203f; }
+[data-slot="message"][data-role="assistant"] :is(p, li, td, blockquote, p span, li span) { color: #f7efdb; }
+[data-slot="message"][data-role="assistant"] :not(pre) > code { background: #0a1226; color: #ffd587; box-shadow: 0 0 0 1px #52638f; }
+/* thread names wrap to two lines instead of being cut */
+[data-slot="thread-row"] [data-control="thread-title"] { white-space: normal !important; display: -webkit-box !important; -webkit-box-orient: vertical; -webkit-line-clamp: 2; height: auto !important; line-height: 17px !important; overflow: hidden; }
+[data-slot="thread-row"] [data-control="thread-meta"] { margin-top: 2px; }
+[data-slot="thread-list"] :is(h2, h3, h4) span, [data-slot="sidebar"] .sidebar-account-meta { color: #aeb9d6 !important; }
+/* the command cursor gets its own space before the text */
+[data-control="composer-input"] { padding-left: 16px !important; }
+.composer-input::before { left: 3px; }
+/* the battle log stays legible */
+[data-slot="messages"] > li:not(:has([data-slot="message"])) :is(div, p, span, details) { color: #b9c3de !important; }
+[data-slot="messages"] > li:not(:has([data-slot="message"])) svg.lucide-chevron-right { color: #ffc15a; }
+[data-slot="messages"] > li:not(:has([data-slot="message"])) code { color: #d5dbec; background: #1a2747; }
+.chat-place-option:not([data-active="true"]) { color: #aeb9d6 !important; opacity: 1 !important; }
+/* jump to the newest line */
+.timeline-jump button { background: #ffc15a !important; color: #1d1626 !important; border: 0 !important; box-shadow: inset -2px -2px #c07830, inset 2px 2px #ffe8ac, 0 0 0 2px #070c1a !important; }
+/* Settings and panel tabs: the chosen row */
+[data-slot="settings"] .settings-nav button[aria-current], [data-slot="settings"] .settings-nav button[aria-selected="true"], [data-slot="settings"] .settings-nav button[data-active="true"] { background: #2c4380; box-shadow: inset 3px 0 #ffc15a; }
+[data-slot="right-panel-tabs"] button { color: #e4dcc8; }
+[data-slot="right-panel-tabs"] button:hover { color: #ffc15a; }
+/* headings on the open sky */
+.welcome-panel:not([data-layout="chat"]) :is(h1, h2) { color: #fff6df; text-shadow: 2px 2px 0 #070c1a, -1px -1px 0 #070c1a, 1px -1px 0 #070c1a, -1px 1px 0 #070c1a; }

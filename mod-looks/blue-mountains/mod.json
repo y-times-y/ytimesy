@@ -1,0 +1,30 @@
+{
+	"id": "blue-mountains",
+	"name": "Blue mountains",
+	"version": "1.0.0",
+	"api": 2,
+	"description": "An endless flight over peaks and sea, in one blue.",
+	"capabilities": [
+		"threads.read"
+	],
+	"events": [
+		"message.sent",
+		"turn.started",
+		"turn.finished"
+	],
+	"slots": [
+		{
+			"type": "background",
+			"id": "scene",
+			"title": "Cobalt flight",
+			"entry": "scene.html"
+		},
+		{
+			"type": "theme",
+			"id": "theme",
+			"title": "Cobalt flight",
+			"entry": "theme.css",
+			"scheme": "light"
+		}
+	]
+}

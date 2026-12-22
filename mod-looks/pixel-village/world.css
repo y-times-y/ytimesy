@@ -1,0 +1,73 @@
+/* The world's rules: colour, type, square corners, pointer, icons, menus. */
+:root {
+	--app-canvas: #101a33;
+	--app-ink: #f4ead2;
+	--app-accent: #ffc15a;
+	--app-bg: transparent;
+	--app-text: #f7efdb;
+	--app-text-muted: #b4bdd6;
+	--app-surface: #1a2747;
+	--app-border: #52638f;
+	--app-sidebar-bg: rgba(14, 23, 47, 0.93);
+	--app-panel-bg: rgba(14, 23, 47, 0.95);
+	--app-composer-bg: #14203f;
+	--app-font: "Lanternfall", ui-monospace, Menlo, monospace;
+	--app-font-size: 13px;
+	--app-row-height: 34px;
+	--app-radius: 0px;
+	--app-radius-lg: 0px;
+	--app-shadow: 0 -2px #efe2bd, 0 2px #efe2bd, -2px 0 #efe2bd, 2px 0 #efe2bd, 0 0 0 4px #070c1a, 8px 8px 0 2px rgba(3, 6, 16, 0.55);
+	--app-mark-1: #e59a35; --app-mark-2: #b8662c; --app-mark-3: #8c4430; --app-mark-4: #ffc15a; --app-mark-5: #fff0b8;
+	--app-mark-ink: #f7efdb;
+	--app-code-bg: #0a1226; --app-code-text: #e9e3d2; --app-code-comment: #8d9bc0; --app-code-keyword: #ff9d7a; --app-code-string: #a5d982;
+	--app-code-number: #ffc15a; --app-code-function: #7fd6d0; --app-code-type: #c9a6ee; --app-code-variable: #f0d9a4;
+	--app-terminal-bg: #0a1226; --app-terminal-text: #f4ead2;
+	--app-ansi-0: #1a2747; --app-ansi-1: #f07a68; --app-ansi-2: #8ccc70; --app-ansi-3: #ffc15a; --app-ansi-4: #7ca8f0; --app-ansi-5: #c79af0; --app-ansi-6: #6fd0c8; --app-ansi-7: #e9e3d2;
+	--app-ansi-8: #7d8bb2; --app-ansi-9: #ff9d8a; --app-ansi-10: #aee690; --app-ansi-11: #ffdc8c; --app-ansi-12: #a4c4ff; --app-ansi-13: #dcbcff; --app-ansi-14: #98ebe2; --app-ansi-15: #ffffff;
+
+	--lv-ivory: #efe2bd;
+	--lv-night: #070c1a;
+	--lv-gold: #ffc15a;
+	/* a notched, two-ring window frame that takes no layout room */
+	--lv-frame: 0 -2px var(--lv-ivory), 0 2px var(--lv-ivory), -2px 0 var(--lv-ivory), 2px 0 var(--lv-ivory), 0 -4px var(--lv-night), 0 4px var(--lv-night), -4px 0 var(--lv-night), 4px 0 var(--lv-night), 0 0 0 2px var(--lv-night);
+	--lv-frame-dim: 0 -2px #6276a8, 0 2px #6276a8, -2px 0 #6276a8, 2px 0 #6276a8;
+	--lv-frame-gold: 0 -2px var(--lv-gold), 0 2px var(--lv-gold), -2px 0 var(--lv-gold), 2px 0 var(--lv-gold);
+	--lv-fill: linear-gradient(180deg, #1c2c55 0 25%, #182649 25% 50%, #14203f 50% 75%, #101a35 75%);
+	--lv-hand: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 12 12' shape-rendering='crispEdges'%3E%3Cpath fill='%23070c1a' d='M0 0h2v1h1v1h1v1h1v1h1v1h1v1h1v1h1v2H6v1h1v2H4v-2H3v1H2v1H0z'/%3E%3Cpath fill='%23f7efdb' d='M1 1h1v1h1v1h1v1h1v1h1v1h1v1H5v1h1v2H5V9H4V8H3v1H2v1H1z'/%3E%3Cpath fill='%23ffc15a' d='M1 1h1v8H1z'/%3E%3C/svg%3E") 2 2, auto;
+	--lv-point: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 13 13' shape-rendering='crispEdges'%3E%3Cpath fill='%23070c1a' d='M3 0h3v4h2v1h2v1h2v5h-1v2H4v-2H3v-1H2V9H1V8H0V5h3z'/%3E%3Cpath fill='%23f7efdb' d='M4 1h1v5h1V5h1v1h1V6h1v1h1V7h1v3h-1v1H5v-1H4V9H3V8H2V7H1V6h2v1h1z'/%3E%3Cpath fill='%23ffc15a' d='M5 11h5v1H5z'/%3E%3C/svg%3E") 8 2, pointer;
+}
+:root, body { cursor: var(--lv-hand); }
+:root body *, :root body *::before, :root body *::after { border-radius: 0 !important; }
+:root :is(button, a, summary, label, [role="button"], [role="radio"], [role="option"], [role="menuitem"]) { cursor: var(--lv-point); }
+:root button:disabled { cursor: var(--lv-hand); }
+:root :is(pre, code, kbd, .xterm, .cm-editor) { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+::selection { background: #ffc15a; color: #1a1420; }
+:root :focus-visible { outline: 2px solid var(--lv-gold); outline-offset: 2px; }
+::-webkit-scrollbar { width: 12px; height: 12px; }
+::-webkit-scrollbar-track { background: rgba(7, 12, 26, 0.6); }
+::-webkit-scrollbar-thumb { background: #52638f; border: 2px solid #070c1a; box-shadow: inset 2px 2px #8ea0cc, inset -2px -2px #34436e; }
+::-webkit-scrollbar-thumb:hover { background: #c78a3c; }
+
+/* pixel icons: the vector paths go, an 8x8 mask in the same colour stays; any icon not in the sheet turns square and hard-edged */
+svg.lucide { shape-rendering: crispEdges; stroke-linecap: square; stroke-linejoin: miter; }
+.lucide-plus { --i: 0; } .lucide-x { --i: 1; } .lucide-chevron-right { --i: 2; } .lucide-chevron-down { --i: 3; } .lucide-search { --i: 4; } .lucide-arrow-down-up { --i: 5; }
+.lucide-panel-left { --i: 6; } .lucide-panel-right { --i: 7; } .lucide-circle-dot, .lucide-file-text { --i: 8; } .lucide-git-pull-request { --i: 9; } .lucide-book-marked { --i: 10; } .lucide-paperclip { --i: 11; }
+.lucide-laptop { --i: 12; } .lucide-cloud { --i: 13; } .lucide-list-todo { --i: 14; } .lucide-folder, .lucide-folder-open, .lucide-folder-tree { --i: 15; } .lucide-copy { --i: 16; } .lucide-square-terminal, .lucide-terminal { --i: 17; }
+.lucide-user, .lucide-user-plus { --i: 18; } .lucide-message-square { --i: 19; } .lucide-shield { --i: 20; } .lucide-import { --i: 21; } .lucide-bot { --i: 22; } .lucide-blocks { --i: 23; } .lucide-palette { --i: 24; } .lucide-plug { --i: 25; }
+.lucide-gauge { --i: 26; } .lucide-archive { --i: 27; } .lucide-life-buoy { --i: 28; } .lucide-maximize-2 { --i: 29; } .lucide-git-branch, .lucide-git-compare { --i: 30; } .lucide-arrow-up { --i: 31; } .lucide-check { --i: 32; } .lucide-settings, .lucide-sliders-horizontal { --i: 33; }
+svg:is(.lucide-plus, .lucide-x, .lucide-chevron-right, .lucide-chevron-down, .lucide-search, .lucide-arrow-down-up, .lucide-panel-left, .lucide-panel-right, .lucide-circle-dot, .lucide-file-text, .lucide-git-pull-request, .lucide-book-marked, .lucide-paperclip, .lucide-laptop, .lucide-cloud, .lucide-list-todo, .lucide-folder, .lucide-folder-open, .lucide-folder-tree, .lucide-copy, .lucide-square-terminal, .lucide-terminal, .lucide-user, .lucide-user-plus, .lucide-message-square, .lucide-shield, .lucide-import, .lucide-bot, .lucide-blocks, .lucide-palette, .lucide-plug, .lucide-gauge, .lucide-archive, .lucide-life-buoy, .lucide-maximize-2, .lucide-git-branch, .lucide-git-compare, .lucide-arrow-up, .lucide-check, .lucide-settings, .lucide-sliders-horizontal) {
+	background-color: currentColor;
+	stroke: none; fill: none;
+	-webkit-mask: var(--lv-icons) calc(var(--i) * 100% / 33) 0 / 3400% 100% no-repeat;
+	mask: var(--lv-icons) calc(var(--i) * 100% / 33) 0 / 3400% 100% no-repeat;
+	image-rendering: pixelated;
+}
+
+/* shared motion, always in steps */
+@keyframes lv-charge { from { background-size: 0 100%; } to { background-size: 100% 100%; } }
+@keyframes lv-blink { 50% { opacity: 0.35; } }
+@keyframes lv-hop { 50% { transform: translateY(-2px); } }
+@keyframes lv-open { from { clip-path: inset(48% -6px); } to { clip-path: inset(-6px); } }
+@media (prefers-reduced-motion: reduce) {
+	:root body *, :root body *::before, :root body *::after { animation: none !important; }
+}

@@ -1,0 +1,52 @@
+{
+	"id": "pixel-village",
+	"name": "Pixel village",
+	"version": "1.0.0",
+	"api": 2,
+	"description": "A 16-bit village at night, with your threads as the party.",
+	"capabilities": [],
+	"main": "main.js",
+	"events": [
+		"turn.started",
+		"turn.finished",
+		"message.sent"
+	],
+	"slots": [
+		{
+			"type": "background",
+			"id": "scene",
+			"title": "Village at night",
+			"entry": "scene.html"
+		},
+		{
+			"type": "theme",
+			"id": "assets",
+			"title": "Type, party and icon art",
+			"entry": "assets.css"
+		},
+		{
+			"type": "theme",
+			"id": "world",
+			"title": "World",
+			"entry": "world.css"
+		},
+		{
+			"type": "theme",
+			"id": "party",
+			"title": "Party menu",
+			"entry": "party.css"
+		},
+		{
+			"type": "theme",
+			"id": "dialogue",
+			"title": "Dialogue boxes",
+			"entry": "dialogue.css"
+		},
+		{
+			"type": "theme",
+			"id": "zdetails",
+			"title": "Fit and finish",
+			"entry": "details.css"
+		}
+	]
+}

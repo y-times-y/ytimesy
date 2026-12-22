@@ -705,6 +705,11 @@ html[data-app-scheme="light"] .mod-question-text { background: #fafafa; color: #
 html[data-app-scheme="light"] .mod-question-meta { color: #6c6c6c; }
 html[data-app-scheme="light"] .mods-idea { color: #141414; }
 html[data-app-scheme="light"] .mods-idea + .mods-idea { border-top: 1px solid #d5d5d5; }
+html[data-app-scheme="light"] .mods-look { color: #141414; }
+html[data-app-scheme="light"] .mods-look img { outline: 1px solid #d5d5d5; }
+html[data-app-scheme="light"] .mods-look:hover img { outline-color: #9d9d9d; }
+html[data-app-scheme="light"] .mods-look:focus-visible img, html[data-app-scheme="light"] .mods-look[aria-pressed="true"] img { outline: 2px solid #141414; }
+html[data-app-scheme="light"] .mods-looks + .mods-idea { border-top: 1px solid #d5d5d5; }
 html[data-app-scheme="light"] .mods-idea svg { color: #6c6c6c; }
 html[data-app-scheme="light"] .mods-idea:hover, html[data-app-scheme="light"] .mods-idea:focus-visible { background: #f3f3f3; }
 html[data-app-scheme="light"] .mods-contrast-low { color: #7e3600; }

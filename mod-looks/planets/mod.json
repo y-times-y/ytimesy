@@ -1,0 +1,27 @@
+{
+	"id": "planets",
+	"name": "Planets",
+	"version": "1.0.0",
+	"api": 2,
+	"description": "Fly past giant ringed planets, drawn in dots.",
+	"capabilities": [],
+	"events": [
+		"message.sent",
+		"turn.started",
+		"turn.finished"
+	],
+	"slots": [
+		{
+			"type": "background",
+			"id": "scene",
+			"title": "Dither planets",
+			"entry": "scene.html"
+		},
+		{
+			"type": "theme",
+			"id": "theme",
+			"title": "Dither planets",
+			"entry": "theme.css"
+		}
+	]
+}

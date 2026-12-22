@@ -1,0 +1,34 @@
+{
+	"id": "woodblock-sea",
+	"name": "Woodblock sea",
+	"version": "1.0.0",
+	"api": 2,
+	"description": "Rolling waves, small boats and a red sun.",
+	"capabilities": [],
+	"events": [
+		"turn.started",
+		"turn.finished"
+	],
+	"slots": [
+		{
+			"type": "background",
+			"id": "scene",
+			"title": "Woodblock sea",
+			"entry": "scene.html"
+		},
+		{
+			"type": "theme",
+			"id": "theme",
+			"title": "Woodblock sea",
+			"entry": "theme.css",
+			"scheme": "light"
+		},
+		{
+			"type": "theme",
+			"id": "details",
+			"title": "Woodblock sea small print",
+			"entry": "details.css",
+			"scheme": "light"
+		}
+	]
+}

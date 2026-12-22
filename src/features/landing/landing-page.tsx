@@ -33,6 +33,7 @@ import {
 import { LANDING_HERO_END } from "./landing-first-paint";
 import "./landing-page.css";
 import { PREVIEW } from "./preview/preview.gen";
+import { LiveHero } from "./worlds/live-hero";
 import "./preview/preview-styles.gen";
 
 /** The auth route's optional search parameters, all unset. */
@@ -154,17 +155,22 @@ export function LandingPage() {
 		<div className="landing">
 			<LandingHeader />
 			<main>
-				<section className="landing-hero" aria-labelledby="landing-title">
-					<h1 id="landing-title">AI Software Engineer in the Cloud</h1>
-					<div className="landing-actions">
-						<HeroDownloadButtons />
-					</div>
-					<div className="landing-shot-frame">
-						<AppPreview />
-					</div>
-					{/* The first paint waits until the page is parsed up to here. */}
-					<span id={LANDING_HERO_END} hidden />
-				</section>
+				<div className="landing-stage">
+					<section className="landing-hero" aria-labelledby="landing-title">
+						<h1 id="landing-title" className="landing-title">
+							AI Software Engineer in the Cloud
+						</h1>
+						<div className="landing-actions">
+							<HeroDownloadButtons />
+						</div>
+						<div className="landing-shot-frame">
+							<AppPreview />
+						</div>
+						{/* The first paint waits until the page is parsed up to here. */}
+						<span id={LANDING_HERO_END} hidden />
+					</section>
+					<LiveHero />
+				</div>
 				<Benchmark />
 				<Models />
 				<Features />

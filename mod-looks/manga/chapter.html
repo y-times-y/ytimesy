@@ -1,0 +1,12 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="font.css"><style>
+html,body{margin:0;background:transparent}
+.p{position:relative;box-sizing:border-box;height:210px;margin:8px;overflow:hidden;background:#f7f6f2;color:#0b0b0c;border:4px solid #0b0b0c;outline:4px solid #f7f6f2;clip-path:polygon(0 10px,100% 0,100% calc(100% - 10px),0 100%);font-family:"Rooftop Ink","Avenir Next",sans-serif}
+.r{position:absolute;inset:-60%;background:repeating-conic-gradient(from 0deg at 50% 50%,#0b0b0c 0 .7deg,transparent .9deg 3.1deg,#0b0b0c 3.3deg 4.6deg,transparent 4.8deg 9deg);-webkit-mask:radial-gradient(ellipse 34% 26%,transparent 60%,#000 100%);mask:radial-gradient(ellipse 34% 26%,transparent 60%,#000 100%);animation:r .5s steps(1) infinite}
+@keyframes r{0%{transform:rotate(0)}33%{transform:rotate(2.1deg)}66%{transform:rotate(-1.7deg)}}
+.t{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;text-align:center;gap:10px;padding:0 24px}
+h1{margin:0;font-weight:900;font-size:clamp(26px,7.4vw,54px);line-height:1;transform:rotate(-3deg);text-shadow:0 0 0 #f7f6f2,3px 3px 0 #f7f6f2,-3px -3px 0 #f7f6f2,3px -3px 0 #f7f6f2,-3px 3px 0 #f7f6f2,0 4px 0 #f7f6f2,0 -4px 0 #f7f6f2;animation:slam .4s cubic-bezier(.2,1.6,.4,1)}
+@keyframes slam{from{transform:rotate(-9deg) scale(2);opacity:0}}
+span{background:#0b0b0c;color:#f7f6f2;padding:6px 14px 5px;font-size:15px;transform:rotate(-3deg);max-width:80vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}span:empty{display:none}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body><div class="p"><div class="r"></div><div class="t"><span id="n"></span><h1>What happens next?</h1></div></div>
+<script>ytimesy.part.onInput(i=>{const p=i&&i.project;document.getElementById('n').textContent=p?'Chapter: '+(typeof p==='string'?p:p.name||p.title||''):''})</script></body></html>

@@ -1,0 +1,113 @@
+:root {
+	--dp-ink: #0b0806;
+	--dp-orange: #ff5a14;
+	--dp-cream: #ffefd5;
+	--dp-line: #3a2c22;
+
+	--app-canvas: #0b0806;
+	--app-ink: #ffefd5;
+	--app-accent: #ff5a14;
+	--app-bg: transparent;
+	--app-text: #ffefd5;
+	--app-text-muted: #c3b19a;
+	--app-surface: #17110d;
+	--app-border: #3a2c22;
+	--app-sidebar-bg: transparent;
+	--app-panel-bg: #0b0806;
+	--app-composer-bg: #0b0806;
+	--app-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+	--app-radius: 6px;
+	--app-radius-lg: 10px;
+	--app-shadow: 0 0 0 1px #3a2c22, 0 16px 40px rgba(0, 0, 0, 0.6);
+
+	--app-mark-1: #ff5a14;
+	--app-mark-2: #e04a0b;
+	--app-mark-3: #ff7a3d;
+	--app-mark-4: #b93a06;
+	--app-mark-5: #ffefd5;
+	--app-mark-ink: #ffefd5;
+
+	--app-code-bg: #17110d;
+	--app-code-text: #ffefd5;
+	--app-code-comment: #a08d78;
+	--app-code-keyword: #ff7a3d;
+	--app-code-string: #ffc79a;
+	--app-code-number: #ff9a66;
+	--app-code-function: #ffefd5;
+	--app-code-type: #ffb27d;
+	--app-code-variable: #ecdcc3;
+	--app-terminal-bg: #0b0806;
+	--app-terminal-text: #ffefd5;
+}
+
+/* The film runs behind these two layers. */
+.workspace-main,
+.welcome-panel { background: transparent !important; }
+
+[data-slot="settings"] { --app-bg: #0b0806; background-color: #0b0806; }
+
+/* Sidebar: solid plates behind the words, film between and below them. */
+[data-slot="sidebar"] {
+	--list-text-strong: #ffefd5;
+	--list-text-secondary: #ecdcc3;
+	--list-text-muted: #c3b19a;
+	--list-heading-color: #ffefd5;
+	--list-icon-color: #ecdcc3;
+	--list-hover-bg: #241a13;
+	--list-selected-bg: #33241a;
+	border-color: transparent;
+}
+.sidebar-toolbar,
+.sidebar-nav,
+[data-slot="sidebar"] .sidebar-y-sections,
+[data-slot="sidebar"] .sidebar-account,
+[data-slot="sidebar"] .brand,
+[data-slot="sidebar"] .sidebar-brand-toggle { background-color: var(--dp-ink); }
+.sidebar-toolbar { border-radius: 8px 8px 0 0; box-shadow: 0 4px 0 var(--dp-ink); }
+.sidebar-nav { box-shadow: 0 12px 0 var(--dp-ink); }
+[data-slot="sidebar"] .sidebar-y-sections { border-radius: 0 0 8px 8px; }
+[data-slot="sidebar"] .sidebar-account { border-radius: 8px; }
+[data-slot="thread-list"] h4 span { color: var(--list-text-muted); }
+[data-control="thread-meta"] { filter: sepia(1); }
+.workspace-sidebar-toggle { background-color: var(--dp-ink); border-radius: 8px; }
+[data-slot="sidebar"] .brand { border-radius: 8px; }
+[data-slot="sidebar"] .sidebar-brand-toggle { height: 32px; margin-top: 6px; border-radius: 8px; }
+[data-control="thread-icon"] { filter: grayscale(1) brightness(1.5); }
+
+/* Chat: one calm black column, contiguous from row to row. */
+[data-slot="messages"] > li:not([data-kind="userMessage"]) {
+	background: var(--dp-ink);
+	box-shadow: -20px 0 0 var(--dp-ink), 20px 0 0 var(--dp-ink), 0 14px 0 var(--dp-ink), -20px 14px 0 var(--dp-ink), 20px 14px 0 var(--dp-ink);
+}
+[data-slot="message"][data-role="user"] > p {
+	background: var(--dp-cream);
+	color: var(--dp-ink);
+	border-color: transparent;
+	border-radius: 10px;
+}
+
+/* Header: a label, not a bar. */
+[data-slot="header"] { border-color: transparent; }
+[data-control="header-title"] {
+	flex: 0 1 auto;
+	width: fit-content;
+	padding: 5px 10px;
+	border-radius: 6px;
+	background: var(--dp-ink);
+}
+[data-control="right-panel-toggle"] { top: 6px; right: 8px; width: 32px; height: 32px; background: var(--dp-ink); border-radius: 8px; }
+
+[data-control="composer-box"] {
+	border: 1px solid var(--dp-line);
+	border-radius: 12px;
+	box-shadow: none;
+}
+[data-control="composer-box"]:focus-within { border-color: var(--dp-orange); }
+:root[data-agent-turn="running"] [data-control="composer-box"] { border-color: var(--dp-orange); }
+[data-control="place-toggle"] { width: fit-content; padding-right: 12px; border-radius: 8px; background: var(--dp-ink); }
+[data-control="send"] .send-face,
+[data-control="stop"] .send-face { background: var(--dp-orange); color: var(--dp-ink); }
+
+/* A thread named in a message reads in the bubble's own ink. */
+[data-slot="message"][data-role="user"] a.reference-chip,
+[data-slot="message"][data-role="user"] a.reference-chip :not(svg, svg *) { color: inherit !important; }

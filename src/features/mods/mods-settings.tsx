@@ -18,6 +18,7 @@ import {
 	useCustomizations,
 	webSafeMode,
 } from "./customizations-store";
+import { Looks } from "./looks";
 import { useAllMods } from "./mod-host";
 import { ModIdeas } from "./mod-ideas";
 import { ModsList } from "./mods-list";
@@ -301,6 +302,7 @@ export function ModsSettings() {
 					) : null}
 				</div>
 			)}
+			<Looks />
 			<ModIdeas />
 			<AllowPluginsGroup />
 			<PartsSettings />
