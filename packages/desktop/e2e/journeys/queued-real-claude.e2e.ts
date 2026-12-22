@@ -75,7 +75,12 @@ test.skipIf(!real)(
 				let endedAt = 0;
 				for (let i = 0; i < 2000; i++) {
 					const s = JSON.parse(await state());
-					if (!two && s.stop && Date.now() - t0 > 8000) {
+					if (
+						!two &&
+						(process.env.E2E_EARLY
+							? Date.now() - t0 > Number(process.env.E2E_EARLY)
+							: s.stop && Date.now() - t0 > 8000)
+					) {
 						two = true;
 						note("typing message 2 (mid-turn)");
 						await app.typeAndEnter("QUEUED-TWO");
@@ -111,7 +116,8 @@ test.skipIf(!real)(
 			{
 				repos: ["notes-app"],
 				realClaude: REAL_BIN,
-				env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }),
+				env: () =>
+					process.env.E2E_LOCAL_ONLY ? {} : { YTIMESY_LOCAL_ONLY: "nobody" },
 			},
 		);
 	},

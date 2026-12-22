@@ -599,9 +599,18 @@ export function ProjectSidebar({
 		onToggle();
 		// Focus follows the toggle that stays: the sidebar's own once open,
 		// the chat's top-left one once closed.
-		requestAnimationFrame(() =>
-			(expanded ? leftToggle : sidebarToggle).current?.focus(),
-		);
+		// Not when focus is already somewhere else on the page (the composer
+		// being typed in as a new chat opens and the overlay sidebar closes by
+		// itself): that took focus from the box mid-word.
+		requestAnimationFrame(() => {
+			const active = document.activeElement;
+			const own =
+				!active ||
+				active === document.body ||
+				active.closest(".project-sidebar-frame") !== null ||
+				active.classList.contains("workspace-sidebar-toggle");
+			if (own) (expanded ? leftToggle : sidebarToggle).current?.focus();
+		});
 	}
 
 	/** Main's turn, or a helper's (an active turn the list reports). */
