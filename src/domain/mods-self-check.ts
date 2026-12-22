@@ -80,7 +80,7 @@ export const LOOK_TOOL = {
 				type: "array",
 				items: { type: "string", enum: [...LOOK_SCREENS] },
 				description:
-					"Which screens to show (default: chat). chat: the open chat; sidebar; right-panel; settings; narrow: a narrow window.",
+					"Which screens to show (default: the ones your change is on). chat: the open chat as the person has it (a closed sidebar or panel stays closed); sidebar: the chat with the sidebar open; right-panel: the chat with the panel open; settings; narrow: a narrow window.",
 			},
 		},
 		additionalProperties: false,

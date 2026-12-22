@@ -85,7 +85,7 @@ const REPORT: InspectReport = {
 	],
 };
 
-function setup(results: SelfCheckResult[]) {
+function setup(results: SelfCheckResult[], now: ModsSnapshot = GOOD) {
 	const calls: string[] = [];
 	const reviews: CustomizeReview[] = [];
 	const inspected: { input: InspectInput; screen?: string }[] = [];
@@ -123,6 +123,7 @@ function setup(results: SelfCheckResult[]) {
 		dirty: async () => dirty,
 		status: async () => status,
 		lastGood: async () => GOOD,
+		current: () => now,
 		revert: async () => {
 			calls.push("revert");
 			dirty = false;
@@ -258,6 +259,56 @@ describe("the Customize guard", () => {
 		]);
 		expect(result.text).toContain("reads at 1.2:1");
 		expect(calls).toContain("preview:before");
+	});
+
+	describe("look with no screens named", () => {
+		const styled = (css: string): ModsSnapshot => ({
+			...GOOD,
+			styles: [{ path: "styles/a.css", css }],
+		});
+		const shown = async (now: ModsSnapshot) => {
+			const { guard, calls } = setup([], now);
+			const { text } = await guard.look([]);
+			return {
+				text,
+				screens: calls
+					.filter((call) => call.startsWith("show:"))
+					.map((call) => call.slice(5)),
+			};
+		};
+
+		it("shows the regions the change is on: a sidebar change opens the sidebar", async () => {
+			for (const css of [
+				'[data-slot="sidebar"] { background-image: none; }',
+				".sidebar-chat { color: red; }",
+				":root { --list-hover-bg: red; }",
+				":root { --app-canvas: #000; }",
+			])
+				expect((await shown(styled(css))).screens, css).toEqual(["sidebar"]);
+			const several = await shown(
+				styled(
+					'[data-slot="sidebar"], [data-slot="right-panel"], [data-slot="settings"] { color: red; }',
+				),
+			);
+			expect(several.screens).toEqual(["sidebar", "right-panel", "settings"]);
+		});
+
+		it("shows the chat for any other change, and when nothing is pending", async () => {
+			const composer = styled('[data-slot="composer"] { color: red; }');
+			expect((await shown(composer)).screens).toEqual(["chat"]);
+			expect((await shown(GOOD)).screens).toEqual(["chat"]);
+		});
+
+		it("says what the chat picture leaves out and which screens it did not show", async () => {
+			const { text } = await shown(GOOD);
+			expect(text).toContain("a closed sidebar or right panel is not in it");
+			expect(text).toContain(
+				"Not shown: sidebar (opened), right-panel (opened), settings, narrow",
+			);
+			const sidebar = await shown(styled(".sidebar-chat { color: red; }"));
+			expect(sidebar.text).not.toContain("a closed sidebar");
+			expect(sidebar.text).toContain("Not shown: chat, right-panel (opened)");
+		});
 	});
 
 	it("look with nothing pending shows the current version only", async () => {

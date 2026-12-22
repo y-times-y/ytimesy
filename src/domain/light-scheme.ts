@@ -234,8 +234,19 @@ function splitTop(text: string, separator: string) {
 /** Rules the app already wrote for a light look of its own. */
 const ALREADY_LIGHT = /data-theme=["']?light|\.light\b/;
 
+/**
+ * A region's own box (ui-regions.ts): its light colours carry no more weight
+ * than its dark ones, so a user style on the region's selector wins.
+ */
+const REGION_BOX =
+	/(^|\s)(\.project-sidebar|\.workspace-inspector|\.session-composer|\[data-slot="(sidebar|right-panel)"\])$/;
+
 function scoped(selector: string) {
 	const s = selector.trim().replace(/\s+/g, " ");
+	const page = /^:where\(html(?=[[)])/.exec(s);
+	if (page) return `:where(html${SCOPE}${s.slice(page[0].length)}`;
+	if (REGION_BOX.test(s) && !/^(html|:root|\.dark)(?![\w-])/.test(s))
+		return `:where(html${SCOPE}) ${s}`;
 	const root = /^(html|:root|\.dark)(?![\w-])/.exec(s);
 	if (root) return `${root[1]}${SCOPE}${s.slice(root[1].length)}`;
 	return `html${SCOPE} ${s}`;

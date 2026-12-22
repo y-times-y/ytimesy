@@ -92,6 +92,52 @@ function passNote(result: SelfCheckResult) {
 	return `Self-check: no findings (${result.looked.controls} controls and ${result.looked.texts} texts readable and usable).`;
 }
 
+type Files = Pick<ModsSnapshot, "styles" | "mods">;
+
+/** Which screen a change shows on, by what its files name. The sidebar's and the panel's pictures have the chat in them too. */
+const SCREEN_OF: readonly (readonly [LookScreen, RegExp])[] = [
+	[
+		"sidebar",
+		/sidebar|thread-(row|list)|super-agent-row|--list-|--app-(canvas|ink|row-height)/,
+	],
+	["right-panel", /right-panel|workspace-inspector|--app-panel-bg/],
+	["settings", /data-slot=\\*["']?settings/],
+];
+
+/** The screens to picture when none is named: where the files changed since the last good version draw. */
+function screensOf(now: Files, before: Files): LookScreen[] {
+	const texts = (files: Files) =>
+		[...files.styles, ...(files.mods ?? [])].map((file) =>
+			JSON.stringify(file),
+		);
+	const old = new Set(texts(before));
+	const changed = texts(now)
+		.filter((file) => !old.has(file))
+		.join("\n");
+	const found = SCREEN_OF.filter(([, names]) => names.test(changed));
+	return found.length ? found.map(([screen]) => screen) : ["chat"];
+}
+
+/** What the pictures leave out, so the agent need not guess why something is missing from one. */
+function screensNote(shown: readonly LookScreen[]) {
+	const others = LOOK_SCREENS.filter((screen) => !shown.includes(screen)).map(
+		(screen) =>
+			screen === "sidebar" || screen === "right-panel"
+				? `${screen} (opened)`
+				: screen,
+	);
+	return [
+		shown.includes("chat")
+			? "chat is the window as the person has it: a closed sidebar or right panel is not in it."
+			: "",
+		others.length
+			? `Not shown: ${others.join(", ")} (name them in screens).`
+			: "",
+	]
+		.filter(Boolean)
+		.join(" ");
+}
+
 /**
  * The Customize chat's guard. It tells the agent what a change did to the
  * page (information after each write and in `look`), answers `inspect`, and
@@ -108,6 +154,8 @@ export function createCustomizeGuard(input: {
 	readonly status: () => Promise<string>;
 	/** The last good version (the folder's newest saved version). */
 	readonly lastGood: () => Promise<ModsSnapshot>;
+	/** The folder's files as they are now, unsaved changes included. */
+	readonly current: () => Files;
 	/** Puts the last good version back (drops the unsaved changes). */
 	readonly revert: () => Promise<void>;
 	/** Shows the person the end of the turn. */
@@ -237,10 +285,11 @@ export function createCustomizeGuard(input: {
 					text: "The app's window is not open, so there is nothing to look at.",
 					images: [],
 				};
-			const wanted = screens.length
-				? screens.filter((screen) => LOOK_SCREENS.includes(screen))
-				: (["chat"] as const);
 			const lastGood = await input.lastGood();
+			const named = screens.filter((screen) => LOOK_SCREENS.includes(screen));
+			const wanted = named.length
+				? named
+				: screensOf(input.current(), lastGood);
 			const changed = await input.dirty().catch(() => false);
 			const images: LookImage[] = [];
 			for (const screen of wanted) {
@@ -267,6 +316,7 @@ export function createCustomizeGuard(input: {
 			return {
 				text: [
 					`Pictures: ${images.map((image) => image.label).join("; ") || "none (the window could not be captured)"}.`,
+					screensNote(wanted),
 					changed
 						? result
 							? result.ok

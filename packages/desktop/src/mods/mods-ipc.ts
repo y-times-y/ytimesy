@@ -368,6 +368,10 @@ export async function startMods(input: {
 				saved.done();
 			}
 		},
+		current: () => ({
+			styles: readStylesIn(root),
+			mods: readModSources(root),
+		}),
 		revert: async () => {
 			await repo.discard();
 			push();
