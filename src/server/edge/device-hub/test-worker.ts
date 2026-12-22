@@ -12,6 +12,7 @@ type Env = {
 	PUBLIC_KEY: string;
 	DELIVERY_SECRET: string;
 	FAST: string;
+	MANY_STARTS: string;
 };
 
 async function call(env: Env, op: string, body: unknown) {
@@ -35,6 +36,9 @@ export class TestHub extends DeviceHubObject<Env> {
 				presenceWriteMs: 700,
 				reconnectFloorMs: 400,
 			};
+		// Past the connection bound the next one is let in at once, not after the floor.
+		if (env.MANY_STARTS === "1")
+			this.timing = { ...this.timing, reconnectFloorMs: 0 };
 	}
 	protected ops(): DeviceHubOps {
 		const env = this.env;

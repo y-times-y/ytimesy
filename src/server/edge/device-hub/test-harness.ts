@@ -67,6 +67,8 @@ export type HubOpsOverride = (
 export async function startHubHarness(
 	options: {
 		fast?: boolean;
+		/** One computer may connect any number of times (the end-to-end stack: every journey starts the app again as the same computer). */
+		manyStarts?: boolean;
 		/** A real stand-in for the database (the end-to-end stack): answers an op itself, or returns undefined for the counting default. */
 		ops?: HubOpsOverride;
 		/** The edge key pair the hub trusts (default: a fresh one). */
@@ -140,6 +142,7 @@ export async function startHubHarness(
 				PUBLIC_KEY: keys.publicKey,
 				DELIVERY_SECRET: secret,
 				FAST: options.fast ? "1" : "0",
+				MANY_STARTS: options.manyStarts ? "1" : "0",
 			},
 		}),
 	);

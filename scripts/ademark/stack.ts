@@ -276,7 +276,10 @@ const hubOps = async (
 	return undefined;
 };
 const hubHarness = values.hub
-	? await startHubHarness({ ops: hubOps })
+	? // The journeys start the app dozens of times in ten minutes as one paired
+		// computer. Refused by the hub's connection bound, it showed as off in the
+		// browser and each browser journey waited about 40 s more for it.
+		await startHubHarness({ ops: hubOps, manyStarts: true })
 	: undefined;
 const keys = hubHarness?.keys ?? (await generateTurnBoxKeyPair());
 Object.assign(process.env, {

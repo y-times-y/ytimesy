@@ -205,6 +205,26 @@ describe("connection and presence", () => {
 		live.close();
 	}, 90_000);
 
+	it("the end-to-end stack's hub takes every start of the one paired computer: its journeys restart the app far more often than a person does", async () => {
+		const stack = await startHubHarness({ manyStarts: true });
+		try {
+			const id = "66666666-6666-4666-8666-666666666666";
+			const refused: number[] = [];
+			for (let i = 0; i < HUB_MAX_CONNECTS_PER_10_MIN + 5; i++) {
+				const start = await stack.connectDevice({ deviceId: id });
+				if (!start.opened.ok) {
+					refused.push(i);
+					continue;
+				}
+				start.close();
+				await start.waitForClose();
+			}
+			expect(refused).toEqual([]);
+		} finally {
+			await stack.dispose();
+		}
+	}, 90_000);
+
 	it("marks a computer offline after the grace period, but not for a quick reconnect", async () => {
 		await reset();
 		const d = await device();
