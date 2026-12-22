@@ -50,9 +50,9 @@ for (const held of [true, false])
 						);
 						await delay(start);
 						const lines: string[] = [];
-						const remounted = false;
-						const focusLost = false;
-						const broken = "";
+						let remounted = false;
+						let focusLost = false;
+						let broken = "";
 						let sofar = "";
 						for (const ch of TEXT) {
 							await app.c.send("Input.dispatchKeyEvent", {
@@ -129,7 +129,7 @@ for (const held of [true, false])
 					{
 						repos: ["notes-app"],
 						claudeCode: held,
-						...(held ? env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }) : ),
+						...(held ? { env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }) } : {}),
 					},
 				);
 			}, 150_000);
