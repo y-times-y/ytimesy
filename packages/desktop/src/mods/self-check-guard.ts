@@ -370,7 +370,9 @@ export function createCustomizeGuard(input: {
 				return "The app's window is not open, so there is nothing to inspect.";
 			if (current) turnOf(current).inspects++;
 			try {
-				return inspectText(await page.inspect(request, request.screen));
+				return inspectText(
+					await inTurn(() => page.inspect(request, request.screen)),
+				);
 			} catch (error) {
 				return `Could not inspect the page: ${error instanceof Error ? error.message : "no answer"}.`;
 			}

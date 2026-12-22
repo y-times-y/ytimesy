@@ -307,6 +307,43 @@ describe("the Customize guard", () => {
 		}
 	});
 
+	it("an inspect that opens a screen waits for a look to finish, so it never closes the sidebar under a picture", async () => {
+		const log: string[] = [];
+		const tick = () => new Promise((done) => setTimeout(done, 5));
+		const guard = createCustomizeGuard({
+			page: () => ({
+				begin: async () => {},
+				check: async () => PASS,
+				capture: async () => {
+					await tick();
+					log.push("picture");
+					return "picture";
+				},
+				inspect: async () => {
+					log.push("inspect");
+					return REPORT;
+				},
+				show: async () => {
+					await tick();
+					return async () => {
+						log.push("restore");
+					};
+				},
+				preview: async () => {},
+			}),
+			dirty: async () => true,
+			status: async () => "",
+			lastGood: async () => GOOD,
+			current: () => GOOD,
+			revert: async () => {},
+			review: () => {},
+		});
+		const looked = guard.look(["sidebar"]);
+		await tick();
+		await Promise.all([looked, guard.inspect({ screen: "sidebar" })]);
+		expect(log).toEqual(["picture", "picture", "restore", "inspect"]);
+	});
+
 	it("the person's before and after are of the screen the change is on", async () => {
 		const { guard, calls, reviews } = setup([PASS, PASS], {
 			...GOOD,
