@@ -179,6 +179,22 @@ describe("harness access", () => {
 		).toBe(false);
 	});
 
+	it("takes a message while the one before it is still being sent and its turn shows as running", () => {
+		const input = {
+			harnessId: "api" as const,
+			connection: { status: "disconnected" as const },
+			canSend: false,
+			busy: true,
+			draft: "Then list the open ones",
+			slashDraft: false,
+			modelId: "api/00000000-0000-4000-8000-000000000000/gpt-6.1-sol",
+		};
+		expect(composerSendIsEnabled({ ...input, turnStatus: "running" })).toBe(
+			true,
+		);
+		expect(composerSendIsEnabled({ ...input, turnStatus: "idle" })).toBe(false);
+	});
+
 	it("enables API sends only for a routed model", () => {
 		const input = {
 			harnessId: "api" as const,

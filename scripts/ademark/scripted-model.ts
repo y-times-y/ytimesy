@@ -28,6 +28,8 @@ export type Decision =
 			delayMs?: number;
 			/** The reply waits for this (a test releases a turn it keeps running). */
 			until?: Promise<unknown>;
+			/** The start of `text`, streamed once `when` is done; the rest waits for `until`. */
+			first?: { text: string; when: Promise<unknown> };
 	  }
 	| undefined;
 
@@ -482,8 +484,19 @@ export async function startScriptedModel(
 					});
 					if (decision && "delayMs" in decision && decision.delayMs)
 						await new Promise((r) => setTimeout(r, decision.delayMs));
+					const first =
+						decision && "text" in decision ? decision.first : undefined;
+					if (first) {
+						await first.when;
+						response.setHeader("content-type", "text/event-stream");
+						response.write(head(`msg_${calls}`) + delta(first.text));
+					}
 					if (decision && "until" in decision && decision.until)
 						await decision.until;
+					if (first && decision && "text" in decision)
+						return response.end(
+							delta(decision.text.slice(first.text.length)) + tail,
+						);
 					if (decision && "status" in decision) {
 						response.writeHead(decision.status, {
 							"content-type": "application/json",

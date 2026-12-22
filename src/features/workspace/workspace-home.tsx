@@ -163,6 +163,7 @@ import {
 import { sendAfterChatCreated } from "#/domain/send-after-chat-created";
 import { composerSendBlock } from "#/domain/send-blocked";
 import { createSendConfirmer } from "#/domain/send-confirmer";
+import { createSendsInOrder, SendStoppedError } from "#/domain/sends-in-order";
 import {
 	composerSubmitTarget,
 	fileChangesFromSessionItems,
@@ -3166,6 +3167,7 @@ export function WorkspaceHome({
 				return;
 			}
 			noteLocalTurnStarted(event.sessionId);
+			if (event.settled) sessionDeltaReader.turnEnded(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();
 			// The open chat's turn ended here: it leaves Working now, not at the
@@ -3179,7 +3181,7 @@ export function WorkspaceHome({
 				refetchOpenSession.current();
 			}
 		});
-	}, [showLocalProgress]);
+	}, [showLocalProgress, sessionDeltaReader]);
 	// A runner that restarted after a crash never ends the turn it was running:
 	// the open chat is read again when the computer's status changes.
 	const pageTurnRunning = useRef(false);
@@ -3316,7 +3318,8 @@ export function WorkspaceHome({
 				progress.turnStatus === "failed"
 			) {
 				// The turn's last rows, as a delta over the held view (one read per
-				// chat at a time: this joins a poll already running).
+				// chat at a time: a poll already running reads once more).
+				sessionDeltaReader.turnEnded(activeSessionId);
 				refetchOpenSession.current();
 			}
 		};
@@ -4776,6 +4779,10 @@ export function WorkspaceHome({
 		sendConfirmer.current.watch(pending.messageId);
 	}
 
+	/** A chat's sends go out one at a time, in order. */
+	const sendsInOrder = useRef(
+		createSendsInOrder({ maxWaitMs: SEND_TIMEOUT_MS }),
+	);
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
 		noteUiAction("send");
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
@@ -4849,77 +4856,82 @@ export function WorkspaceHome({
 				selectedSessionIdRef.current = sendChatId;
 				setSelectedSessionId(sendChatId);
 			}
-			const next = await sendOnThisComputerOrServer({
-				chatId: sendChatId,
-				projectId: scope.projectId,
-				harnessId: scope.harnessId,
-				text: pending.text,
-				modelId: resolvedModel,
-				messageId: pending.messageId,
-				variant: pending.variant,
-				speed: pending.speed === "fast" ? "fast" : undefined,
-				attachments: pending.attachments,
-				serverOnly: serverOnlySendReason(pending),
-				...(pending.localPlace && sendProjectId
-					? {
-							newChat: {
-								projectId: sendProjectId,
-								folder: pending.localPlace.folder,
-							},
-						}
-					: {}),
-				viaServer: (held) =>
-					liveStart
-						? Promise.reject(
-								new Error(
-									"This chat could not be started on that computer. Nothing was sent.",
+			const next = await sendsInOrder.current.send(chatId, () =>
+				sendOnThisComputerOrServer({
+					chatId: sendChatId,
+					projectId: scope.projectId,
+					harnessId: scope.harnessId,
+					text: pending.text,
+					modelId: resolvedModel,
+					messageId: pending.messageId,
+					variant: pending.variant,
+					speed: pending.speed === "fast" ? "fast" : undefined,
+					attachments: pending.attachments,
+					serverOnly: serverOnlySendReason(pending),
+					...(pending.localPlace && sendProjectId
+						? {
+								newChat: {
+									projectId: sendProjectId,
+									folder: pending.localPlace.folder,
+								},
+							}
+						: {}),
+					viaServer: (held) =>
+						liveStart
+							? Promise.reject(
+									new Error(
+										"This chat could not be started on that computer. Nothing was sent.",
+									),
+								)
+							: withinTimeout(
+									sendTask({
+										data: {
+											...scope,
+											// The chat's own project, as this computer holds it.
+											...(held?.projectId ? { projectId: held.projectId } : {}),
+											sessionId:
+												scope.sessionId ?? view.agentSessionId ?? undefined,
+											text: pending.text,
+											modelId: resolvedModel,
+											userMessageId: pending.messageId,
+											...(pending.variant ? { variant: pending.variant } : {}),
+											...(pending.speed
+												? {
+														speed: pending.speed,
+														fast: pending.speed === "fast",
+													}
+												: {}),
+											...(pending.alternateContext !== undefined
+												? { alternateContext: pending.alternateContext }
+												: {}),
+											...(pending.approvesPlan ? { approvesPlan: true } : {}),
+											...(pending.continueOn
+												? { continueOn: pending.continueOn }
+												: {}),
+											...(pending.attachments?.length
+												? { attachments: [...pending.attachments] }
+												: {}),
+											...(pending.baseBranch
+												? { baseBranch: pending.baseBranch }
+												: {}),
+											...(pending.localPlace
+												? {
+														localPlace: {
+															deviceId: pending.localPlace.deviceId,
+															folder: pending.localPlace.folder,
+														},
+													}
+												: {}),
+											...(pending.environmentSetup
+												? { environmentSetup: true }
+												: {}),
+										},
+									}),
+									SEND_TIMEOUT_MS,
+									SEND_TIMEOUT_MESSAGE,
 								),
-							)
-						: withinTimeout(
-								sendTask({
-									data: {
-										...scope,
-										// The chat's own project, as this computer holds it.
-										...(held?.projectId ? { projectId: held.projectId } : {}),
-										sessionId:
-											scope.sessionId ?? view.agentSessionId ?? undefined,
-										text: pending.text,
-										modelId: resolvedModel,
-										userMessageId: pending.messageId,
-										...(pending.variant ? { variant: pending.variant } : {}),
-										...(pending.speed
-											? { speed: pending.speed, fast: pending.speed === "fast" }
-											: {}),
-										...(pending.alternateContext !== undefined
-											? { alternateContext: pending.alternateContext }
-											: {}),
-										...(pending.approvesPlan ? { approvesPlan: true } : {}),
-										...(pending.continueOn
-											? { continueOn: pending.continueOn }
-											: {}),
-										...(pending.attachments?.length
-											? { attachments: [...pending.attachments] }
-											: {}),
-										...(pending.baseBranch
-											? { baseBranch: pending.baseBranch }
-											: {}),
-										...(pending.localPlace
-											? {
-													localPlace: {
-														deviceId: pending.localPlace.deviceId,
-														folder: pending.localPlace.folder,
-													},
-												}
-											: {}),
-										...(pending.environmentSetup
-											? { environmentSetup: true }
-											: {}),
-									},
-								}),
-								SEND_TIMEOUT_MS,
-								SEND_TIMEOUT_MESSAGE,
-							),
-			});
+				}),
+			);
 			// A reply that holds neither the message nor a running turn means
 			// no turn is behind the "Thinking": report it, never leave it.
 			const outcome = sendReplyOutcome(next, pending.messageId);
@@ -4975,6 +4987,11 @@ export function WorkspaceHome({
 			// A local chat runs on this computer: claim it now, not at the next poll.
 			if (parseLocalRouteId(resolvedModel)) desktopBridge()?.local?.wake();
 		} catch (cause) {
+			// Stopped while it waited its turn: never sent, so back to the box.
+			if (cause instanceof SendStoppedError) {
+				abandonSend(pending, null);
+				return;
+			}
 			if (requested && (await sendLanded(pending, view))) {
 				pending.settle("sent");
 				return;
@@ -5377,6 +5394,7 @@ export function WorkspaceHome({
 
 	function stopOpenTurn() {
 		noteUiAction("stop");
+		const scope = sessionScope();
 		const chatId = activeSessionId;
 		const epoch = sessionEpoch.current;
 		// The stopped turn ends idle; accept that view even if the
@@ -5397,26 +5415,28 @@ export function WorkspaceHome({
 		if (chatId) setWakeWatch({ sessionId: chatId, since: Date.now() });
 		// A turn that runs on this computer alone is stopped here (no server holds
 		// it); any other chat is stopped the server's way, as before.
-		const handledHere = chatId
-			? stopLocalOnlyTurn(chatId)
-			: Promise.resolve(false);
-		void handledHere
-			.then((handled) =>
-				handled
-					? refetchOpenSession.current()
-					: stopTurn({ data: sessionScope() }).then((next) =>
-							// The server answers an empty draft for a chat it holds no record
-							// of (a chat only this computer holds): that view is never the
-							// open chat's, so it must not replace it.
-							!chatId ||
-							sessionViewAppliesToOpenChat({
-								openChatId: chatId,
-								agentSessionId: next.agentSessionId,
-							})
-								? applySessionView(epoch, next)
-								: refetchOpenSession.current(),
-						),
-			)
+		const stopNow = () =>
+			(chatId ? stopLocalOnlyTurn(chatId) : Promise.resolve(false)).then(
+				(handled) =>
+					handled
+						? refetchOpenSession.current()
+						: stopTurn({ data: scope }).then((next) =>
+								// The server answers an empty draft for a chat it holds no record
+								// of (a chat only this computer holds): that view is never the
+								// open chat's, so it must not replace it.
+								!chatId ||
+								sessionViewAppliesToOpenChat({
+									openChatId: chatId,
+									agentSessionId: next.agentSessionId,
+								})
+									? applySessionView(epoch, next)
+									: refetchOpenSession.current(),
+							),
+			);
+		// Messages waiting to be sent go back to the box; one on its way right now
+		// can start its turn after this Stop, so it is stopped again behind it.
+		if (chatId) sendsInOrder.current.stop(chatId, stopNow);
+		void stopNow()
 			.catch((cause) => {
 				// The stop never reached the server: show the chat as it is.
 				if (stopRequestedFor.current === chatId)

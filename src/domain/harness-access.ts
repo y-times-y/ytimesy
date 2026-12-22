@@ -222,7 +222,10 @@ export function composerSendIsEnabled(input: {
 	readonly modelId: string;
 	readonly slashDraft: boolean;
 }): boolean {
-	if (input.busy || input.slashDraft || !input.draft.trim()) return false;
+	if (input.slashDraft || !input.draft.trim()) return false;
+	// The message before this one is not answered yet but its turn shows as
+	// running: this one waits behind it (Enter did nothing until the answer).
+	if (input.busy && input.turnStatus !== "running") return false;
 	if (composerCanStartSignIn(input)) return true;
 	// A send during a run is queued for that run's next step.
 	if (input.harnessId === "api")
