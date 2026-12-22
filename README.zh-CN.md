@@ -41,23 +41,41 @@
 - **记忆以普通文件的形式**保存在你的电脑上，图表和示意图等可视化内容直接绘制在对话里。
 - **本机或云端，随你选择。** 想把对话迁到云端，跟智能体说一声就行：它先制定计划，你批准之后才会上传任何内容。ytimesy 也可以完全在云端使用，根本不需要 Mac：云端对话运行在云端机器上，随时可用，任意浏览器都能访问。
 
-**Super agent**（超级智能体）是每个项目一个的智能体，负责照看该项目的所有线程。它会告诉你哪些线程在等你处理、哪些正在运行、哪些已经完成，还能替你启动线程、给线程发消息和停止线程。
-
 ## 为什么选择 ytimesy
+
+### 自有 harness，用你的订阅。
+
+ytimesy 本身就是智能体，而不是别家智能体的操作界面。它运行在你已经付费的 ChatGPT 或 Grok 套餐，或者你自己的 API 密钥之上。Claude 套餐通过 Claude Code 运行，并额外接入 ytimesy 的工具。
+
+<div align="center">
+<img src="docs/images/harness.svg" alt="ChatGPT、Claude、Grok 套餐和 API 密钥接入 ytimesy harness，由它拆分工作、在浏览器中试用、修复未通过的检查并记住你的习惯" width="900">
+</div>
+
+### 每个项目都有自己的机器人
+
+**Super agent** 负责协调项目里的所有对话。它会一直关注这些对话，让失败的重新开工，把跑偏的拉回正轨，需要你做决定时主动找你。你可以在它这一个对话里回复所有对话。
+
+<div align="center">
+<img src="docs/images/super-agent.svg" alt="Super agent 位于五个线程之上，主动发布进展：一个被重新派去工作，一个被拉回正轨，一个已完成，一个需要你处理" width="900">
+</div>
+
+### 切到云端，合上电脑。
+
+一个开关就能把线程从你的 Mac 迁到它专属的云端机器。Mac 关机后，它照常工作。
+
+<div align="center">
+<img src="docs/images/cloud.svg" alt="开关从 This computer 切到 Cloud，线程迁移过去，Mac 合上，线程继续工作" width="900">
+</div>
 
 - **并行智能体，各用各的机器。** 主导智能体负责规划并拆分工作。多个构建智能体并行写代码，每个都在自己的云端机器上，拥有独立的工作树、终端和预览，互不干扰。
 - **在真实浏览器中测试。** 验证智能体会打开运行中的应用，逐一点击操作，并留下截图和录屏。
-- **拿证据说话，而不是口头保证。** 截图、录屏和测试结果随工作成果一并交付；每个完成的轮次都会保存到独立的分支，方便你审查、调整方向或回滚。
+- **成果看得见。** 截图、录屏和测试结果随工作成果一并交付；每个完成的轮次都会保存到独立的分支，方便你审查、调整方向或回滚。
 - **自己修复未通过的检查。** 测试失败时，对话会接手处理并继续推进。
 - **记住你的工作习惯。** “用 pnpm，不用 npm”这类约定，学一次就会一直记住。
 - **你离开后照常工作。** 关掉标签页，工作仍在继续，之后再连回来即可。
 - **自带订阅或 API 密钥。** 在同一套 harness（智能体运行框架）上使用你的 ChatGPT、Claude 或 Grok 订阅，或者你自己的 API 密钥。绝不会悄悄回退到付费推理。
 
 ## ytimesy 与 T3 Code、Orca 的区别
-
-<div align="center">
-<img src="docs/images/differs.png" alt="用三张卡片说明 ytimesy 与 T3 Code、Orca 的不同之处。自有 harness：它们驱动的是 Claude Code 或 Codex，而 ytimesy 本身就是智能体，使用你的订阅或 API 密钥。Super agent：一个智能体管理你的所有线程。你的 Mac 或云端：在本地开发，或者用一个开关把线程迁到云端。" width="900">
-</div>
 
 [T3 Code](https://github.com/pingdotgg/t3code) 和 [Orca](https://github.com/stablyai/orca) 是其他智能体的控制界面：它们运行你已安装并登录的智能体 CLI（例如 Claude Code 和 Codex），并为这些工具提供统一的界面。ytimesy 则本身就是智能体。
 
@@ -66,18 +84,6 @@
 - **本机或云端，随你选择。** 线程可以运行在你的 Mac 上，也可以运行在 ytimesy 提供的云端机器上，一个开关即可在两者之间切换。电脑关机时，云端线程照常工作。
 
 如果你想要的是给已经在用的智能体套上一个统一界面，这两个项目都是不错的选择。ytimesy 适合希望把智能体、对它的监管以及运行它的机器集于一个产品的场景。以上比较依据各项目 2026 年 12 月 10 日的 README。
-
-## 功能一览
-
-<div align="center">
-<img src="docs/images/features.png" alt="并行智能体、在真实浏览器中测试、修复未通过的检查、记忆，以及作为证据的截图和视频" width="900">
-</div>
-
-## 自带模型
-
-<div align="center">
-<img src="docs/images/models.png" alt="使用你的 ChatGPT、Claude 或 Grok 订阅，或者你自己的 API 密钥" width="900">
-</div>
 
 ## 工作原理
 
