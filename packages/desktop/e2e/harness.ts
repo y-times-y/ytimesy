@@ -2173,6 +2173,7 @@ export async function journey(
 		await app.checkInvariants();
 	} catch (error) {
 		await app.keepEvidence("failed");
+		console.log("[evidence]", name, String(error).slice(0, 200), "chats", JSON.stringify(await app.chats().catch(String)).slice(0, 2500), "requests", app.model.requests.length, JSON.stringify(app.model.requests.map((r) => r.lastUser.slice(-120))).slice(0, 2500), "console", app.consoleLines.slice(-40).join(" || ").slice(0, 6000), "body", await app.c.eval<string>("location.href + ' ' + document.body.innerText.slice(0, 3000)", false).catch(String));
 		throw error;
 	} finally {
 		await app.close();

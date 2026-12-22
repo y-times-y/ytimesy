@@ -289,6 +289,7 @@ export function createModRuntime(
 	}
 
 	function crashed(frame: Frame, message: string) {
+		console.log(`[modframe] crashed ${frame.folder} "${message}" age=${now() - frame.registeredAt} loaded=${frame.loadedAt}`);
 		frame.onCrash?.(message);
 		if (frame.isolated) return;
 		const at = now();
@@ -338,7 +339,9 @@ export function createModRuntime(
 		/** A message from any window: ignored unless it came from a registered mod frame. */
 		async handleMessage(source: unknown, data: unknown) {
 			const frame = frames.get(source as Target);
+			if (!frame && (data as { ytimesyMod?: number; type?: string } | null)?.ytimesyMod) console.log(`[modframe] message from an unregistered frame: ${JSON.stringify(data).slice(0, 80)}`);
 			if (!frame) return;
+			if ((data as { type?: string } | null)?.type === "ready") console.log(`[modframe] ready ${frame.folder} age=${now() - frame.registeredAt}`);
 			const message = parseFrameMessage(data);
 			if (!message) return;
 			if (message.kind === "ready") {
