@@ -35,6 +35,14 @@ To release: rename `Unreleased` to the version and date, then tag
 - A chat that has ended no longer shows as working, and one still running no longer shows as done.
 - Every finished turn counts in Usage, on Claude and ChatGPT plans too.
 - With a mod on, "Follow up…" no longer shows through under the suggested message.
+- A chart or another mod view that loaded while the app was slow to start no longer says it could not be drawn.
+- Pressing Enter right after sending a message no longer does nothing: the second message waits behind the first.
+- Stop stays there while a message you just sent is on its way.
+- The folder and model you pick for a new chat stay picked: on a slow connection the chat could go back to the project's folder and work there.
+- A message that could not be sent goes back to its own chat's message box, even if you typed something else or opened another chat meanwhile.
+- Stop no longer comes back for a moment after a reply has finished.
+- A new chat's first message no longer stays on "Sending…" in an empty cloud chat while it runs in another chat on this computer.
+- On a Mac, the app no longer closes by itself when a chat that changes the app ends while a picture is being taken.
 
 ## [0.2.0-beta.8] - 2026-12-20
 

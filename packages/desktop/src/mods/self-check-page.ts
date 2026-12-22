@@ -10,6 +10,7 @@ import {
 	type SelfCheckResult,
 } from "../../../../src/domain/mods-self-check.ts";
 import { pixelContrast } from "../../../../src/domain/self-check-pixels.ts";
+import { isProbeClosing } from "./probe-window.ts";
 import type { SelfCheckPage } from "./self-check-guard.ts";
 
 /** Widest picture handed to the agent (the model scales larger ones down anyway). */
@@ -31,8 +32,13 @@ export function electronSelfCheckPage(
 	push: () => number,
 ): SelfCheckPage {
 	const contents = window.webContents;
+	/** Asked before every call on the window or its page, also after each wait: the turn can end meanwhile. */
+	const gone = () => isProbeClosing(window) || contents.isDestroyed();
+	const stillOpen = () => {
+		if (gone()) throw new Error("The app's window is closed.");
+	};
 	const call = async <T>(expression: string): Promise<T> => {
-		if (contents.isDestroyed()) throw new Error("The app's window is closed.");
+		stillOpen();
 		let timer: NodeJS.Timeout | undefined;
 		try {
 			return await Promise.race([
@@ -69,19 +75,22 @@ export function electronSelfCheckPage(
 			);
 			return await work();
 		} finally {
-			window.setContentSize(width, height);
-			await settled(width);
+			if (!gone()) {
+				window.setContentSize(width, height);
+				await settled(width);
+			}
 		}
 	};
 	/** A hidden window paints on demand: ask for a fresh frame of what the page shows now, and let it land. */
 	const painted = async () => {
+		stillOpen();
 		contents.invalidate();
 		await call(
 			"new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 300))))",
 		).catch(() => undefined);
+		stillOpen();
 	};
 	const capture = async () => {
-		if (contents.isDestroyed()) return null;
 		await painted();
 		const image = await contents.capturePage(undefined, {
 			stayHidden: true,
@@ -111,7 +120,7 @@ export function electronSelfCheckPage(
 				: null;
 			// Text over a picture or scene is judged on the window's own pixels.
 			const onPixels: SelfCheckProblem[] = [];
-			if (wide.pixels?.items.length && !contents.isDestroyed()) {
+			if (wide.pixels?.items.length && !gone()) {
 				try {
 					await painted();
 					const image = await contents.capturePage(undefined, {
@@ -152,6 +161,7 @@ export function electronSelfCheckPage(
 					"new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 300))",
 				);
 				return async () => {
+					if (gone()) return;
 					window.setContentSize(width, height);
 					await settled(width);
 				};

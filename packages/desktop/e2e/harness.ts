@@ -14,7 +14,13 @@
  * model on loopback, and the only key it holds is a fake one.
  */
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
@@ -284,7 +290,7 @@ export class ScriptedModel {
 	wakeScript?: (request: ModelRequest & { toolsSince: number }) => Decision;
 	private holds = new Map<
 		string,
-		{ release: () => void; promise: Promise<void> }
+		{ release: () => void; promise: Promise<void>; replying?: Promise<void> }
 	>();
 	private server?: Awaited<ReturnType<typeof startScriptedModel>>;
 
@@ -347,7 +353,13 @@ export class ScriptedModel {
 					return this.wakeScript?.(request) ?? { text: "NOTHING_TO_REPORT" };
 				for (const [needle, hold] of this.holds)
 					if (info.text.includes(needle) && !info.sawToolResult)
-						return { text: echo, until: hold.promise };
+						return {
+							text: echo,
+							until: hold.promise,
+							...(hold.replying
+								? { first: { text: "Echo:", when: hold.replying } }
+								: {}),
+						};
 				return (
 					this.script?.(request) ?? {
 						text: echo,
@@ -361,13 +373,20 @@ export class ScriptedModel {
 	get codexBackend() {
 		return this.server?.codexBackend ?? "";
 	}
-	/** Every turn whose message holds `needle` keeps running until the returned function is called. */
-	hold(needle: string) {
+	/**
+	 * Every turn whose message holds `needle` keeps running until the returned
+	 * function is called; the reply's first word comes when `replying` is done.
+	 */
+	hold(needle: string, options: { replying?: Promise<void> } = {}) {
 		let release: () => void = () => undefined;
 		const promise = new Promise<void>((done) => {
 			release = done;
 		});
-		this.holds.set(needle, { release, promise });
+		this.holds.set(needle, {
+			release,
+			promise,
+			...(options.replying ? { replying: options.replying } : {}),
+		});
 		return () => {
 			this.holds.delete(needle);
 			release();
@@ -419,6 +438,8 @@ export type DesktopOptions = {
 	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
 	 */
 	codexCli?: boolean;
+	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
+	slowApp?: boolean;
 	/** Extra environment for the app (development hooks), given the journey's folder. */
 	env?: (dir: string) => Record<string, string>;
 	/**
@@ -434,6 +455,48 @@ export type DesktopOptions = {
 		settled: string;
 	};
 };
+
+/** While this file is in the journey's HOME, the app does not answer a send (`slowApp`). */
+const HOLD_SENDS_FILE = ".hold-sends";
+/** When this file appears there, the app tells its pages the computer's status once more (`slowApp`). */
+const REPEAT_STATUS_FILE = ".repeat-status";
+/** Loaded into the app before its own code: its "chats-send" handler waits while the file above exists. */
+const HOLD_SENDS_CODE = `
+const fs = require("node:fs");
+const path = require("node:path");
+const Module = require("node:module");
+const file = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_SENDS_FILE)});
+const statusFile = path.join(process.env.HOME || "", ${JSON.stringify(REPEAT_STATUS_FILE)});
+const load = Module._load;
+let wrapped = false;
+Module._load = function (request, ...rest) {
+	const loaded = load.call(this, request, ...rest);
+	if (request !== "electron" || wrapped || !loaded || !loaded.ipcMain) return loaded;
+	wrapped = true;
+	loaded.app.on("web-contents-created", (_event, contents) => {
+		const send = contents.send.bind(contents);
+		let status;
+		contents.send = (channel, ...args) => {
+			if (channel === "ytimesy:local-state") status = args;
+			return send(channel, ...args);
+		};
+		const timer = setInterval(() => {
+			if (contents.isDestroyed()) return clearInterval(timer);
+			if (!status || !fs.existsSync(statusFile)) return;
+			fs.rmSync(statusFile, { force: true });
+			send("ytimesy:local-state", ...status);
+		}, 50);
+	});
+	const handle = loaded.ipcMain.handle.bind(loaded.ipcMain);
+	loaded.ipcMain.handle = (channel, answer) =>
+		handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
+			const given = await answer(...args);
+			while (fs.existsSync(file)) await new Promise((done) => setTimeout(done, 50));
+			return given;
+		});
+	return loaded;
+};
+`;
 
 /** A message that makes the fake Claude Code CLI leave a task running in the background (its turn ends twice, as the real CLI's does). */
 export const CLAUDE_BACKGROUND_TASK = "[leave a task in the background]";
@@ -756,6 +819,11 @@ export class Desktop {
 		return this.cdp;
 	}
 
+	private slowAppOption() {
+		const file = join(this.dir, "hold-sends.cjs");
+		writeFileSync(file, HOLD_SENDS_CODE);
+		return `--require=${JSON.stringify(file)}`;
+	}
 	private async launch() {
 		const first = this.options.firstLaunch;
 		const context = first?.origin
@@ -766,6 +834,7 @@ export class Desktop {
 			home: this.home,
 			modelUrl: this.modelUrl,
 			env: {
+				...(this.options.slowApp ? { NODE_OPTIONS: this.slowAppOption() } : {}),
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
@@ -789,6 +858,7 @@ export class Desktop {
 					: {}),
 			},
 		});
+		this.watchForCrash(this.app);
 		this.loading = true;
 		if (first) {
 			const target = await pageTarget(this.app.port, 90_000);
@@ -1437,6 +1507,8 @@ export class Desktop {
 			source?: string;
 			noWait?: boolean;
 			raw?: boolean;
+			/** Presses Enter another way (answerOnEnter). */
+			enter?: () => Promise<void>;
 		} = {},
 	) {
 		const name = this.options.repos?.[0];
@@ -1474,7 +1546,7 @@ export class Desktop {
 			await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
 			return { chatId: "", model };
 		}
-		await this.send(text);
+		await this.send(text, options.enter);
 		// A journey that acts again straight after the send (no wait for the chat to open).
 		if (options.noWait) return { chatId: "", model };
 		await must(
@@ -1642,7 +1714,10 @@ export class Desktop {
 	}
 
 	/** Types a message into the composer and presses Enter. */
-	async send(text: string) {
+	async send(
+		text: string,
+		enter = () => press(this.c, { key: "Enter", code: "Enter", vk: 13 }),
+	) {
 		this.model.sent.add(text);
 		for (let attempt = 0; attempt < 8; attempt++) {
 			try {
@@ -1655,7 +1730,7 @@ export class Desktop {
 					if ((await this.c.eval<string>(`${COMPOSER}.value`, false)) !== text)
 						continue;
 				}
-				await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+				await enter();
 				if (
 					await waitFor(
 						this.c,
@@ -1865,6 +1940,91 @@ export class Desktop {
 	}
 
 	/**
+	 * Runs `code` on the page while the app's main process is paused for a
+	 * second: nothing the page asks the app for is answered before it resumes,
+	 * as on a computer that is slow at that moment.
+	 */
+	async whileAppPaused(code: string) {
+		const pid = this.app?.pid;
+		if (!pid) throw new Error("The app is not running");
+		await this.c.eval(`setTimeout(() => { ${code} }, 500)`, false);
+		process.kill(pid, "SIGSTOP");
+		try {
+			await delay(1500);
+		} finally {
+			process.kill(pid, "SIGCONT");
+		}
+	}
+
+	/**
+	 * Holds the answer of the next server call whose address or body names
+	 * `text`, and lets it reach the page with the next Enter pressed there: the
+	 * moment between a message's Enter and its send. `enter` presses it with the
+	 * app's main process paused for a second, so the page has the answer before
+	 * anything it asks the app for (the folder's project), every time.
+	 */
+	async answerOnEnter(text: string) {
+		await this.c.eval(
+			`(() => {
+				const real = window.fetch;
+				window.__answerOnEnter = "waiting for the call";
+				window.fetch = async (...args) => {
+					const request = args[0];
+					let address = String(request?.url ?? request);
+					try { address = decodeURIComponent(address); } catch {}
+					const named = (address + String(args[1]?.body ?? "")).includes(${JSON.stringify(text)});
+					if (!named || window.__answerOnEnter !== "waiting for the call") return real(...args);
+					window.__answerOnEnter = "held";
+					const entered = new Promise((done) => {
+						const onKey = (event) => {
+							if (event.key !== "Enter") return;
+							window.removeEventListener("keydown", onKey, true);
+							done();
+						};
+						window.addEventListener("keydown", onKey, true);
+					});
+					const answer = await real(...args);
+					const body = await answer.arrayBuffer();
+					await entered;
+					window.__answerOnEnter = "landed";
+					return new Response(body, { status: answer.status, headers: answer.headers });
+				};
+			})()`,
+			false,
+		);
+		return {
+			enter: () =>
+				this.whileAppPaused(
+					`${COMPOSER}.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true }))`,
+				),
+			landed: async () =>
+				(await this.c.eval<string>("window.__answerOnEnter", false)) ===
+				"landed",
+		};
+	}
+
+	/**
+	 * The app starts a turn but does not answer the page's send until the
+	 * returned function is called, as on a busy computer (`slowApp` journeys).
+	 */
+	holdAppSends() {
+		const file = join(this.home, HOLD_SENDS_FILE);
+		writeFileSync(file, "");
+		return () => rmSync(file, { force: true });
+	}
+
+	/** The app tells its page the computer's status again, as it does on any change (`slowApp`). */
+	async repeatComputerStatus() {
+		const file = join(this.home, REPEAT_STATUS_FILE);
+		writeFileSync(file, "");
+		const end = Date.now() + 10_000;
+		while (existsSync(file)) {
+			if (Date.now() > end) throw new Error("The status was not repeated");
+			await delay(50);
+		}
+	}
+
+	/**
 	 * Delays every request of the page that carries `text` in its address or
 	 * body (a server function's arguments travel in its address), as a slow
 	 * server would; all others go through. Returns how many were delayed so
@@ -1903,13 +2063,18 @@ export class Desktop {
 		let delayed = 0;
 		return {
 			delayed: () => delayed + held.length,
-			release: async () => {
+			/** Lets them go on; `lost`: they fail, as when the network drops. */
+			release: async (lost = false) => {
 				holding = false;
 				for (const requestId of held.splice(0)) {
 					delayed++;
-					await this.c
-						.send("Fetch.continueRequest", { requestId })
-						.catch(() => undefined);
+					await (lost
+						? this.c.send("Fetch.failRequest", {
+								requestId,
+								errorReason: "ConnectionClosed",
+							})
+						: this.c.send("Fetch.continueRequest", { requestId })
+					).catch(() => undefined);
 				}
 				await this.c.send("Fetch.disable").catch(() => undefined);
 			},
@@ -2059,6 +2224,22 @@ export class Desktop {
 	}
 
 	/** A screenshot and the page's text for a failed journey (E2E_ARTIFACTS, uploaded by CI). */
+	private reportCrash: (error: Error) => void = () => undefined;
+	/** Rejects when the app's own process crashes: a journey then fails at once, not when its next wait runs out. */
+	readonly crashed = new Promise<never>((_, reject) => {
+		this.reportCrash = reject;
+	});
+	private watchForCrash(app: Launched) {
+		// Only a running journey listens; a crash outside one is no unhandled rejection.
+		this.crashed.catch(() => undefined);
+		void app.closed.then(() => {
+			const signal = app.child.signalCode;
+			// SIGTERM and SIGKILL are the harness's own quit and kill.
+			if (signal && signal !== "SIGTERM" && signal !== "SIGKILL")
+				this.reportCrash(new Error(`The app crashed (${signal})`));
+		});
+	}
+
 	async keepEvidence(label: string) {
 		const dir = process.env.E2E_ARTIFACTS;
 		if (!dir || !this.cdp) return;
@@ -2100,9 +2281,17 @@ export class Desktop {
 		this.cdp?.close();
 		this.app?.kill();
 		await this.model.stop();
+		await Promise.race([this.app?.closed, delay(5000)]);
 		await delay(300);
+		// The app's helpers end a moment after it and can still write here: a
+		// folder that is not empty yet is tried again, not a failed journey.
 		if (process.env.E2E_KEEP !== "1")
-			rmSync(this.dir, { recursive: true, force: true });
+			rmSync(this.dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 10,
+				retryDelay: 200,
+			});
 	}
 }
 
@@ -2144,7 +2333,7 @@ export async function journey(
 	await resetAccountCustomizations(context);
 	const app = await Desktop.open(context, name, options);
 	try {
-		await body(app);
+		await Promise.race([body(app), app.crashed]);
 		await app.checkInvariants();
 	} catch (error) {
 		await app.keepEvidence("failed");

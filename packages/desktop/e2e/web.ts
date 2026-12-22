@@ -341,15 +341,27 @@ export class WebPage {
 		await this.openSidebar();
 	}
 
+	/**
+	 * Clicks the toggle until the sidebar is open: on a slow machine the first
+	 * click can come before the page listens, and a person clicks again.
+	 */
 	async openSidebar() {
-		await this.page
-			.evaluate(() => {
-				if (document.documentElement.dataset.sidebar !== "open")
+		const { ok } = await this.until(
+			() =>
+				this.page.evaluate(async () => {
+					const open = () =>
+						document.documentElement.dataset.sidebar === "open";
+					if (open()) return true;
 					(
 						document.querySelector(".left-sidebar-toggle") as HTMLElement | null
 					)?.click();
-			})
-			.catch(() => undefined);
+					await new Promise((done) => setTimeout(done, 200));
+					return open();
+				}),
+			(open) => open,
+			15_000,
+		);
+		if (!ok) throw new Error("The web page's sidebar never opened");
 	}
 
 	async reload() {

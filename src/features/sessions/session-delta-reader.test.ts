@@ -269,3 +269,43 @@ it("two reads of one chat in the same tick make one request", async () => {
 	await reader.read(selection);
 	expect(read).toHaveBeenCalledTimes(2);
 });
+
+// A turn that ended put Stop back: the read asked for at its end was handed the
+// answer of one begun while it still ran.
+it("reads again when the turn ended while a read was under way", async () => {
+	const items = [message("a")];
+	let answer: (read: SessionReadFull<PublicCodexSession>) => void = () => {};
+	const read = vi
+		.fn()
+		.mockImplementationOnce(
+			() =>
+				new Promise<SessionReadFull<PublicCodexSession>>((done) => {
+					answer = done;
+				}),
+		)
+		.mockResolvedValueOnce({
+			mode: "delta",
+			token: { rev: 2, count: 1 },
+			row: row("completed"),
+			change: { anchorId: null, tail: items },
+			queued: [],
+		} satisfies SessionReadDelta)
+		.mockResolvedValue(whole(items, 2, "completed"));
+	const reader = createSessionDeltaReader({ read, now: () => 0 });
+	const early = reader.read(selection);
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+	reader.turnEnded("s");
+	const atEnd = reader.read(selection);
+	answer(whole(items, 1, "running"));
+	expect((await atEnd).turnStatus).toBe("completed");
+	expect((await early).turnStatus).toBe("completed");
+});
+
+it("does not read again for another chat's turn", async () => {
+	const read = vi.fn().mockResolvedValue(whole([message("a")], 1));
+	const reader = createSessionDeltaReader({ read, now: () => 0 });
+	const reading = reader.read(selection);
+	reader.turnEnded("another chat");
+	expect((await reading).turnStatus).toBe("running");
+	expect(read).toHaveBeenCalledTimes(1);
+});

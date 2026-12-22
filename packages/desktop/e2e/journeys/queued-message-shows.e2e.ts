@@ -34,7 +34,13 @@ const WAITING = `(() => { const t = document.body.innerText; return /Queued in t
 const SEND_CONTROL = `Boolean(document.querySelector('button[aria-label="Send queued message"]'))`;
 const STOP = `Boolean(document.querySelector('button.session-send[aria-label="Stop"]')?.getClientRects().length)`;
 
-async function midTurn(app: Desktop, chatId: string, route: string) {
+async function midTurn(
+	app: Desktop,
+	chatId: string,
+	route: string,
+	/** Lets the app answer the first send, once the second message shows. */
+	answer: () => void = () => {},
+) {
 	const first = `${route}: a long turn`;
 	const queued = `${route}: sent while it runs`;
 	const release = app.model.hold(first);
@@ -91,6 +97,7 @@ async function midTurn(app: Desktop, chatId: string, route: string) {
 		app.model.requestsFor(queued).length,
 		`${route}: ran before the turn ended`,
 	).toBe(0);
+	answer();
 	release();
 	const ended = Date.now();
 	let startMs = -1;
@@ -168,6 +175,80 @@ for (const source of ["anthropic", "claude-code"] as const)
 			},
 		);
 	});
+
+// Seen on a Mac runner: Enter did nothing and the text stayed in the box. The
+// turn ran, but the app had not answered the page's send yet.
+test("a chat on this computer, the app slow to answer: a message sent mid-turn shows at once as waiting and starts by itself", () =>
+	journey(
+		context,
+		"queued-shows-slow-app",
+		async (app) => {
+			await app.addProjectFromFolder();
+			const { chatId } = await app.startChat("What is in this folder?");
+			await app.waitForReply(chatId, "What is in this folder?");
+			const answer = app.holdAppSends();
+			await midTurn(app, chatId, "slow app", answer);
+		},
+		{ repos: ["notes-app"], slowApp: true },
+	));
+
+// The same for a send through the server: here the first message's request is held.
+test("a second message sent before the first one's send is answered shows at once and runs after it", async () => {
+	const profile = join(context.root, "profile-queued-early");
+	await pairBaseProfile(context, profile, context.cookie2);
+	await journey(
+		{ ...context, baseProfile: profile },
+		"queued-shows-early",
+		async (app) => {
+			const { chatId } = await app.startChatInAddedFolder(
+				"What is in this folder?",
+				{ source: "claude-code" },
+			);
+			await app.waitForReply(chatId, "What is in this folder?");
+			const first = "Check the notes";
+			const second = "Then list the open ones";
+			const slow = await app.delayRequestsWith(first);
+			await app.send(first);
+			await delay(500);
+			expect(slow.delayed(), "the first message's send is held").toBe(1);
+			app.model.sent.add(second);
+			const BOX = `document.querySelector('textarea')`;
+			await app.c.eval(`${BOX}.focus()`, false);
+			await app.c.send("Input.insertText", { text: second });
+			await delay(250);
+			for (const type of ["rawKeyDown", "keyUp"])
+				await app.c.send("Input.dispatchKeyEvent", {
+					type,
+					key: "Enter",
+					code: "Enter",
+					windowsVirtualKeyCode: 13,
+				});
+			await delay(BUBBLE_MS);
+			expect(
+				await app.c.eval<string>(`${BOX}.value`, false),
+				"the message left the box",
+			).toBe("");
+			expect(
+				(await app.history()).at(-1)?.text,
+				"the second message shows",
+			).toContain(second);
+			await slow.release();
+			await app.waitForReply(chatId, first);
+			await app.waitForReply(chatId, second);
+			expect(
+				(await app.history())
+					.filter((message) => message.role === "user")
+					.map((message) => message.text),
+				"each once, in order",
+			).toEqual(["What is in this folder?", first, second]);
+		},
+		{
+			repos: ["notes-app"],
+			claudeCode: true,
+			env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }),
+		},
+	);
+});
 
 // Claude Code leaves a task running in the background: its first answer is in
 // the chat while the CLI stays alive. A message sent then shows at once as

@@ -71,6 +71,8 @@ export function createSessionDeltaReader(options: {
 
 	/** One read per chat at a time: a second caller in the same tick takes the first's answer. */
 	const inflight = new Map<string, Promise<PublicCodexSession>>();
+	/** How many times each chat's turn was seen to end (turnEnded). */
+	const ended = new Map<string, number>();
 
 	function read(
 		selection: ChatSelection,
@@ -80,11 +82,22 @@ export function createSessionDeltaReader(options: {
 		const key = `${selection.projectId}|${selection.sessionId}|${selection.harnessId}`;
 		const running = inflight.get(key);
 		if (running) return running;
-		const started = readOnce(selection, readAhead).finally(() => {
+		const started = readSettled(selection, readAhead).finally(() => {
 			if (inflight.get(key) === started) inflight.delete(key);
 		});
 		inflight.set(key, started);
 		return started;
+	}
+
+	/** A view read before its chat's turn ended is not handed out: it still says running. */
+	async function readSettled(
+		selection: ChatSelection,
+		readAhead?: () => Promise<PublicCodexSession | null>,
+	): Promise<PublicCodexSession> {
+		const chatId = selection.sessionId;
+		const before = ended.get(chatId);
+		const view = await readOnce(selection, readAhead);
+		return ended.get(chatId) === before ? view : readSettled(selection);
 	}
 
 	async function readOnce(
@@ -174,5 +187,11 @@ export function createSessionDeltaReader(options: {
 		return whole(key, selection);
 	}
 
-	return { read };
+	return {
+		read,
+		/** The chat's turn ended just now: a read already under way may not know. */
+		turnEnded(chatId: string) {
+			ended.set(chatId, (ended.get(chatId) ?? 0) + 1);
+		},
+	};
 }

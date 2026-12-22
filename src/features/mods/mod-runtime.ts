@@ -414,18 +414,21 @@ export function createModRuntime(
 					);
 				}
 		},
-		/** A frame that never said it loaded: counts as a crash while loading. */
+		/**
+		 * A frame that never said it loaded: counts as a crash while loading. It
+		 * says so once, and on a slow page load that can be before the page
+		 * listens, so a silent frame is asked again until its time is up.
+		 */
 		checkLoadTimeouts() {
 			const at = now();
-			for (const frame of frames.values())
-				if (
-					frame.loadedAt === null &&
-					!frame.timedOut &&
-					at - frame.registeredAt > LOAD_TIMEOUT_MS
-				) {
+			for (const [target, frame] of frames) {
+				if (frame.loadedAt !== null || frame.timedOut) continue;
+				if (at - frame.registeredAt > LOAD_TIMEOUT_MS) {
 					frame.timedOut = true;
 					crashed(frame, "did not finish loading");
-				}
+				} else
+					target.postMessage({ ytimesyMod: 1, type: "are-you-ready" }, "*");
+			}
 		},
 		/** The app's look changed (or is first known): every frame restyles to match. */
 		setTheme(tokens: ModThemeTokens, scheme: "light" | "dark" = "dark") {

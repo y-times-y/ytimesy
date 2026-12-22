@@ -56,6 +56,11 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		if (event.source !== parent) return;
 		const message = event.data;
 		if (!message || message.ytimesyMod !== 1) return;
+		if (message.type === "are-you-ready") {
+			// The page did not hear this frame load (a slow page load).
+			if (document.readyState === "complete") post({ type: "ready" });
+			return;
+		}
 		if (message.type === "theme") {
 			const root = document.documentElement;
 			const tokens = message.tokens && typeof message.tokens === "object" ? message.tokens : {};

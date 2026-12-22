@@ -6,6 +6,7 @@ import {
 	lazy,
 	type ReactNode,
 	Suspense,
+	useCallback,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -142,6 +143,11 @@ import {
 } from "#/domain/pasted-text";
 import { type Project, projectRepositoryName } from "#/domain/projects";
 import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
+import {
+	draftWithReturned,
+	type ReturnedMessage,
+	returnedMessages,
+} from "#/domain/returned-message";
 
 /** Why a card is not answered on this computer: the app holds no request for it. */
 const PUSH_NOT_HELD_HERE = "This card is not held on this computer.";
@@ -1121,6 +1127,21 @@ export function SessionLauncher({
 		savedDraft.current = "";
 		draftSaver.current?.typed(draftKey, "");
 	};
+	/** An unsent message, back in this box: before what was typed since. */
+	const takeBack = useCallback((message: ReturnedMessage) => {
+		setDraft((current) => draftWithReturned(current, message.text));
+		if (message.files.length)
+			setAttachments((current) => [...message.files, ...current]);
+	}, []);
+	const onPage = useRef(false);
+	useEffect(() => {
+		onPage.current = true;
+		const leave = returnedMessages.show(draftKey, takeBack);
+		return () => {
+			onPage.current = false;
+			leave();
+		};
+	}, [draftKey, takeBack]);
 	const drafting = draft.trim().length > 0;
 	const draftStarted = useRef(onDraftStarted);
 	draftStarted.current = onDraftStarted;
@@ -2145,15 +2166,15 @@ export function SessionLauncher({
 			},
 		]);
 		// Nothing was sent: take the message back and return what the user typed.
-		const unsend = (restore: boolean) => {
+		const unsend = (here: boolean) => {
 			setOptimisticItems((current) =>
 				current.filter((item) => item.id !== SessionItemId(userMessageId)),
 			);
-			if (!restore) return;
+			// The person opened another chat meanwhile: it waits in its own chat's box.
+			if (!here || !onPage.current)
+				return returnedMessages.giveBack(draftKey, { text: typed, files });
 			unsentSend.current = { id: userMessageId, text, files };
-			setDraft((current) => (current.trim() ? current : typed));
-			if (files.length)
-				setAttachments((current) => (current.length ? current : files));
+			takeBack({ text: typed, files });
 		};
 		const reasoning = resolveReasoningLevel(selectedModel, reasoningId);
 		// Only a new chat's first message carries a base; the server ignores it later.
@@ -2287,8 +2308,7 @@ export function SessionLauncher({
 			setOptimisticItems((current) =>
 				current.filter((item) => item.id !== SessionItemId(userMessageId)),
 			);
-			setDraft(typed);
-			setAttachments(files);
+			takeBack({ text: typed, files });
 			setAttachmentError(
 				cause instanceof Error ? cause.message : "Could not attach files.",
 			);
@@ -2970,7 +2990,8 @@ export function SessionLauncher({
 								if (helperError) setHelperError(null);
 							}}
 							onSubmit={selectedHelper ? sendDraftToHelper : sendDraft}
-							busy={busy && !selectedHelper}
+							// While a turn shows as running, Enter queues behind the last send.
+							busy={busy && turnStatus !== "running" && !selectedHelper}
 							placeholder={
 								selectedHelper
 									? `Message ${selectedHelper.name}…`

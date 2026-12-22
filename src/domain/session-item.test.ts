@@ -13,6 +13,7 @@ import {
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
+	openChatForSend,
 	SEND_STALLED_AFTER_MS,
 	SENDING_AFTER_MS,
 	type SessionItem,
@@ -865,5 +866,28 @@ describe("sendAppendedItems", () => {
 		const page = [user("m2"), agent("a2"), user("m3", "Third ask")];
 		const sent = sessionItemsQueuedWithUser(page, "Third ask", "m3");
 		expect(sendAppendedItems(page, sent)).toEqual([]);
+	});
+});
+
+describe("the chat a message goes to when the page changed after Enter", () => {
+	it("is the chat shown at Enter", () => {
+		expect(
+			openChatForSend({
+				shownChatId: "shown",
+				selectedChatId: "made",
+				createdChatId: "made",
+			}),
+		).toBe("shown");
+	});
+	it("is the new chat whose id landed meanwhile", () => {
+		expect(
+			openChatForSend({ selectedChatId: "made", createdChatId: "made" }),
+		).toBe("made");
+	});
+	it("is never another chat opened meanwhile", () => {
+		expect(
+			openChatForSend({ selectedChatId: "other", createdChatId: "made" }),
+		).toBeUndefined();
+		expect(openChatForSend({ createdChatId: null })).toBeUndefined();
 	});
 });

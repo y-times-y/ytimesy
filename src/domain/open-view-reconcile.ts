@@ -4,6 +4,7 @@ import {
 	type SendRecord,
 	type SessionItem,
 	type SessionTurnStatus,
+	sendUnanswered,
 	sessionViewShouldReplaceOpenTurn,
 	viewIsBehind,
 } from "./session-item";
@@ -41,6 +42,16 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	if (viewIsBehind(current.items, input.received.items, input.sends ?? []))
 		return null;
 	let next = input.received;
+	// The server names no chat for one it has no record of (a new chat in a
+	// project of this computer): its connection and models count, but the chat
+	// stays open. Without its id the composer started over, and the folder,
+	// model and text chosen in it were lost.
+	if (
+		!next.agentSessionId &&
+		current.agentSessionId &&
+		current.items.length === 0
+	)
+		next = { ...next, agentSessionId: current.agentSessionId };
 	if (next.turnStatus === "running" && input.progressFresh)
 		next = {
 			...next,
@@ -83,6 +94,23 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 		);
 		if (kept !== next.items) next = { ...next, items: [...kept] };
 	}
+	// A view that lacks a send still unanswered is from before it: it is shown,
+	// but it does not end that send's turn. (Judged by what the view itself
+	// holds, not by the send kept in it above; a completed or failed one is
+	// refused below.)
+	if (
+		sameChat &&
+		current.turnStatus === "running" &&
+		next.turnStatus === "idle" &&
+		!input.stopRequested &&
+		sendUnanswered(
+			current.items,
+			input.received.items,
+			input.sends ?? [],
+			input.now,
+		)
+	)
+		next = { ...next, turnStatus: current.turnStatus };
 	return sessionViewShouldReplaceOpenTurn({
 		currentStatus: current.turnStatus,
 		nextStatus: next.turnStatus,
@@ -92,4 +120,27 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	})
 		? next
 		: null;
+}
+
+/**
+ * Whether this computer's own store says the open chat's running turn is over
+ * (its runner crashed and restarted, and no event told the page). Only a store
+ * that holds the message the turn answers can say so: one that was not handed
+ * the message yet has nothing running, and that is not the turn's end.
+ */
+export function computerSaysTurnEnded(input: {
+	readonly current: OpenChatView;
+	readonly store: Pick<OpenChatView, "items" | "turnStatus">;
+	readonly sends: readonly SendRecord[];
+	readonly now?: number;
+}): boolean {
+	const { current, store } = input;
+	if (current.turnStatus !== "running" || store.turnStatus === "running")
+		return false;
+	if (sendUnanswered(current.items, store.items, input.sends, input.now))
+		return false;
+	const asked = current.items
+		.filter((item) => item.kind === "userMessage" && !item.queued)
+		.at(-1);
+	return !asked || store.items.some((item) => item.id === asked.id);
 }

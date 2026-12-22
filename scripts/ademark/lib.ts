@@ -137,7 +137,20 @@ export class Cdp {
 		{ resolve: (v: any) => void; reject: (e: Error) => void }
 	>();
 	private handlers = new Map<string, ((p: any) => void)[]>();
+	/** Set when the other side went away (the app quit or crashed), not when `close()` was called here. */
+	private lost: Error | null = null;
+	private closedHere = false;
 	private constructor(private ws: WebSocket) {
+		// Without this every call to an app that crashed waits for ever, and the
+		// journey says "timed out" instead of what happened.
+		ws.on("close", () => {
+			if (this.closedHere) return;
+			this.lost = new Error(
+				"The page's debugger connection closed: the app quit or crashed.",
+			);
+			for (const w of this.waiting.values()) w.reject(this.lost);
+			this.waiting.clear();
+		});
 		ws.on("message", (data) => {
 			const m = JSON.parse(String(data));
 			if (m.id && this.waiting.has(m.id)) {
@@ -163,6 +176,7 @@ export class Cdp {
 		params: object = {},
 		sessionId?: string,
 	): Promise<T> {
+		if (this.lost) return Promise.reject(this.lost);
 		const id = ++this.id;
 		return new Promise((resolve, reject) => {
 			this.waiting.set(id, { resolve, reject });
@@ -215,6 +229,7 @@ export class Cdp {
 		await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...base });
 	}
 	close() {
+		this.closedHere = true;
 		this.ws.close();
 	}
 }
@@ -301,6 +316,8 @@ export type Launched = {
 	spawnedAt: number;
 	quit: () => Promise<void>;
 	kill: () => void;
+	/** Resolves once the app's main process has ended. */
+	closed: Promise<void>;
 };
 export function launch(input: {
 	profile: string;
@@ -364,6 +381,7 @@ export function launch(input: {
 			if (child.exitCode === null) child.kill("SIGKILL");
 		},
 		kill: () => child.kill("SIGKILL"),
+		closed,
 	};
 }
 

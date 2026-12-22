@@ -342,6 +342,14 @@ export async function readLocalChatEntries() {
 	return local ? (await local).entries() : null;
 }
 
+/** The chat's last turns as this computer's own store holds them; null when it does not hold the chat whole. */
+export async function readLocalChatPage(chatId: string) {
+	const page = await localChats()
+		?.page({ chatId })
+		.catch(() => null);
+	return page?.local ? page : null;
+}
+
 /**
  * Stop for a chat whose turn runs on this computer alone (local-only chats):
  * true when the app had such a turn and told it to stop. False for every other

@@ -338,6 +338,51 @@ test("the web page is reloaded while a chat on the computer runs: it shows it wo
 		).toBe(true);
 	}));
 
+// The server has no record of such a chat: its answer names none. Late, it took
+// the chat away under the person, and the composer started over.
+test("from the web, a model and a text chosen in a new chat of the computer's project stay when the server's answer about it is late", () =>
+	withWeb("web-new-chat-late", async (app, open) => {
+		const { project, chatId } = await projectWithChat(
+			app,
+			"Write the release notes",
+		);
+		// The person lets their other devices start chats on this computer.
+		const db = new pg.Client({ connectionString: context.databaseUrl });
+		await db.connect();
+		await db.query("update local_device set remote_starts = true");
+		await db.end();
+		const web = await open();
+		await web.openThread(chatId);
+		const before = web.path();
+		let release: () => void = () => undefined;
+		const released = new Promise<void>((done) => {
+			release = done;
+		});
+		let held = 0;
+		// Each request about the new chat waits (the chat's id is in the address by then).
+		await web.page.route("**/*", async (route) => {
+			const asked = decodeURIComponent(
+				`${route.request().url()} ${route.request().postData() ?? ""}`,
+			);
+			const made = web.path().split("/thread/")[1];
+			if (web.path() !== before && made && asked.includes(made)) {
+				held++;
+				await released;
+			}
+			await route.continue().catch(() => undefined);
+		});
+		await web.newChat();
+		const chosen = await web.pickModel(1);
+		const box = web.page.locator("textarea").first();
+		await box.fill("Start the docs site");
+		release();
+		await delay(3000);
+		expect(held, "reads about the new chat were late").toBeGreaterThan(0);
+		expect(await web.composerModel(), "the model").toContain(chosen);
+		expect(await box.inputValue(), "the text").toBe("Start the docs site");
+		expect((await web.composerPlace()).folder).toContain(project.name);
+	}));
+
 test("new chats from other devices are off on the computer: a new chat from the web is refused in plain words and nothing starts; a follow-up in an existing chat still runs", () =>
 	withWeb(
 		"web-remote-starts-off",
