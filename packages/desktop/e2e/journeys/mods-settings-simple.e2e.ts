@@ -35,7 +35,7 @@ const MEASURE = `(() => {
 	const r = s.getBoundingClientRect();
 	let over = s.scrollWidth > s.clientWidth + 1;
 	for (let e = s; e; e = e.parentElement) if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible' && e === document.documentElement) over = true;
-	return { width: Math.round(r.width), height: Math.round(r.height), over, rows: s.querySelectorAll('.settings-row').length, imgs: s.querySelectorAll('img').length };
+	return { width: Math.round(r.width), height: Math.round(r.height), over, rows: s.querySelectorAll('.settings-row').length, imgs: [...s.querySelectorAll('img')].filter((i) => !i.closest('[data-mods-look]')).length };
 })()`;
 
 test("Settings, Mods is rows only: a style, a theme, a background, a plugin and a part mod fit at 480 px and at full width, and nothing shifts", () =>

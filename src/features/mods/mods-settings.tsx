@@ -18,8 +18,10 @@ import {
 	useCustomizations,
 	webSafeMode,
 } from "./customizations-store";
+import { Looks } from "./looks";
 import { useAllMods } from "./mod-host";
-import { ExampleGallery, InstallFromGit, ModsList } from "./mods-gallery";
+import { ModIdeas } from "./mod-ideas";
+import { ModsList } from "./mods-list";
 import { PartsSettings } from "./parts-settings";
 import {
 	AllowPluginsRow,
@@ -217,7 +219,9 @@ export function ModsSettings() {
 			applyCustomizations(next);
 		}
 	};
-	const hasAny = useAllMods().length > 0;
+	const plugins =
+		current.source === "desktop" ? (current.snapshot.plugins ?? []) : [];
+	const empty = useAllMods().length + styles.length + plugins.length === 0;
 	const undo = async () => {
 		const result = await mods?.undo().catch(() => null);
 		if (!result) toast.error("Could not undo.");
@@ -280,25 +284,28 @@ export function ModsSettings() {
 					</div>
 				</div>
 			</div>
-			<div className="settings-group" data-mods="mods">
-				{styles.map((style) => (
-					<CustomizationRow
-						key={style.path}
-						path={style.path}
-						title={style.path.replace(/^styles\//, "")}
-						meta="Style"
-					/>
-				))}
-				<ModsList />
-				<PluginRows />
-				{styles.length === 0 && !hasAny ? (
-					<p className="settings-row-meta mods-empty">Nothing yet.</p>
-				) : null}
-			</div>
+			{/* Empty in the desktop app: the ideas below say what to do. */}
+			{empty && mods ? null : (
+				<div className="settings-group" data-mods="mods">
+					{styles.map((style) => (
+						<CustomizationRow
+							key={style.path}
+							path={style.path}
+							title={style.path.replace(/^styles\//, "")}
+							meta="Style"
+						/>
+					))}
+					<ModsList />
+					<PluginRows />
+					{empty ? (
+						<p className="settings-row-meta mods-empty">Nothing yet.</p>
+					) : null}
+				</div>
+			)}
+			<Looks />
+			<ModIdeas />
 			<AllowPluginsGroup />
 			<PartsSettings />
-			<InstallFromGit />
-			<ExampleGallery />
 		</section>
 	);
 }

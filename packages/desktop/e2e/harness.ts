@@ -1175,7 +1175,13 @@ export class Desktop {
 	async openThread(chatId: string) {
 		await this.openSidebar();
 		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
-		await must(this.c, row, `the sidebar row of ${chatId}`, 20_000);
+		// Past the five newest finished chats a row waits under "Settled", which a person opens.
+		await must(
+			this.c,
+			`${row} || (document.querySelector('.sidebar-settled > .sidebar-settled-toggle[aria-expanded=false]')?.click(), null)`,
+			`the sidebar row of ${chatId}`,
+			20_000,
+		);
 		await this.c.eval(
 			`(${row}).scrollIntoView({ block: 'center' }); (${row}).click()`,
 			false,

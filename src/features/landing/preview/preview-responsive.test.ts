@@ -112,6 +112,7 @@ describe.skipIf(!CHROME)("the front page preview is responsive", () => {
 						chat: rect(".welcome-panel"),
 						overview: rect(".y-overview"),
 						sidebar: rect(".project-sidebar"),
+						closedToggle: rect(".left-sidebar-toggle"),
 						chips: [
 							...document.querySelectorAll(".landing-preview .reference-chip"),
 						].filter(visible).length,
@@ -146,6 +147,9 @@ describe.skipIf(!CHROME)("the front page preview is responsive", () => {
 					);
 				if (width >= 900 && width < 1100) expect(result.sidebar).not.toBeNull();
 				if (width >= 560 && width < 900) expect(result.sidebar).toBeNull();
+				// The button that opens a closed sidebar sits where the open one has its logo.
+				if (result.sidebar)
+					expect(result.closedToggle, "no button under the logo").toBeNull();
 			} finally {
 				await browser.close();
 			}

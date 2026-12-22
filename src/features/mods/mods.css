@@ -148,38 +148,89 @@ html[data-mod-background] .welcome-panel {
 	gap: 8px;
 }
 
-/* Settings, Mods: install and examples (mods-gallery.tsx). */
-.mods-install-input {
-	flex: 1;
-	min-width: 0;
-	height: 30px;
-	padding: 0 10px;
-	border: 1px solid #2a2a2a;
-	border-radius: 8px;
-	outline: none;
-	background: #0c0c0c;
+/* Settings, Mods: ideas to ask for (mod-ideas.tsx). */
+.mods-idea {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 12px 14px;
+	border: 0;
+	background: transparent;
 	color: #ededed;
 	font: inherit;
 	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
 }
-.mods-preview {
-	padding: 4px 14px 12px;
+.mods-ideas-label {
+	margin: 0;
+	padding: 12px 14px 4px;
 }
-.mods-preview-list {
-	margin: 8px 0;
-	padding-left: 18px;
-	color: #d6d6d6;
+.mods-idea + .mods-idea {
+	border-top: 1px solid #2a2a2a;
+}
+/* Settings, Mods: finished designs, as pictures (looks.tsx). */
+.mods-looks {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+	gap: 12px;
+	padding: 8px 14px 14px;
+}
+.mods-look {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: #ededed;
+	font: inherit;
 	font-size: 13px;
+	text-align: left;
+	cursor: pointer;
 }
-.mods-preview-warning {
-	margin: 8px 0;
-	color: #f0b45a;
-	font-size: 13px;
+.mods-look img {
+	display: block;
+	width: 100%;
+	height: auto;
+	aspect-ratio: 8 / 5;
+	border-radius: 8px;
+	outline: 1px solid #2a2a2a;
+	object-fit: cover;
 }
-.mods-preview-actions {
+.mods-look:hover img {
+	outline-color: #626262;
+}
+.mods-look:focus-visible {
+	outline: none;
+}
+.mods-look:focus-visible img,
+.mods-look[aria-pressed="true"] img {
+	outline: 2px solid #ededed;
+	outline-offset: 2px;
+}
+.mods-look[aria-busy="true"] img {
+	opacity: 0.6;
+}
+.mods-look span {
 	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
+	align-items: center;
+	gap: 6px;
+	padding-top: 8px;
+}
+.mods-looks + .mods-idea {
+	border-top: 1px solid #2a2a2a;
+}
+/* The page's text buttons read at the rows' size. */
+[data-mods="settings"] [data-slot="button"] {
+	font-size: 13px;
+}
+.mods-idea svg {
+	flex-shrink: 0;
+	color: #939393;
+}
+.mods-idea:hover,
+.mods-idea:focus-visible {
+	background: #1a1a1a;
 }
 .mods-contrast-low {
 	margin-left: 8px;

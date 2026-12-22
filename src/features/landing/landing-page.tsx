@@ -1,38 +1,17 @@
 import { Link } from "@tanstack/react-router";
-import {
-	ArrowUpRight,
-	BookmarkPlus,
-	Camera,
-	Check,
-	CornerDownRight,
-	Terminal,
-	X,
-} from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowUpRight } from "lucide-react";
 import { Wordmark } from "#/components/brand/wordmark";
-import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
-import { HELPER_COLORS } from "#/domain/helper-names";
 import { YtimesyBrand } from "#/features/auth/onboarding-shell";
-import { ScoreCostChart } from "#/features/blog/score-cost-chart";
-import { AgentIcon } from "#/features/sessions/agent-icon";
-import { ClaudeMark } from "#/features/sessions/claude-mark";
-import { CodexMark } from "#/features/sessions/codex-mark";
-import { GrokMark } from "#/features/sessions/grok-mark";
-import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
 import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
-import { DEMO_AGENTS as SHOT_HELPERS } from "./landing-demo";
-import {
-	BENCH_COLUMNS,
-	BENCH_ROWS,
-	BENCHMARK,
-	HARNESS_POST_PATH,
-} from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
 import "./landing-page.css";
 import { PREVIEW } from "./preview/preview.gen";
+import { LiveHero } from "./worlds/live-hero";
+import { Reasons } from "./worlds/reasons";
+import { WorldScene } from "./worlds/world-scene";
 import "./preview/preview-styles.gen";
 
 /** The auth route's optional search parameters, all unset. */
@@ -154,33 +133,42 @@ export function LandingPage() {
 		<div className="landing">
 			<LandingHeader />
 			<main>
-				<section className="landing-hero" aria-labelledby="landing-title">
-					<h1 id="landing-title">AI Software Engineer in the Cloud</h1>
-					<div className="landing-actions">
-						<HeroDownloadButtons />
-					</div>
-					<div className="landing-shot-frame">
-						<AppPreview />
-					</div>
-					{/* The first paint waits until the page is parsed up to here. */}
-					<span id={LANDING_HERO_END} hidden />
-				</section>
-				<Benchmark />
-				<Models />
-				<Features />
-				<section className="landing-close" aria-labelledby="landing-close">
-					<h2 id="landing-close">Build Ambitious Software</h2>
-					<div className="landing-close-actions">
-						<Link
-							className="landing-button landing-button-large"
-							to="/download"
-						>
-							<AppleMark />
-							Download
-						</Link>
-						<SignUp className="landing-close-web" label="Or use the web app" />
-					</div>
-				</section>
+				<div className="landing-stage">
+					<section className="landing-hero" aria-labelledby="landing-title">
+						<h1 id="landing-title" className="landing-title">
+							AI Software Engineer in the Cloud
+						</h1>
+						<div className="landing-actions">
+							<HeroDownloadButtons />
+						</div>
+						<div className="landing-shot-frame">
+							<AppPreview />
+						</div>
+						{/* The first paint waits until the page is parsed up to here. */}
+						<span id={LANDING_HERO_END} hidden />
+					</section>
+					<LiveHero />
+				</div>
+				<Reasons />
+				<div className="landing-close-world">
+					<WorldScene id="golden-plain" />
+					<section className="landing-close" aria-labelledby="landing-close">
+						<h2 id="landing-close">What will you turn it into?</h2>
+						<div className="landing-close-actions">
+							<Link
+								className="landing-button landing-button-large"
+								to="/download"
+							>
+								<AppleMark />
+								Download
+							</Link>
+							<SignUp
+								className="landing-close-web"
+								label="Or use the web app"
+							/>
+						</div>
+					</section>
+				</div>
 			</main>
 			<SiteFooter />
 		</div>
@@ -202,360 +190,6 @@ export function AppPreview() {
 			// biome-ignore lint/security/noDangerouslySetInnerHtml: markup generated from our own components by pnpm previews, never user input
 			dangerouslySetInnerHTML={{ __html: PREVIEW["super-agent"] }}
 		/>
-	);
-}
-
-function Benchmark() {
-	return (
-		<section className="landing-bench" aria-labelledby="landing-bench-title">
-			<h2 id="landing-bench-title">
-				Terminal-Bench 4.0
-				<br />
-				<span className="landing-dim bench-sub">
-					The ytimesy harness vs Codex, on the same model.
-				</span>
-			</h2>
-			<div className="bench-card">
-				{/* Scrolls sideways inside the card on a phone, never the page. */}
-				<div className="bench-scroll">
-					<table className="bench-table">
-						<thead>
-							<tr>
-								<th scope="col">
-									{BENCHMARK.final ? null : (
-										<span className="landing-chip landing-chip-small">
-											Preliminary
-										</span>
-									)}
-								</th>
-								{BENCH_COLUMNS.map((run, index) => (
-									<th
-										key={run.job}
-										scope="col"
-										data-ours={index === 0 || undefined}
-									>
-										{run.agent}
-										<small>GPT-6 Astra {run.effort}</small>
-									</th>
-								))}
-							</tr>
-						</thead>
-						<tbody>
-							{BENCH_ROWS.map((row) => (
-								<tr key={row.label}>
-									<th scope="row">
-										{row.label}
-										<small>{row.detail}</small>
-									</th>
-									{row.cells.map((cell, index) => (
-										<td
-											key={BENCH_COLUMNS[index].job}
-											data-ours={index === 0 || undefined}
-										>
-											{cell.href ? (
-												<a
-													href={cell.href}
-													className="bench-job"
-													target="_blank"
-													rel="noreferrer"
-												>
-													{cell.value}
-												</a>
-											) : (
-												cell.value
-											)}
-											{cell.ci ? <small>{cell.ci}</small> : null}
-										</td>
-									))}
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
-				<p className="bench-note">{BENCHMARK.timeNote}</p>
-				<figure className="bench-chart">
-					<figcaption className="bench-chart-head">
-						<span>Score vs cost</span>
-						<span className="landing-dim">Up and to the right is better</span>
-					</figcaption>
-					<ScoreCostChart />
-				</figure>
-				<div className="bench-foot">
-					<span>{BENCHMARK.setup}</span>
-					<span className="bench-links">
-						{BENCHMARK.runUrl ? (
-							<a href={BENCHMARK.runUrl} target="_blank" rel="noreferrer">
-								See the run
-								<ArrowUpRight size={13} />
-							</a>
-						) : null}
-					</span>
-				</div>
-			</div>
-			<p className="bench-writeup">
-				<a href={HARNESS_POST_PATH}>
-					<span className="bench-writeup-read">
-						For more details, read the post
-					</span>
-					Introducing ytimesy harness 1.0
-				</a>
-			</p>
-		</section>
-	);
-}
-
-/** Every model maker the model picker lists (src/domain/api-model-list.ts), then OpenRouter. */
-const API_PROVIDERS = [
-	"openai",
-	"anthropic",
-	"google",
-	"x-ai",
-	"deepseek",
-	"qwen",
-	"moonshotai",
-	"meta",
-	"z-ai",
-	"openrouter",
-];
-
-function Models() {
-	return (
-		<section className="landing-models" aria-labelledby="landing-models">
-			<h2 id="landing-models">
-				Bring your own model.
-				<br />
-				<span className="landing-dim">On our harness.</span>
-			</h2>
-			<ul className="models">
-				<li className="model-card">
-					<span className="model-logos">
-						<CodexMark size={30} />
-					</span>
-					<div>
-						<h3>Your ChatGPT subscription</h3>
-						<p>Codex subscription, on our harness.</p>
-					</div>
-				</li>
-				<li className="model-card">
-					<span className="model-logos">
-						<ClaudeMark size={30} />
-					</span>
-					<div>
-						<h3>Your Claude subscription</h3>
-						<p>Pro or Max, through the Claude Agent SDK.</p>
-					</div>
-				</li>
-				<li className="model-card">
-					<span className="model-logos">
-						<GrokMark size={26} />
-					</span>
-					<div>
-						<h3>Your Grok subscription</h3>
-						<p>SuperGrok or X subscription, on our harness.</p>
-					</div>
-				</li>
-				<li className="model-card">
-					<span className="model-logos model-logos-many">
-						{API_PROVIDERS.map((provider) => (
-							<ModelProviderLogo key={provider} provider={provider} size={26} />
-						))}
-					</span>
-					<div>
-						<h3>Your API keys</h3>
-						<p>
-							Your OpenAI, Anthropic, Google or xAI key, or one OpenRouter key
-							for all of them.
-						</p>
-					</div>
-				</li>
-			</ul>
-		</section>
-	);
-}
-
-function Tile({
-	title,
-	className,
-	children,
-}: {
-	title: string;
-	className?: string;
-	children: ReactNode;
-}) {
-	return (
-		<li className={`tile ${className ?? ""}`}>
-			<div className="tile-visual" aria-hidden="true">
-				{children}
-			</div>
-			<h3>{title}</h3>
-		</li>
-	);
-}
-
-const FLEET = [
-	{ ...SHOT_HELPERS[0], command: "pnpm test tokens", done: true },
-	{ ...SHOT_HELPERS[1], command: "pnpm test settings", done: false },
-	{
-		name: "build-3",
-		icon: SHOT_HELPERS[0].icon,
-		color: HELPER_COLORS[1],
-		task: "Dark mode emails",
-		command: "pnpm build",
-		done: false,
-	},
-] as const;
-
-/** A real run: our own front page, tested and recorded in Chrome (public/landing). */
-const RUN_STEPS = [
-	"Open the front page",
-	"Scroll to the benchmark",
-	"Open Sign in",
-	"Screenshot each step",
-];
-const EVIDENCE_SHOTS = ["1-front", "2-benchmark", "3-signin"];
-
-const MEMORIES = [
-	"Use pnpm, not npm",
-	"Every API route checks the session first",
-	"Keep commits small, one change each",
-];
-
-function Features() {
-	return (
-		<section className="landing-features" aria-labelledby="landing-features">
-			<h2 id="landing-features">What's inside.</h2>
-			<ul className="tiles">
-				<Tile
-					title="Agents work in parallel, each in its own machine"
-					className="tile-full"
-				>
-					<div className="tv-fleet">
-						<div className="tv-vm tv-vm-main">
-							<p className="tv-vm-head">
-								<span className="tv-main-dot" />
-								<strong>Main</strong>
-								<span>web</span>
-							</p>
-							<p className="tv-vm-line">Splits the work</p>
-							<p className="tv-vm-line">Reviews each patch</p>
-						</div>
-						<div className="tv-links" />
-						<div className="tv-vms">
-							{FLEET.map((vm) => (
-								<div key={vm.name} className="tv-vm">
-									<p className="tv-vm-head">
-										<AgentIcon icon={vm.icon} color={vm.color} />
-										<strong>{vm.name}</strong>
-										<span
-											className="tv-vm-status"
-											data-done={vm.done || undefined}
-										>
-											{vm.done ? <Check size={13} /> : <MatrixDotLoader />}
-										</span>
-									</p>
-									<p className="tv-vm-task">{vm.task}</p>
-									<p className="tv-vm-term">
-										<Terminal size={12} />
-										{vm.command}
-									</p>
-								</div>
-							))}
-						</div>
-					</div>
-				</Tile>
-				<Tile title="Tests in a real browser" className="tile-wide">
-					<div className="tv-run">
-						<div className="tv-run-video">
-							<p className="tv-browser-bar">
-								<span />
-								<span />
-								<span />
-								<span className="tv-url">localhost:8793</span>
-								<span className="tv-rec">
-									<span />
-									REC
-								</span>
-							</p>
-							<video
-								src="/landing/run.mp4"
-								poster="/landing/poster.jpg"
-								autoPlay
-								muted
-								loop
-								playsInline
-								preload="metadata"
-							/>
-						</div>
-						<ol className="tv-run-steps">
-							{RUN_STEPS.map((step) => (
-								<li key={step}>
-									<Check size={13} strokeWidth={2.6} />
-									{step}
-								</li>
-							))}
-						</ol>
-					</div>
-				</Tile>
-				<Tile title="Fixes failing checks on its own">
-					<div className="tv-checks">
-						<p data-state="failed">
-							<X size={13} strokeWidth={2.6} />
-							test
-							<span>failed</span>
-						</p>
-						<p className="tv-wake">
-							<CornerDownRight size={13} />
-							Picked up by the chat
-						</p>
-						<p data-state="passed">
-							<Check size={13} strokeWidth={2.6} />
-							test
-							<span>passed</span>
-						</p>
-					</div>
-				</Tile>
-				<Tile title="Remembers how you work">
-					<div className="tv-memory">
-						<p className="tv-memory-head">
-							<BookmarkPlus size={14} strokeWidth={1.5} />
-							Saved 3 memories
-						</p>
-						{MEMORIES.map((line) => (
-							<p key={line} className="tv-memory-line">
-								<span>{line}</span>
-								<span className="tv-memory-meta">
-									MEMORY.md
-									<span>Undo</span>
-								</span>
-							</p>
-						))}
-					</div>
-				</Tile>
-				<Tile title="Screenshots and video in your PR" className="tile-wide">
-					<section className="evidence-card" data-status="captured">
-						<header className="evidence-header">
-							<Camera size={14} />
-							<strong>Evidence for web#131</strong>
-							<span className="evidence-status" data-status="captured">
-								Captured
-							</span>
-						</header>
-						<div className="evidence-body">
-							<p className="evidence-note">
-								3 screenshots, 9 s screen recording
-							</p>
-							<ul className="evidence-thumbnails">
-								{EVIDENCE_SHOTS.map((shot) => (
-									<li key={shot}>
-										<img src={`/landing/${shot}.webp`} alt="" loading="lazy" />
-									</li>
-								))}
-							</ul>
-						</div>
-					</section>
-				</Tile>
-			</ul>
-		</section>
 	);
 }
 

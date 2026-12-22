@@ -1,0 +1,22 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #0b1230; }
+	canvas { position: fixed; left: 0; top: 0; image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script src="scene.js"></script>
+<script>
+	// The frame can open at zero size: raise the curtain once it has room to draw.
+	(function begin() {
+		if (innerWidth <= 60 || innerHeight <= 60) { setTimeout(begin, 60); return; }
+		// if anything fails, the night sky colour stays and the chat keeps working
+		try { startVillage(); } catch (error) { document.body.insertAdjacentText("beforeend", String(error)); document.body.style.color = "#fff"; }
+	})();
+</script>
+</body>
+</html>

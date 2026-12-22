@@ -59,4 +59,23 @@ describe("contrast between theme colours (WCAG 2)", () => {
 		});
 		expect(report.some((row) => row.id === "muted")).toBe(false);
 	});
+
+	it("measures a see-through page on the theme's base colour, not on white", () => {
+		const look = {
+			text: "#ffefd5",
+			muted: "#c3b19a",
+			accent: "#ff5a14",
+			bg: "rgba(0, 0, 0, 0)",
+			surface: "rgba(255, 239, 213, 0.06)",
+		};
+		expect(
+			themeContrastReport({ ...look, base: "#0b0806" }).filter((r) => !r.ok),
+		).toEqual([]);
+		// A base the text does not read on is still reported.
+		expect(
+			themeContrastReport({ ...look, base: "#fff6e0" }).some((r) => !r.ok),
+		).toBe(true);
+		// With only a scene behind it there is no one colour to measure against.
+		expect(themeContrastReport(look).map((r) => r.id)).not.toContain("text");
+	});
 });

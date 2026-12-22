@@ -21,7 +21,9 @@ function pageColors(): ThemeColors | null {
 		accent: resolvedTokenColor("--accent-blue"),
 		surface: resolvedTokenColor("--surface"),
 	};
-	return Object.values(colors).every(Boolean) ? (colors as ThemeColors) : null;
+	if (!Object.values(colors).every(Boolean)) return null;
+	const base = resolvedTokenColor("--app-canvas");
+	return { ...(colors as ThemeColors), ...(base ? { base } : {}) };
 }
 
 /**

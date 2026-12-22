@@ -151,7 +151,7 @@ test('with the customization flag off, the app shows and runs none of "make the 
 					const sidebar = document.querySelector('${SIDEBAR}');
 					return {
 						bootScript: "__YT_USER_STYLES__" in window,
-						tokenSheet: Boolean(document.querySelector('link[href*="app-tokens"]')),
+						tokenSheet: Boolean(document.querySelector('link[rel="stylesheet"][href*="app-tokens"]')),
 						adopted: document.adoptedStyleSheets.length,
 						sidebar: sidebar ? getComputedStyle(sidebar).backgroundColor : null,
 						modFrames: document.querySelectorAll('.mod-logic-frames, iframe[sandbox][srcdoc]').length,

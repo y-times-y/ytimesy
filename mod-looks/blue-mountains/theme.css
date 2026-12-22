@@ -1,0 +1,114 @@
+/* Cobalt flight: two inks and a paper. Words sit on plain paper; the film runs everywhere else. */
+:root {
+	--paper: #f6f4ec;
+	--cobalt: #1238cf;
+	--ink: #0b1c66;
+	--app-canvas: #f6f4ec;
+	--app-ink: #0b1c66;
+	--app-text: #0b1c66;
+	--app-text-muted: #45538f;
+	--app-accent: #1238cf;
+	--app-bg: transparent;
+	--app-surface: #f6f4ec;
+	--app-border: #c3c9e2;
+	--app-sidebar-bg: transparent;
+	--app-panel-bg: #f6f4ec;
+	--app-composer-bg: #f6f4ec;
+	--app-radius: 5px;
+	--app-radius-lg: 8px;
+	--app-shadow: 0 0 0 1px #1238cf;
+	--app-font: "SF Pro Text", -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+	--app-font-mono: "SF Mono", ui-monospace, Menlo, monospace;
+	--app-mark-1: #1238cf;
+	--app-mark-2: #0f30b4;
+	--app-mark-3: #0b1c66;
+	--app-mark-4: #2a4fe0;
+	--app-mark-5: #5876ea;
+	--app-mark-ink: #0b1c66;
+	--app-code-bg: #eceade;
+	--app-code-text: #0b1c66;
+	--app-code-comment: #55629a;
+	--app-code-keyword: #1238cf;
+	--app-code-string: #2a4a9e;
+	--app-code-number: #1238cf;
+	--app-code-function: #0b1c66;
+	--app-code-type: #1238cf;
+	--app-code-variable: #24357c;
+}
+
+/* ---- Let the film through ---- */
+:root .workspace-shell { --foreground: #0b1c66; --muted-foreground: #45538f; background: transparent !important; color: var(--ink) !important; }
+[data-slot="settings"] { --app-bg: #f6f4ec; background-color: var(--paper); }
+
+/* ---- Sidebar: plates of paper, film between them ---- */
+[data-slot="sidebar"] {
+	--list-text-strong: #0b1c66;
+	--list-text-secondary: #24357c;
+	--list-text-muted: #45538f;
+	--list-heading-color: #45538f;
+	--list-icon-color: #1238cf;
+	--list-hover-bg: #e3e5ea;
+	--list-selected-bg: #d5daee;
+	border: 0;
+}
+[data-slot="sidebar"] > .sidebar-brand-row,
+[data-slot="sidebar"] > .sidebar-toolbar,
+[data-slot="sidebar"] > .sidebar-nav,
+[data-slot="sidebar"] .sidebar-y-sections,
+[data-slot="sidebar"] > .sidebar-account { background-color: var(--paper); }
+[data-slot="sidebar"] > .sidebar-toolbar { border-radius: 6px; margin-bottom: 6px; }
+[data-slot="sidebar"] > .sidebar-nav { border-radius: 6px; }
+[data-slot="sidebar"] .sidebar-y-sections,
+[data-slot="sidebar"] > .sidebar-account { border-radius: 6px; }
+[data-slot="sidebar"] > .sidebar-brand-row { border-radius: 0 0 6px 6px; }
+[data-slot="sidebar"] > :is(.sidebar-toolbar, .sidebar-nav, .sidebar-account), [data-slot="sidebar"] .sidebar-y-sections { box-shadow: 0 0 0 1.5px var(--cobalt); }
+[data-slot="sidebar"] [data-control="thread-icon"] { filter: grayscale(1) brightness(0.55) sepia(1) hue-rotate(192deg) saturate(5); }
+
+/* ---- Title row ---- */
+[data-slot="header"] { border: 0; box-shadow: none; }
+[data-slot="header"]::after, [data-slot="header"]::before { display: none; }
+.session-title {
+	background: var(--paper);
+	color: var(--ink);
+	font-weight: 600;
+	letter-spacing: -0.01em;
+	box-shadow: 0 0 0 7px var(--paper), 0 0 0 8.5px var(--cobalt);
+	border-radius: 1px;
+}
+[data-control="header-title"] { overflow: visible; }
+.workspace-sidebar-toggle { background-color: var(--paper) !important; color: var(--cobalt) !important; }
+[data-control="right-panel-toggle"], .left-sidebar-toggle { height: 32px !important; width: 32px !important; margin: 6px; border-radius: 6px; box-shadow: 0 0 0 1.5px var(--cobalt); }
+
+/* ---- Messages ---- */
+[data-slot="messages"] > li:not([data-kind="userMessage"]) {
+	background-color: var(--paper);
+	color: var(--ink);
+	/* Paper runs on through the gap below each block; a thin rule closes the sides. */
+	box-shadow: -16px 0 0 var(--paper), 16px 0 0 var(--paper), -16px 10px 0 var(--paper), 16px 10px 0 var(--paper),
+		-17.5px 0 0 var(--cobalt), 17.5px 0 0 var(--cobalt), -17.5px 10px 0 var(--cobalt), 17.5px 10px 0 var(--cobalt);
+}
+/* Steps take a narrow column, so the film stays wide; an opened step gets the full width. */
+[data-slot="messages"] > li:not([data-kind="userMessage"]):not(:has([data-slot="message"])):not(:has([aria-expanded="true"], details[open])) { max-width: 440px; }
+[data-slot="message"][data-role="user"] > p {
+	background: var(--cobalt);
+	color: var(--paper);
+	border: 0;
+	border-radius: 8px;
+	box-shadow: 0 0 0 3px var(--paper);
+}
+[data-slot="message"][data-role="user"] ::selection { background: var(--paper); color: var(--cobalt); }
+[data-slot="message"] { letter-spacing: -0.003em; }
+
+[data-slot="messages"] > li:not([data-kind="userMessage"]) :is(summary, .session-activity-title, .session-activity-chevron, blockquote, blockquote *) { color: #3c4a88; }
+[data-slot="messages"] [data-role="assistant"] :is(p, li, h1, h2, h3, h4, td, th, strong) { color: var(--ink); }
+[data-slot="sidebar"] .sidebar-account * { color: var(--ink) !important; }
+
+/* ---- Composer ---- */
+[data-control="place-toggle"] { width: fit-content; background: var(--paper); border-radius: 8px; padding-right: 12px; }
+[data-control="composer-box"] {
+	border: 0 !important;
+	border-radius: 10px !important;
+	box-shadow: 0 0 0 1.5px var(--cobalt), 0 0 0 5px var(--paper) !important;
+}
+[data-control="send"], [data-control="stop"], [data-control="send"] .send-face, [data-control="stop"] .send-face { background-color: var(--cobalt) !important; color: var(--paper) !important; border-radius: 7px; }
+

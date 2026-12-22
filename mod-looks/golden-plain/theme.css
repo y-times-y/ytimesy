@@ -1,0 +1,115 @@
+/* Golden Plain: painted paper, indigo ink, persimmon. */
+:root {
+	--paper: 255, 248, 230;
+	--soft-ink: #545978;
+	--ink-line: rgba(58, 66, 104, 0.34);
+	--wobble: 18px 26px 20px 28px / 26px 18px 28px 20px;
+	--app-canvas: #fff6e0;
+	--app-ink: #2a3154;
+	--app-accent: #b23f22;
+	--app-text: #2a3154;
+	--app-text-muted: #545978;
+	--app-bg: transparent;
+	--app-surface: rgba(255, 251, 238, 0.94);
+	--app-border: rgba(58, 66, 104, 0.24);
+	--app-sidebar-bg: rgba(255, 246, 224, 0.9);
+	--app-panel-bg: rgba(255, 246, 224, 0.93);
+	--app-composer-bg: rgba(255, 251, 238, 0.97);
+	--app-font: "Hiragino Maru Gothic ProN", ui-rounded, "Arial Rounded MT Bold", "Nunito", system-ui, sans-serif;
+	--app-radius: 14px 18px 13px 19px / 18px 13px 19px 14px;
+	--app-radius-lg: 18px;
+	--app-shadow: 0 2px 0 rgba(58, 66, 104, 0.18), 0 16px 40px rgba(74, 52, 60, 0.28);
+	--app-mark-1: #c8492b; --app-mark-2: #a63a2a; --app-mark-3: #e0693c; --app-mark-4: #ee8f4c; --app-mark-5: #ffc76a;
+	--app-mark-ink: #2a3154;
+	--app-code-bg: #fff3d3; --app-code-text: #2f3658; --app-code-comment: #6c6a78; --app-code-keyword: #a8361f;
+	--app-code-string: #3a6a35; --app-code-number: #8d5200; --app-code-function: #1f5f8c; --app-code-type: #75408c; --app-code-variable: #1d6668;
+	--app-terminal-bg: #283052; --app-terminal-text: #fdf0d2;
+	--app-ansi-0: #1b2140; --app-ansi-1: #ff8b70; --app-ansi-2: #a9d07c; --app-ansi-3: #ffd074; --app-ansi-4: #8fc0ea; --app-ansi-5: #e0a8d8; --app-ansi-6: #86d4cc; --app-ansi-7: #fdf0d2;
+	--app-ansi-8: #8d93b8; --app-ansi-9: #ffa48d; --app-ansi-10: #c2e396; --app-ansi-11: #ffe09c; --app-ansi-12: #b0d5f5; --app-ansi-13: #f0c4ea; --app-ansi-14: #a8e8e0; --app-ansi-15: #ffffff;
+}
+html, html.dark { --background: #fff6e0 !important; --foreground: #2a3154 !important; --sidebar: #ffefcc !important; }
+.workspace-shell { background: transparent !important; color: #2a3154; }
+svg.lucide { stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.2; }
+
+/* Sidebar: a sheet of washi with the evening glowing through */
+[data-slot="sidebar"] {
+	--list-text-strong: #2a3154; --list-text-secondary: #3b4268; --list-text-muted: #545978;
+	--list-heading-color: #a23a20; --list-icon-color: #a23a20;
+	--list-hover-bg: rgba(255, 205, 112, 0.42); --list-selected-bg: rgba(255, 190, 92, 0.58);
+	border-right: 2px solid rgba(255, 252, 240, 0.85);
+	box-shadow: 6px 0 26px rgba(74, 52, 60, 0.18);
+}
+[data-slot="sidebar"] .sidebar-account-meta { color: var(--soft-ink) !important; }
+[data-slot="thread-list"] span:not([data-control] *, [data-control]) { color: var(--soft-ink); }
+[data-slot="sidebar"] .sidebar-account { background: rgba(255, 251, 238, 0.8); border-radius: var(--wobble); }
+[data-slot="sidebar"] :is(.sidebar-nav-item, .sidebar-new-project, .sidebar-chat) { transition: background-color 0.25s, translate 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+[data-slot="sidebar"] :is(.sidebar-nav-item, .sidebar-new-project, .sidebar-chat):hover { translate: 4px 0; }
+
+/* Painted icons */
+[data-slot="sidebar"] :is(.sidebar-new-project, .sidebar-nav-item) > svg.lucide { flex: none; width: 20px !important; height: 20px !important; margin-inline: -2px; background-position: center; background-size: contain; background-repeat: no-repeat; transition: rotate 0.5s cubic-bezier(0.3, 1.8, 0.5, 1); }
+[data-slot="sidebar"] :is(.sidebar-new-project, .sidebar-nav-item):hover > svg.lucide { rotate: -9deg; }
+[data-slot="sidebar"] :is(.sidebar-new-project > .lucide-plus, .sidebar-nav-item > .lucide-circle-dot, .sidebar-nav-item > .lucide-git-pull-request, .sidebar-nav-item > .lucide-book-marked) > * { display: none; }
+[data-slot="sidebar"] .sidebar-new-project > .lucide-plus { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-linecap='round'%3E%3Cpath d='M12 22C11.500 17 12 14 12 10' stroke='%232f6b52' stroke-width='2.400'/%3E%3Cpath d='M12 13C5 14 2.500 9.500 3 5c5.500-.5 9 2 9 8z' fill='%236d9550' stroke='%232f6b52' stroke-width='1.300'/%3E%3Cpath d='M12 10c0-5 3.500-7.500 9-7 .5 5-3 8.500-9 7z' fill='%23a9b955' stroke='%232f6b52' stroke-width='1.300'/%3E%3C/svg%3E"); }
+[data-slot="sidebar"] .sidebar-nav-item > .lucide-circle-dot { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke-linecap='round'%3E%3Cg stroke='%23c8492b' stroke-width='2.200'%3E%3Cpath d='M12 1.500v2.800M12 19.700v2.800M1.500 12h2.800M19.700 12h2.800M4.600 4.600l2 2M17.400 17.400l2 2M4.600 19.400l2-2M17.400 6.600l2-2'/%3E%3C/g%3E%3Ccircle cx='12' cy='12' r='5.600' fill='%23ffc04d' stroke='%23c8492b' stroke-width='1.500'/%3E%3C/svg%3E"); }
+[data-slot="sidebar"] .sidebar-nav-item > .lucide-git-pull-request { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke-linecap='round'%3E%3Cpath d='M7 22V2M7 16c0-6 10-4 10-13' stroke='%233f6873' stroke-width='2.600'/%3E%3Cpath d='M4 19h6M4 14h6M4 8h6M13 11l5 2M14.500 6h5' stroke='%23a8683c' stroke-width='1.900'/%3E%3Ccircle cx='17' cy='18.500' r='3.200' fill='%23e0693c' stroke='%23a63a2a' stroke-width='1.300'/%3E%3C/svg%3E"); }
+[data-slot="sidebar"] .sidebar-nav-item > .lucide-book-marked { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke-linejoin='round'%3E%3Cpath d='M4 4.500C4 3 5 2.200 6.500 2.200L20 2v17l-14 .3c-1.200 0-2 .8-2 1.700z' fill='%234f86a0' stroke='%23294f6b' stroke-width='1.500'/%3E%3Cpath d='M4 21c0-1 .8-1.700 2-1.700L20 19v3H5c-.6 0-1-.4-1-1z' fill='%23fff3d3' stroke='%23294f6b' stroke-width='1.300'/%3E%3Cpath d='M12 2h5v9l-2.500-2L12 11z' fill='%23e0693c' stroke='%23a63a2a' stroke-width='1'/%3E%3C/svg%3E"); }
+
+/* Header: a film title on its own strip of paper */
+[data-slot="header"] { background: rgba(var(--paper), 0.94); border-bottom: 2px solid rgba(255, 252, 240, 0.85); }
+[data-control="header-title"] { font-family: "Hiragino Mincho ProN", "Iowan Old Style", Georgia, serif; font-weight: 600; letter-spacing: 0.02em; }
+
+/* Chat: rows join into one sheet of paper, so the scene never runs behind bare words.
+   The sheet grows sideways and down only: a row paints over the one before it, never its words. */
+[data-slot="messages"] > li:not([data-kind="userMessage"]) { background: rgba(var(--paper), 0.95); border-radius: 3px; box-shadow: 0 10px 0 10px rgba(var(--paper), 0.95); }
+[data-slot="messages"] > li[data-kind="userMessage"] + li:not([data-kind="userMessage"]) { box-shadow: 0 5px 0 10px rgba(var(--paper), 0.95); }
+[data-slot="messages"] :is(.session-activity, .session-activity-title, .app-change-line, summary, summary svg, blockquote) { color: var(--soft-ink) !important; }
+[data-slot="message"][data-role="assistant"] { color: #2a3154; line-height: 1.7; }
+/* Your message is a railway ticket, punched at both ends */
+[data-slot="messages"] [data-slot="message"][data-role="user"] > p {
+	color: #2a3154 !important; background: linear-gradient(100deg, #ffe9b4, #ffd48a) !important; border: 0; border-radius: 10px; padding: 14px 24px;
+	-webkit-mask: radial-gradient(circle 9px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat, radial-gradient(circle 9px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+	mask: radial-gradient(circle 9px at 0 50%, #0000 97%, #000) left / 51% 100% no-repeat, radial-gradient(circle 9px at 100% 50%, #0000 97%, #000) right / 51% 100% no-repeat;
+}
+
+/* Composer */
+.chat-place { width: fit-content !important; max-width: 100%; padding-right: 14px !important; background: rgba(var(--paper), 0.95); border-radius: 16px; }
+.chat-place, .chat-place * { color: #3b4268 !important; }
+[data-control="composer-box"] { border: 2px solid var(--ink-line) !important; border-radius: var(--wobble) !important; box-shadow: 0 3px 0 rgba(58, 66, 104, 0.2), 0 12px 30px rgba(40, 50, 60, 0.3) !important; transition: border-color 0.3s; }
+[data-control="composer-box"]:focus-within { border-color: #c8492b !important; }
+[data-control="composer-input"] { color: #2a3154; caret-color: #c8492b; }
+[data-control="composer-input"]::placeholder { color: #62667f !important; opacity: 1; }
+[data-control="attach"], [data-control="model-picker"] { color: #3b4268; }
+[data-control="attach"] svg { transition: rotate 0.4s cubic-bezier(0.3, 1.8, 0.5, 1); }
+[data-control="attach"]:hover svg { rotate: -16deg; }
+/* Send and Stop: the low sun */
+[data-control="send"], [data-control="stop"] { border-radius: 50% !important; color: #fffaf0 !important; background: radial-gradient(circle at 65% 28%, #d9573a, #b23f22 70%) !important; box-shadow: 0 0 0 3px rgba(255, 196, 92, 0.6); transition: scale 0.3s cubic-bezier(0.3, 1.8, 0.5, 1); }
+:is([data-control="send"], [data-control="stop"]) .send-face { background: transparent !important; color: #fffaf0 !important; }
+[data-control="send"]:not(:disabled):hover, [data-control="stop"]:hover { scale: 1.1; }
+
+/* Settings and the right panel */
+[data-slot="settings"] { background: #fff6e0 !important; color: #2a3154; border: 2px solid #fffdf4 !important; border-radius: 26px 32px 24px 34px / 32px 24px 34px 26px !important; }
+[data-slot="settings"] .settings-nav { background: #ffefcc !important; }
+[data-slot="settings"] .settings-nav button { color: #2a3154 !important; border-radius: var(--app-radius); }
+[data-slot="settings"] .settings-nav svg { color: #a23a20; }
+[data-slot="settings"] .settings-group { background: #fffbee !important; border-color: rgba(58, 66, 104, 0.24) !important; border-radius: var(--wobble); }
+[data-slot="settings"] .settings-row-meta { color: var(--soft-ink) !important; }
+.settings-backdrop { background: rgba(38, 44, 84, 0.45) !important; }
+[data-slot="right-panel"] { border-left: 2px solid rgba(255, 252, 240, 0.85); }
+.overview-card { background: #fffbee !important; border-color: rgba(58, 66, 104, 0.24) !important; border-radius: var(--wobble) !important; transition: translate 0.35s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.overview-card:hover { translate: 0 -3px; }
+.overview-card small { color: var(--soft-ink) !important; }
+.overview-card > svg:first-child { color: #a23a20 !important; }
+
+@media (prefers-reduced-motion: no-preference) {
+	:root[data-agent-turn="running"] [data-control="stop"] { animation: sun-breathe 2.6s ease-in-out infinite; }
+	[data-slot="sidebar"] .brand-mark { transform-origin: 50% 100%; animation: sprout-sway 5s ease-in-out infinite; }
+	@keyframes sun-breathe { 50% { box-shadow: 0 0 0 5px rgba(255, 196, 92, 0.75), 0 0 20px 6px rgba(255, 170, 70, 0.55); } }
+	@keyframes sprout-sway { 0%, 100% { rotate: -2.5deg; } 50% { rotate: 3.5deg; } }
+}
+@media (prefers-reduced-motion: reduce) {
+	[data-slot="sidebar"] *, [data-slot="composer"] *, .overview-card { transition: none !important; }
+}
+
+/* A thread named in a message reads in the bubble's own ink. */
+[data-slot="message"][data-role="user"] a.reference-chip,
+[data-slot="message"][data-role="user"] a.reference-chip :not(svg, svg *) { color: inherit !important; }

@@ -1,0 +1,113 @@
+/* The worlds over the hero, from under the header to the hero's end. */
+.landing {
+	--landing-header: 73px;
+}
+.landing-stage {
+	position: relative;
+	padding-bottom: 72px;
+}
+.worlds {
+	position: absolute;
+	inset: calc(-1 * var(--landing-header)) 0 0;
+	overflow: hidden;
+	pointer-events: none;
+}
+.worlds iframe {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	color-scheme: dark;
+}
+/* The buttons stay the page's own, above every world. */
+.landing-stage .landing-actions {
+	position: relative;
+	z-index: 2;
+}
+.landing-stage .landing-button-ghost {
+	background: #0a0a0a;
+	border-color: #ffffff2e;
+}
+.world-dock {
+	position: sticky;
+	bottom: 20px;
+	z-index: 3;
+	width: min(560px, calc(100% - 32px));
+	margin: -64px auto 0;
+	padding: 8px;
+	border: 1px solid #ffffff24;
+	border-radius: 20px;
+	background: #111;
+	box-shadow: 0 18px 50px #0009;
+}
+.world-ask {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	min-height: 40px;
+	padding: 0 4px 0 12px;
+	color: #ededed;
+	font-size: 15px;
+}
+.world-ask span {
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+}
+.world-ask span[data-empty] {
+	color: #8a8a8a;
+}
+.world-ask svg {
+	flex: none;
+	box-sizing: content-box;
+	padding: 8px;
+	border-radius: 10px;
+	background: #ededed;
+	color: #0a0a0a;
+}
+.world-picks {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 6px 4px 2px;
+}
+.world-picks button {
+	flex: 1;
+	min-width: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 8px;
+	background: transparent;
+	color: #b5b5b5;
+	cursor: pointer;
+}
+.world-picks img {
+	display: block;
+	width: 100%;
+	height: 40px;
+	border-radius: 8px;
+	object-fit: cover;
+	outline: 1px solid #ffffff24;
+}
+.world-picks button:hover img {
+	outline-color: #ffffff80;
+}
+.world-picks button[aria-pressed="true"] img,
+.world-picks button:focus-visible img {
+	outline: 2px solid #ededed;
+	outline-offset: 2px;
+}
+.world-picks .world-play {
+	display: grid;
+	flex: 0 0 40px;
+	height: 40px;
+	place-items: center;
+}
+.world-picks .world-play:hover {
+	color: #fff;
+}
+.world-picks .world-play:focus-visible {
+	outline: 2px solid #ededed;
+}

@@ -1,0 +1,45 @@
+/* Messages are dialogue boxes, the composer is the command menu. */
+.workspace-main, .welcome-panel { background: transparent !important; }
+[data-slot="header"] { background: rgba(14, 23, 47, 0.93); box-shadow: inset 0 -2px #070c1a, inset 0 -4px #efe2bd, inset 0 -6px #070c1a; padding-bottom: 4px; }
+
+[data-slot="message"] { font-family: var(--app-font); font-size: 13px !important; line-height: 1.7 !important; }
+/* the person speaks on parchment */
+[data-slot="message"][data-role="user"] > p { background: #f0e2b8 !important; color: #2c2034 !important; border: 0 !important; padding: 12px 16px !important; font-size: 13px !important; line-height: 1.7 !important; box-shadow: inset 0 0 0 2px #f0e2b8, inset 0 0 0 3px #c9a868, 0 -2px #8a5230, 0 2px #8a5230, -2px 0 #8a5230, 2px 0 #8a5230, 0 -4px var(--lv-night), 0 4px var(--lv-night), -4px 0 var(--lv-night), 4px 0 var(--lv-night), 0 0 0 2px var(--lv-night); }
+[data-slot="message"][data-role="user"] > p a { color: #7a3420; }
+/* the agent answers in the night-blue window */
+[data-slot="message"][data-role="assistant"] { background: var(--lv-fill); box-shadow: var(--lv-frame); padding: 14px 18px 16px !important; margin-block: 8px !important; color: #f7efdb; box-sizing: border-box; position: relative; }
+[data-slot="message"][data-role="assistant"] strong { color: #ffd587; font-weight: 400; }
+[data-slot="message"][data-role="assistant"] :is(h1, h2, h3, h4) { color: #ffc15a; font-weight: 400; }
+[data-slot="messages"] > li:last-child [data-role="assistant"]::after { content: ""; position: absolute; right: 10px; bottom: 5px; width: 10px; height: 6px; background: #ffc15a; clip-path: polygon(0 0, 100% 0, 100% 33%, 80% 33%, 80% 66%, 60% 66%, 60% 100%, 40% 100%, 40% 66%, 20% 66%, 20% 33%, 0 33%); animation: lv-hop 0.9s steps(2) infinite; pointer-events: none; }
+[data-slot="messages"] > li:last-child [data-slot="message"] { animation: lv-open 0.24s steps(6); }
+/* tool lines and notices sit on a dark plate: the battle log */
+[data-slot="messages"] > li:not(:has([data-slot="message"])) { background: rgba(10, 17, 36, 0.92); padding-inline: 12px !important; box-shadow: inset 3px 0 #52638f; }
+[data-slot="messages"] > li:not(:has([data-slot="message"])), [data-slot="messages"] > li:not(:has([data-slot="message"])) summary { color: #cdd4e8 !important; }
+
+.session-dock .chat-place { width: fit-content; background: #101a35; box-shadow: var(--lv-frame-dim); padding-right: 10px; margin-bottom: 10px; color: #cdd4e8; }
+.chat-place-toggle { border: 0 !important; }
+.chat-place-option[data-active="true"] { background: #ffc15a !important; color: #1d1626 !important; }
+[data-control="composer-box"] { background: var(--lv-fill) !important; border: 0 !important; box-shadow: var(--lv-frame) !important; }
+[data-control="composer-input"] { font-size: 13px !important; color: #fff6df !important; caret-color: #ffc15a; }
+[data-control="composer-input"]::placeholder { color: #aeb9d6 !important; }
+.composer-input { position: relative; }
+.composer-input::before { content: ""; position: absolute; z-index: 1; left: -1px; top: 50%; width: 6px; height: 12px; margin-top: -6px; background: #ffc15a; clip-path: polygon(0 0, 33% 0, 33% 17%, 67% 17%, 67% 34%, 100% 34%, 100% 66%, 67% 66%, 67% 83%, 33% 83%, 33% 100%, 0 100%); animation: lv-blink 1s steps(1) infinite; pointer-events: none; }
+[data-control="composer-box"] button { color: #e4dcc8; }
+[data-control="composer-box"] button:hover { color: #ffc15a; }
+:is([data-control="send"], [data-control="stop"]) .send-face { background: #ffc15a !important; color: #1d1626 !important; box-shadow: inset -2px -2px #c07830, inset 2px 2px #ffe8ac, 0 0 0 2px #070c1a; }
+[data-control="stop"] .send-face { background: #e0604e !important; box-shadow: inset -2px -2px #963640, inset 2px 2px #ffa890, 0 0 0 2px #070c1a; }
+:is([data-control="send"], [data-control="stop"]):active { transform: translateY(2px); }
+/* while the agent works, a turn gauge runs along the top of the menu */
+[data-control="composer-box"]::after { content: ""; position: absolute; left: 4px; right: 4px; top: 2px; height: 3px; pointer-events: none; opacity: 0; background: repeating-linear-gradient(90deg, #ffc15a 0 8px, transparent 8px 12px) 0 0 / 100% 100% no-repeat; }
+:root[data-agent-turn="running"] [data-control="composer-box"]::after { opacity: 1; animation: lv-charge 3s steps(24) infinite; }
+
+/* right panel and Settings */
+[data-slot="right-panel"] { border-left: 0 !important; box-shadow: inset 2px 0 #070c1a, inset 4px 0 #efe2bd, inset 6px 0 #070c1a; }
+:is(.overview-card, .where-it-runs-card) { background: #182649 !important; border: 0 !important; box-shadow: var(--lv-frame-dim); }
+.overview-card:hover { background: #22356a !important; box-shadow: var(--lv-frame-gold); }
+:is(.overview-card, .where-it-runs-card) svg.lucide { color: #ffc15a; }
+[data-slot="settings"] { background: #14203f !important; border: 0 !important; box-shadow: var(--lv-frame) !important; animation: lv-open 0.24s steps(6); }
+[data-slot="settings"] .settings-nav { background: #0f1935 !important; }
+[data-slot="settings"] .settings-nav button { color: #d5d3cc; }
+[data-slot="settings"] .settings-nav button svg { opacity: 1 !important; color: #ffc15a; }
+[data-slot="settings"] .settings-nav button:hover { background: #22356a; box-shadow: inset 3px 0 #ffc15a; }

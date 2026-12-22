@@ -1,0 +1,36 @@
+{
+	"id": "manga",
+	"name": "Manga",
+	"version": "1.0.0",
+	"api": 2,
+	"description": "A windy rooftop at night, in ink and one red.",
+	"main": "main.js",
+	"events": [
+		"turn.started",
+		"turn.finished",
+		"message.sent"
+	],
+	"slots": [
+		{
+			"type": "background",
+			"id": "scene",
+			"title": "Rooftop at night",
+			"entry": "scene.html"
+		},
+		{
+			"type": "theme",
+			"id": "theme",
+			"title": "Rooftop Manga",
+			"entry": "theme.css",
+			"scheme": "light"
+		},
+		{
+			"type": "part",
+			"id": "title-page",
+			"title": "Chapter title page",
+			"part": "new-thread",
+			"entry": "chapter.html",
+			"mode": "replace"
+		}
+	]
+}

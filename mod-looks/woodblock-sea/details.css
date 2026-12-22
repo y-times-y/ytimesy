@@ -1,0 +1,8 @@
+/* Small print: pale greys of the light look, darkened to read on paper. */
+.session-activity-status { color: #8f2919 !important; }
+[data-slot="messages"] > li:not(:has([data-slot="message"], details, button)) * { color: #4d4638 !important; }
+.where-it-runs-card {
+	background: var(--wb-paper) !important;
+	border: 1.5px solid var(--wb-ink) !important;
+	border-radius: var(--wb-cut) !important;
+}

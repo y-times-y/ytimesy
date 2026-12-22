@@ -1,0 +1,45 @@
+/* The sidebar is the party menu: each thread is a hero with a status gauge. */
+[data-slot="sidebar"] {
+	--list-text-strong: #fff6df;
+	--list-text-secondary: #e4dcc8;
+	--list-text-muted: #aeb9d6;
+	--list-heading-color: #ffc15a;
+	--list-icon-color: #ffc15a;
+	--list-hover-bg: rgba(120, 146, 210, 0.22);
+	--list-selected-bg: #2c4380;
+	border-right: 0 !important;
+	box-shadow: inset -2px 0 #070c1a, inset -4px 0 #efe2bd, inset -6px 0 #070c1a;
+}
+[data-slot="sidebar"] .sidebar-nav-item { transition: none; }
+[data-slot="sidebar"] .sidebar-nav-item:is(:hover, :focus-visible, [aria-current="page"]) { color: #fff6df; box-shadow: inset 3px 0 var(--lv-gold); }
+[data-slot="sidebar"] .sidebar-nav-item:hover svg { animation: lv-hop 0.5s steps(2) infinite; }
+
+[data-slot="thread-row"] { height: auto !important; width: auto !important; margin: 6px 8px 10px 4px !important; background: #182649; box-shadow: var(--lv-frame-dim); }
+[data-slot="thread-row"]:hover { background: #22356a; box-shadow: var(--lv-frame-gold); }
+[data-slot="thread-row"][data-selected="true"] { background: #2c4380; box-shadow: 0 -2px var(--lv-ivory), 0 2px var(--lv-ivory), -2px 0 var(--lv-ivory), 2px 0 var(--lv-ivory); }
+[data-slot="thread-row"] .sidebar-chat { height: auto !important; min-height: 58px; padding: 6px 4px 7px 6px !important; background: transparent !important; align-items: center; gap: 8px; }
+/* the sheet holds two frames per hero */
+[data-slot="thread-row"] [data-control="thread-icon"] {
+	--h: 0; flex: none; width: 32px !important; height: 32px !important;
+	background: var(--lv-heroes) calc(var(--h) * -64px) 0 / 320px 32px no-repeat;
+	image-rendering: pixelated;
+	animation: lv-idle 1.1s steps(1) infinite;
+}
+[data-slot="thread-row"] [data-control="thread-icon"] > * { opacity: 0; }
+[data-slot="thread-row"]:nth-child(5n + 2) [data-control="thread-icon"] { --h: 1; animation-delay: -0.3s; }
+[data-slot="thread-row"]:nth-child(5n + 3) [data-control="thread-icon"] { --h: 2; animation-delay: -0.7s; }
+[data-slot="thread-row"]:nth-child(5n + 4) [data-control="thread-icon"] { --h: 3; animation-delay: -0.5s; }
+[data-slot="thread-row"]:nth-child(5n + 5) [data-control="thread-icon"] { --h: 4; animation-delay: -0.9s; }
+[data-slot="thread-row"] :is([data-status="working"], [data-status="running"]) [data-control="thread-icon"] { animation-duration: 0.36s; }
+@keyframes lv-idle { 0% { background-position-x: calc(var(--h) * -64px); } 50%, 100% { background-position-x: calc(var(--h) * -64px - 32px); } }
+[data-slot="thread-row"] .sidebar-chat-body { height: auto !important; }
+/* the gauge: full green at rest, filling gold at work, blinking red when it needs you */
+[data-slot="thread-row"] .sidebar-chat-body::after {
+	content: ""; display: block; height: 4px; margin: 5px 6px 3px 2px; max-width: 120px;
+	background: linear-gradient(#a6ec86 50%, #57b060 50%) 0 0 / 100% 100% no-repeat #070c1a;
+	box-shadow: 0 0 0 1px #070c1a, 0 0 0 2px #8ea0cc;
+}
+[data-slot="thread-row"] :is([data-status="working"], [data-status="running"]) .sidebar-chat-body::after { background-image: linear-gradient(#ffe39a 50%, #f0a03c 50%); animation: lv-charge 2.4s steps(16) infinite; }
+[data-slot="thread-row"] :is([data-status="needs-you"], [data-status="waiting"], [data-status="error"], [data-status="failed"]) .sidebar-chat-body::after { background-image: linear-gradient(#ff9d8a 50%, #d84c48 50%); animation: lv-blink 0.8s steps(1) infinite; }
+[data-slot="sidebar"] .sidebar-account { box-shadow: 0 -2px #52638f; }
+[data-slot="sidebar"] .sidebar-account-initials { background: #a83c3a; color: #fff6df; box-shadow: var(--lv-frame-gold); }

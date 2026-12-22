@@ -1,0 +1,118 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #f3cf93; }
+	canvas { position: fixed; left: 0; top: 0; display: block; }
+</style>
+</head>
+<body>
+<canvas id="film"></canvas>
+<script src="paint.js"></script>
+<script src="sky.js"></script>
+<script src="life.js"></script>
+<script>
+	const film = document.getElementById("film"), g = film.getContext("2d");
+	const calm = matchMedia("(prefers-reduced-motion: reduce)");
+	const R = Paint.rng(41), glints = Array.from({ length: 120 }, () => ({ x: R(), y: R(), p: R() * 6.28, l: R() }));
+	let W, H, S, k, hz, wl, sun, world, wg, back, clouds, land, tree, meadow, tint;
+	let builtFor = "", time = 40, blown = 0, gust = 1, working = false, trainX = null;
+	const size = () => innerWidth + "x" + innerHeight + "@" + devicePixelRatio;
+
+	function build() {
+		builtFor = size();
+		W = Math.max(320, innerWidth); H = Math.max(320, innerHeight); S = Math.min(devicePixelRatio || 1, 1.5);
+		k = H / 880; hz = H * 0.635; wl = H * 0.665; sun = { x: W * 0.9, y: H * 0.47 };
+		film.width = W * S; film.height = H * S;
+		film.style.width = W + "px"; film.style.height = H + "px";
+		world = Paint.canvas(W * S, wl * S); wg = world.getContext("2d");
+		back = Sky.backdrop(W, wl, S, hz, sun); clouds = Sky.clouds(W, H); land = Sky.land(W, S, hz, wl, k);
+		tree = Sky.tree(k); meadow = Life.meadow(W, k);
+		if (trainX === null || trainX > W) trainX = W * 0.15;
+		tint = g.createLinearGradient(0, wl, 0, H);
+		tint.addColorStop(0, "rgba(255,206,130,.16)"); tint.addColorStop(0.35, "rgba(70,130,150,.26)"); tint.addColorStop(1, "rgba(18,66,88,.72)");
+	}
+
+	function islet(x, y, w, withTree) {
+		if (withTree) {
+			const tw = tree.width, th = tree.height, sway = Math.sin(time * 0.9) * 0.012 * gust;
+			g.save(); g.translate(x, y);
+			g.save(); g.globalAlpha = 0.42; g.scale(1, -0.8); g.transform(1, 0, sway * 2, 1, 0, 0); g.drawImage(tree, -tw / 2, -th - 16 * k); g.restore();
+			g.fillStyle = "#3d3a44"; g.beginPath(); g.moveTo(-6 * k, 2); g.quadraticCurveTo(-1 * k, -26 * k, -5 * k, -62 * k); g.lineTo(5 * k, -62 * k); g.quadraticCurveTo(3 * k, -24 * k, 7 * k, 2); g.fill();
+			g.transform(1, 0, sway, 1, 0, 0); g.drawImage(tree, -tw / 2, -th - 16 * k); g.restore();
+		}
+		g.fillStyle = "rgba(18,58,66,.4)"; g.beginPath(); g.ellipse(x, y + 5 * k, w * 0.54, 7 * k, 0, 0, 7); g.fill();
+		g.fillStyle = "#2d6354"; g.beginPath(); g.ellipse(x, y, w / 2, 4.5 * k, 0, 0, 7); g.fill();
+		g.strokeStyle = "#5c8a55"; g.lineWidth = 1.6; g.lineCap = "round"; g.beginPath();
+		for (let i = 0; i < w / 4; i++) {
+			const u = (i * 4) / w - 0.5, bx = x + u * w * 0.94, bh = (7 + ((i * 7) % 9)) * k * (1 - u * u * 2.4);
+			g.moveTo(bx, y); g.quadraticCurveTo(bx, y - bh * 0.6, bx + (1.5 + Math.sin(time * 1.6 - bx * 0.03) * 2.6) * gust, y - bh);
+		}
+		g.stroke();
+	}
+
+	function draw() {
+		wg.setTransform(1, 0, 0, 1, 0, 0); wg.drawImage(back, 0, 0); wg.scale(S, S);
+		for (const c of clouds) {
+			const cw = c.img.width, span = W + cw + 160, x = ((c.x * W + time * c.v + cw) % span) - cw;
+			wg.drawImage(c.img, x, c.y * H + Math.sin(time * 0.12 + c.x * 9) * 2);
+		}
+		Life.birds(wg, W, H, time);
+		wg.drawImage(land.img, 0, hz - land.top, W, wl - hz + land.top);
+		Life.track(wg, W, wl - 8 * k, k);
+		Life.train(wg, trainX, wl - 8 * k, k, time);
+
+		g.setTransform(S, 0, 0, S, 0, 0);
+		g.drawImage(world, 0, 0, W, wl);
+		// The flood: the world upside down, cut in thin strips that slide with the ripples.
+		for (let d = 0, y = wl; y < H; ) {
+			const h = 1.6 + d * 0.016, src = d + d * d * 0.0016, sh = h * (1 + d * 0.0032), sy = wl - src - sh;
+			if (sy < 0) break;
+			const amp = 0.4 + d * 0.026, dx = (Math.sin(time * 1.5 + d * 0.42) + Math.sin(time * 0.9 - d * 0.17) * 0.7) * amp;
+			const sx = Math.max(0, Math.min(16, 8 + dx));
+			g.save(); g.translate(0, y + h); g.scale(1, -1);
+			g.drawImage(world, sx * S, sy * S, (W - 16) * S, sh * S, 0, -0.5, W, h + 1);
+			g.restore();
+			y += h; d += h;
+		}
+		g.fillStyle = tint; g.fillRect(0, wl, W, H - wl);
+		for (const s of glints) {
+			const d = s.y * s.y, near = s.l < 0.6, y = wl + 4 + d * (H - wl) * 0.9;
+			const x = near ? sun.x + (s.x - 0.5) * (70 + d * 420) : s.x * W, a = Math.sin(time * (1 + s.l) + s.p);
+			if (a < 0) continue;
+			g.fillStyle = near ? `rgba(255,240,186,${a * 0.85})` : `rgba(255,250,228,${a * 0.42})`;
+			g.beginPath(); g.ellipse(x, y, (8 + s.l * 26) * (0.5 + d), 0.7 + d * 1.5, 0, 0, 7); g.fill();
+		}
+		islet(W * 0.235, wl + 74 * k, 96 * k, false);
+		islet(W * 0.945, wl + 58 * k, 170 * k, true);
+		islet(W * 0.62, wl + 34 * k, 70 * k, false);
+		Life.seeds(g, W, H, time, blown);
+		Life.grass(g, meadow, H, k, time, gust);
+	}
+
+	let last = 0, seen = "", since = 0;
+	function frame(now) {
+		requestAnimationFrame(frame);
+		if (document.hidden || now - last < 31) return;
+		const dt = Math.min(0.1, (now - last) / 1000); last = now;
+		// Repaint for a new window size once it has settled for a moment.
+		const s = size();
+		if (s !== seen) { seen = s; since = now; }
+		if (s !== builtFor && now - since > 120) { build(); draw(); }
+		if (calm.matches) return;
+		time += dt; gust += ((working ? 1.45 : 1) - gust) * dt * 0.8; blown += dt * gust;
+		trainX += dt * 34 * k * (0.55 + gust * 0.45);
+		if (trainX > W + 220 * k) trainX = -Life.TRAIN * k - 110 * k;
+		draw();
+	}
+	calm.addEventListener("change", draw);
+	build(); draw(); requestAnimationFrame(frame);
+	// While the agent works, the wind rises and the train hurries.
+	if (window.ytimesy) {
+		ytimesy.on("turn.started", () => { working = true; });
+		ytimesy.on("turn.finished", () => { working = false; });
+	}
+</script>
+</body>
+</html>

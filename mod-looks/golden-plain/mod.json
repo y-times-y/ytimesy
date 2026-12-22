@@ -1,0 +1,27 @@
+{
+	"id": "golden-plain",
+	"name": "Golden plain",
+	"version": "1.0.0",
+	"api": 2,
+	"description": "A summer evening, drifting clouds and a little train.",
+	"capabilities": [],
+	"events": [
+		"turn.started",
+		"turn.finished"
+	],
+	"slots": [
+		{
+			"type": "background",
+			"id": "scene",
+			"title": "Golden Plain",
+			"entry": "scene.html"
+		},
+		{
+			"type": "theme",
+			"id": "theme",
+			"title": "Golden Plain",
+			"entry": "theme.css",
+			"scheme": "light"
+		}
+	]
+}
