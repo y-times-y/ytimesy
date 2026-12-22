@@ -41,23 +41,41 @@ O que o app desktop acrescenta ao ytimesy:
 - **Memória em arquivos simples** no seu computador, e elementos visuais (gráficos e diagramas) desenhados no próprio chat.
 - **Seu computador ou a nuvem.** Para mover um chat para a nuvem, basta pedir ao agente: ele monta um plano, você aprova, e só então algo é enviado. O ytimesy também funciona inteiramente na nuvem, sem Mac nenhum: os chats na nuvem rodam em máquinas na nuvem a qualquer hora, de qualquer navegador.
 
-O **Super agent** (superagente) é um agente por projeto que fica de olho nas threads dele. Ele avisa quais precisam de você, quais estão trabalhando e quais terminaram, e pode iniciar threads, enviar mensagens a elas e interrompê-las por você.
-
 ## Por que o ytimesy
+
+### Nosso próprio harness. A sua assinatura.
+
+O ytimesy é o agente, não uma janela para o agente de outra empresa. Ele roda com o plano do ChatGPT ou do Grok que você já paga, ou com as suas próprias chaves de API. Um plano do Claude roda pelo Claude Code, com as ferramentas do ytimesy adicionadas.
+
+<div align="center">
+<img src="docs/images/harness.svg" alt="Planos do ChatGPT, do Claude e do Grok e chaves de API alimentam o harness do ytimesy, que divide o trabalho, testa em um navegador, corrige verificações que falham e lembra como você trabalha" width="900">
+</div>
+
+### Cada projeto ganha o seu próprio bot
+
+O **Super agent** coordena todos os chats de um projeto. Ele acompanha cada um, põe de volta para trabalhar o que falhou, corrige o rumo do que se desviou e avisa você primeiro quando algo precisa de uma decisão. Você pode responder a todos os chats a partir do dele.
+
+<div align="center">
+<img src="docs/images/super-agent.svg" alt="O Super agent acima de cinco threads, postando novidades sem ninguém pedir: uma voltou ao trabalho, uma teve o rumo corrigido, uma terminou e uma precisa de você" width="900">
+</div>
+
+### Mude para a nuvem. Feche o notebook.
+
+Um único toggle move uma thread do seu Mac para a própria máquina dela na nuvem. Ela continua trabalhando com o Mac desligado.
+
+<div align="center">
+<img src="docs/images/cloud.svg" alt="O toggle muda de This computer para Cloud, a thread se move, o Mac fecha e a thread continua trabalhando" width="900">
+</div>
 
 - **Agentes em paralelo, máquinas separadas.** Um agente líder planeja e divide o trabalho. Os builders escrevem código em paralelo, cada um em sua própria máquina na nuvem, com sua própria working tree, terminal e preview, então nunca colidem.
 - **Testado em um navegador de verdade.** Agentes verificadores abrem o app em execução, navegam por ele clicando e registram capturas de tela e uma gravação de tela.
-- **Provas, não promessas.** Capturas de tela, uma gravação de tela e resultados de testes acompanham o trabalho, e cada turno concluído é salvo em sua própria branch para que você possa revisar, redirecionar ou reverter.
+- **Mostra o que fez.** Capturas de tela, uma gravação de tela e resultados de testes acompanham o trabalho, e cada turno concluído é salvo em sua própria branch para que você possa revisar, redirecionar ou reverter.
 - **Corrige as próprias verificações que falham.** Quando um teste falha, o chat assume o problema e segue em frente.
 - **Lembra como você trabalha.** "Use pnpm, não npm" é aprendido uma vez e não se perde.
 - **Continua trabalhando quando você sai.** Feche a aba; o trabalho continua e você se reconecta depois.
 - **Traga a sua própria assinatura ou chave de API.** Use a sua assinatura do ChatGPT, do Claude ou do Grok, ou as suas próprias chaves de API, em um único harness. Nada recorre silenciosamente a inferência paga.
 
 ## Como o ytimesy difere do T3 Code e do Orca
-
-<div align="center">
-<img src="docs/images/differs.png" alt="O que torna o ytimesy diferente do T3 Code e do Orca, em três cartões. Harness próprio: eles controlam o Claude Code ou o Codex; o ytimesy é o agente, com a sua assinatura ou as suas chaves de API. Super agent: um único agente que gerencia todas as suas threads. Seu Mac ou a nuvem: desenvolva localmente ou mova uma thread para a nuvem com um único toggle." width="900">
-</div>
 
 O [T3 Code](https://github.com/pingdotgg/t3code) e o [Orca](https://github.com/stablyai/orca) são superfícies de controle para outros agentes: eles executam as CLIs de agentes que você já instalou e nas quais já fez login, como o Claude Code e o Codex, e dão a elas uma interface única. O ytimesy é o agente.
 
@@ -66,18 +84,6 @@ O [T3 Code](https://github.com/pingdotgg/t3code) e o [Orca](https://github.com/s
 - **Seu computador ou a nuvem.** Uma thread roda no seu Mac ou em uma máquina na nuvem fornecida pelo ytimesy, e passa de um para o outro com um único toggle. As threads na nuvem continuam trabalhando com o seu computador desligado.
 
 Se você quer uma interface única sobre agentes que já usa, os dois são boas escolhas. O ytimesy é para quando você quer o agente, a supervisão dele e as máquinas dele em um só produto. Comparação feita a partir do README de cada projeto em 10 de dezembro de 2026.
-
-## O que tem dentro
-
-<div align="center">
-<img src="docs/images/features.png" alt="Agentes em paralelo, testes em um navegador de verdade, correção de verificações que falham, memória, e capturas de tela e vídeo como prova" width="900">
-</div>
-
-## Traga o seu próprio modelo
-
-<div align="center">
-<img src="docs/images/models.png" alt="Use a sua assinatura do ChatGPT, do Claude ou do Grok, ou as suas próprias chaves de API" width="900">
-</div>
 
 ## Como funciona
 

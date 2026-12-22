@@ -41,23 +41,41 @@ What the desktop app adds to ytimesy:
 - **Memory in plain files** on your computer, and visuals (charts and diagrams) drawn in the chat.
 - **Your computer or the cloud.** Move a chat to the cloud by asking the agent: it makes a plan, you approve it, and only then is anything uploaded. ytimesy also works entirely in the cloud with no Mac at all: cloud chats run on cloud machines at any time, from any browser.
 
-The **Super agent** is one agent per project that keeps watch over its threads. It tells you which ones need you, which are working and which have finished, and it can start, message and stop threads for you.
-
 ## Why ytimesy
+
+### Our own harness. Your subscription.
+
+ytimesy is the agent, not a window onto someone else's. It runs on the ChatGPT or Grok plan you already pay for, or your own API keys. A Claude plan runs through Claude Code, with ytimesy's tools added.
+
+<div align="center">
+<img src="docs/images/harness.svg" alt="ChatGPT, Claude and Grok plans and API keys flow into the ytimesy harness, which splits the work, tries it in a browser, fixes failing checks and remembers you" width="900">
+</div>
+
+### Every project gets its own bot
+
+The **Super agent** coordinates all the chats in a project. It watches them, sends a failed one back to work, steers one that drifts, and pings you first when something needs a decision. Answer them all from one chat.
+
+<div align="center">
+<img src="docs/images/super-agent.svg" alt="The Super agent above five threads, posting updates nobody asked for: one sent back to work, one steered back, one done, and one that needs you" width="900">
+</div>
+
+### Flip to Cloud. Close your laptop.
+
+One toggle moves a thread from your Mac to its own cloud machine. It keeps working while your Mac is off.
+
+<div align="center">
+<img src="docs/images/cloud.svg" alt="The toggle flips from This computer to Cloud, the thread moves over, the Mac closes and the thread keeps working" width="900">
+</div>
 
 - **Parallel agents, separate machines.** A lead agent plans and splits the work. Builders write code in parallel, each on its own cloud machine with its own working tree, terminal and preview, so they never collide.
 - **Tested in a real browser.** Verifier agents open the running app, click through it and capture screenshots and a screen recording.
-- **Proof, not promises.** Screenshots, a screen recording and test results come with the work, and every completed turn is saved to its own branch so you can review, steer or roll back.
+- **Shows its work.** Screenshots, a screen recording and test results come with the work, and every completed turn is saved to its own branch so you can review, steer or roll back.
 - **Fixes its own failing checks.** When a test fails, the chat picks it up and keeps going.
 - **Remembers how you work.** "Use pnpm, not npm" is learned once and kept.
 - **Keeps working when you leave.** Close the tab; the work continues and you reconnect later.
 - **Bring your own subscription or API key.** Use your ChatGPT, Claude or Grok subscription, or your own API keys, on one harness. Nothing silently falls back to paid inference.
 
 ## How ytimesy differs from T3 Code and Orca
-
-<div align="center">
-<img src="docs/images/differs.png" alt="What makes ytimesy different from T3 Code and Orca, in three cards. Its own harness: they drive Claude Code or Codex, ytimesy is the agent, on your subscription or your API keys. Super agent: one agent that manages all your threads. Your Mac or the cloud: develop locally, or move a thread to the cloud with one toggle." width="900">
-</div>
 
 [T3 Code](https://github.com/pingdotgg/t3code) and [Orca](https://github.com/stablyai/orca) are control surfaces for other agents: they run the agent CLIs you have installed and signed in, such as Claude Code and Codex, and give them one interface. ytimesy is the agent.
 
@@ -66,18 +84,6 @@ The **Super agent** is one agent per project that keeps watch over its threads. 
 - **Your computer or the cloud.** A thread runs on your Mac or on a cloud machine ytimesy provides, and moves between them with one toggle. Cloud threads keep working while your computer is off.
 
 If you want one interface over agents you already run, both are good choices. ytimesy is for when you want the agent, its supervision and its machines in one product. Compared from each project's README on 10 December 2026.
-
-## What's inside
-
-<div align="center">
-<img src="docs/images/features.png" alt="Parallel agents, tests in a real browser, fixing failing checks, memory, and screenshots and video as proof" width="900">
-</div>
-
-## Bring your own model
-
-<div align="center">
-<img src="docs/images/models.png" alt="Use your ChatGPT, Claude or Grok subscription, or your own API keys" width="900">
-</div>
 
 ## How it works
 
