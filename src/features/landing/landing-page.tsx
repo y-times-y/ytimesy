@@ -5,35 +5,22 @@ import {
 	Camera,
 	Check,
 	CornerDownRight,
-	Terminal,
 	X,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Wordmark } from "#/components/brand/wordmark";
-import { MatrixDotLoader } from "#/components/ui/matrix-dot-loader";
-import { HELPER_COLORS } from "#/domain/helper-names";
 import { YtimesyBrand } from "#/features/auth/onboarding-shell";
-import { ScoreCostChart } from "#/features/blog/score-cost-chart";
-import { AgentIcon } from "#/features/sessions/agent-icon";
-import { ClaudeMark } from "#/features/sessions/claude-mark";
-import { CodexMark } from "#/features/sessions/codex-mark";
-import { GrokMark } from "#/features/sessions/grok-mark";
-import { ModelProviderLogo } from "#/features/sessions/model-provider-logo";
 import { GithubMark } from "#/features/workspace/github-mark";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
 import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
-import { DEMO_AGENTS as SHOT_HELPERS } from "./landing-demo";
-import {
-	BENCH_COLUMNS,
-	BENCH_ROWS,
-	BENCHMARK,
-	HARNESS_POST_PATH,
-} from "./landing-facts";
+import { BENCH_COLUMNS, BENCHMARK, HARNESS_POST_PATH } from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
 import "./landing-page.css";
 import { PREVIEW } from "./preview/preview.gen";
 import { LiveHero } from "./worlds/live-hero";
+import { Reasons } from "./worlds/reasons";
+import { WorldScene } from "./worlds/world-scene";
 import "./preview/preview-styles.gen";
 
 /** The auth route's optional search parameters, all unset. */
@@ -171,22 +158,28 @@ export function LandingPage() {
 					</section>
 					<LiveHero />
 				</div>
-				<Benchmark />
-				<Models />
+				<Reasons />
 				<Features />
-				<section className="landing-close" aria-labelledby="landing-close">
-					<h2 id="landing-close">Build Ambitious Software</h2>
-					<div className="landing-close-actions">
-						<Link
-							className="landing-button landing-button-large"
-							to="/download"
-						>
-							<AppleMark />
-							Download
-						</Link>
-						<SignUp className="landing-close-web" label="Or use the web app" />
-					</div>
-				</section>
+				<Benchmark />
+				<div className="landing-close-world">
+					<WorldScene id="golden-plain" />
+					<section className="landing-close" aria-labelledby="landing-close">
+						<h2 id="landing-close">What will you turn it into?</h2>
+						<div className="landing-close-actions">
+							<Link
+								className="landing-button landing-button-large"
+								to="/download"
+							>
+								<AppleMark />
+								Download
+							</Link>
+							<SignUp
+								className="landing-close-web"
+								label="Or use the web app"
+							/>
+						</div>
+					</section>
+				</div>
 			</main>
 			<SiteFooter />
 		</div>
@@ -211,170 +204,32 @@ export function AppPreview() {
 	);
 }
 
+/** The benchmark in one row, a tie said as a tie; the post has the whole table. */
 function Benchmark() {
 	return (
-		<section className="landing-bench" aria-labelledby="landing-bench-title">
+		<section className="proof" aria-labelledby="landing-bench-title">
 			<h2 id="landing-bench-title">
-				Terminal-Bench 4.0
+				Our own agent, level with Codex.
 				<br />
-				<span className="landing-dim bench-sub">
-					The ytimesy harness vs Codex, on the same model.
-				</span>
+				<span className="landing-dim">Same model, Terminal-Bench 4.0.</span>
 			</h2>
-			<div className="bench-card">
-				{/* Scrolls sideways inside the card on a phone, never the page. */}
-				<div className="bench-scroll">
-					<table className="bench-table">
-						<thead>
-							<tr>
-								<th scope="col">
-									{BENCHMARK.final ? null : (
-										<span className="landing-chip landing-chip-small">
-											Preliminary
-										</span>
-									)}
-								</th>
-								{BENCH_COLUMNS.map((run, index) => (
-									<th
-										key={run.job}
-										scope="col"
-										data-ours={index === 0 || undefined}
-									>
-										{run.agent}
-										<small>GPT-6 Astra {run.effort}</small>
-									</th>
-								))}
-							</tr>
-						</thead>
-						<tbody>
-							{BENCH_ROWS.map((row) => (
-								<tr key={row.label}>
-									<th scope="row">
-										{row.label}
-										<small>{row.detail}</small>
-									</th>
-									{row.cells.map((cell, index) => (
-										<td
-											key={BENCH_COLUMNS[index].job}
-											data-ours={index === 0 || undefined}
-										>
-											{cell.href ? (
-												<a
-													href={cell.href}
-													className="bench-job"
-													target="_blank"
-													rel="noreferrer"
-												>
-													{cell.value}
-												</a>
-											) : (
-												cell.value
-											)}
-											{cell.ci ? <small>{cell.ci}</small> : null}
-										</td>
-									))}
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
-				<p className="bench-note">{BENCHMARK.timeNote}</p>
-				<figure className="bench-chart">
-					<figcaption className="bench-chart-head">
-						<span>Score vs cost</span>
-						<span className="landing-dim">Up and to the right is better</span>
-					</figcaption>
-					<ScoreCostChart />
-				</figure>
-				<div className="bench-foot">
-					<span>{BENCHMARK.setup}</span>
-					<span className="bench-links">
-						{BENCHMARK.runUrl ? (
-							<a href={BENCHMARK.runUrl} target="_blank" rel="noreferrer">
-								See the run
-								<ArrowUpRight size={13} />
-							</a>
-						) : null}
-					</span>
-				</div>
-			</div>
-			<p className="bench-writeup">
-				<a href={HARNESS_POST_PATH}>
-					<span className="bench-writeup-read">
-						For more details, read the post
-					</span>
-					Introducing ytimesy harness 1.0
-				</a>
+			<dl>
+				{BENCH_COLUMNS.map((run) => (
+					<div key={run.job}>
+						<dt>
+							{run.agent} {run.effort}
+						</dt>
+						<dd>
+							{run.score.toFixed(1)}%
+							<small>${run.cost.toFixed(2)} per attempt</small>
+						</dd>
+					</div>
+				))}
+			</dl>
+			<p className="proof-note">
+				{BENCHMARK.setup}. The score differences are within noise.{" "}
+				<a href={HARNESS_POST_PATH}>All the numbers</a>
 			</p>
-		</section>
-	);
-}
-
-/** Every model maker the model picker lists (src/domain/api-model-list.ts), then OpenRouter. */
-const API_PROVIDERS = [
-	"openai",
-	"anthropic",
-	"google",
-	"x-ai",
-	"deepseek",
-	"qwen",
-	"moonshotai",
-	"meta",
-	"z-ai",
-	"openrouter",
-];
-
-function Models() {
-	return (
-		<section className="landing-models" aria-labelledby="landing-models">
-			<h2 id="landing-models">
-				Bring your own model.
-				<br />
-				<span className="landing-dim">On our harness.</span>
-			</h2>
-			<ul className="models">
-				<li className="model-card">
-					<span className="model-logos">
-						<CodexMark size={30} />
-					</span>
-					<div>
-						<h3>Your ChatGPT subscription</h3>
-						<p>Codex subscription, on our harness.</p>
-					</div>
-				</li>
-				<li className="model-card">
-					<span className="model-logos">
-						<ClaudeMark size={30} />
-					</span>
-					<div>
-						<h3>Your Claude subscription</h3>
-						<p>Pro or Max, through the Claude Agent SDK.</p>
-					</div>
-				</li>
-				<li className="model-card">
-					<span className="model-logos">
-						<GrokMark size={26} />
-					</span>
-					<div>
-						<h3>Your Grok subscription</h3>
-						<p>SuperGrok or X subscription, on our harness.</p>
-					</div>
-				</li>
-				<li className="model-card">
-					<span className="model-logos model-logos-many">
-						{API_PROVIDERS.map((provider) => (
-							<ModelProviderLogo key={provider} provider={provider} size={26} />
-						))}
-					</span>
-					<div>
-						<h3>Your API keys</h3>
-						<p>
-							Your OpenAI, Anthropic, Google or xAI key, or one OpenRouter key
-							for all of them.
-						</p>
-					</div>
-				</li>
-			</ul>
 		</section>
 	);
 }
@@ -398,19 +253,6 @@ function Tile({
 	);
 }
 
-const FLEET = [
-	{ ...SHOT_HELPERS[0], command: "pnpm test tokens", done: true },
-	{ ...SHOT_HELPERS[1], command: "pnpm test settings", done: false },
-	{
-		name: "build-3",
-		icon: SHOT_HELPERS[0].icon,
-		color: HELPER_COLORS[1],
-		task: "Dark mode emails",
-		command: "pnpm build",
-		done: false,
-	},
-] as const;
-
 /** A real run: our own front page, tested and recorded in Chrome (public/landing). */
 const RUN_STEPS = [
 	"Open the front page",
@@ -429,46 +271,8 @@ const MEMORIES = [
 function Features() {
 	return (
 		<section className="landing-features" aria-labelledby="landing-features">
-			<h2 id="landing-features">What's inside.</h2>
+			<h2 id="landing-features">Proof, not promises.</h2>
 			<ul className="tiles">
-				<Tile
-					title="Agents work in parallel, each in its own machine"
-					className="tile-full"
-				>
-					<div className="tv-fleet">
-						<div className="tv-vm tv-vm-main">
-							<p className="tv-vm-head">
-								<span className="tv-main-dot" />
-								<strong>Main</strong>
-								<span>web</span>
-							</p>
-							<p className="tv-vm-line">Splits the work</p>
-							<p className="tv-vm-line">Reviews each patch</p>
-						</div>
-						<div className="tv-links" />
-						<div className="tv-vms">
-							{FLEET.map((vm) => (
-								<div key={vm.name} className="tv-vm">
-									<p className="tv-vm-head">
-										<AgentIcon icon={vm.icon} color={vm.color} />
-										<strong>{vm.name}</strong>
-										<span
-											className="tv-vm-status"
-											data-done={vm.done || undefined}
-										>
-											{vm.done ? <Check size={13} /> : <MatrixDotLoader />}
-										</span>
-									</p>
-									<p className="tv-vm-task">{vm.task}</p>
-									<p className="tv-vm-term">
-										<Terminal size={12} />
-										{vm.command}
-									</p>
-								</div>
-							))}
-						</div>
-					</div>
-				</Tile>
 				<Tile title="Tests in a real browser" className="tile-wide">
 					<div className="tv-run">
 						<div className="tv-run-video">

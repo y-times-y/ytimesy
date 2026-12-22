@@ -1,0 +1,369 @@
+/* One reason to a screen, edge to edge, each in a world of its own. */
+.reason {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: 48px;
+	min-height: min(100svh, 940px);
+	padding: 96px 24px;
+	overflow: hidden;
+	isolation: isolate;
+	text-align: center;
+}
+.world-scene {
+	position: absolute;
+	inset: 0;
+	z-index: -1;
+	pointer-events: none;
+}
+.world-scene iframe {
+	display: block;
+	width: 100%;
+	height: 100%;
+	border: 0;
+}
+.reason-words {
+	display: grid;
+	justify-items: center;
+	gap: 20px;
+}
+.reason h2 {
+	max-width: 15em;
+	font-size: clamp(38px, 6.4vw, 88px);
+	line-height: 1;
+	letter-spacing: -0.04em;
+}
+.reason-words p {
+	font-size: clamp(17px, 1.6vw, 22px);
+	line-height: 1.4;
+}
+
+/* It becomes yours: one app cut into its six looks. */
+.reason-yours {
+	padding-right: 0;
+	padding-left: 0;
+	background: #000;
+}
+.reason-yours .reason-words {
+	padding: 0 24px;
+}
+.reason-yours p {
+	color: #a3a3a3;
+}
+.reason-slices {
+	--lean: 3.4%;
+	position: relative;
+	width: 100%;
+	height: min(58svh, 560px);
+}
+.reason-slices img {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+	transition: clip-path 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+	clip-path: polygon(
+		calc(var(--from) + var(--lean)) 0,
+		calc(var(--to) + var(--lean)) 0,
+		calc(var(--to) - var(--lean)) 100%,
+		calc(var(--from) - var(--lean)) 100%
+	);
+}
+.reason-slices img:nth-child(1) {
+	--from: -8%;
+	--to: 16.4%;
+}
+.reason-slices img:nth-child(2) {
+	--from: 16.8%;
+	--to: 33%;
+}
+.reason-slices img:nth-child(3) {
+	--from: 33.4%;
+	--to: 49.8%;
+}
+.reason-slices img:nth-child(4) {
+	--from: 50.2%;
+	--to: 66.4%;
+}
+.reason-slices img:nth-child(5) {
+	--from: 66.8%;
+	--to: 83%;
+}
+.reason-slices img:nth-child(6) {
+	--from: 83.4%;
+	--to: 108%;
+}
+
+/* Your plan: one blue. */
+.reason-plan {
+	background: #1238cf;
+	color: #1238cf;
+}
+.reason-plan h2,
+.reason-plan .reason-words p {
+	padding: 0.1em 0.3em 0.14em;
+	background: #fffdf6;
+}
+.reason-plan .reason-words {
+	gap: 10px;
+}
+.reason-plan .reason-words p {
+	padding: 0.3em 0.7em;
+	font-weight: 550;
+}
+.reason-plans {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: 12px;
+	width: min(100%, 900px);
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.reason-plans li {
+	display: grid;
+	place-items: center;
+	gap: 18px;
+	padding: 36px 12px 28px;
+	background: #0a0a0a;
+	color: #fff;
+	font-size: 17px;
+	font-weight: 550;
+}
+.reason-plans li > :first-child {
+	height: 44px;
+}
+
+/* The night: a village asleep, agents at work. */
+.reason-night {
+	justify-content: flex-start;
+	background: #101a33;
+	color: #f7efdb;
+}
+.reason-night h2,
+.reason-night .reason-words p {
+	text-shadow: 0 3px 0 #0b1230;
+}
+.reason-log {
+	width: min(100%, 640px);
+	border: 4px solid #f7efdb;
+	background: #0e172f;
+	box-shadow: 0 0 0 4px #0b1230;
+	font-size: 15px;
+	text-align: left;
+}
+.reason-log > p {
+	display: grid;
+	grid-template-columns: 76px minmax(0, 1fr) auto;
+	align-items: center;
+	padding: 14px 18px;
+	border-top: 1px solid #52638f66;
+}
+.reason-log > p.reason-log-head {
+	display: flex;
+	gap: 10px;
+	border: 0;
+	color: #b9c3de;
+}
+.reason-log-head span {
+	margin-left: auto;
+}
+.reason-log time {
+	color: #b9c3de;
+	font-variant-numeric: tabular-nums;
+}
+.reason-log strong {
+	overflow: hidden;
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.reason-log span {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+/* One conversation: a print of the sea, and one slip of paper. */
+.reason-calm {
+	justify-content: flex-start;
+	background: #efe2c4;
+	color: #1a2438;
+}
+.reason-calm h2 {
+	font-family: "Iowan Old Style", "Palatino Nova", Palatino, Georgia, serif;
+	letter-spacing: -0.02em;
+}
+.reason-ask {
+	display: grid;
+	gap: 12px;
+	width: min(100%, 520px);
+	padding: 24px;
+	border: 1.5px solid #1a2438;
+	border-radius: 4px;
+	background: #faf3e0;
+	font-size: 16px;
+	line-height: 1.45;
+	text-align: left;
+}
+.reason-ask-from {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-weight: 600;
+}
+.reason-ask-question {
+	font-size: 20px;
+	font-weight: 600;
+	line-height: 1.3;
+}
+.reason-ask-options {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding-top: 4px;
+}
+.reason-ask-options span {
+	padding: 9px 16px;
+	border-radius: 3px;
+	background: #15305a;
+	color: #fbf3df;
+	font-size: 15px;
+}
+.reason-ask-options span + span {
+	background: transparent;
+	color: #15305a;
+	box-shadow: inset 0 0 0 1.5px #15305a;
+}
+
+/* The end of the page: the summer evening. */
+.landing-close-world {
+	position: relative;
+	margin-top: 168px;
+	overflow: hidden;
+	isolation: isolate;
+	background: #f3cf93;
+	color: #232a4d;
+}
+.landing-close-world .landing-close {
+	min-height: min(92svh, 820px);
+	padding-top: 120px;
+}
+.landing-close-world .landing-close h2 {
+	font-size: clamp(44px, 7.4vw, 104px);
+	letter-spacing: -0.045em;
+	line-height: 0.98;
+}
+.landing-close-world .landing-button {
+	background: #0a0a0a;
+	color: #fff;
+}
+.landing-close-world .landing-close-web {
+	padding: 6px 14px;
+	border-radius: 999px;
+	background: #fff6e0;
+	color: #232a4d;
+}
+
+/* The benchmark in one row: the post has the whole table. */
+.proof {
+	width: min(100%, 1200px);
+	margin: 0 auto;
+	padding: 168px 24px 0;
+	display: grid;
+	gap: 40px;
+}
+.proof h2 {
+	font-size: clamp(34px, 5vw, 60px);
+	line-height: 1.04;
+}
+.proof dl {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	margin: 0;
+	border-top: 1px solid #ffffff24;
+}
+.proof dl > div {
+	display: grid;
+	gap: 6px;
+	padding: 24px 24px 0 0;
+}
+.proof dt {
+	color: #a3a3a3;
+	font-size: 15px;
+}
+.proof dd {
+	margin: 0;
+	font-size: clamp(30px, 4vw, 52px);
+	font-weight: 600;
+	letter-spacing: -0.03em;
+	line-height: 1;
+}
+.proof dd small {
+	display: block;
+	padding-top: 10px;
+	color: #a3a3a3;
+	font-size: 15px;
+	font-weight: 400;
+	letter-spacing: 0;
+}
+.proof-note {
+	color: #a3a3a3;
+	font-size: 15px;
+}
+.proof-note a {
+	color: #ededed;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+@media (max-width: 760px) {
+	.reason {
+		gap: 36px;
+		padding: 80px 16px;
+	}
+	/* Six slices are too thin here: six whole pictures instead. */
+	.reason-slices {
+		display: grid;
+		grid-template-columns: repeat(2, 1fr);
+		gap: 8px;
+		height: auto;
+		padding: 0 16px;
+	}
+	.reason-slices img {
+		position: static;
+		height: auto;
+		border-radius: 6px;
+		clip-path: none;
+	}
+	.reason-plans {
+		grid-template-columns: repeat(2, 1fr);
+	}
+	.reason-log {
+		font-size: 14px;
+	}
+	.reason-log > p {
+		padding: 12px;
+	}
+	.landing-close-world,
+	.proof {
+		margin-top: 0;
+	}
+	.landing-close-world {
+		margin-top: 96px;
+	}
+	.proof {
+		padding: 96px 16px 0;
+	}
+	.proof dl {
+		grid-template-columns: 1fr;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.reason-slices img {
+		transition: none;
+	}
+}

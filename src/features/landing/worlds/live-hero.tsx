@@ -18,6 +18,21 @@ const wait = (ms: number, signal: AbortSignal) =>
 		});
 	});
 
+/** Resolves once the hero is on screen, so no world is loaded while a visitor reads further down. */
+const inView = (element: HTMLElement, signal: AbortSignal) =>
+	new Promise<void>((done, stop) => {
+		const watch = new IntersectionObserver((entries) => {
+			if (!entries.some((entry) => entry.isIntersecting)) return;
+			watch.disconnect();
+			done();
+		});
+		watch.observe(element);
+		signal.addEventListener("abort", () => {
+			watch.disconnect();
+			stop(signal.reason);
+		});
+	});
+
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** A world's frame, loaded and hidden, ready to be opened. */
@@ -86,6 +101,7 @@ export function LiveHero() {
 			if (!box) return;
 			for (let i = from; ; i = (i + 1) % WORLDS.length) {
 				const world = WORLDS[i] as World;
+				if (!once) await inView(box, signal);
 				for (const left of box.querySelectorAll<HTMLElement>(
 					"iframe:not([data-open])",
 				))

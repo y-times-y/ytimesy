@@ -3,6 +3,7 @@ import lightSchemeCss from "#/features/mods/light-scheme.css?url";
 import { lookFiles } from "#/features/mods/look-files";
 import modsCss from "#/features/mods/mods.css?url";
 import { PREVIEW } from "../preview/preview.gen";
+import { sceneDocument } from "./scene-document";
 import worldCss from "./world.css?inline";
 import type { World } from "./worlds";
 
@@ -12,20 +13,6 @@ const attribute = (text: string) =>
 	text.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 const sheet = (href: string) =>
 	`<link rel="stylesheet" href="${attribute(new URL(href, location.origin).href)}">`;
-
-/** What the scene can call: the events a mod gets from the app, sent here by the page. */
-const SCENE_EVENTS = `<script>(()=>{const on={};window.ytimesy={on:(name,fn)=>{(on[name]??=[]).push(fn);return Promise.resolve()},threads:{list:async()=>[]}};addEventListener("message",e=>{for(const fn of on[e.data?.world]??[])fn({chatId:"demo"})})})()</script>`;
-
-/** A look's page with its own scripts written into it, for a frame that can reach nothing. */
-function sceneDocument(files: Record<string, string>) {
-	return (files["scene.html"] ?? "")
-		.replace(
-			/<script src="([^"]+)"><\/script>/g,
-			(_, name: string) =>
-				`<script>${(files[name] ?? "").replace(/<\/script/gi, "<\\/script")}</script>`,
-		)
-		.replace("<head>", () => `<head>${SCENE_EVENTS}`);
-}
 
 /**
  * One world as a whole page: the look's live scene, the headline and the app
