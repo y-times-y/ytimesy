@@ -530,7 +530,7 @@ describe("the inspect tool", () => {
 			dirty: async () => false,
 			status: async () => "",
 			lastGood: async () => GOOD,
-			current: () => ({}),
+			current: () => GOOD,
 			revert: async () => undefined,
 			review: () => undefined,
 		});
