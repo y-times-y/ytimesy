@@ -13,38 +13,22 @@ const context = inject("e2e");
 const SHOWN_MS = 200;
 const WATCH_MS = 6_000;
 
-/** Records, frame by frame from Enter, whether the message is on the page. */
-const watch = (text: string) => `(() => {
-	const w = { enterAt: 0, seen: [], stop: false };
-	window.__sendWatch = w;
-	addEventListener('keydown', (e) => { if (e.key === 'Enter' && !w.enterAt) w.enterAt = performance.now(); }, { capture: true });
-	const look = () => {
-		if (w.stop) return;
-		if (w.enterAt) {
-			const on = [...document.querySelectorAll('[data-role=user]')].some((e) => (e.textContent || '').includes(${JSON.stringify(text)}));
-			const last = w.seen.at(-1);
-			if (!last || last.on !== on) w.seen.push({ on, ms: Math.round(performance.now() - w.enterAt) });
-		}
-		requestAnimationFrame(look);
-	};
-	look();
-})()`;
-
 /** Sends `text` and returns what is wrong with how it showed ("" when it showed at once and stayed). */
 async function sendAndWatch(app: Desktop, text: string, where: string) {
-	await app.c.eval(watch(text), false);
-	await app.typeAndEnter(text);
+	await app.timedSend(text);
 	await delay(WATCH_MS);
-	const seen = await app.c.eval<{ on: boolean; ms: number }[]>(
-		"(window.__sendWatch.stop = true, window.__sendWatch.seen)",
-		false,
-	);
-	console.log(`[e2e] ${where}: ${JSON.stringify(seen)}`);
-	const first = seen.find((entry) => entry.on);
-	const gone = first && seen.find((entry) => !entry.on && entry.ms > first.ms);
-	if (!first) return `${where}: the message never showed`;
-	if (first.ms > SHOWN_MS) return `${where}: shown after ${first.ms} ms`;
-	if (gone) return `${where}: gone at ${gone.ms} ms (${JSON.stringify(seen)})`;
+	const timing = await app.sendTiming();
+	const seen = JSON.stringify(timing);
+	console.log(`[e2e] ${where}: ${seen}`);
+	if (!timing || timing.bubbleMs === null)
+		return `${where}: the message never showed (${seen})`;
+	// A shared runner that stalled gets that much more; the page's own work
+	// does not (send-shows-at-once.e2e.ts).
+	const slack = Math.max(timing.idleLateMs, timing.stallMs);
+	if (timing.bubbleMs > SHOWN_MS + slack)
+		return `${where}: shown after ${timing.bubbleMs} ms (${seen})`;
+	const gone = timing.inPage.find((entry) => !entry.on);
+	if (gone) return `${where}: gone at ${gone.ms} ms (${seen})`;
 	return "";
 }
 
