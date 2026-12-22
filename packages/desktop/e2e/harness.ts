@@ -55,7 +55,14 @@ import {
 } from "./web";
 
 export const REPO = resolve(import.meta.dirname, "../../..");
-export const APP_DIR = join(REPO, "packages/desktop");
+/**
+ * The app the journeys drive: these sources' (packages/desktop), or another
+ * build of it (E2E_APP_DIR): the version-skew check runs the released app
+ * against this commit's web build (scripts/version-skew.ts).
+ */
+export const APP_DIR = process.env.E2E_APP_DIR
+	? resolve(process.env.E2E_APP_DIR)
+	: join(REPO, "packages/desktop");
 export const ELECTRON =
 	process.platform === "darwin"
 		? join(

@@ -87,6 +87,25 @@ journeys ([Nightly QA](nightly-qa.md)).
 `skip_ci` deploys without the CI check. It is for an emergency fix when CI is
 broken for an unrelated reason; say why in the pull request.
 
+### Version skew
+
+Before either deploy builds anything, the **Version skew** job
+(`.github/workflows/version-skew.yml`) runs the desktop app people have
+installed against the web build about to ship. The released app is the newest
+published `desktop-v*` release (betas count); it is built from its tag and
+cached by tag, so only the first deploy after a desktop release builds it.
+The stack, the harness and the web build are the deploy's commit; the app
+the journeys drive is the released one (`E2E_APP_DIR`).
+
+It runs the journeys that existed at the released tag and have not changed
+since (`scripts/version-skew.ts journeys <tag>`): each says what the released
+app already did, so a failure means the new website broke it. A failure stops
+the deploy; the job summary names each failed journey and the artifacts keep
+its screenshots. Fix the website (or keep the old contract) and deploy again.
+
+`skip_skew` deploys without it, for an emergency only; say why in the pull
+request. To run it by hand: Actions > **Version skew** > Run workflow.
+
 ## Desktop app
 
 `docs/desktop-release.md` has the detail. In short:
