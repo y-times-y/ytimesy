@@ -1667,17 +1667,19 @@ export class ChatStore {
 			const modelId = meta.route?.modelId ?? "unknown";
 			const turns = (
 				this.prepare(
-					"select first_item_id, started_at, model_id from turn where chat_id=? and first_item_id is not null and id not like 'import%' order by started_at",
+					"select first_item_id, started_at, model_id, state from turn where chat_id=? and first_item_id is not null and id not like 'import%' order by started_at",
 				).all(chat.id) as {
 					first_item_id: string;
 					started_at: number;
 					model_id: string | null;
+					state: string;
 				}[]
 			)
 				.map((turn) => ({
 					position: this.positionOfItem(chat.id, turn.first_item_id),
 					startedAt: Number(turn.started_at),
 					modelId: turn.model_id,
+					running: turn.state === "running",
 				}))
 				.filter(
 					(
@@ -1686,6 +1688,7 @@ export class ChatStore {
 						position: number;
 						startedAt: number;
 						modelId: string | null;
+						running: boolean;
 					} => turn.position !== null,
 				);
 			const rows = this.prepare(
@@ -1698,8 +1701,12 @@ export class ChatStore {
 				const turn = turns.filter((t) => t.position <= row.position).at(-1);
 				// A message with no usage is a turn only when one ran here from it
 				// (not an imported session's history, not a message still queued): a
-				// route that reports no token count still ran a turn.
-				if (!item.apiUsage && (item.queued || turn?.position !== row.position))
+				// route that reports no token count still ran a turn. One still running
+				// has no count yet: it is counted once it ends.
+				if (
+					!item.apiUsage &&
+					(item.queued || turn?.position !== row.position || turn.running)
+				)
 					continue;
 				const day = new Date(turn?.startedAt ?? chat.updatedAt)
 					.toISOString()
