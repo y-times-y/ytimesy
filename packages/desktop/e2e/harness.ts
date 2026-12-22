@@ -1432,7 +1432,12 @@ export class Desktop {
 	 */
 	async startChatInAddedFolder(
 		text: string,
-		options: { model?: number; source?: string; noWait?: boolean } = {},
+		options: {
+			model?: number;
+			source?: string;
+			noWait?: boolean;
+			raw?: boolean;
+		} = {},
 	) {
 		const name = this.options.repos?.[0];
 		if (!name) throw new Error("This journey has no repository to add");
@@ -1460,6 +1465,15 @@ export class Desktop {
 			);
 		}
 		const model = await this.pickModel(options.model ?? 0, options.source);
+		if (options.raw) {
+			// The first Enter, and on at once: nothing waits for the message to show.
+			this.model.sent.add(text);
+			await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
+			await this.c.send("Input.insertText", { text });
+			await delay(150);
+			await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+			return { chatId: "", model };
+		}
 		await this.send(text);
 		// A journey that acts again straight after the send (no wait for the chat to open).
 		if (options.noWait) return { chatId: "", model };

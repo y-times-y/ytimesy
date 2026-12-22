@@ -28,6 +28,7 @@ export function TaskInput({
 	onChange,
 	onSubmit,
 	disabled,
+	busy,
 	placeholder = "What would you like to work on?",
 	label = "Task description",
 	onKeyDown,
@@ -43,6 +44,11 @@ export function TaskInput({
 	onChange: (value: string) => void;
 	onSubmit: () => void;
 	disabled?: boolean;
+	/**
+	 * A send is in flight: Enter waits, but the box stays enabled. A disabled
+	 * box dropped the keys typed meanwhile and lost focus for good.
+	 */
+	busy?: boolean;
 	placeholder?: string;
 	label?: string;
 	onKeyDown?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
@@ -98,6 +104,7 @@ export function TaskInput({
 				rows={1}
 				value={value}
 				disabled={disabled}
+				aria-busy={busy || undefined}
 				onChange={(event) => {
 					onChange(event.currentTarget.value);
 					onCaretChange?.(event.currentTarget.selectionStart);
@@ -110,6 +117,7 @@ export function TaskInput({
 					if (onKeyDown?.(event)) return;
 					if (enterSubmits(event)) {
 						event.preventDefault();
+						if (busy) return;
 						onSubmit();
 					}
 				}}

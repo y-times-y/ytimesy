@@ -2942,7 +2942,7 @@ export function SessionLauncher({
 								if (helperError) setHelperError(null);
 							}}
 							onSubmit={selectedHelper ? sendDraftToHelper : sendDraft}
-							disabled={busy && !selectedHelper}
+							busy={busy && !selectedHelper}
 							placeholder={
 								selectedHelper
 									? `Message ${selectedHelper.name}…`
