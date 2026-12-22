@@ -17,8 +17,10 @@ export type SwapStep = {
  * Blue/green across the servers: each takes the release while out of the
  * tunnel (the others serve what they run), then the traffic moves to it before
  * the next server leaves. For servers a and b: a out, then both in the tunnel
- * for a moment (a has rejoined), then b out, then "*" (b rejoins). Everyone is
- * on one build or the other at any time, never half a deploy.
+ * for a moment (a has rejoined), then b out, then "*" (b rejoins). In that
+ * moment two builds serve, so a page can ask the other build for its files:
+ * each server finds them on disk (earlier releases) or in the release bucket
+ * (the next one, uploaded before the first step).
  */
 export function swapSteps(instanceIds: readonly string[]): SwapStep[] {
 	const ids = [...instanceIds].sort();
