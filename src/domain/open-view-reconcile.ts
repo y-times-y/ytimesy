@@ -42,6 +42,16 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	if (viewIsBehind(current.items, input.received.items, input.sends ?? []))
 		return null;
 	let next = input.received;
+	// The server names no chat for one it has no record of (a new chat in a
+	// project of this computer): its connection and models count, but the chat
+	// stays open. Without its id the composer started over, and the folder,
+	// model and text chosen in it were lost.
+	if (
+		!next.agentSessionId &&
+		current.agentSessionId &&
+		current.items.length === 0
+	)
+		next = { ...next, agentSessionId: current.agentSessionId };
 	if (next.turnStatus === "running" && input.progressFresh)
 		next = {
 			...next,

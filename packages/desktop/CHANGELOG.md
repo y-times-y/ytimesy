@@ -38,6 +38,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - A chart or another mod view that loaded while the app was slow to start no longer says it could not be drawn.
 - Pressing Enter right after sending a message no longer does nothing: the second message waits behind the first.
 - Stop stays there while a message you just sent is on its way.
+- The folder and model you pick for a new chat stay picked: on a slow connection the chat could go back to the project's folder and work there.
 - A message that could not be sent goes back to its own chat's message box, even if you typed something else or opened another chat meanwhile.
 - Stop no longer comes back for a moment after a reply has finished.
 - A new chat's first message no longer stays on "Sending…" in an empty cloud chat while it runs in another chat on this computer.

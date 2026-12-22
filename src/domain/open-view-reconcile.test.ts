@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { SessionItemId } from "./ids";
 import {
 	computerSaysTurnEnded,
+	type OpenChatView,
 	reconcileOpenView,
 } from "./open-view-reconcile";
 import {
@@ -214,4 +215,32 @@ it("a store still running the turn says nothing", () => {
 			sends: [],
 		}),
 	).toBe(false);
+});
+
+// Mac CI, 2026-12-22: a new chat in a project of this computer is not on the
+// server, which answers a read of it with an empty view that names no chat.
+const accountOnly = {
+	agentSessionId: null,
+	items: [] as readonly SessionItem[],
+	turnStatus: "idle" as const,
+};
+
+it("a view that names no chat leaves the new empty chat open", () => {
+	const kept = reconcileOpenView<OpenChatView>({
+		current: { agentSessionId: "new-chat", items: [], turnStatus: "idle" },
+		received: accountOnly,
+		progressFresh: false,
+		stopRequested: false,
+	});
+	expect(kept?.agentSessionId).toBe("new-chat");
+});
+
+it("a view that names no chat is taken as it is when none is open", () => {
+	const taken = reconcileOpenView<OpenChatView>({
+		current: { agentSessionId: null, items: [], turnStatus: "idle" },
+		received: accountOnly,
+		progressFresh: false,
+		stopRequested: false,
+	});
+	expect(taken).toEqual(accountOnly);
 });
