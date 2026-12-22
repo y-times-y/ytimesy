@@ -9,6 +9,7 @@ import {
 	isQueuedUserMessage,
 	isTurnRunning,
 	itemsKeepingSends,
+	itemsWithProgress,
 	lastAgentMessageText,
 	lastUserMessageText,
 	markedQueuedSend,
@@ -592,6 +593,34 @@ describe("queued user messages", () => {
 		expect(items.filter(isQueuedUserMessage).map((item) => item.id)).toEqual([
 			"b",
 		]);
+	});
+	it("keeps the waiting messages when the live stream's snapshot (the chat's turns, no queue) replaces the items", () => {
+		const turn: SessionItem[] = [
+			{ kind: "userMessage", id: SessionItemId("t1"), text: "Run sleep" },
+		];
+		const waiting: SessionItem = {
+			kind: "userMessage",
+			id: SessionItemId("q1"),
+			text: "Sent while it runs",
+			queued: true,
+		};
+		const tool = { kind: "agentMessage", id: SessionItemId("m1"), text: "ok" };
+		const snapshot = [...turn, tool] as SessionItem[];
+		const shown = itemsWithProgress([...turn, waiting], snapshot);
+		expect(shown.map((item) => item.id)).toEqual(["t1", "m1", "q1"]);
+		expect(isQueuedUserMessage(shown[2] as SessionItem)).toBe(true);
+		// The turn delivered it: the snapshot holds it as sent, and it is not shown twice.
+		const delivered2 = [
+			...snapshot,
+			{
+				kind: "userMessage",
+				id: SessionItemId("q1"),
+				text: "Sent while it runs",
+			},
+		] as SessionItem[];
+		const after = itemsWithProgress(shown, delivered2);
+		expect(after.map((item) => item.id)).toEqual(["t1", "m1", "q1"]);
+		expect(after.filter(isQueuedUserMessage)).toHaveLength(0);
 	});
 	it("marks the browser's own copy of a send made during a run", () => {
 		expect(

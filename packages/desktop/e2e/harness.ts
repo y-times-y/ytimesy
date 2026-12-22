@@ -631,6 +631,8 @@ export class Desktop {
 	readonly repos: Record<string, string> = {};
 	/** Uncaught page errors after the page loaded. */
 	readonly pageErrors: string[] = [];
+	/** The page's console lines (`[local-send] ...`), for a journey that asserts why a send went the server's way. */
+	readonly consoleLines: string[] = [];
 	/**
 	 * Errors thrown while the page was still loading (before `ready()`): main
 	 * throws a React hydration error (#418) at the app's first load today,
@@ -803,6 +805,12 @@ export class Desktop {
 			if (this.loading && error.includes("Minified React error #418"))
 				this.loadErrors.push(error);
 			else this.pageErrors.push(error);
+		});
+		this.cdp.on("Runtime.consoleAPICalled", (p) => {
+			const line = ((p.args ?? []) as { value?: unknown }[])
+				.map((a) => String(a.value ?? ""))
+				.join(" ");
+			if (line.startsWith("[local-send]")) this.consoleLines.push(line);
 		});
 		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
 		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {

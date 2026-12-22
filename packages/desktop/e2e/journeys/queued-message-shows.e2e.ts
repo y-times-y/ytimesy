@@ -73,17 +73,7 @@ async function midTurn(app: Desktop, chatId: string, route: string) {
 		await delay(20);
 	}
 	console.log(`[e2e] ${route}: bubble ${bubbleMs} ms after Enter`);
-	if (false)
-		console.log(
-			"[e2e] DEBUG " +
-				JSON.stringify(
-					await app.c.eval<string>(
-						"document.body.innerText.slice(-600)",
-						false,
-					),
-				) +
-				JSON.stringify(await app.history()).slice(-800),
-		);
+	console.log(`[e2e] ${route}: page log ${JSON.stringify(app.consoleLines)}`);
 	await shot(app, `${route}-01-mid-turn`);
 	expect(
 		bubbleMs,
@@ -171,7 +161,11 @@ for (const source of ["anthropic", "claude-code"] as const)
 				await app.waitForReply(chat.chatId, "What is in this folder?");
 				await midTurn(app, chat.chatId, `held-${source}`);
 			},
-			{ repos: ["notes-app"], claudeCode: source === "claude-code" },
+			{
+				repos: ["notes-app"],
+				claudeCode: source === "claude-code",
+				env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }),
+			},
 		);
 	});
 
@@ -275,6 +269,10 @@ test("a chat the server also holds (Claude Code, a task left in the background):
 				release();
 			}
 		},
-		{ repos: ["notes-app"], claudeCode: true },
+		{
+			repos: ["notes-app"],
+			claudeCode: true,
+			env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }),
+		},
 	);
 });

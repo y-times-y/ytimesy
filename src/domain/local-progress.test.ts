@@ -47,6 +47,32 @@ describe("a local turn's items shown before the server has them", () => {
 		]);
 	});
 
+	it("keeps a message sent mid-turn shown as waiting while the runner's copy replaces the tail", () => {
+		const waiting = {
+			kind: "userMessage",
+			id: "q1",
+			text: "sent while it runs",
+			queued: true,
+		} as SessionItem;
+		const tool = {
+			kind: "dynamicToolCall",
+			id: "t1",
+			tool: "bash",
+		} as unknown as SessionItem;
+		expect(mergeLocalTurnItems([earlier, user, waiting], [user, tool])).toEqual(
+			[earlier, user, tool, waiting],
+		);
+		// Nothing new in the runner's copy: still no change, the waiting message does not count as growth.
+		expect(
+			mergeLocalTurnItems([earlier, user, tool, waiting], [user, tool]),
+		).toBeNull();
+		// The runner's copy now holds it as sent: shown once, no longer waiting.
+		const sent = { ...waiting, queued: undefined } as SessionItem;
+		expect(
+			mergeLocalTurnItems([earlier, user, tool, waiting], [user, tool, sent]),
+		).toEqual([earlier, user, tool, sent]);
+	});
+
 	it("never rolls the view back to an older copy", () => {
 		const shown = [earlier, user, agent("Hello there")];
 		expect(mergeLocalTurnItems(shown, [user, agent("Hello")])).toBeNull();

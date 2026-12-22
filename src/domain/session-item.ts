@@ -796,6 +796,26 @@ export function withQueuedUserMessages(
 	];
 }
 
+/**
+ * The live stream's snapshot holds the chat's turns, never the waiting
+ * messages (those live in the server's queue and come with the poll). It
+ * replaces the shown items, so the waiting ones shown are carried over until
+ * a snapshot holds them as sent; otherwise a message sent mid-turn vanished
+ * at the next tool call and came back only when the turn ended.
+ */
+export function itemsWithProgress(
+	current: readonly SessionItem[],
+	snapshot: readonly SessionItem[],
+): SessionItem[] {
+	const waiting = current.filter(
+		(item): item is UserMessageItem =>
+			item.kind === "userMessage" && item.queued === true,
+	);
+	return waiting.length
+		? withQueuedUserMessages(snapshot, waiting)
+		: [...snapshot];
+}
+
 /** The chat's message waiting for the project's environment, if any. */
 export function heldForSetupMessage(
 	items: readonly SessionItem[],
