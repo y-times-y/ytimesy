@@ -108,6 +108,39 @@ describe("several Super agents in a project of this computer", () => {
 		expect(store.localY2Project(a.id)).toBeNull();
 	});
 
+	it("archives the project's first one: no new one comes, the others and the threads stay, and it can be restored", () => {
+		const project = store.addLocalProject("/code/shop-app");
+		const primary = localY2ChatId(project.id);
+		const scout = store.addLocalSuperAgent(project.id, { name: "Scout" });
+		store.updateLocalSuperAgent(primary, { role: "lead" });
+		const now = () => store.localProjects()[0];
+		expect(now()?.archivedSuperAgents).toEqual([]);
+		expect(store.archiveLocalSuperAgent(primary)).toBe(true);
+		expect(now()?.superAgents.map((agent) => agent.id)).toEqual([scout.id]);
+		expect(now()?.archivedSuperAgents.map((agent) => agent.id)).toEqual([
+			primary,
+		]);
+		expect(now()?.y2).toBe(true);
+		expect(store.localY2Project(primary)).toBeNull();
+		// Opening the folder again makes no new one.
+		expect(
+			store.addLocalProject("/code/shop-app").superAgents.map((a) => a.id),
+		).toEqual([scout.id]);
+		// An archived one is archived once.
+		expect(store.archiveLocalSuperAgent(primary)).toBe(false);
+		expect(store.restoreLocalSuperAgent(primary)).toBe(project.id);
+		expect(now()?.superAgents.map((agent) => agent.role)).toEqual([
+			"lead",
+			null,
+		]);
+		// A project taken off and added anew starts with its Super agent.
+		store.archiveLocalSuperAgent(primary);
+		store.removeLocalProject(project.id);
+		expect(
+			store.addLocalProject("/code/shop-app").superAgents.map((a) => a.id),
+		).toContain(primary);
+	});
+
 	it("archives an added one and restores it with its chat; the primary's row stays", () => {
 		const project = store.addLocalProject("/code/shop-app");
 		const scout = store.addLocalSuperAgent(project.id, { name: "Scout" });
@@ -118,8 +151,6 @@ describe("several Super agents in a project of this computer", () => {
 		// Hidden from the lists and from wakes (it is no longer one of the project's agents).
 		expect(listed().some((chat) => chat.id === scout.id)).toBe(false);
 		expect(store.localY2Project(scout.id)).toBeNull();
-		// The computer's first Super agent is not archived here.
-		expect(store.archiveLocalSuperAgent(localY2ChatId(project.id))).toBe(false);
 		expect(store.restoreLocalSuperAgent(scout.id)).toBe(project.id);
 		expect(names()).toEqual([null, "Scout"]);
 		expect(listed().some((chat) => chat.id === scout.id)).toBe(true);

@@ -197,6 +197,14 @@ describe("the computer's projects (the web lists them as the app does)", () => {
 		expect(JSON.stringify(answer)).not.toContain("/Users/ada");
 	});
 
+	it("says when the project's first Super agent is archived, so a browser waits for none", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		store.archiveLocalSuperAgent(project.y2ChatId);
+		const answer = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(answer.projects?.[0]).toMatchObject({ y2: true, y2Archived: true });
+		expect(answer.rows.some((row) => row.id === project.y2ChatId)).toBe(false);
+	});
+
 	it("lists a chat under the project of its folder, as the app's own list does", async () => {
 		const project = store.addLocalProject("/Users/ada/code/app");
 		chat(A, "fix the login", "/Users/ada/code/app");

@@ -724,6 +724,7 @@ export function answerChatsRequest(
 						y2: project.y2,
 						y2ChatId: project.y2ChatId,
 						superAgents: project.superAgents,
+						archivedSuperAgents: project.archivedSuperAgents,
 					})),
 				};
 			case "add-project": {
@@ -737,6 +738,8 @@ export function answerChatsRequest(
 					folder: project.folder,
 					y2: project.y2,
 					y2ChatId: project.y2ChatId,
+					superAgents: project.superAgents,
+					archivedSuperAgents: project.archivedSuperAgents,
 				};
 			}
 			case "remove-project":
