@@ -1558,9 +1558,12 @@ export class Desktop {
 			`document.querySelector('#session-harness-select').click()`,
 			false,
 		);
+		// The picker opens on the chosen model's source. Opened before this
+		// computer's logins were read, that is another source, and it stays on it:
+		// a person then clicks the source they want, and so does this.
 		await must(
 			this.c,
-			`${sourceModels(source)}.length`,
+			`(() => { if (${sourceModels(source)}.length) return true; const tab = document.querySelector('[data-provider-section="${source}"]:not([data-locked])'); if (tab && tab.getAttribute('aria-pressed') !== 'true') tab.click(); return false; })()`,
 			`the ${source} models in the picker`,
 			timeoutMs,
 		);
