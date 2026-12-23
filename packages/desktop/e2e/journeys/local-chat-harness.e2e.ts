@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
-import { connectChatGptPlan } from "../cloud-plan";
+import { cloudChatsOn, RECORDS } from "../cloud-records";
 import { type Desktop, journey } from "../harness";
 import {
 	clickPlace,
@@ -10,7 +9,6 @@ import {
 	movingModel,
 	PLAN_SHOWN,
 	readyToMove,
-	type Server,
 	serverOf,
 } from "../move";
 import { WebPage } from "../web";
@@ -23,107 +21,6 @@ const context = inject("e2e");
 // composer on that plan's harness, where no model of this computer counts. A
 // chat on a computer is on ytimesy's own harness, whatever the server's record
 // of it, or the account, is on.
-
-type Undo = () => Promise<void>;
-
-/** What the account's cloud chats run on, and so the server's empty chat behind a new local one. */
-const RECORDS = {
-	"an API key": {
-		harness: "api",
-		async connect(server: Server, userId: string) {
-			const id = randomUUID();
-			await server.client.query(
-				`insert into model_connection(id,user_id,provider,label,base_url,sealed_credential,models,revision)
-				 values($1,$2,'openai','OpenAI','https://api.openai.com/v1','e2e',$3::jsonb,$4)`,
-				[
-					id,
-					userId,
-					JSON.stringify([{ id: "gpt-6.2-sol", label: "GPT-6.2 Sol" }]),
-					randomUUID(),
-				],
-			);
-			return {
-				model: `api/${id}/gpt-6.2-sol`,
-				undo: async () => {
-					await server.client.query(
-						"delete from model_connection where id=$1",
-						[id],
-					);
-				},
-			};
-		},
-	},
-	"a ChatGPT plan": {
-		harness: "codex",
-		async connect() {
-			const model = "gpt-6.1-terra";
-			return { model, undo: await connectChatGptPlan(context, model) };
-		},
-	},
-	"a Claude login": {
-		harness: "api",
-		async connect(server: Server, userId: string) {
-			const { rowCount } = await server.client.query(
-				`insert into claude_subscription(user_id,sealed_token,status,connected_at,updated_at)
-				 values($1,'e2e','connected',now(),now()) on conflict(user_id) do nothing`,
-				[userId],
-			);
-			return {
-				model: "claude-code/claude-opus-5-6",
-				undo: async () => {
-					if (rowCount)
-						await server.client.query(
-							"delete from claude_subscription where user_id=$1",
-							[userId],
-						);
-				},
-			};
-		},
-	},
-	"nothing connected": {
-		harness: "api",
-		async connect() {
-			return { model: "gpt-6.2-sol", undo: async () => undefined };
-		},
-	},
-} as const;
-
-/** The stack's cloud chats put on that login, as an account that uses it has them. */
-async function cloudChatsOn(
-	server: Server,
-	record: (typeof RECORDS)[keyof typeof RECORDS],
-): Promise<{ readonly cloudChat: string; readonly undo: Undo }> {
-	const { rows } = await server.client.query<{
-		id: string;
-		user_id: string;
-		harness: string;
-		listed_model_id: string | null;
-	}>(
-		`select s.id, s.user_id, s.harness, s.listed_model_id from agent_session s
-		 join project p on p.id = s.project_id
-		 where p.full_name like '%/%' and s.parent_session_id is null
-		 order by s.created_at`,
-	);
-	const { model, undo } = await record.connect(
-		server,
-		rows[0]?.user_id as string,
-	);
-	await server.client.query(
-		"update agent_session set harness=$1, listed_model_id=$2 where id::text = any($3)",
-		[record.harness, model, rows.map((row) => row.id)],
-	);
-	return {
-		cloudChat: rows[0]?.id as string,
-		undo: async () => {
-			for (const row of rows)
-				await server.client.query(
-					"update agent_session set harness=$2, listed_model_id=$3 where id=$1",
-					[row.id, row.harness, row.listed_model_id],
-				);
-			await undo();
-		},
-	};
-}
 
 type Chat = { chatId: string; model: string };
 
@@ -182,11 +79,11 @@ for (const [on, record] of Object.entries(RECORDS))
 				`local-chat-harness-${on.replaceAll(" ", "-").toLowerCase()}`,
 				async (app) => {
 					const server = await serverOf(context);
-					let undo: Undo | undefined;
+					let undo: (() => Promise<void>) | undefined;
 					let web: WebPage | undefined;
 					const failed: string[] = [];
 					try {
-						const cloud = await cloudChatsOn(server, record);
+						const cloud = await cloudChatsOn(server, record, context);
 						undo = cloud.undo;
 						await readyToMove(app, server, "heron-app");
 						app.model.script = movingModel;
