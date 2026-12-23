@@ -131,6 +131,11 @@ export async function abortDeviceChatMove(userId: string, sessionId: string) {
  * project the move just made. The place, the content's home and the cleared
  * computer change in one statement. False when the chat is not on that
  * computer.
+ *
+ * In another project the chat takes that project's next thread number, under
+ * the project's row lock, as a new chat does (20261118120000_thread_number.sql
+ * numbers inserts only). A counter behind its own chats, which moves left
+ * before this, is caught up first.
  */
 export async function placeChatInCloudFromOwnTurn(input: {
 	userId: string;
@@ -140,9 +145,21 @@ export async function placeChatInCloudFromOwnTurn(input: {
 	projectId: string | null;
 }) {
 	const result = await database().query(
-		`update agent_session set execution_place='cloud',content_home='account',device_id=null,device_folder=null,device_adopt_branch=null,
-		 selected_branch=$4,working_branch=$4,project_id=coalesce($5,project_id),updated_at=now()
-		 where id=$1 and user_id=$2 and execution_place='device' and device_id=$3 and chat_role is null`,
+		`with chat as (
+		   select id,project_id from agent_session
+		   where id=$1 and user_id=$2 and execution_place='device' and device_id=$3 and chat_role is null
+		   for update
+		 ), numbered as (
+		   update project p set thread_counter=1+greatest(p.thread_counter,
+		     (select max(s.thread_number) from agent_session s where s.project_id=p.id))
+		   from chat
+		   where p.id=$5 and chat.project_id is distinct from p.id
+		   returning p.thread_counter
+		 )
+		 update agent_session s set execution_place='cloud',content_home='account',device_id=null,device_folder=null,device_adopt_branch=null,
+		 selected_branch=$4,working_branch=$4,project_id=coalesce($5,s.project_id),
+		 thread_number=coalesce((select thread_counter from numbered),s.thread_number),updated_at=now()
+		 from chat where s.id=chat.id`,
 		[
 			input.sessionId,
 			input.userId,
