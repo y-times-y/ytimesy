@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import { z } from "zod";
 import type { PublicProjectSecret } from "#/domain/project-secret";
 import { requireUser } from "#/server/auth/auth";
 import {
@@ -14,6 +15,9 @@ function projectIdFrom(data: { projectId?: string } | undefined) {
 	const projectId =
 		typeof data?.projectId === "string" ? data.projectId.trim() : "";
 	if (!projectId) throw new Error("Select a project first.");
+	// A project that is only on a computer: the database must not be asked for it.
+	if (!z.uuid().safeParse(projectId).success)
+		throw new Response("Project is not available.", { status: 404 });
 	return projectId;
 }
 

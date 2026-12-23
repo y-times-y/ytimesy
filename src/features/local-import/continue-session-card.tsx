@@ -9,6 +9,7 @@ import {
 	localImportSettled,
 	localImportStatusLine,
 } from "#/domain/local-import-view";
+import { shownError } from "#/lib/shown-error";
 import { requestJson } from "../projects/api";
 import { type CreatedImport, DesktopHandoff } from "./desktop-handoff";
 import { LocalAgentMark } from "./local-agent-mark";
@@ -134,9 +135,7 @@ export function ContinueSessionCard({
 	const line = cancel.isError
 		? "Could not cancel. Try again."
 		: copy.isError
-			? copy.error instanceof Error
-				? copy.error.message
-				: "Could not make a code. Try again."
+			? (shownError(copy.error, "Could not make a code. Try again.") ?? "")
 			: copyFailed
 				? "Copy was blocked. Allow clipboard access and try again."
 				: desktopImport

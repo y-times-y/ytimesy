@@ -241,15 +241,31 @@ test("control matrix, web: every control on a Mac chat opened from the browser d
 								.first()
 								.click({ timeout: 10_000 });
 							await web.reload();
-							const pinned = await web.page
-								.locator(`button[aria-label="Unpin ${title}"]`)
-								.count();
-							return pinned ? null : "not pinned after the reload";
+							// The computer's chats are read after the page loads: its row comes first.
+							await web.openSidebar();
+							await web.page
+								.locator(`li.sidebar-chat-row[data-chat-id="${chatId}"]`)
+								.first()
+								.waitFor({ timeout: 30_000 });
+							const pinned = await web.until(
+								() =>
+									web.page
+										.locator(`button[aria-label="Unpin ${title}"]`)
+										.count(),
+								(count) => count > 0,
+								10_000,
+							);
+							return pinned.ok ? null : "not pinned after the reload";
 						},
 					],
 					[
 						"rename and archive: not offered for a Mac chat in the browser (hidden, not a silent no-op)",
 						async () => {
+							// Without its row there is nothing to look at: that is no pass.
+							await web.page
+								.locator(`li.sidebar-chat-row[data-chat-id="${chatId}"]`)
+								.first()
+								.waitFor({ timeout: 30_000 });
 							const shown = await web.page.evaluate(
 								(id) =>
 									[

@@ -5146,6 +5146,17 @@ html:not([data-desktop]) .inspector-tab-desktop-only {
 	font-size: 12px;
 	line-height: 17px;
 }
+.settings-retry {
+	margin-left: 6px;
+	padding: 0;
+	border: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	cursor: pointer;
+}
 .settings-inline-error {
 	display: flex;
 	align-items: center;

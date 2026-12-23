@@ -18,6 +18,7 @@ import {
 	unverifiedItemDetails,
 } from "#/domain/project-environment";
 import { compactRelativeAge } from "#/domain/sidebar-chats";
+import { shownError } from "#/lib/shown-error";
 import { useAutoGrow } from "../app/use-auto-grow";
 import {
 	getProjectEnvironmentFn,
@@ -35,6 +36,7 @@ import {
 	workspaceStatusQuery,
 } from "../projects/workspace-status";
 import { environmentQueryKey } from "./environment-query-key";
+import { SettingsProblem } from "./settings-problem";
 
 export { environmentQueryKey };
 
@@ -95,7 +97,11 @@ export function EnvironmentSettings({
 			{environment.isPending ? (
 				<p className="settings-copy">Loading…</p>
 			) : environment.error ? (
-				<p role="alert">{environment.error.message}</p>
+				<SettingsProblem
+					error={environment.error}
+					fallback="Could not load the environment."
+					onRetry={() => void environment.refetch()}
+				/>
 			) : (
 				environment.data.repositories.map((repo) => (
 					<div key={repo.repositoryId} className="settings-group">
@@ -300,7 +306,7 @@ function RecipeEditor({
 				rows={12}
 				onChange={(event) => setText(event.target.value)}
 			/>
-			{save.error ? <p role="alert">{save.error.message}</p> : null}
+			{save.error ? <p role="alert">{shownError(save.error)}</p> : null}
 			<div className="settings-form-actions">
 				<button
 					type="button"
@@ -342,7 +348,7 @@ function RestoreButton({
 			type="button"
 			className="settings-secondary"
 			disabled={restore.isPending}
-			title={restore.error?.message}
+			title={shownError(restore.error)}
 			onClick={() => restore.mutate()}
 		>
 			{restore.isPending ? "Restoring…" : "Restore"}
@@ -436,7 +442,7 @@ function LastBuild({ projectId }: { projectId: string }) {
 					/>
 				</div>
 			) : null}
-			{retry.error ? <p role="alert">{retry.error.message}</p> : null}
+			{retry.error ? <p role="alert">{shownError(retry.error)}</p> : null}
 		</div>
 	);
 }

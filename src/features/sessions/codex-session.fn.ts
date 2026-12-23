@@ -20,6 +20,10 @@ import { isEnvironmentSetupPrompt } from "#/domain/environment-setup";
 import { savedInspectorFromCookies } from "#/domain/inspector-split";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { incomingAttachments } from "#/domain/message-attachment";
+import {
+	PLACE_WITHOUT_ITS_MODEL,
+	placeLacksItsModel,
+} from "#/domain/new-chat-place";
 import { openChatFromCookies } from "#/domain/open-chat-cookie";
 import { isValidBranchName } from "#/domain/session-branch";
 import type { SessionReadDelta, SessionReadFull } from "#/domain/session-delta";
@@ -716,6 +720,14 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 			if (!text) throw new Error("Task text is required");
 			const variant = data.variant?.trim();
 			const local = parseLocalRouteId(modelId) !== null;
+			// A folder on a computer with a cloud model: it ran in the cloud, unsaid.
+			if (
+				placeLacksItsModel({
+					namesPlace: data.localPlace !== undefined,
+					modelId,
+				})
+			)
+				throw new Error(PLACE_WITHOUT_ITS_MODEL);
 			return {
 				text,
 				modelId,

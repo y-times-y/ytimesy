@@ -181,6 +181,8 @@ export function WorkspaceStatus({
 	const queuedMissing = useRef<string | null>(null);
 	useEffect(() => {
 		if (
+			// A project of this computer never gets a cloud workspace.
+			isLocalProjectId(projectId) ||
 			queuedMissing.current === projectId ||
 			workspace.isPending ||
 			workspace.error ||

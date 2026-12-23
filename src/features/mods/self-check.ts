@@ -150,6 +150,8 @@ function visibleBox(win: Window, element: Element) {
 	return {
 		left,
 		top,
+		right,
+		bottom,
 		width: Math.max(0, right - left),
 		height: Math.max(0, bottom - top),
 	};
@@ -349,7 +351,10 @@ function checkClippedAndOverlap(
 	elements: readonly Element[],
 	problems: SelfCheckProblem[],
 ) {
-	const boxes: { element: Element; box: DOMRect }[] = [];
+	const boxes: {
+		element: Element;
+		box: ReturnType<typeof visibleBox>;
+	}[] = [];
 	for (const element of elements) {
 		const style = win.getComputedStyle(element);
 		const html = element as HTMLElement;
@@ -382,7 +387,8 @@ function checkClippedAndOverlap(
 					detail: `${describe(element)} is cut off (its text is ${html.scrollWidth}x${html.scrollHeight} px in a ${html.clientWidth}x${html.clientHeight} px box).`,
 				});
 		}
-		const box = element.getBoundingClientRect();
+		// Only what shows: a row scrolled out of its list is not over what lies past the list.
+		const box = visibleBox(win, element);
 		if (box.width > 0 && box.height > 0) boxes.push({ element, box });
 	}
 	// Two pieces of text drawn over each other (neither inside the other).

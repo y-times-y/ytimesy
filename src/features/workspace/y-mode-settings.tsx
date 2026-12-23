@@ -17,6 +17,7 @@ import {
 	optimisticMutation,
 	saveErrorMessage,
 } from "#/lib/optimistic-mutation";
+import { ProblemLine, SettingsProblem } from "./settings-problem";
 import { SettingsSwitch } from "./settings-switch";
 import {
 	cancelYScheduleFn,
@@ -54,14 +55,13 @@ export function yModeChange(
 	};
 }
 
-/** The Y² switch's wording: every chat is Y, so the setting names only Y². */
+/** The switch's wording: people know Y² as the project's Super agent. */
 export const Y_SQUARED_SWITCH_COPY = {
-	section: "Y²",
-	sectionMeta: "The Super agent above this project's chats.",
-	title: "Use Y²",
-	description:
-		"On by default. Y² stays quiet until you connect a model, and it runs only on your own plan or key. Off: each chat does the work itself.",
-	hint: "Y², the Super agent, is pinned above the chats and tells you what is going on across them. Each chat is Y: it hands the work to builders and keeps you posted, and builders' changes go to the chat's pull request.",
+	section: "Super agent",
+	sectionMeta: "Works above this project's chats.",
+	title: "Use a Super agent",
+	description: "On by default. Off: each chat does the work itself.",
+	hint: "The Super agent is pinned above the chats and tells you what is going on across them. It stays quiet until you connect a model, and it runs only on your own plan or key.",
 } as const;
 
 /** Project settings: Y² (the Super agent) for this project, pinned above its chats (src/domain/y-agent.ts). */
@@ -74,7 +74,6 @@ export function YModeSettings({ projectId }: { projectId: string }) {
 		queryFn: () => read({ data: { projectId } }),
 	});
 	const change = useMutation(yModeChange(queryClient, projectId, save));
-	const error = saveErrorMessage(change.error);
 	return (
 		<section className="settings-section">
 			<header className="settings-section-head">
@@ -105,7 +104,15 @@ export function YModeSettings({ projectId }: { projectId: string }) {
 					</div>
 				</div>
 			</div>
-			{error ? <p role="alert">{error}</p> : null}
+			{change.error ? (
+				<ProblemLine text={saveErrorMessage(change.error)} />
+			) : (
+				<SettingsProblem
+					error={setting.error}
+					fallback="Could not load this setting."
+					onRetry={() => void setting.refetch()}
+				/>
+			)}
 			<YUserDefaultSwitch />
 			{setting.data?.enabled ? (
 				<YProactiveSettings projectId={projectId} />
@@ -140,11 +147,10 @@ function YUserDefaultSwitch() {
 			<div className="settings-row">
 				<div className="settings-row-text">
 					<label htmlFor="user-y-default" className="settings-row-title">
-						Y² for all my projects
+						Super agents for all my projects
 					</label>
 					<span className="settings-row-meta">
-						Turn it off to switch Y² off for every project you have and the ones
-						you add later.
+						Off: every project you have, and the ones you add later.
 					</span>
 				</div>
 				<div className="settings-row-actions">
@@ -189,8 +195,8 @@ export function YProactiveView({
 						Nudge stalled and waiting threads
 					</label>
 					<span className="settings-row-meta">
-						Y² checks a thread whose turn shows no progress and reminds you once
-						if one waits on you.
+						Checks a thread that shows no progress and reminds you once if one
+						waits on you.
 					</span>
 				</div>
 				<div className="settings-row-actions">
@@ -205,12 +211,10 @@ export function YProactiveView({
 			<div className="settings-row">
 				<div className="settings-row-text">
 					<label htmlFor="y-model-choice" className="settings-row-title">
-						Let Y² choose a thread's model
+						Let the Super agent choose a thread's model
 					</label>
 					<span className="settings-row-meta">
-						Y² may start a thread on a stronger or cheaper model and switch a
-						thread's model; a model you name is used exactly. Off: Y² cannot
-						choose or change models and threads use the default.
+						A model you name is used exactly. Off: threads use the default.
 					</span>
 				</div>
 				<div className="settings-row-actions">
@@ -238,7 +242,7 @@ export function YProactiveView({
 						{zone
 							? `Times use ${zone}.`
 							: "Times use UTC until your time zone is saved."}{" "}
-						Ask Y² for one: "every weekday 9am give me a digest".
+						Ask the Super agent for one: "every weekday 9am give me a digest".
 					</span>
 				</div>
 			</div>

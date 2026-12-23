@@ -8,6 +8,7 @@ import {
 	REFERRAL_SHARE_TEXT,
 	referralResetMessage,
 } from "#/domain/referral";
+import { shownError } from "#/lib/shown-error";
 import { infrastructureUsageFn } from "./infrastructure-usage.fn";
 import {
 	referralCountsFn,
@@ -53,11 +54,7 @@ export function useSpendReferralReset() {
 			void cache.invalidateQueries({ queryKey: ["referral"] });
 		},
 		onError: (error) =>
-			toast.error(
-				error instanceof Error && error.message
-					? error.message
-					: "Couldn't use the reset.",
-			),
+			toast.error(shownError(error, "Couldn't use the reset.")),
 	});
 }
 
