@@ -297,6 +297,7 @@ jobs:
           SMOKE_ONLY: start
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
+          echo "::notice title=Intel app, under Rosetta::Covers start, pairing and quit ONLY. Chats on Intel are proved by the rehearse action, on a real Intel Mac."
           node --import tsx packages/desktop/smoke/smoke.mts
       # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's
       # sandbox needs when chrome-sandbox is not setuid (an AppImage, an unpacked

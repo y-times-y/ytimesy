@@ -50,6 +50,11 @@ What it does:
    (`latest*.yml`, their URLs pointing at that release). Nothing is public.
 2. **Check the draft**: install it on a Mac and a Windows PC with the checklist
    below, then publish the draft (GitHub › Releases).
+   **Do not publish before `rehearse` is green for the tag's own run**, on the
+   Apple silicon and the Intel runner:
+   `gh workflow run desktop.yml --ref main -f action=rehearse -f run_id=<the tag's run> -f commit=<its commit>`.
+   The build job starts, pairs and quits the Intel app under Rosetta and nothing
+   more; only the rehearsal runs chats on a real Intel Mac.
 3. **Promote** (Actions › Desktop › Run workflow › `promote`, version, channel):
    copies that version's update files to the channel's feed release,
    `desktop-stable` or `desktop-beta`. A pre-release version (one with a

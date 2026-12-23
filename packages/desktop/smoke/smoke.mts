@@ -567,6 +567,20 @@ try {
 	});
 	check("the bridge is on the app origin and names this OS", bridge?.platform === process.platform, JSON.stringify(bridge));
 
+	// This run's feed is a dead address (YTIMESY_UPDATE_URL above), so the real
+	// ones are read from what was shipped. Which channel takes which is pinned
+	// in updates-versioning.test.ts.
+	if (packagedApp) {
+		const resources = path.join(path.dirname(packagedApp), mac ? "../Resources" : "resources");
+		const feedOf = (channel: string) =>
+			`https://github.com/y-times-y/ytimesy/releases/download/desktop-${channel}`;
+		const shipped = fs.readFileSync(path.join(resources, "app-update.yml"), "utf8");
+		check("the packaged app's update file names the stable feed", shipped.split("\n").includes(`url: ${feedOf("stable")}`), shipped);
+		const code = fs.readFileSync(path.join(resources, "app.asar"));
+		for (const channel of ["stable", "beta"])
+			check(`the packaged app knows the ${channel} feed`, code.includes(`"${feedOf(channel)}"`));
+	}
+
 	if (!packagedApp) {
 		// The app's own preload in a window that shows another origin, and (the
 		// control) the same window on the app origin.
