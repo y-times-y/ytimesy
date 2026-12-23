@@ -136,6 +136,13 @@ test(
 					).toBe(remembered);
 					const server = await serverOf(context);
 					try {
+						// The person has answered the cloud question (Settings, Privacy).
+						await server.client.query(
+							`insert into training_consent(user_id,enabled,policy_version,source)
+						 select user_id,false,'e2e','settings' from agent_session s where id=$1
+						 and not exists (select 1 from training_consent t where t.user_id=s.user_id)`,
+							[chats.plan],
+						);
 						await app.send("Cloud next");
 						await expect
 							.poll(

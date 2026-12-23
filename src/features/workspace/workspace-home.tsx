@@ -46,6 +46,7 @@ import {
 	pageInAddress,
 	type WorkspacePage,
 } from "#/domain/chat-address";
+import { heldRunsHere } from "#/domain/chat-place-toggle";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
 	HELD_VIEW_FRESH_MS,
@@ -210,10 +211,10 @@ import {
 	chatOpenedWithProject,
 	chatsToReadAhead,
 	composerBusyForOpenChat,
-	composerHarnessForChat,
 	listedChatHarnessId,
 	listedChatModelId,
 	listedChatTurnStatus,
+	openedChatHarness,
 	projectsLatestChatsToReadAhead,
 	SIDEBAR_PINNED_STORAGE_KEY,
 	type SidebarChat,
@@ -1201,15 +1202,19 @@ export function WorkspaceHome({
 	const [busyChatIds, setBusyChatIds] = useState<string[]>([]);
 	const [harnessId, setHarnessId] = useState<AgentProviderId>(() =>
 		openAtLoad
-			? composerHarnessForChat({
+			? (openedChatHarness({
 					listedHarnessId: initialChats?.chats.find(
 						(chat) => chat.id === openAtLoad.id,
 					)?.harnessId,
 					connectionProvider: connectedProviderId(openAtLoad.view.connection),
-					fallback: DEFAULT_COMPOSER_HARNESS_ID,
-				})
+					listedModelId: openAtLoad.view.listedModelId,
+				}) ?? DEFAULT_COMPOSER_HARNESS_ID)
 			: DEFAULT_COMPOSER_HARNESS_ID,
 	);
+	/** The opened chat whose harness nothing says yet (setOpenedHarness). */
+	const harnessUnknownFor = useRef<string | null>(openAtLoad?.id ?? null);
+	const setOpenedHarnessRef = useRef(setOpenedHarness);
+	setOpenedHarnessRef.current = setOpenedHarness;
 	const [desktop, setDesktop] = useState<WorkspaceDesktop>({
 		status: "stopped",
 	});
@@ -2766,7 +2771,7 @@ export function WorkspaceHome({
 		const first = chatOpenedWithProject({ chats: chats.data, composerDraft });
 		if (!first) return;
 		setSelectedSessionId(first.id);
-		if (first.harnessId) setHarnessId(first.harnessId);
+		setOpenedHarnessRef.current(first.id, chats.data ?? []);
 		if (first.listedModelId) {
 			setSession((current) => ({
 				...current,
@@ -4360,9 +4365,15 @@ export function WorkspaceHome({
 			setInspectorView("overview");
 			setSelectedFilePath(undefined);
 			setDesktop({ status: "stopped" });
+			// The neighbour opens like a clicked chat, on its own model.
+			if (nextId) {
+				selectedSessionIdRef.current = nextId;
+				showChatView(nextId, sidebarChats);
+				return;
+			}
 			setSession((current) => ({
 				...current,
-				agentSessionId: nextId ?? null,
+				agentSessionId: null,
 				selectedBranch: undefined,
 				items: [],
 				turnStatus: "idle",
@@ -4507,11 +4518,7 @@ export function WorkspaceHome({
 		setInspectorView("overview");
 		setSelectedFilePath(undefined);
 		setDesktop({ status: "stopped" });
-		showChatView(
-			id,
-			projectChats.find((group) => group.chats.some((chat) => chat.id === id))
-				?.chats ?? sidebarChats,
-		);
+		showChatView(id, rowsBeside(id));
 	}
 
 	/** The status of a chat in this computer's store (the desktop app); absent for a chat it does not hold. */
@@ -4522,6 +4529,53 @@ export function WorkspaceHome({
 		return entry ? localTurnStatus(entry.state) : undefined;
 	}
 
+	/** A chat's harness, from its row, this computer's list and the view held; null while none says. */
+	function harnessOfChat(
+		id: string,
+		listed: readonly SidebarChat[],
+		view?: PublicCodexSession,
+	) {
+		const row = listed.find((chat) => chat.id === id);
+		return openedChatHarness({
+			listedHarnessId: row?.harnessId,
+			connectionProvider: view ? connectedProviderId(view.connection) : null,
+			listedModelId: row?.listedModelId || view?.listedModelId,
+			onComputer: row?.executionPlace
+				? row.executionPlace === "device"
+				: heldRunsHere(localEntries?.find((entry) => entry.id === id)) ||
+					computerChatDeviceId(id) !== null,
+		});
+	}
+
+	/** Every way a chat opens: its own harness, never the one of the chat open before. */
+	function setOpenedHarness(
+		id: string,
+		listed: readonly SidebarChat[],
+		view?: PublicCodexSession,
+	) {
+		const known = harnessOfChat(id, listed, view);
+		harnessUnknownFor.current = known ? null : id;
+		setHarnessId(known ?? DEFAULT_COMPOSER_HARNESS_ID);
+	}
+	// Opened before its row, its place or its view was read: its harness
+	// follows once, when one of them is (a model picked later stays).
+	useLayoutEffect(() => {
+		const id = harnessUnknownFor.current;
+		if (!id || id !== session.agentSessionId) return;
+		const known = harnessOfChat(id, rowsBeside(id), session);
+		if (!known) return;
+		harnessUnknownFor.current = null;
+		setHarnessId(known);
+	});
+
+	/** The list a chat's row is in: its project's, else the open project's. */
+	function rowsBeside(id: string): readonly SidebarChat[] {
+		return (
+			projectChats.find((group) => group.chats.some((chat) => chat.id === id))
+				?.chats ?? sidebarChats
+		);
+	}
+
 	/**
 	 * Puts an opened chat on screen at once: the view the page holds, else
 	 * an empty view the browser's cached copy fills; the open chat's server
@@ -4529,15 +4583,7 @@ export function WorkspaceHome({
 	 */
 	function showChatView(id: string, listed: readonly SidebarChat[]) {
 		const cached = sessionViews.current.get(id);
-		setHarnessId(
-			composerHarnessForChat({
-				listedHarnessId: listed.find((chat) => chat.id === id)?.harnessId,
-				connectionProvider: cached
-					? connectedProviderId(cached.connection)
-					: null,
-				fallback: harnessId,
-			}),
-		);
+		setOpenedHarness(id, listed, cached);
 		if (cached) {
 			// A held view with nothing in it yet (its items still being read) is not a new chat.
 			if (cached.items.length === 0) setLoadingChatId(id);
