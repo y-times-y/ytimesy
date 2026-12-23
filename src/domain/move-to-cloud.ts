@@ -52,7 +52,7 @@ export type MovePlan = {
 	readonly secrets: readonly string[];
 	/** Names in the files a project cannot hold (lower case, reserved): never sent. */
 	readonly secretsRefused: readonly string[];
-	/** Items of the chat's history on this computer. */
+	/** Messages of the chat so far, on this computer. */
 	readonly historyItems: number;
 	/** Some message the person typed holds what looks like a key: it moves with the history, so the approval says so. */
 	readonly messagesHaveKeys?: boolean;
@@ -211,7 +211,11 @@ export function newRepositoryName(folder: string): string {
 }
 
 export const MOVE_REQUESTED_NOTE =
-	"The plan is saved. Tell the user in plain words what will be sent (the branch, the files, the secret names, how many messages go to the server), say the chat keeps its id and history, and ask whether to go ahead. Then stop. Move only after they reply yes in their own message. Even then their computer shows its own confirmation listing exactly what goes; if they decline there, nothing is sent.";
+	"The plan is saved. Tell the user in plain words what will be sent (the branch, the files, the secret names, how many messages go to the server, and that what is said until the move goes too), say the chat keeps its id and history, and ask whether to go ahead. Then stop. Move only after they reply yes in their own message. Even then their computer shows its own confirmation listing exactly what goes; if they decline there, nothing is sent.";
+
+/** Read with a move's result when commands of the chat still run on the computer. */
+export const STILL_RUNNING_NOTE =
+	"The commands in stillRunningHere go on running on the user's computer until they end or ytimesy quits there; they do not run in the cloud. Tell the user in one line.";
 
 /**
  * What the Cloud option sends into a chat on this computer: the agent plans

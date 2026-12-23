@@ -135,7 +135,7 @@ async function turn(
 		env: mac.env,
 		pollMs: 50,
 		history: {
-			items: () => ITEMS.map((item, position) => ({ position, item })),
+			items: () => items.map((item, position) => ({ position, item })),
 			markMoved: marked,
 		},
 		...(input.confirm ? { confirmMove: input.confirm } : {}),
@@ -165,7 +165,7 @@ describe("a Claude Code chat on this computer moves to the cloud", () => {
 		expect(JSON.parse(plan.answer)).toMatchObject({
 			ok: true,
 			repository: { kind: "project", name: "ada/app" },
-			historyItems: 2,
+			historyItems: 3,
 		});
 		expect(mac.branches()).toBe("main");
 		const asked: MoveSummary[] = [];

@@ -75,3 +75,22 @@ it("lets go when the chat is no longer in the cloud", async () => {
 	await w.send();
 	expect(w.waiting()).toBe(false);
 });
+
+it("a command that turn left running here is not running in the cloud", async () => {
+	const move = vi.fn(async (_request: unknown) => ({ ok: true as const }));
+	const card = (background: Record<string, unknown>) => ({
+		kind: "dynamicToolCall",
+		id: "t1",
+		background: { id: "c1", label: "pnpm dev", startedAt: 1, ...background },
+	});
+	await createMovedTurnRest({
+		history: {
+			unsentRest: () => [{ chatId: CHAT, after: "a1", items: [card({})] }],
+			restSent: () => {},
+		},
+		move,
+	})();
+	expect(move.mock.calls[0]?.[0]).toMatchObject({
+		items: [card({ exitCode: "interrupted" })],
+	});
+});

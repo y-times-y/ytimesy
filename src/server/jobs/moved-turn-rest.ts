@@ -1,3 +1,4 @@
+import { withCommandLeftBehind } from "#/domain/background-command";
 import type {
 	DeviceMoveAnswer,
 	DeviceMoveRequest,
@@ -50,7 +51,9 @@ export function createMovedTurnRest(input: {
 	}) {
 		let after = rest.after;
 		for (const items of pieces(
-			rest.items as readonly Record<string, unknown>[],
+			(rest.items as readonly Record<string, unknown>[]).map((item) =>
+				withCommandLeftBehind(item, Date.now()),
+			),
 		)) {
 			const answer = await input.move({
 				op: "finish",

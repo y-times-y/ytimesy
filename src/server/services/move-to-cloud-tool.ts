@@ -6,6 +6,7 @@ import {
 	type MovePlanView,
 	type MoveToCloudInput,
 	moveToCloudInput,
+	STILL_RUNNING_NOTE,
 } from "#/domain/move-to-cloud";
 
 /** What moving the chat does on this computer; the device side implements it. */
@@ -22,6 +23,8 @@ export type MoveToCloudPorts = {
 		readonly files: number;
 		readonly secrets: number;
 		readonly secretsFailed?: readonly string[];
+		/** Commands the chat left running on the computer (labels). */
+		readonly stillRunningHere?: readonly string[];
 	}>;
 };
 
@@ -75,7 +78,13 @@ export function moveToCloudTools(input: {
 						...rest,
 						turnId: input.turnId,
 					});
-					return { ok: true, ...moved };
+					return {
+						ok: true,
+						...moved,
+						...(moved.stillRunningHere?.length
+							? { note: STILL_RUNNING_NOTE }
+							: {}),
+					};
 				} catch (error) {
 					return {
 						ok: false,

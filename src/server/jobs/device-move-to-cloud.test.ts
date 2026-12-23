@@ -192,7 +192,8 @@ it("plans without sending anything: files with reasons, secret names only, histo
 	expect(plan.secrets).toEqual(["API_URL", "TOKEN"]);
 	expect(plan.secretsRefused).toEqual(["lower"]);
 	// Items before the running turn's first item.
-	expect(plan.historyItems).toBe(2);
+	// The turn that plans is part of the chat too.
+	expect(plan.historyItems).toBe(4);
 	expect(JSON.stringify(plan)).not.toContain(SECRET_VALUE);
 	// Nothing left the computer, and nothing the agent's shell could rewrite was written.
 	expect(calls.map((call) => call.op)).toEqual(["devicePlacement"]);
@@ -361,7 +362,7 @@ it("moves after the user's answer and the dialog: history gap, approved file, wo
 	expect(moved).toMatchObject({
 		moved: true,
 		branch: BRANCH,
-		historyItems: 3,
+		historyItems: 4,
 		files: 1,
 		secrets: 1,
 	});
