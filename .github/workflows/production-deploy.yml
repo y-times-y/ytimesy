@@ -113,14 +113,24 @@ jobs:
           done
           echo "::error::The new build ($want) is not serving after 5 minutes; the origin may have rolled back."
           exit 1
+      # The test account's key, worked out from the env file in a step of its own:
+      # the check below gets the key alone, never the signing root.
+      - name: Test account key
+        id: test-key
+        # Failing to work it out skips the check; it never undoes a good deploy.
+        continue-on-error: true
+        if: ${{ !inputs.preflight_only }}
+        env:
+          PRODUCTION_ENV_FILE: ${{ secrets.PRODUCTION_ENV_FILE }}
+        run: node --import tsx scripts/test-session-token-from-secret.ts
       # The test account drives the live site; a path that fails twice rolls back.
-      # Without YTIMESY_TEST_SESSION_TOKEN it is skipped with a warning.
+      # Without the key it is skipped with a warning.
       - name: After-deploy check
         id: check
         if: ${{ !inputs.preflight_only }}
         timeout-minutes: 20
         env:
-          YTIMESY_TEST_SESSION_TOKEN: ${{ secrets.YTIMESY_TEST_SESSION_TOKEN }}
+          YTIMESY_TEST_SESSION_TOKEN: ${{ steps.test-key.outputs.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}

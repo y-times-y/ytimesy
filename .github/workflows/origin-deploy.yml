@@ -1,7 +1,7 @@
 name: Deploy origin
 # Publishes main to the AWS origin, which serves the app and the website. It
-# needs only AWS access (the production environment's AWS_* secrets): no
-# production env file, no Cloudflare token, and it writes and deletes no origin
+# publishes with AWS access alone (the production environment's AWS_* secrets;
+# the env file is read only for the after-deploy check's test key), and it writes and deletes no origin
 # setting (publish-origin.ts --release-only). Run it from the Actions tab (Run
 # workflow, branch main); the production environment asks you to approve it.
 #
@@ -143,11 +143,20 @@ jobs:
           done
           echo "::error::The site, the origin and the edge do not report one build; open tabs would reload in a loop."
           exit 1
+      # The test account's key, worked out from the env file in a step of its own:
+      # the check below gets the key alone, never the signing root.
+      - name: Test account key
+        id: test-key
+        # Failing to work it out skips the check; it never undoes a good deploy.
+        continue-on-error: true
+        env:
+          PRODUCTION_ENV_FILE: ${{ secrets.PRODUCTION_ENV_FILE }}
+        run: node --import tsx scripts/test-session-token-from-secret.ts
       - name: After-deploy check
         id: check
         timeout-minutes: 20
         env:
-          YTIMESY_TEST_SESSION_TOKEN: ${{ secrets.YTIMESY_TEST_SESSION_TOKEN }}
+          YTIMESY_TEST_SESSION_TOKEN: ${{ steps.test-key.outputs.token }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
         run: |
           migrations=()

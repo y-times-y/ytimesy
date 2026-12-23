@@ -336,7 +336,21 @@ describe("wiring", () => {
 			expect(capture, file).toBeGreaterThan(0);
 			expect(capture, file).toBeLessThan(publish);
 			expect(check, file).toBeGreaterThan(publish);
-			expect(text, file).toContain("secrets.YTIMESY_TEST_SESSION_TOKEN");
+			// The key is worked out in its own step; the check gets the key alone.
+			const key = text.indexOf("scripts/test-session-token-from-secret.ts");
+			expect(key, file).toBeGreaterThan(publish);
+			expect(key, file).toBeLessThan(check);
+			expect(text, file).toMatch(
+				/YTIMESY_TEST_SESSION_TOKEN: \$\{\{ steps\.test-key\.outputs\.token \}\}/,
+			);
+			// A key that cannot be worked out skips the check, never undoes a deploy.
+			expect(text.slice(text.indexOf("id: test-key"), key), file).toContain(
+				"continue-on-error: true",
+			);
+			expect(
+				text.slice(text.indexOf("name: After-deploy check")),
+				file,
+			).not.toContain("PRODUCTION_ENV_FILE");
 			expect(text, file).toContain("issues: write");
 			expect(text, file).toContain("after-deploy-report.ts");
 			// Never observe-only in a deploy: a failure must roll back.
