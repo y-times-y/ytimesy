@@ -23,7 +23,7 @@ vi.mock("../adapters/database", () => ({
 
 import { createLocalHooks } from "../../../packages/desktop/src/local/store-chats/local-turn-session";
 import { ChatStore } from "../../../packages/desktop/src/local/store-chats/store";
-import { runDeviceTurn } from "./device-runner";
+import { runDeviceTurn, startDeviceRunner } from "./device-runner";
 import { localOnlyPorts, stopLocalOnlyTurn } from "./local-only-ports";
 import { startLocalSend } from "./local-send";
 import { DeviceEdgeClient, TurnBoxTurnSession } from "./turn-box-client";
@@ -141,11 +141,17 @@ afterEach(() => {
 		}
 	fs.rmSync(base, { recursive: true, force: true });
 	// The command runner's per-turn scope lives in /tmp.
-	fs.rmSync("/tmp/ytimesy-api-command-scopes", { recursive: true, force: true });
+	fs.rmSync("/tmp/ytimesy-api-command-scopes", {
+		recursive: true,
+		force: true,
+	});
 });
 
 function setup(steps: Step[]) {
-	const store = ChatStore.open(path.join(base, "chat-store"), Buffer.alloc(32, 5));
+	const store = ChatStore.open(
+		path.join(base, "chat-store"),
+		Buffer.alloc(32, 5),
+	);
 	stores.push(store);
 	const hooks = createLocalHooks({
 		store,
@@ -158,14 +164,24 @@ function setup(steps: Step[]) {
 	const serverCalls: string[] = [];
 	let modelCalls = 0;
 	const fetchAll = (async (target: RequestInfo | URL, init?: RequestInit) => {
-		const url = new URL(String(target instanceof Request ? target.url : target));
+		const url = new URL(
+			String(target instanceof Request ? target.url : target),
+		);
 		if (url.hostname === "api.anthropic.com") {
 			if (url.pathname.startsWith("/v1/models/"))
 				return Response.json({ id: MODEL, type: "model", display_name: MODEL });
 			modelCalls += 1;
 			const step = steps[Math.min(modelCalls, steps.length) - 1] as Step;
-			if ("hold" in step) await step.hold();
-			void init;
+			const signal =
+				init?.signal ?? (target instanceof Request ? target.signal : null);
+			if ("hold" in step)
+				await Promise.race([
+					step.hold(),
+					// A real fetch ends when its turn is stopped.
+					new Promise((_, reject) =>
+						signal?.addEventListener("abort", () => reject(signal.reason)),
+					),
+				]);
 			return anthropicStream(step, modelCalls);
 		}
 		serverCalls.push(`${url.hostname}${url.pathname}`);
@@ -240,10 +256,24 @@ function setup(steps: Step[]) {
 			},
 			request,
 		);
+	/** The whole runner over the same store: its queue, its Stop. */
+	const runner = () =>
+		startDeviceRunner({
+			edgeUrl: "https://edge.invalid",
+			identity: "ytdi1.not-used",
+			local: hooks,
+			logins: { apiKey: async () => KEY },
+			allowed: (folder) => folder === repo,
+			fetch: fetchAll,
+			env,
+			pollMs: 60_000,
+			registerMs: 60_000,
+		});
 	return {
 		store,
 		hooks,
 		send,
+		runner,
 		serverCalls,
 		sessions,
 		done,
@@ -340,6 +370,46 @@ describe("a local-only chat's turn with the server unreachable", () => {
 		expect(s.serverCalls).toEqual([]);
 	}, 60_000);
 
+	it("each Stop ends the turn that runs then, one the queue started too, and the next waiting message starts", async () => {
+		const never = () => new Promise<void>(() => undefined);
+		const s = setup([
+			{ hold: never, text: "Never shown." },
+			{ hold: never, text: "Never shown." },
+			{ text: "Third answered." },
+		]);
+		const runner = s.runner();
+		try {
+			const id = (n: number) => `4444444${n}-4444-4444-8444-444444444444`;
+			expect(
+				await runner.startLocal?.(request("one", id(1), true)),
+			).toMatchObject({ started: true });
+			await vi.waitFor(() => expect(s.modelCalls()).toBe(1), 10_000);
+			for (const [n, text] of [
+				[2, "two"],
+				[3, "three"],
+			] as const)
+				expect(await runner.startLocal?.(request(text, id(n)))).toMatchObject({
+					queued: true,
+				});
+			expect(runner.stopLocal(CHAT)).toBe(true);
+			await vi.waitFor(() => expect(s.modelCalls()).toBe(2), 10_000);
+			expect(runner.stopLocal(CHAT), "a turn the queue started").toBe(true);
+			await vi.waitFor(() => expect(s.modelCalls()).toBe(3), 10_000);
+			await vi.waitFor(
+				() =>
+					expect(s.store.turns().map((turn) => turn.state)).toEqual([
+						"cancelled",
+						"cancelled",
+						"completed",
+					]),
+				10_000,
+			);
+			expect(s.store.queueList(CHAT)).toEqual([]);
+		} finally {
+			await runner.stop();
+		}
+	}, 60_000);
+
 	it("tells the agent Move to cloud is not available yet, in one line", async () => {
 		const s = setup([
 			{
@@ -352,7 +422,9 @@ describe("a local-only chat's turn with the server unreachable", () => {
 			request("move this chat", "44444444-4444-4444-8444-444444444445", true),
 		);
 		await Promise.all(s.done);
-		const items = s.store.items(CHAT).map((entry) => JSON.stringify(entry.item));
+		const items = s.store
+			.items(CHAT)
+			.map((entry) => JSON.stringify(entry.item));
 		expect(items.join("\n")).toContain(
 			"Move to cloud is not available for chats that stay on this computer yet.",
 		);

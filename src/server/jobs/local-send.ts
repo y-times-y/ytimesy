@@ -77,8 +77,6 @@ export type LocalSendDeclined =
 	| "incomplete-copy"
 	| "turn-running"
 	| "route-changed"
-	/** A message waiting behind a turn the person then stopped: it does not start on its own. */
-	| "stopped"
 	/** Attached files over the limits the server also holds. */
 	| "attachments-invalid"
 	/** The files could not be written on this computer. */
@@ -197,15 +195,13 @@ export type LocalSendDeps = {
 	readonly attachmentDirectory?: string;
 	/**
 	 * The started turn has ended (its run settled): the queue starts the chat's
-	 * next message, unless the turn was stopped (then the waiting ones are dropped).
+	 * next message, also after a Stop.
 	 */
 	readonly ended?: (
 		chatId: string,
 		turnId: string,
 		outcome?: {
 			readonly stopped: boolean;
-			/** When the stop was learned (ms), so a message sent after it is not dropped. */
-			readonly stoppedAt?: number | null;
 		},
 	) => void;
 	/** The registration's longest wait between two tries (default 10 s). */
@@ -604,7 +600,6 @@ export async function startLocalSend(
 			.then(() =>
 				deps.ended?.(request.chatId, request.clientTurnId, {
 					stopped: standalone.wasStopped(),
-					stoppedAt: standalone.stoppedAt?.() ?? null,
 				}),
 			);
 		return { started: true, turnId: request.clientTurnId, messageId };
@@ -664,7 +659,6 @@ export async function startLocalSend(
 		ended = true;
 		deps.ended?.(request.chatId, request.clientTurnId, {
 			stopped: session.wasStopped(),
-			stoppedAt: session.stoppedAt?.() ?? null,
 		});
 	});
 	/**

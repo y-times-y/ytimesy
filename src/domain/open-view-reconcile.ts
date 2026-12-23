@@ -40,7 +40,7 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	const { current } = input;
 	// An older state (read before a newer one, delivered after it) is ignored.
 	if (viewIsBehind(current.items, input.received.items, input.sends ?? []))
-		return null;
+		return withComputerQueue(current, input.received.items);
 	let next = input.received;
 	// The server names no chat for one it has no record of (a new chat in a
 	// project of this computer): its connection and models count, but the chat
@@ -120,6 +120,35 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	})
 		? next
 		: null;
+}
+
+/**
+ * What an ignored view still says: that the computer's queue has a message the
+ * page shows as on its way to it (session-item.ts, markedQueuedSend). The
+ * page is often a running tool ahead of the store, for as long as the tool runs,
+ * and the message had no Send, Edit or Remove until then. Null: nothing to take.
+ */
+function withComputerQueue<View extends OpenChatView>(
+	current: View,
+	received: readonly SessionItem[],
+): View | null {
+	const held = new Map(
+		received.flatMap((item) =>
+			item.kind === "userMessage" && item.queued && item.changeable
+				? [[item.id, item] as const]
+				: [],
+		),
+	);
+	let taken = false;
+	const items = current.items.map((item) => {
+		const mine =
+			item.kind === "userMessage" && item.queued && item.changeable === false
+				? held.get(item.id)
+				: undefined;
+		if (mine) taken = true;
+		return mine ?? item;
+	});
+	return taken ? { ...current, items } : null;
 }
 
 /**

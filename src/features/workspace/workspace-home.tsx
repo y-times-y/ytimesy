@@ -187,6 +187,7 @@ import {
 	sessionUsesFollowUpLayout,
 	sessionViewAfterRecovery,
 	sessionWithoutFailedSend,
+	waitsOnComputer,
 } from "#/domain/session-item";
 import {
 	HELD_DELIVERY_WATCH_MS,
@@ -2783,6 +2784,7 @@ export function WorkspaceHome({
 
 	const pollSession =
 		harnessLoginIsPending(session.connection) ||
+		waitsOnComputer(session.items) ||
 		isTurnRunning(session.turnStatus);
 	const awaitingHeldDelivery =
 		awaitedHeld !== null &&
@@ -3133,6 +3135,8 @@ export function WorkspaceHome({
 	// read; the server's next snapshot replaces them. The newest event is
 	// kept, so one that arrives before the send's own answer (a turn claimed
 	// at once) is shown as soon as the chat is open and running.
+	const pageTurnRunning = useRef(false);
+	pageTurnRunning.current = session.turnStatus === "running";
 	const localProgress = useRef<LocalTurnProgress | null>(null);
 	const showLocalProgress = useCallback(() => {
 		const event = localProgress.current;
@@ -3149,7 +3153,7 @@ export function WorkspaceHome({
 		return listen((raw) => {
 			const event = parseLocalTurnProgress(raw);
 			if (!event) return;
-			// A send that did not start, or a waiting message dropped (after Stop): say so, and
+			// A send that did not start, or a waiting message that can no longer start: say so, and
 			// re-read the open chat so its "Queued" line goes.
 			if (event.refused) {
 				toast(event.refused.message);
@@ -3185,12 +3189,17 @@ export function WorkspaceHome({
 				});
 				refetchOpenSession.current();
 			}
+			// A turn the computer started by itself (a waiting message, after a
+			// Stop too) that the page does not show yet.
+			else if (
+				event.sessionId === selectedSessionIdRef.current &&
+				!pageTurnRunning.current
+			)
+				refetchOpenSession.current();
 		});
 	}, [showLocalProgress, sessionDeltaReader]);
 	// A runner that restarted after a crash never ends the turn it was running:
 	// the open chat is read again when the computer's status changes.
-	const pageTurnRunning = useRef(false);
-	pageTurnRunning.current = session.turnStatus === "running";
 	useEffect(
 		() =>
 			rereadOnComputerStatus(

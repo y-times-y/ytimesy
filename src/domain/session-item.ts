@@ -1080,6 +1080,20 @@ export function markedQueuedSend(
 	);
 }
 
+/**
+ * Whether a message waits in a computer's own queue: a turn starts there by
+ * itself as soon as the last one has ended (also after a Stop), so the page
+ * keeps reading the chat though nothing seems to run.
+ */
+export function waitsOnComputer(items: readonly SessionItem[]) {
+	return items.some(
+		(item) =>
+			item.kind === "userMessage" &&
+			item.queued === true &&
+			item.onComputer === true,
+	);
+}
+
 export function isQueuedUserMessage(
 	item: SessionItem,
 ): item is UserMessageItem & { readonly queued: true } {

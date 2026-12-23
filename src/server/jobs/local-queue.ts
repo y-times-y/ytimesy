@@ -247,26 +247,12 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			return result;
 		},
 		/**
-		 * A started turn in the chat has ended: the next message starts. A turn
-		 * the person stopped starts nothing: what waited behind it is dropped
-		 * (told to the person), never started later without them seeing it.
+		 * A started turn in the chat has ended (completed, failed or stopped):
+		 * the next message starts. Stop ends the running turn only and keeps the
+		 * queue, as in a cloud chat (queued-user-messages.ts, stopTurnKeepingQueue).
 		 */
-		async turnEnded(
-			chatId: string,
-			outcome?: {
-				readonly stopped?: boolean;
-				/** When the stop was learned: a message queued after it is the next message, not one the stop was about. */
-				readonly stoppedAt?: number | null;
-			},
-		) {
+		async turnEnded(chatId: string) {
 			busy.delete(chatId);
-			if (outcome?.stopped)
-				for (const entry of store.queueList(chatId)) {
-					if (outcome.stoppedAt != null && entry.queuedAt > outcome.stoppedAt)
-						continue;
-					store.queueRemove(entry.messageId);
-					deps.dropped(entry, "stopped");
-				}
 			await pump();
 		},
 		/** Starts what waits where the chat is idle (also the safety net behind `turnEnded`, and a restart's resume). */

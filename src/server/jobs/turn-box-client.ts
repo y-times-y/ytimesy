@@ -871,7 +871,6 @@ export class TurnBoxTurnSession {
 	private socketWaiters: (() => void)[] = [];
 	private seq = 0;
 	private cancelled = false;
-	private stoppedAtMs: number | null = null;
 	private lost = false;
 	private waiting = new Map<number, (ok: boolean) => void>();
 	private historyCache: {
@@ -1217,11 +1216,6 @@ export class TurnBoxTurnSession {
 		return this.cancelled;
 	}
 
-	/** When the turn first learned it was stopped (ms since the epoch), or null. */
-	stoppedAt() {
-		return this.stoppedAtMs;
-	}
-
 	/** The computer stops its own turn (the server refused the send it started ahead of). */
 	cancelNow() {
 		this.markCancelled();
@@ -1230,7 +1224,6 @@ export class TurnBoxTurnSession {
 	private markCancelled() {
 		if (this.cancelled) return;
 		this.cancelled = true;
-		this.stoppedAtMs = Date.now();
 		this.onCancel?.();
 	}
 

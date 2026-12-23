@@ -988,7 +988,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							},
 							ended: (chatId, turnId, outcome) => {
 								liveSends.delete(turnId);
-								void localQueue?.turnEnded(chatId, outcome);
+								void localQueue?.turnEnded(chatId);
 								// Commands it left running wake the chat when they end.
 								if (!outcome?.stopped) backgroundWake?.watch(chatId);
 							},
@@ -1014,16 +1014,14 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						},
 						request,
 					),
-				dropped: (entry, reason) =>
+				dropped: (entry) =>
 					showRefusal({
 						chatId: entry.chatId,
 						turnId: entry.clientTurnId,
 						code: "refused",
 						messageId: entry.messageId,
 						message:
-							reason === "stopped"
-								? "You stopped the run, so this waiting message was not sent. Send it again."
-								: "This message could not start on this computer. Send it again.",
+							"This message could not start on this computer. Send it again.",
 					}),
 			})
 		: null;
