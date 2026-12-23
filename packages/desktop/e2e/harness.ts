@@ -674,6 +674,10 @@ export type SuperAgentRow = {
 	pending: boolean;
 };
 
+/** A chat is open, and not the one at `before` (null: any). */
+const openedAfter = (before: string | null) =>
+	`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`;
+
 /** One run of the app for one journey: its own profile, HOME, folders and model. */
 export class Desktop {
 	readonly model = new ScriptedModel();
@@ -1464,6 +1468,15 @@ export class Desktop {
 		);
 	}
 
+	/**
+	 * The open chat's address, or null when that chat holds no message: New chat
+	 * opens an empty chat again (one an earlier journey left, say) instead of
+	 * making another, so the address may stay the same.
+	 */
+	private async unlessEmpty() {
+		return (await this.history()).length ? this.path() : null;
+	}
+
 	/** A new chat from the sidebar's +, on this computer, with a model of the fake key, then a first message. */
 	async startChat(
 		text: string,
@@ -1476,7 +1489,7 @@ export class Desktop {
 		} = {},
 	) {
 		await this.openSidebar();
-		const before = await this.path();
+		const before = await this.unlessEmpty();
 		await this.c.eval(
 			`document.querySelector('.sidebar-section-add')?.click()`,
 			false,
@@ -1489,12 +1502,7 @@ export class Desktop {
 		let timing: SendTiming | null = null;
 		if (options.timed) timing = await this.timedSend(text);
 		else await this.send(text);
-		await must(
-			this.c,
-			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
-			"the new chat to open",
-			30_000,
-		);
+		await must(this.c, openedAfter(before), "the new chat to open", 30_000);
 		return {
 			chatId: (await this.path()).split("/thread/")[1] ?? "",
 			model,
@@ -1520,7 +1528,7 @@ export class Desktop {
 		const name = this.options.repos?.[0];
 		if (!name) throw new Error("This journey has no repository to add");
 		await this.openSidebar();
-		const before = await this.path();
+		const before = await this.unlessEmpty();
 		await this.c.eval(
 			`document.querySelector('.sidebar-section-add')?.click()`,
 			false,
@@ -1555,12 +1563,7 @@ export class Desktop {
 		await this.send(text, options.enter);
 		// A journey that acts again straight after the send (no wait for the chat to open).
 		if (options.noWait) return { chatId: "", model };
-		await must(
-			this.c,
-			`location.pathname.includes('/thread/') && location.pathname !== ${JSON.stringify(before)}`,
-			"the new chat to open",
-			30_000,
-		);
+		await must(this.c, openedAfter(before), "the new chat to open", 30_000);
 		return { chatId: (await this.path()).split("/thread/")[1] ?? "", model };
 	}
 
