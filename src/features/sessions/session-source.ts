@@ -424,6 +424,16 @@ export async function noteComputerChat(chatId: string, deviceId: string) {
 	});
 }
 
+/**
+ * A chat of this computer is in the cloud now (the app's window): the list of
+ * its chats kept here for some seconds was read before the move and names the
+ * chat as one that runs here. The next read asks the app again.
+ */
+export async function forgetComputerList() {
+	const local = localSource();
+	if (local) (await local).forgetList();
+}
+
 /** The computers this browser lists live (a local-only user's): a new chat there starts through the relay, never on the server. */
 const liveComputers = new Set<string>();
 export function noteLiveComputers(deviceIds: readonly string[]) {

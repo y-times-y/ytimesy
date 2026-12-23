@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	approvalError,
+	cloudCopyEndsEarlier,
 	MOVE_ASK_NO_REPOSITORY_TEXT,
 	MOVE_ASK_TEXT,
 	MOVE_ASKED_TOAST,
@@ -12,6 +13,7 @@ import {
 	movedToCloudToast,
 	moveToCloudInput,
 	newRepositoryName,
+	projectAfterMove,
 	secretNamesOf,
 	splitSecretNames,
 	userApprovalError,
@@ -331,5 +333,41 @@ describe("which move_to_cloud calls moved the chat", () => {
 				}),
 			),
 		).toBe(false);
+	});
+});
+
+describe("the project of a chat that moved to the cloud", () => {
+	const lists = [
+		{ projectId: "p1", chatIds: ["other"] },
+		{ projectId: "p2", chatIds: ["chat", "x"] },
+	];
+	it("is the one the server lists it under, not the computer's project the page has open", () => {
+		expect(
+			projectAfterMove({ chatId: "chat", openProjectId: "local-1", lists }),
+		).toBe("p2");
+	});
+	it("changes nothing when the open project holds it, or while no list names it yet", () => {
+		expect(
+			projectAfterMove({ chatId: "chat", openProjectId: "p2", lists }),
+		).toBeNull();
+		expect(
+			projectAfterMove({ chatId: "new", openProjectId: "local-1", lists }),
+		).toBeNull();
+	});
+});
+
+describe("a read of the cloud's copy after a move", () => {
+	it("ends earlier while the closing message is only on the page", () => {
+		expect(cloudCopyEndsEarlier(["a", "b", "yes", "done"], ["a", "b"])).toBe(
+			true,
+		);
+		expect(cloudCopyEndsEarlier(["b", "yes", "done"], ["a", "b"])).toBe(true);
+		expect(cloudCopyEndsEarlier(["yes"], [])).toBe(true);
+	});
+
+	it("does not when the cloud holds the end, or anything the page has not seen", () => {
+		expect(cloudCopyEndsEarlier(["a", "b"], ["a", "b"])).toBe(false);
+		expect(cloudCopyEndsEarlier(["a", "b"], ["a", "b", "c"])).toBe(false);
+		expect(cloudCopyEndsEarlier([], [])).toBe(false);
 	});
 });

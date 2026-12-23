@@ -145,6 +145,50 @@ function setup(
 	};
 }
 
+describe("the list after a chat moved to the cloud", () => {
+	const entry = {
+		id: CHAT,
+		title: "t",
+		state: "idle" as const,
+		updatedAt: 1,
+		itemsRev: 4,
+		complete: true,
+	};
+	const before = { available: true as const, chats: [entry] };
+	const after = {
+		available: true as const,
+		chats: [{ ...entry, complete: false, movedToCloud: true as const }],
+	};
+
+	it("is read again at once when told the list changed, not kept for its 3 s", async () => {
+		const { source, bridge } = setup({ list: before });
+		await source.entries();
+		bridge.list.mockResolvedValue(after);
+		expect((await source.entries())[0]?.movedToCloud).toBeUndefined();
+		source.forgetList();
+		expect((await source.entries())[0]?.movedToCloud).toBe(true);
+	});
+
+	it("does not take a read that began before the change for the list after it", async () => {
+		const { source, bridge } = setup({ list: before });
+		let answerOld: (list: typeof before) => void = () => undefined;
+		bridge.list.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					answerOld = resolve;
+				}),
+		);
+		const old = source.entries();
+		source.forgetList();
+		bridge.list.mockResolvedValue(after);
+		const next = source.entries();
+		answerOld(before);
+		await old;
+		expect((await next)[0]?.movedToCloud).toBe(true);
+		expect((await source.entries())[0]?.movedToCloud).toBe(true);
+	});
+});
+
 describe("the page's data source for a chat on this computer", () => {
 	it("opens a complete local chat from the store with the server's read blocked", async () => {
 		const { source, server, bridge } = setup({ serverDown: true });
@@ -938,5 +982,23 @@ describe("isLocalOnly: the same rule as the place toggle (heldRunsHere)", () => 
 				list: entry({ folder: "/code/app", movedToCloud: true }),
 			}).source.isLocalOnly(CHAT),
 		).toBe(false);
+	});
+
+	it("names no project for a chat that moved to the cloud: the server lists it under another", async () => {
+		const entry = {
+			id: CHAT,
+			title: "local title",
+			projectId: "local-1",
+			state: "idle" as const,
+			updatedAt: 1,
+			itemsRev: 4,
+			complete: true,
+		};
+		const here = setup({ list: { available: true, chats: [entry] } });
+		expect(await here.source.projectOf(CHAT)).toBe("local-1");
+		const moved = setup({
+			list: { available: true, chats: [{ ...entry, movedToCloud: true }] },
+		});
+		expect(await moved.source.projectOf(CHAT)).toBeUndefined();
 	});
 });
