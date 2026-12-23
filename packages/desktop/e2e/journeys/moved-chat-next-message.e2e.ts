@@ -82,12 +82,15 @@ for (const [source, label, options] of [
 						SOON_MS,
 					);
 					// The folder is right here, and the app knows it although the server
-					// is told none: the chat can come back.
-					expect(
-						await page<string>(
-							"[...document.querySelectorAll('[data-kind=chat-place] [role=radio]')].find(e => e.textContent.trim() === 'This computer')?.title ?? ''",
-						),
-					).toBe("Move this chat to this computer. A copy stays in the cloud.");
+					// is told none: the chat can come back once the moving turn has ended.
+					await eventually(
+						async () =>
+							(await page<string>(
+								"[...document.querySelectorAll('[data-kind=chat-place] [role=radio]')].find(e => e.textContent.trim() === 'This computer')?.title ?? ''",
+							)) ===
+							"Move this chat to this computer. A copy stays in the cloud.",
+						"the way back on offer",
+					);
 					// The closing message exists only on this computer: it stays on screen
 					// while the person reads it.
 					await eventually(

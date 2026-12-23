@@ -202,11 +202,12 @@ export function ChatPlace({
 	const hereFolders = useQuery({
 		queryKey: ["return-folders"],
 		queryFn: async () => (await localChats()?.returnFolders?.()) ?? null,
-		enabled: localOnly === true && placement.place === "cloud",
+		// Before the move too, so the way back is known when the toggle says Cloud.
+		enabled: localOnly === true,
 		staleTime: 30_000,
 	});
 	const view: ChatPlaceView = chatPlaceToggleView({
-		hereFolders: hereFolders.data ?? undefined,
+		hereFolders: hereFolders.isPending ? null : (hereFolders.data ?? undefined),
 		serverEnabled,
 		place: placement.place,
 		busy,

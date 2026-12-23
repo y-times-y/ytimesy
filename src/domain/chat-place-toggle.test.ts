@@ -163,6 +163,10 @@ describe("chatPlaceToggleView", () => {
 			],
 			hint: "Move this chat to this computer. A copy stays in the cloud.",
 		});
+		// Not read yet: neither "cannot" nor "add the folder" is known to be true.
+		const reading = chatPlaceToggleView({ ...back, hereFolders: null });
+		if (!reading.show) throw new Error("expected shown");
+		expect(reading.device.disabled).toBe("Looking for this project's folder.");
 		const none = chatPlaceToggleView({ ...back, hereFolders: [] });
 		if (!none.show) throw new Error("expected shown");
 		expect(none.device.disabled).toBe(

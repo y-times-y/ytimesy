@@ -180,6 +180,7 @@ const TURN_RUNNING = "A turn is running. Wait for it to finish.";
 /** Said before the move: nothing of the chat is deleted in the cloud (moved-to-computer-sql.ts). */
 const COPY_STAYS =
 	"Move this chat to this computer. A copy stays in the cloud.";
+const LOOKING = "Looking for this project's folder.";
 const NO_WAY_BACK = "This chat cannot move back to a computer yet.";
 const NO_REPOSITORY = "This project has no GitHub repository.";
 const NO_REPOSITORY_HINT =
@@ -205,9 +206,9 @@ export function chatPlaceToggleView(input: {
 	/**
 	 * This computer's folders from the app itself, for a person whose chats stay
 	 * on their computer; absent in a browser and in an app that cannot take a
-	 * chat back. They never go to the server.
+	 * chat back; null while the app is asked. They never go to the server.
 	 */
-	readonly hereFolders?: readonly HereFolder[] | undefined;
+	readonly hereFolders?: readonly HereFolder[] | null | undefined;
 	/** This window's computer; null in a browser. */
 	readonly hereDeviceId: string | null;
 	/** The computer a chat on a computer runs on. */
@@ -284,8 +285,12 @@ export function chatPlaceToggleView(input: {
 			)
 		: [];
 	const noWayBack = input.localOnly && !own && targets.length === 0;
+	const looking =
+		noWayBack && input.hereDeviceId !== null && input.hereFolders === null;
 	const disabled = noWayBack
-		? NO_WAY_BACK
+		? looking
+			? LOOKING
+			: NO_WAY_BACK
 		: input.busy
 			? TURN_RUNNING
 			: !repository
