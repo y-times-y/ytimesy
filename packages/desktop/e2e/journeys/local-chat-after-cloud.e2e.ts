@@ -200,3 +200,44 @@ test("in a browser, a chat on a computer opened after a cloud chat on a ChatGPT 
 			}),
 		{ repos: ["stick-app"] },
 	));
+
+test("the chat shown after the open one is archived is on its own model, not the archived chat's", () =>
+	journey(
+		context,
+		"archived-neighbour-model",
+		(app) =>
+			withChats(app, async (chats) => {
+				await app.openThread(chats.plan);
+				const server = await serverOf(context);
+				try {
+					const button = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chats.plan}"] button[aria-label^="Archive"]')`;
+					expect(
+						await app.c.eval<boolean>(`Boolean(${button})`, false),
+						"its Archive button",
+					).toBe(true);
+					await app.c.eval(`${button}.click()`, false);
+					await expect
+						.poll(() => app.path(), { timeout: 15_000 })
+						.not.toContain(chats.plan);
+					await delay(2500);
+					const shown = (await app.path()).split("/thread/")[1] ?? "";
+					expect(shown, "a neighbour opens").not.toBe("");
+					const after = await app.composerModel();
+					// The same chat as a person opens it from another one on an API key.
+					await app.reload();
+					await app.openThread(shown === chats.key ? chats.here : chats.key);
+					await app.openThread(shown);
+					expect(after, "the neighbour's model").toBe(
+						await app.composerModel(),
+					);
+					expect(after).not.toMatch(/terra/i);
+				} finally {
+					await server.client.query(
+						"update agent_session set archived_at=null where id=$1",
+						[chats.plan],
+					);
+					await server.client.end();
+				}
+			}),
+		{ repos: ["stick-app"] },
+	));
