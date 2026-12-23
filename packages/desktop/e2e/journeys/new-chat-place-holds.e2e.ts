@@ -1,0 +1,141 @@
+import { setTimeout as delay } from "node:timers/promises";
+import { expect, inject, test } from "vitest";
+import { cloudChatsOn, RECORDS } from "../cloud-records";
+import { type Desktop, journey } from "../harness";
+import { holdAnswers } from "../held-answers";
+import { readyToMove, type Server, serverOf } from "../move";
+
+const context = inject("e2e");
+
+// Found 2026-12-23 on the live site: a new chat with "This computer", a folder
+// and a Claude model picked was sent to the cloud on a GPT model, because the
+// server's answers about the account landed after the pick. What the person
+// chose decides where a message goes; a late answer never changes it.
+
+/** What the composer shows: the place and the model. */
+const shown = (app: Desktop) =>
+	app.c.eval<{ place: string; model: string }>(
+		`({
+			place: (document.querySelector('[data-kind=where-it-runs] button')?.textContent || '').trim(),
+			model: (document.querySelector('#session-harness-select')?.textContent || '').trim(),
+		})`,
+		false,
+	);
+
+/** Every place on the server a message's words could be. */
+async function onTheServer(server: Server, text: string) {
+	const { rows } = await server.client.query<{ n: string }>(
+		`select ((select count(*) from agent_session where items::text like $1 or title like $1)
+		 + (select count(*) from agent_session_item where item::text like $1))::text n`,
+		[`%${text}%`],
+	);
+	return Number(rows[0]?.n);
+}
+
+type Held = Awaited<ReturnType<typeof holdAnswers>>;
+
+/** The held answers land one after the other; what each one changed in the composer. */
+async function landOneByOne(app: Desktop, held: Held) {
+	const changes: string[] = [];
+	let before = await shown(app);
+	// An answer that lands can make the page ask again: until none is left.
+	for (let quiet = 0; quiet < 4; ) {
+		const answer = await held.landNext();
+		await delay(500);
+		if (!answer) {
+			quiet++;
+			continue;
+		}
+		quiet = 0;
+		const now = await shown(app);
+		if (now.place !== before.place || now.model !== before.model)
+			changes.push(
+				`${before.place} / ${before.model} -> ${now.place} / ${now.model} after ${answer}`,
+			);
+		before = now;
+	}
+	return changes;
+}
+
+/** The new chat's own id, as the server answers "New chat". */
+const NEW_CHAT = /^(?!.*connection).*listedModelId/s;
+
+for (const [when, steps] of Object.entries({
+	"before the chat has its id": {},
+	"after the chat got its id": { idFirst: true },
+	"between Enter and the send": { afterEnter: true },
+}) as [string, { idFirst?: true; afterEnter?: true }][])
+	test(`a new chat picked for this computer stays there when the server's answers land late: ${when}`, () =>
+		journey(
+			context,
+			`new-chat-place-holds-${when.replaceAll(" ", "-").toLowerCase()}`,
+			async (app) => {
+				const server = await serverOf(context);
+				let undo: (() => Promise<void>) | undefined;
+				let held: Held | undefined;
+				try {
+					const cloud = await cloudChatsOn(
+						server,
+						RECORDS["a ChatGPT plan"],
+						context,
+					);
+					undo = cloud.undo;
+					await readyToMove(app, server, "osprey-app");
+					await app.reload();
+					await app.openThread(cloud.cloudChat);
+					await delay(2000);
+					const first = `Remember OSPREY ${when}`;
+					held = await holdAnswers(app);
+					let changes: string[] = [];
+					const started = app.startChatInAddedFolder(first, {
+						source: "claude-code",
+						noWait: true,
+						opened: async () => {
+							if (!steps.idFirst) return;
+							const end = Date.now() + 15_000;
+							while (!(await held?.landNext(NEW_CHAT))) {
+								if (Date.now() > end)
+									throw new Error("The new chat's id never came");
+								await delay(100);
+							}
+							await delay(800);
+						},
+						picked: async () => {
+							console.log(
+								`[e2e] ${when}: picked ${JSON.stringify(await shown(app))}, ${held?.count()} answers held`,
+							);
+							if (!steps.afterEnter && held)
+								changes = await landOneByOne(app, held);
+						},
+					});
+					const { model } = await started;
+					await held.landAll();
+					const outcome = async () => ({
+						here: app.model.requestsFor(first).map((r) => r.model),
+						server: await onTheServer(server, first),
+						box: await app.composerText(),
+					});
+					const end = Date.now() + 30_000;
+					let last = await outcome();
+					while (!last.here.length && !last.server && Date.now() < end) {
+						await delay(500);
+						last = await outcome();
+					}
+					await delay(3000);
+					last = await outcome();
+					console.log(
+						`[e2e] ${when}: ${JSON.stringify({ model, changes, last, shown: await shown(app) })}`,
+					);
+					expect(last.server, "the message on the server").toBe(0);
+					expect(changes, "what late answers changed").toEqual([]);
+					expect(last.here, "it ran once, on this computer").toHaveLength(1);
+					expect(last.here[0]).toMatch(/claude/);
+					expect(await app.composerModel(), "the picked model").toBe(model);
+				} finally {
+					await held?.stop();
+					await undo?.();
+					await server.close();
+				}
+			},
+			{ repos: ["osprey-app"], claudeCode: true, codexCli: true },
+		));

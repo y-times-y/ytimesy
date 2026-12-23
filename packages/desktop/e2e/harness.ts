@@ -1674,6 +1674,10 @@ export class Desktop {
 			raw?: boolean;
 			/** Presses Enter another way (answerOnEnter). */
 			enter?: () => Promise<void>;
+			/** Called once the new chat's composer is there, before anything is chosen in it. */
+			opened?: () => Promise<void>;
+			/** Called once the place, the folder and the model are chosen, before anything is typed. */
+			picked?: () => Promise<void>;
 		} = {},
 	) {
 		const name = this.options.repos?.[0];
@@ -1686,6 +1690,7 @@ export class Desktop {
 		);
 		await must(this.c, COMPOSER, "the new chat's composer", 20_000);
 		await delay(600);
+		await options.opened?.();
 		await this.onThisComputer();
 		const chip = `document.querySelector('[data-kind=local-folder] [aria-label="Project folder"]')`;
 		await must(this.c, chip, "the composer's folder picker", 15_000);
@@ -1705,6 +1710,7 @@ export class Desktop {
 			options.modelNamed ?? options.model ?? 0,
 			options.source,
 		);
+		await options.picked?.();
 		if (options.raw) {
 			// The first Enter, and on at once: nothing waits for the message to show.
 			this.model.sent.add(text);
