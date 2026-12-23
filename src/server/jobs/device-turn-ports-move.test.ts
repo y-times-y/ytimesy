@@ -1,12 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
-import { localRevision } from "#/domain/local-route";
+import { type LocalProvider, localRevision } from "#/domain/local-route";
+import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { deviceTurnPorts } from "./device-turn-ports";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 
 const LINE =
 	"Move to cloud is not available for chats that stay on this computer yet.";
 
-const build = (standalone: boolean, canMoveToCloud = false) => {
+const build = (
+	standalone: boolean,
+	canMoveToCloud = false,
+	provider: LocalProvider = "openai",
+) => {
 	const port = vi.fn(async () => {
 		throw new Error("asked the server");
 	});
@@ -15,7 +20,7 @@ const build = (standalone: boolean, canMoveToCloud = false) => {
 		turn: {
 			user_id: "u1",
 			session_id: "abcdef12-0000-4000-8000-0000000000cc",
-			connection_revision: localRevision("openai"),
+			connection_revision: localRevision(provider),
 		},
 		isStandalone: standalone,
 		canMoveToCloud: standalone && canMoveToCloud,
@@ -66,4 +71,17 @@ describe("move_to_cloud on a turn that runs on this computer alone", () => {
 		const moveToCloud = (await ports).moveToCloud;
 		await expect(moveToCloud?.plan("t1")).rejects.not.toThrow(LINE);
 	});
+
+	it.each(["xai", "anthropic", "openai"] as const)(
+		"is offered to a chat on %s",
+		async (provider) => {
+			const { moveToCloud } = await build(true, true, provider).ports;
+			expect(
+				Object.keys(
+					chatMoveTools({ rootChat: true, turnId: "t1", ports: moveToCloud }),
+				),
+			).toEqual(["move_to_cloud"]);
+			await expect(moveToCloud?.plan("t1")).rejects.not.toThrow(LINE);
+		},
+	);
 });

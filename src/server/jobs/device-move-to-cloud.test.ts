@@ -69,13 +69,18 @@ async function computer(options: { remote: boolean } = { remote: true }) {
 }
 
 const item = (kind: string, id: string, text: string) => ({ kind, id, text });
+/** A message the person sent from the composer: only such a one approves. */
+const said = (id: string, text: string) => ({
+	...item("userMessage", id, text),
+	sentBy: "person" as const,
+});
 /** u1 is the turn that plans; u2 is the user's answer, the turn that moves. */
 const LOCAL_ITEMS = [
-	item("userMessage", "u0", "hello"),
+	said("u0", "hello"),
 	item("agentMessage", "a0", "hi"),
-	item("userMessage", "u1", "move this chat to the cloud"),
+	said("u1", "move this chat to the cloud"),
 	item("agentMessage", "a1", "Here is the plan. Go ahead?"),
-	item("userMessage", "u2", "yes, go ahead"),
+	said("u2", "yes, go ahead"),
 	item(
 		"userMessage",
 		"w1",
@@ -195,7 +200,7 @@ it("says in the plan and in the dialog when the chat's messages contain what loo
 		items: () =>
 			[
 				...LOCAL_ITEMS.slice(0, 1),
-				item("userMessage", "k0", "use OPENAI_API_KEY=abcdefgh12345678"),
+				said("k0", "use OPENAI_API_KEY=abcdefgh12345678"),
 				...LOCAL_ITEMS.slice(1),
 			].map((value, position) => ({ position, item: value })),
 		markMoved: marked,

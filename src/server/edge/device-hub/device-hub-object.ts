@@ -97,6 +97,14 @@ type Written = {
 	name: string;
 };
 
+type Offering = Parameters<DeviceHubOps["present"]>[2];
+/** Whether the database would hold the same logins and key after either (a report without them changes neither). */
+const sameOffer = (latest: Offering, wrote: Offering) =>
+	(!latest.capabilities ||
+		JSON.stringify(latest.capabilities) ===
+			JSON.stringify(wrote.capabilities)) &&
+	(!latest.publicKey || latest.publicKey === wrote.publicKey);
+
 export abstract class DeviceHubObject<
 	Env = unknown,
 > extends DurableObject<Env> {
@@ -299,7 +307,7 @@ export abstract class DeviceHubObject<
 			(caps !== "" && caps !== written?.caps) ||
 			(key !== "" && key !== written?.key);
 		const due = !written || now - written.at >= this.timing.presenceWriteMs;
-		const offering = {
+		let offering: Offering = {
 			running: frame.running,
 			...(frame.t === "hello" && frame.name ? { name: frame.name } : {}),
 			...(frame.t === "hello" && frame.platform
@@ -314,14 +322,23 @@ export abstract class DeviceHubObject<
 		// Kept so a late "offline" write that lost a race with a newer connection can be repaired.
 		this.ctx.storage.kv.put("offering", offering);
 		if (!changed && !due) return;
-		this.stats.dbPresent++;
 		let active = false;
 		try {
-			active = await this.ops().present(
-				attached.userId,
-				attached.deviceId,
-				offering,
-			);
+			// Reports are written side by side, so an older one can land last (the
+			// hello, before the computer found its Claude Code sign-in). Whoever
+			// lands and finds a newer report writes that one again.
+			for (;;) {
+				this.stats.dbPresent++;
+				active = await this.ops().present(
+					attached.userId,
+					attached.deviceId,
+					offering,
+				);
+				const latest =
+					this.ctx.storage.kv.get<typeof offering>("offering") ?? offering;
+				if (!active || sameOffer(latest, offering)) break;
+				offering = latest;
+			}
 		} catch {
 			// The database is unreachable: keep the socket (pushes still work) and
 			// try the write again at the next presence.
@@ -335,8 +352,10 @@ export abstract class DeviceHubObject<
 		this.ctx.storage.kv.put("dbOnline", true);
 		this.ctx.storage.kv.put("written", {
 			at: now,
-			caps: caps || (written?.caps ?? ""),
-			key: key || (written?.key ?? ""),
+			caps: offering.capabilities
+				? JSON.stringify(offering.capabilities)
+				: (written?.caps ?? ""),
+			key: offering.publicKey ?? written?.key ?? "",
 			name,
 		} satisfies Written);
 	}

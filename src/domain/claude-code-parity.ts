@@ -82,14 +82,21 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
 	request_project_secret: '"request_project_secret" asks the user for a secret',
 	ask_user: '"ask_user" asks the user a question (end your turn after asking)',
+	move_to_cloud:
+		'"move_to_cloud" moves this chat to ytimesy\'s cloud when the user asks: call it with action "plan" at once and show what it returns, never a plan of your own, then move after their yes',
 };
 
-/** The tools of these three that are offered, in the order the cloud has always named them. */
-const NAMED_ORDER = ["agent", "request_project_secret", "ask_user"] as const;
+/** The tools of these that are offered, in the order the cloud has always named them (the last one only a computer has). */
+const NAMED_ORDER = [
+	"agent",
+	"request_project_secret",
+	"ask_user",
+	"move_to_cloud",
+] as const;
 
 /**
  * The system prompt line that names ytimesy's own MCP tools, naming only the
- * ones really offered to this run. All three: exactly the cloud's line.
+ * ones really offered to this run. The first three: exactly the cloud's line.
  */
 export function ytimesyToolsPrompt(
 	server: string,

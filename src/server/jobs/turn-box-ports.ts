@@ -311,7 +311,12 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			// An empty inbox is asked again no sooner than INBOX_RECHECK_MS: the Durable
 			// Object reads it every step, which here is a Worker request each; a
 			// message sent meanwhile reaches the turn that much later.
-			if (Date.now() - inboxEmptyAt < INBOX_RECHECK_MS) return history;
+			// (A message sent now on this computer costs nothing to look for.)
+			if (
+				Date.now() - inboxEmptyAt < INBOX_RECHECK_MS &&
+				!session.queuedSends?.released().length
+			)
+				return history;
 			const rows = await call<PeerInboxRow[]>("peerInboxRead", {});
 			if (!rows.length) {
 				inboxEmptyAt = Date.now();

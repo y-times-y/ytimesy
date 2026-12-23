@@ -46,7 +46,8 @@ export const computerDefaults: ComputerDeps = {
 const ALLOWED_ARGS: Record<string, readonly string[]> = {
 	list: ["cursor", "limit", "query"],
 	send: ["newChat"],
-	stop: [],
+	stop: ["itemId"],
+	queued: ["act"],
 	place: ["newChat"],
 };
 
@@ -108,23 +109,32 @@ export async function computerOp(
 	if (input.op === "place" && !args.newChat) return json("bad-request", 400);
 	if (input.op === "list" && (input.chatId || args.newChat))
 		return json("bad-request", 400);
-	if (isWriteOp(input.op) && input.op !== "stop")
+	const queued = input.op === "queued";
+	if (queued && !args.act) return json("bad-request", 400);
+	if (isWriteOp(input.op) && input.op !== "stop" && !queued)
 		args.starts =
 			(await timedLookup(input.timing, () =>
 				deps.remoteStarts(input.userId, input.deviceId),
 			)) === true;
 	let chatId = input.chatId ?? COMPUTER_LIST_CHAT;
-	if (input.op === "send") {
+	if (input.op === "send" || queued) {
 		if (!input.chatId) return json("bad-request", 400);
 		if (!input.messageId || !MESSAGE_ID.test(input.messageId))
 			return json("bad-request", 400);
+		args.messageId = input.messageId;
+	}
+	// A send's message, or a waiting one's new text: sealed to the computer.
+	if (
+		input.chatId &&
+		input.messageId &&
+		(input.op === "send" || (queued && input.payload !== undefined))
+	) {
 		if (!device.publicKey) return json("no-key", 409);
 		const message = sealedMessage.safeParse(input.payload);
 		if (!message.success) return json("bad-request", 400);
 		const plaintext = new TextEncoder().encode(JSON.stringify(message.data));
 		if (plaintext.length > SEND_MAX_PLAINTEXT_BYTES)
 			return json("too-large", 413);
-		args.messageId = input.messageId;
 		args.sealed = toBase64Url(
 			await sealToPublicKey(
 				device.publicKey,

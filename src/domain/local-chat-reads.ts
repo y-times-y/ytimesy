@@ -131,6 +131,8 @@ export type LocalProjectEntry = {
 	readonly y2ChatId: string;
 	/** Its Super agents, the primary first (absent from an older app: the one primary). */
 	readonly superAgents?: readonly SuperAgent[];
+	/** The archived ones, restorable (absent from an app that cannot archive a project's first one). */
+	readonly archivedSuperAgents?: readonly SuperAgent[];
 };
 
 export type LocalProjectList = {

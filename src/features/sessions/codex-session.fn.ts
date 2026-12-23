@@ -816,7 +816,12 @@ export const sendCodexSessionTask = createServerFn({ method: "POST" })
 							})
 						: data.text;
 				const sent = await runWithMachines((machines) =>
-					sendComposerMessage(machines, scope, { ...data, text }),
+					sendComposerMessage(machines, scope, {
+						...data,
+						text,
+						// The person's own composer.
+						sentBy: "person",
+					}),
 				);
 				return timed("send:queued", () => withQueuedMessages(sent));
 			}).catch(async (cause: unknown) => {

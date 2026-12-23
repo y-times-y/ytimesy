@@ -17,7 +17,7 @@ import {
 import type { LocalSendRequest } from "../../../../../src/server/jobs/local-send.ts";
 import { createLocalY2Wakes } from "../../../../../src/server/jobs/local-y2-wakes.ts";
 import { listChats } from "./chat-reads.ts";
-import type { ChatStore } from "./store.ts";
+import type { ChatStore, LocalProject } from "./store.ts";
 
 /** The last turn's items are enough for its note: the store's tail, never the whole chat. */
 const NOTE_ITEMS = 400;
@@ -45,6 +45,13 @@ export function storeY2Wakes(input: {
 			.itemsRange(chatId, Math.max(0, info.itemCount - count), info.itemCount)
 			.map((row) => row.item as SessionItem);
 	};
+	/** The project's first live Super agent (wakeRouteFor's rule): an archived one is woken by nothing. */
+	const targetIn = (project: LocalProject) => {
+		const agent = project.superAgents[0];
+		return agent
+			? { projectId: project.id, y2ChatId: agent.id, folder: project.folder }
+			: null;
+	};
 	return createLocalY2Wakes({
 		titleOf: (chatId) => crewTitle(store.chatInfo(chatId)?.title) || null,
 		requestOf: (chatId) => {
@@ -69,13 +76,13 @@ export function storeY2Wakes(input: {
 			const project = store
 				.localProjects()
 				.find((candidate) => candidate.id === entry.projectId);
-			return project?.y2
-				? {
-						projectId: project.id,
-						y2ChatId: project.y2ChatId,
-						folder: project.folder,
-					}
-				: null;
+			return project ? targetIn(project) : null;
+		},
+		liveTarget: (projectId) => {
+			const project = store
+				.localProjects()
+				.find((candidate) => candidate.id === projectId);
+			return project ? targetIn(project) : null;
 		},
 		noteOf: (chatId, settled) => {
 			const info = store.chatInfo(chatId);

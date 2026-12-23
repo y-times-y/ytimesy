@@ -60,6 +60,8 @@ export interface Project {
 	 * and none is on its way (restoring it, or turning Y off and on, brings it back).
 	 */
 	readonly ySquaredArchived?: boolean | null;
+	/** A computer's project: the app on it can archive the first Super agent too (an older one refuses). */
+	readonly archivesFirstSuperAgent?: boolean;
 	/**
 	 * The project's cloud Super agents (src/domain/super-agents.ts): the
 	 * primary first, then the ones the person added. Absent (older servers,

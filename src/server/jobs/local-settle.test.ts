@@ -287,6 +287,7 @@ describe("continuing a chat whose last turn was interrupted or stopped", () => {
 			refused: () => undefined,
 		} satisfies LocalSendDeps;
 		const result = await startLocalSend(deps, {
+			sentBy: "person",
 			chatId: CHAT,
 			text: "carry on",
 			modelId: ROUTE,

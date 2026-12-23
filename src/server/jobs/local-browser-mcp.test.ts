@@ -246,6 +246,41 @@ describe("the built-in browser as MCP tools for Claude Code", () => {
 		if (second) expect(second.result.isError).toBe(true);
 	});
 
+	it("never gives up on a call that waits for the person", async () => {
+		let answer: (value: unknown) => void = () => undefined;
+		running = await startLocalBrowserMcp({
+			callTimeoutMs: 30,
+			untimed: ["ask_the_person"],
+			extraTools: {
+				ask_the_person: tool({
+					inputSchema: jsonSchema({ type: "object", properties: {} }),
+					execute: () =>
+						new Promise((resolve) => {
+							answer = resolve;
+						}),
+				}),
+			},
+		});
+		const { url, headers } = JSON.parse(
+			fs.readFileSync(running.configFile, "utf8"),
+		).mcpServers.ytimesy;
+		const call = fetch(url, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				id: 40,
+				method: "tools/call",
+				params: { name: "ask_the_person", arguments: {} },
+			}),
+		}).then((response) => response.json());
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		answer({ moved: true });
+		const { result } = await call;
+		expect(result.isError).toBeUndefined();
+		expect(result.content[0].text).toContain("moved");
+	});
+
 	it("keeps serving after a call timed out", async () => {
 		let first = true;
 		const { rpc } = await start([], {

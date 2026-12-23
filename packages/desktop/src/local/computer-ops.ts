@@ -1,4 +1,5 @@
 import type { ComputerAnswer } from "../../../../src/server/jobs/device-live-reads.ts";
+import type { QueuedChange } from "../../../../src/server/jobs/device-runner.ts";
 import type { LocalQueueOutcome } from "../../../../src/server/jobs/local-queue.ts";
 import type { LocalSendRequest } from "../../../../src/server/jobs/local-send.ts";
 import type { ComputerOptions } from "./store-chats/live-reads.ts";
@@ -27,6 +28,8 @@ export function computerOptions(input: {
 		request: LocalSendRequest,
 	) => Promise<LocalQueueOutcome>;
 	readonly stopLocal: (chatId: string) => boolean;
+	/** Send now, Edit and Remove on a message waiting here; false when it no longer waits. */
+	readonly changeQueued?: (change: QueuedChange) => boolean;
 	readonly newId?: () => string;
 	/** The project a chat is the Super agent of, with its folder (null for any other chat). */
 	readonly y2Project?: (
@@ -66,6 +69,8 @@ export function computerOptions(input: {
 				outcome = await input.startLocal({
 					chatId,
 					text: request.message.text,
+					// The person's own composer in a browser.
+					sentBy: "person",
 					modelId: request.message.modelId,
 					...(request.message.variant
 						? { variant: request.message.variant }
@@ -100,6 +105,7 @@ export function computerOptions(input: {
 			return { ok: true, data: { chatId: newId() } };
 		},
 		stop: (chatId) => input.stopLocal(chatId),
+		...(input.changeQueued ? { changeQueued: input.changeQueued } : {}),
 	};
 }
 

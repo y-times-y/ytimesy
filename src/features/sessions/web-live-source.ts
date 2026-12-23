@@ -134,7 +134,7 @@ async function computerCall(
 	fetcher: typeof fetch,
 	input: {
 		deviceId: string;
-		op: "list" | "send" | "stop" | "place";
+		op: "list" | "send" | "stop" | "place" | "queued";
 		chatId?: string;
 		args?: object;
 		messageId?: string;
@@ -230,6 +230,7 @@ type SinceData = {
 	more?: boolean;
 	itemsRev?: number;
 	state?: string;
+	queued?: readonly UserMessageItem[];
 };
 
 type PageData = {
@@ -238,6 +239,8 @@ type PageData = {
 	itemsRev?: number;
 	state?: string;
 	restart?: boolean;
+	/** What waits in the computer's own queue (an app whose queue takes Send now, Edit and Remove from here). */
+	queued?: readonly UserMessageItem[];
 	/** The chat's own model on the computer (an app that names it), and when it was set there. */
 	model?: string;
 	modelAt?: number;
@@ -273,6 +276,16 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 	>();
 	/** Messages sent and not yet in the computer's copy of the chat, oldest first. */
 	const pending = new Map<string, Pending[]>();
+	/** What the computer said waits in its queue, by chat (absent: an app that does not say). */
+	const waitingThere = new Map<string, readonly UserMessageItem[]>();
+	const noteWaiting = (
+		chatId: string,
+		queued: readonly UserMessageItem[] | undefined,
+	) => {
+		if (!queued) return;
+		waitingThere.set(chatId, queued);
+		settle(chatId, new Set(queued.map((item) => String(item.id))));
+	};
 	/** The last page read of each chat (this page's memory only), shown while a sent message waits for an off computer. */
 	const lastPage = new Map<string, Extract<LocalChatPage, { local: true }>>();
 	/** Chats whose last successful read said a turn runs (a failed read forgets it: no polling an unreachable computer). */
@@ -365,6 +378,7 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 				throw error;
 			}
 			const rows = data?.items ?? [];
+			noteWaiting(input.chatId, data?.queued);
 			// The computer names the chat's own model: the server has no record of a
 			// computer's chat, so the composer showed the last model picked anywhere.
 			const held = known.get(input.chatId);
@@ -433,6 +447,7 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 				running.delete(input.chatId);
 				throw error;
 			}
+			noteWaiting(input.chatId, data?.queued);
 			if (!data || data.more) return unknown;
 			const rows = [...(data.items ?? [])].sort(
 				(a, b) => a.position - b.position,
@@ -497,24 +512,60 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			if (held && note.fields) held.fields = { ...held.fields, ...note.fields };
 		},
 		async queued(input) {
-			const waiting = pending.get(input.chatId) ?? [];
-			return waiting.map(
-				(entry) =>
-					({
-						kind: "userMessage",
-						id: entry.id,
-						text: entry.text.trim(),
-					}) as UserMessageItem,
-			);
+			const deviceId = known.get(input.chatId)?.deviceId;
+			const change =
+				input.change ??
+				(input.remove
+					? { act: "remove" as const, messageId: input.remove }
+					: null);
+			// Only what the computer has can be changed there: what it lists, or
+			// what it just took from this page.
+			if (
+				change &&
+				deviceId &&
+				[
+					...(waitingThere.get(input.chatId) ?? []),
+					...(pending.get(input.chatId) ?? []),
+				].some((item) => item.id === change.messageId)
+			) {
+				const text = "text" in change ? change.text : undefined;
+				const answer = (await computerCall(fetcher, {
+					deviceId,
+					op: "queued",
+					chatId: input.chatId,
+					messageId: change.messageId,
+					args: { act: change.act },
+					...(text ? { payload: { v: 1, text, modelId: "queued" } } : {}),
+				})) as { queued?: readonly UserMessageItem[] } | undefined;
+				noteWaiting(input.chatId, answer?.queued);
+			}
+			const there = waitingThere.get(input.chatId) ?? [];
+			return [
+				...there,
+				...(pending.get(input.chatId) ?? [])
+					.filter((entry) => !there.some((item) => item.id === entry.id))
+					.map(
+						(entry) =>
+							({
+								kind: "userMessage",
+								id: entry.id,
+								text: entry.text.trim(),
+								// On its way: nothing holds it yet that could change it.
+								changeable: false,
+							}) as UserMessageItem,
+					),
+			];
 		},
 		async stop(input) {
-			const deviceId = known.get(input.chatId)?.deviceId;
+			const chatId = input.inChat ?? input.chatId;
+			const deviceId = known.get(chatId)?.deviceId;
 			// Only a chat held by a computer the page named: the server holds no turn of it.
 			if (!deviceId) return false;
 			const answer = (await computerCall(fetcher, {
 				deviceId,
 				op: "stop",
-				chatId: input.chatId,
+				chatId,
+				...(input.inChat ? { args: { itemId: input.chatId } } : {}),
 			})) as { stopped?: boolean } | undefined;
 			return answer?.stopped === true;
 		},

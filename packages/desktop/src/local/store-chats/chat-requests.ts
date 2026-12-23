@@ -141,6 +141,12 @@ export type ChatsRequest =
 			 * (the person's Remove): it never starts.
 			 */
 			readonly op: "queued";
+			/** Handled by the runner, which holds the running turn (runner-worker.ts). */
+			readonly change?: {
+				readonly act: "send" | "edit";
+				readonly messageId: string;
+				readonly text?: string;
+			};
 			readonly chatId: string;
 			readonly remove?: string;
 	  }
@@ -394,8 +400,25 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 		case "queued": {
 			const chatId = id(raw.chatId);
 			const remove = id(raw.remove);
+			const given = raw.change as Record<string, unknown> | undefined;
+			const messageId = id(given?.messageId);
+			const text = id(given?.text, 200_000);
+			const change =
+				messageId &&
+				(given?.act === "send" || (given?.act === "edit" && text?.trim()))
+					? {
+							act: given.act as "send" | "edit",
+							messageId,
+							...(text ? { text } : {}),
+						}
+					: null;
 			return chatId
-				? { op: "queued", chatId, ...(remove ? { remove } : {}) }
+				? {
+						op: "queued",
+						chatId,
+						...(remove ? { remove } : {}),
+						...(change ? { change } : {}),
+					}
 				: null;
 		}
 		case "stop": {
@@ -614,7 +637,10 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 }
 
 /** The chat's waiting messages as the page shows them: user messages marked queued, oldest first (what the server's queue read returns). */
-function queuedItems(store: ChatStore, chatId: string): UserMessageItem[] {
+export function queuedItems(
+	store: ChatStore,
+	chatId: string,
+): UserMessageItem[] {
 	return store.queueList(chatId).map(
 		(entry) =>
 			({
@@ -622,6 +648,9 @@ function queuedItems(store: ChatStore, chatId: string): UserMessageItem[] {
 				id: entry.messageId,
 				text: entry.text,
 				queued: true,
+				// This app takes Send now and Edit on it (an older one says nothing).
+				changeable: true,
+				...(entry.released ? { released: true } : {}),
 				...(entry.attachments?.length
 					? {
 							attachments: entry.attachments.map((file) => ({
@@ -724,6 +753,7 @@ export function answerChatsRequest(
 						y2: project.y2,
 						y2ChatId: project.y2ChatId,
 						superAgents: project.superAgents,
+						archivedSuperAgents: project.archivedSuperAgents,
 					})),
 				};
 			case "add-project": {
@@ -737,6 +767,8 @@ export function answerChatsRequest(
 					folder: project.folder,
 					y2: project.y2,
 					y2ChatId: project.y2ChatId,
+					superAgents: project.superAgents,
+					archivedSuperAgents: project.archivedSuperAgents,
 				};
 			}
 			case "remove-project":

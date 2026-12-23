@@ -120,6 +120,129 @@ const start = (
 	return runner;
 };
 
+describe("a renewed identity", () => {
+	it("is taken in place: the next connection and the next call present it, and the runner stays", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const connected: string[] = [];
+		const called: string[] = [];
+		const sockets: FakeSocket[] = [];
+		const runner = startDeviceRunner({
+			edgeUrl: EDGE,
+			identity: edge.deviceIdentity,
+			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			allowed: () => false,
+			fetch: (url, init) => {
+				called.push(new Headers(init?.headers).get("authorization") ?? "");
+				return edge.fetchEdge(url, init);
+			},
+			now: () => edge.state.now,
+			pollMs: 600_000,
+			hub: {
+				socket: async (_url, identity) => {
+					connected.push(identity);
+					const socket = new FakeSocket();
+					sockets.push(socket);
+					return socket;
+				},
+				backoff: { minMs: 20, maxMs: 100 },
+				pingMs: 60_000,
+				livenessMs: 120_000,
+			},
+		});
+		stops.push(() => runner.stop());
+		expect(await until(() => runner.hubConnected())).toBe(true);
+		expect(connected).toEqual([edge.deviceIdentity]);
+
+		runner.renewIdentity("ytdi1.renewed.sig");
+		await runner.moveStep({} as never).catch(() => undefined);
+		expect(called.at(-1)).toBe("Bearer ytdi1.renewed.sig");
+		sockets[0]?.drop();
+		expect(await until(() => connected.length > 1)).toBe(true);
+		expect(connected[1]).toBe("ytdi1.renewed.sig");
+	});
+});
+
+describe("what the computer offers", () => {
+	// The hub skips a write that equals its last one (of an earlier launch), so
+	// the HTTP heartbeat's older list must never be the last word.
+	const offering = async (hold: boolean, hubDown = false) => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub({ refuse: hubDown });
+		const heard: string[] = [];
+		let release = () => {};
+		const held = hold
+			? new Promise<void>((resolve) => {
+					release = resolve;
+				})
+			: Promise.resolve();
+		let providers = ["anthropic"];
+		let asked = 0;
+		const runner = startDeviceRunner({
+			edgeUrl: EDGE,
+			identity: edge.deviceIdentity,
+			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			allowed: () => false,
+			capabilities: () => ({ providers }) as never,
+			fetch: async (url, init) => {
+				if (String(url).includes("register")) {
+					asked++;
+					if (asked === 1) await held;
+					heard.push(
+						JSON.parse(String(init?.body)).capabilities.providers.join(),
+					);
+				}
+				return edge.fetchEdge(url, init);
+			},
+			now: () => edge.state.now,
+			pollMs: 600_000,
+			hub: { socket: hub.factory, pingMs: 60_000, livenessMs: 120_000 },
+		});
+		stops.push(() => runner.stop());
+		if (!hubDown) expect(await until(() => runner.hubConnected())).toBe(true);
+		if (hold) expect(await until(() => asked === 1)).toBe(true);
+		return {
+			heard,
+			release,
+			change: () => {
+				providers = ["anthropic", "claude-code"];
+				runner.refresh();
+			},
+			runner,
+		};
+	};
+
+	it("is reported again over HTTP when it changed after the first heartbeat, also with the connection up", async () => {
+		const { heard, change, runner } = await offering(false);
+		expect(await until(() => heard.length === 1)).toBe(true);
+		await new Promise((r) => setTimeout(r, 50));
+		change();
+		expect(await until(() => heard.length === 2)).toBe(true);
+		expect(heard).toEqual(["anthropic", "anthropic,claude-code"]);
+		runner.refresh();
+		await new Promise((r) => setTimeout(r, 100));
+		expect(heard).toHaveLength(2);
+	});
+
+	for (const hubDown of [false, true])
+		it(`is reported again after a slow first heartbeat it changed under, never beside it (connection ${hubDown ? "down" : "up"})`, async () => {
+			const { heard, change, release } = await offering(true, hubDown);
+			change();
+			await new Promise((r) => setTimeout(r, 100));
+			release();
+			expect(await until(() => heard.length === 2)).toBe(true);
+			await new Promise((r) => setTimeout(r, 100));
+			expect(heard).toEqual(["anthropic", "anthropic,claude-code"]);
+		});
+
+	it("is not reported by a runner replaced at once: its older list could land after the next runner's", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const runner = start(edge, null);
+		await runner.stop();
+		await new Promise((r) => setTimeout(r, 600));
+		expect(edge.calls).not.toContain("device-register");
+	});
+});
+
 describe("the push over the standing connection", () => {
 	it("says hello with what the computer offers, and a wake makes it claim at once (the poll is ten minutes away)", async () => {
 		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
@@ -179,6 +302,8 @@ describe("the push over the standing connection", () => {
 		await until(() => runner.hubConnected());
 		const registers = () =>
 			edge.calls.filter((c) => c === "device-register").length;
+		// The first one goes a moment after the start, whatever the socket does.
+		expect(await until(() => registers() === 1)).toBe(true);
 		const atStart = registers();
 		await new Promise((r) => setTimeout(r, 300));
 		expect(registers()).toBe(atStart);

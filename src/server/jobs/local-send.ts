@@ -24,7 +24,11 @@ import {
 	providerNeutralHistory,
 	UNANSWERED_TOOL_CALL,
 } from "../../domain/runtime-handoff";
-import { queuedUserItem, type SessionItem } from "../../domain/session-item";
+import {
+	type MessageSender,
+	queuedUserItem,
+	type SessionItem,
+} from "../../domain/session-item";
 import type {
 	DeviceStartRefusal,
 	TurnBoxTurnIdentity,
@@ -77,8 +81,6 @@ export type LocalSendDeclined =
 	| "incomplete-copy"
 	| "turn-running"
 	| "route-changed"
-	/** A message waiting behind a turn the person then stopped: it does not start on its own. */
-	| "stopped"
 	/** Attached files over the limits the server also holds. */
 	| "attachments-invalid"
 	/** The files could not be written on this computer. */
@@ -87,6 +89,8 @@ export type LocalSendDeclined =
 export type LocalSendRequest = {
 	readonly chatId: string;
 	readonly text: string;
+	/** Who wrote it: every road names itself (undefined: queued before messages were marked). */
+	readonly sentBy: MessageSender | undefined;
 	/** The local route id (`local:<provider>:<model>`). */
 	readonly modelId: string;
 	readonly variant?: string;
@@ -197,15 +201,13 @@ export type LocalSendDeps = {
 	readonly attachmentDirectory?: string;
 	/**
 	 * The started turn has ended (its run settled): the queue starts the chat's
-	 * next message, unless the turn was stopped (then the waiting ones are dropped).
+	 * next message, also after a Stop.
 	 */
 	readonly ended?: (
 		chatId: string,
 		turnId: string,
 		outcome?: {
 			readonly stopped: boolean;
-			/** When the stop was learned (ms), so a message sent after it is not dropped. */
-			readonly stoppedAt?: number | null;
 		},
 	) => void;
 	/** The registration's longest wait between two tries (default 10 s). */
@@ -504,13 +506,13 @@ function identityFor(
 }
 
 /** The files of a send, written on this computer; the message's own record of them (no bytes). */
-function materializeAttachments(
-	files: readonly IncomingAttachment[],
-	directory: string,
-	randomId: () => string,
+export function materializeAttachments(
+	files: readonly (IncomingAttachment & { readonly id?: string })[],
+	directory: string = AGENT_ATTACHMENT_DIRECTORY,
+	randomId: () => string = randomUUID,
 ): MessageAttachment[] {
 	return files.map((file) => {
-		const id = randomId();
+		const id = file.id ?? randomId();
 		const name = safeAttachmentName(file.name);
 		const bytes = Buffer.from(file.base64, "base64");
 		const folder = path.join(directory, id);
@@ -550,7 +552,13 @@ export async function startLocalSend(
 			return { started: false, reason: "attachments-unwritable" };
 		}
 	}
-	const item = queuedUserItem(request.text, messageId, undefined, attachments);
+	const item = queuedUserItem(
+		request.text,
+		messageId,
+		undefined,
+		attachments,
+		request.sentBy,
+	);
 	if (!item) return { started: false, reason: "empty" };
 	// The computer's start time is the message's (the server keeps it).
 	const userItem = {
@@ -604,7 +612,6 @@ export async function startLocalSend(
 			.then(() =>
 				deps.ended?.(request.chatId, request.clientTurnId, {
 					stopped: standalone.wasStopped(),
-					stoppedAt: standalone.stoppedAt?.() ?? null,
 				}),
 			);
 		return { started: true, turnId: request.clientTurnId, messageId };
@@ -664,7 +671,6 @@ export async function startLocalSend(
 		ended = true;
 		deps.ended?.(request.chatId, request.clientTurnId, {
 			stopped: session.wasStopped(),
-			stoppedAt: session.stoppedAt?.() ?? null,
 		});
 	});
 	/**

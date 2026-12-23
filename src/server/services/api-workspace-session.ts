@@ -31,6 +31,7 @@ import {
 import type { MergedQueuedTurn } from "#/domain/queued-merge";
 import type { SendBlocker } from "#/domain/send-blocked";
 import {
+	type MessageSender,
 	queuedUserItem,
 	type SessionItem,
 	sendWasQueued,
@@ -221,6 +222,7 @@ export async function sendApiWorkspaceTask(
 		runtimeText?: string;
 		idempotencyKey?: string;
 		approvesPlan?: boolean;
+		sentBy?: MessageSender;
 		attachments?: readonly IncomingAttachment[];
 		/** Files a queued message already put in private storage. */
 		storedAttachments?: readonly MessageAttachment[];
@@ -822,6 +824,7 @@ function sendItems(
 		readonly text: string;
 		readonly idempotencyKey?: string;
 		readonly approvesPlan?: boolean;
+		readonly sentBy?: MessageSender;
 		readonly merged?: MergedQueuedTurn;
 	},
 	attachments: readonly MessageAttachment[],
@@ -834,6 +837,7 @@ function sendItems(
 			input.idempotencyKey,
 			input.approvesPlan,
 			attachments,
+			input.sentBy,
 		);
 		return { items, write: { items }, appended: false };
 	}
@@ -842,6 +846,7 @@ function sendItems(
 		input.idempotencyKey ?? `queued-user-${randomUUID()}`,
 		input.approvesPlan,
 		attachments,
+		input.sentBy,
 	);
 	if (!item) throw new Error("Write a message before sending.");
 	return {

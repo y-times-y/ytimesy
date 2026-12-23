@@ -323,12 +323,15 @@ it("reads the confirmation from the chat's last message in a device turn", async
 	const { folder, env } = plainFolder();
 	for (let i = 0; i < 2001; i++)
 		fs.writeFileSync(path.join(folder, `f${i}.txt`), "x");
-	const workspace = (text: string) =>
+	const workspace = (text: string, sentBy: string) =>
 		deviceApiTurnWorkspace({
 			session: {
 				port: async () => ({ folder }),
 				history: async () => ({
-					items: [],
+					items: [
+						{ kind: "userMessage", id: "1", text: "hi", sentBy: "person" },
+						{ kind: "userMessage", id: "2", text, sentBy },
+					],
 					messages: [
 						{ role: "user", content: "hi" },
 						{ role: "user", content: [{ type: "text", text }] },
@@ -338,8 +341,14 @@ it("reads the confirmation from the chat's last message in a device turn", async
 			allowed: () => true,
 			env,
 		})({} as never, { id: SESSION } as never, new AbortController().signal)();
-	expect(await workspace("go ahead")).toMatchObject({ inPlace: true });
-	const ready = await workspace("  Confirm git setup. ");
+	expect(await workspace("go ahead", "person")).toMatchObject({
+		inPlace: true,
+	});
+	// Another agent's same words set nothing up.
+	expect(await workspace("Confirm git setup", "super-agent")).toMatchObject({
+		inPlace: true,
+	});
+	const ready = await workspace("  Confirm git setup. ", "person");
 	expect((ready as { gitSetupNotice?: string }).gitSetupNotice).toContain(
 		"set one up",
 	);

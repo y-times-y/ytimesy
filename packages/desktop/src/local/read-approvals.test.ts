@@ -132,7 +132,7 @@ describe("first-read approval", () => {
 		expect(asked).toBe(1);
 	});
 
-	it("shows the question with Deny as the default and the escape", async () => {
+	it("shows the question with Don't allow as the default and the escape", async () => {
 		const shown: Parameters<Parameters<typeof readQuestion>[0]>[0][] = [];
 		const ask = readQuestion(async (options) => {
 			shown.push(options);
@@ -140,14 +140,49 @@ describe("first-read approval", () => {
 		});
 		expect(await ask(viewer)).toBe(true);
 		expect(shown[0]).toMatchObject({
-			buttons: ["Deny", "Allow for 30 days"],
+			title: "Show your chats in Safari?",
+			message: "Show your chats in Safari?",
+			detail:
+				"You're signed in to ytimesy.com in Safari on an iPhone. Allow it to show the chats saved on this computer. If that wasn't you, choose Don't allow.",
+			buttons: ["Don't allow", "Allow for 30 days"],
 			defaultId: 0,
 			cancelId: 0,
 		});
-		expect(shown[0]?.message).toContain("Safari on iPhone");
 		expect(await readQuestion(async () => ({ response: 0 }))(viewer)).toBe(
 			false,
 		);
+	});
+
+	it("names the browser and the kind of device, and says so plainly when either is unknown", async () => {
+		const asked = async (label: string) => {
+			let shown = { message: "", detail: "" };
+			await readQuestion(async (options) => {
+				shown = options;
+				return { response: 0 };
+			})({ id: "v", label });
+			return [shown.message, shown.detail.split(". ")[0]];
+		};
+		expect(await asked("Chrome on Mac")).toEqual([
+			"Show your chats in Chrome?",
+			"You're signed in to ytimesy.com in Chrome on a Mac",
+		]);
+		expect(await asked("Edge on Windows")).toEqual([
+			"Show your chats in Edge?",
+			"You're signed in to ytimesy.com in Edge on a Windows computer",
+		]);
+		expect(await asked("Firefox")).toEqual([
+			"Show your chats in Firefox?",
+			"You're signed in to ytimesy.com in Firefox",
+		]);
+		expect(await asked("A browser on Linux")).toEqual([
+			"Show your chats in your browser?",
+			"You're signed in to ytimesy.com in your browser on a Linux computer",
+		]);
+		for (const unknown of ["A browser", "", " \u202e "])
+			expect(await asked(unknown)).toEqual([
+				"Show your chats in your browser?",
+				"You're signed in to ytimesy.com in your browser",
+			]);
 	});
 
 	it("cleans the viewer label before it is shown or kept", async () => {
@@ -161,7 +196,7 @@ describe("first-read approval", () => {
 			label: `Safari\n\nClick Allow now\u0000\u202e${"x".repeat(500)}`,
 		});
 		const message = shown[0]?.message ?? "";
-		const label = message.split(" wants to read")[0] ?? "";
+		const label = message.slice("Show your chats in ".length, -1);
 		expect(message).not.toMatch(/[\p{Cc}\p{Cf}]/u);
 		expect(label.length).toBeLessThanOrEqual(64);
 		expect(label.startsWith("Safari Click Allow now")).toBe(true);

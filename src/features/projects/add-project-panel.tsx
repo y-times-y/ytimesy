@@ -33,6 +33,7 @@ import {
 	transientReadRetryDelay,
 } from "./api";
 import { useGithubConnectionNotice } from "./github-connection-notice";
+import { stillHere } from "./still-here";
 
 // The desktop app's folder step loads only there (it is not part of the entry).
 const OpenFolderButton = lazy(() =>
@@ -103,9 +104,10 @@ export function AddProjectPanel({
 			document.removeEventListener("visibilitychange", returned);
 		};
 	}, [refetchRepositories]);
-	const added = async (project: Project) => {
+	const added = async (project: Project, here = stillHere()) => {
 		await refreshAfterProjectAdded(queryClient);
-		onAdded(project);
+		// A chat the person opened meanwhile stays open.
+		if (here()) onAdded(project);
 	};
 	const connection = useMutation({
 		mutationFn: () => requestJson<{ url: string }>("/api/github/connect", {}),
@@ -120,16 +122,18 @@ export function AddProjectPanel({
 				repositoryId: repository.repositoryId,
 				branch: addedProjectBranch(repository),
 			}),
-		onSuccess: added,
+		onMutate: () => stillHere(),
+		onSuccess: (project, _repository, here) => added(project, here),
 	});
 	const create = useMutation({
 		mutationFn: (name: string) =>
 			requestJson<Project>("/api/github/repositories", { name }),
-		onSuccess: async (project) => {
+		onMutate: () => stillHere(),
+		onSuccess: async (project, _name, here) => {
 			await queryClient.invalidateQueries({
 				queryKey: ["github", "repositories"],
 			});
-			await added(project);
+			await added(project, here);
 		},
 	});
 	const rows = useMemo(
@@ -154,7 +158,7 @@ export function AddProjectPanel({
 			<AddProjectForm
 				variant="sidebar"
 				onCancel={() => setMulti(false)}
-				onAdded={added}
+				onAdded={(project) => added(project)}
 			/>
 		);
 	}

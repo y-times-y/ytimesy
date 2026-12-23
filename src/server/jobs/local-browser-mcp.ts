@@ -210,12 +210,15 @@ export async function startLocalBrowserMcp(input: {
 	directory?: string;
 	/** How long a tool call may stay unanswered before it fails (default 90 s). */
 	callTimeoutMs?: number;
+	/** Tools whose answer waits for the person (the Mac's own question): never given up on. */
+	untimed?: readonly string[];
 	/** Asked after the CLI's own file edit (its PostToolUse hook): a note goes to the model as context. */
 	afterTool?: (tool: string) => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	return startLoopbackMcp({
 		...(input.afterTool ? { afterTool: input.afterTool } : {}),
 		...(input.callTimeoutMs ? { callTimeoutMs: input.callTimeoutMs } : {}),
+		...(input.untimed ? { untimed: input.untimed } : {}),
 		tools: {
 			...(input.browser
 				? localBrowserTools({
@@ -244,6 +247,7 @@ export async function startLoopbackMcp(input: {
 	directory?: string;
 	onCall?: (call: LoopbackToolCall) => void;
 	callTimeoutMs?: number;
+	untimed?: readonly string[];
 	afterTool?: (tool: string) => Promise<string | null>;
 }): Promise<LocalBrowserMcp> {
 	const token = randomBytes(24).toString("base64url");
@@ -375,11 +379,15 @@ export async function startLoopbackMcp(input: {
 					pending.delete(message.id);
 					answer(result);
 				};
-				const timer = setTimeout(
-					() => finish(errorResult("The browser took too long to answer.")),
-					input.callTimeoutMs ?? CALL_TIMEOUT_MS,
-				);
-				timer.unref?.();
+				// A call given up on while the person still reads the question would be
+				// reported as failed and then happen anyway.
+				const timer = input.untimed?.includes(String(params.name))
+					? undefined
+					: setTimeout(
+							() => finish(errorResult("The browser took too long to answer.")),
+							input.callTimeoutMs ?? CALL_TIMEOUT_MS,
+						);
+				timer?.unref?.();
 				pending.set(message.id, finish);
 				// The CLI went away: nothing is left to answer.
 				response.on("close", () => {

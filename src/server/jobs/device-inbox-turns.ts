@@ -55,6 +55,8 @@ export function createInboxTurns(deps: InboxTurnsDeps) {
 				outcome = await deps.submit({
 					chatId: stored.chatId,
 					text: message.text,
+					// Sealed by the person's own composer on another device.
+					sentBy: "person",
 					modelId: message.modelId,
 					...(message.variant ? { variant: message.variant } : {}),
 					clientTurnId: newId(),

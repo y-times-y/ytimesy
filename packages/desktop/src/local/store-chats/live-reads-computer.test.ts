@@ -197,6 +197,14 @@ describe("the computer's projects (the web lists them as the app does)", () => {
 		expect(JSON.stringify(answer)).not.toContain("/Users/ada");
 	});
 
+	it("says when the project's first Super agent is archived, so a browser waits for none", async () => {
+		const project = store.addLocalProject("/Users/ada/code/app");
+		store.archiveLocalSuperAgent(project.y2ChatId);
+		const answer = (await handlerWith().list?.({})) as ProjectsAnswer;
+		expect(answer.projects?.[0]).toMatchObject({ y2: true, y2Archived: true });
+		expect(answer.rows.some((row) => row.id === project.y2ChatId)).toBe(false);
+	});
+
 	it("lists a chat under the project of its folder, as the app's own list does", async () => {
 		const project = store.addLocalProject("/Users/ada/code/app");
 		chat(A, "fix the login", "/Users/ada/code/app");
@@ -319,6 +327,82 @@ describe("the writes", () => {
 			ok: true,
 			data: { stopped: false },
 		});
+	});
+
+	it("stops one command left running, only through the chat it runs in", async () => {
+		const command = "claude-0b2f7f52-6f0a-4a0e-9d8e-0f6a5f3b2c11";
+		const items = [
+			{ kind: "userMessage", id: "u-a", text: "start it" },
+			{
+				kind: "dynamicToolCall",
+				id: "c-a",
+				tool: "Bash",
+				status: "completed",
+				background: {
+					id: command,
+					label: "npm run dev",
+					startedAt: Date.now(),
+				},
+			},
+		] as unknown as SessionItem[];
+		chat(B, "another chat", "/Users/ada/code/app");
+		store.receiveTurn({
+			chatId: A,
+			turnId: "t-a",
+			epoch: "e1",
+			fromId: "u-a",
+			items,
+			messages: [{ role: "user", content: "start it" }],
+			messagesFrom: 0,
+		});
+		const stopped: string[] = [];
+		const handler = handlerWith({
+			stop: (id: string) => Boolean(stopped.push(id)),
+		});
+		expect(await handler.stop?.(B, command)).toMatchObject({
+			data: { stopped: false },
+		});
+		expect(stopped).toEqual([]);
+		expect(await handler.stop?.(A, command)).toMatchObject({
+			data: { stopped: true },
+		});
+		expect(stopped).toEqual([command]);
+	});
+
+	it("shows what waits in this computer's queue and passes a change on", async () => {
+		chat(A, "fix the login", "/Users/ada/code/app");
+		store.queuePut({
+			chatId: A,
+			messageId: "m-1",
+			clientTurnId: "ct-1",
+			text: "then the tests",
+			modelId: "local/anthropic/x",
+			queuedAt: 1,
+		});
+		const waiting = [
+			{
+				kind: "userMessage",
+				id: "m-1",
+				text: "then the tests",
+				queued: true,
+				changeable: true,
+			},
+		];
+		const changes: unknown[] = [];
+		const handler = handlerWith({
+			changeQueued: (change: { messageId: string }) => {
+				changes.push(change);
+				store.queueRemove(change.messageId);
+				return true;
+			},
+		});
+		expect(await handler.page(A, {})).toMatchObject({ queued: waiting });
+		expect(
+			await handler.queued?.(A, { act: "remove", messageId: "m-1" }),
+		).toEqual({ ok: true, data: { done: true, queued: [] } });
+		expect(changes).toEqual([{ chatId: A, act: "remove", messageId: "m-1" }]);
+		// A runner that cannot change them does not list them as if it could.
+		expect(await handlerWith().page(A, {})).not.toHaveProperty("queued");
 	});
 
 	it("answers busy-free refusals as codes, never as text from a chat", async () => {

@@ -1,3 +1,5 @@
+import type { MessageSender } from "./session-item";
+
 /**
  * What a computer keeps about a send it has taken but the server does not
  * hold yet (local-first, docs/local-execution.md "Outbox and queue").
@@ -54,12 +56,16 @@ export type QueuedSend = {
 	/** The turn id the page chose for the send (kept so the answer and the relay events agree). */
 	readonly clientTurnId: string;
 	readonly text: string;
+	/** Who wrote it; absent on one queued before messages were marked. */
+	readonly sentBy?: MessageSender;
 	readonly modelId: string;
 	readonly variant?: string;
 	readonly speed?: "fast";
 	readonly suggest?: true;
 	readonly attachments?: readonly QueuedAttachment[];
 	readonly queuedAt: number;
+	/** Send now was pressed: the running turn takes it at its next step, else it starts first. */
+	readonly released?: true;
 };
 
 /** What the outbox and the queue need from the local store. */
@@ -70,6 +76,8 @@ export type OutgoingStore = {
 	queuePut(entry: QueuedSend): void;
 	queueList(chatId: string): QueuedSend[];
 	queueChats(): string[];
+	/** Rewrites a waiting message in its place; nothing when it no longer waits. */
+	queueUpdate(entry: QueuedSend): void;
 	queueRemove(messageId: string): void;
 	putBlob(bytes: Uint8Array, mime?: string): string;
 	blob(hash: string): Uint8Array | null;

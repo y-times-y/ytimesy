@@ -7,6 +7,25 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0-beta.10] - 2026-12-22
+
+### Added
+- A message waiting in a chat on this computer can be sent now, edited or removed.
+- A project's first Super agent on this computer can be archived.
+
+### Changed
+- Stop ends only the running reply. Messages you already queued stay and run in order.
+- The question before a browser can show this computer's chats says more clearly what it allows.
+
+### Fixed
+- Claude Code chats on this computer can move to the cloud. The Cloud side of the toggle did nothing for them before.
+- Only a message you sent yourself approves a move to the cloud or setting up git in a large folder. A Super agent's message no longer counts as yours.
+- A dev server or another command left running no longer blocks the next message.
+- A reply is no longer lost after a command is stopped.
+- Stop works on a chat that was already running when the page was reloaded.
+- A browser no longer loses track of this computer's logins, which left a message unsent in the box.
+- Opening a project's Super agent right after adding a folder no longer jumps to a new chat.
+
 ## [0.2.0-beta.9] - 2026-12-21
 
 ### Added

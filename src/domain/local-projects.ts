@@ -5,6 +5,7 @@ import {
 	type LocalProjectEntry,
 } from "./local-chat-reads";
 import type { Project } from "./projects";
+import { isPrimarySuperAgent } from "./super-agents";
 
 /**
  * A project of this computer (local-only mode, docs/design/local-only-chats.md)
@@ -31,6 +32,16 @@ export function localProjectToProject(entry: LocalProjectEntry): Project {
 		// Its named Super agents (an older app lists none: the one primary).
 		...(entry.y2 && entry.superAgents?.length
 			? { superAgents: entry.superAgents }
+			: {}),
+		...(entry.archivedSuperAgents
+			? {
+					archivesFirstSuperAgent: true,
+					// None left: the list still says so, so the person can add one.
+					...(entry.y2 ? { superAgents: entry.superAgents ?? [] } : {}),
+				}
+			: {}),
+		...(entry.archivedSuperAgents?.some(isPrimarySuperAgent)
+			? { ySquaredArchived: true }
 			: {}),
 	};
 }

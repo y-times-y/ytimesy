@@ -19,6 +19,7 @@ import { LOCAL_PROJECTS_KEY } from "../local-devices/use-local-projects";
 import { refreshAfterProjectAdded } from "../workspace/live-freshness";
 import { requestJson } from "./api";
 import { addFolderProjectFn } from "./folder-project.fn";
+import { stillHere } from "./still-here";
 
 function saveFolderProjects(map: Readonly<Record<string, string>>) {
 	try {
@@ -119,6 +120,7 @@ export function useOpenFolder(
 	const projectForFolder = useProjectForFolder(projects);
 	const queryClient = useQueryClient();
 	return useMutation({
+		onMutate: () => stillHere(),
 		mutationFn: async (): Promise<Project | null> => {
 			const local = desktopBridge()?.local;
 			if (!local) return null;
@@ -127,10 +129,11 @@ export function useOpenFolder(
 			if (!picked?.folder) return null;
 			return projectForFolder(picked.folder);
 		},
-		onSuccess: async (project) => {
+		onSuccess: async (project, _input, here) => {
 			if (!project) return;
 			await refreshAfterProjectAdded(queryClient);
-			onOpened(project);
+			// Its rows show before this: a chat opened from them stays open.
+			if (here()) onOpened(project);
 		},
 	});
 }

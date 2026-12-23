@@ -352,9 +352,21 @@ export type LocalProject = {
 	/** The id of the project's Y² chat on this computer (the same every time; the chat exists after its first message). */
 	readonly y2ChatId: string;
 	readonly createdAt: number;
-	/** Its Super agents, the primary (y2ChatId) first; empty while its Y² is off. */
+	/** Its live Super agents, the primary (y2ChatId, unless archived) first; empty while its Y² is off. */
 	readonly superAgents: readonly SuperAgent[];
+	/** The ones the person archived: their chats are kept, nothing wakes them, and they can be restored. */
+	readonly archivedSuperAgents: readonly SuperAgent[];
 };
+
+/** A project's archived Super agents, as its rows hold them. */
+function archivedSuperAgentsOf(
+	projectId: string,
+	rows: readonly { readonly agent: SuperAgent; readonly state: number }[],
+): SuperAgent[] {
+	return rows
+		.filter((row) => row.agent.projectId === projectId && row.state === 2)
+		.map((row) => row.agent);
+}
 
 /** The id of a local project's Y² chat: a UUID made from the project id (a chat id is a UUID everywhere the page opens one). */
 export function localY2ChatId(projectId: string): string {
@@ -1865,6 +1877,8 @@ export class ChatStore {
 				y2ChatId: localY2ChatId(row.id),
 				createdAt: row.created_at,
 				superAgents: row.y2 === 1 ? this.superAgentsOf(row.id, agents) : [],
+				archivedSuperAgents:
+					row.y2 === 1 ? archivedSuperAgentsOf(row.id, agents) : [],
 			};
 		});
 	}
@@ -1902,14 +1916,15 @@ export class ChatStore {
 		});
 	}
 
-	/** A project's live Super agents: the primary (named or not) first. */
+	/** A project's live Super agents: the primary (named or not, unless archived) first. */
 	private superAgentsOf(
 		projectId: string,
 		rows: ReturnType<ChatStore["superAgentRows"]>,
 	): SuperAgent[] {
 		const primaryId = localY2ChatId(projectId);
 		const own = rows.filter((row) => row.agent.projectId === projectId);
-		const primary = own.find((row) => row.agent.id === primaryId)?.agent ?? {
+		const saved = own.find((row) => row.agent.id === primaryId);
+		const primary = saved?.agent ?? {
 			id: primaryId,
 			projectId,
 			name: null,
@@ -1918,7 +1933,8 @@ export class ChatStore {
 			askFirst: false,
 		};
 		return orderedSuperAgents([
-			{ ...primary, rank: 0 },
+			// Archived by the person: none stands in for it.
+			...(saved?.state === 2 ? [] : [{ ...primary, rank: 0 }]),
 			...own
 				.filter((row) => row.state === 0 && row.agent.id !== primaryId)
 				.map((row) => row.agent),
@@ -2027,19 +2043,21 @@ export class ChatStore {
 	}
 
 	/**
-	 * Archives an added Super agent: its row and chat leave the lists (and its
-	 * wakes stop) and it can be restored. False for the primary (the computer's
-	 * first Super agent stays) and for an unknown or removed one.
+	 * Archives a Super agent, the project's first one too: its row and chat
+	 * leave the lists, its wakes stop, no new one is made, and it can be
+	 * restored. False for an unknown, archived or removed one.
 	 */
 	archiveLocalSuperAgent(id: string): boolean {
 		const agent = this.superAgent(id);
-		if (!agent || agent.rank <= 0) return false;
+		if (!agent) return false;
+		// A first one that was never named has no row yet to note it on.
+		if (agent.rank <= 0) this.writeSuperAgent(agent);
 		return this.write(
 			"super-agent",
 			false,
 			() =>
 				this.prepare(
-					"update local_super_agent set removed=2 where id=? and rank>0 and removed=0",
+					"update local_super_agent set removed=2 where id=? and removed=0",
 				).run(id).changes > 0,
 		);
 	}
@@ -2112,6 +2130,12 @@ export class ChatStore {
 				"insert into local_project(id, created_at, y2, body) values(?,?,?,?)",
 			).run(id, createdAt, y2 ? 1 : 0, body),
 		);
+		// Taken off this computer and added anew: it starts with its Super agent.
+		this.write("super-agent", false, () =>
+			this.prepare(
+				"update local_super_agent set removed=0 where id=? and removed=2",
+			).run(localY2ChatId(id)),
+		);
 		return {
 			id,
 			name,
@@ -2120,6 +2144,9 @@ export class ChatStore {
 			y2ChatId: localY2ChatId(id),
 			createdAt,
 			superAgents: y2 ? this.superAgentsOf(id, this.superAgentRows()) : [],
+			archivedSuperAgents: y2
+				? archivedSuperAgentsOf(id, this.superAgentRows())
+				: [],
 		};
 	}
 
@@ -2337,6 +2364,16 @@ export class ChatStore {
 				chat_id: string;
 			}[]
 		).map((row) => row.chat_id);
+	}
+
+	/** Rewrites a waiting message in its place (an edit, Send now). */
+	queueUpdate(entry: QueuedSend) {
+		this.write("queue-update", true, () => {
+			this.prepare("update queue set body=? where message_id=?").run(
+				this.sealer.seal(JSON.stringify(entry), `queue|${entry.messageId}`),
+				entry.messageId,
+			);
+		});
 	}
 
 	queueRemove(messageId: string) {

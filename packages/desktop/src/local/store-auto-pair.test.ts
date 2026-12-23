@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { type Cipher, LocalChatsStore } from "./store.ts";
+import { samePairing } from "./store-chats/setup.ts";
 
 const cipher: Cipher = {
 	encrypt: async (plain) => `sealed:${Buffer.from(plain).toString("base64")}`,
@@ -54,6 +55,24 @@ it("pairs by itself unless the person turned this computer off", async () => {
 	// Turning it on pairs, which ends the choice.
 	await reopened.pair(pairing);
 	expect(reopened.state(off)).toMatchObject({ paired: true, autoPair: true });
+});
+
+it("a renewed identity is the same pairing (its runner and turns stay); another computer, account or edge is not", () => {
+	const identity = (u: string, n: number) =>
+		`ytdi1.${Buffer.from(JSON.stringify({ u, n })).toString("base64url")}.sig`;
+	const before = { ...pairing, identity: identity("a", 1) };
+	expect(samePairing(before, { ...before, identity: identity("a", 2) })).toBe(
+		true,
+	);
+	expect(samePairing(before, { ...before, identity: identity("b", 1) })).toBe(
+		false,
+	);
+	expect(samePairing(before, { ...before, deviceId: "other" })).toBe(false);
+	expect(
+		samePairing(before, { ...before, edgeUrl: "https://other.example" }),
+	).toBe(false);
+	expect(samePairing(null, before)).toBe(false);
+	expect(samePairing(before, null)).toBe(false);
 });
 
 it("ignores a last device id that is not a uuid", async () => {

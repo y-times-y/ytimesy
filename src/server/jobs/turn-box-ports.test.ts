@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { SessionItemId } from "#/domain/ids";
+import { MID_TURN_USER_NOTE } from "#/domain/peer-inbox-injection";
+import type { UserMessageItem } from "#/domain/session-item";
 import { boxPortOps, TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
 import { fakeEdge } from "../edge/turn-box-fake-edge";
 import { TurnBoxEdgeClient, TurnBoxLeaseLost } from "./turn-box-client";
@@ -623,6 +626,38 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 		expect(seen).toHaveBeenCalledOnce();
 		expect(requests.slice(before)[0]).toBe("/box/v1/port");
 		expect(requests.slice(before)).toContain("/box/v1/finalize");
+	});
+
+	it("takes a message released in the app's own queue, though the inbox was just found empty, and only once", async () => {
+		const { session, ports, served } = await setup();
+		served("peerInboxRead", []);
+		served("peerInboxAccept");
+		const order: string[] = [];
+		let released: { item: UserMessageItem; text: string }[] = [];
+		session.queuedSends = {
+			released: () => released,
+			taken: (id) => {
+				order.push(`taken ${id}`);
+				released = [];
+			},
+			onRelease: () => () => undefined,
+		};
+		const inject = () =>
+			ports.injectServerPeerMessages(SESSION, [], async (_all, users) => {
+				order.push(`saved ${users.map((item) => item.id).join()}`);
+			});
+		expect(await inject()).toEqual([]);
+		released = [
+			{
+				item: { kind: "userMessage", id: SessionItemId("m1"), text: "shorter" },
+				text: "shorter",
+			},
+		];
+		expect(await inject()).toEqual([
+			{ role: "user", content: `${MID_TURN_USER_NOTE}\n\nshorter` },
+		]);
+		expect(order).toEqual(["saved m1", "taken m1"]);
+		expect(await inject()).toEqual([]);
 	});
 
 	it("reads the inbox, saves the history, and only then accepts the rows", async () => {

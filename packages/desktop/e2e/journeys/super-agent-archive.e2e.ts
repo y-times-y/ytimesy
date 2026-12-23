@@ -21,6 +21,34 @@ async function waitForRow(app: Desktop, chatId: string) {
 	);
 }
 
+/** Settings > Archived > Restore, on the one Super agent archived there. */
+async function restoreFromSettings(app: Desktop) {
+	const until = async (what: string, expression: string) => {
+		for (let i = 0; i < 40; i++) {
+			if (await app.c.eval<boolean>(`Boolean(${expression})`, false)) return;
+			await new Promise((done) => setTimeout(done, 250));
+		}
+		throw new Error(`Settings: no ${what}`);
+	};
+	const nav = "document.querySelector('.settings-nav')";
+	await app.openSidebar();
+	await app.c.eval(
+		"document.querySelector('[data-slot=sidebar] button.sidebar-account')?.click()",
+		false,
+	);
+	await until("sections", nav);
+	const archived = `[...document.querySelectorAll('.settings-nav button')].find((b) => b.textContent.trim() === 'Archived')`;
+	await app.c.eval(`(${archived})?.click()`, false);
+	const restore = `[...document.querySelectorAll('.settings-row')].find((r) => r.textContent.includes('Super agent · This computer'))?.querySelector('button')`;
+	await until("archived Super agent", restore);
+	await app.c.eval(`(${restore}).click()`, false);
+	await until("restored row gone", `!(${restore})`);
+	await app.c.eval(
+		"document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))",
+		false,
+	);
+}
+
 async function noProblems(app: Desktop) {
 	const { toasts, pageErrors } = await app.problems();
 	expect(toasts, "error toasts").toEqual([]);
@@ -86,3 +114,55 @@ test("a person archives a cloud project's Super agent: its row leaves, no new on
 		// The seeded project is shared with the journeys that run after this one.
 		await app.unarchiveChat(cloud.chatId);
 	}));
+
+test("a person archives a computer project's own Super agent: its row leaves, nothing makes or wakes one, and Undo or Settings brings it back", () =>
+	journey(
+		context,
+		"super-agent-archive-first-local",
+		async (app) => {
+			const project = await app.addProjectFromFolder();
+			const first = project.y2ChatId ?? "";
+			await app.openSuperAgent(project.id);
+			expect(await app.path(), "the Super agent's own chat").toContain(first);
+			// It never ran: no model is chosen in it yet.
+			await app.pickModel(0, "anthropic");
+			await app.send("Hello there");
+			await app.waitForReply(first, "Hello there");
+			await app.archiveSuperAgent(first);
+			await app.undoToast();
+			await waitForRow(app, first);
+
+			await app.archiveSuperAgent(first);
+			await app.reload();
+			await new Promise((done) => setTimeout(done, 3000));
+			const rows = async () =>
+				(await app.superAgentRows()).filter(
+					(row) => row.projectId === project.id,
+				);
+			expect(await rows(), "rows after a reload").toEqual([]);
+			// A thread of the project runs as before, and wakes nobody.
+			const text = "Write the release notes";
+			const thread = await app.startChat(text, { folder: "shop-app" });
+			await app.waitForReply(thread.chatId, text);
+			await new Promise((done) => setTimeout(done, 4000));
+			expect(
+				app.model.requests.filter((request) =>
+					request.lastUser.includes("Something changed in this project"),
+				),
+				"wakes while archived",
+			).toEqual([]);
+			expect(await rows(), "rows after a thread ran").toEqual([]);
+
+			// Later, without the toast: Settings > Archived.
+			await restoreFromSettings(app);
+			await waitForRow(app, first);
+			await app.openSuperAgent(project.id);
+			const history = await app.history();
+			expect(
+				history.some((message) => message.text.includes("Hello there")),
+				"its chat was kept",
+			).toBe(true);
+			await noProblems(app);
+		},
+		{ repos: ["shop-app"] },
+	));

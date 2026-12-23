@@ -131,6 +131,46 @@ async function untrackedFiles(top: string, env?: NodeJS.ProcessEnv) {
 	return listed.split("\0").filter(Boolean);
 }
 
+/** What a turn on this computer moves its chat with, whatever runs the turn. */
+export type DeviceMoveOptions = {
+	/** The local store's history (absent: the server already holds it). */
+	readonly history?: MoveHistorySource;
+	/** The native "move this chat?" question (desktop app only); absent: no move. */
+	readonly confirmMove?: (summary: MoveSummary) => Promise<boolean>;
+	readonly env?: NodeJS.ProcessEnv;
+	/** Where this computer remembers each chat's branch (the local store). */
+	readonly chatBranch?: ChatBranchRecord;
+};
+
+/**
+ * The move for one turn on this computer: the same approval, the same native
+ * question and the same limits for our own agent's turn (device-turn-ports.ts)
+ * and Claude Code's (device-claude-code.ts).
+ */
+export function deviceMoveForTurn(
+	session: MoveSession &
+		Pick<TurnBoxTurnSession, "isStandalone" | "canMoveToCloud">,
+	options: DeviceMoveOptions,
+): MoveToCloudPorts {
+	return deviceMoveToCloud({
+		session,
+		// A chat that stays on this computer has no server record: the move
+		// CREATES the cloud chat (docs/design/local-only-chats.md, 4.6). With no
+		// server step to do it, the tool says so in one line.
+		...(session.isStandalone && !session.canMoveToCloud
+			? {
+					unavailable:
+						"Move to cloud is not available for chats that stay on this computer yet.",
+				}
+			: {}),
+		...(session.canMoveToCloud ? { createsChat: true } : {}),
+		...(options.history ? { history: options.history } : {}),
+		...(options.confirmMove ? { confirm: options.confirmMove } : {}),
+		...(options.env ? { env: options.env } : {}),
+		...(options.chatBranch ? { chatBranch: options.chatBranch } : {}),
+	});
+}
+
 export function deviceMoveToCloud(input: {
 	readonly session: MoveSession;
 	readonly history?: MoveHistorySource;

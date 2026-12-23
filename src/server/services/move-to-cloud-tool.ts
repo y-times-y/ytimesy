@@ -26,6 +26,22 @@ export type MoveToCloudPorts = {
 };
 
 /**
+ * The move tool a turn on a computer offers: the one rule for every kind of
+ * chat there (our own agent's turn and Claude Code's), so none of them gets
+ * a weaker or a missing one. Only a person's own root chat moves; a helper
+ * never does.
+ */
+export function chatMoveTools(input: {
+	readonly rootChat: boolean;
+	readonly turnId: string;
+	readonly ports: MoveToCloudPorts | undefined;
+}): ToolSet {
+	return input.rootChat && input.ports
+		? moveToCloudTools({ turnId: input.turnId, ports: input.ports })
+		: {};
+}
+
+/**
  * Moves this chat from the computer to the cloud when the user asks for it in
  * the chat. Two calls: `plan` (nothing leaves the computer), then, after the
  * user answered in the chat, `move`. The computer refuses a move unless the turn was

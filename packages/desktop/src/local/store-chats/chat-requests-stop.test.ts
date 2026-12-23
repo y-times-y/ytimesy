@@ -16,6 +16,26 @@ it("takes a stop request with a chat id, nothing else", () => {
 	);
 });
 
+it("takes Send now and Edit on a waiting message, and drops a change it does not know", () => {
+	const parse = (change: unknown) =>
+		parseChatsRequest({ op: "queued", chatId: "abc", change });
+	expect(parse({ act: "send", messageId: "m", more: 1 })).toEqual({
+		op: "queued",
+		chatId: "abc",
+		change: { act: "send", messageId: "m" },
+	});
+	expect(parse({ act: "edit", messageId: "m", text: "new" })).toMatchObject({
+		change: { act: "edit", messageId: "m", text: "new" },
+	});
+	for (const bad of [
+		{ act: "edit", messageId: "m", text: " " },
+		{ act: "edit", messageId: "m" },
+		{ act: "start", messageId: "m" },
+		{ act: "send" },
+	])
+		expect(parse(bad)).toEqual({ op: "queued", chatId: "abc" });
+});
+
 it("answers false when no runner is there to stop anything", async () => {
 	const call = createChatsCall(() => null);
 	expect(await call({ op: "stop", chatId: "abc" })).toBe(false);

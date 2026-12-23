@@ -244,3 +244,54 @@ it("a view that names no chat is taken as it is when none is open", () => {
 	});
 	expect(taken).toEqual(accountOnly);
 });
+
+// A turn on its second tool: the page shows the running tool from the live
+// progress, the computer's store does not hold it yet. Its view was refused as
+// an old one, and with it the queue's copy of a message sent meanwhile: no
+// Send, Edit or Remove for as long as the tool ran.
+it("gives a waiting message its buttons from a view that lacks the running tool, and changes nothing else", () => {
+	const tool = (id: string): SessionItem => ({
+		kind: "agentMessage",
+		id: SessionItemId(id),
+		text: id,
+	});
+	const waiting: SessionItem = {
+		kind: "userMessage",
+		id: SessionItemId(MESSAGE),
+		text: "And then this",
+		queued: true,
+		onComputer: true,
+		changeable: false,
+	};
+	const current: View = {
+		agentSessionId: "chat",
+		turnStatus: "running",
+		items: [tool("t1"), tool("t2"), waiting],
+	};
+	const read = (items: readonly SessionItem[]) =>
+		reconcileOpenView({
+			current,
+			received: { ...current, items },
+			progressFresh: false,
+			stopRequested: false,
+			sends: [],
+		});
+	const held = { ...waiting, changeable: true };
+	expect(read([tool("t1"), held])?.items).toEqual([
+		tool("t1"),
+		tool("t2"),
+		held,
+	]);
+	// Nothing to take from it: still an old view.
+	expect(read([tool("t1")])).toBeNull();
+	// One the page no longer shows waiting is not brought back.
+	expect(
+		reconcileOpenView({
+			current: { ...current, items: [tool("t1"), tool("t2")] },
+			received: { ...current, items: [tool("t1"), held] },
+			progressFresh: false,
+			stopRequested: false,
+			sends: [],
+		}),
+	).toBeNull();
+});

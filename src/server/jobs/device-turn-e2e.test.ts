@@ -818,6 +818,7 @@ describe("a local chat's turn on this computer", () => {
 			expect(await s.run()).toBe("completed");
 			(s.store as ChatStore).close();
 			const answer = await s.sendLocal({
+				sentBy: "person",
 				chatId: CHAT,
 				text: "and now this",
 				modelId: route,
@@ -1870,8 +1871,9 @@ describe("the device's identity", () => {
 			pollMs: 1_000,
 			capabilities: () => offer,
 		});
-		await new Promise((resolve) => setTimeout(resolve, 200));
-		expect(s.edge.state.deviceOffered).toEqual(offer);
+		await expect
+			.poll(() => s.edge.state.deviceOffered, { timeout: 3_000 })
+			.toEqual(offer);
 		offer = {
 			providers: ["openai" as const],
 			folders: [...offer.folders, { name: "site", path: "/Users/a/site" }],
@@ -1904,6 +1906,7 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 		return { s, store };
 	}
 	const request = (text = "and now this") => ({
+		sentBy: "person" as const,
 		chatId: CHAT,
 		text,
 		modelId: ROUTE,
@@ -2342,6 +2345,7 @@ describe("a chat whose content stays on this computer (local-first phase 3)", ()
 	const pause = (ms: number) =>
 		new Promise((resolve) => setTimeout(resolve, ms));
 	const newChatRequest = () => ({
+		sentBy: "person" as const,
 		chatId: CHAT,
 		text: SECRET,
 		modelId: ROUTE,

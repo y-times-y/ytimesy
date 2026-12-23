@@ -11,6 +11,10 @@
  */
 
 import {
+	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+	runningBackgroundCommands,
+} from "../../../../../src/domain/background-command.ts";
+import {
 	LOCAL_HELPER_TURNS,
 	type LocalHelperReads,
 	localChatListedModel,
@@ -18,6 +22,7 @@ import {
 import { listedOnComputer } from "../../../../../src/domain/local-thread-list.ts";
 import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { isPrimarySuperAgent } from "../../../../../src/domain/super-agents.ts";
 import {
 	OPEN_PAGE_FALLBACK_TURNS,
 	OPEN_PAGE_MIN_ITEMS,
@@ -30,7 +35,9 @@ import type {
 	ComputerAnswer,
 	LiveReadHandler,
 } from "../../../../../src/server/jobs/device-live-reads.ts";
+import type { QueuedChange } from "../../../../../src/server/jobs/device-runner.ts";
 import { listChats, readPage } from "./chat-reads.ts";
+import { queuedItems } from "./chat-requests.ts";
 import type { ChatStore } from "./store.ts";
 
 /**
@@ -54,6 +61,8 @@ export type ComputerOptions = {
 	}) => Promise<ComputerAnswer>;
 	/** True when a turn of the chat was running and has been told to stop. */
 	readonly stop?: (chatId: string) => boolean;
+	/** Send now, Edit and Remove on a message waiting here. */
+	readonly changeQueued?: (change: QueuedChange) => boolean;
 };
 
 const LIST_DEFAULT = 50;
@@ -118,6 +127,11 @@ export function storeLiveReadHandler(
 	// One chat's row (never the whole list: a computer holds hundreds).
 	const summary = (chatId: string) => store.chatInfo(chatId) ?? undefined;
 	const itemsRev = (chatId: string) => summary(chatId)?.itemsRev ?? 0;
+	/** What waits in this computer's queue for the chat, for a viewer that may change it here. */
+	const waiting = (chatId: string) =>
+		options.computer?.changeQueued
+			? { queued: queuedItems(store, chatId) }
+			: {};
 	const since = (chatId: string, rev: number) => {
 		// Only the rows from the first one written after `rev` are read and opened.
 		const from = store.firstChangedAfter(chatId, rev);
@@ -133,6 +147,7 @@ export function storeLiveReadHandler(
 			more: items.length > SUBSCRIBE_BATCH_ITEMS,
 			itemsRev: itemsRev(chatId),
 			state: summary(chatId)?.state ?? "idle",
+			...waiting(chatId),
 		};
 	};
 	/** A project's Super agent before its first message: listed, read as an empty chat of this computer. */
@@ -186,6 +201,7 @@ export function storeLiveReadHandler(
 				hasOlderItems: page.hasOlderItems,
 				itemsRev: info?.itemsRev ?? 0,
 				state: info?.state ?? "idle",
+				...waiting(chatId),
 				// The chat's own model (its last send or pick here): a browser has no
 				// other record of it, and showed the last model picked anywhere.
 				...(model ? { model, ...(modelAt ? { modelAt } : {}) } : {}),
@@ -368,6 +384,9 @@ export function storeLiveReadHandler(
 					name: project.name,
 					y2: project.y2,
 					y2ChatId: project.y2ChatId,
+					...(project.archivedSuperAgents.some(isPrimarySuperAgent)
+						? { y2Archived: true as const }
+						: {}),
 					folderId: store.folderId(project.folder),
 				})),
 				// The folders a new chat may start in: an opaque id each, which `place` takes back.
@@ -395,10 +414,37 @@ export function storeLiveReadHandler(
 			: {}),
 		...(computer.stop
 			? {
-					async stop(chatId) {
+					async stop(chatId, commandId) {
+						// One command left running in the chat (only of this chat), or its turn.
+						const target =
+							commandId &&
+							runningBackgroundCommands(
+								store.items(chatId).map((entry) => entry.item),
+								Date.now(),
+								BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+							).some((command) => command.id === commandId)
+								? commandId
+								: commandId
+									? null
+									: chatId;
 						return {
 							ok: true,
-							data: { stopped: computer.stop?.(chatId) === true },
+							data: {
+								stopped: target !== null && computer.stop?.(target) === true,
+							},
+						} as const;
+					},
+				}
+			: {}),
+		...(computer.changeQueued
+			? {
+					async queued(chatId, change) {
+						return {
+							ok: true,
+							data: {
+								done: computer.changeQueued?.({ chatId, ...change }) === true,
+								queued: queuedItems(store, chatId),
+							},
 						} as const;
 					},
 				}

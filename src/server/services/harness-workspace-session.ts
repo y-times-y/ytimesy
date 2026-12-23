@@ -9,7 +9,10 @@ import type {
 import { harnessForModelId } from "#/domain/model-harness";
 import { publicFailureMessage } from "#/domain/project-workspace";
 import type { MergedQueuedTurn } from "#/domain/queued-merge";
-import { sessionItemsFromUnknown } from "#/domain/session-item";
+import {
+	type MessageSender,
+	sessionItemsFromUnknown,
+} from "#/domain/session-item";
 import { startStageError } from "#/domain/subagent-start";
 import {
 	type AgentSessionRecord,
@@ -144,6 +147,8 @@ export function sendHarnessWorkspaceTask(
 		readonly runtimeHandoff?: string;
 		readonly idempotencyKey?: string;
 		readonly approvesPlan?: boolean;
+		/** Who wrote the message (session-item.ts MessageSender). */
+		readonly sentBy?: MessageSender;
 		readonly attachments?: readonly IncomingAttachment[];
 		/** Files a queued message already put in private storage. */
 		readonly storedAttachments?: readonly MessageAttachment[];

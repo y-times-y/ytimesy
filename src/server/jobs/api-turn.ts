@@ -316,7 +316,7 @@ import {
 } from "../services/model-agent-loop";
 import { planModelFailover } from "../services/model-failover";
 import { modelRequestRecorder } from "../services/model-request-recorder";
-import { moveToCloudTools } from "../services/move-to-cloud-tool";
+import { chatMoveTools } from "../services/move-to-cloud-tool";
 import {
 	askNextSuggestion,
 	type NextSuggestionPrefix,
@@ -2472,10 +2472,11 @@ async function runApiTurnAttempt(
 					)
 				: {},
 			onComputer: Boolean(ports.contentStaysHere),
-			moveToCloud:
-				rootChat && ports.moveToCloud
-					? moveToCloudTools({ turnId: turn.id, ports: ports.moveToCloud })
-					: {},
+			moveToCloud: chatMoveTools({
+				rootChat,
+				turnId: turn.id,
+				ports: ports.moveToCloud,
+			}),
 		});
 		// Harness variant plan (on in the product): the root builder's
 		// update_plan, as the benchmark bridge's plan=on gives it; subagents

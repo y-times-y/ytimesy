@@ -149,8 +149,15 @@ const clip = (text: unknown, max: number) =>
  * write one. Lists the repository, branch, files and secret NAMES; Cancel is
  * the default; the move runs only what this showed.
  */
-export function confirmMove(input: Base & { request: MoveSummary }) {
+export function confirmMove(
+	input: Base & {
+		request: MoveSummary;
+		/** A development run's answer (dev-hooks.ts devMoveAnswer); absent in an installed build. */
+		devAnswer?: ((request: MoveSummary) => Promise<boolean>) | undefined;
+	},
+) {
 	const { request } = input;
+	if (input.devAnswer) return input.devAnswer(request);
 	const files = request.files.slice(0, SHOWN_FILES).map((f) => clip(f, 200));
 	const more = request.files.length - files.length;
 	const lines = [

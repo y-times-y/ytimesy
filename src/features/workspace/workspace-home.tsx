@@ -187,6 +187,7 @@ import {
 	sessionUsesFollowUpLayout,
 	sessionViewAfterRecovery,
 	sessionWithoutFailedSend,
+	waitsOnComputer,
 } from "#/domain/session-item";
 import {
 	HELD_DELIVERY_WATCH_MS,
@@ -351,6 +352,7 @@ import {
 import { FirstProjectHeading } from "../projects/first-project-heading";
 import { useProjectForFolder } from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
+import { noteChatOpened } from "../projects/still-here";
 import {
 	HeldForSetupContext,
 	retryWorkspace,
@@ -426,6 +428,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	changeQueuedOnComputer,
 	computerChatDeviceId,
 	isLiveComputer,
 	liveChatBusy,
@@ -2782,6 +2785,7 @@ export function WorkspaceHome({
 
 	const pollSession =
 		harnessLoginIsPending(session.connection) ||
+		waitsOnComputer(session.items) ||
 		isTurnRunning(session.turnStatus);
 	const awaitingHeldDelivery =
 		awaitedHeld !== null &&
@@ -3132,6 +3136,8 @@ export function WorkspaceHome({
 	// read; the server's next snapshot replaces them. The newest event is
 	// kept, so one that arrives before the send's own answer (a turn claimed
 	// at once) is shown as soon as the chat is open and running.
+	const pageTurnRunning = useRef(false);
+	pageTurnRunning.current = session.turnStatus === "running";
 	const localProgress = useRef<LocalTurnProgress | null>(null);
 	const showLocalProgress = useCallback(() => {
 		const event = localProgress.current;
@@ -3148,7 +3154,7 @@ export function WorkspaceHome({
 		return listen((raw) => {
 			const event = parseLocalTurnProgress(raw);
 			if (!event) return;
-			// A send that did not start, or a waiting message dropped (after Stop): say so, and
+			// A send that did not start, or a waiting message that can no longer start: say so, and
 			// re-read the open chat so its "Queued" line goes.
 			if (event.refused) {
 				toast(event.refused.message);
@@ -3184,12 +3190,17 @@ export function WorkspaceHome({
 				});
 				refetchOpenSession.current();
 			}
+			// A turn the computer started by itself (a waiting message, after a
+			// Stop too) that the page does not show yet.
+			else if (
+				event.sessionId === selectedSessionIdRef.current &&
+				!pageTurnRunning.current
+			)
+				refetchOpenSession.current();
 		});
 	}, [showLocalProgress, sessionDeltaReader]);
 	// A runner that restarted after a crash never ends the turn it was running:
 	// the open chat is read again when the computer's status changes.
-	const pageTurnRunning = useRef(false);
-	pageTurnRunning.current = session.turnStatus === "running";
 	useEffect(
 		() =>
 			rereadOnComputerStatus(
@@ -3690,15 +3701,23 @@ export function WorkspaceHome({
 					: item,
 			),
 		}));
-		return updateQueued({
-			data: {
-				...sessionScope(),
-				messageId,
-				text,
-				...(environmentSetup ? { environmentSetup: true } : {}),
-			},
-		})
-			.then((next) => applyActionAnswer(epoch, chatId, next))
+		const scope = sessionScope();
+		// A message a computer keeps in its own queue is rewritten there.
+		return changeQueuedOnComputer(chatId, { act: "edit", messageId, text })
+			.then((there) => {
+				if (there) {
+					if (epoch === sessionEpoch.current) refetchOpenSession.current();
+					return;
+				}
+				return updateQueued({
+					data: {
+						...scope,
+						messageId,
+						text,
+						...(environmentSetup ? { environmentSetup: true } : {}),
+					},
+				}).then((next) => applyActionAnswer(epoch, chatId, next));
+			})
 			.catch((cause) => {
 				toast.error(publicFailureMessage(cause));
 				if (!previous || epoch !== sessionEpoch.current) return;
@@ -4392,6 +4411,7 @@ export function WorkspaceHome({
 
 	function openChat(id: string) {
 		noteUiAction("open-chat");
+		noteChatOpened();
 		// Another chat opened: the address's chat, if still waiting to open, no
 		// longer does (it opened over the person's click once its computer's list
 		// came in, and the address bar stayed on it until then).
@@ -4827,7 +4847,11 @@ export function WorkspaceHome({
 						// Sent during a run, it waits for the run's next step.
 						items:
 							current.turnStatus === "running"
-								? markedQueuedSend(items, pending.messageId)
+								? markedQueuedSend(
+										items,
+										pending.messageId,
+										parseLocalRouteId(resolvedModel) !== null,
+									)
 								: items,
 					};
 				});
@@ -6129,6 +6153,7 @@ export function WorkspaceHome({
 													onLoad: loadOlderHelperItems,
 												}}
 												backgroundRuns={backgroundRuns}
+												onCommandStopped={() => refetchOpenSession.current()}
 												memoryActions={memoryActions}
 												key={composerKey.current.key}
 												onDraftStarted={prewarmOpenChat}
@@ -6371,16 +6396,28 @@ export function WorkspaceHome({
 																: item,
 														),
 													}));
-													void releaseQueued({
-														data: {
-															...sessionScope(),
-															messageId,
-															...(text ? { text } : {}),
-														},
+													const scope = sessionScope();
+													void changeQueuedOnComputer(chatId, {
+														act: "send",
+														messageId,
+														...(text ? { text } : {}),
 													})
-														.then((next) =>
-															applyActionAnswer(epoch, chatId, next),
-														)
+														.then((there) => {
+															if (there) {
+																if (epoch === sessionEpoch.current)
+																	refetchOpenSession.current();
+																return;
+															}
+															return releaseQueued({
+																data: {
+																	...scope,
+																	messageId,
+																	...(text ? { text } : {}),
+																},
+															}).then((next) =>
+																applyActionAnswer(epoch, chatId, next),
+															);
+														})
 														.catch((cause) => {
 															toast.error(publicFailureMessage(cause));
 															if (!previous || epoch !== sessionEpoch.current)

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isInternalChildTaskMessage } from "./child-task-activity";
+import { isPersonsMessage } from "./child-task-activity";
 import { findPastedSecrets } from "./pasted-secrets";
 import { parseProjectSecretName } from "./project-secret";
 
@@ -103,13 +103,16 @@ export function approvalError(
 /**
  * Whether the turn that asks to move was started by the user's own message
  * after the plan's turn. `items` is the chat in order; a helper's report, a
- * wake-up, a notice or an agent message never counts, whatever it says.
+ * wake-up, a Super agent, a notice or an agent message never counts, whatever
+ * it says: the message must carry the person's mark (`sentBy`). One without a
+ * mark (stored before marks existed) does not count either: the user is asked again.
  */
 export function userApprovalError(
 	items: readonly {
 		readonly id?: unknown;
 		readonly kind?: unknown;
 		readonly text?: unknown;
+		readonly sentBy?: unknown;
 	}[],
 	planStartItemId: string | null,
 	currentStartItemId: string | undefined,
@@ -121,12 +124,10 @@ export function userApprovalError(
 	const planned = items.findIndex((item) => item.id === planStartItemId);
 	if (current === -1 || planned === -1) return cannot;
 	const start = items[current];
-	if (
-		start?.kind !== "userMessage" ||
-		typeof start.text !== "string" ||
-		isInternalChildTaskMessage(start.text)
-	)
-		return "This turn was not started by the user's own message (a helper, a wake-up or a queued note does not count). Ask the user in the chat and wait for their reply.";
+	if (start?.kind === "userMessage" && start.sentBy === "super-agent")
+		return "The message that started this turn was written by the project's Super agent, not by the user, so it is not the user's own approval. Say that, ask the user in the chat, and wait for the user's own message.";
+	if (!isPersonsMessage(start))
+		return "This turn was not started by the user's own message (another agent, a helper, a wake-up or a queued note does not count). Ask the user in the chat and wait for their reply.";
 	if (current <= planned)
 		return "The user's reply must come after the plan. Show the plan, ask, and move in a later turn.";
 	return null;

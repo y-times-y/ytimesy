@@ -45,6 +45,7 @@ export async function wakeChatAfterPush(
 				},
 				{
 					text: pushedMessageText(input),
+					sentBy: "wake",
 					modelId: chat.listedModelId,
 					idempotencyKey: wakeMessageId(`push:${input.cardId}`),
 				},

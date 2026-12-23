@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ import {
 	appCustomizeInstructions,
 } from "#/domain/app-customize";
 import { artifactInstructions } from "#/domain/artifact";
+import { backgroundCommandLabel } from "#/domain/background-command";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
 	CLAUDE_CODE_MCP_SERVER,
@@ -41,6 +43,7 @@ import {
 } from "#/domain/memory-core/prompt";
 import { latestUserText } from "#/domain/memory-core/request";
 import { INSPECT_TOOL, LOOK_TOOL } from "#/domain/mods-self-check";
+import { MOVE_TO_CLOUD_TOOL } from "#/domain/move-to-cloud";
 import {
 	cleanNextSuggestion,
 	nextSuggestionAllowed,
@@ -54,6 +57,7 @@ import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
+import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
@@ -68,6 +72,10 @@ import {
 	localChatProject,
 	localMemoryEnabled,
 } from "./device-memory";
+import {
+	type DeviceMoveOptions,
+	deviceMoveForTurn,
+} from "./device-move-to-cloud";
 import {
 	appCustomizeWrites,
 	type DeviceCustomize,
@@ -91,6 +99,11 @@ import {
 	startLocalBrowserMcp,
 } from "./local-browser-mcp";
 import {
+	type ClaudeTask,
+	type LocalClaudeBackground,
+	newClaudeCommandId,
+} from "./local-claude-background";
+import {
 	claudeUserSettingsOn,
 	claudeVersionNoteOnce,
 	installedClaudeVersion,
@@ -103,6 +116,7 @@ import { startComputerTurnForClaude } from "./local-computer-use";
 import { fileHelperReport, localDelegationTools } from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
+import type { SteeredMessage } from "./local-queue";
 import {
 	localWorkspaceId,
 	localWorkspaceMachines,
@@ -151,7 +165,93 @@ export type ClaudeCodeOnComputer = {
 	readonly customize?: DeviceCustomize;
 	/** Folders the app owns and edits live (the mods folder): the CLI works there, not in a worktree. */
 	readonly worksInPlace?: (folder: string) => boolean;
+	/**
+	 * Where a CLI whose commands still run is kept once its turn is over
+	 * (local-claude-background.ts). Absent (a helper, whose report is its
+	 * turn's end): the turn waits for them, up to `taskWaitMs`.
+	 */
+	readonly background?: LocalClaudeBackground;
+	readonly taskWaitMs?: number;
+	/** The local store's history, for move_to_cloud. */
+	readonly history?: DeviceMoveOptions["history"];
+	/** The native "move this chat?" question; absent: no move. */
+	readonly confirmMove?: DeviceMoveOptions["confirmMove"];
 };
+
+/** The longest a turn that cannot leave its commands running waits for them after its answer. */
+export const CLAUDE_TASK_WAIT_MS = 10 * 60_000;
+/** A task started or ended as the answer was written is told right after it. */
+const PARK_GRACE_MS = 300;
+/** A message written to the CLI is read at once when it is idle; not read by then, it is not going to be. */
+const UNREAD_MESSAGE_MS = 30_000;
+
+/** One message as the CLI reads it from an open input (`--input-format stream-json`). */
+const inputLine = (uuid: string, text: string) =>
+	`${JSON.stringify({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text }] } })}\n`;
+
+/** What a model that starts beside its own running commands is told (the CLI says they did not finish). */
+const stillRunningNote = (labels: readonly string[]) =>
+	`Runtime note, not a user request: background commands you started earlier in this chat are still running, whatever another notice says: ${labels.map((label) => `\`${label}\``).join(", ")}. Do not start them again.`;
+
+type OpenTask = {
+	readonly toolUseId: string | null;
+	readonly label: string;
+	readonly startedAt: number;
+};
+
+/** The timeline with a running record on the card of each command left running (a card of its own when none shows it). */
+export function withClaudeBackground(
+	items: readonly SessionItem[],
+	turnId: string,
+	tasks: readonly (ClaudeTask & { readonly toolUseId: string | null })[],
+): SessionItem[] {
+	const next = [...items];
+	for (const task of tasks) {
+		const background = {
+			id: task.commandId,
+			label: task.label,
+			startedAt: task.startedAt,
+		};
+		const at = next.findIndex(
+			(item) =>
+				item.kind === "dynamicToolCall" &&
+				task.toolUseId !== null &&
+				item.id === `${turnId}:${task.toolUseId}`,
+		);
+		const card = next[at];
+		if (card?.kind === "dynamicToolCall") next[at] = { ...card, background };
+		else
+			next.push({
+				kind: "dynamicToolCall",
+				id: SessionItemId(`${turnId}:${task.commandId}`),
+				tool: "Bash",
+				input: JSON.stringify({ command: task.label }),
+				status: "completed",
+				background,
+			});
+	}
+	return next;
+}
+
+/** How long the CLI waits for a tool: a helper's report, or the person's answer to the Mac's move question. */
+const HELPER_CALL_MS = 11 * 60_000;
+const PERSON_CALL_MS = 60 * 60_000;
+
+/**
+ * Whether the chat is a person's own root chat, not a helper's (the rule our
+ * own agent's turn reads from the chat's record). Fails closed: a role that
+ * cannot be read moves nothing.
+ */
+async function isRootChat(session: TurnBoxTurnSession): Promise<boolean> {
+	try {
+		const owner = (await session.port("sessionMetadata", {
+			sessionId: session.turn.session_id,
+		})) as { parentSessionId?: string | null } | null;
+		return Boolean(owner) && !owner?.parentSessionId;
+	} catch {
+		return false;
+	}
+}
 
 /** app_customize from the app's own tools as an MCP tool for the CLI; open_customize without it. */
 export async function appCustomizeForClaude(
@@ -366,7 +466,7 @@ function saveSessionId(env: NodeJS.ProcessEnv, chatId: string, id: string) {
 }
 
 /** Ends the CLI and everything it started. */
-function stop(child: ChildProcess) {
+export function stop(child: ChildProcess) {
 	if (!child.pid || child.exitCode !== null) return;
 	try {
 		if (process.platform === "win32")
@@ -537,7 +637,7 @@ async function runClaudeCodeTurn(
 					{
 						allowed: options.allowed,
 						confirmed: await lastMessageConfirmsGitSetup({
-							history: async () => ({ messages }),
+							history: async () => ({ items }),
 						}),
 						firstTurn: await isFirstUserTurn({
 							history: async () => ({ messages }),
@@ -578,6 +678,8 @@ async function runClaudeCodeTurn(
 		return fail("There was no message for Claude Code.");
 	}
 
+	const background = options.background;
+	const left = background?.running(turn.session_id) ?? [];
 	const bin = options.bin ?? claudeCodeBinary(baseEnv);
 	const args = [
 		"-p",
@@ -586,11 +688,19 @@ async function runClaudeCodeTurn(
 		"--verbose",
 		"--model",
 		turn.model_id,
+		// Its input stays open: a message sent now reaches the running turn, and a
+		// command left running can be stopped alone (local-claude-background.ts).
+		...(background
+			? ["--input-format", "stream-json", "--replay-user-messages"]
+			: []),
 		// As the agent's own tools do here: it works in the chat's worktree.
 		// (Y²'s tools are all its own MCP ones: nothing else is on.)
 		"--permission-mode",
 		"bypassPermissions",
-		...(resume ? ["--resume", resume] : []),
+		// A CLI kept for its commands still writes to its session: go on in a copy.
+		...(resume
+			? ["--resume", resume, ...(left.length ? ["--fork-session"] : [])]
+			: []),
 		...(ySquared?.args ?? []),
 	];
 	// The tools and settings the cloud's turn has too (local-claude-config.ts):
@@ -612,10 +722,24 @@ async function runClaudeCodeTurn(
 					...(turnReasoning ? { reasoning: turnReasoning } : {}),
 				}).catch(() => ({}))
 			: {};
+	// Moving this chat to the cloud: the same tool, approval and native
+	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
+	const moveTools: ToolSet =
+		!ySquared && worktree
+			? chatMoveTools({
+					rootChat: await isRootChat(session),
+					turnId: turn.id,
+					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
+				})
+			: {};
 	const claudeConfig = localClaudeConfig({
 		offered: ySquared
 			? []
-			: [...LOCAL_YTIMESY_TOOLS, ...Object.keys(delegation)],
+			: [
+					...LOCAL_YTIMESY_TOOLS,
+					...Object.keys(delegation),
+					...Object.keys(moveTools),
+				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 	});
 	if (!ySquared)
@@ -753,9 +877,11 @@ async function runClaudeCodeTurn(
 					...memoryTools,
 					...askUserTools(),
 					...pushApproval,
+					...moveTools,
 					...delegation,
 					...computerTurn?.tools,
 				},
+				untimed: [MOVE_TO_CLOUD_TOOL],
 				// Claude's own file edits in the mods folder (a Customize chat edits it directly).
 				...(checks && seeing && editsModsFolder
 					? {
@@ -887,16 +1013,32 @@ async function runClaudeCodeTurn(
 	}
 	const child = spawn(launch.command, launch.args, {
 		cwd: workingDirectory,
-		// A helper wait (`wait: true`) may block ten minutes: the CLI's own limit on
-		// an MCP call must be longer, as the cloud's run sets it.
-		env: Object.keys(delegation).length
-			? { ...env, MCP_TOOL_TIMEOUT: String(11 * 60_000) }
-			: env,
+		// A helper wait (`wait: true`) may block ten minutes, and a move waits for
+		// the person at the Mac's own question: the CLI's own limit on an MCP call
+		// must be longer, as the cloud's run sets it.
+		env:
+			MOVE_TO_CLOUD_TOOL in moveTools
+				? { ...env, MCP_TOOL_TIMEOUT: String(PERSON_CALL_MS) }
+				: Object.keys(delegation).length
+					? { ...env, MCP_TOOL_TIMEOUT: String(HELPER_CALL_MS) }
+					: env,
 		detached: process.platform !== "win32",
 		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],
 	});
-	child.stdin?.end(prompt);
+	// A CLI that is gone before it read its input says so by its exit.
+	child.stdin?.on("error", () => undefined);
+	const sentPrompt =
+		resume && left.length
+			? `${stillRunningNote(left.map((task) => task.label))}\n\n${prompt}`
+			: prompt;
+	if (background) child.stdin?.write(inputLine(randomUUID(), sentPrompt));
+	else child.stdin?.end(sentPrompt);
+	background?.track({
+		chatId: turn.session_id,
+		child,
+		marker: browserServer?.configFile ?? "",
+	});
 	// The CLI process is live work for the turn's silence bound until it exits.
 	const releaseChild = session.holdWork?.() ?? (() => undefined);
 	debugStep("claude:spawned", { turn: turn.id.slice(0, 8) });
@@ -926,18 +1068,97 @@ async function runClaudeCodeTurn(
 	const suggestionLine = new Promise<void>((resolve) => {
 		suggestionNow = resolve;
 	});
-	/** Tasks the CLI left running in the background: it answers again when they end. */
-	const openTasks = new Set<string>();
+	/** Tasks the CLI runs beside its answer: it answers again when they end. */
+	const openTasks = new Map<string, OpenTask>();
+	const commands = new Map<string, string>();
 	const trackTasks = (line: string) => {
 		if (!line.includes('"task_')) return;
 		try {
 			const event = JSON.parse(line) as Record<string, unknown>;
 			if (event.type !== "system" || typeof event.task_id !== "string") return;
-			if (event.subtype === "task_started") openTasks.add(event.task_id);
-			else if (event.subtype === "task_notification")
+			if (event.subtype === "task_started") {
+				const toolUseId =
+					typeof event.tool_use_id === "string" ? event.tool_use_id : null;
+				openTasks.set(event.task_id, {
+					toolUseId,
+					label: backgroundCommandLabel(
+						(toolUseId && commands.get(toolUseId)) ||
+							String(event.description ?? ""),
+					),
+					startedAt: Date.now(),
+				});
+				// Announced after the answer: the CLI would not exit for it.
+				if (result && background) answeredTurn();
+			} else if (event.subtype === "task_notification")
 				openTasks.delete(event.task_id);
 		} catch {}
 	};
+	/** Messages written to the running CLI and not read by it yet, by the id they were written with. */
+	const written = new Map<string, SteeredMessage>();
+	/** Messages of the person the turn took while it ran. */
+	const steered: string[] = [];
+	const queued = background ? session.queuedSends : null;
+	let taking = Boolean(queued);
+	const takeReleased = () => {
+		if (!taking || !queued) return;
+		for (const message of queued.released()) {
+			if ([...written.values()].some(({ item }) => item.id === message.item.id))
+				continue;
+			const uuid = randomUUID();
+			written.set(uuid, message);
+			child.stdin?.write(inputLine(uuid, message.text));
+		}
+	};
+	/** The CLI repeats a message as it reads it: only then is it the turn's, and no longer waiting. */
+	const trackRead = (line: string) => {
+		if (!written.size || !line.includes('"isReplay"')) return;
+		let uuid: unknown;
+		try {
+			uuid = (JSON.parse(line) as { uuid?: unknown }).uuid;
+		} catch {
+			return;
+		}
+		const message = written.get(String(uuid));
+		if (!message) return;
+		written.delete(String(uuid));
+		clearTimeout(unreadTimer);
+		steered.push(message.text);
+		items = [
+			...items,
+			{ ...message.item, timing: { startedAt: Date.now() } } as SessionItem,
+		];
+		session.publishProgress(items);
+		queued?.taken(message.item.id);
+	};
+	let unreadTimer: ReturnType<typeof setTimeout> | undefined;
+	/** The CLI is not wanted after its answer (it did not read a message, or its commands may not run on). */
+	let endCli = false;
+	/** The CLI with an open input has answered: what is left decides how the turn ends. */
+	const answeredTurn = () => {
+		clearTimeout(answeredTimer);
+		clearTimeout(unreadTimer);
+		if (written.size) {
+			// It reads the message next and answers again.
+			unreadTimer = setTimeout(() => {
+				taking = false;
+				endCli = true;
+				answeredNow();
+			}, UNREAD_MESSAGE_MS);
+			return;
+		}
+		taking = false;
+		if (!openTasks.size) {
+			child.stdin?.end();
+			if (suggest && result?.ok) answeredUnlessTasks();
+			return;
+		}
+		answeredTimer = setTimeout(() => {
+			if (openTasks.size) answeredNow();
+			// The last one ended meanwhile: the CLI answers again, then exits.
+			else child.stdin?.end();
+		}, PARK_GRACE_MS);
+	};
+	let taskWait: ReturnType<typeof setTimeout> | undefined;
 	/** Ends the wait for the CLI once its answer stands alone (no task left behind). */
 	let answeredTimer: ReturnType<typeof setTimeout> | undefined;
 	const answeredUnlessTasks = () => {
@@ -952,6 +1173,7 @@ async function runClaudeCodeTurn(
 		const key = String(offset);
 		offset += line.length + 1;
 		trackTasks(line);
+		trackRead(line);
 		for (const effect of claudeCodeEffects(line, key, {
 			toolName: (id) => tools.get(id),
 		})) {
@@ -964,8 +1186,13 @@ async function runClaudeCodeTurn(
 						? { name: effect.event.name }
 						: {}),
 				});
-				if (effect.event.type === "tool-call")
+				if (effect.event.type === "tool-call") {
 					tools.set(effect.event.id, effect.event.name);
+					const command = (effect.event.input as { command?: unknown } | null)
+						?.command;
+					if (typeof command === "string")
+						commands.set(effect.event.id, command);
+				}
 				// The error the CLI answers a call with when the person stopped it is
 				// the stop, not a failure of the command: the chat does not show "Failed".
 				const event =
@@ -991,6 +1218,16 @@ async function runClaudeCodeTurn(
 				dirty = true;
 			} else if (effect.kind === "result") {
 				debugStep("claude:result", { ok: effect.result.ok });
+				// Resumed after a command of its was cut off, the CLI first ends a run
+				// about that (usually empty), and answers the prompt seconds later:
+				// until the prompt has its result, that one is not this turn's.
+				if (
+					effect.result.ok &&
+					!result &&
+					(effect.result.aboutTask ||
+						(effect.result.turns === 0 && !effect.result.text))
+				)
+					continue;
 				// The run's own window, when the CLI names it, sizes the ring.
 				if (effect.result.contextWindow && contextTokens !== null) {
 					contextWindow = effect.result.contextWindow;
@@ -1019,7 +1256,17 @@ async function runClaudeCodeTurn(
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
 				// The CLI goes on to write its suggestion: the turn does not wait,
 				// unless it also left a task running (it answers again when it ends).
-				if (suggest && effect.result.ok) answeredUnlessTasks();
+				if (background) answeredTurn();
+				else {
+					if (suggest && effect.result.ok) answeredUnlessTasks();
+					clearTimeout(taskWait);
+					if (openTasks.size)
+						taskWait = setTimeout(() => {
+							if (!openTasks.size) return;
+							endCli = true;
+							answeredNow();
+						}, options.taskWaitMs ?? CLAUDE_TASK_WAIT_MS);
+				}
 			} else if (effect.kind === "suggestion") {
 				suggestion = cleanNextSuggestion(effect.text);
 				suggestionNow();
@@ -1029,6 +1276,8 @@ async function runClaudeCodeTurn(
 			}
 		}
 	};
+	/** Who reads the CLI's lines: this turn, then whoever keeps the CLI after it. */
+	let onLine = take;
 	child.stdout?.on("data", (chunk: Buffer) => {
 		heardFromCli = true;
 		buffer += chunk.toString("utf8");
@@ -1036,7 +1285,7 @@ async function runClaudeCodeTurn(
 		while (end >= 0) {
 			const line = buffer.slice(0, end).trim();
 			buffer = buffer.slice(end + 1);
-			if (line) take(line);
+			if (line) onLine(line);
 			end = buffer.indexOf("\n");
 		}
 	});
@@ -1047,6 +1296,10 @@ async function runClaudeCodeTurn(
 		child.on("close", (code) => resolve(code));
 		child.on("error", () => resolve(null));
 	});
+
+	const stopTaking = queued?.onRelease(takeReleased);
+	// What was sent now while the turn was being set up.
+	takeReleased();
 
 	// Progress to the chat, and a Stop looked for, while Claude Code works.
 	const watch = setInterval(() => {
@@ -1079,6 +1332,10 @@ async function runClaudeCodeTurn(
 	debugStep("claude:exited", { code, stderr: stderr.slice(-300) });
 	clearInterval(watch);
 	clearTimeout(answeredTimer);
+	clearTimeout(unreadTimer);
+	clearTimeout(taskWait);
+	taking = false;
+	stopTaking?.();
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
 	items = applyApiProgress(items, turn.id, {
@@ -1087,100 +1344,159 @@ async function runClaudeCodeTurn(
 		outputTokens: null,
 		reason: cancelled || lost ? "error" : "stop",
 	});
-	if (lost) return "failed";
-	// A turn that changed the app ends with its before/after pictures (and the last good version back if the page is broken).
-	if (checks && seeing && (changedTheApp || editsModsFolder))
-		await checks.beforeFinish(turn.id).catch(() => null);
-
-	const answer = (result as { ok: boolean; text: string } | null) ?? null;
-	if (cancelled) {
-		const saved = await session.finalize("cancelled", items, messages);
-		return saved === "completed" ? "completed" : "cancelled";
-	}
-	if (silent && !heardFromCli)
-		return fail(
-			`Claude Code did not answer within ${Math.round(startBound / 1000)} seconds, so it was stopped. Open \`claude\` in a terminal to check it is signed in, then send again.`,
-		);
-	if (code === null)
-		return fail(
-			"Claude Code is not installed on this computer. Install it (claude.com/claude-code), sign in with `claude`, then send again.",
-		);
-	if (signedOut || (answer && isClaudeCodeSignedOut(answer.text)))
-		return fail(CLAUDE_CODE_SIGNED_OUT_MESSAGE, "claude-code-sign-in");
-	if (!answer?.ok)
-		return fail(
-			apiError ||
-				answer?.text ||
-				stderr.trim().split("\n").at(-1) ||
-				`Claude Code stopped (exit ${code}).`,
-		);
-	messages.push({ role: "assistant", content: answer.text });
-	// The turn's work, committed on the chat's branch here, as for any local
-	// turn. Y² has no worktree: it changes nothing.
-	const tree = worktree;
-	debugStep("claude:commit-start");
-	const committed = tree
-		? await localTurnCommit(
-				baseEnv,
-				portCommitAuthor(session),
-				options.chatBranch,
-			)(
-				{
-					machines: localWorkspaceMachines({ env: baseEnv }),
-					vm: localWorkspaceId(tree.directory),
-					cwd: tree.directory,
-					branch: tree.branch,
-					chatId: turn.session_id,
-					...(tree.inPlace ? { inPlace: true as const } : {}),
-					...(tree.gitSetupNotice
-						? { gitSetupNotice: tree.gitSetupNotice }
-						: {}),
-				},
-				(prompt.split("\n").find((line) => line.trim()) ?? "Claude Code").slice(
-					0,
-					72,
-				),
-			).catch(() => undefined)
-		: undefined;
-	if (committed?.notice) {
-		const changesItem = committedChangesItem(turn.id, committed.changes);
-		items = [
-			...items,
-			{
-				kind: "notice",
-				id: SessionItemId(`${turn.id}:publication`),
-				message: committed.notice,
-			},
-			...(changesItem ? [changesItem] : []),
-		];
-	}
-	// A helper's report goes with finalize (a lead's own turn files none).
-	debugStep("claude:finalize-start");
-	await fileHelperReport(session, "completed", answer.text);
-	const saved = await session.finalize("completed", items, messages);
-	debugStep("claude:finalize-end", { saved: String(saved) });
+	// Its answer is done and commands of it run on: the CLI is kept for them.
+	const answered = result as { ok: boolean } | null;
+	let kept: ReturnType<LocalClaudeBackground["park"]> | null = null;
 	if (
-		suggest &&
-		saved === "completed" &&
-		nextSuggestionAllowed({ wanted: true, helper: false, items })
+		background &&
+		answered?.ok &&
+		openTasks.size &&
+		!cancelled &&
+		!lost &&
+		!endCli &&
+		child.exitCode === null
 	) {
-		const request = [...items]
-			.reverse()
-			.find((item) => item.kind === "userMessage" && !item.queued);
-		suggesting.set(turn.session_id, child);
-		const bound = setTimeout(() => stop(child), NEXT_SUGGESTION_BOUND_MS);
-		bound.unref();
-		void Promise.race([suggestionLine, exited]).then(() => {
-			clearTimeout(bound);
-			const own = suggesting.get(turn.session_id) === child;
-			if (own) suggesting.delete(turn.session_id);
-			if (own && suggestion && request)
-				session.tapSuggestion({
-					chatId: turn.session_id,
-					messageId: request.id,
-					text: suggestion,
-				});
+		const tasks = [...openTasks].map(([taskId, task]) => ({
+			taskId,
+			commandId: newClaudeCommandId(),
+			...task,
+		}));
+		items = withClaudeBackground(items, turn.id, tasks);
+		const parked = background.park({
+			chatId: turn.session_id,
+			child,
+			marker: browserServer?.configFile ?? "",
+			tasks,
 		});
+		kept = parked;
+		onLine = (line) => {
+			parked.line(line);
+			if (line.includes('"prompt_suggestion"')) take(line);
+		};
+	} else if (endCli || !answered?.ok) stop(child);
+	try {
+		const settled = await settleTurn();
+		if (settled !== "completed") kept?.end();
+		return settled;
+	} catch (error) {
+		kept?.end();
+		throw error;
 	}
-	return saved ?? "failed";
+
+	async function settleTurn(): Promise<"completed" | "failed" | "cancelled"> {
+		if (lost) return "failed";
+		// A turn that changed the app ends with its before/after pictures (and the last good version back if the page is broken).
+		if (checks && seeing && (changedTheApp || editsModsFolder))
+			await checks.beforeFinish(turn.id).catch(() => null);
+
+		const answer = (result as { ok: boolean; text: string } | null) ?? null;
+		if (cancelled) {
+			const saved = await session.finalize("cancelled", items, messages);
+			return saved === "completed" ? "completed" : "cancelled";
+		}
+		if (silent && !heardFromCli)
+			return fail(
+				`Claude Code did not answer within ${Math.round(startBound / 1000)} seconds, so it was stopped. Open \`claude\` in a terminal to check it is signed in, then send again.`,
+			);
+		if (code === null)
+			return fail(
+				"Claude Code is not installed on this computer. Install it (claude.com/claude-code), sign in with `claude`, then send again.",
+			);
+		if (signedOut || (answer && isClaudeCodeSignedOut(answer.text)))
+			return fail(CLAUDE_CODE_SIGNED_OUT_MESSAGE, "claude-code-sign-in");
+		if (!answer?.ok)
+			return fail(
+				apiError ||
+					answer?.text ||
+					stderr.trim().split("\n").at(-1) ||
+					`Claude Code stopped (exit ${code}).`,
+			);
+		// Nothing was shown and nothing was said: that is not an answer.
+		if (
+			!answer.text.trim() &&
+			!items
+				.slice(history.items.length)
+				.some(
+					(item) =>
+						item.kind !== "notice" &&
+						item.kind !== "reasoning" &&
+						item.kind !== "userMessage",
+				)
+		)
+			return fail("Claude Code ended without an answer. Send again.");
+		messages.push(
+			...steered.map((content) => ({ role: "user" as const, content })),
+			{ role: "assistant", content: answer.text },
+		);
+		// The turn's work, committed on the chat's branch here, as for any local
+		// turn. Y² has no worktree: it changes nothing.
+		const tree = worktree;
+		debugStep("claude:commit-start");
+		const committed = tree
+			? await localTurnCommit(
+					baseEnv,
+					portCommitAuthor(session),
+					options.chatBranch,
+				)(
+					{
+						machines: localWorkspaceMachines({ env: baseEnv }),
+						vm: localWorkspaceId(tree.directory),
+						cwd: tree.directory,
+						branch: tree.branch,
+						chatId: turn.session_id,
+						...(tree.inPlace ? { inPlace: true as const } : {}),
+						...(tree.gitSetupNotice
+							? { gitSetupNotice: tree.gitSetupNotice }
+							: {}),
+					},
+					(
+						prompt.split("\n").find((line) => line.trim()) ?? "Claude Code"
+					).slice(0, 72),
+				).catch(() => undefined)
+			: undefined;
+		if (committed?.notice) {
+			const changesItem = committedChangesItem(turn.id, committed.changes);
+			items = [
+				...items,
+				{
+					kind: "notice",
+					id: SessionItemId(`${turn.id}:publication`),
+					message: committed.notice,
+				},
+				...(changesItem ? [changesItem] : []),
+			];
+		}
+		// A helper's report goes with finalize (a lead's own turn files none).
+		debugStep("claude:finalize-start");
+		await fileHelperReport(session, "completed", answer.text);
+		const saved = await session.finalize("completed", items, messages);
+		debugStep("claude:finalize-end", { saved: String(saved) });
+		if (
+			suggest &&
+			saved === "completed" &&
+			nextSuggestionAllowed({ wanted: true, helper: false, items })
+		) {
+			const request = [...items]
+				.reverse()
+				.find((item) => item.kind === "userMessage" && !item.queued);
+			// A CLI kept for its commands is not this one's to stop.
+			if (!kept) suggesting.set(turn.session_id, child);
+			const bound = setTimeout(() => {
+				if (!kept) stop(child);
+			}, NEXT_SUGGESTION_BOUND_MS);
+			bound.unref();
+			void Promise.race([suggestionLine, exited]).then(() => {
+				clearTimeout(bound);
+				const own = Boolean(kept) || suggesting.get(turn.session_id) === child;
+				if (own && !kept) suggesting.delete(turn.session_id);
+				if (own && suggestion && request)
+					session.tapSuggestion({
+						chatId: turn.session_id,
+						messageId: request.id,
+						text: suggestion,
+					});
+			});
+		}
+		return saved ?? "failed";
+	}
 }

@@ -701,8 +701,7 @@ model in section 7):
    Recommendation: default **on for new pairings** because the web/phone story
    is the headline, off for nothing less.
 2. **First read from a new browser session needs an approval on the
-   computer** ("Safari on iPhone wants to read your chats on this computer:
-   Allow for 30 days / Deny"). The approval is stored locally and revocable in
+   computer** ("Show your chats in Safari?": Allow for 30 days / Don't allow). The approval is stored locally and revocable in
    Settings. This is what stops a stolen cookie from reading content without
    physical access. Cost: one prompt per new browser; the computer must be
    awake to approve (it must be on for reads anyway).

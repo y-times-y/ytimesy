@@ -755,7 +755,7 @@ describe("Y projects: the Y² and Threads sections", () => {
 			expect(y2).toContain('aria-label="Add a Super agent"');
 		});
 
-		it("a Super agent row has an Archive action like a thread row's; the computer's first one has none", () => {
+		it("a Super agent row has an Archive action like a thread row's; a computer's first one has it when its app can archive it", () => {
 			const archive = () => undefined;
 			const html = view(true, {
 				projects: [{ ...alpha, yEnabled: true }],
@@ -780,6 +780,17 @@ describe("Y projects: the Y² and Threads sections", () => {
 				onArchiveSuperAgent: archive,
 			});
 			expect(sections(onComputer).y2).not.toContain("Archive ");
+			const newer = { ...local, archivesFirstSuperAgent: true };
+			expect(
+				sections(
+					view(true, {
+						projects: [newer],
+						chats: mine,
+						projectChats: [{ project: newer, chats: mine }],
+						onArchiveSuperAgent: archive,
+					}),
+				).y2,
+			).toContain('title="Archive Super agent"');
 		});
 
 		it("an archived Super agent leaves no row, and none waits for a new one", () => {

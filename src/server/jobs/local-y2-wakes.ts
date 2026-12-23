@@ -71,6 +71,8 @@ export type LocalY2WakeDeps = {
 	readonly titleOf?: (chatId: string) => string | null;
 	/** Null for a chat that wakes nobody: a Super agent, a helper, a chat in no project or in one whose Super agent is off. */
 	readonly targetOf: (chatId: string) => LocalY2Target | null;
+	/** The project's target as it is now (its Super agent may be archived while a wake waits); absent: the one noted. */
+	readonly liveTarget?: (projectId: string) => LocalY2Target | null;
 	/** The settled turn's note; null when the chat cannot be read. */
 	readonly noteOf: (
 		chatId: string,
@@ -194,8 +196,14 @@ export function createLocalY2Wakes(deps: LocalY2WakeDeps) {
 		const clock = clocks.get(projectId);
 		if (batch?.timer) clearTimeout(batch.timer);
 		if (batch) batch.timer = null;
-		const target = batch?.target ?? clock?.target;
-		if (!target || (!batch?.events.length && !proactive.length)) return false;
+		const noted = batch?.target ?? clock?.target;
+		if (!noted || (!batch?.events.length && !proactive.length)) return false;
+		const target = deps.liveTarget ? deps.liveTarget(projectId) : noted;
+		if (!target) {
+			// Nobody is left to tell: its Super agent was archived meanwhile.
+			pending.delete(projectId);
+			return false;
+		}
 		const at = now();
 		const events = batch?.events ?? [];
 		if (events.length) {
@@ -239,6 +247,7 @@ export function createLocalY2Wakes(deps: LocalY2WakeDeps) {
 				// The marker hides it from the chat as the cloud's wake is hidden: it is
 				// ytimesy's note to the Super agent, never the person's message.
 				text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
+				sentBy: "wake",
 				modelId,
 				clientTurnId: deps.newId(),
 				...(first

@@ -111,6 +111,7 @@ export async function startProjectSetupInBackground(
 			},
 			{
 				text: ENVIRONMENT_SETUP_PROMPT,
+				sentBy: "app",
 				modelId: model.modelId,
 				idempotencyKey: initialSetupMessageId(projectId),
 				environmentSetup: true,

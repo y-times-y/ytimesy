@@ -77,6 +77,7 @@ async function startLinkedChat(
 			},
 			{
 				text: chat.message,
+				sentBy: "app",
 				modelId,
 				idempotencyKey: input.requestId,
 			},

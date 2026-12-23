@@ -23,6 +23,15 @@ export type BackgroundCommandRecord = {
 	readonly endedAt?: number;
 };
 
+/**
+ * A command Claude Code itself runs on a person's computer: it lives in the
+ * CLI that started it (local-claude-background.ts), not in a command session
+ * of ytimesy's own tools, so it is watched and stopped there.
+ */
+export const CLAUDE_COMMAND_PREFIX = "claude-";
+export const isClaudeCommandId = (id: string) =>
+	id.startsWith(CLAUDE_COMMAND_PREFIX);
+
 export type BackgroundCommandStatus = "running" | "exited" | "failed";
 
 const LABEL_MAX_CHARACTERS = 60;
@@ -101,7 +110,12 @@ export function runningBackgroundCommands(
 			running.delete(record.id);
 			continue;
 		}
-		if (now - record.startedAt > maxSeconds * 1000) continue;
+		// Claude Code's own have no safety cap: they end with the app at the latest.
+		if (
+			now - record.startedAt > maxSeconds * 1000 &&
+			!isClaudeCommandId(record.id)
+		)
+			continue;
 		running.set(record.id, {
 			id: record.id,
 			label: record.label,
