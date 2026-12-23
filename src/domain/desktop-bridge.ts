@@ -440,18 +440,30 @@ export interface LocalChatsReadBridge {
 	 * as queued user messages. With `remove` (a message id), that message is
 	 * taken out of the chat's queue first and never starts; the answer is what
 	 * still waits. An older app ignores `remove` (the message is still listed).
+	 * With `change`, the message is sent now (the running turn reads it at its
+	 * next step) or rewritten; only for a message the app marked `changeable`.
 	 */
 	queued(input: {
 		readonly chatId: string;
 		readonly remove?: string;
+		readonly change?: {
+			readonly act: "send" | "edit";
+			readonly messageId: string;
+			readonly text?: string;
+		};
 	}): Promise<readonly import("./session-item").UserMessageItem[]>;
 	/**
 	 * Stop for a chat whose turn runs on this computer alone (local-only chats):
 	 * no server holds that turn, so the server's Stop cannot reach it. True when
 	 * such a turn was running and has been told to stop; false for any other
 	 * chat (the page then stops it the server's way). Absent in an older app.
+	 * With a helper's or a Claude Code command's id (`claude-…`), that one is
+	 * stopped; `inChat` then names its chat (a browser needs it).
 	 */
-	stop?(input: { readonly chatId: string }): Promise<boolean>;
+	stop?(input: {
+		readonly chatId: string;
+		readonly inChat?: string;
+	}): Promise<boolean>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */

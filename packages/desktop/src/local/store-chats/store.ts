@@ -2339,6 +2339,16 @@ export class ChatStore {
 		).map((row) => row.chat_id);
 	}
 
+	/** Rewrites a waiting message in its place (an edit, Send now). */
+	queueUpdate(entry: QueuedSend) {
+		this.write("queue-update", true, () => {
+			this.prepare("update queue set body=? where message_id=?").run(
+				this.sealer.seal(JSON.stringify(entry), `queue|${entry.messageId}`),
+				entry.messageId,
+			);
+		});
+	}
+
 	queueRemove(messageId: string) {
 		this.write("queue-remove", true, () => {
 			this.prepare("delete from queue where message_id=?").run(messageId);

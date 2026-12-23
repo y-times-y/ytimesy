@@ -426,6 +426,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	changeQueuedOnComputer,
 	computerChatDeviceId,
 	isLiveComputer,
 	liveChatBusy,
@@ -3690,15 +3691,23 @@ export function WorkspaceHome({
 					: item,
 			),
 		}));
-		return updateQueued({
-			data: {
-				...sessionScope(),
-				messageId,
-				text,
-				...(environmentSetup ? { environmentSetup: true } : {}),
-			},
-		})
-			.then((next) => applyActionAnswer(epoch, chatId, next))
+		const scope = sessionScope();
+		// A message a computer keeps in its own queue is rewritten there.
+		return changeQueuedOnComputer(chatId, { act: "edit", messageId, text })
+			.then((there) => {
+				if (there) {
+					if (epoch === sessionEpoch.current) refetchOpenSession.current();
+					return;
+				}
+				return updateQueued({
+					data: {
+						...scope,
+						messageId,
+						text,
+						...(environmentSetup ? { environmentSetup: true } : {}),
+					},
+				}).then((next) => applyActionAnswer(epoch, chatId, next));
+			})
 			.catch((cause) => {
 				toast.error(publicFailureMessage(cause));
 				if (!previous || epoch !== sessionEpoch.current) return;
@@ -4827,7 +4836,11 @@ export function WorkspaceHome({
 						// Sent during a run, it waits for the run's next step.
 						items:
 							current.turnStatus === "running"
-								? markedQueuedSend(items, pending.messageId)
+								? markedQueuedSend(
+										items,
+										pending.messageId,
+										parseLocalRouteId(resolvedModel) !== null,
+									)
 								: items,
 					};
 				});
@@ -6129,6 +6142,7 @@ export function WorkspaceHome({
 													onLoad: loadOlderHelperItems,
 												}}
 												backgroundRuns={backgroundRuns}
+												onCommandStopped={() => refetchOpenSession.current()}
 												memoryActions={memoryActions}
 												key={composerKey.current.key}
 												onDraftStarted={prewarmOpenChat}
@@ -6371,16 +6385,28 @@ export function WorkspaceHome({
 																: item,
 														),
 													}));
-													void releaseQueued({
-														data: {
-															...sessionScope(),
-															messageId,
-															...(text ? { text } : {}),
-														},
+													const scope = sessionScope();
+													void changeQueuedOnComputer(chatId, {
+														act: "send",
+														messageId,
+														...(text ? { text } : {}),
 													})
-														.then((next) =>
-															applyActionAnswer(epoch, chatId, next),
-														)
+														.then((there) => {
+															if (there) {
+																if (epoch === sessionEpoch.current)
+																	refetchOpenSession.current();
+																return;
+															}
+															return releaseQueued({
+																data: {
+																	...scope,
+																	messageId,
+																	...(text ? { text } : {}),
+																},
+															}).then((next) =>
+																applyActionAnswer(epoch, chatId, next),
+															);
+														})
 														.catch((cause) => {
 															toast.error(publicFailureMessage(cause));
 															if (!previous || epoch !== sessionEpoch.current)

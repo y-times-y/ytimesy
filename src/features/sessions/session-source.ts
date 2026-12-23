@@ -372,10 +372,32 @@ export async function removeQueuedOnThisComputer(
 	chatId: string,
 	messageId: string,
 ) {
-	const local = localSource();
+	const local = queueSource(chatId);
 	return local
 		? (await local).removeQueued(chatId, messageId)
 		: ("not-here" as const);
+}
+
+/** Where a computer's queue for the chat is reached: the app's own, or the computer a browser reads the chat from. */
+const queueSource = (chatId: string) =>
+	onComputer.has(chatId) ? liveSource() : localSource();
+
+/**
+ * Send now or Edit on a waiting message a computer keeps in its own queue.
+ * False: it is the server's (or already taken), and the caller asks there.
+ */
+export async function changeQueuedOnComputer(
+	chatId: string | null | undefined,
+	change: { act: "send" | "edit"; messageId: string; text?: string },
+) {
+	const local = chatId ? queueSource(chatId) : null;
+	return local && chatId ? (await local).changeQueued(chatId, change) : false;
+}
+
+/** Ends one command Claude Code left running in a chat on a computer (its row in the agents list). */
+export async function stopCommandOnComputer(chatId: string, commandId: string) {
+	const local = queueSource(chatId);
+	return local ? (await local).stopCommand(chatId, commandId) : false;
 }
 
 /**

@@ -101,10 +101,10 @@ test("a command left running in the background shows as running, a message sent 
 		{ repos: ["build-app"] },
 	));
 
-// The same on Claude Code (its own CLI): a task it leaves in the background
-// keeps the CLI running after its first answer, and it answers again when the
-// task ends (the real CLI 2.1 does this in print mode).
-test("Claude Code: a task left in the background shows the chat as working, a message sent meanwhile waits and runs after, and after the end the chat takes the next message", () =>
+// The same on Claude Code (its own CLI): its turn ends with its answer while
+// the task runs on, so a message sent meanwhile runs at once, and the task's
+// end wakes the chat, as for any other model.
+test("Claude Code: a task left in the background shows as running, a message sent meanwhile runs at once, and its end wakes the chat", () =>
 	journey(
 		context,
 		"background-work-claude-code",
@@ -123,29 +123,35 @@ test("Claude Code: a task left in the background shows the chat as working, a me
 				);
 				const group = await app.groupOf(chatId);
 				const list = await agentsList(app);
-				if (!stop && group !== "working" && !/background running/i.test(list))
+				if (stop || !/background running/i.test(list))
 					wrong.push(
-						`while the task runs the chat shows nothing running (row: ${group}, agents list: "${list}")`,
+						`while the task runs (Stop: ${stop}, row: ${group}, agents list: "${list}")`,
 					);
 
 				const during = "Sent while the task runs";
 				await app.send(during);
-				await delay(2500);
-				const early = (await app.problems()).toasts;
-				if (early.length)
-					wrong.push(`sending while the task runs: ${early.join(" | ")}`);
-				if (app.model.requestsFor(during).length)
-					wrong.push("the message sent meanwhile ran before the task ended");
-				release();
 				await app
-					.waitForReply(chatId, during, 60_000)
+					.waitForReply(chatId, during, 30_000)
 					.catch((error: Error) =>
 						wrong.push(`the message sent meanwhile: ${error.message}`),
 					);
+				release();
+				// The task's end wakes the chat with its notice.
+				const woken = Date.now() + 20_000;
+				while (
+					!app.model.requestsFor("npm run checks").length &&
+					Date.now() < woken
+				)
+					await delay(300);
+				if (!app.model.requestsFor("npm run checks").length)
+					wrong.push("the task's end did not wake the chat");
+				await delay(1000);
 				await app
 					.waitForState(chatId, "idle", 30_000)
 					.catch((error: Error) => wrong.push(error.message));
 				await delay(2000);
+				if (/background running/i.test(await agentsList(app)))
+					wrong.push("still shown as running after it ended");
 				const after = "Sent after everything ended";
 				await app.send(after);
 				await app

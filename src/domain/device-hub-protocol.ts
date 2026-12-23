@@ -123,9 +123,16 @@ export const CHAT_READ_OPS = [
  * Only for a user on the local-only rollout; the computer answers them from its
  * own store and the web keeps no record of them.
  */
-export const COMPUTER_OPS = ["list", "send", "stop", "place"] as const;
+export const COMPUTER_OPS = [
+	"list",
+	"send",
+	"stop",
+	"place",
+	/** Send now, Edit or Remove on a message waiting in the computer's own queue. */
+	"queued",
+] as const;
 /** The ones that change something on the computer (they need the person's remote-starts setting and the first-read approval). */
-export const WRITE_OPS = ["send", "stop", "place"] as const;
+export const WRITE_OPS = ["send", "stop", "place", "queued"] as const;
 export const isWriteOp = (op: string) =>
 	(WRITE_OPS as readonly string[]).includes(op);
 /** The envelope's chat id for an op that names none (the list, a place). */
@@ -144,7 +151,7 @@ export const readArgs = z
 		beforeId: z.string().min(1).max(128).optional(),
 		/** since, subscribe: the revision the viewer holds. */
 		rev: z.number().int().min(0).optional(),
-		/** detail: one item; canvas: one canvas. */
+		/** detail: one item; stop: one command left running; canvas: one canvas. */
 		itemId: z.string().min(1).max(128).optional(),
 		canvasId: z.string().min(1).max(128).optional(),
 		/** blob: content hash and an optional byte range. */
@@ -168,6 +175,8 @@ export const readArgs = z
 			.regex(/^[A-Za-z0-9_-]{8,128}$/)
 			.optional(),
 		sealed: z.string().min(1).max(300_000).optional(),
+		/** queued: what to do with the waiting message `messageId` names. */
+		act: z.enum(["send", "edit", "remove"]).optional(),
 		/** send (first message), place: a project the page knows and a folder id the computer's list gave (never a path). */
 		newChat: z
 			.object({

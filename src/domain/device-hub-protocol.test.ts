@@ -147,14 +147,20 @@ describe("reading a relayed stream", () => {
 
 describe("the computer ops (the web reads and writes a local-only user's computer live)", () => {
 	it("names list, send, stop and place, which a chat read never serves", () => {
-		expect([...COMPUTER_OPS]).toEqual(["list", "send", "stop", "place"]);
+		expect([...COMPUTER_OPS]).toEqual([
+			"list",
+			"send",
+			"stop",
+			"place",
+			"queued",
+		]);
 		for (const op of COMPUTER_OPS) expect(READ_OPS).toContain(op);
 		for (const op of COMPUTER_OPS) expect(CHAT_READ_OPS).not.toContain(op);
 		expect(CHAT_READ_OPS).toContain("page");
 	});
 
 	it("tells the writes from the reads", () => {
-		expect([...WRITE_OPS]).toEqual(["send", "stop", "place"]);
+		expect([...WRITE_OPS]).toEqual(["send", "stop", "place", "queued"]);
 		expect(isWriteOp("send")).toBe(true);
 		expect(isWriteOp("list")).toBe(false);
 		expect(isWriteOp("page")).toBe(false);

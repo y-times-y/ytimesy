@@ -504,13 +504,13 @@ function identityFor(
 }
 
 /** The files of a send, written on this computer; the message's own record of them (no bytes). */
-function materializeAttachments(
-	files: readonly IncomingAttachment[],
-	directory: string,
-	randomId: () => string,
+export function materializeAttachments(
+	files: readonly (IncomingAttachment & { readonly id?: string })[],
+	directory: string = AGENT_ATTACHMENT_DIRECTORY,
+	randomId: () => string = randomUUID,
 ): MessageAttachment[] {
 	return files.map((file) => {
-		const id = randomId();
+		const id = file.id ?? randomId();
 		const name = safeAttachmentName(file.name);
 		const bytes = Buffer.from(file.base64, "base64");
 		const folder = path.join(directory, id);

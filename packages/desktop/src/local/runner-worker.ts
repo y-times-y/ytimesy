@@ -30,6 +30,7 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
+import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
 import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
 import { liveLocalTurns } from "../../../../src/server/jobs/local-turn-guard.ts";
@@ -159,6 +160,8 @@ export type RunnerWorkerMessage =
 			readonly id: number;
 			readonly answer: unknown;
 	  }
+	/** The Claude Code processes of this runner: the main process ends them at quit. */
+	| { readonly type: "claude-pids"; readonly pids: ClaudePids }
 	/** A turn's items as they are made, for the app's own window (before the server has them). */
 	| { readonly type: "turn-progress"; readonly event: LocalProgressEvent }
 	/** A chat's agent called a plugin tool: the main process runs it in the plugin's own process. */
@@ -617,7 +620,7 @@ let drainInbox: () => void = () => undefined;
 /** The runner's own send and stop, for the web's computer ops (set once the runner exists). */
 let runnerRef: Pick<
 	ReturnType<typeof startDeviceRunner>,
-	"startLocal" | "stopLocal"
+	"startLocal" | "stopLocal" | "changeQueued"
 > | null = null;
 
 const runner = startDeviceRunner({
@@ -675,7 +678,21 @@ const runner = startDeviceRunner({
 	version: data.version,
 	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
 	...(data.codexBackend ? { fetch: codexBackendFetch(data.codexBackend) } : {}),
-	...(data.memoryDir ? { memoryDir: data.memoryDir } : {}),
+	...(data.memoryDir
+		? {
+				memoryDir: data.memoryDir,
+				// Beside it, in this app's own folder: another copy of the app has its own.
+				claudeBackgroundFile: path.join(
+					path.dirname(data.memoryDir),
+					"claude-background.json",
+				),
+			}
+		: {}),
+	onClaudePids: (pids) =>
+		parentPort?.postMessage({
+			type: "claude-pids",
+			pids,
+		} satisfies RunnerWorkerMessage),
 	...(data.pollMs ? { pollMs: data.pollMs } : {}),
 	...(data.hub === false
 		? {}
@@ -714,6 +731,8 @@ const runner = startDeviceRunner({
 																	}),
 														stopLocal: (chatId) =>
 															runnerRef?.stopLocal(chatId) === true,
+														changeQueued: (change) =>
+															runnerRef?.changeQueued(change) === true,
 														y2Project: (chatId) => {
 															const project =
 																local.store.localY2Project(chatId);
@@ -1026,6 +1045,9 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 			);
 			return;
 		}
+		// Send now and Edit on a waiting message: the runner holds the turn it may go to.
+		if (request?.op === "queued" && request.change)
+			runner.changeQueued({ chatId: request.chatId, ...request.change });
 		// Stop for a turn that runs here alone: the runner holds it, the server does not.
 		if (request?.op === "stop") {
 			parentPort?.postMessage({

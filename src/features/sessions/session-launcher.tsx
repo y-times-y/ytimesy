@@ -51,6 +51,7 @@ import {
 } from "#/domain/agent-provider";
 import { parseSteering } from "#/domain/agent-steering";
 import { recordedContextUsage } from "#/domain/api-progress";
+import { isClaudeCommandId } from "#/domain/background-command";
 import {
 	chatOwnModelId,
 	composerFallbackModel,
@@ -306,6 +307,7 @@ import {
 	computerChatDeviceId,
 	isLiveComputer,
 	noteChatModel,
+	stopCommandOnComputer,
 } from "./session-source";
 import { SessionTimeline } from "./session-timeline";
 import { showChatModel } from "./shown-chat-model";
@@ -370,6 +372,7 @@ export function SessionLauncher({
 	onEditQueued,
 	onSendQueued,
 	backgroundRuns,
+	onCommandStopped,
 	onDraftStarted,
 	onOpenImportedChat,
 	olderItems,
@@ -445,6 +448,8 @@ export function SessionLauncher({
 	onOpenImportedChat?: (chatId: string) => void;
 	/** Background commands this chat started (their read model), shown as list rows. */
 	backgroundRuns?: readonly BackgroundRun[];
+	/** A command left running was stopped: the chat is read again. */
+	onCommandStopped?: () => void;
 	/** Memory lines recalled or saved by this chat's turns: open, undo, check. */
 	memoryActions?: MemoryMarkerActions;
 	/** The user pressed Stop and the server has not settled the turn yet. */
@@ -1422,15 +1427,30 @@ export function SessionLauncher({
 	});
 	const identities = useMemo(() => helperIdentities(childTasks), [childTasks]);
 	// Helpers of a chat on this computer: the app stops them (no server holds them).
+	// So does it a command Claude Code left running (a dev server).
 	const localHelperIds = useMemo(
 		() =>
-			new Set(childTasks.filter((task) => task.local).map((task) => task.id)),
-		[childTasks],
+			new Set([
+				...childTasks.filter((task) => task.local).map((task) => task.id),
+				...(backgroundRuns ?? [])
+					.filter((run) => isClaudeCommandId(run.id))
+					.map((run) => `background:${run.id}`),
+			]),
+		[childTasks, backgroundRuns],
 	);
-	const stopLocalHelper = (id: string) =>
+	const stopLocalHelper = (id: string) => {
+		const chatId = session.agentSessionId;
+		if (id.startsWith("background:")) {
+			if (chatId)
+				void stopCommandOnComputer(chatId, id.slice("background:".length))
+					.then(() => onCommandStopped?.())
+					.catch(() => toast.error("Couldn't stop it. Try again."));
+			return;
+		}
 		void desktopBridge()
 			?.chats?.stop?.({ chatId: id })
 			.then(() => queryClient.invalidateQueries({ queryKey: ["agent-tasks"] }));
+	};
 	const [selectedAgentId, setSelectedAgentId] = useState(LEAD_ROW_ID);
 	const textareaRef = useRef<HTMLTextAreaElement>(null);
 	// A fresh thread is ready to type in; on a phone the keyboard waits for a tap.
@@ -2149,6 +2169,13 @@ export function SessionLauncher({
 				// Sent during a run (the commit included), the server holds it for the
 				// turn's end; while only the commit remains it shows as sent.
 				...(session.turnStatus === "running" ? { queued: true as const } : {}),
+				// On its way to a computer's own queue: Send now, Edit and Remove
+				// show once that queue has it (nothing could act on them before).
+				...(session.turnStatus === "running" &&
+				(parseLocalRouteId(modelId) ||
+					parseLocalRouteId(session.listedModelId ?? ""))
+					? { onComputer: true as const, changeable: false }
+					: {}),
 				...(files.length
 					? {
 							attachments: files.map((file) => {

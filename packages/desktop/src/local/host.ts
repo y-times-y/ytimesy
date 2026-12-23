@@ -6,6 +6,7 @@
  * back, only LocalChatsState.
  */
 
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -59,6 +60,7 @@ import {
 	git as runGit,
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
+import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
 import {
 	answerLocalPush,
 	localPushStatus,
@@ -680,9 +682,26 @@ export async function startLocalChats(input: {
 		},
 	);
 
-	const stopRunner = () => {
+	/** The runner's Claude Code processes: kept for commands they left running (a dev server), or of turns running now. */
+	let claudePids: ClaudePids = { parked: [], running: [] };
+	/** They end with the runner, also when it has no time left to do it itself; a replaced runner finishes its turns first. */
+	const endClaudePids = (which: "parked" | "all") => {
+		const { parked, running } = claudePids;
+		for (const pid of which === "all" ? [...parked, ...running] : parked)
+			try {
+				if (process.platform === "win32")
+					execFile("taskkill", ["/PID", String(pid), "/T", "/F"], () => {});
+				else process.kill(-pid, "SIGTERM");
+			} catch {
+				// Ended already.
+			}
+		claudePids = { parked: [], running: [] };
+	};
+
+	const stopRunner = (which: "parked" | "all" = "parked") => {
 		const old = worker;
 		worker = null;
+		endClaudePids(which);
 		if (!old) return;
 		old.postMessage({ type: "stop" } satisfies RunnerWorkerCommand);
 		setTimeout(() => void old.terminate(), REPLACED_RUNNER_GRACE_MS).unref();
@@ -985,6 +1004,10 @@ export async function startLocalChats(input: {
 						);
 					return;
 				}
+				if (message.type === "claude-pids") {
+					claudePids = message.pids;
+					return;
+				}
 				if (message.type === "read-log") {
 					readCenter.log(message.entry);
 					return;
@@ -1070,6 +1093,7 @@ export async function startLocalChats(input: {
 		);
 		started.on("error", (error) => {
 			if (worker !== started) return;
+			endClaudePids("all");
 			input.report("local_turn_failed");
 			input.reportFailure?.(error);
 			worker = null;
@@ -2140,7 +2164,7 @@ export async function startLocalChats(input: {
 		stop: () => {
 			app.off("browser-window-focus", lookForClaudeSignIn);
 			clearInterval(rolloutTimer);
-			stopRunner();
+			stopRunner("all");
 		},
 		state,
 		checkLocalStore,

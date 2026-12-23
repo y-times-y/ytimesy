@@ -26,6 +26,10 @@ function memoryStore(): OutgoingStore & { blobs: Map<string, Uint8Array> } {
 		},
 		queueList: (chatId) => queue.filter((entry) => entry.chatId === chatId),
 		queueChats: () => [...new Set(queue.map((entry) => entry.chatId))],
+		queueUpdate(entry) {
+			const at = queue.findIndex((held) => held.messageId === entry.messageId);
+			if (at >= 0) queue[at] = entry;
+		},
 		queueRemove(messageId) {
 			const at = queue.findIndex((entry) => entry.messageId === messageId);
 			if (at >= 0) queue.splice(at, 1);
@@ -89,6 +93,64 @@ function fixture(
 	};
 	return { store, started, dropped, queue, finishTurn };
 }
+
+describe("Send now and Edit on a waiting message", () => {
+	it("offers a released message to the running turn, with its rewritten text, until the turn has read it", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		let told = 0;
+		const stop = f.queue.onRelease(CHAT, () => told++);
+		expect(f.queue.released(CHAT)).toEqual([]);
+		expect(f.queue.release(CHAT, "msg-3", "message 3, shorter")).toBe(true);
+		expect(told).toBe(1);
+		const [offered, ...others] = f.queue.released(CHAT);
+		expect(others).toEqual([]);
+		expect(offered).toMatchObject({
+			text: "message 3, shorter",
+			item: { id: "msg-3", kind: "userMessage" },
+		});
+		f.queue.taken(CHAT, "msg-3");
+		expect(f.queue.waiting(CHAT).map((entry) => entry.messageId)).toEqual([
+			"msg-2",
+		]);
+		stop();
+		f.queue.release(CHAT, "msg-2");
+		expect(told, "the turn left").toBe(1);
+	});
+
+	it("starts a released message no turn read first, once the turn ends", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		f.queue.release(CHAT, "msg-3");
+		await f.finishTurn();
+		await f.finishTurn();
+		expect(f.started.map((r) => r.messageId)).toEqual([
+			"msg-1",
+			"msg-3",
+			"msg-2",
+		]);
+	});
+
+	it("rewrites a waiting message in its place, and says when it no longer waits", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		expect(f.queue.edit(CHAT, "msg-2", "rewritten")).toBe(true);
+		expect(f.queue.edit(CHAT, "msg-2", "  ")).toBe(false);
+		await f.finishTurn();
+		expect(f.started[1]).toMatchObject({
+			messageId: "msg-2",
+			text: "rewritten",
+		});
+		expect(f.queue.edit(CHAT, "msg-2", "too late")).toBe(false);
+		expect(f.queue.release(CHAT, "msg-2")).toBe(false);
+	});
+});
 
 describe("the computer's queue", () => {
 	// A person's report (desktop beta.6, local-only mode): a message typed while a

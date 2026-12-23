@@ -1,6 +1,6 @@
 import { ChevronRight, Square } from "lucide-react";
 import { Tooltip as TooltipPrimitive } from "radix-ui";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import {
 	type AgentPanelRow,
 	foldAgentRows,
@@ -52,6 +52,29 @@ export function AgentPanel({
 		(row) => row.status === "working",
 	).length;
 	const rows = [lead, ...shown, ...(showFinished ? folded : [])];
+	/** A row of the list, with its Stop while it works and can be stopped alone. */
+	const listRow = (row: AgentPanelRow, content: ReactNode) => {
+		const stops = onStop && stoppable?.has(row.id) && row.status === "working";
+		return (
+			<li
+				key={row.id}
+				className={stops ? "agent-panel-item-stoppable" : undefined}
+			>
+				{content}
+				{stops ? (
+					<button
+						type="button"
+						className="agent-row-stop"
+						aria-label={`Stop ${row.name}`}
+						title={`Stop ${row.name}`}
+						onClick={() => onStop(row.id)}
+					>
+						<Square size={10} fill="currentColor" aria-hidden="true" />
+					</button>
+				) : null}
+			</li>
+		);
+	};
 	return (
 		<TooltipPrimitive.Provider delayDuration={200}>
 			<section
@@ -106,36 +129,17 @@ export function AgentPanel({
 					/>
 				</button>
 				<ul className="agent-panel-list">
-					{rows.map((row) => {
-						const stoppableRow =
-							onStop && stoppable?.has(row.id) && row.status === "working";
-						return (
-							<li
-								key={row.id}
-								className={
-									stoppableRow ? "agent-panel-item-stoppable" : undefined
-								}
-							>
-								<AgentRow
-									row={row}
-									now={now}
-									selected={row.id === selectedId}
-									onSelect={() => onSelect(row.id)}
-								/>
-								{stoppableRow ? (
-									<button
-										type="button"
-										className="agent-row-stop"
-										aria-label={`Stop ${row.name}`}
-										title={`Stop ${row.name}`}
-										onClick={() => onStop(row.id)}
-									>
-										<Square size={10} fill="currentColor" aria-hidden="true" />
-									</button>
-								) : null}
-							</li>
-						);
-					})}
+					{rows.map((row) =>
+						listRow(
+							row,
+							<AgentRow
+								row={row}
+								now={now}
+								selected={row.id === selectedId}
+								onSelect={() => onSelect(row.id)}
+							/>,
+						),
+					)}
 					{folded.length ? (
 						<li>
 							<button
@@ -148,11 +152,9 @@ export function AgentPanel({
 							</button>
 						</li>
 					) : null}
-					{background.map((row) => (
-						<li key={row.id}>
-							<AgentRow row={row} now={now} selected={false} />
-						</li>
-					))}
+					{background.map((row) =>
+						listRow(row, <AgentRow row={row} now={now} selected={false} />),
+					)}
 					{/* On a phone the list opens from the summary above it: this is the way
 					    back to the folded form without scrolling up to it. */}
 					<li className="agent-panel-collapse-item">

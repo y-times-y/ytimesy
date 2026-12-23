@@ -50,6 +50,7 @@ import { turnUsageFact } from "#/domain/usage-report";
 import type { LocalNextSuggestion } from "../../domain/next-suggestion";
 import type { InboxRow } from "../edge/device-hub/device-hub-routes";
 import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
+import type { QueuedSendsLink } from "./local-queue";
 import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
 import { TurnPortFailed, TurnPortUnavailable } from "./turn-ports";
@@ -1324,6 +1325,30 @@ export class TurnBoxTurnSession {
 	 * turn's chat or project TurnBoxPortForbidden (403).
 	 */
 	async port<Op extends BoxPortOp>(
+		op: Op,
+		args: BoxPortArgs<Op>,
+	): Promise<unknown> {
+		const queued = this.queuedSends;
+		// Send now on a message waiting on this computer: this turn's inbox has it.
+		if (queued && op === "peerInboxRead") {
+			const rows = (await this.answerPort(op, args)) as unknown[] | null;
+			const sent = queued.released().map((message) => ({
+				id: message.item.id,
+				message: message.text,
+				queued_send: { item: message.item, released: true },
+			}));
+			return [...(rows ?? []), ...sent];
+		}
+		if (queued && op === "peerInboxAccept")
+			for (const id of (args as { ids: readonly string[] }).ids)
+				queued.taken(id);
+		return this.answerPort(op, args);
+	}
+
+	/** The app's queue behind this chat's turn (local-queue.ts, set by the runner); absent: none. */
+	queuedSends: QueuedSendsLink | null = null;
+
+	private async answerPort<Op extends BoxPortOp>(
 		op: Op,
 		args: BoxPortArgs<Op>,
 	): Promise<unknown> {

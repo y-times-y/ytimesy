@@ -16,7 +16,10 @@
 
 import nodePath from "node:path";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
-import { withBackgroundCommandExits } from "../../../../../src/domain/background-command.ts";
+import {
+	isClaudeCommandId,
+	withBackgroundCommandExits,
+} from "../../../../../src/domain/background-command.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
 import { settledTurnItems } from "../../../../../src/domain/turn-end.ts";
 import {
@@ -536,7 +539,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}),
 				},
 				outgoing: store,
-				openBackground: (chatId) =>
+				openBackground: (chatId, also = []) =>
 					safe(
 						"open-background",
 						chatId,
@@ -552,11 +555,13 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 								.itemSummaries(chatId)
 								.filter((row) => row.kind === "dynamicToolCall" && row.itemId)
 								.slice(-40);
-							const ids = new Set<string>();
+							const ids = new Set<string>(also);
 							for (const row of calls) {
 								const item = store.itemDetail(chatId, row.itemId as string);
 								if (item?.kind !== "dynamicToolCall" || !item.background)
 									continue;
+								// Claude Code's own are only what the runner says is open.
+								if (isClaudeCommandId(item.background.id)) continue;
 								if (item.background.exitCode === undefined)
 									ids.add(item.background.id);
 								else ids.delete(item.background.id);

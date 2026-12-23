@@ -76,7 +76,8 @@ export interface LiveReadHandler {
 	 * handler without one answers `unsupported`. `list` is one page of this
 	 * computer's chats and project groups; `send` hands a message (and, for a
 	 * new chat, the project and folder id to start it in) to the computer's own
-	 * send; `stop` ends a running turn of a chat; `place` checks a project and a
+	 * send; `stop` ends a running turn of a chat
+	 * (or, named, one command left running in it); `place` checks a project and a
 	 * folder id this computer allows and answers the new chat's id.
 	 */
 	list?(args: Pick<ReadArgs, "cursor" | "limit" | "query">): Promise<unknown>;
@@ -88,7 +89,16 @@ export interface LiveReadHandler {
 			newChat?: { projectId: string; folderId: string };
 		},
 	): Promise<ComputerAnswer>;
-	stop?(chatId: string): Promise<ComputerAnswer>;
+	stop?(chatId: string, commandId?: string): Promise<ComputerAnswer>;
+	/** Send now, Edit or Remove on a message waiting in the computer's own queue. */
+	queued?(
+		chatId: string,
+		change: {
+			readonly act: "send" | "edit" | "remove";
+			readonly messageId: string;
+			readonly text?: string;
+		},
+	): Promise<ComputerAnswer>;
 	place?(input: {
 		newChat: { projectId: string; folderId: string };
 	}): Promise<ComputerAnswer>;
@@ -391,7 +401,23 @@ export class LiveReadService {
 		};
 		if (op === "list" && handler.list) return result(await handler.list(args));
 		if (op === "stop" && handler.stop)
-			return answered(await handler.stop(chatId));
+			return answered(await handler.stop(chatId, args.itemId));
+		if (op === "queued" && handler.queued) {
+			const { act, messageId, sealed } = args;
+			if (!act || !messageId) return "bad-request";
+			// New text comes sealed to this computer, as a send does.
+			const message = sealed
+				? await this.openMessage(chatId, messageId, sealed)
+				: null;
+			if ((sealed || act === "edit") && !message) return "bad-request";
+			return answered(
+				await handler.queued(chatId, {
+					act,
+					messageId,
+					...(message ? { text: message.text } : {}),
+				}),
+			);
+		}
 		if (op === "place" && handler.place) {
 			if (!args.newChat) return "bad-request";
 			return answered(await handler.place({ newChat: args.newChat }));
@@ -412,8 +438,7 @@ export class LiveReadService {
 				}),
 			);
 		}
-		if (op === "list" || op === "send" || op === "stop" || op === "place")
-			return "unsupported";
+		if ((COMPUTER_OPS as readonly string[]).includes(op)) return "unsupported";
 		if (op === "page") return result(await handler.page(chatId, args));
 		if (op === "since")
 			return result(await handler.since(chatId, args.rev ?? 0));
