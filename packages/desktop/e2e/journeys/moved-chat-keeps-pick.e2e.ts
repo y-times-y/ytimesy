@@ -70,9 +70,10 @@ async function keepsPick(input: {
 	moved: { chatId: string; server: Server };
 }) {
 	const { page, open, send, moved } = input;
-	const other = await page<string>(
-		`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find((row) => row.textContent.includes('Thread 2')).dataset.chatId`,
+	const { rows: others } = await moved.server.client.query<{ id: string }>(
+		"select id from agent_session where title='Thread 2'",
 	);
+	const other = others[0]?.id ?? "";
 	await open(other);
 	await delay(1500);
 	const otherModel = await page<string>(MODEL);
