@@ -351,6 +351,7 @@ import {
 import { FirstProjectHeading } from "../projects/first-project-heading";
 import { useProjectForFolder } from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
+import { noteChatOpened } from "../projects/still-here";
 import {
 	HeldForSetupContext,
 	retryWorkspace,
@@ -4392,6 +4393,7 @@ export function WorkspaceHome({
 
 	function openChat(id: string) {
 		noteUiAction("open-chat");
+		noteChatOpened();
 		// Another chat opened: the address's chat, if still waiting to open, no
 		// longer does (it opened over the person's click once its computer's list
 		// came in, and the address bar stayed on it until then).
