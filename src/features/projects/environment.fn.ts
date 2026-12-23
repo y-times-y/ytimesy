@@ -71,9 +71,13 @@ export const saveProjectEnvironmentFn = createServerFn({ method: "POST" })
 			recipe = parseEnvironmentRecipe(data.recipe);
 		} catch (cause) {
 			throw new Error(
-				cause instanceof Error
-					? `That setup isn't valid: ${cause.message}`
-					: "That setup isn't valid.",
+				`That setup isn't valid: ${
+					cause instanceof z.ZodError
+						? z.prettifyError(cause).split("\n")[0]?.replace(/^✖ /, "")
+						: cause instanceof Error
+							? cause.message
+							: "it could not be read."
+				}`,
 			);
 		}
 		const result = await saveProjectEnvironment({

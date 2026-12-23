@@ -1,10 +1,10 @@
 # Y and Y²
 
-Status 2026-11-12: built behind a per-project switch (Project settings → Y² → "Use Y²", `project.y_enabled`) and the harness variant `y=on` for eval users. Not yet run end to end on real VMs. **Since 2026-11-24 it is on by default for everyone** (see "On by default").
+Status 2026-11-12: built behind a per-project switch (Project settings → Super agent → "Use a Super agent", `project.y_enabled`) and the harness variant `y=on` for eval users. Not yet run end to end on real VMs. **Since 2026-11-24 it is on by default for everyone** (see "On by default").
 
 ## On by default (2026-11-24)
 
-Y² is on for every user and project; the person can turn it off per project (Project settings → Y² → "Use Y²") or for everything (the same section, "Y² for all my projects", `user_y_setting`).
+Y² is on for every user and project; the person can turn it off per project (Project settings → Super agent → "Use a Super agent") or for everything (the same section, "Y² for all my projects", `user_y_setting`).
 
 - **Data** (`20261124150000_y_default_on.sql`, additive and idempotent): `project.y_enabled` defaults to true; `project.y_choice` (`null` never chose, `on`, `off`) records a deliberate switch (`setProjectYMode`, `setUserYDefault`). Before it, `y_enabled` alone could not tell "never set" from "turned off".
 - **Backfill** (`scripts/backfill-y-default-on.ts`, `src/server/adapters/y-backfill.ts`): chosen over a lazy enable because a lazy flip would make the sidebar, the crew scope and the turn gates disagree for a project until someone opened it, and it needs no extra read on any hot path. Dry run by default (counts only); `--apply` runs in batches of 500 with `for update skip locked`, idempotent. It keeps off (and records `off`) any project that has a Y² chat (even archived) or was created after new projects started on (15532cb9, 2026-11-23 07:48 UTC), skips archived projects and users who switched Y² off for everything, and enables the rest. Run it only after the code is live. Production on 2026-11-24: 6 projects, 1 user, the one live project already on, 5 archived: it enables 0.

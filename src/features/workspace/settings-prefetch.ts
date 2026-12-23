@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
+import { isLocalProjectId } from "#/domain/local-chat-reads";
 import { requestJson } from "../projects/api";
 import { getClaudeSubscription } from "../sessions/claude-subscription.fn";
 import { getModelConnections } from "../sessions/model-connections.fn";
@@ -27,7 +28,8 @@ export function prefetchSettings(queryClient: QueryClient, projectId?: string) {
 		[["model-failover-settings"], () => getModelFailoverSettings()],
 		[["claude-subscription"], () => getClaudeSubscription()],
 	];
-	if (projectId) {
+	// A project that is only on a computer has nothing on the server to read.
+	if (projectId && !isLocalProjectId(projectId)) {
 		const data = { projectId };
 		reads.push(
 			[["project-machine-size", projectId], () => readMachineSizeFn({ data })],

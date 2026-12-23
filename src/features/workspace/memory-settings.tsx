@@ -9,6 +9,7 @@ import {
 	optimisticMutation,
 	saveErrorMessage,
 } from "#/lib/optimistic-mutation";
+import { shownError } from "#/lib/shown-error";
 import type { readMemoryModeFn } from "./memory.fn";
 import {
 	localMemoryBridge,
@@ -16,6 +17,7 @@ import {
 	memoryModeKey,
 	useMemoryApi,
 } from "./memory-source";
+import { ProblemLine } from "./settings-problem";
 import { SettingsSwitch } from "./settings-switch";
 
 export const MODE_KEY = ["memory-mode"];
@@ -75,7 +77,8 @@ function MemorySwitch({ source }: { source: MemorySource }) {
 		<MemorySettingsView
 			on={mode.data ? mode.data.mode !== "off" : undefined}
 			available={mode.data?.available ?? true}
-			error={saveErrorMessage(change.error) ?? mode.error?.message}
+			error={saveErrorMessage(change.error) ?? shownError(mode.error)}
+			onRetry={mode.error ? () => void mode.refetch() : undefined}
 			onChange={(on) => change.mutate(on)}
 			{...(source === "local"
 				? { local: true }
@@ -91,6 +94,8 @@ export function MemorySettingsView(props: {
 	readonly on: boolean | undefined;
 	readonly available: boolean;
 	readonly error?: string;
+	/** Reads the setting again, when reading it failed. */
+	readonly onRetry?: () => void;
 	readonly onChange: (on: boolean) => void;
 	/** Memory of chats on this computer (the desktop app), not the cloud's. */
 	readonly local?: boolean;
@@ -140,7 +145,7 @@ export function MemorySettingsView(props: {
 					</div>
 				</div>
 			</div>
-			{props.error ? <p role="alert">{props.error}</p> : null}
+			<ProblemLine text={props.error} onRetry={props.onRetry} />
 		</section>
 	);
 }

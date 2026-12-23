@@ -11,6 +11,7 @@ import { ChevronRight, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { fileBasename } from "#/domain/file-kind";
 import { filePreviewKind } from "#/domain/file-preview";
+import { isLocalProjectId } from "#/domain/local-chat-reads";
 import { localFileConflict } from "#/domain/local-file-edit";
 import { fileExtension, fileViewerInput } from "#/domain/mod-part-inputs";
 import type { FileChangeEntry } from "#/domain/session-item";
@@ -27,6 +28,7 @@ import {
 	workspaceExplorerTree,
 	workspacePathForMention,
 } from "#/domain/workspace-file-tree";
+import { shownError } from "#/lib/shown-error";
 import { finishInteraction } from "../analytics/web-vitals";
 import { ModPart, useModPart } from "../mods/mod-parts";
 import { FileTypeIcon } from "../sessions/file-type-icon";
@@ -67,6 +69,8 @@ function explorerQuery(
 	return queryOptions({
 		queryKey: ["workspace-explorer", projectId, sessionId],
 		queryFn: async () => {
+			// A computer's project has no cloud machine to list.
+			if (isLocalProjectId(projectId)) return { root: null, paths: [] };
 			const listing = await listWorkspaceExplorerFn({
 				data: { projectId, sessionId, path: open },
 			});
@@ -400,7 +404,9 @@ export function FilesInspector({
 											? "Retry"
 											: "Wake computer"}
 								</button>
-								{wake.error ? <p role="alert">{wake.error.message}</p> : null}
+								{wake.error ? (
+									<p role="alert">{shownError(wake.error)}</p>
+								) : null}
 							</div>
 						) : null}
 						{tree.length === 0 ? (

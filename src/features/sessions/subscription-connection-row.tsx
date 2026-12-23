@@ -1,4 +1,5 @@
 import { type ReactNode, useState } from "react";
+import { shownError } from "#/lib/shown-error";
 
 /**
  * Settings > Agents: one plan/subscription connection (Codex, Claude, Grok).
@@ -46,7 +47,7 @@ export function SubscriptionConnectionRow({
 			await onSignOut();
 			setConfirming(false);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not sign out.");
+			setError(shownError(cause, "Could not sign out.") ?? null);
 		} finally {
 			setPending(false);
 		}

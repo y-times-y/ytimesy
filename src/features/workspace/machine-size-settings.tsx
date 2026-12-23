@@ -13,6 +13,7 @@ import {
 	saveErrorMessage,
 } from "#/lib/optimistic-mutation";
 import { readMachineSizeFn, saveMachineSizeFn } from "./machine-size.fn";
+import { SettingsProblem } from "./settings-problem";
 
 type MachineSizeId = (typeof MACHINE_SIZES)[number]["id"];
 
@@ -103,10 +104,14 @@ export function MachineSizeSettings({ projectId }: { projectId: string }) {
 					))}
 				</RadioGroup.Root>
 			) : null}
-			{preference.error || save.error ? (
-				<p role="alert">
-					{preference.error?.message ?? saveErrorMessage(save.error)}
-				</p>
+			{preference.error ? (
+				<SettingsProblem
+					error={preference.error}
+					fallback="Could not load the machine size."
+					onRetry={() => void preference.refetch()}
+				/>
+			) : save.error ? (
+				<p role="alert">{saveErrorMessage(save.error)}</p>
 			) : null}
 		</section>
 	);

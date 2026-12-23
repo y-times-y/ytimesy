@@ -20,7 +20,13 @@ import {
 	X,
 } from "lucide-react";
 import { ScrollArea } from "radix-ui";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import {
+	type FormEvent,
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { MenuSelect } from "#/components/ui/menu-select";
 import {
@@ -30,6 +36,7 @@ import {
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { CodexUsage } from "#/domain/codex-usage";
 import { desktopBridge } from "#/domain/desktop-bridge";
+import { isLocalProjectId } from "#/domain/local-chat-reads";
 import { useLocalOnlyActive } from "#/domain/local-first-active";
 import type {
 	ProjectSecretKind,
@@ -59,6 +66,8 @@ import { useInDesktopApp } from "#/features/analytics/usage-choice";
 import { DISCORD_URL, GITHUB_URL } from "#/features/landing/community-links";
 import { DiscordMark } from "#/features/landing/discord-mark";
 import { LocalDevicesSettings } from "#/features/local-devices/local-devices-settings";
+import { useLocalProjects } from "#/features/local-devices/use-local-projects";
+import { shownError } from "#/lib/shown-error";
 import { authClient } from "../auth/client";
 import { CodingSessionsSettings } from "../local-import/coding-sessions-settings";
 import { ContinueSessionCard } from "../local-import/continue-session-card";
@@ -106,6 +115,7 @@ import {
 } from "./project-secrets.fn";
 import { ReferralSection } from "./referral-invite";
 import { prefetchSettings } from "./settings-prefetch";
+import { ProblemLine } from "./settings-problem";
 import { codexSubscriptionUsageFn } from "./subscription-usage.fn";
 import {
 	ProjectTrainingSettings,
@@ -330,7 +340,8 @@ export function ProjectSettings({
 								{section === "account" ? (
 									<AccountSection
 										loading={account.isPending}
-										error={account.error?.message}
+										error={shownError(account.error)}
+										onRetry={() => void account.refetch()}
 										user={user}
 										signInMethods={account.data?.signInMethods}
 										onSignOut={onSignOut}
@@ -454,25 +465,41 @@ function ProjectPage({
 	onSelect: (projectId: string) => void;
 	onSetUpEnvironment?: (projectId: string) => void;
 }) {
+	// A project that is only a folder on a computer: the server holds nothing
+	// of it, so no section that is about its cloud machines is asked or shown.
+	const onComputer = isLocalProjectId(project.id);
+	const folder = useLocalProjects().find(
+		(entry) => entry.id === project.id,
+	)?.folder;
 	return (
 		<>
 			<section className="settings-section" aria-label="Project">
 				<SettingsHeader
 					title="Project"
-					description="Settings per repository."
+					description={
+						onComputer
+							? "This project is only on your computer, so it has no cloud settings."
+							: "Settings per repository."
+					}
 				/>
 				<div className="settings-group">
 					<div className="settings-row">
 						<div className="settings-row-main">
 							<span className="settings-row-icon">
-								<GithubMark size={16} />
+								{onComputer ? (
+									<Folder size={16} strokeWidth={1.5} />
+								) : (
+									<GithubMark size={16} />
+								)}
 							</span>
 							<div className="settings-row-text">
 								<span className="settings-row-title">
 									{projectDisplayName(project)}
 								</span>
 								<span className="settings-row-meta">
-									{project.fullName} · {project.branch}
+									{onComputer
+										? (folder ?? "On a computer")
+										: `${project.fullName} · ${project.branch}`}
 								</span>
 							</div>
 						</div>
@@ -496,22 +523,34 @@ function ProjectPage({
 					</div>
 				</div>
 			</section>
-			<EnvironmentSettings
-				projectId={project.id}
-				onSetUpWithAgent={
-					onSetUpEnvironment ? () => onSetUpEnvironment(project.id) : undefined
-				}
-			/>
-			<MachineSizeSettings projectId={project.id} />
-			<NetworkAccessSettings projectId={project.id} />
+			{onComputer ? null : (
+				<>
+					<EnvironmentSettings
+						projectId={project.id}
+						onSetUpWithAgent={
+							onSetUpEnvironment
+								? () => onSetUpEnvironment(project.id)
+								: undefined
+						}
+					/>
+					<MachineSizeSettings projectId={project.id} />
+					<NetworkAccessSettings projectId={project.id} />
+				</>
+			)}
 			<DefaultBranchPushSettings
 				projectId={project.id}
 				branch={project.branch}
+				folder={folder}
 			/>
-			<YModeSettings projectId={project.id} />
-			<ProjectSecretsSection project={project} />
+			{onComputer ? null : (
+				<>
+					{/* A folder's Super agent is the computer's own: the sidebar archives and restores it. */}
+					<YModeSettings projectId={project.id} />
+					<ProjectSecretsSection project={project} />
+				</>
+			)}
 			<AccountSecretsSection />
-			<ProjectTrainingSettings projectId={project.id} />
+			{onComputer ? null : <ProjectTrainingSettings projectId={project.id} />}
 		</>
 	);
 }
@@ -594,18 +633,20 @@ function SupportSection() {
 function AccountSection({
 	loading,
 	error,
+	onRetry,
 	user,
 	signInMethods,
 	onSignOut,
 }: {
 	loading: boolean;
 	error?: string;
+	onRetry: () => void;
 	user?: AccountView["user"];
 	signInMethods?: readonly SignInMethod[];
 	onSignOut: () => void;
 }) {
 	if (loading) return <p className="settings-copy">Loading account…</p>;
-	if (error) return <p role="alert">{error}</p>;
+	if (error) return <ProblemLine text={error} onRetry={onRetry} />;
 	const since = user?.createdAt ? memberSince(user.createdAt) : null;
 	return (
 		<div className="settings-account">
@@ -820,7 +861,7 @@ function DeleteAccount({ email }: { email?: string | null }) {
 					</form>
 				) : null}
 			</div>
-			{remove.error ? <p role="alert">{remove.error.message}</p> : null}
+			{remove.error ? <p role="alert">{shownError(remove.error)}</p> : null}
 		</div>
 	);
 }
@@ -899,9 +940,7 @@ function GithubSection({
 					</div>
 				</div>
 				{disconnect.error || connect.error ? (
-					<p role="alert">
-						{disconnect.error?.message ?? connect.error?.message}
-					</p>
+					<p role="alert">{shownError(disconnect.error ?? connect.error)}</p>
 				) : null}
 			</section>
 			<section className="settings-section">
@@ -986,21 +1025,25 @@ function ProjectSecretsSection({ project }: { project?: Project }) {
 	const [kind, setKind] = useState<ProjectSecretKind>("runtime");
 	const [adding, setAdding] = useState(false);
 	const [error, setError] = useState<string | null>(null);
+	const [loadFailed, setLoadFailed] = useState(false);
 	const [busy, setBusy] = useState(false);
 
-	useEffect(() => {
-		if (!project) {
+	const projectId = project?.id;
+	const load = useCallback(() => {
+		setLoadFailed(false);
+		setError(null);
+		if (!projectId) {
 			setSecrets([]);
 			return;
 		}
-		void listSecrets({ data: { projectId: project.id } })
+		void listSecrets({ data: { projectId } })
 			.then(setSecrets)
 			.catch((cause: unknown) => {
-				setError(
-					cause instanceof Error ? cause.message : "Could not load secrets.",
-				);
+				setLoadFailed(true);
+				setError(shownError(cause, "Could not load secrets.") ?? null);
 			});
-	}, [listSecrets, project]);
+	}, [listSecrets, projectId]);
+	useEffect(load, [load]);
 
 	async function onSave(event: FormEvent) {
 		event.preventDefault();
@@ -1013,13 +1056,12 @@ function ProjectSecretsSection({ project }: { project?: Project }) {
 					data: { projectId: project.id, name, value, kind },
 				}),
 			);
+			setLoadFailed(false);
 			setName("");
 			setValue("");
 			setAdding(false);
 		} catch (cause) {
-			setError(
-				cause instanceof Error ? cause.message : "Could not save secret.",
-			);
+			setError(shownError(cause, "Could not save secret.") ?? null);
 		} finally {
 			setBusy(false);
 		}
@@ -1040,9 +1082,7 @@ function ProjectSecretsSection({ project }: { project?: Project }) {
 			);
 		} catch (cause) {
 			setSecrets(before);
-			setError(
-				cause instanceof Error ? cause.message : "Could not remove secret.",
-			);
+			setError(shownError(cause, "Could not remove secret.") ?? null);
 		} finally {
 			setBusy(false);
 		}
@@ -1068,7 +1108,10 @@ function ProjectSecretsSection({ project }: { project?: Project }) {
 			/>
 			<ul className="settings-group">
 				{secrets.length === 0 ? (
-					<li className="settings-empty">No secrets yet.</li>
+					// Not "No secrets yet" when nobody knows: the list was not read.
+					<li className="settings-empty">
+						{loadFailed ? "Secrets are not shown." : "No secrets yet."}
+					</li>
 				) : (
 					secrets.map((secret) => (
 						<li key={secret.id} className="settings-row">
@@ -1155,7 +1198,7 @@ function ProjectSecretsSection({ project }: { project?: Project }) {
 					</div>
 				</form>
 			) : null}
-			{error ? <p role="alert">{error}</p> : null}
+			<ProblemLine text={error} onRetry={loadFailed ? load : undefined} />
 		</section>
 	);
 }
@@ -1345,9 +1388,7 @@ function AccountSecretsSection() {
 		try {
 			setSecrets(await deleteSecret({ data: { secretId } }));
 		} catch (cause) {
-			setError(
-				cause instanceof Error ? cause.message : "Could not remove secret.",
-			);
+			setError(shownError(cause, "Could not remove secret.") ?? null);
 		} finally {
 			setBusy(false);
 		}

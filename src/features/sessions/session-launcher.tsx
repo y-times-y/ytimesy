@@ -118,6 +118,7 @@ import {
 	whereItRunsView,
 	withLiveFolders,
 } from "#/domain/local-capabilities";
+import { isLocalProjectId } from "#/domain/local-chat-reads";
 import { localConnection } from "#/domain/local-connection";
 import { localOnlyActive } from "#/domain/local-first-active";
 import { newChatFolderProject } from "#/domain/local-projects";
@@ -959,12 +960,15 @@ export function SessionLauncher({
 	// A message with only attachments still needs words for the transcript and model.
 	const sendableDraft = (text: string) =>
 		text || (attachments.length ? ATTACHMENTS_ONLY_TEXT : "");
+	// A project that is only a folder on a computer: the server knows none of it.
+	const onServer =
+		Boolean(selectedProject?.id) && !isLocalProjectId(selectedProject?.id);
 	const loadRecovery = useServerFn(getConversationRecoveryPoints);
 	const recoverPoint = useServerFn(restoreConversationPoint);
 	// Known on the server too, so the transcript keeps a recovery row under
 	// each user message from the first paint while the points load.
 	const recoverable =
-		!!selectedProject?.id &&
+		onServer &&
 		!!session.agentSessionId &&
 		(harnessId === "codex" || harnessId === "api");
 	const recoveryPoints = useQuery({
@@ -1000,8 +1004,7 @@ export function SessionLauncher({
 			selectedProject?.id,
 			session.agentSessionId,
 		],
-		enabled:
-			!!selectedProject?.id && !!session.agentSessionId && !session.workspaceId,
+		enabled: onServer && !!session.agentSessionId && !session.workspaceId,
 		queryFn: () =>
 			selectedProject && session.agentSessionId
 				? loadForkStatus({
@@ -1021,10 +1024,7 @@ export function SessionLauncher({
 		[hubTopic.fork(session.agentSessionId ?? "")],
 		() => void forkStatus.refetch({ cancelRefetch: false }),
 		{
-			enabled:
-				!!selectedProject?.id &&
-				!!session.agentSessionId &&
-				!session.workspaceId,
+			enabled: onServer && !!session.agentSessionId && !session.workspaceId,
 		},
 	);
 	const forkPreparing = forkStatus.data?.state === "preparing";
@@ -1265,7 +1265,7 @@ export function SessionLauncher({
 		await desktopBridge()
 			?.local?.setDefaultPushGuard?.(folder ?? "", false)
 			.catch(() => undefined);
-		if (selectedProject?.id)
+		if (onServer && selectedProject)
 			await saveDefaultBranchPush({
 				data: { projectId: selectedProject.id, allowed: true },
 			}).catch(() => undefined);
@@ -1274,7 +1274,7 @@ export function SessionLauncher({
 	const projectCommands = useQuery({
 		queryKey: ["project-commands", selectedProject?.id, session.agentSessionId],
 		// Only when the user starts a slash command; never wakes a paused VM.
-		enabled: !!selectedProject?.id && draft.startsWith("/"),
+		enabled: onServer && draft.startsWith("/"),
 		staleTime: 60_000,
 		queryFn: () =>
 			selectedProject

@@ -947,6 +947,13 @@ export function WorkspaceHome({
 		refetchOnWindowFocus: refetchOnFocusUnlessPushed,
 		...chatListRetry,
 	});
+	const { refetch: refetchServerChats } = chats;
+	const openProjectOnComputer = useRef(false);
+	openProjectOnComputer.current = isLocalProjectId(selectedProject?.id);
+	/** Reads the open project's list again (a computer's project has none: refetch ignores `enabled`). */
+	const refetchChats = useCallback(async () => {
+		if (!openProjectOnComputer.current) await refetchServerChats();
+	}, [refetchServerChats]);
 	// Every project's chats, for the sidebar's Recent list and project order;
 	// the open project's list shares its cache entry with the query above.
 	const projectChatLists = useQueries({
@@ -1914,6 +1921,7 @@ export function WorkspaceHome({
 		enabled: Boolean(
 			!chatOnComputer &&
 				selectedProject?.id &&
+				!isLocalProjectId(selectedProject.id) &&
 				selectedSessionId &&
 				firstChatRead &&
 				inspectorOpen,
@@ -2257,6 +2265,13 @@ export function WorkspaceHome({
 				harnessId,
 			);
 			if (computer) return computer;
+			// The server has no helpers of a computer's project: keep what was read.
+			if (isLocalProjectId(activeProjectId))
+				return (
+					queryClient.getQueryData<readonly AgentTaskActivity[]>(
+						chatSideKeys.tasks(activeProjectId, activeSessionId),
+					) ?? []
+				);
 			// Helpers' transcripts the page already holds are not sent again:
 			// finished ones not at all, working ones as only the rows written
 			// since (each read was megabytes, every few seconds).
@@ -2411,7 +2426,7 @@ export function WorkspaceHome({
 	useEffect(() => {
 		if (!handedOffPullRequestUrl) return;
 		void refetchPullRequests();
-		void chats.refetch();
+		void refetchChats();
 	}, [handedOffPullRequestUrl]);
 	const settledTurn = useRef<{
 		readonly chatId?: string;
@@ -2434,7 +2449,7 @@ export function WorkspaceHome({
 			void agentTasks.refetch();
 			void backgroundCommands.refetch();
 			void refetchPullRequests();
-			void chats.refetch();
+			void refetchChats();
 		}
 	}, [
 		activeSessionId,
@@ -2442,7 +2457,7 @@ export function WorkspaceHome({
 		agentTasks.refetch,
 		backgroundCommands.refetch,
 		refetchPullRequests,
-		chats.refetch,
+		refetchChats,
 	]);
 	// A chat opened in the desktop app reads its helpers from the app's own store
 	// (the page's first read came from the server and holds none of them).
@@ -2457,7 +2472,8 @@ export function WorkspaceHome({
 	const requestDesktop = useCallback(
 		(ahead = false) => {
 			const chatId = activeSessionId;
-			if (!chatId) return;
+			// A computer's project has no cloud machine, so no desktop of one.
+			if (!chatId || isLocalProjectId(selectedProject?.id)) return;
 			if (desktopStartFor.current === chatId) {
 				// A click during the quiet warm-up shows the start; the warm-up's
 				// result lands, or a real start follows if it found no machine.
@@ -2811,6 +2827,7 @@ export function WorkspaceHome({
 	useEffect(() => {
 		if (
 			!activeProjectId ||
+			isLocalProjectId(activeProjectId) ||
 			!activeSessionId ||
 			!firstChatRead ||
 			!inspectorOpen
@@ -2856,6 +2873,7 @@ export function WorkspaceHome({
 	followedSessionId.current = activeSessionId;
 	useEffect(() => {
 		if (!desktopStreak || !activeProjectId || !activeSessionId) return;
+		if (isLocalProjectId(activeProjectId)) return;
 		const followKey = `${activeSessionId}\n${desktopStreak}`;
 		// Once per streak: a later frame must not pull the panel back open,
 		// and a re-run (a new desktop read) must not skip catching the desktop up.
@@ -3553,7 +3571,7 @@ export function WorkspaceHome({
 		// or a chat appeared while no socket listened.
 		const reconnected = message.full === true && hubSeenWholeMap.current;
 		if (message.full) hubSeenWholeMap.current = true;
-		if (refreshList || reconnected) void chats.refetch();
+		if (refreshList || reconnected) void refetchChats();
 	};
 	// A page hidden for navigation closes the hub socket (it stays eligible for
 	// the back/forward cache). If the page then carries on (no restore event),
@@ -3612,9 +3630,9 @@ export function WorkspaceHome({
 			);
 			rememberSessionView(next);
 			if (isTurnRunning(wasRunning) && !isTurnRunning(next.turnStatus))
-				void chats.refetch();
+				void refetchChats();
 		}
-	}, [backgroundReads, sidebarChats, rememberSessionView, chats.refetch]);
+	}, [backgroundReads, sidebarChats, rememberSessionView, refetchChats]);
 
 	// An import started in onboarding or Settings that finishes meanwhile.
 	useImportFinishAlert();
@@ -4314,7 +4332,7 @@ export function WorkspaceHome({
 					connection: { status: "disconnected" },
 					canSend: false,
 				}));
-				void chats.refetch();
+				void refetchChats();
 				settleCreation(true);
 			})
 			.catch((cause) => {
@@ -4529,7 +4547,7 @@ export function WorkspaceHome({
 	}
 
 	function openImportedChat(id: string) {
-		void chats.refetch();
+		void refetchChats();
 		openChat(id);
 	}
 
@@ -5202,7 +5220,7 @@ export function WorkspaceHome({
 			abandonSend(pending, publicFailureMessage(cause));
 		} finally {
 			setBusyChatIds((ids) => withoutBusyChat(ids, chatId));
-			void chats.refetch();
+			void refetchChats();
 		}
 	}
 	deliverSendRef.current = deliverSend;
@@ -5649,7 +5667,7 @@ export function WorkspaceHome({
 			})
 			.finally(() => {
 				setStoppingChatId((id) => (id === chatId ? null : id));
-				void chats.refetch();
+				void refetchChats();
 			});
 	}
 
@@ -6075,7 +6093,7 @@ export function WorkspaceHome({
 											onChatStarted={(sessionId, projectId) => {
 												if (projectId && projectId !== selectedProject?.id)
 													selectProject(projectId);
-												void chats.refetch();
+												void refetchChats();
 												openChat(sessionId);
 											}}
 										/>
@@ -6308,7 +6326,7 @@ export function WorkspaceHome({
 														if (epoch !== sessionEpoch.current) return;
 														rememberSessionView(next);
 														setSession(next);
-														await chats.refetch();
+														await refetchChats();
 														await agentTasks.refetch();
 													} catch (cause) {
 														// The recovery itself is done; live updates catch up.
@@ -6688,7 +6706,7 @@ export function WorkspaceHome({
 											harnessId={harnessId}
 											modelId={session.listedModelId}
 											onReviewStarted={(sessionId) => {
-												void chats.refetch();
+												void refetchChats();
 												openChat(sessionId);
 											}}
 											onStartDesktop={() => requestDesktop()}

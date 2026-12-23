@@ -1,3 +1,4 @@
+import { shownError } from "#/lib/shown-error";
 import "./local-devices.css";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -275,7 +276,7 @@ function ComputerSection({
 					</div>
 					{turningOn.error ? (
 						<p role="alert" className="local-error">
-							{turningOn.error.message}
+							{shownError(turningOn.error)}
 						</p>
 					) : null}
 				</li>
@@ -309,7 +310,7 @@ function ComputerSection({
 							</div>
 							{remote.error ? (
 								<p role="alert" className="local-error">
-									{remote.error.message}
+									{shownError(remote.error)}
 								</p>
 							) : null}
 						</li>
@@ -498,7 +499,7 @@ function ModelCard({
 	);
 	const error = act.error ? (
 		<p role="alert" className="local-error">
-			{act.error.message}
+			{shownError(act.error)}
 		</p>
 	) : null;
 	let actions: ReactNode = null;
@@ -730,7 +731,7 @@ function ProviderKeyRow({
 					</>
 				)}
 			</div>
-			{saving.error ? <p role="alert">{saving.error.message}</p> : null}
+			{saving.error ? <p role="alert">{shownError(saving.error)}</p> : null}
 		</li>
 	);
 }
@@ -814,7 +815,7 @@ function ProjectsSection({
 			</ul>
 			{adding.error ? (
 				<p role="alert" className="local-error">
-					{adding.error.message}
+					{shownError(adding.error)}
 				</p>
 			) : null}
 		</section>

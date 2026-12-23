@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowUpRight, Check } from "lucide-react";
 import { useState } from "react";
+import { shownError } from "#/lib/shown-error";
 import type { XaiDeviceLogin } from "#/server/auth/xai-device-login";
 import { startAddXaiAccountFn } from "./subscription-accounts.fn";
 import { pollXaiSignIn, startXaiSignIn } from "./xai-subscription.fn";
@@ -79,7 +80,7 @@ export function XaiSubscriptionSignIn({
 			{login?.status === "failed" ? (
 				<small role="alert">{login.message}</small>
 			) : signIn.error ? (
-				<small role="alert">{signIn.error.message}</small>
+				<small role="alert">{shownError(signIn.error)}</small>
 			) : null}
 		</div>
 	);

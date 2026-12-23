@@ -20,6 +20,7 @@ import {
 } from "#/lib/optimistic-mutation";
 import { useAutoGrow } from "../app/use-auto-grow";
 import { readNetworkAccessFn, saveNetworkAccessFn } from "./network-access.fn";
+import { SettingsProblem } from "./settings-problem";
 
 const MODES: { id: VmNetworkMode; name: string; description: string }[] = [
 	{
@@ -131,10 +132,14 @@ export function NetworkAccessSettings({ projectId }: { projectId: string }) {
 					Saved. Applies at each chat's next turn.
 				</p>
 			) : null}
-			{invalid || current.error || save.error ? (
-				<p role="alert">
-					{invalid ?? current.error?.message ?? saveErrorMessage(save.error)}
-				</p>
+			{current.error ? (
+				<SettingsProblem
+					error={current.error}
+					fallback="Could not load the internet access."
+					onRetry={() => void current.refetch()}
+				/>
+			) : invalid || save.error ? (
+				<p role="alert">{invalid ?? saveErrorMessage(save.error)}</p>
 			) : null}
 		</section>
 	);

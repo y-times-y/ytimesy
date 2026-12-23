@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { TRAINING_POLICY_VERSION } from "#/content/legal/versions";
 import { writeCloudConsentFlag } from "#/domain/cloud-use-consent";
+import { shownError } from "#/lib/shown-error";
 import { DesktopPrivacyCard } from "./desktop-privacy-card";
 import { answerCloudConsentFn } from "./training-consent.fn";
 
@@ -32,7 +33,7 @@ export function CloudConsentDialog(props: {
 	return (
 		<DesktopPrivacyCard
 			pending={record.isPending}
-			error={record.error?.message}
+			error={shownError(record.error)}
 			onContinue={({ training }) => record.mutate(training)}
 			onCancel={props.onCancel}
 		/>

@@ -105,6 +105,8 @@ describe("plainServerMessage hides the database's own words", () => {
 		"permission denied for table agent_session",
 		'insert or update on table "api_turn" violates foreign key constraint "f"',
 		"canceling statement due to statement timeout",
+		'invalid input syntax for type uuid: "local-9fb17bc19d8b32a9"',
+		'[ { "origin": "string", "code": "invalid_format", "path": [ "projectId" ], "message": "Invalid UUID" } ]',
 	])("says one plain line for: %s", (message) => {
 		expect(plainServerMessage(message)).toBe(plain);
 	});
