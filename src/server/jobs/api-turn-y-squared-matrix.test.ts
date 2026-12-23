@@ -1017,7 +1017,7 @@ describe("Y² on the Claude Code route", () => {
 		expect(step.workspace).toBeUndefined();
 		expect(step.machines).toBeUndefined();
 		expect(step.ySquared).toEqual({
-			instructions: ySquaredInstructions(),
+			instructions: ySquaredInstructions({ cloud: true }),
 		});
 		expect(step.runner).toMatchObject({
 			box: { baseUrl: "https://runner.example" },

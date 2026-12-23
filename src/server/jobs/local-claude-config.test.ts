@@ -8,7 +8,7 @@ import {
 import { CLAUDE_CODE_MCP_SERVER } from "#/domain/claude-code-stream";
 import { CLAUDE_RUNNER_DISALLOWED_TOOLS } from "#/domain/claude-runner";
 import {
-	customizeInstructions,
+	cloudAppChangeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
 import { systemPrompt } from "../services/claude-code-runner";
@@ -84,10 +84,10 @@ describe("local and cloud Claude Code turns, side by side", () => {
 	it("gives the builder, never a reader, the Customize rule in its MCP tool name", () => {
 		const named = `mcp__${CLAUDE_CODE_MCP_SERVER}__${OPEN_CUSTOMIZE_TOOL}`;
 		expect(systemPrompt("/repo", false)).toContain(
-			customizeInstructions(named),
+			cloudAppChangeInstructions(named),
 		);
 		expect(systemPrompt("/repo", true)).not.toContain(
-			customizeInstructions(named),
+			cloudAppChangeInstructions(named),
 		);
 	});
 });

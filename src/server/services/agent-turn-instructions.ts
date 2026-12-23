@@ -31,6 +31,7 @@ import {
 	REQUEST_COMPUTER_USE_TOOL,
 } from "#/domain/local-computer";
 import {
+	cloudAppChangeInstructions,
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
@@ -119,22 +120,34 @@ export function agentTurnInstructions(input: {
 	/** The project's pinned Y² chat (src/domain/y-squared.ts): it only reads the threads and reports. */
 	ySquared?: boolean;
 }) {
-	if (input.ySquared && !input.session.agentRole) return ySquaredInstructions();
+	if (input.ySquared && !input.session.agentRole)
+		return ySquaredInstructions({ cloud: !input.onComputer });
 	if (input.y && !input.session.agentRole) return yTurnInstructions(input);
 	if (input.leanShape)
 		return leanTurnInstructions({ ...input, leanShape: input.leanShape });
 	const { session, tools, plugins, projectKnowledge, secretNames } = input;
-	return `You are the ytimesy coding agent. Repository tools operate in this task's prepared checkout; paths are relative to that repository. Repository instructions (AGENTS.md/CLAUDE.md), nested instruction file locations and skills are provided in the conversation. Before working in a folder listed with its own AGENTS.md or CLAUDE.md, read that file with cat; read a matching skill's SKILL.md completely. ${BUILDER_ENVIRONMENT_INSTRUCTIONS} ${roleInstructions(session, AGENT_TOOL in tools)}${"browser_js" in tools ? ` ${localVisualQaInstructions()}` : "browser_screenshot" in tools ? ` ${visualQaInstructions()}` : ""}${session.agentRole ? "" : `\n${pullRequestInstructions(input.onComputer)}`}${CANVAS_TOOL in tools ? `\n${canvasInstructions()}` : ""}${HTML_RENDER_TOOL in tools ? `\n${htmlRenderInstructions()}` : ""}${customizeRule(tools) ? `\n${customizeRule(tools)}` : ""}\n${artifactInstructions()}\n${pluginSkillsInstructions(plugins)}${secretNames?.length ? `\n${projectSecretsInstructions(secretNames, { describeTool: DESCRIBE_SECRET_TOOL in tools })}` : ""}${rigorApplies(input) ? `\n${rigorBlock(input)}` : ""}${projectKnowledge === null ? "" : `\n${PROJECT_KNOWLEDGE_INSTRUCTIONS}\nShared project knowledge (historical data, verify against this checkout):\n${JSON.stringify(projectKnowledge)}`}`;
+	return `You are the ytimesy coding agent. Repository tools operate in this task's prepared checkout; paths are relative to that repository. Repository instructions (AGENTS.md/CLAUDE.md), nested instruction file locations and skills are provided in the conversation. Before working in a folder listed with its own AGENTS.md or CLAUDE.md, read that file with cat; read a matching skill's SKILL.md completely. ${BUILDER_ENVIRONMENT_INSTRUCTIONS} ${roleInstructions(session, AGENT_TOOL in tools)}${"browser_js" in tools ? ` ${localVisualQaInstructions()}` : "browser_screenshot" in tools ? ` ${visualQaInstructions()}` : ""}${session.agentRole ? "" : `\n${pullRequestInstructions(input.onComputer)}`}${CANVAS_TOOL in tools ? `\n${canvasInstructions()}` : ""}${HTML_RENDER_TOOL in tools ? `\n${htmlRenderInstructions()}` : ""}${customizeRule(input) ? `\n${customizeRule(input)}` : ""}\n${artifactInstructions()}\n${pluginSkillsInstructions(plugins)}${secretNames?.length ? `\n${projectSecretsInstructions(secretNames, { describeTool: DESCRIBE_SECRET_TOOL in tools })}` : ""}${rigorApplies(input) ? `\n${rigorBlock(input)}` : ""}${projectKnowledge === null ? "" : `\n${PROJECT_KNOWLEDGE_INSTRUCTIONS}\nShared project knowledge (historical data, verify against this checkout):\n${JSON.stringify(projectKnowledge)}`}`;
 }
 
 /**
  * Changing ytimesy itself: a chat that can change the app (app_customize,
- * the desktop app's chats) is told to; one that cannot is told about Customize.
+ * the desktop app's chats) is told to; one in the cloud is told that it
+ * cannot and where it can; one on a computer without the tool, about Customize.
  */
-function customizeRule(tools: ToolSet) {
+function customizeRule({
+	tools,
+	session,
+	onComputer,
+}: Pick<
+	Parameters<typeof agentTurnInstructions>[0],
+	"tools" | "session" | "onComputer"
+>) {
 	if (APP_CUSTOMIZE_TOOL in tools) return appCustomizeInstructions();
-	if (OPEN_CUSTOMIZE_TOOL in tools) return customizeInstructions();
-	return "";
+	const offered = OPEN_CUSTOMIZE_TOOL in tools;
+	if (onComputer) return offered ? customizeInstructions() : "";
+	if (offered) return cloudAppChangeInstructions(OPEN_CUSTOMIZE_TOOL);
+	// A side chat has no button; helpers and evaluations hear nothing of it.
+	return isSideChat(session) ? cloudAppChangeInstructions() : "";
 }
 
 /** Y's system prompt: its role and the project's secret names, never the builder's tool guidance. */
@@ -143,7 +156,13 @@ function yTurnInstructions(input: Parameters<typeof agentTurnInstructions>[0]) {
 		? projectSecretsInstructions(input.secretNames)
 		: "";
 	// Y answers a quick comparison itself, as an inline artifact: it needs the block's syntax.
-	const base = `${yInstructions()}\n${artifactInstructions()}`;
+	const base = [
+		yInstructions(),
+		artifactInstructions(),
+		input.onComputer ? "" : cloudAppChangeInstructions(),
+	]
+		.filter(Boolean)
+		.join("\n");
 	return secrets ? `${base}\n${secrets}` : base;
 }
 
@@ -264,7 +283,7 @@ function leanTurnInstructions(
 					}),
 		CANVAS_TOOL in input.tools ? canvasInstructions() : "",
 		HTML_RENDER_TOOL in input.tools ? htmlRenderInstructions() : "",
-		customizeRule(input.tools),
+		customizeRule(input),
 		artifactInstructions(),
 		pluginSkillsInstructions(input.plugins),
 		input.secretNames?.length
