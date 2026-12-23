@@ -1,4 +1,3 @@
-import { requestMemo } from "./request-memo";
 import type { AgentProviderId } from "#/domain/agent-provider";
 import { jsonbText } from "#/domain/jsonb";
 import { MESSAGE_ATTACHMENT_LIMITS } from "#/domain/message-attachment";
@@ -8,6 +7,7 @@ import { wakeConversationProgress } from "./conversation-progress-wake";
 import { database } from "./database";
 import { noteSessionsChanged } from "./list-change-notes";
 import { forgetPeerInboxObservation } from "./peer-inbox-observation";
+import { requestMemo } from "./request-memo";
 import { sessionItemsSql } from "./session-items-sql";
 
 /** A composer send waiting in the chat's inbox while a turn runs. */
@@ -258,6 +258,7 @@ export async function releaseQueuedUserMessage(
  */
 const mergeKeySql = `concat_ws('|',
   coalesce(substring(q.queued_send->'item'->>'text' from '^Message from ([^\\n]+):\\n\\n'),''),
+  coalesce(q.queued_send->'item'->>'sentBy',''),
   q.queued_send->>'harnessId', q.queued_send->>'modelId', q.queued_send->>'variant',
   q.queued_send->>'speed', q.queued_send->>'fast', q.queued_send->>'alternateContext',
   case when coalesce(q.queued_send->>'environmentSetup','')='true' or q.queued_send->>'baseBranch' is not null then q.id else '' end)`;

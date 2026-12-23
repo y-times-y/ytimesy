@@ -183,6 +183,7 @@ it("queues a send behind the running turn instead of rejecting it", async () => 
 	]);
 	const result = await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: " Also the README ",
 			modelId: "connection|model",
 			speed: "fast",
@@ -216,6 +217,7 @@ it("refuses a send past the per-chat cap with a clear error and starts nothing",
 	await expect(
 		Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: "one more",
 				modelId: "connection|model",
 				idempotencyKey: messageId,
@@ -267,6 +269,7 @@ it("starts a turn with the stored files when the turn ended before the send queu
 	mocks.queue.mockResolvedValue("not-running");
 	await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "Next",
 			modelId: "connection|model",
 			idempotencyKey: messageId,
@@ -294,6 +297,7 @@ it("never queues runtime sends, approvals or idle chats", async () => {
 	]) {
 		await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: "x",
 				modelId: "m",
 				...input,
@@ -308,7 +312,11 @@ it("never queues runtime sends, approvals or idle chats", async () => {
 		items: [],
 	});
 	await Effect.runPromise(
-		sendComposerMessage(machines, scope, { text: "x", modelId: "m" }),
+		sendComposerMessage(machines, scope, {
+			sentBy: "person",
+			text: "x",
+			modelId: "m",
+		}),
 	);
 	expect(mocks.queue).not.toHaveBeenCalled();
 	expect(mocks.send).toHaveBeenCalledTimes(4);
@@ -342,6 +350,7 @@ it("a send while the ended turn has not yet taken its waiting message starts tha
 	});
 	await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "Second",
 			modelId: "connection|model",
 			idempotencyKey: messageId,
@@ -382,6 +391,7 @@ it("an idle chat's send goes at once when its waiting message cannot start", asy
 	mocks.take.mockResolvedValue(null);
 	await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "Second",
 			modelId: "connection|model",
 			idempotencyKey: messageId,
@@ -578,6 +588,7 @@ it("steers a new message while a turn runs by queuing it already released", asyn
 	});
 	await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "Use the other API",
 			modelId: "connection|model",
 			idempotencyKey: messageId,
@@ -788,6 +799,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.queued.mockResolvedValue([]);
 		const result = await Effect.runPromise(
 			sendComposerMessage(machines, newChatScope, {
+				sentBy: "person",
 				text: "Add a login page",
 				modelId: "connection|model",
 				idempotencyKey: messageId,
@@ -824,6 +836,7 @@ describe("messages held while the project's environment is set up", () => {
 		);
 		await Effect.runPromise(
 			sendComposerMessage(machines, newChatScope, {
+				sentBy: "person",
 				text: ENVIRONMENT_SETUP_PROMPT,
 				modelId: "connection|model",
 				idempotencyKey: messageId,
@@ -854,6 +867,7 @@ describe("messages held while the project's environment is set up", () => {
 				machines,
 				{ ...scope, sessionId: "fresh-chat" },
 				{
+					sentBy: "person",
 					text: ENVIRONMENT_SETUP_PROMPT,
 					modelId: "connection|model",
 					idempotencyKey: initial,
@@ -867,6 +881,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.otherSetup.mockResolvedValue("setup-chat");
 		await Effect.runPromise(
 			sendComposerMessage(machines, newChatScope, {
+				sentBy: "person",
 				text: ENVIRONMENT_SETUP_PROMPT,
 				modelId: "connection|model",
 				idempotencyKey: initial,
@@ -915,6 +930,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.send.mockReturnValue(Effect.succeed(view("running")));
 		await Effect.runPromise(
 			sendComposerMessage(machines, newChatScope, {
+				sentBy: "person",
 				text: ENVIRONMENT_SETUP_PROMPT,
 				modelId: "connection|model",
 				idempotencyKey: initialSetupMessageId("project"),
@@ -935,6 +951,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.session.mockResolvedValue({ ...heldChat, id: "chat" });
 		await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: ENVIRONMENT_SETUP_PROMPT,
 				modelId: "connection|model",
 				idempotencyKey: messageId,
@@ -954,6 +971,7 @@ describe("messages held while the project's environment is set up", () => {
 		]);
 		await Effect.runPromise(
 			sendComposerMessage(machines, newChatScope, {
+				sentBy: "person",
 				text: "Add a login page",
 				modelId: "connection|model",
 				idempotencyKey: messageId,
@@ -986,6 +1004,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.send.mockReturnValue(Effect.succeed(view("running")));
 		await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: "Add a login page",
 				modelId: "connection|model",
 				variant: "high",
@@ -1029,6 +1048,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.send.mockReturnValue(Effect.succeed(view("running")));
 		await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: "Add a login page",
 				modelId: "connection|model",
 			}),
@@ -1044,6 +1064,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.send.mockReturnValue(Effect.succeed(view("running")));
 		await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: "Add a login page",
 				modelId: "connection|model",
 			}),
@@ -1061,6 +1082,7 @@ describe("messages held while the project's environment is set up", () => {
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: "Add a login page",
 				modelId: "connection|model",
 			}),
@@ -1086,6 +1108,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.send.mockReturnValue(Effect.succeed(view("running")));
 		await Effect.runPromise(
 			sendComposerMessage(machines, newChatScope, {
+				sentBy: "person",
 				text: "Add a login page",
 				modelId: "connection|model",
 				idempotencyKey: messageId,
@@ -1101,6 +1124,7 @@ describe("messages held while the project's environment is set up", () => {
 		mocks.session.mockResolvedValue({ ...heldChat, id: "chat" });
 		await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
+				sentBy: "person",
 				text: "Approved",
 				modelId: "connection|model",
 				approvesPlan: true,
@@ -1163,6 +1187,7 @@ describe("messages held while the project's environment is set up", () => {
 				machines,
 				{ ...scope, sessionId: "held-chat" },
 				{
+					sentBy: "person",
 					text: "Reply with just the word HELD.",
 					modelId: "claude-code/claude-opus-5-5",
 					variant: "high",
@@ -1265,6 +1290,7 @@ it("queues a person's send that lost the race to a Y² wake's turn, instead of r
 	mocks.queued.mockResolvedValue([]);
 	const result = await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "which threads can be removed",
 			modelId: "connection|model",
 			idempotencyKey: messageId,
@@ -1286,6 +1312,7 @@ it("a person's message to the Super agent while its turn runs is steered in at t
 	mocks.isY2.mockResolvedValue(true);
 	await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "what is going on?",
 			modelId: "connection|model",
 			idempotencyKey: messageId,
@@ -1300,6 +1327,7 @@ it("an ordinary thread's queued message still waits editable until Send or the t
 	mocks.isY2.mockResolvedValue(false);
 	await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "later",
 			modelId: "connection|model",
 			idempotencyKey: messageId,
@@ -1312,6 +1340,7 @@ it("a wake note sent to the Super agent mid-turn is never released as the person
 	mocks.isY2.mockResolvedValue(true);
 	await Effect.runPromise(
 		sendComposerMessage(machines, scope, {
+			sentBy: "person",
 			text: "\u2063ytimesy-child-event:y2:1\nSomething changed in this project's threads.",
 			modelId: "connection|model",
 			idempotencyKey: messageId,

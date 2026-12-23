@@ -27,7 +27,7 @@ export async function productionCanary(
 						sessionId: sessionId ?? undefined,
 						createNew: sessionId === null,
 					},
-					{ text, modelId: config.modelId },
+					{ text, modelId: config.modelId, sentBy: "app" },
 				),
 			);
 			if (!session.agentSessionId)

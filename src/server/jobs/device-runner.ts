@@ -434,6 +434,8 @@ async function runDeviceTurnWatched(
 			...(options.claudeBackground
 				? { background: options.claudeBackground }
 				: {}),
+			...(options.local?.history ? { history: options.local.history } : {}),
+			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
@@ -916,6 +918,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		});
 	// A Super agent's request to another of its project's Super agents: a
 	// message into that chat through this queue (agent-replies.ts in the app).
+	// Only a Super agent writes through it (its tools and its messages to others).
 	// A message into a chat through this queue: "started", "queued" or why not.
 	const queueSubmit = async ({
 		chatId,
@@ -931,6 +934,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		const outcome = await localQueue?.submit({
 			chatId,
 			text,
+			sentBy: "super-agent",
 			modelId,
 			clientTurnId: crypto.randomUUID(),
 			...(newChat ? { newChat } : {}),

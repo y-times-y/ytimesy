@@ -30,12 +30,17 @@ const SESSION = "abcdef12-0000-4000-8000-0000000000cc";
 const BRANCH = localChatBranch(SESSION);
 const SECRET_VALUE = "super-secret-value-123456";
 const item = (kind: string, id: string, text: string) => ({ kind, id, text });
+/** A message the person sent from the composer: only such a one approves. */
+const said = (id: string, text: string) => ({
+	...item("userMessage", id, text),
+	sentBy: "person" as const,
+});
 const LOCAL_ITEMS = [
-	item("userMessage", "u0", "hello"),
+	said("u0", "hello"),
 	item("agentMessage", "a0", "hi"),
-	item("userMessage", "u1", "move this chat to the cloud"),
+	said("u1", "move this chat to the cloud"),
 	item("agentMessage", "a1", "Here is the plan. Go ahead?"),
-	item("userMessage", "u2", "yes, go ahead"),
+	said("u2", "yes, go ahead"),
 ];
 
 async function computer(options: { pushWorks: boolean } = { pushWorks: true }) {

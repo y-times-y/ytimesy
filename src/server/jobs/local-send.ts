@@ -24,7 +24,11 @@ import {
 	providerNeutralHistory,
 	UNANSWERED_TOOL_CALL,
 } from "../../domain/runtime-handoff";
-import { queuedUserItem, type SessionItem } from "../../domain/session-item";
+import {
+	type MessageSender,
+	queuedUserItem,
+	type SessionItem,
+} from "../../domain/session-item";
 import type {
 	DeviceStartRefusal,
 	TurnBoxTurnIdentity,
@@ -85,6 +89,8 @@ export type LocalSendDeclined =
 export type LocalSendRequest = {
 	readonly chatId: string;
 	readonly text: string;
+	/** Who wrote it: every road names itself (undefined: queued before messages were marked). */
+	readonly sentBy: MessageSender | undefined;
 	/** The local route id (`local:<provider>:<model>`). */
 	readonly modelId: string;
 	readonly variant?: string;
@@ -546,7 +552,13 @@ export async function startLocalSend(
 			return { started: false, reason: "attachments-unwritable" };
 		}
 	}
-	const item = queuedUserItem(request.text, messageId, undefined, attachments);
+	const item = queuedUserItem(
+		request.text,
+		messageId,
+		undefined,
+		attachments,
+		request.sentBy,
+	);
 	if (!item) return { started: false, reason: "empty" };
 	// The computer's start time is the message's (the server keeps it).
 	const userItem = {

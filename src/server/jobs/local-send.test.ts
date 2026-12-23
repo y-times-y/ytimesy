@@ -71,6 +71,7 @@ describe("a send to a chat the import made", () => {
 			imported: () => imported,
 		}) as never;
 	const request = {
+		sentBy: "person" as const,
 		chatId: "c1",
 		text: "and now this",
 		modelId: localRouteId("codex", "gpt-6-luna"),
@@ -91,6 +92,7 @@ describe("a send to a chat the import made", () => {
 describe("which sends run local-only (no server record, no server call)", () => {
 	const session = { session: () => ({}) as never };
 	const request = {
+		sentBy: "person" as const,
 		chatId: "c1",
 		text: "hello",
 		modelId: localRouteId("anthropic", "claude-sonnet-5-5"),
@@ -297,6 +299,7 @@ describe("a chat only this computer holds, with the local-only mode off (the def
 			localOnly: withMode(mode),
 		}) as never;
 	const claude = {
+		sentBy: "person" as const,
 		chatId: "c1",
 		text: "hello",
 		modelId: localRouteId("claude-code", "sonnet"),

@@ -115,6 +115,8 @@ export async function answerThread(
 		},
 		{
 			text,
+			// The person's click or words in the inbox.
+			sentBy: "person",
 			modelId: chat.listedModelId,
 			...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
 		},

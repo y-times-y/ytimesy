@@ -69,6 +69,8 @@ export function computerOptions(input: {
 				outcome = await input.startLocal({
 					chatId,
 					text: request.message.text,
+					// The person's own composer in a browser.
+					sentBy: "person",
 					modelId: request.message.modelId,
 					...(request.message.variant
 						? { variant: request.message.variant }

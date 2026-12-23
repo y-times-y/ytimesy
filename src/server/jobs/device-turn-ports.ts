@@ -23,7 +23,7 @@ import { materializeMessageAttachments } from "../services/message-attachments";
 import { deviceCodexAccess } from "./device-codex";
 import { deviceMemoryPort, deviceNoSubagentMemory } from "./device-memory";
 import {
-	deviceMoveToCloud,
+	deviceMoveForTurn,
 	type MoveHistorySource,
 	type MoveSummary,
 } from "./device-move-to-cloud";
@@ -444,23 +444,7 @@ export async function deviceTurnPorts(
 				}
 			: {}),
 		// The user can ask the agent to move this chat to the cloud.
-		moveToCloud: deviceMoveToCloud({
-			session,
-			// A chat that stays on this computer has no server record: the move
-			// CREATES the cloud chat (docs/design/local-only-chats.md, 4.6). With no
-			// server step to do it, the tool says so in one line.
-			...(session.isStandalone && !session.canMoveToCloud
-				? {
-						unavailable:
-							"Move to cloud is not available for chats that stay on this computer yet.",
-					}
-				: {}),
-			...(session.canMoveToCloud ? { createsChat: true } : {}),
-			...(input.history ? { history: input.history } : {}),
-			...(input.confirmMove ? { confirm: input.confirmMove } : {}),
-			...(input.env ? { env: input.env } : {}),
-			...(input.chatBranch ? { chatBranch: input.chatBranch } : {}),
-		}),
+		moveToCloud: deviceMoveForTurn(session, input),
 		// Memory is this computer's own files, never the edge's (device-memory.ts).
 		...(input.memoryDir
 			? {

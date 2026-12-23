@@ -247,6 +247,7 @@ export function createLocalY2Wakes(deps: LocalY2WakeDeps) {
 				// The marker hides it from the chat as the cloud's wake is hidden: it is
 				// ytimesy's note to the Super agent, never the person's message.
 				text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
+				sentBy: "wake",
 				modelId,
 				clientTurnId: deps.newId(),
 				...(first

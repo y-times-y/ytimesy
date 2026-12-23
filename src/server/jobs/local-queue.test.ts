@@ -47,6 +47,7 @@ const request = (n: number, extra: Partial<LocalSendRequest> = {}) =>
 	({
 		chatId: CHAT,
 		text: `message ${n}`,
+		sentBy: "person",
 		modelId: ROUTE,
 		clientTurnId: `turn-${n}`,
 		messageId: `msg-${n}`,
@@ -115,6 +116,19 @@ describe("Send now and Edit on a waiting message", () => {
 		expect(told, "the turn left").toBe(1);
 	});
 
+	it("keeps who wrote a message sent now: the person's counts as theirs, a Super agent's does not", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3, { sentBy: "super-agent" }));
+		f.queue.release(CHAT, "msg-2");
+		f.queue.release(CHAT, "msg-3");
+		const marks = Object.fromEntries(
+			f.queue.released(CHAT).map(({ item }) => [item.id, item.sentBy]),
+		);
+		expect(marks).toEqual({ "msg-2": "person", "msg-3": "super-agent" });
+	});
+
 	it("starts a released message no turn read first, once the turn ends", async () => {
 		const f = fixture();
 		await f.queue.submit(request(1));
@@ -148,6 +162,20 @@ describe("Send now and Edit on a waiting message", () => {
 });
 
 describe("the computer's queue", () => {
+	it("keeps who wrote a waiting message, and never makes an unmarked one the person's", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2, { sentBy: "super-agent" }));
+		await f.queue.submit(request(3));
+		await f.queue.submit(request(4, { sentBy: undefined }));
+		for (let turn = 0; turn < 3; turn++) await f.finishTurn();
+		expect(f.started.map((sent) => sent.sentBy)).toEqual([
+			"person",
+			"super-agent",
+			"person",
+			undefined,
+		]);
+	});
 	// A person's report (desktop beta.6, local-only mode): a message typed while a
 	// Claude Code turn ran said "This chat could not be continued on this
 	// computer": the queue declined it as Claude Code's (the server's queue), but

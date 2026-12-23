@@ -94,6 +94,7 @@ import {
 	devCrashRunnerFile,
 	devHoldSends,
 	devMockKeychain,
+	devMoveAnswer,
 	devPickChatFolder,
 	devRecoveryDialogs,
 	devRunnerRestartDelayMs,
@@ -979,6 +980,7 @@ export async function startLocalChats(input: {
 					const summary = message.summary;
 					void confirmMove({
 						autoAccept: devAutoConfirm({ packaged: app.isPackaged, env }),
+						devAnswer: devMoveAnswer({ packaged: app.isPackaged, env }),
 						show: ((options) => dialog.showMessageBox(options)) as Parameters<
 							typeof confirmMove
 						>[0]["show"],

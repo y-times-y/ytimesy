@@ -14,6 +14,7 @@ import type {
 } from "#/domain/message-attachment";
 import type { MergedQueuedTurn } from "#/domain/queued-merge";
 import {
+	type MessageSender,
 	sendAppendedItems,
 	sendWasQueued,
 	sessionItemsFromUnknown,
@@ -220,6 +221,7 @@ export async function sendSubscriptionTask(
 		alternateContext?: boolean;
 		idempotencyKey?: string;
 		approvesPlan?: boolean;
+		sentBy?: MessageSender;
 		attachments?: readonly IncomingAttachment[];
 		/** Files a queued message already put in private storage. */
 		storedAttachments?: readonly MessageAttachment[];
@@ -365,6 +367,7 @@ export async function sendSubscriptionTask(
 		input.idempotencyKey,
 		input.approvesPlan,
 		attachments,
+		input.sentBy,
 	);
 	let messages = nextTurnMessages({
 		previous,

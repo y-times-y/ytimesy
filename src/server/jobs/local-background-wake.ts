@@ -80,6 +80,7 @@ export function createLocalBackgroundWake(deps: LocalBackgroundWakeDeps) {
 		const request: LocalSendRequest = {
 			chatId,
 			text: backgroundCommandNoticeMessage(fresh),
+			sentBy: "wake",
 			modelId: open.modelId,
 			clientTurnId: randomUUID(),
 		};

@@ -1620,6 +1620,8 @@ export class Desktop {
 		text: string,
 		options: {
 			model?: number;
+			/** The model whose label has these words, instead of a position. */
+			modelNamed?: string;
 			source?: string;
 			noWait?: boolean;
 			raw?: boolean;
@@ -1652,7 +1654,10 @@ export class Desktop {
 				15_000,
 			);
 		}
-		const model = await this.pickModel(options.model ?? 0, options.source);
+		const model = await this.pickModel(
+			options.modelNamed ?? options.model ?? 0,
+			options.source,
+		);
 		if (options.raw) {
 			// The first Enter, and on at once: nothing waits for the message to show.
 			this.model.sent.add(text);
@@ -1751,8 +1756,8 @@ export class Desktop {
 			timeoutMs,
 		);
 	}
-	/** Picks the n-th model of the fake key in the composer's model picker; returns its label. */
-	async pickModel(index: number, source = "anthropic") {
+	/** Picks the n-th model (or the one named so) of the fake key in the composer's model picker; returns its label. */
+	async pickModel(index: number | string, source = "anthropic") {
 		// A new project's first moments (its Super agent starting, the computer's
 		// models read again) re-render the composer, and an open picker can close
 		// or empty under the click: it is opened again, three times at most.
@@ -1769,7 +1774,7 @@ export class Desktop {
 				continue;
 			}
 			label = await this.c.eval<string>(
-				`(() => { const o = ${sourceModels(source)}[${index}]; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
+				`(() => { const all = ${sourceModels(source)}; const o = ${typeof index === "number" ? `all[${index}]` : `all.find((e) => e.title.includes(${JSON.stringify(index)}))`}; if (!o) return ''; o.click(); return o.title.split(' · ')[0].trim(); })()`,
 				false,
 			);
 		}

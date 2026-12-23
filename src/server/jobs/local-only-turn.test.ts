@@ -283,6 +283,7 @@ function setup(steps: Step[]) {
 }
 
 const request = (text: string, turn: string, newChat = false) => ({
+	sentBy: "person" as const,
 	chatId: CHAT,
 	text,
 	modelId: `local/anthropic/${MODEL}`,
