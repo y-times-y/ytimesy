@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { type Desktop, journey } from "../harness";
@@ -42,17 +44,39 @@ async function edit(page: Page, text: string) {
 	);
 }
 
-/** The model runs a 6 s command first; whatever it is asked next it echoes. */
+/**
+ * The model runs a 6 s command first; whatever it is asked next it echoes.
+ * Resolves `running` once the command itself has started: a message sent now
+ * before that is read before the command, not after it. (The stand-in Claude
+ * Code only knows `sleep`: its command starts as the model asks for it.)
+ */
 function slowCommand(app: Desktop, ask: string, source: string) {
-	app.model.script = (request) =>
-		(request.lastUser.includes(ask) && request.toolsSince === 0
-			? {
-					tool: {
-						name: source === "claude-code" ? "Bash" : "bash",
-						input: { command: "sleep 6" },
+	const claude = source === "claude-code";
+	const mark = join(app.dir, "slow-command-started");
+	let asked = 0;
+	app.model.script = (request) => {
+		if (!request.lastUser.includes(ask) || request.toolsSince !== 0)
+			return undefined as never;
+		asked++;
+		return {
+			tool: claude
+				? { name: "Bash", input: { command: "sleep 6" } }
+				: {
+						name: "bash",
+						input: { command: `echo run >> '${mark}'; sleep 6` },
 					},
-				}
-			: undefined) as never;
+		} as never;
+	};
+	const runs = () =>
+		claude
+			? asked
+			: existsSync(mark)
+				? readFileSync(mark, "utf8").trim().split("\n").length
+				: 0;
+	return {
+		runs,
+		running: () => until("the command running", async () => runs() > 0),
+	};
 }
 
 for (const source of ["anthropic", "claude-code"] as const) {
@@ -88,17 +112,19 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				// Send now: the running turn reads it after its command.
 				const ask = "Run the slow command";
 				const now = "Use the short form please";
-				slowCommand(app, ask, source);
+				const command = slowCommand(app, ask, source);
 				await app.send(ask);
 				await app.waitForState(chatId, "running", 30_000);
 				await app.send(now);
 				await until("Send now", () => sees(app.c, SEND));
+				await command.running();
 				await app.shot(`queued-send-now-${source}`);
 				await app.c.eval(`${SEND}.click()`, false);
 				await app.waitForReply(chatId, now, 45_000);
 				await app.waitForState(chatId, "idle", 15_000);
 				const read = app.model.requestsFor(now);
 				expect(read, "read once").toHaveLength(1);
+				expect(command.runs(), "the command ran once").toBe(1);
 				// The same turn: it had read the command's result, and never answered the first message alone.
 				expect(read[0]?.allUserText, "with the first message").toContain(ask);
 				const text = await app.c.eval<string>("document.body.innerText", false);
@@ -111,6 +137,67 @@ for (const source of ["anthropic", "claude-code"] as const) {
 			{ repos: ["queue-app"], claudeCode: source === "claude-code" },
 		));
 }
+
+// GitHub's Mac, 2026-12-22: Send now came before the first model call was
+// answered. That call is dropped, and the next one has both messages: it runs
+// the command and then answers, so two calls carry the message, in one turn.
+test("a chat on this computer (a key): Send now before the model has answered at all gives the running turn both messages, and the work is done once", () =>
+	journey(
+		context,
+		"queued-send-now-early",
+		async (app) => {
+			await app.addProjectFromFolder();
+			const { chatId } = await app.startChat("What is in this folder?", {
+				source: "anthropic",
+			});
+			await app.waitForReply(chatId, "What is in this folder?");
+			const ask = "Run the slow command";
+			const now = "Use the short form please";
+			const command = slowCommand(app, ask, "anthropic");
+			const answer = app.model.script;
+			// The first call is still open when Send is pressed.
+			let open: () => void = () => undefined;
+			const held = new Promise<void>((done) => {
+				open = done;
+			});
+			app.model.script = (request) =>
+				request.lastUser.includes(ask) && !request.allUserText.includes(now)
+					? { text: "Too early", until: held }
+					: request.allUserText.includes(now) &&
+							request.toolsSince === 0 &&
+							command.runs() === 0
+						? answer?.({ ...request, lastUser: ask })
+						: undefined;
+			try {
+				await app.send(ask);
+				await until("the first call", async () =>
+					Boolean(app.model.requestsFor(ask).length),
+				);
+				await app.send(now);
+				await until("Send now", () => sees(app.c, SEND));
+				await app.c.eval(`${SEND}.click()`, false);
+				await app.waitForReply(chatId, now, 45_000);
+				await app.waitForState(chatId, "idle", 15_000);
+				expect(
+					app.model.requestsFor(now).map((request) => request.toolsSince),
+					"one call that runs the command, one that answers",
+				).toEqual([0, 1]);
+				for (const request of app.model.requestsFor(now))
+					expect(request.allUserText, "with the first message").toContain(ask);
+				expect(command.runs(), "the command ran once").toBe(1);
+				const text = await app.c.eval<string>("document.body.innerText", false);
+				expect(text.split(`Echo: ${now}`), "one answer").toHaveLength(2);
+				expect(text).not.toContain("Too early");
+				expect(await sees(app.c, WAITING), "nothing left waiting").toBe(false);
+				const { toasts, pageErrors } = await app.problems();
+				expect(toasts).toEqual([]);
+				expect(pageErrors).toEqual([]);
+			} finally {
+				open();
+			}
+		},
+		{ repos: ["queue-app"] },
+	));
 
 test("from the web, a message waiting in a chat on the computer can be sent now, edited and removed", () =>
 	journey(
@@ -133,7 +220,7 @@ test("from the web, a message waiting in a chat on the computer can be sent now,
 
 				const ask = "Run the slow command";
 				const now = "Use the short form please";
-				slowCommand(app, ask, "claude-code");
+				const command = slowCommand(app, ask, "claude-code");
 				app.model.sent.add(ask).add(now);
 				await web.send(ask);
 				await app.waitForState(chatId, "running", 30_000);
@@ -141,6 +228,7 @@ test("from the web, a message waiting in a chat on the computer can be sent now,
 				const tab = web.page;
 				const page: Page = { eval: (code) => tab.evaluate(code) as never };
 				await until("Send now on the web", () => sees(page, SEND), 5_000);
+				await command.running();
 				await web.shot("queued-web");
 				await page.eval(`${SEND}.click()`, false);
 				expect(await web.shows(`Echo: ${now}`), "the answer").toBe(true);
