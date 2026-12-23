@@ -4,6 +4,7 @@ import { join, resolve } from "node:path";
 import { symmetricEncrypt } from "better-auth/crypto";
 import { Pool } from "pg";
 import { z } from "zod";
+import { migrationPlan } from "../../scripts/db-migrate-plan";
 import { closeDatabase, database } from "../../src/server/adapters/database";
 import { codexAccessTokenExpiresAt } from "../../src/server/auth/codex-managed-auth";
 import { unseal } from "../../src/server/auth/token-vault";
@@ -190,8 +191,13 @@ export async function createOperatorEvaluationDatabase(directory: string) {
 		await local.query("create role anon; create role authenticated");
 		for (const file of (await readdir("supabase/migrations"))
 			.filter((name) => name.endsWith(".sql"))
-			.sort())
-			await local.query(await readFile(`supabase/migrations/${file}`, "utf8"));
+			.sort()) {
+			// A concurrent index build cannot run in the transaction of a whole file.
+			const sql = await readFile(`supabase/migrations/${file}`, "utf8");
+			const plan = migrationPlan(sql);
+			for (const statement of plan.transactional ? [sql] : plan.statements)
+				await local.query(statement);
+		}
 		await local.query(
 			'insert into auth_user(id,name,email,"emailVerified") values($1,$2,$3,true)',
 			[owner.id, owner.name, owner.email],

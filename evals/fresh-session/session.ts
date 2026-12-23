@@ -72,6 +72,8 @@ export type SessionResult = {
 	finalTurnMs: number;
 	calls: number;
 	toolCalls: number;
+	/** Shell commands that ended with a status other than 0. */
+	failedCommands: number;
 	tokens: {
 		input: number;
 		cached: number;
@@ -146,6 +148,7 @@ export async function runSession(input: {
 	};
 	let calls = 0;
 	let toolCalls = 0;
+	let failedCommands = 0;
 	let lastCallTokens = 0;
 	let native = false;
 	let compactingSince = 0;
@@ -195,6 +198,12 @@ export async function runSession(input: {
 				}
 			}
 			if (event.type === "tool-result") {
+				const status = /"status":\s*(-?\d+)/.exec(
+					typeof event.output === "string"
+						? event.output.slice(0, 200)
+						: JSON.stringify(event.output ?? null).slice(0, 200),
+				);
+				if (status && status[1] !== "0") failedCommands++;
 				const search = pending.get(event.id);
 				const needle = scenario.needle(answers);
 				if (search && needle)
@@ -360,6 +369,7 @@ export async function runSession(input: {
 		finalTurnMs,
 		calls,
 		toolCalls,
+		failedCommands,
 		tokens,
 	};
 	for (let index = 1; index <= fillers; index++)

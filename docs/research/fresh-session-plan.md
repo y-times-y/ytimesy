@@ -98,4 +98,9 @@ very long chat the oldest would not.
 
 ## Amendments
 
-None.
+- 2026-12-23, after the first pair (detail-from-output, gpt-6.1-sol, medium effort, ChatGPT
+  subscription). That pair is not counted: the test's sandbox made every shell command end
+  with status 1 and a permission message, in both arms, and the project's path contained
+  the test's name. Fixed: commands end with their own status, the offline proof now checks
+  that, and projects are made under a neutral path (`--work`). No scenario, grader, metric
+  or rule of judgement changed.

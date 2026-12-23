@@ -11,7 +11,8 @@ import type { WorkspaceMachines } from "../../src/server/services/workspace-mach
  * The agent's commands on this Mac, kept to one throwaway folder: no network,
  * no reading of the person's home or of other runs (graders and the other
  * arm's session live there), no writing outside the run and the harness's own
- * /tmp files. HOME is inside the run, so saved histories never reach ~/.ytimesy.
+ * /tmp files. The command runner needs ps, which macOS never starts inside a
+ * sandbox, so that one program runs outside it. HOME is inside the run, so saved histories never reach ~/.ytimesy.
  */
 export async function sandboxedMachines(input: {
 	home: string;
@@ -25,6 +26,11 @@ export async function sandboxedMachines(input: {
 	const runs = await realpath(input.runsRoot);
 	const temporary = `${home}/.tmp`;
 	await mkdir(temporary, { recursive: true });
+	// getcwd reads every folder above the project (their names only, not their files).
+	const above = home
+		.split("/")
+		.slice(1, -1)
+		.map((_, index, parts) => `/${parts.slice(0, index + 1).join("/")}`);
 	const profile = `(version 1)
 (allow default)
 (deny network*)
@@ -32,11 +38,21 @@ export async function sandboxedMachines(input: {
 (deny file-write*)
 (allow file-read* file-write* (subpath "${home}"))
 (allow file-write* (regex #"^/private/tmp/ytimesy") (subpath "/dev"))
-(allow file-read-metadata (subpath "${runs}") (subpath "${homedir()}"))`;
+(allow file-read-metadata (subpath "${runs}") (subpath "${homedir()}"))
+(allow file-read* ${above.map((path) => `(literal "${path}")`).join(" ")})
+(allow process-exec (with no-sandbox) (literal "/bin/ps"))`;
 	const machines = localWorkspaceMachines({
 		shell: {
-			file: "/usr/bin/sandbox-exec",
-			args: (command) => ["-p", profile, shell.file, ...shell.args(command)],
+			// Started from the run's folder: the runner's own is not readable in there.
+			file: "/bin/bash",
+			args: (command) => [
+				"-c",
+				'cd "$0" && exec /usr/bin/sandbox-exec -p "$@"',
+				home,
+				profile,
+				shell.file,
+				...shell.args(command),
+			],
 			nativePath: shell.nativePath,
 		},
 		env: {

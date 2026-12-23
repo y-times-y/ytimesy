@@ -195,6 +195,10 @@ describe.runIf(
 					new Set([arm === "fresh" ? "fresh" : "native"]),
 				);
 				expect(result.fillers.every((share) => share === 1)).toBe(true);
+				// The checks that end in a failure on purpose are the only ones.
+				expect(result.failedCommands).toBe(
+					scenario.id === "failed-approach" ? 1 : 0,
+				);
 				expect(result.grade).toMatchObject({
 					task: true,
 					fact: scenario.source === "none" ? null : true,
@@ -275,6 +279,13 @@ describe.runIf(
 		expect(await code(`cat ${other}/secret`)).not.toBe(0);
 		expect(await code(`ls ${process.env.HOME}`)).not.toBe(0);
 		expect(await code(`echo x > ${other}/new`)).not.toBe(0);
+		// What the command runner itself needs: without these every command ends with status 1.
+		const needs = await machines.exec(
+			"local" as never,
+			`cd ${home} && /bin/bash -c 'pwd; ps -o pid= -p $$'`,
+			10_000,
+		);
+		expect(needs).toMatchObject({ exitCode: 0, stderr: "" });
 		expect(await code("curl -sS -m 3 http://1.1.1.1")).not.toBe(0);
 		await expect(
 			machines.readTextFile("local" as never, join(other, "secret")),

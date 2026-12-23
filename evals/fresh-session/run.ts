@@ -18,6 +18,8 @@ import { summarize } from "./summary";
 const { values: flags } = parseArgs({
 	options: {
 		out: { type: "string" },
+		/** Where the projects are made; the agent sees this path, so give it a neutral name. */
+		work: { type: "string" },
 		scenarios: { type: "string", default: "all" },
 		arms: { type: "string", default: "current,fresh" },
 		/** Pair numbers, e.g. 1 or 1-5; a pair's number seeds its files. */
@@ -32,6 +34,8 @@ const { values: flags } = parseArgs({
 if (!flags.out) throw new Error("--out names the folder for the records.");
 const out = resolve(flags.out);
 const scripted = flags.model === "scripted";
+if (!scripted && !flags.work)
+	throw new Error("--work is needed: the agent must not see the test's name.");
 if (!scripted && !flags.live)
 	throw new Error("A real model needs --live: it uses the ChatGPT plan.");
 const surface = flags.surface === "current" ? "current" : "lean";
@@ -49,7 +53,7 @@ if (
 )
 	throw new Error("Unknown scenario, arm or pair.");
 
-const runsRoot = join(out, "runs");
+const runsRoot = resolve(flags.work ?? join(out, "runs"));
 const recordRoot = join(out, "records");
 const file = join(out, "results.jsonl");
 await mkdir(runsRoot, { recursive: true });
