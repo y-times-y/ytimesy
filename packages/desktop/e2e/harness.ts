@@ -2383,13 +2383,19 @@ export class Desktop {
 		writeFileSync(
 			`${base}.txt`,
 			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
-				this.model.requests.slice(-40).map(({ allUserText, ...rest }) => ({
-					...rest,
-					allUserText: allUserText.slice(-1500),
+				// The last ones are those a failed check is about: they are kept whole,
+				// without the instructions and tools every request repeats.
+				this.model.requests.slice(-40).map((request) => ({
+					...request,
+					lastUser: request.lastUser.slice(-1500),
+					allUserText: request.allUserText.slice(-1500),
+					lastToolResult: request.lastToolResult.slice(-500),
+					system: request.system.slice(0, 200),
+					tools: request.tools.length,
 				})),
 				null,
 				1,
-			).slice(0, 40000)}\n`,
+			).slice(-40000)}\n`,
 		);
 	}
 

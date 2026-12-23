@@ -218,6 +218,20 @@ describe("chatPlaceToggleView", () => {
 		});
 		const placed = { place: "device" as const, deviceId: "x", folder: "/f" };
 		expect(chatRunsHere(placed, imported, "dev-a")).toBe(placed);
+		// Moved to the cloud: an answer kept from before the move ("this computer")
+		// never stands against the list that marks the chat moved.
+		const moved = { ...imported, movedToCloud: true };
+		const kept = {
+			place: "device" as const,
+			deviceId: "dev-a",
+			folder: "/p/demo-app",
+		};
+		expect(chatRunsHere({ ...kept, localOnly: true }, moved, "dev-a")).toEqual({
+			place: "cloud",
+		});
+		expect(chatRunsHere(kept, moved, "dev-a")).toEqual({ place: "cloud" });
+		// Moved on to another computer since: the server's answer stands.
+		expect(chatRunsHere(placed, moved, "dev-a")).toBe(placed);
 		// A chat the server also lists under a project is not local-only.
 		expect(
 			chatRunsHere(

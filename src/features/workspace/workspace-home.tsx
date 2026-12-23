@@ -134,6 +134,7 @@ import {
 	safeAttachmentName,
 } from "#/domain/message-attachment";
 import { newThreadInput } from "#/domain/mod-part-inputs";
+import { cloudCopyEndsEarlier, projectAfterMove } from "#/domain/move-to-cloud";
 import { openChatCookie } from "#/domain/open-chat-cookie";
 import { customizePrefillFromSearch } from "#/domain/open-customize";
 import {
@@ -679,6 +680,21 @@ function WorkspaceContexts({
 	);
 }
 
+/** The view with another's word on sending: the account's sign-in, its models and the send permission. */
+function withSendFields(
+	view: PublicCodexSession,
+	from: PublicCodexSession,
+): PublicCodexSession {
+	return {
+		...view,
+		connection: from.connection,
+		models: from.models,
+		blockedListedModelIds: from.blockedListedModelIds,
+		canSend: from.canSend,
+		sendBlockers: from.sendBlockers,
+	};
+}
+
 export function WorkspaceHome({
 	initialPage,
 	initialSession,
@@ -953,6 +969,10 @@ export function WorkspaceHome({
 	// neutral label, and its chats of a project show where the server's list
 	// does not have them (out of reach, or behind).
 	const localEntries = useLocalChatEntries();
+	const localEntriesRef = useRef(localEntries);
+	localEntriesRef.current = localEntries;
+	/** Chats that moved to the cloud and got a message from this page since: the cloud's copy is the one to show. */
+	const sentAfterMove = useRef(new Set<string>());
 	const localChatTitleMap = useMemo(
 		() => localChatTitles(localEntries),
 		[localEntries],
@@ -1548,14 +1568,7 @@ export function WorkspaceHome({
 			// but takes the account's sign-in, models and send permission, or
 			// Send stays disabled until the person starts a new chat by hand.
 			if (composerDraftRef.current) {
-				setSession((current) => ({
-					...current,
-					connection: received.connection,
-					models: received.models,
-					blockedListedModelIds: received.blockedListedModelIds,
-					canSend: received.canSend,
-					sendBlockers: received.sendBlockers,
-				}));
+				setSession((current) => withSendFields(current, received));
 				return;
 			}
 			// With no chat open (a new project's empty chat), the setup chat's
@@ -1622,6 +1635,19 @@ export function WorkspaceHome({
 					return current;
 				// Confirmed by what the server's view held (not by what is shown).
 				const serverItems = next.items;
+				const chatId = next.agentSessionId;
+				if (
+					chatId &&
+					chatId === current.agentSessionId &&
+					localEntriesRef.current?.find((entry) => entry.id === chatId)
+						?.movedToCloud &&
+					!sentAfterMove.current.has(chatId) &&
+					cloudCopyEndsEarlier(
+						current.items.map((item) => item.id),
+						serverItems.map((item) => item.id),
+					)
+				)
+					return withSendFields(current, next);
 				const reconciled = reconcileOpenView({
 					current,
 					received: next,
@@ -2673,6 +2699,63 @@ export function WorkspaceHome({
 		setSelectedFilePath(undefined);
 	}, [activeProjectId]);
 
+	// The open chat moved from this computer to the cloud: the project the
+	// server lists it under now. The page goes there with the next message, not
+	// before: until then it shows what it holds, since the turn that made the
+	// move ended on this computer and the cloud's copy has no end of it.
+	const openChatMoved = Boolean(
+		activeSessionId &&
+			localEntries?.some(
+				(entry) => entry.id === activeSessionId && entry.movedToCloud,
+			),
+	);
+	const movedTo =
+		activeSessionId && openChatMoved
+			? projectAfterMove({
+					chatId: activeSessionId,
+					openProjectId: activeProjectId,
+					lists: (projects.data ?? []).map((project, index) => ({
+						projectId: project.id,
+						chatIds: (projectChatLists[index]?.data ?? []).map(
+							(chat) => chat.id,
+						),
+					})),
+				})
+			: null;
+	// What the server says about sending in it (sign-in, models, permission): the
+	// page's own answer is from before the move. Its messages are not taken.
+	const movedChatProject =
+		movedTo ??
+		(openChatMoved && chats.data?.some((chat) => chat.id === activeSessionId)
+			? activeProjectId
+			: undefined);
+	const movedChatView = useQuery({
+		queryKey: ["moved-chat-view", activeSessionId, movedChatProject, harnessId],
+		enabled: Boolean(activeSessionId && movedChatProject),
+		queryFn: () =>
+			getCodexSession({
+				data: {
+					projectId: movedChatProject as string,
+					harnessId,
+					sessionId: activeSessionId as string,
+				},
+			}),
+	});
+	const movedView = movedChatView.data;
+	useEffect(() => {
+		if (!movedView) return;
+		setSession((current) =>
+			current.agentSessionId === movedView.agentSessionId
+				? withSendFields(current, movedView)
+				: current,
+		);
+	}, [movedView]);
+	function followMovedChat(projectId: string) {
+		// The project change above is this one: the chat stays open.
+		chatsProjectId.current = projectId;
+		setSelectedProjectId(projectId);
+	}
+
 	// Nothing open when the project's list arrives (or changes): its latest
 	// chat opens, never its setup chat (chatOpenedWithProject). The setup
 	// chat the background start creates, or its turn starting or asking for
@@ -2847,8 +2930,6 @@ export function WorkspaceHome({
 			session.agentSessionId === activeSessionId ||
 			loadingChatId === activeSessionId,
 	};
-	const localEntriesRef = useRef(localEntries);
-	localEntriesRef.current = localEntries;
 	useEffect(() => {
 		const watch = createBlankChatWatch();
 		const timer = window.setInterval(() => {
@@ -6261,7 +6342,13 @@ export function WorkspaceHome({
 																	...(target.sessionId
 																		? { sessionId: target.sessionId }
 																		: {}),
+																	...(movedTo ? { projectId: movedTo } : {}),
 																};
+														if (!startsNewChat && openChatMoved) {
+															if (activeSessionId)
+																sentAfterMove.current.add(activeSessionId);
+															if (movedTo) followMovedChat(movedTo);
+														}
 														const chatId = startsNewChat
 															? undefined
 															: (target.sessionId ?? activeSessionId);

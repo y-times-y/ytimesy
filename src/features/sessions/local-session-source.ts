@@ -148,10 +148,17 @@ export function createLocalSessionSource(options: {
 
 	async function chats() {
 		if (listed && now() - listed.at < LOCAL_LIST_TTL_MS) return listed.chats;
-		listing ??= bridge
+		if (listing) return listing;
+		const reading: Promise<Map<string, LocalChatListEntry>> = bridge
 			.list()
 			.then((result) => {
 				const map = new Map<string, LocalChatListEntry>();
+				// The list changed while this read was under way (forgetList): a later read holds it.
+				if (listing !== reading) {
+					if (result.available)
+						for (const chat of result.chats) map.set(chat.id, chat);
+					return map;
+				}
 				if (result.available) {
 					for (const chat of result.chats) map.set(chat.id, chat);
 					folderPaths = result.folders ?? folderPaths;
@@ -167,13 +174,21 @@ export function createLocalSessionSource(options: {
 				return map;
 			})
 			.catch(() => {
-				listed = { at: now(), chats: new Map() };
-				return listed.chats;
+				const none = new Map<string, LocalChatListEntry>();
+				if (listing === reading) listed = { at: now(), chats: none };
+				return none;
 			})
 			.finally(() => {
-				listing = null;
+				if (listing === reading) listing = null;
 			});
+		listing = reading;
 		return listing;
+	}
+
+	/** The computer's list changed (a chat moved to the cloud): the kept one, and a read under way, no longer count. */
+	function forgetList() {
+		listed = null;
+		listing = null;
 	}
 
 	/**
@@ -368,7 +383,9 @@ export function createLocalSessionSource(options: {
 		},
 		/** The project this computer holds the chat under, when it knows one. */
 		async projectOf(chatId: string) {
-			return (await chats()).get(chatId)?.projectId;
+			const held = (await chats()).get(chatId);
+			// Moved to the cloud: the copy here still notes its folder's project, which the server refuses.
+			return held?.movedToCloud ? undefined : held?.projectId;
 		},
 		/** `getCodexSessionDelta`: a delta over the local store, or the server's. */
 		async delta(input: DeltaInput) {
@@ -604,6 +621,7 @@ export function createLocalSessionSource(options: {
 			await chats();
 			return folderPaths[folder] ?? folder;
 		},
+		forgetList,
 		/** This computer's chats, for the sidebar's list (titles, state, and the project each was last seen under). */
 		async entries() {
 			return [...(await chats()).values()];

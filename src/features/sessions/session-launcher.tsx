@@ -306,6 +306,7 @@ import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
 import {
 	computerChatDeviceId,
+	forgetComputerList,
 	isLiveComputer,
 	noteChatModel,
 	stopCommandOnComputer,
@@ -1369,13 +1370,17 @@ export function SessionLauncher({
 	const [movedToCloudCount, setMovedToCloudCount] = useState(0);
 	useEffect(() => {
 		if (movesDone > movesSeen.current && session.agentSessionId) {
-			void queryClient.invalidateQueries({
-				queryKey: chatPlacementKey(session.agentSessionId),
-			});
-			// This computer's list now marks the chat moved: read it again, so its
-			// old copy does not keep the place on this computer.
-			window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
+			const placementKey = chatPlacementKey(session.agentSessionId);
 			setMovedToCloudCount((count) => count + 1);
+			// This computer's list now marks the chat moved. The one the page keeps
+			// was read before the move: it is dropped first, then every read that
+			// depends on it asks again (the place; the server's lists, which now
+			// hold the chat, in its repository's project).
+			void forgetComputerList().finally(() => {
+				for (const queryKey of [placementKey, ["projects"], ["agent-sessions"]])
+					void queryClient.invalidateQueries({ queryKey });
+				window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
+			});
 		}
 		movesSeen.current = movesDone;
 	}, [movesDone, session.agentSessionId, queryClient]);
