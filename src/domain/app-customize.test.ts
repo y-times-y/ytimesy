@@ -115,9 +115,11 @@ describe("the chat agent's rule for changing ytimesy", () => {
 		expect(text).toContain("look shows the app as pictures");
 		expect(text).toContain("inspect says what is on its page");
 		expect(text).toContain("never computer use");
-		expect(text).toContain("my app's sidebar");
+		expect(text).toContain("My app's sidebar");
 		expect(text).toContain('"Your project, or ytimesy itself?"');
-		expect(text.length).toBeLessThan(900);
+		expect(text).toContain('People also call it "you"');
+		expect(text).toContain("their own project, page or picture stays that");
+		expect(text.length).toBeLessThan(1000);
 	});
 });
 

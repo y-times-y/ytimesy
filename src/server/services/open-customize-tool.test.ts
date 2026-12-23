@@ -17,7 +17,7 @@ const run = (tool: ToolSet[string], input: object) =>
 	(tool.execute as NonNullable<typeof tool.execute>)(input, options);
 
 describe("open_customize", () => {
-	it("shows the card with the request and tells the model to reply in a line", async () => {
+	it("shows the card with the request and tells the model nothing changed yet", async () => {
 		const tool = openCustomizeTools()[OPEN_CUSTOMIZE_TOOL];
 		if (!tool) throw new Error("no tool");
 		const output = await run(tool, { request: " Make the sidebar blue " });
