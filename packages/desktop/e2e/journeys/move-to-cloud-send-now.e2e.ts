@@ -96,8 +96,8 @@ for (const [source, label, bash, options] of [
 					expect(await server.items(chatId), "sent while asking").toEqual([]);
 					answerMove(app, true);
 					await eventually(
-						async () => (await server.chat(chatId))?.place === "cloud",
-						"the chat in the cloud",
+						async () => (await server.items(chatId)).length,
+						"the chat's history in the cloud",
 					);
 				} finally {
 					await server.close();
