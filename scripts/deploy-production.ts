@@ -758,7 +758,9 @@ for (const name of deployedWorkers)
 const originProblems: string[] = [];
 if (appOnOrigin) {
 	try {
-		publishOrigin([]);
+		// One server at a time: published plainly, both restart on their own
+		// minute timers and pages from one build ask the other for their files.
+		publishOrigin(["--rolling"]);
 	} catch (error) {
 		originProblems.push(String(error instanceof Error ? error.message : error));
 	}

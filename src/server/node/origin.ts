@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import { z } from "zod";
 import { BUILD_ID } from "#/lib/build-id";
+import { ORIGIN, ORIGIN_REGION } from "../../../infra/alchemy/src/origin-fleet";
+import { instanceRoleCredentials } from "../../../infra/workspace-host/scaler.mjs";
 import { withAfterResponse } from "../adapters/after-response";
 import { deleteExpiredJobs } from "../adapters/background-job-store";
 import { closeDatabase } from "../adapters/database";
@@ -11,6 +13,7 @@ import { artifactsOverShim } from "./artifacts-shim";
 import { claimCronTick, startMinuteCron } from "./cron";
 import { createOriginShimClient, type OriginShimClient } from "./do-client";
 import { createOriginHttpServer } from "./http-server";
+import { releasedAssetReader } from "./released-assets";
 import { createTaskRunner } from "./tasks";
 import { createUpgradeRouter } from "./upgrade";
 
@@ -99,6 +102,17 @@ export async function startOrigin(options: {
 					publicFallbackDirs: settings.YTIMESY_PUBLIC_FALLBACK_DIRS.split(":")
 						.filter(Boolean)
 						.map((directory) => resolve(directory)),
+				}
+			: {}),
+		// Set (even when empty) only by the update script on the AWS servers,
+		// whose role can read the release bucket; anywhere else there is none.
+		...(settings.YTIMESY_PUBLIC_FALLBACK_DIRS !== undefined
+			? {
+					releasedAsset: releasedAssetReader({
+						bucket: ORIGIN.bucket,
+						region: ORIGIN_REGION,
+						credentials: instanceRoleCredentials(),
+					}),
 				}
 			: {}),
 	});

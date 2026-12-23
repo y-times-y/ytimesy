@@ -31,6 +31,12 @@ export type OriginHttpOptions = {
 	 * switch.
 	 */
 	publicFallbackDirs?: readonly string[];
+	/**
+	 * A hashed file of any release by its name under /assets/, for one that is
+	 * on this server's disk in no release: the next build's, while this server
+	 * still runs the old one (released-assets.ts).
+	 */
+	releasedAsset?: (name: string) => Promise<Uint8Array | null>;
 	/** Reported by /healthz. */
 	build?: string;
 };
@@ -59,6 +65,12 @@ const CONTENT_TYPES: Record<string, string> = {
 	".webm": "video/webm",
 	".map": "application/json",
 };
+
+function contentType(file: string) {
+	return (
+		CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream"
+	);
+}
 
 /**
  * Cache headers for built files, the same rules as `public/_headers` for
@@ -99,9 +111,11 @@ export function createOriginHttpServer(options: OriginHttpOptions) {
 		if (url.pathname === "/healthz") return healthz(req, res);
 		if ((req.method === "GET" || req.method === "HEAD") && options.publicDir) {
 			if (await serveStatic(options.publicDir, url.pathname, req, res)) return;
-			if (url.pathname.startsWith("/assets/"))
+			if (url.pathname.startsWith("/assets/")) {
 				for (const fallback of options.publicFallbackDirs ?? [])
 					if (await serveStatic(fallback, url.pathname, req, res)) return;
+				return serveReleasedAsset(url.pathname, req, res);
+			}
 		}
 		const startedAt = performance.now();
 		const response = await options.app.fetch(toRequest(req, url, res));
@@ -114,6 +128,37 @@ export function createOriginHttpServer(options: OriginHttpOptions) {
 		);
 		if (slow) console.warn("slow request", slow);
 		await writeResponse(res, response, req.method === "HEAD");
+	}
+
+	/**
+	 * The last place a hashed file is looked for, then a 404 nobody may keep.
+	 * Without no-store Cloudflare kept the 404 for everyone (cf-cache-status
+	 * HIT) and told browsers to keep it four hours, so one request that met the
+	 * wrong server during a release left pages without styles after it.
+	 */
+	async function serveReleasedAsset(
+		pathname: string,
+		req: IncomingMessage,
+		res: ServerResponse,
+	) {
+		const body = await options
+			.releasedAsset?.(pathname.slice("/assets/".length))
+			.catch((error) => {
+				console.warn("A released client file could not be read.", {
+					error: String(error),
+				});
+				return null;
+			});
+		const found = body ?? Buffer.from("Not found");
+		res.writeHead(body ? 200 : 404, {
+			"content-type": body
+				? contentType(pathname)
+				: "text/plain; charset=utf-8",
+			"cache-control": body ? staticCacheControl(pathname) : "no-store",
+			"content-length": found.byteLength,
+			"x-content-type-options": "nosniff",
+		});
+		res.end(req.method === "HEAD" ? undefined : found);
 	}
 
 	function healthz(req: IncomingMessage, res: ServerResponse) {
@@ -301,8 +346,7 @@ async function serveStatic(
 	if (!info?.isFile()) return false;
 	const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
 	const headers = {
-		"content-type":
-			CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream",
+		"content-type": contentType(file),
 		"cache-control": staticCacheControl(pathname),
 		etag,
 		"last-modified": info.mtime.toUTCString(),
