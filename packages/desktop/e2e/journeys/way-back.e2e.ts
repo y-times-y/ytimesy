@@ -303,3 +303,75 @@ test("a chat does not come back over uncommitted changes in its folder: it says 
 		},
 		{ repos: ["move-app"], env: moveQuestionEnv },
 	));
+
+test("the app stops in the middle of the way back: the chat is on one side the whole time, and the move finishes when the app starts again", () =>
+	journey(
+		context,
+		"way-back-stopped",
+		async (app) => {
+			const server = await serverOf(context);
+			const holder = await serverOf(context);
+			try {
+				await readyToMove(app, server, "move-app");
+				app.model.script = movingModel;
+				const first = "Say hello to the team";
+				const { chatId } = await app.startChatInAddedFolder(first, {
+					source: "anthropic",
+				});
+				await app.waitForReply(chatId, first);
+				const branch = await up(app, server, chatId);
+				await workInCloud(app, server, chatId, branch, {
+					ask: "Write the changelog in the cloud",
+					reply: "CLOUD-REPLY the changelog is written",
+					file: "CHANGELOG.md",
+					text: "from the cloud\n",
+				});
+				await app.reload();
+				// The server cannot let the chat go while its row is held.
+				await holder.client.query("begin");
+				await holder.client.query(
+					"select 1 from agent_session where id=$1 for update",
+					[chatId],
+				);
+				await clickPlace(app, "This computer");
+				const waiting = () =>
+					server.client
+						.query<{ pid: number }>(
+							"select pid from pg_stat_activity where wait_event_type='Lock' and query like '%agent_session where id=%for update%'",
+						)
+						.then(({ rows }) => rows.map(({ pid }) => pid));
+				await eventually(
+					async () => (await waiting()).length > 0,
+					"the last step waiting at the server",
+				);
+				expect((await server.chat(chatId))?.place).toBe("cloud");
+				await app.whileClosed(async () => {
+					// The step the stopped app asked for never happens.
+					for (const pid of await waiting())
+						await server.client.query("select pg_cancel_backend($1)", [pid]);
+					await holder.client.query("rollback");
+					expect((await server.chat(chatId))?.place).toBe("cloud");
+				});
+				await eventually(
+					async () => (await server.chat(chatId))?.place === "device",
+					"the move finished by itself",
+				);
+				await app.openThread(chatId);
+				await eventually(
+					async () => (await page<string>(app, TOGGLE)) === "This computer",
+					"the toggle on This computer",
+				);
+				expect(
+					(await app.chats()).filter((chat) => chat.id === chatId),
+				).toHaveLength(1);
+				expect(await shows(app, "CLOUD-REPLY")).toBe(true);
+				await app.pickModel(0, "anthropic");
+				await app.send("Now add a readme");
+				await app.waitForReply(chatId, "Now add a readme");
+			} finally {
+				await holder.close();
+				await server.close();
+			}
+		},
+		{ repos: ["move-app"], env: moveQuestionEnv },
+	));
