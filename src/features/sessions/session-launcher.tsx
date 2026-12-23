@@ -655,13 +655,14 @@ export function SessionLauncher({
 		/** The draft's first message went on it. */
 		sent: boolean;
 	} | null>(null);
+	/** The harness the next pick is for: the composer's, or the one the same click switched to. */
+	const pickHarness = useRef(harnessId);
+	pickHarness.current = harnessId;
 	/**
 	 * Sets the composer's model as this chat's choice, kept when the chat opens
 	 * again. A model of this computer runs on ytimesy's own harness (a pick from
 	 * another harness's section switches the harness in the same click).
 	 */
-	const pickHarness = useRef(harnessId);
-	pickHarness.current = harnessId;
 	function chooseModel(id: string, forHarness?: AgentProviderId) {
 		const harness =
 			forHarness ?? (parseLocalRouteId(id) ? "api" : pickHarness.current);
