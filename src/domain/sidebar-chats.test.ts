@@ -7,11 +7,11 @@ import {
 	chatsToReadAhead,
 	chatsWithPinnedFirst,
 	composerBusyForOpenChat,
-	composerHarnessForChat,
 	listedChatHarnessId,
 	listedChatModelId,
 	listedChatTurnStatus,
 	newChatIsActive,
+	openedChatHarness,
 	projectFolderIsExpanded,
 	projectsByRecentActivity,
 	projectsLatestChatsToReadAhead,
@@ -300,20 +300,22 @@ describe("parallel chat busy", () => {
 				"api",
 			),
 		).toBe("api");
-		expect(
-			composerHarnessForChat({
-				listedHarnessId: "codex",
-				connectionProvider: "api",
-				fallback: "api",
-			}),
-		).toBe("codex");
-		expect(
-			composerHarnessForChat({
-				listedHarnessId: null,
-				connectionProvider: "api",
-				fallback: "codex",
-			}),
-		).toBe("api");
+	});
+
+	it("an opened chat's harness is its own, never the one of the chat open before", () => {
+		const computer = "local/anthropic/claude-opus-5-6";
+		for (const [chat, harness] of [
+			// A cloud chat: its row, else the connection its view names.
+			[{ listedHarnessId: "codex", connectionProvider: "api" }, "codex"],
+			[{ listedHarnessId: null, connectionProvider: "api" }, "api"],
+			[{ listedHarnessId: "api", listedModelId: "gpt-6.1-sol" }, "api"],
+			// A chat on a computer: its model, else its place. Its row names no harness.
+			[{ listedModelId: computer }, "api"],
+			[{ listedModelId: "", onComputer: true }, "api"],
+			// Nothing known yet: the page waits for its row or its view.
+			[{ listedModelId: "", onComputer: false }, null],
+		] as const)
+			expect(openedChatHarness(chat), JSON.stringify(chat)).toBe(harness);
 	});
 });
 

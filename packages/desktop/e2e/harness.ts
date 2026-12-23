@@ -13,7 +13,7 @@
  * No real model is ever called: the app's model base URL is the scripted
  * model on loopback, and the only key it holds is a fake one.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -26,8 +26,10 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
+import { TestRunner } from "vitest";
 import {
 	Cdp,
+	CdpNoAnswer,
 	copyProfile,
 	type Launched,
 	launch,
@@ -44,6 +46,7 @@ import {
 	setMtime,
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
+import { JourneyHung, withDeadline } from "./deadline";
 import {
 	modelDrift,
 	notePlaceMismatch,
@@ -108,8 +111,9 @@ async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
 	for (;;) {
 		try {
 			if (await c.eval<boolean>(`Boolean(${expression})`, false)) return true;
-		} catch {
-			// navigating
+		} catch (error) {
+			// A stuck page is not one that is navigating.
+			if (error instanceof CdpNoAnswer) throw error;
 		}
 		if (Date.now() > end) return false;
 		await delay(100);
@@ -161,6 +165,7 @@ async function launchApp(
 		home: string;
 		modelUrl?: string;
 		env?: Record<string, string>;
+		logFile?: string;
 	},
 ) {
 	const port = await freeCdpPort(context.cdpPort);
@@ -171,6 +176,7 @@ async function launchApp(
 		origin: context.origin,
 		port,
 		home: input.home,
+		...(input.logFile ? { logFile: input.logFile } : {}),
 		...(input.modelUrl ? { modelUrl: input.modelUrl } : {}),
 		extraEnv: {
 			...ROLLOUTS,
@@ -199,7 +205,11 @@ async function storeOpen(c: Cdp) {
 			.eval<boolean>(
 				"window.ytimesyDesktop.chats.list().then(r => r.available)",
 			)
-			.catch(() => false);
+			.catch((error: unknown) => {
+				// The app never answered the page: say so, do not ask 120 times.
+				if (error instanceof CdpNoAnswer) throw error;
+				return false;
+			});
 		if (open) return;
 		await delay(500);
 	}
@@ -788,6 +798,8 @@ export class Desktop {
 	readonly profile: string;
 	private readonly sessionsHome: string;
 	private app?: Launched;
+	/** What the journey is at, for one that hangs. */
+	step = "before the app's start";
 	/** The app's remote-debugging port (for reading a sandboxed frame's own target). */
 	get debugPort() {
 		return this.app?.port;
@@ -854,8 +866,8 @@ export class Desktop {
 		}
 	}
 
-	/** Starts the app on a copy of the paired profile and waits until a person could use it. */
-	static async open(
+	/** A copy of the paired profile with its own folders and model; `start()` runs the app on it. */
+	static async create(
 		context: E2eContext,
 		name: string,
 		options: DesktopOptions = {},
@@ -907,8 +919,13 @@ export class Desktop {
 				mode: 0o755,
 			});
 		}
-		await desktop.launch();
 		return desktop;
+	}
+
+	/** Starts the app and waits until a person could use it. */
+	async start() {
+		await this.launch();
+		this.step = "the journey's own steps";
 	}
 
 	/** Every address the app handed to the browser, one per line (the dev hook writes it). */
@@ -925,6 +942,11 @@ export class Desktop {
 		return this.cdp;
 	}
 
+	/** What the app printed, over every start of this journey. */
+	private get appLog() {
+		return join(this.dir, "app.log");
+	}
+
 	private slowAppOption() {
 		const file = join(this.dir, "hold-sends.cjs");
 		writeFileSync(file, HOLD_SENDS_CODE);
@@ -935,9 +957,11 @@ export class Desktop {
 		const context = first?.origin
 			? { ...this.context, origin: first.origin }
 			: this.context;
+		this.step = "starting the app's process";
 		this.app = await launchApp(context, {
 			profile: this.profile,
 			home: this.home,
+			logFile: this.appLog,
 			modelUrl: this.modelUrl,
 			env: {
 				...(this.options.slowApp ? { NODE_OPTIONS: this.slowAppOption() } : {}),
@@ -966,6 +990,7 @@ export class Desktop {
 		});
 		this.watchForCrash(this.app);
 		this.loading = true;
+		this.step = "the app's first page (its debugger)";
 		if (first) {
 			const target = await pageTarget(this.app.port, 90_000);
 			this.cdp = await Cdp.connect(target.webSocketDebuggerUrl);
@@ -988,6 +1013,7 @@ export class Desktop {
 				.join(" ");
 			if (line.startsWith("[local-send]")) this.consoleLines.push(line);
 		});
+		this.step = "the first calls to the app's page";
 		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).
 		await this.cdp.send("Page.addScriptToEvaluateOnNewDocument", {
 			source: TOAST_RECORDER,
@@ -1063,7 +1089,9 @@ export class Desktop {
 			this.loading = false;
 			return;
 		}
+		this.step = "the composer on the app's page";
 		await must(this.c, COMPOSER, "the composer", 90_000);
+		this.step = "the app's chat store to open";
 		await storeOpen(this.c);
 		await this.recordErrorToasts();
 		await delay(1500);
@@ -2301,10 +2329,12 @@ export class Desktop {
 	async reload() {
 		await this.keepToasts();
 		this.loading = true;
+		this.step = "a reload of the app's page";
 		await this.c.send("Page.reload");
 		await delay(1500);
 		await this.ready();
 		this.loaded();
+		this.step = "the journey's own steps, after a reload";
 	}
 
 	/** Quits the app, runs `change` on its profile (the chat store, say), and starts it again. */
@@ -2312,9 +2342,11 @@ export class Desktop {
 		await this.keepToasts();
 		this.cdp?.close();
 		this.cdp = undefined;
+		this.step = "the app to quit";
 		await this.app?.quit();
 		await change();
 		await this.launch();
+		this.step = "the journey's own steps, after a restart";
 	}
 
 	/** Quits the app normally and starts it again on the same profile. */
@@ -2322,8 +2354,10 @@ export class Desktop {
 		await this.keepToasts();
 		this.cdp?.close();
 		this.cdp = undefined;
+		this.step = "the app to quit";
 		await this.app?.quit();
 		await this.launch();
+		this.step = "the journey's own steps, after a restart";
 	}
 
 	/** A picture of the app's window into `dir` (E2E_SHOTS: side-by-side pictures of a journey). */
@@ -2356,9 +2390,64 @@ export class Desktop {
 		});
 	}
 
-	async keepEvidence(label: string) {
+	/** The page's calls nobody answered and what each of the app's processes does. */
+	async hangReport() {
+		const pid = this.app?.pid;
+		const lines = [`at: ${this.step}`];
+		lines.push(
+			`unanswered calls: ${this.cdp?.unanswered().join(" | ") || "none"}`,
+		);
+		if (!pid) return lines.join("\n");
+		const { exitCode, signalCode } = (this.app as Launched).child;
+		lines.push(`the app: pid ${pid}, exit ${exitCode ?? signalCode ?? "none"}`);
+		const pages = await fetch(
+			`http://127.0.0.1:${(this.app as Launched).port}/json`,
+			{ signal: AbortSignal.timeout(3000) },
+		)
+			.then((answer) => answer.json())
+			.then((list: { type: string; url: string }[]) =>
+				list.map((page) => `${page.type} ${page.url}`).join(", "),
+			)
+			.catch((error: unknown) => `no answer (${String(error)})`);
+		lines.push(`its pages: ${pages}`);
+		const table = await run("ps", [
+			"-axo",
+			"pid=,ppid=,stat=,etime=,%cpu=,command=",
+		]);
+		const processes = table
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => {
+				const [own, parent] = line.split(/\s+/).map(Number);
+				return own === pid || parent === pid;
+			});
+		lines.push("its processes:", ...processes.map((p) => p.slice(0, 220)));
+		// macOS says what a stuck process is doing: the app's own and its pages'.
+		if (process.platform === "darwin")
+			lines.push(
+				...(await Promise.all(
+					processes
+						.filter((p) => !/--type=(?!renderer)/.test(p))
+						.slice(0, 4)
+						.map(async (p) => {
+							const of = p.split(/\s+/)[0] as string;
+							const sample = await run("/usr/bin/sample", [of, "1", "-mayDie"]);
+							return `--- sample of ${of}\n${sample.split("Total number in stack")[0]?.slice(0, 30_000)}`;
+						}),
+				)),
+			);
+		return lines.join("\n");
+	}
+
+	async keepEvidence(label: string, error?: unknown) {
 		const dir = process.env.E2E_ARTIFACTS;
-		if (!dir || !this.cdp) return;
+		const hung = error instanceof JourneyHung || error instanceof CdpNoAnswer;
+		const report = hung || !this.cdp ? await this.hangReport() : null;
+		if (report)
+			console.error(
+				`[e2e] ${this.name}: ${String(error)}\n${report.slice(0, 4000)}`,
+			);
+		if (!dir) return;
 		mkdirSync(dir, { recursive: true });
 		const base = join(dir, `${this.name}-${label}`.replace(/[^\w.-]+/g, "_"));
 		try {
@@ -2374,15 +2463,19 @@ export class Desktop {
 		} catch {
 			// no picture; the text below still helps
 		}
-		const text = await this.c
-			.eval<string>(
+		const text = await this.cdp
+			?.eval<string>(
 				"location.pathname + '\\n\\n' + document.body.innerText.slice(0, 8000)",
 				false,
+				5000,
 			)
 			.catch(() => "");
+		const printed = existsSync(this.appLog)
+			? readFileSync(this.appLog, "utf8").slice(-8000)
+			: "";
 		writeFileSync(
 			`${base}.txt`,
-			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
+			`${text ?? ""}\n\n--- at\n${report ?? this.step}\n\n--- the app printed\n${printed}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
 				// The last ones are those a failed check is about: they are kept whole,
 				// without the instructions and tools every request repeats.
 				this.model.requests.slice(-40).map((request) => ({
@@ -2432,15 +2525,41 @@ function sourceModels(source: string) {
  * (messy-store: no chats listed, the computer offline, a 240 s timeout).
  */
 async function resetAccountCustomizations(context: E2eContext) {
-	const client = new pg.Client({ connectionString: context.databaseUrl });
+	const client = new pg.Client({
+		connectionString: context.databaseUrl,
+		connectionTimeoutMillis: 20_000,
+		// Another connection's open transaction can hold these rows.
+		statement_timeout: 20_000,
+	});
 	client.on("error", () => undefined);
 	await client.connect();
 	try {
 		await client.query("delete from user_customizations");
+	} catch (error) {
+		const { rows } = await client.query(
+			"select pid, state, wait_event, now() - xact_start as open_for, left(query, 160) as query from pg_stat_activity where xact_start is not null and pid <> pg_backend_pid()",
+		);
+		throw new Error(
+			`The account's customizations could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
+		);
 	} finally {
 		await client.end().catch(() => undefined);
 	}
 }
+
+/** What the evidence and the close of a hung journey may take before the test's own limit. */
+const EVIDENCE_MS = 40_000;
+
+/** What a command printed; its error text when it failed. Never waits for long. */
+const run = (command: string, args: string[]) =>
+	new Promise<string>((done) =>
+		execFile(
+			command,
+			args,
+			{ timeout: 12_000, maxBuffer: 16 * 1024 * 1024 },
+			(error, out) => done(out || String(error)),
+		),
+	);
 
 /**
  * Runs one journey on a fresh app and always closes it. On a failure the
@@ -2452,13 +2571,24 @@ export async function journey(
 	body: (app: Desktop) => Promise<void>,
 	options: DesktopOptions = {},
 ) {
-	await resetAccountCustomizations(context);
-	const app = await Desktop.open(context, name, options);
-	try {
-		await Promise.race([body(app), app.crashed]);
+	const limit = TestRunner.getCurrentTest()?.timeout ?? 240_000;
+	const app = await Desktop.create(context, name, options);
+	const all = async () => {
+		app.step = "the reset of the account's customizations";
+		await resetAccountCustomizations(context);
+		await app.start();
+		await body(app);
+		app.step = "the checks every journey ends on";
 		await app.checkInvariants();
+	};
+	try {
+		await withDeadline(
+			Promise.race([all(), app.crashed]),
+			Math.max(limit - EVIDENCE_MS, limit / 2),
+			() => app.step,
+		);
 	} catch (error) {
-		await app.keepEvidence("failed");
+		await app.keepEvidence("failed", error);
 		throw error;
 	} finally {
 		await app.close();
