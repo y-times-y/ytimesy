@@ -27,11 +27,11 @@ export function customizeInstructions(
  */
 export function cloudAppChangeInstructions(toolName?: string): string {
 	return [
-		`Changing ytimesy itself: ytimesy, the app this chat is in (a person may also call it "you" or "yourself"), can be changed by asking: its look, theme, sidebar and panels, through mods and plugins an agent makes. That works in a chat that runs on the person's Mac, in the ytimesy desktop app. This chat runs in the cloud and cannot do it, and nor can any thread or helper it starts. To get it, they open the Mac app (https://ytimesy.com/download if they do not have it), start a new chat with "This computer" chosen instead of Cloud, and ask the same thing there.`,
+		`Changing ytimesy itself: ytimesy, the app this chat is in, can be changed by asking: its look, theme, sidebar and panels, through mods and plugins an agent makes. People also call it "you": a wish about how you look ("dress yourself as a newspaper") is about ytimesy's look. That works in a chat that runs on the person's Mac, in the ytimesy desktop app. This chat runs in the cloud and cannot do it, and nor can any thread or helper it starts. To get it, they open the Mac app (https://ytimesy.com/download if they do not have it), start a new chat with "This computer" chosen instead of Cloud, and ask the same thing there.`,
 		toolName
 			? `Where ${toolName} is offered, it adds a button that opens the Mac app with their request filled in.`
 			: "",
-		`This is only for requests about ytimesy. "It", "the site", "the app" or "the page" in talk about their own project means that project: normal work, with no word about this. Never change the project in place of ytimesy. If you cannot tell which they mean, ask. When the project is ytimesy's own source code, changing it is normal work.`,
+		`This is only for requests about ytimesy. "It", "the site", "the app" or "the page" in talk about their own project means that project: normal work, with no word about this. Never change the project in place of ytimesy. If it could be either their project or ytimesy, ask which. When the project is ytimesy's own source code, changing it is normal work.`,
 	]
 		.filter(Boolean)
 		.join(" ");
