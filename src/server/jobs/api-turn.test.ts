@@ -2137,6 +2137,42 @@ describe("a step's soft deadline", () => {
 		expect(mocks.finalize).not.toHaveBeenCalled();
 	}, 10_000);
 
+	it("drops the call at once for a message sent to a turn on this computer, however slow its lease renewal is", async () => {
+		const { localTurnPorts } = await import("./turn-ports-local");
+		mocks.stepRuntime.mockImplementation(hangUntilAborted);
+		// The renewal is slow from then on: the message does not wait for it.
+		mocks.renew.mockImplementation(async () => {
+			if (mocks.stepRuntime.mock.calls.length)
+				await new Promise((resolve) => setTimeout(resolve, 3_000));
+			return true;
+		});
+		const waiting: { item: { id: string }; text: string }[] = [];
+		let told = () => {};
+		const outcome = runApiTurn(
+			{} as WorkspaceMachines,
+			childTurn,
+			{ index: 3, signal: new AbortController().signal },
+			{
+				...localTurnPorts,
+				queuedSends: {
+					released: () => waiting as never,
+					onRelease: (listener) => {
+						told = listener;
+						return () => undefined;
+					},
+				},
+			},
+		);
+		await vi.waitFor(() => expect(mocks.stepRuntime).toHaveBeenCalled());
+		waiting.push({ item: { id: "sent-1" }, text: "shorter" });
+		const signal = mocks.stepRuntime.mock.calls.at(-1)?.[0]
+			.signal as AbortSignal;
+		told();
+		expect(signal.aborted, "at once").toBe(true);
+		expect(await outcome).toBe("continue");
+		expect(mocks.finalize).not.toHaveBeenCalled();
+	}, 10_000);
+
 	it("does the same for Codex on a ChatGPT plan: Send on a queued message is not only for API keys", async () => {
 		mocks.subscriptionStepRuntime.mockImplementation(hangUntilAborted);
 		mocks.renew.mockImplementation(async () => {
@@ -2610,6 +2646,51 @@ describe("the attempt loop (harness variant attempts=3)", () => {
 		expect(mocks.checkedOut).not.toHaveBeenCalled();
 		expect(mocks.commit).not.toHaveBeenCalled();
 	});
+
+	it("a message this step was already given does not drop its call again", async () => {
+		const { localTurnPorts } = await import("./turn-ports-local");
+		const release: { now?: () => void } = {};
+		mocks.stepRuntime.mockImplementation(
+			async (input: {
+				prepareMessages: (history: unknown[]) => Promise<unknown>;
+			}) => {
+				await input.prepareMessages([]);
+				await new Promise<void>((resolve) => {
+					release.now = resolve;
+				});
+				return { messages: [], outcome: "completed" };
+			},
+		);
+		mocks.yMode.mockResolvedValue({ enabled: true, ySquaredId: "session" });
+		mocks.promptSubmit.mockResolvedValue(undefined);
+		// (An earlier test's heartbeat saw a sent message in this same chat.)
+		mocks.renew.mockResolvedValue(true);
+		observePeerInbox("session", Date.now(), false);
+		let told = () => {};
+		const outcome = runApiTurn(
+			{} as WorkspaceMachines,
+			{ ...rootTurn, id: "turn-y2-sent" },
+			{ index: 1, signal: new AbortController().signal },
+			{
+				...localTurnPorts,
+				queuedSends: {
+					released: () => [{ item: { id: "sent-1" }, text: "x" }] as never,
+					onRelease: (listener) => {
+						told = listener;
+						return () => undefined;
+					},
+				},
+			},
+		);
+		await vi.waitFor(() => expect(release.now).toBeDefined());
+		const signal = mocks.stepRuntime.mock.calls.at(-1)?.[0]
+			.signal as AbortSignal;
+		expect(mocks.peerInbox).toHaveBeenCalled();
+		told();
+		expect(signal.aborted).toBe(false);
+		release.now?.();
+		await outcome;
+	}, 10_000);
 
 	it("a Y project's ordinary chat is Y, though the user's variant has y off", async () => {
 		const seen: string[][] = [];

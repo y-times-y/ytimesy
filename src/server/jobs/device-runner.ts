@@ -24,7 +24,6 @@ import {
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
-import { observePeerInbox } from "../adapters/peer-inbox-observation";
 import { observeBackgroundCommands } from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -531,11 +530,6 @@ async function runDeviceTurnWatched(
 	// Tool calls are journaled here: in memory, or in the local store when it
 	// is on (an unanswered call after a crash is closed, never replayed).
 	const journal = options.local?.journal?.(session) ?? memoryCommandJournal();
-	// Send now while the model is writing: that call is dropped and the next one reads the message.
-	const chatId = session.turn.session_id;
-	const stopSeeing = session.queuedSends?.onRelease(() =>
-		observePeerInbox(chatId, Date.now(), true, true),
-	);
 	try {
 		await session.openSocket();
 		const history = await session.history();
@@ -553,7 +547,6 @@ async function runDeviceTurnWatched(
 			),
 		);
 	} finally {
-		stopSeeing?.();
 		browserTurn?.end();
 		computerTurn?.end();
 		await ports.flush().catch(() => undefined);
@@ -602,12 +595,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		if (!queue || !chatId) return;
 		session.queuedSends = {
 			released: () => queue.released(chatId),
-			taken: (messageId) => {
-				queue.taken(chatId, messageId);
-				// Read: the turn's next model call is not dropped for it again.
-				if (!queue.released(chatId).length)
-					observePeerInbox(chatId, Date.now(), false);
-			},
+			taken: (messageId) => queue.taken(chatId, messageId),
 			onRelease: (listener) => queue.onRelease(chatId, listener),
 		} satisfies QueuedSendsLink;
 	};

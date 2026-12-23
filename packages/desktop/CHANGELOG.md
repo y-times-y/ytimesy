@@ -10,7 +10,7 @@ To release: rename `Unreleased` to the version and date, then tag
 ## [Unreleased]
 
 ### Fixed
-- When the Super agent steers a thread working on your computer, the thread reads the message while it works, not after its turn ends. The Super agent now says what really happened: steered, queued or started.
+- A message you send now, or the Super agent's steer, reaches a thread working on your computer at once: while it writes, it stops and reads it; while it runs a command, it reads it right after. It no longer waits for the turn to end. The Super agent now says what really happened: steered, queued or started.
 
 ## [0.2.0-beta.11] - 2026-12-23
 

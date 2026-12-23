@@ -1543,7 +1543,7 @@ export function ySquaredTools(input: {
 					}${sizeNote}`;
 				// Said as the send reports it: an older app or edge drops the mark.
 				if (steered && sent.delivery === "steered")
-					return `STEERED "${chat.title}"${requestedMode ? "" : " (no mode given, so steer)"}: the message goes in at its next step (a Claude Code thread takes it after its next tool call, a runner box up to 10 s late); if its turn ends first it starts its next turn with it.${sizeNote}`;
+					return `STEERED "${chat.title}"${requestedMode ? "" : " (no mode given, so steer)"}: the message goes in at its next step (a command it is running finishes first; in the cloud a Claude Code thread takes it after its next tool call, a runner box up to 10 s late); if its turn ends first it starts its next turn with it.${sizeNote}`;
 				return chat.turnStatus === "running" && sent.delivery !== "started"
 					? `QUEUED (not steered) in "${chat.title}": it is read only when its current turn ends, as the next turn.${sizeNote}`
 					: sent.turnStatus === "running"

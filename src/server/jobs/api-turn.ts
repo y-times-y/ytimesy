@@ -946,6 +946,30 @@ async function runApiTurnAttempt(
 					},
 					Math.max(0, step.softDeadlineAt - Date.now()),
 				);
+	/** Messages sent now that a step was already given: they drop no other call. */
+	let offeredSends: ReadonlySet<string> = new Set();
+	/**
+	 * A message was sent to this turn now: a model call still sampling (no tool
+	 * started) is dropped like a soft deadline, so the next step reads the
+	 * message now. A running tool is never interrupted.
+	 */
+	const dropCallForSentMessage = () => {
+		if (
+			toolsStarted ||
+			turnSettled ||
+			softStop.signal.aborted ||
+			!turn.session_id
+		)
+			return;
+		if (
+			queuedMessageSentNow(turn.session_id) ||
+			ports.queuedSends
+				?.released()
+				.some(({ item }) => !offeredSends.has(item.id))
+		)
+			softStop.abort(new Error("A queued message was sent."));
+	};
+	const stopHearingSends = ports.queuedSends?.onRelease(dropCallForSentMessage);
 	const pressure = ports.writePressure ?? writePressure;
 	const progress = turnProgressWriter(
 		async (snapshot) => {
@@ -1162,17 +1186,7 @@ async function runApiTurnAttempt(
 					// The lease is lost: its runner box loses its VM grant.
 					void releaseBoxTools();
 				}
-				// Send on a queued message: a model call still sampling (no tool
-				// started) is dropped like a soft deadline, so the next step
-				// reads the message now. A running tool is never interrupted.
-				if (
-					alive &&
-					!toolsStarted &&
-					!softStop.signal.aborted &&
-					turn.session_id &&
-					queuedMessageSentNow(turn.session_id)
-				)
-					softStop.abort(new Error("A queued message was sent."));
+				if (alive) dropCallForSentMessage();
 			}),
 		);
 		const evaluationHeartbeat = evaluation
@@ -3155,6 +3169,9 @@ async function runApiTurnAttempt(
 					await publishProgress?.("running");
 				}
 				let setupCatchUpReady = false;
+				offeredSends = new Set(
+					ports.queuedSends?.released().map(({ item }) => item.id),
+				);
 				history = await injectServerPeerMessages(
 					owner.id,
 					history,
@@ -4849,6 +4866,7 @@ async function runApiTurnAttempt(
 		settleSuggestion?.(null);
 		thinkingPause?.dispose();
 		clearTimeout(softTimer);
+		stopHearingSends?.();
 		// A turn that ended at its answer lets its preparation finish, bounded
 		// (a VM that does not answer); a stopped step's ends at its next check.
 		if (preparation && !abort.signal.aborted)
