@@ -478,3 +478,60 @@ export async function collectByScrolling(input: {
 	}
 	return [...seen];
 }
+
+/** Letters of other alphabets that look like a plain one; a model sometimes answers with them. */
+const LOOKALIKES: Readonly<Record<string, string>> = {
+	// Cyrillic
+	а: "a",
+	е: "e",
+	о: "o",
+	р: "p",
+	с: "c",
+	х: "x",
+	у: "y",
+	і: "i",
+	ј: "j",
+	ѕ: "s",
+	һ: "h",
+	ԁ: "d",
+	ԛ: "q",
+	ԝ: "w",
+	// Greek
+	α: "a",
+	ο: "o",
+	ν: "v",
+	ρ: "p",
+	ι: "i",
+};
+
+function plainLetters(text: string) {
+	return text
+		.normalize("NFKC")
+		.toLowerCase()
+		.replace(/[\u200b-\u200d\u2060\ufeff]/g, "")
+		.replace(/\P{ASCII}/gu, (letter) => LOOKALIKES[letter] ?? letter);
+}
+
+/** Whether a reply holds the word it was asked for, lookalike letters read as plain ones. */
+export function replyHolds(reply: string, word: string) {
+	return plainLetters(reply).includes(plainLetters(word));
+}
+
+/** Why a wait for `word` ended without it: a wrong answer is quoted, never called no reply. */
+export function missingReply(
+	word: string,
+	lastReply: string | null,
+	timeoutMs: number,
+) {
+	const seconds = `${Math.round(timeoutMs / 1000)} s`;
+	if (!lastReply?.trim()) return `no reply in ${seconds}`;
+	const quoted = lastReply
+		.trim()
+		.replace(/\s+/g, " ")
+		.slice(0, 160)
+		.replace(
+			/[^\x20-\x7e]/g,
+			(letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`,
+		);
+	return `no reply with "${word}" in ${seconds}; the last reply was "${quoted}"`;
+}

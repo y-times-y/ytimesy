@@ -14,8 +14,6 @@ const context = inject("e2e");
 // computer. Choose this computer to chat.", although the toggle said This
 // computer.
 
-const rowOf = (title: string) =>
-	`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find((row) => row.textContent.includes(${JSON.stringify(title)}))?.dataset.chatId ?? null`;
 const REMEMBERED = `localStorage.getItem("ytimesy-composer-choice")`;
 
 type Chats = {
@@ -29,14 +27,8 @@ type Chats = {
 
 /** Two cloud chats and a chat on this computer that has a reply; `body`, then the plan undone. */
 async function withChats(app: Desktop, body: (chats: Chats) => Promise<void>) {
-	await app.openSidebar();
-	const idOf = async (title: string) => {
-		const id = await app.c.eval<string | null>(rowOf(title), false);
-		if (!id) throw new Error(`No "${title}" in the sidebar`);
-		return id;
-	};
-	const plan = await idOf("Thread 1");
-	const key = await idOf("Thread 2");
+	const plan = await app.threadByTitle("Thread 1");
+	const key = await app.threadByTitle("Thread 2");
 	const undoPlan = await onChatGptPlan(context, plan, "gpt-6.1-terra");
 	try {
 		await app.reload();
@@ -196,6 +188,47 @@ test("in a browser, a chat on a computer opened after a cloud chat on a ChatGPT 
 					throw error;
 				} finally {
 					await web.close();
+				}
+			}),
+		{ repos: ["stick-app"] },
+	));
+
+test("the chat shown after the open one is archived is on its own model, not the archived chat's", () =>
+	journey(
+		context,
+		"archived-neighbour-model",
+		(app) =>
+			withChats(app, async (chats) => {
+				await app.openThread(chats.plan);
+				const server = await serverOf(context);
+				try {
+					const button = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chats.plan}"] button[aria-label^="Archive"]')`;
+					expect(
+						await app.c.eval<boolean>(`Boolean(${button})`, false),
+						"its Archive button",
+					).toBe(true);
+					await app.c.eval(`${button}.click()`, false);
+					await expect
+						.poll(() => app.path(), { timeout: 15_000 })
+						.not.toContain(chats.plan);
+					await delay(2500);
+					const shown = (await app.path()).split("/thread/")[1] ?? "";
+					expect(shown, "a neighbour opens").not.toBe("");
+					const after = await app.composerModel();
+					// The same chat as a person opens it from another one on an API key.
+					await app.reload();
+					await app.openThread(shown === chats.key ? chats.here : chats.key);
+					await app.openThread(shown);
+					expect(after, "the neighbour's model").toBe(
+						await app.composerModel(),
+					);
+					expect(after).not.toMatch(/terra/i);
+				} finally {
+					await server.client.query(
+						"update agent_session set archived_at=null where id=$1",
+						[chats.plan],
+					);
+					await server.client.end();
 				}
 			}),
 		{ repos: ["stick-app"] },

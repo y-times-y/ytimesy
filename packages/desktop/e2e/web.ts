@@ -9,7 +9,12 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { type Browser, chromium, type Page } from "playwright-core";
+import {
+	type Browser,
+	chromium,
+	type Locator,
+	type Page,
+} from "playwright-core";
 import type { E2eContext } from "./harness";
 
 const CHROME =
@@ -447,6 +452,29 @@ export class WebPage {
 		);
 	}
 
+	/**
+	 * Waits for a sidebar row. Past the five newest finished chats it waits
+	 * under "Settled", which a person opens (as `Desktop.openThread` does).
+	 */
+	private async rowShows(row: Locator, timeoutMs: number) {
+		const end = Date.now() + timeoutMs;
+		const shows = (timeout: number) =>
+			row
+				.waitFor({ timeout: Math.max(timeout, 1) })
+				.then(() => true)
+				.catch(() => false);
+		while (Date.now() < end) {
+			if (await shows(Math.min(2000, end - Date.now()))) return true;
+			await this.page
+				.locator(
+					".sidebar-settled > .sidebar-settled-toggle[aria-expanded=false]",
+				)
+				.click({ timeout: 500 })
+				.catch(() => undefined);
+		}
+		return shows(1);
+	}
+
 	/** Opens a chat from its sidebar row, as a person clicks it. */
 	async openThread(chatId: string) {
 		await this.openSidebar();
@@ -461,10 +489,10 @@ export class WebPage {
 		const end = Date.now() + 60_000;
 		for (;;) {
 			const left = end - Date.now();
-			const found = await row
-				.waitFor({ timeout: Math.min(10_000, Math.max(left, 1)) })
-				.then(() => true)
-				.catch(() => false);
+			const found = await this.rowShows(
+				row,
+				Math.min(10_000, Math.max(left, 1)),
+			);
 			if (found) break;
 			if (left <= 10_000)
 				throw new Error(
@@ -675,7 +703,8 @@ export class WebPage {
 			.locator("li.sidebar-chat-row[data-chat-id]")
 			.filter({ hasText: title })
 			.first();
-		await row.waitFor({ timeout: 60_000 });
+		if (!(await this.rowShows(row, 60_000)))
+			throw new Error(`the web sidebar never listed "${title}"`);
 		const chatId = (await row.getAttribute("data-chat-id")) ?? "";
 		await row.locator("button.sidebar-chat").first().click();
 		await this.page.waitForURL((url) => url.pathname.endsWith(chatId), {

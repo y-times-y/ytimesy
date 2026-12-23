@@ -372,13 +372,20 @@ export function openedChatHarness(input: {
 	readonly listedModelId?: string | null;
 	/** Its row, or this computer's own list, says it runs on a computer. */
 	readonly onComputer?: boolean;
+	/** The harness of a model the person picked for this chat in this page, while the chat has not changed its own since. */
+	readonly chosenHarnessId?: AgentProviderId | null;
 }): AgentProviderId | null {
 	if (
 		input.onComputer ||
 		(input.listedModelId && parseLocalRouteId(input.listedModelId))
 	)
 		return "api";
-	return input.listedHarnessId ?? input.connectionProvider ?? null;
+	return (
+		input.chosenHarnessId ??
+		input.listedHarnessId ??
+		input.connectionProvider ??
+		null
+	);
 }
 
 /**

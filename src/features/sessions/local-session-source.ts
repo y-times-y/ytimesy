@@ -127,6 +127,34 @@ function rememberedFields(view: Partial<PublicCodexSession>): LocalViewFields {
 	return out;
 }
 
+/**
+ * What the copy holds about a chat that runs on this computer, without a model
+ * that is not this computer's. The server's row for such a chat can name a
+ * cloud model (the empty chat it made for the composer takes the project's):
+ * kept as the chat's own, it replaced the model the person picked, nothing
+ * here offers it, and the chat took no more messages. A copy that already
+ * holds one is read as naming no model, set at no time, so a pick stands.
+ */
+function ownModelOnly<Fields extends object>(fields: Fields): Fields {
+	const named = (fields as { listedModelId?: string }).listedModelId;
+	if (!named || parseLocalRouteId(named)) return fields;
+	const out = { ...fields } as Fields & {
+		listedModelId?: string;
+		listedModelAt?: number;
+	};
+	delete out.listedModelId;
+	delete out.listedModelAt;
+	return out;
+}
+
+/** The list's row of such a chat: the same rule. */
+function rowOwnModel(chat: LocalChatListEntry): LocalChatListEntry {
+	if (!chat.model || chat.movedToCloud || parseLocalRouteId(chat.model))
+		return chat;
+	const { model: _cloud, ...row } = chat;
+	return row;
+}
+
 export function createLocalSessionSource(options: {
 	readonly bridge: LocalChatsReadBridge;
 	readonly server: ServerReads;
@@ -156,11 +184,12 @@ export function createLocalSessionSource(options: {
 				// The list changed while this read was under way (forgetList): a later read holds it.
 				if (listing !== reading) {
 					if (result.available)
-						for (const chat of result.chats) map.set(chat.id, chat);
+						for (const chat of result.chats)
+							map.set(chat.id, rowOwnModel(chat));
 					return map;
 				}
 				if (result.available) {
-					for (const chat of result.chats) map.set(chat.id, chat);
+					for (const chat of result.chats) map.set(chat.id, rowOwnModel(chat));
 					folderPaths = result.folders ?? folderPaths;
 					listed = { at: now(), chats: map };
 				} else {
@@ -225,11 +254,17 @@ export function createLocalSessionSource(options: {
 		if (!listed?.chats.get(chatId)?.complete) listed = null;
 	}
 
-	function remember(chatId: string, view: Partial<PublicCodexSession>) {
+	/** What the server says of a chat held here, kept with its copy (a moved chat's copy takes its cloud model too). */
+	function remember(
+		chatId: string,
+		view: Partial<PublicCodexSession>,
+		moved?: boolean,
+	) {
+		const fields = rememberedFields(view);
 		void bridge
 			.rememberView({
 				chatId,
-				fields: rememberedFields(view),
+				fields: moved ? fields : ownModelOnly(fields),
 				...(view.selectedBranch ? { branch: view.selectedBranch } : {}),
 			})
 			.catch(() => undefined);
@@ -238,15 +273,18 @@ export function createLocalSessionSource(options: {
 	/** A server read of a chat this computer holds: keep its display fields with the local copy. */
 	async function noteServerView(chatId: string, view: PublicCodexSession) {
 		local.delete(chatId);
-		if (view.agentSessionId === chatId && (await chats()).has(chatId))
-			remember(chatId, view);
+		const held = (await chats()).get(chatId);
+		if (view.agentSessionId === chatId && held)
+			remember(chatId, view, held.movedToCloud);
 	}
 
 	function viewOf(
 		page: Extract<LocalChatPage, { local: true }>,
 		queued: readonly UserMessageItem[],
 	): PublicCodexSession {
-		const fields = (page.fields ?? {}) as Partial<PublicCodexSession>;
+		const fields = ownModelOnly(
+			(page.fields ?? {}) as Partial<PublicCodexSession>,
+		);
 		const known = describedByServer(page.fields);
 		const shown = queued.filter(
 			(item) =>
@@ -344,12 +382,17 @@ export function createLocalSessionSource(options: {
 			if (result.mode === "full") void noteServerView(chatId, result.view);
 			else if (result.fields)
 				void chats().then((held) => {
-					if (held.has(chatId))
-						remember(chatId, {
-							...(result.fields as Partial<PublicCodexSession>),
-							workspaceId: result.row.workspaceId,
-							listedModelId: result.row.listedModelId,
-						});
+					const entry = held.get(chatId);
+					if (entry)
+						remember(
+							chatId,
+							{
+								...(result.fields as Partial<PublicCodexSession>),
+								workspaceId: result.row.workspaceId,
+								listedModelId: result.row.listedModelId,
+							},
+							entry.movedToCloud,
+						);
 				});
 		}
 		return result;
@@ -399,7 +442,9 @@ export function createLocalSessionSource(options: {
 						since.change !== undefined &&
 						(!input.fields || describedByServer(since.fields));
 					if (usable && since.change !== undefined) {
-						const fields = (since.fields ?? {}) as Partial<PublicCodexSession>;
+						const fields = ownModelOnly(
+							(since.fields ?? {}) as Partial<PublicCodexSession>,
+						);
 						const queued = await queuedFor(chatId, since.turnStatus);
 						const row = {
 							turnStatus: since.turnStatus,

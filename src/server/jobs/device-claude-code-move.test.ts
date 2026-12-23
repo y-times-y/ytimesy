@@ -135,7 +135,7 @@ async function turn(
 		env: mac.env,
 		pollMs: 50,
 		history: {
-			items: () => ITEMS.map((item, position) => ({ position, item })),
+			items: () => items.map((item, position) => ({ position, item })),
 			markMoved: marked,
 		},
 		...(input.confirm ? { confirmMove: input.confirm } : {}),
@@ -165,7 +165,7 @@ describe("a Claude Code chat on this computer moves to the cloud", () => {
 		expect(JSON.parse(plan.answer)).toMatchObject({
 			ok: true,
 			repository: { kind: "project", name: "ada/app" },
-			historyItems: 2,
+			historyItems: 3,
 		});
 		expect(mac.branches()).toBe("main");
 		const asked: MoveSummary[] = [];
@@ -181,7 +181,8 @@ describe("a Claude Code chat on this computer moves to the cloud", () => {
 		expect(asked[0]).toMatchObject({ repository: "ada/app", historyItems: 4 });
 		expect(JSON.parse(move.answer)).toMatchObject({ ok: true, moved: true });
 		expect(move.sent).toEqual(["deviceMoveHistory", "deviceMoveCommit"]);
-		expect(move.marked).toHaveBeenCalledWith(SESSION);
+		// The server holds this chat already: no rest of the turn is kept for it.
+		expect(move.marked).toHaveBeenCalledWith(SESSION, undefined);
 		expect(mac.branches()).toContain("ytimesy/local-abcdef12");
 		// The person may take their time at the Mac's question.
 		expect(Number(move.limit)).toBeGreaterThanOrEqual(60 * 60_000);

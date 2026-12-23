@@ -648,7 +648,7 @@ const run = async () => {
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
       }
     } catch (error) { text = 'fake claude: ' + String(error); }
-    return tool ? { tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
+    return tool ? { text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
   };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
@@ -666,6 +666,8 @@ const run = async () => {
         continue;
       }
       const { id, name, input } = reply.tool;
+      // What it says beside a call is a message of its own, as from the real CLI.
+      if (reply.text) out({ type: 'assistant', session_id: session, message: { id: 'msg_said_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
       out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
@@ -1233,10 +1235,27 @@ export class Desktop {
 	/** The id of the thread the sidebar lists with this title. */
 	async threadByTitle(title: string) {
 		await this.openSidebar();
-		const id = await this.c.eval<string | null>(
-			`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.trim() === ${JSON.stringify(title)})?.getAttribute('data-chat-id') ?? null`,
-			false,
-		);
+		const listed = () =>
+			this.c.eval<string | null>(
+				`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.trim() === ${JSON.stringify(title)})?.getAttribute('data-chat-id') ?? null`,
+				false,
+			);
+		let id = await listed();
+		// Chats that earlier journeys finished push an older one into the folded
+		// Settled group: a person opens it.
+		if (
+			!id &&
+			(await this.c.eval<boolean>(
+				`(() => { const folded = document.querySelector('.sidebar-settled-toggle[aria-expanded="false"]'); folded?.click(); return Boolean(folded); })()`,
+				false,
+			))
+		) {
+			const end = Date.now() + 5_000;
+			while (!id && Date.now() < end) {
+				await delay(100);
+				id = await listed();
+			}
+		}
 		if (!id) throw new Error(`No thread "${title}" in the sidebar`);
 		return id;
 	}
@@ -2088,13 +2107,13 @@ export class Desktop {
 	 * second: nothing the page asks the app for is answered before it resumes,
 	 * as on a computer that is slow at that moment.
 	 */
-	async whileAppPaused(code: string) {
+	async whileAppPaused(code: string, ms = 1500) {
 		const pid = this.app?.pid;
 		if (!pid) throw new Error("The app is not running");
 		await this.c.eval(`setTimeout(() => { ${code} }, 500)`, false);
 		process.kill(pid, "SIGSTOP");
 		try {
-			await delay(1500);
+			await delay(ms);
 		} finally {
 			process.kill(pid, "SIGCONT");
 		}
@@ -2305,6 +2324,10 @@ export class Desktop {
 		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
 		await this.c.send("Input.insertText", { text });
 		await delay(250);
+		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+	}
+	/** Enter, with whatever is in the composer and wherever focus is. */
+	async typeEnter() {
 		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
 	}
 	/** Empties the composer. */
@@ -2523,8 +2546,12 @@ function sourceModels(source: string) {
  * journey of a shard is the same account: one that installs a part mod
  * (mods-settings-simple) changed what the web showed the next one
  * (messy-store: no chats listed, the computer offline, a 240 s timeout).
+ *
+ * Its stored quiet failures go too: the server keeps 30 an hour for a person,
+ * and the page errors of the journeys before used them up, so quiet-failures
+ * late in a group found nothing stored.
  */
-async function resetAccountCustomizations(context: E2eContext) {
+async function resetAccount(context: E2eContext) {
 	const client = new pg.Client({
 		connectionString: context.databaseUrl,
 		connectionTimeoutMillis: 20_000,
@@ -2535,12 +2562,13 @@ async function resetAccountCustomizations(context: E2eContext) {
 	await client.connect();
 	try {
 		await client.query("delete from user_customizations");
+		await client.query("delete from quiet_failure_event");
 	} catch (error) {
 		const { rows } = await client.query(
 			"select pid, state, wait_event, now() - xact_start as open_for, left(query, 160) as query from pg_stat_activity where xact_start is not null and pid <> pg_backend_pid()",
 		);
 		throw new Error(
-			`The account's customizations could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
+			`The account's customizations and quiet failures could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
 		);
 	} finally {
 		await client.end().catch(() => undefined);
@@ -2574,8 +2602,8 @@ export async function journey(
 	const limit = TestRunner.getCurrentTest()?.timeout ?? 240_000;
 	const app = await Desktop.create(context, name, options);
 	const all = async () => {
-		app.step = "the reset of the account's customizations";
-		await resetAccountCustomizations(context);
+		app.step = "the reset of the account's customizations and quiet failures";
+		await resetAccount(context);
 		await app.start();
 		await body(app);
 		app.step = "the checks every journey ends on";

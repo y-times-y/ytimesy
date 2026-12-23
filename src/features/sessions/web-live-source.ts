@@ -251,6 +251,8 @@ export type WebLiveOptions = {
 	readonly now?: () => number;
 	/** The computer was off when a message was sent: it waits sealed. */
 	readonly notify?: (event: "offline") => void;
+	/** The computer says the chat moved to the cloud: it is the server's from now on. */
+	readonly onMoved?: (chatId: string) => void;
 };
 
 function turnStatusOf(
@@ -328,7 +330,20 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 					(line as { code?: string }).code ?? "unavailable",
 				);
 		}
+		if ((data as { moved?: unknown } | null | undefined)?.moved === true) {
+			forget(chatId);
+			options.onMoved?.(chatId);
+			// The caller then reads the server, whole.
+			throw new WebLiveRefused("moved");
+		}
 		return data;
+	}
+
+	/** The chat is the server's now: nothing of it is read from the computer. */
+	function forget(chatId: string) {
+		known.delete(chatId);
+		pending.delete(chatId);
+		running.delete(chatId);
 	}
 
 	function settle(chatId: string, held: ReadonlySet<string>) {
@@ -687,6 +702,7 @@ export function createWebLiveBridge(options: WebLiveOptions = {}) {
 			const held = known.get(chatId);
 			known.set(chatId, { fields: fields ?? held?.fields ?? null, deviceId });
 		},
+		forget,
 		has: (chatId: string) => known.has(chatId),
 		/** The computer the page named for a local-only chat (the server has no record of it), or undefined. */
 		computerOf: (chatId: string) => known.get(chatId)?.deviceId,
@@ -739,13 +755,20 @@ export function createWebLiveSource(input: {
 }
 
 /** What the page uses: the source, with `note` (the page learned the chat lives on a computer). */
-export function createWebLive(server: ServerReads) {
-	const { source, live } = createWebLiveSource({ server });
+export function createWebLive(
+	server: ServerReads,
+	options: Pick<WebLiveOptions, "onMoved"> = {},
+) {
+	const { source, live } = createWebLiveSource({ server, options });
 	return Object.assign(source, {
 		helpers: live.helpers,
 		note: live.note,
 		noteComputer: live.noteComputer,
 		busy: live.busy,
+		forgetComputer(chatId: string) {
+			live.forget(chatId);
+			source.forgetList();
+		},
 		startChat: (input: {
 			deviceId: string;
 			projectId: string;

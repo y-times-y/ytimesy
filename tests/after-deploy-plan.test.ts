@@ -5,9 +5,11 @@ import {
 	type CheckRun,
 	collectByScrolling,
 	migrationsIn,
+	missingReply,
 	type PathId,
 	type PathOutcome,
 	type RollbackPoint,
+	replyHolds,
 	rollbackPlan,
 	rollbackVerified,
 	shouldConfirm,
@@ -345,5 +347,30 @@ describe("collecting a chat's messages by scrolling", () => {
 			maxRounds: 40,
 		});
 		expect(endless).toBe(40);
+	});
+});
+
+describe("the word a reply was asked for", () => {
+	it("counts when some of its letters are lookalikes of another alphabet, or it is wrapped", () => {
+		// Deploy 713a51c58: the Super agent answered with a Cyrillic "a".
+		expect(replyHolds("delt\u04300e2h", "delta0e2h")).toBe(true);
+		expect(replyHolds("**Delta0e2h**.", "delta0e2h")).toBe(true);
+		expect(replyHolds("d\u0435lta\u200b0e2h", "delta0e2h")).toBe(true);
+	});
+
+	it("a wrong, cut or missing word does not count", () => {
+		for (const reply of ["", "delta0e2", "delta0e3h", "delto0e2h", "alpha0e2h"])
+			expect(replyHolds(reply, "delta0e2h"), reply).toBe(false);
+	});
+
+	it("a wrong answer is quoted, never called no reply", () => {
+		expect(missingReply("delta0e2h", "Sure, here it is", 150_000)).toBe(
+			'no reply with "delta0e2h" in 150 s; the last reply was "Sure, here it is"',
+		);
+		expect(missingReply("delta0e2h", null, 150_000)).toBe("no reply in 150 s");
+		// Letters that look right are named, so the report shows why it failed.
+		expect(missingReply("delta0e2h", "delt\u0430", 1000)).toContain(
+			'"delt\\u0430"',
+		);
 	});
 });

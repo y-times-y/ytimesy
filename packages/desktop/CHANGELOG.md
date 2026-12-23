@@ -7,6 +7,26 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [0.2.0-beta.11] - 2026-12-23
+
+### Changed
+- When you agree to move a chat to the cloud, only your newest message counts. A "yes" you send while the agent is still working is now taken, and a Super agent's "yes" is not.
+- The plan, the question and the result of a move to the cloud all count the same thing: messages.
+- A chat in the cloud that cannot go back to your computer yet says so.
+
+### Fixed
+- A chat on your computer keeps the model you picked when its repository is also a project in the cloud. It could lose the model after the first reply and take no more messages.
+- A cloud chat stopped just as its message was starting no longer says Working for good.
+- After a chat moves to the cloud, it keeps your "yes" and the closing message, even if you quit the app right after the move. A browser showing the chat switches to Cloud by itself.
+- A command still running on your computer no longer shows as running forever in the moved chat.
+- After a chat moved into another project, new chats in that project no longer fail to start.
+- A model you pick in a chat that moved to the cloud stays picked when you look at another chat before sending.
+- A ChatGPT plan's model you pick in one chat is the one your next new chat opens on. The new chat could ask for a model instead.
+- When a new chat cannot be made, the app says why and offers "Try again". It could stay silent.
+- A message sent before a folder is chosen stays in the box once, with its files. It came back twice.
+- When a new chat cannot be made on the first try, the letters you type next stay in the box, and no other chat opens over it.
+- In a browser, typing on right after the first message of a new chat on your computer no longer loses letters. A second message goes to the same chat.
+
 ## [0.2.0-beta.10] - 2026-12-22
 
 ### Added

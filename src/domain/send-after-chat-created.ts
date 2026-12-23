@@ -2,13 +2,14 @@
  * A first message sent while a new chat's id is still being made. Refusing it
  * ("send that again in a moment") cost people their message: they pressed Enter,
  * saw nothing happen and waited. It waits for the chat instead, then goes through
- * the same send once the page holds the chat's id. If the chat could not be made
- * the message comes back to the composer.
+ * the same send once the page holds the chat's id, or once making it failed: the
+ * send then makes the chat. If the person went elsewhere meanwhile the message
+ * comes back to the composer.
  */
 export type HeldSendResult = "sent" | "unsent" | "unsentElsewhere";
 
 export async function sendAfterChatCreated(input: {
-	/** Settles true when the new chat's id landed, false when making it failed. */
+	/** Settles true when the send can go, false when the person went elsewhere. */
 	readonly creation: Promise<boolean>;
 	/** The same send again, from the latest render (it then sees the chat's id). */
 	readonly retry: () => Promise<HeldSendResult> | undefined;

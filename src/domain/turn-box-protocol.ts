@@ -145,6 +145,17 @@ export const deviceMoveRequest = z.discriminatedUnion("op", [
 		repository: moveText,
 		title: z.string().max(200).optional(),
 	}),
+	/**
+	 * The rest of the turn that made the move, once it ended on the computer:
+	 * placed after the item `after` (null: from the start), before anything the
+	 * chat got in the cloud since. Sending it again changes nothing.
+	 */
+	z.object({
+		op: z.literal("finish"),
+		chatId: z.uuid(),
+		after: z.string().min(1).max(200).nullable(),
+		items: z.array(z.record(z.string(), z.unknown())).min(1).max(200),
+	}),
 	/** A failed move: what it staged is deleted. */
 	z.object({ op: z.literal("abort"), moveId: z.uuid() }),
 	/** A secret the person approved, by name, to the new chat's project (values come from the person's own files). */

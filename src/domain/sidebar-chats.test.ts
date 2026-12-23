@@ -312,6 +312,9 @@ describe("parallel chat busy", () => {
 			// A chat on a computer: its model, else its place. Its row names no harness.
 			[{ listedModelId: computer }, "api"],
 			[{ listedModelId: "", onComputer: true }, "api"],
+			// A model picked in it before sending keeps its harness; never in a computer's chat.
+			[{ listedHarnessId: "api", chosenHarnessId: "codex" }, "codex"],
+			[{ onComputer: true, chosenHarnessId: "codex" }, "api"],
 			// Nothing known yet: the page waits for its row or its view.
 			[{ listedModelId: "", onComputer: false }, null],
 		] as const)

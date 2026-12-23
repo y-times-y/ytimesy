@@ -54,6 +54,16 @@ export type DeviceMovePorts = {
 		| { ok: true }
 		| { ok: false; reason: "incomplete" | "chat-exists" | "no-staged-history" }
 	>;
+	/** Puts the rest of the moving turn in its place in the chat (once). */
+	finish(input: {
+		userId: string;
+		chatId: string;
+		after: string | null;
+		items: readonly unknown[];
+	}): Promise<
+		| { ok: true; projectId: string }
+		| { ok: false; reason: "not-found" | "running" }
+	>;
 	abort(userId: string, moveId: string): Promise<boolean>;
 	/** Finds or makes the project of a repository the user pushed to. Throws with the person's message when it cannot. */
 	projectForRepository(
@@ -185,6 +195,22 @@ export async function deviceMove(
 			}
 			ports.notify(userId, project.projectId);
 			return { ok: true, projectId: project.projectId };
+		}
+		case "finish": {
+			if (!(await ports.consent(userId)))
+				return refuse("no-consent", NO_CONSENT);
+			const done = await ports.finish({
+				userId,
+				chatId: request.chatId,
+				after: request.after,
+				items: request.items,
+			});
+			if (!done.ok)
+				return done.reason === "running"
+					? refuse("running", "That chat is working in the cloud. Try again.")
+					: refuse("not-found", "That chat is not in the cloud.");
+			ports.notify(userId, done.projectId);
+			return { ok: true };
 		}
 		case "secret": {
 			const projectId = await ports.chatProject(userId, request.chatId);

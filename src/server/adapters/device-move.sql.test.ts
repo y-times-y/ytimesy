@@ -50,7 +50,9 @@ beforeEach(async () => {
 	 title text not null default 'New session',briefing text,items jsonb not null default '[]',
 	 task_prompt text,task_summary text,selected_branch text,base_branch text,working_branch text,
 	 execution_place text not null default 'cloud',device_id uuid,device_folder text,device_adopt_branch text,
-	 turn_status text,updated_at timestamptz,chat_role text,items_rev bigint not null default 0);
+	 turn_status text,updated_at timestamptz,chat_role text,items_rev bigint not null default 0,
+	 thread_number integer);
+	create table project(id text primary key,thread_counter integer not null default 0);
 	create table agent_session_item(session_id uuid not null references agent_session(id) on delete cascade,
 	 position integer not null,kind text,item_id text,starts_turn boolean not null,item jsonb not null,
 	 rev bigint not null default 0,primary key(session_id,position));
