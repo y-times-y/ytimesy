@@ -13,6 +13,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
@@ -1118,8 +1119,16 @@ export function SessionLauncher({
 		savedDraft.current = draft;
 		draftSaver.current?.typed(draftKeyNow.current, draft);
 	}, [draft]);
+	const savedUnder = useRef(draftKey);
 	useEffect(() => {
-		void draftKey;
+		// A new chat's box stays while its chat gets an id: its text moves along,
+		// or the next new chat's box would show it too.
+		const before = savedUnder.current;
+		savedUnder.current = draftKey;
+		if (before !== draftKey && before === composerDraftKey(null)) {
+			saveComposerDraft(before, "");
+			draftSaver.current?.typed(draftKey, savedDraft.current);
+		}
 		return () => draftSaver.current?.flush();
 	}, [draftKey]);
 	// A reload (onto a new deploy, new-build-reload.ts) or leaving the page
@@ -1136,7 +1145,12 @@ export function SessionLauncher({
 	};
 	/** An unsent message, back in this box: before what was typed since. */
 	const takeBack = useCallback((message: ReturnedMessage) => {
-		setDraft((current) => draftWithReturned(current, message.text));
+		// On the page before the next key: a letter typed first would put the box's
+		// old text back over it, and the message was gone.
+		if (message.text)
+			flushSync(() =>
+				setDraft((current) => draftWithReturned(current, message.text)),
+			);
 		if (message.files.length)
 			setAttachments((current) => [...message.files, ...current]);
 	}, []);

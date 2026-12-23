@@ -1294,8 +1294,9 @@ export function WorkspaceHome({
 	const sessionEpoch = useRef(0);
 	/** The epoch in which New chat is creating a chat; nothing else gets selected meanwhile. */
 	const creatingChatEpoch = useRef<number | null>(null);
-	// Settles when the new chat's id landed (true) or making it failed (false): a first
-	// message sent before then waits for it (sendAfterChatCreated) instead of being refused.
+	// Settles true when the first message can go (the new chat's id landed, or making it
+	// failed and the send makes the chat itself), false when the person went elsewhere: a
+	// first message sent before then waits for it (sendAfterChatCreated).
 	const chatCreation = useRef<{
 		readonly promise: Promise<boolean>;
 		readonly settle: (made: boolean) => void;
@@ -1310,7 +1311,7 @@ export function WorkspaceHome({
 		>;
 		return send;
 	};
-	/** The chat New chat created last; its composer is the one the person typed into meanwhile. */
+	/** The chat New chat, or a first message, created last; its composer is the one the person typed into meanwhile. */
 	const createdChatId = useRef<string | null>(null);
 	/**
 	 * The composer is keyed by its chat, except that New chat's chat keeps the
@@ -1597,6 +1598,7 @@ export function WorkspaceHome({
 							usage: undefined,
 						}
 					: received;
+			const opensWithNoneOpen = !selectedSessionIdRef.current;
 			if (pendingNewChatRef.current && next.agentSessionId) {
 				// The draft send's new chat: adopt it before the open-chat check.
 				pendingNewChatRef.current = false;
@@ -1610,6 +1612,10 @@ export function WorkspaceHome({
 				})
 			)
 				return;
+			// The chat this composer's own message (or sign-in) made keeps the
+			// composer: the next message may be half typed in it.
+			if (opensWithNoneOpen && next.agentSessionId)
+				createdChatId.current = next.agentSessionId;
 			const openChatId = selectedSessionIdRef.current;
 			if (
 				openChatId &&
@@ -4307,9 +4313,16 @@ export function WorkspaceHome({
 				settleCreation(true);
 			})
 			.catch((cause) => {
-				settleCreation(false);
-				if (epoch !== sessionEpoch.current) return;
+				if (epoch !== sessionEpoch.current) {
+					settleCreation(false);
+					return;
+				}
 				creatingChatEpoch.current = null;
+				// Still the person's new chat: a draft, whose first message makes it.
+				// With nothing marking it, the project's latest chat opened over the
+				// box at the next read of the list, and took what was typed.
+				composerDraftRef.current = true;
+				setComposerDraft(true);
 				setSession((current) => ({
 					...current,
 					connection: {
@@ -4319,6 +4332,7 @@ export function WorkspaceHome({
 					},
 					canSend: false,
 				}));
+				settleCreation(true);
 			});
 	}
 
