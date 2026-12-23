@@ -25,6 +25,24 @@ async function until<T>(
 	}
 }
 
+/**
+ * The model writes its answer to `ask` until the returned function is called,
+ * unless the request also has the message sent meanwhile. (Not `model.hold`: our
+ * own loop sends both as one user message, which a hold of the first would keep.)
+ */
+function writes(app: Desktop, ask: string, sent: string) {
+	let done: () => void = () => undefined;
+	const until = new Promise<void>((resolve) => {
+		done = resolve;
+	});
+	const before = app.model.script;
+	app.model.script = (asked) =>
+		asked.lastUser.includes(ask) && !asked.allUserText.includes(sent)
+			? { text: `Echo: ${ask}`, until }
+			: before?.(asked);
+	return done;
+}
+
 /** The message goes behind the running turn; the person presses Send on it. */
 async function sendNow(app: Desktop, ...messages: string[]) {
 	for (const message of messages) {
@@ -85,14 +103,14 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				await app.waitForReply(chatId, "What is in this folder?");
 
 				// While it writes: the call is still open when the message is read.
-				const long = "Explain it all at length";
-				const open = app.model.hold(long);
+				const long = "Explain it all";
+				const writing = "Only the short version";
+				const open = writes(app, long, writing);
 				await app.send(long);
 				await until("the long answer", () =>
 					Boolean(app.model.requestsFor(long).length),
 				);
 				await delay(1_000);
-				const writing = "Only the short version";
 				const first = await readBy(app, writing, await sendNow(app, writing));
 				report(route, "Send now", "while writing", first.seconds, true);
 				expect(first.seconds).toBeLessThan(5);
@@ -106,14 +124,14 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				).not.toContain(`Echo: ${long}`);
 
 				// As the answer ends: this turn or the next, at once and once.
-				const ending = "Nearly done already";
-				const end = app.model.hold(ending);
+				const ending = "Nearly done";
+				const late = "One last thing to add";
+				const end = writes(app, ending, late);
 				await app.send(ending);
 				await until("the last answer", () =>
 					Boolean(app.model.requestsFor(ending).length),
 				);
 				await delay(1_000);
-				const late = "One last thing";
 				app.model.sent.add(late);
 				await app.send(late);
 				await until("Send now", () =>
@@ -142,7 +160,7 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				app.model.script = (asked) => {
 					if (
 						!asked.allUserText.includes(work) ||
-						asked.allUserText.includes("Then stop")
+						asked.allUserText.includes("Then stop after this one")
 					)
 						return undefined;
 					ran++;
@@ -156,8 +174,12 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				await app.send(work);
 				await until("the first command", () => ran === 1);
 				await delay(1_500);
-				const sentAt = await sendNow(app, "Say PELICAN", "Then stop");
-				const both = await readBy(app, "Then stop", sentAt);
+				const sentAt = await sendNow(
+					app,
+					"Say PELICAN",
+					"Then stop after this one",
+				);
+				const both = await readBy(app, "Then stop after this one", sentAt);
 				report(
 					route,
 					"Send now",
@@ -167,15 +189,17 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				);
 				expect(both.seconds).toBeLessThan(7);
 				expect(both.request.allUserText).toMatch(
-					/Run the six commands[\s\S]*Say PELICAN[\s\S]*Then stop/,
+					/Run the six commands[\s\S]*Say PELICAN[\s\S]*Then stop after this one/,
 				);
 				expect(ran, "no other command ran first").toBe(1);
 				await app.waitForState(chatId, "idle", 30_000);
 				// Shown where they were read: before the answer.
 				const text = await app.c.eval<string>("document.body.innerText", false);
-				const at = ["Say PELICAN", "Then stop", "Echo: Then stop"].map((line) =>
-					text.lastIndexOf(line),
-				);
+				const at = [
+					"Say PELICAN",
+					"Then stop after this one",
+					"Echo: Then stop after this one",
+				].map((line) => text.lastIndexOf(line));
 				expect(at[0]).toBeGreaterThan(text.lastIndexOf(work));
 				expect(at[2]).toBeGreaterThan(at[0] as number);
 				await clean(app);
@@ -193,10 +217,10 @@ for (const source of ["anthropic", "claude-code"] as const) {
 					source,
 				});
 				await app.waitForReply(chatId, "What is in this folder?");
-				const long = "Explain it all at length";
+				const long = "Explain it all";
 				const tell = "Tell the working thread to be brief";
 				const steer = "Correction: only the short version";
-				const open = app.model.hold(long);
+				const open = writes(app, long, steer);
 				await app.send(long);
 				await until("the long answer", () =>
 					Boolean(app.model.requestsFor(long).length),
@@ -204,8 +228,9 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				let sentAt = 0;
 				const byAgent = (asked: ModelRequest) => asked.lastUser.includes(tell);
 				app.model.sent.add(steer);
+				const thread = app.model.script;
 				app.model.script = (asked) => {
-					if (!byAgent(asked)) return undefined;
+					if (!byAgent(asked)) return thread?.(asked);
 					if (asked.toolsSince !== 0) return { text: "Told it." };
 					sentAt = Date.now();
 					return {
