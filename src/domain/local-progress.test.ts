@@ -73,6 +73,40 @@ describe("a local turn's items shown before the server has them", () => {
 		).toEqual([earlier, user, tool, sent]);
 	});
 
+	it("never takes a message sent after the turn off the screen when that turn's last copy is applied again", () => {
+		// The page holds a wake's hidden start as an empty notice; the runner's
+		// copy holds its whole text, so it always reads as the longer one.
+		const wakeNotice = {
+			kind: "notice",
+			id: "w1",
+			message: "",
+			wake: true,
+		} as SessionItem;
+		const wakeStart = {
+			kind: "userMessage",
+			id: "w1",
+			text: "\u2063ytimesy-child-event:y2:1\nA long note. ".repeat(20),
+		} as SessionItem;
+		const sent = {
+			kind: "userMessage",
+			id: "u2",
+			text: "sent after it",
+		} as SessionItem;
+		const merged = mergeLocalTurnItems(
+			[earlier, wakeNotice, sent],
+			[wakeStart, agent("NOTHING_TO_REPORT")],
+		);
+		expect(merged?.at(-1)).toEqual(sent);
+		// The newer turn's own items stay too, and its size does not count for the older one.
+		const reply = { ...agent("Hello"), id: "a2" } as SessionItem;
+		expect(
+			mergeLocalTurnItems(
+				[earlier, user, sent, reply],
+				[user, agent("Longer than nothing")],
+			),
+		).toEqual([earlier, user, agent("Longer than nothing"), sent, reply]);
+	});
+
 	it("does not bring back a waiting message the person removed", () => {
 		const tool = {
 			kind: "dynamicToolCall",

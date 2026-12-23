@@ -40,6 +40,7 @@ import {
 	ORIGIN_PARAMETERS,
 	ORIGIN_REGION,
 } from "../infra/alchemy/src/origin-fleet";
+import { RELEASED_ASSETS_PREFIX } from "../src/server/node/released-assets";
 import { buildOrigin } from "./build-origin";
 import { bootCheck } from "./origin-boot-check";
 import { originEnvironment, staleParameters } from "./origin-env";
@@ -103,7 +104,12 @@ function getParameter(name: string): string {
 }
 
 /** The release tarball: what the instance extracts and installs production dependencies for. */
-function buildRelease(folder: string): { file: string; key: string } {
+function buildRelease(folder: string): {
+	file: string;
+	key: string;
+	/** The release's hashed client files. */
+	assets: string;
+} {
 	execFileSync("pnpm", ["build:node"], { cwd: root, stdio: "inherit" });
 	const stage = join(folder, "release");
 	mkdirSync(stage, { recursive: true });
@@ -120,7 +126,29 @@ function buildRelease(folder: string): { file: string; key: string } {
 	const file = join(folder, "release.tgz");
 	execFileSync("tar", ["-czf", file, "-C", stage, "."]);
 	const hash = createHash("sha256").update(readFileSync(file)).digest("hex");
-	return { file, key: `releases/${hash.slice(0, 32)}.tgz` };
+	return {
+		file,
+		key: `releases/${hash.slice(0, 32)}.tgz`,
+		assets: join(stage, "output/public/assets"),
+	};
+}
+
+/**
+ * Puts the release's hashed files where every server can read them, before any
+ * server hears of the release: a page from the first server on the new build
+ * can ask the other one, still on the old build, for its styles
+ * (src/server/node/released-assets.ts). A name never changes meaning, so
+ * writing one again is harmless.
+ */
+function uploadClientFiles(assets: string) {
+	aws([
+		"s3",
+		"cp",
+		assets,
+		`s3://${ORIGIN.bucket}/${RELEASED_ASSETS_PREFIX}`,
+		"--recursive",
+		"--only-show-errors",
+	]);
 }
 
 /** The servers in service now (the Auto Scaling group). */
@@ -243,6 +271,7 @@ try {
 			`s3://${ORIGIN.bucket}/${release.key}`,
 			"--only-show-errors",
 		]);
+		uploadClientFiles(release.assets);
 	}
 	for (const [name, value] of environment.variables)
 		putParameter(

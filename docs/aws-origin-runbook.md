@@ -242,25 +242,24 @@ it waits:
 A server that rejects the release rolls back, rejoins and the deploy stops with
 the other server still on the old build; `--rollback` clears the hold.
 
-Each server also serves the earlier releases' hashed files under `/assets/`
-(`YTIMESY_PUBLIC_FALLBACK_DIRS`, set by the update script), so a page from
-either build finds its files whichever server answers during the switch.
+A page from either build finds its files whichever server answers. Each server
+serves the earlier releases' hashed files under `/assets/` from disk
+(`YTIMESY_PUBLIC_FALLBACK_DIRS`, set by the update script). The next release's
+are not on an old server's disk yet, so the publish uploads them to
+`s3://ytimesy-origin-releases/releases/assets/` before any server hears of the
+release, and a server reads a file it lacks from there
+(`src/server/node/released-assets.ts`). A file nobody has is a 404 with
+`no-store`; without it Cloudflare keeps the 404 for everyone.
 
-**Not on yet.** The servers currently running read none of this; they have the
-old update script. To get it onto them:
+On since 2026-12-10: both servers run this update script. The Deploy origin
+workflow rolls when the `production` environment's `ORIGIN_ROLLING` variable is
+`true`. The full Production deploy always rolls; until 2026-12-22 it did not,
+so each server switched on its own minute timer and pages lost their styles.
 
-1. Merge, then deploy the AWS origin stack (`node --import tsx scripts/infra.ts
-   deploy aws-origin`), which publishes a new launch template version.
-2. Replace the servers one at a time: `aws autoscaling start-instance-refresh
-   --auto-scaling-group-name ytimesy-origin --preferences
-   MinHealthyPercentage=50,InstanceWarmup=300`. Do it in a quiet window: for a
-   few minutes one server carries the traffic.
-3. Check the next release's log lines end with `[i-...]` on both servers.
-4. Give the GitHub deploy user `autoscaling:DescribeAutoScalingGroups` (resource
-   `*`), then set the `ORIGIN_ROLLING` variable to `true` on the `production`
-   environment. The Deploy origin workflow then passes `--rolling`.
-
-Turning `--rolling` on while a server still has the old script is not worse than
-today (it applies at once) but the deploy waits eight minutes for a log line that
+A change to the update script itself reaches the servers only by deploying the
+AWS origin stack (`node --import tsx scripts/infra.ts deploy aws-origin`) and
+then replacing them one at a time: `aws autoscaling start-instance-refresh
+--auto-scaling-group-name ytimesy-origin --preferences
+MinHealthyPercentage=50,InstanceWarmup=300`. Do it in a quiet window. With an
+old script on a server, `--rolling` waits eight minutes for a log line that
 never comes and fails.
-
