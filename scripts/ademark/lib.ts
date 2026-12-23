@@ -2,7 +2,14 @@
 // a small raw-CDP client (real input events, in-page timing), the app's
 // process tree, macOS physical footprint and CPU time, and statistics.
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import {
+	closeSync,
+	cpSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
@@ -130,11 +137,21 @@ export function cpuSeconds(rootPid: number) {
 }
 
 // ---- CDP ---------------------------------------------------------------------
+/** The page did not answer a debugger call in time: its thread, or the app's, is stuck. */
+export class CdpNoAnswer extends Error {}
+/** How long one call may take. No page answers later than this unless it is stuck. */
+const CALL_MS = 45_000;
+
 export class Cdp {
 	private id = 0;
 	private waiting = new Map<
 		number,
-		{ resolve: (v: any) => void; reject: (e: Error) => void }
+		{
+			resolve: (v: any) => void;
+			reject: (e: Error) => void;
+			what: string;
+			since: number;
+		}
 	>();
 	private handlers = new Map<string, ((p: any) => void)[]>();
 	/** Set when the other side went away (the app quit or crashed), not when `close()` was called here. */
@@ -162,24 +179,53 @@ export class Cdp {
 				for (const h of this.handlers.get(m.method) ?? []) h(m.params);
 		});
 	}
-	static async connect(url: string) {
-		const ws = new WebSocket(url, { perMessageDeflate: false });
+	static async connect(url: string, timeoutMs = 20_000) {
+		const ws = new WebSocket(url, {
+			perMessageDeflate: false,
+			handshakeTimeout: timeoutMs,
+		});
 		await new Promise<void>((resolve, reject) => {
 			ws.once("open", () => resolve());
-			ws.once("error", reject);
+			ws.once("error", (error) =>
+				reject(
+					new Error(
+						`The page's debugger did not open in ${timeoutMs / 1000} s: ${error.message}`,
+					),
+				),
+			);
 		});
 		return new Cdp(ws);
+	}
+	/** The calls still waiting for the page, oldest first: what a hang waits for. */
+	unanswered() {
+		return [...this.waiting.values()].map(
+			(w) => `${w.what} (${((now() - w.since) / 1000).toFixed(1)} s)`,
+		);
 	}
 	/** `sessionId`: a target attached with Target.attachToTarget({ flatten: true }), e.g. a frame in its own process. */
 	send<T = any>(
 		method: string,
 		params: object = {},
 		sessionId?: string,
+		timeoutMs = CALL_MS,
 	): Promise<T> {
 		if (this.lost) return Promise.reject(this.lost);
 		const id = ++this.id;
-		return new Promise((resolve, reject) => {
-			this.waiting.set(id, { resolve, reject });
+		const { expression } = params as { expression?: string };
+		const what = expression
+			? `${method} ${expression.replace(/\s+/g, " ").slice(0, 160)}`
+			: method;
+		let timer: NodeJS.Timeout | undefined;
+		const answer = new Promise<T>((resolve, reject) => {
+			this.waiting.set(id, { resolve, reject, what, since: now() });
+			timer = setTimeout(() => {
+				this.waiting.delete(id);
+				reject(
+					new CdpNoAnswer(
+						`The page did not answer in ${timeoutMs / 1000} s: ${what}`,
+					),
+				);
+			}, timeoutMs);
 			this.ws.send(
 				JSON.stringify({
 					id,
@@ -189,16 +235,24 @@ export class Cdp {
 				}),
 			);
 		});
+		// A call nobody waits for any more is no unhandled rejection.
+		answer.catch(() => undefined).finally(() => clearTimeout(timer));
+		return answer;
 	}
 	on(method: string, handler: (p: any) => void) {
 		this.handlers.set(method, [...(this.handlers.get(method) ?? []), handler]);
 	}
-	async eval<T = any>(expression: string, awaitPromise = true): Promise<T> {
-		const r = await this.send("Runtime.evaluate", {
-			expression,
-			awaitPromise,
-			returnByValue: true,
-		});
+	async eval<T = any>(
+		expression: string,
+		awaitPromise = true,
+		timeoutMs = CALL_MS,
+	): Promise<T> {
+		const r = await this.send(
+			"Runtime.evaluate",
+			{ expression, awaitPromise, returnByValue: true },
+			undefined,
+			timeoutMs,
+		);
 		if (r.exceptionDetails)
 			throw new Error(
 				`eval: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`,
@@ -230,6 +284,9 @@ export class Cdp {
 	}
 	close() {
 		this.closedHere = true;
+		this.lost ??= new Error("The page's debugger was closed by this script.");
+		for (const w of this.waiting.values()) w.reject(this.lost);
+		this.waiting.clear();
 		this.ws.close();
 	}
 }
@@ -263,6 +320,7 @@ export async function pageTarget(
 			`port ${port} was not started by this script: refusing to attach`,
 		);
 	let verified = false;
+	let last = "the app never listened on its debugging port";
 	while (Date.now() < end) {
 		try {
 			if (!verified) {
@@ -271,9 +329,14 @@ export async function pageTarget(
 					continue;
 				}
 				verified = true;
+				last = "the app listed no page of ours";
 			}
 			const list = (await (
-				await fetch(`http://127.0.0.1:${port}/json`)
+				await fetch(`http://127.0.0.1:${port}/json`, {
+					signal: AbortSignal.timeout(
+						Math.min(10_000, Math.max(1, end - Date.now())),
+					),
+				})
 			).json()) as {
 				type: string;
 				url: string;
@@ -281,12 +344,15 @@ export async function pageTarget(
 			}[];
 			const t = list.find((x) => x.type === "page" && match(x.url));
 			if (t) return t;
-		} catch {
-			// not listening yet
+			last = `the app listed no page of ours: ${list.map((x) => `${x.type} ${x.url.slice(0, 120)}`).join(", ") || "none"}`;
+		} catch (error) {
+			// Not listening yet, or its main process is stuck (it answers /json itself).
+			if ((error as Error).name === "TimeoutError")
+				last = "the app's main process did not answer /json";
 		}
 		await delay(5);
 	}
-	throw new Error("no page target");
+	throw new Error(`no page target in ${timeoutMs / 1000} s: ${last}`);
 }
 
 // ---- the packaged app ---------------------------------------------------------
@@ -330,8 +396,11 @@ export function launch(input: {
 	/** The executable (default ADEMARK_APP) and, for the unpackaged app, its folder (default ADEMARK_APP_DIR). */
 	app?: string;
 	appDir?: string;
+	/** The app's own output goes to the end of this file. */
+	logFile?: string;
 }): Launched {
 	const spawnedAt = now();
+	const log = input.logFile ? openSync(input.logFile, "a") : null;
 	const child = spawn(
 		input.app ?? APP,
 		[
@@ -347,7 +416,11 @@ export function launch(input: {
 			...(process.env.ADEMARK_EXTRA_ARGS?.split(" ").filter(Boolean) ?? []),
 		],
 		{
-			stdio: process.env.APPLOG ? "inherit" : "ignore",
+			stdio: process.env.APPLOG
+				? "inherit"
+				: log !== null
+					? ["ignore", log, log]
+					: "ignore",
 			env: {
 				...process.env,
 				HOME: input.home,
@@ -363,6 +436,7 @@ export function launch(input: {
 			},
 		},
 	);
+	if (log !== null) closeSync(log);
 	const pid = child.pid as number;
 	ownPorts.set(input.port, pid);
 	liveApps.add(child);
