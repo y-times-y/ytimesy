@@ -1,5 +1,6 @@
 import { Check } from "lucide-react";
 import { type FormEvent, useState } from "react";
+import { shownError } from "#/lib/shown-error";
 import {
 	claudeSubscriptionUsable,
 	useClaudeSubscription,
@@ -77,7 +78,7 @@ export function ClaudeSetupTokenSignIn({
 				Run <code>claude setup-token</code> in a terminal
 			</p>
 			{saving.error ? (
-				<small role="alert">{saving.error.message}</small>
+				<small role="alert">{shownError(saving.error)}</small>
 			) : refused ? (
 				<small role="alert">Token refused. Run it again.</small>
 			) : null}

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Desktop } from "./harness";
 import type { WebPage } from "./web";
@@ -25,6 +26,15 @@ export const RAW_ERROR =
 export type LocalIdRequest = { readonly url: string; status: number | null };
 
 const LOCAL_ID = /local-[0-9a-f]{16}/;
+
+/** A server function's address (the build's own naming: its file and name, hashed). */
+const serverFnPath = (file: string, name: string) =>
+	`/_serverFn/${createHash("sha256").update(`${file}--${name}_createServerFn_handler`).digest("hex")}`;
+
+/** A chat is read by its own id; the project only goes along (a browser asks the server where the chat lives). */
+const CHAT_READS = ["getCodexSession", "getCodexSessionDelta"].map((name) =>
+	serverFnPath("src/features/sessions/codex-session.fn.ts", name),
+);
 const carries = (url: string, body: string | null | undefined) => {
 	let address = url;
 	try {
@@ -32,6 +42,7 @@ const carries = (url: string, body: string | null | undefined) => {
 	} catch {
 		// the address as it is
 	}
+	if (CHAT_READS.some((path) => address.includes(path))) return false;
 	return LOCAL_ID.test(`${address} ${body ?? ""}`);
 };
 
@@ -127,3 +138,35 @@ export const settingsText = (page: AnyPage) =>
 
 export const closeSettings = (page: AnyPage) =>
 	page.eval("document.querySelector('.settings-close')?.click()");
+
+/** Asks a server function about a project as an old page would: what comes back is the refusal a person's page gets. */
+export async function askServerFn(
+	page: AnyPage,
+	fn: { readonly file: string; readonly name: string },
+	projectId: string,
+) {
+	const payload = JSON.stringify({
+		t: {
+			t: 10,
+			i: 0,
+			p: {
+				k: ["data"],
+				v: [
+					{
+						t: 10,
+						i: 1,
+						p: { k: ["projectId"], v: [{ t: 1, s: projectId }] },
+						o: 0,
+					},
+				],
+			},
+			o: 0,
+		},
+		f: 127,
+		m: [],
+	});
+	const address = `${serverFnPath(fn.file, fn.name)}?payload=${encodeURIComponent(payload)}`;
+	return page.eval<{ status: number; text: string }>(
+		`fetch(${JSON.stringify(address)}, { headers: { "x-tsr-serverFn": "true", accept: "application/json" } }).then(async (r) => ({ status: r.status, text: await r.text() }))`,
+	);
+}

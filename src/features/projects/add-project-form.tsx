@@ -7,6 +7,7 @@ import {
 	addProjectPhase,
 	filterRepositories,
 } from "#/domain/add-project";
+import { shownError } from "#/lib/shown-error";
 import type { Project, RepositoryChoice } from "../../domain/projects";
 import {
 	isUnreachableRead,
@@ -128,7 +129,7 @@ export function AddProjectForm({
 			{phase === "connect" ? (
 				<>
 					{repositories.error ? (
-						<p role="status">{repositories.error.message}</p>
+						<p role="status">{shownError(repositories.error)}</p>
 					) : null}
 					<button
 						type="button"
@@ -252,7 +253,7 @@ export function AddProjectForm({
 				</>
 			) : null}
 			{(connection.error || save.error) && (
-				<p role="alert">{connection.error?.message || save.error?.message}</p>
+				<p role="alert">{shownError(connection.error ?? save.error)}</p>
 			)}
 			<div className="project-create-footer">
 				{onCancel ? (

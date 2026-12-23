@@ -18,6 +18,7 @@ import {
 	readDefaultBranchPushFn,
 	saveDefaultBranchPushFn,
 } from "./default-branch-push.fn";
+import { ProblemLine, SettingsProblem } from "./settings-problem";
 import { SettingsSwitch } from "./settings-switch";
 
 export function defaultBranchPushChange(
@@ -47,8 +48,11 @@ export function defaultBranchPushChange(
 export function DefaultBranchPushSettings({
 	projectId,
 	branch,
+	folder,
 }: {
 	projectId: string;
+	/** A project of this computer: its folder, the only one its switch is about. */
+	folder?: string;
 	/** The project's default branch, for the label. */
 	branch: string;
 }) {
@@ -64,8 +68,18 @@ export function DefaultBranchPushSettings({
 	const change = useMutation(
 		defaultBranchPushChange(queryClient, projectId, save),
 	);
-	const error = saveErrorMessage(change.error);
 	const onThisComputer = isLocalProjectId(projectId);
+	const pickedHere = useLocalChats()?.folders;
+	// A computer's project: only the app that holds its folder can change this.
+	if (
+		onThisComputer &&
+		!(
+			desktopBridge()?.local?.setDefaultPushGuard &&
+			folder &&
+			pickedHere?.includes(folder)
+		)
+	)
+		return null;
 	const where = branch || "the default branch";
 	return (
 		<section className="settings-section">
@@ -101,9 +115,20 @@ export function DefaultBranchPushSettings({
 						</div>
 					</div>
 				)}
-				<ComputerPushRows where={where} />
+				<ComputerPushRows
+					where={where}
+					onlyFolder={onThisComputer ? folder : undefined}
+				/>
 			</div>
-			{error ? <p role="alert">{error}</p> : null}
+			{change.error ? (
+				<ProblemLine text={saveErrorMessage(change.error)} />
+			) : (
+				<SettingsProblem
+					error={setting.error}
+					fallback="Could not load this setting."
+					onRetry={() => void setting.refetch()}
+				/>
+			)}
 		</section>
 	);
 }
@@ -113,23 +138,35 @@ export function DefaultBranchPushSettings({
  * the agent's chats in that folder push to the default branch without asking;
  * off (the default), the push waits for the approval card.
  */
-function ComputerPushRows({ where }: { where: string }) {
+function ComputerPushRows({
+	where,
+	onlyFolder,
+}: {
+	where: string;
+	/** In a folder's own project: that folder alone, so the switch is never another project's. */
+	onlyFolder?: string;
+}) {
 	const local = desktopBridge()?.local;
 	const state = useLocalChats();
 	const [failed, setFailed] = useState<string | null>(null);
 	if (!local?.setDefaultPushGuard || !state?.folders.length) return null;
 	const set = local.setDefaultPushGuard;
+	const folders = onlyFolder
+		? state.folders.filter((folder) => folder === onlyFolder)
+		: state.folders;
 	return (
 		<>
-			{state.folders.map((folder) => {
+			{folders.map((folder, index) => {
 				const allowed = state.defaultPushGuardOff?.includes(folder) ?? false;
 				const name = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
-				const id = `computer-default-branch-push-${name}`;
+				// Two folders can have one name: the label is its own switch's.
+				const id = `computer-default-branch-push-${index}`;
 				return (
 					<div className="settings-row" key={folder}>
 						<div className="settings-row-text">
 							<label htmlFor={id} className="settings-row-title">
-								Allow pushes to {where} without asking: {name}
+								Allow pushes to {where} without asking
+								{onlyFolder ? null : `: ${name}`}
 							</label>
 							<span
 								className="settings-row-meta"

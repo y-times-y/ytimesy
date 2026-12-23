@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import {
 	type AnyPage,
+	askServerFn,
 	closeSettings,
 	inApp,
 	inBrowser,
@@ -48,7 +49,7 @@ async function projectPageIsClean(page: AnyPage) {
 	const text = await settingsText(page);
 	expect(text, "the Project page").not.toMatch(RAW_ERROR);
 	expect(text, "the project shown").toContain("shop-app");
-	expect(text).toContain("This project is only on this computer");
+	expect(text).toContain("This project is only on your computer");
 	const shown = await headings(page);
 	for (const cloudOnly of [
 		"Environment",
@@ -113,7 +114,7 @@ test("in a browser too, Settings > Project of a computer's folder shows no serve
 		context,
 		"computer-project-settings-web",
 		async (app) => {
-			const { chatId, text } = await folderProject(app);
+			const { project, chatId, text } = await folderProject(app);
 			const web = await WebPage.open(context);
 			try {
 				const asked = watchLocalIdsInBrowser(web);
@@ -125,6 +126,21 @@ test("in a browser too, Settings > Project of a computer's folder shows no serve
 				await web.shot("project-settings-browser", process.env.E2E_SHOTS);
 				await projectPageIsClean(page);
 				expect(asked(), "requests naming the computer's project").toEqual([]);
+				// An older page still asks: the server refuses in plain words.
+				for (const fn of [
+					{
+						file: "src/features/workspace/machine-size.fn.ts",
+						name: "readMachineSizeFn",
+					},
+					{
+						file: "src/features/workspace/project-secrets.fn.ts",
+						name: "listProjectSecretsFn",
+					},
+				])
+					expect(await askServerFn(page, fn, project.id), fn.name).toEqual({
+						status: 404,
+						text: "Project is not available.",
+					});
 			} finally {
 				await web.close();
 			}

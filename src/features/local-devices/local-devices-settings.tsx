@@ -1,3 +1,4 @@
+import { shownError } from "#/lib/shown-error";
 import "./local-devices.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -173,7 +174,7 @@ function PairedComputers({
 					</li>
 				))}
 			</ul>
-			{removing.error ? <p role="alert">{removing.error.message}</p> : null}
+			{removing.error ? <p role="alert">{shownError(removing.error)}</p> : null}
 		</>
 	);
 }

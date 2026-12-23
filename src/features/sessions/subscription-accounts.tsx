@@ -16,6 +16,7 @@ import {
 	lastUsedLabel,
 	type SubscriptionProvider,
 } from "#/domain/subscription-accounts";
+import { shownError } from "#/lib/shown-error";
 import type { PublicSubscriptionAccount } from "#/server/adapters/subscription-accounts";
 import { ChatgptSignIn } from "./chatgpt-sign-in";
 import { CodexMark } from "./codex-mark";
@@ -241,7 +242,7 @@ function ProviderAccounts({
 			</ul>
 			{hub.reorder.error ? (
 				<p role="alert" className="account-error">
-					{hub.reorder.error.message}
+					{shownError(hub.reorder.error)}
 				</p>
 			) : null}
 		</div>
@@ -418,7 +419,7 @@ function AccountRow({
 			</div>
 			{hub.rename.error && renaming ? (
 				<p role="alert" className="account-error">
-					{hub.rename.error.message}
+					{shownError(hub.rename.error)}
 				</p>
 			) : null}
 		</li>
@@ -546,7 +547,7 @@ function AddAccount({
 			</small>
 			{hub.addClaude.error ? (
 				<p role="alert" className="account-error">
-					{hub.addClaude.error.message}
+					{shownError(hub.addClaude.error)}
 				</p>
 			) : null}
 		</li>

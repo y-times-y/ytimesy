@@ -19,7 +19,9 @@ import {
 	optimisticMutation,
 	saveErrorMessage,
 } from "#/lib/optimistic-mutation";
+import { shownError } from "#/lib/shown-error";
 import { useInDesktopApp } from "../analytics/usage-choice";
+import { ProblemLine } from "./settings-problem";
 import { SettingsSwitch } from "./settings-switch";
 import {
 	readProjectTrainingFn,
@@ -110,7 +112,8 @@ export function TrainingConsentSettings() {
 	return (
 		<TrainingConsentView
 			enabled={consent.data?.enabled}
-			error={saveErrorMessage(change.error) ?? consent.error?.message}
+			error={saveErrorMessage(change.error) ?? shownError(consent.error)}
+			onRetry={consent.error ? () => void consent.refetch() : undefined}
 			onChange={(enabled) => change.mutate(enabled)}
 		/>
 	);
@@ -120,6 +123,8 @@ export function TrainingConsentView(props: {
 	/** Undefined until the saved setting is known: the switch shows as loading. */
 	readonly enabled: boolean | undefined;
 	readonly error?: string;
+	/** Reads the setting again, when reading it failed. */
+	readonly onRetry?: () => void;
 	readonly onChange: (enabled: boolean) => void;
 }) {
 	const [confirming, setConfirming] = useState(false);
@@ -195,7 +200,7 @@ export function TrainingConsentView(props: {
 					</div>
 				) : null}
 			</div>
-			{props.error ? <p role="alert">{props.error}</p> : null}
+			<ProblemLine text={props.error} onRetry={props.onRetry} />
 		</section>
 	);
 }
@@ -249,7 +254,8 @@ export function ProjectTrainingSettings({ projectId }: { projectId: string }) {
 	return (
 		<ProjectTrainingView
 			excluded={project.data?.excluded}
-			error={saveErrorMessage(change.error)}
+			error={saveErrorMessage(change.error) ?? shownError(project.error)}
+			onRetry={project.error ? () => void project.refetch() : undefined}
 			onChange={(excluded) => change.mutate(excluded)}
 		/>
 	);
@@ -259,6 +265,8 @@ export function ProjectTrainingView(props: {
 	/** Undefined while the project's setting loads. */
 	readonly excluded: boolean | undefined;
 	readonly error?: string;
+	/** Reads the setting again, when reading it failed. */
+	readonly onRetry?: () => void;
 	readonly onChange: (excluded: boolean) => void;
 }) {
 	return (
@@ -291,7 +299,7 @@ export function ProjectTrainingView(props: {
 					</div>
 				</div>
 			</div>
-			{props.error ? <p role="alert">{props.error}</p> : null}
+			<ProblemLine text={props.error} onRetry={props.onRetry} />
 		</section>
 	);
 }

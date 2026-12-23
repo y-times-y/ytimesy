@@ -1,5 +1,6 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { neverReachedServer, shownError } from "./shown-error";
 
 /** One cache entry an action changes before the server answers. */
 export type CacheWrite = {
@@ -27,15 +28,9 @@ export function saveErrorMessage(
 	error: Error | null | undefined,
 ): string | undefined {
 	if (!error) return undefined;
-	// A server function can reject with a bare Response or an empty Error;
-	// the control still says the save failed.
-	const message = typeof error.message === "string" ? error.message : "";
-	return error instanceof TypeError ||
-		/failed to fetch|networkerror|load failed|network request failed/i.test(
-			message,
-		)
+	return neverReachedServer(error)
 		? SAVE_FAILED_OFFLINE
-		: message.trim() || SAVE_FAILED;
+		: shownError(error, SAVE_FAILED);
 }
 
 /**

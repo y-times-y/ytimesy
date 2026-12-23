@@ -4,6 +4,7 @@ import { Folder, MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { type ArchivedItem, archiveDaysLeft } from "#/domain/archive";
 import { type SuperAgent, superAgentLabel } from "#/domain/super-agents";
+import { shownError } from "#/lib/shown-error";
 import {
 	LOCAL_PROJECTS_KEY,
 	useLocalProjects,
@@ -14,6 +15,7 @@ import {
 	restoreArchivedFn,
 } from "../projects/project.fn";
 import { applySuperAgentChange } from "../super-agents/super-agent-editor";
+import { SettingsProblem } from "./settings-problem";
 
 const ARCHIVED_KEY = ["archived"] as const;
 
@@ -52,7 +54,10 @@ export function ArchivedSettings() {
 			{archived.isPending ? (
 				<p className="settings-copy">Loading…</p>
 			) : archived.error ? (
-				<p role="alert">{archived.error.message}</p>
+				<SettingsProblem
+					error={archived.error}
+					onRetry={() => void archived.refetch()}
+				/>
 			) : archived.data.length === 0 ? (
 				onComputer.length ? null : (
 					<p className="settings-copy">Nothing archived.</p>
@@ -117,7 +122,7 @@ function ArchivedSuperAgentRow({
 			</div>
 			{restoring.error ? (
 				<p role="alert" className="settings-row-meta">
-					{restoring.error.message}
+					{shownError(restoring.error)}
 				</p>
 			) : null}
 		</li>
@@ -208,7 +213,7 @@ function ArchivedRow({ item }: { item: ArchivedItem }) {
 			</div>
 			{restoring.error || deleting.error ? (
 				<p role="alert" className="settings-row-meta">
-					{(restoring.error ?? deleting.error)?.message}
+					{shownError(restoring.error ?? deleting.error)}
 				</p>
 			) : null}
 		</li>

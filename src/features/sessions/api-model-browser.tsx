@@ -20,6 +20,7 @@ import {
 	selectedProviderConnection,
 } from "#/domain/provider-access";
 import { authClient } from "#/features/auth/client";
+import { shownError } from "#/lib/shown-error";
 import {
 	getBrowseModels,
 	getModelConnections,
@@ -275,7 +276,7 @@ export function ApiModelBrowser({
 						OpenRouter unlocks supported models across providers. Keys are
 						encrypted; connecting does not run a model.
 					</p>
-					{save.error ? <p role="alert">{save.error.message}</p> : null}
+					{save.error ? <p role="alert">{shownError(save.error)}</p> : null}
 				</div>
 			) : null}
 			<ProviderConfirmation
