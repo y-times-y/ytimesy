@@ -1,3 +1,4 @@
+import { DRAWING_SECTION } from "#/domain/mods-drawing";
 import type {
 	InspectedElement,
 	InspectInput,
@@ -245,6 +246,6 @@ export function inspectPage(win: Window, input: InspectInput): InspectReport {
 					: null,
 			};
 		}),
-		note: `Page attributes: data-customization=${dataset.customization ?? "off"}, data-app-scheme=${dataset.appScheme ?? "dark"}, data-agent-turn=${dataset.agentTurn ?? "idle"}. Row text colours (--list-text-secondary and the other --list-* tokens) derive from --app-ink and --app-canvas; set them on [data-slot="sidebar"] to change the sidebar only. ${ROWS_NOTE}`,
+		note: `Page attributes: data-customization=${dataset.customization ?? "off"}, data-app-scheme=${dataset.appScheme ?? "dark"}, data-agent-turn=${dataset.agentTurn ?? "idle"}. Row text colours (--list-text-secondary and the other --list-* tokens) derive from --app-ink and --app-canvas; set them on [data-slot="sidebar"] to change the sidebar only. ${ROWS_NOTE}\n\n${DRAWING_SECTION}`,
 	};
 }

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { DRAWING_SECTION } from "#/domain/mods-drawing";
 import { type InspectReport, inspectText } from "../../domain/mods-self-check";
 import { GROUP_BY_PROJECT_CSS } from "../../domain/ui-regions";
 
@@ -161,6 +162,15 @@ describe.skipIf(!CHROME)("the inspect tool", () => {
 			element.classes.includes("mod-background"),
 		);
 		expect(scene?.opaque).toBe(true);
+	});
+
+	it("the app map says what there is to draw with, for an app whose own guide is older", async () => {
+		const page = await open();
+		expect(inspectText(await inspect(page, {}))).toContain(DRAWING_SECTION);
+		expect(
+			inspectText(await inspect(page, { selector: ".sidebar-nav-item" })),
+		).not.toContain("What you have to draw with");
+		await page.close();
 	});
 
 	it("returns matches with computed styles for a selector, and the app map without input", async () => {
