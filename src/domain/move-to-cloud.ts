@@ -38,7 +38,7 @@ export type MoveRepository =
 /** What a plan found, kept in the runner's memory (never in a file) until the user has answered. */
 export type MovePlan = {
 	readonly planId: string;
-	/** The turn that made the plan: the move must come in a later one. */
+	/** The turn that made the plan: in it, only a reply to the plan it showed counts. */
 	readonly turnId: string;
 	/** The first item of the plan's turn: the approving message must come after it. */
 	readonly startItemId: string | null;
@@ -76,12 +76,11 @@ export function messagesHaveKeys(
 
 export type MovePlanView = Omit<MovePlan, "turnId" | "head" | "startItemId">;
 
-/** Why a move is refused, or null. The user's reply is the approval: a later turn. */
+/** Why a move is refused for its plan, files or secrets, or null (whose word it is: userApprovalError). */
 export function approvalError(
 	plan: MovePlan | null,
 	request: {
 		readonly planId?: string | undefined;
-		readonly turnId: string;
 		readonly includeFiles?: readonly string[] | undefined;
 		readonly secrets?: readonly string[] | undefined;
 	},
@@ -89,8 +88,6 @@ export function approvalError(
 	if (!plan) return "Make a plan first (action plan), show it, and ask.";
 	if (request.planId !== plan.planId)
 		return "That is a different plan from the one waiting. Plan again and ask again.";
-	if (request.turnId === plan.turnId)
-		return "The user has not answered yet. Show the plan in the chat, ask, and move in a later turn.";
 	const files = new Set(plan.send);
 	for (const file of request.includeFiles ?? [])
 		if (!files.has(file)) return `${file} is not in the plan.`;
@@ -101,21 +98,22 @@ export function approvalError(
 }
 
 /**
- * Whether the turn that asks to move was started by the user's own message
- * after the plan's turn. `items` is the chat in order; a helper's report, a
- * wake-up, a Super agent, a notice or an agent message never counts, whatever
- * it says: the message must carry the person's mark (`sentBy`). One without a
- * mark (stored before marks existed) does not count either: the user is asked again.
+ * Whether the user approved the move: the newest message the asking turn has
+ * read must be the user's own, and come after the plan. That is the message
+ * that started the turn, or a later one that joined it while it ran (Send
+ * now). In the plan's own turn only a message after the plan was shown counts.
+ *
+ * `items` is the chat in order, the running turn included. A helper's report,
+ * a wake-up, a Super agent, a notice or an agent message never counts,
+ * whatever it says: the message must carry the person's mark (`sentBy`). One
+ * without a mark (stored before marks existed) does not count either: the
+ * user is asked again.
  */
 export function userApprovalError(
-	items: readonly {
-		readonly id?: unknown;
-		readonly kind?: unknown;
-		readonly text?: unknown;
-		readonly sentBy?: unknown;
-	}[],
+	items: readonly RecordItem[],
 	planStartItemId: string | null,
 	currentStartItemId: string | undefined,
+	plan: { readonly planId?: string; readonly madeThisTurn?: boolean } = {},
 ): string | null {
 	const cannot =
 		"I cannot see the message that started this turn, so the user's answer cannot be checked. Plan again and ask in the chat.";
@@ -123,14 +121,58 @@ export function userApprovalError(
 	const current = items.findIndex((item) => item.id === currentStartItemId);
 	const planned = items.findIndex((item) => item.id === planStartItemId);
 	if (current === -1 || planned === -1) return cannot;
-	const start = items[current];
-	if (start?.kind === "userMessage" && start.sentBy === "super-agent")
-		return "The message that started this turn was written by the project's Super agent, not by the user, so it is not the user's own approval. Say that, ask the user in the chat, and wait for the user's own message.";
-	if (!isPersonsMessage(start))
-		return "This turn was not started by the user's own message (another agent, a helper, a wake-up or a queued note does not count). Ask the user in the chat and wait for their reply.";
-	if (current <= planned)
-		return "The user's reply must come after the plan. Show the plan, ask, and move in a later turn.";
+	if (current < planned)
+		return "The user's reply must come after the plan. Show the plan, ask, and wait for their reply.";
+	let newest = items.length - 1;
+	while (newest > current && items[newest]?.kind !== "userMessage") newest--;
+	const message = items[newest];
+	if (message?.kind === "userMessage" && message.sentBy === "super-agent")
+		return "The newest message in this turn was written by the project's Super agent, not by the user, so it is not the user's own approval. Say that, ask the user in the chat, and wait for the user's own message.";
+	if (!isPersonsMessage(message))
+		return "The newest message in this turn is not the user's own message (another agent, a helper, a wake-up or a queued note does not count). Ask the user in the chat and wait for their reply.";
+	if (
+		(current === planned || plan.madeThisTurn) &&
+		!planShownBefore(items, current, newest, plan.planId)
+	)
+		return "The user has not answered yet. Show the plan in the chat, ask, and wait for their reply.";
 	return null;
+}
+
+type RecordItem = {
+	readonly id?: unknown;
+	readonly kind?: unknown;
+	readonly text?: unknown;
+	readonly sentBy?: unknown;
+	readonly tool?: unknown;
+	readonly output?: unknown;
+};
+
+/** Whether the turn made this plan and then wrote something to the user, all before the message at `before`. */
+function planShownBefore(
+	items: readonly RecordItem[],
+	from: number,
+	before: number,
+	planId: string | undefined,
+): boolean {
+	if (!planId) return false;
+	const turn = items.slice(from, before);
+	const made = turn.findIndex(
+		(item) =>
+			item.tool === MOVE_TO_CLOUD_TOOL &&
+			typeof item.output === "string" &&
+			item.output.includes(planId),
+	);
+	return (
+		made !== -1 &&
+		turn
+			.slice(made + 1)
+			.some(
+				(item) =>
+					item.kind === "agentMessage" &&
+					typeof item.text === "string" &&
+					item.text.trim() !== "",
+			)
+	);
 }
 
 /** Variable names, sorted and once each (never their values). */

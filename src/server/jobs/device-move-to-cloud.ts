@@ -365,8 +365,8 @@ export function deviceMoveToCloud(input: {
 		const files = request.includeFiles ?? [];
 		const secretNames = request.secrets ?? [];
 
-		// The approving turn must have been started by the user's own message
-		// after the plan, read from the chat's record (the agent cannot write it).
+		// The newest message this turn has read must be the user's own, after the
+		// plan, read from the chat's record (the agent cannot write it).
 		const record =
 			input.history?.items(sessionId).map((entry) => entry.item) ??
 			(await session.history?.().catch(() => undefined))?.items ??
@@ -375,6 +375,10 @@ export function deviceMoveToCloud(input: {
 			record as never,
 			saved.startItemId,
 			session.itemsFrom,
+			{
+				planId: saved.planId,
+				madeThisTurn: request.turnId === saved.turnId,
+			},
 		);
 		if (notUser) throw new MoveRefused(notUser);
 

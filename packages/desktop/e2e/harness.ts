@@ -638,7 +638,7 @@ const run = async () => {
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
       }
     } catch (error) { text = 'fake claude: ' + String(error); }
-    return tool ? { tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
+    return tool ? { text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
   };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
@@ -656,6 +656,8 @@ const run = async () => {
         continue;
       }
       const { id, name, input } = reply.tool;
+      // What it says beside a call is a message of its own, as from the real CLI.
+      if (reply.text) out({ type: 'assistant', session_id: session, message: { id: 'msg_said_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
       out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
@@ -2383,13 +2385,19 @@ export class Desktop {
 		writeFileSync(
 			`${base}.txt`,
 			`${text}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
-				this.model.requests.slice(-40).map(({ allUserText, ...rest }) => ({
-					...rest,
-					allUserText: allUserText.slice(-1500),
+				// The last ones are those a failed check is about: they are kept whole,
+				// without the instructions and tools every request repeats.
+				this.model.requests.slice(-40).map((request) => ({
+					...request,
+					lastUser: request.lastUser.slice(-1500),
+					allUserText: request.allUserText.slice(-1500),
+					lastToolResult: request.lastToolResult.slice(-500),
+					system: request.system.slice(0, 200),
+					tools: request.tools.length,
 				})),
 				null,
 				1,
-			).slice(0, 40000)}\n`,
+			).slice(-40000)}\n`,
 		);
 	}
 

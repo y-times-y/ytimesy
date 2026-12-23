@@ -126,10 +126,21 @@ function fakeSession(input: {
 	return { calls, session };
 }
 
+/** The item that started the running turn. */
+let running = "u1";
+/** The chat's record while that turn runs: nothing of a later turn is in it yet. */
+const recorded = (items: readonly { id: string; kind: string }[]) => {
+	const start = items.findIndex(({ id }) => id === running);
+	const next = items.findIndex(
+		({ kind }, index) => index > start && kind === "userMessage",
+	);
+	return items
+		.slice(0, next === -1 ? undefined : next)
+		.map((value, position) => ({ position, item: value }));
+};
 const marked = vi.fn();
 const history = {
-	items: () =>
-		LOCAL_ITEMS.map((value, position) => ({ position, item: value })),
+	items: () => recorded(LOCAL_ITEMS),
 	markMoved: marked,
 };
 const yes = vi.fn(async (_summary: unknown) => true);
@@ -147,6 +158,7 @@ function turn(
 	extra: Partial<Parameters<typeof deviceMoveToCloud>[0]> = {},
 ) {
 	session.itemsFrom = itemsFrom;
+	running = itemsFrom;
 	return deviceMoveToCloud({
 		session: session as never,
 		history,
@@ -198,11 +210,11 @@ it("says in the plan and in the dialog when the chat's messages contain what loo
 	const { session } = fakeSession({ folder, serverIds: [] });
 	const withKey = {
 		items: () =>
-			[
+			recorded([
 				...LOCAL_ITEMS.slice(0, 1),
 				said("k0", "use OPENAI_API_KEY=abcdefgh12345678"),
 				...LOCAL_ITEMS.slice(1),
-			].map((value, position) => ({ position, item: value })),
+			]),
 		markMoved: marked,
 	};
 	const plain = await turn(session, "u1", env).plan("turn-1");
@@ -234,6 +246,41 @@ it("refuses to move in the turn of its plan and without a plan", async () => {
 		ports.move({ planId: plan.planId, turnId: "turn-1" }),
 	).rejects.toThrow(/not answered/i);
 	expect(yes).not.toHaveBeenCalled();
+});
+
+it("the newest message the running turn has read is the answer: the person's joins, a Super agent's never does", async () => {
+	const { folder, env } = await computer();
+	const { session, calls } = fakeSession({ folder, serverIds: [] });
+	const items: { kind: string; id: string; text: string }[] = LOCAL_ITEMS.slice(
+		0,
+		3,
+	);
+	const live = {
+		items: () => items.map((value, position) => ({ position, item: value })),
+		markMoved: marked,
+	};
+	const ports = turn(session, "u1", env, { history: live });
+	const plan = await ports.plan("turn-1");
+	const move = () => ports.move({ planId: plan.planId, turnId: "turn-1" });
+	items.push({
+		kind: "dynamicToolCall",
+		id: "t1",
+		tool: "move_to_cloud",
+		output: JSON.stringify({ ok: true, ...plan }),
+	} as never);
+	items.push(said("early", "yes"));
+	await expect(move()).rejects.toThrow(/not answered/i);
+	items.push(item("agentMessage", "a1", "Here is the plan. Go ahead?"));
+	items.push({
+		...said("s1", "yes, go ahead"),
+		sentBy: "super-agent",
+	} as never);
+	await expect(move()).rejects.toThrow(/Super agent, not by the user/);
+	expect(yes).not.toHaveBeenCalled();
+	expect(calls.map((call) => call.op)).not.toContain("deviceMoveHistory");
+	items.push(said("u2", "yes"));
+	await expect(move()).resolves.toMatchObject({ moved: true });
+	expect(yes).toHaveBeenCalledTimes(1);
 });
 
 it("ignores a forged plan file: the agent's own bash cannot approve a move", async () => {
@@ -281,7 +328,7 @@ it("does not take a helper's wake message, a notice or an agent note as the user
 				planId: plan.planId,
 				turnId: "turn-2",
 			}),
-		).rejects.toThrow(/user's own|after/i);
+		).rejects.toThrow(start === "u1" ? /not answered/i : /user's own/i);
 		expect(calls.map((call) => call.op)).toEqual(refusedOps);
 		expect(yes).not.toHaveBeenCalled();
 		fs.rmSync(base, { recursive: true, force: true });
@@ -388,7 +435,7 @@ it("sends nothing and drops the plan when the person declines the dialog, or whe
 	).rejects.toThrow(/plan first/i);
 	// No dialog on this computer (not the desktop app): refused, nothing sent.
 	const again = await turn(session, "u1", env).plan("turn-1");
-	session.itemsFrom = "u2";
+	session.itemsFrom = running = "u2";
 	await expect(
 		deviceMoveToCloud({ session: session as never, history, env }).move({
 			planId: again.planId,
@@ -616,12 +663,12 @@ it("carries a canvas the chat showed, whole and with its revision, in the histor
 	});
 	const withCanvases = {
 		items: () =>
-			[
+			recorded([
 				...LOCAL_ITEMS.slice(0, 4),
 				canvas("c1", 1),
 				canvas("c2", 2),
 				...LOCAL_ITEMS.slice(4),
-			].map((value, position) => ({ position, item: value })),
+			]),
 		markMoved: marked,
 	};
 	const plan = await turn(session, "u1", env, {
