@@ -37,11 +37,17 @@ export function chatModelChoice(
 	return setAt && setAt > choice.at ? "" : choice.modelId;
 }
 
-/** The harness of the chat's model in this page (picked or sent on), or null. */
+/**
+ * The harness of the chat's model in this page (picked or sent on), or null.
+ * `since`: when the chat itself last changed harness; a choice made before
+ * then has given way.
+ */
 export function chatChosenHarness(
 	chatId: string | null | undefined,
+	since = 0,
 ): string | null {
-	return (chatId && choices.get(chatId)?.harnessId) || null;
+	const choice = chatId ? choices.get(chatId) : undefined;
+	return choice && choice.at > since ? choice.harnessId : null;
 }
 
 /** Tests only: a fresh page. */

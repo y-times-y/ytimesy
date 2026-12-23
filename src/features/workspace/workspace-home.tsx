@@ -34,10 +34,7 @@ import {
 	backgroundRunsFromReadModel,
 	backgroundRunsOfHeldChat,
 } from "#/domain/agent-panel";
-import {
-	type AgentProviderId,
-	DEFAULT_COMPOSER_HARNESS_ID,
-} from "#/domain/agent-provider";
+import type { AgentProviderId } from "#/domain/agent-provider";
 import { shouldPollSubagents } from "#/domain/agent-task";
 import { chatCanvases } from "#/domain/canvas";
 import {
@@ -46,7 +43,7 @@ import {
 	pageInAddress,
 	type WorkspacePage,
 } from "#/domain/chat-address";
-import { heldRunsHere } from "#/domain/chat-place-toggle";
+import { chatIsOnComputer } from "#/domain/chat-place-toggle";
 import { chatIsRefreshing } from "#/domain/chat-refresh";
 import {
 	HELD_VIEW_FRESH_MS,
@@ -307,7 +304,6 @@ import {
 	useLocalProjects,
 } from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
-import { chatChosenHarness } from "#/features/sessions/chat-model-choices";
 import {
 	computerHelperTasks,
 	readLocalHelperTasks,
@@ -499,6 +495,7 @@ import { chatRemoval, projectRemoval } from "./sidebar-removals";
 import { ThreadEmptyState } from "./thread-empty-state";
 import { readCloudConsentFn } from "./training-consent.fn";
 import { UsageWarningBanner } from "./usage-warning-banner";
+import { useChatHarness } from "./use-chat-harness";
 import { useCompactLayout } from "./use-compact-layout";
 import {
 	askForFinishNotifications,
@@ -1202,23 +1199,24 @@ export function WorkspaceHome({
 		customSplit,
 	]);
 	const [busyChatIds, setBusyChatIds] = useState<string[]>([]);
-	const [harnessId, setHarnessId] = useState<AgentProviderId>(() =>
-		openAtLoad
-			? (openedChatHarness({
-					listedHarnessId: initialChats?.chats.find(
-						(chat) => chat.id === openAtLoad.id,
-					)?.harnessId,
-					connectionProvider: connectedProviderId(openAtLoad.view.connection),
-					listedModelId: openAtLoad.view.listedModelId,
-				}) ?? DEFAULT_COMPOSER_HARNESS_ID)
-			: DEFAULT_COMPOSER_HARNESS_ID,
-	);
-	/** The opened chat whose harness nothing says yet (setOpenedHarness). */
-	const harnessUnknownFor = useRef<string | null>(openAtLoad?.id ?? null);
-	/** Each opened chat's own harness when it was last opened (harnessOfChat). */
-	const ownHarness = useRef(new Map<string, AgentProviderId>());
-	const setOpenedHarnessRef = useRef(setOpenedHarness);
-	setOpenedHarnessRef.current = setOpenedHarness;
+	const chatHarness = useChatHarness<PublicCodexSession>({
+		first: () => ({
+			chatId: openAtLoad?.id ?? null,
+			harnessId: openAtLoad
+				? openedChatHarness({
+						listedHarnessId: initialChats?.chats.find(
+							(chat) => chat.id === openAtLoad.id,
+						)?.harnessId,
+						connectionProvider: connectedProviderId(openAtLoad.view.connection),
+						listedModelId: openAtLoad.view.listedModelId,
+					})
+				: null,
+		}),
+		factsOf: harnessFacts,
+	});
+	const harnessId = chatHarness.harnessId;
+	const chatHarnessRef = useRef(chatHarness);
+	chatHarnessRef.current = chatHarness;
 	const [desktop, setDesktop] = useState<WorkspaceDesktop>({
 		status: "stopped",
 	});
@@ -1695,18 +1693,14 @@ export function WorkspaceHome({
 				next = reconciled;
 				rememberSessionView(next);
 				if (next.agentSessionId) setSelectedSessionId(next.agentSessionId);
-				const provider = connectedProviderId(next.connection);
-				const listed = next.agentSessionId
-					? (chats.data ?? []).find((chat) => chat.id === next.agentSessionId)
-							?.harnessId
-					: undefined;
-				if (provider && (!listed || listed === provider)) {
-					setHarnessId(provider);
-				}
+				chatHarnessRef.current.landed(
+					next,
+					connectedProviderId(next.connection),
+				);
 				return next;
 			});
 		},
-		[chats.data, rememberSessionView],
+		[rememberSessionView],
 	);
 	const connect = useServerFn(connectCodexSession);
 	const applySessionViewRef = useRef(applySessionView);
@@ -2802,7 +2796,7 @@ export function WorkspaceHome({
 		const first = chatOpenedWithProject({ chats: chats.data, composerDraft });
 		if (!first) return;
 		setSelectedSessionId(first.id);
-		setOpenedHarnessRef.current(first.id, chats.data ?? []);
+		chatHarnessRef.current.opened(first.id, undefined, chats.data);
 		if (first.listedModelId) {
 			setSession((current) => ({
 				...current,
@@ -4250,7 +4244,6 @@ export function WorkspaceHome({
 		}
 		if (projectId) setSelectedProjectId(projectId);
 		const newChatHarnessId = harnessId;
-		setHarnessId(newChatHarnessId);
 		setComposerDraft(false);
 		setProjectPickerOpen(false);
 		const epoch = bumpSessionEpoch();
@@ -4568,57 +4561,31 @@ export function WorkspaceHome({
 		return entry ? localTurnStatus(entry.state) : undefined;
 	}
 
-	/** A chat's harness, from its row, this computer's list and the view held; null while none says. */
-	function harnessOfChat(
+	/** What the page knows of a chat's harness now: its row, its place, the view held (use-chat-harness.ts decides). */
+	function harnessFacts(
 		id: string,
-		listed: readonly SidebarChat[],
 		view?: PublicCodexSession,
+		listed: readonly SidebarChat[] = rowsBeside(id),
 	) {
 		const row = listed.find((chat) => chat.id === id);
-		const says = {
+		const held = localEntries?.find((entry) => entry.id === id);
+		return {
 			listedHarnessId: row?.harnessId,
 			connectionProvider: view ? connectedProviderId(view.connection) : null,
 			// A chat that moved to the cloud: a view held from before names the computer's model.
 			listedModelId:
 				row?.listedModelId ||
-				(row?.executionPlace === "cloud" ? null : view?.listedModelId),
-			onComputer: row?.executionPlace
-				? row.executionPlace === "device"
-				: heldRunsHere(localEntries?.find((entry) => entry.id === id)) ||
-					computerChatDeviceId(id) !== null,
+				(row?.executionPlace === "cloud" || held?.movedToCloud
+					? null
+					: view?.listedModelId),
+			onComputer: chatIsOnComputer({
+				held,
+				namedComputer: computerChatDeviceId(id),
+				rowPlace: row?.executionPlace,
+			}),
 		};
-		const own = openedChatHarness(says);
-		// A model picked here and not sent yet stays the chat's, until the chat
-		// itself is on another harness (sent on, or changed on another device).
-		const before = ownHarness.current.get(id);
-		if (own) ownHarness.current.set(id, own);
-		if (!own || (before && before !== own)) return own;
-		return openedChatHarness({
-			...says,
-			chosenHarnessId: chatChosenHarness(id) as AgentProviderId | null,
-		});
 	}
-
-	/** Every way a chat opens: its own harness, never the one of the chat open before. */
-	function setOpenedHarness(
-		id: string,
-		listed: readonly SidebarChat[],
-		view?: PublicCodexSession,
-	) {
-		const known = harnessOfChat(id, listed, view);
-		harnessUnknownFor.current = known ? null : id;
-		setHarnessId(known ?? DEFAULT_COMPOSER_HARNESS_ID);
-	}
-	// Opened before its row, its place or its view was read: its harness
-	// follows once, when one of them is (a model picked later stays).
-	useLayoutEffect(() => {
-		const id = harnessUnknownFor.current;
-		if (!id || id !== session.agentSessionId) return;
-		const known = harnessOfChat(id, rowsBeside(id), session);
-		if (!known) return;
-		harnessUnknownFor.current = null;
-		setHarnessId(known);
-	});
+	useLayoutEffect(() => chatHarnessRef.current.settle(session));
 
 	/** The list a chat's row is in: its project's, else the open project's. */
 	function rowsBeside(id: string): readonly SidebarChat[] {
@@ -4635,7 +4602,7 @@ export function WorkspaceHome({
 	 */
 	function showChatView(id: string, listed: readonly SidebarChat[]) {
 		const cached = sessionViews.current.get(id);
-		setOpenedHarness(id, listed, cached);
+		chatHarness.opened(id, cached, listed);
 		if (cached) {
 			// A held view with nothing in it yet (its items still being read) is not a new chat.
 			if (cached.items.length === 0) setLoadingChatId(id);
@@ -6373,7 +6340,7 @@ export function WorkspaceHome({
 												harnessId={harnessId}
 												onHarnessIdChange={(id) => {
 													if (session.turnStatus === "running") return;
-													setHarnessId(id);
+													chatHarness.picked(id);
 												}}
 												onConnect={connectHarness}
 												onSend={rememberSend(
@@ -6690,7 +6657,7 @@ export function WorkspaceHome({
 														harnessId={harnessId}
 														onHarnessIdChange={(id) => {
 															if (session.turnStatus === "running") return;
-															setHarnessId(id);
+															chatHarness.picked(id);
 														}}
 														onConnect={connectHarness}
 														onOpenInspector={openInspector}

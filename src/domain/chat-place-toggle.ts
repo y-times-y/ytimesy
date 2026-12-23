@@ -97,6 +97,22 @@ export function heldRunsHere(
 }
 
 /**
+ * Whether a chat runs on a computer, from what the page holds without asking:
+ * this computer's store first (the server's row of a chat only this computer
+ * ran is a placeholder that says Cloud, `chatRunsHere`), then the computer a
+ * browser learned it from, then the server's row.
+ */
+export function chatIsOnComputer(input: {
+	readonly held?: HeldChat | undefined;
+	readonly namedComputer?: string | null;
+	readonly rowPlace?: "cloud" | "device" | null | undefined;
+}): boolean {
+	if (heldRunsHere(input.held)) return true;
+	if (input.held?.movedToCloud) return false;
+	return Boolean(input.namedComputer) || input.rowPlace === "device";
+}
+
+/**
  * This computer's id for a chat that runs here: its pairing, or while it is
  * not paired (yet, or again) the id it was last paired as. Null in a browser
  * and before the app answers.

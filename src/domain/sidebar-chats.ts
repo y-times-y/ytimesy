@@ -357,15 +357,8 @@ export function listedChatHarnessId(
 	return chats.find((chat) => chat.id === chatId)?.harnessId ?? fallback;
 }
 
-/**
- * The harness an opened chat's composer is on, from the chat alone; null while
- * neither its row nor its view says. Never the one of the chat open before it:
- * a chat on a computer names no harness in its row and no connection in its
- * view, so it took "codex" from a cloud chat, its own model was not offered,
- * and every message was refused. A computer's chats and models run on
- * ytimesy's own harness ("api").
- */
-export function openedChatHarness(input: {
+/** What the page knows of a chat, as far as its harness goes. */
+export type ChatHarnessFacts = {
 	readonly listedHarnessId?: AgentProviderId | null;
 	readonly connectionProvider?: AgentProviderId | null;
 	/** The chat's model, as its row or its view names it. */
@@ -374,7 +367,19 @@ export function openedChatHarness(input: {
 	readonly onComputer?: boolean;
 	/** The harness of a model the person picked for this chat in this page, while the chat has not changed its own since. */
 	readonly chosenHarnessId?: AgentProviderId | null;
-}): AgentProviderId | null {
+};
+
+/**
+ * The harness an opened chat's composer is on, from the chat alone; null while
+ * neither its row nor its view says. Never the one of the chat open before it:
+ * a chat on a computer names no harness in its row and no connection in its
+ * view, so it took "codex" from a cloud chat, its own model was not offered,
+ * and every message was refused. A computer's chats and models run on
+ * ytimesy's own harness ("api").
+ */
+export function openedChatHarness(
+	input: ChatHarnessFacts,
+): AgentProviderId | null {
 	if (
 		input.onComputer ||
 		(input.listedModelId && parseLocalRouteId(input.listedModelId))
