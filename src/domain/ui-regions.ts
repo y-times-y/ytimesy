@@ -32,7 +32,7 @@ export const GROUP_BY_PROJECT_CSS = `/* One column of rows: each project's Super
 [data-slot="sidebar-lists"] :has([data-slot="super-agent-row"], [data-slot="thread-row"]) { display: contents; }
 [data-slot="sidebar-lists"] :is([data-slot="super-agent-row"], [data-slot="thread-row"]) { flex: none; }
 [data-slot="super-agent-row"] { order: calc(var(--project-order) * 2); }
-[data-slot="thread-row"] { order: calc(var(--project-order) * 2 + 1); margin-left: 16px; }
+[data-slot="thread-row"] { order: calc(var(--project-order) * 2 + 1); margin-left: 16px; width: calc(100% - 16px); }
 /* Status headings would split a project; older threads open at the end. */
 [data-slot="sidebar-lists"] h4 { display: none; }
 [data-slot="sidebar-lists"] :is([data-control="settled-toggle"], :has(> [data-control="settled-toggle"])) { order: 9999; }`;
