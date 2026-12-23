@@ -133,6 +133,48 @@ for (const [source, label, options] of [
 							.filter((request) => request.lastUser.includes(next)),
 						"the next message ran on this computer",
 					).toEqual([]);
+					// The turn that made the move is the chat's too: the person's yes and
+					// the closing message, once each and in order, before the next message
+					// (2026-12-23: the yes was missing from every chat a live run moved).
+					const texts = async () =>
+						(await server.items(chatId)).map((item) => item.text ?? "");
+					await eventually(
+						async () => (await texts()).some((text) => text.includes(MOVED)),
+						"the closing message on the server",
+						15_000,
+					).catch(() => undefined);
+					const kept = await texts();
+					console.log(
+						`[e2e] kept: ${JSON.stringify(kept.map((text) => text.slice(0, 40)))}`,
+					);
+					expect
+						.soft(
+							kept.filter((text) => text === YES),
+							"the yes, once",
+						)
+						.toEqual([YES]);
+					expect
+						.soft(
+							kept.filter((text) => text.includes(MOVED)).length,
+							"the closing message, once",
+						)
+						.toBe(1);
+					const place = (what: string) =>
+						kept.findIndex((text) => text.includes(what));
+					expect.soft(place(YES), "the yes first").toBeLessThan(place(MOVED));
+					expect.soft(place(MOVED), "then the next").toBeLessThan(place(next));
+					await app.reload();
+					await eventually(() => page<boolean>(SHOWS(next)), "the chat again");
+					await delay(3000);
+					expect
+						.soft(await page<boolean>(SHOWS(YES)), "the yes shows")
+						.toBe(true);
+					expect
+						.soft(
+							await page<boolean>(SHOWS(MOVED)),
+							"the closing message shows",
+						)
+						.toBe(true);
 					const { toasts, pageErrors } = await app.problems();
 					expect(toasts).toEqual([]);
 					expect(pageErrors).toEqual([]);
