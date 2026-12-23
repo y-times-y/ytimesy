@@ -963,6 +963,7 @@ async function runApiTurnAttempt(
 			return;
 		if (
 			queuedMessageSentNow(turn.session_id) ||
+			ports.sentMessageWaiting?.() ||
 			ports.queuedSends
 				?.released()
 				.some(({ item }) => !offeredSends.has(item.id))

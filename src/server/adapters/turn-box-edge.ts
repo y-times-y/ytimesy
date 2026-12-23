@@ -51,6 +51,7 @@ import { database } from "./database";
 import { localDeviceActive, touchLocalDevice } from "./local-devices";
 import { loadModelConnection } from "./model-connections";
 import { deliverNextSuggestion } from "./next-suggestion-delivery";
+import { queuedMessageSentNow } from "./peer-inbox-observation";
 import {
 	afterBoxTurnSettled,
 	afterDeviceTurnSettled,
@@ -289,6 +290,8 @@ export function createTurnBoxEdgeOps(
 				});
 			}),
 		renew: (turn) => scope(() => renewApiTurn(turn)),
+		// The renewal's own statement read it (observePeerInbox).
+		sentMessageWaiting: (turn) => queuedMessageSentNow(turn.session_id),
 		checkpoint: (turn, input) =>
 			scope(() =>
 				turn.content_home === "device"
