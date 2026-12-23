@@ -32,6 +32,14 @@ async function cloudProjectOn(modelId: string) {
 		"update agent_session set listed_model_id=$1, harness='api' where id::text = any($2)",
 		[modelId, rows.map((row) => row.id)],
 	);
+	// A Claude login for cloud chats: with one the server's view says "connected"
+	// and its model counts. No cloud turn runs here, so its token is a stand-in.
+	const { rows: added } = await db.query<{ user_id: string }>(
+		`insert into claude_subscription(user_id,sealed_token,status,connected_at,updated_at)
+		 select user_id,'e2e','connected',now(),now() from agent_session where id=$1
+		 on conflict(user_id) do nothing returning user_id`,
+		[rows[0]?.id],
+	);
 	return {
 		db,
 		repository: rows[0]?.full_name ?? "",
@@ -41,6 +49,10 @@ async function cloudProjectOn(modelId: string) {
 					"update agent_session set listed_model_id=$2, harness=$3 where id=$1",
 					[row.id, row.listed_model_id, row.harness],
 				);
+			for (const row of added)
+				await db.query("delete from claude_subscription where user_id=$1", [
+					row.user_id,
+				]);
 			await db.end();
 		},
 	};
@@ -98,6 +110,10 @@ test("a new chat on this computer keeps the Claude model picked for it when its 
 				expect(rows[0]?.listed_model_id, "the server's empty chat").toBe(
 					CLOUD_MODEL,
 				);
+				// Read again by a page that remembers no pick of its own.
+				await delay(3000);
+				await app.reload();
+				await app.openThread(chat.chatId);
 				await takesNext(app, chat, "Second message");
 				await app.reload();
 				await app.openThread(chat.chatId);
