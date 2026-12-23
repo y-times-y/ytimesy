@@ -271,7 +271,22 @@ test("a new chat picked for this computer stays there whatever moves the page to
 					RECORDS["a ChatGPT plan"],
 					context,
 				);
-				undo = cloud.undo;
+				// The account's GitHub, as the server records it: without one a cloud
+				// send is refused for that reason, and nothing here could go wrong.
+				const { rows } = await server.client.query<{ user_id: string }>(
+					`insert into github_connection(user_id,github_user_id,encrypted_credentials)
+					 select user_id,'e2e','e2e' from agent_session where id=$1
+					 on conflict(user_id) do nothing returning user_id`,
+					[cloud.cloudChat],
+				);
+				undo = async () => {
+					for (const row of rows)
+						await server.client.query(
+							"delete from github_connection where user_id=$1",
+							[row.user_id],
+						);
+					await cloud.undo();
+				};
 				await readyToMove(app, server, "osprey-app");
 				await app.reload();
 				await app.openThread(cloud.cloudChat);
@@ -306,16 +321,24 @@ test("a new chat picked for this computer stays there whatever moves the page to
 						await delay(3000);
 						console.log(`[e2e] key gone: ${JSON.stringify(await shown(app))}`);
 						await app.c.eval(PAGE_GOES_TO_THE_PLAN, false);
+						// The chat's branch, so a cloud send has nothing to ask GitHub.
+						await server.client.query(
+							"update agent_session set working_branch='ytimesy/e2e', selected_branch='ytimesy/e2e' where id=$1",
+							[(await app.path()).split("/thread/")[1]],
+						);
 						await delay(1000);
 					},
 				});
 				await delay(4000);
+				const end = await shown(app);
 				console.log(
-					`[e2e] stopped: ${JSON.stringify({ ...(await shown(app)), box: await app.composerText() })}`,
+					`[e2e] stopped: ${JSON.stringify({ ...end, box: await app.composerText(), server: await onTheServer(server, stopped), notes: await app.c.eval("[...document.querySelectorAll('.session-attachment-error')].map(e => e.textContent)", false) })}`,
 				);
-				expect(await app.composerText(), "the text stays").toBe(stopped);
+				expect.soft(await app.composerText(), "the text stays").toBe(stopped);
 				expect(app.model.requestsFor(stopped)).toEqual([]);
-				expect(await onTheServer(server, stopped)).toBe(0);
+				expect(await onTheServer(server, stopped), "on the server").toBe(0);
+				expect(end.place, "the place the person chose").toBe("This computer");
+				expect(end.model, "never a cloud model by itself").not.toMatch(/GPT/);
 			} finally {
 				await undo?.();
 				await server.close();

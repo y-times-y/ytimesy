@@ -1741,6 +1741,9 @@ export function SessionLauncher({
 				? session.models.map((model) => model.id)
 				: null;
 	const localModelChosen = localModels.some((model) => model.id === modelId);
+	/** The new chat is on the target computer, also while that has no model chosen for it. */
+	const placedOnTarget =
+		Boolean(target) && (localModelChosen || newChatPlace?.kind === "computer");
 	const goesWhereChosen =
 		followUpLayout ||
 		ySquaredKind !== null ||
@@ -1775,7 +1778,7 @@ export function SessionLauncher({
 			(!newChat && modelPlaces.chatIsLocal));
 	// The sidebar's row shows this chat's selected model and, before its first
 	// message, where it will run.
-	const shownPlace = localModelChosen && target ? "device" : "cloud";
+	const shownPlace = placedOnTarget ? "device" : "cloud";
 	const openPlace = placement.data?.place;
 	useEffect(() => {
 		const chatId = session.agentSessionId;
@@ -2850,7 +2853,7 @@ export function SessionLauncher({
 						currentBranch={session.selectedBranch}
 						branchless={branchless}
 						onComputer={
-							(!followUpLayout && localModelChosen && Boolean(target)) ||
+							(!followUpLayout && placedOnTarget) ||
 							// An open chat that runs on this or another computer has no cloud
 							// environment to set up: its project's setup card does not apply.
 							(followUpLayout &&
@@ -2862,7 +2865,7 @@ export function SessionLauncher({
 						{!followUpLayout && !ySquaredKind && whereView.show ? (
 							<WhereItRuns
 								choices={computers}
-								value={localModelChosen && target ? target.id : WHERE_CLOUD}
+								value={placedOnTarget && target ? target.id : WHERE_CLOUD}
 								onChange={chooseWhere}
 								hint={whereView.hint}
 								onHint={() => onOpenSettings?.("computer")}
@@ -2873,7 +2876,7 @@ export function SessionLauncher({
 								{whereNotice}
 							</span>
 						) : null}
-						{!followUpLayout && !ySquaredKind && localModelChosen && target ? (
+						{!followUpLayout && !ySquaredKind && placedOnTarget && target ? (
 							<LocalFolderChip
 								folders={target.folders}
 								folder={localFolder}
