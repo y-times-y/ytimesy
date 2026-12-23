@@ -17,8 +17,10 @@ import {
 	CHECK_PATHS,
 	type CheckRun,
 	collectByScrolling,
+	missingReply,
 	type PathId,
 	type PathOutcome,
+	replyHolds,
 } from "./after-deploy-plan";
 
 /** The models the check picks, by preference: the first cheap one the account lists. */
@@ -236,33 +238,43 @@ async function waitForReply(
 	problemsBefore: number,
 ) {
 	const end = Date.now() + timeoutMs;
+	let lastReply: string | null = null;
 	while (Date.now() < end) {
 		const state = await page.evaluate(
-			([w, before]) => {
+			([before]) => {
 				const replies = [
 					...document.querySelectorAll("[data-role=assistant]"),
 				] as HTMLElement[];
-				const done = replies.some(
-					(r) => !r.dataset.streaming && r.innerText.toLowerCase().includes(w),
-				);
+				const asked = [...document.querySelectorAll("[data-role=user]")].at(-1);
 				const problems = [
 					...document.querySelectorAll(
 						"[data-kind=error], section[aria-label='Model unavailable']",
 					),
 				].map((e) => (e as HTMLElement).innerText.trim().slice(0, 200));
 				return {
-					done,
-					problem:
-						problems.length > Number(before) ? (problems.at(-1) ?? null) : null,
+					finished: replies
+						.filter((r) => !r.dataset.streaming)
+						.map((r) => r.innerText),
+					// What came after the message just sent, finished or not.
+					answers: replies
+						.filter(
+							(r) =>
+								asked &&
+								asked.compareDocumentPosition(r) &
+									Node.DOCUMENT_POSITION_FOLLOWING,
+						)
+						.map((r) => r.innerText),
+					problem: problems.length > before ? (problems.at(-1) ?? null) : null,
 				};
 			},
-			[word.toLowerCase(), String(problemsBefore)] as const,
+			[problemsBefore] as const,
 		);
-		if (state.done) return;
+		if (state.finished.some((reply) => replyHolds(reply, word))) return;
+		lastReply = state.answers.at(-1) ?? lastReply;
 		if (state.problem) fail(`the chat showed an error: ${state.problem}`);
 		await page.waitForTimeout(1000);
 	}
-	fail(`no reply in ${Math.round(timeoutMs / 1000)} s`);
+	fail(missingReply(word, lastReply, timeoutMs));
 }
 
 /** What the open chat shows once it settles: its messages and stop notices, in order. */
@@ -569,13 +581,9 @@ export async function runJourneys(
 						);
 					});
 				if (
-					await activePage.evaluate(
-						(w) =>
-							[...document.querySelectorAll("[data-role=assistant]")].some(
-								(r) => (r as HTMLElement).innerText.toLowerCase().includes(w),
-							),
-						word.stopped,
-					)
+					(
+						await activePage.locator("[data-role=assistant]").allInnerTexts()
+					).some((reply) => replyHolds(reply, word.stopped))
 				)
 					fail("the turn finished instead of stopping");
 			},
@@ -616,7 +624,7 @@ export async function runJourneys(
 				const before = await transcript(activePage);
 				if (!before.length)
 					fail("the chat showed no messages before the reload");
-				if (!before.some((line) => line.includes(word.first))) {
+				if (!before.some((line) => replyHolds(line, word.first))) {
 					const textLength = (await activePage.locator("body").innerText())
 						.length;
 					warnings.push(
