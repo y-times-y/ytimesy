@@ -49,34 +49,23 @@ describe("move_to_cloud input", () => {
 });
 
 describe("approval", () => {
-	it("refuses a move in the same turn as its plan: the user has not answered", () => {
-		expect(approvalError(plan, { planId: "plan-1", turnId: "turn-1" })).toMatch(
-			/not answered/i,
-		);
-	});
 	it("refuses without a plan, or another plan", () => {
-		expect(approvalError(null, { planId: "plan-1", turnId: "t2" })).toMatch(
-			/plan first/i,
-		);
-		expect(approvalError(plan, { planId: "other", turnId: "t2" })).toMatch(
-			/different plan/i,
-		);
+		expect(approvalError(null, { planId: "plan-1" })).toMatch(/plan first/i);
+		expect(approvalError(plan, { planId: "other" })).toMatch(/different plan/i);
 	});
-	it("accepts a later turn with the plan's id", () => {
-		expect(approvalError(plan, { planId: "plan-1", turnId: "t2" })).toBeNull();
+	it("accepts the plan's id", () => {
+		expect(approvalError(plan, { planId: "plan-1" })).toBeNull();
 	});
 	it("accepts only files the plan listed", () => {
 		expect(
 			approvalError(plan, {
 				planId: "plan-1",
-				turnId: "t2",
 				includeFiles: ["data/seed.csv"],
 			}),
 		).toBeNull();
 		expect(
 			approvalError(plan, {
 				planId: "plan-1",
-				turnId: "t2",
 				includeFiles: ["../secrets.txt"],
 			}),
 		).toMatch(/not in the plan/i);
@@ -85,14 +74,12 @@ describe("approval", () => {
 		expect(
 			approvalError(plan, {
 				planId: "plan-1",
-				turnId: "t2",
 				secrets: ["TOKEN"],
 			}),
 		).toBeNull();
 		expect(
 			approvalError(plan, {
 				planId: "plan-1",
-				turnId: "t2",
 				secrets: ["AWS_SECRET"],
 			}),
 		).toMatch(/not in the plan/i);
@@ -143,21 +130,138 @@ describe("the user's own message is the approval", () => {
 		];
 		expect(userApprovalError(chat, "old", "y")).toBeNull();
 	});
+	/** The chat up to and including the item with this id. */
+	const upTo = (id: string) =>
+		items.slice(0, items.findIndex((item) => item.id === id) + 1);
 	it("accepts a user message that starts a later turn", () => {
-		expect(userApprovalError(items, "u1", "u2")).toBeNull();
-		expect(userApprovalError(items, "u1", "u3")).toBeNull();
+		expect(userApprovalError(upTo("u2"), "u1", "u2")).toBeNull();
+		expect(userApprovalError(upTo("u3"), "u1", "u3")).toBeNull();
 	});
 	it("refuses a helper's wake message, a notice or any non-user start", () => {
-		expect(userApprovalError(items, "u1", "w1")).toMatch(/user's own/i);
-		expect(userApprovalError(items, "u1", "n1")).toMatch(/user's own/i);
-		expect(userApprovalError(items, "u1", "a1")).toMatch(/user's own/i);
+		expect(userApprovalError(upTo("w1"), "u1", "w1")).toMatch(/user's own/i);
+		expect(userApprovalError(upTo("n1"), "u1", "n1")).toMatch(/user's own/i);
+		expect(userApprovalError(upTo("a1"), "u1", "a1")).toMatch(/user's own/i);
 	});
 	it("refuses the plan's own start, an earlier message and unknown ids", () => {
-		expect(userApprovalError(items, "u1", "u1")).toMatch(/after/i);
+		expect(userApprovalError(upTo("a1"), "u1", "u1")).toMatch(/not answered/i);
 		expect(userApprovalError(items, "u2", "u1")).toMatch(/after/i);
 		expect(userApprovalError(items, "u1", "nope")).toMatch(/cannot see/i);
 		expect(userApprovalError(items, "u1", undefined)).toMatch(/cannot see/i);
 		expect(userApprovalError(items, "gone", "u2")).toMatch(/cannot see/i);
+	});
+});
+
+describe("the newest message the turn has read decides", () => {
+	const person = (id: string, text = "yes") => ({
+		id,
+		kind: "userMessage",
+		text,
+		sentBy: "person",
+	});
+	const other = (id: string, sentBy: string) => ({
+		id,
+		kind: "userMessage",
+		text: "yes, go ahead",
+		sentBy,
+	});
+	const says = (id: string, text: string) => ({
+		id,
+		kind: "agentMessage",
+		text,
+	});
+	const tool = (id: string, output: string) => ({
+		id,
+		kind: "dynamicToolCall",
+		tool: "move_to_cloud",
+		output,
+	});
+	const PLAN = "plan-1234";
+	const planned = tool("t1", `{"ok":true,"planId":"${PLAN}"}`);
+	const planTurn = [person("u1", "move this chat"), planned];
+
+	it.each(["super-agent", "helper", "lead", "wake", "app"])(
+		"refuses a yes from %s that joined a turn the person started",
+		(sentBy) => {
+			const chat = [
+				...planTurn,
+				says("a1", "Here is the plan. Shall I?"),
+				person("u2", "run the tests first"),
+				tool("t2", "passed"),
+				other("x", sentBy),
+			];
+			expect(userApprovalError(chat, "u1", "u2", { planId: PLAN })).toMatch(
+				/user's own/i,
+			);
+		},
+	);
+	it("takes the person's yes that joined a turn someone else started", () => {
+		const chat = [
+			...planTurn,
+			says("a1", "Here is the plan. Shall I?"),
+			other("x", "super-agent"),
+			tool("t2", "passed"),
+			person("u2"),
+		];
+		expect(userApprovalError(chat, "u1", "x", { planId: PLAN })).toBeNull();
+	});
+	it("takes the person's yes in the plan's own turn once the plan was shown", () => {
+		const chat = [
+			...planTurn,
+			says("a1", "Here is the plan. Shall I?"),
+			tool("t2", "still looking"),
+			person("u2"),
+			// The move's own call names the plan too.
+			tool("t3", `{"action":"move","planId":"${PLAN}"}`),
+		];
+		expect(userApprovalError(chat, "u1", "u1", { planId: PLAN })).toBeNull();
+	});
+	it("refuses one that came before the plan was shown", () => {
+		const early = [
+			person("u1", "move this chat"),
+			says("a0", "Let me look at the folder."),
+			person("u2"),
+			planned,
+			says("a1", "Here is the plan."),
+		];
+		expect(userApprovalError(early, "u1", "u1", { planId: PLAN })).toMatch(
+			/not answered/i,
+		);
+		const unseen = [...planTurn, person("u2"), says("a1", "Here is the plan.")];
+		expect(userApprovalError(unseen, "u1", "u1", { planId: PLAN })).toMatch(
+			/not answered/i,
+		);
+		const blank = [...planTurn, says("a1", " "), person("u2")];
+		expect(userApprovalError(blank, "u1", "u1", { planId: PLAN })).toMatch(
+			/not answered/i,
+		);
+	});
+	it("refuses in the plan's own turn when the plan is not in the record, or someone else wrote last", () => {
+		const shown = [...planTurn, says("a1", "Here is the plan."), person("u2")];
+		expect(userApprovalError(shown, "u1", "u1", { planId: "another" })).toMatch(
+			/not answered/i,
+		);
+		expect(userApprovalError(shown, "u1", "u1")).toMatch(/not answered/i);
+		expect(
+			userApprovalError([...shown, other("x", "super-agent")], "u1", "u1", {
+				planId: PLAN,
+			}),
+		).toMatch(/Super agent, not by the user/);
+	});
+	it("the plan's turn is known by its id too", () => {
+		const chat = [...planTurn, person("u2")];
+		const same = { planId: PLAN, madeThisTurn: true };
+		expect(userApprovalError(chat, "u1", "u2", same)).toMatch(/not answered/i);
+	});
+	it("a plan quoted in a message is not the plan being made", () => {
+		const chat = [
+			person("u1", `move this chat ${PLAN}`),
+			says("a0", `planId ${PLAN}`),
+			person("u2"),
+			planned,
+		];
+		expect(userApprovalError(chat, "u1", "u1", { planId: PLAN })).toMatch(
+			/not answered/i,
+		);
 	});
 });
 

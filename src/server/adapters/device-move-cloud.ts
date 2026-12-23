@@ -154,6 +154,107 @@ export async function commitMove(input: {
 	}
 }
 
+/**
+ * The rest of the turn that moved the chat (the move's own result and the
+ * closing message), sent once that turn ended on the computer. The items go
+ * right after `after` and what of the turn is already there, before anything
+ * the chat got in the cloud since; an item already there (the person's "yes",
+ * sent with the move) takes its ended form. One transaction under the chat's
+ * row lock. Sent again, it finds every item in place and changes nothing.
+ * Refused while a cloud turn runs: its writer counts positions, so the
+ * computer keeps the items and sends them later.
+ */
+export async function finishMovedTurn(input: {
+	readonly userId: string;
+	readonly chatId: string;
+	readonly after: string | null;
+	readonly items: readonly unknown[];
+}): Promise<
+	| { ok: true; projectId: string }
+	| { ok: false; reason: "not-found" | "running" }
+> {
+	const items = input.items as readonly { readonly id?: unknown }[];
+	const ids = items.map((item) => String(item.id ?? ""));
+	const client = await database().connect();
+	const stop = async (reason: "not-found" | "running") => {
+		await client.query("rollback");
+		return { ok: false as const, reason };
+	};
+	try {
+		await client.query("begin");
+		const chat = (
+			await client.query<{
+				project_id: string;
+				turn_status: string | null;
+				rev: string;
+			}>(
+				`select project_id::text, turn_status, (items_rev+1)::text rev from agent_session
+				 where id=$1 and user_id=$2 and parent_session_id is null and execution_place='cloud' for update`,
+				[input.chatId, input.userId],
+			)
+		).rows[0];
+		if (!chat || ids.includes("")) return await stop("not-found");
+		const held = new Map(
+			(
+				await client.query<{ item_id: string; position: number }>(
+					`select item_id, position from agent_session_item
+					 where session_id=$1 and item_id = any($2::text[])`,
+					[input.chatId, input.after === null ? ids : [input.after, ...ids]],
+				)
+			).rows.map((row) => [row.item_id, row.position]),
+		);
+		const anchor = input.after === null ? -1 : held.get(input.after);
+		// The place it belongs is gone (the history was restored to before it).
+		if (anchor === undefined) return await stop("not-found");
+		const fresh = items.filter((_, index) => !held.has(ids[index] as string));
+		if (!fresh.length) {
+			await client.query("rollback");
+			return { ok: true, projectId: chat.project_id };
+		}
+		if (chat.turn_status === "running") return await stop("running");
+		const known = ids.flatMap((id) => held.get(id) ?? []);
+		const last = Math.max(anchor, ...known);
+		// Two steps, through negative positions: the key is (chat, position).
+		await client.query(
+			"update agent_session_item set position=-position-1-$3::int where session_id=$1 and position>$2",
+			[input.chatId, last, fresh.length],
+		);
+		await client.query(
+			"update agent_session_item set position=-position-1, rev=$2 where session_id=$1 and position<0",
+			[input.chatId, chat.rev],
+		);
+		await client.query(
+			`update agent_session_item i set item=n.it, rev=$3
+			 from jsonb_array_elements($2::jsonb) n(it)
+			 where i.session_id=$1 and i.item_id=n.it->>'id' and i.item is distinct from n.it`,
+			[
+				input.chatId,
+				JSON.stringify(items.filter((_, i) => held.has(ids[i] as string))),
+				chat.rev,
+			],
+		);
+		await client.query(
+			`insert into agent_session_item(session_id,position,kind,item_id,starts_turn,item,rev)
+			 select $1,$2::int + n.o,n.it->>'kind',n.it->>'id',agent_session_item_starts_turn(n.it),n.it,$4
+			 from jsonb_array_elements($3::jsonb) with ordinality n(it,o)`,
+			[input.chatId, last, JSON.stringify(fresh), chat.rev],
+		);
+		// The rows are the truth from the first one written here (transcript_rows_source.sql).
+		await client.query(
+			`update agent_session set items_rev=$2,updated_at=now(),
+			  items_base=least(coalesce(items_base,items_len,0),$3::int) where id=$1`,
+			[input.chatId, chat.rev, Math.min(last + 1, ...known)],
+		);
+		await client.query("commit");
+		return { ok: true, projectId: chat.project_id };
+	} catch (error) {
+		await client.query("rollback").catch(() => undefined);
+		throw error;
+	} finally {
+		client.release();
+	}
+}
+
 /** What the cloud chat is, for the app that is about to copy it. Null when it is not the user's. */
 export async function cloudChatForComputer(input: {
 	readonly userId: string;

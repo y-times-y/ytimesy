@@ -4,6 +4,7 @@ import {
 	cloudChatProject,
 	commitMove,
 	deleteCloudChatAfterCopy,
+	finishMovedTurn,
 	projectOfRepository,
 	stageMoveItems,
 } from "../adapters/device-move-cloud";
@@ -31,6 +32,7 @@ export function liveDeviceMovePorts(): DeviceMovePorts {
 		},
 		stage: stageMoveItems,
 		commit: commitMove,
+		finish: finishMovedTurn,
 		abort: abortMove,
 		projectForRepository: async (userId, repository) => {
 			// The user's own project of that repository, when there is one: no GitHub call.

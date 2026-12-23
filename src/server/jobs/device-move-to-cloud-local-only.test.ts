@@ -129,6 +129,7 @@ function server() {
 			world.staged.delete(moveId);
 			return { ok: true };
 		},
+		finish: async () => ({ ok: true, projectId: "p1" }),
 		abort: async (_user, moveId) => world.staged.delete(moveId),
 		projectForRepository: async () => {
 			if (!world.projectResolves)
@@ -169,6 +170,11 @@ function tool(
 	folder: string,
 	env: NodeJS.ProcessEnv,
 	move: (request: DeviceMoveRequest) => Promise<DeviceMoveAnswer>,
+	history: NonNullable<Parameters<typeof deviceMoveToCloud>[0]["history"]> = {
+		items: () =>
+			LOCAL_ITEMS.map((value, position) => ({ position, item: value })),
+		markMoved: marked,
+	},
 ) {
 	const ports = localOnlyPorts({
 		userId: "u1",
@@ -183,11 +189,7 @@ function tool(
 			isStandalone: true,
 			port: (op: string, args: unknown) => ports(op as never, args as never),
 		} as never,
-		history: {
-			items: () =>
-				LOCAL_ITEMS.map((value, position) => ({ position, item: value })),
-			markMoved: marked,
-		},
+		history,
 		env,
 		confirm: yes,
 		createsChat: true,
@@ -209,6 +211,85 @@ async function planThenMove(
 	});
 }
 
+it("counts the same messages in the plan, the computer's question and the result", async () => {
+	const { folder, env } = await computer();
+	const { world, move } = server();
+	const call = {
+		kind: "dynamicToolCall",
+		id: "t0",
+		tool: "bash",
+		status: "completed",
+		output: "ok",
+	};
+	const chat: unknown[] = [
+		LOCAL_ITEMS[0],
+		call,
+		{ ...call, id: "t00" },
+		LOCAL_ITEMS[1],
+		// The turn that plans, so far.
+		LOCAL_ITEMS[2],
+	];
+	const history = {
+		items: () => chat.map((value, position) => ({ position, item: value })),
+		markMoved: marked,
+	};
+	const plan = await tool("u1", folder, env, move, history).plan("turn-1");
+	// hello, hi, "move this chat": a tool call is not a message.
+	expect(plan.historyItems).toBe(3);
+	chat.push(LOCAL_ITEMS[3], LOCAL_ITEMS[4]);
+	const result = await tool("u2", folder, env, move, history).move({
+		planId: plan.planId,
+		turnId: "turn-2",
+	});
+	// And since: the plan it showed and the yes.
+	expect(yes).toHaveBeenCalledWith(
+		expect.objectContaining({ historyItems: 5 }),
+	);
+	expect(result.historyItems).toBe(5);
+	expect(world.chats.get(SESSION)?.items).toHaveLength(7);
+});
+
+it("a command still running here is not running in the cloud chat, and the agent is told it goes on here", async () => {
+	const { folder, env } = await computer();
+	const { world, move } = server();
+	const command = (id: string, background: Record<string, unknown>) => ({
+		kind: "dynamicToolCall",
+		id,
+		tool: "bash",
+		status: "completed",
+		background: { id: `cmd-${id}`, startedAt: Date.now(), ...background },
+	});
+	const open = command("t1", { label: "pnpm dev" });
+	const ended = command("t2", { label: "sleep 1", exitCode: 0, endedAt: 2 });
+	const chat = [
+		...LOCAL_ITEMS.slice(0, 2),
+		open,
+		ended,
+		...LOCAL_ITEMS.slice(2),
+	];
+	const history = {
+		items: () => chat.map((value, position) => ({ position, item: value })),
+		markMoved: marked,
+	};
+	const plan = await tool("u1", folder, env, move, history).plan("turn-1");
+	const result = await tool("u2", folder, env, move, history).move({
+		planId: plan.planId,
+		turnId: "turn-2",
+	});
+	const sent = world.chats.get(SESSION)?.items as typeof chat;
+	expect(sent.find(({ id }) => id === "t1")).toMatchObject({
+		background: {
+			label: "pnpm dev",
+			exitCode: "interrupted",
+			endedAt: expect.any(Number),
+		},
+	});
+	expect(sent.find(({ id }) => id === "t2")).toEqual(ended);
+	expect(result.stillRunningHere).toEqual(["pnpm dev"]);
+	// This computer's own record still says it runs, as it does.
+	expect(open.background).not.toHaveProperty("exitCode");
+});
+
 it("creates the cloud chat at the move, whole, in the pushed repository's project, with only the approved file and the secret by name", async () => {
 	const { folder, bare, env } = await computer();
 	const { world, move } = server();
@@ -221,10 +302,12 @@ it("creates the cloud chat at the move, whole, in the pushed repository's projec
 		title: "Fix the redirect",
 		projectId: "p1",
 	});
-	expect(created?.items).toEqual(LOCAL_ITEMS.slice(0, 4));
+	// Its history and the "yes" that moved it; the rest of that turn follows when it ends.
+	expect(created?.items).toEqual(LOCAL_ITEMS);
+	expect(result.historyItems).toBe(5);
 	// Nothing is left staged, and the local copy became a snapshot.
 	expect(world.staged.size).toBe(0);
-	expect(marked).toHaveBeenCalledWith(SESSION);
+	expect(marked).toHaveBeenCalledWith(SESSION, { after: "a1" });
 	// The branch reached the remote with the approved file, never the unapproved ones.
 	const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", BRANCH], {
 		cwd: bare,

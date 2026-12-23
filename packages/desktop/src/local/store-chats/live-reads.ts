@@ -132,6 +132,9 @@ export function storeLiveReadHandler(
 		options.computer?.changeQueued
 			? { queued: queuedItems(store, chatId) }
 			: {};
+	// The chat is in the cloud now and this copy is a snapshot: the browser is told, and reads the server.
+	const moved = (chatId: string) =>
+		summary(chatId)?.meta?.movedToCloud ? { moved: true as const } : {};
 	const since = (chatId: string, rev: number) => {
 		// Only the rows from the first one written after `rev` are read and opened.
 		const from = store.firstChangedAfter(chatId, rev);
@@ -148,6 +151,7 @@ export function storeLiveReadHandler(
 			itemsRev: itemsRev(chatId),
 			state: summary(chatId)?.state ?? "idle",
 			...waiting(chatId),
+			...moved(chatId),
 		};
 	};
 	/** A project's Super agent before its first message: listed, read as an empty chat of this computer. */
@@ -202,6 +206,7 @@ export function storeLiveReadHandler(
 				itemsRev: info?.itemsRev ?? 0,
 				state: info?.state ?? "idle",
 				...waiting(chatId),
+				...moved(chatId),
 				// The chat's own model (its last send or pick here): a browser has no
 				// other record of it, and showed the last model picked anywhere.
 				...(model ? { model, ...(modelAt ? { modelAt } : {}) } : {}),

@@ -648,7 +648,7 @@ const run = async () => {
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
       }
     } catch (error) { text = 'fake claude: ' + String(error); }
-    return tool ? { tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
+    return tool ? { text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
   };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
@@ -666,6 +666,8 @@ const run = async () => {
         continue;
       }
       const { id, name, input } = reply.tool;
+      // What it says beside a call is a message of its own, as from the real CLI.
+      if (reply.text) out({ type: 'assistant', session_id: session, message: { id: 'msg_said_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
       out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
@@ -1233,10 +1235,27 @@ export class Desktop {
 	/** The id of the thread the sidebar lists with this title. */
 	async threadByTitle(title: string) {
 		await this.openSidebar();
-		const id = await this.c.eval<string | null>(
-			`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.trim() === ${JSON.stringify(title)})?.getAttribute('data-chat-id') ?? null`,
-			false,
-		);
+		const listed = () =>
+			this.c.eval<string | null>(
+				`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.trim() === ${JSON.stringify(title)})?.getAttribute('data-chat-id') ?? null`,
+				false,
+			);
+		let id = await listed();
+		// Chats that earlier journeys finished push an older one into the folded
+		// Settled group: a person opens it.
+		if (
+			!id &&
+			(await this.c.eval<boolean>(
+				`(() => { const folded = document.querySelector('.sidebar-settled-toggle[aria-expanded="false"]'); folded?.click(); return Boolean(folded); })()`,
+				false,
+			))
+		) {
+			const end = Date.now() + 5_000;
+			while (!id && Date.now() < end) {
+				await delay(100);
+				id = await listed();
+			}
+		}
 		if (!id) throw new Error(`No thread "${title}" in the sidebar`);
 		return id;
 	}

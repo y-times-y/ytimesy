@@ -86,6 +86,7 @@ import {
 	localWorkspaceId,
 	localWorkspaceMachines,
 } from "./local-workspace-machines";
+import { createMovedTurnRest } from "./moved-turn-rest";
 import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
@@ -946,6 +947,12 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(queueSubmit);
 	// The project's Super agent on this computer starts, messages and retries threads through it too.
 	ownSend?.localOnly?.ySquaredSender?.(queueSubmit);
+	const sendMovedRest = options.local?.history?.unsentRest
+		? createMovedTurnRest({
+				history: options.local.history,
+				move: (step) => client.move(step),
+			})
+		: null;
 	const localQueue = ownSend
 		? createLocalQueue({
 				store: ownSend.outgoing,
@@ -1018,6 +1025,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 									ownTurns.remove(session);
 									if (standaloneTurns.get(session.turn.session_id) === session)
 										standaloneTurns.delete(session.turn.session_id);
+									// A turn that moved its chat: its end goes to the cloud now.
+									void sendMovedRest?.();
 									running--;
 									report();
 								}
@@ -1158,6 +1167,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const resumeSends = () => {
 		if (!ownSend || resuming || refused || stopped) return;
 		resuming = true;
+		void sendMovedRest?.();
 		void resumeOutbox({
 			client,
 			store: ownSend.store,

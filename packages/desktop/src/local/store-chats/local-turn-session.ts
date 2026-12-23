@@ -655,18 +655,74 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				},
 			}
 		: undefined;
+	// Chats whose moving turn is not wholly in the cloud: found once per launch, then kept.
+	let waiting: Set<string> | null = null;
+	const unsent = () => {
+		waiting ??= safe(
+			"moved-rest-find",
+			undefined,
+			() =>
+				new Set(
+					store
+						.chatInfos()
+						.filter((info) => info.meta?.movedRest)
+						.map((info) => info.id),
+				),
+			null,
+		);
+		return waiting;
+	};
 	// move_to_cloud reads a chat's history from here, for this chat only.
 	const history = {
 		items: (chatId: string) =>
 			store.items(chatId).map(({ position, item }) => ({ position, item })),
 		// After the move this copy is a snapshot: reads go to the server.
-		markMoved: (chatId: string) =>
+		markMoved: (chatId: string, rest?: { readonly after: string | null }) => {
 			safe(
 				"mark-moved",
 				undefined,
-				() => store.setChatMeta(chatId, { movedToCloud: true }),
+				() =>
+					store.setChatMeta(chatId, {
+						movedToCloud: true,
+						...(rest ? { movedRest: rest } : {}),
+					}),
 				undefined,
+			);
+			if (rest) unsent()?.add(chatId);
+		},
+		unsentRest: () =>
+			safe(
+				"moved-rest",
+				undefined,
+				() =>
+					[...(unsent() ?? [])].flatMap((chatId) => {
+						const info = store.chatInfo(chatId);
+						const rest = info?.meta?.movedRest;
+						// Still running here: it is sent once it has ended.
+						if (!rest || info?.state === "running") return [];
+						const all = store.items(chatId).map(({ item }) => item);
+						const from =
+							rest.after === null
+								? 0
+								: all.findIndex(
+										(item) => (item as { id?: string }).id === rest.after,
+									) + 1;
+						const items = all.slice(from);
+						return (from > 0 || rest.after === null) && items.length
+							? [{ chatId, after: rest.after, items }]
+							: [];
+					}),
+				[],
 			),
+		restSent: (chatId: string) => {
+			safe(
+				"moved-rest-sent",
+				undefined,
+				() => store.setChatMeta(chatId, { movedRest: undefined }),
+				undefined,
+			);
+			unsent()?.delete(chatId);
+		},
 	};
 	return {
 		session,

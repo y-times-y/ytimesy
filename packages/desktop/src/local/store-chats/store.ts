@@ -283,6 +283,8 @@ export type ChatMeta = {
 	readonly projectId?: string;
 	/** The chat moved to the cloud: this copy is a snapshot and the server holds the chat now. */
 	readonly movedToCloud?: boolean;
+	/** The turn that moved the chat is not wholly in the cloud yet: it starts after this item (null: first). Absent once sent. */
+	readonly movedRest?: { readonly after: string | null };
 	/** The chat began as a coding agent's session on this computer (its name): no route is known until the first turn here. */
 	readonly importedFrom?: string;
 	/** The person hid this imported chat (when): it stays here, unlisted, and the importer never brings it again. */
