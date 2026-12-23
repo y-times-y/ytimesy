@@ -33,6 +33,24 @@ export type ToolActivityStatus =
 	| "failed"
 	| "declined";
 
+/**
+ * Who wrote a message into a chat, set where the message is written:
+ * "person" only by a road that carries what the person typed (a composer) or
+ * picked. Every other writer names itself. Absent on messages stored before
+ * the mark existed. Only "person" may approve something (isPersonsMessage).
+ */
+export type MessageSender =
+	| "person"
+	| "super-agent"
+	/** A helper's report to its lead. */
+	| "helper"
+	/** A lead's task or message to its helper. */
+	| "lead"
+	/** ytimesy waking the chat (a schedule, a settled thread, a finished command). */
+	| "wake"
+	/** ytimesy's own message (a project's setup, a pull request's chat). */
+	| "app";
+
 export type UserMessageItem = {
 	readonly contextUsage?: Pick<CodexUsage, "context" | "compacting">;
 	readonly apiUsage?: ApiTokenUsage;
@@ -41,6 +59,7 @@ export type UserMessageItem = {
 	readonly kind: "userMessage";
 	readonly id: SessionItemId;
 	readonly text: string;
+	readonly sentBy?: MessageSender;
 	/** Files sent with the message; bytes stay in private storage. */
 	readonly attachments?: readonly MessageAttachment[];
 	/** The user approved the agent's proposed plan; edits are unlocked. */
@@ -583,6 +602,7 @@ export function sessionItemsQueuedWithUser(
 	messageId?: string,
 	approvesPlan?: boolean,
 	attachments?: readonly MessageAttachment[],
+	sentBy?: MessageSender,
 ): SessionItem[] {
 	if (sendWasQueued(items, messageId)) return [...items];
 	// An approval repeats the same words each time; it is a duplicate only once nothing waits.
@@ -592,6 +612,7 @@ export function sessionItemsQueuedWithUser(
 		messageId ?? `queued-user-${items.length}-${text.trim().length}`,
 		approvesPlan,
 		attachments,
+		sentBy,
 	);
 	return item ? [...items, item] : [...items];
 }
@@ -636,6 +657,7 @@ export function queuedUserItem(
 	id: string,
 	approvesPlan?: boolean,
 	attachments?: readonly MessageAttachment[],
+	sentBy?: MessageSender,
 ): UserMessageItem | null {
 	const queued = text.trim();
 	if (!queued) return null;
@@ -643,6 +665,7 @@ export function queuedUserItem(
 		kind: "userMessage",
 		id: SessionItemId(id),
 		text: queued,
+		...(sentBy ? { sentBy } : {}),
 		...(attachments?.length ? { attachments } : {}),
 		...(approvesPlan ? { approvesPlan: true as const } : {}),
 		timing: { startedAt: Date.now() },

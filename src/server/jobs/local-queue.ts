@@ -76,6 +76,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		return {
 			chatId: entry.chatId,
 			text: entry.text,
+			sentBy: entry.sentBy,
 			modelId: entry.modelId,
 			clientTurnId: entry.clientTurnId,
 			messageId: entry.messageId,
@@ -102,6 +103,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			messageId: request.messageId ?? crypto.randomUUID(),
 			clientTurnId: request.clientTurnId,
 			text: request.text,
+			...(request.sentBy ? { sentBy: request.sentBy } : {}),
 			modelId: request.modelId,
 			...(request.variant ? { variant: request.variant } : {}),
 			...(request.speed ? { speed: request.speed } : {}),

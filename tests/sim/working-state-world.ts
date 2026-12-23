@@ -192,7 +192,10 @@ export class World {
 					modelId: string;
 				}) => {
 					if (!this.alive) throw new Error("runner is off");
-					const result = await this.queue.submit(input);
+					const result = await this.queue.submit({
+						...input,
+						sentBy: "person",
+					});
 					return result as never;
 				},
 			} as Record<string, unknown>,

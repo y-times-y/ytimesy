@@ -43,6 +43,7 @@ const request = (n: number, extra: Partial<LocalSendRequest> = {}) =>
 	({
 		chatId: CHAT,
 		text: `message ${n}`,
+		sentBy: "person",
 		modelId: ROUTE,
 		clientTurnId: `turn-${n}`,
 		messageId: `msg-${n}`,
@@ -91,6 +92,20 @@ function fixture(
 }
 
 describe("the computer's queue", () => {
+	it("keeps who wrote a waiting message, and never makes an unmarked one the person's", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2, { sentBy: "super-agent" }));
+		await f.queue.submit(request(3));
+		await f.queue.submit(request(4, { sentBy: undefined }));
+		for (let turn = 0; turn < 3; turn++) await f.finishTurn();
+		expect(f.started.map((sent) => sent.sentBy)).toEqual([
+			"person",
+			"super-agent",
+			"person",
+			undefined,
+		]);
+	});
 	// A person's report (desktop beta.6, local-only mode): a message typed while a
 	// Claude Code turn ran said "This chat could not be continued on this
 	// computer": the queue declined it as Claude Code's (the server's queue), but

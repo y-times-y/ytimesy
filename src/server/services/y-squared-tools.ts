@@ -237,12 +237,9 @@ type Deps = {
 	/** The person's own send path: queues behind a running turn, else starts a turn (admission applies). */
 	readonly send: (
 		machines: WorkspaceMachines,
-		...args: Parameters<typeof sendComposerMessage> extends [
-			unknown,
-			...infer Rest,
-		]
-			? Rest
-			: never
+		scope: Parameters<typeof sendComposerMessage>[1],
+		/** Marked as the Super agent's where it is sent, never by the tool. */
+		message: Omit<Parameters<typeof sendComposerMessage>[2], "sentBy">,
 	) => Promise<{
 		readonly turnStatus: string;
 		readonly failed?: string;
@@ -338,7 +335,11 @@ const defaultDeps: Deps = {
 	canvas: (...args) => latestCanvasForOwner(...args),
 	send: async (machines, scope, input) => {
 		const view = await Effect.runPromise(
-			sendComposerMessage(machines, scope, input),
+			sendComposerMessage(machines, scope, {
+				...input,
+				// Said here, not by the tool: what a turn sends is never the person's.
+				sentBy: "super-agent",
+			}),
 		);
 		return {
 			turnStatus: view.turnStatus,

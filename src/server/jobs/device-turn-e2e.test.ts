@@ -818,6 +818,7 @@ describe("a local chat's turn on this computer", () => {
 			expect(await s.run()).toBe("completed");
 			(s.store as ChatStore).close();
 			const answer = await s.sendLocal({
+				sentBy: "person",
 				chatId: CHAT,
 				text: "and now this",
 				modelId: route,
@@ -1904,6 +1905,7 @@ describe("a send from the app's own window (local-first phase 2)", () => {
 		return { s, store };
 	}
 	const request = (text = "and now this") => ({
+		sentBy: "person" as const,
 		chatId: CHAT,
 		text,
 		modelId: ROUTE,
@@ -2342,6 +2344,7 @@ describe("a chat whose content stays on this computer (local-first phase 3)", ()
 	const pause = (ms: number) =>
 		new Promise((resolve) => setTimeout(resolve, ms));
 	const newChatRequest = () => ({
+		sentBy: "person" as const,
 		chatId: CHAT,
 		text: SECRET,
 		modelId: ROUTE,

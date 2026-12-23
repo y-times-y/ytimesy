@@ -167,7 +167,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 					...(input.now ? { now: input.now } : {}),
 				});
 				const messageId = randomUUID();
-				const item = queuedUserItem(text, messageId, undefined, []);
+				const item = queuedUserItem(text, messageId, undefined, [], "lead");
 				if (!item) {
 					host.turnEnded(helper.id, { stopped: false });
 					return;
@@ -199,6 +199,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 				.submitLead({
 					chatId: root.id,
 					text,
+					sentBy: "helper",
 					modelId: root.listedModelId,
 					clientTurnId: randomUUID(),
 					...((lead?.settings as { speed?: string } | undefined)?.speed ===

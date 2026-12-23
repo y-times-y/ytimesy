@@ -1,3 +1,5 @@
+import type { MessageSender } from "./session-item";
+
 /**
  * What a computer keeps about a send it has taken but the server does not
  * hold yet (local-first, docs/local-execution.md "Outbox and queue").
@@ -54,6 +56,8 @@ export type QueuedSend = {
 	/** The turn id the page chose for the send (kept so the answer and the relay events agree). */
 	readonly clientTurnId: string;
 	readonly text: string;
+	/** Who wrote it; absent on one queued before messages were marked. */
+	readonly sentBy?: MessageSender;
 	readonly modelId: string;
 	readonly variant?: string;
 	readonly speed?: "fast";

@@ -3,11 +3,11 @@ import { localFirstEnabledFor } from "#/domain/turn-executor";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import { readDeviceStartTurn } from "../adapters/api-turns";
 import { withCallerDevice } from "../adapters/caller-device";
+import { isCanaryChat } from "../adapters/canary-chat";
 import {
 	openContentFreeChat,
 	registerContentFreeTurn,
 } from "../adapters/content-free-turns";
-import { isCanaryChat } from "../adapters/canary-chat";
 import { withDeviceStart } from "../adapters/device-start-scope";
 import { chatPlacement } from "../adapters/local-devices";
 import { consumeUserAction } from "../adapters/user-action-rate";
@@ -89,6 +89,9 @@ export function liveDeviceStartPorts(
 							},
 							{
 								text,
+								// The computer started the turn and holds the mark; the
+								// registration does not say who wrote it.
+								sentBy: undefined,
 								modelId: request.modelId,
 								...(request.variant ? { variant: request.variant } : {}),
 								speed: "standard",

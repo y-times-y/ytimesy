@@ -363,6 +363,29 @@ export function isLocalHelperReportMessage(text: string): boolean {
 }
 
 /**
+ * Whether a chat item is a message the person wrote themselves: the one
+ * question every approval read from the chat asks. The mark decides (`sentBy`,
+ * session-item.ts), never the words; a message with no mark (stored before
+ * marks existed, or written by a road that did not say) is not the person's.
+ */
+export function isPersonsMessage(
+	item:
+		| {
+				readonly kind?: unknown;
+				readonly text?: unknown;
+				readonly sentBy?: unknown;
+		  }
+		| undefined,
+): boolean {
+	return (
+		item?.kind === "userMessage" &&
+		item.sentBy === "person" &&
+		typeof item.text === "string" &&
+		!isInternalChildTaskMessage(item.text)
+	);
+}
+
+/**
  * ytimesy's own input to an agent, never the person's words: a wake's hidden
  * start (a cloud helper's report event, a crew note) or a helper's report on
  * this computer. The page shows none of them as a message: a helper's report

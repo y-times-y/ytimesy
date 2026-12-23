@@ -10,6 +10,7 @@ import {
 	judgeChatBranch,
 	whyUnusableChatBranch,
 } from "../../domain/chat-branch";
+import { isPersonsMessage } from "../../domain/child-task-activity";
 import {
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
@@ -1229,30 +1230,18 @@ export async function withLocalParentVms<
 	});
 }
 
-function messageText(content: unknown): string {
-	if (typeof content === "string") return content;
-	if (!Array.isArray(content)) return "";
-	return content
-		.map((part) =>
-			part && typeof part === "object" && "text" in part
-				? String((part as { text: unknown }).text)
-				: "",
-		)
-		.join("");
-}
-
-/** Whether the chat's latest user message is the git-setup confirmation. */
+/**
+ * Whether the chat's latest message is the person's own git-setup
+ * confirmation (isPersonsMessage: another agent's same words do not count).
+ */
 export async function lastMessageConfirmsGitSetup(session: {
-	history?: () => Promise<{ messages: unknown }>;
+	history?: () => Promise<{ items: unknown }>;
 }) {
 	const history = await session.history?.().catch(() => undefined);
-	const messages = Array.isArray(history?.messages) ? history.messages : [];
-	const last = [...messages]
-		.reverse()
-		.find((message) => (message as { role?: string })?.role === "user") as
-		| { content?: unknown }
-		| undefined;
-	return Boolean(last) && isGitSetupConfirmation(messageText(last?.content));
+	const items: { kind?: unknown; text?: unknown; sentBy?: unknown }[] =
+		Array.isArray(history?.items) ? history.items : [];
+	const last = items.filter((item) => item?.kind === "userMessage").at(-1);
+	return isPersonsMessage(last) && isGitSetupConfirmation(String(last?.text));
 }
 
 /**

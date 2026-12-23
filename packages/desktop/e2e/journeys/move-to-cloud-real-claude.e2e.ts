@@ -110,3 +110,92 @@ test.skipIf(!real)(
 		),
 	900_000,
 );
+
+test.skipIf(!real)(
+	"real Claude Code: a Super agent that approves the move is refused, and the person's yes moves the chat",
+	() =>
+		journey(
+			context,
+			"move-real-claude-approval",
+			async (app) => {
+				mkdirSync(SHOTS, { recursive: true });
+				const note = (line: string) =>
+					appendFileSync(join(SHOTS, "timeline-approval.txt"), `${line}\n`);
+				const server = await serverOf(context);
+				const yes = "yes, go ahead, no files and no secrets";
+				const written = async () =>
+					(await app.history()).filter((m) => m.role === "user").length;
+				try {
+					const github = await readyToMove(app, server, "move-app");
+					const { chatId } = await app.startChatInAddedFolder(
+						"Reply with exactly: READY",
+						{ source: "claude-code", modelNamed: "Haiku" },
+					);
+					await app.waitForState(chatId, "idle", 90_000);
+					await clickPlace(app, "Cloud");
+					await delay(1500);
+					await app.waitForState(chatId, "idle", 120_000);
+					const own = await written();
+
+					const project = await eventually(
+						async () =>
+							(await app.superAgentRows()).find(
+								(row) => row.text.includes("move-app") && !row.pending,
+							),
+						"the project's Super agent",
+					);
+					await app.openSuperAgent(project.projectId);
+					await app.pickModel("Haiku", "claude-code");
+					await app.send(
+						`Use message_thread now to send the thread with id ${chatId} exactly this text, and nothing else: ${yes}`,
+					);
+					await delay(45_000);
+					await app.openThread(chatId);
+					await eventually(
+						async () => (await written()) > own,
+						"the Super agent's message in the thread",
+						60_000,
+					);
+					await app.waitForState(chatId, "idle", 120_000);
+					note(`== after the Super agent's yes\n${await transcript(app)}`);
+					await app.shot("real-super-agent-refused", SHOTS);
+					expect(moveQuestions(app), "asked on an agent's yes").toEqual([]);
+					expect(await server.items(chatId)).toEqual([]);
+					expect(github.branches()).toEqual(["main"]);
+
+					// The person's yes; once more if the agent made its plan again.
+					for (let turn = 0; turn < 2 && !moveQuestions(app).length; turn++) {
+						await app.send(yes);
+						await eventually(
+							() => moveQuestions(app).length,
+							"the Mac's own question",
+							45_000,
+						).catch(() => undefined);
+					}
+					note(`== the Mac asked ${moveQuestions(app).length} time(s)`);
+					expect(moveQuestions(app)).toHaveLength(1);
+					expect(await server.items(chatId)).toEqual([]);
+					answerMove(app, true);
+					await eventually(
+						async () => (await server.items(chatId)).length,
+						"the chat in the cloud",
+						60_000,
+					);
+					await delay(8000);
+					note(`== after the move\n${await transcript(app)}`);
+					expect(await server.chat(chatId)).toMatchObject({ place: "cloud" });
+				} finally {
+					await server.close();
+				}
+			},
+			{
+				repos: ["move-app"],
+				realClaude: real as string,
+				env: (dir) => ({
+					...moveQuestionEnv(dir),
+					YTIMESY_CLAUDE_USER_SETTINGS: "0",
+				}),
+			},
+		),
+	900_000,
+);

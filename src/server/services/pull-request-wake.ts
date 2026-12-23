@@ -128,6 +128,7 @@ export async function wakePullRequestChat(
 			},
 			{
 				text: input.text,
+				sentBy: "wake",
 				modelId: chat.listedModelId,
 				idempotencyKey: input.messageId,
 			},

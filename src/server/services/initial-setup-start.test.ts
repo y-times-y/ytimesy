@@ -100,6 +100,7 @@ const start = () =>
 				createNew: true,
 			},
 			{
+				sentBy: "person",
 				text: ENVIRONMENT_SETUP_PROMPT,
 				modelId: "connection|model",
 				idempotencyKey: initialSetupMessageId(project),

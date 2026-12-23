@@ -80,7 +80,7 @@ const ITEMS = [
 	{ kind: "agentMessage", id: "a0", text: "hi" },
 	{ kind: "userMessage", id: "u1", text: "move this chat to the cloud" },
 	{ kind: "agentMessage", id: "a1", text: "Here is the plan. Go ahead?" },
-	{ kind: "userMessage", id: "u2", text: "yes, go ahead" },
+	{ kind: "userMessage", id: "u2", text: "yes, go ahead", sentBy: "person" },
 ];
 
 async function turn(

@@ -141,11 +141,17 @@ afterEach(() => {
 		}
 	fs.rmSync(base, { recursive: true, force: true });
 	// The command runner's per-turn scope lives in /tmp.
-	fs.rmSync("/tmp/ytimesy-api-command-scopes", { recursive: true, force: true });
+	fs.rmSync("/tmp/ytimesy-api-command-scopes", {
+		recursive: true,
+		force: true,
+	});
 });
 
 function setup(steps: Step[]) {
-	const store = ChatStore.open(path.join(base, "chat-store"), Buffer.alloc(32, 5));
+	const store = ChatStore.open(
+		path.join(base, "chat-store"),
+		Buffer.alloc(32, 5),
+	);
 	stores.push(store);
 	const hooks = createLocalHooks({
 		store,
@@ -158,7 +164,9 @@ function setup(steps: Step[]) {
 	const serverCalls: string[] = [];
 	let modelCalls = 0;
 	const fetchAll = (async (target: RequestInfo | URL, init?: RequestInit) => {
-		const url = new URL(String(target instanceof Request ? target.url : target));
+		const url = new URL(
+			String(target instanceof Request ? target.url : target),
+		);
 		if (url.hostname === "api.anthropic.com") {
 			if (url.pathname.startsWith("/v1/models/"))
 				return Response.json({ id: MODEL, type: "model", display_name: MODEL });
@@ -253,6 +261,7 @@ function setup(steps: Step[]) {
 }
 
 const request = (text: string, turn: string, newChat = false) => ({
+	sentBy: "person" as const,
 	chatId: CHAT,
 	text,
 	modelId: `local/anthropic/${MODEL}`,
@@ -352,7 +361,9 @@ describe("a local-only chat's turn with the server unreachable", () => {
 			request("move this chat", "44444444-4444-4444-8444-444444444445", true),
 		);
 		await Promise.all(s.done);
-		const items = s.store.items(CHAT).map((entry) => JSON.stringify(entry.item));
+		const items = s.store
+			.items(CHAT)
+			.map((entry) => JSON.stringify(entry.item));
 		expect(items.join("\n")).toContain(
 			"Move to cloud is not available for chats that stay on this computer yet.",
 		);

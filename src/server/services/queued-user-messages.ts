@@ -17,7 +17,7 @@ import {
 	workspaceEnvironmentIsReady,
 } from "#/domain/project-workspace";
 import { type MergedQueuedTurn, mergedQueuedTurn } from "#/domain/queued-merge";
-import type { UserMessageItem } from "#/domain/session-item";
+import type { MessageSender, UserMessageItem } from "#/domain/session-item";
 import {
 	sendWasQueued,
 	sessionItemsFromUnknown,
@@ -84,6 +84,8 @@ type ComposerSend = Parameters<typeof sendHarnessWorkspaceTask>[2] & {
 	 * again by the time it is stored, it stays marked for the next step.
 	 */
 	readonly released?: boolean;
+	/** Who wrote it: every caller says (undefined: stored before messages were marked). */
+	readonly sentBy: MessageSender | undefined;
 };
 
 function harnessTask(
@@ -316,6 +318,7 @@ async function queueBehindRunningTurn(
 		messageId,
 		false,
 		attachments,
+		input.sentBy,
 	);
 	if (item?.kind !== "userMessage") return {};
 	// A message for a chat on a computer is a remote start like a new turn is.
@@ -416,6 +419,7 @@ async function holdUntilEnvironmentReady(
 			messageId,
 			false,
 			attachments,
+			input.sentBy,
 		);
 		if (item?.kind !== "userMessage") return null;
 		await holdUserMessageForSetup(scope.userId, session.id, {
@@ -466,6 +470,7 @@ async function startProjectSetupBesideTask(
 		if (!workspace || !firstEnvironmentBuildRunning(workspace)) return;
 		const setup: ComposerSend = {
 			text: ENVIRONMENT_SETUP_PROMPT,
+			sentBy: "app",
 			modelId: input.modelId,
 			...(input.variant ? { variant: input.variant } : {}),
 			...(input.speed ? { speed: input.speed } : {}),
@@ -648,6 +653,7 @@ async function deliverQueuedSend(
 					},
 					{
 						text: next.item.text,
+						sentBy: next.item.sentBy,
 						// An agent's queued message (agent_send) starts the turn with the
 						// text the model reads (the sender's role note), as its steering does.
 						...(parseSteering(next.item.text) && next.message !== next.item.text

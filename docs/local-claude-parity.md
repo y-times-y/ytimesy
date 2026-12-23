@@ -62,6 +62,10 @@ launch config is `src/server/jobs/local-claude-config.ts`.
    computer's own environment); Claude Code's own todo list becomes the plan card
    already (`TodoWrite`); `run_code` batches calls to ytimesy's workspace tools,
    which a computer does not use.
+   Also not served, though our own agent has them on a computer:
+   `save_project_secret`, `describe_secret`, `read_thread`, `message_thread`,
+   `agent_models` and `goal`. A gap, not a decision (listed 2026-12-22).
+
 4. **Version.** A computer's CLI cannot be pinned (see the table).
 5. **Account services** (`PushNotification`, `DesignSync`, `ClaudeDesign`) are
    off in both, for parity. They would run on the person's own login here; this

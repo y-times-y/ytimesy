@@ -89,6 +89,7 @@ it("starts a new project's setup on the server in its own chat, on the person's 
 	});
 	expect(send).toEqual({
 		text: ENVIRONMENT_SETUP_PROMPT,
+		sentBy: "app",
 		modelId: "gpt-6.1-sol",
 		idempotencyKey: initialSetupMessageId("project"),
 		environmentSetup: true,

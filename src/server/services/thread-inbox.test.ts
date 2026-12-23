@@ -58,7 +58,7 @@ describe("thread inbox", () => {
 				harnessId: "api",
 				createNew: false,
 			},
-			{ text: "stderr", modelId: "m" },
+			{ text: "stderr", modelId: "m", sentBy: "person" },
 		);
 	});
 

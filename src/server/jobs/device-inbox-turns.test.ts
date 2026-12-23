@@ -65,6 +65,7 @@ describe("a stored sealed message becomes a started turn", () => {
 			{
 				chatId: "chat-1",
 				text: "hello from the phone",
+				sentBy: "person",
 				modelId: "local:anthropic:claude-x",
 				clientTurnId: "turn-1",
 				messageId: "m1",

@@ -859,6 +859,7 @@ function replyToAsker(chatId: string) {
 		.startLocal({
 			chatId: reply.chatId,
 			text: reply.text,
+			sentBy: "super-agent",
 			modelId: reply.modelId,
 			clientTurnId: crypto.randomUUID(),
 		})
@@ -976,6 +977,8 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 				.startLocal({
 					chatId: request.chatId,
 					text: request.text,
+					// The app window's composer: the only sender of a "send" request.
+					sentBy: "person",
 					modelId: request.modelId,
 					...(request.variant ? { variant: request.variant } : {}),
 					...(request.speed ? { speed: request.speed } : {}),

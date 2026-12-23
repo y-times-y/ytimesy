@@ -26,6 +26,9 @@ beforeEach(async () => {
 	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default clock_timestamp());`);
 	await ensureTranscriptSchema(db);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
+		// PGlite's clock has whole milliseconds (Postgres has microseconds): two
+		// messages stored in the same one would be in no order.
+		await new Promise((done) => setTimeout(done, 2));
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };
 	});
@@ -135,4 +138,20 @@ it("never hands the same message to two drains at once", async () => {
 		takeNextQueuedUserMessages("alice", chat),
 	]);
 	expect(both.flat()).toHaveLength(1);
+});
+
+it("starts a turn of its own for each writer: the person's words never share one with a Super agent's", async () => {
+	const by = (text: string, sentBy: "person" | "super-agent") => {
+		const row = send(text);
+		return { ...row, item: { ...row.item, sentBy } };
+	};
+	await queueUserMessageWhileRunning("alice", chat, by("wait", "person"));
+	await queueUserMessageWhileRunning("alice", chat, by("and this", "person"));
+	await queueUserMessageWhileRunning("alice", chat, by("yes", "super-agent"));
+	await idle();
+	const taken = await takeNextQueuedUserMessages("alice", chat);
+	expect(taken.map((row) => [row.item.text, row.item.sentBy])).toEqual([
+		["wait", "person"],
+		["and this", "person"],
+	]);
 });

@@ -44,6 +44,7 @@ const history = {
 	title: "An imported session",
 };
 const request = (modelId: string) => ({
+	sentBy: "person" as const,
 	chatId: CHAT,
 	text: "Reply with exactly: ok",
 	modelId,

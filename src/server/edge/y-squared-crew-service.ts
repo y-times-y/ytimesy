@@ -398,6 +398,7 @@ async function sendWake(
 						},
 						{
 							text: `${childTaskEventQueueText(`y2:${at}`)}\n${body}`,
+							sentBy: "wake",
 							modelId: gate.modelId,
 							idempotencyKey: wakeMessageId(`y2:${target.sessionId}:${at}`),
 						},

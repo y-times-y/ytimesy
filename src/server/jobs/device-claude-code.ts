@@ -567,7 +567,7 @@ async function runClaudeCodeTurn(
 					{
 						allowed: options.allowed,
 						confirmed: await lastMessageConfirmsGitSetup({
-							history: async () => ({ messages }),
+							history: async () => ({ items }),
 						}),
 						firstTurn: await isFirstUserTurn({
 							history: async () => ({ messages }),
