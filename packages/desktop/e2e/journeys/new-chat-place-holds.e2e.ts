@@ -35,12 +35,12 @@ async function onTheServer(server: Server, text: string) {
 type Held = Awaited<ReturnType<typeof holdAnswers>>;
 
 /** The held answers land one after the other; what each one changed in the composer. */
-async function landOneByOne(app: Desktop, held: Held) {
+async function landOneByOne(app: Desktop, held: Held, newest = false) {
 	const changes: string[] = [];
 	let before = await shown(app);
 	// An answer that lands can make the page ask again: until none is left.
 	for (let quiet = 0; quiet < 4; ) {
-		const answer = await held.landNext();
+		const answer = await held.landNext(undefined, newest);
 		await delay(500);
 		if (!answer) {
 			quiet++;
@@ -57,6 +57,16 @@ async function landOneByOne(app: Desktop, held: Held) {
 	return changes;
 }
 
+type Steps = {
+	readonly idFirst?: true;
+	readonly afterEnter?: true;
+	readonly newestFirst?: true;
+	/** Held from the page's load on, with the chat it opens by itself. */
+	readonly fromLoad?: true;
+	/** An empty chat is open when "New chat" is clicked: the server gives it again. */
+	readonly emptyOpen?: true;
+};
+
 /** The new chat's own id, as the server answers "New chat". */
 const NEW_CHAT = /^(?!.*connection).*listedModelId/s;
 
@@ -64,7 +74,15 @@ for (const [when, steps] of Object.entries({
 	"before the chat has its id": {},
 	"after the chat got its id": { idFirst: true },
 	"between Enter and the send": { afterEnter: true },
-}) as [string, { idFirst?: true; afterEnter?: true }][])
+	"the newest first": { newestFirst: true },
+	"after its id, the newest first": { idFirst: true, newestFirst: true },
+	"the page's own first reads too": { fromLoad: true },
+	"the new chat is the empty one already open": { emptyOpen: true },
+	"the empty one already open, after its id": {
+		emptyOpen: true,
+		idFirst: true,
+	},
+}) as [string, Steps][])
 	test(`a new chat picked for this computer stays there when the server's answers land late: ${when}`, () =>
 		journey(
 			context,
@@ -82,8 +100,18 @@ for (const [when, steps] of Object.entries({
 					undo = cloud.undo;
 					await readyToMove(app, server, "osprey-app");
 					await app.reload();
-					await app.openThread(cloud.cloudChat);
-					await delay(2000);
+					if (!steps.fromLoad) {
+						await app.openThread(cloud.cloudChat);
+						await delay(2000);
+					}
+					if (steps.emptyOpen) {
+						await app.c.eval(
+							`document.querySelector('.sidebar-section-add')?.click()`,
+							false,
+						);
+						await delay(4000);
+						await app.reload();
+					}
 					const first = `Remember OSPREY ${when}`;
 					held = await holdAnswers(app);
 					let changes: string[] = [];
@@ -105,10 +133,14 @@ for (const [when, steps] of Object.entries({
 								`[e2e] ${when}: picked ${JSON.stringify(await shown(app))}, ${held?.count()} answers held`,
 							);
 							if (!steps.afterEnter && held)
-								changes = await landOneByOne(app, held);
+								changes = await landOneByOne(app, held, steps.newestFirst);
 						},
 					});
-					const { model } = await started;
+					const { model } = await started.catch(async (error: unknown) => {
+						throw new Error(
+							`${error instanceof Error ? error.message : error}; the composer: ${JSON.stringify(await shown(app))}; changed: ${JSON.stringify(changes)}`,
+						);
+					});
 					await held.landAll();
 					const outcome = async () => ({
 						here: app.model.requestsFor(first).map((r) => r.model),
