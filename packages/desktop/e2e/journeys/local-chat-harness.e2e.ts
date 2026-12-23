@@ -92,7 +92,7 @@ const RECORDS = {
 async function cloudChatsOn(
 	server: Server,
 	record: (typeof RECORDS)[keyof typeof RECORDS],
-): Promise<Undo> {
+): Promise<{ readonly cloudChat: string; readonly undo: Undo }> {
 	const { rows } = await server.client.query<{
 		id: string;
 		user_id: string;
@@ -101,7 +101,8 @@ async function cloudChatsOn(
 	}>(
 		`select s.id, s.user_id, s.harness, s.listed_model_id from agent_session s
 		 join project p on p.id = s.project_id
-		 where p.full_name like '%/%' and s.parent_session_id is null`,
+		 where p.full_name like '%/%' and s.parent_session_id is null
+		 order by s.created_at`,
 	);
 	const { model, undo } = await record.connect(
 		server,
@@ -111,13 +112,16 @@ async function cloudChatsOn(
 		"update agent_session set harness=$1, listed_model_id=$2 where id::text = any($3)",
 		[record.harness, model, rows.map((row) => row.id)],
 	);
-	return async () => {
-		for (const row of rows)
-			await server.client.query(
-				"update agent_session set harness=$2, listed_model_id=$3 where id=$1",
-				[row.id, row.harness, row.listed_model_id],
-			);
-		await undo();
+	return {
+		cloudChat: rows[0]?.id as string,
+		undo: async () => {
+			for (const row of rows)
+				await server.client.query(
+					"update agent_session set harness=$2, listed_model_id=$3 where id=$1",
+					[row.id, row.harness, row.listed_model_id],
+				);
+			await undo();
+		},
 	};
 }
 
@@ -182,7 +186,8 @@ for (const [on, record] of Object.entries(RECORDS))
 					let web: WebPage | undefined;
 					const failed: string[] = [];
 					try {
-						undo = await cloudChatsOn(server, record);
+						const cloud = await cloudChatsOn(server, record);
+						undo = cloud.undo;
 						await readyToMove(app, server, "heron-app");
 						app.model.script = movingModel;
 						await app.reload();
@@ -192,6 +197,9 @@ for (const [on, record] of Object.entries(RECORDS))
 							["codex", "ChatGPT plan"],
 						] as const) {
 							try {
+								// The new chat is made from a cloud chat, on that chat's login.
+								await app.openThread(cloud.cloudChat);
+								await delay(1500);
 								const first = `Remember HERON with ${name}`;
 								const chat = await app.startChatInAddedFolder(first, {
 									source,
