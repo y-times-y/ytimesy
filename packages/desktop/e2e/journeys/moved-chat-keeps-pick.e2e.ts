@@ -15,6 +15,7 @@ import {
 	serverOf,
 	YES,
 } from "../move";
+import { PICK_TERRA } from "../plan-pick";
 import { WebPage } from "../web";
 
 const context = inject("e2e");
@@ -28,21 +29,6 @@ const SHOWS = (text: string) =>
 	`document.body.innerText.includes(${JSON.stringify(text)})`;
 const REMEMBERED = `localStorage.getItem("ytimesy-composer-choice")`;
 const MODEL = `(document.querySelector('#session-harness-select')?.textContent ?? '').trim()`;
-/** Opens the model picker if needed and picks the plan's model; true once the composer shows it. */
-const PICK_TERRA = `(() => {
-	const select = document.querySelector('#session-harness-select');
-	if (/terra/i.test(select?.textContent || '')) return true;
-	const option = [...document.querySelectorAll('[data-model-option]')].find((e) => /terra/i.test(e.title || e.textContent));
-	if (option) option.click();
-	else {
-		// The picker opens on a source: the plan's is the one asked for.
-		const plan = document.querySelector('button[title$="ChatGPT subscription"]');
-		if (!document.querySelector('.model-picker-catalog')) select?.click();
-		else if (plan && plan.getAttribute('aria-pressed') !== 'true') plan.click();
-	}
-	return false;
-})()`;
-
 /** A chat that ran on this computer, moved to the cloud, with the person's ChatGPT plan connected. */
 async function withMovedChat(
 	app: Desktop,
