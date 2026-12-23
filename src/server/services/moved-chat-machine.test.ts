@@ -13,6 +13,7 @@ import {
 const CLEAN = "changed 0\nnew 0\nunpushed 0\nstashes 0\ndone\n";
 const WORK = "changed 2\nnew 1\nunpushed 0\nstashes 0\ndone\n";
 const own: ChatMachine = {
+	onComputer: true,
 	ref: "vm-1",
 	named: true,
 	shared: false,
@@ -23,6 +24,8 @@ function world(
 	answers: readonly (string | Error)[] = [CLEAN],
 	start?: Error,
 	destroy?: Error,
+	/** What the provider answers when asked for this very machine. */
+	provider: boolean | Error = false,
 ) {
 	const calls: string[] = [];
 	const left = [...answers];
@@ -37,6 +40,11 @@ function world(
 			const answer = left.shift() ?? CLEAN;
 			if (answer instanceof Error) throw answer;
 			return { exitCode: 0, stdout: answer, stderr: "" };
+		},
+		confirmedGone: async (id: string) => {
+			calls.push(`ask ${id}`);
+			if (provider instanceof Error) throw provider;
+			return provider;
 		},
 		destroy: async (id: string) => {
 			calls.push(`destroy ${id}`);
@@ -73,6 +81,8 @@ describe("before a chat leaves the cloud", () => {
 		for (const w of [
 			world([], new Error("start capacity queue")),
 			world([], gone),
+			// Also when it is really gone: what it held cannot be known.
+			world([], gone, undefined, true),
 			world([new Error("timed out")]),
 			world(["cut sho"]),
 		])
@@ -103,6 +113,13 @@ describe("before a chat goes to the cloud again", () => {
 		const w = world();
 		expect(await removeChatMachine(w.machines, own)).toEqual({ ok: true });
 		expect(w.calls).toEqual(["start vm-1", "check vm-1", "destroy vm-1"]);
+	});
+	it("the machine of a chat that is in the cloud is never touched: the server refuses that move by itself", async () => {
+		const w = world();
+		expect(
+			await removeChatMachine(w.machines, { ...own, onComputer: false }),
+		).toEqual({ ok: true });
+		expect(w.calls).toEqual([]);
 	});
 	it("nothing is deleted while it holds work, or when the check fails", async () => {
 		for (const w of [
@@ -135,10 +152,38 @@ describe("before a chat goes to the cloud again", () => {
 			found: [],
 		});
 	});
-	it("a machine the provider no longer has needs no delete: a move that stopped after it can go on", async () => {
-		const w = world([], gone);
+	it("a machine the provider itself says no longer exists needs no delete: a move that stopped after it can go on", async () => {
+		const w = world([], gone, undefined, true);
 		expect(await removeChatMachine(w.machines, own)).toEqual({ ok: true });
-		expect(w.calls).toEqual(["start vm-1"]);
+		expect(w.calls).toEqual(["start vm-1", "ask vm-1"]);
+	});
+	it("a machine that only looks gone stops the move", async () => {
+		for (const message of [
+			"VM vm-1 not found",
+			"404",
+			"The host was deleted",
+			"unknown vm",
+		])
+			for (const provider of [false, new Error("unreachable")]) {
+				const w = world([], new Error(message), undefined, provider);
+				expect(await removeChatMachine(w.machines, own)).toEqual({
+					ok: false,
+					found: [],
+				});
+			}
+		// A provider that cannot be asked says nothing.
+		const w = world([], gone);
+		expect(
+			await removeChatMachine(
+				{ ...(w.machines as object), confirmedGone: undefined } as never,
+				own,
+			),
+		).toEqual({ ok: false, found: [] });
+	});
+	it("a check that fails on a machine that starts is never settled by asking", async () => {
+		const w = world([new Error("404 not found")], undefined, undefined, true);
+		expect((await removeChatMachine(w.machines, own)).ok).toBe(false);
+		expect(w.calls).toEqual(["start vm-1", "check vm-1"]);
 	});
 	it("no machine, nothing to do", async () => {
 		const w = world();

@@ -39,6 +39,7 @@ const ROUTED = {
 	destroy: true,
 	ensureRunning: true,
 	isRunning: true,
+	confirmedGone: true,
 	exposeHttp: true,
 	publishHttpRoute: true,
 	listHttpRoutes: true,
@@ -130,6 +131,11 @@ export function providerDispatchingWorkspaceMachines(input: {
 		destroy: async (id) => (await on(id)).destroy(id),
 		ensureRunning: async (id) => (await on(id)).ensureRunning(id),
 		isRunning: async (id) => (await on(id)).isRunning(id),
+		// An EC2 machine whose host is down looks like one that is gone: never a yes.
+		...optional(
+			"confirmedGone",
+			(own) => async (id) => !(await onEc2(id)) && (await own(id)),
+		),
 		exposeHttp: async (id, port, hostname) => {
 			if (!(await onEc2(id))) return freestyle.exposeHttp(id, port, hostname);
 			if (vmEdgeRouteKind(hostname) === "desk") return `https://${hostname}`;

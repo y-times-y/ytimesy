@@ -143,14 +143,16 @@ function server() {
 			world.secrets.push({ name, value, projectId });
 		},
 		read: async () => null,
-		deleteChat: async () => false,
+		machineWork: async () => ({ ok: true }),
+		clearMachine: async () => ({ ok: true }),
+		returnChat: async () => ({ ok: false, reason: "not-found" }),
 		notify: () => {},
 	};
 	const move = async (
 		request: DeviceMoveRequest,
 	): Promise<DeviceMoveAnswer> => {
 		world.requests.push(request);
-		return deviceMove(ports, "u1", request);
+		return deviceMove(ports, "u1", "mac-1", request);
 	};
 	return { world, move };
 }

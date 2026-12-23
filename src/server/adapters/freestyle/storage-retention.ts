@@ -18,6 +18,7 @@ import {
 } from "#/domain/storage-retention";
 import { NOT_CANARY_CHAT } from "../canary-chat";
 import { database } from "../database";
+import { keptForComputer } from "../moved-to-computer-sql";
 import { alertOwner } from "../owner-alerts";
 import { readFreestyleApiKey } from "./api-key";
 import { boundedFreestyleFetch } from "./bounded-fetch";
@@ -218,8 +219,12 @@ const CHAT_SETTLED =
 /** SQL over `s`: a workspace checkpoint newer than the chat's last change, taken on this very machine (the recovery path). */
 const CHECKPOINT_ON_THIS_MACHINE =
 	"exists (select 1 from session_checkpoint c where c.session_id=s.id and c.executor_id=s.provider_ref and c.created_at >= s.updated_at)";
-/** SQL over `s`: the chat's work survives its machine going. */
-const CHAT_WORK_SAFE = `(s.archived_at is not null or ${CHECKPOINT_ON_THIS_MACHINE})`;
+/**
+ * SQL over `s`: the chat's work survives its machine going. Never said of a chat
+ * that went back to a computer: its machine goes only after a check of its files
+ * (moved-chat-machine.ts), which a sweep does not make.
+ */
+const CHAT_WORK_SAFE = `(not ${keptForComputer("s")} and (s.archived_at is not null or ${CHECKPOINT_ON_THIS_MACHINE}))`;
 /** SQL over `s`: the machine is no project's template, no build's and not mid-retention. */
 const NOT_TEMPLATE_BUILD_OR_RETAINED = `not exists (select 1 from workspace w where w.provider_ref=s.provider_ref)
 		   and not exists (select 1 from environment_build b where b.provider_ref=s.provider_ref)
@@ -330,7 +335,8 @@ export async function leastRecentlyUsedEvictionCandidates(): Promise<
 		 where s.provider_ref like 'vm-%'
 		   and ${NOT_TEMPLATE_BUILD_OR_RETAINED}
 		 group by s.provider_ref
-		 having bool_and(${NOT_CANARY_CHAT} and ${CHAT_SETTLED} and s.parent_session_id is null)`,
+		 having bool_and(${NOT_CANARY_CHAT} and ${CHAT_SETTLED} and s.parent_session_id is null
+		   and not ${keptForComputer("s")})`,
 	);
 	return result.rows.map((row) =>
 		row.checkpointed

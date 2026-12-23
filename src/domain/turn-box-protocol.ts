@@ -173,7 +173,17 @@ export const deviceMoveRequest = z.discriminatedUnion("op", [
 		chatId: z.uuid(),
 		from: z.number().int().min(0).default(0),
 	}),
-	/** Move to computer, last: the computer holds its own copy, so the cloud chat goes. */
+	/**
+	 * Move to computer, last: the computer holds its own copy of the history at
+	 * `rev` (every read page says it). The cloud keeps its copy, out of every
+	 * list, or refuses and changes nothing. Asked again, it answers the same.
+	 */
+	z.object({
+		op: z.literal("return"),
+		chatId: z.uuid(),
+		rev: z.string().regex(/^\d{1,19}$/),
+	}),
+	/** Answered with a refusal: it deleted what the computer does not copy. An app before `return` sends it. */
 	z.object({ op: z.literal("delete"), chatId: z.uuid() }),
 ]);
 export type DeviceMoveRequest = z.infer<typeof deviceMoveRequest>;
@@ -190,6 +200,10 @@ export const DEVICE_MOVE_REFUSALS = [
 	"refused",
 	/** Move to computer: the cloud chat's latest work is not pushed, so it would be lost. */
 	"not-pushed",
+	/** The chat's cloud machine holds work nobody else has, or could not be checked for it. */
+	"machine",
+	/** Move to computer: the chat changed since the computer read it. */
+	"changed",
 ] as const;
 export type DeviceMoveRefusal = (typeof DEVICE_MOVE_REFUSALS)[number];
 

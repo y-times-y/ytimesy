@@ -1,6 +1,14 @@
 import type { PoolClient } from "pg";
 import { MOVED_TO_COMPUTER } from "#/domain/moved-to-computer";
+import {
+	HOST_CLONED_CHECKOUT_PATH,
+	projectCheckoutPath,
+} from "#/domain/project-checkout";
+import { projectFolderName } from "#/domain/projects";
+import type { ChatMachine } from "../services/moved-chat-machine";
 import { database } from "./database";
+import { sessionSlugFamily } from "./freestyle/slug-sql";
+import { chatOnComputer } from "./moved-to-computer-sql";
 
 /**
  * The server's side of moving a local-only chat (docs/design/local-only-chats.md,
@@ -72,8 +80,7 @@ export async function abortMove(userId: string, moveId: string) {
 	return (result.rowCount ?? 0) > 0;
 }
 
-/** SQL over `s`: the chat went back to a computer, which holds it (keepChatOnComputer). */
-const ON_COMPUTER = `(s.execution_place='device' and s.device_folder='${MOVED_TO_COMPUTER}')`;
+const ON_COMPUTER = chatOnComputer("s");
 
 /** SQL over `s`: something of the chat works or waits, so its history is not settled. */
 const AT_WORK = `(coalesce(s.turn_status,'idle')='running'
@@ -407,16 +414,55 @@ export async function cloudChatProject(userId: string, chatId: string) {
 }
 
 /**
- * The machine of a chat that went back to a computer, still named by its row.
- * It holds the files as they were then, and a new turn would find it again by
- * its name, so it goes before the chat returns.
+ * The machine a chat is bound to, and what makes it safe to touch: whether it
+ * is this chat's own by name as well as by id, and whether anyone else holds it
+ * (its own helpers share it and do not count). Null for a chat of someone else.
  */
-export async function machineOfChatOnComputer(userId: string, chatId: string) {
-	const result = await database().query<{ provider_ref: string | null }>(
-		`select s.provider_ref from agent_session s where s.id=$1 and s.user_id=$2 and ${ON_COMPUTER}`,
+export async function machineOfChat(
+	userId: string,
+	chatId: string,
+): Promise<ChatMachine | null> {
+	const result = await database().query<{
+		on_computer: boolean;
+		ref: string | null;
+		provider: string;
+		named: boolean;
+		shared: boolean;
+		ran: boolean;
+		repositories: string[];
+	}>(
+		`with recursive family as (
+		   select id from agent_session where id=$1 and user_id=$2
+		   union select h.id from agent_session h join family f on h.parent_session_id=f.id)
+		 select ${ON_COMPUTER} on_computer,s.provider_ref ref,s.machine_provider provider,
+		  s.provider_ref is not null and (${sessionSlugFamily("s.provider_ref", "s.id")}
+		   or exists (select 1 from infrastructure_vm_admission a where a.vm_id=s.provider_ref
+		     and ${sessionSlugFamily("a.slug", "s.id")})) named,
+		  exists (select 1 from agent_session o where o.provider_ref=s.provider_ref and o.id not in (select id from family))
+		   or exists (select 1 from workspace w where w.provider_ref=s.provider_ref)
+		   or exists (select 1 from environment_build b where b.provider_ref=s.provider_ref) shared,
+		  exists (select 1 from api_turn t where t.session_id=s.id)
+		   or exists (select 1 from session_checkpoint c where c.session_id=s.id) ran,
+		  coalesce((select array_agg(r.full_name order by r.position) from project_repository r where r.project_id=p.id),
+		   array_remove(array[p.full_name],null)) repositories
+		 from agent_session s left join project p on p.id=s.project_id
+		 where s.id=$1 and s.user_id=$2 and s.parent_session_id is null`,
 		[chatId, userId],
 	);
-	return result.rows[0]?.provider_ref ?? null;
+	const row = result.rows[0];
+	if (!row) return null;
+	return {
+		onComputer: row.on_computer,
+		ref: row.ref,
+		named: row.named,
+		shared: row.shared,
+		ranInCloud: row.ran,
+		checkouts: row.repositories.map((fullName, index) =>
+			index === 0 && row.provider === "ec2"
+				? HOST_CLONED_CHECKOUT_PATH
+				: projectCheckoutPath("/home/ubuntu", projectFolderName(fullName)),
+		),
+	};
 }
 
 /**

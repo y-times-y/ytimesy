@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import type { DeviceMoveRequest } from "../../domain/turn-box-protocol";
 import { type DeviceMovePorts, deviceMove } from "./device-move-cloud";
+import type { MachineVerdict } from "./moved-chat-machine";
 
 /**
  * The server's steps of moving a local-only chat (docs/design/local-only-chats.md
@@ -21,12 +22,16 @@ function ports(over: Partial<DeviceMovePorts> = {}) {
 		commit: { ok: true } as Awaited<ReturnType<DeviceMovePorts["commit"]>>,
 		secrets: [] as unknown[],
 		chatProject: "p1" as string | null,
-		deleted: false,
+		machine: { ok: true } as MachineVerdict,
+		returned: { ok: true, projectId: "p1" } as Awaited<
+			ReturnType<DeviceMovePorts["returnChat"]>
+		>,
 		page: {
 			title: "In cloud",
 			branch: "b",
 			repository: "alice/app",
 			running: false,
+			rev: "7",
 			inCloud: true,
 			total: 1,
 			items: [{ position: 0, item }],
@@ -70,9 +75,17 @@ function ports(over: Partial<DeviceMovePorts> = {}) {
 			calls.push("read");
 			return world.page;
 		},
-		deleteChat: async () => {
-			calls.push("delete");
-			return world.deleted;
+		machineWork: async () => {
+			calls.push("machine");
+			return world.machine;
+		},
+		clearMachine: async () => {
+			calls.push("clear machine");
+			return world.machine;
+		},
+		returnChat: async (input) => {
+			calls.push(`return ${input.deviceId} ${input.rev}`);
+			return world.returned;
 		},
 		notify: () => {
 			calls.push("notify");
@@ -83,7 +96,7 @@ function ports(over: Partial<DeviceMovePorts> = {}) {
 }
 
 const run = (p: DeviceMovePorts, request: DeviceMoveRequest) =>
-	deviceMove(p, "alice", request);
+	deviceMove(p, "alice", "mac-1", request);
 const commit: DeviceMoveRequest = {
 	op: "commit",
 	moveId: move,
@@ -122,6 +135,7 @@ describe("moving a local-only chat to the cloud", () => {
 			"consent",
 			"project",
 			"workspace",
+			"clear machine",
 			"commit",
 			"notify",
 		]);
@@ -169,6 +183,32 @@ describe("moving a local-only chat to the cloud", () => {
 		});
 		expect(calls).toContain("abort");
 		expect(calls).not.toContain("notify");
+	});
+
+	it("does not go up while the chat's old cloud machine holds work or could not be checked", async () => {
+		for (const [found, says] of [
+			[["2 changed files"], /2 changed files/],
+			[[], /could not check/],
+		] as const) {
+			const { impl, calls, world } = ports();
+			world.machine = { ok: false, found };
+			const answer = await run(impl, commit);
+			expect(answer).toMatchObject({ ok: false, code: "machine" });
+			expect((answer as { message: string }).message).toMatch(says);
+			expect(calls).not.toContain("commit");
+			expect(calls).toContain("abort");
+		}
+	});
+
+	it("does not go up when looking at the old machine fails outright", async () => {
+		const { impl, calls } = ports({
+			clearMachine: async () => {
+				throw new Error("db down");
+			},
+		});
+		expect(await run(impl, commit)).toMatchObject({ ok: false });
+		expect(calls).not.toContain("commit");
+		expect(calls).toContain("abort");
 	});
 
 	it("aborts: deletes only the move's own stage", async () => {
@@ -254,17 +294,77 @@ describe("moving a cloud chat to this computer", () => {
 		);
 	});
 
-	it("deletes the cloud chat only when it can, and tells the user's tabs", async () => {
-		const { impl, calls, world } = ports();
-		expect(await run(impl, { op: "delete", chatId: chat })).toMatchObject({
+	it("every page says the history's revision, and only the first looks at the machine", async () => {
+		const { impl, calls } = ports();
+		for (const from of [0, 100])
+			expect(await run(impl, { op: "read", chatId: chat, from })).toMatchObject(
+				{ ok: true, rev: "7" },
+			);
+		expect(calls).toEqual(["read", "machine", "read"]);
+	});
+
+	it("work only the cloud machine has keeps the chat there: it says what and how to keep it", async () => {
+		const { impl, world, calls } = ports();
+		world.machine = {
 			ok: false,
-			code: "not-found",
+			found: ["2 changed files", "1 new file", "1 commit that was not pushed"],
+		};
+		for (const request of [
+			{ op: "read", chatId: chat, from: 0 },
+			{ op: "return", chatId: chat, rev: "7" },
+		] as const) {
+			const answer = await run(impl, request);
+			expect(answer).toMatchObject({ ok: false, code: "machine" });
+			expect((answer as { message: string }).message).toBe(
+				"Its cloud machine has work that is nowhere else: 2 changed files, 1 new file and 1 commit that was not pushed. Ask the chat to commit and push it, then move it.",
+			);
+		}
+		expect(calls.some((call) => call.startsWith("return"))).toBe(false);
+	});
+
+	it("a machine that cannot be checked keeps the chat there", async () => {
+		const { impl, world } = ports();
+		world.machine = { ok: false, found: [] };
+		const answer = await run(impl, { op: "return", chatId: chat, rev: "7" });
+		expect(answer).toMatchObject({ ok: false, code: "machine" });
+		expect((answer as { message: string }).message).toMatch(
+			/could not check .* Send it a message/,
+		);
+		const { impl: failing } = ports({
+			machineWork: async () => {
+				throw new Error("db down");
+			},
 		});
-		expect(calls).not.toContain("notify");
-		world.deleted = true;
-		expect(await run(impl, { op: "delete", chatId: chat })).toEqual({
+		await expect(
+			run(failing, { op: "return", chatId: chat, rev: "7" }),
+		).rejects.toThrow();
+	});
+
+	it("returns the chat to the computer that asked, at the revision it read, and tells the user's tabs", async () => {
+		const { impl, calls } = ports();
+		expect(await run(impl, { op: "return", chatId: chat, rev: "7" })).toEqual({
 			ok: true,
 		});
-		expect(calls.at(-1)).toBe("notify");
+		expect(calls).toEqual(["machine", "return mac-1 7", "notify"]);
+	});
+
+	it("keeps the chat in the cloud when it changed, works, or is not the person's", async () => {
+		for (const reason of ["changed", "running", "not-found"] as const) {
+			const { impl, calls, world } = ports();
+			world.returned = { ok: false, reason };
+			expect(
+				await run(impl, { op: "return", chatId: chat, rev: "7" }),
+			).toMatchObject({ ok: false, code: reason });
+			expect(calls).not.toContain("notify");
+		}
+	});
+
+	it("no longer deletes a cloud chat for a computer: that lost what the computer does not copy", async () => {
+		const { impl, calls } = ports();
+		expect(await run(impl, { op: "delete", chatId: chat })).toMatchObject({
+			ok: false,
+			code: "refused",
+		});
+		expect(calls).toEqual([]);
 	});
 });

@@ -75,7 +75,7 @@ describe("the edge's move path for a computer", () => {
 		expect(edge.state.moves).toEqual([]);
 	});
 
-	it("takes every step: commit, abort, secret, read and delete", async () => {
+	it("takes every step: commit, abort, secret, read, return and the old delete", async () => {
 		const edge = await onlyEdge();
 		const steps = [
 			{
@@ -97,9 +97,10 @@ describe("the edge's move path for a computer", () => {
 			},
 			{ op: "read", chatId: ids.chat },
 			{ op: "delete", chatId: ids.chat },
+			{ op: "return", chatId: ids.chat, rev: "7" },
 		];
 		for (const step of steps) expect((await post(edge, step)).status).toBe(200);
-		expect(edge.state.moves).toHaveLength(5);
+		expect(edge.state.moves).toHaveLength(6);
 		// A read with no position starts at the beginning.
 		expect(edge.state.moves[3]).toMatchObject({ op: "read", from: 0 });
 	});

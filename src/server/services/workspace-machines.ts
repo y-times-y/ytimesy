@@ -126,6 +126,12 @@ export interface WorkspaceMachines {
 	readonly destroy: (workspaceId: WorkspaceId) => Promise<void>;
 	readonly ensureRunning: (workspaceId: WorkspaceId) => Promise<WorkspaceId>;
 	readonly isRunning: (workspaceId: WorkspaceId) => Promise<boolean>;
+	/**
+	 * True only when the provider itself answers that this very machine no
+	 * longer exists. A machine that cannot be reached, and any other failure, is
+	 * false: its work may still be there.
+	 */
+	readonly confirmedGone?: (workspaceId: WorkspaceId) => Promise<boolean>;
 	readonly exposeHttp: (
 		workspaceId: WorkspaceId,
 		port: number,
