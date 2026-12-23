@@ -202,10 +202,13 @@ describe("what there is to draw with", () => {
 			"Fonts",
 			"Motion",
 			"`message.sent`",
+			"`turn.started`",
+			"`turn.finished`",
+			'data-agent-turn="running"',
 			"Parts",
 		])
 			expect(list, words).toContain(words);
-		expect(list.trim().split("\n").length).toBeLessThanOrEqual(13);
+		expect(list.trim().split("\n").length).toBeLessThanOrEqual(15);
 	});
 
 	it("points only at sections the guide has", () => {
@@ -215,6 +218,11 @@ describe("what there is to draw with", () => {
 		expect(named.length).toBeGreaterThan(5);
 		for (const title of named)
 			expect(text, title).toMatch(new RegExp(`^#{2,3} ${title}`, "m"));
+	});
+
+	it("asks for a brief of the agent's own for a whole look, and leaves small requests small", () => {
+		expect(list).toContain("a short art brief in your own ideas");
+		expect(list).toContain("A small request stays small.");
 	});
 
 	it("does not say pages are 2D only: WebGL runs in them", () => {
