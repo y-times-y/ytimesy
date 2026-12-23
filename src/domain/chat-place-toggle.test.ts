@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	chatIsOnComputer,
 	chatPlaceToggleView,
 	chatRunsHere,
 	computerChatPlacement,
@@ -375,5 +376,24 @@ describe("a browser's chat that a computer's list named", () => {
 	it("leaves the server's answer alone for any other chat", () => {
 		const server = { place: "cloud" } as const;
 		expect(computerChatPlacement(server, null)).toBe(server);
+	});
+});
+
+describe("a chat on a computer, from what the page holds", () => {
+	const here = { folder: "/w/app", localOnly: true, projectId: "p1" };
+	it.each([
+		// The server's row of a chat only this computer ran is a placeholder.
+		["held here, listed as Cloud", { held: here, rowPlace: "cloud" }, true],
+		["named by its computer in a browser", { namedComputer: "mac" }, true],
+		["the server's row", { rowPlace: "device" }, true],
+		[
+			"moved to the cloud, with an old row",
+			{ held: { ...here, movedToCloud: true }, rowPlace: "device" },
+			false,
+		],
+		["a cloud chat", { rowPlace: "cloud" }, false],
+		["nothing known", {}, false],
+	] as const)("%s", (_, input, expected) => {
+		expect(chatIsOnComputer(input)).toBe(expected);
 	});
 });
