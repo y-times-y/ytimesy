@@ -42,7 +42,9 @@ export type LocalQueueSubmit = (request: {
 	text: string;
 	modelId: string;
 	newChat?: { projectId: string; folder: string };
-}) => Promise<"started" | "queued" | string>;
+	/** A steer: the thread's running turn takes it at its next step. */
+	released?: true;
+}) => Promise<"started" | "steered" | "queued" | string>;
 
 /** What the computer can run now, as the runner knows it (its last report to the server). */
 export type ComputerOffer = () => {
@@ -120,21 +122,31 @@ export function localY2Source(
 				chatId: string | null;
 				text: string;
 				modelId: string;
+				released?: true;
 			}): Promise<LocalYSquaredSent> => {
 				const chatId = request.chatId ?? crypto.randomUUID();
 				const outcome = await submit({
 					chatId,
 					text: request.text,
 					modelId: request.modelId,
+					...(request.released ? { released: request.released } : {}),
 					// A new thread opens in the project's folder, in the project.
 					...(request.chatId
 						? {}
 						: { newChat: { projectId: project.id, folder: project.folder } }),
 				});
-				if (outcome === "started")
-					return { turnStatus: "running", sessionId: chatId };
+				if (outcome === "started" || outcome === "steered")
+					return {
+						turnStatus: "running",
+						sessionId: chatId,
+						delivery: outcome,
+					};
 				if (outcome === "queued")
-					return { turnStatus: "queued", sessionId: chatId };
+					return {
+						turnStatus: "queued",
+						sessionId: chatId,
+						delivery: outcome,
+					};
 				return { turnStatus: "failed", sessionId: null, failed: outcome };
 			}
 		: undefined;

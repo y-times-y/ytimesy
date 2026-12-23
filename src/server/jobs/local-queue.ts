@@ -30,7 +30,8 @@ import {
  * Send now marks a waiting message released: the chat's running turn takes it
  * at its next step (Claude Code reads it from its open input, our own loop from
  * its inbox) and only then does it leave the queue, so a message no turn took
- * still starts by itself when the turn ends.
+ * still starts by itself when the turn ends. A Super agent's steer is stored
+ * released from the start.
  */
 
 /** A released message as a running turn takes it. */
@@ -54,7 +55,12 @@ export type LocalQueueOutcome =
 			readonly started: false;
 			readonly queued: true;
 			readonly position: number;
+			/** Stored released (a steer): the running turn was told and takes it at its next step. */
+			readonly released?: true;
 	  };
+
+/** How a send waits when it has to. Not part of the request: a page's send stays editable. */
+export type LocalSubmitOptions = { readonly released?: boolean };
 
 export type LocalQueueDeps = {
 	readonly store: OutgoingStore;
@@ -150,7 +156,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		};
 	}
 
-	function enqueue(request: LocalSendRequest) {
+	function enqueue(request: LocalSendRequest, options: LocalSubmitOptions) {
 		const attachments = (request.attachments ?? []).map((file) => {
 			const bytes = Buffer.from(file.base64, "base64");
 			return {
@@ -172,13 +178,22 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			...(request.speed ? { speed: request.speed } : {}),
 			...(request.suggest ? { suggest: request.suggest } : {}),
 			...(attachments.length ? { attachments } : {}),
+			...(options.released ? { released: true as const } : {}),
 			queuedAt: now(),
 		});
+		if (options.released) tellTurn(request.chatId);
 		return {
 			started: false as const,
 			queued: true as const,
 			position: store.queueList(request.chatId).length,
+			...(options.released ? { released: true as const } : {}),
 		};
+	}
+
+	/** A message was released: the running turn is told; with none, it starts one. */
+	function tellTurn(chatId: string) {
+		takers.get(chatId)?.();
+		void pump().catch(() => undefined);
 	}
 
 	async function pumpChat(chatId: string) {
@@ -229,7 +244,10 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		 * waiting; kept in order behind a running turn or waiting messages; or
 		 * handed back with the reason it is the server's (`started: false`).
 		 */
-		async submit(request: LocalSendRequest): Promise<LocalQueueOutcome> {
+		async submit(
+			request: LocalSendRequest,
+			options: LocalSubmitOptions = {},
+		): Promise<LocalQueueOutcome> {
 			const waiting = store.queueList(request.chatId).length > 0;
 			if (waiting || busy.has(request.chatId)) {
 				// Behind others: the content rules still apply, the state ones are the queue's.
@@ -237,7 +255,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 					claudeCode: runsAlone(request),
 				});
 				if (reason) return { started: false, reason };
-				return enqueue(request);
+				return enqueue(request, options);
 			}
 			const startsAlone = runsAlone(request);
 			const result = await deps.start(request);
@@ -246,7 +264,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 				if (startsAlone) alone.add(request.chatId);
 				return result;
 			}
-			if (result.reason === "turn-running") return enqueue(request);
+			if (result.reason === "turn-running") return enqueue(request, options);
 			return result;
 		},
 		/**
@@ -278,8 +296,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 				...(text?.trim() ? { text } : {}),
 				released: true,
 			});
-			takers.get(chatId)?.();
-			void pump().catch(() => undefined);
+			tellTurn(chatId);
 			return true;
 		},
 		/** The released messages a running turn may take now, first to send first. */
