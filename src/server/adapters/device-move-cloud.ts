@@ -1,3 +1,5 @@
+import type { PoolClient } from "pg";
+import { MOVED_TO_COMPUTER } from "#/domain/moved-to-computer";
 import { database } from "./database";
 
 /**
@@ -12,9 +14,11 @@ import { database } from "./database";
  *   a move either exists whole in the cloud or not at all;
  * - `abortMove` (or the one-hour sweep inside `stageMoveItems`) removes what a
  *   failed or abandoned move left;
- * - `cloudChatForComputer` and `deleteCloudChatAfterCopy` are Move to computer:
- *   the app reads the cloud chat as its owner, writes its own copy, and only
- *   then asks for the cloud chat to be deleted.
+ * - `cloudChatForComputer` and `keepChatOnComputer` are Move to computer: the
+ *   app reads the cloud chat as its owner, writes its own copy, and only then
+ *   the cloud's row is marked as gone to that computer. Nothing is deleted: the
+ *   row holds what the app does not copy (helpers' chats, restore points,
+ *   turns). `commitMove` takes the same row back when the chat moves up again.
  *
  * Only the signed-in owner's own device reaches these (the edge checks the
  * device identity and the local-only rollout before calling).
@@ -68,10 +72,59 @@ export async function abortMove(userId: string, moveId: string) {
 	return (result.rowCount ?? 0) > 0;
 }
 
+/** SQL over `s`: the chat went back to a computer, which holds it (keepChatOnComputer). */
+const ON_COMPUTER = `(s.execution_place='device' and s.device_folder='${MOVED_TO_COMPUTER}')`;
+
+/** SQL over `s`: something of the chat works or waits, so its history is not settled. */
+const AT_WORK = `(coalesce(s.turn_status,'idle')='running'
+ or exists (select 1 from agent_session h where h.parent_session_id=s.id and h.turn_status='running')
+ or exists (select 1 from api_turn t where t.session_id=s.id and t.state in ('queued','running'))
+ or exists (select 1 from agent_peer_inbox q where q.recipient_id=s.id and not q.accepted))`;
+
+/**
+ * The row of a chat that comes back from its computer is a cloud chat again,
+ * ready for the staged history. Its last turn's saved context ends before what
+ * the computer added: emptied, the next turn reads the transcript instead.
+ */
+async function takeBack(
+	client: Pick<PoolClient, "query">,
+	input: {
+		readonly chatId: string;
+		readonly projectId: string;
+		readonly workspaceId: string;
+		readonly branch: string;
+		readonly title: string;
+	},
+) {
+	await client.query("delete from agent_session_item where session_id=$1", [
+		input.chatId,
+	]);
+	await client.query(
+		`update agent_session set project_id=$2,workspace_id=$3,title=$4,selected_branch=$5,working_branch=$5,
+		  status='ready',turn_status='idle',execution_place='cloud',device_id=null,device_folder=null,
+		  device_adopt_branch=null,archived_at=null,machine_released_at=null,provider_ref=null,
+		  machine_provider='freestyle',items='[]'::jsonb,items_base=0,items_rev=items_rev+1,updated_at=now()
+		 where id=$1`,
+		[
+			input.chatId,
+			input.projectId,
+			input.workspaceId,
+			input.title,
+			input.branch,
+		],
+	);
+	await client.query(
+		`with latest as (select id from api_turn where session_id=$1 order by created_at desc limit 1),
+		 cleared as (delete from api_turn_message where turn_id in (select id from latest))
+		 update api_turn set messages='[]'::jsonb,messages_cut=null where id in (select id from latest)`,
+		[input.chatId],
+	);
+}
+
 /**
  * Makes the cloud chat from the staged pieces. One transaction: the chat row
  * (the computer's chat id, so every link to it keeps working), its items, and
- * the staging cleanup. Refused, with nothing changed, when the staged items
+ * the staging cleanup. A chat that was in the cloud before gets its own row back. Refused, with nothing changed, when the staged items
  * are not exactly `count` in order, or when a chat of that id already holds
  * content (a leftover empty record of this user's own is replaced).
  */
@@ -105,13 +158,24 @@ export async function commitMove(input: {
 			await client.query("rollback");
 			return { ok: false, reason: "incomplete" };
 		}
-		const existing = await client.query<{ user_id: string; item_rows: string }>(
-			`select s.user_id, (select count(*)::text from agent_session_item i where i.session_id=s.id) item_rows
-			 from agent_session s where s.id=$1 for update`,
-			[input.chatId],
+		const existing = await client.query<{
+			user_id: string;
+			item_rows: string;
+			on_computer: boolean;
+			lacking: boolean;
+		}>(
+			`select s.user_id, (select count(*)::text from agent_session_item i where i.session_id=s.id) item_rows,
+			  ${ON_COMPUTER} on_computer,
+			  exists (select 1 from agent_session_item i where i.session_id=s.id and not exists (
+			    select 1 from device_move_staging d where d.move_id=$2 and d.item->>'id'=i.item_id)) lacking
+			 from agent_session s where s.id=$1 for update of s`,
+			[input.chatId, input.moveId],
 		);
 		const row = existing.rows[0];
-		if (row) {
+		// The chat went back to a computer and returns with everything it had.
+		const returns =
+			row?.user_id === input.userId && row.on_computer && !row.lacking;
+		if (row && !returns) {
 			// Only this user's own empty leftover may be replaced.
 			if (row.user_id !== input.userId || Number(row.item_rows) > 0) {
 				await client.query("rollback");
@@ -121,22 +185,25 @@ export async function commitMove(input: {
 				input.chatId,
 			]);
 		}
-		await client.query(
-			`insert into agent_session(id,user_id,project_id,workspace_id,harness,title,status,
+		if (returns) await takeBack(client, input);
+		else
+			await client.query(
+				`insert into agent_session(id,user_id,project_id,workspace_id,harness,title,status,
 			  execution_place,selected_branch,working_branch,machine_provider,items_rev)
 			 values($1,$2,$3,$4,'api',$5,'ready','cloud',$6,$6,'freestyle',1)`,
-			[
-				input.chatId,
-				input.userId,
-				input.projectId,
-				input.workspaceId,
-				input.title,
-				input.branch,
-			],
-		);
+				[
+					input.chatId,
+					input.userId,
+					input.projectId,
+					input.workspaceId,
+					input.title,
+					input.branch,
+				],
+			);
 		await client.query(
 			`insert into agent_session_item(session_id,position,kind,item_id,starts_turn,item,rev)
-			 select $1,s.position,s.item->>'kind',s.item->>'id',agent_session_item_starts_turn(s.item),s.item,1
+			 select $1,s.position,s.item->>'kind',s.item->>'id',agent_session_item_starts_turn(s.item),s.item,
+			  (select c.items_rev from agent_session c where c.id=$1)
 			 from device_move_staging s where s.move_id=$2 and s.user_id=$3 and s.chat_id=$1
 			 order by s.position`,
 			[input.chatId, input.moveId, input.userId],
@@ -266,13 +333,15 @@ export async function cloudChatForComputer(input: {
 		title: string;
 		selected_branch: string | null;
 		working_branch: string | null;
-		turn_status: string | null;
+		at_work: boolean;
+		rev: string;
 		repository: string | null;
 		execution_place: string;
 		unpushed: boolean;
 	}>(
 		// unpushed: the same rule as moveChatToDevice (local-devices.ts).
-		`select s.title,s.selected_branch,s.working_branch,s.turn_status,s.execution_place,
+		`select s.title,s.selected_branch,s.working_branch,s.execution_place,
+		        ${AT_WORK} as at_work,s.items_rev::text as rev,
 		        p.full_name as repository,
 		        exists (select 1 from agent_session_item n
 		          where n.session_id=s.id and n.kind='notice'
@@ -300,7 +369,9 @@ export async function cloudChatForComputer(input: {
 		title: chat.title,
 		branch: chat.working_branch ?? chat.selected_branch,
 		repository: chat.repository,
-		running: chat.turn_status === "running",
+		running: chat.at_work,
+		/** The same on every page, or the history changed between them. */
+		rev: chat.rev,
 		unpushed: chat.unpushed === true,
 		inCloud: chat.execution_place === "cloud",
 		total: Number(total.rows[0]?.n ?? 0),
@@ -336,15 +407,77 @@ export async function cloudChatProject(userId: string, chatId: string) {
 }
 
 /**
- * Deletes the cloud chat once the computer has its own copy. Only a root chat
- * of the user's own with no running turn; its items go with it. True when it
- * was deleted.
+ * The machine of a chat that went back to a computer, still named by its row.
+ * It holds the files as they were then, and a new turn would find it again by
+ * its name, so it goes before the chat returns.
  */
-export async function deleteCloudChatAfterCopy(userId: string, chatId: string) {
-	const result = await database().query(
-		`delete from agent_session where id=$1 and user_id=$2
-		 and parent_session_id is null and coalesce(turn_status,'idle') <> 'running'`,
+export async function machineOfChatOnComputer(userId: string, chatId: string) {
+	const result = await database().query<{ provider_ref: string | null }>(
+		`select s.provider_ref from agent_session s where s.id=$1 and s.user_id=$2 and ${ON_COMPUTER}`,
 		[chatId, userId],
 	);
-	return (result.rowCount ?? 0) > 0;
+	return result.rows[0]?.provider_ref ?? null;
+}
+
+/**
+ * The computer holds its own copy of the chat as it was at `rev`: the cloud's
+ * row leaves every list and stays, with everything in it. Refused, with nothing
+ * changed, when the history moved on since the computer read it, or while
+ * anything of the chat works or waits. Asked again, it answers the same.
+ */
+export async function keepChatOnComputer(input: {
+	readonly userId: string;
+	readonly chatId: string;
+	readonly deviceId: string;
+	readonly rev: string;
+}): Promise<
+	| { ok: true; projectId: string }
+	| { ok: false; reason: "not-found" | "changed" | "running" }
+> {
+	const client = await database().connect();
+	const stop = async (reason: "not-found" | "changed" | "running") => {
+		await client.query("rollback");
+		return { ok: false as const, reason };
+	};
+	try {
+		await client.query("begin");
+		const locked = await client.query(
+			`select 1 from agent_session where id=$1 and user_id=$2
+			 and parent_session_id is null and chat_role is null for update`,
+			[input.chatId, input.userId],
+		);
+		if (!locked.rows.length) return await stop("not-found");
+		// Read under the lock: a send that was first is seen here.
+		const chat = (
+			await client.query<{
+				project_id: string;
+				rev: string;
+				at_work: boolean;
+				on_computer: boolean;
+				in_cloud: boolean;
+			}>(
+				`select s.project_id::text,s.items_rev::text rev,${AT_WORK} at_work,${ON_COMPUTER} on_computer,
+				  s.execution_place='cloud' in_cloud from agent_session s where s.id=$1`,
+				[input.chatId],
+			)
+		).rows[0];
+		if (!chat || !(chat.in_cloud || chat.on_computer))
+			return await stop("not-found");
+		if (chat.rev !== input.rev) return await stop("changed");
+		if (!chat.on_computer) {
+			if (chat.at_work) return await stop("running");
+			await client.query(
+				`update agent_session set execution_place='device',device_id=$2,device_folder=$3,
+				  archived_at=now(),updated_at=now() where id=$1`,
+				[input.chatId, input.deviceId, MOVED_TO_COMPUTER],
+			);
+		}
+		await client.query("commit");
+		return { ok: true, projectId: chat.project_id };
+	} catch (error) {
+		await client.query("rollback").catch(() => undefined);
+		throw error;
+	} finally {
+		client.release();
+	}
 }

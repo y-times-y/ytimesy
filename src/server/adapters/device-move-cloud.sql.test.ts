@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MOVED_TO_COMPUTER } from "#/domain/moved-to-computer";
 
 /**
  * The SQL of moving a local-only chat to the cloud, on a real Postgres engine
@@ -48,7 +49,12 @@ beforeEach(async () => {
 	 harness text,title text not null default 'New session',status text,turn_status text default 'idle',
 	 execution_place text not null default 'cloud',selected_branch text,working_branch text,
 	 machine_provider text,items_rev bigint not null default 0,parent_session_id uuid,
-	 items_len integer default 0,items_base integer,updated_at timestamptz);
+	 items_len integer default 0,items_base integer,updated_at timestamptz,
+	 device_id uuid,device_folder text,device_adopt_branch text,archived_at timestamptz,
+	 machine_released_at timestamptz,provider_ref text,chat_role text,items jsonb default '[]');
+	create table api_turn_message(turn_id uuid);
+	create table api_turn(id uuid primary key,session_id uuid,state text,messages jsonb,messages_cut integer,created_at timestamptz default now());
+	create table agent_peer_inbox(recipient_id uuid,accepted boolean);
 	create table agent_session_item(session_id uuid not null references agent_session(id) on delete cascade,
 	 position integer not null,kind text,item_id text,starts_turn boolean not null,item jsonb not null,
 	 rev bigint not null default 0,primary key(session_id,position));
@@ -496,4 +502,156 @@ it("waits while a cloud turn runs, and changes nothing for anyone else's chat, o
 	await db.query("update agent_session set execution_place='device'");
 	expect(await move.finishMovedTurn(rest)).toEqual(gone);
 	expect(await order()).toEqual(["u1", "a1", "yes"]);
+});
+
+// The way back: the chat goes to the computer and the cloud's row stays, out
+// of every list, with everything in it (helpers' chats, restore points, turns).
+describe("a chat that goes back to its computer", () => {
+	const device = "33333333-3333-4333-8333-333333333333";
+	const row = async () =>
+		(
+			await db.query<{
+				execution_place: string;
+				device_id: string | null;
+				device_folder: string | null;
+				archived_at: Date | null;
+				provider_ref: string | null;
+				working_branch: string;
+			}>("select * from agent_session where id=$1", [chat])
+		).rows[0];
+	const itemIds = async () =>
+		(
+			await db.query<{ item_id: string }>(
+				"select item_id from agent_session_item where session_id=$1 order by position",
+				[chat],
+			)
+		).rows.map((item) => item.item_id);
+	const up = async (id: string, items: { id: string }[]) => {
+		await move.stageMoveItems({
+			userId: "alice",
+			moveId: id,
+			chatId: chat,
+			from: 0,
+			items,
+		});
+		return move.commitMove({ ...base, moveId: id, count: items.length });
+	};
+	const back = (rev: string, userId = "alice") =>
+		move.keepChatOnComputer({ userId, chatId: chat, deviceId: device, rev });
+	const read = () =>
+		move.cloudChatForComputer({
+			userId: "alice",
+			chatId: chat,
+			from: 0,
+			limit: 100,
+		});
+	const history = [user("u1", "hi"), agent("a1", "hello")];
+
+	beforeEach(async () => {
+		await up(moveId, history);
+		await db.query("update agent_session set provider_ref='vm-1' where id=$1", [
+			chat,
+		]);
+	});
+
+	it("is marked, with its history and everything that hangs off it kept, and no folder name", async () => {
+		const helper = randomUUID();
+		await db.query(
+			"insert into agent_session(id,user_id,parent_session_id) values($1,'alice',$2)",
+			[helper, chat],
+		);
+		const rev = (await read())?.rev as string;
+		expect(await back(rev)).toEqual({ ok: true, projectId: project });
+		expect(await row()).toMatchObject({
+			execution_place: "device",
+			device_id: device,
+			device_folder: MOVED_TO_COMPUTER,
+		});
+		expect((await row())?.archived_at).toBeInstanceOf(Date);
+		expect(await itemIds()).toEqual(["u1", "a1"]);
+		expect(await chatsOf()).toHaveLength(2);
+		// The answer was lost and the computer asks again.
+		expect(await back(rev)).toEqual({ ok: true, projectId: project });
+	});
+
+	it("stays in the cloud when the chat changed since the computer read it", async () => {
+		const rev = (await read())?.rev as string;
+		await move.finishMovedTurn({
+			userId: "alice",
+			chatId: chat,
+			after: "a1",
+			items: [agent("a2", "more")],
+		});
+		expect(await back(rev)).toEqual({ ok: false, reason: "changed" });
+		expect(await row()).toMatchObject({
+			execution_place: "cloud",
+			archived_at: null,
+		});
+	});
+
+	it.each([
+		["runs", "update agent_session set turn_status='running'"],
+		[
+			"has a turn waiting to start",
+			`insert into api_turn(id,session_id,state,messages) values(gen_random_uuid(),'${chat}','queued','[]')`,
+		],
+		[
+			"has a message waiting",
+			`insert into agent_peer_inbox(recipient_id,accepted) values('${chat}',false)`,
+		],
+		[
+			"has a helper at work",
+			`insert into agent_session(id,user_id,parent_session_id,turn_status) values(gen_random_uuid(),'alice','${chat}','running')`,
+		],
+	])("stays in the cloud while it %s", async (_, sql) => {
+		const rev = (await read())?.rev as string;
+		await db.exec(sql);
+		expect((await read())?.running).toBe(true);
+		expect(await back(rev)).toEqual({ ok: false, reason: "running" });
+		expect((await row())?.execution_place).toBe("cloud");
+	});
+
+	it("is only its owner's to move", async () => {
+		const rev = (await read())?.rev as string;
+		expect(await back(rev, "bob")).toEqual({ ok: false, reason: "not-found" });
+	});
+
+	it("goes to the cloud again in the same row: the new history, a new machine, and context read from it", async () => {
+		await db.query(
+			'insert into api_turn(id,session_id,state,messages) values(gen_random_uuid(),$1,\'completed\',\'[{"role":"user","content":"old"}]\')',
+			[chat],
+		);
+		const before = (await read())?.rev as string;
+		await back(before);
+		const longer = [...history, user("u2", "on the Mac"), agent("a2", "done")];
+		expect(await up(randomUUID(), longer)).toEqual({ ok: true });
+		expect(await itemIds()).toEqual(["u1", "a1", "u2", "a2"]);
+		expect(await row()).toMatchObject({
+			execution_place: "cloud",
+			device_id: null,
+			device_folder: null,
+			archived_at: null,
+			// The old machine has the files of before the Mac's work.
+			provider_ref: null,
+		});
+		// The last cloud turn's saved context knows nothing of what the Mac added.
+		expect(
+			(await db.query<{ messages: unknown }>("select messages from api_turn"))
+				.rows,
+		).toEqual([{ messages: [] }]);
+		// A page that read the chat before sees that it changed.
+		expect(Number((await read())?.rev)).toBeGreaterThan(Number(before));
+		// A mark that arrives late, for the chat as it was, moves nothing.
+		expect(await back(before)).toEqual({ ok: false, reason: "changed" });
+	});
+
+	it("is not replaced by a history that lacks something the cloud holds", async () => {
+		await back((await read())?.rev as string);
+		expect(await up(randomUUID(), [user("u1", "hi")])).toEqual({
+			ok: false,
+			reason: "chat-exists",
+		});
+		expect(await itemIds()).toEqual(["u1", "a1"]);
+		expect((await row())?.execution_place).toBe("device");
+	});
 });
