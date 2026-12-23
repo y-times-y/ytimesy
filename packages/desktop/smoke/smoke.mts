@@ -335,6 +335,8 @@ const appEnv: Record<string, string> = {
 	// macOS runners have no unlocked login keychain.
 	...(mac ? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" } : {}),
 	YTIMESY_CLAUDE_BIN: path.join(base, "no-claude-here"),
+	// No real update: a packaged app would fetch and stage the published one.
+	YTIMESY_UPDATE_URL: "http://127.0.0.1:9",
 	ELECTRON_ENABLE_LOGGING: "1",
 };
 const sandbox = linux ? ["--no-sandbox"] : [];
@@ -604,6 +606,9 @@ try {
 	check("this computer pairs and keeps a model key", paired.paired && paired.providers.includes("anthropic"), JSON.stringify(paired));
 	check("the keychain kind is reported", typeof paired.keychain === "string" || paired.keychain === undefined, String(paired.keychain));
 
+	// A translated app (Rosetta on a small runner) is too slow for a turn's own
+	// time limits: there it starts, pairs and quits; turns run on a real Intel Mac.
+	if (process.env.SMOKE_ONLY !== "start") {
 	const done = await runTurn(repo);
 	const tree = worktreeOf(repo);
 	check("a scripted-model turn completes in a git folder", done, `${edge.row.state} ${JSON.stringify(edge.row.items).slice(0, 600)}`);
@@ -647,6 +652,7 @@ try {
 		gapCheck("the turn committed in the new repository", committed(plain));
 		const setUp = git(plain, "log", "--format=%s", "main");
 		check("the folder's own history starts with a setup commit", setUp.length > 0, setUp);
+	}
 	}
 
 	// ---- node:sqlite in the app's own Node, across a relaunch

@@ -285,7 +285,8 @@ jobs:
           else
             node --import tsx packages/desktop/smoke/smoke.mts
           fi
-      # The Intel app on the same Mac, translated by Rosetta: one Mac job, both apps started.
+      # The Intel app on the same Mac, translated by Rosetta: one Mac job, both apps
+      # started. Its chats run on a real Intel Mac, in the rehearsal below.
       - name: Smoke test (packaged Intel app, macOS)
         if: runner.os == 'macOS' && needs.where.outputs.native == 'true'
         env:
@@ -293,6 +294,7 @@ jobs:
           SMOKE_APP: ${{ github.workspace }}/packages/desktop/release/mac/ytimesy.app/Contents/MacOS/ytimesy
           # Its first start is translated whole: 43 s for Electron alone on a 12-core Mac.
           SMOKE_START_SECONDS: "300"
+          SMOKE_ONLY: start
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           node --import tsx packages/desktop/smoke/smoke.mts
@@ -493,6 +495,16 @@ jobs:
           REHEARSAL_CURRENT: releases/current
           REHEARSAL_NEXT: releases/next
         run: node --import tsx packages/desktop/smoke/mac-update.mts
+      # The build job only starts the Intel app (Rosetta): here it runs whole chats.
+      - name: Smoke test (Intel app on an Intel Mac)
+        if: "!cancelled() && matrix.os == 'macos-15-intel'"
+        env:
+          SMOKE_APP_LOG: "1"
+        run: |
+          pnpm --dir packages/desktop install --frozen-lockfile
+          mkdir -p "$RUNNER_TEMP/intel"
+          ditto -xk releases/next/*-mac-x64.zip "$RUNNER_TEMP/intel"
+          SMOKE_APP="$RUNNER_TEMP/intel/ytimesy.app/Contents/MacOS/ytimesy" node --import tsx packages/desktop/smoke/smoke.mts
 
   # Points a channel's feed at a published version (or back at an older one).
   promote:
