@@ -137,8 +137,8 @@ test("a new chat the server refuses keeps its box and every letter when another 
 				source: "claude-code",
 			});
 			const first = "Set up the linter";
-			// The call for the id and the send after it, both lost.
-			await loseCalls(app, ["avoidSessionIds", first], 50);
+			// The call for the id and every send after it, lost.
+			await loseCalls(app, ["avoidSessionIds", first, TEXT], 50);
 			await app.startChatInAddedFolder(first, {
 				source: "claude-code",
 				raw: true,
