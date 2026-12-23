@@ -14,8 +14,6 @@ const context = inject("e2e");
 // computer. Choose this computer to chat.", although the toggle said This
 // computer.
 
-const rowOf = (title: string) =>
-	`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find((row) => row.textContent.includes(${JSON.stringify(title)}))?.dataset.chatId ?? null`;
 const REMEMBERED = `localStorage.getItem("ytimesy-composer-choice")`;
 
 type Chats = {
@@ -29,14 +27,8 @@ type Chats = {
 
 /** Two cloud chats and a chat on this computer that has a reply; `body`, then the plan undone. */
 async function withChats(app: Desktop, body: (chats: Chats) => Promise<void>) {
-	await app.openSidebar();
-	const idOf = async (title: string) => {
-		const id = await app.c.eval<string | null>(rowOf(title), false);
-		if (!id) throw new Error(`No "${title}" in the sidebar`);
-		return id;
-	};
-	const plan = await idOf("Thread 1");
-	const key = await idOf("Thread 2");
+	const plan = await app.threadByTitle("Thread 1");
+	const key = await app.threadByTitle("Thread 2");
 	const undoPlan = await onChatGptPlan(context, plan, "gpt-6.1-terra");
 	try {
 		await app.reload();
