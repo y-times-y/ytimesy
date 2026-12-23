@@ -123,6 +123,7 @@ test("a person archives a computer project's own Super agent: its row leaves, no
 			const project = await app.addProjectFromFolder();
 			const first = project.y2ChatId ?? "";
 			await app.openSuperAgent(project.id);
+			expect(await app.path(), "the Super agent's own chat").toContain(first);
 			// It never ran: no model is chosen in it yet.
 			await app.pickModel(0, "anthropic");
 			await app.send("Hello there");
