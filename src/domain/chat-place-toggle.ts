@@ -159,6 +159,7 @@ export function localOnlySendPlace(
 }
 
 const TURN_RUNNING = "A turn is running. Wait for it to finish.";
+const NO_WAY_BACK = "This chat cannot move back to a computer yet.";
 const NO_REPOSITORY = "This project has no GitHub repository.";
 const NO_REPOSITORY_HINT =
 	"No GitHub repository yet. The agent will propose a new private repository (and set up git if needed); nothing is sent until you say yes.";
@@ -178,6 +179,8 @@ export function chatPlaceToggleView(input: {
 	/** The chat's project repository, `owner/name`; null when it has none. */
 	readonly repository: string | null;
 	readonly devices: readonly ListedComputer[];
+	/** The person's chats stay on their computer: the server lists none of its folders, so none can be a target. */
+	readonly localOnly?: boolean | undefined;
 	/** This window's computer; null in a browser. */
 	readonly hereDeviceId: string | null;
 	/** The computer a chat on a computer runs on. */
@@ -236,15 +239,18 @@ export function chatPlaceToggleView(input: {
 					),
 			)
 		: [];
-	const disabled = input.busy
-		? TURN_RUNNING
-		: !repository
-			? NO_REPOSITORY
-			: online.length === 0
-				? "No computer is online."
-				: targets.length === 0
-					? "Add this project's folder on this computer."
-					: undefined;
+	const noWayBack = input.localOnly && targets.length === 0;
+	const disabled = noWayBack
+		? NO_WAY_BACK
+		: input.busy
+			? TURN_RUNNING
+			: !repository
+				? NO_REPOSITORY
+				: online.length === 0
+					? "No computer is online."
+					: targets.length === 0
+						? "Add this project's folder on this computer."
+						: undefined;
 	return {
 		show: true,
 		active: "cloud",

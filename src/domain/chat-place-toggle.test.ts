@@ -113,6 +113,26 @@ describe("chatPlaceToggleView", () => {
 		expect(view.device.targets).toEqual([]);
 	});
 
+	it("does not ask for a folder that is there when chats cannot move back yet", () => {
+		// A person whose chats stay on their computer: the server is told no folder.
+		for (const [online, busy] of [
+			[true, false],
+			[false, false],
+			[true, true],
+		] as const) {
+			const view = chatPlaceToggleView({
+				...base,
+				localOnly: true,
+				busy,
+				devices: [computer("a", { online, folders: [] })],
+			});
+			if (!view.show) throw new Error("expected shown");
+			expect(view.device.disabled).toBe(
+				"This chat cannot move back to a computer yet.",
+			);
+		}
+	});
+
 	it("says no computer is online when every paired one is offline", () => {
 		const view = chatPlaceToggleView({
 			...base,

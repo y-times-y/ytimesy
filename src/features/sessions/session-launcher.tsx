@@ -2846,6 +2846,7 @@ export function SessionLauncher({
 						sessionId={session.agentSessionId}
 						placement={placement.data}
 						serverEnabled={computersQuery.data?.enabled}
+						localOnly={computersQuery.data?.localOnly}
 						devices={
 							computersQuery.data?.enabled
 								? withLiveFolders(computersQuery.data.devices, liveFolders)
