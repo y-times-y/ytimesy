@@ -48,6 +48,7 @@ function localSource() {
 		module.createLocalSessionSource({
 			bridge,
 			server: serverReads() as never,
+			onMoved: markMoved,
 		}),
 	);
 	return source;
@@ -431,7 +432,27 @@ export async function noteComputerChat(chatId: string, deviceId: string) {
 
 /** The chats this page saw move from a computer to the cloud. */
 const movedToCloud = new Set<string>();
+const moveListeners = new Set<() => void>();
 export const chatMovedToCloud = (chatId: string) => movedToCloud.has(chatId);
+/** Calls `listener` whenever the page learns that a chat moved; returns the unsubscribe. */
+export function onChatMoved(listener: () => void) {
+	moveListeners.add(listener);
+	return () => {
+		moveListeners.delete(listener);
+	};
+}
+function markMoved(chatId: string) {
+	if (movedToCloud.has(chatId)) return;
+	movedToCloud.add(chatId);
+	for (const listener of moveListeners) listener();
+}
+/** The person moved the chat back to a computer: neither an earlier move nor a list read before now says where it is. */
+export async function noteChatMovedToComputer(chatId: string) {
+	const local = localSource();
+	if (local) (await local).forgetList();
+	if (!movedToCloud.delete(chatId)) return;
+	for (const listener of moveListeners) listener();
+}
 
 /**
  * A chat of a computer is in the cloud now: the page keeps nothing that says
@@ -441,8 +462,8 @@ export const chatMovedToCloud = (chatId: string) => movedToCloud.has(chatId);
  * once the next read of the chat's place sees the move.
  */
 export async function noteChatMovedToCloud(chatId: string) {
-	movedToCloud.add(chatId);
 	computerOfChat.delete(chatId);
+	markMoved(chatId);
 	if (onComputer.delete(chatId)) {
 		(await liveSource()).forgetComputer(chatId);
 		// Its place was the computer's: it is read again, from the server.

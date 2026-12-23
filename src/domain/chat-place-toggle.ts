@@ -44,7 +44,11 @@ export type ChatPlaceView =
 	  };
 
 export type ChatPlacementRead =
-	| { readonly place: "cloud" }
+	| {
+			readonly place: "cloud";
+			/** It ran on a computer and moved: known from the computer's list or the move itself, never guessed from a missing row. */
+			readonly moved?: true;
+	  }
 	| {
 			readonly place: "device";
 			readonly deviceId: string | null;
@@ -149,8 +153,11 @@ export function chatRunsHere(
 		const keptFromHere =
 			placement.localOnly === true ||
 			(hereDeviceId !== null && placement.deviceId === hereDeviceId);
-		return entry?.movedToCloud && keptFromHere ? { place: "cloud" } : placement;
+		return entry?.movedToCloud && keptFromHere
+			? { place: "cloud", moved: true }
+			: placement;
 	}
+	if (entry?.movedToCloud) return { place: "cloud", moved: true };
 	if (!heldRunsHere(entry)) return placement;
 	return {
 		place: "device",

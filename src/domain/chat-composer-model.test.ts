@@ -258,3 +258,55 @@ describe("draftBecomesChat: a new chat's draft takes its real id", () => {
 		expect(draftBecomesChat({ ...base, hasDraftChoice: false })).toBe(false);
 	});
 });
+
+describe("a chat that moved to the cloud", () => {
+	const CLOUD = [
+		{ id: "claude-code/claude-opus-5-6" },
+		{ id: "claude-code/claude-sonnet-5-6" },
+	];
+	const rule = {
+		current: OPUS,
+		choice: "",
+		chatModelId: "",
+		catalog: CLOUD,
+		catalogSettled: true,
+	};
+	it("never stays on a computer's model, whether chosen, its own or held", () => {
+		for (const held of [
+			{ choice: OPUS },
+			{ chatModelId: OPUS },
+			{ current: OPUS },
+			{ choice: OPUS, chatModelId: OPUS },
+		])
+			expect(
+				CLOUD.map((model) => model.id),
+				JSON.stringify(held),
+			).toContain(
+				composerModelForChat({ ...rule, ...held, movedToCloud: true }),
+			);
+	});
+	it("keeps a cloud model picked for it", () => {
+		expect(
+			composerModelForChat({
+				...rule,
+				choice: "claude-code/claude-sonnet-5-6",
+				movedToCloud: true,
+			}),
+		).toBe("claude-code/claude-sonnet-5-6");
+	});
+	it("names no model while the cloud's are not read, or there are none", () => {
+		for (const catalogSettled of [true, false])
+			expect(
+				composerModelForChat({
+					...rule,
+					choice: OPUS,
+					catalog: [],
+					catalogSettled,
+					movedToCloud: true,
+				}),
+			).toBe("");
+	});
+	it("a chat that did not move keeps its computer's model, never swapped for a cloud one", () => {
+		expect(composerModelForChat({ ...rule, choice: OPUS })).toBe(OPUS);
+	});
+});

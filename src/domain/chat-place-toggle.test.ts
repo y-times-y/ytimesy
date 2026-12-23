@@ -249,8 +249,12 @@ describe("chatPlaceToggleView", () => {
 		};
 		expect(chatRunsHere({ ...kept, localOnly: true }, moved, "dev-a")).toEqual({
 			place: "cloud",
+			moved: true,
 		});
-		expect(chatRunsHere(kept, moved, "dev-a")).toEqual({ place: "cloud" });
+		expect(chatRunsHere(kept, moved, "dev-a")).toEqual({
+			place: "cloud",
+			moved: true,
+		});
 		// Moved on to another computer since: the server's answer stands.
 		expect(chatRunsHere(placed, moved, "dev-a")).toBe(placed);
 		// A chat the server also lists under a project is not local-only.
@@ -305,14 +309,14 @@ describe("chatPlaceToggleView", () => {
 				{ folder: "/p", localOnly: true, movedToCloud: true },
 				"dev-a",
 			),
-		).toEqual({ place: "cloud" });
+		).toEqual({ place: "cloud", moved: true });
 		expect(
 			chatRunsHere(
 				{ place: "cloud" },
 				{ folder: "/p", movedToCloud: true },
 				"dev-a",
 			),
-		).toEqual({ place: "cloud" });
+		).toEqual({ place: "cloud", moved: true });
 	});
 
 	it("a browser has no git to push with", () => {
