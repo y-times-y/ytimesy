@@ -3,11 +3,17 @@ import { useServerFn } from "@tanstack/react-start";
 import { Folder, MessageSquare } from "lucide-react";
 import { useState } from "react";
 import { type ArchivedItem, archiveDaysLeft } from "#/domain/archive";
+import { type SuperAgent, superAgentLabel } from "#/domain/super-agents";
+import {
+	LOCAL_PROJECTS_KEY,
+	useLocalProjects,
+} from "../local-devices/use-local-projects";
 import {
 	deleteArchivedFn,
 	listArchivedFn,
 	restoreArchivedFn,
 } from "../projects/project.fn";
+import { applySuperAgentChange } from "../super-agents/super-agent-editor";
 
 const ARCHIVED_KEY = ["archived"] as const;
 
@@ -15,6 +21,13 @@ const ARCHIVED_KEY = ["archived"] as const;
 export function ArchivedSettings() {
 	const list = useServerFn(listArchivedFn);
 	const archived = useQuery({ queryKey: ARCHIVED_KEY, queryFn: () => list() });
+	// This computer's own: the server has no record of them, so they stay until restored.
+	const onComputer = useLocalProjects().flatMap((project) =>
+		(project.archivedSuperAgents ?? []).map((agent) => ({
+			agent,
+			projectName: project.name,
+		})),
+	);
 	return (
 		<section className="settings-section">
 			<header className="settings-section-head">
@@ -25,12 +38,25 @@ export function ArchivedSettings() {
 					</p>
 				</div>
 			</header>
+			{onComputer.length ? (
+				<ul className="settings-group">
+					{onComputer.map(({ agent, projectName }) => (
+						<ArchivedSuperAgentRow
+							key={agent.id}
+							agent={agent}
+							projectName={projectName}
+						/>
+					))}
+				</ul>
+			) : null}
 			{archived.isPending ? (
 				<p className="settings-copy">Loading…</p>
 			) : archived.error ? (
 				<p role="alert">{archived.error.message}</p>
 			) : archived.data.length === 0 ? (
-				<p className="settings-copy">Nothing archived.</p>
+				onComputer.length ? null : (
+					<p className="settings-copy">Nothing archived.</p>
+				)
 			) : (
 				<ul className="settings-group">
 					{archived.data.map((item) => (
@@ -39,6 +65,62 @@ export function ArchivedSettings() {
 				</ul>
 			)}
 		</section>
+	);
+}
+
+/** A Super agent of a project on this computer: kept there, with no deadline. */
+function ArchivedSuperAgentRow({
+	agent,
+	projectName,
+}: {
+	agent: SuperAgent;
+	projectName: string;
+}) {
+	const queryClient = useQueryClient();
+	const restoring = useMutation({
+		mutationFn: async () => {
+			const answer = await applySuperAgentChange(agent.projectId, {
+				action: "restore",
+				id: agent.id,
+			});
+			if (!answer.ok) throw new Error(answer.message);
+		},
+		onSuccess: () =>
+			Promise.all(
+				[LOCAL_PROJECTS_KEY, ["projects"], ["agent-sessions"]].map((queryKey) =>
+					queryClient.invalidateQueries({ queryKey }),
+				),
+			),
+	});
+	return (
+		<li className="settings-row">
+			<div className="settings-row-main">
+				<span className="settings-row-icon">
+					<MessageSquare size={16} />
+				</span>
+				<div className="settings-row-text">
+					<span className="settings-row-title">
+						{superAgentLabel(agent, projectName)}
+					</span>
+					<span className="settings-row-meta">Super agent · This computer</span>
+				</div>
+			</div>
+			<div className="settings-row-actions">
+				<button
+					type="button"
+					className="settings-secondary"
+					disabled={restoring.isPending}
+					onClick={() => restoring.mutate()}
+				>
+					{restoring.isPending ? "Restoring…" : "Restore"}
+				</button>
+			</div>
+			{restoring.error ? (
+				<p role="alert" className="settings-row-meta">
+					{restoring.error.message}
+				</p>
+			) : null}
+		</li>
 	);
 }
 

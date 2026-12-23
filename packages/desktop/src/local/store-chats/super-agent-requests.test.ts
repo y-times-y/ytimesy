@@ -84,7 +84,7 @@ it("says why when it cannot add (the primary cannot be removed either)", () => {
 	expect(answer.message).toBeTruthy();
 });
 
-it("the page archives an added Super agent and restores it; each answer is the project's list", () => {
+it("the page archives a Super agent, the first one too, and restores it; each answer is the project's list", () => {
 	const project = store.addLocalProject("/code/shop-app");
 	const added = ask({
 		op: "super-agent",
@@ -103,9 +103,16 @@ it("the page archives an added Super agent and restores it; each answer is the p
 		change: { action: "restore", id },
 	}) as { ok: true; superAgents: { id: string }[] };
 	expect(restored.superAgents.map((agent) => agent.id)).toContain(id);
-	const refused = ask({
+	// The project's first one too; the list then names it as archived.
+	const first = ask({
 		op: "super-agent",
 		change: { action: "archive", id: project.y2ChatId },
-	}) as { ok: false; message: string };
-	expect(refused.ok).toBe(false);
+	}) as { ok: true; superAgents: { id: string }[] };
+	expect(first.superAgents.map((agent) => agent.id)).toEqual([id]);
+	const { projects } = ask({ op: "projects" }) as {
+		projects: { archivedSuperAgents: { id: string }[] }[];
+	};
+	expect(projects[0]?.archivedSuperAgents.map((agent) => agent.id)).toEqual([
+		project.y2ChatId,
+	]);
 });

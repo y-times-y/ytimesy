@@ -113,6 +113,18 @@ describe("a computer's projects in the web sidebar", () => {
 		expect(projects).toEqual([desktop]);
 	});
 
+	it("whose first Super agent is archived there wait for no row", () => {
+		const { projects } = computerProjects(computer, {
+			...withProjects,
+			projects: (withProjects.projects ?? []).map((project) => ({
+				...project,
+				y2Archived: true as const,
+			})),
+		});
+		expect(projects[0]).toMatchObject({ ySquaredArchived: true });
+		expect(projects[0]?.archivesFirstSuperAgent).toBeUndefined();
+	});
+
 	it("list each chat under its project as the desktop's list does, naming the computer", () => {
 		const { chats } = computerProjects(computer, withProjects);
 		const desktop = withLocalChats<SidebarChat>(

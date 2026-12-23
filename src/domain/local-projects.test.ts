@@ -41,6 +41,37 @@ describe("a project of this computer, as the page lists projects", () => {
 		expect(JSON.stringify(project)).not.toContain("/work/shop-app");
 	});
 
+	it("whose first Super agent is archived waits for none, and an older app offers no archive for it", () => {
+		const first = {
+			id: shop.y2ChatId,
+			projectId: shop.id,
+			name: null,
+			role: null,
+			rank: 0,
+			askFirst: false,
+		};
+		const live = localProjectToProject({
+			...shop,
+			superAgents: [first],
+			archivedSuperAgents: [],
+		});
+		expect(live.archivesFirstSuperAgent).toBe(true);
+		expect(live.ySquaredArchived).toBeUndefined();
+		const archived = localProjectToProject({
+			...shop,
+			superAgents: [],
+			archivedSuperAgents: [first],
+		});
+		expect(archived).toMatchObject({
+			yEnabled: true,
+			ySquaredArchived: true,
+			ySquaredIds: [],
+			superAgents: [],
+		});
+		const older = localProjectToProject({ ...shop, superAgents: [first] });
+		expect(older.archivesFirstSuperAgent).toBeUndefined();
+	});
+
 	it("has the computer's Y2 when the project has one, and never a cloud Y2", () => {
 		const on = localProjectToProject({ ...shop, y2: true });
 		expect(on.yEnabled).toBe(true);

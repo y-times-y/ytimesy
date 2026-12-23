@@ -961,9 +961,10 @@ export function ProjectSidebar({
 						/>
 					) : null}
 					{onArchiveSuperAgent &&
-					// The computer's first Super agent stays (no archive state for it there).
+					// An older app keeps its first Super agent, and a browser archives none there.
 					!(
 						isLocalProjectId(project.id) &&
+						!project.archivesFirstSuperAgent &&
 						(!agent || isPrimarySuperAgent(agent))
 					) ? (
 						<button

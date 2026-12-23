@@ -115,7 +115,7 @@ export function applySuperAgentChange(
 				if (!store.archiveLocalSuperAgent(change.id))
 					return {
 						ok: false,
-						message: "The computer's first Super agent stays.",
+						message: "That Super agent is gone.",
 					};
 				return { ok: true, superAgents: listOf(project?.id) };
 			}

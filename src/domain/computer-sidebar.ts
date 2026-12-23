@@ -37,6 +37,8 @@ export type ComputerListAnswer = {
 		readonly name: string;
 		readonly y2: boolean;
 		readonly y2ChatId: string;
+		/** The person archived the project's first Super agent on that computer. */
+		readonly y2Archived?: true;
 		readonly folderId?: string;
 	}[];
 	readonly next?: string;
@@ -138,9 +140,11 @@ export function computerProjects(
 			});
 	}
 	return {
-		projects: listed.map((project) =>
-			localProjectToProject({ ...project, folder: project.name }),
-		),
+		projects: listed.map(({ y2Archived, ...project }) => ({
+			...localProjectToProject({ ...project, folder: project.name }),
+			// No row waits for an archived one; the rows the computer lists still show.
+			...(y2Archived ? { ySquaredArchived: true, ySquaredIds: null } : {}),
+		})),
 		chats,
 		places,
 	};

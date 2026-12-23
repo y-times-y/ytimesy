@@ -26,6 +26,49 @@ afterEach(() => {
 	fs.rmSync(dir, { recursive: true, force: true });
 });
 
+it("an archived Super agent is not woken, not even by a wake already on its way: the project's next one is, or nobody", async () => {
+	vi.useFakeTimers();
+	const project = store.addLocalProject("/code/shop");
+	const chatId = crypto.randomUUID();
+	store.receiveTurn({
+		chatId,
+		turnId: "t1",
+		epoch: "e",
+		fromId: "u1",
+		items: [{ kind: "userMessage", id: "u1", text: "Notes" }] as never,
+		messages: [{ role: "user", content: "Notes" }],
+		messagesFrom: 0,
+	});
+	store.setChatMeta(chatId, {
+		folder: "/code/shop",
+		localOnly: true,
+		projectId: project.id,
+		route: { modelId: "claude-x", revision: localRevision("anthropic") },
+	});
+	const sent: string[] = [];
+	const wakes = storeY2Wakes({
+		store,
+		submit: async (request) => {
+			sent.push(request.chatId);
+			return { started: true };
+		},
+	});
+	wakes.started({ chatId, turnId: "t1" });
+	store.archiveLocalSuperAgent(project.y2ChatId);
+	await vi.advanceTimersByTimeAsync(5_000);
+	wakes.settled({ chatId, turnId: "t2", settled: "completed" });
+	await vi.advanceTimersByTimeAsync(5_000);
+	expect(sent).toEqual([]);
+	const scout = store.addLocalSuperAgent(project.id, { name: "Scout" });
+	wakes.settled({ chatId, turnId: "t3", settled: "completed" });
+	await vi.advanceTimersByTimeAsync(5_000);
+	expect(sent).toEqual([scout.id]);
+	store.restoreLocalSuperAgent(project.y2ChatId);
+	wakes.settled({ chatId, turnId: "t4", settled: "completed" });
+	await vi.advanceTimersByTimeAsync(5_000);
+	expect(sent).toEqual([scout.id, project.y2ChatId]);
+});
+
 it("a thread the person starts in a project here wakes its Super agent with the thread's title and request", async () => {
 	vi.useFakeTimers();
 	const project = store.addLocalProject("/code/shop");

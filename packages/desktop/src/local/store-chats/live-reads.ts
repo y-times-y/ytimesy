@@ -18,6 +18,7 @@ import {
 import { listedOnComputer } from "../../../../../src/domain/local-thread-list.ts";
 import { pageItem } from "../../../../../src/domain/page-item-diet.ts";
 import type { SessionItem } from "../../../../../src/domain/session-item.ts";
+import { isPrimarySuperAgent } from "../../../../../src/domain/super-agents.ts";
 import {
 	OPEN_PAGE_FALLBACK_TURNS,
 	OPEN_PAGE_MIN_ITEMS,
@@ -368,6 +369,9 @@ export function storeLiveReadHandler(
 					name: project.name,
 					y2: project.y2,
 					y2ChatId: project.y2ChatId,
+					...(project.archivedSuperAgents.some(isPrimarySuperAgent)
+						? { y2Archived: true as const }
+						: {}),
 					folderId: store.folderId(project.folder),
 				})),
 				// The folders a new chat may start in: an opaque id each, which `place` takes back.
