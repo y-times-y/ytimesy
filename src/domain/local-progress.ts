@@ -107,23 +107,31 @@ export function mergeLocalTurnItems(
 	const at = current.findIndex((item) => item.id === first.id);
 	if (at < 0) return null;
 	const ownIds = new Set(turnItems.map((item) => item.id));
+	const isWaiting = (item: SessionItem) =>
+		item.kind === "userMessage" && item.queued === true;
+	// A turn started after this one (the person's next message, a wake) is not
+	// this turn's: its last copy is applied again when the view changes, and
+	// must not take a message just sent off the screen.
+	const newer = current.findIndex(
+		(item, index) =>
+			index > at &&
+			startsTurn(item) &&
+			!isWaiting(item) &&
+			!ownIds.has(item.id),
+	);
+	const end = newer < 0 ? current.length : newer;
+	const later = current.slice(end).filter((item) => !ownIds.has(item.id));
+	const shown = current.slice(at, end);
 	// A message sent mid-turn waits in the view's tail (the runner's copy never
 	// holds it until it starts): it stays shown, after the turn's items.
-	const waiting = current
-		.slice(at)
-		.filter(
-			(item) =>
-				item.kind === "userMessage" &&
-				item.queued === true &&
-				!ownIds.has(item.id),
-		);
+	const waiting = shown.filter(
+		(item) => isWaiting(item) && !ownIds.has(item.id),
+	);
 	// The waiting copies are not the turn's own: they do not count toward its size.
-	const tail = current
-		.slice(at)
-		.filter((item) => !(item.kind === "userMessage" && item.queued === true));
+	const tail = shown.filter((item) => !isWaiting(item));
 	if (JSON.stringify(turnItems).length <= JSON.stringify(tail).length)
 		return null;
-	return [...current.slice(0, at), ...turnItems, ...waiting];
+	return [...current.slice(0, at), ...turnItems, ...waiting, ...later];
 }
 
 /**

@@ -102,7 +102,7 @@ export const TOAST_RECORDER = `(() => {
 export const SEND_TIMER = (text: string) => `(() => {
 	window.__e2eSendTimer?.stop();
 	const text = ${JSON.stringify(text)};
-	const t = { enterAt: 0, inPageAt: 0, bubbleAt: 0, workingAt: 0, bubbles: 0, maxBubbles: 0, idleLateMs: 0 };
+	const t = { enterAt: 0, inPageAt: 0, bubbleAt: 0, workingAt: 0, bubbles: 0, maxBubbles: 0, idleLateMs: 0, inPage: [] };
 	// How busy the machine is, read before Enter while nothing of the app runs:
 	// the most a 10 ms timer came late. A slow shared runner shows here; the
 	// app's own work after Enter does not.
@@ -131,6 +131,8 @@ export const SEND_TIMER = (text: string) => `(() => {
 		t.maxBubbles = Math.max(t.maxBubbles, bubbles);
 		if (!t.enterAt) return;
 		if (copies.length && !t.inPageAt) t.inPageAt = now;
+		const on = copies.length > 0;
+		if (on !== (t.inPage.at(-1)?.on ?? false)) t.inPage.push({ on, ms: Math.round(now - t.enterAt) });
 		if (bubbles && !t.bubbleAt) t.bubbleAt = now;
 		if (!t.workingAt && [...document.querySelectorAll('.session-working')].some(seen)) t.workingAt = now;
 	};
@@ -184,6 +186,8 @@ export type SendTiming = {
 	readonly unseenMs: number | null;
 	readonly bubbles: number;
 	readonly maxBubbles: number;
+	/** Each time the message came into the transcript or left it, in ms after Enter. Read as the page changes, not frame by frame: a Linux runner's window draws about one frame a second. */
+	readonly inPage: readonly { readonly on: boolean; readonly ms: number }[];
 	/** The most a 10 ms timer came late before Enter: how busy the machine was. */
 	readonly idleLateMs: number;
 	/** The most a worker's 5 ms timer came late between Enter and the message seen: the machine not running us, not the page's work. */
@@ -199,6 +203,7 @@ export const READ_SEND_TIMER = `(() => {
 		unseenMs: t.inPageAt && t.bubbleAt ? Math.round(t.bubbleAt - t.inPageAt) : null,
 		bubbles: t.bubbles,
 		maxBubbles: t.maxBubbles,
+		inPage: t.inPage,
 		idleLateMs: Math.round(t.idleLateMs),
 		stallMs: Math.round(t.stallMs()),
 	};

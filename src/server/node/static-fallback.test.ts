@@ -28,14 +28,24 @@ function release(files: Record<string, string>) {
 	return root;
 }
 
-async function start(publicDir: string, publicFallbackDirs: string[]) {
+async function start(
+	publicDir: string,
+	publicFallbackDirs: string[],
+	releasedAsset?: (name: string) => Promise<Uint8Array | null>,
+) {
 	const http = createOriginHttpServer({
 		app: {
-			fetch: async () => new Response("app", { status: 404 }),
+			// The app's own 404 page: HTML, with no cache header.
+			fetch: async () =>
+				new Response("app", {
+					status: 404,
+					headers: { "content-type": "text/html" },
+				}),
 			upgrade: async () => ({ kind: "none" }) as never,
 		},
 		publicDir,
 		publicFallbackDirs,
+		...(releasedAsset ? { releasedAsset } : {}),
 	});
 	const address = await http.listen(0, "127.0.0.1");
 	servers.push(http);
@@ -73,5 +83,47 @@ describe("static files across releases", () => {
 		expect((await fetch(`${base}/assets/..%2f..%2fetc%2fpasswd`)).status).toBe(
 			404,
 		);
+	});
+
+	it("a missing file under /assets/ is never kept by a browser or a cache, and never the app's page", async () => {
+		const base = await start(release({ "assets/a.js": "a" }), []);
+		const missing = await fetch(`${base}/assets/styles-NOPE1234.css`);
+		expect(missing.status).toBe(404);
+		expect(missing.headers.get("cache-control")).toBe("no-store");
+		expect(missing.headers.get("content-type")).not.toContain("text/html");
+		// Any other missing path is still the app's to answer.
+		expect(await (await fetch(`${base}/nowhere`)).text()).toBe("app");
+	});
+
+	it("a server still on the old release serves the next release's files, which it does not have on disk (2026-12-22: a page from the new server lost its styles)", async () => {
+		const asked: string[] = [];
+		const base = await start(
+			release({ "assets/styles-OLD11111.css": "old" }),
+			[],
+			async (name) => {
+				asked.push(name);
+				return name === "styles-NEW22222.css" ? Buffer.from("new") : null;
+			},
+		);
+		const next = await fetch(`${base}/assets/styles-NEW22222.css`);
+		expect(next.status).toBe(200);
+		expect(await next.text()).toBe("new");
+		expect(next.headers.get("content-type")).toBe("text/css; charset=utf-8");
+		expect(next.headers.get("cache-control")).toContain("immutable");
+		// A file on disk never asks; one nobody has is the uncached 404.
+		await (await fetch(`${base}/assets/styles-OLD11111.css`)).text();
+		const none = await fetch(`${base}/assets/styles-NOPE1234.css`);
+		expect(none.status).toBe(404);
+		expect(none.headers.get("cache-control")).toBe("no-store");
+		expect(asked).toEqual(["styles-NEW22222.css", "styles-NOPE1234.css"]);
+	});
+
+	it("a failed lookup of a released file is the same uncached 404", async () => {
+		const base = await start(release({}), [], async () => {
+			throw new Error("storage is down");
+		});
+		const response = await fetch(`${base}/assets/styles-NEW22222.css`);
+		expect(response.status).toBe(404);
+		expect(response.headers.get("cache-control")).toBe("no-store");
 	});
 });

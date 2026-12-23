@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { acceptedBy, swapSteps } from "../scripts/origin-rollout";
 
@@ -39,5 +40,27 @@ describe("which servers reported the release healthy or failed", () => {
 
 	it("ignores a line that names no instance (a server on the old script)", () => {
 		expect(acceptedBy([lines[4] as string], RELEASE).healthy.size).toBe(0);
+	});
+});
+
+describe("every way to release switches one server at a time, with its files in place first", () => {
+	it("the full production deploy rolls too (2026-12-22: it moved both servers at once, each on its own minute timer)", () => {
+		const script = readFileSync("scripts/deploy-production.ts", "utf8");
+		const onOrigin = script.slice(
+			script.indexOf("const originProblems"),
+			script.indexOf("const smokeProblems"),
+		);
+		expect(onOrigin).toContain('publishOrigin(["--rolling"])');
+	});
+
+	it("uploads the release's client files before any server is told about the release", () => {
+		const script = readFileSync("scripts/publish-origin.ts", "utf8");
+		const upload = script.indexOf("uploadClientFiles(release.");
+		expect(upload).toBeGreaterThan(-1);
+		expect(upload).toBeLessThan(
+			script.indexOf(
+				"putParameter(folder, ORIGIN_PARAMETERS.release, release.key",
+			),
+		);
 	});
 });
