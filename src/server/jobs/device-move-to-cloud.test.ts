@@ -692,3 +692,26 @@ it("carries a canvas the chat showed, whole and with its revision, in the histor
 	]);
 	expect(canvases.every((entry) => entry.html === page)).toBe(true);
 });
+
+it("a push that gets stuck is stopped, says so in one line, and leaves the chat on this computer", async () => {
+	const { folder, bare, env } = await computer();
+	const { session, calls } = fakeSession({ folder, serverIds: [] });
+	fs.writeFileSync(
+		path.join(folder, ".git/hooks/pre-push"),
+		"#!/bin/sh\nexec sleep 60\n",
+		{ mode: 0o755 },
+	);
+	const stuck = { ...env, YTIMESY_PUSH_QUIET_MS: "1000" };
+	const plan = await turn(session, "u1", stuck).plan("turn-1");
+	const started = Date.now();
+	const failure = await turn(session, "u2", stuck)
+		.move({ planId: plan.planId, turnId: "turn-2" })
+		.catch((error) => error);
+	expect(Date.now() - started).toBeLessThan(15_000);
+	expect(failure.message).toBe(
+		"The push was stopped: no progress for 1 minute, git may be waiting for a sign-in. The chat stays on this computer.",
+	);
+	expect(calls.map((call) => call.op)).not.toContain("deviceMoveHistory");
+	expect(marked).not.toHaveBeenCalled();
+	expect(branches(bare, env)).not.toContain(BRANCH);
+});
