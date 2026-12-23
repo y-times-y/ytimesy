@@ -111,3 +111,8 @@ very long chat the oldest would not.
   rises more than 12 points or its five-hour window passes 80%. More pairs are the owner's
   decision. Also recorded per session: time spent compacting or resetting, time spent
   searching the saved session, and whether the final turn looked at all.
+- 2026-12-23, after pair 1 of all seven scenarios (14 sessions, all valid). Two errors in the
+  summary table corrected, no session rerun: compaction input was counted as not cached
+  although almost all of it was, and "early fact kept" counted the scenario without a fact.
+  Weakness found: failed-approach can be solved from the project's own files, so it cannot
+  tell the arms apart. It stays in the results and is left out of any smaller follow-up.

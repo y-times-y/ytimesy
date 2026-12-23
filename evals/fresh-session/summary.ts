@@ -50,9 +50,11 @@ export function summarize(results: readonly SessionResult[]) {
 		).length;
 		const number = (pick: (r: SessionResult) => number) =>
 			`${Math.round(median(a.map(pick)))} / ${Math.round(median(b.map(pick)))}`;
-		const facts = group[0]?.current.grade?.fact !== null;
+		const early = (rows: SessionResult[]) =>
+			rows.filter((r) => r.grade?.fact !== null);
+		const kept = (r: SessionResult) => r.grade?.fact === true;
 		lines.push(
-			`| ${name} | ${group.length} | ${share(a, passed)} / ${share(b, passed)} | ${onlyA} : ${onlyB} (p=${signTest(onlyA, onlyB).toFixed(3)}) | ${facts ? `${share(a, (r) => r.grade?.fact === true)} / ${share(b, (r) => r.grade?.fact === true)}` : "-"} | ${number((r) => r.wallMs / 1000)} | ${number((r) => r.calls)} | ${number((r) => (r.tokens.input + r.tokens.compactionInput) / 1000)} | ${number((r) => (r.tokens.input - r.tokens.cached + r.tokens.compactionInput) / 1000)} | ${number((r) => (r.tokens.output + r.tokens.compactionOutput) / 1000)} | ${number((r) => (100 * r.fillers.reduce((sum, value) => sum + value, 0)) / (r.fillers.length || 1))} | ${share(a, (r) => r.searches.length > 0)} / ${share(b, (r) => r.searches.length > 0)} | ${share(a, (r) => r.searches.some((s) => s.found))} / ${share(b, (r) => r.searches.some((s) => s.found))} |`,
+			`| ${name} | ${group.length} | ${share(a, passed)} / ${share(b, passed)} | ${onlyA} : ${onlyB} (p=${signTest(onlyA, onlyB).toFixed(3)}) | ${early(a).length ? `${share(early(a), kept)} / ${share(early(b), kept)}` : "-"} | ${number((r) => r.wallMs / 1000)} | ${number((r) => r.calls)} | ${number((r) => (r.tokens.input + r.tokens.compactionInput) / 1000)} | ${number((r) => (r.tokens.input - r.tokens.cached + r.tokens.compactionInput - r.tokens.compactionCached) / 1000)} | ${number((r) => (r.tokens.output + r.tokens.compactionOutput) / 1000)} | ${number((r) => (100 * r.fillers.reduce((sum, value) => sum + value, 0)) / (r.fillers.length || 1))} | ${share(a, (r) => r.searches.length > 0)} / ${share(b, (r) => r.searches.length > 0)} | ${share(a, (r) => r.searches.some((s) => s.found))} / ${share(b, (r) => r.searches.some((s) => s.found))} |`,
 		);
 	};
 	lines.push(

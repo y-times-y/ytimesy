@@ -125,6 +125,7 @@ it("judges only complete valid pairs, by the pairs that differ", () => {
 				cached: 0,
 				output: 0,
 				compactionInput: 0,
+				compactionCached: 0,
 				compactionOutput: 0,
 			},
 		}) as unknown as SessionResult;

@@ -84,6 +84,7 @@ export type SessionResult = {
 		cached: number;
 		output: number;
 		compactionInput: number;
+		compactionCached: number;
 		compactionOutput: number;
 	};
 };
@@ -151,6 +152,7 @@ export async function runSession(input: {
 		cached: 0,
 		output: 0,
 		compactionInput: 0,
+		compactionCached: 0,
 		compactionOutput: 0,
 	};
 	let calls = 0;
@@ -172,6 +174,8 @@ export async function runSession(input: {
 						if (!result) throw new Error("No native compaction.");
 						native = true;
 						tokens.compactionInput += result.usage.inputTokens ?? 0;
+						tokens.compactionCached +=
+							result.usage.inputTokenDetails?.cacheReadTokens ?? 0;
 						tokens.compactionOutput += result.usage.outputTokens ?? 0;
 						return result;
 					},
