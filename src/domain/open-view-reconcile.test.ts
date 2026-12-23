@@ -178,6 +178,40 @@ for (const turnStatus of ["idle", "completed", "failed"] as const) {
 	});
 }
 
+// Mac run, 2026-12-23: a running chat showed done for 50 ms just after it was
+// opened. The page had seen its message in this computer's store; then one read
+// was answered by the server, whose record of the chat is empty and idle. The
+// message was put back into that view, which then passed as holding it.
+for (const turnStatus of ["idle", "completed", "failed"] as const)
+	for (const [what, held] of [
+		["an empty view", []],
+		["the turn before", before],
+	] as const)
+		it(`a view that lacks a message already seen in one does not end its turn (${turnStatus}, ${what})`, () => {
+			const current: View = {
+				...waiting,
+				items: [...before, user("first"), reply("so far")],
+			};
+			// In the page's order: the store's view confirms the send, then the server's lands.
+			const sends = sendsAfterView([send("first")], current.items, now);
+			expect(sends[0]?.confirmedAt).toBe(now);
+			for (const later of [now + 60, now + 20_000, now + 60_000]) {
+				const shown =
+					reconcileOpenView({
+						current,
+						received: { agentSessionId: "chat", items: held, turnStatus },
+						progressFresh: false,
+						stopRequested: false,
+						sends,
+						now: later,
+					}) ?? current;
+				expect(shown.turnStatus, `${later - now} ms later`).toBe("running");
+				expect(shown.items.map((item) => item.id)).toEqual(
+					current.items.map((item) => item.id),
+				);
+			}
+		});
+
 it("a pressed Stop still ends a turn whose message the view lacks", () => {
 	const stopped = reconcileOpenView({
 		current: waiting,
