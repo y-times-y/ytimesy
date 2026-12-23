@@ -1666,8 +1666,9 @@ export function WorkspaceHome({
 				if (
 					chatId &&
 					chatId === current.agentSessionId &&
-					localEntriesRef.current?.find((entry) => entry.id === chatId)
-						?.movedToCloud &&
+					(chatMovedToCloud(chatId) ||
+						localEntriesRef.current?.find((entry) => entry.id === chatId)
+							?.movedToCloud) &&
 					!sentAfterMove.current.has(chatId) &&
 					cloudCopyEndsEarlier(
 						current.items.map((item) => item.id),

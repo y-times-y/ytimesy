@@ -2361,6 +2361,8 @@ export class Desktop {
 		this.step = "a reload of the app's page";
 		await this.c.send("Page.reload");
 		await delay(1500);
+		// The new page has no recorder of its own (the script of the first one went with it).
+		await this.c.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
 		this.loaded();
 		this.step = "the journey's own steps, after a reload";

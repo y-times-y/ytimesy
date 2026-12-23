@@ -138,7 +138,14 @@ export const PLAN_SHOWN = "PLAN-SHOWN";
 export const MOVED = "MOVE-DONE";
 
 /** The scripted model asks for the plan when asked to move, and moves on the person's yes. */
-export function movingModel(request: ModelRequest) {
+export const movingModel = (request: ModelRequest) => moveScript(request, []);
+
+/** The same, with these secrets of the folder's .env going along. */
+export const movingModelWith =
+	(secrets: readonly string[]) => (request: ModelRequest) =>
+		moveScript(request, secrets);
+
+function moveScript(request: ModelRequest, secrets: readonly string[]) {
 	const name =
 		request.tools.find((tool) => tool.endsWith("move_to_cloud")) ??
 		"move_to_cloud";
@@ -155,7 +162,12 @@ export function movingModel(request: ModelRequest) {
 			return {
 				tool: {
 					name,
-					input: { action: "move", planId, includeFiles: [], secrets: [] },
+					input: {
+						action: "move",
+						planId,
+						includeFiles: [],
+						secrets: [...secrets],
+					},
 				},
 			};
 		return { text: `${MOVED}: ${request.lastToolResult.slice(0, 160)}` };
