@@ -248,3 +248,78 @@ test("a new chat picked for this computer stays there when its record moves to t
 		},
 		{ repos: ["osprey-app"], claudeCode: true, codexCli: true },
 	));
+
+/** The page's own switch of the open chat's harness, as any late answer about the account makes it. */
+const PAGE_GOES_TO_THE_PLAN = `(() => {
+	const box = document.querySelector('textarea');
+	let at = box[Object.keys(box).find((key) => key.startsWith('__reactFiber'))];
+	while (at && !(at.memoizedProps?.session && at.memoizedProps?.onHarnessIdChange)) at = at.return;
+	at.memoizedProps.onHarnessIdChange('codex');
+	return at.memoizedProps.harnessId;
+})()`;
+
+test("a new chat picked for this computer stays there whatever moves the page to the ChatGPT plan, and is not sent once this computer lost its model", () =>
+	journey(
+		context,
+		"new-chat-place-stop",
+		async (app) => {
+			const server = await serverOf(context);
+			let undo: (() => Promise<void>) | undefined;
+			try {
+				const cloud = await cloudChatsOn(
+					server,
+					RECORDS["a ChatGPT plan"],
+					context,
+				);
+				undo = cloud.undo;
+				await readyToMove(app, server, "osprey-app");
+				await app.reload();
+				await app.openThread(cloud.cloudChat);
+				const text = "Remember OSPREY with the page on the plan";
+				let picked: unknown;
+				await app.startChatInAddedFolder(text, {
+					source: "claude-code",
+					noWait: true,
+					picked: async () => {
+						await delay(3000);
+						picked = await shown(app);
+						await app.c.eval(PAGE_GOES_TO_THE_PLAN, false);
+						await delay(2000);
+						expect(await shown(app), "the place and the model").toEqual(picked);
+					},
+				});
+				await expect
+					.poll(() => app.model.requestsFor(text).length, { timeout: 30_000 })
+					.toBe(1);
+				expect(await onTheServer(server, text)).toBe(0);
+
+				// The model's key leaves this computer after the pick: nothing is sent.
+				const stopped = "This one must not leave";
+				await app.startChatInAddedFolder(stopped, {
+					source: "anthropic",
+					raw: true,
+					picked: async () => {
+						await delay(2000);
+						await app.c.eval(
+							`window.ytimesyDesktop.local.setModelKey('anthropic', null)`,
+						);
+						await delay(3000);
+						console.log(`[e2e] key gone: ${JSON.stringify(await shown(app))}`);
+						await app.c.eval(PAGE_GOES_TO_THE_PLAN, false);
+						await delay(1000);
+					},
+				});
+				await delay(4000);
+				console.log(
+					`[e2e] stopped: ${JSON.stringify({ ...(await shown(app)), box: await app.composerText() })}`,
+				);
+				expect(await app.composerText(), "the text stays").toBe(stopped);
+				expect(app.model.requestsFor(stopped)).toEqual([]);
+				expect(await onTheServer(server, stopped)).toBe(0);
+			} finally {
+				await undo?.();
+				await server.close();
+			}
+		},
+		{ repos: ["osprey-app"], claudeCode: true, codexCli: true },
+	));
