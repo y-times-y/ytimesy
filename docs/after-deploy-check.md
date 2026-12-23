@@ -94,7 +94,7 @@ In the `production` environment (names only):
 
 | Secret | Status | Without it |
 | --- | --- | --- |
-| `YTIMESY_TEST_SESSION_TOKEN` | **to add** (the account secret of that name: `printenv YTIMESY_TEST_SESSION_TOKEN \| gh secret set YTIMESY_TEST_SESSION_TOKEN --env production`) | the check is skipped with a warning; the deploy is not failed |
+| `PRODUCTION_ENV_FILE` | exists; the test account's token is worked out from it in a step of its own (`scripts/test-session-token-from-secret.ts`) | the check is skipped with a warning; the deploy is not failed |
 | `CLOUDFLARE_DEPLOY_TOKEN` | exists | the Workers are not in the rollback point; they cannot be rolled back |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | exist | the origin cannot be rolled back |
 
