@@ -413,12 +413,19 @@ async function launch(debugPort: number): Promise<App> {
 	console.log(`started in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
 	const find = () =>
 		browser?.contexts().flatMap((context) => context.pages()).find((p) => p.url().startsWith(appUrl));
+	// A translated start is still translating when its port opens: the page counts
+	// in the same allowance. A native one gets 20 s.
+	const pageBy = process.env.SMOKE_START_SECONDS
+		? startedAt + startSeconds * 1000
+		: Date.now() + 20_000;
 	let found = find();
-	for (let attempt = 0; attempt < 80 && !found; attempt++) {
+	while (!found && !gone && Date.now() < pageBy) {
 		await sleep(250);
 		found = find();
 	}
-	if (!found) throw new Error("The packaged app opened no page.");
+	if (!found)
+		throw new Error(`The packaged app opened no page${gone ? `: ${gone}` : ""}.`);
+	console.log(`page open in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
 	return {
 		page: found,
 		main: () => Promise.reject(new Error("the main process is not reachable in a packaged app")),
