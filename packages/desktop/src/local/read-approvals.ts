@@ -221,7 +221,33 @@ export function cleanViewerLabel(label: string) {
 		.slice(0, 64);
 }
 
-/** The first-read question as a native message box: "Deny" is the default and the escape. */
+/** The device in viewerLabel's words (src/domain/viewer-label.ts), as the question says it. */
+const DEVICE_PHRASES: Record<string, string> = {
+	Mac: "a Mac",
+	iPhone: "an iPhone",
+	iPad: "an iPad",
+	Android: "an Android device",
+	Windows: "a Windows computer",
+	Linux: "a Linux computer",
+};
+
+/** "Chrome on Mac" as the browser ("Chrome") and where it is ("Chrome on a Mac"). */
+function viewerWords(label: string) {
+	const clean = cleanViewerLabel(label);
+	const [, name = "", device = ""] = /^(.*) on (\w+)$/.exec(clean) ?? [];
+	const phrase = Object.hasOwn(DEVICE_PHRASES, device)
+		? DEVICE_PHRASES[device]
+		: undefined;
+	const named = phrase ? name : clean;
+	const browser = named && named !== "A browser" ? named : "your browser";
+	return { browser, where: phrase ? `${browser} on ${phrase}` : browser };
+}
+
+/**
+ * The first-read question as a native message box: "Don't allow" is the
+ * default and the escape. It names the kind of device, never "this Mac": the
+ * browser may be on another one.
+ */
 export function readQuestion(
 	show: (options: {
 		type: "question";
@@ -235,12 +261,14 @@ export function readQuestion(
 	}) => Promise<{ response: number }>,
 ) {
 	return async (viewer: ReadViewer) => {
+		const { browser, where } = viewerWords(viewer.label);
+		const question = `Show your chats in ${browser}?`;
 		const { response } = await show({
 			type: "question",
-			title: "Read your chats?",
-			message: `${cleanViewerLabel(viewer.label) || "A browser"} wants to read your chats on this computer.`,
-			detail: `If you allow it, this signed-in browser can read your chats here while this computer is on, for ${APPROVAL_DAYS} days. If you did not just open ytimesy there, choose Deny.`,
-			buttons: ["Deny", `Allow for ${APPROVAL_DAYS} days`],
+			title: question,
+			message: question,
+			detail: `You're signed in to ytimesy.com in ${where}. Allow it to show the chats saved on this computer. If that wasn't you, choose Don't allow.`,
+			buttons: ["Don't allow", `Allow for ${APPROVAL_DAYS} days`],
 			defaultId: 0,
 			cancelId: 0,
 			noLink: true,
