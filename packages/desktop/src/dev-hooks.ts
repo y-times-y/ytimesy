@@ -409,6 +409,8 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 	};
 	const availableFile =
 		input.env.YTIMESY_DEV_UPDATE_AVAILABLE_FILE || undefined;
+	/** The native updater (macOS) has the update once this file exists. */
+	const stagedFile = input.env.YTIMESY_DEV_UPDATE_STAGED_FILE || undefined;
 	const wakeFile = input.env.YTIMESY_DEV_UPDATE_WAKE_FILE || undefined;
 	let failChecks = Number(input.env.YTIMESY_DEV_UPDATE_FAIL_CHECKS) || 0;
 	const ms = (name: string) => {
@@ -444,6 +446,18 @@ export function devFakeUpdate(input: { packaged: boolean; env: Env }) {
 	});
 	return {
 		updater,
+		...(stagedFile
+			? {
+					onStaged: (staged: () => void) => {
+						const timer = setInterval(() => {
+							if (!fs.existsSync(stagedFile)) return;
+							clearInterval(timer);
+							staged();
+						}, 100);
+						timer.unref();
+					},
+				}
+			: {}),
 		version,
 		installable,
 		currentVersion: input.env.YTIMESY_DEV_UPDATE_CURRENT_VERSION || undefined,

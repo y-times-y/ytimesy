@@ -4,6 +4,7 @@ import { build } from "esbuild";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type InspectReport, inspectText } from "../../domain/mods-self-check";
+import { GROUP_BY_PROJECT_CSS } from "../../domain/ui-regions";
 
 /**
  * The inspect tool in a real browser, on a small page shaped like the app:
@@ -29,7 +30,7 @@ body { margin: 0; display: flex; height: 100vh; font: 14px sans-serif; color: #e
 .workspace-main { flex: 1; background: transparent; }
 </style></head><body>
 <div class="mod-background" aria-hidden="true"></div>
-<aside data-slot="sidebar"><nav class="sidebar-nav"><a class="sidebar-nav-item" aria-current="page">Chats</a></nav></aside>
+<aside data-slot="sidebar"><nav class="sidebar-nav"><a class="sidebar-nav-item" aria-current="page">Chats</a></nav><div data-slot="sidebar-lists"><section><h3>Super agent</h3><ul><li data-slot="super-agent-row" style="--project-order:1">Shop agent</li><li data-slot="super-agent-row" style="--project-order:2">App agent</li></ul></section><section data-slot="thread-list"><h3>Threads</h3><div><h4>Finished</h4><ul><li data-slot="thread-row" style="--project-order:2">App one</li><li data-slot="thread-row" style="--project-order:1">Shop one</li><li data-slot="thread-row" style="--project-order:2">App two</li></ul></div><div><button data-control="settled-toggle">Settled</button></div></section></div></aside>
 <main class="workspace-main"><div data-slot="messages">hello</div></main>
 </body></html>`;
 
@@ -93,9 +94,44 @@ describe.skipIf(!CHROME)("the inspect tool", () => {
 	}, 60_000);
 	afterAll(() => browser?.close());
 
+	it("tells how the sidebar's rows say their project, and the style it gives groups them", async () => {
+		const page = await open();
+		const rows = inspectText(
+			await inspect(page, { selector: '[data-slot="thread-row"]' }),
+		);
+		const nav = inspectText(
+			await inspect(page, { selector: ".sidebar-nav-item" }),
+		);
+		expect(rows).toContain(GROUP_BY_PROJECT_CSS);
+		expect(nav).not.toContain("--project-order");
+		await page.addStyleTag({ content: GROUP_BY_PROJECT_CSS });
+		const seen = await page.evaluate(() =>
+			[
+				...document.querySelectorAll(
+					'[data-slot="sidebar-lists"] :is(h3, h4, li, button)',
+				),
+			]
+				.map((e) => ({ y: e.getBoundingClientRect(), text: e.textContent }))
+				.filter((e) => e.y.height > 0)
+				.sort((a, b) => a.y.top - b.y.top)
+				.map((e) => e.text),
+		);
+		await page.close();
+		expect(seen).toEqual([
+			"Super agent",
+			"Threads",
+			"Shop agent",
+			"Shop one",
+			"App agent",
+			"App one",
+			"App two",
+			"Settled",
+		]);
+	});
+
 	it("lists the element stack at a point, top to bottom, with the opaque sidebar layer and its token", async () => {
 		const page = await open();
-		const report = await inspect(page, { point: { x: 150, y: 300 } });
+		const report = await inspect(page, { point: { x: 150, y: 470 } });
 		await page.close();
 		expect(report.kind).toBe("point");
 		expect(report.scene).toBe(true);

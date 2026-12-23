@@ -25,6 +25,7 @@ import { chatCheckouts } from "./chat-checkouts";
 import { timed } from "./step-timing";
 import {
 	ChatPublicationSkipped,
+	PartlyPublished,
 	publishCompletedSessionTurn,
 	type TurnGitRuntime,
 	type TurnPublication,
@@ -157,6 +158,11 @@ async function commitChatTurn(
 	if ("refused" in followed) return { notice: followed.refused };
 	const current = followed;
 	const humanCredit = await humanCoAuthor;
+	// Each repository is its own branch and pull request: one that cannot be
+	// committed (a merge left open) keeps its work here and does not hold the
+	// others back.
+	const committed: typeof repositories = [];
+	const refused: string[] = [];
 	for (const { repo, directory } of repositories) {
 		signal?.throwIfAborted();
 		const result = await timed("commit:exec", () =>
@@ -178,16 +184,19 @@ async function commitChatTurn(
 				60_000,
 			),
 		);
-		if (result.exitCode !== 0)
-			return {
-				notice: `Changes stay in this chat but were not committed in ${repo.fullName}: ${(result.stderr || result.stdout).trim().slice(0, 300) || "check Git status in Terminal."}`,
-			};
+		if (result.exitCode === 0) committed.push({ repo, directory });
+		else
+			refused.push(
+				`Changes stay in this chat but were not committed in ${repo.fullName}: ${(result.stderr || result.stdout).trim().slice(0, 300) || "check Git status in Terminal."}`,
+			);
 	}
+	const notice = refused.length ? { notice: refused.join(" ") } : {};
+	if (!committed.length) return notice;
 	const pending = await timed("commit:pending", () =>
 		unpublishedTurnRepositories(
 			host,
 			session.providerRef,
-			repositories.map(({ repo, directory }) => ({
+			committed.map(({ repo, directory }) => ({
 				fullName: repo.fullName,
 				directory,
 			})),
@@ -201,11 +210,14 @@ async function commitChatTurn(
 	const openMissing = !pending.size;
 	if (
 		openMissing &&
-		(!current.workingBranch || items.some(hasOpenedPullRequest))
+		(!current.workingBranch ||
+			items.some(hasOpenedPullRequest) ||
+			!committed.some(({ repo }) => repo.fullName === project.fullName))
 	)
-		return {};
+		return notice;
 	const facts = handoffFactsFromItems(items);
 	return {
+		...notice,
 		publish: async (onPullRequest) => {
 			try {
 				const publication = await timed("publish:handoff", () =>
@@ -222,7 +234,20 @@ async function commitChatTurn(
 				return publication ? { publication } : {};
 			} catch (error) {
 				signal?.throwIfAborted();
-				return { failure: await chatPublicationNotice(error) };
+				if (!(error instanceof PartlyPublished))
+					return { failure: await chatPublicationNotice(error) };
+				const failures = await Promise.all(
+					error.failures.map(async ({ fullName, cause }) =>
+						(await chatPublicationNotice(cause)).replace(
+							/^Changes are committed/,
+							`Changes in ${fullName} are committed`,
+						),
+					),
+				);
+				return {
+					...(error.publication ? { publication: error.publication } : {}),
+					failure: failures.join(" "),
+				};
 			}
 		},
 	};

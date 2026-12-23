@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { type DesktopAbout, desktopBridge } from "#/domain/desktop-bridge";
 import { type AppUpdateView, updateStatusLine } from "#/domain/desktop-update";
+import { startDesktopUpdate } from "#/features/workspace/desktop-updating";
 
 /** `0.2.0-beta.1 (beta, a1b2c3d)`: the version, channel and build, as copied. */
 export function aboutLine(about: DesktopAbout): string {
@@ -48,7 +49,10 @@ export default function AppUpdatesSection() {
 	// Where the app does not update itself the version still shows.
 	if (!live && !about) return null;
 	const line = about ? aboutLine(about) : bridge.appVersion;
-	const busy = live?.kind === "checking" || live?.kind === "downloading";
+	const busy =
+		live?.kind === "checking" ||
+		live?.kind === "downloading" ||
+		live?.kind === "installing";
 	const status = live ? updateStatusLine(live) : null;
 	return (
 		<section className="settings-section" data-kind="app-updates">
@@ -99,15 +103,17 @@ export default function AppUpdatesSection() {
 								onClick={() =>
 									live.chatRunning
 										? updates.installWhenIdle?.()
-										: updates.install()
+										: startDesktopUpdate(updates)
 								}
 								title={
 									live.chatRunning
-										? "A chat is still running here, so it installs when the chat finishes."
+										? "A chat is still running here, so it updates when the chat finishes."
 										: undefined
 								}
 							>
-								{live.chatRunning ? "Install when it finishes" : "Install now"}
+								{live.chatRunning
+									? "Update when it finishes"
+									: "Restart to update"}
 							</button>
 						) : live.kind === "manual" ? (
 							<button

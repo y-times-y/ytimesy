@@ -9,7 +9,12 @@ import {
 import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
 import { SHADER_HELP } from "./mod-shader-help";
 import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
-import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
+import {
+	GROUP_BY_PROJECT_CSS,
+	UI_CONTROLS,
+	UI_REGIONS,
+	UI_TOKENS,
+} from "./ui-regions";
 
 /**
  * The guide the Customize chat's agent reads: `AGENTS.md` at the top of the
@@ -64,6 +69,13 @@ Moving controls: where controls share a row, CSS \`order\` moves them.
 - In an open chat the composer is a grid with areas \`attach input harness fast send\` on \`[data-control="composer-box"]\`; reorder with \`grid-template-areas\` there (keep every area name).
 - A thread row's title, meta and actions sit in \`[data-slot="thread-row"]\`; hide a badge with \`[data-control="thread-badge"][data-meta="model"] { display: none; }\`.
 - Right-panel tabs carry \`data-tab\` (\`files\`, \`diff\`, \`terminal\`, ...), so one tab can be styled or hidden.
+- Every Super agent row and thread row carries \`data-project-id\` and \`--project-order\` (1, 2, 3, ...: one number for each project), so a style can sort, colour or group rows by project, for any number of projects. The sidebar grouped by project, each Super agent on top of its threads:
+
+\`\`\`css
+${GROUP_BY_PROJECT_CSS}
+\`\`\`
+
+The check window \`look\` and \`inspect\` use may list fewer projects than the person has (not those on this computer). A style like this one still covers them all.
 
 ### Tokens
 

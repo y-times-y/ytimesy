@@ -8,7 +8,7 @@ and promotion is a person's action.
 
 | System | Installer | Updates itself |
 |---|---|---|
-| macOS 12+ (Apple silicon and Intel) | `ytimesy-<v>-mac-universal.dmg` (`.zip` is the update) | Only when signed and notarized |
+| macOS 12+ | `ytimesy-<v>-mac-arm64.dmg` (Apple silicon), `ytimesy-<v>-mac-x64.dmg` (Intel); the `.zip` beside each is its update. Up to 0.2.0-beta.10: one `-mac-universal` pair | Only when signed and notarized |
 | Windows 10/11 (x64, arm64) | `ytimesy-<v>-windows-setup-<arch>.exe` (per-user, no admin prompt) | Yes (unsigned shows SmartScreen) |
 | Linux (x64; AppImage also arm64) | `ytimesy-<v>-linux-x86_64.AppImage`, `ytimesy-<v>-linux-amd64.deb` | AppImage yes; `.deb` through its package |
 
@@ -50,6 +50,11 @@ What it does:
    (`latest*.yml`, their URLs pointing at that release). Nothing is public.
 2. **Check the draft**: install it on a Mac and a Windows PC with the checklist
    below, then publish the draft (GitHub › Releases).
+   **Do not publish before `rehearse` is green for the tag's own run**, on the
+   Apple silicon and the Intel runner:
+   `gh workflow run desktop.yml --ref main -f action=rehearse -f run_id=<the tag's run> -f commit=<its commit>`.
+   The build job starts, pairs and quits the Intel app under Rosetta and nothing
+   more; only the rehearsal runs chats on a real Intel Mac.
 3. **Promote** (Actions › Desktop › Run workflow › `promote`, version, channel):
    copies that version's update files to the channel's feed release,
    `desktop-stable` or `desktop-beta`. A pre-release version (one with a
@@ -60,6 +65,16 @@ What it does:
    quit.
 
 Run with `build` to get the installers as workflow artifacts without a release.
+Run with `rehearse` to time real updates to a run's signed build on throwaway Macs
+([desktop-update-rehearsal.md](desktop-update-rehearsal.md)).
+
+**One feed, two Macs.** Both macOS builds come from one job and share one
+`latest-mac.yml`. Every app since the first picks its zip by name: Apple silicon
+(Rosetta included) takes the `arm64` one, Intel the other, and a feed with only a
+universal zip serves both, so rolling back past the split works. A feed without
+the `arm64` zip would move Apple silicon to the Intel app, so the build, draft and
+promote steps refuse a feed that lacks a build or names a file the release does
+not have (`scripts/desktop-update-info.mjs --check`).
 
 ## The first release, step by step (macOS)
 
@@ -86,8 +101,8 @@ owner has; nothing else here needs a secret.
    `[0.2.0-beta.1] - <date>`, add a fresh `Unreleased` above it, merge to `main`.
 4. **Owner: the tag** from that `main` commit:
    `git tag desktop-v0.2.0-beta.1 && git push origin desktop-v0.2.0-beta.1`.
-   The workflow tests, typechecks, builds the universal macOS installers
-   (`.dmg` for people, `.zip` for updates), signs and notarizes them and makes a
+   The workflow tests, typechecks, builds the macOS installers for
+   Apple silicon and Intel (`.dmg` for people, `.zip` for updates), signs and notarizes them and makes a
    **draft** prerelease with the changelog section as its notes. Nothing is
    public.
 5. **Check the draft** on a real Mac (the ten-minute check below), and:
@@ -97,7 +112,7 @@ owner has; nothing else here needs a secret.
 6. **Owner: publish the draft** (GitHub > Releases).
 7. **Owner: promote to Beta**: Actions > Desktop > Run workflow > `promote`,
    version `0.2.0-beta.1`, channel `beta`. Installed apps on Beta see it within
-   about four hours (or at their next start). Share the `.dmg` with new users.
+   about four hours (or at their next start). Share `https://ytimesy.com/download` with new users.
 8. **Later, the same code as Stable**: tag `desktop-v0.2.0`, repeat 4 to 6, then
    promote `0.2.0` to `stable`. Start the next work as `0.3.0-beta.1`.
 9. **Rolling back** is promoting the previous good version to the channel
@@ -121,6 +136,9 @@ new version from the website").
   not restart it, "Check for Updates…" does). Nothing checks while a version is
   downloading, ready or waiting for a manual download. There is no badge or
   marker: the prompt is the page's own.
+- On a Mac the restart is offered only when the system's own updater has fetched
+  and checked the update, a few seconds after the download; one that fails or
+  does not answer in five minutes counts as a failed download.
 - Downloads happen in the background; **installation happens only when the
   app quits** (or from "Restart to Update"). Every quit, including that one,
   asks first while a local chat is running on the computer, so an update never
@@ -250,8 +268,9 @@ TMPDIR=/private/tmp/c HARNESS_APP=<…/ytimesy.app/Contents/MacOS/ytimesy> node 
 ## The download link needs no bump
 
 The site's Download button and the README link `https://ytimesy.com/download/mac`.
-That address redirects to the DMG of the version the `desktop-stable` feed names
-(`src/domain/desktop-latest.ts`, read at most every five minutes), so promoting
+That address (Apple silicon) and `/download/mac-intel` redirect to the DMGs the
+`desktop-stable` feed names (`src/domain/desktop-latest.ts`, read at most every
+five minutes; a release with one universal DMG gives it to both), so promoting
 a release is what moves the link. `DESKTOP_VERSION` in
 `src/features/landing/desktop-download.ts` is only the fallback while the feed
 cannot be read; it must be a version that was released and may lag.

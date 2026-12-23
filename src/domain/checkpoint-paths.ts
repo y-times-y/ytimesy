@@ -5,10 +5,15 @@ import {
 } from "./project-checkout";
 import { projectFolderName } from "./projects";
 
-/** The home of an EC2 workspace's user (infra/workspace-host/Dockerfile: "agent"). */
-export const EC2_WORKSPACE_HOME = "/home/agent";
-/** A Freestyle machine's home, where each repository is cloned. */
-const FREESTYLE_HOME = "/home/ubuntu";
+/**
+ * The home folder of each provider's machines, where a turn clones a project's
+ * repositories: a Freestyle machine's user, and the "agent" user of a workspace
+ * host's image (infra/workspace-host/Dockerfile). For work with no machine to
+ * ask; two-repositories.container.test.ts checks it against the image.
+ */
+export function providerHome(provider: MachineProviderKind) {
+	return provider === "ec2" ? "/home/agent" : "/home/ubuntu";
+}
 
 /**
  * Where each of the project's repositories lives on a machine of this
@@ -24,15 +29,10 @@ export function checkpointRepositoryPaths(
 	provider: MachineProviderKind,
 ): string[] {
 	return repositories.map((repository) => {
-		if (provider !== "ec2")
-			return projectCheckoutPath(
-				FREESTYLE_HOME,
-				projectFolderName(repository.fullName),
-			);
-		return repository.fullName === primaryFullName
+		return provider === "ec2" && repository.fullName === primaryFullName
 			? HOST_CLONED_CHECKOUT_PATH
 			: projectCheckoutPath(
-					EC2_WORKSPACE_HOME,
+					providerHome(provider),
 					projectFolderName(repository.fullName),
 				);
 	});

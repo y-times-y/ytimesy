@@ -3,6 +3,7 @@ import type {
 	InspectInput,
 	InspectReport,
 } from "#/domain/mods-self-check";
+import { GROUP_BY_PROJECT_CSS } from "#/domain/ui-regions";
 import { colorReader } from "./self-check";
 
 /**
@@ -67,6 +68,11 @@ const MAP: readonly {
 			"--list-selected-bg",
 			"--list-icon-color",
 		],
+	},
+	{
+		name: "Super agent rows",
+		selector: '[data-slot="super-agent-row"]',
+		tokens: ["--project-order", "--list-text-strong"],
 	},
 	{
 		name: "thread rows",
@@ -167,6 +173,13 @@ export function inspectOne(win: Window, element: Element): InspectedElement {
 	};
 }
 
+/**
+ * Said with any answer about the sidebar's rows. It ships with the page, so
+ * an installed app whose guide is older hears it too.
+ */
+const ROWS_NOTE = `Every Super agent row and thread row carries data-project-id and --project-order (1, 2, 3, ...: one number for each project), so one style in styles/ can group the app's own rows by project, for any number of projects. This check window may list fewer projects than the person has (not those on this computer); the style covers them all:\n${GROUP_BY_PROJECT_CSS}`;
+const ROWS = '[data-slot="super-agent-row"], [data-slot="thread-row"]';
+
 export function inspectPage(win: Window, input: InspectInput): InspectReport {
 	const doc = win.document;
 	const scene = Boolean(doc.documentElement.dataset.modBackground);
@@ -199,6 +212,14 @@ export function inspectPage(win: Window, input: InspectInput): InspectReport {
 			notes.push(
 				'The sidebar is closed now, so this is not on screen; screen: "sidebar" opens it.',
 			);
+		if (
+			found.some(
+				(element) =>
+					element.closest('[data-slot="sidebar"]') &&
+					(element.closest(ROWS) || element.querySelector(ROWS)),
+			)
+		)
+			notes.push(ROWS_NOTE);
 		return {
 			kind: "selector",
 			query: input.selector,
@@ -224,6 +245,6 @@ export function inspectPage(win: Window, input: InspectInput): InspectReport {
 					: null,
 			};
 		}),
-		note: `Page attributes: data-customization=${dataset.customization ?? "off"}, data-app-scheme=${dataset.appScheme ?? "dark"}, data-agent-turn=${dataset.agentTurn ?? "idle"}. Row text colours (--list-text-secondary and the other --list-* tokens) derive from --app-ink and --app-canvas; set them on [data-slot="sidebar"] to change the sidebar only.`,
+		note: `Page attributes: data-customization=${dataset.customization ?? "off"}, data-app-scheme=${dataset.appScheme ?? "dark"}, data-agent-turn=${dataset.agentTurn ?? "idle"}. Row text colours (--list-text-secondary and the other --list-* tokens) derive from --app-ink and --app-canvas; set them on [data-slot="sidebar"] to change the sidebar only. ${ROWS_NOTE}`,
 	};
 }

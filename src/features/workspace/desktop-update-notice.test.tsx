@@ -1,8 +1,14 @@
 import fs from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { updatePrompt } from "#/domain/desktop-update";
-import { UpdatePromptNote } from "./desktop-update-notice";
+import { UpdatePromptNote, UpdatingScreen } from "./desktop-update-notice";
+import {
+	desktopUpdating,
+	noteDesktopUpdate,
+	startDesktopUpdate,
+	UPDATING_GIVE_UP_MS,
+} from "./desktop-updating";
 
 const ready = {
 	kind: "ready" as const,
@@ -20,13 +26,13 @@ it("shows the title and the two buttons, detail only in a tooltip", () => {
 		<UpdatePromptNote prompt={prompt} version="0.2.0" onAction={vi.fn()} />,
 	);
 	expect(html).toContain("Update ready: ytimesy 0.2.0");
-	expect(html).toContain("Install now");
+	expect(html).toContain("Restart to update");
 	expect(html).toContain("Remind me later");
 	expect(html).toContain('title="');
 	expect(html).not.toMatch(/out of date|check for updates|reload/i);
 });
 
-it("the minimum-version prompt has Install now only, with the reason in a tooltip", () => {
+it("the minimum-version prompt has Restart to update only, with the reason in a tooltip", () => {
 	const prompt = updatePrompt({
 		update: { ...ready, forced: true },
 		asking: false,
@@ -35,7 +41,7 @@ it("the minimum-version prompt has Install now only, with the reason in a toolti
 	const html = renderToStaticMarkup(
 		<UpdatePromptNote prompt={prompt} version="0.2.0" onAction={vi.fn()} />,
 	);
-	expect(html).toContain("Install now");
+	expect(html).toContain("Restart to update");
 	expect(html).not.toContain("Remind me later");
 	expect(html).toMatch(/title="[^"]*security/i);
 });
@@ -105,4 +111,38 @@ it("the top-right note never shows a Reload: the bottom-right card is the web's 
 	);
 	expect(source).toMatch(/notice\.kind === "update"\) return desktopNote/);
 	expect(source).not.toMatch(/window\.location\.reload/);
+});
+
+it("the Updating screen covers the page with one word and one short line", () => {
+	const html = renderToStaticMarkup(<UpdatingScreen />);
+	expect(html).toContain('data-desktop-update="updating"');
+	expect(html).toContain("fixed inset-0");
+	expect(html).toContain("Updating…");
+	expect(html).toContain("ytimesy reopens by itself.");
+});
+
+beforeEach(() => {
+	vi.useFakeTimers();
+	noteDesktopUpdate(null);
+});
+afterEach(() => vi.useRealTimers());
+
+it("a click shows Updating first and only then asks the app to restart", () => {
+	const install = vi.fn();
+	startDesktopUpdate({ install });
+	expect(desktopUpdating()).toEqual({ confirmed: false });
+	expect(install).not.toHaveBeenCalled();
+	// A second click while it waits asks once.
+	startDesktopUpdate({ install });
+	vi.advanceTimersByTime(200);
+	expect(install).toHaveBeenCalledTimes(1);
+});
+
+it("an app that never quits gives the page back", () => {
+	startDesktopUpdate({ install: vi.fn() });
+	noteDesktopUpdate(ready);
+	vi.advanceTimersByTime(UPDATING_GIVE_UP_MS - 1);
+	expect(desktopUpdating()).not.toBeNull();
+	vi.advanceTimersByTime(1);
+	expect(desktopUpdating()).toBeNull();
 });

@@ -18,7 +18,12 @@ import {
 	modsGuideFiles,
 	PLUGIN_API_SECTIONS,
 } from "./mods-guide";
-import { UI_CONTROLS, UI_REGIONS, UI_TOKENS } from "./ui-regions";
+import {
+	GROUP_BY_PROJECT_CSS,
+	UI_CONTROLS,
+	UI_REGIONS,
+	UI_TOKENS,
+} from "./ui-regions";
 
 describe("the plugin section", () => {
 	it("explains activate, tools, hooks, the agent's tool names and the limits", () => {
@@ -67,6 +72,10 @@ describe("the Customize guide", () => {
 			"tools: [{ turn, name, status",
 			"reach `main` and the mod's pages",
 		])
+			expect(skill?.text, words).toContain(words);
+	});
+	it("says how rows name their project, with grouping by project as the use", () => {
+		for (const words of ["data-project-id", GROUP_BY_PROJECT_CSS])
 			expect(skill?.text, words).toContain(words);
 	});
 	it("is AGENTS.md plus a built-in skill the agent finds like any repository skill", () => {

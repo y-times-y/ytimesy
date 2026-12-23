@@ -40,6 +40,7 @@ import { githubInstallationAccessToken } from "#/server/adapters/github/installa
 import { managedGitSetupCommand } from "#/server/adapters/managed-git-identity";
 import { listProjects, projectForOwner } from "#/server/adapters/projects";
 import { githubAccessToken } from "#/server/auth/github-connection";
+import { machineHome } from "./chat-checkouts";
 import { managedGitAuthorForUser } from "./managed-git-author";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -77,6 +78,7 @@ export function ensureProjectCheckout(
 				machines,
 				workspaceId,
 				additional,
+				provider,
 				null,
 			);
 		}
@@ -84,6 +86,7 @@ export function ensureProjectCheckout(
 			machines,
 			workspaceId,
 			checkout,
+			provider,
 			providerClonedCheckoutPath(provider),
 		);
 	});
@@ -93,6 +96,7 @@ function ensureSingleProjectCheckout(
 	machines: WorkspaceMachines,
 	workspaceId: WorkspaceId,
 	checkout: ProjectCheckout | null,
+	provider: MachineProviderKind,
 	/** Where the machine's provider cloned this repository; null: under $HOME, cloned here when missing. */
 	providerCloned: string | null,
 ): Effect.Effect<string | null, Error> {
@@ -194,7 +198,12 @@ function ensureSingleProjectCheckout(
 					`This workspace has no repository in ${providerCloned}: its host did not clone it when it made the workspace.`,
 				),
 			);
-		const home = yield* guestHome(machines, workspaceId);
+		const home = yield* Effect.promise(() =>
+			machineHome(
+				(command, timeoutMs) => machines.exec(workspaceId, command, timeoutMs),
+				provider,
+			),
+		);
 		const destination = projectCheckoutPath(home, checkout.name);
 		yield* Effect.tryPromise(() =>
 			receiveBrokeredRepository(
@@ -373,19 +382,4 @@ async function projectDefaultBranch(userId: string, project: Project) {
 	} catch {
 		return project.branch;
 	}
-}
-
-function guestHome(
-	machines: WorkspaceMachines,
-	workspaceId: WorkspaceId,
-): Effect.Effect<string> {
-	return Effect.tryPromise(() =>
-		machines.exec(workspaceId, `printf '%s' "\${HOME:-/home/ubuntu}"`, 15_000),
-	).pipe(
-		Effect.map((result) => {
-			const home = result.stdout.trim();
-			return home || "/home/ubuntu";
-		}),
-		Effect.catch(() => Effect.succeed("/home/ubuntu")),
-	);
 }

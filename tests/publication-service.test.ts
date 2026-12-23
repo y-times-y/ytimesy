@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { beforeEach, expect, it, vi } from "vitest";
 import { MemoryWorkspaceRuntime } from "../src/server/adapters/workspace-runtime";
 import { publishProject } from "../src/server/services/publication";
+import type { WorkspaceMachines } from "../src/server/services/workspace-machines";
 
 const adapter = vi.hoisted(() => ({
 	token: vi.fn(),
@@ -46,6 +47,17 @@ vi.mock("../src/server/services/agent-session-machine", () => ({
 
 const projectId = "11111111-1111-4111-8111-111111111111";
 const workspaceId = "22222222-2222-4222-8222-222222222222";
+
+/** The machines of this process, over the recording runtime. */
+const over = (runtime: MemoryWorkspaceRuntime) => () =>
+	({
+		ensureRunning: (id: string) => runtime.recover(id),
+		exec: (id: string, command: string) =>
+			runtime.exec(id, ["bash", "-lc", command], {}),
+		writeTextFile: (id: string, path: string, text: string) =>
+			runtime.writeTextFile(id, path, text),
+		readTextFile: async () => null,
+	}) as unknown as WorkspaceMachines;
 
 async function readyRuntime() {
 	const runtime = new MemoryWorkspaceRuntime();
@@ -107,7 +119,7 @@ it("publishes the chat working branch against its selected starting branch", asy
 		publishProject(
 			"alice",
 			{ projectId, sessionId: "sess", title: "Task" },
-			runtime,
+			over(runtime),
 		),
 	);
 	expect(adapter.create).toHaveBeenCalledWith(
@@ -131,7 +143,7 @@ it("does not create a pull request for another users project", async () => {
 					projectId,
 					title: "Ship feature",
 				},
-				runtime,
+				over(runtime),
 			),
 		),
 	);
@@ -149,7 +161,11 @@ it("does not create a pull request before the workspace is ready", async () => {
 	const runtime = new MemoryWorkspaceRuntime();
 	const result = await Effect.runPromise(
 		Effect.result(
-			publishProject("alice", { projectId, title: "Ship feature" }, runtime),
+			publishProject(
+				"alice",
+				{ projectId, title: "Ship feature" },
+				over(runtime),
+			),
 		),
 	);
 	expect(result._tag).toBe("Failure");
@@ -162,7 +178,11 @@ it("does not create a pull request when the branch is not ahead", async () => {
 	adapter.ahead.mockResolvedValue(0);
 	const result = await Effect.runPromise(
 		Effect.result(
-			publishProject("alice", { projectId, title: "Ship feature" }, runtime),
+			publishProject(
+				"alice",
+				{ projectId, title: "Ship feature" },
+				over(runtime),
+			),
 		),
 	);
 	expect(result._tag).toBe("Failure");
@@ -192,12 +212,13 @@ it("authors the commit as the verified human, credits the bot, and pushes before
 				authorName: "Unverified Name",
 				authorEmail: "unverified@example.test",
 			},
-			runtime,
+			over(runtime),
 		),
 	);
-	const commit = runtime.commands.find(({ argv }) =>
-		argv[2]?.includes("git add -A"),
-	)?.argv[2];
+	const commit = runtime.commands
+		.find(({ argv }) => argv[2]?.includes("git add -A"))
+		?.argv[2] // One more shell carries it to the machine.
+		.replaceAll("'\\''", "'");
 	const botName = "ytimesy-agent[bot]";
 	const botEmail = "328807657+ytimesy-agent[bot]@users.noreply.github.com";
 	expect(commit).toContain("GIT_AUTHOR_NAME='Verified Alice'");
@@ -264,7 +285,11 @@ it("publishes a workspace branch when the project is on the default branch", asy
 		draft: true,
 	});
 	await Effect.runPromise(
-		publishProject("alice", { projectId, title: "Ship feature" }, runtime),
+		publishProject(
+			"alice",
+			{ projectId, title: "Ship feature" },
+			over(runtime),
+		),
 	);
 	expect(adapter.create).toHaveBeenCalledWith(
 		1,

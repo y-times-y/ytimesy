@@ -21,6 +21,7 @@ describe("the customization hooks (user styles and themes depend on these names)
 	it("pins the region list", () => {
 		expect(Object.keys(UI_REGIONS)).toEqual([
 			"sidebar",
+			"sidebar-lists",
 			"thread-list",
 			"thread-row",
 			"super-agent-row",
@@ -57,6 +58,7 @@ describe("the customization hooks (user styles and themes depend on these names)
 			"thread-meta",
 			"thread-badge",
 			"thread-actions",
+			"settled-toggle",
 			"header-title",
 			"header-thread-id",
 			"right-panel-toggle",

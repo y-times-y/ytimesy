@@ -3,7 +3,8 @@
  * updated only through its updater (packages/desktop/src/updates.ts); the
  * page always comes from the server, so a page newer than the app is not an
  * app problem and never says so. The page shows one prompt, when an update
- * has been downloaded: "Update ready" with Install now / Remind me later.
+ * is ready: "Update ready" with Restart to update / Remind me later, and a
+ * full-window "Updating…" from the click until the app quits.
  */
 
 /** The updater's state as the page sees it (`off`: unpackaged or updates disabled). */
@@ -25,6 +26,8 @@ export type AppUpdateView =
 			/** It installs by itself when the last local chat ends. */
 			readonly installWhenIdle: boolean;
 	  }
+	/** Restarting into the new version now (older apps never say this). */
+	| { readonly kind: "installing"; readonly version: string }
 	/** A new version exists but this build cannot install it (unsigned on macOS): download it by hand. */
 	| {
 			readonly kind: "manual";
@@ -76,7 +79,7 @@ export const MANUAL_UPDATE_NOTE =
 	"Updates need a signed build; download the new version from the website.";
 
 /**
- * The single prompt, or null. `asking`: the person pressed Install now while
+ * The single prompt, or null. `asking`: the person pressed Restart to update while
  * a local chat runs, so the question about waiting is on screen.
  */
 export function updatePrompt(input: {
@@ -98,21 +101,21 @@ export function updatePrompt(input: {
 	if (update.snoozed && !update.forced) return null;
 	if (update.installWhenIdle)
 		return {
-			title: "Installing when your chat finishes",
+			title: "Updating when your chat finishes",
 			primary: { kind: "cancel-wait", label: "Cancel" },
 			secondary: null,
 			tooltip: "ytimesy restarts by itself once no chat is running here.",
 		};
 	if (asking && update.chatRunning)
 		return {
-			title: "A chat is still running here. Install when it finishes?",
-			primary: { kind: "install-when-idle", label: "Install when it finishes" },
+			title: "A chat is still running here. Update when it finishes?",
+			primary: { kind: "install-when-idle", label: "Update when it finishes" },
 			secondary: { kind: "back", label: "Cancel" },
-			tooltip: "Installing now would stop the chat.",
+			tooltip: "Restarting now would stop the chat.",
 		};
 	return {
 		title: `Update ready: ytimesy ${update.version}`,
-		primary: { kind: "install", label: "Install now" },
+		primary: { kind: "install", label: "Restart to update" },
 		secondary: update.forced
 			? null
 			: { kind: "later", label: "Remind me later" },
@@ -148,7 +151,11 @@ function requiredPrompt(
 		title,
 		primary: {
 			kind: "install",
-			label: update.downloading ? "Downloading…" : "Update now",
+			label: update.downloading
+				? "Downloading…"
+				: update.ready
+					? "Restart to update"
+					: "Update now",
 		},
 		secondary: null,
 		tooltip,
@@ -168,6 +175,8 @@ export function updateStatusLine(update: AppUpdateView | null) {
 			return "Downloading update";
 		case "ready":
 			return `Update ready: ${update.version}`;
+		case "installing":
+			return "Updating";
 		case "manual":
 			return `Version ${update.version} is available. Download it from the website`;
 		case "required":
@@ -177,4 +186,26 @@ export function updateStatusLine(update: AppUpdateView | null) {
 		default:
 			return null;
 	}
+}
+
+/** "Updating…" on screen; `confirmed` once the app itself said it is installing. */
+export type Updating = { readonly confirmed: boolean } | null;
+
+/**
+ * "Updating…" after the app's next word. Apps before 0.2.0-beta.11 never say
+ * "installing", so for them the click starts it (`{ confirmed: false }`) and it
+ * stays until they quit. It goes away when the app says it did not happen: a
+ * failure, a chat that is still running, or the offer again after "installing".
+ */
+export function updatingAfter(
+	current: Updating,
+	update: AppUpdateView | null,
+): Updating {
+	if (update?.kind === "installing") return { confirmed: true };
+	if (!current || current.confirmed) return null;
+	const waiting =
+		(update?.kind === "ready" ||
+			(update?.kind === "required" && update.ready)) &&
+		!update.chatRunning;
+	return waiting ? current : null;
 }

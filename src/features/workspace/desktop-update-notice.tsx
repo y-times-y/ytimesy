@@ -1,15 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
 	type AppUpdateView,
 	type UpdatePrompt,
 	type UpdatePromptAction,
 	updatePrompt,
 } from "#/domain/desktop-update";
+import {
+	desktopUpdating,
+	noteDesktopUpdate,
+	onDesktopUpdating,
+	startDesktopUpdate,
+} from "./desktop-updating";
 
 /**
- * The desktop app's one update prompt, bottom right, once an update has been
- * downloaded: "Update ready: ytimesy 0.2.0" with Install now and Remind me
- * later. The app shell is updated only through its updater (the page always
+ * The desktop app's one update prompt, bottom right, once an update is
+ * ready: "Update ready: ytimesy 0.2.0" with Restart to update and Remind me
+ * later, then a full-window "Updating…" until the app quits. The app shell is updated only through its updater (the page always
  * comes from the server), so a page newer than the app is never reported as a problem.
  * The web's "A new version is available. Reload" (reconnecting-notice.tsx)
  * never shows in the desktop. Lazy: only the desktop app loads it, after
@@ -17,17 +23,20 @@ import {
  */
 export default function DesktopUpdateNotice() {
 	const [update, setUpdate] = useState<AppUpdateView | null>(null);
-	// Install now pressed while a local chat runs: the question about waiting.
+	// Restart to update pressed while a local chat runs: the question about waiting.
 	const [asking, setAsking] = useState(false);
 	useEffect(() => {
 		const bridge = window.ytimesyDesktop?.updates;
 		if (!bridge) return;
 		let live = true;
 		void bridge.state().then((state) => {
-			if (live) setUpdate(state);
+			if (!live) return;
+			setUpdate(state);
+			noteDesktopUpdate(state);
 		});
 		const off = bridge.onState((state) => {
 			setUpdate(state);
+			noteDesktopUpdate(state);
 			if (state.kind !== "ready" || !state.chatRunning) setAsking(false);
 		});
 		return () => {
@@ -35,6 +44,12 @@ export default function DesktopUpdateNotice() {
 			off();
 		};
 	}, []);
+	const updating = useSyncExternalStore(
+		onDesktopUpdating,
+		desktopUpdating,
+		() => null,
+	);
+	if (updating) return <UpdatingScreen />;
 	const prompt = updatePrompt({ update, asking });
 	if (!prompt) return null;
 	const bridge = window.ytimesyDesktop?.updates;
@@ -50,6 +65,13 @@ export default function DesktopUpdateNotice() {
 					update.chatRunning
 				)
 					bridge?.installWhenIdle?.();
+				else if (
+					bridge &&
+					(update?.kind === "ready" ||
+						(update?.kind === "required" && update.ready && !update.manual))
+				)
+					startDesktopUpdate(bridge);
+				// Opens the download page, or starts a required update's download.
 				else bridge?.install();
 				return;
 			case "later":
@@ -79,6 +101,24 @@ export default function DesktopUpdateNotice() {
 			}
 			onAction={run}
 		/>
+	);
+}
+
+/** From the click until the app quits: the window closes on this, and the new version opens. */
+export function UpdatingScreen() {
+	return (
+		<div
+			role="status"
+			data-desktop-update="updating"
+			className="fixed inset-0 z-[400] grid place-items-center bg-background px-6"
+		>
+			<div className="flex flex-col items-center gap-2 text-center">
+				<p className="font-semibold text-base text-foreground">Updating…</p>
+				<p className="text-muted-foreground text-sm">
+					ytimesy reopens by itself.
+				</p>
+			</div>
+		</div>
 	);
 }
 

@@ -35,6 +35,7 @@ import {
 	remoteForRepository,
 	settleChatBranch,
 } from "./device-workspace";
+import { PushStopped, pushWithProgress } from "./move-push";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 
 /**
@@ -476,7 +477,7 @@ export function deviceMoveToCloud(input: {
 					throw new MoveRefused(
 						`No remote on this computer points at ${saved.repository.name}.`,
 					);
-				await git(top, ["push", "--quiet", remote, `${branch}:${branch}`], env);
+				await pushWithProgress(top, [remote, `${branch}:${branch}`], env);
 			} else {
 				const name = repositoryName;
 				const created = await createRepository(name, env).catch((error) => {
@@ -484,28 +485,29 @@ export function deviceMoveToCloud(input: {
 				});
 				repositoryLink = created.fullName;
 				const pushed = async (url: string) => {
-					await git(
+					await pushWithProgress(
 						top,
-						[
-							"push",
-							"--quiet",
-							url,
-							`HEAD:refs/heads/${created.defaultBranch}`,
-						],
+						[url, `HEAD:refs/heads/${created.defaultBranch}`],
 						env,
 					);
-					await git(top, ["push", "--quiet", url, `${branch}:${branch}`], env);
+					await pushWithProgress(top, [url, `${branch}:${branch}`], env);
 					return url;
 				};
-				const url = await pushed(created.cloneUrl).catch(() =>
-					pushed(created.sshUrl),
-				);
+				const url = await pushed(created.cloneUrl).catch((error) => {
+					// A stuck push is the answer: not the same wait again over SSH.
+					if (error instanceof PushStopped) throw error;
+					return pushed(created.sshUrl);
+				});
 				const remotes = (await git(top, ["remote"], env)).split("\n");
 				if (!remotes.includes("origin"))
 					await git(top, ["remote", "add", "origin", url], env);
 			}
 		} catch (error) {
 			if (error instanceof MoveRefused) throw error;
+			if (error instanceof PushStopped)
+				throw new MoveRefused(
+					`${error.message}. The chat stays on this computer.`,
+				);
 			throw new MoveRefused(
 				`The push did not work: ${failureText(error)}. The chat stays on this computer.`,
 			);

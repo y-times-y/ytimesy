@@ -29,9 +29,9 @@
 
 ## Baixe o app desktop
 
-[**Baixar para Mac**](https://ytimesy.com/download/mac) (beta, um único arquivo para Apple Silicon e Intel) · [Todas as versões](https://github.com/y-times-y/ytimesy/releases)
+[**Baixar para Mac**](https://ytimesy.com/download/mac) (beta, Apple Silicon) · [Mac com Intel](https://ytimesy.com/download) · [Todas as versões](https://github.com/y-times-y/ytimesy/releases)
 
-Abra o `.dmg`, arraste o ytimesy para a pasta Aplicativos, abra o app e faça login. Windows e Linux ainda não estão disponíveis. O app se atualiza sozinho: quando uma nova versão termina de baixar, um aviso no canto inferior direito oferece **Install now** (instalar agora) ou **Remind me later** (lembrar depois).
+Abra o `.dmg`, arraste o ytimesy para a pasta Aplicativos, abra o app e faça login. Windows e Linux ainda não estão disponíveis. O app se atualiza sozinho: quando uma nova versão está pronta, um aviso no canto inferior direito oferece **Restart to update** (reiniciar para atualizar) ou **Remind me later** (lembrar depois).
 
 O que o app desktop acrescenta ao ytimesy:
 

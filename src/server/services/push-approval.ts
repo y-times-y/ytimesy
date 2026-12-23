@@ -22,7 +22,6 @@ import {
 } from "../adapters/agent-sessions";
 import { replaceIdleSessionItems } from "../adapters/background-command-sessions";
 import { database } from "../adapters/database";
-import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
 import {
 	gitPushRequests,
 	type PushRequestRecord,
@@ -35,8 +34,9 @@ import type { GitTransferHost } from "../adapters/github/git-broker";
 import { pushProxiedRepository } from "../adapters/github/git-proxy-transfer";
 import { githubInstallationAccessToken } from "../adapters/github/installation-token";
 import { chatPlacement } from "../adapters/local-devices";
-import { repositoryDirectory } from "../adapters/repository-setup";
+import { projectForOwner } from "../adapters/projects";
 import { noteUserHub } from "../adapters/user-hub-notes";
+import { chatRepositoryWorkspace } from "./chat-workspace";
 
 export const PUSH_APPROVAL_UNAVAILABLE =
 	"This push card is no longer available.";
@@ -547,10 +547,23 @@ export const pushApprovalDependencies: PushApprovalDependencies = {
 	},
 	async workspace(session, request) {
 		if (!session.providerRef) return null;
-		const runtime = workspaceRuntimeFromEnv();
-		const providerRef = await runtime.recover(session.providerRef);
+		const providerRef = session.providerRef;
+		const [{ workspaceMachinesFromEnv }, project] = await Promise.all([
+			import("../adapters/freestyle/live"),
+			projectForOwner(session.userId, request.projectId),
+		]);
+		if (!project) return null;
+		const checkout = await chatRepositoryWorkspace(
+			workspaceMachinesFromEnv(),
+			session,
+			providerRef,
+			project,
+			`${request.owner}/${request.name}`,
+		);
+		if (!checkout) return null;
+		const { runtime, directory } = checkout;
 		return {
-			directory: repositoryDirectory(`${request.owner}/${request.name}`),
+			directory,
 			host: {
 				exec: (command, timeout) =>
 					runtime.exec(providerRef, ["bash", "-lc", command], {}, timeout),

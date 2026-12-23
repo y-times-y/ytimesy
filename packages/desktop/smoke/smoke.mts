@@ -335,6 +335,8 @@ const appEnv: Record<string, string> = {
 	// macOS runners have no unlocked login keychain.
 	...(mac ? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" } : {}),
 	YTIMESY_CLAUDE_BIN: path.join(base, "no-claude-here"),
+	// No real update: a packaged app would fetch and stage the published one.
+	YTIMESY_UPDATE_URL: "http://127.0.0.1:9",
 	ELECTRON_ENABLE_LOGGING: "1",
 };
 const sandbox = linux ? ["--no-sandbox"] : [];
@@ -387,25 +389,43 @@ async function launch(debugPort: number): Promise<App> {
 		],
 		{ env: appEnv, stdio: process.env.SMOKE_APP_LOG ? "inherit" : "ignore" },
 	);
+	let gone: string | null = null;
 	const exited = new Promise<number | null>((resolve) =>
-		child.once("exit", (code) => resolve(code)),
+		child.once("exit", (code, signal) => {
+			gone = `it exited with ${code ?? signal}`;
+			resolve(code);
+		}),
 	);
+	// The first start of an Intel app on Apple silicon translates all of it.
+	const startSeconds = Number(process.env.SMOKE_START_SECONDS ?? 60);
+	const startedAt = Date.now();
 	let browser: import("playwright-core").Browser | null = null;
-	for (let attempt = 0; attempt < 120 && !browser; attempt++) {
+	while (!browser && !gone && Date.now() - startedAt < startSeconds * 1000) {
 		await sleep(500);
 		browser = await playwright.chromium
 			.connectOverCDP(`http://127.0.0.1:${debugPort}`)
 			.catch(() => null);
 	}
-	if (!browser) throw new Error("The packaged app did not open its debugging port.");
+	if (!browser)
+		throw new Error(
+			`The packaged app did not open its debugging port: ${gone ?? `nothing in ${startSeconds} s`}.`,
+		);
+	console.log(`started in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
 	const find = () =>
 		browser?.contexts().flatMap((context) => context.pages()).find((p) => p.url().startsWith(appUrl));
+	// A translated start is still translating when its port opens: the page counts
+	// in the same allowance. A native one gets 20 s.
+	const pageBy = process.env.SMOKE_START_SECONDS
+		? startedAt + startSeconds * 1000
+		: Date.now() + 20_000;
 	let found = find();
-	for (let attempt = 0; attempt < 80 && !found; attempt++) {
+	while (!found && !gone && Date.now() < pageBy) {
 		await sleep(250);
 		found = find();
 	}
-	if (!found) throw new Error("The packaged app opened no page.");
+	if (!found)
+		throw new Error(`The packaged app opened no page${gone ? `: ${gone}` : ""}.`);
+	console.log(`page open in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
 	return {
 		page: found,
 		main: () => Promise.reject(new Error("the main process is not reachable in a packaged app")),
@@ -554,6 +574,20 @@ try {
 	});
 	check("the bridge is on the app origin and names this OS", bridge?.platform === process.platform, JSON.stringify(bridge));
 
+	// This run's feed is a dead address (YTIMESY_UPDATE_URL above), so the real
+	// ones are read from what was shipped. Which channel takes which is pinned
+	// in updates-versioning.test.ts.
+	if (packagedApp) {
+		const resources = path.join(path.dirname(packagedApp), mac ? "../Resources" : "resources");
+		const feedOf = (channel: string) =>
+			`https://github.com/y-times-y/ytimesy/releases/download/desktop-${channel}`;
+		const shipped = fs.readFileSync(path.join(resources, "app-update.yml"), "utf8");
+		check("the packaged app's update file names the stable feed", shipped.split("\n").includes(`url: ${feedOf("stable")}`), shipped);
+		const code = fs.readFileSync(path.join(resources, "app.asar"));
+		for (const channel of ["stable", "beta"])
+			check(`the packaged app knows the ${channel} feed`, code.includes(`"${feedOf(channel)}"`));
+	}
+
 	if (!packagedApp) {
 		// The app's own preload in a window that shows another origin, and (the
 		// control) the same window on the app origin.
@@ -593,6 +627,9 @@ try {
 	check("this computer pairs and keeps a model key", paired.paired && paired.providers.includes("anthropic"), JSON.stringify(paired));
 	check("the keychain kind is reported", typeof paired.keychain === "string" || paired.keychain === undefined, String(paired.keychain));
 
+	// A translated app (Rosetta on a small runner) is too slow for a turn's own
+	// time limits: there it starts, pairs and quits; turns run on a real Intel Mac.
+	if (process.env.SMOKE_ONLY !== "start") {
 	const done = await runTurn(repo);
 	const tree = worktreeOf(repo);
 	check("a scripted-model turn completes in a git folder", done, `${edge.row.state} ${JSON.stringify(edge.row.items).slice(0, 600)}`);
@@ -636,6 +673,7 @@ try {
 		gapCheck("the turn committed in the new repository", committed(plain));
 		const setUp = git(plain, "log", "--format=%s", "main");
 		check("the folder's own history starts with a setup commit", setUp.length > 0, setUp);
+	}
 	}
 
 	// ---- node:sqlite in the app's own Node, across a relaunch

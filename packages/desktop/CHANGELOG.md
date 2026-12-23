@@ -10,9 +10,11 @@ To release: rename `Unreleased` to the version and date, then tag
 ## [0.2.0-beta.11] - 2026-12-23
 
 ### Changed
+- Updates restart faster, in about half the time on Apple silicon. Apple silicon and Intel Macs each get their own app, about half the size. "Restart to update" appears only when the update is ready, and the window says Updating… until the app closes.
 - When you agree to move a chat to the cloud, only your newest message counts. A "yes" you send while the agent is still working is now taken, and a Super agent's "yes" is not.
 - The plan, the question and the result of a move to the cloud all count the same thing: messages.
 - A chat in the cloud that cannot go back to your computer yet says so.
+- Ask "group my sidebar by project, Super agent on top" and the agent does it: a mod can now tell which project each row belongs to.
 
 ### Fixed
 - A chat on your computer keeps the model you picked when its repository is also a project in the cloud. It could lose the model after the first reply and take no more messages.
@@ -26,6 +28,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - A message sent before a folder is chosen stays in the box once, with its files. It came back twice.
 - When a new chat cannot be made on the first try, the letters you type next stay in the box, and no other chat opens over it.
 - In a browser, typing on right after the first message of a new chat on your computer no longer loses letters. A second message goes to the same chat.
+- When the push for a move to the cloud makes no progress for two minutes, for example because git waits for a sign-in, the move stops and says so. The chat stays on your computer.
 
 ## [0.2.0-beta.10] - 2026-12-22
 
