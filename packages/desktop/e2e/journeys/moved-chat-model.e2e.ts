@@ -33,6 +33,12 @@ const SHOWS = (text: string) =>
 	`document.body.innerText.includes(${JSON.stringify(text)})`;
 const SECRET = "MOVE_TOKEN";
 
+/** The page's 5 s look at this computer's list never comes by itself (local-titles.ts). */
+const NO_LIST_READS = `(() => {
+	const every = window.setInterval;
+	window.setInterval = (run, ms, ...rest) => ms === 5000 ? 0 : every(run, ms, ...rest);
+})()`;
+
 /** The server's answers after a move, told apart by the words in them. */
 const ANSWERS = {
 	place: /"place"/,
@@ -45,12 +51,20 @@ type Order = {
 	readonly name: string;
 	/** The moving turn's end reaches the page only after the server's copy was read. */
 	readonly endLate?: true;
+	/** The page's own list of this computer's chats (read every 5 s) says it last. */
+	readonly listLate?: true;
 	/** The server's answers are held and land in this order, everything else after them. */
 	readonly lands?: readonly Answer[];
 };
 const ORDERS: readonly Order[] = [
 	{ name: "as they come" },
 	{ name: "the turn's end last", endLate: true },
+	{ name: "the computer's list last", listLate: true },
+	{
+		name: "the turn's end, then the computer's list",
+		endLate: true,
+		listLate: true,
+	},
 	{ name: "place, row, chat", lands: ["place", "row", "chat"] },
 	{ name: "place, chat, row", lands: ["place", "chat", "row"] },
 	{ name: "row, place, chat", lands: ["row", "place", "chat"] },
@@ -112,6 +126,12 @@ for (const order of ORDERS)
 						undo = (
 							await cloudChatsOn(server, RECORDS["a Claude login"], context)
 						).undo;
+						if (order.listLate) {
+							await app.c.send("Page.enable");
+							await app.c.send("Page.addScriptToEvaluateOnNewDocument", {
+								source: NO_LIST_READS,
+							});
+						}
 						await app.reload();
 						const first = "Say hello to the team";
 						const { chatId } = await app.startChatInAddedFolder(first, {
@@ -144,13 +164,33 @@ for (const order of ORDERS)
 							}
 						}
 						await answers?.landAll();
-						// The page reads the server's copy while the turn is still open here.
+						// The page reads the server's copy while the turn is still open here:
+						// it knows the chat moved, and says so, before that turn's end.
 						if (order.endLate) {
 							await delay(6_000);
+							console.log(
+								`[e2e] ${order.name}, before the end: ${JSON.stringify({ place: await page(TOGGLE), model: await page(MODEL), toasts: await toastsOfMove(app) })}`,
+							);
+							expect
+								.soft(await page<string>(TOGGLE), "before the end")
+								.toBe("Cloud");
+							expect
+								.soft(await page<string>(MODEL), "a model before the end")
+								.not.toBe("Select model");
 							await endTurn?.();
 							await app.waitForState(chatId, "idle");
 						}
+						if (order.listLate) {
+							await delay(4_000);
+							await page(
+								"window.dispatchEvent(new Event('ytimesy:local-entries-changed'))",
+							);
+						}
 						await delay(4_000);
+						// The closing message is only on this computer: it stays on screen.
+						expect
+							.soft(await page<boolean>(SHOWS(MOVED)), "the closing message")
+							.toBe(true);
 						console.log(
 							`[e2e] ${order.name}: ${JSON.stringify({ landed: landed.join(" "), place: await page(TOGGLE), model: await page(MODEL), toasts: await toastsOfMove(app) })}`,
 						);
