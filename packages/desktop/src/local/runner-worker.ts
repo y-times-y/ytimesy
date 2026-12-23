@@ -1053,7 +1053,9 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 						branch,
 						{
 							...(repository ? { repository } : {}),
-							...(local.chatBranch ? { chatBranch: local.chatBranch } : {}),
+							...(local.hooks.chatBranch
+								? { chatBranch: local.hooks.chatBranch }
+								: {}),
 						},
 						process.env,
 					);

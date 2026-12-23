@@ -41,7 +41,7 @@ beforeEach(async () => {
 	create table agent_session(id uuid primary key, user_id text, project_id uuid, workspace_id uuid,
 	 harness text not null, title text not null, listed_model_id text, status text not null,
 	 chat_role text, parent_session_id uuid, archived_at timestamptz, machine_released_at timestamptz, items jsonb not null default '[]',
-	 execution_place text not null default 'cloud', device_id uuid,
+	 execution_place text not null default 'cloud', device_id uuid, device_folder text,
 	 created_at timestamptz not null default now(), updated_at timestamptz not null default now());
 	create unique index agent_session_one_cloud_y2 on agent_session(user_id, project_id)
 	 where chat_role = 'y2' and archived_at is null and execution_place = 'cloud';
