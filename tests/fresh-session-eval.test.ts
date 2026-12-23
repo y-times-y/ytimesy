@@ -269,6 +269,7 @@ describe.runIf(
 			"../evals/fresh-session/sandbox"
 		);
 		const runsRoot = join(base, "runs");
+		await mkdir(runsRoot, { recursive: true });
 		const home = await mkdtemp(join(runsRoot, "own-"));
 		const other = await mkdtemp(join(runsRoot, "other-"));
 		await writeFile(join(other, "secret"), "x");
