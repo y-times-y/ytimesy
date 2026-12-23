@@ -262,6 +262,10 @@ export function fallbackPollDelayMs(baseMs: number, downMs: number) {
 }
 
 const REGISTER_EVERY_MS = 20_000;
+/** The first heartbeat waits this long, so a runner replaced as it starts sends none. */
+const FIRST_REGISTER_MS = 250;
+/** A heartbeat with no answer for this long no longer holds the next one back. */
+const REGISTER_STUCK_MS = 30_000;
 const SWEEP_EVERY_MS = 60_000;
 
 /**
@@ -674,12 +678,23 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	/** What this computer offers, and what the last HTTP heartbeat said it does. */
 	const offered = () => JSON.stringify(options.capabilities?.() ?? null);
 	let registered: string | null = null;
-	let registering = 0;
-	const register = async () => {
+	/** When the heartbeat on its way was sent; null: none is. */
+	let registeringSince: number | null = null;
+	/**
+	 * One heartbeat at a time: of two side by side the older list of logins can
+	 * land last. What changed meanwhile goes in the next one, right after.
+	 */
+	const register = async (): Promise<void> => {
 		if (stopped) return;
+		if (
+			registeringSince !== null &&
+			Date.now() - registeringSince < REGISTER_STUCK_MS
+		)
+			return;
+		const since = Date.now();
+		registeringSince = since;
 		const offer = offered();
-		registered = offer;
-		registering++;
+		let answered = false;
 		try {
 			const ok = await client.register({
 				running,
@@ -698,22 +713,24 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					"This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again.";
 				rejected = true;
 				report();
-			} else if (refused) {
-				refused = null;
-				rejected = false;
-				report();
+			} else {
+				answered = true;
+				if (refused) {
+					refused = null;
+					rejected = false;
+					report();
+				}
 			}
-			// It changed on the way (the Claude Code sign-in, found a moment after
-			// the start): an older list must not be the server's last word.
-			if (ok && registered === offer && offered() !== offer) void register();
 		} catch {
 			// Offline: the next heartbeat tries again; the turns wait in the cloud.
-			if (registered === offer) registered = null;
-		} finally {
-			registering--;
 		}
+		registered = answered ? offer : null;
+		if (registeringSince === since) registeringSince = null;
+		if (answered && offered() !== offer) await register();
 	};
-	void register();
+	// A runner replaced as it starts (the chats' key was opened) sends none: its
+	// older list could land after the next runner's.
+	const firstRegister = setTimeout(() => void register(), FIRST_REGISTER_MS);
 	// The standing connection (device-hub-client.ts): the server's push, the
 	// computer's presence and live reads. While it is up the HTTP heartbeat and
 	// the claim poll rest; while it is down they are the fallback. The claim
@@ -1241,8 +1258,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			// The hub skips a list equal to the last one it wrote, so a change since
 			// the last HTTP heartbeat goes that way too.
 			const sent = hub?.sendPresence() === true;
-			if (!sent || (registering === 0 && offered() !== registered))
-				void register();
+			if (!sent || offered() !== registered) void register();
 		},
 		/** Whether the standing connection is up (tests, diagnostics). */
 		hubConnected: () => hubUp,
@@ -1252,6 +1268,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			// First: this runner may have only a moment left.
 			claudeBackground?.stopAll();
 			clearTimeout(pollTimer);
+			clearTimeout(firstRegister);
 			notice?.stop();
 			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);
