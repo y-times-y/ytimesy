@@ -175,6 +175,31 @@ describe("the main process's call to the worker", () => {
 		});
 	});
 
+	it("waits for a move, which may have to start the chat's cloud machine", async () => {
+		const worker = new EventEmitter() as never as {
+			postMessage(message: { id: number }): void;
+			emit(event: string, value: unknown): void;
+			on: never;
+			off: never;
+		};
+		worker.postMessage = (message) => {
+			setTimeout(
+				() =>
+					worker.emit("message", {
+						type: "chats-reply",
+						id: message.id,
+						answer: { ok: true },
+					}),
+				60,
+			);
+		};
+		const call = createChatsCall(() => worker, { timeoutMs: 20 });
+		expect(
+			await call({ op: "move-to-computer", chatId: "c", folder: "/p" }),
+		).toEqual({ ok: true });
+		expect(await call({ op: "list" })).toEqual({ available: false });
+	});
+
 	it("reports a send the worker never answered, by the route's provider only", async () => {
 		const worker = fakeWorker(() => "silent");
 		const stalled: string[] = [];

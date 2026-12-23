@@ -133,6 +133,50 @@ describe("chatPlaceToggleView", () => {
 		}
 	});
 
+	it("a person whose chats stay on their computer moves one back to the app's own folders", () => {
+		const back = {
+			...base,
+			localOnly: true,
+			hereDeviceId: "a",
+			// The server knows the computer (it may not have heard from it yet) and no folder.
+			devices: [computer("a", { online: false, folders: [] })],
+		};
+		const mine = {
+			path: "/p/demo-app",
+			name: "demo-app",
+			repo: "ACME/Demo-App",
+		};
+		const view = chatPlaceToggleView({
+			...back,
+			hereFolders: [mine, { path: "/p/other", name: "other" }],
+		});
+		if (!view.show) throw new Error("expected shown");
+		expect(view.device).toEqual({
+			targets: [
+				{
+					deviceId: "a",
+					deviceName: "Mac a",
+					folder: "/p/demo-app",
+					folderName: "demo-app",
+					here: true,
+				},
+			],
+			hint: "Move this chat to this computer. A copy stays in the cloud.",
+		});
+		const none = chatPlaceToggleView({ ...back, hereFolders: [] });
+		if (!none.show) throw new Error("expected shown");
+		expect(none.device.disabled).toBe(
+			"Add this project's folder on this computer.",
+		);
+		const busy = chatPlaceToggleView({
+			...back,
+			busy: true,
+			hereFolders: [mine],
+		});
+		if (!busy.show) throw new Error("expected shown");
+		expect(busy.device.disabled).toMatch(/turn is running/);
+	});
+
 	it("says no computer is online when every paired one is offline", () => {
 		const view = chatPlaceToggleView({
 			...base,

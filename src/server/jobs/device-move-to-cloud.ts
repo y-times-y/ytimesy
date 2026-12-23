@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type {
+	DeviceMoveAnswer,
+	DeviceMoveRequest,
+} from "#/domain/turn-box-protocol";
 import { readEnvFiles } from "../../../packages/ytimesy-cli/src/env-file";
 import { createPrivateRepository } from "../../../packages/ytimesy-cli/src/github-cli";
 import {
@@ -63,6 +67,10 @@ export type MoveHistorySource = {
 	}[];
 	/** The cloud has the whole of it. */
 	restSent?(chatId: string): void;
+	/** Finishes chats on their way back to this computer whose last step was cut off (the app's move-to-computer.ts). */
+	finishReturns?(
+		move: (request: DeviceMoveRequest) => Promise<DeviceMoveAnswer>,
+	): Promise<void>;
 };
 
 /** Where the turn that made the move starts in the chat: after this item (null: it is the chat's first). */

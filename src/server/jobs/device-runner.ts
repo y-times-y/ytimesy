@@ -1168,6 +1168,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		if (!ownSend || resuming || refused || stopped) return;
 		resuming = true;
 		void sendMovedRest?.();
+		void options.local?.history
+			?.finishReturns?.((step) => client.move(step))
+			.catch(() => undefined);
 		void resumeOutbox({
 			client,
 			store: ownSend.store,

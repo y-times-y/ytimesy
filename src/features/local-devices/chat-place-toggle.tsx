@@ -49,6 +49,7 @@ export function ChatPlaceToggle({
 			id: "device",
 			label: computerName ?? "This computer",
 			...(view.device.disabled ? { disabled: view.device.disabled } : {}),
+			...(view.device.hint ? { hint: view.device.hint } : {}),
 		},
 		{
 			id: "cloud",
@@ -113,9 +114,10 @@ export function ChatPlaceToggle({
 								option.disabled ??
 								(active
 									? undefined
-									: option.id === "cloud"
-										? (option.hint ?? "Move this chat to the cloud")
-										: "Move this chat to a computer")
+									: (option.hint ??
+										(option.id === "cloud"
+											? "Move this chat to the cloud"
+											: "Move this chat to a computer")))
 							}
 							onClick={() => {
 								if (option.disabled) return;

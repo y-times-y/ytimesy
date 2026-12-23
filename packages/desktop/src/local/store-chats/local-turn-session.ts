@@ -26,6 +26,7 @@ import {
 	type CommandJournal,
 	memoryCommandJournal,
 } from "../../../../../src/server/adapters/agent-task-command-receipts.ts";
+import { forgetClaudeSession } from "../../../../../src/server/jobs/device-claude-code.ts";
 import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
 import {
 	createPortCache,
@@ -33,6 +34,7 @@ import {
 } from "../../../../../src/server/jobs/local-send.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
+import { finishReturns } from "../move-to-computer.ts";
 import { localAgentMessenger, localRouteOf } from "./agent-replies.ts";
 import {
 	type ComputerOffer,
@@ -674,6 +676,14 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 	};
 	// move_to_cloud reads a chat's history from here, for this chat only.
 	const history = {
+		finishReturns: (
+			move: Parameters<typeof finishReturns>[0]["client"]["move"],
+		) =>
+			finishReturns({
+				client: { move },
+				store,
+				forgetSession: (chatId) => forgetClaudeSession(process.env, chatId),
+			}),
 		items: (chatId: string) =>
 			store.items(chatId).map(({ position, item }) => ({ position, item })),
 		// After the move this copy is a snapshot: reads go to the server.

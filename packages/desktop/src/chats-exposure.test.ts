@@ -28,6 +28,7 @@ const READ_CHANNELS = [
 	"chatsRememberView",
 	"chatsHide",
 	"chatsMoveToComputer",
+	"chatsReturnFolders",
 	"chatsSend",
 	"chatsQueued",
 	"chatsStop",

@@ -96,7 +96,11 @@ const run = (w: World) =>
 		folder: "/work/app",
 	});
 const later = (w: World) =>
-	finishReturns({ client: w.client, store: w.store as never });
+	finishReturns({
+		client: w.client,
+		store: w.store as never,
+		forgetSession: w.forgetSession,
+	});
 
 describe("moving a cloud chat to this computer", () => {
 	it("reads every page, brings the branch, writes the chat whole, and only then asks the server to let it go", async () => {
@@ -222,6 +226,16 @@ describe("moving a cloud chat to this computer", () => {
 		expect(w.steps.filter((step) => step === "return 7")).toHaveLength(3);
 		await later(w);
 		expect(w.steps.filter((step) => step === "return 7")).toHaveLength(3);
+	});
+
+	it("a stop right after the copy was written does not leave Claude Code its old session", async () => {
+		const w = world();
+		w.state.place = "returning";
+		await later(w);
+		expect(w.steps.indexOf("forget session")).toBeGreaterThan(-1);
+		expect(w.steps.indexOf("forget session")).toBeLessThan(
+			w.steps.indexOf("settle true"),
+		);
 	});
 
 	it("a chat that went on in the cloud meanwhile stays there", async () => {

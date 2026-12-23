@@ -459,6 +459,11 @@ function readSessionId(env: NodeJS.ProcessEnv, chatId: string) {
 	}
 }
 
+/** The chat went on elsewhere: its next turn here reads the transcript, not a session that ends before that. */
+export function forgetClaudeSession(env: NodeJS.ProcessEnv, chatId: string) {
+	fs.rmSync(sessionFile(env, chatId), { force: true });
+}
+
 function saveSessionId(env: NodeJS.ProcessEnv, chatId: string, id: string) {
 	const file = sessionFile(env, chatId);
 	fs.mkdirSync(path.dirname(file), { recursive: true });

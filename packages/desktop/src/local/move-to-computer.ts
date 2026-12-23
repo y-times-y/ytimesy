@@ -149,12 +149,16 @@ export async function moveCloudChatToComputer(input: {
 export async function finishReturns(input: {
 	readonly client: Client;
 	readonly store: Pick<ChatStore, "returningChats" | "settleReturn">;
+	/** The stop may have come before the move could do this (moveCloudChatToComputer). */
+	readonly forgetSession: (chatId: string) => void;
 }) {
 	for (const { chatId, rev } of input.store.returningChats()) {
 		try {
 			const answer = await input.client.move({ op: "return", chatId, rev });
-			if (answer.ok) input.store.settleReturn(chatId, true);
-			else if (answer.code === "changed" || answer.code === "not-found")
+			if (answer.ok) {
+				input.forgetSession(chatId);
+				input.store.settleReturn(chatId, true);
+			} else if (answer.code === "changed" || answer.code === "not-found")
 				input.store.settleReturn(chatId, false);
 		} catch {
 			// Offline: tried again.
