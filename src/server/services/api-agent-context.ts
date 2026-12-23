@@ -729,8 +729,8 @@ export function freshSessionHistory(
 	isUserRequest?: UserRequestPredicate,
 ): ModelMessage[] {
 	const latest =
-		(isUserRequest && messages.findLast(isUserRequest)) ??
-		messages.findLast((message) => message.role === "user");
+		(isUserRequest && messages.filter(isUserRequest).at(-1)) ??
+		messages.filter((message) => message.role === "user").at(-1);
 	if (!latest)
 		throw new Error("Cannot start a fresh session without a user request.");
 	const where =
