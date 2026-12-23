@@ -3216,7 +3216,10 @@ export function SessionLauncher({
 								listedModelId={modelId || session.listedModelId}
 								onModelIdChange={(id) => {
 									chooseModel(id);
-									writeComposerChoice({ harnessId, modelId: id });
+									writeComposerChoice({
+										harnessId: pickHarness.current,
+										modelId: id,
+									});
 									// A chat on this computer keeps this pick with its own copy.
 									void noteChatModel(session.agentSessionId, id);
 								}}
@@ -3229,7 +3232,10 @@ export function SessionLauncher({
 									if (forModelId && forModelId !== modelId) {
 										pendingSpeed.current = next;
 										chooseModel(forModelId);
-										writeComposerChoice({ harnessId, modelId: forModelId });
+										writeComposerChoice({
+											harnessId: pickHarness.current,
+											modelId: forModelId,
+										});
 										return;
 									}
 									setSpeed(next);
