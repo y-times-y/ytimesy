@@ -60,7 +60,7 @@ What it does:
    quit.
 
 Run with `build` to get the installers as workflow artifacts without a release.
-Run with `rehearse` to time real updates on throwaway Macs, a draft's included
+Run with `rehearse` to time real updates to a run's signed build on throwaway Macs
 ([desktop-update-rehearsal.md](desktop-update-rehearsal.md)).
 
 **One feed, two Macs.** Both macOS builds come from one job and share one

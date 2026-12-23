@@ -3,15 +3,16 @@
 ## On throwaway Macs (use this one)
 
 ```sh
-gh workflow run desktop.yml --ref main -f action=rehearse -f version=0.2.0-beta.11
+gh workflow run desktop.yml --ref main -f action=rehearse -f run_id=<run> -f commit=<full commit>
 ```
 
-Takes a **draft** or published signed release, lets the real 0.2.0-beta.10 update to
-it with the app's own updater and the system's installer, on an Apple silicon and an
+Takes the signed build of a Desktop run (a tag's run, or `build`), lets the real
+0.2.0-beta.10 update to it with the app's own updater and the system's installer, on an Apple silicon and an
 Intel runner, and writes a table of times after the click to the run's summary
 (`packages/desktop/smoke/mac-update.mts`). It also runs a Rosetta start, an update
-from the new build to itself and a rollback, and checks which zip each took. With no
-`version` it signs and uses the branch's own build. It publishes nothing.
+from the new build to itself and a rollback, and checks which zip each took. It
+refuses a run that is not this repository's or built another commit. It builds,
+signs and publishes nothing.
 
 Do not rehearse as the user who has ytimesy installed: the installer's folder
 (`~/Library/Caches/com.ytimesy.desktop.ShipIt`), its launchd job and the download

@@ -10,9 +10,9 @@
 #   channel update to it. Promoting an older version rolls the channel back.
 # - Run by hand with `build`: the installers as workflow artifacts only.
 # - Run by hand with `rehearse`: real updates, timed, on throwaway Macs (Apple
-#   silicon and Intel) with signed builds (packages/desktop/smoke/mac-update.mts):
-#   a draft or published `version`, or with none this branch's own build.
-#   Publishes nothing.
+#   silicon and Intel), to the signed build another run of this workflow made
+#   (`run_id`, `commit`; packages/desktop/smoke/mac-update.mts). Builds, signs
+#   and publishes nothing.
 #
 # Installers are unsigned unless the signing secrets exist (the list is in
 # docs/desktop-release.md). Unsigned macOS apps cannot update themselves.
@@ -48,18 +48,24 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "build: installers only; rehearse: time real updates to a version (or this branch); promote: point a channel at a published version"
+        description: "build: installers only; rehearse: time real updates to the build of run_id; promote: point a channel at a published version"
         type: choice
         options: [build, rehearse, promote]
         default: build
       version:
-        description: "promote: the version, e.g. 0.2.0 (its release desktop-v0.2.0 must be published); rehearse: a draft works too"
+        description: "promote: the version, e.g. 0.2.0 (its release desktop-v0.2.0 must be published)"
         required: false
       channel:
         description: "promote: the channel"
         type: choice
         options: [stable, beta]
         default: stable
+      run_id:
+        description: "rehearse: the Desktop run whose signed macOS build to update to"
+        required: false
+      commit:
+        description: "rehearse: the full commit that run must have built"
+        required: false
 
 permissions:
   contents: read
@@ -125,7 +131,7 @@ jobs:
     # Runs when the preflight passed, or was skipped (not a release tag). A draft
     # pull request skips it: the Mac queue is the scarce resource, and the
     # combined branch (not its draft pieces) is the one that needs the build.
-    if: always() && needs.where.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build' || (inputs.action == 'rehearse' && inputs.version == '')) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: always() && needs.where.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     strategy:
       fail-fast: false
       matrix:
@@ -425,8 +431,7 @@ jobs:
   # installer. On runners, never on a person's Mac: the installer's folder and
   # job are shared with an installed ytimesy.
   rehearse:
-    needs: build
-    if: always() && github.event_name == 'workflow_dispatch' && inputs.action == 'rehearse' && (needs.build.result == 'success' || (inputs.version != '' && needs.build.result == 'skipped'))
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'rehearse'
     strategy:
       fail-fast: false
       matrix:
@@ -434,9 +439,24 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     permissions:
-      # A draft release can be read only with write access; nothing is written.
-      contents: write
+      contents: read
+      actions: read
     steps:
+      # Only this repository's own Desktop run, of the commit that was asked for.
+      - name: The run to update to
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          case "$RUN_ID" in ''|*[!0-9]*) echo "run_id is a number"; exit 1 ;; esac
+          case "$COMMIT" in *[!0-9a-f]*) echo "commit is a full commit"; exit 1 ;; esac
+          [ "${#COMMIT}" = 40 ] || { echo "commit is a full commit"; exit 1; }
+          got="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" --jq '[.repository.full_name, .head_repository.full_name, (.path | split("@")[0]), .head_sha] | join(" ")')"
+          echo "run $RUN_ID: $got"
+          [ "$got" = "$GITHUB_REPOSITORY $GITHUB_REPOSITORY .github/workflows/desktop.yml $COMMIT" ] || { echo "::error::not this repository's Desktop run of $COMMIT"; exit 1; }
+          echo "Build under test: run $RUN_ID, commit $COMMIT" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
@@ -448,23 +468,22 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: This branch's build
-        if: inputs.version == ''
+      - name: That run's build
         uses: actions/download-artifact@v4
         with:
           name: ytimesy-desktop-macOS
           path: releases/next
-      - name: The releases
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: The published releases
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
         run: |
-          case "$VERSION" in *[!0-9A-Za-z.-]*) echo "Give a version like 0.2.0"; exit 1 ;; esac
           # The last two universal releases: what installed apps update from.
           get() { gh release download "desktop-v$1" --repo "$GITHUB_REPOSITORY" --pattern latest-mac.yml --pattern '*.zip' --dir "releases/$2"; }
           get 0.2.0-beta.9 older
           get 0.2.0-beta.10 current
-          if [ -n "$VERSION" ]; then get "$VERSION" next; fi
           ls -l releases/*
       - name: Real updates, timed
         env:
