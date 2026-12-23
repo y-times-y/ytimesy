@@ -171,3 +171,80 @@ for (const [when, steps] of Object.entries({
 			},
 			{ repos: ["osprey-app"], claudeCode: true, codexCli: true },
 		));
+
+// The chat's own record can change after the pick too: "New chat" gives the
+// empty chat again, and its row comes back on the account's other login.
+test("a new chat picked for this computer stays there when its record moves to the ChatGPT plan after the pick", () =>
+	journey(
+		context,
+		"new-chat-place-record-changes",
+		async (app) => {
+			const server = await serverOf(context);
+			let undo: (() => Promise<void>) | undefined;
+			try {
+				undo = (await cloudChatsOn(server, RECORDS["a ChatGPT plan"], context))
+					.undo;
+				await readyToMove(app, server, "osprey-app");
+				await app.reload();
+				const newChat = () =>
+					app.c.eval(
+						`document.querySelector('.sidebar-section-add')?.click()`,
+						false,
+					);
+				await newChat();
+				await delay(4000);
+				const empty = (await app.path()).split("/thread/")[1];
+				expect(empty, "the empty chat is open").toBeTruthy();
+				const record = (harness: string, model: string) =>
+					server.client.query(
+						"update agent_session set harness=$2, listed_model_id=$3 where id=$1",
+						[empty, harness, model],
+					);
+				await record("api", "gpt-6.2-sol");
+				await app.reload();
+				await delay(3000);
+				const text = "Remember OSPREY on a changed record";
+				let before: unknown;
+				let after: unknown;
+				const { model } = await app
+					.startChatInAddedFolder(text, {
+						source: "claude-code",
+						noWait: true,
+						picked: async () => {
+							before = await shown(app);
+							await record("codex", "gpt-6.1-terra");
+							// The person comes back to the window: its chats are read again.
+							for (let i = 0; i < 8; i++) {
+								await app.c.eval(
+									`document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event('focus'))`,
+									false,
+								);
+								await delay(1000);
+							}
+							after = await shown(app);
+							console.log(
+								`[e2e] record changed: ${JSON.stringify({ before, after, path: await app.path(), empty })}`,
+							);
+						},
+					})
+					.catch(async (error: unknown) => {
+						throw new Error(
+							`${error instanceof Error ? error.message : error}; the composer: ${JSON.stringify(await shown(app))}`,
+						);
+					});
+				expect(
+					after,
+					"the place and the model after its record changed",
+				).toEqual(before);
+				await expect
+					.poll(() => app.model.requestsFor(text).length, { timeout: 30_000 })
+					.toBe(1);
+				expect(await app.composerModel()).toBe(model);
+				expect(await onTheServer(server, text)).toBe(0);
+			} finally {
+				await undo?.();
+				await server.close();
+			}
+		},
+		{ repos: ["osprey-app"], claudeCode: true, codexCli: true },
+	));
