@@ -144,3 +144,58 @@ for (const { name, slow, enter } of [
 			),
 		180_000,
 	);
+
+// The person opened another chat while the computer was still making the new
+// one: the page took them back, and what they typed next went to the new chat.
+test(
+	"in a browser, a chat opened while a computer still makes the new one stays open and takes what is typed",
+	() =>
+		journey(
+			context,
+			"web-new-chat-typing-elsewhere",
+			async (app) => {
+				const { web, old } = await newChatInBrowser(app);
+				try {
+					for (const text of [FIRST, NEXT]) app.model.sent.add(text);
+					const still = app.whileAppPaused("", 6000);
+					await delay(200);
+					const box = web.page.locator("textarea").first();
+					await box.fill(FIRST);
+					await box.press("Enter");
+					await delay(500);
+					await web.page
+						.locator(
+							`li.sidebar-chat-row[data-chat-id="${old}"] button.sidebar-chat`,
+						)
+						.first()
+						.click();
+					await web.page.waitForURL((url) => url.pathname.endsWith(old));
+					await box.click();
+					await web.page.keyboard.type("typed ");
+					await still;
+					await delay(5000);
+					expect(web.path(), "the chat the person opened").toBe(
+						`/thread/${old}`,
+					);
+					await web.page.keyboard.type("while it opens");
+					expect((await look(web)).value, "the box").toBe(NEXT);
+					await web.page.keyboard.press("Enter");
+					expect(await web.shows(`Echo: ${NEXT}`), "the reply").toBe(true);
+					expect(web.path()).toBe(`/thread/${old}`);
+					expect(app.model.requestsFor(FIRST), "sent once").toHaveLength(1);
+					const made = (await app.chats()).filter((chat) => chat.role !== "y2");
+					expect(made.map((chat) => chat.title).sort()).toEqual([
+						FIRST,
+						"Write the release notes",
+					]);
+				} catch (error) {
+					await web.keepEvidence("web-new-chat-typing-elsewhere");
+					throw error;
+				} finally {
+					await web.close();
+				}
+			},
+			{ repos: ["shop-app"] },
+		),
+	180_000,
+);
