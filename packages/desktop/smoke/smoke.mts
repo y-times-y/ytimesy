@@ -387,17 +387,28 @@ async function launch(debugPort: number): Promise<App> {
 		],
 		{ env: appEnv, stdio: process.env.SMOKE_APP_LOG ? "inherit" : "ignore" },
 	);
+	let gone: string | null = null;
 	const exited = new Promise<number | null>((resolve) =>
-		child.once("exit", (code) => resolve(code)),
+		child.once("exit", (code, signal) => {
+			gone = `it exited with ${code ?? signal}`;
+			resolve(code);
+		}),
 	);
+	// The first start of an Intel app on Apple silicon translates all of it.
+	const startSeconds = Number(process.env.SMOKE_START_SECONDS ?? 60);
+	const startedAt = Date.now();
 	let browser: import("playwright-core").Browser | null = null;
-	for (let attempt = 0; attempt < 120 && !browser; attempt++) {
+	while (!browser && !gone && Date.now() - startedAt < startSeconds * 1000) {
 		await sleep(500);
 		browser = await playwright.chromium
 			.connectOverCDP(`http://127.0.0.1:${debugPort}`)
 			.catch(() => null);
 	}
-	if (!browser) throw new Error("The packaged app did not open its debugging port.");
+	if (!browser)
+		throw new Error(
+			`The packaged app did not open its debugging port: ${gone ?? `nothing in ${startSeconds} s`}.`,
+		);
+	console.log(`started in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
 	const find = () =>
 		browser?.contexts().flatMap((context) => context.pages()).find((p) => p.url().startsWith(appUrl));
 	let found = find();

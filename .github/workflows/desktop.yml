@@ -291,6 +291,8 @@ jobs:
         env:
           SMOKE_APP_LOG: "1"
           SMOKE_APP: ${{ github.workspace }}/packages/desktop/release/mac/ytimesy.app/Contents/MacOS/ytimesy
+          # Its first start is translated whole: 43 s for Electron alone on a 12-core Mac.
+          SMOKE_START_SECONDS: "300"
         run: |
           arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
           node --import tsx packages/desktop/smoke/smoke.mts

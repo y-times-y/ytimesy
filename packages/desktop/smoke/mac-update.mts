@@ -208,7 +208,7 @@ async function rehearse(input: {
 		exitedAt = Date.now();
 	});
 	try {
-		const browser = await until("the app's page", 90_000, () =>
+		const browser = await until("the app's page", input.rosetta ? 300_000 : 90_000, () =>
 			playwright.chromium
 				.connectOverCDP(`http://127.0.0.1:${input.debugPort}`)
 				.catch(() => null),
