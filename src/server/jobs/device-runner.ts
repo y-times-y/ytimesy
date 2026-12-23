@@ -567,9 +567,13 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					notice?.changed(event.sessionId);
 				}
 			: undefined;
+	/** Renewed in place (`renewIdentity`): every later call and connection presents the newest. */
+	let identity = options.identity;
 	const client = new DeviceEdgeClient({
 		edgeUrl: options.edgeUrl,
-		identity: options.identity,
+		get identity() {
+			return identity;
+		},
 		...(options.fetch ? { fetch: options.fetch } : {}),
 		...(options.now ? { now: options.now } : {}),
 		...(onLocalProgress ? { onLocalProgress } : {}),
@@ -773,7 +777,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const hub = options.hub
 		? new DeviceHubClient({
 				edgeUrl: options.edgeUrl,
-				identity: options.identity,
+				get identity() {
+					return identity;
+				},
 				...(options.hub.socket ? { socket: options.hub.socket } : {}),
 				...(options.hub.pingMs ? { pingMs: options.hub.pingMs } : {}),
 				...(options.hub.livenessMs
@@ -1208,6 +1214,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				return localQueue.edit(chatId, messageId, change.text ?? "");
 			localQueue.taken(chatId, messageId);
 			return true;
+		},
+		/** This same computer's renewed identity: the turns running here and the queue go on. */
+		renewIdentity: (next: string) => {
+			identity = next;
 		},
 		wake: () => {
 			lastWakeAt = Date.now();

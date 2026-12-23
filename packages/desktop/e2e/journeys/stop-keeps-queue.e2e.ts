@@ -124,7 +124,20 @@ for (const source of ["anthropic", "claude-code"] as const) {
 					Boolean(asked(app, LATER)),
 				);
 				// The page follows turns the computer started by itself.
-				await app.waitForReply(chatId, SECOND, 15_000);
+				// (The scripted model echoes the first message nobody answered, so the
+				// second one's reply is found by its place, not by its text.)
+				await until("a reply under the second one", async () => {
+					const shown = await app.history();
+					const at = shown.findIndex(
+						({ role, text }) => role === "user" && text.includes(SECOND),
+					);
+					const next = shown[at + 1];
+					return (
+						at >= 0 &&
+						next?.role === "assistant" &&
+						next.text.includes("Echo:")
+					);
+				});
 				await app.waitForReply(chatId, LATER, 15_000);
 				await delay(5000);
 				// Each turn once, in the order they were sent.

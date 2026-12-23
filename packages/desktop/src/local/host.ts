@@ -170,6 +170,7 @@ import {
 	localFirstEnabled,
 	openStoreKey,
 	type RecoveryDialogs,
+	samePairing,
 	storeDirectory,
 } from "./store-chats/setup.ts";
 import { ChatStore } from "./store-chats/store.ts";
@@ -712,6 +713,7 @@ export async function startLocalChats(input: {
 		if (!worker) return startRunner();
 		worker.postMessage({
 			type: "update",
+			...(store.device() ? { identity: store.device()?.identity } : {}),
 			keys: store.keys(),
 			folders: store.folders(),
 			unguardedFolders: store.unguardedFolders(),
@@ -1680,9 +1682,16 @@ export async function startLocalChats(input: {
 			store.device() !== null && store.device()?.deviceId !== pairing.deviceId;
 		if (replacing && !(await confirmPair({ ...confirmWith(event), edge })))
 			throw new Error("Pairing was cancelled.");
+		const before = store.device();
 		await store.pair(pairing);
 		unpairedNote = undefined;
-		startRunner();
+		// The page sends this computer's pairing again on every load and renewal:
+		// the runner takes it in place. A new runner would not know the turns
+		// running in the old one, so Stop could not reach them.
+		if (runner.status !== "refused" && samePairing(before, store.device())) {
+			identityHeader = undefined;
+			updateRunner();
+		} else startRunner();
 		return state();
 	});
 	handle(CHANNELS.localUnpair, (_event, reason) => {

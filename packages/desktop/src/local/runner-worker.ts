@@ -251,6 +251,8 @@ export type RunnerWorkerCommand =
 	| { readonly type: "stop" }
 	| {
 			readonly type: "update";
+			/** This same computer's identity, renewed. */
+			readonly identity?: string;
 			readonly keys: Partial<Record<LocalProvider, string>>;
 			readonly folders: readonly string[];
 			readonly unguardedFolders?: readonly string[];
@@ -1077,6 +1079,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 		} satisfies RunnerWorkerMessage);
 	}
 	if (message?.type === "update") {
+		if (message.identity) runner.renewIdentity(message.identity);
 		keys = message.keys;
 		offer = message.capabilities ?? offer;
 		loginStates = message.logins ?? loginStates;

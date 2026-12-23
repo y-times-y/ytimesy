@@ -120,6 +120,48 @@ const start = (
 	return runner;
 };
 
+describe("a renewed identity", () => {
+	it("is taken in place: the next connection and the next call present it, and the runner stays", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const connected: string[] = [];
+		const called: string[] = [];
+		const sockets: FakeSocket[] = [];
+		const runner = startDeviceRunner({
+			edgeUrl: EDGE,
+			identity: edge.deviceIdentity,
+			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			allowed: () => false,
+			fetch: (url, init) => {
+				called.push(new Headers(init?.headers).get("authorization") ?? "");
+				return edge.fetchEdge(url, init);
+			},
+			now: () => edge.state.now,
+			pollMs: 600_000,
+			hub: {
+				socket: async (_url, identity) => {
+					connected.push(identity);
+					const socket = new FakeSocket();
+					sockets.push(socket);
+					return socket;
+				},
+				backoff: { minMs: 20, maxMs: 100 },
+				pingMs: 60_000,
+				livenessMs: 120_000,
+			},
+		});
+		stops.push(() => runner.stop());
+		expect(await until(() => runner.hubConnected())).toBe(true);
+		expect(connected).toEqual([edge.deviceIdentity]);
+
+		runner.renewIdentity("ytdi1.renewed.sig");
+		await runner.moveStep({} as never).catch(() => undefined);
+		expect(called.at(-1)).toBe("Bearer ytdi1.renewed.sig");
+		sockets[0]?.drop();
+		expect(await until(() => connected.length > 1)).toBe(true);
+		expect(connected[1]).toBe("ytdi1.renewed.sig");
+	});
+});
+
 describe("the push over the standing connection", () => {
 	it("says hello with what the computer offers, and a wake makes it claim at once (the poll is ten minutes away)", async () => {
 		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
