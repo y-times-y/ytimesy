@@ -94,6 +94,7 @@ import {
 	canResumeDisconnectedFollowUp,
 	composerCanStartSignIn,
 	composerSendIsEnabled,
+	connectionFailureIsSignIn,
 	harnessRequiresAccountLogin,
 	selectedHarnessIsConnected,
 } from "#/domain/harness-access";
@@ -1696,6 +1697,22 @@ export function SessionLauncher({
 				? session.models.map((model) => model.id)
 				: null;
 	const localModelChosen = localModels.some((model) => model.id === modelId);
+	// The server made no new chat (its limit): said on "This computer" too, where
+	// a sign-in card has no place. Not when the message goes to a chat only this
+	// computer holds: the server's refusal does not stop that one.
+	const newChatRefusedBy =
+		localModelChosen &&
+		!session.agentSessionId &&
+		!followUpLayout &&
+		session.connection.status === "failed" &&
+		!connectionFailureIsSignIn(session.connection.message) &&
+		!newChatFolderProject({
+			localOnly: localOnlyActive(),
+			here: target?.here === true,
+			place: localFolder ? { folder: localFolder } : null,
+		})
+			? session.connection.provider
+			: null;
 	// On a computer the picker lists only that computer's models; in the cloud, only the cloud's.
 	const localOnlyPicker =
 		Boolean(target) &&
@@ -2903,8 +2920,10 @@ export function SessionLauncher({
 				) : null}
 				<div className="composer-shell" data-slot="composer">
 					<ComposerSignIn
-						harnessReady={harnessReady || localModelChosen}
-						harnessId={harnessId}
+						harnessReady={
+							harnessReady || (localModelChosen && !newChatRefusedBy)
+						}
+						harnessId={newChatRefusedBy ?? harnessId}
 						connection={session.connection}
 						busy={busy}
 						onConnect={onConnect}
