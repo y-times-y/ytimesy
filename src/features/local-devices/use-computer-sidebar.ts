@@ -86,6 +86,10 @@ export function useComputerSidebar(devices: Devices) {
 			...sidebar.rows.map((row) => row.chat),
 			...[...sidebar.chats.values()].flat(),
 		];
+		// A chat its computer no longer lists (it moved to the cloud) is noted again if it comes back.
+		const ids = new Set(all.map((chat) => chat.id));
+		for (const id of noted.current.keys())
+			if (!ids.has(id)) noted.current.delete(id);
 		for (const chat of all) {
 			const deviceId = chat.deviceId;
 			if (!deviceId || noted.current.get(chat.id) === deviceId) continue;

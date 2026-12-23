@@ -1,6 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
-import { connectChatGptPlan } from "../cloud-plan";
+import { connectChatGptPlan, PICK_TERRA } from "../cloud-plan";
 import { journey } from "../harness";
 import {
 	answerMove,
@@ -28,21 +28,6 @@ const SOON_MS = 2_000;
 const TOGGLE = `(document.querySelector('[data-kind=chat-place] [role=radio][aria-checked=true]')?.textContent ?? '').trim()`;
 const SHOWS = (text: string) =>
 	`document.body.innerText.includes(${JSON.stringify(text)})`;
-/** Opens the model picker if needed and picks the plan's model; true once the composer shows it. */
-const PICK_TERRA = `(() => {
-	const select = document.querySelector('#session-harness-select');
-	if (/terra/i.test(select?.textContent || '')) return true;
-	const option = [...document.querySelectorAll('[data-model-option]')].find((e) => /terra/i.test(e.title || e.textContent));
-	if (option) option.click();
-	else {
-		// The picker opens on a source: the plan's is the one asked for.
-		const plan = document.querySelector('button[title$="ChatGPT subscription"]');
-		if (!document.querySelector('.model-picker-catalog')) select?.click();
-		else if (plan && plan.getAttribute('aria-pressed') !== 'true') plan.click();
-	}
-	return false;
-})()`;
-
 for (const [source, label, options] of [
 	["claude-code", "Claude Code", { claudeCode: true }],
 	["anthropic", "an API key", {}],
@@ -95,6 +80,16 @@ for (const [source, label, options] of [
 						async () => (await page<string>(TOGGLE)) === "Cloud",
 						"the toggle on Cloud",
 						SOON_MS,
+					);
+					// The folder is right here, and the app knows it although the server
+					// is told none: the chat can come back once the moving turn has ended.
+					await eventually(
+						async () =>
+							(await page<string>(
+								"[...document.querySelectorAll('[data-kind=chat-place] [role=radio]')].find(e => e.textContent.trim() === 'This computer')?.title ?? ''",
+							)) ===
+							"Move this chat to this computer. A copy stays in the cloud.",
+						"the way back on offer",
 					);
 					// The closing message exists only on this computer: it stays on screen
 					// while the person reads it.

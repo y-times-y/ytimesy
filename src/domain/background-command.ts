@@ -136,6 +136,23 @@ export function hasOpenBackgroundCommand(items: readonly SessionItem[]) {
 	);
 }
 
+/**
+ * An item as a chat's copy on another machine holds it: a command still
+ * running stays where it was started, and nothing there would ever report its
+ * end, so the copy records it as ended without a status.
+ */
+export function withCommandLeftBehind<T>(item: T, now: number): T {
+	const { background } = item as {
+		readonly background?: BackgroundCommandRecord | true;
+	};
+	if (typeof background !== "object" || background.exitCode !== undefined)
+		return item;
+	return {
+		...item,
+		background: { ...background, exitCode: "interrupted", endedAt: now },
+	};
+}
+
 /** An exited background command as observed on the machine. */
 export type BackgroundCommandExit = {
 	readonly id: string;

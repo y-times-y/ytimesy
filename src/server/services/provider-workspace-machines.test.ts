@@ -284,3 +284,32 @@ describe("providerDispatchingWorkspaceMachines", () => {
 		]);
 	});
 });
+
+describe("whether a machine no longer exists", () => {
+	const dispatching = (provider: MachineProviderKind) => {
+		const freestyle = {
+			...fakeMachines("freestyle").machines,
+			confirmedGone: async () => true,
+		};
+		return providerDispatchingWorkspaceMachines({
+			freestyle,
+			ec2: fakeMachines("ec2").machines,
+			lookup: {
+				ofMachine: async () => provider,
+				ofNewMachine: async () => provider,
+			},
+		});
+	};
+	it("is Freestyle's to answer for its own machines", async () => {
+		expect(
+			await dispatching("freestyle").confirmedGone?.(WorkspaceId("vm-1")),
+		).toBe(true);
+	});
+	it("is never yes for an EC2 machine: a host that is down looks the same", async () => {
+		expect(
+			await dispatching("ec2").confirmedGone?.(
+				WorkspaceId("ytimesy-ag-0123456789abcdef"),
+			),
+		).toBe(false);
+	});
+});

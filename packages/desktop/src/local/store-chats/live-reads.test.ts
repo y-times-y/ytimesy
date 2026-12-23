@@ -76,6 +76,16 @@ describe("the store as a live read source", () => {
 		).toMatchObject({ model: "local/anthropic/claude-b", modelAt: 42 });
 	});
 
+	it("says a chat moved to the cloud, so a browser stops reading this computer's old copy", async () => {
+		seed("c1", 1);
+		const handler = storeLiveReadHandler(store);
+		expect(await handler.page("c1", {})).not.toHaveProperty("moved");
+		expect(await handler.since("c1", 0)).not.toHaveProperty("moved");
+		store.setChatMeta("c1", { movedToCloud: true });
+		expect(await handler.page("c1", {})).toMatchObject({ moved: true });
+		expect(await handler.since("c1", 0)).toMatchObject({ moved: true });
+	});
+
 	it("pages the latest turns, then the page before with its anchor", async () => {
 		seed("c1", 10);
 		const handler = storeLiveReadHandler(store);

@@ -1223,6 +1223,11 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsMoveToComputer, (_event, value) =>
 		chats({ ...object(value), op: "move-to-computer" }),
 	);
+	// The page's own window only: the server is told no folder in local-only mode.
+	handle(CHANNELS.chatsReturnFolders, async () => {
+		await refreshRepos();
+		return capabilitiesFromState({ ...state(), repos }).folders;
+	});
 	handle(CHANNELS.chatsUsage, () => chats({ op: "usage" }));
 	handle(CHANNELS.chatsProjects, () => chats({ op: "projects" }));
 	handle(CHANNELS.chatsAddProject, (_event, value) =>

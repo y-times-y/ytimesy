@@ -212,6 +212,7 @@ import {
 } from "#/features/app/keyboard-shortcuts";
 import { useHoldNewBuildReload } from "#/features/app/new-build-reload";
 import { authClient } from "#/features/auth/client";
+import { COMPUTER_LIST_KEY } from "#/features/local-devices/computer-list-query";
 import { FirstSendFolderChoice } from "#/features/local-devices/first-send-folder-choice";
 import {
 	ChatPlace,
@@ -305,9 +306,9 @@ import { SendBlockStep } from "./send-block-step";
 import { SessionControls } from "./session-controls";
 import {
 	computerChatDeviceId,
-	forgetComputerList,
 	isLiveComputer,
 	noteChatModel,
+	noteChatMovedToCloud,
 	stopCommandOnComputer,
 } from "./session-source";
 import { SessionTimeline } from "./session-timeline";
@@ -1356,14 +1357,22 @@ export function SessionLauncher({
 	const [movedToCloudCount, setMovedToCloudCount] = useState(0);
 	useEffect(() => {
 		if (movesDone > movesSeen.current && session.agentSessionId) {
-			const placementKey = chatPlacementKey(session.agentSessionId);
+			const chatId = session.agentSessionId;
 			setMovedToCloudCount((count) => count + 1);
-			// This computer's list now marks the chat moved. The one the page keeps
-			// was read before the move: it is dropped first, then every read that
-			// depends on it asks again (the place; the server's lists, which now
-			// hold the chat, in its repository's project).
-			void forgetComputerList().finally(() => {
-				for (const queryKey of [placementKey, ["projects"], ["agent-sessions"]])
+			// First what the page keeps of the computer's list (read before the
+			// move, it still names the chat as one that runs here), then every read
+			// that depends on it: the place, the sidebar's rows.
+			void noteChatMovedToCloud(chatId).finally(() => {
+				void queryClient.invalidateQueries({
+					queryKey: chatPlacementKey(chatId),
+				});
+				// The chat is now one of the server's, in its repository's project:
+				// the lists that hold its row are read again with it.
+				for (const queryKey of [
+					[COMPUTER_LIST_KEY],
+					["projects"],
+					["agent-sessions"],
+				])
 					void queryClient.invalidateQueries({ queryKey });
 				window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
 			});
@@ -1680,13 +1689,18 @@ export function SessionLauncher({
 	// The sidebar's row shows this chat's selected model and, before its first
 	// message, where it will run.
 	const shownPlace = localModelChosen && target ? "device" : "cloud";
+	const openPlace = placement.data?.place;
 	useEffect(() => {
 		const chatId = session.agentSessionId;
 		if (side || ySquaredKind || opening || !chatId || !modelId) return;
 		return showChatModel(
 			chatId,
 			followUpLayout
-				? { modelId, unsent: false }
+				? {
+						modelId,
+						unsent: false,
+						...(openPlace ? { place: openPlace } : {}),
+					}
 				: { modelId, unsent: true, place: shownPlace },
 		);
 	}, [
@@ -1697,6 +1711,7 @@ export function SessionLauncher({
 		modelId,
 		followUpLayout,
 		shownPlace,
+		openPlace,
 	]);
 	// Set once the person picks a place; the desktop default then stays out.
 	const explicitWhere = useRef(false);
@@ -2831,6 +2846,7 @@ export function SessionLauncher({
 						sessionId={session.agentSessionId}
 						placement={placement.data}
 						serverEnabled={computersQuery.data?.enabled}
+						localOnly={computersQuery.data?.localOnly}
 						devices={
 							computersQuery.data?.enabled
 								? withLiveFolders(computersQuery.data.devices, liveFolders)

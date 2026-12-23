@@ -15,8 +15,8 @@ import {
 	recordWakeFailure,
 } from "#/server/adapters/machine-wake-failures";
 import {
-	WorkspaceCommandError,
 	MachineChatMovedError,
+	WorkspaceCommandError,
 	WorkspaceProvisionError,
 } from "#/server/services/errors";
 import {
@@ -54,6 +54,7 @@ import {
 	resumableMachineStart,
 	spentBudgetEvidence,
 } from "./machine-failure";
+import { providerSaysGone } from "./machine-gone";
 import { reportMachineRateLimit } from "./machine-rate-limit-report";
 import { makeRoomByPausingIdleChats } from "./make-room";
 import {
@@ -411,6 +412,9 @@ export function createFreestyleWorkspaceMachines(
 			}
 		},
 
+		confirmedGone: (workspaceId: WorkspaceId) =>
+			providerSaysGone(() => freestyle.vms.ref(workspaceId).data()),
+
 		async destroy(workspaceId: WorkspaceId): Promise<void> {
 			try {
 				forgetRunningGuest(workspaceId);
@@ -612,7 +616,8 @@ export function createFreestyleWorkspaceMachines(
 				if (verdict === "elsewhere")
 					throw new MachineChatMovedError({
 						slug,
-						message: "This chat moved to another provider; its copy was deleted.",
+						message:
+							"This chat moved to another provider; its copy was deleted.",
 					});
 				throw new Error(
 					"This chat was deleted while its machine was being made.",

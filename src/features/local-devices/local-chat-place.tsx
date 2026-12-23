@@ -17,7 +17,7 @@ import { isOpaqueFolderId } from "#/domain/content-home";
 import { desktopBridge, type LocalChatsState } from "#/domain/desktop-bridge";
 import { desktopErrorView } from "#/domain/desktop-errors";
 import type { ListedComputer } from "#/domain/local-capabilities";
-import { localChats, localOnlyActive } from "#/domain/local-first-active";
+import { localChats } from "#/domain/local-first-active";
 import { MOVE_ASKED_TOAST } from "#/domain/move-to-cloud";
 import {
 	IMPORT_REREAD_MS,
@@ -141,6 +141,10 @@ export function movedToComputerToast(computer: string, hasLocalModel: boolean) {
 		: `Now running on ${computer}. Choose a model on that computer to continue.`;
 }
 
+/** This computer's old copy held something the cloud did not (move-to-computer.ts). */
+const KEPT_ASIDE_TOAST =
+	"This computer's older copy had more in it. It is kept as its own chat.";
+
 /**
  * An open chat's place, above its composer: a toggle between this computer
  * and the cloud (chat-place-toggle.tsx). To the cloud: the chat is asked to
@@ -153,6 +157,7 @@ export function ChatPlace({
 	sessionId,
 	placement,
 	serverEnabled,
+	localOnly,
 	devices,
 	local,
 	repository,
@@ -170,6 +175,8 @@ export function ChatPlace({
 				readonly folder: string | null;
 		  };
 	serverEnabled: boolean | undefined;
+	/** The person's chats stay on their computer (the server lists no folder). */
+	localOnly?: boolean | undefined;
 	/** The user's computers as the server lists them. */
 	devices: readonly ListedComputer[];
 	local: LocalChatsState | null;
@@ -191,12 +198,22 @@ export function ChatPlace({
 	const queryClient = useQueryClient();
 	const toComputer = useServerFn(moveChatToComputerFn);
 	const chatDeviceId = placement.place === "device" ? placement.deviceId : null;
+	// The app's own folders, for a chat whose person's folders the server is not told.
+	const hereFolders = useQuery({
+		queryKey: ["return-folders"],
+		queryFn: async () => (await localChats()?.returnFolders?.()) ?? null,
+		// Before the move too, so the way back is known when the toggle says Cloud.
+		enabled: localOnly === true,
+		staleTime: 30_000,
+	});
 	const view: ChatPlaceView = chatPlaceToggleView({
+		hereFolders: hereFolders.isPending ? null : (hereFolders.data ?? undefined),
 		serverEnabled,
 		place: placement.place,
 		busy,
 		repository,
 		devices,
+		localOnly,
 		hereDeviceId: local?.paired ? local.deviceId : null,
 		chatDeviceId,
 		canPushFromHere: Boolean(desktopBridge()?.local),
@@ -213,6 +230,24 @@ export function ChatPlace({
 				onAskAgentToMove();
 				return option;
 			}
+			// A local-only user's chat has no server record to flip: the app reads the
+			// cloud chat, brings its branch and writes it here whole, and only then the
+			// cloud lets it go. An older app asks for a delete instead: never that one.
+			const chats = localChats();
+			if (option.here && localOnly) {
+				const bridge = desktopBridge()?.local;
+				if (!chats?.moveToComputer || !chats.returnFolders || !bridge)
+					throw new Error("Update the ytimesy app to move this chat here.");
+				await ensureChatFolder(bridge, option.folder, sessionId);
+				const moved = await chats.moveToComputer({
+					chatId: sessionId,
+					folder: option.folder,
+				});
+				if (!moved.ok) throw new Error(moved.message);
+				if (moved.keptAside) toast(KEPT_ASIDE_TOAST);
+				await queryClient.invalidateQueries({ queryKey: ["agent-sessions"] });
+				return option;
+			}
 			// To a computer. When it is this one, the app makes the worktree
 			// first, so a branch that cannot be fetched stops the move before
 			// anything changes; for another computer its runner does it before
@@ -227,19 +262,6 @@ export function ChatPlace({
 					sessionId,
 					branch: cloudBranch,
 				});
-			}
-			// A local-only user's chat has no server record to flip: the app reads the
-			// cloud chat, writes it here whole, and only then deletes the cloud copy.
-			const mover = localChats()?.moveToComputer;
-			if (option.here && mover && localOnlyActive()) {
-				const moved = await mover({
-					chatId: sessionId,
-					folder: option.folder,
-				});
-				if (!moved.ok) throw new Error(moved.message);
-				if (moved.cloudCopyKept && moved.message) toast(moved.message);
-				await queryClient.invalidateQueries({ queryKey: ["agent-sessions"] });
-				return option;
 			}
 			await toComputer({
 				data: {
@@ -261,6 +283,7 @@ export function ChatPlace({
 				place: "device" as const,
 				deviceId: option.deviceId,
 				folder: option.folder,
+				...(localOnly && option.here ? { localOnly: true as const } : {}),
 			});
 			const hasLocalModel = onMovedToComputer?.(option.deviceId) !== false;
 			toast(movedToComputerToast(option.deviceName, hasLocalModel));

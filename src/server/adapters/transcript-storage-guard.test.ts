@@ -49,6 +49,8 @@ const REWRITES_ALLOWED: Record<string, number> = {
 	// idle-chat writers (compare-and-set against the effective chat)
 	"src/server/adapters/background-command-sessions.ts": 1,
 	"src/server/adapters/conversation-recovery.ts": 1,
+	// a chat back from a computer: its array is emptied once every item of it is staged, the whole history follows as rows
+	"src/server/adapters/device-move-cloud.ts": 1,
 	"src/server/adapters/memory-settings.ts": 1,
 	"src/server/adapters/subagents.ts": 1,
 };

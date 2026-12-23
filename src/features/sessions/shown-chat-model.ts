@@ -12,7 +12,11 @@ export type ShownChatModel = {
 	readonly modelId: string;
 	/** The chat has no message: the composer's picker is its only place. */
 	readonly unsent: boolean;
-	/** Where the first message will go; set only while `unsent`. */
+	/**
+	 * While `unsent`, where the first message will go; then the place the
+	 * composer's toggle shows, once it is known (the list the row comes from can
+	 * be seconds behind a new chat or a move).
+	 */
 	readonly place?: "cloud" | "device";
 };
 
@@ -65,7 +69,12 @@ export function withShownModel(
 	model: ShownChatModel | undefined,
 ): SidebarChat {
 	if (!model?.modelId) return chat;
-	if (!model.unsent) return { ...chat, listedModelId: model.modelId };
+	if (!model.unsent)
+		return {
+			...chat,
+			listedModelId: model.modelId,
+			...(model.place ? { executionPlace: model.place } : {}),
+		};
 	// Its first message went from elsewhere: the chat's own record is newer.
 	if (chat.title !== "New session") return chat;
 	return {

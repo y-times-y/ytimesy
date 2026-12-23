@@ -222,6 +222,7 @@ create index local_super_agent_by_project on local_super_agent(project_id);
 	},
 ];
 
+import { apiConversation } from "../../../../../src/domain/api-conversation.ts";
 import {
 	moveSuperAgent,
 	nextSuperAgentRank,
@@ -230,8 +231,22 @@ import {
 	type SuperAgent,
 } from "../../../../../src/domain/super-agents.ts";
 import type { LocalHelperRecord } from "../../../../../src/server/jobs/local-helpers.ts";
+import { mergeMovedCopy } from "./moved-copy.ts";
 
 export type StoreHook = (point: string) => void;
+
+/** `keptAside`: the chat this computer's old copy went to, because it held something the cloud did not. */
+export type AdoptedCloudChat =
+	| {
+			readonly written: true;
+			readonly cloudAdded?: true;
+			readonly keptAside?: string;
+	  }
+	| {
+			readonly written: false;
+			/** It lives here; the end of its moving turn is not in the cloud yet; it runs or something waits here. */
+			readonly reason: "here" | "unsent" | "waiting";
+	  };
 
 export type ChatStoreOptions = {
 	readonly now?: () => number;
@@ -283,6 +298,14 @@ export type ChatMeta = {
 	readonly projectId?: string;
 	/** The chat moved to the cloud: this copy is a snapshot and the server holds the chat now. */
 	readonly movedToCloud?: boolean;
+	/**
+	 * The chat is coming back: this copy is the cloud's history at this revision,
+	 * and the server has not said yet that it let the chat go. Until then the
+	 * chat is still the cloud's (`movedToCloud` stays).
+	 */
+	readonly returning?: string;
+	/** The turn that moved the chat is not wholly in the cloud yet: it starts after this item (null: first). Absent once sent. */
+	readonly movedRest?: { readonly after: string | null };
 	/** The chat began as a coding agent's session on this computer (its name): no route is known until the first turn here. */
 	readonly importedFrom?: string;
 	/** The person hid this imported chat (when): it stays here, unlisted, and the importer never brings it again. */
@@ -1168,10 +1191,15 @@ export class ChatStore {
 	/**
 	 * Move to computer for a local-only user (docs/design/local-only-chats.md,
 	 * 4.6): a cloud chat's items become this computer's own chat, whole, in one
-	 * transaction (a chat that cannot be written leaves nothing). It is an
-	 * ordinary local chat: same id, its folder and branch, `localOnly`, no
-	 * import tag. A chat this computer already holds is left as it is (false).
-	 * The caller asks the server to delete its copy only after this returns true.
+	 * transaction (a chat that cannot be written leaves what was there). It is an
+	 * ordinary local chat: same id, its folder and branch, `localOnly`, no import
+	 * tag, and its transcript as the model's history, so it can be continued.
+	 *
+	 * A copy this computer kept when it moved the chat to the cloud is replaced
+	 * only when the cloud holds everything in it; otherwise that copy stays, as a
+	 * chat of its own. A chat that lives here is never touched.
+	 *
+	 * With `rev` the chat stays the cloud's until `settleReturn`.
 	 */
 	adoptCloudChat(input: {
 		readonly chatId: string;
@@ -1179,32 +1207,138 @@ export class ChatStore {
 		readonly folder: string;
 		readonly branch: string | null;
 		readonly items: readonly SessionItem[];
-	}): boolean {
+		readonly rev?: string;
+	}): AdoptedCloudChat {
 		return this.write("adopt-cloud-chat", true, () => {
-			if (this.existingChats([input.chatId]).size > 0) return false;
-			this.apply(input.chatId, "move", {
-				fromId: input.items[0]?.id ?? null,
-				items: input.items,
-			});
-			this.prepare("update chat set state='idle', from_start=1 where id=?").run(
-				input.chatId,
+			const { chatId } = input;
+			const before = this.metaOf(chatId);
+			let items = input.items;
+			let keptAside: string | undefined;
+			let cloudAdded = false;
+			if (this.existingChats([chatId]).size > 0) {
+				if (!before?.movedToCloud) return { written: false, reason: "here" };
+				if (before.movedRest) return { written: false, reason: "unsent" };
+				if (
+					this.chatInfo(chatId)?.state === "running" ||
+					this.queueList(chatId).length ||
+					this.outboxList().some((entry) => entry.chatId === chatId)
+				)
+					return { written: false, reason: "waiting" };
+				const copy = this.items(chatId).map(({ item }) => item);
+				const merged = mergeMovedCopy(copy, input.items);
+				items = merged.items;
+				cloudAdded = merged.added;
+				if (!merged.holdsAll) keptAside = this.keepCopyAside(chatId, before);
+				this.prepare("delete from item where chat_id=?").run(chatId);
+				this.prepare("delete from message where chat_id=?").run(chatId);
+				this.forgetCaches(chatId);
+			}
+			this.writeWholeChat(
+				chatId,
+				items,
+				apiConversation(items),
+				items[0]?.id ?? null,
 			);
-			if (input.title)
-				this.prepare("update chat set title=? where id=?").run(
-					this.sealer.seal(
-						sessionTitleFromText(input.title),
-						`chat-title|${input.chatId}`,
-					),
-					input.chatId,
-				);
-			this.mergeMeta(input.chatId, {
+			if (input.title && !before?.userTitle)
+				this.sealTitle(chatId, sessionTitleFromText(input.title));
+			this.mergeMeta(chatId, {
 				folder: input.folder,
 				...(input.branch ? { branch: input.branch } : {}),
 				localOnly: true,
+				...(input.rev ? { movedToCloud: true, returning: input.rev } : {}),
 			});
-			this.forgetCaches(input.chatId);
-			return true;
+			this.forgetCaches(chatId);
+			return {
+				written: true,
+				...(cloudAdded ? { cloudAdded: true as const } : {}),
+				...(keptAside ? { keptAside } : {}),
+			};
 		});
+	}
+
+	/** Inside a transaction: items and messages as a chat's whole content, one finished turn, idle. */
+	private writeWholeChat(
+		chatId: string,
+		items: readonly SessionItem[],
+		messages: readonly unknown[],
+		firstItemId: string | null,
+	) {
+		const turnId = crypto.randomUUID();
+		this.apply(chatId, turnId, {
+			fromId: firstItemId,
+			items,
+			messages,
+			messagesFrom: 0,
+		});
+		this.prepare(
+			`insert into turn(id, chat_id, state, first_item_id, owner_epoch, started_at, ended_at)
+			 values(?,?,?,?,?,?,?)`,
+		).run(
+			turnId,
+			chatId,
+			"completed",
+			firstItemId,
+			"move",
+			this.now(),
+			this.now(),
+		);
+		this.prepare("update chat set state='idle', from_start=1 where id=?").run(
+			chatId,
+		);
+	}
+
+	private sealTitle(chatId: string, title: string) {
+		this.prepare("update chat set title=? where id=?").run(
+			this.sealer.seal(title, `chat-title|${chatId}`),
+			chatId,
+		);
+	}
+
+	/** Inside a transaction: this computer's copy of a chat as a chat of its own. The branch stays the chat's. */
+	private keepCopyAside(chatId: string, meta: ChatMeta): string {
+		const id = crypto.randomUUID();
+		const items = this.items(chatId).map(({ item }) => item);
+		this.writeWholeChat(
+			id,
+			items,
+			this.messages(chatId).map(({ message }) => message),
+			items[0]?.id ?? null,
+		);
+		const title = this.chatInfo(chatId)?.title;
+		this.sealTitle(id, `${title ?? "Chat"} (kept from this computer)`);
+		const {
+			movedToCloud: _moved,
+			movedRest: _rest,
+			returning: _returning,
+			branch: _branch,
+			recordedBranch: _recorded,
+			branchNote: _note,
+			bulkImport: _import,
+			projectId: _project,
+			...rest
+		} = meta;
+		this.mergeMeta(id, { ...rest, localOnly: true, userTitle: true });
+		this.forgetCaches(id);
+		return id;
+	}
+
+	/** Chats written here whose cloud side has not answered yet, and the revision each holds. */
+	returningChats(): { chatId: string; rev: string }[] {
+		return this.chatInfos().flatMap((info) =>
+			info.meta?.returning
+				? [{ chatId: info.id, rev: info.meta.returning }]
+				: [],
+		);
+	}
+
+	/** The server's answer to a chat that came back: it let the chat go (this computer's now), or the cloud keeps it. Durable. */
+	settleReturn(chatId: string, letGo: boolean) {
+		this.write("settle-return", true, () =>
+			this.mergeMeta(chatId, {
+				returning: undefined,
+				...(letGo ? { movedToCloud: undefined } : {}),
+			}),
+		);
 	}
 
 	/**

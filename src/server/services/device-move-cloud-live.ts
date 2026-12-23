@@ -3,7 +3,9 @@ import {
 	cloudChatForComputer,
 	cloudChatProject,
 	commitMove,
-	deleteCloudChatAfterCopy,
+	finishMovedTurn,
+	keepChatOnComputer,
+	machineOfChat,
 	projectOfRepository,
 	stageMoveItems,
 } from "../adapters/device-move-cloud";
@@ -11,13 +13,17 @@ import { noteSessionsChanged } from "../adapters/list-change-notes";
 import { assertCloudConsent } from "../adapters/training-consent";
 import { workspaceForProject } from "../adapters/workspaces";
 import type { DeviceMovePorts } from "./device-move-cloud";
+import { chatMachineWork, removeChatMachine } from "./moved-chat-machine";
 import {
 	saveAccountWideSecret,
 	saveVisibleProjectSecret,
 } from "./project-secrets";
+import type { WorkspaceMachines } from "./workspace-machines";
 
 /** The live ports of a move: the database, the account's consent and the repository's project. */
-export function liveDeviceMovePorts(): DeviceMovePorts {
+export function liveDeviceMovePorts(
+	machines: (() => WorkspaceMachines) | undefined,
+): DeviceMovePorts {
 	return {
 		consent: async (userId) => {
 			try {
@@ -31,6 +37,7 @@ export function liveDeviceMovePorts(): DeviceMovePorts {
 		},
 		stage: stageMoveItems,
 		commit: commitMove,
+		finish: finishMovedTurn,
 		abort: abortMove,
 		projectForRepository: async (userId, repository) => {
 			// The user's own project of that repository, when there is one: no GitHub call.
@@ -67,7 +74,19 @@ export function liveDeviceMovePorts(): DeviceMovePorts {
 			else await saveVisibleProjectSecret({ userId, projectId, ...secret });
 		},
 		read: cloudChatForComputer,
-		deleteChat: deleteCloudChatAfterCopy,
+		machineWork: async (userId, chatId) => {
+			const machine = await machineOfChat(userId, chatId);
+			// A host that reaches no machines cannot say what is on one.
+			if (!machine || !machines) return { ok: false, found: [] };
+			return chatMachineWork(machines(), machine);
+		},
+		clearMachine: async (userId, chatId) => {
+			const machine = await machineOfChat(userId, chatId);
+			if (!machine?.onComputer) return { ok: true };
+			if (!machines) return { ok: false, found: [] };
+			return removeChatMachine(machines(), machine);
+		},
+		returnChat: keepChatOnComputer,
 		notify: (userId, projectId) => noteSessionsChanged(userId, projectId),
 	};
 }

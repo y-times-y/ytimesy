@@ -7,6 +7,7 @@ import {
 import { jsonbText } from "#/domain/jsonb";
 import { hubTopic } from "#/domain/user-hub";
 import { database } from "./database";
+import { chatOnComputer } from "./moved-to-computer-sql";
 import { noteUserHub } from "./user-hub-notes";
 
 /** Opens a fork's journal in the transaction that makes its chat row. */
@@ -142,7 +143,8 @@ export async function forkSourcePlacement(userId: string, sessionId: string) {
 		ever_ran: boolean;
 		device_available: boolean;
 	}>(
-		`select s.execution_place,s.device_id,s.device_folder,
+		`select s.execution_place,s.device_id,
+		 case when ${chatOnComputer("s")} then null else s.device_folder end as device_folder,
 		 (s.execution_place='device'
 		   or exists(select 1 from api_turn d where d.session_id=s.id and d.executor='device')) as ever_ran,
 		 exists(select 1 from local_device d where d.id=s.device_id and d.user_id=$1 and d.revoked_at is null) as device_available

@@ -89,7 +89,7 @@ describe.skipIf(!CHROME)("art on a region's documented selector", () => {
 			executablePath: CHROME,
 			args: ["--no-sandbox"],
 		});
-	});
+	}, 60_000);
 	afterAll(async () => {
 		await browser?.close();
 	});

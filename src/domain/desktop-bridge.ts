@@ -18,6 +18,7 @@ import type {
 	PrepareImportAnswer,
 } from "./agent-sessions-view";
 import type { DesktopEventName } from "./analytics";
+import type { HereFolder } from "./chat-place-toggle";
 import type {
 	CliId,
 	CliToolsState,
@@ -377,9 +378,10 @@ export interface LocalChatsReadBridge {
 	}): Promise<string | null>;
 	/**
 	 * Move to computer (local-only mode): the cloud chat is read with this
-	 * computer's identity, written here whole in `folder`, and only then
-	 * deleted in the cloud. `cloudCopyKept` when the local copy is written but
-	 * the cloud copy could not be deleted yet. Absent in an older app.
+	 * computer's identity, its branch is brought to `folder`, the chat is written
+	 * here whole, and only then the cloud lets it go (it keeps a copy).
+	 * `keptAside`: this computer's older copy held something the cloud did not,
+	 * and is this chat now.
 	 */
 	moveToComputer?(input: {
 		readonly chatId: string;
@@ -389,11 +391,16 @@ export interface LocalChatsReadBridge {
 				readonly ok: true;
 				readonly items: number;
 				readonly branch: string | null;
-				readonly cloudCopyKept?: true;
-				readonly message?: string;
+				readonly keptAside?: string;
 		  }
 		| { readonly ok: false; readonly message: string }
 	>;
+	/**
+	 * This computer's folders with their repositories, for the page only (in
+	 * local-only mode the server is told none of them). Its presence says that
+	 * `moveToComputer` keeps the cloud's copy: an older app's asked to delete it.
+	 */
+	returnFolders?(): Promise<readonly HereFolder[]>;
 	/**
 	 * The projects of this computer (local-only mode): folders the app holds as
 	 * projects with no server row. Empty when the store is closed. Absent in an

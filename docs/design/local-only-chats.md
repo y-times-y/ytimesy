@@ -235,7 +235,8 @@ holds the list refetches on it.
   branch, then asks the server to **create** the cloud chat and uploads the
   history in chunks (`deviceMoveHistory` today), then the server commits. The
   chat then exists in the cloud and the local copy is marked `movedToCloud`
-  (a snapshot) **[V]** (`ChatMeta.movedToCloud`). Secrets go by name as
+  (a snapshot) **[V]** (`ChatMeta.movedToCloud`). The rest of the turn that
+  made the move follows when it ends (`finish`). Secrets go by name as
   today. There is no flip and no abort that needs a trigger exemption.
 - **Move to computer:** the app reads the cloud chat as its owner, writes a
   local chat with the same content, and asks the server to delete the cloud

@@ -16,6 +16,8 @@ export type ChatsWorker = {
 };
 
 export const CHATS_ANSWER_TIMEOUT_MS = 10_000;
+/** A move may start the chat's cloud machine, look through it and fetch a branch. */
+export const MOVE_ANSWER_TIMEOUT_MS = 10 * 60_000;
 
 export type ChatsCall = (request: unknown) => Promise<unknown>;
 
@@ -102,17 +104,22 @@ export function createChatsCall(
 				if (reply?.type === "chats-reply" && reply.id === id)
 					done(reply.answer);
 			};
-			const timer = setTimeout(() => {
-				if (request.op === "send") {
-					stalled.value = true;
-					try {
-						options.onSendStalled?.(stalledSendClass(request.modelId));
-					} catch {
-						// Diagnostics are best effort.
+			const timer = setTimeout(
+				() => {
+					if (request.op === "send") {
+						stalled.value = true;
+						try {
+							options.onSendStalled?.(stalledSendClass(request.modelId));
+						} catch {
+							// Diagnostics are best effort.
+						}
 					}
-				}
-				done(miss(request));
-			}, options.timeoutMs ?? CHATS_ANSWER_TIMEOUT_MS);
+					done(miss(request));
+				},
+				request.op === "move-to-computer"
+					? MOVE_ANSWER_TIMEOUT_MS
+					: (options.timeoutMs ?? CHATS_ANSWER_TIMEOUT_MS),
+			);
 			if (request.op === "send" && options.holdSend?.()) return;
 			worker.on("message", listener);
 			worker.postMessage({ type: "chats-request", id, request });

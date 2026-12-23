@@ -1,12 +1,21 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type {
+	DeviceMoveAnswer,
+	DeviceMoveRequest,
+} from "#/domain/turn-box-protocol";
 import { readEnvFiles } from "../../../packages/ytimesy-cli/src/env-file";
 import { createPrivateRepository } from "../../../packages/ytimesy-cli/src/github-cli";
 import {
 	checkUntrackedFile,
 	filterUntrackedFiles,
 } from "../../../packages/ytimesy-cli/src/untracked";
+import {
+	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+	runningBackgroundCommands,
+	withCommandLeftBehind,
+} from "../../domain/background-command";
 import {
 	approvalError,
 	type MovePlan,
@@ -18,6 +27,7 @@ import {
 	splitSecretNames,
 	userApprovalError,
 } from "../../domain/move-to-cloud";
+import type { SessionItem } from "../../domain/session-item";
 import type { MoveToCloudPorts } from "../services/move-to-cloud-tool";
 import {
 	type ChatBranchRecord,
@@ -48,8 +58,23 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
 export type MoveHistorySource = {
 	items(chatId: string): { position: number; item: unknown }[];
 	/** The chat is in the cloud now: this computer's copy becomes a snapshot. */
-	markMoved?(chatId: string): void;
+	markMoved?(chatId: string, rest?: MovedRest): void;
+	/** Turns that moved their chat, ended here, and are not wholly in the cloud yet (moved-turn-rest.ts). */
+	unsentRest?(): {
+		chatId: string;
+		after: string | null;
+		items: readonly unknown[];
+	}[];
+	/** The cloud has the whole of it. */
+	restSent?(chatId: string): void;
+	/** Finishes chats on their way back to this computer whose last step was cut off (the app's move-to-computer.ts). */
+	finishReturns?(
+		move: (request: DeviceMoveRequest) => Promise<DeviceMoveAnswer>,
+	): Promise<void>;
 };
+
+/** Where the turn that made the move starts in the chat: after this item (null: it is the chat's first). */
+export type MovedRest = { readonly after: string | null };
 
 export type CreatedRepository = {
 	readonly fullName: string;
@@ -63,6 +88,14 @@ type MoveSession = Pick<TurnBoxTurnSession, "port" | "itemsFrom"> & {
 	/** The chat's items from the server, when no local store holds them. */
 	readonly history?: () => Promise<{ readonly items?: readonly unknown[] }>;
 };
+
+/** The messages among a chat's items, as the plan, the computer's question and the result count them. */
+const messageCount = (items: readonly unknown[]) =>
+	items.filter((item) =>
+		["userMessage", "agentMessage"].includes(
+			String((item as { kind?: unknown }).kind),
+		),
+	).length;
 
 /** Items per history upload and the most bytes one upload carries. */
 const CHUNK_ITEMS = 100;
@@ -246,10 +279,39 @@ export function deviceMoveToCloud(input: {
 		return stop === -1 ? all : all.slice(0, stop);
 	};
 
-	/** Sends the settled items the server lacks, in order; returns how many. */
+	/**
+	 * What of the running turn goes with a chat the move creates: the message
+	 * that started it (the person's "yes"). The rest of the turn follows when it
+	 * ends (moved-turn-rest.ts); if this computer goes away first, the cloud chat
+	 * ends on that message and nothing in it runs. A chat with a server record
+	 * already has it there.
+	 */
+	const openingItems = (settled: readonly unknown[]) => {
+		if (!input.createsChat || !input.history) return [];
+		const all = input.history.items(sessionId).slice(settled.length);
+		const end = all.findIndex(
+			(entry) => (entry.item as { kind?: string }).kind !== "userMessage",
+		);
+		return end === -1 ? all : all.slice(0, end);
+	};
+
+	/** Every item that goes with the chat when it moves now. */
+	const movingItems = () => {
+		const settled = settledItems();
+		return [...settled, ...openingItems(settled)].map((entry) => entry.item);
+	};
+
+	/** Sends the settled items the server lacks, in order. */
 	const uploadHistory = async (onState: (contentFree: boolean) => void) => {
-		const items = settledItems();
-		if (!items.length) return 0;
+		const settled = settledItems();
+		const opening = openingItems(settled);
+		// A command left running here is not running there.
+		const now = Date.now();
+		const items = [...settled, ...opening].map((entry) => ({
+			...entry,
+			item: withCommandLeftBehind(entry.item, now),
+		}));
+		if (!items.length) return;
 		const { ids, contentHome } = (await session.port(
 			"deviceMoveState",
 			{},
@@ -265,15 +327,13 @@ export function deviceMoveToCloud(input: {
 		const firstMissing = items.findIndex(
 			(entry, index) => have[index] !== (entry.item as { id?: string }).id,
 		);
-		if (firstMissing === -1) return 0;
-		let sent = 0;
+		if (firstMissing === -1) return;
 		let chunk: Record<string, unknown>[] = [];
 		let bytes = 0;
 		let from = firstMissing;
 		const flush = async () => {
 			if (!chunk.length) return;
 			await session.port("deviceMoveHistory", { from, items: chunk });
-			sent += chunk.length;
 			from += chunk.length;
 			chunk = [];
 			bytes = 0;
@@ -289,7 +349,6 @@ export function deviceMoveToCloud(input: {
 			bytes += size;
 		}
 		await flush();
-		return sent;
 	};
 
 	const plan: MoveToCloudPorts["plan"] = async (turnId) => {
@@ -318,7 +377,10 @@ export function deviceMoveToCloud(input: {
 				.slice(0, LISTED_FILES),
 			secrets: accepted,
 			secretsRefused: refused,
-			historyItems: settledItems().length,
+			// Everything said so far, this turn's request included.
+			historyItems: messageCount(
+				(input.history?.items(sessionId) ?? []).map((entry) => entry.item),
+			),
 			messagesHaveKeys: messagesHaveKeys(
 				settledItems().map((entry) => entry.item as { kind?: unknown }),
 			),
@@ -336,8 +398,8 @@ export function deviceMoveToCloud(input: {
 		const files = request.includeFiles ?? [];
 		const secretNames = request.secrets ?? [];
 
-		// The approving turn must have been started by the user's own message
-		// after the plan, read from the chat's record (the agent cannot write it).
+		// The newest message this turn has read must be the user's own, after the
+		// plan, read from the chat's record (the agent cannot write it).
 		const record =
 			input.history?.items(sessionId).map((entry) => entry.item) ??
 			(await session.history?.().catch(() => undefined))?.items ??
@@ -346,6 +408,10 @@ export function deviceMoveToCloud(input: {
 			record as never,
 			saved.startItemId,
 			session.itemsFrom,
+			{
+				planId: saved.planId,
+				madeThisTurn: request.turnId === saved.turnId,
+			},
 		);
 		if (notUser) throw new MoveRefused(notUser);
 
@@ -366,6 +432,7 @@ export function deviceMoveToCloud(input: {
 			saved.repository.kind === "project"
 				? saved.repository.name
 				: (request.repositoryName ?? saved.repository.suggestedName);
+		const historyItems = messageCount(movingItems());
 		const confirmed = await input
 			.confirm({
 				branch,
@@ -373,7 +440,7 @@ export function deviceMoveToCloud(input: {
 				newRepository: saved.repository.kind === "new",
 				files: [...files],
 				secrets: [...secretNames],
-				historyItems: settledItems().length,
+				historyItems,
 				...(saved.messagesHaveKeys ? { messagesHaveKeys: true } : {}),
 			})
 			.catch(() => false);
@@ -458,9 +525,8 @@ export function deviceMoveToCloud(input: {
 		// account's with its first history write (one transaction); if anything
 		// after that fails, the chat is put back on its computer, content-free.
 		let contentFree = false;
-		let historyItems = 0;
 		try {
-			historyItems = await uploadHistory((free) => {
+			await uploadHistory((free) => {
 				contentFree = free;
 			});
 			// A chat that has a server record keeps its project; one that has none is
@@ -483,7 +549,16 @@ export function deviceMoveToCloud(input: {
 		}
 		plans.delete(sessionId);
 		try {
-			input.history?.markMoved?.(sessionId);
+			input.history?.markMoved?.(
+				sessionId,
+				input.createsChat
+					? {
+							after:
+								(settledItems().at(-1)?.item as { id?: string } | undefined)
+									?.id ?? null,
+						}
+					: undefined,
+			);
 		} catch {
 			// The local copy keeps reading as before; the server holds the chat.
 		}
@@ -511,6 +586,13 @@ export function deviceMoveToCloud(input: {
 				failed.push(name);
 			}
 		}
+		const stillRunningHere = runningBackgroundCommands(
+			(input.history?.items(sessionId) ?? []).map(
+				(entry) => entry.item as SessionItem,
+			),
+			Date.now(),
+			BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+		).map((command) => command.label);
 		return {
 			moved: true as const,
 			branch,
@@ -518,6 +600,7 @@ export function deviceMoveToCloud(input: {
 			files: copied,
 			secrets: saved_,
 			...(failed.length ? { secretsFailed: failed } : {}),
+			...(stillRunningHere.length ? { stillRunningHere } : {}),
 		};
 	};
 

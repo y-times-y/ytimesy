@@ -21,7 +21,12 @@ export type ModelRequest = {
 
 /** A scripted decision for one request (reliability battery). */
 export type Decision =
-	| { tool: { name: string; input: unknown }; delayMs?: number }
+	| {
+			tool: { name: string; input: unknown };
+			/** What the model says before the call, in the same answer (Messages API only). */
+			text?: string;
+			delayMs?: number;
+	  }
 	| { status: number }
 	| {
 			text: string;
@@ -67,7 +72,7 @@ const delta = (text: string) =>
 	});
 
 type Block = { type?: string; text?: string; content?: unknown };
-const toolUse = (id: string, name: string, input: unknown) =>
+const toolUse = (id: string, name: string, input: unknown, said = "") =>
 	sse("message_start", {
 		message: {
 			id,
@@ -80,15 +85,23 @@ const toolUse = (id: string, name: string, input: unknown) =>
 			usage: { input_tokens: 5, output_tokens: 1 },
 		},
 	}) +
+	(said
+		? sse("content_block_start", {
+				index: 0,
+				content_block: { type: "text", text: "" },
+			}) +
+			delta(said) +
+			sse("content_block_stop", { index: 0 })
+		: "") +
 	sse("content_block_start", {
-		index: 0,
+		index: said ? 1 : 0,
 		content_block: { type: "tool_use", id: `toolu_${id}`, name, input: {} },
 	}) +
 	sse("content_block_delta", {
-		index: 0,
+		index: said ? 1 : 0,
 		delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
 	}) +
-	sse("content_block_stop", { index: 0 }) +
+	sse("content_block_stop", { index: said ? 1 : 0 }) +
 	sse("message_delta", {
 		delta: { stop_reason: "tool_use", stop_sequence: null },
 		usage: { output_tokens: 3 },
@@ -485,7 +498,9 @@ export async function startScriptedModel(
 					if (decision && "delayMs" in decision && decision.delayMs)
 						await new Promise((r) => setTimeout(r, decision.delayMs));
 					const first =
-						decision && "text" in decision ? decision.first : undefined;
+						decision && "text" in decision && !("tool" in decision)
+							? decision.first
+							: undefined;
 					if (first) {
 						await first.when;
 						response.setHeader("content-type", "text/event-stream");
@@ -493,7 +508,7 @@ export async function startScriptedModel(
 					}
 					if (decision && "until" in decision && decision.until)
 						await decision.until;
-					if (first && decision && "text" in decision)
+					if (first && decision && "text" in decision && decision.text)
 						return response.end(
 							delta(decision.text.slice(first.text.length)) + tail,
 						);
@@ -511,7 +526,12 @@ export async function startScriptedModel(
 					response.setHeader("content-type", "text/event-stream");
 					if (decision && "tool" in decision)
 						return response.end(
-							toolUse(`msg_${calls}`, decision.tool.name, decision.tool.input),
+							toolUse(
+								`msg_${calls}`,
+								decision.tool.name,
+								decision.tool.input,
+								decision.text,
+							),
 						);
 					return response.end(
 						head(`msg_${calls}`) +

@@ -29,6 +29,8 @@ type Computer = {
 	state: string;
 	online: boolean;
 	starts: boolean;
+	/** The chat moved to the cloud: this copy is a snapshot. */
+	moved?: true;
 };
 
 function world(initial: Partial<Computer> = {}) {
@@ -43,6 +45,7 @@ function world(initial: Partial<Computer> = {}) {
 	const reads: { op: string; args: unknown }[] = [];
 	const notices: string[] = [];
 	const serverQueued = { count: 0 };
+	const movedAway: string[] = [];
 	const fakeFetch = (async (url: string, init: RequestInit) => {
 		const body = JSON.parse(String(init.body));
 		if (url.endsWith("/read")) {
@@ -57,6 +60,7 @@ function world(initial: Partial<Computer> = {}) {
 							hasOlderItems: false,
 							itemsRev: computer.items.length,
 							state: computer.state,
+							...(computer.moved ? { moved: true } : {}),
 							...(computer.model ? { model: computer.model } : {}),
 							...(computer.modelAt ? { modelAt: computer.modelAt } : {}),
 						},
@@ -75,6 +79,7 @@ function world(initial: Partial<Computer> = {}) {
 							more: false,
 							itemsRev: Math.max(0, ...computer.items.map((row) => row.rev)),
 							state: computer.state,
+							...(computer.moved ? { moved: true } : {}),
 						},
 					},
 					{ t: "end" },
@@ -100,8 +105,11 @@ function world(initial: Partial<Computer> = {}) {
 		return failure("unavailable", 503);
 	}) as typeof fetch;
 	let clock = 1_000;
+	/** What the server answers for a chat that is its own (set by a test). */
+	const onServer: { view?: object } = {};
 	const server = {
 		delta: async () => {
+			if (onServer.view) return onServer.view;
 			throw new Error("the server is not asked for a computer's content");
 		},
 		session: async () => {
@@ -120,6 +128,7 @@ function world(initial: Partial<Computer> = {}) {
 			fetch: fakeFetch,
 			now: () => clock,
 			notify: (event) => notices.push(event),
+			onMoved: (chatId) => movedAway.push(chatId),
 		},
 	});
 	live.live.note(CHAT, {
@@ -138,6 +147,8 @@ function world(initial: Partial<Computer> = {}) {
 		sent,
 		reads,
 		notices,
+		movedAway,
+		onServer,
 		serverQueued,
 		advance: (ms: number) => {
 			clock += ms;
@@ -443,4 +454,28 @@ describe("sending to a computer's chat", () => {
 
 it("keeps a sent message as long as the server keeps it", () => {
 	expect(SEALED_MESSAGE_TTL_MS).toBe(INBOX_TTL_MS);
+});
+
+describe("a chat that moved to the cloud while a browser shows it", () => {
+	it("is the server's from the read that says so: the page is told once, and the computer is not asked again", async () => {
+		const w = world({ items: [user("u1", "hi"), agent("a1", "hello", 1)] });
+		const first = await w.source.delta({ sessionId: CHAT } as never);
+		w.onServer.view = {
+			mode: "full",
+			view: { agentSessionId: CHAT, items: [], listedModelId: "" },
+			token: { rev: 9, count: 3 },
+			queuedCount: 0,
+		};
+		w.computer.moved = true;
+		const next = await w.source.delta({
+			sessionId: CHAT,
+			since: first.token,
+		} as never);
+		expect(next.token).toEqual({ rev: 9, count: 3 });
+		expect(w.movedAway).toEqual([CHAT]);
+		const asked = w.reads.length;
+		await w.source.delta({ sessionId: CHAT } as never);
+		expect(w.reads.length).toBe(asked);
+		expect(w.live.has(CHAT)).toBe(false);
+	});
 });

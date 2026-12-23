@@ -29,6 +29,14 @@ export type PlaceTarget = {
 	readonly here: boolean;
 };
 
+/** A folder of this computer, as its own app lists it. */
+export type HereFolder = {
+	readonly path: string;
+	readonly name: string;
+	/** `owner/name` its GitHub remote points at. */
+	readonly repo?: string | undefined;
+};
+
 export type ChatPlaceView =
 	| { readonly show: false }
 	| {
@@ -37,6 +45,7 @@ export type ChatPlaceView =
 			/** The "This computer" option; `targets` is where a cloud chat can go. */
 			readonly device: {
 				readonly disabled?: string;
+				readonly hint?: string;
 				readonly targets: readonly PlaceTarget[];
 			};
 			/** `hint`: what choosing Cloud will do when that is not the plain move (shown as its tooltip). */
@@ -133,7 +142,16 @@ export function chatRunsHere(
 		const keptFromHere =
 			placement.localOnly === true ||
 			(hereDeviceId !== null && placement.deviceId === hereDeviceId);
-		return entry?.movedToCloud && keptFromHere ? { place: "cloud" } : placement;
+		if (entry?.movedToCloud && keptFromHere) return { place: "cloud" };
+		// Back from the cloud: the server never learns the folder, the app has it.
+		if (
+			placement.localOnly &&
+			!placement.folder &&
+			placement.deviceId === hereDeviceId &&
+			heldRunsHere(entry)
+		)
+			return { ...placement, folder: entry.folder };
+		return placement;
 	}
 	if (!heldRunsHere(entry)) return placement;
 	return {
@@ -159,6 +177,11 @@ export function localOnlySendPlace(
 }
 
 const TURN_RUNNING = "A turn is running. Wait for it to finish.";
+/** Said before the move: nothing of the chat is deleted in the cloud (moved-to-computer-sql.ts). */
+const COPY_STAYS =
+	"Move this chat to this computer. A copy stays in the cloud.";
+const LOOKING = "Looking for this project's folder.";
+const NO_WAY_BACK = "This chat cannot move back to a computer yet.";
 const NO_REPOSITORY = "This project has no GitHub repository.";
 const NO_REPOSITORY_HINT =
 	"No GitHub repository yet. The agent will propose a new private repository (and set up git if needed); nothing is sent until you say yes.";
@@ -178,6 +201,14 @@ export function chatPlaceToggleView(input: {
 	/** The chat's project repository, `owner/name`; null when it has none. */
 	readonly repository: string | null;
 	readonly devices: readonly ListedComputer[];
+	/** The person's chats stay on their computer: the server lists none of its folders, so none can be a target. */
+	readonly localOnly?: boolean | undefined;
+	/**
+	 * This computer's folders from the app itself, for a person whose chats stay
+	 * on their computer; absent in a browser and in an app that cannot take a
+	 * chat back; null while the app is asked. They never go to the server.
+	 */
+	readonly hereFolders?: readonly HereFolder[] | null | undefined;
 	/** This window's computer; null in a browser. */
 	readonly hereDeviceId: string | null;
 	/** The computer a chat on a computer runs on. */
@@ -215,7 +246,24 @@ export function chatPlaceToggleView(input: {
 					: { hint: NO_REPOSITORY_HINT },
 		};
 	}
-	const online = input.devices.filter((device) => device.online);
+	const own = input.localOnly && input.hereDeviceId ? input.hereFolders : null;
+	// The app is open in this window, whatever the server last heard of it.
+	const devices = own
+		? input.devices.map((device) =>
+				device.id === input.hereDeviceId
+					? {
+							...device,
+							online: true,
+							capabilities: {
+								providers: [],
+								...device.capabilities,
+								folders: own,
+							},
+						}
+					: device,
+			)
+		: input.devices;
+	const online = devices.filter((device) => device.online);
 	const repository = input.repository;
 	const targets = repository
 		? online.flatMap((device) =>
@@ -236,19 +284,29 @@ export function chatPlaceToggleView(input: {
 					),
 			)
 		: [];
-	const disabled = input.busy
-		? TURN_RUNNING
-		: !repository
-			? NO_REPOSITORY
-			: online.length === 0
-				? "No computer is online."
-				: targets.length === 0
-					? "Add this project's folder on this computer."
-					: undefined;
+	const noWayBack = input.localOnly && !own && targets.length === 0;
+	const looking =
+		noWayBack && input.hereDeviceId !== null && input.hereFolders === null;
+	const disabled = noWayBack
+		? looking
+			? LOOKING
+			: NO_WAY_BACK
+		: input.busy
+			? TURN_RUNNING
+			: !repository
+				? NO_REPOSITORY
+				: online.length === 0
+					? "No computer is online."
+					: targets.length === 0
+						? "Add this project's folder on this computer."
+						: undefined;
 	return {
 		show: true,
 		active: "cloud",
-		device: { ...(disabled ? { disabled } : {}), targets },
+		device: {
+			...(disabled ? { disabled } : own ? { hint: COPY_STAYS } : {}),
+			targets,
+		},
 		cloud: {},
 	};
 }

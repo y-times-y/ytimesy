@@ -19,6 +19,7 @@ import type { LocalProvider } from "../../../../src/domain/local-route.ts";
 import type { ReplyRenderer } from "../../../../src/domain/mod-reply-blocks.ts";
 import type { SealingKey } from "../../../../src/domain/sealed-box.ts";
 import type { ComputerLogins } from "../../../../src/domain/y-squared-local.ts";
+import { forgetClaudeSession } from "../../../../src/server/jobs/device-claude-code.ts";
 import { createInboxTurns } from "../../../../src/server/jobs/device-inbox-turns.ts";
 import type {
 	ReadApprovals,
@@ -30,6 +31,10 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
+import {
+	adoptCloudBranch,
+	folderRepository,
+} from "../../../../src/server/jobs/device-workspace.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
 import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
@@ -1023,7 +1028,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 			return;
 		}
 		// Move to computer (local-only mode): the cloud chat is read with this
-		// computer's identity, written to the store, and only then deleted in the cloud.
+		// computer's identity, written to the store, and only then the cloud lets it go.
 		if (request?.op === "move-to-computer") {
 			const reply = (answer: unknown) =>
 				parentPort?.postMessage({
@@ -1040,12 +1045,28 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 			void moveCloudChatToComputer({
 				client: { move: (step) => runner.moveStep(step) },
 				store: local.store,
+				bringBranch: async (branch) => {
+					const repository = await folderRepository(folder, process.env);
+					return adoptCloudBranch(
+						folder,
+						request.chatId,
+						branch,
+						{
+							...(repository ? { repository } : {}),
+							...(local.hooks.chatBranch
+								? { chatBranch: local.hooks.chatBranch }
+								: {}),
+						},
+						process.env,
+					);
+				},
+				forgetSession: () => forgetClaudeSession(process.env, request.chatId),
 				chatId: request.chatId,
 				folder,
 			}).then(reply, () =>
 				reply({
 					ok: false,
-					message: "The move did not work. Nothing was changed.",
+					message: "The move did not work. The chat stays in the cloud.",
 				}),
 			);
 			return;
