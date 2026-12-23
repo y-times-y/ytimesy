@@ -671,8 +671,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				}),
 			),
 	});
+	/** What this computer offers, and what the last HTTP heartbeat said it does. */
+	const offered = () => JSON.stringify(options.capabilities?.() ?? null);
+	let registered: string | null = null;
+	let registering = 0;
 	const register = async () => {
 		if (stopped) return;
+		const offer = offered();
+		registered = offer;
+		registering++;
 		try {
 			const ok = await client.register({
 				running,
@@ -696,8 +703,14 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				rejected = false;
 				report();
 			}
+			// It changed on the way (the Claude Code sign-in, found a moment after
+			// the start): an older list must not be the server's last word.
+			if (ok && registered === offer && offered() !== offer) void register();
 		} catch {
 			// Offline: the next heartbeat tries again; the turns wait in the cloud.
+			if (registered === offer) registered = null;
+		} finally {
+			registering--;
 		}
 	};
 	void register();
@@ -1225,7 +1238,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		},
 		/** Heartbeats now (a key or folder changed), so the web list is current. */
 		refresh: () => {
-			if (!hub?.sendPresence()) void register();
+			// The hub skips a list equal to the last one it wrote, so a change since
+			// the last HTTP heartbeat goes that way too.
+			const sent = hub?.sendPresence() === true;
+			if (!sent || (registering === 0 && offered() !== registered))
+				void register();
 		},
 		/** Whether the standing connection is up (tests, diagnostics). */
 		hubConnected: () => hubUp,

@@ -162,6 +162,73 @@ describe("a renewed identity", () => {
 	});
 });
 
+describe("what the computer offers", () => {
+	// The hub skips a write that equals its last one (of an earlier launch), so
+	// the HTTP heartbeat's older list must never be the last word.
+	const offering = async (hold: boolean) => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const heard: string[] = [];
+		let release = () => {};
+		const held = hold
+			? new Promise<void>((resolve) => {
+					release = resolve;
+				})
+			: Promise.resolve();
+		let providers = ["anthropic"];
+		const runner = startDeviceRunner({
+			edgeUrl: EDGE,
+			identity: edge.deviceIdentity,
+			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			allowed: () => false,
+			capabilities: () => ({ providers }) as never,
+			fetch: async (url, init) => {
+				if (String(url).includes("register")) {
+					await held;
+					heard.push(
+						JSON.parse(String(init?.body)).capabilities.providers.join(),
+					);
+				}
+				return edge.fetchEdge(url, init);
+			},
+			now: () => edge.state.now,
+			pollMs: 600_000,
+			hub: { socket: hub.factory, pingMs: 60_000, livenessMs: 120_000 },
+		});
+		stops.push(() => runner.stop());
+		expect(await until(() => runner.hubConnected())).toBe(true);
+		return {
+			heard,
+			release,
+			change: () => {
+				providers = ["anthropic", "claude-code"];
+				runner.refresh();
+			},
+			runner,
+		};
+	};
+
+	it("is reported again over HTTP when it changed after the first heartbeat, also with the connection up", async () => {
+		const { heard, change, runner } = await offering(false);
+		expect(await until(() => heard.length === 1)).toBe(true);
+		await new Promise((r) => setTimeout(r, 50));
+		change();
+		expect(await until(() => heard.length === 2)).toBe(true);
+		expect(heard).toEqual(["anthropic", "anthropic,claude-code"]);
+		runner.refresh();
+		await new Promise((r) => setTimeout(r, 100));
+		expect(heard).toHaveLength(2);
+	});
+
+	it("is reported again after a slow first heartbeat it changed under", async () => {
+		const { heard, change, release } = await offering(true);
+		change();
+		release();
+		expect(await until(() => heard.length === 2)).toBe(true);
+		expect(heard).toEqual(["anthropic", "anthropic,claude-code"]);
+	});
+});
+
 describe("the push over the standing connection", () => {
 	it("says hello with what the computer offers, and a wake makes it claim at once (the poll is ten minutes away)", async () => {
 		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });

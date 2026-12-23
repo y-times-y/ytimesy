@@ -127,6 +127,9 @@ test("from the web, a message waiting in a chat on the computer can be sent now,
 				await app.waitForReply(chatId, title);
 				web = await WebPage.open(context);
 				await web.openComputerChat(chatId, title);
+				expect(await web.shows(`Echo: ${title}`), "the chat is open").toBe(
+					true,
+				);
 
 				const ask = "Run the slow command";
 				const now = "Use the short form please";

@@ -133,9 +133,7 @@ for (const source of ["anthropic", "claude-code"] as const) {
 					);
 					const next = shown[at + 1];
 					return (
-						at >= 0 &&
-						next?.role === "assistant" &&
-						next.text.includes("Echo:")
+						at >= 0 && next?.role === "assistant" && next.text.includes("Echo:")
 					);
 				});
 				await app.waitForReply(chatId, LATER, 15_000);
@@ -179,6 +177,9 @@ test("Stop pressed in a browser keeps the queue of a chat on the computer", () =
 				await app.waitForReply(chatId, title);
 				web = await WebPage.open(context);
 				await web.openComputerChat(chatId, title);
+				expect(await web.shows(`Echo: ${title}`), "the chat is open").toBe(
+					true,
+				);
 				const tab = web.page;
 				const page: Page = { eval: (code) => tab.evaluate(code) as never };
 				for (const text of [LONG, FIRST, SECOND]) app.model.sent.add(text);

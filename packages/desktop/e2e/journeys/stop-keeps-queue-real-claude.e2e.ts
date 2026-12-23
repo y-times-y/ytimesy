@@ -81,7 +81,8 @@ test.skipIf(!real)(
 				);
 				await until("the server", () => listening(port));
 				await app.send("Reply with exactly: QUEUED-RAN");
-				note(`queued behind the server's turn: ${await waiting(app)} waiting`);
+				await until("one waiting", async () => (await waiting(app)) === 1);
+				note("queued behind the server's turn");
 				await until(
 					"QUEUED-RAN",
 					async () => (await said(app, "QUEUED-RAN")) > 0,
