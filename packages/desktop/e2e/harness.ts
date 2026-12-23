@@ -1235,10 +1235,27 @@ export class Desktop {
 	/** The id of the thread the sidebar lists with this title. */
 	async threadByTitle(title: string) {
 		await this.openSidebar();
-		const id = await this.c.eval<string | null>(
-			`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.trim() === ${JSON.stringify(title)})?.getAttribute('data-chat-id') ?? null`,
-			false,
-		);
+		const listed = () =>
+			this.c.eval<string | null>(
+				`[...document.querySelectorAll('li.sidebar-chat-row[data-chat-id]')].find(r => r.querySelector('.sidebar-chat-title')?.textContent.trim() === ${JSON.stringify(title)})?.getAttribute('data-chat-id') ?? null`,
+				false,
+			);
+		let id = await listed();
+		// Chats that earlier journeys finished push an older one into the folded
+		// Settled group: a person opens it.
+		if (
+			!id &&
+			(await this.c.eval<boolean>(
+				`(() => { const folded = document.querySelector('.sidebar-settled-toggle[aria-expanded="false"]'); folded?.click(); return Boolean(folded); })()`,
+				false,
+			))
+		) {
+			const end = Date.now() + 5_000;
+			while (!id && Date.now() < end) {
+				await delay(100);
+				id = await listed();
+			}
+		}
 		if (!id) throw new Error(`No thread "${title}" in the sidebar`);
 		return id;
 	}
