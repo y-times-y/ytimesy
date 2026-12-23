@@ -1,6 +1,7 @@
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey } from "../harness";
+import { type Desktop, journey, pairBaseProfile } from "../harness";
 
 const context = inject("e2e");
 
@@ -120,28 +121,57 @@ for (const { name, afterEnterMs } of [
 			{ repos: ["shop-app"] },
 		));
 
-test("a new chat the server refuses keeps its box and text when another chat's turn ends", () =>
-	journey(
-		context,
+// The message then comes back to the box, before the letters typed meanwhile.
+// The project's list changes next (its other chat's turn ends): that chat used
+// to open over the box, and Enter sent the text there.
+test("a new chat the server refuses keeps its box and every letter when another chat's turn ends", async () => {
+	const profile = join(context.root, "profile-new-chat-refused");
+	await pairBaseProfile(context, profile, context.cookie2);
+	await journey(
+		{ ...context, baseProfile: profile },
 		"new-chat-refused-kept",
 		async (app) => {
 			const other = "Write the release notes";
 			const finish = app.model.hold(other);
-			const { chatId } = await app.startChatInAddedFolder(other);
+			const { chatId } = await app.startChatInAddedFolder(other, {
+				source: "claude-code",
+			});
 			const first = "Set up the linter";
-			// The id's call and the send after it, both refused.
+			// The call for the id and the send after it, both lost.
 			await loseCalls(app, ["avoidSessionIds", first], 50);
-			await app.startChatInAddedFolder(first, { raw: true });
-			await delay(1500);
-			expect(await box(app), "the message is back in the box").toBe(first);
-			// The other chat's turn ends: the project's list changes.
+			await app.startChatInAddedFolder(first, {
+				source: "claude-code",
+				raw: true,
+			});
+			await app.c.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+			for (const letter of TEXT) {
+				await app.c.send("Input.dispatchKeyEvent", {
+					type: "char",
+					text: letter,
+					key: letter,
+				});
+				await delay(50);
+			}
+			await delay(2000);
+			await app.c.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+			const held = await box(app);
+			expect(held.startsWith(first), `the message is back: ${held}`).toBe(true);
+			expect(
+				held.slice(first.length).replaceAll("\n", ""),
+				"every letter, in order, after it",
+			).toBe(TEXT);
 			finish();
 			await app.waitForState(chatId, "idle");
-			await app.c.eval(`window.dispatchEvent(new Event("focus"))`, false);
-			await delay(4000);
+			await delay(5000);
 			expect(await app.path(), "the new chat stays on screen").toBe("/");
-			expect(await box(app), "the text in the box").toBe(first);
+			expect(await box(app), "the text in the box").toBe(held);
 			expect(await focused(app), "focus").toBe(true);
 		},
-		{ repos: ["shop-app"], expectedToasts: [/./] },
-	));
+		{
+			repos: ["notes-app"],
+			claudeCode: true,
+			env: () => ({ YTIMESY_LOCAL_ONLY: "nobody" }),
+			expectedToasts: [/./],
+		},
+	);
+}, 150_000);
