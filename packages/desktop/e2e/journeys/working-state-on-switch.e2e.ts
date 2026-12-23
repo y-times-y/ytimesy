@@ -9,6 +9,7 @@ const context = inject("e2e");
 // then working again. A running turn must never show as done.
 const SAMPLER = (chatId: string) => `(() => {
 	window.__samples = [];
+	window.__turnStatusTrace = [];
 	window.__sampleTimer && clearInterval(window.__sampleTimer);
 	const take = (why) => {
 		const row = document.querySelector('li.sidebar-chat-row[data-variant=thread][data-chat-id="${chatId}"]');
@@ -50,6 +51,15 @@ function runs(list: Sample[]) {
 	return out;
 }
 
+/** What the page showed, and every writer of the open chat's status with its time (turn-status-trace.ts). */
+async function told(app: Desktop, list: Sample[]) {
+	const writers = await app.c.eval<string[]>(
+		`window.__turnStatusTrace.splice(0)`,
+		false,
+	);
+	return `${runs(list).join("\n")}\n(0ms is ${list[0]?.t})\nwho said so:\n${writers.join("\n")}`;
+}
+
 function wrong(list: Sample[]) {
 	return list.filter((s) => s.group === "done" || (s.open && !s.stop));
 }
@@ -79,7 +89,7 @@ test("a working chat never shows as done while it is switched away from and back
 				const bad = wrong(list.filter((s) => s.open || s.group !== null));
 				expect(
 					bad.length,
-					`round ${round + 1}: a sample showed done or no Stop:\n${runs(list).join("\n")}`,
+					`round ${round + 1}: a sample showed done or no Stop:\n${await told(app, list)}`,
 				).toBe(0);
 				expect(
 					await app.composerText(),
@@ -139,11 +149,53 @@ test("a running chat never shows as done when the hub still holds the last turn'
 				const bad = wrong(list.filter((s) => s.open || s.group !== null));
 				expect(
 					bad.length,
-					`round ${round + 1}: a sample showed done or no Stop:\n${runs(list).join("\n")}`,
+					`round ${round + 1}: a sample showed done or no Stop:\n${await told(app, list)}`,
 				).toBe(0);
 			}
 			release();
 			await app.waitForState(a.chatId, "idle", 30_000);
 		},
 		{ repos: ["shop-app"] },
+	));
+
+// Mac run, 2026-12-23: working, then done and no Stop for 50 ms just after the
+// chat was opened, then working. One read of the chat missed this computer's
+// store and was answered by the server, whose record of the chat is empty and
+// idle; the message the page had sent was put back into that view, which then
+// passed as knowing of it.
+test("a running chat never shows as done when one read of it is answered by the server's empty record", () =>
+	journey(
+		context,
+		"working-state-server-record",
+		async (app) => {
+			const release = app.model.hold("Refactor the checkout");
+			const a = await app.startChatInAddedFolder("Refactor the checkout");
+			await app.waitForState(a.chatId, "running", 30_000);
+			const other = await app.threadByTitle("Thread 1");
+			await app.c.eval(SAMPLER(a.chatId), false);
+
+			for (let round = 0; round < 4; round++) {
+				await app.clickThread(other);
+				await delay(200);
+				await app.c.eval(`window.__samples = []`, false);
+				const missed = app.missNextRead(a.chatId);
+				await app.clickThread(a.chatId);
+				await delay(3000);
+				expect(missed(), "one read missed this computer's store").toBe(true);
+				const list = await samples(app);
+				const bad = wrong(list.filter((s) => s.open || s.group !== null));
+				const what = await told(app, list);
+				console.log(`[e2e] round ${round + 1}: ${what}`);
+				expect(
+					bad.length,
+					`round ${round + 1}: a sample showed done or no Stop:\n${what}`,
+				).toBe(0);
+				expect(what, "the server's record reached the page").toMatch(
+					/read .*"said":\["idle",0\]/,
+				);
+			}
+			release();
+			await app.waitForState(a.chatId, "idle", 30_000);
+		},
+		{ repos: ["shop-app"], slowApp: true },
 	));

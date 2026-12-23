@@ -470,6 +470,8 @@ export type DesktopOptions = {
 const HOLD_SENDS_FILE = ".hold-sends";
 /** When this file appears there, the app tells its pages the computer's status once more (`slowApp`). */
 const REPEAT_STATUS_FILE = ".repeat-status";
+/** While this file is there, the app's next read of the chat it names misses, once (`slowApp`). */
+const MISS_READ_FILE = ".miss-read";
 /** Loaded into the app before its own code: its "chats-send" handler waits while the file above exists. */
 const HOLD_SENDS_CODE = `
 const fs = require("node:fs");
@@ -477,6 +479,12 @@ const path = require("node:path");
 const Module = require("node:module");
 const file = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_SENDS_FILE)});
 const statusFile = path.join(process.env.HOME || "", ${JSON.stringify(REPEAT_STATUS_FILE)});
+const missFile = path.join(process.env.HOME || "", ${JSON.stringify(MISS_READ_FILE)});
+const missed = (input) => {
+	if (!input || !fs.existsSync(missFile) || fs.readFileSync(missFile, "utf8") !== input.chatId) return false;
+	fs.rmSync(missFile, { force: true });
+	return true;
+};
 const load = Module._load;
 let wrapped = false;
 Module._load = function (request, ...rest) {
@@ -499,7 +507,9 @@ Module._load = function (request, ...rest) {
 	});
 	const handle = loaded.ipcMain.handle.bind(loaded.ipcMain);
 	loaded.ipcMain.handle = (channel, answer) =>
-		handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
+		channel === "ytimesy:chats-page" || channel === "ytimesy:chats-since"
+			? handle(channel, async (event, input) => missed(input) ? { local: false, reason: "absent" } : answer(event, input))
+			: handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
 			const given = await answer(...args);
 			while (fs.existsSync(file)) await new Promise((done) => setTimeout(done, 50));
 			return given;
@@ -2180,6 +2190,17 @@ export class Desktop {
 		const file = join(this.home, HOLD_SENDS_FILE);
 		writeFileSync(file, "");
 		return () => rmSync(file, { force: true });
+	}
+
+	/**
+	 * The page's next read of this chat finds nothing in this computer's store,
+	 * once, as when its runner restarts: the server is asked instead (`slowApp`).
+	 * Returns whether that read happened.
+	 */
+	missNextRead(chatId: string) {
+		const file = join(this.home, MISS_READ_FILE);
+		writeFileSync(file, chatId);
+		return () => !existsSync(file);
 	}
 
 	/** The app tells its page the computer's status again, as it does on any change (`slowApp`). */
