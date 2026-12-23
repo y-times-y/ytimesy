@@ -37,6 +37,13 @@ export function cloudAppChangeInstructions(toolName?: string): string {
 		.join(" ");
 }
 
+/**
+ * What a computer's Super agent knows about it: it has no tool for the app,
+ * but every thread it starts runs on that computer and is offered one.
+ */
+export const COMPUTER_SUPER_AGENT_APP_CHANGE =
+	'Changing ytimesy itself: ytimesy, the app this chat is in (people also call it "you", as in "make yourself look like a newspaper"), can be changed by asking, its look, sidebar and panels; you have no tool for that, but a thread you start here does. So when the person asks you for such a change, start a thread whose brief gives their words and says they are about the ytimesy app, not the project; a request about their own project is normal work.';
+
 /** The name a route gives the tool: the harness's own, or Claude Code's `mcp__<server>__open_customize`. */
 function isOpenCustomizeTool(name: string) {
 	return (

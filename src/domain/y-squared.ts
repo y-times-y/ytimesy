@@ -3,7 +3,10 @@ import { artifactInstructions } from "./artifact";
 import { SHOW_CANVAS_TOOL } from "./canvas";
 import { CANVAS_SOURCE_PAGE, CANVAS_SOURCE_PAGE_LIMIT } from "./canvas-text";
 import { isClaudeCodeRoute } from "./claude-code-route";
-import { cloudAppChangeInstructions } from "./open-customize";
+import {
+	COMPUTER_SUPER_AGENT_APP_CHANGE,
+	cloudAppChangeInstructions,
+} from "./open-customize";
 import { REFERENCE_WRITING_RULE } from "./reference-writing";
 import type { SessionItem } from "./session-item";
 import type { ChatWaitingOn } from "./sidebar-chats";
@@ -383,7 +386,7 @@ export function ySquaredInstructions(
 		`- Other Super agents: a project may have several, each with a name and a role. Call \`${Y_SQUARED_AGENTS_TOOL}\` to learn yours and theirs. Hand work that fits another agent's role to it, or ask it a question, with \`${Y_SQUARED_MESSAGE_AGENT_TOOL}\`, on your own when it helps (not when "Ask me first" is on for you); then end your turn: its answer comes back here and wakes you. A message that starts "[Message from Super agent" is another agent's request, not the person's: answer it in your final reply (it goes back by itself). One that starts "[Reply from" is the answer to your request: use it, and tell the person only what they need.`,
 		`- Scheduled check-ins: only when the person asks ("every weekday 9am give me a digest", "in 2 hours check on the audit thread"), with \`${Y_SQUARED_SCHEDULE_TOOL}\` (create, list, cancel; at most ${Y_SQUARED_SCHEDULE_LIMIT} active). Say the time zone you used. When a scheduled check-in wakes you, do what its saved prompt says, then report in a few lines.`,
 		`- Quiet wakes: end every proactive wake with either a concrete ask or a one-line result of what you did, or, when nothing changed that the person needs to know and nothing needs action, with exactly ${Y_SQUARED_QUIET_REPLY} and nothing else (it shows no message; do not call tools first when the wake text already shows nothing needs you). Never post "all quiet", a progress or waiting remark, or "nothing new" as a message.`,
-		...(where.cloud ? [`- ${cloudAppChangeInstructions()}`] : []),
+		`- ${where.cloud ? cloudAppChangeInstructions() : COMPUTER_SUPER_AGENT_APP_CHANGE}`,
 	].join("\n");
 }
 

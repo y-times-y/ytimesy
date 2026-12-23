@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
 import {
+	COMPUTER_SUPER_AGENT_APP_CHANGE,
 	cloudAppChangeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
@@ -108,6 +109,23 @@ describe("changing ytimesy from a chat in the cloud", () => {
 
 	it.each(elsewhere)("%s is not told it cannot", (_name, text) => {
 		expect(count(text())).toBe(0);
+	});
+
+	// Its threads run on this computer, so they are offered app_customize
+	// (device-turn-ports.ts, device-claude-code.ts); it has no such tool itself.
+	it.each([
+		["our agent", () => told({ ySquared: true, onComputer: true, tools: {} })],
+		["Claude Code", () => ySquaredClaudePrompt(ySquaredInstructions())],
+	] as [string, () => string][])(
+		"a computer's Super agent on %s knows a thread it starts can",
+		(_name, text) => {
+			expect(text().split(COMPUTER_SUPER_AGENT_APP_CHANGE).length - 1).toBe(1);
+			expect(text()).toContain("a thread you start here does");
+		},
+	);
+
+	it.each(cloud)("%s is not told a thread it starts can", (_name, text) => {
+		expect(text()).not.toContain("a thread you start here does");
 	});
 
 	it("says what is possible, where, and what to do without the app", () => {
