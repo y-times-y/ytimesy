@@ -106,7 +106,7 @@ export function SessionControls({
 					harnessId={harnessId}
 					models={models}
 					modelId={selectedModelId}
-					modelsEnabled={models.length > 0}
+					modelsEnabled={models.length > 0 || harnessId !== "codex"}
 					onConnect={onConnect}
 					catalogStatus={catalogStatus}
 					providerConnected={providerConnected}

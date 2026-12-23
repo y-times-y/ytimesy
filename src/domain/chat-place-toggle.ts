@@ -120,15 +120,21 @@ export function hereDeviceOf(
  * Where a chat runs, given the server's answer and this computer's store. A
  * chat the store holds as running here (`heldRunsHere`) has no row on the
  * server, so the server's answer is its default (Cloud): it runs on this
- * computer, in its folder, paired or not. Every other chat is where the server
- * says.
+ * computer, in its folder, paired or not. A chat this computer's store marks
+ * moved to the cloud is not here any more, whatever an answer kept from before
+ * the move says. Every other chat is where the server says.
  */
 export function chatRunsHere(
 	placement: ChatPlacementRead,
 	entry: HeldChat | undefined,
 	hereDeviceId: string | null,
 ): ChatPlacementRead {
-	if (placement.place !== "cloud") return placement;
+	if (placement.place !== "cloud") {
+		const keptFromHere =
+			placement.localOnly === true ||
+			(hereDeviceId !== null && placement.deviceId === hereDeviceId);
+		return entry?.movedToCloud && keptFromHere ? { place: "cloud" } : placement;
+	}
 	if (!heldRunsHere(entry)) return placement;
 	return {
 		place: "device",

@@ -21,20 +21,38 @@ import type { E2eContext } from "./harness";
  * was refused, "This project is a folder on this computer", right after the
  * plan journey in the same shard).
  */
-export async function onChatGptPlan(
+export function onChatGptPlan(
 	context: E2eContext,
 	chatId: string,
+	modelId: string,
+) {
+	return connect(context, chatId, modelId);
+}
+
+/** The same plan with no chat put on it: for a page that should offer its model from the start. */
+export function connectChatGptPlan(context: E2eContext, modelId: string) {
+	return connect(context, null, modelId);
+}
+
+async function connect(
+	context: E2eContext,
+	chatId: string | null,
 	modelId: string,
 ) {
 	const client = new pg.Client({ connectionString: context.databaseUrl });
 	await client.connect();
 	try {
-		const { rows } = await client.query<{ user_id: string }>(
-			"select user_id from agent_session where id=$1",
-			[chatId],
-		);
+		const { rows } = chatId
+			? await client.query<{ user_id: string }>(
+					"select user_id from agent_session where id=$1",
+					[chatId],
+				)
+			: await client.query<{ user_id: string }>(
+					// The signed-in person is the one with the stack's threads (E2eContext).
+					"select user_id from agent_session order by created_at limit 1",
+				);
 		const userId = rows[0]?.user_id;
-		if (!userId) throw new Error(`No chat ${chatId}`);
+		if (!userId) throw new Error(`No person for ${chatId ?? "the plan"}`);
 		const before = {
 			account: (
 				await client.query<{ row: unknown }>(
@@ -126,7 +144,7 @@ type Before = {
 async function restore(
 	context: E2eContext,
 	userId: string,
-	chatId: string,
+	chatId: string | null,
 	before: Before,
 ) {
 	const client = new pg.Client({ connectionString: context.databaseUrl });
@@ -149,7 +167,7 @@ async function restore(
 				"insert into codex_catalog_cache select * from jsonb_populate_record(null::codex_catalog_cache, $1::jsonb)",
 				[JSON.stringify(before.catalog)],
 			);
-		if (before.chat)
+		if (chatId && before.chat)
 			await client.query(
 				// The chat as it was, its transcript and turn state too: the send of the
 				// journey queued a message and left the chat Working in every list.

@@ -240,3 +240,43 @@ export function movedToCloudToast(hasCloudModel: boolean) {
 		? "Now running in the cloud. Next message uses a cloud model."
 		: "Now running in the cloud. Choose a cloud model to continue.";
 }
+
+/**
+ * The project a chat that moved to the cloud is in now: the pushed
+ * repository's, whose list the server answers with the chat in it. The page
+ * still has the computer's project open, and the server refuses a chat named
+ * under another project ("Session is not in this project."): its reads and
+ * its next message then go nowhere. Null while no list names the chat, or
+ * when the open project already does.
+ */
+export function projectAfterMove(input: {
+	readonly chatId: string;
+	readonly openProjectId: string | undefined;
+	/** The server's lists, by project. */
+	readonly lists: readonly {
+		readonly projectId: string;
+		readonly chatIds: readonly string[];
+	}[];
+}): string | null {
+	const holding = input.lists.filter((list) =>
+		list.chatIds.includes(input.chatId),
+	);
+	if (holding.some((list) => list.projectId === input.openProjectId))
+		return null;
+	return holding[0]?.projectId ?? null;
+}
+
+/**
+ * The cloud's copy of a chat that moved ends before what the page shows: the
+ * turn that made the move ended on the computer, and its closing message is
+ * only there. Such a read must not take that message off the screen.
+ */
+export function cloudCopyEndsEarlier(
+	shownIds: readonly string[],
+	cloudIds: readonly string[],
+): boolean {
+	const last = cloudIds.at(-1);
+	if (last === undefined) return shownIds.length > 0;
+	const at = shownIds.lastIndexOf(last);
+	return at >= 0 && at < shownIds.length - 1;
+}
