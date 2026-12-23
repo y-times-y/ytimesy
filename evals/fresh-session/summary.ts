@@ -97,6 +97,22 @@ export function summarize(results: readonly SessionResult[]) {
 			(r) => (r.tokens.output + r.tokens.compactionOutput) / 1000,
 		);
 	}
+	lines.push("", "Each session (compaction or reset s, history search s):");
+	const seconds = (ms: number) => (ms / 1000).toFixed(1);
+	for (const r of results) {
+		const final = r.searches.filter((search) => search.turn === "final");
+		const looked =
+			r.source === "none"
+				? ""
+				: !final.length
+					? "; did not look in the final turn"
+					: final.some((search) => search.found)
+						? "; looked and found it"
+						: "; looked and did not find it";
+		lines.push(
+			`- ${r.scenario} #${r.pair} ${r.arm}: ${r.failure ?? (r.grade?.task && r.grade.fact !== false ? "passed" : `NOT passed (${r.grade?.notes.join("; ")})`)}${looked}; ${r.fills.length} fills ${seconds(r.fills.reduce((sum, fill) => sum + fill.ms, 0))}, ${r.searches.length} searches ${seconds(r.searches.reduce((sum, search) => sum + (search.stepMs ?? 0), 0))} with thinking, ${seconds(r.searches.reduce((sum, search) => sum + (search.ms ?? 0), 0))} without`,
+		);
+	}
 	const dropped = results.filter(
 		(r) => !pairs.some((pair) => pair.current === r || pair.fresh === r),
 	);

@@ -50,6 +50,9 @@ type Search = {
 	tool: string;
 	input: string;
 	found: boolean | null;
+	/** The search itself, and the whole step: from the previous result to this one. */
+	ms?: number;
+	stepMs?: number;
 };
 
 export type SessionResult = {
@@ -72,6 +75,8 @@ export type SessionResult = {
 	finalTurnMs: number;
 	calls: number;
 	toolCalls: number;
+	/** Tool results with a message of the sandbox instead of the command's own. */
+	sandboxErrors: number;
 	/** Shell commands that ended with a status other than 0. */
 	failedCommands: number;
 	tokens: {
@@ -109,6 +114,8 @@ export async function runSession(input: {
 	recordRoot: string;
 	runtime: (cacheScope: string) => Promise<ModelAgentRuntime>;
 	log: (line: string) => void;
+	/** Asked before every turn; throws to stop the run (the plan's limits). */
+	mayContinue?: () => Promise<void>;
 }): Promise<SessionResult> {
 	const { scenario, arm } = input;
 	const id = randomUUID();
@@ -149,6 +156,7 @@ export async function runSession(input: {
 	let calls = 0;
 	let toolCalls = 0;
 	let failedCommands = 0;
+	let sandboxErrors = 0;
 	let lastCallTokens = 0;
 	let native = false;
 	let compactingSince = 0;
@@ -172,16 +180,20 @@ export async function runSession(input: {
 	};
 
 	const runTurn = async (turn: Turn) => {
+		await input.mayContinue?.();
 		requests.push(turn.text);
 		const signal = AbortSignal.timeout(20 * 60_000);
 		const turnId = randomUUID();
 		const pending = new Map<string, Search>();
+		const calledAt = new Map<string, number>();
+		let stepFrom = Date.now();
 		const onEvent = async (event: ApiAgentEvent) => {
 			events.push({ turn: turn.key, atMs: Date.now() - started, event });
 			if (event.type === "context" && event.compacting)
 				compactingSince = Date.now();
 			if (event.type === "tool-call") {
 				toolCalls++;
+				calledAt.set(event.id, Date.now());
 				const text = JSON.stringify(event.input);
 				if (
 					/search_context_history|read_context_archive/.test(event.name) ||
@@ -204,7 +216,18 @@ export async function runSession(input: {
 						: JSON.stringify(event.output ?? null).slice(0, 200),
 				);
 				if (status && status[1] !== "0") failedCommands++;
+				if (
+					/Operation not permitted|sandbox-exec/.test(
+						JSON.stringify(event.output ?? null),
+					)
+				)
+					sandboxErrors++;
 				const search = pending.get(event.id);
+				if (search) {
+					search.ms = Date.now() - (calledAt.get(event.id) ?? Date.now());
+					search.stepMs = Date.now() - stepFrom;
+				}
+				stepFrom = Date.now();
 				const needle = scenario.needle(answers);
 				if (search && needle)
 					search.found = needle.test(
@@ -292,7 +315,7 @@ export async function runSession(input: {
 		).finally(() => stopApiTurnCommands(workspace, turnId).catch(() => {}));
 		answers[turn.key] = lastText(messages);
 		input.log(
-			`${scenario.id} ${arm} #${input.pair} ${turn.key}: ${calls} calls, ${lastCallTokens} tokens in the last, ${fills.length} fills`,
+			`${scenario.id} ${arm} #${input.pair} ${turn.key}: ${calls} calls, ${lastCallTokens} tokens in the last, ${fills.length} fills, ${failedCommands} commands failed, ${sandboxErrors} sandbox messages`,
 		);
 	};
 
@@ -370,6 +393,7 @@ export async function runSession(input: {
 		calls,
 		toolCalls,
 		failedCommands,
+		sandboxErrors,
 		tokens,
 	};
 	for (let index = 1; index <= fillers; index++)

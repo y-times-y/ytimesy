@@ -29,6 +29,10 @@ const { values: flags } = parseArgs({
 		threshold: { type: "string", default: "32000" },
 		surface: { type: "string", default: "lean" },
 		live: { type: "boolean", default: false },
+		/** Stop when the plan's weekly figure rose by more than this many points since the start. */
+		"max-week-rise": { type: "string", default: "12" },
+		/** Stop when the plan's five-hour figure passes this percentage. */
+		"max-five-hour": { type: "string", default: "80" },
 	},
 });
 if (!flags.out) throw new Error("--out names the folder for the records.");
@@ -63,7 +67,10 @@ const log = (line: string) =>
 
 let userId = "offline";
 let close = async () => {};
-let planUsed = async () => "";
+let planUsed = async () => ({
+	fiveHour: undefined as number | undefined,
+	week: undefined as number | undefined,
+});
 if (!scripted) {
 	if (!process.env.YTIMESY_EVALUATION_CODEX_AUTH_FILE)
 		throw new Error("The subscription route needs the local sign-in file.");
@@ -100,11 +107,31 @@ if (!scripted) {
 				>;
 			}
 		)?.rateLimitsByLimitId?.codex;
-		return `plan used: 5h ${limits?.primary?.usedPercent ?? "?"}%, week ${limits?.secondary?.usedPercent ?? "?"}%`;
+		return {
+			fiveHour: limits?.primary?.usedPercent,
+			week: limits?.secondary?.usedPercent,
+		};
 	};
 }
+class PlanGuard extends Error {
+	override name = "PlanGuard";
+}
+let weekAtStart: number | undefined;
+/** The owner uses the same plan: stop when it runs low, or when its use cannot be read. */
+const mayContinue = async () => {
+	if (scripted) return;
+	const used = await planUsed();
+	log(`plan used: 5h ${used.fiveHour ?? "?"}%, week ${used.week ?? "?"}%`);
+	if (used.fiveHour === undefined || used.week === undefined)
+		throw new PlanGuard("The plan's use could not be read.");
+	weekAtStart ??= used.week;
+	if (used.week - weekAtStart > Number(flags["max-week-rise"]))
+		throw new PlanGuard(`The week rose from ${weekAtStart}% to ${used.week}%.`);
+	if (used.fiveHour > Number(flags["max-five-hour"]))
+		throw new PlanGuard(`The five-hour window is at ${used.fiveHour}%.`);
+};
+let sessions = 0;
 try {
-	log(await planUsed());
 	run: for (let pair = first; pair <= last; pair++)
 		for (const [index, scenario] of scenarios.entries()) {
 			// Which arm goes first alternates, so time of day and cache warmth do not favour one.
@@ -122,6 +149,7 @@ try {
 					runsRoot,
 					recordRoot,
 					log,
+					mayContinue,
 					runtime: async (cacheScope) => {
 						if (scripted)
 							return scriptedRuntime({
@@ -146,14 +174,19 @@ try {
 				log(
 					`${scenario.id} ${arm} #${pair}: ${result.failure ?? JSON.stringify(result.grade)} valid=${result.valid}`,
 				);
-				log(await planUsed());
 				// A session cut by the plan's limit is not a result, and neither is the next one.
-				if (/UsageLimit|usage limit/i.test(result.failure ?? "")) {
-					log("Stopped: the plan's limit is used up.");
+				if (/PlanGuard|UsageLimit|usage limit/i.test(result.failure ?? "")) {
+					log("Stopped: the plan's limit.");
+					break run;
+				}
+				// The first live session proves the workspace itself before more is spent.
+				if (!scripted && ++sessions === 1 && result.sandboxErrors) {
+					log(`Stopped: ${result.sandboxErrors} sandbox messages.`);
 					break run;
 				}
 			}
 		}
+	await mayContinue().catch((error) => log(String(error)));
 } finally {
 	await close();
 }
