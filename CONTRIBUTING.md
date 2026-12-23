@@ -24,3 +24,5 @@ Node.js 22.13+ and pnpm 10. Changes must work on macOS, Linux and Windows: no sh
 ## Licence
 
 By contributing you agree that your contribution is licensed under the [MIT licence](LICENSE).
+
+The licence covers the code, not the ytimesy name, logos or app icons. A fork made to contribute here can stay as it is; a version you publish needs its own name, logo and icons, and must say it is unofficial. See [TRADEMARK.md](TRADEMARK.md).
