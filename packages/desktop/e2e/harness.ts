@@ -622,7 +622,7 @@ process.stdin.on('data', (chunk) => {
 process.stdin.on('end', () => { ended = true; wakeUp(); if (!streaming) void run(); });
 const tasks = new Set();
 const leftover = (id) => path.join(process.env.HOME, '.fake-claude-leftover-' + id);
-const all = async () => {
+const run = async () => {
   const first = streaming ? waiting.shift() : null;
   if (first) prompt = textOf(first.message.content);
   let inflight = '';
