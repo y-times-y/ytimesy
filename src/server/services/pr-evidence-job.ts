@@ -8,7 +8,7 @@ import {
 	dispatchBackgroundJob,
 } from "../adapters/background-job-dispatch";
 import { projectForOwner } from "../adapters/projects";
-import { repositoryDirectory } from "../adapters/repository-setup";
+import { chatCheckouts } from "./chat-checkouts";
 import {
 	attachPullRequestEvidence,
 	type EvidenceOutcome,
@@ -76,13 +76,12 @@ export async function runPullRequestEvidenceJob(
 	}
 	if (!session?.providerRef) return { kind: "unavailable" };
 	const project = await projectForOwner(job.userId, session.projectId);
-	const repository = project
-		? repositoriesForProject(project).find(
-				(repo) =>
-					repo.fullName === job.fullName &&
-					String(repo.installationId) === String(job.installationId),
-			)
-		: undefined;
+	if (!project) return { kind: "unavailable" };
+	const repository = repositoriesForProject(project).find(
+		(repo) =>
+			repo.fullName === job.fullName &&
+			String(repo.installationId) === String(job.installationId),
+	);
 	if (!repository) return { kind: "unavailable" };
 	const selected = machinesForAgentSession(machines, session);
 	const providerRef = session.providerRef;
@@ -94,13 +93,17 @@ export async function runPullRequestEvidenceJob(
 			selected.writeTextFile(WorkspaceId(ref), path, contents),
 		readTextFile: (ref, path) => selected.readTextFile(WorkspaceId(ref), path),
 	};
+	const checkout = (
+		await chatCheckouts(runtime, providerRef, project, session.machineProvider)
+	).find(({ repo }) => repo.fullName === repository.fullName);
+	if (!checkout) return { kind: "unavailable" };
 	return attachPullRequestEvidence({
 		userId: job.userId,
 		projectId: session.projectId,
 		sessionId: job.sessionId,
 		runtime,
 		providerRef,
-		directory: repositoryDirectory(repository.fullName),
+		directory: checkout.directory,
 		revision: job.revision,
 		installationId: job.installationId,
 		fullName: job.fullName,
