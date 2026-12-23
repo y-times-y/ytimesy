@@ -122,8 +122,8 @@ for (const { name, afterEnterMs } of [
 		));
 
 // The message then comes back to the box, before the letters typed meanwhile.
-// The project's list changes next (its other chat's turn ends): that chat used
-// to open over the box, and Enter sent the text there.
+// The project's list changes next (its other chat's turn ended): that chat used
+// to open over the box, and the next Enter sent the text there.
 test("a new chat the server refuses keeps its box and every letter when another chat's turn ends", async () => {
 	const profile = join(context.root, "profile-new-chat-refused");
 	await pairBaseProfile(context, profile, context.cookie2);
@@ -160,8 +160,17 @@ test("a new chat the server refuses keeps its box and every letter when another 
 				held.slice(first.length).replaceAll("\n", ""),
 				"every letter, in order, after it",
 			).toBe(TEXT);
+			// The other chat's turn ends; the next Enter, refused too, reads the list.
 			finish();
 			await app.waitForState(chatId, "idle");
+			await delay(1000);
+			for (const type of ["rawKeyDown", "keyUp"])
+				await app.c.send("Input.dispatchKeyEvent", {
+					type,
+					key: "Enter",
+					code: "Enter",
+					windowsVirtualKeyCode: 13,
+				});
 			await delay(5000);
 			expect(await app.path(), "the new chat stays on screen").toBe("/");
 			expect(await box(app), "the text in the box").toBe(held);
