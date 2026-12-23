@@ -269,6 +269,11 @@ async function rehearse(input: {
 		];
 		rows.push(row);
 		console.log(row.join(" | "));
+		// Where the installer's own time went.
+		for (const line of log().split("\n")) {
+			const at = Date.parse(line.slice(0, 23).replace(" ", "T"));
+			if (at >= clicked - 1000) console.log(`   +${since(at)} s ${line.slice(24, 220)}`);
+		}
 		return { stagedAtReady };
 	} catch (error) {
 		check(`${input.name}: ${error instanceof Error ? error.message : String(error)}`, false);
