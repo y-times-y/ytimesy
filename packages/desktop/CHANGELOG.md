@@ -15,12 +15,15 @@ To release: rename `Unreleased` to the version and date, then tag
 - The plan, the question and the result of a move to the cloud all count the same thing: messages.
 - A chat in the cloud that cannot go back to your computer yet says so.
 - Ask "group my sidebar by project, Super agent on top" and the agent does it: a mod can now tell which project each row belongs to.
+- "Turn yourself into a manga" changes the app: agents know that "yourself" means ytimesy. A request about your own project or page stays that.
+- Ask your Super agent on this computer to change the app and it starts a thread that does it. An agent in the cloud says where to ask instead.
 
 ### Fixed
 - A chat on your computer keeps the model you picked when its repository is also a project in the cloud. It could lose the model after the first reply and take no more messages.
 - A cloud chat stopped just as its message was starting no longer says Working for good.
 - After a chat moves to the cloud, it keeps your "yes" and the closing message, even if you quit the app right after the move. A browser showing the chat switches to Cloud by itself.
 - A command still running on your computer no longer shows as running forever in the moved chat.
+- A working chat no longer shows as done for a moment right after you open it.
 - After a chat moved into another project, new chats in that project no longer fail to start.
 - A model you pick in a chat that moved to the cloud stays picked when you look at another chat before sending.
 - A ChatGPT plan's model you pick in one chat is the one your next new chat opens on. The new chat could ask for a model instead.

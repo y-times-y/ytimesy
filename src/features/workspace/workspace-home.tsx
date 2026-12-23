@@ -2437,6 +2437,7 @@ export function WorkspaceHome({
 		helpersWorking,
 		watchingForWake: !!wakeWatch && wakeWatch.sessionId === activeSessionId,
 		openingPullRequest: pullRequestHandoff?.state === "opening",
+		projectId: activeProjectId,
 	});
 	// The pull request arrived over the progress stream: the PR list and the
 	// chat's row read it now instead of at their next refresh.

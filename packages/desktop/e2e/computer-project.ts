@@ -69,6 +69,14 @@ export async function watchLocalIdsInApp(app: Desktop) {
 			if (request) request.status = got.response.status;
 		},
 	);
+	// A socket is a request too, and Chromium reports it apart.
+	app.c.on(
+		"Network.webSocketCreated",
+		(made: { requestId: string; url: string }) => {
+			if (carries(made.url, null))
+				seen.set(made.requestId, { url: made.url, status: null });
+		},
+	);
 	await app.c.send("Network.enable");
 	return () => [...seen.values()];
 }
@@ -86,6 +94,10 @@ export function watchLocalIdsInBrowser(web: WebPage) {
 				entry.status = response?.status() ?? null;
 			})
 			.catch(() => undefined);
+	});
+	web.page.on("websocket", (socket) => {
+		if (carries(socket.url(), null))
+			seen.push({ url: socket.url(), status: null });
 	});
 	return () => [...seen];
 }
