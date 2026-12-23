@@ -142,7 +142,16 @@ export function chatRunsHere(
 		const keptFromHere =
 			placement.localOnly === true ||
 			(hereDeviceId !== null && placement.deviceId === hereDeviceId);
-		return entry?.movedToCloud && keptFromHere ? { place: "cloud" } : placement;
+		if (entry?.movedToCloud && keptFromHere) return { place: "cloud" };
+		// Back from the cloud: the server never learns the folder, the app has it.
+		if (
+			placement.localOnly &&
+			!placement.folder &&
+			placement.deviceId === hereDeviceId &&
+			heldRunsHere(entry)
+		)
+			return { ...placement, folder: entry.folder };
+		return placement;
 	}
 	if (!heldRunsHere(entry)) return placement;
 	return {

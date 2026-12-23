@@ -8,17 +8,19 @@ import {
 	parseDeviceCapabilities,
 	storedCapabilities,
 } from "#/domain/local-capabilities";
-import {
-	localFirstEnabledFor,
-	localOnlyEnabledFor,
-} from "#/domain/turn-executor";
+import { MOVED_TO_COMPUTER } from "#/domain/moved-to-computer";
 import {
 	FORK_ORIGIN_REQUEST_ID,
 	isExistingChatOnDevice,
 	REMOTE_STARTS_REFUSAL,
 } from "#/domain/remote-starts";
+import {
+	localFirstEnabledFor,
+	localOnlyEnabledFor,
+} from "#/domain/turn-executor";
 import { callerDeviceId } from "./caller-device";
 import { database } from "./database";
+import { chatOnComputer } from "./moved-to-computer-sql";
 import { withdrawTrainingForChat } from "./training-consent";
 
 /**
@@ -575,6 +577,17 @@ export async function chatPlacement(userId: string, sessionId: string) {
 	);
 	const row = result.rows[0];
 	if (!row) return null;
+	if (
+		row.execution_place === "device" &&
+		row.device_folder === MOVED_TO_COMPUTER
+	)
+		// Back from the cloud: only that computer knows the folder.
+		return {
+			place: "device" as const,
+			deviceId: row.device_id,
+			folder: null,
+			localOnly: true as const,
+		};
 	return row.execution_place === "device"
 		? {
 				place: "device" as const,
@@ -843,8 +856,9 @@ export async function projectThreadFolder(
 	deviceId: string,
 ): Promise<string | null> {
 	const result = await database().query<{ device_folder: string }>(
-		`select device_folder from agent_session
+		`select device_folder from agent_session s
 		 where user_id=$1 and project_id::text=$2 and device_id=$3 and chat_role is null
+		   and not ${chatOnComputer("s")}
 		   and parent_session_id is null and execution_place='device' and device_folder is not null
 		 order by updated_at desc limit 1`,
 		[userId, projectId, deviceId],

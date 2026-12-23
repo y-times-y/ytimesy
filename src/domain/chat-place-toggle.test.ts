@@ -304,6 +304,18 @@ describe("chatPlaceToggleView", () => {
 				"dev-a",
 			),
 		).toEqual({ place: "cloud" });
+		// Back from the cloud: the server knows the computer, only the app the folder.
+		const back = {
+			place: "device",
+			deviceId: "dev-a",
+			folder: null,
+			localOnly: true,
+		} as const;
+		expect(chatRunsHere(back, imported, "dev-a")).toEqual({
+			...back,
+			folder: imported.folder,
+		});
+		expect(chatRunsHere(back, imported, "dev-b")).toBe(back);
 		expect(chatRunsHere({ place: "cloud" }, undefined, "dev-a")).toEqual({
 			place: "cloud",
 		});

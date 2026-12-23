@@ -63,7 +63,8 @@ beforeEach(async () => {
 	create table workspace(id uuid primary key,user_id text,provider_ref text);
 	create table environment_build(id uuid primary key,workspace_id uuid,provider_ref text,provider_released_at timestamptz,status text);
 	create table api_turn_message(turn_id uuid);
-	create table api_turn(id uuid primary key,session_id uuid,state text,messages jsonb,messages_cut integer,created_at timestamptz default now());
+	create table api_turn(executor text,id uuid primary key,session_id uuid,state text,messages jsonb,messages_cut integer,created_at timestamptz default now());
+	create table local_device(id uuid primary key,user_id text,revoked_at timestamptz);
 	create table agent_peer_inbox(recipient_id uuid,accepted boolean);
 	create table agent_session_item(session_id uuid not null references agent_session(id) on delete cascade,
 	 position integer not null,kind text,item_id text,starts_turn boolean not null,item jsonb not null,
@@ -563,6 +564,22 @@ describe("a chat that goes back to its computer", () => {
 		expect(await chatsOf()).toHaveLength(2);
 		// The answer was lost and the computer asks again.
 		expect(await back(rev)).toEqual({ ok: true, projectId: project });
+	});
+
+	it("never gives the marker out as a folder", async () => {
+		const devices = await import("./local-devices");
+		const { forkSourcePlacement } = await import("./conversation-fork");
+		await back((await read())?.rev as string);
+		expect(await devices.chatPlacement("alice", chat)).toEqual({
+			place: "device",
+			deviceId: device,
+			folder: null,
+			localOnly: true,
+		});
+		expect(await devices.projectThreadFolder("alice", project, device)).toBe(
+			null,
+		);
+		expect((await forkSourcePlacement("alice", chat))?.folder).toBe(null);
 	});
 
 	it("stays in the cloud when the chat changed since the computer read it", async () => {

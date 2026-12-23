@@ -142,7 +142,9 @@ export function movingModel(request: ModelRequest) {
 	const name =
 		request.tools.find((tool) => tool.endsWith("move_to_cloud")) ??
 		"move_to_cloud";
-	if (request.lastUser.includes("Move this chat to the cloud")) {
+	// A chat back from the cloud gives its transcript before the new request.
+	const now = request.lastUser.split("The request now:").at(-1) ?? "";
+	if (now.includes("Move this chat to the cloud")) {
 		if (!request.toolsSince)
 			return { tool: { name, input: { action: "plan" } } };
 		planId = /planId\W+([\w-]{8,})/.exec(request.lastToolResult)?.[1] ?? "";
@@ -150,7 +152,7 @@ export function movingModel(request: ModelRequest) {
 			text: `${PLAN_SHOWN} planId=${planId}: ${request.lastToolResult.slice(0, 160)}`,
 		};
 	}
-	if (request.lastUser.includes(YES)) {
+	if (now.includes(YES)) {
 		if (!request.toolsSince)
 			return {
 				tool: {
@@ -160,6 +162,7 @@ export function movingModel(request: ModelRequest) {
 			};
 		return { text: `${MOVED}: ${request.lastToolResult.slice(0, 160)}` };
 	}
+	if (now !== request.lastUser) return { text: `Echo: ${now.trim()}` };
 	return undefined;
 }
 let planId = "";
