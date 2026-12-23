@@ -315,7 +315,7 @@ function historySplit(
 	};
 }
 
-const RECENT_TOO_LARGE =
+export const RECENT_TOO_LARGE =
 	"Recent task activity exceeds the model context safety limit. Start a focused follow-up task.";
 
 /** Head and tail of a long text, with a note where the middle was. */
@@ -715,6 +715,36 @@ export function userMessageBudget(budget: ContextBudget) {
  * searches itself (the lean surfaces, which have no archive tools).
  */
 export type ArchivedHistory = string | { file: string };
+
+const FRESH_SESSION_NOTICE = "An earlier part of this session exists";
+
+/**
+ * The start of a window that has no summary of the one before it: one line
+ * saying where the earlier part is and how to search it, then the person's
+ * latest request as they wrote it.
+ */
+export function freshSessionHistory(
+	messages: readonly ModelMessage[],
+	archived: ArchivedHistory,
+	isUserRequest?: UserRequestPredicate,
+): ModelMessage[] {
+	const latest =
+		(isUserRequest && messages.filter(isUserRequest).at(-1)) ??
+		messages.filter((message) => message.role === "user").at(-1);
+	if (!latest)
+		throw new Error("Cannot start a fresh session without a user request.");
+	const where =
+		typeof archived === "string"
+			? "find things in it with search_context_history and open the originals with read_context_archive"
+			: `it is saved as text in ~/.ytimesy/history/ (newest part: ${archived.file}), which you can search with rg`;
+	return [
+		{
+			role: "user",
+			content: `${FRESH_SESSION_NOTICE} and is not shown here; ${where}.`,
+		},
+		latest,
+	];
+}
 
 const MAX_SUMMARY_CHARACTERS = 16_000;
 

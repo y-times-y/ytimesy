@@ -297,17 +297,21 @@ export function automaticRepositoryContext(input: {
 			await guidanceWork;
 			return drain(messages);
 		},
-		restoreInstructions: async (messages: ModelMessage[]) => {
+		restoreInstructions: async (
+			messages: ModelMessage[],
+			options?: { instructionsOnly?: boolean },
+		) => {
 			history = messages;
 			loadedScopes.clear();
-			const ledger = watched.size
-				? [
-						{
-							role: "user" as const,
-							content: `Runtime source read ledger: ${JSON.stringify([...watched].map(([path, sha256]) => ({ path, sha256 })))}`,
-						},
-					]
-				: [];
+			const ledger =
+				watched.size && !options?.instructionsOnly
+					? [
+							{
+								role: "user" as const,
+								content: `Runtime source read ledger: ${JSON.stringify([...watched].map(([path, sha256]) => ({ path, sha256 })))}`,
+							},
+						]
+					: [];
 			await load(".", true);
 			if (input.instructionMessages) {
 				input.signal.throwIfAborted();

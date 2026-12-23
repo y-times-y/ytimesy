@@ -121,6 +121,13 @@ cross-chat access. The synthetic proof archive was removed. This establishes
 retrieval mechanics, not measured recall improvements or live model tool selection.
 The remote deployment boundary above remains unchanged.
 
+## Experiment: a fresh session instead of a compaction
+
+`contextReset: "fresh-session"` on `runModelAgent` (off, not wired to any chat) saves the
+history as above and starts a window with only the latest request and one line saying how
+to search the saved part. The comparison with compaction, its runner and its limits:
+[fresh-session-plan.md](research/fresh-session-plan.md).
+
 ## Future exploration: dynamic context discovery
 
 Deferred by user decision on October 4, 2026; this is not implementation work
