@@ -48,8 +48,19 @@ import type { TurnBoxTurnSession } from "./turn-box-client";
 export type MoveHistorySource = {
 	items(chatId: string): { position: number; item: unknown }[];
 	/** The chat is in the cloud now: this computer's copy becomes a snapshot. */
-	markMoved?(chatId: string): void;
+	markMoved?(chatId: string, rest?: MovedRest): void;
+	/** Turns that moved their chat, ended here, and are not wholly in the cloud yet (moved-turn-rest.ts). */
+	unsentRest?(): {
+		chatId: string;
+		after: string | null;
+		items: readonly unknown[];
+	}[];
+	/** The cloud has the whole of it. */
+	restSent?(chatId: string): void;
 };
+
+/** Where the turn that made the move starts in the chat: after this item (null: it is the chat's first). */
+export type MovedRest = { readonly after: string | null };
 
 export type CreatedRepository = {
 	readonly fullName: string;
@@ -246,9 +257,27 @@ export function deviceMoveToCloud(input: {
 		return stop === -1 ? all : all.slice(0, stop);
 	};
 
+	/**
+	 * What of the running turn goes with a chat the move creates: the message
+	 * that started it (the person's "yes"). The rest of the turn follows when it
+	 * ends (moved-turn-rest.ts); if this computer goes away first, the cloud chat
+	 * ends on that message and nothing in it runs. A chat with a server record
+	 * already has it there.
+	 */
+	const openingItems = (settled: readonly unknown[]) => {
+		if (!input.createsChat || !input.history) return [];
+		const all = input.history.items(sessionId).slice(settled.length);
+		const end = all.findIndex(
+			(entry) => (entry.item as { kind?: string }).kind !== "userMessage",
+		);
+		return end === -1 ? all : all.slice(0, end);
+	};
+
 	/** Sends the settled items the server lacks, in order; returns how many. */
 	const uploadHistory = async (onState: (contentFree: boolean) => void) => {
-		const items = settledItems();
+		const settled = settledItems();
+		const opening = openingItems(settled);
+		const items = [...settled, ...opening];
 		if (!items.length) return 0;
 		const { ids, contentHome } = (await session.port(
 			"deviceMoveState",
@@ -289,7 +318,7 @@ export function deviceMoveToCloud(input: {
 			bytes += size;
 		}
 		await flush();
-		return sent;
+		return sent - opening.length;
 	};
 
 	const plan: MoveToCloudPorts["plan"] = async (turnId) => {
@@ -483,7 +512,16 @@ export function deviceMoveToCloud(input: {
 		}
 		plans.delete(sessionId);
 		try {
-			input.history?.markMoved?.(sessionId);
+			input.history?.markMoved?.(
+				sessionId,
+				input.createsChat
+					? {
+							after:
+								(settledItems().at(-1)?.item as { id?: string } | undefined)
+									?.id ?? null,
+						}
+					: undefined,
+			);
 		} catch {
 			// The local copy keeps reading as before; the server holds the chat.
 		}

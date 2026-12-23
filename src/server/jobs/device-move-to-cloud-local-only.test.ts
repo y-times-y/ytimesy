@@ -129,6 +129,7 @@ function server() {
 			world.staged.delete(moveId);
 			return { ok: true };
 		},
+		finish: async () => ({ ok: true, projectId: "p1" }),
 		abort: async (_user, moveId) => world.staged.delete(moveId),
 		projectForRepository: async () => {
 			if (!world.projectResolves)
@@ -221,10 +222,12 @@ it("creates the cloud chat at the move, whole, in the pushed repository's projec
 		title: "Fix the redirect",
 		projectId: "p1",
 	});
-	expect(created?.items).toEqual(LOCAL_ITEMS.slice(0, 4));
+	// Its history and the "yes" that moved it; the rest of that turn follows when it ends.
+	expect(created?.items).toEqual(LOCAL_ITEMS);
+	expect(result.historyItems).toBe(4);
 	// Nothing is left staged, and the local copy became a snapshot.
 	expect(world.staged.size).toBe(0);
-	expect(marked).toHaveBeenCalledWith(SESSION);
+	expect(marked).toHaveBeenCalledWith(SESSION, { after: "a1" });
 	// The branch reached the remote with the approved file, never the unapproved ones.
 	const tree = execFileSync("git", ["ls-tree", "-r", "--name-only", BRANCH], {
 		cwd: bare,

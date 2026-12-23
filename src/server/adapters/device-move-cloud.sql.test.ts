@@ -47,7 +47,8 @@ beforeEach(async () => {
 	create table agent_session(id uuid primary key,user_id text,project_id uuid,workspace_id uuid,
 	 harness text,title text not null default 'New session',status text,turn_status text default 'idle',
 	 execution_place text not null default 'cloud',selected_branch text,working_branch text,
-	 machine_provider text,items_rev bigint not null default 0,parent_session_id uuid);
+	 machine_provider text,items_rev bigint not null default 0,parent_session_id uuid,
+	 items_len integer default 0,items_base integer,updated_at timestamptz);
 	create table agent_session_item(session_id uuid not null references agent_session(id) on delete cascade,
 	 position integer not null,kind text,item_id text,starts_turn boolean not null,item jsonb not null,
 	 rev bigint not null default 0,primary key(session_id,position));
@@ -405,4 +406,94 @@ it("deletes the cloud chat after the copy: its items go with it, a running or an
 	expect(
 		(await db.query("select 1 from agent_session_item")).rows,
 	).toHaveLength(0);
+});
+
+const rowsOf = async () =>
+	(
+		await db.query<{ position: number; item: { id: string; text?: string } }>(
+			"select position,item from agent_session_item order by position",
+		)
+	).rows;
+const order = async () => (await rowsOf()).map((row) => row.item.id);
+/** A chat moved with its history and the person's "yes". */
+async function moved() {
+	await move.stageMoveItems({
+		userId: "alice",
+		moveId,
+		chatId: chat,
+		from: 0,
+		items: [user("u1", "move it"), agent("a1", "the plan"), user("yes", "yes")],
+	});
+	await move.commitMove({ ...base, count: 3 });
+}
+const rest = {
+	userId: "alice",
+	chatId: chat,
+	after: "a1",
+	items: [
+		{ ...user("yes", "yes"), timing: { completedAt: 5 } },
+		{ kind: "dynamicToolCall", id: "tool", tool: "move_to_cloud" },
+		agent("done", "It is in the cloud."),
+	],
+};
+
+it("puts the rest of the moving turn after its yes, once, however often it is sent", async () => {
+	await moved();
+	expect(await move.finishMovedTurn(rest)).toEqual({
+		ok: true,
+		projectId: project,
+	});
+	const first = await rowsOf();
+	expect(first.map((row) => [row.position, row.item.id])).toEqual([
+		[0, "u1"],
+		[1, "a1"],
+		[2, "yes"],
+		[3, "tool"],
+		[4, "done"],
+	]);
+	expect(first[2]?.item).toMatchObject({ timing: { completedAt: 5 } });
+	const rev = async () =>
+		(await db.query("select items_rev from agent_session")).rows;
+	const before = await rev();
+	expect(await move.finishMovedTurn(rest)).toMatchObject({ ok: true });
+	expect(await rowsOf()).toEqual(first);
+	expect(await rev()).toEqual(before);
+});
+
+it("puts it before what the person already sent and got in the cloud", async () => {
+	await moved();
+	await db.query(
+		`insert into agent_session_item(session_id,position,kind,item_id,starts_turn,item)
+		 values($1,3,'userMessage','next',true,$2),($1,4,'agentMessage','reply',false,$3)`,
+		[chat, user("next", "add a changelog"), agent("reply", "ok")],
+	);
+	await move.finishMovedTurn(rest);
+	expect(await order()).toEqual([
+		"u1",
+		"a1",
+		"yes",
+		"tool",
+		"done",
+		"next",
+		"reply",
+	]);
+	expect((await rowsOf()).map((row) => row.position)).toEqual([
+		0, 1, 2, 3, 4, 5, 6,
+	]);
+});
+
+it("waits while a cloud turn runs, and changes nothing for anyone else's chat, one on a computer, or a place that is gone", async () => {
+	await moved();
+	await db.query("update agent_session set turn_status='running'");
+	expect(await move.finishMovedTurn(rest)).toEqual({
+		ok: false,
+		reason: "running",
+	});
+	await db.query("update agent_session set turn_status='completed'");
+	const gone = { ok: false, reason: "not-found" };
+	expect(await move.finishMovedTurn({ ...rest, userId: "bob" })).toEqual(gone);
+	expect(await move.finishMovedTurn({ ...rest, after: "nope" })).toEqual(gone);
+	await db.query("update agent_session set execution_place='device'");
+	expect(await move.finishMovedTurn(rest)).toEqual(gone);
+	expect(await order()).toEqual(["u1", "a1", "yes"]);
 });

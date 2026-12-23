@@ -430,6 +430,7 @@ import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
 	changeQueuedOnComputer,
+	chatMovedToCloud,
 	computerChatDeviceId,
 	isLiveComputer,
 	liveChatBusy,
@@ -2699,9 +2700,10 @@ export function WorkspaceHome({
 	// move ended on this computer and the cloud's copy has no end of it.
 	const openChatMoved = Boolean(
 		activeSessionId &&
-			localEntries?.some(
-				(entry) => entry.id === activeSessionId && entry.movedToCloud,
-			),
+			(chatMovedToCloud(activeSessionId) ||
+				localEntries?.some(
+					(entry) => entry.id === activeSessionId && entry.movedToCloud,
+				)),
 	);
 	const movedTo =
 		activeSessionId && openChatMoved
@@ -2749,6 +2751,17 @@ export function WorkspaceHome({
 		chatsProjectId.current = projectId;
 		setSelectedProjectId(projectId);
 	}
+	// A browser holds no copy of its own: the server's is the one to show, so it
+	// goes there at once. The app waits for the next message, as above.
+	const movedAway =
+		movedTo && !localEntries?.some((entry) => entry.id === activeSessionId)
+			? movedTo
+			: null;
+	useEffect(() => {
+		if (!movedAway) return;
+		chatsProjectId.current = movedAway;
+		setSelectedProjectId(movedAway);
+	}, [movedAway]);
 
 	// Nothing open when the project's list arrives (or changes): its latest
 	// chat opens, never its setup chat (chatOpenedWithProject). The setup

@@ -82,7 +82,11 @@ let webSource: Promise<
 let webLoaded: { busy(chatId: string): boolean } | null = null;
 function liveSource() {
 	webSource ??= lazyModule()
-		.then((module) => module.createWebLive(serverReads() as never))
+		.then((module) =>
+			module.createWebLive(serverReads() as never, {
+				onMoved: (chatId) => void noteChatMovedToCloud(chatId),
+			}),
+		)
 		.then((web) => {
 			webLoaded = web;
 			return web;
@@ -409,6 +413,7 @@ export async function stopCommandOnComputer(chatId: string, commandId: string) {
 export async function noteComputerChat(chatId: string, deviceId: string) {
 	if (desktopBridge()?.chats) return;
 	markOnComputer(chatId);
+	movedToCloud.delete(chatId);
 	const known = computerOfChat.get(chatId) === deviceId;
 	computerOfChat.set(chatId, deviceId);
 	// A place read before the page knew this (a reload opens the chat before the
@@ -424,12 +429,27 @@ export async function noteComputerChat(chatId: string, deviceId: string) {
 	});
 }
 
+/** The chats this page saw move from a computer to the cloud. */
+const movedToCloud = new Set<string>();
+export const chatMovedToCloud = (chatId: string) => movedToCloud.has(chatId);
+
 /**
- * A chat of this computer is in the cloud now (the app's window): the list of
- * its chats kept here for some seconds was read before the move and names the
- * chat as one that runs here. The next read asks the app again.
+ * A chat of a computer is in the cloud now: the page keeps nothing that says
+ * it runs on the computer. In the app that is the list of its chats (kept for
+ * some seconds: read before the move, it named the chat as one that runs
+ * here); in a browser, what it learned from the computer's own list. Resolves
+ * once the next read of the chat's place sees the move.
  */
-export async function forgetComputerList() {
+export async function noteChatMovedToCloud(chatId: string) {
+	movedToCloud.add(chatId);
+	computerOfChat.delete(chatId);
+	if (onComputer.delete(chatId)) {
+		(await liveSource()).forgetComputer(chatId);
+		// Its place was the computer's: it is read again, from the server.
+		window.dispatchEvent(
+			new CustomEvent(COMPUTER_CHAT_NOTED, { detail: { chatId } }),
+		);
+	}
 	const local = localSource();
 	if (local) (await local).forgetList();
 }
@@ -462,7 +482,7 @@ export async function startChatOnLiveComputer(input: {
 	return chatId;
 }
 
-/** Fired when the page learns which computer holds a chat (`detail.chatId`): its place is read again. */
+/** Fired when the page learns which computer holds a chat, or that none does any more (`detail.chatId`): its place is read again. */
 export const COMPUTER_CHAT_NOTED = "ytimesy:computer-chat-noted";
 
 /** The computer a local-only chat lives on, when the page learned it from that computer's list (else null). */

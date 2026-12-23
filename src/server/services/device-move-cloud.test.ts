@@ -45,6 +45,10 @@ function ports(over: Partial<DeviceMovePorts> = {}) {
 			calls.push("commit");
 			return world.commit;
 		},
+		finish: async () => {
+			calls.push("finish");
+			return { ok: true as const, projectId: "p1" };
+		},
 		abort: async () => {
 			calls.push("abort");
 			return true;

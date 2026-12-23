@@ -358,7 +358,8 @@ it("moves after the user's answer and the dialog: history gap, approved file, wo
 	const files = git(bare, "ls-tree", "-r", "--name-only", BRANCH).split("\n");
 	expect(files.sort()).toEqual(["README.md", "seed.csv", "work.txt"]);
 	// This computer's copy of the chat became a snapshot.
-	expect(marked).toHaveBeenCalledWith(SESSION);
+	// The server already holds this chat's running turn: nothing of it is left to send.
+	expect(marked).toHaveBeenCalledWith(SESSION, undefined);
 	// The plan is gone: a second move needs a new plan.
 	await expect(
 		turn(session, "u2", env).move({ planId: plan.planId, turnId: "turn-3" }),
