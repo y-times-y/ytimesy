@@ -12,7 +12,11 @@ import {
 	confirmPush,
 	type MessageBox,
 } from "./confirm.ts";
-import { devAutoConfirm, devComputerAnswers } from "./dev-hooks.ts";
+import {
+	devAutoConfirm,
+	devComputerAnswers,
+	devMoveAnswer,
+} from "./dev-hooks.ts";
 
 const answer = (response: number) =>
 	vi.fn<MessageBox>(async () => ({ response }));
@@ -114,6 +118,13 @@ it("auto-accepts only in an unpackaged app that asks for it", () => {
 	expect(devAutoConfirm({ packaged: true, env })).toBe(false);
 	expect(devAutoConfirm({ packaged: false, env })).toBe(true);
 	expect(devAutoConfirm({ packaged: false, env: {} })).toBe(false);
+});
+
+it("answers the move question from a file only in an unpackaged app that names one", () => {
+	const env = { YTIMESY_DEV_MOVE_QUESTION: "/nowhere/question" };
+	expect(devMoveAnswer({ packaged: true, env })).toBeUndefined();
+	expect(devMoveAnswer({ packaged: false, env: {} })).toBeUndefined();
+	expect(devMoveAnswer({ packaged: false, env })).toBeTypeOf("function");
 });
 
 it("asks before the agent uses an app: Deny is the default, and the three answers map", async () => {

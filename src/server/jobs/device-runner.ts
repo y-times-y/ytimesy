@@ -401,6 +401,8 @@ async function runDeviceTurnWatched(
 			...(options.customize ? { customize: options.customize } : {}),
 			...(options.worksInPlace ? { worksInPlace: options.worksInPlace } : {}),
 			...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {}),
+			...(options.local?.history ? { history: options.local.history } : {}),
+			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.

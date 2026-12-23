@@ -41,6 +41,7 @@ import {
 } from "#/domain/memory-core/prompt";
 import { latestUserText } from "#/domain/memory-core/request";
 import { INSPECT_TOOL, LOOK_TOOL } from "#/domain/mods-self-check";
+import { MOVE_TO_CLOUD_TOOL } from "#/domain/move-to-cloud";
 import {
 	cleanNextSuggestion,
 	nextSuggestionAllowed,
@@ -54,6 +55,7 @@ import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
+import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
@@ -68,6 +70,10 @@ import {
 	localChatProject,
 	localMemoryEnabled,
 } from "./device-memory";
+import {
+	type DeviceMoveOptions,
+	deviceMoveForTurn,
+} from "./device-move-to-cloud";
 import {
 	appCustomizeWrites,
 	type DeviceCustomize,
@@ -151,7 +157,31 @@ export type ClaudeCodeOnComputer = {
 	readonly customize?: DeviceCustomize;
 	/** Folders the app owns and edits live (the mods folder): the CLI works there, not in a worktree. */
 	readonly worksInPlace?: (folder: string) => boolean;
+	/** The local store's history, for move_to_cloud. */
+	readonly history?: DeviceMoveOptions["history"];
+	/** The native "move this chat?" question; absent: no move. */
+	readonly confirmMove?: DeviceMoveOptions["confirmMove"];
 };
+
+/** How long the CLI waits for a tool: a helper's report, or the person's answer to the Mac's move question. */
+const HELPER_CALL_MS = 11 * 60_000;
+const PERSON_CALL_MS = 60 * 60_000;
+
+/**
+ * Whether the chat is a person's own root chat, not a helper's (the rule our
+ * own agent's turn reads from the chat's record). Fails closed: a role that
+ * cannot be read moves nothing.
+ */
+async function isRootChat(session: TurnBoxTurnSession): Promise<boolean> {
+	try {
+		const owner = (await session.port("sessionMetadata", {
+			sessionId: session.turn.session_id,
+		})) as { parentSessionId?: string | null } | null;
+		return Boolean(owner) && !owner?.parentSessionId;
+	} catch {
+		return false;
+	}
+}
 
 /** app_customize from the app's own tools as an MCP tool for the CLI; open_customize without it. */
 export async function appCustomizeForClaude(
@@ -612,10 +642,24 @@ async function runClaudeCodeTurn(
 					...(turnReasoning ? { reasoning: turnReasoning } : {}),
 				}).catch(() => ({}))
 			: {};
+	// Moving this chat to the cloud: the same tool, approval and native
+	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
+	const moveTools: ToolSet =
+		!ySquared && worktree
+			? chatMoveTools({
+					rootChat: await isRootChat(session),
+					turnId: turn.id,
+					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
+				})
+			: {};
 	const claudeConfig = localClaudeConfig({
 		offered: ySquared
 			? []
-			: [...LOCAL_YTIMESY_TOOLS, ...Object.keys(delegation)],
+			: [
+					...LOCAL_YTIMESY_TOOLS,
+					...Object.keys(delegation),
+					...Object.keys(moveTools),
+				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 	});
 	if (!ySquared)
@@ -753,9 +797,11 @@ async function runClaudeCodeTurn(
 					...memoryTools,
 					...askUserTools(),
 					...pushApproval,
+					...moveTools,
 					...delegation,
 					...computerTurn?.tools,
 				},
+				untimed: [MOVE_TO_CLOUD_TOOL],
 				// Claude's own file edits in the mods folder (a Customize chat edits it directly).
 				...(checks && seeing && editsModsFolder
 					? {
@@ -887,11 +933,15 @@ async function runClaudeCodeTurn(
 	}
 	const child = spawn(launch.command, launch.args, {
 		cwd: workingDirectory,
-		// A helper wait (`wait: true`) may block ten minutes: the CLI's own limit on
-		// an MCP call must be longer, as the cloud's run sets it.
-		env: Object.keys(delegation).length
-			? { ...env, MCP_TOOL_TIMEOUT: String(11 * 60_000) }
-			: env,
+		// A helper wait (`wait: true`) may block ten minutes, and a move waits for
+		// the person at the Mac's own question: the CLI's own limit on an MCP call
+		// must be longer, as the cloud's run sets it.
+		env:
+			MOVE_TO_CLOUD_TOOL in moveTools
+				? { ...env, MCP_TOOL_TIMEOUT: String(PERSON_CALL_MS) }
+				: Object.keys(delegation).length
+					? { ...env, MCP_TOOL_TIMEOUT: String(HELPER_CALL_MS) }
+					: env,
 		detached: process.platform !== "win32",
 		windowsHide: true,
 		stdio: ["pipe", "pipe", "pipe"],

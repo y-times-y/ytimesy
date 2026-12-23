@@ -134,6 +134,31 @@ export function devAutoConfirm(input: { packaged: boolean; env: Env }) {
 }
 
 /**
+ * Answer the native "move this chat to the cloud?" question from a file (a
+ * driven run has no one to click it): YTIMESY_DEV_MOVE_QUESTION=<file> gets
+ * each question as one JSON line, and the question stays open until
+ * `<file>.answer` exists ("yes" moves; anything else is Cancel). It is used
+ * up by the question it answers. Never in an installed build.
+ */
+export function devMoveAnswer(input: {
+	packaged: boolean;
+	env: Env;
+}): ((question: unknown) => Promise<boolean>) | undefined {
+	if (input.packaged) return undefined;
+	const file = input.env.YTIMESY_DEV_MOVE_QUESTION;
+	if (!file) return undefined;
+	const answer = `${file}.answer`;
+	return async (question) => {
+		fs.appendFileSync(file, `${JSON.stringify(question)}\n`);
+		while (!fs.existsSync(answer))
+			await new Promise((resolve) => setTimeout(resolve, 50));
+		const yes = fs.readFileSync(answer, "utf8").trim() === "yes";
+		fs.rmSync(answer, { force: true });
+		return yes;
+	};
+}
+
+/**
  * Answer the local store's first-run recovery-key dialogs from a file (a
  * driven run has no one to click them): the key is written there and read back
  * when asked. Never in an installed build.

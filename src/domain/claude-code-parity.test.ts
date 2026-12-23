@@ -113,6 +113,13 @@ describe("ytimesyToolsPrompt", () => {
 		expect(line).not.toContain("agent");
 		expect(line).not.toContain("request_project_secret");
 	});
+	it("names move_to_cloud where it is offered (a chat on a computer)", () => {
+		const line = ytimesyToolsPrompt("ytimesy", ["ask_user", "move_to_cloud"]);
+		expect(line).toContain('"move_to_cloud" moves this chat');
+		expect(ytimesyToolsPrompt("ytimesy", ["ask_user"])).not.toContain(
+			"move_to_cloud",
+		);
+	});
 	it("says nothing when none of them is offered", () => {
 		expect(ytimesyToolsPrompt("ytimesy", [])).toBe("");
 	});

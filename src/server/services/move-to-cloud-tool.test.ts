@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { MOVE_TO_CLOUD_TOOL } from "#/domain/move-to-cloud";
-import { moveToCloudTools } from "./move-to-cloud-tool";
+import { chatMoveTools, moveToCloudTools } from "./move-to-cloud-tool";
 
 const call = async (
 	tools: ReturnType<typeof moveToCloudTools>,
@@ -11,6 +11,19 @@ const call = async (
 			execute: (input: unknown) => Promise<Record<string, unknown>>;
 		}
 	).execute(input);
+
+describe("which chats get move_to_cloud", () => {
+	const ports = { plan: vi.fn(), move: vi.fn() };
+	it("is a person's own chat on a computer, never a helper's, and none without a computer to move from", () => {
+		expect(
+			Object.keys(chatMoveTools({ rootChat: true, turnId: "t1", ports })),
+		).toEqual([MOVE_TO_CLOUD_TOOL]);
+		expect(chatMoveTools({ rootChat: false, turnId: "t1", ports })).toEqual({});
+		expect(
+			chatMoveTools({ rootChat: true, turnId: "t1", ports: undefined }),
+		).toEqual({});
+	});
+});
 
 describe("move_to_cloud tool", () => {
 	it("plans with the turn id and tells the agent to ask the user", async () => {
@@ -63,9 +76,9 @@ describe("move_to_cloud tool", () => {
 			turnId: "t1",
 			ports: { plan: vi.fn(async () => view), move: vi.fn() },
 		});
-		expect(String((await call(without, { action: "plan" })).note)).not.toContain(
-			"look like keys",
-		);
+		expect(
+			String((await call(without, { action: "plan" })).note),
+		).not.toContain("look like keys");
 	});
 
 	it("moves with the request and the turn id", async () => {
