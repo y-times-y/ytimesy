@@ -153,6 +153,7 @@ export function ChatPlace({
 	sessionId,
 	placement,
 	serverEnabled,
+	localOnly,
 	devices,
 	local,
 	repository,
@@ -170,6 +171,8 @@ export function ChatPlace({
 				readonly folder: string | null;
 		  };
 	serverEnabled: boolean | undefined;
+	/** The person's chats stay on their computer (the server lists no folder). */
+	localOnly?: boolean | undefined;
 	/** The user's computers as the server lists them. */
 	devices: readonly ListedComputer[];
 	local: LocalChatsState | null;
@@ -197,6 +200,7 @@ export function ChatPlace({
 		busy,
 		repository,
 		devices,
+		localOnly,
 		hereDeviceId: local?.paired ? local.deviceId : null,
 		chatDeviceId,
 		canPushFromHere: Boolean(desktopBridge()?.local),

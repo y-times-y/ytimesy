@@ -96,6 +96,13 @@ for (const [source, label, options] of [
 						"the toggle on Cloud",
 						SOON_MS,
 					);
+					// The folder is right here: the way back says it is not there yet, not
+					// "Add this project's folder on this computer."
+					expect(
+						await page<string>(
+							"[...document.querySelectorAll('[data-kind=chat-place] [role=radio]')].find(e => e.textContent.trim() === 'This computer')?.title ?? ''",
+						),
+					).toBe("This chat cannot move back to a computer yet.");
 					// The closing message exists only on this computer: it stays on screen
 					// while the person reads it.
 					await eventually(
