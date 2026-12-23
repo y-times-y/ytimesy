@@ -2542,8 +2542,12 @@ function sourceModels(source: string) {
  * journey of a shard is the same account: one that installs a part mod
  * (mods-settings-simple) changed what the web showed the next one
  * (messy-store: no chats listed, the computer offline, a 240 s timeout).
+ *
+ * Its stored quiet failures go too: the server keeps 30 an hour for a person,
+ * and the page errors of the journeys before used them up, so quiet-failures
+ * late in a group found nothing stored.
  */
-async function resetAccountCustomizations(context: E2eContext) {
+async function resetAccount(context: E2eContext) {
 	const client = new pg.Client({
 		connectionString: context.databaseUrl,
 		connectionTimeoutMillis: 20_000,
@@ -2554,12 +2558,13 @@ async function resetAccountCustomizations(context: E2eContext) {
 	await client.connect();
 	try {
 		await client.query("delete from user_customizations");
+		await client.query("delete from quiet_failure_event");
 	} catch (error) {
 		const { rows } = await client.query(
 			"select pid, state, wait_event, now() - xact_start as open_for, left(query, 160) as query from pg_stat_activity where xact_start is not null and pid <> pg_backend_pid()",
 		);
 		throw new Error(
-			`The account's customizations could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
+			`The account's customizations and quiet failures could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
 		);
 	} finally {
 		await client.end().catch(() => undefined);
@@ -2593,8 +2598,8 @@ export async function journey(
 	const limit = TestRunner.getCurrentTest()?.timeout ?? 240_000;
 	const app = await Desktop.create(context, name, options);
 	const all = async () => {
-		app.step = "the reset of the account's customizations";
-		await resetAccountCustomizations(context);
+		app.step = "the reset of the account's customizations and quiet failures";
+		await resetAccount(context);
 		await app.start();
 		await body(app);
 		app.step = "the checks every journey ends on";
