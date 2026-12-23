@@ -280,13 +280,16 @@ test("a reply's chart and checklist draw as live views in the message, the agent
 			const db = new pg.Client({ connectionString: context.databaseUrl });
 			await db.connect();
 			try {
+				// The database gives the thread its number: one written here did not move the
+				// project's counter, so the next real chat got the same number and was refused
+				// (move-to-cloud-approval in the same shard, 2026-12-22).
 				await db.query(
 					`insert into agent_session
 					 select (jsonb_populate_record(null::agent_session, to_jsonb(s) || jsonb_build_object(
 						'id', $1::text, 'title', $2::text, 'items', $3::jsonb,
 						'items_base', null, 'items_len', null,
 						'updated_at', now(), 'created_at', now(),
-						'thread_number', (select coalesce(max(thread_number), 0) + 1 from agent_session where project_id = s.project_id)
+						'thread_number', null
 					 ))).*
 					 from agent_session s where s.title = 'Thread 1' limit 1`,
 					[cloudChat, "Builds this week", JSON.stringify(seeded)],
