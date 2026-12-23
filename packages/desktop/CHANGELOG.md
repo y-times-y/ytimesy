@@ -14,6 +14,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - When you agree to move a chat to the cloud, only your newest message counts. A "yes" you send while the agent is still working is now taken, and a Super agent's "yes" is not.
 - The plan, the question and the result of a move to the cloud all count the same thing: messages.
 - A chat in the cloud that cannot go back to your computer yet says so.
+- Ask "group my sidebar by project, Super agent on top" and the agent does it: a mod can now tell which project each row belongs to.
 
 ### Fixed
 - A chat on your computer keeps the model you picked when its repository is also a project in the cloud. It could lose the model after the first reply and take no more messages.
