@@ -37,7 +37,6 @@ secrets to that environment (not to the repository):
 | `SUPABASE_CA_CERT` | The database's CA certificate | `gh secret set SUPABASE_CA_CERT --env production < .secrets/supabase-ca.crt` |
 | `ORIGIN_SETTINGS` | One line, `YTIMESY_ORIGIN_SET_DATABASE_URL=<the value of the origin's DATABASE_URL>` | The production database URL the origin uses |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | An IAM user made for this workflow, never root | Below |
-| `YTIMESY_TEST_SESSION_TOKEN` | The test account's capability token, for the after-deploy check (docs/after-deploy-check.md); without it the check is skipped with a warning | The account secret of the same name: `printenv YTIMESY_TEST_SESSION_TOKEN \| gh secret set YTIMESY_TEST_SESSION_TOKEN --env production` |
 
 Never print these values. `gh secret set` reads them from standard input.
 

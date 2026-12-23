@@ -1,0 +1,46 @@
+name: Live check (watch only)
+# Drives the live site as the test account with the after-deploy check's own
+# paths (docs/after-deploy-check.md) and changes nothing: it never rolls back
+# and holds no Cloudflare or AWS access. Run it by hand from the Actions tab
+# (branch main), for example before relying on the check in a deploy.
+on:
+  workflow_dispatch:
+# Never beside a deploy: a site that is switching builds is not what it checks.
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Test account key
+        id: test-key
+        env:
+          PRODUCTION_ENV_FILE: ${{ secrets.PRODUCTION_ENV_FILE }}
+        run: node --import tsx scripts/test-session-token-from-secret.ts
+      - name: Drive the live site
+        env:
+          YTIMESY_TEST_SESSION_TOKEN: ${{ steps.test-key.outputs.token }}
+        run: |
+          test -n "$YTIMESY_TEST_SESSION_TOKEN" || { echo "::error::No test account key; nothing was checked."; exit 1; }
+          node --import tsx scripts/after-deploy-check.ts check --target production --observe-only \
+            --artifacts after-deploy-artifacts --summary after-deploy-summary.md --result after-deploy-result.json
+      - name: Keep the check's screenshots
+        if: ${{ always() && hashFiles('after-deploy-artifacts/**') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-check
+          path: after-deploy-artifacts
+          retention-days: 14
