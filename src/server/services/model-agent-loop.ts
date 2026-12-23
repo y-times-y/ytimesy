@@ -78,8 +78,10 @@ import {
 	contextTokenPressure,
 	estimateContextTokens,
 	type FallbackContextPolicy,
+	freshSessionHistory,
 	inStreamCompactedHistory,
 	modelContextBudget,
+	RECENT_TOO_LARGE,
 	recalledContextMeasurement,
 	rememberContextMeasurement,
 	retainedUserMessages,
@@ -159,7 +161,11 @@ export type ModelAgentInput = {
 	prepareMessages?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
 	beforeCompaction?: (messages: ModelMessage[]) => Promise<void>;
 	archiveHistory?: (messages: ModelMessage[]) => Promise<ArchivedHistory>;
-	restoreInstructions?: (messages: ModelMessage[]) => Promise<ModelMessage[]>;
+	restoreInstructions?: (
+		messages: ModelMessage[],
+		/** Only the project's instructions, no record of earlier work (contextReset). */
+		options?: { instructionsOnly?: boolean },
+	) => Promise<ModelMessage[]>;
 	/**
 	 * Which user-role messages are the person's own requests. When set, every
 	 * one of them survives compaction verbatim (bounded); runtime notices do not.
@@ -190,6 +196,14 @@ export type ModelAgentInput = {
 	 * /compact (compact-command.ts). Later steps compact only by size.
 	 */
 	compactNow?: boolean;
+	/**
+	 * Experiment, off unless set (docs/research/fresh-session-plan.md): where
+	 * the loop would compact, save the history and start a new window holding
+	 * only the latest request and one line saying how to search the saved
+	 * part. No summary, native checkpoint, earlier requests or state snapshot.
+	 * Does not cover switchAtCompaction or a provider's in-stream compaction.
+	 */
+	contextReset?: "fresh-session";
 	/**
 	 * Asked at each compaction before it runs (lead mode fusion's sidekick):
 	 * a model to continue on after it, or null. With one, the compaction
@@ -816,7 +830,9 @@ async function executeModelSteps(
 		original: ModelMessage[],
 	) => {
 		const restored =
-			(await input.restoreInstructions?.(compacted)) ?? compacted;
+			(await (input.contextReset
+				? input.restoreInstructions?.(compacted, { instructionsOnly: true })
+				: input.restoreInstructions?.(compacted))) ?? compacted;
 		if (
 			estimateContextTokens(restored) >=
 			contextBudget(restored).inputLimitTokens
@@ -824,6 +840,7 @@ async function executeModelSteps(
 			throw new Error(
 				"Restored repository instructions exceed the model context budget.",
 			);
+		if (input.contextReset) return restored;
 		let snapshot: string | undefined;
 		try {
 			snapshot = (
@@ -892,6 +909,7 @@ async function executeModelSteps(
 	const startBackground = () => {
 		const compact = runtime.compact;
 		if (
+			input.contextReset ||
 			!runtime.backgroundCompaction ||
 			!compact ||
 			!input.archiveHistory ||
@@ -1205,9 +1223,31 @@ async function executeModelSteps(
 						);
 					return { messages, compacted: true };
 				};
+				const freshSession = async () => {
+					if (!input.archiveHistory)
+						throw new Error("A fresh session needs a saved history to search.");
+					await input.onEvent({ type: "context", compacting: true });
+					try {
+						await input.beforeCompaction?.(history);
+						runSignal.throwIfAborted();
+						const messages = freshSessionHistory(
+							history,
+							await input.archiveHistory(history),
+							input.isUserRequest,
+						);
+						// Otherwise every later step would start over again.
+						if (estimateContextTokens(messages) >= budget.compactAtTokens)
+							throw new Error(RECENT_TOO_LARGE);
+						return messages;
+					} finally {
+						await input.onEvent({ type: "context", compacting: false });
+					}
+				};
 				let prepared: { messages: ModelMessage[]; compacted: boolean };
 				if (!forced && !manual && contextTokens < budget.compactAtTokens) {
 					prepared = { messages: history, compacted: false };
+				} else if (input.contextReset === "fresh-session") {
+					prepared = { messages: await freshSession(), compacted: true };
 				} else if (runtime.compact) {
 					try {
 						prepared = await nativeCompaction();
