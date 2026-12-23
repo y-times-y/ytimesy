@@ -60,11 +60,23 @@ describe("progressStreamWanted", () => {
 			turnRunning: false,
 			helpersWorking: false,
 			watchingForWake: false,
+			projectId: "3f0c5f0e-6a1b-4f7e-9f52-0d1b6f1c2a11",
 		};
 		expect(progressStreamWanted(idle)).toBe(false);
 		expect(progressStreamWanted({ ...idle, turnRunning: true })).toBe(true);
 		expect(progressStreamWanted({ ...idle, helpersWorking: true })).toBe(true);
 		expect(progressStreamWanted({ ...idle, watchingForWake: true })).toBe(true);
+	});
+	it("never listens for a project that is only a folder on a computer: the server has no such stream", () => {
+		expect(
+			progressStreamWanted({
+				turnRunning: true,
+				helpersWorking: true,
+				watchingForWake: true,
+				openingPullRequest: true,
+				projectId: "local-3653318d386c5c6a",
+			}),
+		).toBe(false);
 	});
 });
 
