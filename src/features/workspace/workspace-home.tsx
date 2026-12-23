@@ -307,6 +307,7 @@ import {
 	useLocalProjects,
 } from "#/features/local-devices/use-local-projects";
 import { SavedDefaultBranchesContext } from "#/features/sessions/base-branch-picker";
+import { chatChosenHarness } from "#/features/sessions/chat-model-choices";
 import {
 	computerHelperTasks,
 	readLocalHelperTasks,
@@ -1213,6 +1214,8 @@ export function WorkspaceHome({
 	);
 	/** The opened chat whose harness nothing says yet (setOpenedHarness). */
 	const harnessUnknownFor = useRef<string | null>(openAtLoad?.id ?? null);
+	/** Each opened chat's own harness when it was last opened (harnessOfChat). */
+	const ownHarness = useRef(new Map<string, AgentProviderId>());
 	const setOpenedHarnessRef = useRef(setOpenedHarness);
 	setOpenedHarnessRef.current = setOpenedHarness;
 	const [desktop, setDesktop] = useState<WorkspaceDesktop>({
@@ -4536,14 +4539,27 @@ export function WorkspaceHome({
 		view?: PublicCodexSession,
 	) {
 		const row = listed.find((chat) => chat.id === id);
-		return openedChatHarness({
+		const says = {
 			listedHarnessId: row?.harnessId,
 			connectionProvider: view ? connectedProviderId(view.connection) : null,
-			listedModelId: row?.listedModelId || view?.listedModelId,
+			// A chat that moved to the cloud: a view held from before names the computer's model.
+			listedModelId:
+				row?.listedModelId ||
+				(row?.executionPlace === "cloud" ? null : view?.listedModelId),
 			onComputer: row?.executionPlace
 				? row.executionPlace === "device"
 				: heldRunsHere(localEntries?.find((entry) => entry.id === id)) ||
 					computerChatDeviceId(id) !== null,
+		};
+		const own = openedChatHarness(says);
+		// A model picked here and not sent yet stays the chat's, until the chat
+		// itself is on another harness (sent on, or changed on another device).
+		const before = ownHarness.current.get(id);
+		if (own) ownHarness.current.set(id, own);
+		if (!own || (before && before !== own)) return own;
+		return openedChatHarness({
+			...says,
+			chosenHarnessId: chatChosenHarness(id) as AgentProviderId | null,
 		});
 	}
 
