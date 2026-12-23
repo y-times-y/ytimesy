@@ -61,6 +61,26 @@ async function told(app: Desktop, list: Sample[]) {
 	return `${runs(list).join("\n")}\n(0ms is ${list[0]?.t})\nwho said so:\n${writers.join("\n")}`;
 }
 
+/** The opposite failure: a turn that ended leaves Working, in its row and in the open chat. */
+async function leavesWorking(app: Desktop, chatId: string) {
+	const look = () =>
+		app.c.eval<{ group: string | null; stop: boolean }>(
+			`({
+				group: document.querySelector('li.sidebar-chat-row[data-variant=thread][data-chat-id="${chatId}"]')?.closest('.sidebar-thread-group[data-group-name]')?.getAttribute('data-group-name') ?? null,
+				stop: Boolean(document.querySelector('[data-control=stop]')),
+			})`,
+			false,
+		);
+	const end = Date.now() + 15_000;
+	let seen = await look();
+	while ((seen.group === "working" || seen.stop) && Date.now() < end) {
+		await delay(200);
+		seen = await look();
+	}
+	expect(seen.stop, "no Stop once the turn ended").toBe(false);
+	expect(seen.group, "the row left Working").not.toBe("working");
+}
+
 function wrong(list: Sample[]) {
 	return list.filter((s) => s.group === "done" || (s.open && !s.stop));
 }
@@ -207,6 +227,31 @@ test("a running chat never shows as done when one read of it is answered by the 
 			await server.stop();
 			release();
 			await app.waitForState(a.chatId, "idle", 30_000);
+			await leavesWorking(app, a.chatId);
 		},
 		{ repos: ["shop-app"], slowApp: true },
+	));
+
+test("the app is quit while a chat runs: opened again, the chat is not left on Working", () =>
+	journey(
+		context,
+		"working-state-app-quit",
+		async (app) => {
+			const release = app.model.hold("Refactor the checkout");
+			const a = await app.startChatInAddedFolder("Refactor the checkout");
+			await app.waitForState(a.chatId, "running", 30_000);
+			await app.restart();
+			await app.openThread(a.chatId);
+			const state = () =>
+				app
+					.chats()
+					.then((all) => all.find((chat) => chat.id === a.chatId)?.state);
+			const end = Date.now() + 30_000;
+			while ((await state()) === "running" && Date.now() < end)
+				await delay(300);
+			expect(await state(), "the store ended the turn").not.toBe("running");
+			await leavesWorking(app, a.chatId);
+			release();
+		},
+		{ repos: ["shop-app"] },
 	));
