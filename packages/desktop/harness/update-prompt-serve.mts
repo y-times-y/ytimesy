@@ -5,7 +5,7 @@
  *   HARNESS_DRIVE=1 node --import tsx packages/desktop/harness/update-prompt-serve.mts
  *
  * The real prompt and the real Settings section are served on an own port
- * and driven through the preload bridge on throwaway profiles: Install now
+ * and driven through the preload bridge on throwaway profiles: Restart to update
  * (quitAndInstall asked with isForceRunAfter true; the app is never replaced),
  * Remind me later (saved, quiet after a relaunch), a running local chat
  * (the question, waiting, installing when it ends), the below-minimum
@@ -96,6 +96,7 @@ type Options = {
 	fake?: boolean;
 	currentVersion?: string;
 	busyFile?: string;
+	stagedFile?: string;
 };
 const launch = async (options: Options) => {
 	const userData = path.join(base, `profile-${options.profile}`);
@@ -119,6 +120,7 @@ const launch = async (options: Options) => {
 						...(options.currentVersion
 							? { YTIMESY_DEV_UPDATE_CURRENT_VERSION: options.currentVersion }
 							: {}),
+						...(options.stagedFile ? { YTIMESY_DEV_UPDATE_STAGED_FILE: options.stagedFile } : {}),
 						...(options.busyFile ? { YTIMESY_DEV_UPDATE_BUSY_FILE: options.busyFile } : {}),
 					}),
 		},
@@ -130,7 +132,7 @@ const launch = async (options: Options) => {
 	lastPage = page;
 	const calls = () =>
 		fs.existsSync(log)
-			? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line))
+			? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((entry) => entry.call === "quitAndInstall")
 			: [];
 	return { app, page, calls, userData };
 };
@@ -140,20 +142,23 @@ const shot = (page: Page, name: string) => page.screenshot({ path: path.join(bas
 const noOutOfDate = async (page: Page) => !/out of date/i.test(await text(page));
 
 try {
-	// ---- 1. the prompt, Install now ------------------------------------------------
+	// ---- 1. the prompt, Restart to update ------------------------------------------------
 	const a = await launch({ profile: "install" });
 	await prompt(a.page).waitFor({ timeout: 30_000 });
 	const body = await prompt(a.page).innerText();
 	check("prompt says 'Update ready: ytimesy 9.9.9'", body.includes("Update ready: ytimesy 9.9.9"));
-	check("both buttons: Install now and Remind me later", (await a.page.getByRole("button", { name: "Install now" }).count()) >= 1 && (await a.page.getByRole("button", { name: "Remind me later" }).count()) === 1);
+	check("both buttons: Restart to update and Remind me later", (await a.page.getByRole("button", { name: "Restart to update" }).count()) >= 1 && (await a.page.getByRole("button", { name: "Remind me later" }).count()) === 1);
 	check("no 'out of date' note", await noOutOfDate(a.page));
 	check("detail is a tooltip, not text", !/restarts by itself/.test(body) && /restarts by itself/.test((await prompt(a.page).locator("div[title]").getAttribute("title")) ?? ""));
 	await shot(a.page, "1-prompt");
 	check("Settings row says 'Update ready: 9.9.9'", (await a.page.locator("[data-update-status]").innerText()).includes("Update ready: 9.9.9"));
 	await shot(a.page, "1b-settings-ready");
-	await prompt(a.page).getByRole("button", { name: "Install now" }).click();
+	await prompt(a.page).getByRole("button", { name: "Restart to update" }).click();
+	await a.page.locator('[data-desktop-update="updating"]').waitFor({ timeout: 2_000 });
+	check("Updating… covers the window before the app is asked to quit", a.calls().length === 0 && (await a.page.locator('[data-desktop-update="updating"]').innerText()).includes("Updating…"));
+	await shot(a.page, "1c-updating");
 	await sleep(1500);
-	check("Install now asks quitAndInstall(isSilent false, isForceRunAfter true), once", JSON.stringify(a.calls()) === JSON.stringify([{ call: "quitAndInstall", isSilent: false, isForceRunAfter: true }]));
+	check("Restart to update asks quitAndInstall(isSilent false, isForceRunAfter true), once", JSON.stringify(a.calls()) === JSON.stringify([{ call: "quitAndInstall", isSilent: false, isForceRunAfter: true }]));
 	await a.app.close();
 
 	// ---- 2. Remind me later: hides, saved, quiet after a relaunch --------------------
@@ -166,7 +171,7 @@ try {
 	const prefs = JSON.parse(fs.readFileSync(path.join(b.userData, "preferences.json"), "utf8"));
 	const hours = (prefs.updateSnooze.until - Date.now()) / 3_600_000;
 	check("the snooze is saved for 9.9.9, about four hours", prefs.updateSnooze.version === "9.9.9" && hours > 3.9 && hours <= 4);
-	check("Settings still says 'Update ready' after snoozing, with Install now", (await b.page.locator("[data-update-status]").innerText()).includes("Update ready") && (await b.page.getByRole("button", { name: "Install now" }).count()) === 1);
+	check("Settings still says 'Update ready' after snoozing, with Restart to update", (await b.page.locator("[data-update-status]").innerText()).includes("Update ready") && (await b.page.getByRole("button", { name: "Restart to update" }).count()) === 1);
 	await shot(b.page, "2-snoozed");
 	await b.app.close();
 	const b2 = await launch({ profile: "later" });
@@ -181,17 +186,17 @@ try {
 	fs.writeFileSync(busyFile, "");
 	const c = await launch({ profile: "busy", busyFile });
 	await prompt(c.page).waitFor({ timeout: 30_000 });
-	await prompt(c.page).getByRole("button", { name: "Install now" }).click();
-	await c.page.getByText("A chat is still running here. Install when it finishes?").waitFor({ timeout: 10_000 });
-	check("Install now with a chat running asks first, with both choices", (await prompt(c.page).getByRole("button", { name: "Install when it finishes" }).count()) === 1 && (await c.page.getByRole("button", { name: "Cancel" }).count()) === 1);
+	await prompt(c.page).getByRole("button", { name: "Restart to update" }).click();
+	await c.page.getByText("A chat is still running here. Update when it finishes?").waitFor({ timeout: 10_000 });
+	check("Restart to update with a chat running asks first, with both choices", (await prompt(c.page).getByRole("button", { name: "Update when it finishes" }).count()) === 1 && (await c.page.getByRole("button", { name: "Cancel" }).count()) === 1);
 	check("nothing was installed yet", c.calls().length === 0);
 	await shot(c.page, "3-chat-running");
 	await prompt(c.page).getByRole("button", { name: "Cancel" }).click();
 	await c.page.getByText("Update ready: ytimesy 9.9.9").waitFor({ timeout: 10_000 });
 	check("Cancel goes back to the update prompt", c.calls().length === 0);
-	await prompt(c.page).getByRole("button", { name: "Install now" }).click();
-	await prompt(c.page).getByRole("button", { name: "Install when it finishes" }).click();
-	await c.page.getByText("Installing when your chat finishes").waitFor({ timeout: 10_000 });
+	await prompt(c.page).getByRole("button", { name: "Restart to update" }).click();
+	await prompt(c.page).getByRole("button", { name: "Update when it finishes" }).click();
+	await c.page.getByText("Updating when your chat finishes").waitFor({ timeout: 10_000 });
 	await shot(c.page, "3b-waiting");
 	await sleep(1000);
 	check("it waits while the chat runs", c.calls().length === 0);
@@ -203,16 +208,27 @@ try {
 	// ---- 4. below the minimum version ------------------------------------------------
 	const d = await launch({ profile: "forced", currentVersion: "0.0.1" });
 	await prompt(d.page).waitFor({ timeout: 30_000 });
-	check("below the minimum: Install now only, no Remind me later", (await d.page.getByRole("button", { name: "Remind me later" }).count()) === 0 && (await prompt(d.page).getByRole("button", { name: "Install now" }).count()) === 1);
+	check("below the minimum: Restart to update only, no Remind me later", (await d.page.getByRole("button", { name: "Remind me later" }).count()) === 0 && (await prompt(d.page).getByRole("button", { name: "Restart to update" }).count()) === 1);
 	check("the reason is in a tooltip", /security/i.test((await prompt(d.page).locator("div[title]").getAttribute("title")) ?? ""));
 	check("no 'out of date' note", await noOutOfDate(d.page));
 	await shot(d.page, "4-forced");
 	await d.app.close();
 
+	// ---- 4b. downloaded, not yet with the system's installer --------------------------
+	const stagedFile = path.join(base, "staged");
+	const s = await launch({ profile: "staging", stagedFile });
+	await s.page.locator("[data-update-status]").filter({ hasText: "Downloading update" }).waitFor({ timeout: 30_000 });
+	await sleep(1000);
+	check("no restart is offered before the installer has the update", (await prompt(s.page).count()) === 0);
+	fs.writeFileSync(stagedFile, "");
+	await prompt(s.page).waitFor({ timeout: 10_000 });
+	check("it is offered once the installer has it", (await prompt(s.page).getByRole("button", { name: "Restart to update" }).count()) === 1);
+	await s.app.close();
+
 	// ---- 5. an app that does not update itself ----------------------------------------
 	const e = await launch({ profile: "off", fake: false });
 	await sleep(4000);
-	check("unpackaged without the hook: no prompt, no updates section", (await prompt(e.page).count()) === 0 && (await e.page.locator('[data-kind="app-updates"]').count()) === 0);
+	check("unpackaged without the hook: no prompt, only the version row", (await prompt(e.page).count()) === 0 && (await e.page.locator("[data-update-status]").count()) === 0);
 	await e.app.close();
 } catch (error) {
 	console.error(error instanceof Error ? (error.stack ?? error.message) : String(error));

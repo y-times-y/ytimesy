@@ -21,6 +21,7 @@ import {
 	type MenuItemConstructorOptions,
 	Notification,
 	nativeImage,
+	autoUpdater as nativeUpdater,
 	powerMonitor,
 	screen,
 	session,
@@ -206,6 +207,8 @@ function setPreferences(change: Partial<Preferences>) {
 	preferences = writePreferences(USER_DATA, change, APP_VERSION);
 	refreshChrome();
 }
+/** How long the first window may wait for the crash reporter. */
+const CRASH_REPORTER_WAIT_MS = 300;
 /** Started by the login item: the tray only, until the person opens a window. */
 const HIDDEN_START = startedHidden(
 	process.argv,
@@ -213,6 +216,19 @@ const HIDDEN_START = startedHidden(
 		preferences.launchAtLogin &&
 		app.getLoginItemSettings().wasOpenedAtLogin,
 );
+/**
+ * The first window opens on its loading screen while the app is still starting;
+ * a page is loaded only once everything it can call is there (openPages).
+ */
+let pagesOpen = false;
+let openPages: (first: string) => void = () => {};
+const firstPage = new Promise<string>((resolve) => {
+	openPages = (first) => {
+		pagesOpen = true;
+		resolve(first);
+	};
+});
+
 /** The person chose Quit (or an update installs): windows close for real. */
 let quitting = false;
 
@@ -246,6 +262,11 @@ if (process.defaultApp && process.argv[1])
 else app.setAsDefaultProtocolClient(PROTOCOL);
 
 function openDeepLink(link: string) {
+	// Still starting: the first window opens on it (whenReady, below).
+	if (!pagesOpen) {
+		pendingLink = link;
+		return;
+	}
 	const target = deepLinkTarget(link, APP_ORIGIN);
 	if (!target) return;
 	const window = userWindows()[0];
@@ -764,7 +785,8 @@ function userWindows() {
 	);
 }
 
-function createWindow(target = APP_ORIGIN, show = true) {
+/** `target` null: the page the app was started for (firstPage). */
+function createWindow(target: string | null = APP_ORIGIN, show = true) {
 	if (hiddenRun()) show = false;
 	const saved = readWindowState(app.getPath("userData"));
 	const placed = visibleOn(
@@ -840,6 +862,22 @@ function createWindow(target = APP_ORIGIN, show = true) {
 			);
 		}
 	});
+	// Unsaved edits in the page hold the window open: an update asks about them
+	// instead of staying on "Updating…".
+	window.webContents.on("will-prevent-unload", (event) => {
+		if (updates?.state().kind !== "installing") return;
+		const answer = dialog.showMessageBoxSync(window, {
+			type: "warning",
+			message: "A file has unsaved changes.",
+			detail: "Updating now loses them.",
+			buttons: ["Keep Editing", "Update Anyway"],
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+		});
+		if (answer === 1) event.preventDefault();
+		else updates.installStopped();
+	});
 	// Safe mode stays one key press away whatever a customization did to the
 	// page: the main process reads the keys before the page does.
 	window.webContents.on("before-input-event", (event, input) => {
@@ -898,8 +936,10 @@ function createWindow(target = APP_ORIGIN, show = true) {
 	// the app replaces it when it has loaded.
 	void window
 		.loadURL(pathToFileURL(path.join(__dirname, "loading.html")).toString())
-		.finally(() => {
-			if (!window.isDestroyed()) void window.loadURL(target);
+		.catch(() => undefined)
+		.then(() => firstPage)
+		.then((first) => {
+			if (!window.isDestroyed()) void window.loadURL(target ?? first);
 		});
 	return window;
 }
@@ -1572,7 +1612,7 @@ app.on("activate", () => showWindow());
 function showWindow() {
 	const window = userWindows()[0];
 	if (window) focus(window);
-	else createWindow();
+	else createWindow(pagesOpen ? APP_ORIGIN : null);
 }
 
 /** Quit, after asking when local chats are running here. */
@@ -1602,6 +1642,7 @@ app.on("before-quit", (event) => {
 			: dialog.showMessageBoxSync(options);
 		if (answer !== 1) {
 			event.preventDefault();
+			updates?.installStopped();
 			return;
 		}
 	}
@@ -1773,7 +1814,7 @@ const startedTurns = new Set<string>();
 /** The Terminal tab's shells (terminal/manager.ts): one per chat on this computer. */
 let terminals: TerminalManager | null = null;
 
-void app.whenReady().then(async () => {
+const starting = app.whenReady().then(async () => {
 	if (hiddenRun()) app.dock?.hide();
 	// A monitor unplugged or rescaled: every window stays reachable.
 	const recheck = () => {
@@ -1785,13 +1826,19 @@ void app.whenReady().then(async () => {
 	startDiagnostics();
 	// With a saved choice the crash reporter starts now; on the first run it
 	// starts when the first page has told us the choice (applyChoice).
-	if (hasSavedChoice(USER_DATA)) await startCrashReporter();
+	// Once a month it asks the server for a token first: a slow answer does not
+	// hold the window back.
+	if (hasSavedChoice(USER_DATA))
+		await Promise.race([
+			startCrashReporter(),
+			new Promise((resolve) => setTimeout(resolve, CRASH_REPORTER_WAIT_MS)),
+		]);
 	// The usage choice can change in Settings without a page load: look again.
 	setInterval(() => {
 		for (const window of userWindows()) void readChoiceFrom(window.webContents);
 	}, 30_000).unref();
 	// git and gh as the user's terminal finds them (the hand-off pushes with them).
-	fixShellPath();
+	const shellPath = fixShellPath();
 	app.userAgentFallback = `${app.userAgentFallback} ${DESKTOP_USER_AGENT_PRODUCT}/${APP_VERSION}`;
 	session.defaultSession.setPermissionRequestHandler(
 		(contents, permission, callback, details) =>
@@ -1941,6 +1988,10 @@ void app.whenReady().then(async () => {
 	});
 	computer = computerUse;
 	registerComputerIpc({ controller: computerUse, fromApp });
+	// On screen now, on its loading page: what follows can take seconds with a
+	// slow shell profile, and an update should be back at once.
+	if (!HIDDEN_START && userWindows().length === 0) createWindow(null);
+	await shellPath;
 	// Local chats: this computer runs its paired user's local chats.
 	local = await startLocalChats({
 		browser: (message, reply) =>
@@ -2059,6 +2110,18 @@ void app.whenReady().then(async () => {
 			updater: fakeUpdate
 				? (fakeUpdate.updater as unknown as AppUpdater)
 				: autoUpdater,
+			// macOS: electron-updater says "downloaded" before the system's updater has
+			// the file; the restart is offered when it does.
+			...(fakeUpdate?.onStaged
+				? { onStaged: fakeUpdate.onStaged }
+				: !fakeUpdate && process.platform === "darwin"
+					? {
+							onStaged: (staged: () => void) => {
+								nativeUpdater.on("update-downloaded", staged);
+							},
+						}
+					: {}),
+			...(fakeUpdate ? {} : { platform: process.platform }),
 			channel: preferences.updateChannel,
 			currentVersion: fakeUpdate?.currentVersion ?? APP_VERSION,
 			...(fakeUpdate
@@ -2096,7 +2159,11 @@ void app.whenReady().then(async () => {
 					manualCheckAsked = false;
 					const said = manualCheckResult(state, APP_VERSION);
 					if (said) {
-						const options = { type: "info" as const, buttons: ["OK"], ...said };
+						const options = {
+							type: "info" as const,
+							buttons: ["OK"],
+							...said,
+						};
 						const parent = BrowserWindow.getFocusedWindow();
 						void (parent
 							? dialog.showMessageBox(parent, options)
@@ -2108,7 +2175,7 @@ void app.whenReady().then(async () => {
 						window.webContents.send(CHANNELS.updateEvent, updateView());
 			},
 			report: reportAppEvent,
-			// The page asks "Install now / Remind me later" while the app is in
+			// The page asks "Restart to update / Remind me later" while the app is in
 			// front; with it behind, a system notice says an update is ready.
 			notifyReady: (version) => {
 				if (BrowserWindow.getFocusedWindow()) return;
@@ -2149,8 +2216,11 @@ void app.whenReady().then(async () => {
 			name: "better-auth.session_token",
 			value: devSession,
 		});
-	createWindow(target ?? APP_ORIGIN, !HIDDEN_START || tray === null);
+	openPages(target ?? APP_ORIGIN);
+	if (HIDDEN_START) createWindow(null, tray === null);
 });
+// A start that failed part way still opens the app's page.
+void starting.finally(() => openPages(APP_ORIGIN));
 
 /** Coalesces bursts of local-state changes into one tray and menu rebuild. */
 let refreshTimer: NodeJS.Timeout | undefined;

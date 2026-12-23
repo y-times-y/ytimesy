@@ -3,9 +3,10 @@
  * feed (stable or beta, docs/desktop-release.md) shortly after launch, every
  * hour and when the computer wakes from sleep (a failed check is tried once
  * more after two minutes, a failed download after a day), and download what it names in the background. A
- * downloaded update is offered once ("Install now" / "Remind me later", the
- * page's prompt); Install now quits, installs and starts the new version by
- * itself. Remind me later snoozes it (SNOOZE_MS, saved, so a relaunch does
+ * downloaded update is offered once ("Restart to update" / "Remind me later",
+ * the page's prompt); restarting says "Updating…", quits, installs and starts the
+ * new version by itself. On a Mac it is offered only once the system's own
+ * updater has fetched and checked it (onStaged), so the restart waits for nothing. Remind me later snoozes it (SNOOZE_MS, saved, so a relaunch does
  * not ask again at once) and it still installs when the person quits. It is
  * never installed on its own while a local chat runs here: it waits for the
  * last turn (installWhenIdle), and every quit asks first (main.ts). Only an
@@ -59,6 +60,15 @@ export const RESUME_CHECK_DELAY_MS = 15_000;
 export const FAILED_CHECK_RETRY_MS = 2 * 60 * 1000;
 /** A failed download is tried again this long after. */
 export const FAILED_DOWNLOAD_RETRY_MS = 24 * 60 * 60 * 1000;
+/**
+ * macOS: how long the native updater may take to fetch, unpack and check a
+ * downloaded update. After that it counts as a failed download.
+ */
+export const STAGING_GIVE_UP_MS = 5 * 60 * 1000;
+/** Between "Updating…" and the quit: enough for the page to draw it. */
+export const INSTALL_PAINT_MS = 150;
+/** An app still here this long after it asked to quit offers the update again. */
+export const INSTALL_GIVE_UP_MS = 60 * 1000;
 /** How long "Remind me later" is quiet. */
 export const SNOOZE_MS = 4 * 60 * 60 * 1000;
 
@@ -71,6 +81,8 @@ export type UpdateState =
 	| { readonly kind: "checking" }
 	| { readonly kind: "downloading"; readonly version: string }
 	| { readonly kind: "ready"; readonly version: string }
+	/** Restarting into it now. */
+	| { readonly kind: "installing"; readonly version: string }
 	/** A new version exists but this build cannot install it (unsigned on macOS): download it. */
 	| { readonly kind: "manual"; readonly version: string }
 	| { readonly kind: "failed"; readonly message: string };
@@ -84,6 +96,8 @@ export function updateMenuLabel(state: UpdateState) {
 			return `Version ${state.version} Is Available…`;
 		case "downloading":
 			return `Downloading ${state.version}…`;
+		case "installing":
+			return "Updating…";
 		case "checking":
 			return "Checking for Updates…";
 		// A failed check is not shown here: the person who pressed the item is told
@@ -119,6 +133,21 @@ export function manualCheckResult(
 	}
 }
 
+/**
+ * Whether a macOS feed has a zip this app can become. electron-updater gives
+ * Apple silicon the x64 zip when the feed names no arm64 one; that app would
+ * run translated for ever after, so such a feed is no update.
+ */
+export function macFeedFits(
+	files: readonly { readonly url: string }[] | undefined,
+	arch: string,
+) {
+	const zips = (files ?? []).filter((file) => file.url.endsWith(".zip"));
+	if (!zips.length) return true;
+	const other = arch === "arm64" ? "-mac-x64.zip" : "-mac-arm64.zip";
+	return zips.some((file) => !file.url.endsWith(other));
+}
+
 /** Whether this run should look for updates at all. */
 export function updatesEnabled(input: {
 	readonly packaged: boolean;
@@ -139,6 +168,14 @@ export function startUpdates(input: {
 	readonly report: (name: "update_ready" | "update_failed") => void;
 	/** Called once with the version when an update has downloaded (the app's native notification). */
 	readonly notifyReady?: (version: string) => void;
+	/**
+	 * macOS: registers what runs when the native updater has the downloaded
+	 * update (Electron's autoUpdater "update-downloaded"). Without it a
+	 * downloaded update is ready at once.
+	 */
+	readonly onStaged?: (staged: () => void) => void;
+	readonly platform?: NodeJS.Platform;
+	readonly arch?: string;
 	readonly feedUrl?: string;
 	/** This app's version: below MINIMUM_VERSION the update cannot be put off. */
 	readonly currentVersion?: string;
@@ -218,8 +255,36 @@ export function startUpdates(input: {
 		armSnoozeTimer();
 		input.onState(next);
 	};
-	// Not silent; the new version starts again by itself.
-	const installNow = () => updater.quitAndInstall(false, true);
+	/** Downloaded, and not yet with the native updater. */
+	let staging: string | null = null;
+	let stagingTimer: ReturnType<typeof setTimeout> | undefined;
+	let installTimer: ReturnType<typeof setTimeout> | undefined;
+	/** Back to the offer: the quit was refused, or never happened. */
+	const installStopped = () => {
+		if (state.kind !== "installing") return;
+		clearTimeout(installTimer);
+		set({ kind: "ready", version: state.version });
+	};
+	/** Says "Updating…", gives the page a moment to draw it, then quits. */
+	const installNow = () => {
+		if (state.kind !== "ready") return;
+		set({ kind: "installing", version: state.version });
+		clearTimeout(installTimer);
+		installTimer = timers.setTimeout(() => {
+			if (state.kind !== "installing") return;
+			if (busy()) {
+				// A chat started in that moment: it is not cut off.
+				installStopped();
+				waitForIdle = true;
+				input.onState(state);
+				return;
+			}
+			installTimer = timers.setTimeout(installStopped, INSTALL_GIVE_UP_MS);
+			(installTimer as { unref?: () => void }).unref?.();
+			// Not silent; the new version starts again by itself.
+			updater.quitAndInstall(false, true);
+		}, INSTALL_PAINT_MS);
+	};
 	// An unsigned build cannot install on macOS: it only learns that a new
 	// version exists (the "manual" state) and sends the person to download it.
 	updater.autoDownload = installable;
@@ -227,7 +292,10 @@ export function startUpdates(input: {
 	// The channel's feed decides the version, an older one too (a rollback,
 	// or leaving beta for stable).
 	updater.allowDowngrade = true;
-	updater.isUpdateSupported = (info) => atLeast(info.version, MINIMUM_VERSION);
+	updater.isUpdateSupported = (info) =>
+		atLeast(info.version, MINIMUM_VERSION) &&
+		(input.platform !== "darwin" ||
+			macFeedFits(info.files, input.arch ?? process.arch));
 	updater.allowPrerelease = false;
 	updater.setFeedURL({
 		provider: "generic",
@@ -260,20 +328,38 @@ export function startUpdates(input: {
 		okay();
 		set({ kind: "current" });
 	});
-	updater.on("update-downloaded", (info) => {
-		okay();
+	const offer = (version: string) => {
+		staging = null;
+		clearTimeout(stagingTimer);
 		downloadRetryAt = 0;
 		downloadFailedShown = false;
 		clearTimeout(downloadRetryTimer);
-		set({ kind: "ready", version: info.version });
+		set({ kind: "ready", version });
 		input.report("update_ready");
-		input.notifyReady?.(info.version);
+		input.notifyReady?.(version);
+	};
+	updater.on("update-downloaded", (info) => {
+		okay();
+		if (!input.onStaged) return offer(info.version);
+		staging = info.version;
+		if (state.kind !== "downloading")
+			set({ kind: "downloading", version: info.version });
+		clearTimeout(stagingTimer);
+		stagingTimer = timers.setTimeout(() => {
+			if (state.kind === "downloading")
+				failed(new Error("the native updater did not answer"));
+		}, STAGING_GIVE_UP_MS);
+		(stagingTimer as { unref?: () => void }).unref?.();
+	});
+	input.onStaged?.(() => {
+		if (staging) offer(staging);
 	});
 	// Quiet: reported, and a manual check says so in its own dialog; the next
 	// interval tries again. A channel with no feed published yet (electron-updater
 	// answers 404 as ERR_UPDATER_CHANNEL_FILE_NOT_FOUND) has nothing newer to
 	// offer: that is "up to date", not a failure, and not reported.
-	updater.on("error", (error) => {
+	const failed = (error: Error | undefined) => {
+		clearTimeout(stagingTimer);
 		if (
 			(error as { code?: string } | undefined)?.code ===
 			"ERR_UPDATER_CHANNEL_FILE_NOT_FOUND"
@@ -308,6 +394,13 @@ export function startUpdates(input: {
 		}
 		set({ kind: "failed", message: error?.message ?? "update failed" });
 		input.report("update_failed");
+	};
+	// A native failure arrives twice: forwarded, then from the download it ends.
+	let lastError: unknown;
+	updater.on("error", (error) => {
+		if (error && error === lastError) return;
+		lastError = error;
+		failed(error);
 	});
 	/** Asks the server which app versions it still supports (fail open). */
 	const checkPolicy = async () => {
@@ -324,6 +417,7 @@ export function startUpdates(input: {
 		void checkPolicy();
 		if (
 			state.kind === "ready" ||
+			state.kind === "installing" ||
 			state.kind === "downloading" ||
 			state.kind === "manual"
 		)
@@ -363,6 +457,7 @@ export function startUpdates(input: {
 		state: () => state,
 		/** The state as the page sees it (no message text). */
 		view(): AppUpdateView {
+			if (state.kind === "installing") return state;
 			if (required)
 				return {
 					kind: "required",
@@ -393,15 +488,16 @@ export function startUpdates(input: {
 		/** The menu's item: check now, or install the downloaded version. */
 		menuAction() {
 			if (state.kind === "manual") input.openDownload?.();
-			else if (state.kind === "ready") installNow();
+			else if (state.kind === "ready") this.installWhenIdle();
 			else check();
 		},
-		/** "Install now": never while a local chat runs ("busy": ask first). */
+		/** "Restart to update": never while a local chat runs ("busy": ask first). */
 		install(): "installing" | "busy" | "none" {
 			if (state.kind === "manual" || (!installable && required)) {
 				input.openDownload?.();
 				return "none";
 			}
+			if (state.kind === "installing") return "installing";
 			// A required update that is not downloaded yet: start it.
 			if (required && state.kind !== "ready") {
 				check();
@@ -425,7 +521,9 @@ export function startUpdates(input: {
 			armSnoozeTimer();
 			input.onState(state);
 		},
-		/** "Install when it finishes": installs when the last local chat ends. */
+		/** The quit was refused (unsaved edits): the page is given back at once. */
+		installStopped,
+		/** "Update when it finishes": installs when the last local chat ends. */
 		installWhenIdle() {
 			if (state.kind !== "ready") return;
 			if (!busy()) return void installNow();
@@ -445,6 +543,8 @@ export function startUpdates(input: {
 		/** Another channel: its feed from now on, checked at once. */
 		setChannel(next: UpdateChannel) {
 			channel = next;
+			staging = null;
+			clearTimeout(stagingTimer);
 			updater.setFeedURL({ provider: "generic", url: UPDATE_FEEDS[next] });
 			set({ kind: "idle" });
 			check();

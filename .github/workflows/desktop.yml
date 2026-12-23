@@ -1,6 +1,6 @@
 # The desktop app's installers and update feeds (docs/desktop-release.md).
 #
-# - A `desktop-v<version>` tag builds macOS (universal dmg + zip), Windows
+# - A `desktop-v<version>` tag builds macOS (a dmg and a zip for Apple silicon and for Intel, on one Mac), Windows
 #   (NSIS) and Linux (AppImage, deb), and makes a DRAFT GitHub release
 #   `desktop-v<version>` with them. Nothing reaches anyone until a person
 #   publishes the draft and promotes it.
@@ -9,6 +9,10 @@
 #   feed release (`desktop-stable` or `desktop-beta`). Installed apps on that
 #   channel update to it. Promoting an older version rolls the channel back.
 # - Run by hand with `build`: the installers as workflow artifacts only.
+# - Run by hand with `rehearse`: real updates, timed, on throwaway Macs (Apple
+#   silicon and Intel) with signed builds (packages/desktop/smoke/mac-update.mts):
+#   a draft or published `version`, or with none this branch's own build.
+#   Publishes nothing.
 #
 # Installers are unsigned unless the signing secrets exist (the list is in
 # docs/desktop-release.md). Unsigned macOS apps cannot update themselves.
@@ -44,12 +48,12 @@ on:
   workflow_dispatch:
     inputs:
       action:
-        description: "build: installers only; promote: point a channel at a published version"
+        description: "build: installers only; rehearse: time real updates to a version (or this branch); promote: point a channel at a published version"
         type: choice
-        options: [build, promote]
+        options: [build, rehearse, promote]
         default: build
       version:
-        description: "promote: the version, e.g. 0.2.0 (its release desktop-v0.2.0 must be published)"
+        description: "promote: the version, e.g. 0.2.0 (its release desktop-v0.2.0 must be published); rehearse: a draft works too"
         required: false
       channel:
         description: "promote: the channel"
@@ -121,7 +125,7 @@ jobs:
     # Runs when the preflight passed, or was skipped (not a release tag). A draft
     # pull request skips it: the Mac queue is the scarce resource, and the
     # combined branch (not its draft pieces) is the one that needs the build.
-    if: always() && needs.where.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: always() && needs.where.result == 'success' && (needs.preflight.result == 'success' || needs.preflight.result == 'skipped') && (github.event_name != 'workflow_dispatch' || inputs.action == 'build' || (inputs.action == 'rehearse' && inputs.version == '')) && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     strategy:
       fail-fast: false
       matrix:
@@ -231,7 +235,27 @@ jobs:
       # never replaces one it wrote.
       - name: Update feed file (when electron-builder wrote none)
         if: runner.os == 'macOS' && needs.where.outputs.native == 'true'
-        run: node scripts/desktop-update-info.mjs packages/desktop/release
+        run: |
+          node scripts/desktop-update-info.mjs packages/desktop/release
+          cat packages/desktop/release/latest-mac.yml
+          node scripts/desktop-update-info.mjs --check packages/desktop/release/latest-mac.yml
+      # Every program in each app is for that app's CPU alone, and the sizes are on record.
+      - name: One CPU in each app (macOS)
+        if: runner.os == 'macOS' && needs.where.outputs.native == 'true'
+        working-directory: packages/desktop/release
+        run: |
+          check() {
+            app="$1/ytimesy.app"; cpu="$2"
+            find "$app" -type f -perm +111 -o -type f -name '*.node' -o -type f -name '*.dylib' | while IFS= read -r file; do
+              archs="$(lipo -archs "$file" 2>/dev/null)" || continue
+              if [ "$archs" != "$cpu" ]; then echo "::error::$file is $archs, not $cpu"; exit 1; fi
+            done
+            codesign --verify --deep --strict "$app" && echo "$app: signature is whole" || echo "$app: not signed as a whole (an unsigned build)"
+            du -sm "$app"
+          }
+          check mac-arm64 arm64
+          check mac x86_64
+          ls -l ./*.zip ./*.dmg
       # The same smoke test against the packaged app electron-builder just made
       # (asar, unpacked node-pty, fuses): each OS runs the app it ships.
       - name: Smoke test (packaged app)
@@ -246,7 +270,7 @@ jobs:
               app="$PWD/packages/desktop/release/linux-unpacked/ytimesy"
               [ -x "$app" ] || app="$PWD/packages/desktop/release/linux-unpacked/ytimesy-desktop" ;;
             Windows) app="$PWD/packages/desktop/release/win-unpacked/ytimesy.exe" ;;
-            macOS) app="$PWD/packages/desktop/release/mac-universal/ytimesy.app/Contents/MacOS/ytimesy" ;;
+            macOS) app="$PWD/packages/desktop/release/mac-arm64/ytimesy.app/Contents/MacOS/ytimesy" ;;
           esac
           ls -la "$app"
           export SMOKE_APP="$app"
@@ -255,6 +279,15 @@ jobs:
           else
             node --import tsx packages/desktop/smoke/smoke.mts
           fi
+      # The Intel app on the same Mac, translated by Rosetta: one Mac job, both apps started.
+      - name: Smoke test (packaged Intel app, macOS)
+        if: runner.os == 'macOS' && needs.where.outputs.native == 'true'
+        env:
+          SMOKE_APP_LOG: "1"
+          SMOKE_APP: ${{ github.workspace }}/packages/desktop/release/mac/ytimesy.app/Contents/MacOS/ytimesy
+        run: |
+          arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
+          node --import tsx packages/desktop/smoke/smoke.mts
       # Ubuntu 24.04 restricts unprivileged user namespaces, which Chromium's
       # sandbox needs when chrome-sandbox is not setuid (an AppImage, an unpacked
       # build): this says whether the packaged app starts there with its sandbox
@@ -369,6 +402,8 @@ jobs:
             sed -i -E "s#^(\s*-?\s*url: )([^h][^ ]*)\$#\1${base}/\2#; s#^(path: )([^h][^ ]*)\$#\1${base}/\2#" "$file"
             cat "$file"
           done
+          ls artifacts > "$RUNNER_TEMP/assets.txt"
+          node scripts/desktop-update-info.mjs --check artifacts/latest-mac.yml "$RUNNER_TEMP/assets.txt"
       - name: Draft release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -386,6 +421,58 @@ jobs:
             --title "ytimesy desktop $version" \
             --notes "$notes"
 
+  # Real updates between signed builds, by the app's own updater and the system's
+  # installer. On runners, never on a person's Mac: the installer's folder and
+  # job are shared with an installed ytimesy.
+  rehearse:
+    needs: build
+    if: always() && github.event_name == 'workflow_dispatch' && inputs.action == 'rehearse' && (needs.build.result == 'success' || (inputs.version != '' && needs.build.result == 'skipped'))
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      # A draft release can be read only with write access; nothing is written.
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: This branch's build
+        if: inputs.version == ''
+        uses: actions/download-artifact@v4
+        with:
+          name: ytimesy-desktop-macOS
+          path: releases/next
+      - name: The releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          case "$VERSION" in *[!0-9A-Za-z.-]*) echo "Give a version like 0.2.0"; exit 1 ;; esac
+          # The last two universal releases: what installed apps update from.
+          get() { gh release download "desktop-v$1" --repo "$GITHUB_REPOSITORY" --pattern latest-mac.yml --pattern '*.zip' --dir "releases/$2"; }
+          get 0.2.0-beta.9 older
+          get 0.2.0-beta.10 current
+          if [ -n "$VERSION" ]; then get "$VERSION" next; fi
+          ls -l releases/*
+      - name: Real updates, timed
+        env:
+          REHEARSAL_OLDER: releases/older
+          REHEARSAL_CURRENT: releases/current
+          REHEARSAL_NEXT: releases/next
+        run: node --import tsx packages/desktop/smoke/mac-update.mts
+
   # Points a channel's feed at a published version (or back at an older one).
   promote:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'promote'
@@ -393,6 +480,8 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Only for the feed check (scripts/desktop-update-info.mjs, no dependencies).
+      - uses: actions/checkout@v4
       - name: Copy the version's update files to the channel's feed
         env:
           GH_TOKEN: ${{ github.token }}
@@ -412,6 +501,9 @@ jobs:
           fi
           mkdir feed
           gh release download "$source" --repo "$GITHUB_REPOSITORY" --pattern 'latest*.yml' --dir feed
+          # A feed that lacks one kind of Mac would strand it: refused here, for an older version too.
+          gh release view "$source" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+          node scripts/desktop-update-info.mjs --check feed/latest-mac.yml "$RUNNER_TEMP/assets.txt"
           for channel in $channels; do
             feed="desktop-${channel}"
             if ! gh release view "$feed" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then

@@ -1,6 +1,25 @@
-# Update rehearsal on a Mac (before the first public release)
+# Update rehearsal on a Mac
 
-Proves, with real signed builds, that an installed ytimesy finds a newer version, offers it and becomes it. Not run yet: it needs two signed builds, which exist only after the Apple secrets are set (done 2026-12-09) and the Desktop workflow can be run (the workflow file must be on `main`; see desktop-release.md). macOS installs only updates signed with the same Developer ID as the installed app, so an unsigned or ad-hoc build cannot take part.
+## On throwaway Macs (use this one)
+
+```sh
+gh workflow run desktop.yml --ref main -f action=rehearse -f version=0.2.0-beta.11
+```
+
+Takes a **draft** or published signed release, lets the real 0.2.0-beta.10 update to
+it with the app's own updater and the system's installer, on an Apple silicon and an
+Intel runner, and writes a table of times after the click to the run's summary
+(`packages/desktop/smoke/mac-update.mts`). It also runs a Rosetta start, an update
+from the new build to itself and a rollback, and checks which zip each took. With no
+`version` it signs and uses the branch's own build. It publishes nothing.
+
+Do not rehearse as the user who has ytimesy installed: the installer's folder
+(`~/Library/Caches/com.ytimesy.desktop.ShipIt`), its launchd job and the download
+cache are named by the app, so a second copy shares them. The script refuses there.
+
+## By hand, on a second Mac or another user account
+
+Proves, with real signed builds, that an installed ytimesy finds a newer version, offers it and becomes it. It needs two signed builds, which exist only after the Apple secrets are set (done 2026-12-09) and the Desktop workflow can be run (the workflow file must be on `main`; see desktop-release.md). macOS installs only updates signed with the same Developer ID as the installed app, so an unsigned or ad-hoc build cannot take part.
 
 The test uses the workflow's own signing (the repository secrets). It never needs the certificate on the tester's Mac.
 
@@ -16,12 +35,12 @@ The test uses the workflow's own signing (the repository secrets). It never need
 3. Make a local feed folder `feed/` holding B's `latest-mac.yml` and B's `.zip` in `feed/files/`. Make the URLs in `latest-mac.yml` absolute: `sed -E -i '' 's#^([[:space:]]*-?[[:space:]]*url: )([^h][^ ]*)$#\1http://127.0.0.1:5299/files/\2#; s#^(path: )([^h][^ ]*)$#\1http://127.0.0.1:5299/files/\2#' feed/latest-mac.yml`.
 4. Serve it: `cd feed && python3 -m http.server 5299 --bind 127.0.0.1`.
 5. Start A pointed at that feed: `open -n ~/Applications/ytimesy.app --env YTIMESY_UPDATE_URL=http://127.0.0.1:5299`. The app checks about 30 seconds after launch, or choose **ytimesy > Check for Updates…** at once.
-6. Expect, bottom right: **Update ready: ytimesy 0.2.0-beta.2** with Remind me later and Install now. Nothing shows while it downloads.
-7. Press **Install now**. The app quits, installs and relaunches by itself. **ytimesy > About ytimesy** now says version `0.2.0-beta.2`.
+6. Expect, bottom right: **Update ready: ytimesy 0.2.0-beta.2** with Remind me later and Restart to update. Nothing shows while it downloads.
+7. Press **Restart to update**. The app quits, installs and relaunches by itself. **ytimesy > About ytimesy** now says version `0.2.0-beta.2`.
 
 ## Variants to run
 
-- **A chat is running:** start a local chat turn, then press Install now. Expect "A chat is still running here. Install when it finishes?"; choose it, then "Installing when your chat finishes"; the app restarts by itself when the turn ends. The chat is never cut off.
+- **A chat is running:** start a local chat turn, then press Restart to update. Expect "A chat is still running here. Update when it finishes?"; choose it, then "Updating when your chat finishes"; the app restarts by itself when the turn ends. The chat is never cut off.
 - **Remind me later:** the note hides; it stays hidden after a relaunch for 4 hours; the update still installs when you quit and reopen.
 - **Up to date:** serve a feed whose `latest-mac.yml` names the installed version, choose Check for Updates…, expect "ytimesy is up to date. Version 0.2.0-beta.2."
 - **Unreachable feed:** stop the server, choose Check for Updates…, expect "Could not check for updates."

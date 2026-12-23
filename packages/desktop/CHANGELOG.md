@@ -10,6 +10,7 @@ To release: rename `Unreleased` to the version and date, then tag
 ## [0.2.0-beta.11] - 2026-12-23
 
 ### Changed
+- Updates restart faster: Apple silicon and Intel Macs each get their own app, about half the size, and "Restart to update" appears only when the update is ready to go. The window says Updating… until the app closes, and the new one opens sooner.
 - When you agree to move a chat to the cloud, only your newest message counts. A "yes" you send while the agent is still working is now taken, and a Super agent's "yes" is not.
 - The plan, the question and the result of a move to the cloud all count the same thing: messages.
 - A chat in the cloud that cannot go back to your computer yet says so.

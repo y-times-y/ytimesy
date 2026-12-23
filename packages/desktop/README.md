@@ -11,8 +11,9 @@ your ChatGPT plan or Claude Code.
 Download the installer for your system from the
 [latest desktop release](https://github.com/y-times-y/ytimesy/releases?q=desktop-v):
 
-- **Mac** (Apple silicon or Intel): `ytimesy-…-mac-universal.dmg`. Open it and
-  drag ytimesy to Applications.
+- **Mac**: `ytimesy-…-mac-arm64.dmg` for Apple silicon (M1 or newer),
+  `ytimesy-…-mac-x64.dmg` for an Intel Mac. Open it and drag ytimesy to
+  Applications. Versions up to 0.2.0-beta.10 have one `-mac-universal.dmg` for both.
 - **Windows 10 or 11**: `ytimesy-…-windows-setup-x64.exe` (or `-arm64`). It
   installs for you only; no administrator password needed.
 - **Linux**: `ytimesy-…-linux-x86_64.AppImage` (make it executable and open

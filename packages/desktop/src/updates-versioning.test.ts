@@ -1,14 +1,16 @@
 import { EventEmitter } from "node:events";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DesktopVersionPolicy } from "../../../src/domain/desktop-version.ts";
 import {
 	CHECK_EVERY_MS,
+	INSTALL_PAINT_MS,
 	MINIMUM_VERSION,
 	startUpdates,
 	UPDATE_FEEDS,
 	updateMenuLabel,
 } from "./updates";
 
+beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 function fakeUpdater() {
@@ -190,6 +192,7 @@ it("below the server's minimum the app must update, and cannot put it off", asyn
 	updater.emit("update-downloaded", { version: "0.3.2" });
 	expect(updates.view()).toMatchObject({ kind: "required", ready: true });
 	expect(updates.install()).toBe("installing");
+	vi.advanceTimersByTime(INSTALL_PAINT_MS);
 	expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
 });
 
@@ -212,10 +215,14 @@ it("a required update never cuts off a running local chat: ask, wait, then insta
 	updater.emit("update-downloaded", { version: "0.3.0" });
 	expect(updates.install()).toBe("busy");
 	updates.installWhenIdle();
-	expect(updates.view()).toMatchObject({ kind: "required", installWhenIdle: true });
+	expect(updates.view()).toMatchObject({
+		kind: "required",
+		installWhenIdle: true,
+	});
 	expect(updater.quitAndInstall).not.toHaveBeenCalled();
 	running = false;
 	updates.localChanged();
+	vi.advanceTimersByTime(INSTALL_PAINT_MS);
 	expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
 });
 
