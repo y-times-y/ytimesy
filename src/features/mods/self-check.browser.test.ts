@@ -222,6 +222,34 @@ describe.skipIf(!CHROME)("the Customize self-check", () => {
 		expect(kinds(result)).toContain("overlap");
 	});
 
+	it("a list row scrolled out of sight behind the account button is not over it", async () => {
+		const page = await open();
+		const rows = Array.from({ length: 12 }, (_, i) => `<p>Row ${i}</p>`).join(
+			"",
+		);
+		await page.evaluate((rows) => {
+			const account = document.querySelector(".sidebar-account");
+			account?.insertAdjacentHTML(
+				"beforebegin",
+				`<div id="rows" style="height: 100px; overflow-y: auto">${rows}</div>`,
+			);
+		}, rows);
+		const scrolled = await checkChange(page, "#rows p { margin: 6px 0; }");
+		expect(kinds(scrolled)).not.toContain("overlap");
+		// A row that really shows there still counts.
+		const page2 = await open();
+		await page2.evaluate((rows) => {
+			document
+				.querySelector(".sidebar-account")
+				?.insertAdjacentHTML("beforebegin", `<div id="rows">${rows}</div>`);
+		}, rows);
+		const drawn = await checkChange(
+			page2,
+			"#rows { height: 100px; overflow: visible; } #rows p { margin: 6px 0; }",
+		);
+		expect(kinds(drawn)).toContain("overlap");
+	});
+
 	it("display: none on the whole app fails", async () => {
 		const page = await open();
 		const result = await checkChange(
