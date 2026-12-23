@@ -106,6 +106,21 @@ While a turn runs in the open chat, the page's root has \`data-agent-turn="runni
 }
 \`\`\``;
 
+/** First in the guide: everything there is to draw with, as facts. Which to use is the agent's choice. */
+const DRAWING_SECTION = `## What you have to draw with
+
+All of this is there for you, for any request; use what you want.
+
+- **Dithering shader**, built in, moving, on the GPU. In a mod's page: \`<script src="ytimesy/shaders.js"></script>\`, then \`ytimesyShaders.mount(element, "dithering", { colorBack, colorFront, shape, type, size, speed })\` (see "Scenes and pixel art").
+- **Your own drawing** in a mod's page: canvas 2D, WebGL and WebGL2 with your own shaders, inline SVG, CSS (see "What the sandbox allows").
+- **Scenes** behind the whole app (a \`background\` mod) or behind one region (its \`background-image\`) (see "Behind a region or the whole app").
+- **Pixel art** from SVG, a small canvas or CSS alone (see "Pixel art in CSS, SVG and canvas").
+- **Fonts**: any font embedded as a \`data:\` URL, for the whole app or one region (see "Themes").
+- **Colour and shape**: two base colours that set every neutral, a light look, corners, shadows, code and terminal colours, the logo's five facets (see "Themes").
+- **Motion**: CSS animation, and pages that react to \`message.sent\`, \`turn.started\` and \`turn.finished\` (see "While the agent works"; events are in "window.ytimesy").
+- **Parts**: your own thread list, new-thread screen, file viewer, diff or code block (see "Parts").
+- **New places**: panels, sidebar sections, full pages, overlays, blocks in replies (see "Slots").`;
+
 /** What the app is made of: facts the agent cannot see from the folder. */
 const APP_SECTION = `## What the app is made of
 
@@ -136,7 +151,7 @@ The sidebar's nav items (\`.sidebar-nav-item\`), thread rows (\`.sidebar-chat\`)
 
 ### What the sandbox allows
 
-A mod page and a style run offline: no network, \`data:\` URLs for images and fonts, capabilities from the manifest (below). Pages are 2D: CSS, inline SVG, canvas. Live data (PR checks, git, tests, builds) comes from a full-access plugin on this computer that a panel mod shows; the person turns on "Allow full-access plugins" first. Say when data is a placeholder.`;
+A mod page and a style run offline: no network, \`data:\` URLs for images and fonts, capabilities from the manifest (below). Pages draw with CSS, inline SVG, canvas 2D and WebGL. Live data (PR checks, git, tests, builds) comes from a full-access plugin on this computer that a panel mod shows; the person turns on "Allow full-access plugins" first. Say when data is a placeholder.`;
 
 const RULES_SECTION = `## Safety net
 
@@ -150,6 +165,7 @@ export type GuideSection = { readonly title: string; readonly body: string };
 
 export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const sections = [
+		DRAWING_SECTION,
 		STYLES_SECTION,
 		APP_SECTION,
 		...extra.map((section) => `## ${section.title}\n\n${section.body}`),
@@ -158,6 +174,8 @@ export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const agents = `# Customizations for ytimesy
 
 This folder holds the person's changes to the ytimesy app. The app watches it and applies every saved file live. \`${SKILL_PATH}\` has the app's layers, hooks and tokens, the mods API and drawing recipes.
+
+${DRAWING_SECTION}
 
 ${RULES_SECTION}
 `;
@@ -250,7 +268,7 @@ ytimesyShaders.mount(document.getElementById("art"), "dithering", {
 </script>
 \`\`\`
 
-  Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. Any other art is yours to draw: CSS, SVG or a 2D canvas.
+  Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. Any other art is yours to draw: CSS, SVG, a 2D canvas or WebGL.
 - Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
 
 ### Pixel art in CSS, SVG and canvas
