@@ -28,6 +28,7 @@ import { Route as BlogHarness10RouteImport } from './routes/blog/harness-1-0'
 import { Route as DevelopersIndexRouteImport } from './routes/developers/index'
 import { Route as DevelopersSplatRouteImport } from './routes/developers/$'
 import { Route as DownloadMacRouteImport } from './routes/download_.mac'
+import { Route as DownloadMacIntelRouteImport } from './routes/download_.mac-intel'
 import { Route as ApiAgentAccountRouteImport } from './routes/api/agent/account'
 import { Route as ApiAgentProgressRouteImport } from './routes/api/agent/progress'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -154,6 +155,11 @@ const DevelopersSplatRoute = DevelopersSplatRouteImport.update({
 const DownloadMacRoute = DownloadMacRouteImport.update({
   id: '/download_/mac',
   path: '/download/mac',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DownloadMacIntelRoute = DownloadMacIntelRouteImport.update({
+  id: '/download_/mac-intel',
+  path: '/download/mac-intel',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiAgentAccountRoute = ApiAgentAccountRouteImport.update({
@@ -342,6 +348,7 @@ export interface FileRoutesByFullPath {
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
   '/download/mac': typeof DownloadMacRoute
+  '/download/mac-intel': typeof DownloadMacIntelRoute
   '/blog/': typeof BlogIndexRoute
   '/developers/': typeof DevelopersIndexRoute
   '/api/agent/account': typeof ApiAgentAccountRoute
@@ -395,6 +402,7 @@ export interface FileRoutesByTo {
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
   '/download/mac': typeof DownloadMacRoute
+  '/download/mac-intel': typeof DownloadMacIntelRoute
   '/blog': typeof BlogIndexRoute
   '/developers': typeof DevelopersIndexRoute
   '/api/agent/account': typeof ApiAgentAccountRoute
@@ -449,6 +457,7 @@ export interface FileRoutesById {
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
   '/download_/mac': typeof DownloadMacRoute
+  '/download_/mac-intel': typeof DownloadMacIntelRoute
   '/blog/': typeof BlogIndexRoute
   '/developers/': typeof DevelopersIndexRoute
   '/api/agent/account': typeof ApiAgentAccountRoute
@@ -504,6 +513,7 @@ export interface FileRouteTypes {
     | '/blog/harness-1-0'
     | '/developers/$'
     | '/download/mac'
+    | '/download/mac-intel'
     | '/blog/'
     | '/developers/'
     | '/api/agent/account'
@@ -557,6 +567,7 @@ export interface FileRouteTypes {
     | '/blog/harness-1-0'
     | '/developers/$'
     | '/download/mac'
+    | '/download/mac-intel'
     | '/blog'
     | '/developers'
     | '/api/agent/account'
@@ -610,6 +621,7 @@ export interface FileRouteTypes {
     | '/blog/harness-1-0'
     | '/developers/$'
     | '/download_/mac'
+    | '/download_/mac-intel'
     | '/blog/'
     | '/developers/'
     | '/api/agent/account'
@@ -664,6 +676,7 @@ export interface RootRouteChildren {
   BlogHarness10Route: typeof BlogHarness10Route
   DevelopersSplatRoute: typeof DevelopersSplatRoute
   DownloadMacRoute: typeof DownloadMacRoute
+  DownloadMacIntelRoute: typeof DownloadMacIntelRoute
   BlogIndexRoute: typeof BlogIndexRoute
   DevelopersIndexRoute: typeof DevelopersIndexRoute
   ApiAgentAccountRoute: typeof ApiAgentAccountRoute
@@ -830,6 +843,13 @@ declare module '@tanstack/react-router' {
       path: '/download/mac'
       fullPath: '/download/mac'
       preLoaderRoute: typeof DownloadMacRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/download_/mac-intel': {
+      id: '/download_/mac-intel'
+      path: '/download/mac-intel'
+      fullPath: '/download/mac-intel'
+      preLoaderRoute: typeof DownloadMacIntelRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/agent/account': {
@@ -1104,6 +1124,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogHarness10Route: BlogHarness10Route,
   DevelopersSplatRoute: DevelopersSplatRoute,
   DownloadMacRoute: DownloadMacRoute,
+  DownloadMacIntelRoute: DownloadMacIntelRoute,
   BlogIndexRoute: BlogIndexRoute,
   DevelopersIndexRoute: DevelopersIndexRoute,
   ApiAgentAccountRoute: ApiAgentAccountRoute,

@@ -29,9 +29,9 @@
 
 ## 下载桌面应用
 
-[**下载 Mac 版**](https://ytimesy.com/download/mac)（测试版，一个文件同时支持 Apple 芯片和 Intel）· [所有版本](https://github.com/y-times-y/ytimesy/releases)
+[**下载 Mac 版**](https://ytimesy.com/download/mac)（测试版，适用于 Apple 芯片）· [Intel Mac](https://ytimesy.com/download) · [所有版本](https://github.com/y-times-y/ytimesy/releases)
 
-打开 `.dmg`，把 ytimesy 拖到“应用程序”文件夹，打开后登录即可。暂不支持 Windows 和 Linux。应用会自动更新：新版本下载完成后，右下角会出现提示，可以选择 **Install now**（立即安装）或 **Remind me later**（稍后提醒）。
+打开 `.dmg`，把 ytimesy 拖到“应用程序”文件夹，打开后登录即可。暂不支持 Windows 和 Linux。应用会自动更新：新版本准备好后，右下角会出现提示，可以选择 **Restart to update**（重启以更新）或 **Remind me later**（稍后提醒）。
 
 桌面应用为 ytimesy 增加的能力：
 

@@ -1,5 +1,6 @@
 import { Download } from "lucide-react";
 import {
+	DESKTOP_INTEL_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_PATH,
 	DESKTOP_RELEASES_URL,
 } from "./desktop-download";
@@ -12,7 +13,10 @@ const STEPS = [
 	"Pick a folder and start a chat.",
 ] as const;
 
-/** The desktop app's download page: one file for Apple silicon and Intel. */
+/**
+ * The desktop app's download page. A browser cannot tell an Intel Mac from
+ * Apple silicon, so it offers Apple silicon and, beside it, Intel Mac.
+ */
 export function DownloadPage() {
 	return (
 		<div className="landing">
@@ -34,15 +38,13 @@ export function DownloadPage() {
 						</a>
 						<a
 							className="landing-button landing-button-large landing-button-ghost"
-							href={DESKTOP_RELEASES_URL}
-							target="_blank"
-							rel="noreferrer"
+							href={DESKTOP_INTEL_MAC_DOWNLOAD_PATH}
 						>
-							View on GitHub
+							Intel Mac
 						</a>
 					</div>
 					<p className="landing-download-meta">
-						Beta · Apple silicon and Intel ·{" "}
+						Beta · Apple silicon (M1 or newer) ·{" "}
 						<a href={DESKTOP_RELEASES_URL} target="_blank" rel="noreferrer">
 							All versions
 						</a>

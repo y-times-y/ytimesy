@@ -19,13 +19,13 @@ protocols:
 asar: true
 # The Terminal tab's pty (node-pty, native): its binaries cannot run from inside
 # the asar. npm's prebuilds (macOS and Windows, both CPUs, N-API) are used as
-# they are: a rebuild would make the two macOS slices differ and break the
-# universal merge, and cannot build an arm64 Windows binary on an x64 runner.
+# they are: a rebuild cannot build the other CPU's binary on this machine.
 # Linux's binary is compiled at install (pnpm-workspace.yaml allows its script).
 asarUnpack:
   - "node_modules/node-pty/**"
 npmRebuild: false
-# Sets the executable bit npm's package lacks on node-pty's spawn-helper (macOS).
+# Sets the executable bit npm's package lacks on node-pty's spawn-helper, and
+# leaves a macOS app only its own CPU's helpers and node-pty binaries.
 afterPack: after-pack.cjs
 electronFuses:
   runAsNode: false
@@ -38,13 +38,16 @@ electronFuses:
   enableEmbeddedAsarIntegrityValidation: true
 mac:
   category: public.app-category.developer-tools
-  # One app for Apple silicon and Intel Macs. The zip is what auto-update
-  # downloads; the dmg is what people install.
+  # One app for each CPU, both built in one run (they share one latest-mac.yml):
+  # half the size of a universal app, and macOS checks every byte of an update
+  # between "Restart to update" and the new window. The zip is what auto-update
+  # downloads; the dmg is what people install. electron-updater picks a zip by
+  # "arm64" in its name (src/mac-update-choice.test.ts), so both names keep it.
   target:
     - target: dmg
-      arch: [universal]
+      arch: [arm64, x64]
     - target: zip
-      arch: [universal]
+      arch: [arm64, x64]
   hardenedRuntime: true
   # Opt-in computer use (docs/computer-use-review.md): the helper app that looks
   # at and drives other apps, built by computer-tools/build.sh (a Go and
@@ -61,17 +64,13 @@ mac:
     # travel with it.
     - from: browser-tools/build
       to: browser-tools
-  # node-pty ships both macOS prebuilds in one package, so the x64 and arm64
-  # slices hold the same binaries and lipo cannot merge them: the universal
-  # build keeps one copy (the runtime picks the prebuild for its own CPU).
-  x64ArchFiles: "Contents/Resources/app.asar.unpacked/node_modules/node-pty/**"
   # Signed when CSC_LINK (+ CSC_KEY_PASSWORD) is set; notarized when
   # APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID are set (the
   # workflow's choice; electron-builder 26 also accepts APPLE_API_KEY,
   # APPLE_API_KEY_ID, APPLE_API_ISSUER or APPLE_KEYCHAIN_PROFILE). Entitlements
   # are electron-builder's defaults (JIT, unsigned memory, library validation off).
 dmg:
-  artifactName: ytimesy-${version}-mac-universal.${ext}
+  artifactName: ytimesy-${version}-mac-${arch}.${ext}
   # The installer window: the brand's 1/0 rain with an arrow from the app to
   # Applications. dmg/render-background.cjs makes the pictures (1x and 2x in
   # one tiff, so it is sharp on a Retina screen).

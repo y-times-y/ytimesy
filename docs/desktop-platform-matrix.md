@@ -88,7 +88,7 @@ at the end.
 
 | OS | Feed and format | Notes |
 | --- | --- | --- |
-| macOS | `latest-mac.yml`, universal `.zip` | Updates only when the app is signed and notarized. |
+| macOS | `latest-mac.yml`, an `arm64` and an `x64` `.zip` | Updates only when the app is signed and notarized. |
 | Windows | `latest.yml`, NSIS `.exe` (x64 and arm64), per user, one click | Unsigned: SmartScreen warns; updates still install. |
 | Linux | `latest-linux.yml`, AppImage (x64, arm64), `.deb` (x64) | `updatesEnabled` runs the updater only for an AppImage (`APPIMAGE` set); a `.deb` updates through its package manager. Needs no signing. |
 

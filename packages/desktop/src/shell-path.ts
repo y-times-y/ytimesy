@@ -7,7 +7,7 @@
  * Git for Windows installed without "add to PATH" (or just now, before the
  * PATH reached running apps) is found in its usual folders instead.
  */
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -49,10 +49,15 @@ export function windowsGitFolders(
 	].filter((folder) => exists(join(folder, "git.exe")));
 }
 
-export function fixShellPath(
+/**
+ * Not synchronous: a slow shell profile (seconds, with some version managers)
+ * would hold back the app's first window.
+ */
+export async function fixShellPath(
 	env: NodeJS.ProcessEnv = process.env,
 	platform: NodeJS.Platform = process.platform,
-) {
+	timeout = 5_000,
+): Promise<void> {
 	if (platform === "win32") {
 		// Windows names it Path; Node reads either spelling.
 		const key =
@@ -65,19 +70,25 @@ export function fixShellPath(
 		return;
 	}
 	const shell = env.SHELL || (platform === "darwin" ? "/bin/zsh" : "/bin/bash");
-	try {
-		const result = spawnSync(
-			shell,
-			["-ilc", `printf '%s%s%s' '${MARK}' "$PATH" '${MARK}'`],
-			{
-				encoding: "utf8",
-				timeout: 5_000,
-				env: { ...env, DISABLE_AUTO_UPDATE: "true" },
-				stdio: ["ignore", "pipe", "ignore"],
-			},
-		);
-		env.PATH = mergePath(env.PATH, shellPathFromOutput(result.stdout ?? ""));
-	} catch {
-		// Keep the PATH the app was given; the hand-off names what is missing.
-	}
+	const output = await new Promise<string>((resolve) => {
+		try {
+			const child = execFile(
+				shell,
+				["-ilc", `printf '%s%s%s' '${MARK}' "$PATH" '${MARK}'`],
+				{
+					encoding: "utf8",
+					timeout,
+					killSignal: "SIGKILL",
+					env: { ...env, DISABLE_AUTO_UPDATE: "true" },
+				},
+				(_error, stdout) => resolve(stdout ?? ""),
+			);
+			// Nothing to read: a profile that asks a question gets no answer.
+			child.stdin?.end();
+		} catch {
+			resolve("");
+		}
+	});
+	// Without an answer: the PATH the app was given; the hand-off names what is missing.
+	env.PATH = mergePath(env.PATH, shellPathFromOutput(output));
 }

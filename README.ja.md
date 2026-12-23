@@ -29,9 +29,9 @@
 
 ## デスクトップアプリをダウンロード
 
-[**Mac 版をダウンロード**](https://ytimesy.com/download/mac)（ベータ版。Apple シリコンと Intel の両方に対応した単一ファイル）· [すべてのバージョン](https://github.com/y-times-y/ytimesy/releases)
+[**Mac 版をダウンロード**](https://ytimesy.com/download/mac)（ベータ版、Apple シリコン用）· [Intel Mac](https://ytimesy.com/download) · [すべてのバージョン](https://github.com/y-times-y/ytimesy/releases)
 
-`.dmg` を開き、ytimesy を「アプリケーション」フォルダにドラッグして起動し、サインインします。Windows と Linux にはまだ対応していません。アプリは自動でアップデートされます。新しいバージョンのダウンロードが終わると右下に通知が表示され、**Install now**（今すぐインストール）か **Remind me later**（あとで通知）を選べます。
+`.dmg` を開き、ytimesy を「アプリケーション」フォルダにドラッグして起動し、サインインします。Windows と Linux にはまだ対応していません。アプリは自動でアップデートされます。新しいバージョンの準備ができると右下に通知が表示され、**Restart to update**（再起動してアップデート）か **Remind me later**（あとで通知）を選べます。
 
 デスクトップアプリで ytimesy に加わる機能:
 

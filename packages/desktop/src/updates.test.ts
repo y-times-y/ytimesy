@@ -7,6 +7,7 @@ import {
 	FAILED_CHECK_RETRY_MS,
 	FAILED_DOWNLOAD_RETRY_MS,
 	FIRST_CHECK_DELAY_MS,
+	INSTALL_PAINT_MS,
 	MINIMUM_VERSION,
 	SNOOZE_MS,
 	startUpdates,
@@ -92,6 +93,7 @@ it("checks after launch and every few hours, downloads, and installs only when a
 	expect(updater.quitAndInstall).not.toHaveBeenCalled();
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
 	updates.menuAction();
+	vi.advanceTimersByTime(INSTALL_PAINT_MS);
 	expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
 	// Not silent, and the app starts again by itself.
 	expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
@@ -198,7 +200,7 @@ function ready(over: Partial<Parameters<typeof startUpdates>[0]> = {}) {
 	return { updater, updates, busy, onState, saved: () => saved };
 }
 
-it("Install now quits, installs and restarts by itself", () => {
+it("Restart to update quits, installs and restarts by itself", () => {
 	const { updater, updates } = ready();
 	expect(updates.view()).toMatchObject({
 		kind: "ready",
@@ -208,6 +210,7 @@ it("Install now quits, installs and restarts by itself", () => {
 		chatRunning: false,
 	});
 	expect(updates.install()).toBe("installing");
+	vi.advanceTimersByTime(INSTALL_PAINT_MS);
 	expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
 	vi.useRealTimers();
 });
@@ -255,6 +258,7 @@ it("a running local chat is not cut off: wait, then install when it ends", () =>
 	expect(updater.quitAndInstall).not.toHaveBeenCalled();
 	busy.value = false;
 	updates.localChanged();
+	vi.advanceTimersByTime(INSTALL_PAINT_MS);
 	expect(updater.quitAndInstall).toHaveBeenCalledTimes(1);
 	expect(updater.quitAndInstall).toHaveBeenCalledWith(false, true);
 	vi.useRealTimers();
@@ -267,6 +271,7 @@ it("cancelling the wait keeps the chat's turn and installs nothing", () => {
 	updates.cancelWait();
 	busy.value = false;
 	updates.localChanged();
+	vi.advanceTimersByTime(INSTALL_PAINT_MS);
 	expect(updater.quitAndInstall).not.toHaveBeenCalled();
 	expect(updates.view()).toMatchObject({ installWhenIdle: false });
 	vi.useRealTimers();

@@ -3,6 +3,7 @@ import {
 	type AppUpdateView,
 	updatePrompt,
 	updateStatusLine,
+	updatingAfter,
 } from "./desktop-update";
 
 const ready = (
@@ -17,10 +18,13 @@ const ready = (
 	...over,
 });
 
-test("a downloaded update asks once: Install now or Remind me later", () => {
+test("a downloaded update asks once: Restart to update or Remind me later", () => {
 	const prompt = updatePrompt({ update: ready(), asking: false });
 	expect(prompt?.title).toBe("Update ready: ytimesy 0.2.0");
-	expect(prompt?.primary).toEqual({ kind: "install", label: "Install now" });
+	expect(prompt?.primary).toEqual({
+		kind: "install",
+		label: "Restart to update",
+	});
 	expect(prompt?.secondary).toEqual({
 		kind: "later",
 		label: "Remind me later",
@@ -40,11 +44,11 @@ test("a running local chat is never cut off: the person decides to wait", () => 
 		asking: true,
 	});
 	expect(asking?.title).toBe(
-		"A chat is still running here. Install when it finishes?",
+		"A chat is still running here. Update when it finishes?",
 	);
 	expect(asking?.primary).toEqual({
 		kind: "install-when-idle",
-		label: "Install when it finishes",
+		label: "Update when it finishes",
 	});
 	expect(asking?.secondary).toEqual({ kind: "back", label: "Cancel" });
 	// Once chosen, the prompt only says so and offers to cancel.
@@ -61,7 +65,7 @@ test("below the minimum version the update cannot be put off, and says why", () 
 		update: ready({ forced: true, snoozed: true }),
 		asking: false,
 	});
-	expect(prompt?.primary.label).toBe("Install now");
+	expect(prompt?.primary.label).toBe("Restart to update");
 	expect(prompt?.secondary).toBeNull();
 	expect(prompt?.tooltip).toMatch(/security/i);
 	expect(
@@ -89,6 +93,9 @@ test("Settings says what a manual check found", () => {
 		"Downloading update",
 	);
 	expect(updateStatusLine(ready())).toBe("Update ready: 0.2.0");
+	expect(updateStatusLine({ kind: "installing", version: "0.2.0" })).toBe(
+		"Updating",
+	);
 	expect(updateStatusLine({ kind: "failed" })).toBe("Update failed. Try again");
 	expect(updateStatusLine({ kind: "idle" })).toBeNull();
 	expect(updateStatusLine({ kind: "off" })).toBeNull();
@@ -163,4 +170,32 @@ test("Settings names a required or manual update", () => {
 	expect(
 		updateStatusLine({ kind: "manual", version: "0.3.0", snoozed: false }),
 	).toBe("Version 0.3.0 is available. Download it from the website");
+});
+
+test("a required update that is ready says Restart to update", () => {
+	expect(
+		updatePrompt({ update: required({ ready: true }), asking: false })?.primary,
+	).toEqual({ kind: "install", label: "Restart to update" });
+});
+
+test("Updating shows from the click, and from the app's own word (its menu)", () => {
+	const installing = { kind: "installing", version: "0.2.0" } as const;
+	expect(updatingAfter(null, installing)).toEqual({ confirmed: true });
+	expect(updatePrompt({ update: installing, asking: false })).toBeNull();
+	const clicked = { confirmed: false };
+	expect(updatingAfter(clicked, installing)).toEqual({ confirmed: true });
+	// An app before 0.2.0-beta.11 repeats "ready" while its installer gets the
+	// file, and never says "installing": the click's screen stays.
+	expect(updatingAfter(clicked, ready())).toEqual(clicked);
+	expect(updatingAfter(clicked, required({ ready: true }))).toEqual(clicked);
+	// Nothing was clicked: no screen.
+	expect(updatingAfter(null, ready())).toBeNull();
+});
+
+test("Updating goes away when the restart did not happen", () => {
+	const clicked = { confirmed: false };
+	expect(updatingAfter(clicked, { kind: "failed" })).toBeNull();
+	expect(updatingAfter(clicked, ready({ chatRunning: true }))).toBeNull();
+	expect(updatingAfter({ confirmed: true }, ready())).toBeNull();
+	expect(updatingAfter(clicked, null)).toBeNull();
 });
