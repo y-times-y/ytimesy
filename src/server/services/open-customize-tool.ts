@@ -33,7 +33,7 @@ export function openCustomizeTools(): ToolSet {
 			toModelOutput: () => ({
 				type: "text",
 				value:
-					"Shown: an Open Customize button with the request. Reply in one short line; do not edit files for this.",
+					"Shown: an Open Customize button with the request. Nothing has changed yet; do not edit files for this.",
 			}),
 		}),
 	};

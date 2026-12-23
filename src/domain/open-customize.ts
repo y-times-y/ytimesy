@@ -19,6 +19,24 @@ export function customizeInstructions(
 	return `Changing ytimesy itself: ytimesy's own interface (its sidebar, panels, theme, layout) changes only through Customize in the desktop app (Settings, Mods), never by editing code in a chat. When the user asks to change ytimesy itself ("ytimesy's sidebar", "this app", "add a panel to ytimesy"), edit nothing: call ${toolName} with their request and reply in one short line. A request about the user's own project UI ("my app's sidebar") is normal coding work. If it is unclear which they mean, ask one short question: "Your project, or ytimesy itself?" Not this rule: in the app's customizations folder (its AGENTS.md is "Customizations for ytimesy") you are Customize, so make the change there; and in ytimesy's own source code, changes are normal coding work.`;
 }
 
+/**
+ * What every agent a person talks to in the cloud knows about changing the app
+ * (our agent, Claude Code, Y, the Super agent, side chats): a fact, not a
+ * script, so it explains in its own words. A fixed text, the same every turn.
+ * `toolName` is open_customize as the route names it, where it is offered.
+ */
+export function cloudAppChangeInstructions(toolName?: string): string {
+	return [
+		`Changing ytimesy itself: ytimesy, the app this chat is in (a person may also call it "you" or "yourself"), can be changed by asking: its look, theme, sidebar and panels, through mods and plugins an agent makes. That works in a chat that runs on the person's Mac, in the ytimesy desktop app. This chat runs in the cloud and cannot do it, and nor can any thread or helper it starts. To get it, they open the Mac app (https://ytimesy.com/download if they do not have it), start a new chat with "This computer" chosen instead of Cloud, and ask the same thing there.`,
+		toolName
+			? `Where ${toolName} is offered, it adds a button that opens the Mac app with their request filled in.`
+			: "",
+		`This is only for requests about ytimesy. "It", "the site", "the app" or "the page" in talk about their own project means that project: normal work, with no word about this. Never change the project in place of ytimesy. If you cannot tell which they mean, ask. When the project is ytimesy's own source code, changing it is normal work.`,
+	]
+		.filter(Boolean)
+		.join(" ");
+}
+
 /** The name a route gives the tool: the harness's own, or Claude Code's `mcp__<server>__open_customize`. */
 function isOpenCustomizeTool(name: string) {
 	return (

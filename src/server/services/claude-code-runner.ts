@@ -55,7 +55,7 @@ import {
 	htmlRenderInstructions,
 } from "#/domain/html-render";
 import {
-	customizeInstructions,
+	cloudAppChangeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
@@ -536,7 +536,7 @@ export function systemPrompt(
 		// open_customize reaches the CLI with the chat's tools (turnTools).
 		reader
 			? ""
-			: customizeInstructions(
+			: cloudAppChangeInstructions(
 					`mcp__${CLAUDE_CODE_MCP_SERVER}__${OPEN_CUSTOMIZE_TOOL}`,
 				),
 		...claudeWorkspaceCommandsPrompt({ reader }),
