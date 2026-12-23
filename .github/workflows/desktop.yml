@@ -503,7 +503,7 @@ jobs:
           SMOKE_APP_LOG: "1"
         run: |
           # The packaged app is what starts: no stock Electron is fetched.
-          ELECTRON_SKIP_BINARY_DOWNLOAD=1 pnpm --dir packages/desktop install --frozen-lockfile
+          pnpm --dir packages/desktop install --frozen-lockfile --ignore-scripts
           mkdir -p "$RUNNER_TEMP/intel"
           ditto -xk releases/next/*-mac-x64.zip "$RUNNER_TEMP/intel"
           SMOKE_APP="$RUNNER_TEMP/intel/ytimesy.app/Contents/MacOS/ytimesy" node --import tsx packages/desktop/smoke/smoke.mts
