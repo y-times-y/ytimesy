@@ -1120,16 +1120,16 @@ export function SessionLauncher({
 	}, [draft]);
 	const savedUnder = useRef(draftKey);
 	useEffect(() => {
-		// A new chat's box stays while its chat gets an id: its text moves along,
+		// A new chat's box stays while its chat gets its id: its text moves along,
 		// or the next new chat's box would show it too.
 		const before = savedUnder.current;
 		savedUnder.current = draftKey;
-		if (before !== draftKey && before === composerDraftKey(null)) {
+		if (before !== draftKey && !side) {
 			saveComposerDraft(before, "");
 			draftSaver.current?.typed(draftKey, savedDraft.current);
 		}
 		return () => draftSaver.current?.flush();
-	}, [draftKey]);
+	}, [draftKey, side]);
 	// A reload (onto a new deploy, new-build-reload.ts) or leaving the page
 	// keeps text typed in the last moment before it.
 	useEffect(() => {

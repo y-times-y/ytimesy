@@ -1308,9 +1308,16 @@ export function WorkspaceHome({
 	/** The chat New chat, or a first message, created last; its composer is the one the person typed into meanwhile. */
 	const createdChatId = useRef<string | null>(null);
 	/**
+	 * A new chat a browser starts on a computer gets its id there, after the
+	 * first Enter: that id by the one this page drew the chat under, and back.
+	 */
+	const startedAs = useRef(new Map<string, string>());
+	const drawnAs = useRef(new Map<string, string>());
+	/**
 	 * The composer is keyed by its chat, except that New chat's chat keeps the
-	 * composer it showed while being created: the text typed (and the focus)
-	 * in that half second survive the chat getting its id.
+	 * composer it showed while being created, as does a chat started on a
+	 * computer: the text typed (and the focus) meanwhile survive the chat
+	 * getting its id.
 	 */
 	const composerKey = useRef({
 		chatId: null as string | null,
@@ -1323,8 +1330,10 @@ export function WorkspaceHome({
 		composerKey.current = {
 			chatId: session.agentSessionId,
 			key:
-				previous.chatId === null &&
-				session.agentSessionId === createdChatId.current
+				(previous.chatId === null &&
+					session.agentSessionId === createdChatId.current) ||
+				(previous.chatId !== null &&
+					startedAs.current.get(previous.chatId) === session.agentSessionId)
 					? previous.key
 					: (session.agentSessionId ?? `new:${n}`),
 			n,
@@ -4906,6 +4915,9 @@ export function WorkspaceHome({
 	const sendsInOrder = useRef(
 		createSendsInOrder({ maxWaitMs: SEND_TIMEOUT_MS }),
 	);
+	/** The line a chat's sends wait in: a chat started on a computer keeps the one it was drawn under. */
+	const sendLine = (chatId: string | undefined) =>
+		chatId && (drawnAs.current.get(chatId) ?? chatId);
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
 		noteUiAction("send");
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
@@ -4972,92 +4984,117 @@ export function WorkspaceHome({
 			// message goes to it sealed through the relay. The server records nothing
 			// (the empty draft row this page made for the composer is removed below).
 			let sendChatId = scope.sessionId ?? view.agentSessionId;
-			let liveStart = false;
-			if (pending.localPlace && isLiveComputer(pending.localPlace.deviceId)) {
-				sendChatId = await startChatOnLiveComputer({
-					deviceId: pending.localPlace.deviceId,
-					projectId: sendProjectId ?? pending.localPlace.folder,
-					folderId: pending.localPlace.folder,
-				});
-				liveStart = true;
+			const livePlace =
+				pending.localPlace && isLiveComputer(pending.localPlace.deviceId)
+					? pending.localPlace
+					: null;
+			const liveStart = livePlace !== null;
+			const startOnComputer = async () => {
+				// A message sent while the computer was still making the chat goes to that chat.
+				const started = chatId && startedAs.current.get(chatId);
+				if (started) sendChatId = started;
+				if (!livePlace) return;
+				if (!started) {
+					const made = await startChatOnLiveComputer({
+						deviceId: livePlace.deviceId,
+						projectId: sendProjectId ?? livePlace.folder,
+						folderId: livePlace.folder,
+					});
+					sendChatId = made;
+					if (chatId) {
+						startedAs.current.set(chatId, made);
+						drawnAs.current.set(made, chatId);
+					} else if (epoch === sessionEpoch.current)
+						createdChatId.current = made;
+				}
+				// The person may have opened another chat meanwhile: it stays.
+				if (epoch !== sessionEpoch.current || !sendChatId) return;
 				selectedSessionIdRef.current = sendChatId;
 				setSelectedSessionId(sendChatId);
-			}
-			const next = await sendsInOrder.current.send(chatId, () =>
-				sendOnThisComputerOrServer({
-					chatId: sendChatId,
-					projectId: scope.projectId,
-					harnessId: scope.harnessId,
-					text: pending.text,
-					modelId: resolvedModel,
-					messageId: pending.messageId,
-					variant: pending.variant,
-					speed: pending.speed === "fast" ? "fast" : undefined,
-					attachments: pending.attachments,
-					serverOnly: serverOnlySendReason(pending),
-					...(pending.localPlace && sendProjectId
-						? {
-								newChat: {
-									projectId: sendProjectId,
-									folder: pending.localPlace.folder,
-								},
-							}
-						: {}),
-					viaServer: (held) =>
-						liveStart
-							? Promise.reject(
-									new Error(
-										"This chat could not be started on that computer. Nothing was sent.",
+			};
+			const next = await sendsInOrder.current.send(
+				sendLine(chatId),
+				async () => {
+					await startOnComputer();
+					return sendOnThisComputerOrServer({
+						chatId: sendChatId,
+						projectId: scope.projectId,
+						harnessId: scope.harnessId,
+						text: pending.text,
+						modelId: resolvedModel,
+						messageId: pending.messageId,
+						variant: pending.variant,
+						speed: pending.speed === "fast" ? "fast" : undefined,
+						attachments: pending.attachments,
+						serverOnly: serverOnlySendReason(pending),
+						...(pending.localPlace && sendProjectId
+							? {
+									newChat: {
+										projectId: sendProjectId,
+										folder: pending.localPlace.folder,
+									},
+								}
+							: {}),
+						viaServer: (held) =>
+							liveStart
+								? Promise.reject(
+										new Error(
+											"This chat could not be started on that computer. Nothing was sent.",
+										),
+									)
+								: withinTimeout(
+										sendTask({
+											data: {
+												...scope,
+												// The chat's own project, as this computer holds it.
+												...(held?.projectId
+													? { projectId: held.projectId }
+													: {}),
+												sessionId:
+													scope.sessionId ?? view.agentSessionId ?? undefined,
+												text: pending.text,
+												modelId: resolvedModel,
+												userMessageId: pending.messageId,
+												...(pending.variant
+													? { variant: pending.variant }
+													: {}),
+												...(pending.speed
+													? {
+															speed: pending.speed,
+															fast: pending.speed === "fast",
+														}
+													: {}),
+												...(pending.alternateContext !== undefined
+													? { alternateContext: pending.alternateContext }
+													: {}),
+												...(pending.approvesPlan ? { approvesPlan: true } : {}),
+												...(pending.continueOn
+													? { continueOn: pending.continueOn }
+													: {}),
+												...(pending.attachments?.length
+													? { attachments: [...pending.attachments] }
+													: {}),
+												...(pending.baseBranch
+													? { baseBranch: pending.baseBranch }
+													: {}),
+												...(pending.localPlace
+													? {
+															localPlace: {
+																deviceId: pending.localPlace.deviceId,
+																folder: pending.localPlace.folder,
+															},
+														}
+													: {}),
+												...(pending.environmentSetup
+													? { environmentSetup: true }
+													: {}),
+											},
+										}),
+										SEND_TIMEOUT_MS,
+										SEND_TIMEOUT_MESSAGE,
 									),
-								)
-							: withinTimeout(
-									sendTask({
-										data: {
-											...scope,
-											// The chat's own project, as this computer holds it.
-											...(held?.projectId ? { projectId: held.projectId } : {}),
-											sessionId:
-												scope.sessionId ?? view.agentSessionId ?? undefined,
-											text: pending.text,
-											modelId: resolvedModel,
-											userMessageId: pending.messageId,
-											...(pending.variant ? { variant: pending.variant } : {}),
-											...(pending.speed
-												? {
-														speed: pending.speed,
-														fast: pending.speed === "fast",
-													}
-												: {}),
-											...(pending.alternateContext !== undefined
-												? { alternateContext: pending.alternateContext }
-												: {}),
-											...(pending.approvesPlan ? { approvesPlan: true } : {}),
-											...(pending.continueOn
-												? { continueOn: pending.continueOn }
-												: {}),
-											...(pending.attachments?.length
-												? { attachments: [...pending.attachments] }
-												: {}),
-											...(pending.baseBranch
-												? { baseBranch: pending.baseBranch }
-												: {}),
-											...(pending.localPlace
-												? {
-														localPlace: {
-															deviceId: pending.localPlace.deviceId,
-															folder: pending.localPlace.folder,
-														},
-													}
-												: {}),
-											...(pending.environmentSetup
-												? { environmentSetup: true }
-												: {}),
-										},
-									}),
-									SEND_TIMEOUT_MS,
-									SEND_TIMEOUT_MESSAGE,
-								),
-				}),
+					});
+				},
 			);
 			// A reply that holds neither the message nor a running turn means
 			// no turn is behind the "Thinking": report it, never leave it.
@@ -5106,9 +5143,6 @@ export function WorkspaceHome({
 					});
 				}
 				void queryClient.invalidateQueries({ queryKey: ["computer-list"] });
-				// The page stays on the chat that now lives on its computer (the list of
-				// the server's chats does not hold it, and must not pull the page elsewhere).
-				openChat(sendChatId as string);
 			}
 			pending.settle("sent");
 			// A local chat runs on this computer: claim it now, not at the next poll.
@@ -5562,7 +5596,7 @@ export function WorkspaceHome({
 			);
 		// Messages waiting to be sent go back to the box; one on its way right now
 		// can start its turn after this Stop, so it is stopped again behind it.
-		if (chatId) sendsInOrder.current.stop(chatId, stopNow);
+		if (chatId) sendsInOrder.current.stop(sendLine(chatId) ?? chatId, stopNow);
 		void stopNow()
 			.catch((cause) => {
 				// The stop never reached the server: show the chat as it is.
