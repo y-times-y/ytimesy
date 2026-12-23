@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { type Desktop, journey } from "../harness";
+import { lateEmptyRecord } from "../held-answers";
 
 const context = inject("e2e");
 
@@ -141,8 +142,8 @@ test("a running chat never shows as done when the hub still holds the last turn'
 				await app.clickThread(other);
 				await delay(200);
 				// The server's push for the turn before this one reaches the page now.
-				const told = await app.c.eval<string>(HUB_SAYS(a.chatId, "completed"));
-				expect(told, "the page's hub store took the push").toBe("told");
+				const push = await app.c.eval<string>(HUB_SAYS(a.chatId, "completed"));
+				expect(push, "the page's hub store took the push").toBe("told");
 				await app.clickThread(a.chatId);
 				await delay(3000);
 				const list = await samples(app);
@@ -158,20 +159,25 @@ test("a running chat never shows as done when the hub still holds the last turn'
 		{ repos: ["shop-app"] },
 	));
 
-// Mac run, 2026-12-23: working, then done and no Stop for 50 ms just after the
-// chat was opened, then working. One read of the chat missed this computer's
-// store and was answered by the server, whose record of the chat is empty and
-// idle; the message the page had sent was put back into that view, which then
-// passed as knowing of it.
+// The picture of a Mac run, 2026-12-23: working, then done and no Stop for
+// 50 ms just after the chat was opened, then working. Here one read of the chat
+// misses this computer's store and gets the server's record from before the
+// send, late: empty and idle. The page puts the sent message back into that
+// view, which must not make it look as if the view knew of the message.
 test("a running chat never shows as done when one read of it is answered by the server's empty record", () =>
 	journey(
 		context,
 		"working-state-server-record",
 		async (app) => {
 			const release = app.model.hold("Refactor the checkout");
+			const server = await lateEmptyRecord(app);
 			const a = await app.startChatInAddedFolder("Refactor the checkout");
 			await app.waitForState(a.chatId, "running", 30_000);
 			const other = await app.threadByTitle("Thread 1");
+			expect(
+				server.knows(a.chatId),
+				"the server's empty record of the chat was read before the send",
+			).toBe(true);
 			await app.c.eval(SAMPLER(a.chatId), false);
 
 			for (let round = 0; round < 4; round++) {
@@ -179,13 +185,17 @@ test("a running chat never shows as done when one read of it is answered by the 
 				await delay(200);
 				await app.c.eval(`window.__samples = []`, false);
 				const missed = app.missNextRead(a.chatId);
+				const late = server.giveNext(a.chatId);
 				await app.clickThread(a.chatId);
 				await delay(3000);
 				expect(missed(), "one read missed this computer's store").toBe(true);
+				expect(late(), "that read got the server's empty record").toBe(true);
 				const list = await samples(app);
 				const bad = wrong(list.filter((s) => s.open || s.group !== null));
 				const what = await told(app, list);
-				console.log(`[e2e] round ${round + 1}: ${what}`);
+				console.log(
+					`[e2e] round ${round + 1}: ${what}\nthe server itself answered: ${server.said.at(-1)}`,
+				);
 				expect(
 					bad.length,
 					`round ${round + 1}: a sample showed done or no Stop:\n${what}`,
@@ -194,6 +204,7 @@ test("a running chat never shows as done when one read of it is answered by the 
 					/read .*"said":\["idle",0\]/,
 				);
 			}
+			await server.stop();
 			release();
 			await app.waitForState(a.chatId, "idle", 30_000);
 		},

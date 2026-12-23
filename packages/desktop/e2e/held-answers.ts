@@ -50,3 +50,87 @@ export async function holdAnswers(app: Desktop) {
 		},
 	};
 }
+
+type Answer = {
+	path: string;
+	status: number;
+	headers: { name: string; value: string }[];
+	body: string;
+};
+
+/**
+ * Remembers the server's empty, idle answers for a chat (its record before the
+ * first send) and gives the page such an answer again, late: the next read of
+ * that chat that reaches the server gets it. `said` is what the server itself
+ * answered to that read.
+ */
+export async function lateEmptyRecord(app: Desktop) {
+	const empty: Answer[] = [];
+	const said: string[] = [];
+	let armedFor: string | null = null;
+	type Response = Paused & {
+		responseStatusCode?: number;
+		responseHeaders?: { name: string; value: string }[];
+	};
+	app.c.on("Fetch.requestPaused", async (paused: Response) => {
+		const { requestId } = paused;
+		const pass = () =>
+			app.c.send("Fetch.continueRequest", { requestId }).catch(() => undefined);
+		const url = new URL(paused.request.url);
+		const got = (await app.c
+			.send("Fetch.getResponseBody", { requestId })
+			.catch(() => null)) as { body: string; base64Encoded: boolean } | null;
+		if (!got) return void pass();
+		const body = got.base64Encoded
+			? Buffer.from(got.body, "base64").toString("utf8")
+			: got.body;
+		const chatId = armedFor;
+		if (chatId && decodeURIComponent(url.search).includes(chatId)) {
+			const late = empty.findLast(
+				(answer) =>
+					answer.path === url.pathname && answer.body.includes(chatId),
+			);
+			if (late) {
+				armedFor = null;
+				said.push(`${paused.responseStatusCode} ${body.slice(0, 400)}`);
+				await app.c
+					.send("Fetch.fulfillRequest", {
+						requestId,
+						responseCode: late.status,
+						responseHeaders: late.headers,
+						body: Buffer.from(late.body, "utf8").toString("base64"),
+					})
+					.catch(() => undefined);
+				return;
+			}
+		}
+		if (
+			body.includes("queuedCount") &&
+			body.includes("turnStatus") &&
+			!body.includes("userMessage")
+		)
+			empty.push({
+				path: url.pathname,
+				status: paused.responseStatusCode ?? 200,
+				headers: (paused.responseHeaders ?? []).filter(
+					({ name }) => !/^content-(encoding|length)$/i.test(name),
+				),
+				body,
+			});
+		void pass();
+	});
+	await app.c.send("Fetch.enable", {
+		patterns: [{ urlPattern: "*/_serverFn/*", requestStage: "Response" }],
+	});
+	return {
+		said,
+		knows: (chatId: string) =>
+			empty.some((answer) => answer.body.includes(chatId)),
+		/** Arms the next read of this chat; returns whether it got the late answer. */
+		giveNext(chatId: string) {
+			armedFor = chatId;
+			return () => armedFor === null;
+		},
+		stop: () => app.c.send("Fetch.disable").catch(() => undefined),
+	};
+}
