@@ -68,6 +68,26 @@ export function openedPullRequestItem(
 }
 
 /**
+ * What a finished handoff leaves in the chat: the pull request, why changes
+ * were not pushed, or both (one of a project's repositories was refused).
+ */
+export function settledHandoffItem(
+	turnId: string,
+	pull: Parameters<typeof openedPullRequestItem>[1],
+	failure: string | undefined,
+): NoticeSessionItem | null {
+	const opened = openedPullRequestItem(turnId, pull);
+	if (!failure) return opened;
+	return opened
+		? { ...opened, message: `${opened.message}. ${failure}` }
+		: {
+				kind: "notice",
+				id: pullRequestHandoffItemId(turnId),
+				message: failure,
+			};
+}
+
+/**
  * The newest turn's handoff as the chat shows it: still opening (not while
  * a turn runs, nor once stale), or the pull request it reached. Null when
  * the newest turn has none.

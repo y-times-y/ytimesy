@@ -1,10 +1,10 @@
-import { posix } from "node:path";
 import { posixShellCommand } from "#/domain/posix-command";
 import {
 	pinVerificationBaseline,
 	readVerificationBaseline,
 } from "../adapters/turn-verification";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
+import { otherCheckoutDirectories } from "./chat-checkouts";
 
 /**
  * Only a pristine initial checkout establishes policy; legacy dirty tasks fail
@@ -26,9 +26,11 @@ export async function establishVerificationBaselines(
 ) {
 	for (const directory of [
 		input.cwd,
-		...(input.additionalRepositoryNames ?? []).map((name) =>
-			posix.join(posix.dirname(input.cwd), name),
-		),
+		...(await otherCheckoutDirectories(
+			(command, timeoutMs) => input.machines.exec(input.vm, command, timeoutMs),
+			input.cwd,
+			input.additionalRepositoryNames ?? [],
+		)),
 	]) {
 		if (
 			await readVerificationBaseline(input.userId, input.sessionId, directory)

@@ -46,6 +46,8 @@ vi.mock("./turn-publication", async (original) => ({
 	ChatPublicationSkipped: (
 		await original<typeof import("./turn-publication")>()
 	).ChatPublicationSkipped,
+	PartlyPublished: (await original<typeof import("./turn-publication")>())
+		.PartlyPublished,
 	publishCompletedSessionTurn: publication.publish,
 	turnPublicationExcluded: publication.excluded,
 	unpublishedTurnRepositories: publication.pending,
@@ -537,5 +539,78 @@ describe("a turn with nothing new to push", () => {
 			new MemoryWorkspaceRuntime(),
 		);
 		expect(outcome.publish).toBeUndefined();
+	});
+});
+
+describe("a project with two repositories", () => {
+	const two = {
+		fullName: "owner/primary",
+		branch: "main",
+		repositories: [
+			{ fullName: "owner/primary", branch: "main" },
+			{ fullName: "owner/docs", branch: "main" },
+		],
+	};
+	/** A machine where the commit in this folder fails. */
+	const failingIn = (directory: string) => {
+		const runtime = new MemoryWorkspaceRuntime();
+		const exec = runtime.exec.bind(runtime);
+		runtime.exec = async (ref, argv, env) =>
+			argv[3] === directory
+				? { exitCode: 1, stdout: "", stderr: "finish the merge first" }
+				: exec(ref, argv, env);
+		return runtime;
+	};
+
+	it.each([
+		["/home/ubuntu/docs", "owner/docs", "owner/primary"],
+		["/home/ubuntu/primary", "owner/primary", "owner/docs"],
+	])(
+		"a commit that fails in %s is said, and the other repository is still pushed",
+		async (directory, failed, pushed) => {
+			lookup.mockResolvedValue(two);
+			publication.pending.mockClear();
+			publication.publish.mockReset();
+			publication.publish.mockResolvedValue(undefined);
+			const outcome = await commitCompletedSessionTurn(
+				chat,
+				items,
+				failingIn(directory),
+			);
+			expect(outcome?.notice).toBe(
+				`Changes stay in this chat but were not committed in ${failed}: finish the merge first`,
+			);
+			expect(publication.publish).toHaveBeenCalledOnce();
+			expect([...publication.publish.mock.calls[0][4]]).toEqual([pushed]);
+		},
+	);
+
+	it("a push that fails names its repository and keeps the other's pull request", async () => {
+		const { PartlyPublished } =
+			await vi.importActual<typeof import("./turn-publication")>(
+				"./turn-publication",
+			);
+		lookup.mockResolvedValue(two);
+		const opened = {
+			branch: "ytimesy/fix-parser-0c4a1e",
+			pullRequestUrl: "https://github.com/owner/primary/pull/3",
+		};
+		publication.publish.mockReset();
+		publication.publish.mockRejectedValue(
+			new PartlyPublished(opened, [
+				{ fullName: "owner/docs", cause: new Error("Non-fast-forward") },
+			]),
+		);
+		expect(
+			await commitCompletedSessionTurn(
+				chat,
+				items,
+				new MemoryWorkspaceRuntime(),
+			),
+		).toEqual({
+			publication: opened,
+			notice:
+				"Changes in owner/docs are committed in this chat but were not pushed: Non-fast-forward",
+		});
 	});
 });

@@ -3,6 +3,7 @@ import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { MemoryWorkspaceRuntime } from "../adapters/workspace-runtime";
 import {
 	ChatPublicationSkipped,
+	PartlyPublished,
 	publishCompletedSessionTurn,
 	unpublishedTurnRepositories,
 } from "./turn-publication";
@@ -465,6 +466,8 @@ it("pushes from the folder the machine has the chat's repository in, not always 
 		exec: async (_ref: string, argv: string[]) => {
 			const command = argv[2] ?? "";
 			commands.push(command);
+			if (command.includes("printf '%s' \"${HOME"))
+				return { exitCode: 0, stdout: "/home/agent", stderr: "" };
 			return command.includes("/home/ubuntu/primary")
 				? { exitCode: 128, stdout: "", stderr: "cannot change to" }
 				: { exitCode: 0, stdout: "1\n", stderr: "" };
@@ -476,7 +479,31 @@ it("pushes from the folder the machine has the chat's repository in, not always 
 	await publishCompletedSessionTurn(session, runtime, turn);
 	expect(deps.push.mock.calls.map((call) => call[1].directory)).toEqual([
 		"/workspace",
-		"/home/ubuntu/secondary",
+		"/home/agent/secondary",
 	]);
 	expect(commands.join("\n")).not.toContain("/home/ubuntu/primary");
+});
+
+it("a repository whose push is refused does not hold the others back, and the pull request opened is kept", async () => {
+	for (const refused of ["primary", "secondary"]) {
+		deps.push.mockReset();
+		deps.push.mockImplementation(async (_host, input) => {
+			if (input.name === refused) throw new Error("Non-fast-forward");
+		});
+		const failure = await publishCompletedSessionTurn(
+			session,
+			new MemoryWorkspaceRuntime({ exitCode: 0, stdout: "1\n", stderr: "" }),
+			turn,
+		).catch((error) => error);
+		expect(failure).toBeInstanceOf(PartlyPublished);
+		expect(deps.push).toHaveBeenCalledTimes(2);
+		expect(
+			failure.failures.map((each: { fullName: string }) => each.fullName),
+		).toEqual([`owner/${refused}`]);
+		expect(failure.publication?.pullRequestUrl).toBe(
+			refused === "primary"
+				? undefined
+				: "https://github.com/owner/primary/pull/1",
+		);
+	}
 });
