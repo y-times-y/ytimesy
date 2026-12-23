@@ -117,6 +117,7 @@ describe("the chat agent's rule for changing ytimesy", () => {
 		expect(text).toContain("never computer use");
 		expect(text).toContain("my app's sidebar");
 		expect(text).toContain('"Your project, or ytimesy itself?"');
+		expect(text).toContain('"Yourself" means this app');
 		expect(text.length).toBeLessThan(900);
 	});
 });
