@@ -113,6 +113,20 @@ describe("the background capture", () => {
 		});
 	});
 
+	it("captures in the folder a workspace host has the repository in", async () => {
+		deps.session.mockResolvedValue({
+			id: "chat-1",
+			turnStatus: "idle",
+			providerRef: "vm",
+			projectId: "p1",
+			machineProvider: "ec2",
+		});
+		await runPullRequestEvidenceJob(machines, job);
+		expect(deps.attach.mock.calls[0][0]).toMatchObject({
+			directory: "/workspace",
+		});
+	});
+
 	it("does nothing for a repository that is no longer in the chat's project", async () => {
 		deps.session.mockResolvedValue({
 			id: "chat-1",

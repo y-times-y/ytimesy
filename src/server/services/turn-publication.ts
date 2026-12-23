@@ -1,7 +1,6 @@
 import { turnPublicationRole } from "#/domain/agent-task";
 import { posixShellQuoted } from "#/domain/posix-command";
 import { withAgentCapturesSection } from "#/domain/pr-evidence";
-import { repositoriesForProject } from "#/domain/projects";
 import type { PublicationAuthor } from "#/domain/publication";
 import {
 	changedPathsFromDiff,
@@ -30,6 +29,7 @@ import {
 	agentCapturesPullRequestSection,
 	collectAgentCaptures,
 } from "./agent-captures";
+import { chatCheckouts } from "./chat-checkouts";
 import { queuePullRequestEvidence } from "./pr-evidence-job";
 import { availableChatBranchName, projectBaseBranch } from "./session-branch";
 import { timed } from "./step-timing";
@@ -151,11 +151,20 @@ export async function publishCompletedSessionTurn(
 		return authorRead;
 	};
 	let published: TurnPublication | undefined;
-	const repositories = repositoriesForProject(project).filter(
-		(repo) => !pending || pending.has(repo.fullName),
+	const checkouts = await chatCheckouts(
+		runtime,
+		providerRef,
+		project,
+		session.machineProvider,
 	);
-	for (const repo of repositories) {
-		const directory = repositoryDirectory(repo.fullName);
+	const projectDirectory =
+		checkouts.find(({ repo }) => repo.fullName === project.fullName)
+			?.directory ?? repositoryDirectory(project.fullName);
+	const pendingCheckouts = checkouts.filter(
+		({ repo }) => !pending || pending.has(repo.fullName),
+	);
+	const repositories = pendingCheckouts.map(({ repo }) => repo);
+	for (const { repo, directory } of pendingCheckouts) {
 		// A repository known to have commits to push asks GitHub for access
 		// while the checkout is checked; otherwise only after.
 		const authorization = () =>
@@ -229,7 +238,7 @@ export async function publishCompletedSessionTurn(
 				[
 					"bash",
 					"-lc",
-					`git -C ${posixShellQuoted(repositoryDirectory(project.fullName))} checkout -B ${posixShellQuoted(head)}`,
+					`git -C ${posixShellQuoted(projectDirectory)} checkout -B ${posixShellQuoted(head)}`,
 				],
 				{},
 				15_000,
@@ -401,7 +410,7 @@ export async function publishCompletedSessionTurn(
 export async function unpublishedTurnRepositories(
 	runtime: TurnGitRuntime,
 	providerRef: string,
-	repositories: readonly { fullName: string }[],
+	repositories: readonly { fullName: string; directory: string }[],
 	turn: string,
 ): Promise<ReadonlySet<string>> {
 	if (!/^[a-f0-9]{64}$/.test(turn))
@@ -415,10 +424,7 @@ export async function unpublishedTurnRepositories(
 					[
 						"bash",
 						"-lc",
-						unpublishedCommitCountCommand(
-							repositoryDirectory(repo.fullName),
-							revision,
-						),
+						unpublishedCommitCountCommand(repo.directory, revision),
 					],
 					{},
 					15_000,

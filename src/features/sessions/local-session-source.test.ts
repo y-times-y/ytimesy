@@ -130,12 +130,15 @@ function setup(
 		detail: vi.fn(async () => (options.serverDown ? down() : '{"id":"s"}')),
 		queued: vi.fn(async () => []),
 	} satisfies ServerReads;
+	const onMoved = vi.fn();
 	const source = createLocalSessionSource({
 		bridge,
 		server,
 		now: () => clock,
+		onMoved,
 	});
 	return {
+		onMoved,
 		bridge,
 		server,
 		source,
@@ -167,6 +170,29 @@ describe("the list after a chat moved to the cloud", () => {
 		expect((await source.entries())[0]?.movedToCloud).toBeUndefined();
 		source.forgetList();
 		expect((await source.entries())[0]?.movedToCloud).toBe(true);
+	});
+
+	it("says a chat moved before the server's copy of it lands, for a delta and a whole read", async () => {
+		for (const kind of ["delta", "session"] as const) {
+			const { source, server, onMoved } = setup({ list: after });
+			const toldFirst: number[] = [];
+			const answer = server[kind].getMockImplementation() as () => never;
+			server[kind].mockImplementation((() => {
+				toldFirst.push(onMoved.mock.calls.length);
+				return answer();
+			}) as never);
+			await source[kind]({ projectId: "p", sessionId: CHAT } as never);
+			expect(onMoved, kind).toHaveBeenCalledWith(CHAT);
+			expect(toldFirst, kind).toEqual([1]);
+		}
+	});
+
+	it("does not call a chat moved because it is missing from the list, or not held whole", async () => {
+		for (const chats of [[], [{ ...entry, complete: false }]]) {
+			const { source, onMoved } = setup({ list: { available: true, chats } });
+			await source.delta({ projectId: "p", sessionId: CHAT } as never);
+			expect(onMoved).not.toHaveBeenCalled();
+		}
 	});
 
 	it("does not take a read that began before the change for the list after it", async () => {

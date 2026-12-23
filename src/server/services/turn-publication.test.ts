@@ -444,9 +444,39 @@ it("lists the repositories whose checkout holds the turn's unpublished commits",
 	const pending = await unpublishedTurnRepositories(
 		runtime,
 		"chat-vm",
-		[{ fullName: "owner/primary" }, { fullName: "owner/secondary" }],
+		[
+			{ fullName: "owner/primary", directory: "/workspace" },
+			{ fullName: "owner/secondary", directory: "/home/ubuntu/secondary" },
+		],
 		turn,
 	);
 	expect([...pending]).toEqual(["owner/primary"]);
 	expect(commands).toHaveLength(2);
+	expect(commands[0]).toContain("/workspace");
+	expect(commands[0]).not.toContain("/home/ubuntu");
+});
+
+it("pushes from the folder the machine has the chat's repository in, not always the home folder", async () => {
+	// A workspace host clones the first repository into /workspace: the turn was
+	// committed there, then looked for in /home/ubuntu/primary ("Could not check
+	// committed changes"), and nothing was pushed.
+	const commands: string[] = [];
+	const runtime = {
+		exec: async (_ref: string, argv: string[]) => {
+			const command = argv[2] ?? "";
+			commands.push(command);
+			return command.includes("/home/ubuntu/primary")
+				? { exitCode: 128, stdout: "", stderr: "cannot change to" }
+				: { exitCode: 0, stdout: "1\n", stderr: "" };
+		},
+		readTextFile: async (_ref: string, path: string) =>
+			path === "/tmp/ytimesy-project-cwd" ? "/workspace\n" : null,
+		writeTextFile: async () => undefined,
+	};
+	await publishCompletedSessionTurn(session, runtime, turn);
+	expect(deps.push.mock.calls.map((call) => call[1].directory)).toEqual([
+		"/workspace",
+		"/home/ubuntu/secondary",
+	]);
+	expect(commands.join("\n")).not.toContain("/home/ubuntu/primary");
 });

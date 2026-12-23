@@ -48,15 +48,21 @@ export function composerModelForChat(input: {
 	readonly catalogSettled: boolean;
 	readonly lastUsedForCatalog?: string;
 	readonly excludedIds?: readonly string[];
+	/** The chat ran on a computer and is in the cloud now: a computer's model, chosen or its own, is no longer one of its models. */
+	readonly movedToCloud?: boolean;
 }): string {
-	const wanted = input.choice || input.chatModelId || input.current;
+	const still = (id: string) =>
+		input.movedToCloud && parseLocalRouteId(id) ? "" : id;
+	const choice = still(input.choice);
+	const chatModelId = still(input.chatModelId);
+	const wanted = choice || chatModelId || still(input.current);
 	if (wanted && !input.catalogSettled) return wanted;
 	return composerModelIdForCatalog({
 		requestedId: wanted,
 		catalog: input.catalog,
 		lastUsedForCatalog: input.lastUsedForCatalog,
 		excludedIds: input.excludedIds,
-		keepIds: [input.choice, input.chatModelId],
+		keepIds: [choice, chatModelId],
 	});
 }
 

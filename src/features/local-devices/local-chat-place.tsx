@@ -1,7 +1,7 @@
 import "./local-devices.css";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
 	type ChatPlacementRead,
@@ -26,7 +26,10 @@ import {
 } from "../sessions/local-titles";
 import {
 	COMPUTER_CHAT_NOTED,
+	chatMovedToCloud,
 	computerChatDeviceId,
+	noteChatMovedToComputer,
+	onChatMoved,
 	readLocalChatEntries,
 	resolveLocalFolder,
 } from "../sessions/session-source";
@@ -82,7 +85,18 @@ export function useChatPlacement(sessionId: string | null, enabled: boolean) {
 			stopProgress?.();
 		};
 	}, [sessionId, queryClient]);
-	const held = entries?.find((entry) => entry.id === sessionId);
+	// The page can see the move before the computer's list, or the list before
+	// the page: either one says it.
+	const sawMove = useSyncExternalStore(
+		onChatMoved,
+		() => Boolean(sessionId && chatMovedToCloud(sessionId)),
+		() => false,
+	);
+	const listed = entries?.find((entry) => entry.id === sessionId);
+	const held = useMemo(
+		() => (sawMove ? { ...listed, movedToCloud: true } : listed),
+		[sawMove, listed],
+	);
 	const hereDeviceId = hereDeviceOf(local);
 	const data = useMemo(
 		() =>
@@ -260,6 +274,7 @@ export function ChatPlace({
 				toast(MOVE_ASKED_TOAST);
 				return;
 			}
+			await noteChatMovedToComputer(sessionId);
 			// Private from now on: the placement is known before the refetch.
 			queryClient.setQueryData(chatPlacementKey(sessionId), {
 				place: "device" as const,

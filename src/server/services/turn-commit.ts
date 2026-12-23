@@ -3,11 +3,6 @@ import { posix } from "node:path";
 import { turnPublicationRole } from "#/domain/agent-task";
 import { whyUnusableChatBranch } from "#/domain/chat-branch";
 import { publicFailureMessage } from "#/domain/project-workspace";
-import {
-	type Project,
-	projectFolderName,
-	repositoriesForProject,
-} from "#/domain/projects";
 import { handoffFactsFromItems } from "#/domain/pull-request-handoff";
 import { branchFromGitHead } from "#/domain/session-branch";
 import {
@@ -20,14 +15,13 @@ import {
 	type AgentSessionRecord,
 	saveAgentWorkingBranch,
 } from "../adapters/agent-sessions";
-import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
 import { githubCommitIdentityForToken } from "../adapters/github/commit-identity";
 import { MANAGED_GIT_BOT } from "../adapters/managed-git-identity";
 import { projectForOwner } from "../adapters/projects";
-import { repositoryDirectory } from "../adapters/repository-setup";
 import { automaticTurnCommitArgv } from "../adapters/turn-commit";
 import { githubAccessToken } from "../auth/github-connection";
+import { chatCheckouts } from "./chat-checkouts";
 import { timed } from "./step-timing";
 import {
 	ChatPublicationSkipped,
@@ -145,10 +139,11 @@ async function commitChatTurn(
 		.then(githubCommitIdentityForToken)
 		.catch(() => null);
 	const host = runtime ?? workspaceRuntimeFromEnv();
-	const repositories = await turnRepositories(
+	const repositories = await chatCheckouts(
 		host,
 		session.providerRef,
 		project,
+		session.machineProvider,
 	);
 	// The agent may move the chat onto another branch; the chat follows it,
 	// unless that branch is one the chat must never publish from.
@@ -192,7 +187,10 @@ async function commitChatTurn(
 		unpublishedTurnRepositories(
 			host,
 			session.providerRef,
-			repositoriesForProject(project),
+			repositories.map(({ repo, directory }) => ({
+				fullName: repo.fullName,
+				directory,
+			})),
 			turn,
 		),
 	);
@@ -394,27 +392,4 @@ export function commitSubject(
 		request.split(" ").length < 4 ||
 		(BARE_REPLY.test(request) && request.split(" ").length < 8);
 	return (bare && named ? named : request || named).slice(0, SUBJECT_CHARS);
-}
-
-/** Each repository's checkout, under the recorded path ($HOME/<repo>) where baselines are pinned. */
-async function turnRepositories(
-	host: TurnGitRuntime,
-	providerRef: string,
-	project: Project,
-) {
-	const recorded = (
-		await host.readTextFile?.(providerRef, PROJECT_CWD_PATH)
-	)?.trim();
-	const projectDirectory = recorded?.startsWith("/") ? recorded : null;
-	return repositoriesForProject(project).map((repo) => ({
-		repo,
-		directory: !projectDirectory
-			? repositoryDirectory(repo.fullName)
-			: repo.fullName === project.fullName
-				? projectDirectory
-				: posix.join(
-						posix.dirname(projectDirectory),
-						projectFolderName(repo.fullName),
-					),
-	}));
 }

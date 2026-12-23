@@ -159,6 +159,8 @@ export function createLocalSessionSource(options: {
 	readonly bridge: LocalChatsReadBridge;
 	readonly server: ServerReads;
 	readonly now?: () => number;
+	/** A chat this computer's list marks moved to the cloud is about to be read from the server. */
+	readonly onMoved?: (chatId: string) => void;
 }) {
 	const { bridge, server } = options;
 	const now = options.now ?? Date.now;
@@ -371,8 +373,18 @@ export function createLocalSessionSource(options: {
 		};
 	}
 
+	/**
+	 * Said before the server's copy of a moved chat lands: that copy has no end
+	 * of the turn that made the move, and names no model.
+	 */
+	async function noteIfMoved(chatId: string | null | undefined) {
+		if (chatId && (await chats()).get(chatId)?.movedToCloud)
+			options.onMoved?.(chatId);
+	}
+
 	async function viaServerDelta(input: DeltaInput) {
 		const chatId = input.sessionId;
+		await noteIfMoved(chatId);
 		// A local token never goes to the server (and the other way round): after a
 		// local read the server is asked for the whole chat.
 		const wasLocal = chatId ? local.delete(chatId) : false;
@@ -487,6 +499,7 @@ export function createLocalSessionSource(options: {
 					listed = null;
 				}
 			}
+			await noteIfMoved(chatId);
 			const view = await server.session(input);
 			if (chatId) void noteServerView(chatId, view);
 			return view;

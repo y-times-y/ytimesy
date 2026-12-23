@@ -744,6 +744,9 @@ export function SessionLauncher({
 		branchless ||
 		(variant !== "side" && !newChat && computersQuery.data?.enabled === true);
 	const placement = useChatPlacement(session.agentSessionId, placementWanted);
+	/** It ran on a computer and is in the cloud now (never guessed: chatRunsHere). */
+	const movedToCloud =
+		placement.data?.place === "cloud" && placement.data.moved === true;
 	// A chat only this computer holds works in its folder. Its first message
 	// allows that folder (the app checks it is still there and not too broad);
 	// only a folder that cannot be used brings the short choice below.
@@ -1417,11 +1420,9 @@ export function SessionLauncher({
 	// failure finishes too, and must not switch the composer to the cloud.
 	const movesDone = items.filter(moveCallMovedTheChat).length;
 	const movesSeen = useRef(movesDone);
-	const [movedToCloudCount, setMovedToCloudCount] = useState(0);
 	useEffect(() => {
 		if (movesDone > movesSeen.current && session.agentSessionId) {
 			const chatId = session.agentSessionId;
-			setMovedToCloudCount((count) => count + 1);
 			// First what the page keeps of the computer's list (read before the
 			// move, it still names the chat as one that runs here), then every read
 			// that depends on it: the place, the sidebar's rows.
@@ -1443,23 +1444,6 @@ export function SessionLauncher({
 		movesSeen.current = movesDone;
 	}, [movesDone, session.agentSessionId, queryClient]);
 
-	// The agent moved this chat to the cloud: its next message runs on a cloud
-	// model (with none connected the composer asks to choose one).
-	const movedCloudSeen = useRef(0);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: runs once per finished move
-	useEffect(() => {
-		if (movedToCloudCount === movedCloudSeen.current) return;
-		movedCloudSeen.current = movedToCloudCount;
-		const cloud = modelAfterMoveToCloud(
-			cloudModels,
-			lastModelByHarness.api,
-			(listed) => preferredSessionModelId(listed),
-		);
-		if (harnessId !== "api") onHarnessIdChange("api");
-		chooseModel(cloud, "api");
-		if (cloud) writeComposerChoice({ harnessId: "api", modelId: cloud });
-		toast(movedToCloudToast(cloud !== ""));
-	}, [movedToCloudCount]);
 	// Goal mode (the model started it): the composer says so while it runs.
 	const goal = activeGoal(items, turnStatus);
 	// The turn answered and only commits its changes: Send, not Stop
@@ -2128,9 +2112,11 @@ export function SessionLauncher({
 				catalogSettled: catalogSettled || newChatPlace?.kind === "computer",
 				lastUsedForCatalog,
 				excludedIds: session.blockedListedModelIds,
+				movedToCloud,
 			});
 		});
 	}, [
+		movedToCloud,
 		ySquaredKind,
 		catalogSettled,
 		harnessId,
@@ -2147,6 +2133,37 @@ export function SessionLauncher({
 		newChatPlace,
 		placeModels,
 	]);
+
+	// A chat the person had open on a computer moved to the cloud: said once, and
+	// its cloud model is this chat's choice from then on. It follows the chat's
+	// place, not the move's own call: the page can read the server's copy, which
+	// has no end of that call, before it ever sees the call end.
+	const seenOnComputer = useRef<string | null>(null);
+	const openedPlace = placement.data?.place;
+	useEffect(() => {
+		if (openedPlace === "device")
+			seenOnComputer.current = session.agentSessionId;
+	}, [openedPlace, session.agentSessionId]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: runs when the move is known and the cloud's models are, once per move.
+	useEffect(() => {
+		const chatId = session.agentSessionId;
+		if (!movedToCloud || !catalogSettled) return;
+		if (!chatId || seenOnComputer.current !== chatId) return;
+		seenOnComputer.current = null;
+		const picked = chatModelChoice(chatId, harnessId);
+		// A cloud model the person picked meanwhile stays.
+		const cloud =
+			picked && !parseLocalRouteId(picked)
+				? picked
+				: modelAfterMoveToCloud(
+						cloudModels,
+						lastModelByHarness[harnessId],
+						(listed) => preferredSessionModelId(listed),
+					);
+		if (cloud !== picked) chooseModel(cloud, harnessId);
+		if (cloud) writeComposerChoice({ harnessId, modelId: cloud });
+		toast(movedToCloudToast(cloud !== ""));
+	}, [movedToCloud, catalogSettled, session.agentSessionId]);
 
 	useEffect(() => {
 		if (!modelId || !models.some((model) => model.id === modelId)) return;
