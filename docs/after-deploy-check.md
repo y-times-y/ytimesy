@@ -102,6 +102,14 @@ The workflows need `issues: write` (set) to open the `deploy-check` issue. The
 AWS deploy user already has what the rollback uses (`ssm:GetParameter`,
 `ssm:PutParameter` on `/ytimesy/origin*`, `logs:FilterLogEvents`).
 
+## Watch only, on the live site
+
+"Live check (watch only)" (`.github/workflows/live-check.yml`, run by hand from
+the Actions tab) drives the same paths against production and rolls back
+nothing: it has no Cloudflare or AWS access. It works the test account's token
+out from `PRODUCTION_ENV_FILE` (`scripts/test-session-token-from-secret.ts`), so
+no separate secret is needed.
+
 ## Dry run and development
 
 ```sh
