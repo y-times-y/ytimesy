@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { expireApiTurnLeases } from "./api-turns";
+import {
+	cancelApiTurn,
+	expireApiTurnLeases,
+	handClaimedApiTurnToObject,
+	releaseClaimedApiTurn,
+} from "./api-turns";
 import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
@@ -244,4 +249,53 @@ it("a lapsed turn of a chat whose content stays on its computer is failed with t
 		)
 	).rows[0]?.items;
 	expect(accountItems?.some((item) => item.kind === "error")).toBe(true);
+});
+
+/**
+ * Production, 2026-12-13 to 12-23: a chat said "Working" for ten days. Stop
+ * marks a claimed turn and leaves its end to whoever runs it; when the claim is
+ * then given back, the queued turn is one no claim takes (stop was asked).
+ */
+for (const [name, executor, giveBack] of [
+	[
+		"its hand-off to the chat failed",
+		"durable-object",
+		(id: string, lease: string) => releaseClaimedApiTurn(id, lease),
+	],
+	[
+		"the box gave it back",
+		"node",
+		(id: string, lease: string) => releaseClaimedApiTurn(id, lease, "node"),
+	],
+	[
+		"the box handed it to the chat's object",
+		"node",
+		(id: string, lease: string) => handClaimedApiTurnToObject(id, lease),
+	],
+] as const)
+	it(`a claimed turn stopped just before ${name} ends as stopped, and the chat is free`, async () => {
+		const [id, lease] = [randomUUID(), randomUUID()];
+		await db.query(
+			`insert into api_turn(id,session_id,user_id,state,lease_id,heartbeat_at,executor)
+			 values($1,$2,'alice','running',$3,now(),$4)`,
+			[id, chat, lease, executor],
+		);
+		await cancelApiTurn("alice", chat);
+		expect((await turn())?.state).toBe("running");
+		expect(await giveBack(id, lease)).toBe(true);
+		expect(await expireApiTurnLeases()).toBe(0);
+		expect((await turn())?.state).toBe("cancelled");
+		expect(
+			(await db.query("select turn_status from agent_session")).rows,
+		).toEqual([{ turn_status: "idle" }]);
+	});
+
+it("a turn that waits in the queue and was not stopped keeps waiting", async () => {
+	await db.query(
+		`insert into api_turn(id,session_id,user_id,state,executor,updated_at)
+		 values($1,$2,'alice','queued','durable-object',now()-interval '1 day')`,
+		[randomUUID(), chat],
+	);
+	await expireApiTurnLeases();
+	expect((await turn())?.state).toBe("queued");
 });
