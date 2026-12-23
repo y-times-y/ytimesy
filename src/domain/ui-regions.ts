@@ -7,6 +7,7 @@
  */
 export const UI_REGIONS = {
 	sidebar: "The left sidebar",
+	"sidebar-lists": "The sidebar's Super agents and threads, together",
 	"thread-list": "The list of threads in the sidebar",
 	"thread-row": "One thread in the sidebar",
 	"super-agent-row": "A Super agent row in the sidebar",
@@ -20,6 +21,22 @@ export const UI_REGIONS = {
 	settings: "The Settings window",
 } as const;
 export type UiRegion = keyof typeof UI_REGIONS;
+
+/**
+ * Every Super agent row and thread row says which project it belongs to:
+ * `data-project-id`, and `--project-order`, one number for each project from
+ * 1. This style needs no project's name, so it holds for new ones too.
+ */
+export const GROUP_BY_PROJECT_CSS = `/* One column of rows: each project's Super agent, then its threads. */
+[data-slot="sidebar-lists"] { display: flex; flex-direction: column; }
+[data-slot="sidebar-lists"] :has([data-slot="super-agent-row"], [data-slot="thread-row"]) { display: contents; }
+[data-slot="sidebar-lists"] :is([data-slot="super-agent-row"], [data-slot="thread-row"]) { flex: none; }
+[data-slot="super-agent-row"] { order: calc(var(--project-order) * 2); margin-top: 8px; }
+/* Threads sit under it, joined by a thin line. */
+[data-slot="thread-row"] { order: calc(var(--project-order) * 2 + 1); box-sizing: border-box; margin: 0 0 0 17px; width: calc(100% - 17px); padding-left: 5px; border-left: 1px solid var(--app-border); border-radius: 0 8px 8px 0; }
+/* Status headings would split a project; older threads open at the end. */
+[data-slot="sidebar-lists"] h4 { display: none; }
+[data-slot="sidebar-lists"] :is([data-control="settled-toggle"], :has(> [data-control="settled-toggle"])) { order: 9999; }`;
 
 /**
  * Single controls inside the regions, marked `data-control="..."`. Pinned
@@ -43,6 +60,7 @@ export const UI_CONTROLS = {
 	"thread-meta": "A thread row's second line: project, id and badges",
 	"thread-badge": "One badge on a thread row (data-meta says which)",
 	"thread-actions": "A thread row's buttons and status at the right",
+	"settled-toggle": "The buttons that show older threads (Settled, Show more)",
 	"header-title": "The open chat's title, id and branch",
 	"header-thread-id": "The open chat's thread id",
 	"right-panel-toggle": "The button that opens or closes the right panel",

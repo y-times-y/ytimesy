@@ -554,6 +554,26 @@ export function ProjectSidebar({
 			!project.ySquaredArchived &&
 			!yRows.some((row) => row.project.id === project.id),
 	);
+	// One number for each project, from 1: its Super agents' and its threads'
+	// rows carry the same one (`--project-order`), so a person's style can put
+	// them together with CSS `order`, for any number of projects (ui-regions.ts).
+	const projectNumbers = new Map<string, number>();
+	function projectOrder(projectId: string) {
+		const order = projectNumbers.get(projectId) ?? projectNumbers.size + 1;
+		projectNumbers.set(projectId, order);
+		return order;
+	}
+	for (const { project } of yRows) projectOrder(project.id);
+	for (const project of yPending) projectOrder(project.id);
+	for (const { project } of listedThreads) projectOrder(project.id);
+	/** What every row says of its project, for styles. */
+	function projectHooks(project: Pick<Project, "id"> | undefined) {
+		if (!project) return {};
+		return {
+			"data-project-id": project.id,
+			style: { "--project-order": projectOrder(project.id) } as CSSProperties,
+		};
+	}
 	// "+" starts a chat in the filtered project, else the open one.
 	const newChatProject =
 		filterProject ??
@@ -779,7 +799,7 @@ export function ProjectSidebar({
 				key={`pending-${project.id}`}
 				className="sidebar-chat-row sidebar-y2-row"
 				data-slot="super-agent-row"
-				data-project-id={project.id}
+				{...projectHooks(project)}
 				data-role="y2"
 				data-pending="true"
 				aria-busy="true"
@@ -868,8 +888,8 @@ export function ProjectSidebar({
 				key={chat.id}
 				className="sidebar-chat-row sidebar-y2-row"
 				data-slot="super-agent-row"
+				{...projectHooks(project)}
 				data-chat-id={chat.id}
-				data-project-id={project.id}
 				data-selected={selected}
 				data-role="y2"
 				data-agent-name={agent?.name ?? undefined}
@@ -1067,6 +1087,7 @@ export function ProjectSidebar({
 						<button
 							type="button"
 							className="sidebar-settled-toggle"
+							data-control="settled-toggle"
 							aria-expanded={settledOpen}
 							aria-controls={listId}
 							onClick={onToggleSettled}
@@ -1145,6 +1166,7 @@ export function ProjectSidebar({
 						<button
 							type="button"
 							className="sidebar-settled-toggle"
+							data-control="settled-toggle"
 							aria-expanded={open}
 							aria-controls={listId}
 							onClick={() =>
@@ -1360,6 +1382,7 @@ export function ProjectSidebar({
 		const canRename = Boolean(onRenameChat && renameableChatIds?.has(chat.id));
 		const renaming = canRename && rename.state?.id === chat.id;
 		const projectName = project ? projectDisplayName(project) : null;
+		const hooks = projectHooks(project);
 		const prInMeta = thread && shown.kind === "pr" ? shown.pr : null;
 		/** The text with the searched words marked (the text itself with no search). */
 		const marked = (text: string): ReactNode =>
@@ -1387,6 +1410,7 @@ export function ProjectSidebar({
 				key={chat.id}
 				className="sidebar-chat-row"
 				data-slot="thread-row"
+				data-project-id={hooks["data-project-id"]}
 				data-search-active={search?.active ? "true" : undefined}
 				data-chat-id={chat.id}
 				data-selected={chat.id === selectedChatId}
@@ -1398,8 +1422,11 @@ export function ProjectSidebar({
 				// The thread's colour: its Y and its working spinner.
 				style={
 					thread
-						? ({ "--thread-color": threadColor(chat) } as CSSProperties)
-						: undefined
+						? ({
+								"--thread-color": threadColor(chat),
+								...hooks.style,
+							} as CSSProperties)
+						: hooks.style
 				}
 				{...firstPaintMarks(chat)}
 			>
@@ -1927,7 +1954,7 @@ export function ProjectSidebar({
 						}
 					>
 						{projects.length ? (
-							<div className="sidebar-y-sections">
+							<div className="sidebar-y-sections" data-slot="sidebar-lists">
 								{searchState
 									? y2Section(searchState.y, searchState.pending)
 									: y2Section(yRows, yPending)}

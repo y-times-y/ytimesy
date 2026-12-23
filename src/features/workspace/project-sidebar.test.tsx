@@ -115,6 +115,71 @@ describe("left sidebar: Issues and Pull requests", () => {
 	});
 });
 
+describe("left sidebar: what a style needs to group rows by project", () => {
+	const projects = ["one", "two", "three"].map((id) => ({
+		...project(id, `Project ${id}`),
+		yEnabled: true,
+		ySquaredId: `y-${id}`,
+	}));
+	const groups = projects.map((entry, index) => ({
+		project: entry,
+		chats: [0, 1].map((n) => ({
+			id: `${entry.id}-${n}`,
+			title: `Chat ${n} of ${entry.id}`,
+			// Newest first mixes the projects.
+			updatedAt: `2026-10-0${1 + n * 3 + index}T00:00:00Z`,
+		})),
+	}));
+	const rows = (html: string) =>
+		[...html.matchAll(/<li [^>]*data-slot="([\w-]+-row)"[^>]*>/g)].map(
+			([tag, slot]) => ({
+				slot,
+				project: /data-project-id="([^"]*)"/.exec(tag)?.[1],
+				order: /--project-order:\s*(\d+)/.exec(tag)?.[1],
+			}),
+		);
+	const html = () =>
+		render(true, {
+			projects,
+			projectChats: groups,
+			selectedProjectId: "one",
+			chats: groups[0]?.chats ?? [],
+		});
+
+	it("names the project on every thread row", () => {
+		const threads = rows(html()).filter((row) => row.slot === "thread-row");
+		// One of the six is behind the Settled fold.
+		expect(threads).toHaveLength(5);
+		expect(new Set(threads.map((row) => row.project))).toEqual(
+			new Set(["one", "two", "three"]),
+		);
+	});
+	it("gives a Super agent and its project's threads one number, another for each project", () => {
+		const all = rows(html());
+		const agents = all.filter((row) => row.slot === "super-agent-row");
+		expect(agents.map((row) => [row.project, row.order])).toEqual([
+			["one", "1"],
+			["two", "2"],
+			["three", "3"],
+		]);
+		for (const row of all)
+			expect(row.order).toBe(
+				agents.find((agent) => agent.project === row.project)?.order,
+			);
+	});
+	it("numbers a project without a Super agent after those with one", () => {
+		const found = rows(
+			render(true, {
+				projects: [beta, ...projects],
+				projectChats: [...groups, projectChats[1]] as typeof projectChats,
+				selectedProjectId: "beta",
+				chats: projectChats[1]?.chats ?? [],
+			}),
+		);
+		expect(found.find((row) => row.project === "beta")?.order).toBe("4");
+	});
+});
+
 describe("left sidebar: Threads search", () => {
 	it("renders closed: an icon button, no field, the list untouched", () => {
 		for (const hydrated of [false, true]) {
