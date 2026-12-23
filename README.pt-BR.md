@@ -160,6 +160,10 @@ Pull requests pequenos e focados são os mais fáceis de revisar. Leia primeiro 
 
 [MIT](LICENSE) © 2026 ytimesy
 
+### Nome e logotipo
+
+A licença MIT cobre apenas o código-fonte, não o nome ytimesy, a marca nominativa, os logotipos nem os ícones do app. Forks são bem-vindos: se você publicar um, use nome, logotipo e ícones próprios e deixe claro que ele não é oficial, nem afiliado ao ytimesy ou endossado por ele. Detalhes e nossos links oficiais: [TRADEMARK.md](TRADEMARK.md) (em inglês).
+
 ## Uso e relatórios de falhas
 
 O app desktop compartilha contagens de uso e relatórios de falhas por padrão, para nos ajudar a encontrar e corrigir problemas. Os relatórios de erro não incluem mensagens nem caminhos de arquivo; um relatório de falha pode incluir um snapshot de memória, que pode conter texto de chats. Desative quando quiser em **Settings > Privacy** (Configurações > Privacidade). Na UE, no EEE, no Reino Unido, na Suíça, na Turquia, na Coreia do Sul e no Quebec, isso fica desativado até você ativar. Detalhes: [docs/diagnostics.md](docs/diagnostics.md).

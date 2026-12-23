@@ -160,6 +160,10 @@ Small, focused pull requests are easiest to review. Read [CONTRIBUTING.md](CONTR
 
 [MIT](LICENSE) © 2026 ytimesy
 
+### Name and logo
+
+The MIT licence covers the source code only, not the ytimesy name, wordmark, logos or app icons. Forks are welcome: if you publish one, use your own name, logo and icons, and say clearly that it is unofficial and not affiliated with or endorsed by ytimesy. Details and our official links: [TRADEMARK.md](TRADEMARK.md).
+
 ## Usage and crash reports
 
 The desktop app shares usage counts and crash reports by default, to help us find and fix problems. Error reports leave out messages and file paths; a crash report can include a memory snapshot that may contain chat text. Turn it off any time in **Settings > Privacy**. In the EU, EEA, UK, Switzerland, Turkey, South Korea and Quebec it stays off until you turn it on. Details: [docs/diagnostics.md](docs/diagnostics.md).
