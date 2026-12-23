@@ -31,8 +31,9 @@ export const GROUP_BY_PROJECT_CSS = `/* One column of rows: each project's Super
 [data-slot="sidebar-lists"] { display: flex; flex-direction: column; }
 [data-slot="sidebar-lists"] :has([data-slot="super-agent-row"], [data-slot="thread-row"]) { display: contents; }
 [data-slot="sidebar-lists"] :is([data-slot="super-agent-row"], [data-slot="thread-row"]) { flex: none; }
-[data-slot="super-agent-row"] { order: calc(var(--project-order) * 2); }
-[data-slot="thread-row"] { order: calc(var(--project-order) * 2 + 1); margin-left: 16px; width: calc(100% - 16px); }
+[data-slot="super-agent-row"] { order: calc(var(--project-order) * 2); margin-top: 8px; }
+/* Threads sit under it, joined by a thin line. */
+[data-slot="thread-row"] { order: calc(var(--project-order) * 2 + 1); box-sizing: border-box; margin: 0 0 0 17px; width: calc(100% - 17px); padding-left: 5px; border-left: 1px solid var(--app-border); border-radius: 0 8px 8px 0; }
 /* Status headings would split a project; older threads open at the end. */
 [data-slot="sidebar-lists"] h4 { display: none; }
 [data-slot="sidebar-lists"] :is([data-control="settled-toggle"], :has(> [data-control="settled-toggle"])) { order: 9999; }`;
