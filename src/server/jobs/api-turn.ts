@@ -128,6 +128,7 @@ import {
 	openingPullRequestItem,
 	pullRequestHandoffItemId,
 	pullRequestNote,
+	settledHandoffItem,
 } from "#/domain/pull-request-handoff-item";
 import { REQUEST_PUSH_APPROVAL_TOOL } from "#/domain/push-approval";
 import type { RoleModels } from "#/domain/role-models";
@@ -546,9 +547,11 @@ export async function finishPullRequestHandoff(
 	);
 	if (shown && !outcome.failure && outcome.publication?.pullRequest) return;
 	await show(
-		outcome.failure
-			? { kind: "notice", id, message: outcome.failure }
-			: openedPullRequestItem(turn.id, outcome.publication?.pullRequest),
+		settledHandoffItem(
+			turn.id,
+			outcome.publication?.pullRequest,
+			outcome.failure,
+		),
 	);
 }
 

@@ -1,6 +1,7 @@
 import { turnPublicationRole } from "#/domain/agent-task";
 import { posixShellQuoted } from "#/domain/posix-command";
 import { withAgentCapturesSection } from "#/domain/pr-evidence";
+import type { ProjectRepository } from "#/domain/projects";
 import type { PublicationAuthor } from "#/domain/publication";
 import {
 	changedPathsFromDiff,
@@ -22,7 +23,6 @@ import { githubCommitIdentityForToken } from "../adapters/github/commit-identity
 import { pushBrokeredRepository } from "../adapters/github/git-broker";
 import { evaluationRunForTask } from "../adapters/harness-evaluation";
 import { projectForOwner } from "../adapters/projects";
-import { repositoryDirectory } from "../adapters/repository-setup";
 import type { WorkspaceRuntime } from "../adapters/workspace-runtime";
 import { githubAccessToken } from "../auth/github-connection";
 import {
@@ -72,11 +72,20 @@ export async function turnPublicationExcluded(
 	return Boolean(await evaluationRunForTask(session.userId, session.id));
 }
 
-/**
- * Draft handoff happens before completion, without accepting or merging the
- * task. A root chat pushes its own `ytimesy/` branch and keeps one draft PR
- * open on it; follow-up turns push to the same branch, updating the PR.
- */
+/** Some of a project's repositories could not be pushed; the others were, and `publication` says where. */
+export class PartlyPublished extends Error {
+	constructor(
+		readonly publication: TurnPublication | undefined,
+		readonly failures: readonly {
+			readonly fullName: string;
+			readonly cause: unknown;
+		}[],
+	) {
+		super("Some repositories were not pushed.");
+		this.name = "PartlyPublished";
+	}
+}
+
 const EMPTY_HANDOFF: PullRequestHandoffFacts = {
 	description: null,
 	finalAnswer: null,
@@ -84,6 +93,11 @@ const EMPTY_HANDOFF: PullRequestHandoffFacts = {
 	verification: [],
 };
 
+/**
+ * Draft handoff happens before completion, without accepting or merging the
+ * task. A root chat pushes its own `ytimesy/` branch and keeps one draft PR
+ * open on it; follow-up turns push to the same branch, updating the PR.
+ */
 export async function publishCompletedSessionTurn(
 	session: AgentSessionRecord,
 	runtime: TurnGitRuntime,
@@ -157,248 +171,297 @@ export async function publishCompletedSessionTurn(
 		project,
 		session.machineProvider,
 	);
-	const projectDirectory =
-		checkouts.find(({ repo }) => repo.fullName === project.fullName)
-			?.directory ?? repositoryDirectory(project.fullName);
+	const projectDirectory = (
+		checkouts.find(({ repo }) => repo.fullName === project.fullName) ??
+		checkouts[0]
+	).directory;
 	const pendingCheckouts = checkouts.filter(
 		({ repo }) => !pending || pending.has(repo.fullName),
 	);
-	const repositories = pendingCheckouts.map(({ repo }) => repo);
+	const failures: { fullName: string; cause: unknown }[] = [];
+	const authorize = (repo: ProjectRepository) =>
+		userTokenFor().then((token) =>
+			timed("handoff:authorizedRepository", () =>
+				authorizedRepository(token, repo.installationId, repo.repositoryId),
+			),
+		);
+	// First what there is to push and where to; no push starts before all of
+	// it is settled, so the outcome never depends on the repositories' order.
+	const ready: {
+		repo: ProjectRepository;
+		directory: string;
+		repository: Awaited<ReturnType<typeof authorizedRepository>>;
+	}[] = [];
 	for (const { repo, directory } of pendingCheckouts) {
-		// A repository known to have commits to push asks GitHub for access
-		// while the checkout is checked; otherwise only after.
-		const authorization = () =>
-			userTokenFor().then((token) =>
-				timed("handoff:authorizedRepository", () =>
-					authorizedRepository(token, repo.installationId, repo.repositoryId),
+		try {
+			// A repository known to have commits to push asks GitHub for access
+			// while the checkout is checked; otherwise only after.
+			const early = pending ? authorize(repo) : undefined;
+			early?.catch(() => undefined);
+			const changed = await timed("handoff:unpublished", () =>
+				runtime.exec(
+					providerRef,
+					["bash", "-lc", unpublishedCommitCountCommand(directory, revision)],
+					{},
+					15_000,
 				),
 			);
-		const early = pending ? authorization() : undefined;
-		early?.catch(() => undefined);
-		const changed = await timed("handoff:unpublished", () =>
-			runtime.exec(
-				providerRef,
-				["bash", "-lc", unpublishedCommitCountCommand(directory, revision)],
-				{},
-				15_000,
-			),
-		);
-		if (changed.exitCode !== 0)
-			throw new Error(`Could not check committed changes in ${repo.fullName}.`);
-		if (
-			changed.stdout.trim() === "0" &&
-			!(
-				openMissingPullRequest &&
-				repo.fullName === project.fullName &&
-				(await branchLacksOpenPullRequest({
-					runtime,
-					providerRef,
-					directory,
-					branch: head ?? null,
-					base: chatBase || repo.branch,
-					fullName: repo.fullName,
-					token: userTokenFor,
-				}))
+			if (changed.exitCode !== 0)
+				throw new Error(
+					`Could not check committed changes in ${repo.fullName}.`,
+				);
+			if (
+				changed.stdout.trim() === "0" &&
+				!(
+					openMissingPullRequest &&
+					repo.fullName === project.fullName &&
+					(await branchLacksOpenPullRequest({
+						runtime,
+						providerRef,
+						directory,
+						branch: head ?? null,
+						base: chatBase || repo.branch,
+						fullName: repo.fullName,
+						token: userTokenFor,
+					}))
+				)
 			)
-		)
-			continue;
-		const repository = await (early ?? authorization());
-		const token = await userTokenFor();
-		if (!head) {
-			// A chat opened before chats published: it takes its branch now,
-			// once, and its checkout moves onto it so later turns stay there.
-			const primaryRepo =
-				repositories.find((each) => each.fullName === project.fullName) ?? repo;
-			const primaryRepository =
-				primaryRepo === repo
-					? repository
-					: await authorizedRepository(
-							token,
-							primaryRepo.installationId,
-							primaryRepo.repositoryId,
-						);
-			const adopted = await adoptChatPublicationBranch(
-				session.userId,
-				session.id,
-				await availableChatBranchName({
-					userId: session.userId,
-					projectId: session.projectId,
-					sessionId: session.id,
-					title: chatBranchTitle(session),
-					token,
-					fullName: primaryRepository.fullName,
-				}),
-				projectBaseBranch(project, primaryRepository),
-			);
-			head = adopted.workingBranch;
-			chatBase = adopted.baseBranch;
-			if (!head) throw new Error("The chat's branch could not be saved.");
-			const moved = await runtime.exec(
-				providerRef,
-				[
-					"bash",
-					"-lc",
-					`git -C ${posixShellQuoted(projectDirectory)} checkout -B ${posixShellQuoted(head)}`,
-				],
-				{},
-				15_000,
-			);
-			if (moved.exitCode !== 0)
-				throw new Error(`Could not move the chat's checkout onto ${head}.`);
+				continue;
+			const repository = await (early ?? authorize(repo));
+			ready.push({ repo, directory, repository });
+		} catch (cause) {
+			failures.push({ fullName: repo.fullName, cause });
 		}
-		const branch = head;
-		const primary = repo.fullName === project.fullName;
-		const base = primary
-			? chatBase || projectBaseBranch(project, repository)
-			: repo.branch || repository.defaultBranch;
-		if (branch === base || branch === repository.defaultBranch)
-			throw new ChatPublicationSkipped(
-				`Changes are committed in this chat but were not pushed: it works directly on ${branch}, and ytimesy never pushes to a base or default branch automatically. Start a new chat to get its own branch.`,
-			);
-		// What the pull request needs and the push does not change runs beside
-		// it: the open pull request's lookup, the changed paths and the
-		// Evidence section (a count and a link to the agent's screenshots and
-		// recordings in ytimesy, never media in the repository or body).
-		const existing = timed("handoff:findPullRequest", () =>
-			findOpenPullRequest(token, repo.fullName, { head: branch, base }),
+	}
+	const repositoryOf = async (repo: ProjectRepository) =>
+		ready.find((each) => each.repo.fullName === repo.fullName)?.repository ??
+		(await authorize(repo));
+	if (ready.length && !head) {
+		// A chat opened before chats published: it takes its branch now, once,
+		// and its checkout moves onto it so later turns stay there. A checkout
+		// that did not move stops the handoff: nothing goes out under that name.
+		const primaryRepository = await repositoryOf(
+			(
+				pendingCheckouts.find(
+					({ repo }) => repo.fullName === project.fullName,
+				) ?? ready[0]
+			).repo,
 		);
-		existing.catch(() => undefined);
-		const files = changedFilesOnBranch(
-			runtime,
+		const adopted = await adoptChatPublicationBranch(
+			session.userId,
+			session.id,
+			await availableChatBranchName({
+				userId: session.userId,
+				projectId: session.projectId,
+				sessionId: session.id,
+				title: chatBranchTitle(session),
+				token: await userTokenFor(),
+				fullName: primaryRepository.fullName,
+			}),
+			projectBaseBranch(project, primaryRepository),
+		);
+		head = adopted.workingBranch;
+		chatBase = adopted.baseBranch;
+		if (!head) throw new Error("The chat's branch could not be saved.");
+		const moved = await runtime.exec(
 			providerRef,
-			directory,
-			revision,
+			[
+				"bash",
+				"-lc",
+				`git -C ${posixShellQuoted(projectDirectory)} checkout -B ${posixShellQuoted(head)}`,
+			],
+			{},
+			15_000,
 		);
-		const captures = primary
-			? capturesCollected.then(() =>
-					agentCapturesPullRequestSection({
+		if (moved.exitCode !== 0)
+			throw new Error(`Could not move the chat's checkout onto ${head}.`);
+	}
+	// One branch name goes to every repository, so one that is the base or
+	// default branch of any of them is pushed to none, also when that
+	// repository has nothing to push. A name ytimesy made is nobody's default;
+	// for any other, a repository whose default cannot be read stops the push.
+	if (ready.length && head) {
+		const branch = head;
+		await Promise.all(
+			checkouts.map(async ({ repo }) => {
+				const known = ready.find((each) => each.repo === repo)?.repository;
+				const repository =
+					known ??
+					(branch.startsWith("ytimesy/") ? null : await authorize(repo));
+				const base =
+					repo.fullName !== project.fullName
+						? repo.branch
+						: chatBase ||
+							(repository
+								? projectBaseBranch(project, repository)
+								: project.branch);
+				if (branch === base || branch === repository?.defaultBranch)
+					throw new ChatPublicationSkipped(
+						`Changes are committed in this chat but were not pushed: it works directly on ${branch}, and ytimesy never pushes to a base or default branch automatically. Start a new chat to get its own branch.`,
+					);
+			}),
+		);
+	}
+	for (const { repo, directory, repository } of ready) {
+		try {
+			const token = await userTokenFor();
+			const branch = head as string;
+			const primary = repo.fullName === project.fullName;
+			const base = primary
+				? chatBase || projectBaseBranch(project, repository)
+				: repo.branch || repository.defaultBranch;
+			// What the pull request needs and the push does not change runs beside
+			// it: the open pull request's lookup, the changed paths and the
+			// Evidence section (a count and a link to the agent's screenshots and
+			// recordings in ytimesy, never media in the repository or body).
+			const existing = timed("handoff:findPullRequest", () =>
+				findOpenPullRequest(token, repo.fullName, { head: branch, base }),
+			);
+			existing.catch(() => undefined);
+			const files = changedFilesOnBranch(
+				runtime,
+				providerRef,
+				directory,
+				revision,
+			);
+			const captures = primary
+				? capturesCollected.then(() =>
+						agentCapturesPullRequestSection({
+							userId: session.userId,
+							projectId: session.projectId,
+							sessionId: session.id,
+						}).catch(() => null),
+					)
+				: Promise.resolve(null);
+			const author = await authorFor();
+			await timed("handoff:push", () =>
+				pushBrokeredRepository(
+					{
+						exec: (command, timeout) =>
+							runtime.exec(providerRef, ["bash", "-lc", command], {}, timeout),
+						writeTextFile: (path, contents) => {
+							if (!runtime.writeTextFile)
+								throw new Error("Workspace file transfer unavailable.");
+							return runtime.writeTextFile(providerRef, path, contents);
+						},
+						readTextFile: (path) => {
+							if (!runtime.readTextFile)
+								throw new Error("Workspace file transfer unavailable.");
+							return runtime.readTextFile(providerRef, path);
+						},
+					},
+					{
+						owner: repo.fullName.split("/")[0],
+						userId: session.userId,
+						projectId: project.id,
+						name: repo.fullName.split("/")[1],
+						branch,
+						baseBranch: base,
+						installationId: repo.installationId,
+						directory,
+						revision,
+						author,
+					},
+				),
+			);
+			const [changedFiles, capturesSection] = await Promise.all([
+				files,
+				captures,
+			]);
+			// No separate "is it ahead" question: GitHub refuses to open a pull
+			// request for a branch that adds nothing, and an open one is only
+			// updated.
+			const pull = await timed("handoff:pullRequest", () =>
+				ensureAppDraftPullRequest(
+					repo.installationId,
+					repo.fullName,
+					{
+						title:
+							session.title.replace(/\s+/g, " ").trim().slice(0, 100) ||
+							"Agent changes",
+						body: withAgentCapturesSection(
+							pullRequestHandoffBody({
+								description: facts.description,
+								finalAnswer: facts.finalAnswer,
+								files: [...facts.files, ...changedFiles],
+								verification: facts.verification,
+							}),
+							capturesSection,
+						),
+						head: branch,
+						base,
+					},
+					{
 						userId: session.userId,
 						projectId: session.projectId,
+						repositoryId: repo.repositoryId,
 						sessionId: session.id,
-					}).catch(() => null),
-				)
-			: Promise.resolve(null);
-		const author = await authorFor();
-		await timed("handoff:push", () =>
-			pushBrokeredRepository(
-				{
-					exec: (command, timeout) =>
-						runtime.exec(providerRef, ["bash", "-lc", command], {}, timeout),
-					writeTextFile: (path, contents) => {
-						if (!runtime.writeTextFile)
-							throw new Error("Workspace file transfer unavailable.");
-						return runtime.writeTextFile(providerRef, path, contents);
 					},
-					readTextFile: (path) => {
-						if (!runtime.readTextFile)
-							throw new Error("Workspace file transfer unavailable.");
-						return runtime.readTextFile(providerRef, path);
-					},
-				},
-				{
-					owner: repo.fullName.split("/")[0],
-					userId: session.userId,
-					projectId: project.id,
-					name: repo.fullName.split("/")[1],
+					token,
+					existing,
+				),
+			).catch(async (error: unknown) => {
+				if (await isNothingAheadToOpen(error)) return null;
+				throw error;
+			});
+			if (!pull) {
+				await markPublished(runtime, providerRef, directory, revision);
+				if (primary) published = { branch, pullRequestUrl: null };
+				continue;
+			}
+			const pullNumber =
+				"number" in pull && typeof pull.number === "number"
+					? pull.number
+					: null;
+			const pullRequest =
+				pullNumber !== null
+					? {
+							number: pullNumber,
+							url: pull.url,
+							draft: "draft" in pull ? Boolean(pull.draft) : true,
+							created: "created" in pull ? Boolean(pull.created) : false,
+						}
+					: undefined;
+			await Promise.all([
+				primary && pullRequest
+					? Promise.resolve()
+							.then(() => onPullRequest?.(pullRequest))
+							.catch(() => undefined)
+					: undefined,
+				// Harness-captured evidence (prEvidence=on) runs as a background job
+				// after the handoff; queueing never blocks or fails the turn.
+				primary && pullNumber !== null
+					? queuePullRequestEvidence({
+							userId: session.userId,
+							sessionId: session.id,
+							revision,
+							installationId: Number(repo.installationId),
+							fullName: repo.fullName,
+							pullNumber,
+						}).catch((error) =>
+							console.warn("Pull request evidence could not be queued.", {
+								message:
+									error instanceof Error
+										? error.message.slice(0, 300)
+										: "unknown",
+							}),
+						)
+					: undefined,
+				markPublished(runtime, providerRef, directory, revision),
+			]);
+			if (primary)
+				published = {
 					branch,
-					baseBranch: base,
-					installationId: repo.installationId,
-					directory,
-					revision,
-					author,
-				},
-			),
-		);
-		const [changedFiles, capturesSection] = await Promise.all([
-			files,
-			captures,
-		]);
-		// No separate "is it ahead" question: GitHub refuses to open a pull
-		// request for a branch that adds nothing, and an open one is only
-		// updated.
-		const pull = await timed("handoff:pullRequest", () =>
-			ensureAppDraftPullRequest(
-				repo.installationId,
-				repo.fullName,
-				{
-					title:
-						session.title.replace(/\s+/g, " ").trim().slice(0, 100) ||
-						"Agent changes",
-					body: withAgentCapturesSection(
-						pullRequestHandoffBody({
-							description: facts.description,
-							finalAnswer: facts.finalAnswer,
-							files: [...facts.files, ...changedFiles],
-							verification: facts.verification,
-						}),
-						capturesSection,
-					),
-					head: branch,
-					base,
-				},
-				{
-					userId: session.userId,
-					projectId: session.projectId,
-					repositoryId: repo.repositoryId,
-					sessionId: session.id,
-				},
-				token,
-				existing,
-			),
-		).catch(async (error: unknown) => {
-			if (await isNothingAheadToOpen(error)) return null;
-			throw error;
-		});
-		if (!pull) {
-			await markPublished(runtime, providerRef, directory, revision);
-			if (primary) published = { branch, pullRequestUrl: null };
-			continue;
+					pullRequestUrl: pull.url,
+					...(pullRequest ? { pullRequest } : {}),
+				};
+		} catch (cause) {
+			failures.push({ fullName: repo.fullName, cause });
 		}
-		const pullNumber =
-			"number" in pull && typeof pull.number === "number" ? pull.number : null;
-		const pullRequest =
-			pullNumber !== null
-				? {
-						number: pullNumber,
-						url: pull.url,
-						draft: "draft" in pull ? Boolean(pull.draft) : true,
-						created: "created" in pull ? Boolean(pull.created) : false,
-					}
-				: undefined;
-		await Promise.all([
-			primary && pullRequest
-				? Promise.resolve()
-						.then(() => onPullRequest?.(pullRequest))
-						.catch(() => undefined)
-				: undefined,
-			// Harness-captured evidence (prEvidence=on) runs as a background job
-			// after the handoff; queueing never blocks or fails the turn.
-			primary && pullNumber !== null
-				? queuePullRequestEvidence({
-						userId: session.userId,
-						sessionId: session.id,
-						revision,
-						installationId: Number(repo.installationId),
-						fullName: repo.fullName,
-						pullNumber,
-					}).catch((error) =>
-						console.warn("Pull request evidence could not be queued.", {
-							message:
-								error instanceof Error
-									? error.message.slice(0, 300)
-									: "unknown",
-						}),
-					)
-				: undefined,
-			markPublished(runtime, providerRef, directory, revision),
-		]);
-		if (primary)
-			published = {
-				branch,
-				pullRequestUrl: pull.url,
-				...(pullRequest ? { pullRequest } : {}),
-			};
 	}
+	if (failures.length && failures.length === pendingCheckouts.length)
+		throw failures[0].cause;
+	if (failures.length) throw new PartlyPublished(published, failures);
 	return published;
 }
 

@@ -15,13 +15,15 @@ import {
 } from "../adapters/freestyle/workspace-pty";
 import { readyWorkspaceForOwner } from "../adapters/workspaces";
 import { peekAgentSessionMachine } from "./agent-session-machine";
+import { firstCheckoutDirectory } from "./chat-checkouts";
 import { startTerminalMachineGit } from "./terminal-machine-git";
 
 type TerminalRequest = {
 	readonly userId: string;
 	readonly projectId: string;
 	readonly sessionId?: string;
-	readonly directory: string;
+	/** The project's first repository, where the shell opens. */
+	readonly fullName: string;
 	readonly cols: number;
 	readonly rows: number;
 	readonly onData: (data: Uint8Array) => void;
@@ -79,7 +81,7 @@ export async function connectWorkspaceTerminal(
 	const pty = await openWorkspacePty({
 		apiKey,
 		providerRef,
-		directory: input.directory,
+		directory: firstCheckoutDirectory(null, input.fullName, "freestyle"),
 		cols: input.cols,
 		rows: input.rows,
 		events: {
@@ -130,7 +132,9 @@ async function connectEc2WorkspaceTerminal(
 		{
 			cols: input.cols,
 			rows: input.rows,
-			command: ec2WorkspacePtyCommand(input.directory),
+			command: ec2WorkspacePtyCommand(
+				firstCheckoutDirectory(null, input.fullName, "ec2"),
+			),
 		},
 		{ onData: input.onData, onError: input.onError },
 	);

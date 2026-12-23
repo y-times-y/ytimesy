@@ -34,6 +34,12 @@ export function sharedFreestyleWorkspaceMachines(apiKey: string) {
 	return machines;
 }
 
+/** Every chat's machines, on whichever provider each one is, from this process's settings. */
+export function workspaceMachinesFromEnv() {
+	const apiKey = Effect.runSync(readFreestyleApiKey());
+	return withEc2Workspaces(sharedFreestyleWorkspaceMachines(apiKey));
+}
+
 export const FreestyleWorkspaceMachinesLive = Layer.effect(
 	WorkspaceMachineService,
 	Effect.gen(function* () {

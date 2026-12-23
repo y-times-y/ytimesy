@@ -1,12 +1,11 @@
 import type { ModelMessage } from "ai";
 import { WorkspaceId } from "#/domain/ids";
-import { posixShellCommand } from "#/domain/posix-command";
 import type { SessionItem } from "#/domain/session-item";
 import { isSideChat } from "#/domain/side-chat";
 import { apiTurnSettings } from "../../domain/api-turn-settings";
+import { gitRuntimeOverMachines } from "../services/chat-workspace";
 import { recordCloudProjectReport } from "../services/project-knowledge";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
-import type { TurnGitRuntime } from "../services/turn-publication";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { startAfterResponse } from "./after-response";
 import {
@@ -30,20 +29,6 @@ import { withSuggestionWish } from "./suggestion-wish";
  * (commit, push and the pull request all run inside `runApiTurn`), so the
  * edge's port handlers and `finalize` are the hand-back point.
  */
-
-/** The git runtime `runApiTurn` builds over a workspace's machines. */
-export function gitRuntimeOverMachines(
-	machines: WorkspaceMachines,
-): TurnGitRuntime {
-	return {
-		exec: (providerRef, argv, _env, timeout) =>
-			machines.exec(WorkspaceId(providerRef), posixShellCommand(argv), timeout),
-		writeTextFile: (providerRef, path, contents) =>
-			machines.writeTextFile(WorkspaceId(providerRef), path, contents),
-		readTextFile: (providerRef, path) =>
-			machines.readTextFile(WorkspaceId(providerRef), path),
-	};
-}
 
 /** The chat as `runApiTurn` sees its owner, with the machine its turn ran on. */
 export async function ownerOf(turn: Pick<ApiTurn, "user_id" | "session_id">) {

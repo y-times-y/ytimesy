@@ -12,9 +12,8 @@ import {
 } from "#/domain/fresh-machine-setup";
 import type { WorkspaceId } from "#/domain/ids";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
-import { projectCheckoutPath } from "#/domain/project-checkout";
 import { ENVIRONMENT_RECIPE_PATH } from "#/domain/project-environment";
-import { projectFolderName, repositoriesForProject } from "#/domain/projects";
+import { repositoriesForProject } from "#/domain/projects";
 import { latestEnvironmentRecipes } from "../adapters/environment-recipes";
 import { projectForOwner } from "../adapters/projects";
 import { guestNodePath } from "../adapters/repository-setup";
@@ -23,10 +22,15 @@ import {
 	takeFreshInstallStart,
 	takeSetupCatchUp,
 } from "../adapters/setup-catch-up";
+import { chatCheckouts } from "./chat-checkouts";
+import { gitRuntimeOverMachines } from "./chat-workspace";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 type GuestMachine = {
-	readonly machines: Pick<WorkspaceMachines, "exec" | "writeTextFile">;
+	readonly machines: Pick<
+		WorkspaceMachines,
+		"exec" | "writeTextFile" | "readTextFile"
+	>;
 	readonly vm: WorkspaceId;
 };
 
@@ -37,15 +41,13 @@ async function projectRepositorySetups(userId: string, projectId: string) {
 		latestEnvironmentRecipes(userId, projectId),
 	]);
 	if (!project) throw new Error("Project is not available.");
-	return repositoriesForProject(project).map((repo) => ({
-		fullName: repo.fullName,
-		recipe: saved.get(repo.repositoryId)?.recipe ?? null,
-	}));
-}
-
-async function guestHome({ machines, vm }: GuestMachine) {
-	const result = await machines.exec(vm, `printf '%s' "$HOME"`, 15_000);
-	return result.stdout.trim() || "/home/ubuntu";
+	return {
+		project,
+		repositories: repositoriesForProject(project).map((repo) => ({
+			fullName: repo.fullName,
+			recipe: saved.get(repo.repositoryId)?.recipe ?? null,
+		})),
+	};
 }
 
 const ENVIRONMENT_REPORT_PATH = "/tmp/ytimesy-environment.json";
@@ -67,16 +69,20 @@ export async function startFreshMachineInstall(
 ) {
 	try {
 		if (!(await takeFreshInstallStart(input.sessionId))) return;
-		const [home, repositories] = await Promise.all([
-			guestHome(guest),
-			projectRepositorySetups(input.userId, input.projectId),
-		]);
+		const { project, repositories } = await projectRepositorySetups(
+			input.userId,
+			input.projectId,
+		);
+		const checkouts = await chatCheckouts(
+			gitRuntimeOverMachines(guest.machines),
+			guest.vm,
+			project,
+		);
 		const chosen = await Promise.all(
 			repositories.map(async (repo) => {
-				const directory = projectCheckoutPath(
-					home,
-					projectFolderName(repo.fullName),
-				);
+				const directory = checkouts.find(
+					(checkout) => checkout.repo.fullName === repo.fullName,
+				)?.directory as string;
 				const listed = await guest.machines.exec(
 					guest.vm,
 					`ls -1 ${quote(directory)}; printf '\\n${RECIPE_SEPARATOR}\\n'; cat ${quote(`${directory}/${ENVIRONMENT_RECIPE_PATH}`)} 2>/dev/null`,
@@ -143,7 +149,8 @@ export type SetupCatchUpDependencies = {
 const catchUpDependencies: SetupCatchUpDependencies = {
 	take: takeSetupCatchUp,
 	finish: finishSetupCatchUp,
-	repositories: projectRepositorySetups,
+	repositories: async (userId, projectId) =>
+		(await projectRepositorySetups(userId, projectId)).repositories,
 };
 
 /**
@@ -161,7 +168,7 @@ export async function withSetupCatchUp(
 		readonly userId: string;
 		readonly projectId: string;
 		readonly messages: ModelMessage[];
-		readonly workspace: () => Promise<GuestMachine>;
+		readonly workspace: () => Promise<unknown>;
 		/** When the step must stop waiting for the install (its command-wait deadline). */
 		readonly waitUntil: number;
 		readonly now?: () => number;

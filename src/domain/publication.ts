@@ -30,8 +30,9 @@ export function publicationWorkspaceBlockedReason(
 	sessionProviderRef: string | null = null,
 ) {
 	if (workspaceEnvironmentIsReady(workspace)) return null;
-	if (!workspace) return "Prepare a workspace before publishing.";
+	// A chat with a machine of its own needs no project workspace.
 	if (sessionProviderRef) return null;
+	if (!workspace) return "Prepare a workspace before publishing.";
 	if (workspace.status === "failed")
 		return (
 			workspace.errorMessage ??
