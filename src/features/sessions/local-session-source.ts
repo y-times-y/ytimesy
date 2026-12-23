@@ -277,7 +277,7 @@ export function createLocalSessionSource(options: {
 			...theirs,
 			...mine
 				.filter((item) => !known.has(item.id))
-				// The computer's own: Remove reaches it, Edit and Send do not.
+				// The computer's own (`changeable`: its app takes Send now and Edit).
 				.map((item) => ({ ...item, onComputer: true as const })),
 		];
 	}
@@ -571,6 +571,29 @@ export function createLocalSessionSource(options: {
 				.queued({ chatId, remove: messageId })
 				.catch(() => before);
 			return holds(after) ? "kept" : "removed";
+		},
+		/**
+		 * Send now or Edit on a message this computer keeps in its own queue.
+		 * False: it is not there (the server's queue, or a turn took it): the
+		 * caller asks the server, or reads the chat again.
+		 */
+		async changeQueued(
+			chatId: string,
+			change: { act: "send" | "edit"; messageId: string; text?: string },
+		) {
+			if (typeof bridge.queued !== "function") return false;
+			const held = (await bridge.queued({ chatId }).catch(() => [])).find(
+				(item) => item.id === change.messageId,
+			);
+			if (!held?.changeable) return false;
+			await bridge.queued({ chatId, change });
+			return true;
+		},
+		/** Ends one command left running in a chat this computer holds. */
+		async stopCommand(chatId: string, commandId: string) {
+			return (
+				(await bridge.stop?.({ chatId: commandId, inChat: chatId })) === true
+			);
 		},
 		/**
 		 * A folder as the server holds it for a chat on this computer is an opaque

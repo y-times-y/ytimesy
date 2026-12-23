@@ -69,7 +69,11 @@ export type LocalTurnHooks = {
 		 * folder and its model route (local-background-wake.ts); null when none.
 		 * Absent in an older app: no command of a chat here wakes it.
 		 */
-		readonly openBackground?: (chatId: string) => {
+		readonly openBackground?: (
+			chatId: string,
+			/** Commands known to be watched by other means (Claude Code's own): counted as open. */
+			also?: readonly string[],
+		) => {
 			readonly ids: readonly string[];
 			readonly folder: string;
 			readonly modelId: string;

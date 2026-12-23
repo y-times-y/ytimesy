@@ -1870,8 +1870,9 @@ describe("the device's identity", () => {
 			pollMs: 1_000,
 			capabilities: () => offer,
 		});
-		await new Promise((resolve) => setTimeout(resolve, 200));
-		expect(s.edge.state.deviceOffered).toEqual(offer);
+		await expect
+			.poll(() => s.edge.state.deviceOffered, { timeout: 3_000 })
+			.toEqual(offer);
 		offer = {
 			providers: ["openai" as const],
 			folders: [...offer.folders, { name: "site", path: "/Users/a/site" }],

@@ -508,6 +508,15 @@ export const CLAUDE_SLOW_START = "[start slowly]";
 /** A message that makes the fake Claude Code CLI take 4 s to exit after it is told to stop, as the real one does with background tasks to clean up. */
 export const CLAUDE_SLOW_EXIT = "[exit slowly]";
 
+/**
+ * A message that makes the fake Claude Code CLI start a real process in the
+ * background that never ends by itself (a dev server), then answer. Its pid is
+ * written to CLAUDE_DEV_SERVER_PID_FILE in the journey's HOME; it lives until
+ * the CLI is stopped or told to stop that task, as with the real CLI.
+ */
+export const CLAUDE_DEV_SERVER = "[leaves a dev server]";
+export const CLAUDE_DEV_SERVER_PID_FILE = ".fake-dev-server.pid";
+
 /** While this file is in the journey's HOME, the fake Claude Code CLI says it is signed out (`claude auth status`). */
 export const CLAUDE_SIGNED_OUT_FILE = ".fake-claude-signed-out";
 
@@ -562,13 +571,55 @@ const listTools = async () => {
   if (!mcp) return;
   await fetch(mcp.url, { method: 'POST', headers: { 'content-type': 'application/json', ...(mcp.headers || {}) }, body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/list' }) }).then((response) => response.json()).catch(() => null);
 };
+/** With --input-format stream-json, as the real CLI: each stdin line is a message or a control request; else all of stdin is the prompt. */
+const streaming = at('--input-format') === 'stream-json';
+const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
+const waiting = [];
+let ended = false;
+let wakeUp = () => {};
+let control = () => {};
+const textOf = (content) => typeof content === 'string' ? content : (content || []).map((part) => part.text || '').join('');
+/** The next message written to stdin (null once stdin ended with none left). */
+const nextMessage = async () => {
+  for (;;) {
+    if (waiting.length) {
+      const line = waiting.shift();
+      out({ ...line, isReplay: true, session_id: session });
+      return textOf(line.message.content);
+    }
+    if (ended) return null;
+    await new Promise((done) => { wakeUp = done; });
+  }
+};
 let prompt = '';
-process.stdin.on('data', (chunk) => { prompt += chunk; });
-process.stdin.on('end', async () => {
-  const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
+let started = false;
+let unread = '';
+process.stdin.on('data', (chunk) => {
+  if (!streaming) { prompt += chunk; return; }
+  unread += chunk;
+  let end;
+  while ((end = unread.indexOf('\\n')) >= 0) {
+    const line = unread.slice(0, end).trim();
+    unread = unread.slice(end + 1);
+    if (!line) continue;
+    const event = JSON.parse(line);
+    if (event.type === 'control_request') { control(event); continue; }
+    waiting.push(event);
+    if (!started) { started = true; void run(); }
+    wakeUp();
+  }
+});
+process.stdin.on('end', () => { ended = true; wakeUp(); if (!streaming) void run(); });
+const tasks = new Set();
+const leftover = (id) => path.join(process.env.HOME, '.fake-claude-leftover-' + id);
+const run = async () => {
+  const first = streaming ? waiting.shift() : null;
+  if (first) prompt = textOf(first.message.content);
   let inflight = '';
   /** As the real CLI does when it is stopped mid-command: the call's result is an error, then it exits. */
   process.on('SIGTERM', () => {
+    // Its next --resume opens with what became of the commands it had running.
+    if (tasks.size) fs.writeFileSync(leftover(session), '');
     if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: [{ type: 'text', text: 'Exit code 143' }] }] } });
     setTimeout(() => process.exit(143), prompt.includes(${JSON.stringify(CLAUDE_SLOW_EXIT)}) ? 4000 : 200);
   });
@@ -593,6 +644,8 @@ process.stdin.on('end', async () => {
   const ask = async (content) => {
     const messages = [{ role: 'user', content }];
     for (let step = 0; step < 12; step++) {
+      // A message written while a tool ran is read with its result, as by the real CLI.
+      while (step && waiting.length) messages.push({ role: 'user', content: [{ type: 'text', text: await nextMessage() }] });
       const reply = await asked(messages);
       if (!reply.tool) {
         const reason = reply.error ? null : await stopped();
@@ -605,8 +658,9 @@ process.stdin.on('end', async () => {
       const { id, name, input } = reply.tool;
       out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
       inflight = id;
-      // A native command tool runs until the CLI is stopped (its result is then an error).
-      const result = name === 'Bash' ? await new Promise(() => { setInterval(() => {}, 1000); }) : await callTool(name, input).catch((error) => 'fake claude: ' + String(error));
+      // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
+      const nap = name === 'Bash' && /^sleep (\\d+)$/.exec(String(input.command || ''));
+      const result = nap ? await new Promise((done) => setTimeout(done, Number(nap[1]) * 1000, 'slept')) : name === 'Bash' ? await new Promise(() => { setInterval(() => {}, 1000); }) : await callTool(name, input).catch((error) => 'fake claude: ' + String(error));
       inflight = '';
       out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: result }] } });
       messages.push({ role: 'assistant', content: [{ type: 'tool_use', id, name, input }] });
@@ -625,21 +679,69 @@ process.stdin.on('end', async () => {
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+  if (at('--resume') && fs.existsSync(leftover(session))) {
+    // As the real CLI (2.1.354): a command cut off with the last process gets an
+    // empty run of its own first, with a result; the prompt is answered later.
+    fs.rmSync(leftover(session));
+    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'gone', status: 'stopped', reason: 'unfinished_at_resume', summary: "Background shell command didn't finish before the previous session ended" });
+    out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session, origin: { kind: 'task-notification' } });
+    await new Promise((done) => setTimeout(done, 3000));
+  }
   await listTools();
+  const suggest = () => {
+    // Asked with --prompt-suggestions, the real CLI predicts the next message after the result.
+    if (at('--prompt-suggestions') === 'true') out({ type: 'prompt_suggestion', suggestion: ${JSON.stringify(CLAUDE_SUGGESTION)}, session_id: session });
+  };
+  /** A command started with run_in_background: its card, then the task the CLI tracks. */
+  const background = (taskId, command) => {
+    const id = 'toolu_' + taskId + '_' + Date.now();
+    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command, run_in_background: true } }] } });
+    out({ type: 'system', subtype: 'task_started', session_id: session, task_id: taskId, tool_use_id: id, description: command, is_backgrounded: true, task_type: 'local_bash' });
+    out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Command running in background with ID: ' + taskId }] } });
+  };
+  const taskEnded = (taskId, status, summary) => {
+    tasks.delete(taskId);
+    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: taskId, status, summary, output_file: '' });
+    if (!tasks.size && ended) process.exit(0);
+  };
+  // (A Super agent's report about the thread quotes its message: that starts nothing.)
+  if (prompt.includes(${JSON.stringify(CLAUDE_DEV_SERVER)}) && !prompt.includes('ytimesy-child-event:')) {
+    // Its own process, never ending; it dies with the CLI's process group.
+    const server = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    fs.writeFileSync(path.join(process.env.HOME, ${JSON.stringify(CLAUDE_DEV_SERVER_PID_FILE)}), String(server.pid));
+    background('dev1', 'npm run dev');
+    tasks.add('dev1');
+    control = (event) => {
+      if (event.request.subtype !== 'stop_task' || event.request.task_id !== 'dev1') return;
+      server.once('exit', () => taskEnded('dev1', 'stopped', 'npm run dev was stopped'));
+      server.kill();
+    };
+  }
+  const leavesTask = prompt.includes(${JSON.stringify(CLAUDE_BACKGROUND_TASK)});
+  if (leavesTask) { background('bg1', 'npm run checks'); tasks.add('bg1'); }
+  if (first) out({ ...first, isReplay: true, session_id: session });
   answer(await ask(prompt));
-  // Asked with --prompt-suggestions, the real CLI predicts the next message after the result.
-  if (at('--prompt-suggestions') === 'true') out({ type: 'prompt_suggestion', suggestion: ${JSON.stringify(CLAUDE_SUGGESTION)}, session_id: session });
+  suggest();
   // As the real CLI does with a task it left running in the background: the
   // first result comes at once, the process stays, and when the task ends the
   // agent answers again (a second result) before the CLI exits. The task's
   // end is the scripted model's answer to "Background task finished: ...".
-  if (prompt.includes(${JSON.stringify(CLAUDE_BACKGROUND_TASK)})) {
-    out({ type: 'system', subtype: 'task_started', session_id: session, task_id: 'bg1' });
+  if (leavesTask) void (async () => {
     const done = await ask('Background task finished: ' + prompt);
-    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'bg1', status: 'completed' });
+    tasks.delete('bg1');
+    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'bg1', status: 'completed', summary: 'npm run checks completed (exit code 0)', output_file: '' });
+    out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
     answer(done);
+    if (ended) process.exit(0);
+  })();
+  // A stream-json CLI answers each further message until its stdin ends.
+  if (streaming) for (;;) {
+    const message = await nextMessage();
+    if (message === null) break;
+    answer(await ask(message));
   }
-});
+  if (streaming && !tasks.size) process.exit(0);
+};
 `;
 }
 export type Project = {

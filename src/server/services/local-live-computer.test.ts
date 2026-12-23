@@ -371,6 +371,42 @@ describe("stop and place", () => {
 		d.close();
 	});
 
+	it("relays a stop of one command, and a change to a waiting message with its new text sealed", async () => {
+		world.device = {
+			remoteReads: true,
+			online: true,
+			publicKey: (await generateSealingKey()).publicKey,
+		};
+		const d = await serving(() => [`{"t":"result","data":{}}\n`]);
+		await drain(
+			await ask("stop", { chatId: CHAT, args: { itemId: "claude-1" } }),
+		);
+		expect(lastReq(d).args).toEqual({ itemId: "claude-1" });
+		const change = {
+			chatId: CHAT,
+			messageId: "message-0001",
+			args: { act: "send" },
+		};
+		await drain(await ask("queued", change));
+		expect(lastReq(d).args).toEqual({ act: "send", messageId: "message-0001" });
+		await drain(
+			await ask("queued", {
+				...change,
+				args: { act: "edit" },
+				payload: { v: 1, text: "the new words", modelId: "queued" },
+			}),
+		);
+		const { sealed, ...rest } = lastReq(d).args;
+		expect(rest).toEqual({ act: "edit", messageId: "message-0001" });
+		expect(typeof sealed).toBe("string");
+		expect(JSON.stringify(d.frames)).not.toContain("the new words");
+		d.close();
+		expect((await ask("queued", { ...change, args: {} })).status).toBe(400);
+		expect(
+			(await ask("queued", { chatId: CHAT, args: { act: "send" } })).status,
+		).toBe(400);
+	});
+
 	it("needs a chat for a stop and a project with a folder for a place", async () => {
 		expect((await ask("stop")).status).toBe(400);
 		expect((await ask("place")).status).toBe(400);

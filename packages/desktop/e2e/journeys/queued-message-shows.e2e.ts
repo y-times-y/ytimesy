@@ -251,9 +251,9 @@ test("a second message sent before the first one's send is answered shows at onc
 });
 
 // Claude Code leaves a task running in the background: its first answer is in
-// the chat while the CLI stays alive. A message sent then shows at once as
-// waiting, and starts by itself when the task ends (the turn really ends).
-test("a chat the server also holds (Claude Code, a task left in the background): a message sent meanwhile shows at once as waiting and starts by itself after the task", async () => {
+// the chat while the CLI stays alive. The turn is over then: a message sent
+// meanwhile shows at once and runs, while the task goes on.
+test("a chat the server also holds (Claude Code, a task left in the background): a message sent meanwhile shows at once and runs while the task goes on", async () => {
 	const profile = join(context.root, "profile-queued-background");
 	await pairBaseProfile(context, profile, context.cookie2);
 	await journey(
@@ -308,32 +308,21 @@ test("a chat the server also holds (Claude Code, a task left in the background):
 					"the message shows while the task runs",
 				).toBeGreaterThanOrEqual(0);
 				expect(bubbleMs).toBeLessThanOrEqual(BUBBLE_MS);
-				expect(
-					await app.c.eval<boolean>(WAITING, false),
-					"marked as waiting",
-				).toBe(true);
-				await delay(2000);
-				expect(
-					app.model.requestsFor(queued).length,
-					"ran before the task ended",
-				).toBe(0);
-				release();
-				const ended = Date.now();
 				let startMs = -1;
-				while (Date.now() - ended < 20_000) {
+				while (Date.now() - enter < 20_000) {
 					if (app.model.requestsFor(queued).length > 0) {
-						startMs = Date.now() - ended;
+						startMs = Date.now() - enter;
 						break;
 					}
 					await delay(20);
 				}
 				console.log(
-					`[e2e] background: queued turn started ${startMs} ms after the task ended`,
+					`[e2e] background: its turn started ${startMs} ms after Enter`,
 				);
 				await shot(app, "background-02-started");
 				expect(
 					startMs,
-					"the queued message starts by itself",
+					"it runs while the task goes on",
 				).toBeGreaterThanOrEqual(0);
 				await app.waitForReply(chat.chatId, queued, 45_000);
 				await delay(500);

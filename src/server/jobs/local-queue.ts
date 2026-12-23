@@ -1,9 +1,18 @@
 import type { OutgoingStore, QueuedSend } from "../../domain/local-outgoing";
 import {
+	type MessageAttachment,
+	withAttachmentNote,
+} from "../../domain/message-attachment";
+import {
+	queuedUserItem,
+	type UserMessageItem,
+} from "../../domain/session-item";
+import {
 	contentDecline,
 	type LocalSendDeclined,
 	type LocalSendRequest,
 	type LocalSendResult,
+	materializeAttachments,
 } from "./local-send";
 
 /**
@@ -17,7 +26,27 @@ import {
  * A message that can no longer start (the model route changed, the last turn
  * did not complete, ...) is dropped with a content-free reason, and the next
  * one goes on; the caller tells the person.
+ *
+ * Send now marks a waiting message released: the chat's running turn takes it
+ * at its next step (Claude Code reads it from its open input, our own loop from
+ * its inbox) and only then does it leave the queue, so a message no turn took
+ * still starts by itself when the turn ends.
  */
+
+/** A released message as a running turn takes it. */
+export type SteeredMessage = {
+	/** The person's message, as it shows in the chat. */
+	readonly item: UserMessageItem;
+	/** What the model reads: the text, with the note that names its files. */
+	readonly text: string;
+};
+
+/** The released messages behind one chat's running turn, as that turn reads them. */
+export type QueuedSendsLink = {
+	readonly released: () => readonly SteeredMessage[];
+	readonly taken: (messageId: string) => void;
+	readonly onRelease: (listener: () => void) => () => void;
+};
 
 export type LocalQueueOutcome =
 	| LocalSendResult
@@ -42,6 +71,8 @@ export type LocalQueueDeps = {
 	 */
 	readonly runsAlone?: (request: LocalSendRequest) => boolean;
 	readonly now?: () => number;
+	/** Writes a released message's files on this computer (default: where a send's go). */
+	readonly materialize?: typeof materializeAttachments;
 };
 
 export function createLocalQueue(deps: LocalQueueDeps) {
@@ -57,15 +88,18 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 	const alone = new Set<string>();
 	const runsAlone = (request: LocalSendRequest) =>
 		alone.has(request.chatId) || deps.runsAlone?.(request) === true;
+	/** The running turn of a chat that takes released messages as they come. */
+	const takers = new Map<string, () => void>();
 	let pumping: Promise<void> | null = null;
 	let again = false;
 
-	function requestOf(entry: QueuedSend): LocalSendRequest {
-		const files = (entry.attachments ?? []).flatMap((file) => {
+	const filesOf = (entry: QueuedSend) =>
+		(entry.attachments ?? []).flatMap((file) => {
 			const bytes = store.blob(file.hash);
 			return bytes
 				? [
 						{
+							id: file.id,
 							name: file.name,
 							mediaType: file.mediaType,
 							base64: Buffer.from(bytes).toString("base64"),
@@ -73,6 +107,34 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 					]
 				: [];
 		});
+
+	const waitingOf = (chatId: string, messageId: string) =>
+		store.queueList(chatId).find((entry) => entry.messageId === messageId);
+
+	function steered(entry: QueuedSend): SteeredMessage | null {
+		let attachments: MessageAttachment[] | undefined;
+		try {
+			const files = filesOf(entry);
+			// The same id each time: a message read twice writes its files once.
+			if (files.length)
+				attachments = (deps.materialize ?? materializeAttachments)(files);
+		} catch {
+			// Unwritable here: it waits for its own turn, which says why.
+			return null;
+		}
+		const item = queuedUserItem(
+			entry.text,
+			entry.messageId,
+			undefined,
+			attachments,
+		);
+		return item
+			? { item, text: withAttachmentNote(item.text, attachments) }
+			: null;
+	}
+
+	function requestOf(entry: QueuedSend): LocalSendRequest {
+		const files = filesOf(entry).map(({ id: _id, ...file }) => file);
 		return {
 			chatId: entry.chatId,
 			text: entry.text,
@@ -119,7 +181,9 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 	async function pumpChat(chatId: string) {
 		for (;;) {
 			if (busy.has(chatId) || !deps.idle(chatId)) return;
-			const head = store.queueList(chatId)[0];
+			const waiting = store.queueList(chatId);
+			// A message the person pressed Send on goes first.
+			const head = waiting.find((entry) => entry.released) ?? waiting[0];
 			if (!head) return;
 			busy.add(chatId);
 			let result: LocalSendResult;
@@ -183,31 +247,54 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			return result;
 		},
 		/**
-		 * A started turn in the chat has ended: the next message starts. A turn
-		 * the person stopped starts nothing: what waited behind it is dropped
-		 * (told to the person), never started later without them seeing it.
+		 * A started turn in the chat has ended (completed, failed or stopped):
+		 * the next message starts. Stop ends the running turn only and keeps the
+		 * queue, as in a cloud chat (queued-user-messages.ts, stopTurnKeepingQueue).
 		 */
-		async turnEnded(
-			chatId: string,
-			outcome?: {
-				readonly stopped?: boolean;
-				/** When the stop was learned: a message queued after it is the next message, not one the stop was about. */
-				readonly stoppedAt?: number | null;
-			},
-		) {
+		async turnEnded(chatId: string) {
 			busy.delete(chatId);
-			if (outcome?.stopped)
-				for (const entry of store.queueList(chatId)) {
-					if (outcome.stoppedAt != null && entry.queuedAt > outcome.stoppedAt)
-						continue;
-					store.queueRemove(entry.messageId);
-					deps.dropped(entry, "stopped");
-				}
 			await pump();
 		},
 		/** Starts what waits where the chat is idle (also the safety net behind `turnEnded`, and a restart's resume). */
 		pump,
 		/** The chat's waiting messages, for the page to show. */
 		waiting: (chatId: string) => store.queueList(chatId),
+		/** Edit: the waiting message's new text. False when it no longer waits. */
+		edit(chatId: string, messageId: string, text: string) {
+			const entry = waitingOf(chatId, messageId);
+			if (!entry || !text.trim()) return false;
+			store.queueUpdate({ ...entry, text });
+			return true;
+		},
+		/** Send now (with the text as edited, if it was). False when it no longer waits. */
+		release(chatId: string, messageId: string, text?: string) {
+			const entry = waitingOf(chatId, messageId);
+			if (!entry) return false;
+			store.queueUpdate({
+				...entry,
+				...(text?.trim() ? { text } : {}),
+				released: true,
+			});
+			takers.get(chatId)?.();
+			void pump().catch(() => undefined);
+			return true;
+		},
+		/** The released messages a running turn may take now, first to send first. */
+		released: (chatId: string) =>
+			store.queueList(chatId).flatMap((entry) => {
+				const message = entry.released ? steered(entry) : null;
+				return message ? [message] : [];
+			}),
+		/** A running turn has the message: it no longer waits. */
+		taken(chatId: string, messageId: string) {
+			if (waitingOf(chatId, messageId)) store.queueRemove(messageId);
+		},
+		/** A running turn asks to be told when a message is released; returns the way out. */
+		onRelease(chatId: string, listener: () => void) {
+			takers.set(chatId, listener);
+			return () => {
+				if (takers.get(chatId) === listener) takers.delete(chatId);
+			};
+		},
 	};
 }

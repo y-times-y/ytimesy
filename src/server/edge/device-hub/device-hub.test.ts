@@ -653,6 +653,36 @@ describe("a stale close never clears a newer connection", () => {
 		}
 	}, 60_000);
 
+	it("a hello whose write lands after a newer report's does not leave the older list of logins in the database", async () => {
+		const landed: string[] = [];
+		const slow = await startHubHarness({
+			fast: true,
+			ops: async (op, input) => {
+				if (op !== "present") return undefined;
+				const { providers } = input.capabilities as { providers: string[] };
+				if (landed.length === 0 && providers.length === 1)
+					await new Promise((resolve) => setTimeout(resolve, 600));
+				landed.push(providers.join());
+				return { active: true };
+			},
+		});
+		try {
+			const d = await slow.connectDevice();
+			d.hello({ capabilities: { providers: ["anthropic"] } });
+			d.send({
+				t: "presence",
+				running: 0,
+				capabilities: { providers: ["anthropic", "claude-code"] },
+			});
+			await d.waitFor(() => landed.includes("anthropic"), 4_000);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			expect(landed.at(-1)).toBe("anthropic,claude-code");
+			d.close();
+		} finally {
+			await slow.dispose();
+		}
+	}, 60_000);
+
 	it("a replaced socket's late close does not start an offline write", async () => {
 		const log: string[] = [];
 		const quick = await startHubHarness({

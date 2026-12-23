@@ -69,9 +69,15 @@ export type UserMessageItem = {
 	readonly heldForSetup?: true;
 	/**
 	 * Client only: waits in this computer's own queue (a chat that runs here),
-	 * not the server's. It can be taken back; it cannot be edited or sent early.
+	 * not the server's.
 	 */
 	readonly onComputer?: true;
+	/**
+	 * Only with `onComputer`. True: the app holding it takes Send now and Edit.
+	 * Absent: an app from before those, which only takes it back. False: no app
+	 * has it yet (a browser's message on its way), so nothing can change it.
+	 */
+	readonly changeable?: boolean;
 	readonly timing?: {
 		readonly startedAt: number;
 		readonly completedAt?: number;
@@ -1051,15 +1057,40 @@ export function viewIsBehind(
 	return at >= 0 && at < shown.length - 1;
 }
 
-/** The browser's copy of a send made during a run, shown waiting until delivered. */
+/**
+ * The browser's copy of a send made during a run, shown waiting until
+ * delivered. On its way to a computer's own queue it has no buttons: nothing
+ * could act on them before that queue has it.
+ */
 export function markedQueuedSend(
 	items: readonly SessionItem[],
 	messageId: string,
+	toComputer = false,
 ): SessionItem[] {
 	return items.map((item) =>
 		item.kind === "userMessage" && item.id === messageId
-			? { ...item, queued: true as const }
+			? {
+					...item,
+					queued: true as const,
+					...(toComputer
+						? { onComputer: true as const, changeable: false }
+						: {}),
+				}
 			: item,
+	);
+}
+
+/**
+ * Whether a message waits in a computer's own queue: a turn starts there by
+ * itself as soon as the last one has ended (also after a Stop), so the page
+ * keeps reading the chat though nothing seems to run.
+ */
+export function waitsOnComputer(items: readonly SessionItem[]) {
+	return items.some(
+		(item) =>
+			item.kind === "userMessage" &&
+			item.queued === true &&
+			item.onComputer === true,
 	);
 }
 

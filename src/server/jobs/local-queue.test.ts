@@ -26,6 +26,10 @@ function memoryStore(): OutgoingStore & { blobs: Map<string, Uint8Array> } {
 		},
 		queueList: (chatId) => queue.filter((entry) => entry.chatId === chatId),
 		queueChats: () => [...new Set(queue.map((entry) => entry.chatId))],
+		queueUpdate(entry) {
+			const at = queue.findIndex((held) => held.messageId === entry.messageId);
+			if (at >= 0) queue[at] = entry;
+		},
 		queueRemove(messageId) {
 			const at = queue.findIndex((entry) => entry.messageId === messageId);
 			if (at >= 0) queue.splice(at, 1);
@@ -54,7 +58,6 @@ function fixture(
 	options: {
 		declineWith?: (r: LocalSendRequest) => string | null;
 		runsAlone?: (r: LocalSendRequest) => boolean;
-		now?: () => number;
 	} = {},
 ) {
 	const store = memoryStore();
@@ -78,17 +81,71 @@ function fixture(
 		},
 		dropped: (entry, reason) => dropped.push({ entry, reason }),
 		...(options.runsAlone ? { runsAlone: options.runsAlone } : {}),
-		...(options.now ? { now: options.now } : {}),
 	});
-	const finishTurn = async (ending?: {
-		stopped?: boolean;
-		stoppedAt?: number | null;
-	}) => {
+	const finishTurn = async () => {
 		running = false;
-		await queue.turnEnded(CHAT, ending);
+		await queue.turnEnded(CHAT);
 	};
 	return { store, started, dropped, queue, finishTurn };
 }
+
+describe("Send now and Edit on a waiting message", () => {
+	it("offers a released message to the running turn, with its rewritten text, until the turn has read it", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		let told = 0;
+		const stop = f.queue.onRelease(CHAT, () => told++);
+		expect(f.queue.released(CHAT)).toEqual([]);
+		expect(f.queue.release(CHAT, "msg-3", "message 3, shorter")).toBe(true);
+		expect(told).toBe(1);
+		const [offered, ...others] = f.queue.released(CHAT);
+		expect(others).toEqual([]);
+		expect(offered).toMatchObject({
+			text: "message 3, shorter",
+			item: { id: "msg-3", kind: "userMessage" },
+		});
+		f.queue.taken(CHAT, "msg-3");
+		expect(f.queue.waiting(CHAT).map((entry) => entry.messageId)).toEqual([
+			"msg-2",
+		]);
+		stop();
+		f.queue.release(CHAT, "msg-2");
+		expect(told, "the turn left").toBe(1);
+	});
+
+	it("starts a released message no turn read first, once the turn ends", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		f.queue.release(CHAT, "msg-3");
+		await f.finishTurn();
+		await f.finishTurn();
+		expect(f.started.map((r) => r.messageId)).toEqual([
+			"msg-1",
+			"msg-3",
+			"msg-2",
+		]);
+	});
+
+	it("rewrites a waiting message in its place, and says when it no longer waits", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		expect(f.queue.edit(CHAT, "msg-2", "rewritten")).toBe(true);
+		expect(f.queue.edit(CHAT, "msg-2", "  ")).toBe(false);
+		await f.finishTurn();
+		expect(f.started[1]).toMatchObject({
+			messageId: "msg-2",
+			text: "rewritten",
+		});
+		expect(f.queue.edit(CHAT, "msg-2", "too late")).toBe(false);
+		expect(f.queue.release(CHAT, "msg-2")).toBe(false);
+	});
+});
 
 describe("the computer's queue", () => {
 	// A person's report (desktop beta.6, local-only mode): a message typed while a
@@ -129,39 +186,39 @@ describe("the computer's queue", () => {
 		});
 	});
 
-	it("does not start waiting messages after the person stopped the turn: they are dropped with a reason", async () => {
+	// The owner's decision: Stop ends the running turn only, as in a cloud chat
+	// (stopTurnKeepingQueue): the oldest waiting message starts the next turn.
+	it("keeps the waiting messages through a Stop: the oldest starts next, then the others, once each", async () => {
 		const f = fixture();
 		await f.queue.submit(request(1));
 		await f.queue.submit(request(2));
 		await f.queue.submit(request(3));
-		await f.finishTurn({ stopped: true });
-		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1"]);
-		expect(f.store.queueList(CHAT)).toEqual([]);
-		expect(f.dropped.map((d) => [d.entry.messageId, d.reason])).toEqual([
-			["msg-2", "stopped"],
-			["msg-3", "stopped"],
+		await f.finishTurn();
+		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-2"]);
+		expect(f.queue.waiting(CHAT).map((e) => e.messageId)).toEqual(["msg-3"]);
+		// Sent after the Stop: behind what already waits.
+		expect(await f.queue.submit(request(4))).toMatchObject({ queued: true });
+		await f.finishTurn();
+		await f.finishTurn();
+		await f.queue.pump();
+		expect(f.started.map((r) => r.messageId)).toEqual([
+			"msg-1",
+			"msg-2",
+			"msg-3",
+			"msg-4",
 		]);
-		// A send after the stop starts as a new one.
-		expect(await f.queue.submit(request(4))).toMatchObject({ started: true });
+		expect(f.dropped).toEqual([]);
 	});
 
-	// Release smoke (2026-12-21): Stop on a Claude Code chat whose turn left a
-	// background task, then a message at once: the old turn was still ending, so
-	// the message waited, and the old turn's end dropped it as "stopped" (the
-	// person saw nothing). Only messages queued before the Stop are the stop's.
-	it("does not drop a message sent after the Stop while the stopped turn was still ending: it starts next", async () => {
-		let clock = 1000;
-		const f = fixture({ now: () => clock });
+	it("starts nothing before the stopped turn has ended, and a message sent now but not read goes first", async () => {
+		const f = fixture();
 		await f.queue.submit(request(1));
-		clock = 2000;
-		await f.queue.submit(request(2)); // waits behind the turn, before the Stop
-		clock = 3000; // the Stop
-		clock = 3500;
-		await f.queue.submit(request(3)); // sent after the Stop, the old turn still ending
-		await f.finishTurn({ stopped: true, stoppedAt: 3000 });
-		expect(f.dropped.map((d) => [d.entry.messageId, d.reason])).toEqual([
-			["msg-2", "stopped"],
-		]);
+		await f.queue.submit(request(2));
+		await f.queue.submit(request(3));
+		f.queue.release(CHAT, "msg-3");
+		await f.queue.pump();
+		expect(f.started).toHaveLength(1);
+		await f.finishTurn();
 		expect(f.started.map((r) => r.messageId)).toEqual(["msg-1", "msg-3"]);
 	});
 

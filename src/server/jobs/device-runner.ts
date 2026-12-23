@@ -1,3 +1,4 @@
+import { isClaudeCommandId } from "#/domain/background-command";
 import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
 import type { HtmlPreviewPort } from "#/domain/html-render";
 import { SessionItemId } from "#/domain/ids";
@@ -23,13 +24,17 @@ import {
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
+import { observePeerInbox } from "../adapters/peer-inbox-observation";
 import { observeBackgroundCommands } from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
-import { runClaudeCodeOnComputer } from "./device-claude-code";
+import {
+	runClaudeCodeOnComputer,
+	stop as stopClaudeCli,
+} from "./device-claude-code";
 import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
 import { type LiveReadOptions, LiveReadService } from "./device-live-reads";
 import type { MoveSummary } from "./device-move-to-cloud";
@@ -49,6 +54,11 @@ import {
 } from "./device-workspace";
 import { createLocalBackgroundWake } from "./local-background-wake";
 import { createChangeNotice } from "./local-change-notice";
+import {
+	type ClaudePids,
+	createLocalClaudeBackground,
+	type LocalClaudeBackground,
+} from "./local-claude-background";
 import { noteLocalTurnFailure } from "./local-failure-sink";
 import { sweepHelperForks } from "./local-helper-forks";
 import {
@@ -56,7 +66,7 @@ import {
 	type LocalHelpersLink,
 } from "./local-helper-runner";
 import { localOnlyPorts } from "./local-only-ports";
-import { createLocalQueue } from "./local-queue";
+import { createLocalQueue, type QueuedSendsLink } from "./local-queue";
 import {
 	chatSettled,
 	type LocalSendRequest,
@@ -161,6 +171,12 @@ export type DeviceRunnerOptions = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** The bounds of the guard around a turn this window started (local-turn-guard.ts); the defaults in the app. */
 	readonly turnGuard?: LocalTurnGuardOptions;
+	/** Where the app notes the commands Claude Code left running, for its next launch to tidy. */
+	readonly claudeBackgroundFile?: string;
+	/** The processes that hold them changed: the app ends those itself if this runner cannot. */
+	readonly onClaudePids?: (pids: ClaudePids) => void;
+	/** What keeps a Claude Code CLI after its turn while its commands run (set by the runner itself). */
+	readonly claudeBackground?: LocalClaudeBackground;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
 	readonly browser?: LocalBrowserLink;
 	/** The desktop app's opt-in computer use on a Mac (the agent's computer tools drive its helper). */
@@ -183,6 +199,15 @@ export type DeviceRunnerOptions = {
 	 * behaviour, nothing written.
 	 */
 	readonly local?: LocalTurnHooks;
+};
+
+/** What a person does to a message waiting on this computer. */
+export type QueuedChange = {
+	readonly chatId: string;
+	readonly messageId: string;
+	readonly act: "send" | "edit" | "remove";
+	/** The rewritten text (always for an edit; for Send now when it was being edited). */
+	readonly text?: string;
 };
 
 export type DeviceHubOptions = {
@@ -237,6 +262,10 @@ export function fallbackPollDelayMs(baseMs: number, downMs: number) {
 }
 
 const REGISTER_EVERY_MS = 20_000;
+/** The first heartbeat waits this long, so a runner replaced as it starts sends none. */
+const FIRST_REGISTER_MS = 250;
+/** A heartbeat with no answer for this long no longer holds the next one back. */
+const REGISTER_STUCK_MS = 30_000;
 const SWEEP_EVERY_MS = 60_000;
 
 /**
@@ -327,6 +356,7 @@ export async function runDeviceTurn(
 		| "customize"
 		| "htmlPreview"
 		| "capabilities"
+		| "claudeBackground"
 		| "machines"
 		| "browser"
 		| "computer"
@@ -401,6 +431,9 @@ async function runDeviceTurnWatched(
 			...(options.customize ? { customize: options.customize } : {}),
 			...(options.worksInPlace ? { worksInPlace: options.worksInPlace } : {}),
 			...(options.htmlPreview ? { htmlPreview: options.htmlPreview } : {}),
+			...(options.claudeBackground
+				? { background: options.claudeBackground }
+				: {}),
 		});
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
@@ -495,6 +528,11 @@ async function runDeviceTurnWatched(
 	// Tool calls are journaled here: in memory, or in the local store when it
 	// is on (an unanswered call after a crash is closed, never replayed).
 	const journal = options.local?.journal?.(session) ?? memoryCommandJournal();
+	// Send now while the model is writing: that call is dropped and the next one reads the message.
+	const chatId = session.turn.session_id;
+	const stopSeeing = session.queuedSends?.onRelease(() =>
+		observePeerInbox(chatId, Date.now(), true, true),
+	);
 	try {
 		await session.openSocket();
 		const history = await session.history();
@@ -512,6 +550,7 @@ async function runDeviceTurnWatched(
 			),
 		);
 	} finally {
+		stopSeeing?.();
 		browserTurn?.end();
 		computerTurn?.end();
 		await ports.flush().catch(() => undefined);
@@ -532,9 +571,13 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					notice?.changed(event.sessionId);
 				}
 			: undefined;
+	/** Renewed in place (`renewIdentity`): every later call and connection presents the newest. */
+	let identity = options.identity;
 	const client = new DeviceEdgeClient({
 		edgeUrl: options.edgeUrl,
-		identity: options.identity,
+		get identity() {
+			return identity;
+		},
 		...(options.fetch ? { fetch: options.fetch } : {}),
 		...(options.now ? { now: options.now } : {}),
 		...(onLocalProgress ? { onLocalProgress } : {}),
@@ -542,10 +585,29 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	let running = 0;
 	/** The helper link of this launch (local-helper-runner.ts); turns run with it in `local`. */
 	let helperLink: LocalHelpersLink | undefined;
-	const turnOptions = () =>
-		helperLink && options.local
-			? { ...options, local: { ...options.local, helpers: helperLink } }
-			: options;
+	const turnOptions = () => ({
+		...options,
+		...(helperLink && options.local
+			? { local: { ...options.local, helpers: helperLink } }
+			: {}),
+		...(claudeBackground ? { claudeBackground } : {}),
+	});
+	/** The app's queue behind a turn's chat: what the person sends now reaches the turn. */
+	const queuedSendsOf = (session: TurnBoxTurnSession) => {
+		const queue = localQueue;
+		const chatId = session.turn.session_id;
+		if (!queue || !chatId) return;
+		session.queuedSends = {
+			released: () => queue.released(chatId),
+			taken: (messageId) => {
+				queue.taken(chatId, messageId);
+				// Read: the turn's next model call is not dropped for it again.
+				if (!queue.released(chatId).length)
+					observePeerInbox(chatId, Date.now(), false);
+			},
+			onRelease: (listener) => queue.onRelease(chatId, listener),
+		} satisfies QueuedSendsLink;
+	};
 	let refused: string | null = null;
 	let rejected = false;
 	let stopped = false;
@@ -595,6 +657,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				runAt: Date.now(),
 			});
 			try {
+				queuedSendsOf(session);
 				// Claimed from the edge: started from the web, a phone or the server, not in this window.
 				await runDeviceTurn(session, turnOptions(), "remote");
 			} finally {
@@ -612,8 +675,26 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				}),
 			),
 	});
-	const register = async () => {
+	/** What this computer offers, and what the last HTTP heartbeat said it does. */
+	const offered = () => JSON.stringify(options.capabilities?.() ?? null);
+	let registered: string | null = null;
+	/** When the heartbeat on its way was sent; null: none is. */
+	let registeringSince: number | null = null;
+	/**
+	 * One heartbeat at a time: of two side by side the older list of logins can
+	 * land last. What changed meanwhile goes in the next one, right after.
+	 */
+	const register = async (): Promise<void> => {
 		if (stopped) return;
+		if (
+			registeringSince !== null &&
+			Date.now() - registeringSince < REGISTER_STUCK_MS
+		)
+			return;
+		const since = Date.now();
+		registeringSince = since;
+		const offer = offered();
+		let answered = false;
 		try {
 			const ok = await client.register({
 				running,
@@ -632,16 +713,24 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					"This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again.";
 				rejected = true;
 				report();
-			} else if (refused) {
-				refused = null;
-				rejected = false;
-				report();
+			} else {
+				answered = true;
+				if (refused) {
+					refused = null;
+					rejected = false;
+					report();
+				}
 			}
 		} catch {
 			// Offline: the next heartbeat tries again; the turns wait in the cloud.
 		}
+		registered = answered ? offer : null;
+		if (registeringSince === since) registeringSince = null;
+		if (answered && offered() !== offer) await register();
 	};
-	void register();
+	// A runner replaced as it starts (the chats' key was opened) sends none: its
+	// older list could land after the next runner's.
+	const firstRegister = setTimeout(() => void register(), FIRST_REGISTER_MS);
 	// The standing connection (device-hub-client.ts): the server's push, the
 	// computer's presence and live reads. While it is up the HTTP heartbeat and
 	// the claim poll rest; while it is down they are the fallback. The claim
@@ -718,7 +807,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	const hub = options.hub
 		? new DeviceHubClient({
 				edgeUrl: options.edgeUrl,
-				identity: options.identity,
+				get identity() {
+					return identity;
+				},
 				...(options.hub.socket ? { socket: options.hub.socket } : {}),
 				...(options.hub.pingMs ? { pingMs: options.hub.pingMs } : {}),
 				...(options.hub.livenessMs
@@ -916,6 +1007,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 								running++;
 								report();
 								ownTurns.add(session);
+								queuedSendsOf(session);
 								try {
 									await runDeviceTurn(session, turnOptions(), "window");
 								} finally {
@@ -932,7 +1024,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							},
 							ended: (chatId, turnId, outcome) => {
 								liveSends.delete(turnId);
-								void localQueue?.turnEnded(chatId, outcome);
+								void localQueue?.turnEnded(chatId);
 								// Commands it left running wake the chat when they end.
 								if (!outcome?.stopped) backgroundWake?.watch(chatId);
 							},
@@ -958,36 +1050,65 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						},
 						request,
 					),
-				dropped: (entry, reason) =>
+				dropped: (entry) =>
 					showRefusal({
 						chatId: entry.chatId,
 						turnId: entry.clientTurnId,
 						code: "refused",
 						messageId: entry.messageId,
 						message:
-							reason === "stopped"
-								? "You stopped the run, so this waiting message was not sent. Send it again."
-								: "This message could not start on this computer. Send it again.",
+							"This message could not start on this computer. Send it again.",
 					}),
 			})
 		: null;
 	// Background commands a turn here left running: their exit wakes the chat
 	// (the server's watcher holds no record of a chat on this computer).
 	const openBackground = ownSend?.openBackground;
+	// The ones Claude Code runs itself live in its own process, kept here after the turn.
+	const claudeBackground =
+		ownSend && localQueue && openBackground
+			? createLocalClaudeBackground({
+					end: stopClaudeCli,
+					...(options.claudeBackgroundFile
+						? { stateFile: options.claudeBackgroundFile }
+						: {}),
+					closed: (chatId, exit) => {
+						ownSend.closeBackground?.(chatId, [exit]);
+						notice?.changed(chatId);
+					},
+					onPark: (chatId) => backgroundWake?.watch(chatId),
+					...(options.onClaudePids ? { onPids: options.onClaudePids } : {}),
+				})
+			: null;
 	const backgroundWake =
 		ownSend && localQueue && openBackground
 			? createLocalBackgroundWake({
-					open: openBackground,
+					open: (chatId) =>
+						openBackground(chatId, [
+							...(claudeBackground
+								?.running(chatId)
+								.map((task) => task.commandId) ?? []),
+							...(claudeBackground?.untold(chatId) ?? []),
+						]),
 					idle: (chatId) => chatSettled(ownSend.chatState(chatId) ?? ""),
-					observe: ({ chatId, folder, ids }) =>
-						observeBackgroundCommands({
-							machines: localWorkspaceMachines({ env: options.env }),
-							vm: localWorkspaceId(folder),
-							cwd: folder,
-							sessionId: chatId,
-							ids,
-							claim: true,
-						}),
+					observe: async ({ chatId, folder, ids }) => {
+						const own = ids.filter((id) => !isClaudeCommandId(id));
+						const seen = own.length
+							? await observeBackgroundCommands({
+									machines: localWorkspaceMachines({ env: options.env }),
+									vm: localWorkspaceId(folder),
+									cwd: folder,
+									sessionId: chatId,
+									ids: own,
+									claim: true,
+								})
+							: [];
+						const ended = claudeBackground?.take(chatId) ?? [];
+						return [
+							...seen,
+							...ended.map((exit) => ({ ...exit, fresh: true })),
+						];
+					},
 					...(ownSend.closeBackground
 						? { close: ownSend.closeBackground }
 						: {}),
@@ -1010,7 +1131,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				report();
 				ownTurns.add(session);
 				try {
-					await runDeviceTurn(session, turnOptions(), "window");
+					// A helper's report is its turn's end: it waits for what it started.
+					const { claudeBackground: _kept, ...helperOptions } = turnOptions();
+					await runDeviceTurn(session, helperOptions, "window");
 				} finally {
 					ownTurns.remove(session);
 					running--;
@@ -1074,6 +1197,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	report();
 	// What a restart left: unregistered sends are registered, waiting ones start.
 	resumeSends();
+	claudeBackground?.recover();
 	void localQueue?.pump().catch(() => undefined);
 	return {
 		/**
@@ -1101,11 +1225,29 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
 		stopLocal: (chatId: string) => {
+			// One command Claude Code left running (its row in the agent panel).
+			if (isClaudeCommandId(chatId))
+				return claudeBackground?.stop(chatId) === true;
 			// A helper's own Stop (its row in the agent panel) stops it and what it started.
 			if (helperLink?.stopHelper(chatId)) return true;
 			// Stop on a chat stops the helpers it started, however they run.
 			helperLink?.stopTree(chatId);
 			return ownTurns.stop(chatId);
+		},
+		/** Send now, Edit and Remove on a message waiting here; false when it no longer waits (or nothing is queued here). */
+		changeQueued: (change: QueuedChange) => {
+			if (!localQueue || !ownSend) return false;
+			const { chatId, messageId } = change;
+			if (change.act === "send")
+				return localQueue.release(chatId, messageId, change.text);
+			if (change.act === "edit")
+				return localQueue.edit(chatId, messageId, change.text ?? "");
+			localQueue.taken(chatId, messageId);
+			return true;
+		},
+		/** This same computer's renewed identity: the turns running here and the queue go on. */
+		renewIdentity: (next: string) => {
+			identity = next;
 		},
 		wake: () => {
 			lastWakeAt = Date.now();
@@ -1113,14 +1255,20 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		},
 		/** Heartbeats now (a key or folder changed), so the web list is current. */
 		refresh: () => {
-			if (!hub?.sendPresence()) void register();
+			// The hub skips a list equal to the last one it wrote, so a change since
+			// the last HTTP heartbeat goes that way too.
+			const sent = hub?.sendPresence() === true;
+			if (!sent || offered() !== registered) void register();
 		},
 		/** Whether the standing connection is up (tests, diagnostics). */
 		hubConnected: () => hubUp,
 		hub,
 		async stop() {
 			stopped = true;
+			// First: this runner may have only a moment left.
+			claudeBackground?.stopAll();
 			clearTimeout(pollTimer);
+			clearTimeout(firstRegister);
 			notice?.stop();
 			await hub?.stop();
 			for (const timer of timers) clearInterval(timer);

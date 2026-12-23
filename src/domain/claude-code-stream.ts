@@ -27,6 +27,10 @@ export type ClaudeCodeResult = {
 	readonly text: string;
 	readonly sessionId: string | null;
 	readonly usage: ApiTokenUsage | null;
+	/** How many model turns the run took, when the CLI says; 0: it answered nothing (a resumed session's own start). */
+	readonly turns?: number;
+	/** A run the CLI made about a command that ended, not about the person's prompt. */
+	readonly aboutTask?: true;
 	/** The model's context window, as Claude Code reports it for this run. */
 	readonly contextWindow?: number | null;
 	readonly failure?: ClaudeCodeFailure;
@@ -320,6 +324,13 @@ export function claudeCodeEffects(
 						typeof event.session_id === "string" ? event.session_id : null,
 					usage: claudeCodeUsage(event.usage),
 					contextWindow: claudeCodeContextWindow(event.modelUsage),
+					...(typeof event.num_turns === "number"
+						? { turns: event.num_turns }
+						: {}),
+					...((event.origin as { kind?: unknown } | null | undefined)?.kind ===
+					"task-notification"
+						? { aboutTask: true as const }
+						: {}),
 					...(failure
 						? { failure: failure.failure, resetsAt: failure.resetsAt }
 						: {}),

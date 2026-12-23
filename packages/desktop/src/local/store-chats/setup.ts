@@ -52,6 +52,25 @@ export function accountIdFromIdentity(identity: string): string | null {
 	}
 }
 
+type Paired = {
+	readonly deviceId: string;
+	readonly identity: string;
+	readonly edgeUrl: string;
+};
+
+/** The same computer of the same account at the same edge: only its identity was renewed, so its runner stays. */
+export function samePairing(before: Paired | null, after: Paired | null) {
+	const account = before && accountIdFromIdentity(before.identity);
+	return Boolean(
+		before &&
+			after &&
+			account &&
+			before.deviceId === after.deviceId &&
+			before.edgeUrl === after.edgeUrl &&
+			account === accountIdFromIdentity(after.identity),
+	);
+}
+
 /** `<userData>/chats/<account>`: one store per account, and a name that cannot leave `chats`. */
 export function storeDirectory(userData: string, account: string) {
 	return path.join(userData, "chats", account.replace(/[^A-Za-z0-9_-]/g, "_"));

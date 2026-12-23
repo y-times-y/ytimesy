@@ -60,6 +60,8 @@ export type QueuedSend = {
 	readonly suggest?: true;
 	readonly attachments?: readonly QueuedAttachment[];
 	readonly queuedAt: number;
+	/** Send now was pressed: the running turn takes it at its next step, else it starts first. */
+	readonly released?: true;
 };
 
 /** What the outbox and the queue need from the local store. */
@@ -70,6 +72,8 @@ export type OutgoingStore = {
 	queuePut(entry: QueuedSend): void;
 	queueList(chatId: string): QueuedSend[];
 	queueChats(): string[];
+	/** Rewrites a waiting message in its place; nothing when it no longer waits. */
+	queueUpdate(entry: QueuedSend): void;
 	queueRemove(messageId: string): void;
 	putBlob(bytes: Uint8Array, mime?: string): string;
 	blob(hash: string): Uint8Array | null;

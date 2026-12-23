@@ -1132,8 +1132,8 @@ const QueuedMessage = memo(function QueuedMessage({
 								? "Sending now (after any running tool)"
 								: "Queued in this chat"}
 				</span>
-				{/* A message in this computer's own queue is only taken back: Edit and Send do not reach it. */}
-				{onEdit && !item.onComputer ? (
+				{/* A message in a computer's own queue: only what the app holding it takes. */}
+				{onEdit && (!item.onComputer || item.changeable) ? (
 					editing ? (
 						<>
 							<button
@@ -1166,7 +1166,10 @@ const QueuedMessage = memo(function QueuedMessage({
 						</button>
 					)
 				) : null}
-				{onSend && !item.onComputer && !item.heldForSetup && !item.released ? (
+				{onSend &&
+				(!item.onComputer || item.changeable) &&
+				!item.heldForSetup &&
+				!item.released ? (
 					<button
 						type="button"
 						className="session-queued-action"
@@ -1186,7 +1189,7 @@ const QueuedMessage = memo(function QueuedMessage({
 						Send
 					</button>
 				) : null}
-				{onRemove ? (
+				{onRemove && item.changeable !== false ? (
 					<button
 						type="button"
 						aria-label="Remove queued message"
