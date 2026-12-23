@@ -74,6 +74,7 @@ it("keeps the progress stream open while a done turn opens its pull request", ()
 		turnRunning: false,
 		helpersWorking: false,
 		watchingForWake: false,
+		projectId: "3f0c5f0e-6a1b-4f7e-9f52-0d1b6f1c2a11",
 	};
 	expect(progressStreamWanted(idle)).toBe(false);
 	expect(progressStreamWanted({ ...idle, openingPullRequest: true })).toBe(

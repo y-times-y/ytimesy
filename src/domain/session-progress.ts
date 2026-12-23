@@ -1,4 +1,5 @@
 import { isInternalChildTaskMessage, startsTurn } from "./child-task-activity";
+import { isLocalProjectId } from "./local-chat-reads";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 import type { TurnPhase } from "./turn-phase";
 
@@ -89,6 +90,8 @@ export const WAKE_WATCH_MS = 90_000;
  * window after the last helper or background command ended. A chat with only
  * a long background command does not hold a stream; its exit, seen by the
  * commands read, opens the window. Idle chats hold nothing.
+ * Never for a project that is only a folder on a computer: the server has no
+ * such project and refuses every try, for as long as the turn runs.
  */
 export function progressStreamWanted(input: {
 	readonly turnRunning: boolean;
@@ -96,7 +99,9 @@ export function progressStreamWanted(input: {
 	readonly watchingForWake: boolean;
 	/** A done turn still opening its pull request; its link arrives on the stream. */
 	readonly openingPullRequest?: boolean;
+	readonly projectId: string | null | undefined;
 }): boolean {
+	if (isLocalProjectId(input.projectId)) return false;
 	return (
 		input.turnRunning ||
 		input.helpersWorking ||
