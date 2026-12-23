@@ -2107,13 +2107,13 @@ export class Desktop {
 	 * second: nothing the page asks the app for is answered before it resumes,
 	 * as on a computer that is slow at that moment.
 	 */
-	async whileAppPaused(code: string) {
+	async whileAppPaused(code: string, ms = 1500) {
 		const pid = this.app?.pid;
 		if (!pid) throw new Error("The app is not running");
 		await this.c.eval(`setTimeout(() => { ${code} }, 500)`, false);
 		process.kill(pid, "SIGSTOP");
 		try {
-			await delay(1500);
+			await delay(ms);
 		} finally {
 			process.kill(pid, "SIGCONT");
 		}
