@@ -31,7 +31,7 @@ const FIELDS = {
 	canSend: true,
 	connection: { status: "connected" },
 	models: [{ id: "m1" }],
-	listedModelId: "m1",
+	listedModelId: "local/claude-code/sonnet",
 	workspaceId: "w1",
 };
 
@@ -428,7 +428,7 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(delta.row).toMatchObject({
 			turnStatus: "running",
 			selectedBranch: "main",
-			listedModelId: "m1",
+			listedModelId: "local/claude-code/sonnet",
 		});
 		expect(server.delta).not.toHaveBeenCalled();
 		// Running: the waiting messages are asked of the server, and a failure is no queue.
@@ -800,6 +800,69 @@ describe("the page's data source for a chat on this computer", () => {
 		};
 		expect(note.fields.canSend).toBe(true);
 		expect("listedModelId" in note.fields).toBe(false);
+	});
+
+	const heldChat = {
+		id: CHAT,
+		title: "t",
+		state: "idle" as const,
+		updatedAt: 1,
+		itemsRev: 1,
+	};
+	const notedFields = (bridge: ReturnType<typeof setup>["bridge"]) =>
+		(bridge.rememberView.mock.calls as unknown[][]).map(
+			(call) => (call[0] as { fields?: Record<string, unknown> }).fields ?? {},
+		);
+
+	it("a cloud model the server names for a chat that runs here never replaces the model picked for it", async () => {
+		const { source, bridge } = setup({
+			list: { available: true, chats: [{ ...heldChat, complete: false }] },
+		});
+		await source.session({ projectId: "p", sessionId: CHAT });
+		await vi.waitFor(() => expect(notedFields(bridge)).toHaveLength(1));
+		expect(notedFields(bridge)[0]).toMatchObject({ canSend: true });
+		expect(notedFields(bridge)[0]).not.toHaveProperty("listedModelId");
+	});
+
+	it("keeps the cloud model of a chat that moved to the cloud with its copy", async () => {
+		const { source, bridge } = setup({
+			list: {
+				available: true,
+				chats: [{ ...heldChat, complete: false, movedToCloud: true }],
+			},
+		});
+		await source.session({ projectId: "p", sessionId: CHAT });
+		await vi.waitFor(() => expect(notedFields(bridge)).toHaveLength(1));
+		expect(notedFields(bridge)[0]).toMatchObject({
+			listedModelId: "server-model",
+		});
+	});
+
+	it("a copy that already holds a cloud model is read as naming none, set at no time, in its view and its row", async () => {
+		const { source } = setup({
+			list: {
+				available: true,
+				chats: [{ ...heldChat, complete: true, model: "gpt-6.2-sol" }],
+			},
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1")],
+				hasOlderItems: false,
+				turnStatus: "completed",
+				token: { rev: 1, count: 1 },
+				fields: {
+					...FIELDS,
+					listedModelId: "gpt-6.2-sol",
+					listedModelAt: 5,
+				},
+			} as unknown as LocalChatPage,
+		});
+		const view = await source.session({ projectId: "p", sessionId: CHAT });
+		expect(view.listedModelId).toBe("");
+		expect(view.listedModelAt).toBeUndefined();
+		expect(view.canSend).toBe(true);
+		expect((await source.entries())[0]?.model).toBeUndefined();
 	});
 
 	it("pages older items and reads whole items locally, else from the server", async () => {

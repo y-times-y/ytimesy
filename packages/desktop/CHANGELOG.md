@@ -15,6 +15,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - A chat in the cloud that cannot go back to your computer yet says so.
 
 ### Fixed
+- A chat on your computer keeps the model you picked when its repository is also a project in the cloud. It could lose the model after the first reply and take no more messages.
 - After a chat moves to the cloud, it keeps your "yes" and the closing message, even if you quit the app right after the move. A browser showing the chat switches to Cloud by itself.
 - A command still running on your computer no longer shows as running forever in the moved chat.
 - After a chat moved into another project, new chats in that project no longer fail to start.
