@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { MemoryWorkspaceRuntime } from "../adapters/workspace-runtime";
 import {
@@ -506,4 +506,95 @@ it("a repository whose push is refused does not hold the others back, and the pu
 				: "https://github.com/owner/primary/pull/1",
 		);
 	}
+});
+
+describe("a branch that is protected in one of the project's repositories", () => {
+	const [primary, secondary] = [
+		{
+			fullName: "owner/primary",
+			repositoryId: 1,
+			installationId: 2,
+			branch: "main",
+		},
+		{
+			fullName: "owner/secondary",
+			repositoryId: 3,
+			installationId: 2,
+			branch: "develop",
+		},
+	];
+	const arrange = (repositories: unknown[]) => {
+		deps.project.mockResolvedValue({ ...primary, repositories });
+		deps.authorize.mockImplementation(async (_t, _i, id) => ({
+			defaultBranch: id === 1 ? "main" : "develop",
+		}));
+	};
+	const everyCase = ["main", "develop"].flatMap((branch) =>
+		[undefined, "owner/primary", "owner/secondary"].flatMap((only) =>
+			[false, true].map((reversed) => ({ branch, only, reversed })),
+		),
+	);
+
+	it.each(everyCase)(
+		"is pushed to none of them: $branch, only $only, reversed $reversed",
+		async ({ branch, only, reversed }) => {
+			arrange(reversed ? [secondary, primary] : [primary, secondary]);
+			await expect(
+				publishCompletedSessionTurn(
+					{ ...session, workingBranch: branch },
+					changed(),
+					turn,
+					undefined,
+					only ? new Set([only]) : undefined,
+				),
+			).rejects.toBeInstanceOf(ChatPublicationSkipped);
+			expect(deps.push).not.toHaveBeenCalled();
+			expect(deps.pull).not.toHaveBeenCalled();
+		},
+	);
+
+	it("holds a branch the agent named back while a repository's default is unknown, but not the chat's own", async () => {
+		arrange([primary, secondary]);
+		deps.authorize.mockImplementation(async (_t, _i, id) => {
+			if (id === 3) throw new Error("no access");
+			return { defaultBranch: "main" };
+		});
+		await expect(
+			publishCompletedSessionTurn(
+				{ ...session, workingBranch: "release" },
+				changed(),
+				turn,
+			),
+		).rejects.toThrow("no access");
+		expect(deps.push).not.toHaveBeenCalled();
+		await expect(
+			publishCompletedSessionTurn(session, changed(), turn),
+		).rejects.toBeInstanceOf(PartlyPublished);
+		expect(deps.push.mock.calls.map((call) => call[1].name)).toEqual([
+			"primary",
+		]);
+	});
+});
+
+it("pushes nothing under a new branch when the chat's checkout could not move onto it", async () => {
+	deps.branchName.mockResolvedValue("ytimesy/fix-parser-00abcd");
+	deps.adopt.mockResolvedValue({
+		...chat,
+		workingBranch: "ytimesy/fix-parser-00abcd",
+		baseBranch: "main",
+	});
+	await expect(
+		publishCompletedSessionTurn(
+			{ ...chat, workingBranch: null, baseBranch: null },
+			{
+				exec: async (_ref, argv) =>
+					argv[2]?.includes("checkout -B")
+						? { exitCode: 1, stdout: "", stderr: "locked" }
+						: { exitCode: 0, stdout: "1\n", stderr: "" },
+			},
+			turn,
+		),
+	).rejects.toThrow("Could not move the chat's checkout");
+	expect(deps.push).not.toHaveBeenCalled();
+	expect(deps.pull).not.toHaveBeenCalled();
 });

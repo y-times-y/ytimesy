@@ -1,6 +1,7 @@
 import { turnPublicationRole } from "#/domain/agent-task";
 import { posixShellQuoted } from "#/domain/posix-command";
 import { withAgentCapturesSection } from "#/domain/pr-evidence";
+import type { ProjectRepository } from "#/domain/projects";
 import type { PublicationAuthor } from "#/domain/publication";
 import {
 	changedPathsFromDiff,
@@ -72,11 +73,6 @@ export async function turnPublicationExcluded(
 	return Boolean(await evaluationRunForTask(session.userId, session.id));
 }
 
-/**
- * Draft handoff happens before completion, without accepting or merging the
- * task. A root chat pushes its own `ytimesy/` branch and keeps one draft PR
- * open on it; follow-up turns push to the same branch, updating the PR.
- */
 /** Some of a project's repositories could not be pushed; the others were, and `publication` says where. */
 export class PartlyPublished extends Error {
 	constructor(
@@ -98,6 +94,11 @@ const EMPTY_HANDOFF: PullRequestHandoffFacts = {
 	verification: [],
 };
 
+/**
+ * Draft handoff happens before completion, without accepting or merging the
+ * task. A root chat pushes its own `ytimesy/` branch and keeps one draft PR
+ * open on it; follow-up turns push to the same branch, updating the PR.
+ */
 export async function publishCompletedSessionTurn(
 	session: AgentSessionRecord,
 	runtime: TurnGitRuntime,
@@ -177,19 +178,25 @@ export async function publishCompletedSessionTurn(
 	const pendingCheckouts = checkouts.filter(
 		({ repo }) => !pending || pending.has(repo.fullName),
 	);
-	const repositories = pendingCheckouts.map(({ repo }) => repo);
 	const failures: { fullName: string; cause: unknown }[] = [];
+	const authorize = (repo: ProjectRepository) =>
+		userTokenFor().then((token) =>
+			timed("handoff:authorizedRepository", () =>
+				authorizedRepository(token, repo.installationId, repo.repositoryId),
+			),
+		);
+	// First what there is to push and where to; no push starts before all of
+	// it is settled, so the outcome never depends on the repositories' order.
+	const ready: {
+		repo: ProjectRepository;
+		directory: string;
+		repository: Awaited<ReturnType<typeof authorizedRepository>>;
+	}[] = [];
 	for (const { repo, directory } of pendingCheckouts) {
 		try {
 			// A repository known to have commits to push asks GitHub for access
 			// while the checkout is checked; otherwise only after.
-			const authorization = () =>
-				userTokenFor().then((token) =>
-					timed("handoff:authorizedRepository", () =>
-						authorizedRepository(token, repo.installationId, repo.repositoryId),
-					),
-				);
-			const early = pending ? authorization() : undefined;
+			const early = pending ? authorize(repo) : undefined;
 			early?.catch(() => undefined);
 			const changed = await timed("handoff:unpublished", () =>
 				runtime.exec(
@@ -220,60 +227,89 @@ export async function publishCompletedSessionTurn(
 				)
 			)
 				continue;
-			const repository = await (early ?? authorization());
+			const repository = await (early ?? authorize(repo));
+			ready.push({ repo, directory, repository });
+		} catch (cause) {
+			failures.push({ fullName: repo.fullName, cause });
+		}
+	}
+	const repositoryOf = async (repo: ProjectRepository) =>
+		ready.find((each) => each.repo.fullName === repo.fullName)?.repository ??
+		(await authorize(repo));
+	if (ready.length && !head) {
+		// A chat opened before chats published: it takes its branch now, once,
+		// and its checkout moves onto it so later turns stay there. A checkout
+		// that did not move stops the handoff: nothing goes out under that name.
+		const primaryRepository = await repositoryOf(
+			(
+				pendingCheckouts.find(
+					({ repo }) => repo.fullName === project.fullName,
+				) ?? ready[0]
+			).repo,
+		);
+		const adopted = await adoptChatPublicationBranch(
+			session.userId,
+			session.id,
+			await availableChatBranchName({
+				userId: session.userId,
+				projectId: session.projectId,
+				sessionId: session.id,
+				title: chatBranchTitle(session),
+				token: await userTokenFor(),
+				fullName: primaryRepository.fullName,
+			}),
+			projectBaseBranch(project, primaryRepository),
+		);
+		head = adopted.workingBranch;
+		chatBase = adopted.baseBranch;
+		if (!head) throw new Error("The chat's branch could not be saved.");
+		const moved = await runtime.exec(
+			providerRef,
+			[
+				"bash",
+				"-lc",
+				`git -C ${posixShellQuoted(projectDirectory)} checkout -B ${posixShellQuoted(head)}`,
+			],
+			{},
+			15_000,
+		);
+		if (moved.exitCode !== 0)
+			throw new Error(`Could not move the chat's checkout onto ${head}.`);
+	}
+	// One branch name goes to every repository, so one that is the base or
+	// default branch of any of them is pushed to none, also when that
+	// repository has nothing to push. A name ytimesy made is nobody's default;
+	// for any other, a repository whose default cannot be read stops the push.
+	if (ready.length && head) {
+		const branch = head;
+		await Promise.all(
+			checkouts.map(async ({ repo }) => {
+				const known = ready.find((each) => each.repo === repo)?.repository;
+				const repository =
+					known ??
+					(branch.startsWith("ytimesy/") ? null : await authorize(repo));
+				const base =
+					repo.fullName !== project.fullName
+						? repo.branch
+						: chatBase ||
+							(repository
+								? projectBaseBranch(project, repository)
+								: project.branch);
+				if (branch === base || branch === repository?.defaultBranch)
+					throw new ChatPublicationSkipped(
+						`Changes are committed in this chat but were not pushed: it works directly on ${branch}, and ytimesy never pushes to a base or default branch automatically. Start a new chat to get its own branch.`,
+					);
+			}),
+		);
+	}
+	for (const { repo, directory, repository } of ready) {
+		try {
 			const token = await userTokenFor();
-			if (!head) {
-				// A chat opened before chats published: it takes its branch now,
-				// once, and its checkout moves onto it so later turns stay there.
-				const primaryRepo =
-					repositories.find((each) => each.fullName === project.fullName) ??
-					repo;
-				const primaryRepository =
-					primaryRepo === repo
-						? repository
-						: await authorizedRepository(
-								token,
-								primaryRepo.installationId,
-								primaryRepo.repositoryId,
-							);
-				const adopted = await adoptChatPublicationBranch(
-					session.userId,
-					session.id,
-					await availableChatBranchName({
-						userId: session.userId,
-						projectId: session.projectId,
-						sessionId: session.id,
-						title: chatBranchTitle(session),
-						token,
-						fullName: primaryRepository.fullName,
-					}),
-					projectBaseBranch(project, primaryRepository),
-				);
-				head = adopted.workingBranch;
-				chatBase = adopted.baseBranch;
-				if (!head) throw new Error("The chat's branch could not be saved.");
-				const moved = await runtime.exec(
-					providerRef,
-					[
-						"bash",
-						"-lc",
-						`git -C ${posixShellQuoted(projectDirectory)} checkout -B ${posixShellQuoted(head)}`,
-					],
-					{},
-					15_000,
-				);
-				if (moved.exitCode !== 0)
-					throw new Error(`Could not move the chat's checkout onto ${head}.`);
-			}
-			const branch = head;
+			const branch = head as string;
 			const primary = repo.fullName === project.fullName;
 			const base = primary
 				? chatBase || projectBaseBranch(project, repository)
 				: repo.branch || repository.defaultBranch;
-			if (branch === base || branch === repository.defaultBranch)
-				throw new ChatPublicationSkipped(
-					`Changes are committed in this chat but were not pushed: it works directly on ${branch}, and ytimesy never pushes to a base or default branch automatically. Start a new chat to get its own branch.`,
-				);
 			// What the pull request needs and the push does not change runs beside
 			// it: the open pull request's lookup, the changed paths and the
 			// Evidence section (a count and a link to the agent's screenshots and
@@ -420,8 +456,6 @@ export async function publishCompletedSessionTurn(
 					...(pullRequest ? { pullRequest } : {}),
 				};
 		} catch (cause) {
-			// No branch to push to: none of the others has one either.
-			if (!head) throw cause;
 			failures.push({ fullName: repo.fullName, cause });
 		}
 	}
