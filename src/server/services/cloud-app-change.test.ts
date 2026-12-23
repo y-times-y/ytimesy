@@ -121,6 +121,8 @@ describe("changing ytimesy from a chat in the cloud", () => {
 		(_name, text) => {
 			expect(text().split(COMPUTER_SUPER_AGENT_APP_CHANGE).length - 1).toBe(1);
 			expect(text()).toContain("a thread you start here does");
+			// Else its brief asks for tests and a merge, as for repository work.
+			expect(text()).toContain("not repository work");
 		},
 	);
 
