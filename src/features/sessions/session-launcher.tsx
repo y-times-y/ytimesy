@@ -919,6 +919,8 @@ export function SessionLauncher({
 		readonly files: readonly File[];
 	} | null>(null);
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
+	/** The draft whose send waits for a folder; asked for only while there is none. */
+	const [folderAskedFor, setFolderAskedFor] = useState<string | null>(null);
 	/** Why a choice in "Where it runs" did not take effect (Cloud with no cloud model). */
 	const [whereNotice, setWhereNotice] = useState<string | null>(null);
 	function attachFiles(selected: readonly File[]) {
@@ -2195,6 +2197,21 @@ export function SessionLauncher({
 		}
 		if (!composerCanSend(text, false) || attachmentError || sideUnavailable)
 			return;
+		// A new local chat names the folder it works in on this computer.
+		const localPlace =
+			!followUpLayout && !ySquaredKind && parseLocalRouteId(modelId) && target
+				? localFolder
+					? { deviceId: target.id, folder: localFolder }
+					: null
+				: undefined;
+		if (localPlace === null) {
+			// Refused before anything left the box: the message, its files and the
+			// focus stay. A text sent from elsewhere (a mod, a link) joins it.
+			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
+			setFolderAskedFor(draftKey);
+			return;
+		}
+		setFolderAskedFor(null);
 		const files = attachments;
 		captureAnalytics("prompt_submitted", {
 			runtime: harnessId,
@@ -2261,18 +2278,6 @@ export function SessionLauncher({
 		const reasoning = resolveReasoningLevel(selectedModel, reasoningId);
 		// Only a new chat's first message carries a base; the server ignores it later.
 		const startBranch = followUpLayout ? null : baseBranch;
-		// A new local chat names the folder it works in on this computer.
-		const localPlace =
-			!followUpLayout && !ySquaredKind && parseLocalRouteId(modelId) && target
-				? localFolder
-					? { deviceId: target.id, folder: localFolder }
-					: null
-				: undefined;
-		if (localPlace === null) {
-			unsend(true);
-			setAttachmentError("Choose a folder for this chat.");
-			return;
-		}
 		// A chat only this computer holds: its first message makes its record on
 		// the server (under the folder's project) and runs here, in the folder.
 		const firstSendPlace = placement.data
@@ -3155,6 +3160,14 @@ export function SessionLauncher({
 								>
 									{desktopBridge() ? "Choose project" : "Choose repository"}
 								</button>
+							</p>
+						) : null}
+						{folderAskedFor === draftKey &&
+						newChat &&
+						localModelChosen &&
+						!localFolder ? (
+							<p className="session-attachment-error" role="alert">
+								Choose a folder for this chat.
 							</p>
 						) : null}
 						{attachmentError || sideUnavailable ? (

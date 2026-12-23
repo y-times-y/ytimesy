@@ -2326,6 +2326,10 @@ export class Desktop {
 		await delay(250);
 		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
 	}
+	/** Enter, with whatever is in the composer and wherever focus is. */
+	async typeEnter() {
+		await press(this.c, { key: "Enter", code: "Enter", vk: 13 });
+	}
 	/** Empties the composer. */
 	async clearComposer() {
 		await this.c.eval(`${COMPOSER}.focus(); ${COMPOSER}.select()`, false);
