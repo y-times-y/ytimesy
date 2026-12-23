@@ -1,6 +1,4 @@
 import type { BackgroundJob } from "#/domain/background-job";
-import { WorkspaceId } from "#/domain/ids";
-import { posixShellCommand } from "#/domain/posix-command";
 import { repositoriesForProject } from "#/domain/projects";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import {
@@ -8,14 +6,12 @@ import {
 	dispatchBackgroundJob,
 } from "../adapters/background-job-dispatch";
 import { projectForOwner } from "../adapters/projects";
-import { chatCheckouts } from "./chat-checkouts";
+import { chatRepositoryWorkspace } from "./chat-workspace";
 import {
 	attachPullRequestEvidence,
 	type EvidenceOutcome,
 	pullRequestEvidenceEnabled,
 } from "./pr-evidence";
-import { machinesForAgentSession } from "./session-workspace-machines";
-import type { TurnGitRuntime } from "./turn-publication";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 type EvidenceJob = Extract<BackgroundJob, { kind: "pr-evidence" }>;
@@ -83,25 +79,20 @@ export async function runPullRequestEvidenceJob(
 			String(repo.installationId) === String(job.installationId),
 	);
 	if (!repository) return { kind: "unavailable" };
-	const selected = machinesForAgentSession(machines, session);
 	const providerRef = session.providerRef;
-	await selected.ensureRunning(WorkspaceId(providerRef));
-	const runtime: TurnGitRuntime = {
-		exec: (ref, argv, _env, timeout) =>
-			selected.exec(WorkspaceId(ref), posixShellCommand(argv), timeout),
-		writeTextFile: (ref, path, contents) =>
-			selected.writeTextFile(WorkspaceId(ref), path, contents),
-		readTextFile: (ref, path) => selected.readTextFile(WorkspaceId(ref), path),
-	};
-	const checkout = (
-		await chatCheckouts(runtime, providerRef, project, session.machineProvider)
-	).find(({ repo }) => repo.fullName === repository.fullName);
+	const checkout = await chatRepositoryWorkspace(
+		machines,
+		session,
+		providerRef,
+		project,
+		repository.fullName,
+	);
 	if (!checkout) return { kind: "unavailable" };
 	return attachPullRequestEvidence({
 		userId: job.userId,
 		projectId: session.projectId,
 		sessionId: job.sessionId,
-		runtime,
+		runtime: checkout.runtime,
 		providerRef,
 		directory: checkout.directory,
 		revision: job.revision,

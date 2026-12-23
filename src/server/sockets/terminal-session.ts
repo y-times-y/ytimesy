@@ -4,7 +4,6 @@ import {
 	parseTerminalClientMessage,
 } from "#/domain/workspace-terminal";
 import { projectForOwner } from "../adapters/projects";
-import { repositoryDirectory } from "../adapters/repository-setup";
 import { requireUser } from "../auth/auth";
 import { connectWorkspaceTerminal } from "../services/workspace-terminal";
 import type { ClientSocket } from "./client-socket";
@@ -42,7 +41,7 @@ export async function runTerminalSession(
 			userId: user.id,
 			projectId,
 			sessionId: url.searchParams.get("sessionId")?.trim() || undefined,
-			directory: repositoryDirectory(project.fullName),
+			fullName: project.fullName,
 			cols: size.cols,
 			rows: size.rows,
 			onData: (data) => {

@@ -38,19 +38,38 @@ export async function machineHome(
 }
 
 /**
+ * Where a project's first repository is: what the machine recorded, or, before
+ * it has (or once a cold restart cleared it), its provider's own place.
+ */
+export function firstCheckoutDirectory(
+	recorded: string | null | undefined,
+	fullName: string,
+	provider?: MachineProviderKind | null,
+) {
+	const directory = recorded?.trim();
+	return directory?.startsWith("/")
+		? directory
+		: ((provider && providerClonedCheckoutPath(provider)) ??
+				repositoryDirectory(fullName));
+}
+
+/**
  * Where a project's other repositories are, given the first one's folder:
  * next to it, except on a workspace host, which has the first in /workspace
- * and the others in the home folder (ensureProjectCheckout).
+ * and the others in the home folder (ensureProjectCheckout). `shell` is null
+ * for a machine that must not be started to be asked.
  */
 export async function otherCheckoutDirectories(
-	shell: MachineShell,
+	shell: MachineShell | null,
 	first: string,
 	names: readonly string[],
 ) {
 	if (!names.length) return [];
 	const parent =
 		first === HOST_CLONED_CHECKOUT_PATH
-			? await machineHome(shell, "ec2")
+			? shell
+				? await machineHome(shell, "ec2")
+				: providerHome("ec2")
 			: posix.dirname(first);
 	return names.map((name) => projectCheckoutPath(parent, name));
 }
@@ -75,13 +94,11 @@ export async function chatCheckouts(
 	project: Project,
 	provider?: MachineProviderKind,
 ) {
-	const recorded = (
-		await host.readTextFile?.(providerRef, PROJECT_CWD_PATH)
-	)?.trim();
-	const first = recorded?.startsWith("/")
-		? recorded
-		: ((provider && providerClonedCheckoutPath(provider)) ??
-			repositoryDirectory(project.fullName));
+	const first = firstCheckoutDirectory(
+		await host.readTextFile?.(providerRef, PROJECT_CWD_PATH),
+		project.fullName,
+		provider,
+	);
 	const repositories = repositoriesForProject(project);
 	const others = repositories.filter(
 		(repo) => repo.fullName !== project.fullName,

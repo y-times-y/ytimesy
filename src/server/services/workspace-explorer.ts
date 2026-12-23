@@ -11,8 +11,8 @@ import {
 } from "#/domain/git-diff";
 import { gitIndexPaths } from "#/domain/git-index";
 import { WorkspaceId } from "#/domain/ids";
+import type { MachineProviderKind } from "#/domain/machine-provider";
 import { posixShellQuoted } from "#/domain/posix-command";
-import { projectCheckoutPath } from "#/domain/project-checkout";
 import {
 	type ProjectFileRoot,
 	resolveProjectFile,
@@ -39,6 +39,10 @@ import { PROJECT_CWD_PATH } from "#/server/adapters/freestyle/clone-project";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import { projectForOwner } from "../adapters/projects";
 import { peekAgentSessionMachine } from "./agent-session-machine";
+import {
+	firstCheckoutDirectory,
+	otherCheckoutDirectories,
+} from "./chat-checkouts";
 import { filePreviewCommand } from "./file-preview-command";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -492,6 +496,7 @@ type Checkout = {
 type ChatMachine = {
 	readonly workspaceId: WorkspaceId;
 	readonly project: NonNullable<Awaited<ReturnType<typeof projectForOwner>>>;
+	readonly provider?: MachineProviderKind;
 };
 
 /**
@@ -545,7 +550,11 @@ async function lookUpChatMachine(
 			reused: false,
 		};
 	if (!project) return { value: null, reused: false };
-	const value = { workspaceId: WorkspaceId(peeked.providerRef), project };
+	const value = {
+		workspaceId: WorkspaceId(peeked.providerRef),
+		project,
+		provider: peeked.session?.machineProvider,
+	};
 	if (recentChatMachines.size >= 1000) recentChatMachines.clear();
 	recentChatMachines.set(key, { at: Date.now(), value });
 	return { value, reused: false };
@@ -576,20 +585,18 @@ function findCheckout(
 		const { workspaceId, project } = chat.value;
 		const [running, root] = await Promise.all([
 			options.askRunning === false ? false : machines.isRunning(workspaceId),
-			checkoutRoot(machines, workspaceId, project),
+			checkoutRoot(machines, workspaceId, project, chat.value.provider),
 		]);
-		const roots = root
-			? repositoriesForProject(project).map((repo, index) => ({
-					name: projectFolderName(repo.fullName),
-					directory:
-						index === 0
-							? root
-							: posix.join(
-									posix.dirname(root),
-									projectFolderName(repo.fullName),
-								),
-				}))
+		const names = repositoriesForProject(project).map((repo) =>
+			projectFolderName(repo.fullName),
+		);
+		const directories = root
+			? [root, ...(await otherCheckoutDirectories(null, root, names.slice(1)))]
 			: [];
+		const roots = directories.map((directory, index) => ({
+			name: names[index] as string,
+			directory,
+		}));
 		return { workspaceId, root, roots, running, reused: chat.reused };
 	});
 }
@@ -605,6 +612,7 @@ async function checkoutRoot(
 	machines: WorkspaceMachines,
 	workspaceId: WorkspaceId,
 	project: ChatMachine["project"],
+	provider: ChatMachine["provider"],
 ): Promise<string | null> {
 	const known = checkoutRoots.get(workspaceId);
 	if (known) return known;
@@ -614,10 +622,7 @@ async function checkoutRoot(
 	let root = cwd?.trim() || null;
 	const first = repositoriesForProject(project)[0];
 	if (!root && first) {
-		const fallback = projectCheckoutPath(
-			"/home/ubuntu",
-			projectFolderName(first.fullName),
-		);
+		const fallback = firstCheckoutDirectory(null, first.fullName, provider);
 		const head = await machines
 			.readTextFile(workspaceId, `${fallback}/.git/HEAD`)
 			.catch(() => null);

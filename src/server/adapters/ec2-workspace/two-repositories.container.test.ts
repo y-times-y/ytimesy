@@ -13,8 +13,14 @@ import type { WorkspaceId } from "#/domain/ids";
 import { SessionItemId } from "#/domain/ids";
 import { posixShellCommand } from "#/domain/posix-command";
 import { ensureProjectCheckout } from "#/server/services/project-workspace";
+import { publishProject } from "#/server/services/publication";
+import {
+	pushApprovalDependencies,
+	pushFreshnessCommand,
+} from "#/server/services/push-approval";
 import { commitCompletedSessionTurn } from "#/server/services/turn-commit";
 import type { AgentSessionRecord } from "../agent-sessions";
+import type { PushRequestRecord } from "../git-push-requests";
 import { createEc2WorkspaceMachines } from "./client";
 
 /**
@@ -35,6 +41,10 @@ const repo = (name: string, repositoryId: number) => ({
 	branch: "main",
 });
 const pulls = vi.hoisted(() => vi.fn());
+const chat = vi.hoisted(() => ({
+	current: null as null | { providerRef: string },
+	machines: null as unknown,
+}));
 vi.mock("../github/installation-token", () => ({
 	githubInstallationAccessToken: async () => "local-only",
 }));
@@ -56,13 +66,31 @@ vi.mock("../github/commit-identity", () => ({
 	githubCommitIdentityForToken: async () => null,
 }));
 vi.mock("../github", () => ({
-	authorizedRepository: async () => ({ defaultBranch: "main" }),
+	authorizedRepository: async (_token: string, _i: number, id: number) => ({
+		fullName: id === 1 ? "acme/app" : "acme/docs",
+		defaultBranch: "main",
+	}),
+	branchHasCommitsBeyond: async () => false,
+	repositoryBranchSha: async () => null,
 	compareBranchAhead: async () => 1,
 	findOpenPullRequest: async () => null,
 	repositoryFileAtCommit: async () => null,
 }));
 vi.mock("../github/app-pull-request", () => ({
 	ensureAppDraftPullRequest: pulls,
+}));
+vi.mock("../workspaces", () => ({ readyWorkspaceForOwner: async () => null }));
+vi.mock("../analytics", () => ({
+	captureServerAnalytics: async () => undefined,
+}));
+vi.mock("#/server/services/agent-session-machine", () => ({
+	peekAgentSessionMachine: async () => ({
+		providerRef: chat.current?.providerRef,
+		session: chat.current,
+	}),
+}));
+vi.mock("../freestyle/live", () => ({
+	workspaceMachinesFromEnv: () => chat.machines,
 }));
 vi.mock("../dev-eval-users", () => ({ isDevEvalUser: async () => false }));
 vi.mock("../harness-evaluation", () => ({
@@ -213,20 +241,22 @@ describe.skipIf(!enabled)(
 			if (base) fs.rmSync(base, { recursive: true, force: true });
 		}, 60_000);
 
+		const session = () =>
+			({
+				id: "chat-two",
+				userId: "user",
+				projectId: "project",
+				providerRef: vm,
+				machineProvider: "ec2",
+				parentSessionId: null,
+				agentRole: null,
+				title: "Two repositories",
+				workingBranch: BRANCH,
+				baseBranch: "main",
+			}) as unknown as AgentSessionRecord;
 		const turn = (id: string) =>
 			commitCompletedSessionTurn(
-				{
-					id: "chat-two",
-					userId: "user",
-					projectId: "project",
-					providerRef: vm,
-					machineProvider: "ec2",
-					parentSessionId: null,
-					agentRole: null,
-					title: "Two repositories",
-					workingBranch: BRANCH,
-					baseBranch: "main",
-				} as unknown as AgentSessionRecord,
+				session(),
 				[
 					{
 						kind: "userMessage",
@@ -318,6 +348,50 @@ describe.skipIf(!enabled)(
 			await run(`rm ${places.docs}/.git/MERGE_HEAD`);
 			expect((await turn("turn-3"))?.notice).toBeUndefined();
 			expect(pushed("docs", "work.txt")).toBe("two");
+		}, 120_000);
+
+		it("publishing by hand commits and pushes each repository from where it is", async () => {
+			chat.current = session() as never;
+			chat.machines = ec2;
+			await run(
+				`echo four > ${places.app}/work.txt; echo four > ${places.docs}/work.txt`,
+			);
+			for (const name of ["app", "docs"]) {
+				const { head } = await Effect.runPromise(
+					publishProject("user", {
+						projectId: "project",
+						sessionId: "chat-two",
+						repositoryFullName: `acme/${name}`,
+						title: "By hand",
+					}),
+				);
+				expect([name, git(remote(name), "show", `${head}:work.txt`)]).toEqual([
+					name,
+					"four",
+				]);
+			}
+		}, 120_000);
+
+		it("an approved push finds its commit in either repository", async () => {
+			chat.machines = ec2;
+			for (const name of ["app", "docs"]) {
+				const commit = await run(`git -C ${places[name]} rev-parse HEAD`);
+				const workspace = await pushApprovalDependencies.workspace(session(), {
+					projectId: "project",
+					owner: "acme",
+					name,
+				} as PushRequestRecord);
+				expect(workspace?.directory).toBe(places[name]);
+				const verdict = await workspace?.host.exec(
+					pushFreshnessCommand({
+						directory: workspace.directory,
+						commit,
+						remote: await run(`git -C ${places[name]} rev-parse HEAD~1`),
+					}),
+					30_000,
+				);
+				expect(verdict?.stdout.trim()).toBe("fresh");
+			}
 		}, 120_000);
 	},
 );

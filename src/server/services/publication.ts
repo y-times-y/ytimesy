@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import { copiedAgentMachineRef } from "../../domain/agent-session";
-import { MachineOperationUnavailable } from "../../domain/machine-provider";
 import { projectCheckoutFromFullName } from "../../domain/project-checkout";
 import { publicFailureMessage } from "../../domain/project-workspace";
 import { repositoriesForProject } from "../../domain/projects";
@@ -12,7 +11,7 @@ import {
 	workspacePublicationBranch,
 } from "../../domain/publication";
 import { captureServerAnalytics } from "../adapters/analytics";
-import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
+import { workspaceMachinesFromEnv } from "../adapters/freestyle/live";
 import { authorizedRepository, compareBranchAhead } from "../adapters/github";
 import { ensureAppDraftPullRequest } from "../adapters/github/app-pull-request";
 import { githubCommitIdentityForToken } from "../adapters/github/commit-identity";
@@ -22,13 +21,16 @@ import { projectForOwner } from "../adapters/projects";
 import {
 	checkoutBranchArgv,
 	commitAllArgv,
-	repositoryDirectory,
 } from "../adapters/repository-setup";
-import type { WorkspaceRuntime } from "../adapters/workspace-runtime";
 import { readyWorkspaceForOwner } from "../adapters/workspaces";
 import { githubAccessToken } from "../auth/github-connection";
 import { peekAgentSessionMachine } from "./agent-session-machine";
+import {
+	chatRepositoryWorkspace,
+	type gitRuntimeOverMachines,
+} from "./chat-workspace";
 import { rejectRequest } from "./errors";
+import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
  * Commits and pushes the live workspace checkout, then opens a draft PR.
@@ -46,7 +48,7 @@ export function publishProject(
 		authorName?: string | null;
 		authorEmail?: string | null;
 	},
-	runtime: WorkspaceRuntime = workspaceRuntimeFromEnv(),
+	machinesOf: () => WorkspaceMachines = workspaceMachinesFromEnv,
 ) {
 	return Effect.gen(function* () {
 		const token = yield* Effect.tryPromise(() => githubAccessToken(userId));
@@ -74,6 +76,7 @@ export function publishProject(
 				...owned,
 				...selected,
 				isPrimaryRepository: selected.fullName === owned.fullName,
+				owned,
 			};
 		});
 		const checkout = projectCheckoutFromFullName({
@@ -94,26 +97,18 @@ export function publishProject(
 				}),
 			]),
 		);
-		// Publication runs over Freestyle's machine API: not on EC2 yet.
-		if (peeked.session?.machineProvider === "ec2")
-			return yield* reject(
-				new MachineOperationUnavailable("ec2", "Publishing").message,
-			);
 		const workspaceBlocked = publicationWorkspaceBlockedReason(
 			workspace,
 			peeked.providerRef,
 		);
-		if (workspaceBlocked || !workspace) {
-			return yield* reject(
-				workspaceBlocked ?? "Prepare a workspace before publishing.",
-			);
-		}
+		if (workspaceBlocked) return yield* reject(workspaceBlocked);
 		const providerRef = copiedAgentMachineRef({
 			sessionProviderRef: peeked.providerRef,
-			templateProviderRef: workspace.providerRef,
+			templateProviderRef: workspace?.providerRef ?? null,
 		});
 		const sessionBlocked = publicationSessionBlockedReason(providerRef);
-		if (sessionBlocked || !providerRef) {
+		const session = peeked.session;
+		if (sessionBlocked || !providerRef || !session) {
 			return yield* reject(
 				sessionBlocked ?? "Connect an agent before publishing.",
 			);
@@ -121,8 +116,7 @@ export function publishProject(
 		const repository = yield* Effect.tryPromise(() =>
 			authorizedRepository(token, project.installationId, project.repositoryId),
 		);
-		const directory = repositoryDirectory(project.fullName);
-		const chatBranch = project.isPrimaryRepository ? peeked.session : null;
+		const chatBranch = project.isPrimaryRepository ? session : null;
 		const base =
 			input.baseBranch?.trim() ||
 			chatBranch?.baseBranch ||
@@ -130,18 +124,28 @@ export function publishProject(
 		const head =
 			chatBranch?.workingBranch ||
 			chatBranch?.taskBranch ||
-			(input.sessionId
-				? workspacePublicationBranch(input.sessionId)
+			(input.sessionId || !workspace
+				? workspacePublicationBranch(session.id)
 				: publicationHeadBranch({
 						selectedBranch: project.branch,
 						defaultBranch: repository.defaultBranch,
 						workspaceId: workspace.id,
 					}));
-		yield* Effect.tryPromise(() =>
-			runtime.recover(providerRef).catch((error) => {
+		const checkedOutAt = yield* Effect.tryPromise(async () => {
+			try {
+				return await chatRepositoryWorkspace(
+					machinesOf(),
+					session,
+					providerRef,
+					project.owned,
+					project.fullName,
+				);
+			} catch (error) {
 				throw hostFailure(error, "Workspace is not available.");
-			}),
-		);
+			}
+		});
+		if (!checkedOutAt) return yield* reject("Workspace is not available.");
+		const { runtime, directory } = checkedOutAt;
 		const humanCredit = yield* Effect.promise(() =>
 			githubCommitIdentityForToken(token).catch(() => null),
 		);
@@ -185,11 +189,7 @@ export function publishProject(
 						runtime.exec(providerRef, ["bash", "-lc", command], {}, timeout),
 					writeTextFile: (path, contents) =>
 						runtime.writeTextFile(providerRef, path, contents),
-					readTextFile: async (path) => {
-						if (!runtime.readTextFile)
-							throw new Error("Workspace file transfer unavailable.");
-						return runtime.readTextFile(providerRef, path);
-					},
+					readTextFile: (path) => runtime.readTextFile(providerRef, path),
 				},
 				{
 					owner: checkout.owner,
@@ -246,7 +246,7 @@ export function publishProject(
 }
 
 function runGit(
-	runtime: WorkspaceRuntime,
+	runtime: ReturnType<typeof gitRuntimeOverMachines>,
 	providerRef: string,
 	argv: string[],
 	env: Record<string, string>,

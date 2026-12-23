@@ -23,7 +23,6 @@ import { githubCommitIdentityForToken } from "../adapters/github/commit-identity
 import { pushBrokeredRepository } from "../adapters/github/git-broker";
 import { evaluationRunForTask } from "../adapters/harness-evaluation";
 import { projectForOwner } from "../adapters/projects";
-import { repositoryDirectory } from "../adapters/repository-setup";
 import type { WorkspaceRuntime } from "../adapters/workspace-runtime";
 import { githubAccessToken } from "../auth/github-connection";
 import {
@@ -172,9 +171,10 @@ export async function publishCompletedSessionTurn(
 		project,
 		session.machineProvider,
 	);
-	const projectDirectory =
-		checkouts.find(({ repo }) => repo.fullName === project.fullName)
-			?.directory ?? repositoryDirectory(project.fullName);
+	const projectDirectory = (
+		checkouts.find(({ repo }) => repo.fullName === project.fullName) ??
+		checkouts[0]
+	).directory;
 	const pendingCheckouts = checkouts.filter(
 		({ repo }) => !pending || pending.has(repo.fullName),
 	);
