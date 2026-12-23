@@ -69,6 +69,22 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				});
 				await app.waitForReply(chatId, "What is in this folder?");
 
+				// (First: the scripted model holds no turn of a chat that ran a tool.)
+				// Edit: what starts after the turn is the text as rewritten.
+				const long = "A long turn to wait behind";
+				const release = app.model.hold(long);
+				await app.send(long);
+				await app.waitForState(chatId, "running", 30_000);
+				await app.send("The first wording");
+				const rewritten = "The second wording";
+				app.model.sent.add(rewritten);
+				await edit(app.c, rewritten);
+				await delay(1500);
+				release();
+				await app.waitForReply(chatId, rewritten, 45_000);
+				expect(app.model.requestsFor("The first wording")).toEqual([]);
+				await app.waitForState(chatId, "idle", 15_000);
+
 				// Send now: the running turn reads it after its command.
 				const ask = "Run the slow command";
 				const now = "Use the short form please";
@@ -88,20 +104,6 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				const text = await app.c.eval<string>("document.body.innerText", false);
 				expect(text).not.toContain(`Echo: ${ask}`);
 				expect(await sees(app.c, WAITING), "nothing left waiting").toBe(false);
-
-				// Edit: what starts after the turn is the text as rewritten.
-				const long = "A long turn to wait behind";
-				const release = app.model.hold(long);
-				await app.send(long);
-				await app.waitForState(chatId, "running", 30_000);
-				await app.send("The first wording");
-				const rewritten = "The second wording";
-				app.model.sent.add(rewritten);
-				await edit(app.c, rewritten);
-				await delay(1500);
-				release();
-				await app.waitForReply(chatId, rewritten, 45_000);
-				expect(app.model.requestsFor("The first wording")).toEqual([]);
 				const { toasts, pageErrors } = await app.problems();
 				expect(toasts).toEqual([]);
 				expect(pageErrors).toEqual([]);
