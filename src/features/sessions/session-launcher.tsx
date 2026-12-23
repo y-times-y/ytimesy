@@ -18,6 +18,12 @@ import { toast } from "sonner";
 import { connectedProviderId } from "#/domain/agent-connection";
 import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import type { OpenFile } from "#/domain/edited-file-panel";
+import {
+	modelsOfPlace,
+	type NewChatPlace,
+	newChatGoesWhereChosen,
+	placeOfPickedModel,
+} from "#/domain/new-chat-place";
 import { shownNextSuggestion } from "#/domain/next-suggestion";
 import { modelMismatch } from "#/domain/quiet-failure";
 import { noteModelLook } from "#/features/app/quiet-model-look";
@@ -346,7 +352,7 @@ const NO_MENTION_THREADS: readonly MentionThread[] = [];
 export function SessionLauncher({
 	session,
 	busy,
-	harnessId,
+	harnessId: pageHarnessId,
 	onHarnessIdChange,
 	onSend,
 	onConnect,
@@ -539,6 +545,22 @@ export function SessionLauncher({
 	projectPickerAdding?: boolean;
 	onProjectPickerAddingChange?: (adding: boolean) => void;
 }) {
+	/** Where the person put this new chat (new-chat-place.ts); null before a choice, and once it has a message. */
+	const [chosenPlace, setNewChatPlace] = useState<NewChatPlace | null>(() =>
+		// Drawn again for a chat a computer's model was picked in.
+		parseLocalRouteId(chatModelChoice(session.agentSessionId, "api"))
+			? { kind: "computer", deviceId: null }
+			: null,
+	);
+	const newChatPlace = session.items.some((item) => item.kind === "userMessage")
+		? null
+		: chosenPlace;
+	// A chat on a computer is on ytimesy's own harness, whatever the page is on
+	// (an account's sign-in that lands late moves the page's).
+	const harnessId = newChatPlace?.kind === "computer" ? "api" : pageHarnessId;
+	useEffect(() => {
+		if (harnessId !== pageHarnessId) onHarnessIdChange(harnessId);
+	}, [harnessId, pageHarnessId, onHarnessIdChange]);
 	const harnessReady = selectedHarnessIsConnected(
 		session.connection,
 		harnessId,
@@ -658,6 +680,8 @@ export function SessionLauncher({
 		/** The draft's first message went on it. */
 		sent: boolean;
 	} | null>(null);
+	/** The computer whose models the composer offers now (target, below). */
+	const targetIdRef = useRef<string | null>(null);
 	/** The harness the next pick is for: the composer's, or the one the same click switched to. */
 	const pickHarness = useRef(harnessId);
 	pickHarness.current = harnessId;
@@ -675,6 +699,16 @@ export function SessionLauncher({
 			draftChoice.current = id
 				? { harnessId: harness, modelId: id, sent: false }
 				: null;
+		setNewChatPlace((before) =>
+			// The other harness was picked, its model not yet: that one is the cloud's.
+			!id && harness === "codex"
+				? { kind: "cloud" }
+				: placeOfPickedModel({
+						modelId: id,
+						deviceId: targetIdRef.current,
+						before,
+					}),
+		);
 		setModelId(id);
 	}
 	// The app opens a chat before its first message: "new" is no message yet.
@@ -791,6 +825,7 @@ export function SessionLauncher({
 				targetId,
 				newChat && ySquaredKind !== "computer",
 			);
+	targetIdRef.current = target?.id ?? null;
 	const chatModelPlaces = composerModelPlaces({
 		localReady: Boolean(target),
 		listedModelId: session.listedModelId || null,
@@ -899,6 +934,11 @@ export function SessionLauncher({
 		],
 		[modelPlaces.cloud, cloudModels, localModels, harnessId],
 	);
+	/** The models the composer may fall back to by itself: a new chat's own place only. */
+	const placeModels = useMemo(
+		() => modelsOfPlace(newChatPlace, models, localModels),
+		[newChatPlace, models, localModels],
+	);
 	const [attachments, setAttachments] = useState<File[]>([]);
 	/** The branch picked for a new chat, for the project it was picked in. */
 	const [basePick, setBasePick] = useState<{
@@ -921,6 +961,8 @@ export function SessionLauncher({
 	const [attachmentError, setAttachmentError] = useState<string | null>(null);
 	/** The draft whose send waits for a folder; asked for only while there is none. */
 	const [folderAskedFor, setFolderAskedFor] = useState<string | null>(null);
+	/** The draft whose send was stopped: its model is not one of the place chosen for it. */
+	const [wrongPlaceFor, setWrongPlaceFor] = useState<string | null>(null);
 	/** Why a choice in "Where it runs" did not take effect (Cloud with no cloud model). */
 	const [whereNotice, setWhereNotice] = useState<string | null>(null);
 	function attachFiles(selected: readonly File[]) {
@@ -1699,6 +1741,14 @@ export function SessionLauncher({
 				? session.models.map((model) => model.id)
 				: null;
 	const localModelChosen = localModels.some((model) => model.id === modelId);
+	const goesWhereChosen =
+		followUpLayout ||
+		ySquaredKind !== null ||
+		newChatGoesWhereChosen({
+			place: newChatPlace,
+			modelId,
+			computer: target ? { id: target.id, models: localModels } : null,
+		});
 	// The server made no new chat (its limit): said on "This computer" too, where
 	// a sign-in card has no place. Not when the message goes to a chat only this
 	// computer holds: the server's refusal does not stop that one.
@@ -1788,6 +1838,8 @@ export function SessionLauncher({
 		const computer = computers.find((choice) => choice.id === where);
 		if (!computer || computer.disabled) return;
 		setPlacePick(computer.id);
+		targetIdRef.current = computer.id;
+		setNewChatPlace({ kind: "computer", deviceId: computer.id });
 		// A local chat runs ytimesy's own harness.
 		if (harnessId !== "api") onHarnessIdChange("api");
 		const keep = computer.models.some((model) => model.id === modelId);
@@ -1844,6 +1896,7 @@ export function SessionLauncher({
 	useEffect(() => {
 		if (!defaultLocalModelId || !target) return;
 		setPlacePick(target.id);
+		setNewChatPlace({ kind: "computer", deviceId: target.id });
 		if (harnessId !== "api") onHarnessIdChange("api");
 		setModelId(defaultLocalModelId);
 	}, [defaultLocalModelId, target?.id]);
@@ -2057,14 +2110,19 @@ export function SessionLauncher({
 			const current = carried ? "" : held;
 			const wanted = choice || ownModelId || current;
 			// A computer Y² keeps its own model while its computer's models load.
-			if (ySquaredKind === "computer" && models.length === 0 && wanted)
+			// So does a new chat put on a computer: never the cloud's meanwhile.
+			if (
+				(ySquaredKind === "computer" || newChatPlace?.kind === "computer") &&
+				placeModels.length === 0 &&
+				wanted
+			)
 				return wanted;
 			return composerModelForChat({
 				current,
 				choice,
 				chatModelId: ownModelId,
-				catalog: models,
-				catalogSettled,
+				catalog: placeModels,
+				catalogSettled: catalogSettled || newChatPlace?.kind === "computer",
 				lastUsedForCatalog,
 				excludedIds: session.blockedListedModelIds,
 			});
@@ -2083,7 +2141,8 @@ export function SessionLauncher({
 		session.connection,
 		session.listedModelId,
 		session.listedModelAt,
-		models,
+		newChatPlace,
+		placeModels,
 	]);
 
 	useEffect(() => {
@@ -2195,6 +2254,13 @@ export function SessionLauncher({
 			setTriedBlock(blocked.kind);
 			return;
 		}
+		// A new chat goes where the person put it, or nowhere: the text stays.
+		if (!goesWhereChosen) {
+			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
+			setWrongPlaceFor(draftKey);
+			return;
+		}
+		setWrongPlaceFor(null);
 		if (!composerCanSend(text, false) || attachmentError || sideUnavailable)
 			return;
 		// A new local chat names the folder it works in on this computer.
@@ -3168,6 +3234,11 @@ export function SessionLauncher({
 						!localFolder ? (
 							<p className="session-attachment-error" role="alert">
 								Choose a folder for this chat.
+							</p>
+						) : null}
+						{wrongPlaceFor === draftKey && !goesWhereChosen ? (
+							<p className="session-attachment-error" role="alert">
+								Choose a model for this chat.
 							</p>
 						) : null}
 						{attachmentError || sideUnavailable ? (

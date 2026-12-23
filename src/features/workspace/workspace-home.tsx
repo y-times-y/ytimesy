@@ -133,6 +133,10 @@ import {
 } from "#/domain/message-attachment";
 import { newThreadInput } from "#/domain/mod-part-inputs";
 import { cloudCopyEndsEarlier, projectAfterMove } from "#/domain/move-to-cloud";
+import {
+	PLACE_WITHOUT_ITS_MODEL,
+	placeLacksItsModel,
+} from "#/domain/new-chat-place";
 import { openChatCookie } from "#/domain/open-chat-cookie";
 import { customizePrefillFromSearch } from "#/domain/open-customize";
 import {
@@ -4974,6 +4978,13 @@ export function WorkspaceHome({
 					excludedIds: view.blockedListedModelIds,
 				});
 			if (!resolvedModel) throw new Error("Select a model before sending.");
+			if (
+				placeLacksItsModel({
+					namesPlace: Boolean(pending.localPlace),
+					modelId: resolvedModel,
+				})
+			)
+				throw new Error(PLACE_WITHOUT_ITS_MODEL);
 			if (epoch === sessionEpoch.current) registerSend(pending);
 			if (epoch === sessionEpoch.current && pending.heldForSetup) {
 				// Shown held at once; no turn starts until the environment is ready.

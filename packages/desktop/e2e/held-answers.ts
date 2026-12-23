@@ -29,9 +29,11 @@ export async function holdAnswers(app: Desktop) {
 	});
 	return {
 		count: () => held.length,
-		/** Lets the oldest answer with these words in it land (any, without words); its first characters, or null. */
-		async landNext(words?: RegExp) {
-			const at = held.findIndex((answer) => !words || words.test(answer.body));
+		/** Lets the oldest answer (or the newest) with these words in it land (any, without words); its first characters, or null. */
+		async landNext(words?: RegExp, newest = false) {
+			const fits = (answer: { body: string }) =>
+				!words || words.test(answer.body);
+			const at = newest ? held.findLastIndex(fits) : held.findIndex(fits);
 			const [answer] = at < 0 ? [] : held.splice(at, 1);
 			if (!answer) return null;
 			await pass(answer.requestId);
