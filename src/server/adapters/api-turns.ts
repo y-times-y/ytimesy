@@ -2156,11 +2156,17 @@ const REQUEUE_STALE_BOX_TURNS_SQL = `update api_turn set state='queued',run_atte
 		 and content_home <> 'device'
 		 and run_attempts < $1 and heartbeat_at < now()-interval '45 seconds' returning id,session_id`;
 
-/** A stopped turn whose executor died settles as stopped (see settleStoppedAbandonedTurns). */
+/**
+ * A stopped turn whose executor died settles as stopped (see
+ * settleStoppedAbandonedTurns). So does one back in the queue: Stop reached it
+ * while it was claimed, then the claim was given back (releaseClaimedApiTurn,
+ * handClaimedApiTurnToObject). No claim takes it, so its chat said "Working"
+ * for good (production, 2026-12-13).
+ */
 const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 	 update api_turn set state='cancelled',updated_at=now()
-	 where state='running' and cancel_requested and heartbeat_at < now()-case when executor='durable-object'
-	  then interval '3 minutes' else interval '45 seconds' end
+	 where cancel_requested and (state='queued' or (state='running' and heartbeat_at < now()-case when executor='durable-object'
+	  then interval '3 minutes' else interval '45 seconds' end))
 	 returning session_id,id,state,created_at,executor
 	) update agent_session s set turn_status='idle',updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
