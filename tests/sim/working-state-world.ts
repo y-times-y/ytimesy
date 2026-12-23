@@ -13,12 +13,14 @@ import {
 	HELD_VIEW_FRESH_MS,
 	openedTurnStatus,
 } from "../../src/domain/chat-switch-view";
+import { createComputerTurns } from "../../src/domain/computer-turns";
 import {
 	type LocalChatListEntry,
 	localTurnStatus,
 	withLocalRunning,
 } from "../../src/domain/local-chat-reads";
 import { localConnection } from "../../src/domain/local-connection";
+import { reconcileOpenView } from "../../src/domain/open-view-reconcile";
 import {
 	isTurnRunning,
 	type SessionItem,
@@ -118,6 +120,12 @@ export class World {
 	private sweep: ReturnType<typeof setInterval> | undefined;
 	readonly source: ReturnType<typeof createLocalSessionSource>;
 	readonly hub = createUserHubStore();
+	/** What the page knows of the store's word on each turn (the real one, told by the real source). */
+	readonly turns = createComputerTurns(() => Date.now());
+	/** A view from elsewhere landed since the page last drew. */
+	private justLanded = false;
+	/** The open chat whose own read landed since the page last drew. */
+	private justRead: string | null = null;
 	violations: string[] = [];
 	private seq = 0;
 	/** What the store said last, per chat: state, transitions seen, since when running. */
@@ -184,6 +192,7 @@ export class World {
 					};
 				},
 				queued: async () => [],
+				rememberView: async () => undefined,
 				send: async (input: {
 					chatId: string;
 					text: string;
@@ -203,8 +212,48 @@ export class World {
 		);
 		this.source = createLocalSessionSource({
 			bridge: bridge as never,
-			server: {} as never,
+			// The server holds no record of these chats' content: it names no chat.
+			server: {
+				session: async () => ({
+					agentSessionId: null,
+					items: [],
+					turnStatus: "idle",
+				}),
+				queued: async () => [],
+			} as never,
+			turns: this.turns,
 		});
+	}
+
+	/** The runner's event reaches the page (workspace-home.tsx, onTurnProgress). */
+	private runnerSays(chatId: string, turn: "running" | "ended") {
+		if (!this.alive) return;
+		this.turns.heard(chatId, turn);
+		this.source.noteLocalTurn(chatId);
+	}
+
+	/** A view of the open chat lands on the page: workspace-home.tsx applySessionView. */
+	private land(turnStatus: SessionTurnStatus) {
+		if (!this.open) return;
+		const next = reconcileOpenView({
+			current: {
+				agentSessionId: this.open,
+				items: [] as SessionItem[],
+				turnStatus: this.session.turnStatus,
+			},
+			received: { agentSessionId: this.open, items: [], turnStatus },
+			progressFresh: false,
+			stopRequested: false,
+			computerTurnRuns:
+				!process.env.SIM_NO_RULE && this.turns.of(this.open) === "running",
+		});
+		if (next) this.session = { id: this.open, turnStatus: next.turnStatus };
+	}
+
+	/** An older read, the server's record or the browser's copy of the open chat lands now, whatever it says. */
+	fromElsewhere(turnStatus: SessionTurnStatus) {
+		this.land(turnStatus);
+		this.justLanded = true;
 	}
 
 	static async create() {
@@ -306,6 +355,7 @@ export class World {
 			messagesFrom: first ? 0 : 1,
 		});
 		this.noteStore(request.chatId);
+		this.runnerSays(request.chatId, "running");
 		this.tellServer(request.chatId, "running");
 		const run: Run = {
 			chatId: request.chatId,
@@ -398,6 +448,7 @@ export class World {
 				});
 				run.done = true;
 				this.noteStore(run.chatId);
+				this.runnerSays(run.chatId, "ended");
 				this.tellServer(
 					run.chatId,
 					state === "failed" ? "failed" : "completed",
@@ -689,11 +740,17 @@ export class World {
 		this.justSwitched = true;
 		this.lastPoll = Date.now();
 	}
-	private poll() {
+	/** The open chat's own read, through the real source and the page's one rule. */
+	private async poll() {
 		if (!this.open || !this.alive) return;
-		const info = this.store.chatInfo(this.open);
-		if (info) {
-			this.session = { id: this.open, turnStatus: turnStatusOf(info) };
+		// A chat the store does not hold is read from the server, as on the page.
+		const view = await this.source.session({
+			sessionId: this.open,
+			projectId: "p",
+		});
+		this.land(view.turnStatus);
+		if (view.agentSessionId === this.open) {
+			this.justRead = this.open;
 			this.readAt = Date.now();
 		}
 		this.lastPoll = Date.now();
@@ -729,9 +786,11 @@ export class World {
 			for (const id of CHAT_IDS)
 				this.serverRows.set(id, this.serverStatus.get(id) ?? "idle");
 		this.entries = await this.source.entries();
-		if (full || Date.now() - this.lastPoll >= POLL_MS) this.poll();
+		if (full || Date.now() - this.lastPoll >= POLL_MS) await this.poll();
 		this.check(full);
 		this.justSwitched = false;
+		this.justLanded = false;
+		this.justRead = null;
 	}
 
 	private check(full: boolean) {
@@ -773,6 +832,10 @@ export class World {
 					this.violations.push(
 						`(a) chat ${CHAT_IDS.indexOf(id as never)}: the page's list says running, sidebar row shows done`,
 					);
+				if (this.justLanded && this.open === id && open === "done")
+					this.violations.push(
+						`(a) chat ${CHAT_IDS.indexOf(id as never)}: the page's list says running, a view from elsewhere made the open chat show done`,
+					);
 				if (this.justSwitched && this.open === id && open === "done")
 					this.violations.push(
 						`(a) chat ${CHAT_IDS.indexOf(id as never)}: the page's list says running, the chat just opened shows done (hub says ${this.hub.turnStatus(id)})`,
@@ -797,6 +860,11 @@ export class World {
 			)
 				this.violations.push(
 					`(i) chat ${CHAT_IDS.indexOf(id as never)}: ended while away, the page's list says ended, the chat opened shows working from an old held view`,
+				);
+			// (j) the opposite: the open chat's own read always ends a turn the store ended.
+			if (!running && this.justRead === id && open === "working")
+				this.violations.push(
+					`(j) chat ${CHAT_IDS.indexOf(id as never)}: the store says ${seen.state}, the open chat still shows working after its own read`,
 				);
 			// (d) once everything is quiet, what is shown equals the store.
 			const quiet =
