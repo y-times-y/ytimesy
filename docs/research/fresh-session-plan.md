@@ -104,3 +104,10 @@ very long chat the oldest would not.
   the test's name. Fixed: commands end with their own status, the offline proof now checks
   that, and projects are made under a neutral path (`--work`). No scenario, grader, metric
   or rule of judgement changed.
+- 2026-12-23, after the next session (rule-do-not-touch, CURRENT, passed). Not counted
+  either: commands ended normally, but git printed a sandbox message about its cache file.
+  Allowed, and the pair starts over so that both arms see the same thing.
+- 2026-12-23: go given for one pair of every scenario only, stopping when the plan's week
+  rises more than 12 points or its five-hour window passes 80%. More pairs are the owner's
+  decision. Also recorded per session: time spent compacting or resetting, time spent
+  searching the saved session, and whether the final turn looked at all.

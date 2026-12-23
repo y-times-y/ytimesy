@@ -37,7 +37,7 @@ export async function sandboxedMachines(input: {
 (deny file-read* (subpath "${homedir()}") (subpath "${runs}"))
 (deny file-write*)
 (allow file-read* file-write* (subpath "${home}"))
-(allow file-write* (regex #"^/private/tmp/ytimesy") (subpath "/dev"))
+(allow file-write* (regex #"^/private/tmp/ytimesy") (regex #"/T/xcrun_db") (subpath "/dev"))
 (allow file-read-metadata (subpath "${runs}") (subpath "${homedir()}"))
 (allow file-read* ${above.map((path) => `(literal "${path}")`).join(" ")})
 (allow process-exec (with no-sandbox) (literal "/bin/ps"))`;

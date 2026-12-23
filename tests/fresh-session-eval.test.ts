@@ -282,7 +282,7 @@ describe.runIf(
 		// What the command runner itself needs: without these every command ends with status 1.
 		const needs = await machines.exec(
 			"local" as never,
-			`cd ${home} && /bin/bash -c 'pwd; ps -o pid= -p $$'`,
+			`cd ${home} && /bin/bash -c 'pwd; ps -o pid= -p $$; git --version'`,
 			10_000,
 		);
 		expect(needs).toMatchObject({ exitCode: 0, stderr: "" });
