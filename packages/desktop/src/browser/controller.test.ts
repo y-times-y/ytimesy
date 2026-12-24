@@ -4,6 +4,7 @@ const world = vi.hoisted(() => ({
 	views: [] as Array<{
 		contents: { destroyed: boolean; closed: number };
 		viewDestroyed: boolean;
+		visible: boolean;
 	}>,
 	windowOf: null as null | {
 		destroyed: boolean;
@@ -19,7 +20,11 @@ const world = vi.hoisted(() => ({
 vi.mock("electron", () => {
 	const gone = () => new Error("Object has been destroyed");
 	class WebContentsView {
-		state = { contents: { destroyed: false, closed: 0 }, viewDestroyed: false };
+		state = {
+			contents: { destroyed: false, closed: 0 },
+			viewDestroyed: false,
+			visible: true,
+		};
 		webContents: Record<string, unknown>;
 		constructor() {
 			const state = this.state;
@@ -52,8 +57,9 @@ vi.mock("electron", () => {
 		setBounds() {
 			if (this.state.viewDestroyed) throw gone();
 		}
-		setVisible() {
+		setVisible(visible: boolean) {
 			if (this.state.viewDestroyed) throw gone();
+			this.state.visible = visible;
 		}
 		getVisible() {
 			if (this.state.viewDestroyed) throw gone();
@@ -155,6 +161,43 @@ describe("browser page teardown", () => {
 		expect(controller.service.hasPage("bad")).toBe(false);
 		expect(controller.service.hasPage("good")).toBe(false);
 		expect(world.views[1].contents.closed).toBe(1);
+		controller.closeAll();
+	});
+});
+
+describe("the browser's page over the window", () => {
+	const bounds = { x: 0, y: 0, width: 100, height: 100 };
+	const visible = () => world.views.map((view) => view.visible);
+
+	it("is one at a time in a window: showing a chat's page hides the others", () => {
+		const controller = setup();
+		const win = openShown(controller, "a");
+		controller.show(win as never, "b", bounds, 1);
+		expect(visible()).toEqual([false, true]);
+		controller.show(win as never, "a", bounds, 1);
+		expect(visible()).toEqual([true, false]);
+		controller.closeAll();
+	});
+
+	it("leaves another window's page alone", () => {
+		const controller = setup();
+		openShown(controller, "a");
+		openShown(controller, "b");
+		expect(visible()).toEqual([true, true]);
+		controller.closeAll();
+	});
+
+	it("goes when its window's own page loads again or crashes, past a view already destroyed", () => {
+		const controller = setup();
+		const win = openShown(controller, "a");
+		controller.show(win as never, "b", bounds, 1);
+		openShown(controller, "elsewhere");
+		world.views[0].viewDestroyed = true;
+		expect(() => controller.hideIn(win as never)).not.toThrow();
+		expect(visible()).toEqual([false, false, true]);
+		// The page itself is kept: its chat shows it again.
+		controller.show(win as never, "b", bounds, 1);
+		expect(visible()[1]).toBe(true);
 		controller.closeAll();
 	});
 });

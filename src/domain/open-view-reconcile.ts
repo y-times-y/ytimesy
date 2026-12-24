@@ -31,6 +31,8 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	/** The live stream delivered a snapshot a moment ago: it is the truth for a running turn. */
 	readonly progressFresh: boolean;
 	readonly stopRequested: boolean;
+	/** This computer's own store says the chat's turn runs (computer-turns.ts): only it, or a Stop, ends the turn. */
+	readonly computerTurnRuns?: boolean;
 	/** The message a held send is waiting on (it moves between rows as it is released). */
 	readonly awaitedHeldMessageId?: string;
 	/** What this page sent that is not safely in its views yet (session-item.ts). */
@@ -40,6 +42,17 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	const { current } = input;
 	// An older state (read before a newer one, delivered after it) is ignored.
 	if (viewIsBehind(current.items, input.received.items, input.sends ?? []))
+		return withComputerQueue(current, input.received.items);
+	if (
+		(input.received.agentSessionId ?? current.agentSessionId) ===
+			current.agentSessionId &&
+		computerTurnStands({
+			computerTurnRuns: input.computerTurnRuns,
+			shown: current.turnStatus,
+			said: input.received.turnStatus,
+			stopRequested: input.stopRequested,
+		})
+	)
 		return withComputerQueue(current, input.received.items);
 	let next = input.received;
 	// The server names no chat for one it has no record of (a new chat in a
@@ -123,6 +136,25 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	})
 		? next
 		: null;
+}
+
+/**
+ * The rule of computer-turns.ts, for any word about a turn: a running turn this
+ * computer's store still runs stands, whatever ends it elsewhere. (An end the
+ * store itself said has already changed its word, so it never comes here.)
+ */
+export function computerTurnStands(input: {
+	readonly computerTurnRuns: boolean | undefined;
+	readonly shown: SessionTurnStatus;
+	readonly said: SessionTurnStatus;
+	readonly stopRequested: boolean;
+}): boolean {
+	return (
+		input.computerTurnRuns === true &&
+		input.shown === "running" &&
+		input.said !== "running" &&
+		!input.stopRequested
+	);
 }
 
 /**
