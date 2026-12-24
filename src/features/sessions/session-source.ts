@@ -1,3 +1,7 @@
+import {
+	type ComputerTurn,
+	createComputerTurns,
+} from "#/domain/computer-turns";
 import { DEVICE_CONTENT_HOME_REFUSAL } from "#/domain/content-home";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { localChats } from "#/domain/local-first-active";
@@ -30,6 +34,12 @@ let source: Promise<
 	import("./local-session-source").LocalSessionSource
 > | null = null;
 
+/** What this computer's store last said of each chat's turn (empty in a browser). */
+const computerTurns = createComputerTurns();
+/** Whether this computer runs a turn of the chat, by its own store; undefined when it has no say. */
+export const computerTurn = (chatId: string | null | undefined) =>
+	chatId && movedToCloud.has(chatId) ? undefined : computerTurns.of(chatId);
+
 const serverReads = () => ({
 	delta: (data: Input<"delta">) => getCodexSessionDelta({ data } as never),
 	session: (data: Input<"session">) => getCodexSession({ data } as never),
@@ -49,6 +59,7 @@ function localSource() {
 			bridge,
 			server: serverReads() as never,
 			onMoved: markMoved,
+			turns: computerTurns,
 		}),
 	);
 	return source;
@@ -444,6 +455,7 @@ export function onChatMoved(listener: () => void) {
 function markMoved(chatId: string) {
 	if (movedToCloud.has(chatId)) return;
 	movedToCloud.add(chatId);
+	computerTurns.forget(chatId);
 	for (const listener of moveListeners) listener();
 }
 /** The person moved the chat back to a computer: neither an earlier move nor a list read before now says where it is. */
@@ -560,7 +572,8 @@ export function noteChatModel(
 	);
 }
 
-/** A turn started on this computer: the local source looks again for the chat. */
-export function noteLocalTurnStarted(chatId: string) {
+/** The runner says a turn of the chat runs or ended here: the local source looks again for the chat. */
+export function noteLocalTurn(chatId: string, turn: ComputerTurn) {
+	computerTurns.heard(chatId, turn);
 	void source?.then((read) => read.noteLocalTurn(chatId));
 }
