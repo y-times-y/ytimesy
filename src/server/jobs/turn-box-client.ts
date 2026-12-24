@@ -860,6 +860,8 @@ export class TurnBoxTurnSession {
 	reportAtFinalize:
 		| { summary: string; eventType: "completed" | "failed" }
 		| undefined = undefined;
+	/** Why the turn failed, sent with finalize: the edge records it. */
+	failureAtFinalize: string | undefined = undefined;
 	/** When the edge last confirmed the lease (a renewal, or a checkpoint's piggybacked one). */
 	private renewedAt = Number.NEGATIVE_INFINITY;
 	/** The state this box last checkpointed: the turn's own history, kept so a step boundary needs no read. */
@@ -1762,6 +1764,9 @@ export class TurnBoxTurnSession {
 							: {}),
 						...(this.publishAfterFinalize ? { publish: true } : {}),
 						...(this.reportAtFinalize ? { report: this.reportAtFinalize } : {}),
+						...(state === "failed" && this.failureAtFinalize
+							? { failure: this.failureAtFinalize }
+							: {}),
 					},
 		);
 		if (!response.ok)

@@ -419,6 +419,16 @@ export const finalizeRequest = z.object({
 			eventType: z.enum(["completed", "failed"]),
 		})
 		.optional(),
+	/**
+	 * Why a turn server's turn failed (turnFailureCause: short plain words, no
+	 * content). The edge records it and tells the owner; one that is not in
+	 * that shape is dropped, never a reason to refuse the turn's ending.
+	 */
+	failure: z
+		.string()
+		.regex(/^[A-Za-z0-9_./-]{1,120}$/)
+		.optional()
+		.catch(undefined),
 });
 export const finalizeResponse = z.object({
 	state: z.enum(["completed", "failed", "cancelled"]).nullable(),
@@ -603,6 +613,8 @@ export const Y_SQUARED_PORT_DEPS = [
 	"setModel",
 	"place",
 	"deviceChats",
+	"cloudThreads",
+	"setMachineSize",
 	"isYSquared",
 	"threadExtras",
 	"logDecisions",

@@ -4719,19 +4719,23 @@ async function runApiTurnAttempt(
 			}).catch(() => {});
 		// Every failure the user saw leaves a cause, whichever executor ran the turn (the record above is for
 		// turns without model access only).
-		if (!userCancelled)
-			void reportInterruption({
-				kind: "turn-failed",
-				turnId: turn.id,
-				sessionId: turn.session_id,
-				cause: turnFailureCause(
-					failureStage,
-					error,
-					machineFailureMessage(error) ? machineFailureClass(error) : null,
-				),
-				recovered: false,
-				userVisible: true,
-			}).catch(() => {});
+		if (!userCancelled) {
+			const cause = turnFailureCause(
+				failureStage,
+				error,
+				machineFailureMessage(error) ? machineFailureClass(error) : null,
+			);
+			if (ports.turnFailed) ports.turnFailed(cause);
+			else
+				void reportInterruption({
+					kind: "turn-failed",
+					turnId: turn.id,
+					sessionId: turn.session_id,
+					cause,
+					recovered: false,
+					userVisible: true,
+				}).catch(() => {});
+		}
 		// A turn out of time failed, not stopped: the user and a parent agent both hear why.
 		const timedOut = abort.signal.reason instanceof TurnTimeLimitReached;
 		const settledState =
