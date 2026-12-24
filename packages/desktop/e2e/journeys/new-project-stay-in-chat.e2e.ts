@@ -38,3 +38,30 @@ test("a person opens a new project's Super agent while the server is slow: they 
 		},
 		{ repos: ["shop-app"] },
 	));
+
+// The same late step, after a first message: the person started a chat in the
+// new project and sent, the lists came in, and the page went to an empty new
+// chat over the one that was answering (seen on CI in control-matrix).
+test("a person sends a first message in a new project while the server is slow: the chat stays on screen with its answer", () =>
+	journey(
+		context,
+		"new-project-first-message",
+		async (app) => {
+			const slow = await app.delayRequestsWith("/api/projects");
+			await app.addProjectFromFolder();
+			const { chatId } = await app.startChat("Write the release notes", {
+				folder: "shop-app",
+			});
+			expect(slow.delayed(), "the project list was slow").toBeGreaterThan(0);
+			await slow.release();
+			await delay(3000);
+			expect(
+				await app.path(),
+				"still in the chat once the server answered",
+			).toContain(chatId);
+			await app.waitForReply(chatId, "Write the release notes");
+			const { toasts, pageErrors } = await app.problems();
+			expect([...toasts, ...pageErrors]).toEqual([]);
+		},
+		{ repos: ["shop-app"] },
+	));
