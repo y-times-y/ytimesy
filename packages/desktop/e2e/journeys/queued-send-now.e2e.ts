@@ -355,6 +355,8 @@ test("from the web, a removed waiting message stays gone when an older read land
 				await (await removed).finished();
 				letGo();
 				await until("the held read landed", async () => landed);
+				// The rest of the reads go as they are (one under way when the page closes is no error).
+				await tab.unrouteAll({ behavior: "ignoreErrors" });
 				await delay(1000);
 				expect(
 					await sees(
@@ -373,6 +375,7 @@ test("from the web, a removed waiting message stays gone when an older read land
 				throw error;
 			} finally {
 				letGo();
+				await web?.page.unrouteAll({ behavior: "ignoreErrors" });
 				await web?.close();
 			}
 		},
