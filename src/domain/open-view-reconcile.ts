@@ -84,6 +84,9 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 				),
 			],
 		};
+	// Whether the view may end the running turn is judged by what it holds itself:
+	// a message put back below does not make an older view know of that message.
+	const held = next.items;
 	// What the person just sent stays shown until a view holds it.
 	if (sameChat) {
 		const kept = itemsKeepingSends(
@@ -115,7 +118,7 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 		currentStatus: current.turnStatus,
 		nextStatus: next.turnStatus,
 		currentItems: current.items,
-		nextItems: next.items,
+		nextItems: held,
 		stopRequested: input.stopRequested,
 	})
 		? next

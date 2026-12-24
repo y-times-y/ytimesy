@@ -3504,7 +3504,9 @@ async function runApiTurnAttempt(
 						// with Y²'s own prompt and only its tools.
 						...(ySquared
 							? {
-									ySquared: { instructions: ySquaredInstructions() },
+									ySquared: {
+										instructions: ySquaredInstructions({ cloud: true }),
+									},
 								}
 							: {
 									workspace: checkout,

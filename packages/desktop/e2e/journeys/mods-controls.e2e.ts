@@ -37,7 +37,7 @@ test("every control has its stable name, and one style moves the model picker ne
 				`[...new Set([...document.querySelectorAll('[data-control]')].map(e => e.getAttribute('data-control')))]`,
 				false,
 			);
-			// The ones an open chat shows (Stop or Send by whether a turn runs; the expand button only with the panel open). Send is checked in the new chat below.
+			// The ones an open chat shows (Stop or Send by whether a turn runs; the expand button only with the panel open; Settled only with older threads, checked right after). Send is checked in the new chat below.
 			for (const control of Object.keys(UI_CONTROLS).filter(
 				(name) =>
 					![
@@ -48,9 +48,18 @@ test("every control has its stable name, and one style moves the model picker ne
 						"right-panel-new-tab",
 						"place-toggle",
 						"thread-badge",
+						"settled-toggle",
 					].includes(name),
 			))
 				expect(present, control).toContain(control);
+			// Whether there are older threads depends on the journeys before this one.
+			expect(
+				await app.c.eval<number>(
+					`document.querySelectorAll('.sidebar-settled-toggle:not([data-control="settled-toggle"])').length`,
+					false,
+				),
+				"a Settled button without its name",
+			).toBe(0);
 
 			// A new chat: the picker sits at the left, Send at the right.
 			await app.openSidebar();

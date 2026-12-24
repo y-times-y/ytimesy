@@ -21,6 +21,7 @@ import {
 	fusionPairProfile,
 } from "#/domain/fusion-pairs";
 import {
+	cloudAppChangeInstructions,
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
@@ -615,7 +616,7 @@ describe("Y²'s scoping rubric and model policy on the API, Codex and Grok route
 			projectKnowledge: null,
 			ySquared: true,
 		} as never);
-		expect(text).toBe(ySquaredInstructions());
+		expect(text).toBe(ySquaredInstructions({ cloud: true }));
 		expect(text).toContain("Size the brief to the task");
 		expect(text).toContain("- Model per task");
 	});
@@ -657,7 +658,7 @@ describe("browser instructions follow where the chat runs", () => {
 });
 
 describe("the Customize rule", () => {
-	const rule = customizeInstructions();
+	const rule = cloudAppChangeInstructions(OPEN_CUSTOMIZE_TOOL);
 	it("is in a root chat's prompt whenever open_customize is offered, on the lean and the current surface", () => {
 		const tools = { bash: stub, [OPEN_CUSTOMIZE_TOOL]: stub };
 		expect(agentTurnInstructions({ ...base, session: {}, tools })).toContain(
@@ -704,6 +705,7 @@ describe("the rule for changing ytimesy from a chat on the desktop app", () => {
 			});
 			expect(prompt).toContain(appCustomizeInstructions());
 			expect(prompt).not.toContain(customizeInstructions());
+			expect(prompt).not.toContain(cloudAppChangeInstructions());
 		}
 	});
 });
