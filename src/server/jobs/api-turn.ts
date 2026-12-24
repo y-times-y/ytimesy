@@ -55,6 +55,7 @@ import {
 	TURN_COORDINATION_RENEW_EVERY_MS,
 	type TurnControl,
 } from "#/domain/conversation-turn-control";
+import { keepCutAnswer } from "#/domain/cut-answer";
 import { userForbidsDelegation } from "#/domain/delegation-policy";
 import { isDevelopmentEnvironment } from "#/domain/development-environment";
 import { SETUP_CAUGHT_UP_NOTICE } from "#/domain/fresh-machine-setup";
@@ -948,6 +949,8 @@ async function runApiTurnAttempt(
 				);
 	/** Messages sent now that a step was already given: they drop no other call. */
 	let offeredSends: ReadonlySet<string> = new Set();
+	/** The call was dropped for a message sent now, not for the step's deadline. */
+	let droppedForSend = false;
 	/**
 	 * A message was sent to this turn now: a model call still sampling (no tool
 	 * started) is dropped like a soft deadline, so the next step reads the
@@ -966,8 +969,10 @@ async function runApiTurnAttempt(
 			ports.queuedSends
 				?.released()
 				.some(({ item }) => !offeredSends.has(item.id))
-		)
+		) {
+			droppedForSend = true;
 			softStop.abort(new Error("A queued message was sent."));
+		}
 	};
 	const stopHearingSends = ports.queuedSends?.onRelease(dropCallForSentMessage);
 	const pressure = ports.writePressure ?? writePressure;
@@ -4316,14 +4321,24 @@ async function runApiTurnAttempt(
 		) {
 			try {
 				const partial = failedAttempt?.uncommittedIds ?? [];
-				if (partial.length)
+				if (failedAttempt?.droppedStepSaved) messages = failedAttempt.committed;
+				// Dropped for a sent message: the words already read stay. (Without
+				// steps the next call would reuse their ids: retracted then.)
+				if (partial.length && step && droppedForSend) {
+					const kept = keepCutAnswer(
+						items,
+						turn.id,
+						partial.map((id) => `step-${step.index}:${id}`),
+					);
+					items = kept.items;
+					messages = [...messages, ...kept.messages];
+				} else if (partial.length)
 					items = applyApiProgress(items, turn.id, {
 						type: "retract",
 						ids: step
 							? partial.map((id) => `step-${step.index}:${id}`)
 							: [...partial],
 					});
-				if (failedAttempt?.droppedStepSaved) messages = failedAttempt.committed;
 				await checkpointApiTurn(turn, messages, items);
 				console.warn("Model step was cut short; it continues.", {
 					index: step?.index,
