@@ -1,5 +1,6 @@
 import { edgeSigningSecret } from "#/domain/edge-signing-secret";
 import {
+	changesBlockingSwitch,
 	DIRTY_BRANCH_SWITCH_MESSAGE,
 	fetchedBranchCommand,
 } from "#/domain/git-branch-switch";
@@ -87,8 +88,7 @@ function stderrTail(result: { stderr?: unknown }, limit: number) {
 const STATUS_READ_BUDGETS_MS = [30_000, 60_000, 120_000] as const;
 const COMMAND_TIMED_OUT_EXIT = 124;
 
-async function readCheckoutStatus(host: GitTransferHost, dest: string) {
-	const command = `git -C ${dest} status --porcelain`;
+async function readCheckoutStatus(host: GitTransferHost, command: string) {
 	for (const [attempt, budget] of STATUS_READ_BUDGETS_MS.entries()) {
 		const started = Date.now();
 		const result = await host.exec(command, budget);
@@ -331,7 +331,12 @@ export async function receiveProxiedRepository(
 	const branch = input.workingBranch || input.branch;
 	await checkBranchNames(host, [input.branch, branch]);
 	if (input.mode !== "clone") {
-		const dirty = await readCheckoutStatus(host, dest);
+		const dirty = await readCheckoutStatus(
+			host,
+			input.mode === "switch"
+				? changesBlockingSwitch(input.destination, branch)
+				: `git -C ${dest} status --porcelain`,
+		);
 		if (dirty && input.mode === "switch")
 			throw new Error(DIRTY_BRANCH_SWITCH_MESSAGE);
 		if (dirty) return "dirty";
@@ -339,7 +344,7 @@ export async function receiveProxiedRepository(
 	return withProxyGit(host, input, "read", async (git, url) => {
 		await checked(
 			host,
-			`set -eu\n${input.mode === "clone" ? `test ! -e ${dest}\nmkdir -p ${dest}\ngit -C ${dest} init` : `test -z "$(git -C ${dest} status --porcelain)"`}`,
+			`set -eu\n${input.mode === "clone" ? `test ! -e ${dest}\nmkdir -p ${dest}\ngit -C ${dest} init` : input.mode === "update" ? `test -z "$(git -C ${dest} status --porcelain)"` : ":"}`,
 			input.mode === "clone"
 				? "Workspace Git could not create the checkout."
 				: "Workspace Git found uncommitted changes in the checkout.",
