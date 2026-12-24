@@ -356,7 +356,7 @@ import {
 import { FirstProjectHeading } from "../projects/first-project-heading";
 import { useProjectForFolder } from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
-import { noteChatOpened } from "../projects/still-here";
+import { noteChatOpened, noteMessageSent } from "../projects/still-here";
 import {
 	HeldForSetupContext,
 	retryWorkspace,
@@ -6393,6 +6393,7 @@ export function WorkspaceHome({
 												onSend={rememberSend(
 													withCloudConsent((text, modelId, options) => {
 														askForFinishNotifications();
+														noteMessageSent();
 														const epoch = sessionEpoch.current;
 														const previousTurnStatus = session.turnStatus;
 														// A running chat keeps the follow-up. Clearing its id here is

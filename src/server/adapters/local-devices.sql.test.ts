@@ -392,6 +392,19 @@ it("names the chats that are local for privacy: on a computer now, or once ran t
 	// Another account's ids are never reported.
 	expect(await devices.localChatIds("bob", [chat, moved])).toEqual(new Set());
 	expect(await devices.localChatIds("alice", [])).toEqual(new Set());
+
+	// The same question the other way round, for one project: what may be read.
+	const elsewhere = randomUUID();
+	const bobs = randomUUID();
+	await db.query(
+		"insert into agent_session(id,user_id,project_id) values($1,'alice','p2'),($2,'bob','p1')",
+		[elsewhere, bobs],
+	);
+	const all = [chat, moved, cloudOnly, elsewhere, bobs, randomUUID()];
+	expect(await devices.cloudThreadIds("alice", "p1", all)).toEqual([cloudOnly]);
+	expect(await devices.cloudThreadIds("alice", "p2", all)).toEqual([elsewhere]);
+	expect(await devices.cloudThreadIds("bob", "p1", all)).toEqual([bobs]);
+	expect(await devices.cloudThreadIds("alice", "p1", [])).toEqual([]);
 });
 
 async function queueTurn(deviceId: string, user = "alice") {

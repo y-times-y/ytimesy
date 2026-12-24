@@ -14,7 +14,7 @@ import {
 } from "../services/y-squared-tools";
 import { agentSessionMetadataForOwner } from "./agent-sessions";
 import type { ApiTurn } from "./api-turns";
-import { chatPlacement } from "./local-devices";
+import { chatPlacement, cloudThreadIds } from "./local-devices";
 import { projectYMode } from "./y-mode";
 
 /**
@@ -38,6 +38,8 @@ export type TurnBoxYSquaredDeps = {
 	readonly yMode?: typeof projectYMode;
 	/** Where a chat runs (default: the database). */
 	readonly placement?: typeof chatPlacement;
+	/** Which threads never ran on a computer (default: the database). */
+	readonly cloudThreads?: typeof cloudThreadIds;
 };
 
 const text = (value: unknown, op: string, max = 512) => {
@@ -328,8 +330,10 @@ export async function ySquaredPort(
 			if (!computer) return [];
 			return [...(await run.deviceChats(user, computer.deviceId, ids))];
 		}
-		case "localChats": {
-			// Which of these chats are private to a computer: a cloud Y² reads only their titles.
+		case "cloudThreads": {
+			// Which of these threads the cloud Y² may read: those of this account
+			// and project that never ran on a computer. Every other id is left out,
+			// and the box treats what is left out as private.
 			ownUser(args[0]);
 			const ids = args[1];
 			if (
@@ -337,8 +341,20 @@ export async function ySquaredPort(
 				ids.length > 500 ||
 				!ids.every((id) => typeof id === "string" && id.length <= 128)
 			)
-				throw new TurnBoxPortForbidden("y2:localChats:ids");
-			return [...(await run.localChats(user, ids))];
+				throw new TurnBoxPortForbidden("y2:cloudThreads:ids");
+			return (deps.cloudThreads ?? cloudThreadIds)(user, project, ids);
+		}
+		case "setMachineSize": {
+			// Only a thread of the project, and never one on a computer.
+			ownUser(args[0]);
+			const size = args[2];
+			if (
+				computer ||
+				(size !== "small" && size !== "medium" && size !== "large")
+			)
+				throw new TurnBoxPortForbidden("y2:setMachineSize:size");
+			const target = await thread(args[1]);
+			return (await run.setMachineSize?.(user, target.id, size)) ?? false;
 		}
 		case "isYSquared": {
 			// Whether one chat is a Y² of this project (read from the project's mode).

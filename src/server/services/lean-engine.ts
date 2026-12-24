@@ -15,7 +15,16 @@ import {
 	LEAN_MAX_BYTES,
 } from "./lean-output";
 import { READ_SCRIPT, TAIL_SCRIPT, WRITE_SCRIPT } from "./lean-scripts";
+import { COMMAND_OUTPUT_PREFIXES } from "./output-locations";
 import { toolRequestFingerprint } from "./tool-execution-identity";
+import {
+	type Around,
+	codePoints,
+	cutMarginVariable,
+	outputMayGoOn,
+	redactedBeforeCut,
+	shownWindow,
+} from "./turn-secrets";
 
 /**
  * The lean builder surfaces (docs/builder-tool-surface.md): each model family
@@ -74,6 +83,8 @@ type CommandPage = {
 	stdout?: string;
 	start?: number;
 	nextStart?: number | null;
+	/** The output has more than this page already. */
+	more?: boolean;
 	note?: string;
 };
 
@@ -121,6 +132,37 @@ export const LEAN_YIELD_MAX_SECONDS = 30;
 const HELPER_EXEC_MS = 30_000;
 /** Where a write may land: the repository (the workspace cwd) and the memory repo. */
 const writableRoots = (cwd: string) => [cwd, MEMORY_DIRECTORY];
+
+const LINE_CUT = "... [line truncated]";
+
+/** A page as READ_SCRIPT printed it, with the turn's own values masked across its edges. */
+function shownFile(
+	printed: FileRead & { around?: Around; rests?: Record<string, string> },
+): FileRead {
+	if (!("lines" in printed) || !printed.around) return printed;
+	const { around, rests, ...page } = printed;
+	const lines = page.lines.map((line, index) =>
+		rests?.[index] === undefined
+			? line
+			: `${shownWindow(line.slice(0, -LINE_CUT.length), ["", rests[index]]).text}${LINE_CUT}`,
+	);
+	return {
+		...page,
+		lines: lines.length
+			? shownWindow(
+					lines.join("\n"),
+					[around[0], around[1] ? `\n${around[1]}` : ""],
+					{
+						keepNewlines: true,
+						// A command's own output file may stop in the middle of a value.
+						goesOn: COMMAND_OUTPUT_PREFIXES.some((prefix) =>
+							page.path.startsWith(prefix),
+						),
+					},
+				).text.split("\n")
+			: lines,
+	};
+}
 
 /** The shared engine: one command runner, one file reader/writer, one edit matcher, one output limit. */
 export function leanEngine(base: ToolSet, context: LeanEngineContext) {
@@ -183,7 +225,7 @@ export function leanEngine(base: ToolSet, context: LeanEngineContext) {
 		const complete =
 			page.start === from &&
 			(page.status === "running"
-				? text.length < 32_000
+				? !(page.more ?? text.length >= 32_000)
 				: page.nextStart === null || page.nextStart === undefined);
 		if (complete) {
 			const truncation = keepTail(text, { maxBytes });
@@ -198,7 +240,7 @@ export function leanEngine(base: ToolSet, context: LeanEngineContext) {
 		}
 		const result = await workspace.machines.exec(
 			workspace.vm,
-			`python3 -c ${quote(TAIL_SCRIPT)} ${quote(outputPath(id))} ${from} ${maxBytes + 1}`,
+			`${cutMarginVariable()}python3 -c ${quote(TAIL_SCRIPT)} ${quote(outputPath(id))} ${from} ${maxBytes + 1}${outputMayGoOn(page) ? " 1" : ""}`,
 			HELPER_EXEC_MS,
 		);
 		if (result.exitCode)
@@ -212,12 +254,16 @@ export function leanEngine(base: ToolSet, context: LeanEngineContext) {
 			cut: boolean;
 			lines: number;
 			end: number;
+			around?: Around;
 		};
-		const truncation = keepTail(tail.text, { maxBytes });
+		const { text: shownTail, held } = shownWindow(tail.text, tail.around, {
+			goesOn: outputMayGoOn(page),
+		});
+		const truncation = keepTail(shownTail, { maxBytes });
 		const shownLines = truncation.lastLine - truncation.firstLine + 1;
 		return {
 			output: truncation.content,
-			end: page.status === "running" ? tail.end : undefined,
+			end: page.status === "running" ? tail.end - codePoints(held) : undefined,
 			note:
 				truncation.truncated || tail.cut
 					? commandTruncationNote(
@@ -442,12 +488,12 @@ export function leanEngine(base: ToolSet, context: LeanEngineContext) {
 			const workspace = await ready();
 			const result = await workspace.machines.exec(
 				workspace.vm,
-				`python3 -c ${quote(READ_SCRIPT)} ${quote(path)} ${quote(workspace.cwd)} page ${Math.max(1, range.offset)} ${Math.max(1, range.limit)} ${LEAN_MAX_BYTES} ${range.maxLineCharacters ?? 0}`,
+				`${cutMarginVariable()}python3 -c ${quote(READ_SCRIPT)} ${quote(path)} ${quote(workspace.cwd)} page ${Math.max(1, range.offset)} ${Math.max(1, range.limit)} ${LEAN_MAX_BYTES} ${range.maxLineCharacters ?? 0}`,
 				HELPER_EXEC_MS,
 			);
 			if (result.exitCode || result.stdout.length > 8_000_000)
 				throw new Error(`Could not read ${path}.`);
-			return JSON.parse(result.stdout) as FileRead;
+			return shownFile(JSON.parse(result.stdout));
 		},
 		/** The whole UTF-8 file and its hash, or null when it does not exist. */
 		async readWhole(path: string) {
@@ -502,7 +548,7 @@ export function leanEngine(base: ToolSet, context: LeanEngineContext) {
 			);
 			if (result.exitCode)
 				throw new Error(
-					`Could not write ${path}: ${result.stderr.slice(-400)}`.trim(),
+					`Could not write ${path}: ${redactedBeforeCut(result.stderr).slice(-400)}`.trim(),
 				);
 			const written = JSON.parse(result.stdout) as {
 				path: string;
@@ -556,11 +602,11 @@ export function leanEngine(base: ToolSet, context: LeanEngineContext) {
 			);
 			if (result.exitCode > 1)
 				throw new Error(
-					result.stderr.trim().slice(-600) ||
+					redactedBeforeCut(result.stderr).trim().slice(-600) ||
 						`Search failed (exit ${result.exitCode}).`,
 				);
 			if (!result.stdout.trim()) return emptyMessage;
-			const truncation = keepHead(result.stdout);
+			const truncation = keepHead(redactedBeforeCut(result.stdout));
 			return truncation.truncated
 				? `${truncation.content}[Showing the first ${truncation.lastLine} of ${truncation.totalLines} lines; narrow the search to see the rest.]`
 				: truncation.content;

@@ -215,7 +215,8 @@ export const localTurnPorts: TurnPorts = {
 	helperReportsAtSettle: undefined,
 	// The edge pauses a box's machine when its turn settles; here it is the Durable Object's own.
 	machinePauseAtSettle: undefined,
+	// A failed turn is recorded here, in the database.
+	turnFailed: undefined,
 	// The shared reading (adapters/write-pressure-live.ts) is used.
 	writePressure: undefined,
-	reportTurnFailed: undefined,
 };

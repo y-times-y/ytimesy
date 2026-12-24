@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import {
+	changesBlockingSwitch,
 	DIRTY_BRANCH_SWITCH_MESSAGE,
 	fetchedBranchCommand,
 } from "#/domain/git-branch-switch";
@@ -159,7 +160,12 @@ export async function receiveBrokeredRepository(
 		if (input.mode !== "clone") {
 			const state = await checked(
 				host,
-				`git -C ${quote(input.destination)} status --porcelain`,
+				input.mode === "switch"
+					? changesBlockingSwitch(
+							input.destination,
+							input.workingBranch || input.branch,
+						)
+					: `git -C ${quote(input.destination)} status --porcelain`,
 			);
 			if (state) {
 				if (input.mode === "switch")
@@ -207,7 +213,7 @@ export async function receiveBrokeredRepository(
 				// a read-only helper (another Linux user) can read it.
 				`set -eu
 (umask 077; base64 -d < ${quote(`${transfer}.b64`)} > ${quote(transfer)})
-${input.mode === "clone" ? `test ! -e ${dest}\nmkdir -p ${dest}\ngit -C ${dest} init` : `test -z "$(git -C ${dest} status --porcelain)"`}
+${input.mode === "clone" ? `test ! -e ${dest}\nmkdir -p ${dest}\ngit -C ${dest} init` : input.mode === "update" ? `test -z "$(git -C ${dest} status --porcelain)"` : ""}
 git -C ${dest} -c core.hooksPath=/dev/null fetch --no-tags ${quote(transfer)} refs/heads/source
 ${fetchedBranchCommand({
 	directory: input.destination,

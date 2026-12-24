@@ -1,12 +1,14 @@
 import { z } from "zod";
 import type { BackgroundCommandExit } from "#/domain/background-command";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
+import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import { agentOutputDirectory } from "./agent-output-artifacts";
 import {
 	type AgentToolWorkspaceInput,
 	resolveToolWorkspace,
 } from "./agent-tool-workspace";
 import { COMMAND_TMUX_SOCKET, commandRoot } from "./api-agent-command-tools";
+import { cutMarginVariable, outputMayGoOn, shownWindow } from "./turn-secrets";
 
 /**
  * The machine side of background commands (background-command.ts): the
@@ -17,18 +19,21 @@ import { COMMAND_TMUX_SOCKET, commandRoot } from "./api-agent-command-tools";
  */
 
 /** Built on use: test module mocks of the command tools need not export the socket. */
-const observeScript = () => `import json, os, pathlib, subprocess, sys, time
+const observeScript = () => `${VM_SECRETS_PYTHON}
+import pathlib, sys, time
 root, outputs, claim = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), sys.argv[3] == '1'
 ids = json.loads(sys.argv[4])
 results = []
-def tail(path):
+forms = vm_secret_forms()
+def tail(path, goes_on):
+    # Read by the chat's agent as a message, not as a tool's result: masked here.
+    kept = outputs / (path.stem + '.lines')
     try:
-        with open(path, 'rb') as handle:
-            handle.seek(0, 2); size = handle.tell(); handle.seek(max(0, size - 4000))
-            text = handle.read().decode('utf-8', 'replace')
+        if kept.is_file(): return {'lastLines': kept.read_text(encoding='utf-8')}
+        shown = tail_window(lambda: open(path, encoding='utf-8', errors='replace'), 0, 4000, forms, MARGIN, goes_on)
+        return {'lastLines': shown['text'], 'around': shown['around']}
     except OSError:
-        return ''
-    return '\\n'.join(text.splitlines()[-20:])
+        return {'lastLines': ''}
 for identifier in ids:
     meta = root / (identifier + '.background')
     if root.is_symlink() or not meta.is_file():
@@ -69,7 +74,7 @@ for identifier in ids:
     output = outputs / (identifier + '.stdout')
     if not output.is_file():
         output = root / (identifier + '.output')
-    results.append({'id': identifier, 'running': False, 'label': str(record.get('label') or 'command')[:80], 'startedAt': int(record.get('startedAt') or ended), 'endedAt': ended, 'exitCode': code, 'stopped': stopped, 'announced': by == 'notice', 'fresh': fresh, 'outputPath': str(output), 'lastLines': tail(output) if by == 'notice' else ''})
+    results.append(dict({'id': identifier, 'running': False, 'label': str(record.get('label') or 'command')[:80], 'startedAt': int(record.get('startedAt') or ended), 'endedAt': ended, 'exitCode': code, 'stopped': stopped, 'announced': by == 'notice', 'fresh': fresh, 'outputPath': str(output)}, **(tail(output, may_go_on(code, stopped)) if by == 'notice' else {'lastLines': ''})))
 print(json.dumps(results))`;
 
 const observation = z.array(
@@ -91,6 +96,7 @@ const observation = z.array(
 			fresh: z.boolean(),
 			outputPath: z.string(),
 			lastLines: z.string(),
+			around: z.tuple([z.string(), z.string()]).optional(),
 		}),
 	]),
 );
@@ -123,7 +129,7 @@ export async function observeBackgroundCommandStates(
 	const { machines, vm } = await resolveToolWorkspace(input);
 	const result = await machines.exec(
 		vm,
-		`python3 -c ${quote(observeScript())} ${quote(commandRoot(input.sessionId))} ${quote(agentOutputDirectory(input.sessionId))} ${input.claim ? 1 : 0} ${quote(JSON.stringify(ids))}`,
+		`${cutMarginVariable()}python3 -c ${quote(observeScript())} ${quote(commandRoot(input.sessionId))} ${quote(agentOutputDirectory(input.sessionId))} ${input.claim ? 1 : 0} ${quote(JSON.stringify(ids))}`,
 		15_000,
 	);
 	if (result.exitCode)
@@ -135,7 +141,16 @@ export async function observeBackgroundCommandStates(
 				? [{ id: entry.id, startedAt: entry.startedAt || null }]
 				: [],
 		),
-		exits: entries.flatMap((entry) => (entry.running ? [] : [entry])),
+		exits: entries.flatMap((entry) => {
+			if (entry.running) return [];
+			const { around, ...exit } = entry;
+			const { text } = shownWindow(exit.lastLines, around, {
+				goesOn: outputMayGoOn({ ...exit, status: exit.exitCode }),
+			});
+			return [
+				{ ...exit, lastLines: text.split(/\r?\n/).slice(-21).join("\n") },
+			];
+		}),
 	};
 }
 

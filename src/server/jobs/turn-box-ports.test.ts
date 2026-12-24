@@ -3,15 +3,15 @@ import { SessionItemId } from "#/domain/ids";
 import { MID_TURN_USER_NOTE } from "#/domain/peer-inbox-injection";
 import type { UserMessageItem } from "#/domain/session-item";
 import { boxPortOps, TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
-import { fakeEdge } from "../edge/turn-box-fake-edge";
+import { FAKE_TURN, fakeEdge } from "../edge/turn-box-fake-edge";
 import { TurnBoxEdgeClient, TurnBoxLeaseLost } from "./turn-box-client";
 import { BOX_PORTS_UNAVAILABLE, boxTurnPorts } from "./turn-box-ports";
 import { TurnPortUnavailable } from "./turn-ports";
 import { localTurnPorts } from "./turn-ports-local";
 
 const USER = "user-1";
-const SESSION = "11111111-1111-4111-8111-111111111111";
-const TURN = "22222222-2222-4222-8222-222222222222";
+const SESSION = FAKE_TURN.session_id;
+const TURN = FAKE_TURN.id;
 
 async function setup() {
 	const edge = await fakeEdge();
@@ -193,12 +193,6 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				{ lead: "x" },
 			],
 			["isDevEvalUser", () => ports.isDevEvalUser(USER), {}, false],
-			[
-				"turnFailed",
-				() => ports.reportTurnFailed?.("model/overloaded") as Promise<void>,
-				{ cause: "model/overloaded" },
-				undefined,
-			],
 			[
 				"replyRenderers",
 				() => ports.replyRenderers?.(USER) ?? Promise.resolve(null),

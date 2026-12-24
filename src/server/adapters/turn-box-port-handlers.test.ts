@@ -12,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 	readPeerInbox: vi.fn(),
 	captureServerAnalytics: vi.fn(async () => undefined),
 	noteCrewWaiting: vi.fn(),
-	reportInterruption: vi.fn(async () => undefined),
 	materializeMessageAttachments: vi.fn(async () => undefined),
 }));
 vi.mock("../services/message-attachments", () => ({
@@ -43,10 +42,6 @@ vi.mock("./server-peer-inbox", () => ({
 }));
 vi.mock("./analytics", () => ({
 	captureServerAnalytics: mocks.captureServerAnalytics,
-}));
-
-vi.mock("../services/interruption-monitoring", () => ({
-	reportInterruption: mocks.reportInterruption,
 }));
 
 import { turnBoxPort } from "./turn-box-port-handlers";
@@ -251,23 +246,4 @@ describe("the edge's turn port handlers", () => {
 			{ key: "k", timestamp: new Date(5_000), setOnce: undefined },
 		);
 	});
-});
-
-it("records a box turn's failure as the grant's own turn; a computer's turn is refused", async () => {
-	await turnBoxPort(turn, "turnFailed", { cause: "model/overloaded" });
-	expect(mocks.reportInterruption).toHaveBeenCalledWith({
-		kind: "turn-failed",
-		turnId: turn.id,
-		sessionId: turn.session_id,
-		cause: "model/overloaded",
-		recovered: false,
-		userVisible: true,
-	});
-	mocks.reportInterruption.mockClear();
-	await expect(
-		turnBoxPort({ ...turn, executor: "device" } as ApiTurn, "turnFailed", {
-			cause: "x",
-		}),
-	).rejects.toBeInstanceOf(TurnBoxPortForbidden);
-	expect(mocks.reportInterruption).not.toHaveBeenCalled();
 });

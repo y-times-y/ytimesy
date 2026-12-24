@@ -52,8 +52,6 @@ function world(places: Record<string, Place>, threadModel = LOCAL) {
 					return place?.place === "device" && place.deviceId === device;
 				}),
 			),
-		localChats: async (_user: string, ids: string[]) =>
-			new Set(ids.filter((id) => places[id]?.place === "device")),
 		send: record("send", { turnStatus: "running" }),
 		models: record("models", {
 			enabled: true,
@@ -212,15 +210,6 @@ describe("ySquared port: which threads are on the computer", () => {
 		).toEqual([]);
 		await refused(w.call("deviceChats", ["someone-else", [THREAD]]));
 		await refused(w.call("deviceChats", ["u1", "not a list"]));
-	});
-
-	it("says which chats are private to a computer", async () => {
-		const w = world({ [Y2]: { place: "cloud" }, [THREAD]: here });
-		expect(await w.call("localChats", ["u1", [THREAD, "other-chat"]])).toEqual([
-			THREAD,
-		]);
-		await refused(w.call("localChats", ["someone-else", [THREAD]]));
-		await refused(w.call("localChats", ["u1", "not a list"]));
 	});
 
 	it("says whether a chat is a Y² of the project, from the project's mode", async () => {

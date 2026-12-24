@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { ModelMessage } from "ai";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import { EVIDENCE_LIMITS } from "#/domain/pr-evidence";
+import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import { browserUseSetup } from "../adapters/browser-use-cli";
 import { desktopWallpaperBase64 } from "../adapters/freestyle/desktop-wallpaper";
 import {
@@ -101,6 +102,17 @@ print(json.dumps(report, indent=2))
 sys.exit(0 if report.get('ok') else 1)
 `;
 
+/** The last 100 lines of a command's output, secrets replaced before the cut. */
+const OUTPUT_TAIL_SCRIPT = `${VM_SECRETS_PYTHON}
+import collections, sys
+lines, rest = collections.deque(maxlen=100), ''
+with open(sys.argv[1], encoding='utf-8', errors='replace') as handle:
+    for piece in masked(iter(lambda: handle.read(65536), ''), vm_secret_forms(), lines=True, goes_on=True):
+        *whole, rest = (rest + piece).split('\\n')
+        lines.extend(whole)
+if rest: lines.append(rest)
+print('\\n'.join(lines))`;
+
 /**
  * Status, wait and stop for a command the runtime started in the background,
  * on the runner's own files (api-agent-command-tools.ts): this session's
@@ -131,7 +143,7 @@ report() {
   if [ -f "$status_file" ]; then echo "exited: $(cat "$status_file")"; seen
   elif running; then echo "running"
   else echo "interrupted (no exit status recorded)"; seen; fi
-  if [ -f "$output_file" ]; then echo "output ($output_file), last 100 lines:"; tail -n 100 "$output_file"; fi
+  if [ -f "$output_file" ]; then echo "output ($output_file), last 100 lines:"; python3 "$HOME/.ytimesy/lib/ytimesy-output-tail.py" "$output_file"; fi
 }
 case "$action" in
   status) report ;;
@@ -358,6 +370,10 @@ export function leanHelperBundle(
 			mode: 0o644,
 		},
 		"bin/ytimesy-job": { content: jobScript(sessionId), mode: 0o755 },
+		"lib/ytimesy-output-tail.py": {
+			content: OUTPUT_TAIL_SCRIPT,
+			mode: 0o644,
+		},
 		"lib/ytimesy-command-stop.py": {
 			content: COMMAND_STOP_SCRIPT,
 			mode: 0o644,

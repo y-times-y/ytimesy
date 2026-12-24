@@ -147,8 +147,6 @@ export interface TurnPorts {
 	readonly harnessVariantForUser: typeof harnessVariantForUser;
 	readonly isDevEvalUser: typeof isDevEvalUser;
 	readonly connectableMcpServers: typeof connectableMcpServers;
-	/** Set where this process has no database: who records a failure the person saw. */
-	readonly reportTurnFailed?: (cause: string) => Promise<void>;
 	/** The person's reply-block renderers (mods); absent, the agent hears of none. */
 	readonly replyRenderers?: typeof replyRenderersForUser;
 
@@ -342,9 +340,16 @@ export interface TurnPorts {
 	 */
 	readonly helperReportsAtSettle?: boolean;
 	/**
-	 * Set on a computer: it has no database to read the write pressure from
-	 * (services/write-pressure.ts), so its progress writes never wait on it.
-	 * Unset elsewhere: the shared reading in adapters/write-pressure-live.ts.
+	 * Set where there is no database (a turn server, a computer): the failed
+	 * turn's cause goes to the edge with its last write, and the edge records
+	 * it. Unset elsewhere: recorded here (services/interruption-monitoring.ts).
+	 */
+	readonly turnFailed?: (cause: string) => void;
+	/**
+	 * Set on a turn server and on a computer: neither has a database to read
+	 * the write pressure from (services/write-pressure.ts), so their progress
+	 * writes never slow down for it. Unset elsewhere: the shared reading in
+	 * adapters/write-pressure-live.ts.
 	 */
 	readonly writePressure?: {
 		readonly factor: () => number;

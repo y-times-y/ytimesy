@@ -7,7 +7,7 @@ import {
 } from "./agent-tool-workspace";
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-const GUIDANCE_SCRIPT = `import hashlib, json, os, pathlib, re, subprocess, sys
+const GUIDANCE_SCRIPT = `import errno, hashlib, json, os, pathlib, re, stat, subprocess, sys
 root = pathlib.Path(sys.argv[1]).resolve(strict=True)
 relative = pathlib.Path(sys.argv[2])
 known_documents = json.loads(sys.argv[3])
@@ -56,10 +56,12 @@ def is_link(path):
     except OSError:
         return False
 def is_regular(path):
+    # Not path.is_file(): from Python 3.14 it answers False for a file it may not look at.
     try:
-        return path.is_file()
-    except OSError:
-        note_unreadable(path)
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError as error:
+        if error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            note_unreadable(path)
         return False
 def read_prefix(path, prefix_limit):
     try:

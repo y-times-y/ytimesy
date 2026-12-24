@@ -595,7 +595,8 @@ describe("the super agent (Y²) and helpers on a box", () => {
 					turnStatus: "idle",
 				};
 			if (a.dep === "send") return { turnStatus: "running" };
-			if (a.dep === "localChats" || a.dep === "superAgents") return [];
+			if (a.dep === "cloudThreads") return [THREAD];
+			if (a.dep === "superAgents") return [];
 			if (a.dep === "isYSquared") return false;
 			return null;
 		};
@@ -606,7 +607,7 @@ describe("the super agent (Y²) and helpers on a box", () => {
 		expect(deps).toEqual([
 			"list",
 			"crewList",
-			"localChats",
+			"cloudThreads",
 			"metadata",
 			"isYSquared",
 			"crewThread",

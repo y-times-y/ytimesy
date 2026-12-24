@@ -14,6 +14,7 @@ import {
 import {
 	BROWSER_INSPECTION_SOURCE,
 	browserInspection,
+	shownInspection,
 } from "./browser-inspection";
 import {
 	browserInspectInput,
@@ -111,13 +112,15 @@ export function apiAgentBrowserTools(
 			inputSchema: browserInspectInput,
 			execute: async (args) => {
 				const url = await safeBrowserUrl(args.url);
-				return runGuestCapability(
-					await desktop(),
-					"browser",
-					BROWSER_INSPECTION_SOURCE,
-					{ ...args, url },
-					browserInspection,
-					signal,
+				return shownInspection(
+					await runGuestCapability(
+						await desktop(),
+						"browser",
+						BROWSER_INSPECTION_SOURCE,
+						{ ...args, url },
+						browserInspection,
+						signal,
+					),
 				);
 			},
 		}),

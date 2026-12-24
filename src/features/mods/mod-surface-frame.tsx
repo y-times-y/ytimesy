@@ -59,7 +59,7 @@ export function SurfaceFrame(props: {
 	const min = autoHeight?.min ?? 0;
 	const max = autoHeight?.max ?? 0;
 	useEffect(() => {
-		const target = ref.current?.contentWindow;
+		const target = ready ? ref.current?.contentWindow : null;
 		if (!target) return;
 		return modRuntime.register(target, {
 			folder: mod.folder,
@@ -81,7 +81,9 @@ export function SurfaceFrame(props: {
 					}
 				: {}),
 		});
-	}, [mod, isolated, min, max]);
+	}, [mod, isolated, min, max, ready]);
+	// Never an empty frame first: Chrome often does not paint one whose document is replaced a moment later.
+	if (!ready) return null;
 	return (
 		<iframe
 			ref={ref}
