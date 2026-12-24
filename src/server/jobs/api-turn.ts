@@ -373,6 +373,7 @@ import { forgetTurnMemo, setTurnMemo, turnMemo } from "../services/turn-memo";
 import type { TurnMemory } from "../services/turn-memory";
 import { startNextSuggestion } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
+import { withTurnSecrets } from "../services/turn-secrets";
 import {
 	type EarlyRequestReason,
 	type TurnTiming,
@@ -3125,12 +3126,14 @@ async function runApiTurnAttempt(
 				// Background commands that exited since the last step: their cards and notices.
 				const background = noWorkspace
 					? null
-					: await withBackgroundCommandNotices({
-							workspace,
-							sessionId: owner.id,
-							items,
-							messages: history,
-						}).catch((error: unknown) => {
+					: await withTurnSecrets(redact, () =>
+							withBackgroundCommandNotices({
+								workspace,
+								sessionId: owner.id,
+								items,
+								messages: history,
+							}),
+						).catch((error: unknown) => {
 							console.warn("Background commands were not observed.", error);
 							return null;
 						});

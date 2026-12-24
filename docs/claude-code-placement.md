@@ -408,10 +408,17 @@ learns only how many were replaced. A missing count (filter missing, cut off
 by a provider time limit) fails the call with no output. An edit reads the
 whole file and writes it back, which would put `[REDACTED]` on disk: a call
 whose output was redacted is refused its first write and handed to the edge
-(only reads ran), which edits the real text. Differences from the edge:
-the box redacts before its own truncation (search results, pages), so a cut
-can fall a few characters elsewhere; a command the provider kills at its
-time limit shows no partial output.
+(only reads ran), which edits the real text. A command the
+provider kills at its time limit shows no partial output.
+
+**Replaced before the cut, everywhere.** Every script on the VM that shows a
+part of an output or a file (`VM_SECRETS_PYTHON`) looks past both ends of the
+part it shows and replaces whole values before it cuts; output that is still
+being written, or was stopped, is held back where it may end inside a value.
+The turn's own values, which the VM does not know, are replaced the same way
+from what the script sends along of both sides (`turn-secrets.ts`). A new
+place that cuts text uses one of the two. Text that is written back (an edit,
+a patch) is read as it is.
 
 **The grant, per run** (`claude-box-tool-grant.ts`, `box-tool-identity.ts`).
 At each launch the edge deletes the turn's previous identity, starts the VM

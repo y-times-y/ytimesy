@@ -5,6 +5,7 @@ import { z } from "zod";
 import { checkExecutionGroups } from "#/domain/check-execution-groups";
 import { sourceEvidenceContentsMatch } from "#/domain/project-source-evidence";
 import { hubTopic } from "#/domain/user-hub";
+import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import { noteUserHub } from "../adapters/user-hub-notes";
 import {
 	type AgentOutput,
@@ -30,7 +31,15 @@ import {
 	CommandObservationUnavailable,
 	waitForCommand,
 } from "./command-wait";
+import { COMMAND_ROOTS } from "./output-locations";
 import { inspectProjectSourceEvidence } from "./project-source-evidence";
+import {
+	type Around,
+	codePoints,
+	cutMarginVariable,
+	outputMayGoOn,
+	shownWindow,
+} from "./turn-secrets";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 const jobId = z.string().uuid();
@@ -90,8 +99,7 @@ export const commandSessionName = (id: string) =>
 /** The exit status recorded for a command that was stopped (as for Ctrl-C). */
 export const STOPPED_COMMAND_STATUS = 130;
 
-/** The directory holding every session's command root on a machine. */
-export const COMMAND_ROOTS = "/tmp/ytimesy-api-commands";
+export { COMMAND_ROOTS };
 
 /** Where a session's commands keep `<id>.output`, `<id>.status` and `<id>.sh`. */
 export const commandRoot = (sessionId: string) =>
@@ -155,7 +163,8 @@ const WRITE_JOB_SCRIPT =
 /** READ_COMMAND_SCRIPT exits with this when the command's output file is missing. */
 const COMMAND_NOT_FOUND_EXIT = 3;
 
-const READ_COMMAND_SCRIPT = `import json, os, pathlib, stat, subprocess, sys, time
+const READ_COMMAND_SCRIPT = `${VM_SECRETS_PYTHON}
+import pathlib, stat, sys, time
 # tmux, or on Windows its stand-in run with this Python (local chats).
 TMUX = [sys.executable, os.environ['YTIMESY_TMUX_PY']] if os.environ.get('YTIMESY_TMUX_PY') else ['tmux']
 output, status, session, start, seconds = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5])
@@ -170,6 +179,8 @@ while not pathlib.Path(status).exists() and time.monotonic() < deadline:
     time.sleep(0.25)
 state = 'interrupted'
 stopped = None
+# Asked before the status is looked for: a command that ends in between has written one.
+alive = subprocess.run(TMUX + ['-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', session], capture_output=True).returncode == 0
 if pathlib.Path(status).exists():
     descriptor = os.open(status, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(descriptor, encoding='utf-8') as handle:
@@ -181,7 +192,7 @@ if pathlib.Path(status).exists():
             state, stopped = result['exitCode'], result['stopped']
         else:
             state = int(raw)
-elif subprocess.run(TMUX + ['-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', session], capture_output=True).returncode == 0:
+elif alive:
     state = 'running'
 if state != 'running':
     # A background command the agent saw finish needs no completion notice (background-command-notices.ts).
@@ -201,10 +212,39 @@ descriptor = os.open(output, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getatt
 with os.fdopen(descriptor, encoding='utf-8', errors='replace') as handle:
     if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
         raise ValueError('Output must be a regular file')
-    handle.read(start)
-    text = handle.read(32001)
+    # Never a part of a secret, at a page's edge or where the output stops for now.
+    page = window(handle, start, 32000, vm_secret_forms(), MARGIN, may_go_on(state, stopped))
 # While running, the cursor marks the current end so the next read returns only newer output.
-print(json.dumps({'status': state, 'stopped': stopped, 'stdout': text[:32000], 'start': start, 'nextStart': start + 32000 if len(text) > 32000 else start + len(text) if state == 'running' else None}, ensure_ascii=False))`;
+print(json.dumps({'status': state, 'stopped': stopped, 'stdout': page['text'], 'start': start, 'nextStart': page['end'] if page['more'] or state == 'running' else None, 'more': page['more'], 'around': page['around']}, ensure_ascii=False))`;
+
+type CommandPage = {
+	status: number | "running" | "interrupted";
+	stopped?: "timeout" | "output_limit" | null;
+	stdout: string;
+	start: number;
+	nextStart: number | null;
+	/** More output than this page exists already. */
+	more?: boolean;
+	outputBytes?: number;
+};
+
+/** A page as READ_COMMAND_SCRIPT printed it, with the turn's own values masked across its edges. */
+function shownPage(printed: string): CommandPage {
+	const { around, ...page } = JSON.parse(printed) as CommandPage & {
+		around?: Around;
+	};
+	const { text, held } = shownWindow(page.stdout, around, {
+		goesOn: !page.more && outputMayGoOn(page),
+	});
+	return {
+		...page,
+		stdout: text,
+		nextStart:
+			held && page.nextStart !== null
+				? page.nextStart - codePoints(held)
+				: page.nextStart,
+	};
+}
 
 export function apiAgentCommandTools(
 	input: AgentToolWorkspaceInput & {
@@ -234,7 +274,7 @@ export function apiAgentCommandTools(
 		const path = paths(id);
 		const result = await machines.exec(
 			vm,
-			`python3 -c ${quote(READ_COMMAND_SCRIPT)} ${quote(path.output)} ${quote(path.status)} ${quote(path.session)} ${start} ${seconds}${input.output ? ` ${quote(`${input.output.directory}/${id}.stdout`)}` : ""}`,
+			`${cutMarginVariable()}python3 -c ${quote(READ_COMMAND_SCRIPT)} ${quote(path.output)} ${quote(path.status)} ${quote(path.session)} ${start} ${seconds}${input.output ? ` ${quote(`${input.output.directory}/${id}.stdout`)}` : ""}`,
 			// The guest returns by itself within `seconds`; the slack covers a
 			// busy machine (a build saturating its CPU) answering late.
 			(seconds + 15) * 1000,
@@ -244,14 +284,7 @@ export function apiAgentCommandTools(
 		if (result.exitCode === COMMAND_NOT_FOUND_EXIT)
 			throw new Error("Command was not found in this agent session.");
 		if (result.exitCode) throw new CommandObservationUnavailable();
-		return JSON.parse(result.stdout) as {
-			status: number | "running" | "interrupted";
-			stopped?: "timeout" | "output_limit" | null;
-			stdout: string;
-			start: number;
-			nextStart: number | null;
-			outputBytes?: number;
-		};
+		return shownPage(result.stdout);
 	};
 	const launchCommand = async (
 		command: string,
@@ -305,7 +338,7 @@ export function apiAgentCommandTools(
 		const observation =
 			observeSeconds === undefined
 				? ""
-				: ` && python3 -c ${quote(READ_COMMAND_SCRIPT)} ${quote(path.output)} ${quote(path.status)} ${quote(path.session)} 0 ${observeSeconds} ${quote(input.output ? `${input.output.directory}/${id}.stdout` : path.output)} live`;
+				: ` && ${cutMarginVariable()}python3 -c ${quote(READ_COMMAND_SCRIPT)} ${quote(path.output)} ${quote(path.status)} ${quote(path.session)} 0 ${observeSeconds} ${quote(input.output ? `${input.output.directory}/${id}.stdout` : path.output)} live`;
 		// tmux rejects commands over ~16 KB ("command too long"), so the job is
 		// written to a script file first and tmux only runs that file.
 		const script = `${root}/${id}.sh`;
@@ -362,7 +395,7 @@ export function apiAgentCommandTools(
 			id,
 			...(observeSeconds === undefined
 				? { status: "running" }
-				: JSON.parse(result.stdout)),
+				: shownPage(result.stdout)),
 			...(input.output ? { reference: id } : {}),
 			...(background ? { background: true } : {}),
 		};
@@ -704,7 +737,7 @@ export function apiAgentCommandTools(
 				: { reason: "elapsed" as const, waitedSeconds: 0 };
 			const page = await readCommand(id, start);
 			if (page.status !== "running") return { id, ...page };
-			const { outputBytes: _bytes, ...running } = page;
+			const { outputBytes: _bytes, more: _more, ...running } = page;
 			return {
 				id,
 				...running,

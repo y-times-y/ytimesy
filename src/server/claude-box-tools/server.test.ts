@@ -390,6 +390,36 @@ describe("the runner box's tool server", () => {
 		expect(readFileSync(join(box.cwd, "plain.txt"), "utf8")).toBe("OTHER=2\n");
 	});
 
+	it("shows no part of a value where long output is cut", async () => {
+		const secrets = mkdtempSync(join(tmpdir(), "box-tools-secrets-"));
+		directories.push(secrets);
+		const envPath = join(secrets, "agent.env");
+		writeFileSync(
+			envPath,
+			agentSecretsEnvFile([
+				{ name: "API_KEY", value: SECRET, kind: "runtime" },
+			]),
+		);
+		const token = "ghs_turn_git_token";
+		const box = await start({ redactOnVm: true }, localExec, envPath);
+		// The project's value only the VM knows; the turn's token only the box.
+		for (const [from, value] of [
+			["os.environ['API_KEY']", SECRET],
+			["'ghs_turn'+'_git_token'", token],
+		] as const)
+			for (const at of [1, 5, 12, value.length - 1]) {
+				const ran = await box.call("bash", {
+					command: `. ${envPath}; python3 -c "import os; print('x'*60000 + ${from} + 'y'*${50 * 1024 - at}, end='')"`,
+				});
+				const shown = ran.content[0]?.text ?? "";
+				expect(shown).toContain("yyyy");
+				for (let part = 0; part + 4 <= value.length; part++)
+					expect(shown.slice(0, 200)).not.toContain(
+						value.slice(part, part + 4),
+					);
+			}
+	}, 30_000);
+
 	it("shows no output when the VM cannot redact it", async () => {
 		const box = await start(
 			{ redactOnVm: true },

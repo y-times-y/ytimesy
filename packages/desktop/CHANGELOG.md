@@ -7,6 +7,11 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [Unreleased]
+
+### Fixed
+- Project secrets stay hidden in long output, in the output of a command that is still running, and in what an agent is told when a background command ends.
+
 ## [0.2.0-beta.11] - 2026-12-23
 
 ### Changed
