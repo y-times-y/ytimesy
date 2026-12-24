@@ -323,11 +323,21 @@ export class WebPage {
 		await browserContext.addInitScript(TOAST_RECORDER);
 		const page = await browserContext.newPage();
 		const web = new WebPage(context, browser, page);
-		page.on("pageerror", (error) =>
+		page.on("pageerror", (error) => {
+			console.log(`[diag-page-error] web loading=${web.loading} ${page.url()} ${String(error).slice(0, 12000)}`);
 			(web.loading ? web.loadErrors : web.pageErrors).push(
 				String(error).slice(0, 300),
-			),
-		);
+			);
+		});
+		page.on("console", (message) => {
+			if (message.type() === "error" || message.text().startsWith("[")) console.log(`[diag-console] ${message.text().slice(0, 1500)}`);
+		});
+		page.on("requestfailed", (request) => console.log(`[diag-net] failed ${request.url().slice(0, 200)} ${request.failure()?.errorText}`));
+		page.on("response", (response) => {
+			const url = response.url();
+			if (response.status() >= 400 || (response.request().postData() ?? "").includes("changelog"))
+				console.log(`[diag-net] ${Date.now()} ${response.status()} ${url.slice(0, 200)} ${(response.request().postData() ?? "").slice(0, 300)}`);
+		});
 		await page.goto(context.origin, { waitUntil: "domcontentloaded" });
 		await web.settle();
 		web.loaded();
@@ -718,8 +728,18 @@ export class WebPage {
 		const composer = this.page.locator(COMPOSER).first();
 		await composer.waitFor({ timeout: 30_000 });
 		await composer.click();
+		await this.page.evaluate(() => {
+			const w = window as any;
+			w.__diag = [];
+			const box = () => document.querySelector('[data-control="composer-input"]') as HTMLTextAreaElement | null;
+			const note = (what: string) => w.__diag.push([Math.round(performance.now()), what, box()?.value, box()?.getAttribute("aria-busy"), box()?.isConnected]);
+			for (const type of ["input", "keydown", "keyup"]) document.addEventListener(type, (e: any) => note(`${type}:${e.key ?? ""}:${e.target?.isConnected}`), true);
+			document.addEventListener("keydown", (e) => note(`bubbled prevented=${e.defaultPrevented}`));
+			new MutationObserver(() => { const v = `${box()?.value}|${box()?.getAttribute("aria-busy")}`; if (v !== w.__diagLast) { w.__diagLast = v; note("change"); } }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+		});
 		await composer.fill(text);
 		await composer.press("Enter");
+		void delay(20_000).then(async () => console.log(`[diag-send] ${text} ${JSON.stringify(await this.page.evaluate(() => (window as any).__diag))}`)).catch(() => undefined);
 	}
 
 	/** Types a message and presses Enter with the send timer on (SEND_TIMER); its timings once both showed, or after 5 s. */
@@ -796,7 +816,7 @@ export class WebPage {
 			.catch(() => "");
 		writeFileSync(
 			join(dir, `web-${label.replace(/[^\w.-]+/g, "_")}.txt`),
-			`${this.path()}\n\n${text}\n\n--- page errors\n${this.pageErrors.join("\n")}\n`,
+			`${this.path()}\n\n${text}\n\n--- page errors\n${this.pageErrors.join("\n")}\n--- toasts\n${JSON.stringify(await this.toasts())}\n`,
 		);
 	}
 

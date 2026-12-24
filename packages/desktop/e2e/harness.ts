@@ -1004,8 +1004,9 @@ export class Desktop {
 				p.exceptionDetails?.exception?.description ??
 					p.exceptionDetails?.text ??
 					"",
-			).slice(0, 300);
-			if (this.loading && error.includes("Minified React error #418"))
+			).slice(0, 12000);
+			console.log(`[diag-page-error] ${this.name} loading=${this.loading} ${error}`);
+			if (this.loading && /Hydration failed|#418|hydrat/i.test(error))
 				this.loadErrors.push(error);
 			else this.pageErrors.push(error);
 		});

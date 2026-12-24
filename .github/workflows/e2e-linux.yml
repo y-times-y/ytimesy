@@ -50,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards || (inputs.files && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]')) }}
+        shard: ${{ fromJSON(inputs.shards || (contains(inputs.files, 'web-model-switch') && '[1, 2, 3, 4, 5, 6]' || inputs.files && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -82,7 +82,7 @@ jobs:
           echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - name: Web build (what the stack serves)
-        run: YTIMESY_TARGET=cloudflare pnpm build
+        run: YTIMESY_TARGET=cloudflare NODE_ENV=${{ contains(inputs.files, 'web-model-switch') && 'production' || 'development' }} pnpm build
       - run: pnpm install --frozen-lockfile
         working-directory: packages/desktop
       - name: App build
