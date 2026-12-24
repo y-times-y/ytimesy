@@ -1307,15 +1307,13 @@ export class Desktop {
 		await this.openSidebar();
 		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
 		// Past the five newest finished chats a row waits under "Settled", which a person opens.
+		// Found and clicked in one step: a chat finishing in between moves the row
+		// into the folded section, and a click after the look would find nothing.
 		await must(
 			this.c,
-			`${row} || (document.querySelector('.sidebar-settled > .sidebar-settled-toggle[aria-expanded=false]')?.click(), null)`,
+			`(() => { const row = ${row}; if (row) { row.scrollIntoView({ block: 'center' }); row.click(); return true; } document.querySelector('.sidebar-settled > .sidebar-settled-toggle[aria-expanded=false]')?.click(); return null; })()`,
 			`the sidebar row of ${chatId}`,
 			20_000,
-		);
-		await this.c.eval(
-			`(${row}).scrollIntoView({ block: 'center' }); (${row}).click()`,
-			false,
 		);
 		await must(
 			this.c,
