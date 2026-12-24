@@ -913,6 +913,10 @@ function createWindow(target: string | null = APP_ORIGIN, show = true) {
 		"did-navigate-in-page",
 		() => void maybeFirstRun(window),
 	);
+	// The built-in browser's page lies above this one and outlives it: a page
+	// that is replaced or crashed cannot hide it any more.
+	window.webContents.on("did-navigate", () => browser?.hideIn(window));
+	window.webContents.on("render-process-gone", () => browser?.hideIn(window));
 	// A crashed page (out of memory, a renderer bug) comes back on its own;
 	// one that keeps crashing asks first (pageCrashed).
 	// The usage choice is read from the page once it has loaded, and again in
