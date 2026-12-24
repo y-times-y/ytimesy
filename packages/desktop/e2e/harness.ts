@@ -166,12 +166,13 @@ async function launchApp(
 		modelUrl?: string;
 		env?: Record<string, string>;
 		logFile?: string;
+		/** A packaged app's executable instead of the sources (DesktopOptions.app). */
+		app?: string;
 	},
 ) {
 	const port = await freeCdpPort(context.cdpPort);
 	return launch({
-		app: ELECTRON,
-		appDir: APP_DIR,
+		...(input.app ? { app: input.app } : { app: ELECTRON, appDir: APP_DIR }),
 		profile: input.profile,
 		origin: context.origin,
 		port,
@@ -186,6 +187,11 @@ async function launchApp(
 			// a Linux runner has no keyring, so the app is told the same (dev-hooks.ts).
 			...(process.platform === "linux"
 				? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" }
+				: {}),
+			// A released app has the bundle id of the one a person may have here: it
+			// never updates itself, and macOS gives it this run's Library folders.
+			...(input.app
+				? { YTIMESY_DISABLE_UPDATES: "1", CFFIXED_USER_HOME: input.home }
 				: {}),
 			...input.env,
 		},
@@ -221,10 +227,15 @@ export async function pairBaseProfile(
 	context: E2eContext,
 	profile: string,
 	cookie: string,
+	packagedApp?: string,
 ) {
 	const home = join(context.root, "base-home");
 	mkdirSync(home, { recursive: true });
-	const app = await launchApp(context, { profile, home });
+	const app = await launchApp(context, {
+		profile,
+		home,
+		...(packagedApp ? { app: packagedApp } : {}),
+	});
 	try {
 		const c = await attach(context, app);
 		await c.send("Network.enable");
@@ -450,6 +461,12 @@ export type DesktopOptions = {
 	codexCli?: boolean;
 	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
 	slowApp?: boolean;
+	/**
+	 * A packaged app's executable to run instead of the sources (`useApp` changes
+	 * it between two starts). It has no development hooks: its window shows, and
+	 * the repositories are offered as folders the person had picked before.
+	 */
+	app?: string;
 	/** Extra environment for the app (development hooks), given the journey's folder. */
 	env?: (dir: string) => Record<string, string>;
 	/**
@@ -845,6 +862,14 @@ export class Desktop {
 		else copyProfile(context.baseProfile, this.profile);
 		for (const name of options.repos ?? [])
 			this.repos[name] = this.makeRepo(name);
+		if (options.app) {
+			const file = join(this.profile, "local-chats.json");
+			const saved = JSON.parse(readFileSync(file, "utf8"));
+			writeFileSync(
+				file,
+				JSON.stringify({ ...saved, folders: Object.values(this.repos) }),
+			);
+		}
 		this.sessionsHome = join(this.dir, "sessions-home");
 		mkdirSync(this.sessionsHome, { recursive: true });
 		for (const session of options.sessions ?? []) {
@@ -965,6 +990,7 @@ export class Desktop {
 			home: this.home,
 			logFile: this.appLog,
 			modelUrl: this.modelUrl,
+			...(this.options.app ? { app: this.options.app } : {}),
 			env: {
 				...(this.options.slowApp ? { NODE_OPTIONS: this.slowAppOption() } : {}),
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
@@ -2381,6 +2407,24 @@ export class Desktop {
 		await change();
 		await this.launch();
 		this.step = "the journey's own steps, after a restart";
+	}
+
+	/** The packaged app the next start runs (another version on the same profile). */
+	useApp(app: string) {
+		this.options = { ...this.options, app };
+	}
+
+	/** Ends the app at once, as a power cut does, and starts it again on the same profile. */
+	async restartAfterKill() {
+		await this.keepToasts();
+		this.cdp?.close();
+		this.cdp = undefined;
+		this.step = "the app to be killed";
+		this.app?.kill();
+		await this.app?.closed;
+		await delay(1000);
+		await this.launch();
+		this.step = "the journey's own steps, after a kill";
 	}
 
 	/** Quits the app normally and starts it again on the same profile. */

@@ -18,6 +18,15 @@ Do not rehearse as the user who has ytimesy installed: the installer's folder
 (`~/Library/Caches/com.ytimesy.desktop.ShipIt`), its launchd job and the download
 cache are named by the app, so a second copy shares them. The script refuses there.
 
+## What a person has is kept (before every release, on any Mac)
+
+The rehearsal above times the update; it does not look at chats. This check runs the released app and the next one on one profile of its own, against the local stack: the sign-in, two chats with every message once, a message waiting behind a turn that is cut off by a kill, a mod and a setting are there in the new version, and again after going back.
+
+1. Unpack both signed zips with `ditto -xk`, each into its own new folder. Never `/Applications`.
+2. Build the sources (`YTIMESY_TARGET=cloudflare pnpm build`, then `pnpm build` in `packages/desktop`).
+3. `E2E_SET=all E2E_UPDATE_FROM=<old>/ytimesy.app E2E_UPDATE_TO=<new>/ytimesy.app pnpm e2e:desktop update-keeps-profile`. The windows show. The apps use a mock keychain and Library folders of their own, and never update themselves.
+4. Afterwards `lsregister -u` both copies and delete them, so macOS does not open `ytimesy://` links with one.
+
 ## By hand, on a second Mac or another user account
 
 Proves, with real signed builds, that an installed ytimesy finds a newer version, offers it and becomes it. It needs two signed builds, which exist only after the Apple secrets are set (done 2026-12-09) and the Desktop workflow can be run (the workflow file must be on `main`; see desktop-release.md). macOS installs only updates signed with the same Developer ID as the installed app, so an unsigned or ad-hoc build cannot take part.
