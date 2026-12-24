@@ -38,7 +38,7 @@ async function one(slot) {
     stuck++;
     console.log(`#${id} STUCK gone=${gone} exit=${child.exitCode} ${last}`);
     const keep = join(DIR, `stuck-${id}`); mkdirSync(keep, { recursive: true });
-    if (!gone) {
+    if (!gone && stuck <= 3) {
       writeFileSync(join(keep, "ps.txt"), (await sh("ps", ["-axo", "pid=,ppid=,stat=,etime=,%cpu=,ucomm=,command="])).split("\n").filter((l) => l.split(/\s+/).includes(String(child.pid))).join("\n"));
       const t = await sh("/usr/bin/sample", [String(child.pid), "2", "-mayDie"]); writeFileSync(join(keep, "sample.txt"), t);
       console.log(readFileSync(join(keep, "ps.txt"), "utf8")); console.log(t.split("Total number in stack")[0].slice(0, 40_000));
@@ -49,7 +49,7 @@ async function one(slot) {
   if (id === 1) console.log(readFileSync(join(dir, "app.log"), "utf8").slice(0, 1500));
   if (!gone) { child.kill("SIGTERM"); for (let i = 0; i < 40 && !gone; i++) await delay(100); if (!gone) child.kill("SIGKILL"); }
 }
-await Promise.all(Array.from({ length: PAR }, async (_, slot) => { while (Date.now() < end && stuck < 3) await one(slot).catch((e) => console.log("loop error", e)); }));
+await Promise.all(Array.from({ length: PAR }, async (_, slot) => { while (Date.now() < end && stuck < 40) await one(slot).catch((e) => console.log("loop error", e)); }));
 times.sort((a, b) => a - b);
 console.log(`starts ${n}, stuck ${stuck}, ok ms median ${times[times.length >> 1]} max ${times.at(-1)}`);
 process.exit(0);
