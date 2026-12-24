@@ -19,10 +19,6 @@ src/server/adapters/agent-session-pages.test.ts
 src/server/adapters/held-for-setup.test.ts
 src/server/adapters/turn-cost-invariant.sql.test.ts
 src/server/jobs/api-turn-y-squared-matrix.test.ts
-src/server/jobs/box-claude-turn-e2e.test.ts
-src/server/jobs/box-subscription-turn-e2e.test.ts
-src/server/jobs/box-turn-e2e.test.ts
-src/server/jobs/turn-box-bundle-imports.test.ts
 src/server/services/command-output-artifacts.test.ts
 src/server/services/lean-helpers.test.ts
 src/server/services/lean-tools.test.ts

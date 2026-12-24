@@ -23,6 +23,7 @@ import {
 	staticMeshGradientFragmentShader,
 	staticRadialGradientFragmentShader,
 } from "@paper-design/shaders";
+import { dither, keepWebGLPictures } from "./dither";
 
 type Params = Record<string, unknown>;
 
@@ -279,7 +280,10 @@ function mount(element: HTMLElement, name: string, params: Params = {}) {
 	return { fallback: start(), dispose: stop };
 }
 
+keepWebGLPictures();
+
 (globalThis as Record<string, unknown>).ytimesyShaders = Object.freeze({
+	dither,
 	mount,
 	names: Object.keys(SHADERS),
 	defaults: (name: string) => ({ ...(SHADERS[name]?.defaults ?? {}) }),

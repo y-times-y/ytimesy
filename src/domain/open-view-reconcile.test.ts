@@ -373,3 +373,108 @@ for (const turnStatus of ["idle", "completed", "failed"] as const)
 						land({ stopRequested: true }),
 					);
 			});
+
+// A person on the web removed a waiting message while a read of the chat was
+// under way (2026-12-24): the read, from before the Remove, put the message
+// back, and as no later view held it, none that ended the turn was taken: the
+// answers never showed until a reload.
+{
+	const user = (id: string, queued = false) =>
+		({
+			kind: "userMessage",
+			id: SessionItemId(id),
+			text: id,
+			...(queued ? { queued: true, changeable: true, onComputer: true } : {}),
+		}) as SessionItem;
+	const answer = (id: string) =>
+		({
+			kind: "agentMessage",
+			id: SessionItemId(id),
+			text: id,
+			status: "completed",
+		}) as unknown as SessionItem;
+	const view = (
+		turnStatus: SessionTurnStatus,
+		...items: SessionItem[]
+	): View => ({ agentSessionId: "chat", items, turnStatus });
+	const ids = (shown: View) => shown.items.map((item) => item.id);
+	const settled = view(
+		"completed",
+		user("long"),
+		answer("long-answer"),
+		user("edited"),
+		answer("edited-answer"),
+	);
+	const NOW = 1_000_000;
+	const sent = (id: string, ago: number) => ({
+		id,
+		text: id,
+		sentAt: NOW - ago,
+		confirmedAt: NOW - ago + 100,
+	});
+	const take = (
+		current: View,
+		received: View,
+		more: Partial<Parameters<typeof reconcileOpenView<View>>[0]> = {},
+	) =>
+		reconcileOpenView({
+			current,
+			received,
+			progressFresh: false,
+			stopRequested: false,
+			now: NOW,
+			...more,
+		}) ?? current;
+
+	it("a removed waiting message is not put back by a read from before the Remove, and the answers after it show", () => {
+		const removed = new Set(["unwanted"]);
+		const sends = [sent("long", 900), sent("edited", 600)];
+		let shown = view("running", user("long"), user("edited", true));
+		shown = take(
+			shown,
+			view(
+				"running",
+				user("long"),
+				user("edited", true),
+				user("unwanted", true),
+			),
+			{ sends, removed },
+		);
+		expect(ids(shown)).toEqual(["long", "edited"]);
+		shown = take(shown, settled, { sends, removed });
+		expect(ids(shown)).toEqual(ids(settled));
+		expect(shown.turnStatus).toBe("completed");
+	});
+
+	it("a removed message a turn took first shows as sent", () => {
+		const shown = take(
+			view("running", user("long")),
+			view("running", user("long"), answer("a"), user("unwanted")),
+			{ removed: new Set(["unwanted"]) },
+		);
+		expect(ids(shown)).toEqual(["long", "a", "unwanted"]);
+	});
+
+	it("a waiting message removed on another device does not keep the turn's end off the page", () => {
+		const shown = view(
+			"running",
+			user("long"),
+			user("edited", true),
+			user("unwanted", true),
+		);
+		expect(ids(take(shown, settled))).toEqual(ids(settled));
+		// The page's own send: held for a while against older views, then let go.
+		const sends = [sent("unwanted", 40_000)];
+		expect(ids(take(shown, settled, { sends }))).toEqual(ids(settled));
+	});
+
+	it("a settled view from before a waiting message just sent still does not end the turn", () => {
+		const shown = view("running", user("long"), user("new", true));
+		const older = view("completed", user("before"), answer("before-answer"));
+		expect(take(shown, older)).toBe(shown);
+		const sends = [{ id: "new", text: "new", sentAt: NOW - 100 }];
+		expect(
+			take(shown, view("completed", user("long"), answer("a")), { sends }),
+		).toBe(shown);
+	});
+}

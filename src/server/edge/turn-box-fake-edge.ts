@@ -115,7 +115,7 @@ export async function fakeEdge(
 		historySent: [] as { messages: number; items: number }[],
 		written: [] as { path: string; items: number }[],
 		/** In-memory handlers of the turn ports (an op with none answers 501). */
-		ports: {} as Partial<
+		ports: { replyRenderers: () => [] } as Partial<
 			Record<
 				BoxPortOp,
 				(args: never, turn: ApiTurn) => Promise<unknown> | unknown

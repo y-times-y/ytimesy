@@ -177,6 +177,70 @@ describe("the guide gives facts, not gates", () => {
 	});
 });
 
+describe("what there is to draw with", () => {
+	const [agents, skill] = modsGuideFiles(MOD_API_SECTIONS);
+	const text = skill?.text ?? "";
+	const list = text.slice(
+		text.indexOf("## What you have to draw with"),
+		text.indexOf("## User styles"),
+	);
+
+	it("comes first in the guide, and in the folder's AGENTS.md", () => {
+		expect(text.indexOf("## What you have to draw with")).toBeLessThan(700);
+		expect(list.length).toBeGreaterThan(0);
+		expect(agents?.text).toContain(list.trim());
+	});
+
+	it("names each tool, the dither of the agent's own scene first", () => {
+		expect(list.indexOf("ytimesyShaders.dither(")).toBeLessThan(
+			list.indexOf("ytimesyShaders.mount("),
+		);
+		for (const words of [
+			"ytimesyShaders.dither(sourceCanvas, targetElement, { colors, size, type })",
+			'ytimesyShaders.mount(element, "dithering"',
+			"WebGL",
+			"canvas",
+			"SVG",
+			"`background` mod",
+			"Pixel art",
+			"Fonts",
+			"Motion",
+			"`message.sent`",
+			"`turn.started`",
+			"`turn.finished`",
+			'data-agent-turn="running"',
+			"Parts",
+		])
+			expect(list, words).toContain(words);
+		expect(list.replace(/```[\s\S]*?```/g, "").length).toBeLessThan(5000);
+	});
+
+	it("points only at sections the guide has", () => {
+		const named = [...list.matchAll(/\(see "([^"]+)"/g)].map(
+			([, title]) => title,
+		);
+		expect(named.length).toBeGreaterThan(5);
+		for (const title of named)
+			expect(text, title).toMatch(new RegExp(`^#{2,3} ${title}`, "m"));
+	});
+
+	it("says why: the whole window for a few words, one medium, what dots do, and small stays small", () => {
+		for (const words of [
+			"asks for the whole window to become that world",
+			"one medium carried through everything",
+			"Dither and halftone are the strongest medium",
+			"A world with a medium of its own",
+			"A small request (calmer, bigger text, move a panel) stays small.",
+		])
+			expect(list, words).toContain(words);
+		expect(list).not.toMatch(/\b(always|must|never)\b/i);
+	});
+
+	it("does not say pages are 2D only: WebGL runs in them", () => {
+		expect(text).not.toContain("Pages are 2D");
+	});
+});
+
 describe("the Themes section", () => {
 	it("explains the base colours, the light scheme, embedded fonts, contrast and frames", () => {
 		const [, skill] = modsGuideFiles(MOD_API_SECTIONS);

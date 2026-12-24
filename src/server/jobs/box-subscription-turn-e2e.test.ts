@@ -35,6 +35,7 @@ vi.mock("../auth/codex-managed-auth", () => ({
 	hasManagedCodexAuth: tokens.connected,
 }));
 
+import { TURN_BOX_RENEW_EVERY_MS } from "#/domain/turn-box-protocol";
 import { forgetSubscriptionConnectionsForTests } from "../adapters/codex-subscription";
 import { CODEX_BACKEND } from "../adapters/codex-subscription-runtime";
 import { subscriptionFetch } from "../adapters/codex-subscription-transport";
@@ -647,7 +648,10 @@ describe("a Codex subscription turn on a box", () => {
 			provider: "codex",
 			model: [{ text: "never" }],
 			onModel: (n, edge) => {
-				if (n === 1) edge.row.cancel_requested = true;
+				if (n !== 1) return;
+				edge.row.cancel_requested = true;
+				// The next lease renewal, which carries the Stop, is due.
+				edge.state.now += TURN_BOX_RENEW_EVERY_MS;
 			},
 			respond: (_n, request) =>
 				new Response(

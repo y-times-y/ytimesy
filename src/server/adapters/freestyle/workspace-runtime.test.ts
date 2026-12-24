@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { UnconfiguredWorkspaceRuntime } from "../workspace-runtime";
 import {
 	FreestyleWorkspaceRuntime,
@@ -131,5 +131,53 @@ describe("FreestyleWorkspaceRuntime admission reuse", () => {
 				delete process.env.YTIMESY_INFRASTRUCTURE_ADMISSION;
 			else process.env.YTIMESY_INFRASTRUCTURE_ADMISSION = previous;
 		}
+	});
+});
+
+describe("FreestyleWorkspaceRuntime.snapshotExists", () => {
+	const runtime = (answers: { sourceVmId: string | null; vmStatus: number }) =>
+		new FreestyleWorkspaceRuntime("fs_test", {
+			fetch: (async (input: RequestInfo | URL) => {
+				const { pathname } = new URL(String(input));
+				if (pathname.includes("/snapshots/"))
+					return Response.json({
+						id: "sh-1",
+						public: false,
+						sourceVmId: answers.sourceVmId,
+					});
+				return answers.vmStatus === 200
+					? Response.json({ id: "vm-1", state: "paused" })
+					: Response.json(
+							{ code: "NOT_FOUND", message: "not found: vm vm-1" },
+							{ status: answers.vmStatus },
+						);
+			}) as typeof globalThis.fetch,
+		});
+	afterEach(() => vi.unstubAllEnvs());
+
+	it("counts a snapshot whose build VM is there", async () => {
+		vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "true");
+		await expect(
+			runtime({ sourceVmId: "vm-1", vmStatus: 200 }).snapshotExists("sh-1"),
+		).resolves.toBe(true);
+	});
+
+	// Production 2026-12-24: the start asked for a rebuild, which found the
+	// snapshot and built nothing, so the chat waited for good.
+	it("does not count one that cannot be booted because its build VM is gone", async () => {
+		vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "true");
+		await expect(
+			runtime({ sourceVmId: "vm-1", vmStatus: 404 }).snapshotExists("sh-1"),
+		).resolves.toBe(false);
+		await expect(
+			runtime({ sourceVmId: null, vmStatus: 404 }).snapshotExists("sh-1"),
+		).resolves.toBe(false);
+	});
+
+	it("needs no build VM where spending is not checked", async () => {
+		vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "false");
+		await expect(
+			runtime({ sourceVmId: "vm-1", vmStatus: 404 }).snapshotExists("sh-1"),
+		).resolves.toBe(true);
 	});
 });

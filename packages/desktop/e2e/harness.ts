@@ -47,6 +47,7 @@ import {
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
 import { JourneyHung, withDeadline } from "./deadline";
+import { sampleStuck } from "./stuck-process";
 import {
 	modelDrift,
 	notePlaceMismatch,
@@ -2420,7 +2421,8 @@ export class Desktop {
 		lines.push(`its pages: ${pages}`);
 		const table = await run("ps", [
 			"-axo",
-			"pid=,ppid=,stat=,etime=,%cpu=,command=",
+			// (ucomm: what a dead child was, whose command is gone)
+			"pid=,ppid=,stat=,etime=,%cpu=,ucomm=,command=",
 		]);
 		const processes = table
 			.split("\n")
@@ -2432,18 +2434,7 @@ export class Desktop {
 		lines.push("its processes:", ...processes.map((p) => p.slice(0, 220)));
 		// macOS says what a stuck process is doing: the app's own and its pages'.
 		if (process.platform === "darwin")
-			lines.push(
-				...(await Promise.all(
-					processes
-						.filter((p) => !/--type=(?!renderer)/.test(p))
-						.slice(0, 4)
-						.map(async (p) => {
-							const of = p.split(/\s+/)[0] as string;
-							const sample = await run("/usr/bin/sample", [of, "1", "-mayDie"]);
-							return `--- sample of ${of}\n${sample.split("Total number in stack")[0]?.slice(0, 30_000)}`;
-						}),
-				)),
-			);
+			lines.push(...(await sampleStuck(pid, processes)));
 		return lines.join("\n");
 	}
 
@@ -2535,6 +2526,10 @@ function sourceModels(source: string) {
  * Its stored quiet failures go too: the server keeps 30 an hour for a person,
  * and the page errors of the journeys before used them up, so quiet-failures
  * late in a group found nothing stored.
+ *
+ * And its count of new chats: the server allows six a minute (docs/limits.md),
+ * the short journeys of second-send-typing start one every nine seconds, and
+ * the seventh's first message was refused and came back into the box.
  */
 async function resetAccount(context: E2eContext) {
 	const client = new pg.Client({
@@ -2548,12 +2543,13 @@ async function resetAccount(context: E2eContext) {
 	try {
 		await client.query("delete from user_customizations");
 		await client.query("delete from quiet_failure_event");
+		await client.query("delete from chat_creation_rate");
 	} catch (error) {
 		const { rows } = await client.query(
 			"select pid, state, wait_event, now() - xact_start as open_for, left(query, 160) as query from pg_stat_activity where xact_start is not null and pid <> pg_backend_pid()",
 		);
 		throw new Error(
-			`The account's customizations and quiet failures could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
+			`The account's customizations, quiet failures and new-chat count could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
 		);
 	} finally {
 		await client.end().catch(() => undefined);
@@ -2587,7 +2583,8 @@ export async function journey(
 	const limit = TestRunner.getCurrentTest()?.timeout ?? 240_000;
 	const app = await Desktop.create(context, name, options);
 	const all = async () => {
-		app.step = "the reset of the account's customizations and quiet failures";
+		app.step =
+			"the reset of the account's customizations, quiet failures and new-chat count";
 		await resetAccount(context);
 		await app.start();
 		await body(app);

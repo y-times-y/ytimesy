@@ -595,6 +595,9 @@ describe("the super agent (Y²) and helpers on a box", () => {
 					turnStatus: "idle",
 				};
 			if (a.dep === "send") return { turnStatus: "running" };
+			if (a.dep === "cloudThreads") return [THREAD];
+			if (a.dep === "superAgents") return [];
+			if (a.dep === "isYSquared") return false;
 			return null;
 		};
 		await s.run();
@@ -604,7 +607,11 @@ describe("the super agent (Y²) and helpers on a box", () => {
 		expect(deps).toEqual([
 			"list",
 			"crewList",
+			"cloudThreads",
 			"metadata",
+			"isYSquared",
+			"crewThread",
+			"superAgents",
 			"crewNoteY2Sent",
 			"send",
 		]);
@@ -974,6 +981,23 @@ describe("Stop and lease loss mid-step", () => {
 		expect(dbCalls.stacks).toEqual([]);
 	});
 
+	it("a Stop first heard while the step saves reads as stopped, not as a failed save", async () => {
+		const s = await scenario({
+			model: [
+				{ tool: "execute_command", input: { command: "echo hi > a.txt" } },
+				{ text: "Added a.txt." },
+			],
+			onModel: (n, edge) => {
+				if (n === 1) edge.row.cancel_requested = true;
+			},
+		});
+		await s.run();
+		expect(s.edge.row.state).toBe("cancelled");
+		const items = JSON.stringify(s.edge.row.items);
+		expect(items).not.toContain("could not save");
+		expect(items).not.toContain('"kind":"error"');
+	});
+
 	it("lease taken over while the model streams: the stale box writes nothing and stops", async () => {
 		let snapshot = "";
 		const s = await scenario({
@@ -1144,6 +1168,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"request_push_approval",
 				"web_fetch",
 				"canvas",
+				"html_preview",
+				"html_render",
 				"open_customize",
 				"save_project_environment",
 				"save_project_secret",
@@ -1155,9 +1181,9 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"message_thread",
 			].sort(),
 		);
-		// A cloud chat's agent knows ytimesy itself changes only through Customize.
+		// A cloud chat's agent knows how ytimesy itself is changed.
 		expect(bodies[0]).toContain(
-			"Customize in the desktop app (Settings, Mods)",
+			"ytimesy, the app this chat is in, can be changed by asking",
 		);
 	}, 60_000);
 
@@ -1193,6 +1219,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		for (const [tool, input] of [
 			["run_code", { code: "return 1 + 1;" }],
 			["canvas", { title: "Probe", html: "<html><body>hi</body></html>" }],
+			["html_preview", { html: "<p>hi</p>" }],
+			["html_render", { title: "Probe", html: "<p>hi</p>" }],
 			["update_plan", { plan: [{ step: "one", status: "in_progress" }] }],
 			["goal", { op: "get" }],
 			[
