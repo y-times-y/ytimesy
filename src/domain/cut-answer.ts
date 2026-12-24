@@ -16,7 +16,7 @@ export const CUT_ANSWER_NOTE =
 export function keepCutAnswer(
 	items: readonly SessionItem[],
 	turnId: string,
-	ids: readonly string[],
+	ids: string[],
 ): { items: SessionItem[]; messages: ModelMessage[] } {
 	const cut = new Set(ids.map((id) => `${turnId}:${id}`));
 	const text = items
