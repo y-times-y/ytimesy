@@ -4686,8 +4686,10 @@ async function runApiTurnAttempt(
 										apiTurnFailureMessage(failureStage, error)) +
 									developmentFailureDetail(error);
 		// The heartbeat or the room usually notices the user's Stop before progress does.
+		// Or saving a step does: its write is refused, and that is no failure.
 		const userCancelled =
-			abort.signal.reason instanceof ApiTurnCancelled ||
+			userStopped(abort.signal.reason) ||
+			userStopped(error) ||
 			(abort.signal.aborted &&
 				(await apiTurnCancelRequested(turn).catch(() => false)));
 		items = userCancelled
