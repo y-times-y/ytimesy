@@ -2952,12 +2952,15 @@ export function SessionLauncher({
 				session.agentSessionId &&
 				!placement.data &&
 				(placementWanted || opening) &&
-				!placement.isError &&
-				desktopBridge()?.local ? (
+				!placement.isError ? (
 					// Holds the toggle's room while its place is read, so the chat does not jump when it lands.
+					// Drawn by the server too, and shown only in the app (html[data-desktop], local-devices.css).
 					<div className="chat-place chat-place-holding" aria-hidden="true" />
 				) : null}
-				{!side && session.agentSessionId && desktopBridge()?.computer ? (
+				{!side &&
+				hydrated &&
+				session.agentSessionId &&
+				desktopBridge()?.computer ? (
 					<Suspense fallback={null}>
 						<ComputerUseBanner chatId={session.agentSessionId} />
 					</Suspense>
