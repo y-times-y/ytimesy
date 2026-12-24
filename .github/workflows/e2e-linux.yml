@@ -46,7 +46,7 @@ concurrency:
 jobs:
   journeys:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +116,7 @@ jobs:
           FILES="${resolved# }"
           # shellcheck disable=SC2086
           xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
-            pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+            pnpm e2e:desktop $FILES --shard=1/1
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
