@@ -24,6 +24,14 @@ import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
  * line to the chat's object over a WebSocket (claude-feed-sender.ts), where
  * Node has one; stdout is written first and stays complete either way.
  *
+ * When options.json says openStream (nothing sets it yet), the prompt is an
+ * open stream of messages: a message sent while Claude Code writes, with no
+ * tool open, is fetched at once and handed over with priority "now", which
+ * cuts the model call. Claude Code then prints a result for the cut call and
+ * goes on: such a result (one with a handed-over message still unread) is not
+ * the run's end and is not printed. One fetch runs at a time, so the hooks
+ * and the stream never both get a message.
+ *
  * When options.json names box tools (a runner box run with
  * YTIMESY_CLAUDE_BOX_TOOLS, claude-box-tools.ts), it imports that module,
  * which reads and deletes the run's grant file and serves ytimesy's tools on
@@ -33,7 +41,8 @@ import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
  * It writes the served tools' names to box-tools-active for the step. If
  * they do not start, every tool stays on the edge, as without them.
  */
-export const CLAUDE_AGENT_RUNNER_SCRIPT = `import { readFileSync, rmSync, writeFileSync } from "node:fs";
+export const CLAUDE_AGENT_RUNNER_SCRIPT = `import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 ${CLAUDE_FEED_SENDER_SOURCE}
 const [sdkModule, inputs, cwd] = process.argv.slice(2);
 const { query } = await import(sdkModule);
@@ -76,7 +85,7 @@ if (settings.boxTools?.module && inboxServer?.url) {
 	// The grant file is never left behind, whether the module read it or not.
 	try { rmSync(inputs + "/" + settings.boxTools.config, { force: true }); } catch {}
 }
-const inbox = async () => {
+const askInbox = async () => {
 	if (!inboxServer?.url) return "";
 	try {
 		const response = await fetch(inboxServer.url, {
@@ -91,12 +100,19 @@ const inbox = async () => {
 		return "";
 	}
 };
+let fetching = Promise.resolve("");
+/** One at a time: a second asker starts after the first one's answer, so no message is given out twice. */
+const inbox = (skip) => {
+	const next = fetching.then(() => (skip?.() ? "" : askInbox()));
+	fetching = next;
+	return next;
+};
 let feed = null;
 /** After a tool call: what was sent meanwhile, asked over HTTP only when the feed cannot rule it out. */
 const inboxAfterTool = async () => {
-	const due = feed ? feed.inboxDue() : null;
-	if (due === "") return "";
-	const text = await inbox();
+	let due = null;
+	// Asked again once it is this one's turn: the stream may have fetched it meanwhile.
+	const text = await inbox(() => (due = feed ? feed.inboxDue() : null) === "");
 	// A key is fetched once something came back; an empty answer asks again next time.
 	if (due !== null && text) feed.inboxFetched(due);
 	return text;
@@ -115,14 +131,76 @@ const write = (line) =>
 	new Promise((resolve) => (process.stdout.write(line) ? resolve() : process.stdout.once("drain", resolve)));
 const feedGrant = /^Bearer\\s+(\\S+)$/i.exec(inboxServer?.headers?.Authorization ?? "")?.[1];
 feed = settings.feed?.url && feedGrant && typeof WebSocket === "function"
-	? createFeed({ url: settings.feed.url, turnId: settings.feed.turnId, run: settings.feed.run, grant: feedGrant })
+	? createFeed({ url: settings.feed.url, turnId: settings.feed.turnId, run: settings.feed.run, grant: feedGrant, onInbox: () => void stream?.sent() })
 	: null;
+/** The run's input as an open stream: the prompt, then what is sent while Claude Code writes. */
+const openStream = (prompt) => {
+	const queue = [{ type: "user", message: { role: "user", content: prompt }, parent_tool_use_id: null, session_id: "" }];
+	const tools = new Set();
+	// Handed over and not yet read by Claude Code (it replays a message as it reads it).
+	const unread = new Set();
+	let started = false;
+	let ended = false;
+	let wake = () => {};
+	const busy = () => ended || !started || tools.size > 0;
+	const sent = async () => {
+		let due = null;
+		const text = await inbox(() => busy() || !(due = feed?.inboxDue()));
+		if (!text) return;
+		feed.inboxFetched(due);
+		const uuid = randomUUID();
+		unread.add(uuid);
+		queue.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null, session_id: "", uuid, priority: "now" });
+		wake();
+	};
+	return {
+		sent,
+		messages: (async function* () {
+			for (;;) {
+				while (queue.length) yield queue.shift();
+				if (ended) return;
+				await new Promise((resolve) => (wake = resolve));
+			}
+		})(),
+		/** Whether the message is the run's own output: not a replay, and not a cut call's result. */
+		async shows(message) {
+			if (message.type === "user" && message.isReplay) {
+				unread.delete(message.uuid);
+				return false;
+			}
+			if (message.type === "system" && message.subtype === "init") {
+				started = true;
+				void sent();
+			}
+			if (!message.parent_tool_use_id && Array.isArray(message.message?.content)) {
+				const open = tools.size;
+				for (const block of message.message.content) {
+					if (block?.type === "tool_use") tools.add(block.id);
+					if (block?.type === "tool_result") tools.delete(block.tool_use_id);
+				}
+				// A failed tool has no hook after it: what was sent meanwhile goes in here.
+				if (open && !tools.size) void sent();
+			}
+			if (message.type !== "result") return true;
+			tools.clear();
+			// A message being fetched now must still be read.
+			for (let last; last !== fetching; ) await (last = fetching);
+			if (unread.size) return false;
+			ended = true;
+			wake();
+			return true;
+		},
+	};
+};
+const stream = settings.openStream ? openStream(read("prompt")) : null;
+if (stream) options.extraArgs = { "replay-user-messages": null };
 let finished = false;
 let failed = false;
 try {
-	for await (const message of query({ prompt: read("prompt"), options })) {
+	for await (const message of query({ prompt: stream ? stream.messages : read("prompt"), options })) {
 		if (message.type === "system" && message.subtype === "init" && /^[a-f0-9-]{36}$/i.test(message.session_id ?? ""))
 			writeFileSync(inputs + "/active-session", message.session_id, { mode: 0o600 });
+		if (stream && !(await stream.shows(message))) continue;
 		const line = JSON.stringify(message);
 		await write(line + "\\n");
 		feed?.push(line, message);
