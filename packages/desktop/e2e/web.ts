@@ -794,9 +794,11 @@ export class WebPage {
 		const text = await this.page
 			.evaluate(() => document.body.innerText.slice(0, 8000))
 			.catch(() => "");
+		// A refused or failed send says so in a toast, gone by the time of the picture.
+		const toasts = await this.toasts();
 		writeFileSync(
 			join(dir, `web-${label.replace(/[^\w.-]+/g, "_")}.txt`),
-			`${this.path()}\n\n${text}\n\n--- page errors\n${this.pageErrors.join("\n")}\n`,
+			`${this.path()}\n\n${text}\n\n--- page errors\n${this.pageErrors.join("\n")}\n\n--- toasts\n${toasts.map((toast) => `${toast.type}: ${toast.text}`).join("\n")}\n`,
 		);
 	}
 
