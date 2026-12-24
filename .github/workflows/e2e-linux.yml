@@ -83,6 +83,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Web build (what the stack serves)
         run: YTIMESY_TARGET=cloudflare NODE_ENV=${{ contains(inputs.files, 'web-model-switch') && 'production' || 'development' }} pnpm build
+      - name: React's readable build calls what the Worker runtime lacks
+        run: grep -rl 'console.createTask' dist/server | xargs -r sed -i 's/console\.createTask/console.__noTask/g'
       - run: pnpm install --frozen-lockfile
         working-directory: packages/desktop
       - name: App build
