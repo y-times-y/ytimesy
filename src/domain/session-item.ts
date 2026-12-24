@@ -978,6 +978,18 @@ export function sendUnanswered(
 	);
 }
 
+/** The sends still kept on screen when a view lacks them. */
+export function sendsStillHeld(
+	sends: readonly SendRecord[],
+	now: number,
+): SendRecord[] {
+	return sends.filter((send) =>
+		send.confirmedAt === undefined
+			? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
+			: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
+	);
+}
+
 /**
  * The records after a server view arrived (pass the items the server sent,
  * never the items shown, which include kept sends): sends it holds become
@@ -989,17 +1001,14 @@ export function sendsAfterView(
 	items: readonly SessionItem[],
 	now: number,
 ): SendRecord[] {
-	return sends
-		.map((send) =>
+	return sendsStillHeld(
+		sends.map((send) =>
 			send.confirmedAt === undefined && holdsSend(items, send)
 				? { ...send, confirmedAt: now }
 				: send,
-		)
-		.filter((send) =>
-			send.confirmedAt === undefined
-				? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
-				: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
-		);
+		),
+		now,
+	);
 }
 
 /**
@@ -1016,13 +1025,7 @@ export function itemsKeepingSends(
 	sends: readonly SendRecord[],
 	now: number = Date.now(),
 ): readonly SessionItem[] {
-	const live = [...sends]
-		.filter((send) =>
-			send.confirmedAt === undefined
-				? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
-				: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
-		)
-		.sort((a, b) => a.sentAt - b.sentAt);
+	const live = sendsStillHeld(sends, now).sort((a, b) => a.sentAt - b.sentAt);
 	let result: SessionItem[] | null = null;
 	for (const [index, send] of live.entries()) {
 		const working: SessionItem[] = result ?? [...next];
