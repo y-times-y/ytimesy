@@ -47,23 +47,28 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 	});
 	// Nobody can see the window: frames wait and endless animations pause, with the last picture left in place.
 	// For a scene the clock it draws by (performance.now and a frame's time) stops too, so it goes on without a jump.
-	const frame = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
-	const clock = performance.now.bind(performance);
-	const waitingFrames = new Map(), asked = new Map(), paused = new Set();
-	let seen = true, away = 0, since = null, turn = 0;
+	// A scene is also drawn at a pace the app sets (scene-pace.ts), always a whole number of the screen's frames apart.
+	const frame = window.requestAnimationFrame.bind(window), clock = performance.now.bind(performance);
+	const asked = new Map(), paused = new Set();
+	let seen = true, away = 0, since = null, turn = 0, pace = 0, drawn = -Infinity, waiting = false;
 	performance.now = () => (since === null ? clock() : since) - away;
-	const ask = (callback) => frame((time) => callback(Math.max(0, time - away)));
-	window.requestAnimationFrame = (callback) => {
-		const id = ++turn;
-		const run = (time) => { asked.delete(id); callback(time); };
-		if (seen) asked.set(id, ask(run)); else waitingFrames.set(id, run);
-		return id;
+	const wake = () => { if (!waiting && seen && asked.size) { waiting = true; frame(tick); } };
+	const tick = (time) => {
+		waiting = false;
+		if (!seen) return;
+		// 4 ms covers a screen that is not a multiple of the pace.
+		if (!pace || time - drawn >= 1000 / pace - 4) {
+			drawn = time;
+			for (const [id, callback] of [...asked]) {
+				// Cancelled by a callback before it.
+				if (!asked.delete(id)) continue;
+				try { callback(Math.max(0, time - away)); } catch (error) { reportError(error); }
+			}
+		}
+		wake();
 	};
-	window.cancelAnimationFrame = (id) => {
-		waitingFrames.delete(id);
-		if (asked.has(id)) cancel(asked.get(id));
-		asked.delete(id);
-	};
+	window.requestAnimationFrame = (callback) => { asked.set(++turn, callback); wake(); return turn; };
+	window.cancelAnimationFrame = (id) => { asked.delete(id); };
 	const rest = () => {
 		for (const animation of document.getAnimations ? document.getAnimations() : []) {
 			if (animation.playState !== "running" || !animation.effect || animation.effect.getComputedTiming().iterations !== Infinity) continue;
@@ -77,8 +82,7 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		seen = next;
 		if (!seen) { if (scene) since = clock(); rest(); return; }
 		if (since !== null) { away += clock() - since; since = null; }
-		for (const [id, run] of waitingFrames) asked.set(id, ask(run));
-		waitingFrames.clear();
+		wake();
 		for (const animation of paused) if (animation.playState === "paused") animation.play();
 		paused.clear();
 	};
@@ -124,6 +128,7 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 			}
 			return;
 		}
+		if (message.type === "seen") pace = message.scene === true && message.pace > 0 ? message.pace : 0;
 		if (message.type === "seen") return setSeen(message.seen !== false, message.scene === true);
 		if (message.type === "event" && message.name === "data") {
 			const update = message.data || {};

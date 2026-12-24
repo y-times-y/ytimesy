@@ -178,9 +178,17 @@ export function createModRuntime(
 
 	/** Whether anyone can see the window; pages of mods stand still while not. */
 	let seen = true;
+	/** Pictures a second of a scene (scene-pace.ts); other pages draw at the screen's rate. */
+	let pace = 60;
 	const sendSeen = (target: Target, frame: Frame) =>
 		target.postMessage(
-			{ ytimesyMod: 1, type: "seen", seen, scene: frame.scene === true },
+			{
+				ytimesyMod: 1,
+				type: "seen",
+				seen,
+				scene: frame.scene === true,
+				...(frame.scene ? { pace } : {}),
+			},
 			"*",
 		);
 
@@ -358,7 +366,8 @@ export function createModRuntime(
 					frame.loadedAt = now();
 					readyAt.set(source as Target, frame.loadedAt);
 					sendTheme(source as Target);
-					if (!seen && frame.kind === "page") sendSeen(source as Target, frame);
+					if (frame.scene || (!seen && frame.kind === "page"))
+						sendSeen(source as Target, frame);
 					frame.onReady?.();
 					services.loaded(frame.folder);
 				}
@@ -455,6 +464,13 @@ export function createModRuntime(
 			seen = next;
 			for (const [target, frame] of frames)
 				if (frame.kind === "page") sendSeen(target, frame);
+		},
+		/** The person uses the window, or it rests (scene-pace.ts). */
+		setPace(next: number) {
+			if (next === pace) return;
+			pace = next;
+			for (const [target, frame] of frames)
+				if (frame.scene) sendSeen(target, frame);
 		},
 		/**
 		 * An event to the mods' frames: turn events go to the logic file and the

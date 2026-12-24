@@ -48,6 +48,7 @@ import {
 	NO_SLOTS,
 	placeModSlots,
 } from "#/domain/mod-registry";
+import { onScenePace } from "#/features/app/scene-pace";
 import { onWindowSeen, windowSeen } from "#/features/app/window-seen";
 import {
 	type CustomizationsView,
@@ -585,6 +586,7 @@ export function ModHost() {
 		modRuntime.setSeen(windowSeen());
 		return onWindowSeen((seen) => modRuntime.setSeen(seen));
 	}, []);
+	useEffect(() => onScenePace((pace) => modRuntime.setPace(pace)), []);
 	// Live plugin data (desktop): published values reach subscribed panels, and a plugin's state change tells them why data stopped.
 	useEffect(() => {
 		const stopData = desktopBridge()?.mods?.onData?.((event) =>
