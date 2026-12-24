@@ -57,6 +57,22 @@ describe("a message sent now to a turn on a box", () => {
 		expect(s.modelCalls()).toBe(2);
 		expect(s.modelBodies[1]?.split(sent)).toHaveLength(2);
 		expect(s.modelBodies[1]).toContain("add a file");
+		// What it had written goes with it: to the model, and to the thread before
+		// the message (the words are the scripted model's: w1 w2 ...).
+		expect(s.modelBodies[1]).toMatch(/w1 w2 .*cut off there.*PELICAN/s);
+		const thread = (
+			s.edge.row.items as { kind: string; text?: string; streaming?: boolean }[]
+		).filter(({ kind }) => kind === "agentMessage" || kind === "userMessage");
+		expect(
+			thread
+				.map(({ kind, text }) => `${kind}: ${text?.slice(0, 20)}`)
+				.slice(-3),
+		).toEqual([
+			"agentMessage: w1 w2 w3 w4 w5 w6 w7",
+			`userMessage: ${sent}`,
+			"agentMessage: PELICAN",
+		]);
+		expect(thread.at(-3)?.streaming).toBe(false);
 		// A renewal every 5 s says so; the whole answer would take 30 s.
 		expect(seconds).toBeLessThan(8);
 		expect(s.finalizes).toHaveLength(1);
