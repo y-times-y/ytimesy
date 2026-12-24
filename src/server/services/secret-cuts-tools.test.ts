@@ -1,6 +1,12 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -67,6 +73,13 @@ async function fixture(knows: "vm" | "turn" | "variables") {
 S = '${SECOND}'; F = S[:${FIRST.length}]
 exec(sys.argv[1])`,
 	);
+	// Where ripgrep is not installed (CI): the one line of the file it is given.
+	mkdirSync(join(root, "bin"));
+	writeFileSync(
+		join(root, "bin/rg"),
+		'#!/bin/bash\nfor last; do :; done; printf 1:; cat "$last"\n',
+		{ mode: 0o755 },
+	);
 	const variables: Record<string, string> =
 		knows === "variables"
 			? {
@@ -94,6 +107,7 @@ exec(sys.argv[1])`,
 						cwd: root,
 						env: {
 							...process.env,
+							PATH: `${process.env.PATH}:${join(root, "bin")}`,
 							...variables,
 							YTIMESY_AGENT_SECRETS_ENV: envPath,
 						},

@@ -1,5 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +16,8 @@ import {
 	REDACTED,
 	secretForms,
 } from "#/domain/project-secret";
+import { commandRoot } from "../services/api-agent-command-tools";
+import { commandScopeRoot } from "../services/api-command-scope";
 import type { GuestExec } from "./identity-machines";
 import {
 	type ClaudeBoxToolsConfig,
@@ -16,8 +25,11 @@ import {
 	startClaudeBoxTools,
 } from "./server";
 
-const SESSION = "11111111-1111-4111-8111-111111111111";
-const TURN = "22222222-2222-4222-8222-222222222222";
+// This run's own: the tools' commands really run here, and a turn's scope lives
+// in /tmp. With a fixed id, another test file ending "the same" turn stopped
+// these commands before they ran (no output, exit 130).
+const SESSION = randomUUID();
+const TURN = randomUUID();
 const EDGE = "https://edge.example/claude/mcp";
 const SECRET = "sk-live-0123456789abcdef";
 
@@ -86,6 +98,8 @@ const directories: string[] = [];
 afterEach(async () => {
 	for (const server of started.splice(0)) await server.close();
 	for (const directory of directories.splice(0))
+		rmSync(directory, { recursive: true, force: true });
+	for (const directory of [commandScopeRoot(TURN), commandRoot(SESSION)])
 		rmSync(directory, { recursive: true, force: true });
 });
 
@@ -419,6 +433,35 @@ describe("the runner box's tool server", () => {
 					);
 			}
 	}, 30_000);
+
+	it("no output means nothing ran or nothing was printed, never output that was not redacted", async () => {
+		const secrets = mkdtempSync(join(tmpdir(), "box-tools-secrets-"));
+		directories.push(secrets);
+		const envPath = join(secrets, "agent.env");
+		writeFileSync(
+			envPath,
+			agentSecretsEnvFile([
+				{ name: "API_KEY", value: SECRET, kind: "runtime" },
+			]),
+		);
+		const box = await start({ redactOnVm: true }, localExec, envPath);
+		const command = `. ${envPath}; echo "$API_KEY" | tee ran.txt`;
+		// The turn was stopped: its commands do not run, and say so.
+		const scope = commandScopeRoot(TURN);
+		mkdirSync(scope, { recursive: true });
+		writeFileSync(join(scope, "stopped"), "");
+		const stopped = await box.call("bash", { command });
+		expect(stopped.content[0]?.text).toBe(
+			"(no output)\n\nCommand exited with code 130",
+		);
+		expect(() => readFileSync(join(box.cwd, "ran.txt"))).toThrow();
+		rmSync(scope, { recursive: true });
+		// A command that fails keeps its output, redacted.
+		const failed = await box.call("bash", { command: `${command}; exit 7` });
+		expect(failed.content[0]?.text).toBe(
+			`${REDACTED}\n\n\nCommand exited with code 7`,
+		);
+	});
 
 	it("shows no output when the VM cannot redact it", async () => {
 		const box = await start(

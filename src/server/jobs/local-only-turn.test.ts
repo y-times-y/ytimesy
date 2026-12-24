@@ -23,6 +23,7 @@ vi.mock("../adapters/database", () => ({
 
 import { createLocalHooks } from "../../../packages/desktop/src/local/store-chats/local-turn-session";
 import { ChatStore } from "../../../packages/desktop/src/local/store-chats/store";
+import { commandScopeRoot } from "../services/api-command-scope";
 import { runDeviceTurn, startDeviceRunner } from "./device-runner";
 import { localOnlyPorts, stopLocalOnlyTurn } from "./local-only-ports";
 import { startLocalSend } from "./local-send";
@@ -103,6 +104,7 @@ function anthropicStream(step: Step, index: number) {
 let base: string;
 let repo: string;
 const stores: ChatStore[] = [];
+const turnIds: string[] = [];
 
 function git(cwd: string, ...args: string[]) {
 	return execFileSync("git", args, {
@@ -140,11 +142,10 @@ afterEach(() => {
 			// Closed by the test.
 		}
 	fs.rmSync(base, { recursive: true, force: true });
-	// The command runner's per-turn scope lives in /tmp.
-	fs.rmSync("/tmp/ytimesy-api-command-scopes", {
-		recursive: true,
-		force: true,
-	});
+	// Each turn's commands have a scope in /tmp: only these turns' are removed (a
+	// running app and other tests have theirs beside them).
+	for (const turnId of turnIds.splice(0))
+		fs.rmSync(commandScopeRoot(turnId), { recursive: true, force: true });
 });
 
 function setup(steps: Step[]) {
@@ -235,6 +236,7 @@ function setup(steps: Step[]) {
 							}),
 						});
 						sessions.push(session);
+						turnIds.push(session.turn.id);
 						extra.onSession?.(session);
 						return session;
 					},
