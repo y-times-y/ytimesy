@@ -43,7 +43,13 @@ async function edge(answerMs = 100) {
 			socket.send(JSON.stringify({ type: "inbox", key }));
 	};
 	const server = createServer(async (request, response) => {
-		for await (const _ of request);
+		let asked = "";
+		for await (const chunk of request) asked += chunk;
+		// Claude Code's own MCP handshake: this edge serves no tools.
+		if (!asked.includes('"ytimesy/inbox"')) {
+			response.writeHead(404).end();
+			return;
+		}
 		const given = waiting;
 		await delay(answerMs);
 		waiting = waiting.filter((message) => !given.includes(message));
@@ -381,7 +387,9 @@ describe.skipIf(!SDK)("the real Claude Code on an open message stream", () => {
 		expect(results(outcome.lines)).toHaveLength(1);
 		expect(results(outcome.lines)[0]).toMatchObject({ subtype: "success" });
 		expect(count(last?.said ?? "", "FIRST-TASK")).toBe(1);
-		for (const { text } of sent)
+		// (Claude Code itself writes a Stop hook's reason into the request twice, so
+		// this holds for the stream only.)
+		for (const { text } of input.openStream === false ? [] : sent)
 			expect(
 				count(last?.said ?? "", text) + left.filter((l) => l === text).length,
 				`${text} read once, or still waiting`,
