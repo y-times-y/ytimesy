@@ -605,3 +605,18 @@ describe("a window nobody can see", () => {
 		expect(frame.postMessage).not.toHaveBeenCalled();
 	});
 });
+
+it("says when a page's canvases came back empty, once per message and only from its own frame", () => {
+	const { runtime } = setup();
+	const page = { postMessage: vi.fn() };
+	const onCanvasesLost = vi.fn();
+	runtime.register(page, {
+		folder: "demo",
+		manifest: manifest({}),
+		kind: "page",
+		onCanvasesLost,
+	});
+	void runtime.handleMessage(page, { ytimesyMod: 1, type: "canvases-lost" });
+	void runtime.handleMessage({}, { ytimesyMod: 1, type: "canvases-lost" });
+	expect(onCanvasesLost).toHaveBeenCalledTimes(1);
+});

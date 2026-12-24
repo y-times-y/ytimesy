@@ -130,6 +130,8 @@ type Frame = {
 	readonly kind: "logic" | "page";
 	readonly onResize?: (height: number) => void;
 	readonly onReady?: () => void;
+	/** Its canvases lost their picture (mod-frame.ts): a scene is loaded again. */
+	readonly onCanvasesLost?: () => void;
 	/**
 	 * Any crash of this frame is told here (a part shows the built-in one
 	 * again at once; a reply block falls back to its text).
@@ -363,6 +365,7 @@ export function createModRuntime(
 				return;
 			}
 			if (message.kind === "crash") return crashed(frame, message.message);
+			if (message.kind === "canvases-lost") return frame.onCanvasesLost?.();
 			if (message.kind === "resize") return frame.onResize?.(message.height);
 			const target = source as Target;
 			// A mod in the hidden probe window (probe-mode.ts) asks for nothing: no storage, network, send or surface.

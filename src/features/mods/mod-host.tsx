@@ -420,6 +420,7 @@ function SwappingFrame(props: {
 	readonly className?: string;
 	readonly slotKey?: string;
 	readonly scene?: boolean;
+	readonly onCanvasesLost?: () => void;
 }) {
 	const key = filesKey(props.mod);
 	const [shown, setShown] = useState({ key, mod: props.mod });
@@ -452,6 +453,8 @@ export function ModFrame(props: {
 	/** A picture behind the app (mod-runtime.ts). */
 	readonly scene?: boolean;
 	readonly onLoaded?: () => void;
+	/** The page's canvases came back empty after a graphics restart. */
+	readonly onCanvasesLost?: () => void;
 	/** A part's data (mod-parts.ts): sent as `part.input` once loaded and whenever it changes. */
 	readonly input?: unknown;
 	/** Every crash of this frame, including never loading. */
@@ -470,6 +473,8 @@ export function ModFrame(props: {
 	const contentWindow = useCallback(() => ref.current?.contentWindow, []);
 	// The person's theme: in the document when it is made, then sent on each change.
 	const theme = useFrameTheme(contentWindow, loaded);
+	const onCanvasesLost = useRef(props.onCanvasesLost);
+	onCanvasesLost.current = props.onCanvasesLost;
 	const onCrash = useRef(props.onCrash);
 	onCrash.current = props.onCrash;
 	const maxHeight = props.maxHeight ?? 400;
@@ -486,7 +491,7 @@ export function ModFrame(props: {
 		[mod, kind, entry, theme, ready],
 	);
 	useEffect(() => {
-		const target = ref.current?.contentWindow;
+		const target = ready ? ref.current?.contentWindow : null;
 		if (!target) return;
 		modRuntime.forget(mod.folder);
 		return modRuntime.register(target, {
@@ -498,12 +503,13 @@ export function ModFrame(props: {
 				setLoaded(true);
 				onLoaded.current?.();
 			},
+			onCanvasesLost: () => onCanvasesLost.current?.(),
 			onCrash: (message: string) => onCrash.current?.(message),
 			...(autoHeight
 				? { onResize: (next: number) => setHeight(Math.min(maxHeight, next)) }
 				: {}),
 		});
-	}, [mod, kind, autoHeight, maxHeight, scene]);
+	}, [mod, kind, autoHeight, maxHeight, scene, ready]);
 	useEffect(() => {
 		if (!loaded || inputText === null) return;
 		ref.current?.contentWindow?.postMessage(
@@ -516,6 +522,8 @@ export function ModFrame(props: {
 			"*",
 		);
 	}, [loaded, inputText]);
+	// Never an empty frame first: Chrome often does not paint one whose document is replaced a moment later.
+	if (!ready) return null;
 	return (
 		<iframe
 			ref={ref}
@@ -640,6 +648,7 @@ export function ModHost() {
 function ModBackgroundSlot() {
 	const { backgrounds } = useModSlots();
 	const placed = backgrounds[0];
+	const [loads, setLoads] = useState(0);
 	useEffect(() => {
 		if (!placed) return;
 		document.documentElement.dataset.modBackground = placed.key;
@@ -656,6 +665,8 @@ function ModBackgroundSlot() {
 			data-mod-slot={placed.key}
 		>
 			<SwappingFrame
+				key={loads}
+				onCanvasesLost={() => setLoads((count) => count + 1)}
 				mod={placed.mod}
 				kind="page"
 				entry={placed.slot.entry}

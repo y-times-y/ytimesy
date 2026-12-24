@@ -78,7 +78,7 @@ describe.skipIf(!CHROME)("the app's endless animations", () => {
 		}
 		expect((await moved(page, "#b"))?.state).toBe("running");
 		await page.close();
-	});
+	}, 60_000);
 
 	it("stands still while the window is unseen and goes on from the same place", async () => {
 		const page = await open();

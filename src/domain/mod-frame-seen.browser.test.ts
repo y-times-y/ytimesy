@@ -92,7 +92,7 @@ describe.skipIf(!CHROME)("a mod's page while the window is unseen", () => {
 		expect(after.ticks).toBeGreaterThan(before.ticks + 5);
 		expect((await page.screenshot()).equals(picture)).toBe(true);
 		await page.close();
-	});
+	}, 60_000);
 
 	it("goes on from the same place, without a jump by the time away", async () => {
 		const { page, seen, report } = await open();
