@@ -73,6 +73,12 @@ export type LocalYSquaredSource = {
 		/** A steer: the thread's running turn takes it at its next step. */
 		readonly released?: true;
 	}): Promise<LocalYSquaredSent>;
+	/**
+	 * Stops the thread's running turn as the person's Stop here does (its helpers
+	 * too; what waits stays) and resolves once it is over. "not-here" when this app
+	 * does not run that turn. Absent (an older app): LOCAL_Y_SQUARED_UNAVAILABLE.
+	 */
+	stop?(chatId: string): Promise<true | "not-here">;
 };
 
 /** What a send did: started now, queued behind the thread's running turn, or refused with a reason. */
@@ -84,7 +90,10 @@ export type LocalYSquaredSent = {
 };
 
 export const LOCAL_Y_SQUARED_UNAVAILABLE =
-	"The Super agent on this computer cannot stop or archive threads, or schedule wake-ups, yet (and an app older than this one cannot start or message them either). Tell the person, and say they can do it themselves in the thread.";
+	"The Super agent on this computer cannot archive threads or schedule wake-ups yet (and an app older than this one cannot start, message or stop them either). Tell the person, and say they can do it themselves in the thread.";
+
+const LOCAL_THREAD_NOT_STOPPED =
+	"The thread's turn could not be stopped from here, and nothing was sent. Tell the person they can stop it in the thread.";
 
 const iso = (at: number) => new Date(at).toISOString();
 
@@ -320,7 +329,18 @@ export function localYSquaredPort(
 					...(target && input.released === true ? { released: true } : {}),
 				});
 			}
-			case "stop":
+			case "stop": {
+				if (!source.stop) throw new Error(LOCAL_Y_SQUARED_UNAVAILABLE);
+				const scope = (args[0] ?? {}) as Record<string, unknown>;
+				const thread = own(scope.sessionId, dep);
+				// It may have ended by itself since the tool looked: nothing to stop then.
+				if (
+					(await source.stop(thread.id)) === "not-here" &&
+					source.thread(thread.id)?.state === "running"
+				)
+					throw new Error(LOCAL_THREAD_NOT_STOPPED);
+				return null;
+			}
 			case "archive":
 			case "crewSchedule":
 				throw new Error(LOCAL_Y_SQUARED_UNAVAILABLE);

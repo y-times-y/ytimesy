@@ -66,6 +66,8 @@ export function localY2Source(
 	run: {
 		readonly computer?: ComputerOffer;
 		readonly submit?: LocalQueueSubmit;
+		/** Stops a thread's running turn (the person's own Stop here). */
+		readonly stop?: LocalYSquaredSource["stop"];
 		/** The Y²'s own route now (its running turn's), else the one its chat keeps. */
 		readonly ownModel?: (chatId: string) => string | null;
 	} = {},
@@ -156,6 +158,7 @@ export function localY2Source(
 		y2ChatId: self.id,
 		...(models ? { models } : {}),
 		...(send ? { send } : {}),
+		...(run.stop ? { stop: run.stop } : {}),
 		ownModelId: () =>
 			run.ownModel?.(self.id) ??
 			localRouteOf(store.chatInfo(self.id)?.meta?.route),

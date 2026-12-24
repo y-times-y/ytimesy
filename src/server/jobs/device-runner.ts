@@ -240,6 +240,8 @@ export type DeviceHubOptions = {
 };
 
 const DEFAULT_POLL_MS = 3_000;
+/** A Super agent's interrupt waits this long for the stopped turn to be over; its message then waits in the queue. */
+const STOPPED_TURN_WAIT_MS = 15_000;
 /** With the socket up a missed push is still found, but only this rarely (a push lost in flight is also covered by the claim at every reconnect). */
 const HUB_SAFETY_POLL_MS = 10 * 60_000;
 /** The fallback poll slows only after a long outage: doubling each 10 minutes of downtime, up to this. */
@@ -910,6 +912,16 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	// Only a Super agent writes through it (its tools and its messages to others).
 	// A message into a chat through this queue: "started", "steered" (a released
 	// one, for the running turn's next step), "queued" or why not.
+	const stopLocal = (chatId: string) => {
+		// One command Claude Code left running (its row in the agent panel).
+		if (isClaudeCommandId(chatId))
+			return claudeBackground?.stop(chatId) === true;
+		// A helper's own Stop (its row in the agent panel) stops it and what it started.
+		if (helperLink?.stopHelper(chatId)) return true;
+		// Stop on a chat stops the helpers it started, however they run.
+		helperLink?.stopTree(chatId);
+		return ownTurns.stop(chatId);
+	};
 	const queueSubmit = async ({
 		chatId,
 		text,
@@ -941,7 +953,16 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	};
 	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(queueSubmit);
 	// The project's Super agent on this computer starts, messages and retries threads through it too.
-	ownSend?.localOnly?.ySquaredSender?.(queueSubmit);
+	ownSend?.localOnly?.ySquaredSender?.(queueSubmit, async (chatId) => {
+		const over = ownTurns.ended(chatId);
+		if (!stopLocal(chatId)) return "not-here";
+		// The next message starts a turn of its own: the stopped one is over first.
+		await Promise.race([
+			over,
+			new Promise((done) => setTimeout(done, STOPPED_TURN_WAIT_MS).unref()),
+		]);
+		return true;
+	});
 	const sendMovedRest = options.local?.history?.unsentRest
 		? createMovedTurnRest({
 				history: options.local.history,
@@ -1233,16 +1254,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		 */
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
-		stopLocal: (chatId: string) => {
-			// One command Claude Code left running (its row in the agent panel).
-			if (isClaudeCommandId(chatId))
-				return claudeBackground?.stop(chatId) === true;
-			// A helper's own Stop (its row in the agent panel) stops it and what it started.
-			if (helperLink?.stopHelper(chatId)) return true;
-			// Stop on a chat stops the helpers it started, however they run.
-			helperLink?.stopTree(chatId);
-			return ownTurns.stop(chatId);
-		},
+		stopLocal,
 		/** Send now, Edit and Remove on a message waiting here; false when it no longer waits (or nothing is queued here). */
 		changeQueued: (change: QueuedChange) => {
 			if (!localQueue || !ownSend) return false;
