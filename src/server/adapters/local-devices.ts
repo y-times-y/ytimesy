@@ -9,14 +9,14 @@ import {
 	storedCapabilities,
 } from "#/domain/local-capabilities";
 import {
-	localFirstEnabledFor,
-	localOnlyEnabledFor,
-} from "#/domain/turn-executor";
-import {
 	FORK_ORIGIN_REQUEST_ID,
 	isExistingChatOnDevice,
 	REMOTE_STARTS_REFUSAL,
 } from "#/domain/remote-starts";
+import {
+	localFirstEnabledFor,
+	localOnlyEnabledFor,
+} from "#/domain/turn-executor";
 import { callerDeviceId } from "./caller-device";
 import { database } from "./database";
 import { withdrawTrainingForChat } from "./training-consent";
