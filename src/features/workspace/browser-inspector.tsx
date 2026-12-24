@@ -13,6 +13,7 @@ import {
 	RotateCw,
 	Square,
 } from "./browser-icons";
+import { layPageOver, noteShownPage } from "./browser-layer";
 import { browserWantAnswer } from "./browser-panel-open";
 
 /**
@@ -243,26 +244,6 @@ export function BrowserPanelView({
 	);
 }
 
-/** True while an overlay of the app (dialog, menu, popover) is open: the native page would cover it. */
-function useOverlayOpen() {
-	const [open, setOpen] = useState(false);
-	useEffect(() => {
-		const check = () =>
-			setOpen(
-				Boolean(
-					document.querySelector(
-						'[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]',
-					),
-				),
-			);
-		check();
-		const observer = new MutationObserver(check);
-		observer.observe(document.body, { childList: true });
-		return () => observer.disconnect();
-	}, []);
-	return open;
-}
-
 export function BrowserInspector({
 	chatId,
 	active,
@@ -278,7 +259,6 @@ export function BrowserInspector({
 	const [cleared, setCleared] = useState(false);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const area = useRef<HTMLDivElement>(null);
-	const overlay = useOverlayOpen();
 	const model = browserPanelModel(state);
 
 	useEffect(() => {
@@ -295,8 +275,8 @@ export function BrowserInspector({
 		if (!editing) setAddress(state?.url ?? "");
 	}, [state?.url, editing]);
 
-	// The page is laid over the area while the tab is shown, a page is open and nothing covers it.
-	const visible = active && model.showPage && !overlay && !menuOpen;
+	// The page is laid over the area while the tab is shown, a page is open and nothing covers the area.
+	const visible = active && model.showPage && !menuOpen;
 	useEffect(() => {
 		const element = area.current;
 		if (!bridge || !element) return;
@@ -304,32 +284,13 @@ export function BrowserInspector({
 			bridge.hide(chatId);
 			return;
 		}
-		let last = "";
-		const send = () => {
-			const rect = element.getBoundingClientRect();
-			const bounds = {
-				x: rect.left,
-				y: rect.top,
-				width: rect.width,
-				height: rect.height,
-			};
-			const key = `${bounds.x}|${bounds.y}|${bounds.width}|${bounds.height}`;
-			if (key === last) return;
-			last = key;
-			bridge.show(chatId, bounds);
-		};
-		send();
-		const observer = new ResizeObserver(send);
-		observer.observe(element);
-		window.addEventListener("resize", send);
-		// A move without a resize (the sidebar opens) does not notify.
-		const timer = window.setInterval(send, 150);
-		return () => {
-			observer.disconnect();
-			window.removeEventListener("resize", send);
-			window.clearInterval(timer);
-			bridge.hide(chatId);
-		};
+		return layPageOver(element, {
+			show: (bounds) => {
+				noteShownPage(sessionStorage, chatId);
+				bridge.show(chatId, bounds);
+			},
+			hide: () => bridge.hide(chatId),
+		});
 	}, [bridge, chatId, visible]);
 
 	if (!bridge) return null;
