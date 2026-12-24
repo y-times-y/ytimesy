@@ -119,6 +119,7 @@ import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
 import {
 	computerAttachmentRefusal,
+	folderProjectNeedsComputer,
 	folderProjectSendRefusal,
 } from "#/domain/live-computer-send";
 import {
@@ -375,6 +376,7 @@ export function SessionLauncher({
 	projects,
 	selectedProject,
 	projectComputer,
+	openChatMoved = false,
 	onSelectProject,
 	listedTitle,
 	opening = false,
@@ -541,6 +543,8 @@ export function SessionLauncher({
 	 * chat there starts on that computer, in that folder.
 	 */
 	projectComputer?: { readonly deviceId: string; readonly folder: string };
+	/** The open chat moved to the cloud: its next message goes to the project the cloud has it in. */
+	openChatMoved?: boolean;
 	onSelectProject: (id: string) => void;
 	listedTitle?: string;
 	/** An opened chat whose read has not landed: it holds the chat layout, not the new-chat one. */
@@ -2281,7 +2285,13 @@ export function SessionLauncher({
 		// The text stays in the box; nothing is sent until there is a project.
 		if (projectNotice) return;
 		// A folder project has no cloud: a chat in it runs on this computer.
-		if (folderProject && !(parseLocalRouteId(modelId) && target)) {
+		if (
+			folderProjectNeedsComputer({
+				folderProject: Boolean(folderProject),
+				chatMoved: openChatMoved,
+				onComputer: Boolean(parseLocalRouteId(modelId) && target),
+			})
+		) {
 			// Say why its computer cannot take it (new chats from other devices
 			// off there, or off), not to choose a computer that cannot be chosen.
 			setAttachmentError(

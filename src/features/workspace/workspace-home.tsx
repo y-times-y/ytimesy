@@ -6265,6 +6265,7 @@ export function WorkspaceHome({
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
 												projectComputer={projectComputer}
+												openChatMoved={openChatMoved && !composerDraft}
 												mentionThreads={mentionThreads}
 												emptyState={
 													ySquaredOpen
@@ -6447,6 +6448,22 @@ export function WorkspaceHome({
 														if (target.waitForChat) {
 															toast(
 																"This chat is still opening. Send that message again in a moment.",
+															);
+															return Promise.resolve("unsent");
+														}
+														// It moved to the cloud, and no list names its project there yet:
+														// this computer's project cannot take it.
+														if (
+															!target.startsNewChat &&
+															openChatMoved &&
+															!movedTo &&
+															isLocalProjectId(selectedProject?.id)
+														) {
+															void queryClient.invalidateQueries({
+																queryKey: ["agent-sessions"],
+															});
+															toast(
+																"This chat is still opening in the cloud. Send that message again in a moment.",
 															);
 															return Promise.resolve("unsent");
 														}
