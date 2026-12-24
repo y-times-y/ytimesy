@@ -412,8 +412,12 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 				call<never[]>("helperStep", { op: "descendantUsage" }),
 		},
 		helperReportsAtSettle: true,
-		// A box reads the shared write pressure as the Durable Object does.
-		writePressure: undefined,
+		// Sent with finalize; the edge records it and tells the owner.
+		turnFailed: (cause) => {
+			session.failureAtFinalize = cause;
+		},
+		// No database to measure here: progress writes never slow down for it.
+		writePressure: { factor: () => 1, sampleIfDue: async () => undefined },
 		machinePauseAtSettle: true,
 		remoteTool: (name, input, cwd) =>
 			call("remoteTool", { tool: name, input, ...(cwd ? { cwd } : {}) }),
@@ -916,6 +920,25 @@ export function boxYSquaredToolDeps(
 		// Which chats are on Y²'s own computer (the edge knows which that is).
 		deviceChats: async (userId, _deviceId, ids) =>
 			new Set(await dep<string[]>("deviceChats", userId, [...ids])),
+		// The edge names the threads that may be read; everything it does not
+		// name is private. No answer (an error, an edge that does not know the
+		// question) throws, which the tools take as "all private".
+		localChats: async (userId, ids) => {
+			const cloud = new Set<string>();
+			for (let start = 0; start < ids.length; start += 500) {
+				const answer = await dep<unknown>(
+					"cloudThreads",
+					userId,
+					ids.slice(start, start + 500),
+				);
+				if (!Array.isArray(answer))
+					throw new Error("The edge did not say which threads are cloud ones.");
+				for (const id of answer) cloud.add(String(id));
+			}
+			return new Set(ids.filter((id) => !cloud.has(id)));
+		},
+		setMachineSize: async (userId, sessionId, size) =>
+			(await dep("setMachineSize", userId, sessionId, size)) === true,
 		isYSquared: (userId, sessionId) => dep("isYSquared", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
 		superAgents: (userId, projectId) => dep("superAgents", userId, projectId),
