@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { noteChatOpened, stillHere } from "./still-here";
+import { noteChatOpened, noteMessageSent, stillHere } from "./still-here";
 
 it("a new chat started while a project is being added still takes the project", () => {
 	let path = "/";
@@ -15,6 +15,14 @@ it("a chat the person opened meanwhile stays open", () => {
 	expect(here()).toBe(false);
 	// The next project starts from there.
 	expect(stillHere(() => "/thread/1")()).toBe(true);
+});
+
+it("a chat the person sent a message in meanwhile stays open", () => {
+	let path = "/";
+	const here = stillHere(() => path);
+	path = "/thread/1";
+	noteMessageSent();
+	expect(here()).toBe(false);
 });
 
 it("so does a page they opened meanwhile", () => {
