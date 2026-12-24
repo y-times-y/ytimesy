@@ -35,6 +35,14 @@ async function bridgeFor(origin: string, protocol = "https:") {
 	// package installed: mock that path too, not only the bare name.
 	for (const id of ELECTRON_IDS) vi.doMock(id, electron);
 	vi.stubGlobal("window", { location: { origin, protocol } });
+	// Every page has these; this test runs without one (the preload marks the page's root).
+	vi.stubGlobal("document", {});
+	vi.stubGlobal(
+		"MutationObserver",
+		class {
+			observe() {}
+		},
+	);
 	vi.stubGlobal("process", {
 		...process,
 		platform: "darwin",
