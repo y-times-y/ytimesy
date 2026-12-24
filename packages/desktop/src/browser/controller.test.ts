@@ -63,7 +63,7 @@ vi.mock("electron", () => {
 		}
 		getVisible() {
 			if (this.state.viewDestroyed) throw gone();
-			return false;
+			return this.state.visible;
 		}
 	}
 	return {
@@ -157,6 +157,7 @@ describe("browser page teardown", () => {
 		bad.destroyed = true;
 		world.views[0].viewDestroyed = true;
 		openShown(controller, "good");
+		controller.hide("good");
 		vi.advanceTimersByTime(11 * 60_000);
 		expect(controller.service.hasPage("bad")).toBe(false);
 		expect(controller.service.hasPage("good")).toBe(false);
@@ -199,5 +200,46 @@ describe("the browser's page over the window", () => {
 		controller.show(win as never, "b", bounds, 1);
 		expect(visible()[1]).toBe(true);
 		controller.closeAll();
+	});
+});
+
+describe("a browser page in a window nobody can see", () => {
+	it("is not drawn, and is back when the window is", () => {
+		const controller = setup();
+		const win = openShown(controller, "a");
+		controller.windowSeen(win as never, false);
+		expect(world.views[0]?.visible).toBe(false);
+		controller.windowSeen(win as never, true);
+		expect(world.views[0]?.visible).toBe(true);
+	});
+
+	it("does not come back when its panel closed meanwhile, and waits when it opened meanwhile", () => {
+		const controller = setup();
+		const win = openShown(controller, "a");
+		controller.windowSeen(win as never, false);
+		controller.show(
+			win as never,
+			"b",
+			{ x: 0, y: 0, width: 100, height: 100 },
+			1,
+		);
+		expect(world.views.map((view) => view.visible)).toEqual([false, false]);
+		controller.windowSeen(win as never, true);
+		expect(world.views.map((view) => view.visible)).toEqual([false, true]);
+	});
+
+	it("leaves other windows' pages alone", () => {
+		const controller = setup();
+		openShown(controller, "a");
+		controller.windowSeen(openShown(controller, "b") as never, false);
+		expect(world.views.map((view) => view.visible)).toEqual([true, false]);
+	});
+
+	it("still counts as open: the page is not closed as idle", () => {
+		const controller = setup();
+		const win = openShown(controller, "a");
+		controller.windowSeen(win as never, false);
+		vi.advanceTimersByTime(30 * 60_000);
+		expect(world.views[0]?.contents.closed).toBe(0);
 	});
 });

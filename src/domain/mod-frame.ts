@@ -45,6 +45,43 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		pending.set(id, { resolve, reject });
 		post({ id, method, params: params || {} });
 	});
+	// Nobody can see the window: frames wait and endless animations pause, with the last picture left in place.
+	// For a scene the clock it draws by (performance.now and a frame's time) stops too, so it goes on without a jump.
+	const frame = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+	const clock = performance.now.bind(performance);
+	const waitingFrames = new Map(), asked = new Map(), paused = new Set();
+	let seen = true, away = 0, since = null, turn = 0;
+	performance.now = () => (since === null ? clock() : since) - away;
+	const ask = (callback) => frame((time) => callback(Math.max(0, time - away)));
+	window.requestAnimationFrame = (callback) => {
+		const id = ++turn;
+		const run = (time) => { asked.delete(id); callback(time); };
+		if (seen) asked.set(id, ask(run)); else waitingFrames.set(id, run);
+		return id;
+	};
+	window.cancelAnimationFrame = (id) => {
+		waitingFrames.delete(id);
+		if (asked.has(id)) cancel(asked.get(id));
+		asked.delete(id);
+	};
+	const rest = () => {
+		for (const animation of document.getAnimations ? document.getAnimations() : []) {
+			if (animation.playState !== "running" || !animation.effect || animation.effect.getComputedTiming().iterations !== Infinity) continue;
+			animation.pause();
+			paused.add(animation);
+		}
+	};
+	addEventListener("animationstart", () => { if (!seen) rest(); }, true);
+	const setSeen = (next, scene) => {
+		if (next === seen) return;
+		seen = next;
+		if (!seen) { if (scene) since = clock(); rest(); return; }
+		if (since !== null) { away += clock() - since; since = null; }
+		for (const [id, run] of waitingFrames) asked.set(id, ask(run));
+		waitingFrames.clear();
+		for (const animation of paused) if (animation.playState === "paused") animation.play();
+		paused.clear();
+	};
 	const crash = (error) => post({ type: "crash", message: String((error && error.message) || error || "error").slice(0, 300) });
 	// The browser's "ResizeObserver loop" notice is not the mod's error: a page that sizes itself raises it.
 	addEventListener("error", (event) => {
@@ -73,6 +110,7 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 			}
 			return;
 		}
+		if (message.type === "seen") return setSeen(message.seen !== false, message.scene === true);
 		if (message.type === "event" && message.name === "data") {
 			const update = message.data || {};
 			for (const watcher of dataWatchers.slice()) {

@@ -571,3 +571,37 @@ describe("live plugin data in the mod runtime", () => {
 		).toEqual([]);
 	});
 });
+
+describe("a window nobody can see", () => {
+	it("tells pages, and pages that load meanwhile; a mod's logic keeps working", () => {
+		const { runtime, frame } = setup();
+		const page = { postMessage: vi.fn() };
+		const late = { postMessage: vi.fn() };
+		const register = (target: typeof page, scene?: boolean) =>
+			runtime.register(target, {
+				folder: "demo",
+				manifest: manifest({}),
+				kind: "page",
+				...(scene ? { scene } : {}),
+			});
+		register(page, true);
+		runtime.setSeen(true);
+		expect(page.postMessage).not.toHaveBeenCalled();
+		runtime.setSeen(false);
+		expect(page.postMessage.mock.calls).toEqual([
+			[{ ytimesyMod: 1, type: "seen", seen: false, scene: true }, "*"],
+		]);
+		register(late);
+		void runtime.handleMessage(late, { ytimesyMod: 1, type: "ready" });
+		expect(late.postMessage).toHaveBeenCalledWith(
+			{ ytimesyMod: 1, type: "seen", seen: false, scene: false },
+			"*",
+		);
+		runtime.setSeen(true);
+		expect(page.postMessage).toHaveBeenLastCalledWith(
+			{ ytimesyMod: 1, type: "seen", seen: true, scene: true },
+			"*",
+		);
+		expect(frame.postMessage).not.toHaveBeenCalled();
+	});
+});

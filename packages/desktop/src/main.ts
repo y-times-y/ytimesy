@@ -168,6 +168,7 @@ import {
 } from "./version-info.ts";
 import { fetchVersionPolicy } from "./version-policy.ts";
 import { createWindowDrag } from "./window-drag.ts";
+import { watchWindowSeen } from "./window-seen.ts";
 import {
 	fitToWorkArea,
 	keepOnScreen,
@@ -850,6 +851,12 @@ function createWindow(target: string | null = APP_ORIGIN, show = true) {
 	});
 	rememberState(window);
 	guardWindowPlacement(window);
+	watchWindowSeen(window, show, (seen) => {
+		if (!window.isDestroyed()) {
+			browser?.windowSeen(window, seen);
+			window.webContents.send(CHANNELS.windowSeen, seen);
+		}
+	});
 	window.on("close", (event) => {
 		if (!hidesOnClose()) return;
 		event.preventDefault();

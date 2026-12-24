@@ -35,6 +35,12 @@ if (
 		(window.location.protocol === "http:" &&
 			["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)))
 ) {
+	// Nobody can see the window: the page's endless animations and its mods'
+	// scenes stand still (src/features/app/window-seen.ts). No attribute: seen.
+	ipcRenderer.on(CHANNELS.windowSeen, (_event, seen: unknown) => {
+		if (seen === false) document.documentElement.dataset.windowSeen = "no";
+		else delete document.documentElement.dataset.windowSeen;
+	});
 	const bridge: DesktopBridge = {
 		version: 1,
 		...(probe ? ({ probeRefused: () => probeRefused } as object) : {}),
