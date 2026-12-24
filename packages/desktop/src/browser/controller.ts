@@ -435,6 +435,7 @@ export function createBrowserController(deps: {
 	}, 60_000);
 	reaper.unref?.();
 
+	/** Minimized windows: their open page is not drawn. */
 	const unseen = new WeakSet<BrowserWindow>();
 
 	function hideEntry(entry: Entry) {
@@ -494,9 +495,15 @@ export function createBrowserController(deps: {
 		hideIn(window: BrowserWindow) {
 			hideOthers(window);
 		},
-		/** The window was covered or is back (window-seen.ts): its open page is drawn only while someone can see it. */
+		/**
+		 * Whether anyone can see the window (window-seen.ts). Its open page is not
+		 * drawn while it is minimized. On another desktop it stays drawn: word that
+		 * the window is back comes after the window is, and the panel was empty
+		 * until the page was drawn again.
+		 */
 		windowSeen(window: BrowserWindow, seen: boolean) {
-			if (seen) unseen.delete(window);
+			const drawn = seen || !window.isMinimized();
+			if (drawn) unseen.delete(window);
 			else unseen.add(window);
 			for (const entry of entries.values())
 				if (
@@ -504,7 +511,7 @@ export function createBrowserController(deps: {
 					entry.open &&
 					!entry.view.webContents.isDestroyed()
 				)
-					entry.view.setVisible(seen);
+					entry.view.setVisible(drawn);
 		},
 		async navigate(chatId: string, raw: string) {
 			if (typeof raw !== "string" || raw.length > MAX_ADDRESS)

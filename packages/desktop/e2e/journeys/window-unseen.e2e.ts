@@ -11,7 +11,7 @@ import { waitUntil } from "../mods";
 
 const context = inject("e2e");
 
-// A covered, hidden or minimized window kept drawing 120 times a second, since
+// A hidden or minimized window kept drawing 120 times a second, since
 // its page cannot tell (background throttling is off so chats go on). The app
 // says so now. The journeys' windows are never on screen, so the system's own
 // event is raised on the real window from the app's main process.

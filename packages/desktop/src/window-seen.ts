@@ -1,8 +1,10 @@
 import type { BrowserWindow } from "electron";
 
 /**
- * Whether anyone can see a window: false while it is minimized, hidden or (on
- * macOS, where Electron sends hide and show for it) fully covered. The page
+ * Whether anyone can see a window: false while it is minimized, hidden or, on
+ * macOS, on another desktop (Electron sends hide and show for it). The same
+ * events come for a window macOS counts as fully covered, which is not a given:
+ * a cover that is see-through or lets a corner show does not count. The page
  * cannot know: background throttling is off (main.ts), so its visibility stays
  * "visible". Tells on every change and to each page that loads; without word
  * from the system a window counts as seen.

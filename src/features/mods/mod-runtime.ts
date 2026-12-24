@@ -458,7 +458,7 @@ export function createModRuntime(
 			theme = { scheme, tokens: cleanTokens(tokens) };
 			for (const target of frames.keys()) sendTheme(target);
 		},
-		/** The window was covered or is back (window-seen.ts). A mod's logic file keeps working. */
+		/** Nobody can see the window, or it is back (window-seen.ts). A mod's logic file keeps working. */
 		setSeen(next: boolean) {
 			if (next === seen) return;
 			seen = next;

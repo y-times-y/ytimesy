@@ -88,7 +88,9 @@ function fakeWindow() {
 	const win = {
 		destroyed: false,
 		removed: 0,
+		minimized: false,
 		isDestroyed: () => win.destroyed,
+		isMinimized: () => win.minimized,
 		contentView: {
 			addChildView: () => undefined,
 			removeChildView: () => {
@@ -203,12 +205,14 @@ describe("the browser's page over the window", () => {
 	});
 });
 
-describe("a browser page in a window nobody can see", () => {
+describe("a browser page in a minimized window", () => {
 	it("is not drawn, and is back when the window is", () => {
 		const controller = setup();
 		const win = openShown(controller, "a");
+		win.minimized = true;
 		controller.windowSeen(win as never, false);
 		expect(world.views[0]?.visible).toBe(false);
+		win.minimized = false;
 		controller.windowSeen(win as never, true);
 		expect(world.views[0]?.visible).toBe(true);
 	});
@@ -216,6 +220,7 @@ describe("a browser page in a window nobody can see", () => {
 	it("does not come back when its panel closed meanwhile, and waits when it opened meanwhile", () => {
 		const controller = setup();
 		const win = openShown(controller, "a");
+		win.minimized = true;
 		controller.windowSeen(win as never, false);
 		controller.show(
 			win as never,
@@ -224,6 +229,7 @@ describe("a browser page in a window nobody can see", () => {
 			1,
 		);
 		expect(world.views.map((view) => view.visible)).toEqual([false, false]);
+		win.minimized = false;
 		controller.windowSeen(win as never, true);
 		expect(world.views.map((view) => view.visible)).toEqual([false, true]);
 	});
@@ -231,15 +237,32 @@ describe("a browser page in a window nobody can see", () => {
 	it("leaves other windows' pages alone", () => {
 		const controller = setup();
 		openShown(controller, "a");
-		controller.windowSeen(openShown(controller, "b") as never, false);
+		const other = openShown(controller, "b");
+		other.minimized = true;
+		controller.windowSeen(other as never, false);
 		expect(world.views.map((view) => view.visible)).toEqual([true, false]);
 	});
 
 	it("still counts as open: the page is not closed as idle", () => {
 		const controller = setup();
 		const win = openShown(controller, "a");
+		win.minimized = true;
 		controller.windowSeen(win as never, false);
 		vi.advanceTimersByTime(30 * 60_000);
 		expect(world.views[0]?.contents.closed).toBe(0);
+	});
+
+	it("stays drawn when the window is only covered or on another desktop: word that it is back comes after the window is, and the panel would be empty until then", () => {
+		const controller = setup();
+		const win = openShown(controller, "a");
+		controller.windowSeen(win as never, false);
+		expect(world.views[0]?.visible).toBe(true);
+		controller.show(
+			win as never,
+			"b",
+			{ x: 0, y: 0, width: 100, height: 100 },
+			1,
+		);
+		expect(world.views.map((view) => view.visible)).toEqual([false, true]);
 	});
 });
