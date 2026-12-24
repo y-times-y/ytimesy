@@ -46,7 +46,7 @@ concurrency:
 jobs:
   journeys:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -82,9 +82,7 @@ jobs:
           echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
       - run: pnpm install --frozen-lockfile
       - name: Web build (what the stack serves)
-        run: YTIMESY_TARGET=cloudflare NODE_ENV=${{ contains(inputs.files, 'web-model-switch') && 'production' || 'development' }} pnpm build
-      - name: React's readable build calls what the Worker runtime lacks
-        run: grep -rl 'console.createTask' dist/server | xargs -r sed -i 's/console\.createTask/console.__noTask/g'
+        run: node scripts/diag-react-name.mjs && YTIMESY_TARGET=cloudflare pnpm build
       - run: pnpm install --frozen-lockfile
         working-directory: packages/desktop
       - name: App build
@@ -116,7 +114,7 @@ jobs:
           FILES="${resolved# }"
           # shellcheck disable=SC2086
           xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
-            pnpm e2e:desktop $FILES --shard=1/1
+            pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
