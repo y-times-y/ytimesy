@@ -270,10 +270,17 @@ export class FreestyleWorkspaceRuntime implements WorkspaceRuntime {
 		}
 	}
 
+	/** Whether a machine can still be started from this snapshot of ours. */
 	async snapshotExists(snapshotId: string) {
 		try {
 			const snapshot = await this.client().vms.snapshots.get(snapshotId);
-			return !snapshot.public;
+			if (snapshot.public) return false;
+			// The spending check reads a snapshot's size from the VM it was taken
+			// of (admitVmCreate): with that gone, nothing can start from it.
+			if (!infrastructureAdmissionEnabled()) return true;
+			if (!snapshot.sourceVmId) return false;
+			await this.client().vms.ref(snapshot.sourceVmId).data();
+			return true;
 		} catch (error) {
 			if (error instanceof FreestyleApiError && error.status === 404)
 				return false;
