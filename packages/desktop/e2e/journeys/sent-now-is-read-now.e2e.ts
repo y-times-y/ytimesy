@@ -30,7 +30,7 @@ async function until<T>(
  * unless the request also has the message sent meanwhile. (Not `model.hold`: our
  * own loop sends both as one user message, which a hold of the first would keep.)
  */
-function writes(app: Desktop, ask: string, sent: string) {
+function writes(app: Desktop, ask: string, sent: string, first?: string) {
 	let done: () => void = () => undefined;
 	const until = new Promise<void>((resolve) => {
 		done = resolve;
@@ -38,7 +38,11 @@ function writes(app: Desktop, ask: string, sent: string) {
 	const before = app.model.script;
 	app.model.script = (asked) =>
 		asked.lastUser.includes(ask) && !asked.allUserText.includes(sent)
-			? { text: `Echo: ${ask}`, until }
+			? {
+					text: `Echo: ${ask}`,
+					until,
+					...(first ? { first: { text: first, when: Promise.resolve() } } : {}),
+				}
 			: before?.(asked);
 	return done;
 }
@@ -105,11 +109,18 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				// While it writes: the call is still open when the message is read.
 				const long = "Explain it all";
 				const writing = "Only the short version";
-				const open = writes(app, long, writing);
+				const begun = "First, the folder has a shop in it.";
+				const open = writes(app, long, writing, claude ? undefined : begun);
 				await app.send(long);
 				await until("the long answer", () =>
 					Boolean(app.model.requestsFor(long).length),
 				);
+				const reads = () =>
+					app.c.eval<string>("document.body.innerText", false);
+				if (!claude)
+					await until("its first words", async () =>
+						(await reads()).includes(begun),
+					);
 				await delay(1_000);
 				const first = await readBy(app, writing, await sendNow(app, writing));
 				report(route, "Send now", "while writing", first.seconds, true);
@@ -122,6 +133,14 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				expect(
 					await app.c.eval<string>("document.body.innerText", false),
 				).not.toContain(`Echo: ${long}`);
+				// What the person was reading stays, before the message that cut it,
+				// and the model is told how far it came.
+				if (!claude) {
+					const text = await reads();
+					expect(text.split(begun), "kept once").toHaveLength(2);
+					expect(text.indexOf(begun)).toBeLessThan(text.lastIndexOf(writing));
+					expect(first.request.allUserText).toContain("cut off there");
+				}
 
 				// As the answer ends: this turn or the next, at once and once.
 				const ending = "Nearly done";
