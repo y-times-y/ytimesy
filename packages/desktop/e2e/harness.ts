@@ -19,6 +19,7 @@ import {
 	mkdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -448,6 +449,8 @@ export type DesktopOptions = {
 	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
 	 */
 	codexCli?: boolean;
+	/** The person's own Codex CLI login on this computer, read where it is (opt-in runs only: real model turns on their plan). */
+	realCodex?: boolean;
 	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
 	slowApp?: boolean;
 	/** Extra environment for the app (development hooks), given the journey's folder. */
@@ -588,6 +591,7 @@ const waiting = [];
 let ended = false;
 let wakeUp = () => {};
 let control = () => {};
+let cutCall = () => {};
 const textOf = (content) => typeof content === 'string' ? content : (content || []).map((part) => part.text || '').join('');
 /** The next message written to stdin (null once stdin ended with none left). */
 const nextMessage = async () => {
@@ -615,6 +619,8 @@ process.stdin.on('data', (chunk) => {
     const event = JSON.parse(line);
     if (event.type === 'control_request') { control(event); continue; }
     waiting.push(event);
+    // As the real CLI: "now" ends the model call being written; what waits is read next.
+    if (event.priority === 'now') cutCall();
     if (!started) { started = true; void run(); }
     wakeUp();
   }
@@ -637,18 +643,41 @@ const run = async () => {
     let text = '';
     let tool = null;
     let json = '';
+    // As the real CLI with --include-partial-messages: the model's own events as they come, then the block as far as it was written.
+    const partial = process.argv.includes('--include-partial-messages');
+    const id = 'msg_live_' + Date.now();
+    const live = (event) => { if (partial) out({ type: 'stream_event', session_id: session, parent_tool_use_id: null, event }); };
+    const call = new AbortController();
+    cutCall = () => call.abort();
     try {
-      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
       if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
-      for (const line of (await response.text()).split('\\n')) {
-        if (!line.startsWith('data: ')) continue;
+      live({ type: 'message_start', message: { id } });
+      const read = (line) => {
+        if (!line.startsWith('data: ')) return;
         const data = JSON.parse(line.slice(6));
+        if (data.type === 'content_block_delta') live(data);
         if (data.content_block && data.content_block.type === 'tool_use') tool = { id: data.content_block.id, name: data.content_block.name };
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
+      };
+      let rest = '';
+      const decoder = new TextDecoder();
+      for await (const chunk of response.body) {
+        rest += decoder.decode(chunk, { stream: true });
+        const lines = rest.split('\\n');
+        rest = lines.pop();
+        lines.forEach(read);
       }
-    } catch (error) { text = 'fake claude: ' + String(error); }
-    return tool ? { text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
+      read(rest);
+    } catch (error) {
+      if (call.signal.aborted) {
+        if (text) out({ type: 'assistant', session_id: session, message: { id, role: 'assistant', content: [{ type: 'text', text }] } });
+        return { cut: true };
+      }
+      text = 'fake claude: ' + String(error);
+    } finally { cutCall = () => {}; }
+    return tool ? { id, text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { id, text };
   };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
@@ -657,6 +686,11 @@ const run = async () => {
       // A message written while a tool ran is read with its result, as by the real CLI.
       while (step && waiting.length) messages.push({ role: 'user', content: [{ type: 'text', text: await nextMessage() }] });
       const reply = await asked(messages);
+      if (reply.cut) {
+        out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, session_id: session });
+        out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+        continue;
+      }
       if (!reply.tool) {
         const reason = reply.error ? null : await stopped();
         if (!reason) return reply;
@@ -667,8 +701,8 @@ const run = async () => {
       }
       const { id, name, input } = reply.tool;
       // What it says beside a call is a message of its own, as from the real CLI.
-      if (reply.text) out({ type: 'assistant', session_id: session, message: { id: 'msg_said_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-      out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      if (reply.text) out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
+      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
       const nap = name === 'Bash' && /^sleep (\\d+)$/.exec(String(input.command || ''));
@@ -686,7 +720,7 @@ const run = async () => {
       out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
       return;
     }
-    out({ type: 'assistant', session_id: session, message: { id: 'msg_' + Date.now(), role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
+    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
     out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
@@ -903,6 +937,13 @@ export class Desktop {
 					},
 					last_refresh: new Date().toISOString(),
 				}),
+			);
+		}
+		if (options.realCodex) {
+			mkdirSync(join(desktop.home, ".codex"), { recursive: true });
+			symlinkSync(
+				join(homedir(), ".codex", "auth.json"),
+				join(desktop.home, ".codex", "auth.json"),
 			);
 		}
 		if (options.realClaude) {

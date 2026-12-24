@@ -90,8 +90,9 @@ describe("sendPeerMessage", () => {
 		target: Record<string, unknown> | null,
 		over = {},
 		local: () => Promise<Set<string>> = none,
+		delivery?: string,
 	) {
-		const send = vi.fn(async () => ({ turnStatus: "running" }));
+		const send = vi.fn(async () => ({ turnStatus: "running", delivery }));
 		const result = sendPeerMessage(
 			{ ...base, ...over },
 			{
@@ -129,10 +130,20 @@ describe("sendPeerMessage", () => {
 		const toLocal = go({}, {}, async () => new Set([T2]));
 		expect(await toLocal.result).toContain("its turn started");
 	});
+	it("says queued when the steer's mark was not kept, and started when the turn had ended", async () => {
+		const say = (delivery?: string) =>
+			go({ turnStatus: "running" }, { mode: "steer" as const }, none, delivery)
+				.result;
+		expect(await say("queued")).toContain("Queued for");
+		expect(await say()).toContain("Queued for");
+		expect(await say("started")).toContain("its turn started");
+	});
 	it("steers a running thread with a released row", async () => {
 		const { send, result } = go(
 			{ turnStatus: "running" },
 			{ mode: "steer" as const },
+			none,
+			"steered",
 		);
 		expect(await result).toContain("next step");
 		expect((send.mock.calls[0] as unknown[])[2]).toMatchObject({

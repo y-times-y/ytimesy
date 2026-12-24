@@ -98,7 +98,10 @@ function y2() {
 					modelId: "m",
 					released: input.released === true,
 				});
-				return { turnStatus: "running" };
+				return {
+					turnStatus: "running",
+					delivery: input.released === true ? "steered" : "queued",
+				};
 			}) as never,
 		},
 	});

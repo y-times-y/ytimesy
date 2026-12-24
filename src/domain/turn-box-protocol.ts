@@ -360,6 +360,8 @@ export const renewResponse = z.object({
 	cancelRequested: z.boolean().default(false),
 	/** The chat's peer inbox holds something a step should see. */
 	inbox: z.boolean().default(false),
+	/** A message sent now waits for the running turn. Absent from an older edge; an older box ignores it. */
+	sent: z.boolean().optional(),
 	/** A replacement grant when the one presented is past half its life. */
 	grant: z.string().optional(),
 	grantExpiresAt: z.number().optional(),
@@ -523,6 +525,8 @@ export const edgeSocketMessage = z.discriminatedUnion("t", [
 		seq: z.number().int(),
 		ok: z.boolean(),
 		inbox: z.boolean().optional(),
+		/** To a renewal: a message sent now waits (as in `renewResponse`). */
+		sent: z.boolean().optional(),
 	}),
 	z.object({ t: z.literal("cancel") }),
 	z.object({ t: z.literal("lease-lost") }),

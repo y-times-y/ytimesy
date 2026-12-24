@@ -2137,6 +2137,160 @@ describe("a step's soft deadline", () => {
 		expect(mocks.finalize).not.toHaveBeenCalled();
 	}, 10_000);
 
+	/** The model wrote these before its call was dropped. */
+	const written =
+		(...events: { type: string; id: string; text: string }[]) =>
+		(
+			input: Parameters<typeof hangUntilAborted>[0] & {
+				onEvent: (event: unknown) => Promise<void>;
+				onAttemptFailed: (state: unknown) => void;
+			},
+		) =>
+			(async () => {
+				for (const event of events) await input.onEvent(event);
+				return hangUntilAborted(input).catch((error: unknown) => {
+					input.onAttemptFailed({
+						committed: [],
+						droppedStepSaved: false,
+						uncommittedIds: [...new Set(events.map(({ id }) => id))],
+					});
+					throw error;
+				});
+			})();
+	const sentMeanwhile = () =>
+		mocks.renew.mockImplementation(async () => {
+			observePeerInbox("session", Date.now(), true, true);
+			return true;
+		});
+	const step3 = () =>
+		runApiTurn({} as WorkspaceMachines, childTurn, {
+			index: 3,
+			signal: new AbortController().signal,
+		});
+	type Saved = [
+		unknown,
+		{ role: string; content: unknown }[],
+		{ kind: string; id: string; text?: string; streaming?: boolean }[],
+	];
+
+	it("keeps what the model had written when a sent message drops its call, for the reader and for the model", async () => {
+		mocks.stepRuntime.mockImplementation(
+			written(
+				{ type: "reasoning-delta", id: "r", text: "Hm." },
+				{ type: "text-delta", id: "0", text: "The keeper " },
+				{ type: "text-delta", id: "0", text: "climbed" },
+			),
+		);
+		sentMeanwhile();
+		expect(await step3()).toBe("continue");
+		const [, messages, items] = mocks.checkpoint.mock.calls.at(
+			-1,
+		) as unknown as Saved;
+		expect(items.filter((item) => item.kind === "agentMessage")).toEqual([
+			expect.objectContaining({
+				text: "The keeper climbed",
+				streaming: false,
+			}),
+		]);
+		expect(messages.at(-2)).toEqual({
+			role: "assistant",
+			content: "The keeper climbed",
+		});
+		// Never ends on the cut answer: some models refuse to go on from one.
+		expect(messages.at(-1)?.role).toBe("user");
+		expect(messages.at(-1)?.content).toContain("cut off");
+	}, 10_000);
+
+	it.each([
+		["only thinking", { type: "reasoning-delta", id: "r", text: "Hm." }],
+		["only spaces", { type: "text-delta", id: "0", text: " \n" }],
+	])(
+		"leaves nothing of a call that had written %s",
+		async (_what, event) => {
+			mocks.stepRuntime.mockImplementation(written(event));
+			sentMeanwhile();
+			expect(await step3()).toBe("continue");
+			const [, messages, items] = mocks.checkpoint.mock.calls.at(
+				-1,
+			) as unknown as Saved;
+			expect(
+				items.filter((item) =>
+					["agentMessage", "reasoning"].includes(item.kind),
+				),
+			).toEqual([]);
+			expect(messages.filter(({ role }) => role === "assistant")).toEqual([]);
+		},
+		10_000,
+	);
+
+	it("a step out of time writes its answer again: its cut text is not kept", async () => {
+		mocks.stepRuntime.mockImplementation(
+			written({ type: "text-delta", id: "0", text: "The keeper" }),
+		);
+		expect(
+			await runApiTurn({} as WorkspaceMachines, childTurn, {
+				index: 3,
+				signal: new AbortController().signal,
+				softDeadlineAt: Date.now() + 100,
+			}),
+		).toBe("continue");
+		const [, , items] = mocks.checkpoint.mock.calls.at(-1) as unknown as Saved;
+		expect(items.filter((item) => item.kind === "agentMessage")).toEqual([]);
+	}, 10_000);
+
+	it("drops the call at once for a message sent to a turn on this computer, however slow its lease renewal is", async () => {
+		const { localTurnPorts } = await import("./turn-ports-local");
+		mocks.stepRuntime.mockImplementation(hangUntilAborted);
+		// The renewal is slow from then on: the message does not wait for it.
+		mocks.renew.mockImplementation(async () => {
+			if (mocks.stepRuntime.mock.calls.length)
+				await new Promise((resolve) => setTimeout(resolve, 3_000));
+			return true;
+		});
+		const waiting: { item: { id: string }; text: string }[] = [];
+		let told = () => {};
+		const outcome = runApiTurn(
+			{} as WorkspaceMachines,
+			childTurn,
+			{ index: 3, signal: new AbortController().signal },
+			{
+				...localTurnPorts,
+				queuedSends: {
+					released: () => waiting as never,
+					onRelease: (listener) => {
+						told = listener;
+						return () => undefined;
+					},
+				},
+			},
+		);
+		await vi.waitFor(() => expect(mocks.stepRuntime).toHaveBeenCalled());
+		waiting.push({ item: { id: "sent-1" }, text: "shorter" });
+		const signal = mocks.stepRuntime.mock.calls.at(-1)?.[0]
+			.signal as AbortSignal;
+		told();
+		expect(signal.aborted, "at once").toBe(true);
+		expect(await outcome).toBe("continue");
+		expect(mocks.finalize).not.toHaveBeenCalled();
+	}, 10_000);
+
+	it("drops the call when the renewal told a runner box that a sent message waits", async () => {
+		const { localTurnPorts } = await import("./turn-ports-local");
+		mocks.stepRuntime.mockImplementation(hangUntilAborted);
+		mocks.renew.mockResolvedValue(true);
+		const outcome = await runApiTurn(
+			{} as WorkspaceMachines,
+			{ ...childTurn, session_id: "session-on-a-box" },
+			{ index: 3, signal: new AbortController().signal },
+			{
+				...localTurnPorts,
+				sentMessageWaiting: () => mocks.stepRuntime.mock.calls.length > 0,
+			},
+		);
+		expect(outcome).toBe("continue");
+		expect(mocks.finalize).not.toHaveBeenCalled();
+	}, 10_000);
+
 	it("does the same for Codex on a ChatGPT plan: Send on a queued message is not only for API keys", async () => {
 		mocks.subscriptionStepRuntime.mockImplementation(hangUntilAborted);
 		mocks.renew.mockImplementation(async () => {
@@ -2610,6 +2764,51 @@ describe("the attempt loop (harness variant attempts=3)", () => {
 		expect(mocks.checkedOut).not.toHaveBeenCalled();
 		expect(mocks.commit).not.toHaveBeenCalled();
 	});
+
+	it("a message this step was already given does not drop its call again", async () => {
+		const { localTurnPorts } = await import("./turn-ports-local");
+		const release: { now?: () => void } = {};
+		mocks.stepRuntime.mockImplementation(
+			async (input: {
+				prepareMessages: (history: unknown[]) => Promise<unknown>;
+			}) => {
+				await input.prepareMessages([]);
+				await new Promise<void>((resolve) => {
+					release.now = resolve;
+				});
+				return { messages: [], outcome: "completed" };
+			},
+		);
+		mocks.yMode.mockResolvedValue({ enabled: true, ySquaredId: "session" });
+		mocks.promptSubmit.mockResolvedValue(undefined);
+		// (An earlier test's heartbeat saw a sent message in this same chat.)
+		mocks.renew.mockResolvedValue(true);
+		observePeerInbox("session", Date.now(), false);
+		let told = () => {};
+		const outcome = runApiTurn(
+			{} as WorkspaceMachines,
+			{ ...rootTurn, id: "turn-y2-sent" },
+			{ index: 1, signal: new AbortController().signal },
+			{
+				...localTurnPorts,
+				queuedSends: {
+					released: () => [{ item: { id: "sent-1" }, text: "x" }] as never,
+					onRelease: (listener) => {
+						told = listener;
+						return () => undefined;
+					},
+				},
+			},
+		);
+		await vi.waitFor(() => expect(release.now).toBeDefined());
+		const signal = mocks.stepRuntime.mock.calls.at(-1)?.[0]
+			.signal as AbortSignal;
+		expect(mocks.peerInbox).toHaveBeenCalled();
+		told();
+		expect(signal.aborted).toBe(false);
+		release.now?.();
+		await outcome;
+	}, 10_000);
 
 	it("a Y project's ordinary chat is Y, though the user's variant has y off", async () => {
 		const seen: string[][] = [];

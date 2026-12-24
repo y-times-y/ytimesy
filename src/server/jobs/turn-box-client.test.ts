@@ -433,6 +433,22 @@ describe("turn box client against the edge", () => {
 		}
 	});
 
+	it("a renewal over the socket says that a message sent now waits", async () => {
+		const { client, edge, sockets } = await setup();
+		const session = await client.claim();
+		if (!session) throw new Error("no turn claimed");
+		await session.openSocket();
+		await session.renew();
+		expect(session.sentMessageWaiting()).toBe(false);
+		edge.state.sentWaiting = true;
+		const sent = sockets.flatMap((s) => s.sent).length;
+		expect(await session.renew()).toBe("renewed");
+		expect(session.sentMessageWaiting()).toBe(true);
+		expect(sockets.flatMap((s) => s.sent).length, "one message").toBe(sent + 1);
+		session.inboxRead();
+		expect(session.sentMessageWaiting()).toBe(false);
+	});
+
 	it("Stop pushed over the socket reaches the box without an HTTP call", async () => {
 		const { client, sockets } = await setup();
 		const session = await client.claim();

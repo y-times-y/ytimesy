@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	DEVICE_CONTENT_PORTS,
 	deviceContentPortAnswer,
@@ -30,8 +31,10 @@ import {
  * (id, lease_id, state='running', not cancel_requested). Never ships.
  */
 export const FAKE_TURN = {
-	id: "22222222-2222-4222-8222-222222222222",
-	session_id: "11111111-1111-4111-8111-111111111111",
+	// Each test file's own: turns that run real commands keep their scope in the
+	// machine's /tmp, where files that run side by side would stop each other's.
+	id: randomUUID(),
+	session_id: randomUUID(),
 	user_id: "user-1",
 	lease_id: "33333333-3333-4333-8333-333333333333",
 };
@@ -99,6 +102,8 @@ export async function fakeEdge(
 		/** A computer's own sends registered (local-first phase 2), in order. */
 		started: [] as DeviceStartRequest[],
 		/** What the next registration answers: ok, or a refusal (code and message). */
+		/** A message sent now waits in the chat's inbox (the renewal's own read saw it). */
+		sentWaiting: false,
 		startVerdict: "ok" as "ok" | { code: DeviceStartRefusal; message: string },
 		/** The saved model messages the server holds for a started turn (its count is answered). */
 		startMessages: [] as unknown[],
@@ -253,6 +258,7 @@ export async function fakeEdge(
 			calls.push("renew");
 			return holds(turn);
 		},
+		sentMessageWaiting: () => state.sentWaiting,
 		checkpoint: async (turn, input) => {
 			calls.push("checkpoint");
 			fence(turn);
