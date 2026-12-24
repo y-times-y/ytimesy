@@ -427,6 +427,19 @@ export function createBrowserController(deps: {
 	}, 60_000);
 	reaper.unref?.();
 
+	function hideEntry(entry: Entry) {
+		if (!entry.window) return;
+		try {
+			if (!entry.view.webContents.isDestroyed()) entry.view.setVisible(false);
+		} catch {
+			// The view is already destroyed.
+		}
+	}
+	function hideOthers(window: BrowserWindow, kept?: Entry) {
+		for (const entry of entries.values())
+			if (entry !== kept && entry.window === window) hideEntry(entry);
+	}
+
 	return {
 		service,
 		/** True for a page of this browser: the app's own page guards skip it, and the bridge refuses it. */
@@ -455,18 +468,19 @@ export function createBrowserController(deps: {
 				width: Math.max(0, Math.round(bounds.width * zoom)),
 				height: Math.max(0, Math.round(bounds.height * zoom)),
 			});
+			// One page at a time: a chat left without its cleanup must not stay on top.
+			hideOthers(window, entry);
 			entry.view.setVisible(true);
 			emit(chatId);
 		},
 		/** The panel is hidden (another view, another chat): the page stays, unseen. */
 		hide(chatId: string) {
 			const entry = entryOf(chatId);
-			if (!entry?.window || entry.view.webContents.isDestroyed()) return;
-			try {
-				entry.view.setVisible(false);
-			} catch {
-				// The view is already destroyed.
-			}
+			if (entry) hideEntry(entry);
+		},
+		/** The window's own page loads again or crashed: nothing in it would hide these. */
+		hideIn(window: BrowserWindow) {
+			hideOthers(window);
 		},
 		async navigate(chatId: string, raw: string) {
 			if (typeof raw !== "string" || raw.length > MAX_ADDRESS)
