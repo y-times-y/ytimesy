@@ -50,6 +50,7 @@ import {
 	heldViewConfirmation,
 	liveChatTurnStatus,
 	openedTurnStatus,
+	savedCopyShown,
 } from "#/domain/chat-switch-view";
 import {
 	type AgentTaskActivity,
@@ -313,6 +314,7 @@ import {
 	computerHelperTasks,
 	readLocalHelperTasks,
 } from "#/features/sessions/local-helper-read";
+import { noteTurnStatus } from "#/features/sessions/turn-status-trace";
 import { applySuperAgentChange } from "#/features/super-agents/super-agent-editor";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -900,6 +902,14 @@ export function WorkspaceHome({
 	} | null>(null);
 	const currentSessionRef = useRef(session);
 	currentSessionRef.current = session;
+	useEffect(
+		() =>
+			noteTurnStatus("shown", () => [
+				session.agentSessionId?.slice(0, 4),
+				session.turnStatus,
+			]),
+		[session.agentSessionId, session.turnStatus],
+	);
 	// Every repository of the project: the agent may open a PR in any of them.
 	const projectRepositories = selectedProject
 		? repositoriesForProject(selectedProject)
@@ -1704,6 +1714,12 @@ export function WorkspaceHome({
 					serverItems,
 					Date.now(),
 				);
+				noteTurnStatus("read", () => ({
+					chat: received.agentSessionId?.slice(0, 4) ?? null,
+					said: [received.turnStatus, received.items.length],
+					over: [current.turnStatus, current.items.length],
+					now: reconciled?.turnStatus ?? "ignored",
+				}));
 				if (!reconciled) return current;
 				next = reconciled;
 				rememberSessionView(next);
@@ -3322,6 +3338,7 @@ export function WorkspaceHome({
 			// next read (a message sent meanwhile was shown waiting behind it, and
 			// stopping that message's turn left the chat Working for good).
 			if (event.settled && event.sessionId === selectedSessionIdRef.current) {
+				noteTurnStatus("this computer's turn ended", () => event.settled);
 				setSession((current) => {
 					const settled = viewSettledByLocalTurn(current, event);
 					return settled ? { ...current, ...settled } : current;
@@ -3353,6 +3370,7 @@ export function WorkspaceHome({
 					if (!chatId) return;
 					void readLocalChatPage(chatId).then((store) => {
 						if (!store) return;
+						noteTurnStatus("this computer's status", () => store.turnStatus);
 						setSession((current) =>
 							current.agentSessionId === chatId &&
 							computerSaysTurnEnded({
@@ -3442,6 +3460,7 @@ export function WorkspaceHome({
 			)
 				return;
 			lastRevision = revision;
+			noteTurnStatus("stream", () => progress.turnStatus);
 			liveProgress.current = {
 				sessionId: activeSessionId,
 				receivedAt: Date.now(),
@@ -4639,6 +4658,13 @@ export function WorkspaceHome({
 	 */
 	function showChatView(id: string, listed: readonly SidebarChat[]) {
 		const cached = sessionViews.current.get(id);
+		noteTurnStatus("open", () => ({
+			chat: id.slice(0, 4),
+			held: cached && [cached.turnStatus, cached.items.length],
+			hub: userHubStore.turnStatus(id),
+			store: storeChatTurnStatus(id),
+			listed: listedChatTurnStatus(listed, id),
+		}));
 		chatHarness.opened(id, cached, listed);
 		if (cached) {
 			// A held view with nothing in it yet (its items still being read) is not a new chat.
@@ -4700,14 +4726,11 @@ export function WorkspaceHome({
 				composerDraftRef.current
 			)
 				return;
-			setSession((current) =>
-				current.agentSessionId === id && current.items.length === 0
-					? // The copy's transcript, never its word on a turn known to run now.
-						isTurnRunning(current.turnStatus)
-						? { ...view, turnStatus: current.turnStatus }
-						: view
-					: current,
-			);
+			noteTurnStatus("browser copy", () => [
+				view.turnStatus,
+				view.items.length,
+			]);
+			setSession((current) => savedCopyShown(current, view, id));
 		});
 	}
 
