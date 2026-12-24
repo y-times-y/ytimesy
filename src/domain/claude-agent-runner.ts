@@ -29,7 +29,10 @@ import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
  * tool open, is fetched at once and handed over with priority "now", which
  * cuts the model call. Claude Code then prints a result for the cut call and
  * goes on: such a result (one with a handed-over message still unread) is not
- * the run's end and is not printed. One fetch runs at a time, so the hooks
+ * the run's end and is not printed. Its usage is added to the final result's:
+ * it counts the calls finished before the cut, and never the cut call itself,
+ * whose input is known from its first partial message (not printed either) and
+ * whose output, never reported, is estimated from what it wrote. One fetch runs at a time, so the hooks
  * and the stream never both get a message.
  *
  * When options.json names box tools (a runner box run with
@@ -142,6 +145,31 @@ const openStream = (prompt) => {
 	let started = false;
 	let ended = false;
 	let wake = () => {};
+	// What results that are not printed used, and the model call being written.
+	const dropped = [];
+	let call = null;
+	const count = (message) => {
+		if (message.parent_tool_use_id) return;
+		const event = message.event;
+		if (event?.type === "message_start") call = { usage: event.message?.usage ?? {}, characters: 0 };
+		else if (event?.type === "content_block_delta" && call)
+			call.characters += (event.delta?.text ?? event.delta?.thinking ?? event.delta?.partial_json ?? "").length;
+		// A finished call has a stop reason, and its run's result counts it. A cut one has none.
+		else if (event?.type === "message_delta" && event.delta?.stop_reason) call = null;
+	};
+	const withUsage = (message) => {
+		if (call) dropped.push({ ...call.usage, output_tokens: Math.max(call.usage.output_tokens ?? 0, Math.ceil(call.characters / 4)) });
+		call = null;
+		if (unread.size) {
+			if (message.usage) dropped.push(message.usage);
+			return;
+		}
+		if (!dropped.length) return;
+		const usage = { ...message.usage };
+		for (const key of ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"])
+			usage[key] = dropped.reduce((sum, used) => sum + (used[key] ?? 0), usage[key] ?? 0);
+		message.usage = usage;
+	};
 	const busy = () => ended || !started || tools.size > 0;
 	const sent = async () => {
 		let due = null;
@@ -162,8 +190,12 @@ const openStream = (prompt) => {
 				await new Promise((resolve) => (wake = resolve));
 			}
 		})(),
-		/** Whether the message is the run's own output: not a replay, and not a cut call's result. */
+		/** Whether the message is the run's own output: not a replay, a partial message or a cut call's result. */
 		async shows(message) {
+			if (message.type === "stream_event") {
+				count(message);
+				return false;
+			}
 			if (message.type === "user" && message.isReplay) {
 				unread.delete(message.uuid);
 				return false;
@@ -185,6 +217,7 @@ const openStream = (prompt) => {
 			tools.clear();
 			// A message being fetched now must still be read.
 			for (let last; last !== fetching; ) await (last = fetching);
+			withUsage(message);
 			if (unread.size) return false;
 			ended = true;
 			wake();
@@ -193,7 +226,10 @@ const openStream = (prompt) => {
 	};
 };
 const stream = settings.openStream ? openStream(read("prompt")) : null;
-if (stream) options.extraArgs = { "replay-user-messages": null };
+if (stream) {
+	options.extraArgs = { "replay-user-messages": null };
+	options.includePartialMessages = true;
+}
 let finished = false;
 let failed = false;
 try {

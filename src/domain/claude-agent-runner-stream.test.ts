@@ -239,6 +239,65 @@ export async function* query({ prompt, options }) {
 		expect(chat.left()).toEqual([]);
 	}, 20_000);
 
+	it("counts what a cut run used: its finished calls, and the call that was cut", async () => {
+		const chat = await edge();
+		// What the real one prints (2.1.x, SDK 0.3.321): a cut call ends without a
+		// stop reason, and its run's result counts the finished calls only.
+		const usage = (n: number, output: number) => ({
+			input_tokens: n * 100,
+			cache_read_input_tokens: n * 1_000,
+			cache_creation_input_tokens: n * 10,
+			output_tokens: output,
+		});
+		const source = `const usage = ${usage.toString()};
+export async function* query({ prompt, options }) {
+	const event = (event, parent = null) => ({ type: "stream_event", parent_tool_use_id: parent, event });
+	const begin = (n) => event({ type: "message_start", message: { id: "m" + n, usage: usage(n, 1) } });
+	const end = (stop_reason, output) => event({ type: "message_delta", delta: { stop_reason }, usage: { output_tokens: output } });
+	const words = (text) => event({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } });
+	if (!options.includePartialMessages) throw new Error("no partial messages");
+	const input = prompt[Symbol.asyncIterator]();
+	await input.next();
+	yield { type: "system", subtype: "init" };
+	yield begin(1);
+	yield words("finished");
+	yield end("tool_use", 7);
+	yield begin(2);
+	yield words("x".repeat(300));
+	yield { ...begin(9), parent_tool_use_id: "a subagent's own" };
+	yield words("y".repeat(100));
+	const sent = (await input.next()).value;
+	yield end(null, 0);
+	yield event({ type: "message_stop" });
+	yield { type: "result", subtype: "error_during_execution", is_error: true, usage: usage(1, 7) };
+	yield { type: "system", subtype: "init" };
+	yield { type: "user", isReplay: true, uuid: sent.uuid, message: sent.message };
+	yield begin(3);
+	yield words("done");
+	yield end("end_turn", 21);
+	yield { type: "result", subtype: "success", result: "done", usage: { ...usage(3, 21), service_tier: "standard" } };
+}`;
+		const ended = run({
+			address: chat.address,
+			sdk: { source },
+			openStream: true,
+		});
+		await delay(700);
+		chat.send("SENT-1");
+		const { code, err, lines } = await ended;
+		expect(err).toBe("");
+		expect(code).toBe(0);
+		expect(lines.map((line) => line.type)).toEqual([
+			"system",
+			"system",
+			"result",
+		]);
+		// Written by the cut call: 400 characters, about 100 tokens.
+		expect(results(lines)[0]).toMatchObject({
+			usage: { ...usage(6, 7 + 100 + 21), service_tier: "standard" },
+		});
+	}, 20_000);
+
 	it("without the option the prompt is a string, as today", async () => {
 		const chat = await edge();
 		const ended = run({
@@ -285,7 +344,13 @@ async function model(script: (call: number, said: string) => Reply) {
 				content: [],
 				stop_reason: null,
 				stop_sequence: null,
-				usage: { input_tokens: 1, output_tokens: 1 },
+				// Told apart by call: 100, 200, ... in; what it wrote comes at its end.
+				usage: {
+					input_tokens: call * 100,
+					cache_read_input_tokens: call * 1_000,
+					cache_creation_input_tokens: call * 10,
+					output_tokens: 1,
+				},
 			},
 		});
 		const tool = "command" in reply;
@@ -318,7 +383,7 @@ async function model(script: (call: number, said: string) => Reply) {
 				stop_reason: tool ? "tool_use" : "end_turn",
 				stop_sequence: null,
 			},
-			usage: { output_tokens: 1 },
+			usage: { output_tokens: call * 7 },
 		});
 		send("message_stop", {});
 		response.end();
@@ -394,6 +459,19 @@ describe.skipIf(!SDK)("the real Claude Code on an open message stream", () => {
 				count(last?.said ?? "", text) + left.filter((l) => l === text).length,
 				`${text} read once, or still waiting`,
 			).toBe(1);
+		if (input.openStream !== false) {
+			// Every call of the run is counted, cut or not (call n read n * 100).
+			const all = calls.length * (calls.length + 1) * 50;
+			const { usage } = results(outcome.lines)[0] as unknown as {
+				usage: Record<string, number>;
+			};
+			console.info(`USAGE | ${input.moment} | ${JSON.stringify(usage)}`);
+			expect(usage.input_tokens).toBe(all);
+			expect(usage.cache_read_input_tokens).toBe(all * 10);
+			expect(outcome.lines.some((line) => line.type === "stream_event")).toBe(
+				false,
+			);
+		}
 		return { ...outcome, reads, calls, left };
 	};
 
