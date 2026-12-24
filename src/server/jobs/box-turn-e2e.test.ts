@@ -974,6 +974,23 @@ describe("Stop and lease loss mid-step", () => {
 		expect(dbCalls.stacks).toEqual([]);
 	});
 
+	it("a Stop first heard while the step saves reads as stopped, not as a failed save", async () => {
+		const s = await scenario({
+			model: [
+				{ tool: "execute_command", input: { command: "echo hi > a.txt" } },
+				{ text: "Added a.txt." },
+			],
+			onModel: (n, edge) => {
+				if (n === 1) edge.row.cancel_requested = true;
+			},
+		});
+		await s.run();
+		expect(s.edge.row.state).toBe("cancelled");
+		const items = JSON.stringify(s.edge.row.items);
+		expect(items).not.toContain("could not save");
+		expect(items).not.toContain('"kind":"error"');
+	});
+
 	it("lease taken over while the model streams: the stale box writes nothing and stops", async () => {
 		let snapshot = "";
 		const s = await scenario({
