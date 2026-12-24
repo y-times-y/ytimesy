@@ -20,6 +20,7 @@ import { machineBudgetSpent } from "./machine-failure";
 import { CHEAP_BASE_RESOURCES, CHEAP_BASE_SNAPSHOT } from "./product-vm";
 import { sessionSlugMatch, uuidSlugMatch } from "./slug-sql";
 import { assertStorageHasRoom, assertUserMayStart } from "./storage-guard";
+import { savedTemplateResources } from "./template-resources";
 import {
 	assertRetentionTouched,
 	RETENTION_TOUCH_CTES,
@@ -674,7 +675,13 @@ export async function admitVmCreate(
 			}
 		}
 		let resources: VmResources;
-		if (bootsBaseResources || !sourceRead)
+		// A project's template keeps its size with the project: the machine it
+		// was built on expires, and is asked only when no size was saved.
+		const saved = bootsBaseResources
+			? null
+			: await savedTemplateResources(snapshotId, connection);
+		if (saved) resources = saved;
+		else if (bootsBaseResources || !sourceRead)
 			resources = { ...CHEAP_BASE_RESOURCES };
 		else {
 			const { snapshot, source } = unsettle(await sourceRead);

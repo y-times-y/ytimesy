@@ -45,6 +45,10 @@ import {
 	localTurnsEnabled,
 	type TurnExecutor,
 } from "#/domain/turn-executor";
+import {
+	ABANDONED_TURN_MESSAGE,
+	MACHINE_CANNOT_START_MESSAGE,
+} from "#/domain/turn-interruption";
 import { turnUsageFact } from "#/domain/usage-report";
 import { Y_SQUARED_CLAUDE_CODE_REFUSAL } from "#/domain/y-squared";
 import { withoutViewedImages } from "#/domain/y-squared-images";
@@ -84,6 +88,7 @@ import {
 import { infrastructureAdmissionEnabled } from "./freestyle/usage-admission";
 import { evaluationRunForTask } from "./harness-evaluation";
 import { assertUsageWindowsOpen } from "./infrastructure-usage";
+import { alertMachineCannotStart } from "./owner-alerts";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
 import { sessionItemsSql } from "./session-items-sql";
@@ -1895,9 +1900,7 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
  * Chat Durable Objects resume their own interrupted steps (alarm retries back off
  * for up to about two minutes), so their turns get a longer grace period.
  */
-/** Shown when a chat's own executor gives up on a step that kept being cut off. */
-export const ABANDONED_TURN_MESSAGE =
-	"This step kept being interrupted by the platform, so the turn was stopped. Inspect the workspace before continuing; uncertain tool calls were not replayed.";
+export { ABANDONED_TURN_MESSAGE };
 
 /**
  * Fails the turn the executor has just stopped driving, now. Waiting for its
@@ -1924,6 +1927,9 @@ export async function abandonApiTurn(
 	);
 	captureSettledTurns(result.rows ?? []);
 	await reportSettledInterruptions(result.rows ?? [], "executor-stopped");
+	if (message === MACHINE_CANNOT_START_MESSAGE)
+		for (const row of result.rows ?? [])
+			await alertMachineCannotStart(row.session_id);
 	return (result.rows?.length ?? 0) > 0;
 }
 

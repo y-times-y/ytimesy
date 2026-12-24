@@ -28,6 +28,14 @@ function fleet(vms: ReturnType<typeof chat>[]) {
 	return { remove, ref, client: { vms: { list, ref } } as never };
 }
 
+vi.mock("./delete-vm", async (original) => ({
+	...(await original<typeof import("./delete-vm")>()),
+	deleteUnusedVm: async (
+		client: { vms: { ref(id: string): { delete(): Promise<void> } } },
+		id: string,
+	) => client.vms.ref(id).delete(),
+}));
+
 describe("orphan machine sweep", () => {
 	it("is on unless YTIMESY_ORPHAN_VM_SWEEP is off, and then touches nothing", async () => {
 		const OFF = { YTIMESY_ORPHAN_VM_SWEEP: "off" } as NodeJS.ProcessEnv;
