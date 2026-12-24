@@ -34,9 +34,10 @@ test("from the web, a message sent while one read of the computers lacks the cha
 					)
 						return route.fulfill({ response, body });
 					missed++;
+					// The computer offers another provider's models, not the chat's.
 					return route.fulfill({
 						response,
-						body: body.replaceAll('"anthropic"', '"none"'),
+						body: body.replaceAll('"anthropic"', '"openai"'),
 					});
 				});
 				await web.openComputerChat(chat.chatId, "Write the release notes");
