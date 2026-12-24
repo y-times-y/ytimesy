@@ -117,6 +117,17 @@ describe.skipIf(!CHROME)("the app's endless animations", () => {
 		await page.close();
 	});
 
+	it("still hears it after the page replaced its root", async () => {
+		const page = await open();
+		await page.evaluate(
+			"document.documentElement.replaceWith(document.documentElement.cloneNode(true)); new Promise((done) => setTimeout(done, 100))",
+		);
+		await seen(page, false);
+		await page.waitForTimeout(50);
+		expect((await moved(page, "#b"))?.by).toBe(0);
+		await page.close();
+	});
+
 	it("keeps no timer once the last sign is gone, and restores all on stop", async () => {
 		const page = await open();
 		await page.evaluate(

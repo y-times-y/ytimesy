@@ -245,6 +245,9 @@ suppressNativeDialogs(dialog as unknown as Record<string, unknown>, {
 if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))
 	app.commandLine.appendSwitch("use-mock-keychain");
 // Development only: WebGL without a GPU (a Linux runner under xvfb), see dev-hooks.ts.
+// Chromium refuses WebGL to a site after its graphics process crashed a few
+// times, until the app restarts: a mod's scene would stay blank all day.
+app.disableDomainBlockingFor3DAPIs();
 if (devSoftwareGl({ packaged: app.isPackaged, env: process.env })) {
 	app.commandLine.appendSwitch("use-gl", "angle");
 	app.commandLine.appendSwitch("use-angle", "swiftshader");
@@ -851,7 +854,8 @@ function createWindow(target: string | null = APP_ORIGIN, show = true) {
 	});
 	rememberState(window);
 	guardWindowPlacement(window);
-	watchWindowSeen(window, show, (seen) => {
+	// A driven run's window is never on screen, yet stands for one that is.
+	watchWindowSeen(window, show || hiddenRun(), (seen) => {
 		if (!window.isDestroyed()) {
 			browser?.windowSeen(window, seen);
 			window.webContents.send(CHANNELS.windowSeen, seen);

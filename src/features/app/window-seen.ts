@@ -13,14 +13,22 @@ export function onWindowSeen(
 	doc: Document = document,
 ) {
 	let last = windowSeen(doc);
+	let root: Element | null = null;
+	const watch = () => {
+		if (root === doc.documentElement) return;
+		root = doc.documentElement;
+		if (root) observer.observe(root, { attributeFilter: ["data-window-seen"] });
+	};
 	const observer = new MutationObserver(() => {
+		// A page that draws itself anew replaces its root.
+		watch();
+		if (!root) return;
 		const now = windowSeen(doc);
 		if (now === last) return;
 		last = now;
 		listener(now);
 	});
-	observer.observe(doc.documentElement, {
-		attributeFilter: ["data-window-seen"],
-	});
+	observer.observe(doc, { childList: true });
+	watch();
 	return () => observer.disconnect();
 }

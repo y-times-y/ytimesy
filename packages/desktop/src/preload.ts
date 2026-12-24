@@ -37,10 +37,19 @@ if (
 ) {
 	// Nobody can see the window: the page's endless animations and its mods'
 	// scenes stand still (src/features/app/window-seen.ts). No attribute: seen.
+	let windowSeen = true;
+	const markSeen = () => {
+		const root = document.documentElement;
+		if (!root) return;
+		if (windowSeen) delete root.dataset.windowSeen;
+		else root.dataset.windowSeen = "no";
+	};
 	ipcRenderer.on(CHANNELS.windowSeen, (_event, seen: unknown) => {
-		if (seen === false) document.documentElement.dataset.windowSeen = "no";
-		else delete document.documentElement.dataset.windowSeen;
+		windowSeen = seen !== false;
+		markSeen();
 	});
+	// A page that draws itself anew replaces its root, and the mark with it.
+	new MutationObserver(markSeen).observe(document, { childList: true });
 	const bridge: DesktopBridge = {
 		version: 1,
 		...(probe ? ({ probeRefused: () => probeRefused } as object) : {}),
