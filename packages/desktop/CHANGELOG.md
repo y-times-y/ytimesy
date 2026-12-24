@@ -9,6 +9,9 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ## [Unreleased]
 
+### Changed
+- With Claude Code on this computer, an answer shows as it is written instead of all at once at the end. Stopping it, or sending it a message, keeps what it had written.
+
 ### Fixed
 - A message you send now, or the Super agent's steer, reaches a thread working on your computer at once: while it writes, it stops and reads it; while it runs a command, it reads it right after. It no longer waits for the turn to end. The Super agent now says what really happened: steered, queued or started.
 - The Super agent can stop a thread working on your computer, and interrupt it with a new message.
