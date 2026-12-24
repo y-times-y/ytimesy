@@ -124,6 +124,8 @@ export class World {
 	readonly turns = createComputerTurns(() => Date.now());
 	/** A view from elsewhere landed since the page last drew. */
 	private justLanded = false;
+	/** How many views from elsewhere landed. */
+	private landed = 0;
 	/** The open chat whose own read landed since the page last drew. */
 	private justRead: string | null = null;
 	violations: string[] = [];
@@ -253,6 +255,7 @@ export class World {
 	/** An older read, the server's record or the browser's copy of the open chat lands now, whatever it says. */
 	fromElsewhere(turnStatus: SessionTurnStatus) {
 		this.land(turnStatus);
+		this.landed++;
 		this.justLanded = true;
 	}
 
@@ -889,7 +892,8 @@ export class World {
 				[`row:${id}`, row],
 				...(open ? [[`open:${id}`, open] as const] : []),
 			] as const) {
-				const token = `${seen.gen}:${this.runnerGen}`;
+				// A chat the store does not run has no say here: what elsewhere says of it is news.
+				const token = `${seen.gen}:${this.runnerGen}${running ? "" : `:${this.landed}`}`;
 				const trace = this.kinds.get(surface) ?? [];
 				trace.push({ kind, token, at: now });
 				if (trace.length > 3) trace.shift();
