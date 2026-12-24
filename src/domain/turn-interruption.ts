@@ -24,6 +24,44 @@ export const GENUINE_STEP_RETRIES = 3;
  * window.
  */
 export const MAX_TRANSIENT_ATTEMPTS = 50;
+/**
+ * A machine start refused for a reason that waiting does not change (the
+ * refusal says so: CERTAIN_START_REFUSAL) is tried this many times in a row,
+ * about two minutes, then the turn says so. Production 2026-12-24: one was
+ * repeated for the whole window while the chat showed nothing.
+ */
+export const CERTAIN_START_ATTEMPTS = 6;
+
+/** `reason` of an edge refusal whose cause waiting does not change. */
+export const CERTAIN_START_REFUSAL = "start-refused";
+
+/** Shown by a turn that kept failing and was given up. */
+export const ABANDONED_TURN_MESSAGE =
+	"This step kept being interrupted by the platform, so the turn was stopped. Inspect the workspace before continuing; uncertain tool calls were not replayed.";
+
+export const MACHINE_CANNOT_START_MESSAGE =
+	"This chat's cloud machine cannot start. We have been told. Your work is saved; try again later, or continue on your computer.";
+
+/** The edge refused a box's workspace for a reason that waiting does not change. */
+export function isCertainStartRefusal(error: unknown): boolean {
+	const refused = error as {
+		name?: unknown;
+		detail?: { reason?: unknown };
+	} | null;
+	return (
+		refused?.name === "TurnBoxVmRefused" &&
+		refused.detail?.reason === CERTAIN_START_REFUSAL
+	);
+}
+
+/** The text names a condition that passes by itself (a limit, a start still finishing, our own hold). */
+export function namesPassingCondition(text: string): boolean {
+	return (
+		OUR_OWN_HOLD.test(text) ||
+		MACHINE_REFUSAL_THAT_PASSES.test(text) ||
+		MACHINE_START_THAT_PASSES.test(text)
+	);
+}
 const BACKOFF_STEP_MS = 5_000;
 const BACKOFF_CAP_MS = 60_000;
 
@@ -128,7 +166,10 @@ export function shouldRetryStep(input: {
 	failures: number;
 	firstFailureAt: number;
 	now: number;
+	/** How many of the last failures in a row were certain start refusals. */
+	certainRefusals?: number;
 }): boolean {
+	if ((input.certainRefusals ?? 0) >= CERTAIN_START_ATTEMPTS) return false;
 	if (input.transient)
 		return (
 			input.failures < MAX_TRANSIENT_ATTEMPTS &&

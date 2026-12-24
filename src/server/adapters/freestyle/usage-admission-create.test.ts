@@ -137,3 +137,19 @@ it("keeps the count for a machine that was created", async () => {
 	);
 	expect(mocks.refund).not.toHaveBeenCalled();
 });
+
+// Production 2026-12-24: the build machine expired after 30 unused days.
+it("starts a copy of a template whose build machine is gone, from the size saved with the project", async () => {
+	const query = mocks.query.getMockImplementation();
+	mocks.query.mockImplementation(async (sql: string, values: unknown[]) =>
+		sql.includes("template_resources")
+			? { rows: [{ resources: { snapshotId: "sh-template", ...resources } }] }
+			: query?.(sql, values),
+	);
+	const gone = provider(async () => {
+		throw new Error("not found: vm vm-template");
+	});
+	await expect(
+		admitVmCreate(gone, "copy", "sh-template", async () => "vm-new"),
+	).resolves.toBe("vm-new");
+});

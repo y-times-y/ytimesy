@@ -158,3 +158,19 @@ function escapeHtml(text: string) {
 		.replaceAll("<", "&lt;")
 		.replaceAll(">", "&gt;");
 }
+
+/**
+ * A chat gave up because its cloud machine cannot start: one email per chat
+ * and day. The refusal itself is in the logs. Never throws.
+ */
+export async function alertMachineCannotStart(
+	sessionId: string,
+	alert: (alert: OwnerAlert) => Promise<unknown> = alertOwner,
+): Promise<void> {
+	await alert({
+		kind: "machine-cannot-start",
+		key: `${sessionId}:${new Date().toISOString().slice(0, 10)}`,
+		subject: "ytimesy: a chat's cloud machine cannot start",
+		text: `Chat ${sessionId} stopped trying: its machine start was refused for a reason that waiting does not change. The refusal is in the logs.`,
+	}).catch(() => undefined);
+}

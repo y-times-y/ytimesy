@@ -5,6 +5,11 @@ import {
 	workspaceRuntimeFromEnv,
 } from "./workspace-runtime";
 
+const saved = vi.hoisted(() => ({ size: null as unknown }));
+vi.mock("./template-resources", () => ({
+	savedTemplateResources: async () => saved.size,
+}));
+
 describe("workspaceRuntimeFromEnv", () => {
 	it("stays unconfigured until a Freestyle API key is present", () => {
 		expect(workspaceRuntimeFromEnv({})).toBeInstanceOf(
@@ -172,6 +177,18 @@ describe("FreestyleWorkspaceRuntime.snapshotExists", () => {
 		await expect(
 			runtime({ sourceVmId: null, vmStatus: 404 }).snapshotExists("sh-1"),
 		).resolves.toBe(false);
+	});
+
+	it("counts one whose size is saved with the project, build VM or not", async () => {
+		vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "true");
+		saved.size = { cpu: 4, memory: 8192, storage: 16384 };
+		try {
+			await expect(
+				runtime({ sourceVmId: "vm-1", vmStatus: 404 }).snapshotExists("sh-1"),
+			).resolves.toBe(true);
+		} finally {
+			saved.size = null;
+		}
 	});
 
 	it("needs no build VM where spending is not checked", async () => {

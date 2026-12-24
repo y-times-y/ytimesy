@@ -2,6 +2,7 @@ import { FreestyleApiError } from "freestyle";
 import { refusalIsNotAboutTheMachine } from "#/domain/machine-replacement";
 import { PLATFORM_LIMITS } from "#/domain/platform-limits";
 import { redactSecrets } from "#/domain/redact-secrets";
+import { namesPassingCondition } from "#/domain/turn-interruption";
 import {
 	isTransientProviderFailure,
 	PROVIDER_UNAVAILABLE_MESSAGE,
@@ -83,6 +84,40 @@ export function machineFailureKind(error: unknown): MachineFailureKind {
 	if (NOT_RUNNING_IN_TIME.test(text)) return "stuck";
 	if (isTransientProviderFailure(error)) return "transient";
 	return "permanent";
+}
+
+/** What a machine or snapshot that is not there, or that our spending check cannot size, says. */
+const CERTAIN_REFUSAL =
+	/not found|NOT_FOUND|\b404\b|does not exist|cannot be verified before spending/i;
+
+/**
+ * A machine start refused for a reason that waiting does not change, so the
+ * turn does not repeat it for the whole window (CERTAIN_START_ATTEMPTS).
+ * Only refusals known to be certain: any other error keeps the long retry.
+ */
+export function certainStartRefusal(error: unknown): boolean {
+	const links = chain(error);
+	const text = links
+		.map((link) =>
+			link instanceof Error
+				? `${link.message} ${(link as { detail?: unknown }).detail ?? ""}`
+				: "",
+		)
+		.join(" ");
+	const fromTheMachine = links.some(
+		(link) =>
+			link instanceof FreestyleApiError ||
+			(link instanceof Error &&
+				(link.name === "WorkspaceProvisionError" ||
+					(link as { _tag?: unknown })._tag === "WorkspaceProvisionError" ||
+					/cannot be verified before spending/i.test(link.message))),
+	);
+	return (
+		fromTheMachine &&
+		CERTAIN_REFUSAL.test(text) &&
+		!namesPassingCondition(text) &&
+		!isTransientProviderFailure(error)
+	);
 }
 
 const BUDGET_SPENT =
