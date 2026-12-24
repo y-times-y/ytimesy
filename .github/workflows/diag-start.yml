@@ -14,8 +14,7 @@ jobs:
       matrix:
         include:
           - { copy: a, electron: "45.4.1" }
-          - { copy: b, electron: "45.4.1" }
-          - { copy: c, electron: "44.12.1" }
+          - { copy: a, electron: "44.12.1" }
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
