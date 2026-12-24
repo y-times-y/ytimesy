@@ -68,6 +68,71 @@ export function keepWebGLPictures() {
 	} as typeof get;
 }
 
+/** Printed dots need the screen's own pixels, up to this many (about a 1600x1000 window at 1.25). */
+const MAX_PIXELS = 2_500_000;
+const FRAME_MS = 1000 / 30;
+
+/**
+ * A page that prints its scene shows 30 pictures a second, so its own frames
+ * come at that pace too: drawing the scene 120 times a second on a fast screen
+ * would only heat the computer. All callbacks of a frame run together, the
+ * print last, so it shows what was just drawn.
+ */
+const startPace = (() => {
+	let pace: { print(callback: () => void): () => void } | undefined;
+	return () => {
+		if (pace) return pace;
+		const frame = window.requestAnimationFrame.bind(window);
+		const asked = new Map<number, FrameRequestCallback>();
+		const prints = new Set<() => void>();
+		let next = 1_000_000_000;
+		let last = Number.NEGATIVE_INFINITY;
+		let ticking = false;
+		const wake = () => {
+			if (ticking || (!asked.size && !prints.size)) return;
+			ticking = true;
+			frame(tick);
+		};
+		const tick = (now: number) => {
+			ticking = false;
+			// A frame early is a frame: 4 ms covers a screen that is not a multiple of 30.
+			if (now - last >= FRAME_MS - 4) {
+				last = now;
+				const due = [...asked];
+				for (const [id, callback] of due) {
+					// Cancelled by a callback before it.
+					if (!asked.delete(id)) continue;
+					try {
+						callback(now);
+					} catch (error) {
+						reportError(error);
+					}
+				}
+				for (const print of prints) print();
+			}
+			wake();
+		};
+		const cancel = window.cancelAnimationFrame.bind(window);
+		window.requestAnimationFrame = (callback) => {
+			const id = next++;
+			asked.set(id, callback);
+			wake();
+			return id;
+		};
+		window.cancelAnimationFrame = (id) => {
+			if (!asked.delete(id)) cancel(id);
+		};
+		pace = {
+			print(callback) {
+				prints.add(callback);
+				wake();
+				return () => prints.delete(callback);
+			},
+		};
+		return pace;
+	};
+})();
+
 function program(gl: WebGL2RenderingContext) {
 	const made = gl.createProgram();
 	for (const [kind, source] of [
@@ -113,9 +178,9 @@ export function dither(
 			`Unknown type "${type}" for dither. Use one of: ${Object.keys(TYPES).join(", ")}.`,
 		);
 	const canvas = document.createElement("canvas");
-	canvas.style.cssText = "display:block;width:100%;height:100%";
+	canvas.style.cssText =
+		"display:block;max-width:none;image-rendering:pixelated";
 	const gl = canvas.getContext("webgl2", { alpha: false, antialias: false });
-	let frame = 0;
 	const plain = () => {
 		source.style.cssText =
 			"display:block;width:100%;height:100%;object-fit:cover";
@@ -173,33 +238,40 @@ export function dither(
 	};
 	canvas.addEventListener("webglcontextlost", lost);
 	canvas.addEventListener("webglcontextrestored", restored);
+	// The last row and column of dots may stand out by a part of a dot.
+	element.style.overflow ||= "hidden";
 	element.append(canvas);
-	let last = Number.NEGATIVE_INFINITY;
-	const draw = (now: number) => {
-		frame = requestAnimationFrame(draw);
-		// Print at up to 30 frames a second: dots hide the difference, the GPU does half the work.
-		if (now - last < 30 || gl.isContextLost()) return;
-		last = now;
-		const ratio = devicePixelRatio || 1;
-		const width = Math.round(canvas.clientWidth * ratio);
-		const height = Math.round(canvas.clientHeight * ratio);
-		if (!width || !height || !source.width || !source.height) return;
+	const draw = () => {
+		if (gl.isContextLost()) return;
+		const wide = element.clientWidth;
+		const high = element.clientHeight;
+		if (!wide || !high || !source.width || !source.height) return;
+		// Pixels of the canvas per CSS pixel. Ordered dots are square: one pixel each, enlarged sharply.
+		const screen = devicePixelRatio || 1;
+		const scale =
+			type === "halftone"
+				? Math.min(screen, Math.sqrt(MAX_PIXELS / (wide * high)))
+				: screen / Math.max(1, Math.round(size * screen));
+		const width = Math.max(1, Math.ceil(wide * scale - 0.01));
+		const height = Math.max(1, Math.ceil(high * scale - 0.01));
 		if (canvas.width !== width || canvas.height !== height) {
 			canvas.width = width;
 			canvas.height = height;
+			canvas.style.width = `${width / scale}px`;
+			canvas.style.height = `${height / scale}px`;
 			gl.viewport(0, 0, width, height);
 		}
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-		const wide = width / height / (source.width / source.height);
+		const shape = width / height / (source.width / source.height);
 		gl.uniform2f(uSize, width, height);
-		gl.uniform2f(uCover, Math.min(1, wide), Math.min(1, 1 / wide));
-		gl.uniform1f(uPx, Math.max(1, Math.round(size * ratio)));
+		gl.uniform2f(uCover, Math.min(1, shape), Math.min(1, 1 / shape));
+		gl.uniform1f(uPx, type === "halftone" ? Math.max(1, size * scale) : 1);
 		gl.drawArrays(gl.TRIANGLES, 0, 3);
 	};
-	frame = requestAnimationFrame(draw);
+	const stop = startPace().print(draw);
 	return {
 		dispose: () => {
-			cancelAnimationFrame(frame);
+			stop();
 			canvas.removeEventListener("webglcontextlost", lost);
 			canvas.removeEventListener("webglcontextrestored", restored);
 			canvas.remove();

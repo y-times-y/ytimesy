@@ -418,6 +418,7 @@ function SwappingFrame(props: {
 	readonly autoHeight?: boolean;
 	readonly className?: string;
 	readonly slotKey?: string;
+	readonly onCanvasesLost?: () => void;
 }) {
 	const key = filesKey(props.mod);
 	const [shown, setShown] = useState({ key, mod: props.mod });
@@ -448,6 +449,8 @@ export function ModFrame(props: {
 	readonly className?: string;
 	readonly slotKey?: string;
 	readonly onLoaded?: () => void;
+	/** The page's canvases came back empty after a graphics restart. */
+	readonly onCanvasesLost?: () => void;
 	/** A part's data (mod-parts.ts): sent as `part.input` once loaded and whenever it changes. */
 	readonly input?: unknown;
 	/** Every crash of this frame, including never loading. */
@@ -466,6 +469,8 @@ export function ModFrame(props: {
 	const contentWindow = useCallback(() => ref.current?.contentWindow, []);
 	// The person's theme: in the document when it is made, then sent on each change.
 	const theme = useFrameTheme(contentWindow, loaded);
+	const onCanvasesLost = useRef(props.onCanvasesLost);
+	onCanvasesLost.current = props.onCanvasesLost;
 	const onCrash = useRef(props.onCrash);
 	onCrash.current = props.onCrash;
 	const maxHeight = props.maxHeight ?? 400;
@@ -493,6 +498,7 @@ export function ModFrame(props: {
 				setLoaded(true);
 				onLoaded.current?.();
 			},
+			onCanvasesLost: () => onCanvasesLost.current?.(),
 			onCrash: (message: string) => onCrash.current?.(message),
 			...(autoHeight
 				? { onResize: (next: number) => setHeight(Math.min(maxHeight, next)) }
@@ -630,6 +636,7 @@ export function ModHost() {
 function ModBackgroundSlot() {
 	const { backgrounds } = useModSlots();
 	const placed = backgrounds[0];
+	const [loads, setLoads] = useState(0);
 	useEffect(() => {
 		if (!placed) return;
 		document.documentElement.dataset.modBackground = placed.key;
@@ -646,6 +653,8 @@ function ModBackgroundSlot() {
 			data-mod-slot={placed.key}
 		>
 			<SwappingFrame
+				key={loads}
+				onCanvasesLost={() => setLoads((count) => count + 1)}
 				mod={placed.mod}
 				kind="page"
 				entry={placed.slot.entry}

@@ -184,6 +184,41 @@ ytimesyShaders.dither(scene, document.getElementById("art"), { colors: ["#000000
 		}
 	}, 30_000);
 
+	it("draws one pixel for each dot, and stays under a ceiling for printed dots on a huge window", async () => {
+		const { page } = await open(
+			`${SCENE} ytimesyShaders.dither(scene, art, { size: 4 });`,
+		);
+		const size = () =>
+			page.evaluate(
+				"[document.querySelector('#art canvas').width, document.querySelector('#art canvas').height]",
+			) as Promise<[number, number]>;
+		expect(await size()).toEqual([100, 50]);
+		await page.close();
+		const { page: big } = await open(
+			`${SCENE} Object.defineProperty(window, "devicePixelRatio", { value: 2 }); art.style.cssText = "position:fixed;left:0;top:0;width:3000px;height:1700px"; ytimesyShaders.dither(scene, art, { type: "halftone" });`,
+		);
+		const [width, height] = (await big.evaluate(
+			"[document.querySelector('#art canvas').width, document.querySelector('#art canvas').height]",
+		)) as [number, number];
+		expect(width * height).toBeLessThanOrEqual(2_600_000);
+		expect(width / height).toBeCloseTo(3000 / 1700, 1);
+		await big.close();
+	});
+
+	it("the page's own frames come at most 30 times a second once it dithers, and can be cancelled", async () => {
+		const { page, errors } = await open(
+			`${SCENE} ytimesyShaders.dither(scene, art); window.n = 0; (function loop() { n++; requestAnimationFrame(loop); })(); window.ran = false; cancelAnimationFrame(requestAnimationFrame(() => { ran = true; }));`,
+		);
+		await page.evaluate("n = 0");
+		await page.waitForTimeout(1000);
+		const drawn = (await page.evaluate("n")) as number;
+		expect(drawn).toBeGreaterThan(15);
+		expect(drawn).toBeLessThanOrEqual(34);
+		expect(await page.evaluate("ran")).toBe(false);
+		expect(errors).toEqual([]);
+		await page.close();
+	});
+
 	it("explains a wrong call in plain words", async () => {
 		const { page } = await open(`${SCENE} window.scene = scene;`);
 		const said = (call: string) =>
