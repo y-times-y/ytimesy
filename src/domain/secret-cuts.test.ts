@@ -5,6 +5,7 @@ import {
 	REDACTED,
 	redactSecretValues,
 	secretTextForms,
+	withoutCutSecrets,
 } from "./project-secret";
 import { VM_SECRETS_PYTHON } from "./vm-secret-redaction";
 
@@ -105,6 +106,22 @@ describe("a cut through a secret", () => {
 			text: "now Q",
 			held: "",
 		});
+	});
+
+	it("leaves nothing of a value at the ends of a text whose start is gone", () => {
+		for (const text of TEXTS)
+			for (let start = 0; start <= text.length; start++)
+				for (const end of [start + 3, start + 11, start + 20, text.length]) {
+					const shown = withoutCutSecrets(text.slice(start, end), VALUES, {
+						goesOn: true,
+					});
+					expect({ text, start, end, part: partShown(shown) }).toEqual({
+						text,
+						start,
+						end,
+						part: null,
+					});
+				}
 	});
 
 	it("keeps the lines of a value that has several", () => {

@@ -375,6 +375,34 @@ export function maskSecretWindow(
 	return { text: shown + whole.slice(at, to), held: whole.slice(to, end) };
 }
 
+/**
+ * The end of a longer text whose start is not at hand, its secrets replaced:
+ * without a first piece that may be the rest of one, and, when it `goesOn`,
+ * without a last one that may be the start of one.
+ */
+export function withoutCutSecrets(
+	text: string,
+	secrets: readonly string[],
+	options: { goesOn?: boolean } = {},
+) {
+	const forms = secretTextForms(secrets);
+	// A piece out of the middle of a long one (a key), with neither end.
+	if (text && forms.some((form) => form !== text && form.includes(text)))
+		return "";
+	let from = 0;
+	for (const form of forms)
+		for (let size = Math.min(form.length - 1, text.length); size > from; size--)
+			if (text.startsWith(form.slice(-size))) from = size;
+	// Up to the end of a whole value it runs into: half of that is no value.
+	for (const [start, end] of secretSpans(text, forms))
+		if (start < from && from < end) from = end;
+	return maskSecretWindow(
+		{ before: text.slice(0, from), text: text.slice(from) },
+		forms,
+		options,
+	).text;
+}
+
 /** Replaces every runtime secret value, and its common encodings, in strings anywhere inside `value`. */
 export function redactSecretValues<T>(value: T, secrets: readonly string[]): T {
 	const usable = secretTextForms(secrets);
