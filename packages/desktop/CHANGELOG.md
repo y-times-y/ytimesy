@@ -29,6 +29,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - After a chat moves to the cloud, it keeps your "yes" and the closing message, even if you quit the app right after the move. A browser showing the chat switches to Cloud by itself.
 - A command still running on your computer no longer shows as running forever in the moved chat.
 - A working chat no longer shows as done for a moment right after you open it.
+- The built-in browser no longer covers Settings or another chat.
 - After a chat moved into another project, new chats in that project no longer fail to start.
 - A model you pick in a chat that moved to the cloud stays picked when you look at another chat before sending.
 - A ChatGPT plan's model you pick in one chat is the one your next new chat opens on. The new chat could ask for a model instead.

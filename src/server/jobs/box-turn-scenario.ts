@@ -214,6 +214,8 @@ export async function scenario(input: {
 		},
 		commitTurn: input.commit === undefined ? { publish: false } : input.commit,
 		mcpListing: { catalog: [], purposes: {}, unavailable: [] },
+		// Unanswered, it is asked again at every step.
+		replyRenderers: [],
 	};
 	const ports = edge.state.ports as Record<string, unknown>;
 	const portArgs: { op: string; args: unknown }[] = [];

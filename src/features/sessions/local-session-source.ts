@@ -1,5 +1,6 @@
 import { heldRunsHere } from "#/domain/chat-place-toggle";
 import { isInternalChildTaskMessage } from "#/domain/child-task-activity";
+import type { ComputerTurns } from "#/domain/computer-turns";
 import type {
 	LocalChatSendInput,
 	LocalChatsReadBridge,
@@ -155,14 +156,60 @@ function rowOwnModel(chat: LocalChatListEntry): LocalChatListEntry {
 	return row;
 }
 
+/** The bridge, telling `turns` what the store says of each chat's turn with every read of it. */
+function heardBridge(
+	bridge: LocalChatsReadBridge,
+	turns: ComputerTurns,
+): LocalChatsReadBridge {
+	const word = (status: string) =>
+		status === "running" ? ("running" as const) : ("ended" as const);
+	return {
+		...bridge,
+		async list() {
+			const at = turns.ask();
+			const result = await bridge.list();
+			if (result.available)
+				turns.listed(
+					new Map(
+						result.chats
+							.filter((chat) => chat.complete && !chat.movedToCloud)
+							.map((chat) => [chat.id, word(chat.state)]),
+					),
+					at,
+				);
+			else turns.gone();
+			return result;
+		},
+		async page(input) {
+			const at = turns.ask();
+			const page = await bridge.page(input);
+			if (page.local) turns.heard(input.chatId, word(page.turnStatus), at);
+			else if (page.reason === "moved") turns.forget(input.chatId);
+			return page;
+		},
+		async since(input) {
+			const at = turns.ask();
+			const since = await bridge.since(input);
+			if (since.local) turns.heard(input.chatId, word(since.turnStatus), at);
+			else if (since.reason === "moved") turns.forget(input.chatId);
+			return since;
+		},
+	};
+}
+
 export function createLocalSessionSource(options: {
 	readonly bridge: LocalChatsReadBridge;
 	readonly server: ServerReads;
 	readonly now?: () => number;
 	/** A chat this computer's list marks moved to the cloud is about to be read from the server. */
 	readonly onMoved?: (chatId: string) => void;
+	/** Told what this computer's store says of each chat's turn (the desktop app only). */
+	readonly turns?: ComputerTurns;
 }) {
-	const { bridge, server } = options;
+	const { server } = options;
+	const bridge = options.turns
+		? heardBridge(options.bridge, options.turns)
+		: options.bridge;
 	const now = options.now ?? Date.now;
 	let listed: {
 		at: number;

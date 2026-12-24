@@ -329,3 +329,47 @@ it("gives a waiting message its buttons from a view that lacks the running tool,
 		}),
 	).toBeNull();
 });
+
+// The rule of computer-turns.ts. The forced run of 2026-12-23: the view held
+// when the chat was opened was still empty, so no message told an older view
+// from a newer one; only this computer's store said the turn ran.
+for (const turnStatus of ["idle", "completed", "failed"] as const)
+	for (const [what, shown] of [
+		["nothing", []],
+		["the turn before", before],
+		["the message", waiting.items],
+	] as const)
+		for (const [named, agentSessionId] of [
+			["names the chat", "chat"],
+			["names no chat", null],
+		] as const)
+			it(`a turn this computer runs is not ended by a view from elsewhere (${turnStatus}, shows ${what}, ${named})`, () => {
+				const land = (rule: {
+					computerTurnRuns?: boolean;
+					stopRequested?: boolean;
+				}) => {
+					const current: OpenChatView = {
+						agentSessionId: "chat",
+						items: shown,
+						turnStatus: "running",
+					};
+					return (
+						reconcileOpenView<OpenChatView>({
+							current,
+							received: { agentSessionId, items: shown, turnStatus },
+							progressFresh: false,
+							stopRequested: false,
+							sends: [],
+							now,
+							...rule,
+						}) ?? current
+					).turnStatus;
+				};
+				expect(land({ computerTurnRuns: true })).toBe("running");
+				// Not stuck: the store no longer says so, or Stop was pressed.
+				if (shown.length === 0) expect(land({})).toBe(turnStatus);
+				if (shown.length === 0 || turnStatus === "idle")
+					expect(land({ computerTurnRuns: true, stopRequested: true })).toBe(
+						land({ stopRequested: true }),
+					);
+			});

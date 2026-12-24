@@ -245,6 +245,8 @@ describe("the super agent (Y²) and helpers on a box", () => {
 					turnStatus: "idle",
 				};
 			if (a.dep === "send") return { turnStatus: "running" };
+			if (a.dep === "cloudThreads") return [THREAD];
+			if (a.dep === "superAgents") return [];
 			return null;
 		};
 		await s.run();
@@ -254,12 +256,19 @@ describe("the super agent (Y²) and helpers on a box", () => {
 		expect(deps).toEqual([
 			"list",
 			"crewList",
+			"cloudThreads",
 			"metadata",
+			"isYSquared",
+			// Whether the person already told this thread the same thing.
+			"crewThread",
+			"superAgents",
 			"crewNoteY2Sent",
 			"send",
 		]);
 		const result = JSON.stringify(s.edge.row.items);
 		expect(result).toContain("Fix login");
+		// A cloud thread's own words are read, not only its title.
+		expect(result).toContain("fix it");
 		expect(result).toContain("its turn started");
 	}, 60_000);
 
@@ -428,6 +437,22 @@ describe("model failover on a box", () => {
 		const result = JSON.stringify(s.edge.row.items);
 		expect(result).toContain("Answered on the fallback.");
 		expect(result).toContain("modelSwitch");
+		expect(s.edge.state.finalized?.failure).toBeUndefined();
+	}, 60_000);
+
+	it("with no fallback the turn fails, and tells the edge why with its last write", async () => {
+		const s = await scenario({ model: [{ text: "unused" }] });
+		(s.edge.deps as { upstream: unknown }).upstream = async () =>
+			Response.json(
+				{ error: { type: "rate_limit_error", message: "slow down" } },
+				{ status: 400 },
+			);
+		(s.edge.state.ports as Record<string, unknown>).planFailover = async () =>
+			null;
+		await s.run();
+		expect(s.edge.row.state).toBe("failed");
+		expect(s.edge.state.finalized?.failure).toMatch(/^[\w./-]+$/);
+		expect(dbCalls.stacks).toEqual([]);
 	}, 60_000);
 });
 
@@ -621,6 +646,9 @@ describe("Stop and lease loss mid-step", () => {
 		// A stopped turn never asks the edge to publish.
 		for (const body of s.finalizes)
 			expect((body as { publish?: boolean }).publish).toBeUndefined();
+		// And is no failure to record: the chat says Stopped, not an error.
+		expect(s.edge.row.items.at(-1)).toMatchObject({ stopped: true });
+		expect(s.edge.state.finalized?.failure).toBeUndefined();
 		expect(dbCalls.stacks).toEqual([]);
 	});
 
@@ -769,7 +797,12 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		};
 		await s.run();
 		const call = (
-			s.edge.row.items as { kind: string; tool?: string; output?: string }[]
+			s.edge.row.items as {
+				kind: string;
+				tool?: string;
+				output?: string;
+				status?: string;
+			}[]
 		).find((item) => item.kind === "dynamicToolCall" && item.tool === tool);
 		return { s, dir, call, remote, bodies, receipts };
 	}
@@ -794,6 +827,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"request_push_approval",
 				"web_fetch",
 				"canvas",
+				"html_preview",
+				"html_render",
 				"open_customize",
 				"save_project_environment",
 				"save_project_secret",
@@ -805,10 +840,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"message_thread",
 			].sort(),
 		);
-		// A cloud chat's agent knows ytimesy itself changes only through Customize.
-		expect(bodies[0]).toContain(
-			"Customize in the desktop app (Settings, Mods)",
-		);
+		// A cloud chat's agent knows the app itself is changed from the desktop app.
+		expect(bodies[0]).toContain("This chat runs in the cloud and cannot do it");
 	}, 60_000);
 
 	it("reads and messages another thread through the edge's ports", async () => {
@@ -843,6 +876,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		for (const [tool, input] of [
 			["run_code", { code: "return 1 + 1;" }],
 			["canvas", { title: "Probe", html: "<html><body>hi</body></html>" }],
+			["html_preview", { html: "<p>hi</p>" }],
+			["html_render", { html: "<p>hi</p>" }],
 			["update_plan", { plan: [{ step: "one", status: "in_progress" }] }],
 			["goal", { op: "get" }],
 			[
@@ -860,6 +895,17 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		] as [string, Record<string, unknown>][]) {
 			const result = await run(tool, input);
 			expect(result.s.edge.row.state, tool).toBe("completed");
+			if (tool === "html_preview")
+				expect(result.call?.status, tool).toBe("completed");
+			// Its result is the page in the chat, not a tool call.
+			if (tool === "html_render")
+				expect(
+					result.s.edge.row.items.some(
+						(item) =>
+							(item as { kind: string }).kind !== "dynamicToolCall" &&
+							JSON.stringify(item).includes("<p>hi</p>"),
+					),
+				).toBe(true);
 			expect(dbCalls.stacks, tool).toEqual([]);
 		}
 	}, 180_000);
