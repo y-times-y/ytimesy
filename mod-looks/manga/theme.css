@@ -101,8 +101,8 @@ border-right:5px solid var(--ink)!important;padding-bottom:208px!important;-webk
 
 /* my lines: speech balloons, tail toward the courier */
 [data-slot="message"][data-role="user"]{position:relative;padding-bottom:24px;filter:drop-shadow(5px 5px 0 #0b0b0c)}
-[data-slot="message"][data-role="user"]>p{background:#fff!important;color:var(--ink)!important;border:3.5px solid var(--ink)!important;border-radius:34px 40px 36px 42px/38px 34px 42px 36px!important;padding:16px 26px 17px!important;font-weight:600;font-size:15px;line-height:1.5;box-shadow:0 0 0 3px #fff!important}
-[data-slot="message"][data-role="user"]>p:last-of-type::after{content:"";position:absolute;right:44px;bottom:1px;width:46px;height:30px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 30'%3E%3Cpath d='M1 0L4 7C14 20 28 26 45 29C34 21 29 14 29 6L29 0Z' fill='%23fff'/%3E%3Cpath d='M3 3C12 17 26 25 43 28C33 20 28 13 28 3' fill='none' stroke='%230b0b0c' stroke-width='3.5' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat}
+[data-slot="message"][data-role="user"]>p:not(.session-queued-note){position:relative;min-width:68px;overflow-wrap:anywhere;background:#fff!important;color:var(--ink)!important;border:3.5px solid var(--ink)!important;border-radius:34px 40px 36px 42px/38px 34px 42px 36px!important;padding:16px 26px 17px!important;font-weight:600;font-size:15px;line-height:1.5;box-shadow:0 0 0 3px #fff!important}
+[data-slot="message"][data-role="user"]>p:not(.session-queued-note)::after{content:"";pointer-events:none;position:absolute;right:min(44px,15%);bottom:-26px;width:46px;height:30px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 30'%3E%3Cpath d='M1 0L4 7C14 20 28 26 45 29C34 21 29 14 29 6L29 0Z' fill='%23fff'/%3E%3Cpath d='M3 3C12 17 26 25 43 28C33 20 28 13 28 3' fill='none' stroke='%230b0b0c' stroke-width='3.5' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat}
 /* replies: clean paper panels */
 [data-slot="message"][data-role="assistant"]{box-sizing:border-box;width:100%!important;max-width:100%!important;margin-block:7px;padding:15px 20px!important;background:var(--paper)!important;color:var(--ink)!important;border:3px solid var(--ink);box-shadow:0 0 0 4px var(--paper),9px 9px 0 4px var(--ink);font-size:15px;line-height:1.62}
 [data-slot="message"][data-role="assistant"] :is(h1,h2,h3,h4){font-family:var(--ink-font)!important;font-weight:900!important;letter-spacing:.01em;color:var(--ink)}
@@ -113,6 +113,44 @@ border-right:5px solid var(--ink)!important;padding-bottom:208px!important;-webk
 @keyframes slam{from{transform:translateY(14px) rotate(-.6deg) scale(1.03);opacity:0}}
 .session-activity,.session-activity summary,.session-activity-title,.session-exploration,.session-exploration summary{color:#3c3c3c!important}
 .session-tool-verb{color:var(--ink)!important;font-family:var(--ink-font);font-size:15px}
+
+/* A screen-printed spine and a pair of cut-paper glints in the panel gutter. */
+[data-slot="message"][data-role="assistant"] {
+ position:relative;
+ min-width:0;
+ overflow-wrap:anywhere;
+ padding-inline-start:32px!important;
+ background:linear-gradient(var(--ink),var(--ink)) 14px 0/2px 100% no-repeat,
+ radial-gradient(var(--ink) 1px,transparent 1.3px) 0 0/5px 5px repeat-y,
+ radial-gradient(var(--ink) 1px,transparent 1.3px) 5px 2px/5px 5px repeat-y,
+ var(--paper)!important;
+}
+[data-slot="message"][data-role="assistant"]::before {
+ content:"";
+ pointer-events:none;
+ position:absolute;
+ top:12px;
+ left:-8px;
+ width:28px;
+ height:42px;
+ background:var(--red);
+ clip-path:polygon(50% 0,60% 29%,100% 36%,60% 44%,50% 74%,40% 44%,0 36%,40% 29%,50% 0,50% 74%,55% 84%,76% 87%,55% 90%,50% 100%,45% 90%,24% 87%,45% 84%,50% 74%);
+}
+[data-slot="message"] pre {
+ max-width:100%;
+ overflow-x:auto;
+ overflow-wrap:normal;
+}
+[data-slot="message"] a {text-decoration-line:underline}
+@media (max-width:600px) {
+ [data-slot="message"][data-role="assistant"] {
+  padding:12px 10px 12px 24px!important;
+  box-shadow:4px 4px 0 var(--ink);
+ }
+ [data-slot="message"][data-role="user"]>p:not(.session-queued-note) {padding:12px 18px!important}
+ [data-control="composer-input"] {font-size:16px!important}
+ [data-control="send"],[data-control="stop"] {min-width:44px;min-height:44px}
+}
 
 /* ---- composer: the next panel to fill */
 [data-control="composer-box"]{background:#fff!important;border:3.5px solid var(--ink)!important;border-radius:0!important;box-shadow:0 0 0 4px var(--paper),8px 8px 0 4px var(--ink)!important}
@@ -162,6 +200,12 @@ button.overview-card:hover{background:var(--tone-lite),#fff!important;transform:
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
 /* quiet text still has to read on paper */
+.y-overview {background:var(--paper);border-inline-start:4px solid var(--ink)}
+.y-overview :is(.y-overview-heading,.y-overview-title,.y-overview-count) {color:var(--ink)!important}
+.y-overview :is(.y-overview-age,.y-overview-detail,.y-overview-id) {color:#444!important}
+.y-overview-row:hover {background:#fff!important;box-shadow:inset 4px 0 var(--red)}
+[data-slot="message"] .reference-chip {background:#eee!important;color:#821024!important;border-bottom:1px solid currentColor}
+[data-slot="message"] .reference-chip-label {color:inherit!important}
 [data-slot="sidebar"] :is(.sidebar-thread-group,[data-control="thread-meta"],[data-control="thread-actions"]) span{color:#444}
 [data-control="thread-title"],[data-control="thread-title"] *{color:var(--ink)!important}
 [data-control="thread-meta"]{filter:grayscale(1)}
