@@ -258,6 +258,6 @@ await boxTools?.close().catch(() => {});
  * inputs still fit one command (a second one costs every run a round trip).
  */
 export const CLAUDE_AGENT_RUNNER_SCRIPT = SOURCE.replace(
-	/^\s*\/\*\*[^]*?\*\/\n|^\s*\/\/.*\n|^\t+/gm,
+	/^\s*\/\*\*[\s\S]*?\*\/\n|^\s*\/\/.*\n|^\t+/gm,
 	"",
 );
