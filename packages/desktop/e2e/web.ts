@@ -293,6 +293,9 @@ export class WebPage {
 		readonly page: Page,
 	) {}
 
+	/** Throwaway: called before the page loads anything. */
+	static onPage: ((web: WebPage) => void) | null = null;
+
 	/** A signed-in browser tab on the web app, the left sidebar open. */
 	static async open(context: E2eContext) {
 		if (!existsSync(CHROME))
@@ -317,6 +320,7 @@ export class WebPage {
 		await browserContext.addInitScript(TOAST_RECORDER);
 		const page = await browserContext.newPage();
 		const web = new WebPage(context, browser, page);
+		WebPage.onPage?.(web);
 		page.on("pageerror", (error) => {
 			// A mod's own frame is not the page (mods.ts watchProblems does the same).
 			if (/about:srcdoc/.test(error.stack ?? "")) return;
