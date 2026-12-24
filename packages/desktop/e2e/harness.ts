@@ -812,18 +812,10 @@ export class Desktop {
 	private claudeBin = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
-	/** Uncaught page errors after the page loaded. */
+	/** Uncaught page errors, those while the page loads included (a React hydration error is one). */
 	readonly pageErrors: string[] = [];
 	/** The page's console lines (`[local-send] ...`), for a journey that asserts why a send went the server's way. */
 	readonly consoleLines: string[] = [];
-	/**
-	 * Errors thrown while the page was still loading (before `ready()`): main
-	 * throws a React hydration error (#418) at the app's first load today,
-	 * which no journey here causes. Kept apart so `problems()` can assert that
-	 * nothing is thrown once the page is up.
-	 */
-	readonly loadErrors: string[] = [];
-	private loading = true;
 	/** Toasts of the pages before the last reload or restart. */
 	private readonly earlierToasts: { type: string; text: string }[] = [];
 	/** Each chat's composer model at every open (the invariant: one model per chat). */
@@ -991,7 +983,6 @@ export class Desktop {
 			},
 		});
 		this.watchForCrash(this.app);
-		this.loading = true;
 		this.step = "the app's first page (its debugger)";
 		if (first) {
 			const target = await pageTarget(this.app.port, 90_000);
@@ -1000,14 +991,13 @@ export class Desktop {
 			await first.early(this.cdp);
 		} else this.cdp = await attach(this.context, this.app);
 		this.cdp.on("Runtime.exceptionThrown", (p) => {
-			const error = String(
-				p.exceptionDetails?.exception?.description ??
-					p.exceptionDetails?.text ??
-					"",
-			).slice(0, 300);
-			if (this.loading && error.includes("Minified React error #418"))
-				this.loadErrors.push(error);
-			else this.pageErrors.push(error);
+			this.pageErrors.push(
+				String(
+					p.exceptionDetails?.exception?.description ??
+						p.exceptionDetails?.text ??
+						"",
+				).slice(0, 300),
+			);
 		});
 		this.cdp.on("Runtime.consoleAPICalled", (p) => {
 			const line = ((p.args ?? []) as { value?: unknown }[])
@@ -1022,15 +1012,6 @@ export class Desktop {
 		});
 		await this.cdp.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
-		this.loaded();
-	}
-
-	private loaded() {
-		this.loading = false;
-		if (this.loadErrors.length)
-			console.log(
-				`[e2e] ${this.name}: ${this.loadErrors.length} error(s) during page load set aside (hydration #418 is known on main): ${this.loadErrors.at(-1)}`,
-			);
 	}
 
 	/** Every toast the app's page showed so far (kept across reloads and restarts). */
@@ -1083,12 +1064,10 @@ export class Desktop {
 
 	/** The page is loaded, its composer shows and the chat store is open. */
 	async ready() {
-		this.loading = true;
 		const first = this.options.firstLaunch;
 		if (first) {
 			await must(this.c, first.settled, "the first page to settle", 90_000);
 			await delay(1500);
-			this.loading = false;
 			return;
 		}
 		this.step = "the composer on the app's page";
@@ -1097,7 +1076,6 @@ export class Desktop {
 		await storeOpen(this.c);
 		await this.recordErrorToasts();
 		await delay(1500);
-		this.loading = false;
 	}
 
 	/** Every error toast the page shows from now on, even one that leaves again (window.__e2eErrorToasts). */
@@ -2358,7 +2336,6 @@ export class Desktop {
 	/** A reload, or with `path` a full page load of another address, as after a site update. */
 	async reload(path?: string) {
 		await this.keepToasts();
-		this.loading = true;
 		this.step = "a reload of the app's page";
 		if (path)
 			await this.c.eval(`location.assign(${JSON.stringify(path)})`, false);
@@ -2367,7 +2344,6 @@ export class Desktop {
 		// The new page has no recorder of its own (the script of the first one went with it).
 		await this.c.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
-		this.loaded();
 		this.step = "the journey's own steps, after a reload";
 	}
 
