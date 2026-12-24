@@ -9,7 +9,7 @@
 
 # ytimesy
 
-### AI Software Engineer in the Cloud
+### Open-source AI agent harness. Your own team of coding agents.
 
 <a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a>
 
@@ -19,7 +19,9 @@
 
 [**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
-**ytimesy is an AI software engineer.** Use it in the cloud from any browser, or in the desktop app for Mac to run chats on your own computer with your own Claude Code, ChatGPT or API key. Move a chat between the two when you like.
+**Every project gets a Super agent.** It splits the work between coding agents, checks on them, and asks you when something needs a decision.
+
+Run them on your own machine or in the cloud, and control both remotely from any browser. Use your own Claude, ChatGPT or Grok plan, or an API key. Don't like something in the app? Just ask it to change.
 
 <img src="docs/images/hero.svg" alt="The ytimesy app with the Super agent and its threads. A request is typed and the whole app changes into that look: giant planets, a manga page, a summer evening, a 16-bit village, and back to classic" width="900">
 
@@ -40,6 +42,7 @@ What the desktop app adds to ytimesy:
 - **A built-in browser for the agent.** It opens your local app or a docs page, looks, clicks, types and takes screenshots while you watch.
 - **Memory in plain files** on your computer, and visuals (charts and diagrams) drawn in the chat.
 - **Your computer or the cloud.** Move a chat to the cloud by asking the agent: it makes a plan, you approve it, and only then is anything uploaded. ytimesy also works entirely in the cloud with no Mac at all: cloud chats run on cloud machines at any time, from any browser.
+- **Control it remotely.** While the app is running, open your Mac's chats from any browser, your phone's included, and send messages there. You choose what is allowed in the app on that Mac.
 
 ## Why ytimesy
 
@@ -59,7 +62,7 @@ ytimesy is the agent, not a window onto someone else's. It runs on the ChatGPT o
 <img src="docs/images/harness.svg" alt="ChatGPT, Claude and Grok plans and API keys flow into the ytimesy harness, which splits the work, tries it in a browser, fixes failing checks and remembers you" width="900">
 </div>
 
-### Every project gets its own bot
+### Every project gets a Super agent
 
 The **Super agent** coordinates all the chats in a project. It watches them, sends a failed one back to work, steers one that drifts, and pings you first when something needs a decision. Answer them all from one chat.
 

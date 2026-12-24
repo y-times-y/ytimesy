@@ -9,7 +9,7 @@
 
 # ytimesy
 
-### Engenheiro de software de IA na nuvem
+### Harness de agentes de IA de código aberto. Sua própria equipe de agentes de programação.
 
 <a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Baixar o app para macOS" width="180"></a>
 
@@ -19,7 +19,9 @@
 
 [**Site**](https://ytimesy.com) · [**Baixar para Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Arquitetura**](docs/architecture.md) · [**Como contribuir**](CONTRIBUTING.md)
 
-**O ytimesy é um engenheiro de software de IA.** Use na nuvem, em qualquer navegador, ou no app desktop para Mac, para rodar chats no seu próprio computador com o seu Claude Code, ChatGPT ou chave de API. Mova um chat de um para o outro quando quiser.
+**Cada projeto ganha um Super agent.** Ele divide o trabalho entre agentes de programação, acompanha cada um e pergunta a você quando algo precisa de uma decisão.
+
+Rode os agentes na sua própria máquina ou na nuvem e controle os dois remotamente, de qualquer navegador. Use o seu plano do Claude, ChatGPT ou Grok, ou uma chave de API. Não gostou de algo no app? É só pedir para mudar.
 
 <img src="docs/images/hero.svg" alt="O app do ytimesy com o Super agent e suas threads. Um pedido é digitado e o app inteiro muda para aquele visual: planetas gigantes, uma página de mangá, uma tarde de verão, uma vila em 16 bits, e de volta ao clássico" width="900">
 
@@ -40,6 +42,7 @@ O que o app desktop acrescenta ao ytimesy:
 - **Um navegador integrado para o agente.** Ele abre o seu app local ou uma página de documentação, olha, clica, digita e tira capturas de tela enquanto você acompanha.
 - **Memória em arquivos simples** no seu computador, e elementos visuais (gráficos e diagramas) desenhados no próprio chat.
 - **Seu computador ou a nuvem.** Para mover um chat para a nuvem, basta pedir ao agente: ele monta um plano, você aprova, e só então algo é enviado. O ytimesy também funciona inteiramente na nuvem, sem Mac nenhum: os chats na nuvem rodam em máquinas na nuvem a qualquer hora, de qualquer navegador.
+- **Controle remoto.** Com o app aberto, acesse os chats do seu Mac em qualquer navegador, inclusive no celular, e envie mensagens por lá. Você escolhe o que é permitido no app desse Mac.
 
 ## Por que o ytimesy
 
@@ -59,7 +62,7 @@ O ytimesy é o agente, não uma janela para o agente de outra empresa. Ele roda 
 <img src="docs/images/harness.svg" alt="Planos do ChatGPT, do Claude e do Grok e chaves de API alimentam o harness do ytimesy, que divide o trabalho, testa em um navegador, corrige verificações que falham e lembra como você trabalha" width="900">
 </div>
 
-### Cada projeto ganha o seu próprio bot
+### Cada projeto ganha um Super agent
 
 O **Super agent** coordena todos os chats de um projeto. Ele acompanha cada um, põe de volta para trabalhar o que falhou, corrige o rumo do que se desviou e avisa você primeiro quando algo precisa de uma decisão. Você pode responder a todos os chats a partir do dele.
 
