@@ -46,11 +46,11 @@ concurrency:
 jobs:
   journeys:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(inputs.shards || (inputs.files && '[1]' || '[1, 2, 3, 4, 5, 6, 7, 8]')) }}
+        shard: ${{ fromJSON(inputs.shards || (inputs.files && '[1, 2, 3]' || '[1, 2, 3, 4, 5, 6, 7, 8]')) }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -97,6 +97,7 @@ jobs:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           E2E_SET: ${{ inputs.set || 'linux' }}
           E2E_CHROME: /usr/bin/google-chrome
+          PROBE_ROUNDS: "40"
           # The runner's Electron has no SUID sandbox helper and no GPU.
           ADEMARK_EXTRA_ARGS: "--no-sandbox --disable-gpu --disable-dev-shm-usage"
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
@@ -114,7 +115,7 @@ jobs:
           FILES="${resolved# }"
           # shellcheck disable=SC2086
           xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
-            pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+            pnpm e2e:desktop $FILES
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
