@@ -167,6 +167,8 @@ export interface TurnBoxEdgeOps {
 		| null
 	>;
 	renew(turn: ApiTurn): Promise<boolean>;
+	/** Whether the renewal just made saw a message sent now waiting for the turn; it reads nothing itself. */
+	sentMessageWaiting?(turn: ApiTurn): boolean;
 	checkpoint(
 		turn: ApiTurn,
 		input: z.infer<typeof checkpointRequest>,
@@ -893,6 +895,7 @@ export async function routeTurnBoxEdge(
 				renewed: true,
 				cancelRequested: false,
 				inbox: false,
+				...(deps.ops.sentMessageWaiting?.(turn) ? { sent: true } : {}),
 				...replacement,
 			});
 		}
@@ -1023,7 +1026,13 @@ export async function routeTurnBoxEdge(
 				// statement at the edge, no Worker request), so the box skips its
 				// own renewal right after one.
 				const renewed = await deps.ops.renew(turn).catch(() => false);
-				return json({ ok: true, renewed });
+				return json({
+					ok: true,
+					renewed,
+					...(renewed && deps.ops.sentMessageWaiting?.(turn)
+						? { sent: true }
+						: {}),
+				});
 			}
 			if (path === TURN_BOX_PATHS.progress) {
 				const input = progressRequest.safeParse(body);

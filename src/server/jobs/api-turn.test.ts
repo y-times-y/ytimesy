@@ -2274,6 +2274,23 @@ describe("a step's soft deadline", () => {
 		expect(mocks.finalize).not.toHaveBeenCalled();
 	}, 10_000);
 
+	it("drops the call when the renewal told a runner box that a sent message waits", async () => {
+		const { localTurnPorts } = await import("./turn-ports-local");
+		mocks.stepRuntime.mockImplementation(hangUntilAborted);
+		mocks.renew.mockResolvedValue(true);
+		const outcome = await runApiTurn(
+			{} as WorkspaceMachines,
+			{ ...childTurn, session_id: "session-on-a-box" },
+			{ index: 3, signal: new AbortController().signal },
+			{
+				...localTurnPorts,
+				sentMessageWaiting: () => mocks.stepRuntime.mock.calls.length > 0,
+			},
+		);
+		expect(outcome).toBe("continue");
+		expect(mocks.finalize).not.toHaveBeenCalled();
+	}, 10_000);
+
 	it("does the same for Codex on a ChatGPT plan: Send on a queued message is not only for API keys", async () => {
 		mocks.subscriptionStepRuntime.mockImplementation(hangUntilAborted);
 		mocks.renew.mockImplementation(async () => {

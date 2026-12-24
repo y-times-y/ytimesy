@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { SessionItemId } from "#/domain/ids";
 import { MID_TURN_USER_NOTE } from "#/domain/peer-inbox-injection";
 import type { UserMessageItem } from "#/domain/session-item";
@@ -562,6 +563,7 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 					(key) =>
 						key !== "modelAccess" &&
 						key !== "flush" &&
+						key !== "sentMessageWaiting" &&
 						// The box's own: it keeps the socket open for a suggestion.
 						key !== "holdForRequest",
 				)
@@ -658,6 +660,70 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 		]);
 		expect(order).toEqual(["saved m1", "taken m1"]);
 		expect(await inject()).toEqual([]);
+	});
+
+	it("a renewal that says a sent message waits ends the wait after an empty inbox, once, with no request of its own", async () => {
+		const { edge, session, ports, served, requests } = await setup();
+		const read = served("peerInboxRead", []);
+		served("peerInboxAccept");
+		const inject = () =>
+			ports.injectServerPeerMessages(SESSION, [], async () => undefined);
+		await inject();
+		await inject();
+		expect(read, "asked again no sooner than 10 s").toHaveBeenCalledTimes(1);
+		expect(ports.sentMessageWaiting?.()).toBe(false);
+
+		edge.state.sentWaiting = true;
+		const before = requests.length;
+		await session.renew();
+		expect(requests.slice(before)).toEqual(["/box/v1/renew"]);
+		expect(ports.sentMessageWaiting?.()).toBe(true);
+		const rows = [
+			{
+				id: "r1",
+				message: "shorter",
+				queued_send: {
+					item: { kind: "userMessage", id: "m1", text: "shorter" },
+					released: true,
+				},
+			},
+		];
+		const again = served("peerInboxRead", rows);
+		expect(await inject()).toEqual([
+			{ role: "user", content: `${MID_TURN_USER_NOTE}\n\nshorter` },
+		]);
+		expect(again).toHaveBeenCalledTimes(1);
+		expect(ports.sentMessageWaiting?.(), "read").toBe(false);
+	});
+
+	it("a renewal that was on its way while the message was read does not bring it back", async () => {
+		const { edge, session, ports, served } = await setup();
+		served("peerInboxRead", []);
+		edge.state.sentWaiting = true;
+		const renewal = session.renew();
+		session.inboxRead();
+		await renewal;
+		expect(ports.sentMessageWaiting?.()).toBe(false);
+	});
+
+	it("works with an edge that says nothing of sent messages (an older one), and an older box ignores the word", async () => {
+		const { edge, session, ports } = await setup();
+		delete (edge.ops as { sentMessageWaiting?: unknown }).sentMessageWaiting;
+		edge.state.sentWaiting = true;
+		expect(await session.renew()).toBe("renewed");
+		expect(ports.sentMessageWaiting?.()).toBe(false);
+		// What an older box parses with: the shapes before `sent`.
+		const olderAck = z.object({
+			t: z.literal("ack"),
+			seq: z.number(),
+			ok: z.boolean(),
+			inbox: z.boolean().optional(),
+		});
+		expect(olderAck.parse({ t: "ack", seq: 1, ok: true, sent: true })).toEqual({
+			t: "ack",
+			seq: 1,
+			ok: true,
+		});
 	});
 
 	it("reads the inbox, saves the history, and only then accepts the rows", async () => {
