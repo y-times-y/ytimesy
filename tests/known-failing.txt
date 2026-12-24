@@ -26,7 +26,6 @@ src/server/jobs/turn-box-bundle-imports.test.ts
 src/server/services/command-output-artifacts.test.ts
 src/server/services/lean-helpers.test.ts
 src/server/services/lean-tools.test.ts
-src/server/services/repository-guidance.test.ts
 src/server/sockets/desktop-session.test.ts
 tests/agent-session-delete.test.ts
 tests/api-send-idempotency.test.ts
