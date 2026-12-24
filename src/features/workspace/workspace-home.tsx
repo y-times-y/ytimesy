@@ -50,6 +50,7 @@ import {
 	heldViewConfirmation,
 	liveChatTurnStatus,
 	openedTurnStatus,
+	savedCopyShown,
 } from "#/domain/chat-switch-view";
 import {
 	type AgentTaskActivity,
@@ -4725,14 +4726,11 @@ export function WorkspaceHome({
 				composerDraftRef.current
 			)
 				return;
-			setSession((current) =>
-				current.agentSessionId === id && current.items.length === 0
-					? // The copy's transcript, never its word on a turn known to run now.
-						isTurnRunning(current.turnStatus)
-						? { ...view, turnStatus: current.turnStatus }
-						: view
-					: current,
-			);
+			noteTurnStatus("browser copy", () => [
+				view.turnStatus,
+				view.items.length,
+			]);
+			setSession((current) => savedCopyShown(current, view, id));
 		});
 	}
 

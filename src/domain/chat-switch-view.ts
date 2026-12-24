@@ -86,3 +86,23 @@ export function heldViewConfirmation(input: {
 		return "unconfirmed";
 	return "current";
 }
+
+/**
+ * What a chat opened without a held view shows once the browser's saved copy
+ * of it is read: the copy's transcript, but never its word on a turn known to
+ * run now. The copy was saved before that turn, so it says idle, and the chat
+ * showed done until the read landed. A page that moved to another chat, or
+ * already has a transcript, stays as it is.
+ */
+export function savedCopyShown<
+	View extends {
+		readonly agentSessionId?: string | null;
+		readonly items: readonly unknown[];
+		readonly turnStatus: SessionTurnStatus;
+	},
+>(shown: View, copy: View, chatId: string): View {
+	if (shown.agentSessionId !== chatId || shown.items.length > 0) return shown;
+	return isTurnRunning(shown.turnStatus)
+		? { ...copy, turnStatus: shown.turnStatus }
+		: copy;
+}

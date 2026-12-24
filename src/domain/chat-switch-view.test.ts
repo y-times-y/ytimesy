@@ -5,6 +5,7 @@ import {
 	liveChatTurnStatus,
 	openedTurnStatus,
 	overlayLiveStatus,
+	savedCopyShown,
 } from "./chat-switch-view";
 import type { SessionTurnStatus } from "./session-item";
 
@@ -178,5 +179,32 @@ describe("heldViewConfirmation: what the page may show of a held view before the
 				live: undefined,
 			}),
 		).toBe("current");
+	});
+});
+
+describe("savedCopyShown", () => {
+	const opened = (turnStatus: SessionTurnStatus) => ({
+		...view(turnStatus),
+		items: [],
+	});
+	// Hosted Mac runs of 2026-12-23: 22 of 24 switches back to a chat this
+	// computer was running showed done until the store's read landed, because
+	// the browser's copy (saved before the turn) said idle.
+	it("keeps a turn known to run now over the saved copy's idle, and takes its transcript", () => {
+		for (const saved of ["idle", "completed", "failed"] as const) {
+			const next = savedCopyShown(opened("running"), view(saved), "c1");
+			expect(next.turnStatus).toBe("running");
+			expect(next.items).toHaveLength(1);
+		}
+	});
+	it("takes the copy as it is when no turn is known to run", () => {
+		const copy = view("completed");
+		expect(savedCopyShown(opened("idle"), copy, "c1")).toBe(copy);
+	});
+	it("leaves another chat, and a transcript already shown, alone", () => {
+		const other = { ...opened("running"), agentSessionId: "c2" };
+		expect(savedCopyShown(other, view("idle"), "c1")).toBe(other);
+		const read = view("running");
+		expect(savedCopyShown(read, view("idle"), "c1")).toBe(read);
 	});
 });
