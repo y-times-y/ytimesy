@@ -291,6 +291,40 @@ describe("the computer Y2 of a local project runs threads on the computer's mode
 		});
 	});
 
+	it("steers a working thread through the port, queue stays queue, and interrupt is refused with nothing sent", async () => {
+		const asked: { released?: boolean }[] = [];
+		const { source: from } = sending(claudeOnly);
+		const working: LocalYSquaredSource = {
+			...from,
+			thread: (id) => {
+				const thread = from.thread(id);
+				return thread ? { ...thread, state: "running" } : null;
+			},
+			send: async (request) => {
+				asked.push(request as { released?: boolean });
+				const { released } = request as { released?: boolean };
+				return {
+					turnStatus: released ? "running" : "queued",
+					sessionId: request.chatId,
+					delivery: released ? "steered" : "queued",
+				} as never;
+			},
+		};
+		const say = (mode: string) =>
+			runOn(working, Y_SQUARED_MESSAGE_THREAD_TOOL, {
+				id: "t-deploy",
+				text: `Use the staging bucket (${mode})`,
+				mode,
+				addsNewInformation: true,
+			});
+		expect(await say("steer")).toMatch(/^STEERED/);
+		expect(asked[0]).toMatchObject({ released: true });
+		expect(await say("queue")).toMatch(/^QUEUED \(not steered\)/);
+		expect(asked[1]).not.toHaveProperty("released");
+		await expect(say("interrupt")).rejects.toThrow(/cannot stop/);
+		expect(asked).toHaveLength(2);
+	});
+
 	it("never starts a thread on a model the computer does not offer", async () => {
 		const { source: from, sent } = sending(claudeOnly);
 		const port = localYSquaredPort(from, "user-1");

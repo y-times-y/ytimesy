@@ -7,6 +7,11 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [Unreleased]
+
+### Fixed
+- A message you send now, or the Super agent's steer, reaches a thread working on your computer at once: while it writes, it stops and reads it; while it runs a command, it reads it right after. It no longer waits for the turn to end. The Super agent now says what really happened: steered, queued or started.
+
 ## [0.2.0-beta.11] - 2026-12-23
 
 ### Changed

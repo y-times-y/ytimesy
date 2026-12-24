@@ -4,6 +4,7 @@ import type { ProjectYMode } from "#/domain/project-y-mode";
 import type { SuperAgent } from "#/domain/super-agents";
 import type { YSquaredPortDep } from "#/domain/turn-box-protocol";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
+import type { SendDelivery } from "#/domain/y-squared";
 import type { CrewRow } from "#/domain/y-squared-crew";
 import type { ThreadModelChoices } from "#/domain/y-squared-models";
 
@@ -69,6 +70,8 @@ export type LocalYSquaredSource = {
 		readonly chatId: string | null;
 		readonly text: string;
 		readonly modelId: string;
+		/** A steer: the thread's running turn takes it at its next step. */
+		readonly released?: true;
 	}): Promise<LocalYSquaredSent>;
 };
 
@@ -77,6 +80,7 @@ export type LocalYSquaredSent = {
 	readonly turnStatus: "running" | "queued" | "failed";
 	readonly sessionId: string | null;
 	readonly failed?: string;
+	readonly delivery?: SendDelivery;
 };
 
 export const LOCAL_Y_SQUARED_UNAVAILABLE =
@@ -313,6 +317,7 @@ export function localYSquaredPort(
 					chatId: target?.id ?? null,
 					text: body,
 					modelId,
+					...(target && input.released === true ? { released: true } : {}),
 				});
 			}
 			case "stop":
