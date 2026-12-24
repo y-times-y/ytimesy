@@ -62,6 +62,7 @@ import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
+import { turnProgressWriter } from "../services/turn-progress-writer";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -698,14 +699,11 @@ async function runClaudeCodeTurn(
 		// Its input stays open: a message sent now reaches the running turn, and a
 		// command left running can be stopped alone (local-claude-background.ts).
 		...(background
-			? [
-					"--input-format",
-					"stream-json",
-					"--replay-user-messages",
-					// Without it the CLI repeats a message it read only once its whole answer is written.
-					"--include-partial-messages",
-				]
+			? ["--input-format", "stream-json", "--replay-user-messages"]
 			: []),
+		// Its words as it writes them (claude-live-words.ts). A message it read is
+		// also repeated at once with it, not only when its whole answer is written.
+		"--include-partial-messages",
 		// As the agent's own tools do here: it works in the chat's worktree.
 		// (Y²'s tools are all its own MCP ones: nothing else is on.)
 		"--permission-mode",
@@ -1175,8 +1173,13 @@ async function runClaudeCodeTurn(
 			...items,
 			{ ...message.item, timing: { startedAt: Date.now() } } as SessionItem,
 		];
-		session.publishProgress(items);
+		publish();
 		queued?.taken(message.item.id);
+	};
+	/** The newest items, whoever asks: nothing older can land after them. */
+	const publish = () => {
+		dirty = false;
+		session.publishProgress(items);
 	};
 	let unreadTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The CLI is not wanted after its answer (it did not read a message, or its commands may not run on). */
@@ -1219,17 +1222,20 @@ async function runClaudeCodeTurn(
 	};
 	/** The answer as it is written; over once the turn is settled. */
 	const words = createClaudeLiveWords(turn.id);
+	/** Every write stores the chat's items: the words go out in our own loop's windows. */
+	const live = turnProgressWriter(
+		async () => publish(),
+		() => undefined,
+	);
 	let settled = false;
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
 		if (!settled) {
-			const live = words.line(items, line);
-			if (live !== items) {
-				items = [...live];
-				dirty = false;
-				// (Sent together with the words that follow at once: publishProgress batches.)
-				session.publishProgress(items);
+			const written = words.line(items, line);
+			if (written !== items) {
+				items = [...written];
+				live.stream(items, live.window(items));
 			}
 		}
 		trackTasks(line);
@@ -1266,13 +1272,13 @@ async function runClaudeCodeTurn(
 						: effect.event;
 				dirty = true;
 				if (event.type === "text-delta" || event.type === "reasoning-delta") {
-					const live = words.settle(
+					const taken = words.settle(
 						items,
 						event.type === "text-delta" ? "text" : "reasoning",
 						event.text,
 					);
-					items = [...live.items];
-					if (live.shown) continue;
+					items = [...taken.items];
+					if (taken.shown) continue;
 				}
 				items = applyApiProgress(items, turn.id, event);
 			} else if (effect.kind === "context") {
@@ -1373,10 +1379,7 @@ async function runClaudeCodeTurn(
 
 	// Progress to the chat, and a Stop looked for, while Claude Code works.
 	const watch = setInterval(() => {
-		if (dirty) {
-			dirty = false;
-			session.publishProgress(items);
-		}
+		if (dirty) publish();
 		void session.renew().then(
 			(state) => {
 				if (state === "cancel") cancelled = true;
@@ -1409,6 +1412,7 @@ async function runClaudeCodeTurn(
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
 	settled = true;
+	live.supersede();
 	items = applyApiProgress(items, turn.id, {
 		type: "finish",
 		inputTokens: null,

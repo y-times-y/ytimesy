@@ -64,7 +64,7 @@ const answer = (text) => {
     stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Hm.' } });
     if (said) {
       out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm.' }] } });
-      for (const piece of ['the whole ', 'long ']) stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: piece } });
+      for (const piece of text.includes('many pieces') ? 'the whole long '.split('').flatMap((letter) => [letter, ...Array(40).fill('')]).concat(Array(400).fill('.')) : ['the whole ', 'long ']) stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: piece } });
     }
     const block = (text) => out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'text', text }] } });
     const writing = setTimeout(() => {
@@ -135,7 +135,7 @@ process.stdin.on('data', (chunk) => {
     }
   }
 });
-process.stdin.on('end', () => { if (!streaming) answer(buffer); if (!servers.size) process.exit(0); });
+process.stdin.on('end', () => { if (!streaming) answer(buffer); if (!servers.size && !slow) process.exit(0); });
 `;
 
 const alive = (pid: number) => {
@@ -480,6 +480,27 @@ describe("the answer as Claude Code writes it", () => {
 			"reasoning: Hm.",
 			"agentMessage: the whole long answer",
 		]);
+	}, 30_000);
+
+	it("is written to the chat a few times a second, not once per piece", async () => {
+		const c = computer();
+		let writes = 0;
+		await c.run("briefly, at length, many pieces", {
+			progress: () => writes++,
+		});
+		expect(writes).toBeGreaterThan(0);
+		expect(writes).toBeLessThan(10);
+	}, 30_000);
+
+	it("of a helper too, whose Claude Code keeps no commands running", async () => {
+		const c = computer();
+		const seen: string[] = [];
+		await c.run("briefly, at length", {
+			keep: false,
+			progress: (now) => seen.push(...now.map(shown)),
+		});
+		expect(c.log()[0]).toContain("--include-partial-messages");
+		expect(seen).toContain("agentMessage: the whole long ");
 	}, 30_000);
 
 	it("stays as far as it came when the person stops it", async () => {
