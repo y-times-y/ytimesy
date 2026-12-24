@@ -191,8 +191,12 @@ describe("what there is to draw with", () => {
 		expect(agents?.text).toContain(list.trim());
 	});
 
-	it("names each tool, in about ten lines", () => {
+	it("names each tool, the dither of the agent's own scene first", () => {
+		expect(list.indexOf("ytimesyShaders.dither(")).toBeLessThan(
+			list.indexOf("ytimesyShaders.mount("),
+		);
 		for (const words of [
+			"ytimesyShaders.dither(sourceCanvas, targetElement, { colors, size, type })",
 			'ytimesyShaders.mount(element, "dithering"',
 			"WebGL",
 			"canvas",
@@ -208,7 +212,7 @@ describe("what there is to draw with", () => {
 			"Parts",
 		])
 			expect(list, words).toContain(words);
-		expect(list.trim().split("\n").length).toBeLessThanOrEqual(15);
+		expect(list.replace(/```[\s\S]*?```/g, "").length).toBeLessThan(5000);
 	});
 
 	it("points only at sections the guide has", () => {
@@ -220,9 +224,16 @@ describe("what there is to draw with", () => {
 			expect(text, title).toMatch(new RegExp(`^#{2,3} ${title}`, "m"));
 	});
 
-	it("asks for a brief of the agent's own for a whole look, and leaves small requests small", () => {
-		expect(list).toContain("a short art brief in your own ideas");
-		expect(list).toContain("A small request stays small.");
+	it("says why: the whole window for a few words, one medium, what dots do, and small stays small", () => {
+		for (const words of [
+			"asks for the whole window to become that world",
+			"one medium carried through everything",
+			"Dither and halftone are the strongest medium",
+			"A world with a medium of its own",
+			"A small request (calmer, bigger text, move a panel) stays small.",
+		])
+			expect(list, words).toContain(words);
+		expect(list).not.toMatch(/\b(always|must|never)\b/i);
 	});
 
 	it("does not say pages are 2D only: WebGL runs in them", () => {

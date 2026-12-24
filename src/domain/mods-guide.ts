@@ -242,7 +242,7 @@ export const SHADERS_SECTION: GuideSection = {
 - **On one element:** \`background-image\` takes several layers (gradients, \`data:\` SVG or PNG), each with its own \`background-size\`, \`background-position\` and \`background-repeat\`. The element's token must be a plain colour or \`transparent\`, or its own \`background\` shorthand replaces your layers.
 - **Behind everything:** a \`background\` mod draws a page behind the app (fixed, no clicks). It shows through a layer only when that layer is see-through: set \`--app-bg\`, \`--app-sidebar-bg\`, \`--app-panel-bg\` or \`--app-composer-bg\` to \`transparent\` or an \`rgba()\` colour. \`inspect\` at a point lists the layers over it and marks the opaque ones; clear those and the scene appears.
 - **Room for art:** a background is drawn under a region's rows and text, so detailed art there runs behind the words. The sidebar is a column: its list scrolls and takes the free height, and the account row is last. \`padding-bottom\` (or \`padding-top\`) on \`[data-slot="sidebar"]\` keeps a strip with no rows in it, and art of that height at \`center bottom\` stays clear of them. Plain texture (sky, stars, a gradient) can fill the rest.
-- **Dithering:** the app ships a two-colour dithering shader for a mod's page (a \`background\` or a panel). It moves on the GPU, needs no network and takes your colours:
+- **Dithering patterns:** the app ships a two-colour dithering shader for a mod's page (a \`background\` or a panel). It moves on the GPU, needs no network and takes your colours:
 
 \`\`\`html
 <div id="art" style="position:fixed;inset:0"></div>
@@ -254,7 +254,7 @@ ytimesyShaders.mount(document.getElementById("art"), "dithering", {
 </script>
 \`\`\`
 
-  Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. Any other art is yours to draw: CSS, SVG, a 2D canvas or WebGL.
+  Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. It draws only its own shapes; \`ytimesyShaders.dither\` prints a scene you draw yourself (see "What you have to draw with").
 - Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
 
 ### Pixel art in CSS, SVG and canvas
