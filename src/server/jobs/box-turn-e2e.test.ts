@@ -63,6 +63,8 @@ const PACKET = JSON.stringify({
 
 type ModelStep =
 	| { text: string }
+	/** An answer written word by word, one every 100 ms, until the caller hangs up. */
+	| { words: number }
 	| { tool: string; input: Record<string, unknown> };
 const sse = (step: ModelStep) => {
 	const chunk = (delta: unknown, finish: string | null, usage?: unknown) =>
@@ -75,6 +77,37 @@ const sse = (step: ModelStep) => {
 			...(usage ? { usage } : {}),
 		})}\n\n`;
 	const usage = { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 };
+	if ("words" in step) {
+		let timer: ReturnType<typeof setTimeout>;
+		const bytes = new TextEncoder();
+		return new Response(
+			new ReadableStream({
+				start(controller) {
+					let word = 0;
+					const next = () => {
+						if (word++ < step.words) {
+							controller.enqueue(
+								bytes.encode(
+									chunk({ role: "assistant", content: `w${word} ` }, null),
+								),
+							);
+							timer = setTimeout(next, 100);
+							return;
+						}
+						controller.enqueue(
+							bytes.encode(`${chunk({}, "stop", usage)}data: [DONE]\n\n`),
+						);
+						controller.close();
+					};
+					next();
+				},
+				cancel() {
+					clearTimeout(timer);
+				},
+			}),
+			{ headers: { "content-type": "text/event-stream" } },
+		);
+	}
 	const body =
 		"text" in step
 			? chunk({ role: "assistant", content: step.text }, null) +
@@ -113,6 +146,8 @@ async function scenario(input: {
 	shell?: string;
 	/** Files the person attached to the turn's message. */
 	attachments?: readonly unknown[];
+	/** Answers of the chat's inbox, read by the box as it starts a step. */
+	inbox?: () => unknown[];
 }) {
 	const edge = await fakeEdge();
 	edge.row.messages = [
@@ -228,6 +263,7 @@ async function scenario(input: {
 	])
 		ports[op] = async (args: unknown) => {
 			portArgs.push({ op, args });
+			if (op === "peerInboxRead" && input.inbox) return input.inbox();
 			return defaults[op] ?? null;
 		};
 
@@ -423,6 +459,55 @@ describe("a coding turn on a box, claim to finalize", () => {
 		expect((s.finalizes[0] as { publish?: boolean }).publish).toBe(true);
 		expect(s.vmWorld.commands.length).toBeGreaterThan(1);
 	});
+});
+
+describe("a message sent now to a turn on a box", () => {
+	// The whole box program over the real routes: what is not in it is the
+	// network between a box and the edge (add one round trip).
+	it("drops the answer being written at the next renewal; the same turn reads it, once", async () => {
+		const sent = "stop and say PELICAN";
+		let sentAt = 0;
+		let readAt = 0;
+		let inbox: unknown[] = [];
+		const s = await scenario({
+			model: [{ words: 300 }, { text: "PELICAN" }],
+			inbox: () => inbox,
+			onModel: (n, edge) => {
+				if (n === 2) readAt = Date.now();
+				if (n !== 1) return;
+				setTimeout(() => {
+					sentAt = Date.now();
+					edge.state.sentWaiting = true;
+					inbox = [
+						{
+							id: "s1",
+							message: sent,
+							queued_send: {
+								item: { kind: "userMessage", id: "s1", text: sent },
+								released: true,
+							},
+						},
+					];
+				}, 1_500);
+			},
+		});
+		(s.edge.state.ports as Record<string, unknown>).peerInboxAccept =
+			async () => {
+				inbox = [];
+				s.edge.state.sentWaiting = false;
+				return null;
+			};
+		await s.run();
+		const seconds = (readAt - sentAt) / 1000;
+		console.log(`BOX STEER while writing: read after ${seconds.toFixed(1)} s`);
+		expect(s.modelCalls()).toBe(2);
+		expect(s.modelBodies[1]?.split(sent)).toHaveLength(2);
+		expect(s.modelBodies[1]).toContain("add a file");
+		// A renewal every 5 s says so; the whole answer would take 30 s.
+		expect(seconds).toBeLessThan(8);
+		expect(s.finalizes).toHaveLength(1);
+		expect(s.edge.row.state).toBe("completed");
+	}, 60_000);
 });
 
 describe("attached files on a box", () => {
