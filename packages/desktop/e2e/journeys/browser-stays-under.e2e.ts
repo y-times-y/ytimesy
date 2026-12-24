@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -33,7 +34,8 @@ if (process.type === "browser") {
 			const views = BrowserWindow.getAllWindows().flatMap((w) => w.contentView.children
 				.filter((v) => v.webContents && v.webContents !== w.webContents)
 				.map((v) => ({ visible: v.getVisible(), url: v.webContents.getURL(), ...v.getBounds() })));
-			fs.writeFileSync(${JSON.stringify(`${file}.new`)}, JSON.stringify(views));
+			const id = BrowserWindow.getAllWindows()[0]?.getMediaSourceId().split(":")[1];
+			fs.writeFileSync(${JSON.stringify(`${file}.new`)}, JSON.stringify({ id, views }));
 			fs.renameSync(${JSON.stringify(`${file}.new`)}, ${JSON.stringify(file)});
 		} catch {}
 	}, 100);
@@ -78,7 +80,9 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 			async (app) => {
 				const wrong: string[] = [];
 				const views = () =>
-					(JSON.parse(readFileSync(file, "utf8")) as Views).filter(
+					(
+						JSON.parse(readFileSync(file, "utf8")) as { views: Views }
+					).views.filter(
 						(view) => view.visible && view.width > 0 && view.height > 0,
 					);
 				/** Waits up to 3 s for the native page to be up (or not), and says so when it is not as wanted. */
@@ -106,6 +110,57 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 					);
 					if (over) wrong.push(`${name} lies under the browser's page`);
 				};
+				const openPlusMenu = () =>
+					app.c.eval(
+						`(() => { const t = document.querySelector('.inspector-new-tab'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`,
+						false,
+					);
+				/** On request, a picture and where the native page is: a hidden window is not drawn with it. */
+				const shot = (name: string) => {
+					const folder = process.env.BROWSER_UNDER_SHOTS;
+					if (!folder) return;
+					const { id } = JSON.parse(readFileSync(file, "utf8")) as {
+						id?: string;
+					};
+					writeFileSync(join(folder, `${name}.json`), JSON.stringify(views()));
+					try {
+						execFileSync("screencapture", [
+							"-x",
+							"-o",
+							`-l${id}`,
+							join(folder, `${name}.png`),
+						]);
+					} catch (error) {
+						console.log(`no picture of ${name}: ${error}`);
+					}
+				};
+				/** The Browser tab, as a person opens it: its tab, or the + menu. A chat opens on its Overview. */
+				const openBrowserTab = async () => {
+					await app.c.eval(
+						`(() => { const t = document.querySelector('.workspace-inspector-toggle'); if (t?.getAttribute('aria-expanded') !== 'true') t?.click(); })()`,
+						false,
+					);
+					await delay(400);
+					const tab =
+						"document.querySelector('.inspector-side-tab[data-tab=browser] button')";
+					if (await app.c.eval(`Boolean(${tab})`, false))
+						await app.c.eval(`${tab}.click()`, false);
+					else {
+						await openPlusMenu();
+						await delay(400);
+						await app.c.eval(
+							`[...document.querySelectorAll('.inspector-view-menu [role="menuitem"]')].find((e) => e.textContent.trim().startsWith('Browser'))?.click()`,
+							false,
+						);
+					}
+					await delay(600);
+				};
+				/** Back in the chat with its page up: what follows says something only then. */
+				const backToThePage = async (when: string) => {
+					await app.openThread(chatId);
+					await openBrowserTab();
+					await expectPage(true, when);
+				};
 				const settings = () =>
 					app.c.eval<boolean>(
 						"Boolean(document.querySelector('[data-slot=settings]'))",
@@ -115,19 +170,43 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 				await app.addProjectFromFolder();
 				const other = await app.startChat("Write the release notes");
 				await app.waitForReply(other.chatId, "Write the release notes", 90_000);
-				const ask = "Check the pricing page renders";
-				app.model.script = (request) =>
-					request.lastUser.includes(ask) && request.toolsSince === 0
-						? { tool: { name: "browser_open", input: { url: page.url } } }
-						: undefined;
-				const { chatId } = await app.startChat(ask);
-				await app.waitForReply(chatId, ask, 90_000);
+				const { chatId } = await app.startChat("Hello");
+				await app.waitForReply(chatId, "Hello", 90_000);
+				// The person opens the Browser tab from the + menu and types an address.
+				await openBrowserTab();
+				await clickAt(
+					app,
+					"document.querySelector('.browser-inspector input[aria-label=Address]')",
+				);
+				await app.c.send("Input.insertText", { text: page.url });
+				await delay(200);
+				// Enter with its text: without it the form is not submitted.
+				for (const type of ["keyDown", "keyUp"])
+					await app.c.send("Input.dispatchKeyEvent", {
+						type,
+						key: "Enter",
+						code: "Enter",
+						windowsVirtualKeyCode: 13,
+						...(type === "keyDown" ? { text: "\r" } : {}),
+					});
 				const [open] = await expectPage(true, "the browser opened");
+				// Without a page on top nothing below says anything.
+				if (!open) {
+					shot("not-open");
+					const panel = await app.c.eval<string>(
+						"JSON.stringify({ text: document.querySelector('.browser-inspector')?.innerText, address: document.querySelector('.browser-inspector input')?.value, focus: document.activeElement?.outerHTML.slice(0, 120) })",
+						false,
+					);
+					throw new Error(
+						`the browser's page never opened: ${panel}, views ${readFileSync(file, "utf8")}`,
+					);
+				}
+				shot("browser");
 				const area = await app.c.eval<{ x: number; width: number }>(
 					"(() => { const r = document.querySelector('.browser-area').getBoundingClientRect(); return { x: Math.round(r.x), width: Math.round(r.width) }; })()",
 					false,
 				);
-				if (open && (open.x !== area.x || open.width !== area.width))
+				if (open.x !== area.x || open.width !== area.width)
 					wrong.push(
 						`the page is not on its area: ${JSON.stringify({ open, area })}`,
 					);
@@ -140,16 +219,7 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 				await delay(600);
 				if (!(await settings())) wrong.push("Settings did not open");
 				await expectPage(false, "Settings open");
-				if (process.env.BROWSER_UNDER_SHOT) {
-					const { data } = await app.c.send<{ data: string }>(
-						"Page.captureScreenshot",
-						{ format: "png" },
-					);
-					writeFileSync(
-						process.env.BROWSER_UNDER_SHOT,
-						Buffer.from(data, "base64"),
-					);
-				}
+				shot("settings");
 				await press(
 					"document.querySelector('.settings-close')",
 					"Settings' close button",
@@ -159,10 +229,7 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 				await expectPage(true, "Settings closed");
 
 				// A menu of the app over the area: the panel's own + menu.
-				await app.c.eval(
-					`(() => { const t = document.querySelector('.inspector-new-tab'); t.focus(); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`,
-					false,
-				);
+				await openPlusMenu();
 				await expectPage(false, "a menu open");
 				for (const type of ["rawKeyDown", "keyUp"])
 					await app.c.send("Input.dispatchKeyEvent", {
@@ -176,8 +243,7 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 				// Another chat, and back.
 				await app.openThread(other.chatId);
 				await expectPage(false, "another chat");
-				await app.openThread(chatId);
-				await expectPage(true, "back in the chat");
+				await backToThePage("back in the chat");
 
 				// New chat and Issues.
 				await app.c.eval(
@@ -185,29 +251,25 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 					false,
 				);
 				await expectPage(false, "New chat");
-				await app.openThread(chatId);
-				await expectPage(true, "back from New chat");
+				await backToThePage("back from New chat");
 				await press(
 					"[...document.querySelectorAll('.sidebar-nav-item')].find((e) => e.textContent.trim().startsWith('Issues'))",
 					"Issues",
 				);
 				await expectPage(false, "Issues");
-				await app.openThread(chatId);
-				await expectPage(true, "back from Issues");
+				await backToThePage("back from Issues");
 
 				// The site was updated: the next chat opens with a full page load, no cleanup.
-				await app.c.eval(
-					`location.assign(${JSON.stringify(`/thread/${other.chatId}`)})`,
-					false,
-				);
-				await delay(2500);
+				await app.reload(`/thread/${other.chatId}`);
 				await expectPage(false, "another chat by a full page load");
-				await app.openThread(chatId);
-				await expectPage(true, "back after the page load");
+				shot("other-chat");
+				await backToThePage("back after the page load");
 
-				// A reload of the chat itself shows it once, at its place.
+				// A reload with the page up opens the chat on its Overview: nothing may lie over that.
 				await app.reload();
-				await expectPage(true, "a reload of its own chat");
+				await expectPage(false, "a reload of its own chat");
+				await openBrowserTab();
+				await expectPage(true, "the Browser tab after the reload");
 				expect(wrong).toEqual([]);
 			},
 			{
@@ -215,7 +277,7 @@ test("@mac the browser's page never lies over Settings, another chat, a menu or 
 				env: (dir) => {
 					file = join(dir, "native-views.json");
 					const code = join(dir, "native-views.cjs");
-					writeFileSync(file, "[]");
+					writeFileSync(file, '{"views":[]}');
 					writeFileSync(code, VIEWS_CODE(file));
 					return { NODE_OPTIONS: `--require=${JSON.stringify(code)}` };
 				},
