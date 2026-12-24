@@ -4,6 +4,7 @@ import {
 	type SendRecord,
 	type SessionItem,
 	type SessionTurnStatus,
+	sendsStillHeld,
 	sendUnanswered,
 	sessionViewShouldReplaceOpenTurn,
 	viewIsBehind,
@@ -37,9 +38,16 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	readonly awaitedHeldMessageId?: string;
 	/** What this page sent that is not safely in its views yet (session-item.ts). */
 	readonly sends?: readonly SendRecord[];
+	/** Waiting messages the person removed on this page: a view read before the Remove still lists them. */
+	readonly removed?: ReadonlySet<string>;
 	readonly now?: number;
 }): View | null {
 	const { current } = input;
+	if (input.removed?.size)
+		input = {
+			...input,
+			received: withoutRemoved(input.received, input.removed),
+		};
 	// An older state (read before a newer one, delivered after it) is ignored.
 	if (viewIsBehind(current.items, input.received.items, input.sends ?? []))
 		return withComputerQueue(current, input.received.items);
@@ -130,12 +138,54 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	return sessionViewShouldReplaceOpenTurn({
 		currentStatus: current.turnStatus,
 		nextStatus: next.turnStatus,
-		currentItems: current.items,
+		currentItems: withoutGoneWaiting(
+			current.items,
+			held,
+			input.sends ?? [],
+			input.now,
+		),
 		nextItems: held,
 		stopRequested: input.stopRequested,
 	})
 		? next
 		: null;
+}
+
+/** The view without the waiting copy of a removed message. One a turn took first is no longer waiting: it stays. */
+function withoutRemoved<View extends OpenChatView>(
+	view: View,
+	removed: ReadonlySet<string>,
+): View {
+	const gone = (item: SessionItem) =>
+		item.kind === "userMessage" && item.queued === true && removed.has(item.id);
+	return view.items.some(gone)
+		? { ...view, items: view.items.filter((item) => !gone(item)) }
+		: view;
+}
+
+/**
+ * The items shown, without waiting messages the view no longer has and no send
+ * of this page still protects: they were removed elsewhere. Counted as "the
+ * message just sent", such a one refused every view that ended the turn, and
+ * the chat stood still until a reload.
+ */
+function withoutGoneWaiting(
+	shown: readonly SessionItem[],
+	held: readonly SessionItem[],
+	sends: readonly SendRecord[],
+	now?: number,
+): readonly SessionItem[] {
+	const has = new Set(held.map((item) => item.id));
+	const mine = new Set(
+		sendsStillHeld(sends, now ?? Date.now()).map((send) => send.id),
+	);
+	return shown.filter(
+		(item) =>
+			item.kind !== "userMessage" ||
+			!item.queued ||
+			has.has(item.id) ||
+			mine.has(item.id),
+	);
 }
 
 /**
