@@ -110,17 +110,16 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				const long = "Explain it all";
 				const writing = "Only the short version";
 				const begun = "First, the folder has a shop in it.";
-				const open = writes(app, long, writing, claude ? undefined : begun);
+				const open = writes(app, long, writing, begun);
 				await app.send(long);
 				await until("the long answer", () =>
 					Boolean(app.model.requestsFor(long).length),
 				);
 				const reads = () =>
 					app.c.eval<string>("document.body.innerText", false);
-				if (!claude)
-					await until("its first words", async () =>
-						(await reads()).includes(begun),
-					);
+				await until("its first words", async () =>
+					(await reads()).includes(begun),
+				);
 				await delay(1_000);
 				const first = await readBy(app, writing, await sendNow(app, writing));
 				report(route, "Send now", "while writing", first.seconds, true);
@@ -135,12 +134,12 @@ for (const source of ["anthropic", "claude-code"] as const) {
 				).not.toContain(`Echo: ${long}`);
 				// What the person was reading stays, before the message that cut it,
 				// and the model is told how far it came.
-				if (!claude) {
-					const text = await reads();
-					expect(text.split(begun), "kept once").toHaveLength(2);
-					expect(text.indexOf(begun)).toBeLessThan(text.lastIndexOf(writing));
+				const kept = await reads();
+				expect(kept.split(begun), "kept once").toHaveLength(2);
+				expect(kept.indexOf(begun)).toBeLessThan(kept.lastIndexOf(writing));
+				// (Claude Code keeps its own cut words in its session.)
+				if (!claude)
 					expect(first.request.allUserText).toContain("cut off there");
-				}
 
 				// As the answer ends: this turn or the next, at once and once.
 				const ending = "Nearly done";
