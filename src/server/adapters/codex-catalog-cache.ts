@@ -1,5 +1,6 @@
 import { type Catalog, catalogSchema } from "#/domain/codex-catalog";
 import { PINNED_CODEX_CLI_VERSION } from "#/domain/guest-cli-pin";
+import { catalogIsShared } from "../services/codex-catalog-home";
 import { database } from "./database";
 
 /**
@@ -23,7 +24,7 @@ export function sharedCatalogFromRow(
 	return parsed.success ? parsed.data : null;
 }
 
-/** One account's model catalog as last read, shared by every Worker instance and box. */
+/** One account's model catalog as last read, shared by every Worker instance. */
 export type SharedCatalog = { catalog: Catalog; fetchedAt: number };
 
 /**
@@ -33,6 +34,7 @@ export type SharedCatalog = { catalog: Catalog; fetchedAt: number };
 export async function readSharedCatalog(
 	userId: string,
 ): Promise<SharedCatalog | null> {
+	if (!catalogIsShared()) return null;
 	try {
 		const result = await database().query<{
 			catalog: unknown;
@@ -57,6 +59,7 @@ export async function writeSharedCatalog(
 	userId: string,
 	catalog: Catalog,
 ): Promise<void> {
+	if (!catalogIsShared()) return;
 	try {
 		await database().query(
 			`insert into codex_catalog_cache (user_id, catalog, fetched_at)
