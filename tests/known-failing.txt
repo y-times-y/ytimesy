@@ -23,7 +23,6 @@ src/server/claude-box-tools/server.test.ts
 src/server/jobs/api-turn-y-squared-matrix.test.ts
 src/server/jobs/box-claude-turn-e2e.test.ts
 src/server/jobs/box-subscription-turn-e2e.test.ts
-src/server/jobs/box-turn-e2e.test.ts
 src/server/jobs/turn-box-bundle-imports.test.ts
 src/server/services/command-output-artifacts.test.ts
 src/server/services/lean-helpers.test.ts
