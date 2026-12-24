@@ -168,6 +168,22 @@ ytimesyShaders.dither(scene, document.getElementById("art"), { colors: ["#000000
 		await page.close();
 	});
 
+	it("a scene painted once is back after the graphics process restarts, dithered or not", async () => {
+		for (const script of [
+			`${SCENE} const build = () => { scene.width = 400; paint("#fff", "#fff"); }; build(); addEventListener("resize", build); ytimesyShaders.dither(scene, art, { colors: ["#000000", "#ffffff"] });`,
+			`art.append(Object.assign(document.createElement("canvas"), { width: 400, height: 200, style: "display:block" })); const c = document.querySelector("canvas"); const build = () => { c.width = 400; const g = c.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, 400, 200); }; build(); addEventListener("resize", build);`,
+		]) {
+			const { page, errors } = await open(script);
+			expect(Object.keys((await colours(page))[0])).toEqual(["#ffffff"]);
+			const cdp = await browser.newBrowserCDPSession();
+			await cdp.send("Browser.crashGpuProcess").catch(() => undefined);
+			await page.waitForTimeout(2500);
+			expect(Object.keys((await colours(page))[0])).toEqual(["#ffffff"]);
+			expect(errors).toEqual([]);
+			await page.close();
+		}
+	}, 30_000);
+
 	it("explains a wrong call in plain words", async () => {
 		const { page } = await open(`${SCENE} window.scene = scene;`);
 		const said = (call: string) =>

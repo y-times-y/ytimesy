@@ -255,7 +255,7 @@ ytimesyShaders.mount(document.getElementById("art"), "dithering", {
 \`\`\`
 
   Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. It draws only its own shapes; \`ytimesyShaders.dither\` prints a scene you draw yourself (see "What you have to draw with").
-- Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
+- Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame. What you paint only once, paint again on \`resize\`: the page also gets it when the graphics card restarted and the canvases came back empty.
 
 ### Pixel art in CSS, SVG and canvas
 

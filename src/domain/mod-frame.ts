@@ -45,6 +45,20 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		pending.set(id, { resolve, reject });
 		post({ id, method, params: params || {} });
 	});
+	// The graphics process restarted (sleep, a driver reset) and every canvas lost its picture. A page draws its
+	// canvases anew when its size changes, so it hears that once they work again; also for canvases not on the page.
+	const known = new WeakSet();
+	let redraw = 0;
+	const back = () => { clearTimeout(redraw); redraw = setTimeout(() => dispatchEvent(new Event("resize")), 50); };
+	const context = HTMLCanvasElement.prototype.getContext;
+	HTMLCanvasElement.prototype.getContext = function (...asked) {
+		if (!known.has(this)) {
+			known.add(this);
+			this.addEventListener("contextrestored", back);
+			this.addEventListener("webglcontextrestored", back);
+		}
+		return context.apply(this, asked);
+	};
 	const crash = (error) => post({ type: "crash", message: String((error && error.message) || error || "error").slice(0, 300) });
 	// The browser's "ResizeObserver loop" notice is not the mod's error: a page that sizes itself raises it.
 	addEventListener("error", (event) => {

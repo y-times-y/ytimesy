@@ -124,48 +124,61 @@ export function dither(
 		return { dispose: () => source.remove(), fallback: true };
 	};
 	if (!gl) return plain();
-	let made: WebGLProgram;
+	let uSize: WebGLUniformLocation | null = null;
+	let uCover: WebGLUniformLocation | null = null;
+	let uPx: WebGLUniformLocation | null = null;
+	const prepare = () => {
+		const made = program(gl);
+		// biome-ignore lint/correctness/useHookAtTopLevel: WebGL call, not a React hook.
+		gl.useProgram(made);
+		const at = (name: string) => gl.getUniformLocation(made, name);
+		gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+		gl.bufferData(
+			gl.ARRAY_BUFFER,
+			new Float32Array([-1, -1, 3, -1, -1, 3]),
+			gl.STATIC_DRAW,
+		);
+		const corner = gl.getAttribLocation(made, "a");
+		gl.enableVertexAttribArray(corner);
+		gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
+		gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+		for (const [key, value] of [
+			[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+			[gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+			[gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+			[gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+		] as const)
+			gl.texParameteri(gl.TEXTURE_2D, key, value);
+		gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+		gl.uniform1i(at("u_type"), TYPES[type]);
+		gl.uniform1i(at("u_count"), colors.length);
+		gl.uniform3fv(
+			at("u_colors"),
+			colors.flatMap((color) => getShaderColorFromString(color).slice(0, 3)),
+		);
+		uSize = at("u_size");
+		uCover = at("u_cover");
+		uPx = at("u_px");
+	};
 	try {
-		made = program(gl);
+		prepare();
 	} catch {
 		return plain();
 	}
-	// biome-ignore lint/correctness/useHookAtTopLevel: WebGL call, not a React hook.
-	gl.useProgram(made);
-	const at = (name: string) => gl.getUniformLocation(made, name);
-	gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-	gl.bufferData(
-		gl.ARRAY_BUFFER,
-		new Float32Array([-1, -1, 3, -1, -1, 3]),
-		gl.STATIC_DRAW,
-	);
-	const corner = gl.getAttribLocation(made, "a");
-	gl.enableVertexAttribArray(corner);
-	gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0);
-	gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-	for (const [key, value] of [
-		[gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
-		[gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
-		[gl.TEXTURE_MIN_FILTER, gl.LINEAR],
-		[gl.TEXTURE_MAG_FILTER, gl.LINEAR],
-	] as const)
-		gl.texParameteri(gl.TEXTURE_2D, key, value);
-	gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
-	gl.uniform1i(at("u_type"), TYPES[type]);
-	gl.uniform1i(at("u_count"), colors.length);
-	gl.uniform3fv(
-		at("u_colors"),
-		colors.flatMap((color) => getShaderColorFromString(color).slice(0, 3)),
-	);
-	const uSize = at("u_size");
-	const uCover = at("u_cover");
-	const uPx = at("u_px");
+	// The graphics process restarted (sleep, a driver reset): start over in place.
+	const lost = (event: Event) => event.preventDefault();
+	const restored = () => {
+		prepare();
+		canvas.width = 0;
+	};
+	canvas.addEventListener("webglcontextlost", lost);
+	canvas.addEventListener("webglcontextrestored", restored);
 	element.append(canvas);
 	let last = Number.NEGATIVE_INFINITY;
 	const draw = (now: number) => {
 		frame = requestAnimationFrame(draw);
 		// Print at up to 30 frames a second: dots hide the difference, the GPU does half the work.
-		if (now - last < 30) return;
+		if (now - last < 30 || gl.isContextLost()) return;
 		last = now;
 		const ratio = devicePixelRatio || 1;
 		const width = Math.round(canvas.clientWidth * ratio);
@@ -187,6 +200,8 @@ export function dither(
 	return {
 		dispose: () => {
 			cancelAnimationFrame(frame);
+			canvas.removeEventListener("webglcontextlost", lost);
+			canvas.removeEventListener("webglcontextrestored", restored);
 			canvas.remove();
 			gl.getExtension("WEBGL_lose_context")?.loseContext();
 		},
