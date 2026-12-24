@@ -53,10 +53,35 @@ const answer = (text) => {
   if (text.includes('serve two')) { serve('dev'); serve('api'); }
   else if (text.includes('serve')) serve('dev');
   if (text.includes('say nothing')) return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '', session_id: session });
+  // Writes a long answer: a message with priority "now" cuts it, as in the real CLI.
+  if (text.includes('at length')) {
+    slow = true;
+    const writing = setTimeout(() => { slow = false; say('the whole long answer'); pump(); }, 5000);
+    cut = () => {
+      cut = null;
+      clearTimeout(writing);
+      slow = false;
+      out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, session_id: session });
+    };
+    return;
+  }
+  // Runs a command: what is written meanwhile is read right after it, in the same run.
+  if (text.includes('run a command')) {
+    slow = true;
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'cmd', name: text.includes('own tool') ? 'mcp__ytimesy__agent' : 'Bash', input: { command: 'sleep 1' } }] } });
+    return setTimeout(() => {
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'cmd', content: 'ok' }] } });
+      const read = inbox.splice(0);
+      for (const event of read) out({ ...event, isReplay: true });
+      slow = false;
+      say('after the command: ' + read.map((event) => event.message.content[0].text).join(' + '));
+    }, 900);
+  }
   if (text.includes('slowly')) return setTimeout(() => { slow = false; say('done'); pump(); }, 700, (slow = true));
   say('answer to: ' + text.split('\\n').pop());
 };
 let slow = false;
+let cut = null;
 const inbox = [];
 const pump = () => {
   while (!slow && inbox.length) {
@@ -84,7 +109,12 @@ process.stdin.on('data', (chunk) => {
     if (event.type === 'control_request') {
       fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(event.request) + '\\n');
       if (event.request.subtype === 'stop_task') servers.get(event.request.task_id)?.kill();
-    } else { inbox.push(event); pump(); }
+    } else {
+      fs.appendFileSync(process.env.FAKE_LOG + '.written', JSON.stringify({ written: event.message.content[0].text, priority: event.priority }) + '\\n');
+      inbox.push(event);
+      if (event.priority === 'now') cut?.();
+      pump();
+    }
   }
 });
 process.stdin.on('end', () => { if (!streaming) answer(buffer); if (!servers.size) process.exit(0); });
@@ -200,6 +230,7 @@ function computer() {
 		runningPids: () => pids.running,
 		servers: () => lines("pids").filter(Boolean).map(Number),
 		log: () => lines("log").map((line) => JSON.parse(line)),
+		written: () => lines("log.written").map((line) => JSON.parse(line)),
 	};
 }
 
@@ -365,7 +396,134 @@ describe("a Claude Code turn that leaves a command running", () => {
 	});
 });
 
+/** A chat's queue as the running turn sees it, and a way to send into it now. */
+function sendsNow() {
+	let waiting: { item: UserMessageItem; text: string }[] = [];
+	let told = () => {};
+	const taken: string[] = [];
+	return {
+		taken,
+		waiting: () => waiting.length,
+		send(...texts: string[]) {
+			waiting = [
+				...waiting,
+				...texts.map((text) => ({
+					item: {
+						kind: "userMessage",
+						id: `sent-${text}`,
+						text,
+					} as unknown as UserMessageItem,
+					text,
+				})),
+			];
+			told();
+		},
+		link: {
+			released: () => waiting,
+			taken: (id: string) => {
+				taken.push(id);
+				waiting = waiting.filter(({ item }) => item.id !== id);
+			},
+			onRelease: (listener: () => void) => {
+				told = listener;
+				return () => undefined;
+			},
+		},
+	};
+}
+
 describe("Send now while Claude Code works", () => {
+	it("while it writes: its answer is cut and it reads the message at once, in the same turn", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("explain at length", { queuedSends: sends.link });
+		await until("it writes", () =>
+			c.log().some((line) => line.text === "explain at length"),
+		);
+		await new Promise((done) => setTimeout(done, 200));
+		const sentAt = Date.now();
+		sends.send("shorter");
+		await until("read", () => sends.taken.length > 0);
+		expect(Date.now() - sentAt).toBeLessThan(1_500);
+		const { outcome, items, messages } = await running;
+		expect(outcome).toBe("completed");
+		expect(JSON.stringify(items)).not.toContain("the whole long answer");
+		expect(messages).toMatchObject([
+			{ role: "user", content: "explain at length" },
+			{ role: "user", content: "shorter" },
+			{ role: "assistant", content: "answer to: shorter" },
+		]);
+	}, 30_000);
+
+	it("while one of ytimesy's own tools runs, which the chat shows no event for: it is not cut off either", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("use an own tool, run a command", {
+			queuedSends: sends.link,
+		});
+		await until("it runs", () => c.log().some((line) => line.text));
+		await new Promise((done) => setTimeout(done, 200));
+		sends.send("one");
+		expect((await running).outcome).toBe("completed");
+		expect(c.written().map((line) => line.priority ?? "after it")).toEqual([
+			"after it",
+			"after it",
+		]);
+	}, 30_000);
+
+	it("while a command runs: the command is left alone and several messages are read right after it, in order", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("run a command", { queuedSends: sends.link });
+		await until("it runs", () =>
+			c.log().some((line) => line.text === "run a command"),
+		);
+		await new Promise((done) => setTimeout(done, 200));
+		sends.send("one");
+		sends.send("two", "three");
+		const { outcome, items } = await running;
+		expect(outcome).toBe("completed");
+		expect(sends.taken).toEqual(["sent-one", "sent-two", "sent-three"]);
+		expect(
+			c.written().filter((line) => line.priority),
+			"nothing asked it to drop the command",
+		).toEqual([]);
+		// Shown where they were read: after the command, before the answer.
+		expect(
+			items.flatMap((item) =>
+				item.kind === "userMessage"
+					? [item.text]
+					: item.kind === "dynamicToolCall"
+						? ["(command)"]
+						: item.kind === "agentMessage"
+							? [item.text]
+							: [],
+			),
+		).toEqual([
+			"run a command",
+			"(command)",
+			"one",
+			"two",
+			"three",
+			"after the command: one + two + three",
+		]);
+	}, 30_000);
+
+	it("sent before it has read the turn's own message: it is given after that one, never instead of it", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		sends.send("early");
+		const { outcome } = await c.run("explain at length", {
+			queuedSends: sends.link,
+		});
+		expect(outcome).toBe("completed");
+		expect(c.written().map((line) => line.written)).toEqual([
+			"explain at length",
+			"early",
+		]);
+		expect(sends.taken).toEqual(["sent-early"]);
+	}, 30_000);
+
 	it("gives the message to the running CLI; it leaves the queue once the CLI has read it", async () => {
 		const c = computer();
 		const item = {

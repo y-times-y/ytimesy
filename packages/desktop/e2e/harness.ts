@@ -588,6 +588,7 @@ const waiting = [];
 let ended = false;
 let wakeUp = () => {};
 let control = () => {};
+let cutCall = () => {};
 const textOf = (content) => typeof content === 'string' ? content : (content || []).map((part) => part.text || '').join('');
 /** The next message written to stdin (null once stdin ended with none left). */
 const nextMessage = async () => {
@@ -615,6 +616,8 @@ process.stdin.on('data', (chunk) => {
     const event = JSON.parse(line);
     if (event.type === 'control_request') { control(event); continue; }
     waiting.push(event);
+    // As the real CLI: "now" ends the model call being written; what waits is read next.
+    if (event.priority === 'now') cutCall();
     if (!started) { started = true; void run(); }
     wakeUp();
   }
@@ -637,8 +640,10 @@ const run = async () => {
     let text = '';
     let tool = null;
     let json = '';
+    const call = new AbortController();
+    cutCall = () => call.abort();
     try {
-      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
+      const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
       if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
       for (const line of (await response.text()).split('\\n')) {
         if (!line.startsWith('data: ')) continue;
@@ -647,7 +652,10 @@ const run = async () => {
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
       }
-    } catch (error) { text = 'fake claude: ' + String(error); }
+    } catch (error) {
+      if (call.signal.aborted) return { cut: true };
+      text = 'fake claude: ' + String(error);
+    } finally { cutCall = () => {}; }
     return tool ? { text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { text };
   };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
@@ -657,6 +665,11 @@ const run = async () => {
       // A message written while a tool ran is read with its result, as by the real CLI.
       while (step && waiting.length) messages.push({ role: 'user', content: [{ type: 'text', text: await nextMessage() }] });
       const reply = await asked(messages);
+      if (reply.cut) {
+        out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, session_id: session });
+        out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+        continue;
+      }
       if (!reply.tool) {
         const reason = reply.error ? null : await stopped();
         if (!reason) return reply;

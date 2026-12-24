@@ -208,6 +208,15 @@ export interface TurnPorts {
 	 * port for such a chat, so the turn offers no agent tools.
 	 */
 	readonly contentStaysHere?: () => boolean;
+	/**
+	 * Only a computer's turn has it: the messages sent to this turn now, kept in
+	 * the app's queue. The turn is told as one comes and drops a model call that
+	 * has not run a tool; its next call reads it (injectServerPeerMessages).
+	 */
+	readonly queuedSends?: Pick<
+		import("./local-queue").QueuedSendsLink,
+		"released" | "onRelease"
+	>;
 	/** The app's own helper store serves this turn: a chat whose content stays here still has helpers. */
 	readonly localHelpers?: () => boolean;
 	/**

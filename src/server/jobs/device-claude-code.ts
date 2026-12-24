@@ -185,9 +185,15 @@ const PARK_GRACE_MS = 300;
 /** A message written to the CLI is read at once when it is idle; not read by then, it is not going to be. */
 const UNREAD_MESSAGE_MS = 30_000;
 
-/** One message as the CLI reads it from an open input (`--input-format stream-json`). */
-const inputLine = (uuid: string, text: string) =>
-	`${JSON.stringify({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text }] } })}\n`;
+/**
+ * One message as the CLI reads it from an open input (`--input-format
+ * stream-json`). Written while it works it is read after the next tool result;
+ * an answer without tools has none, so there `cut` ends the model call that
+ * writes it and the next call has the message (measured on 2.1.296 and
+ * 2.1.357: 0.02 s, where it otherwise waited for the whole answer).
+ */
+const inputLine = (uuid: string, text: string, cut = false) =>
+	`${JSON.stringify({ type: "user", uuid, ...(cut ? { priority: "now" } : {}), message: { role: "user", content: [{ type: "text", text }] } })}\n`;
 
 /** What a model that starts beside its own running commands is told (the CLI says they did not finish). */
 const stillRunningNote = (labels: readonly string[]) =>
@@ -691,7 +697,13 @@ async function runClaudeCodeTurn(
 		// Its input stays open: a message sent now reaches the running turn, and a
 		// command left running can be stopped alone (local-claude-background.ts).
 		...(background
-			? ["--input-format", "stream-json", "--replay-user-messages"]
+			? [
+					"--input-format",
+					"stream-json",
+					"--replay-user-messages",
+					// Without it the CLI repeats a message it read only once its whole answer is written.
+					"--include-partial-messages",
+				]
 			: []),
 		// As the agent's own tools do here: it works in the chat's worktree.
 		// (Y²'s tools are all its own MCP ones: nothing else is on.)
@@ -1032,7 +1044,8 @@ async function runClaudeCodeTurn(
 		resume && left.length
 			? `${stillRunningNote(left.map((task) => task.label))}\n\n${prompt}`
 			: prompt;
-	if (background) child.stdin?.write(inputLine(randomUUID(), sentPrompt));
+	const promptId = randomUUID();
+	if (background) child.stdin?.write(inputLine(promptId, sentPrompt));
 	else child.stdin?.end(sentPrompt);
 	background?.track({
 		chatId: turn.session_id,
@@ -1099,23 +1112,52 @@ async function runClaudeCodeTurn(
 	const steered: string[] = [];
 	const queued = background ? session.queuedSends : null;
 	let taking = Boolean(queued);
+	/** The CLI has read this turn's own message: before that nothing may overtake it. */
+	let promptRead = false;
+	/** Tool calls without a result yet: a message never cuts one off. */
+	const openCalls = new Set<string>();
+	/** (Read from the lines themselves: ytimesy's own tools have no event of their own.) */
+	const trackCalls = (line: string) => {
+		if (!queued || !line.includes('"tool_')) return;
+		try {
+			const event = JSON.parse(line) as {
+				type?: string;
+				parent_tool_use_id?: unknown;
+				message?: { content?: unknown };
+			};
+			const content = event.message?.content;
+			if (event.parent_tool_use_id || !Array.isArray(content)) return;
+			for (const block of content) {
+				if (event.type === "assistant" && block?.type === "tool_use")
+					openCalls.add(String(block.id));
+				else if (event.type === "user" && block?.type === "tool_result")
+					openCalls.delete(String(block.tool_use_id));
+			}
+		} catch {}
+	};
 	const takeReleased = () => {
-		if (!taking || !queued) return;
+		if (!taking || !queued || !promptRead) return;
 		for (const message of queued.released()) {
 			if ([...written.values()].some(({ item }) => item.id === message.item.id))
 				continue;
 			const uuid = randomUUID();
 			written.set(uuid, message);
-			child.stdin?.write(inputLine(uuid, message.text));
+			child.stdin?.write(inputLine(uuid, message.text, !openCalls.size));
 		}
 	};
 	/** The CLI repeats a message as it reads it: only then is it the turn's, and no longer waiting. */
 	const trackRead = (line: string) => {
-		if (!written.size || !line.includes('"isReplay"')) return;
+		if ((promptRead && !written.size) || !line.includes('"isReplay"')) return;
 		let uuid: unknown;
 		try {
 			uuid = (JSON.parse(line) as { uuid?: unknown }).uuid;
 		} catch {
+			return;
+		}
+		if (uuid === promptId) {
+			promptRead = true;
+			// What was sent now while the turn was being set up.
+			takeReleased();
 			return;
 		}
 		const message = written.get(String(uuid));
@@ -1173,7 +1215,10 @@ async function runClaudeCodeTurn(
 		const key = String(offset);
 		offset += line.length + 1;
 		trackTasks(line);
+		trackCalls(line);
 		trackRead(line);
+		// It goes on after a result: what was written to it is being read.
+		if (line.includes('"subtype":"init"')) clearTimeout(unreadTimer);
 		for (const effect of claudeCodeEffects(line, key, {
 			toolName: (id) => tools.get(id),
 		})) {
@@ -1298,8 +1343,6 @@ async function runClaudeCodeTurn(
 	});
 
 	const stopTaking = queued?.onRelease(takeReleased);
-	// What was sent now while the turn was being set up.
-	takeReleased();
 
 	// Progress to the chat, and a Stop looked for, while Claude Code works.
 	const watch = setInterval(() => {

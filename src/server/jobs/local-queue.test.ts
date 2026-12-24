@@ -129,6 +129,50 @@ describe("Send now and Edit on a waiting message", () => {
 		expect(marks).toEqual({ "msg-2": "person", "msg-3": "super-agent" });
 	});
 
+	it("a Super agent's steer waits released and the running turn is told at once; a plain send is neither", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		let told = 0;
+		const stop = f.queue.onRelease(CHAT, () => told++);
+		expect(await f.queue.submit(request(2, { sentBy: "super-agent" }))).toEqual(
+			{ started: false, queued: true, position: 1 },
+		);
+		expect(told).toBe(0);
+		expect(f.queue.released(CHAT)).toEqual([]);
+		expect(
+			await f.queue.submit(request(3, { sentBy: "super-agent" }), {
+				released: true,
+			}),
+		).toMatchObject({ queued: true, released: true });
+		expect(told).toBe(1);
+		// Read by the turn as the Super agent's: only the person's own message approves things.
+		expect(f.queue.released(CHAT).map(({ item }) => item)).toMatchObject([
+			{ id: "msg-3", sentBy: "super-agent" },
+		]);
+		f.queue.taken(CHAT, "msg-3");
+		expect(f.queue.waiting(CHAT).map((entry) => entry.messageId)).toEqual([
+			"msg-2",
+		]);
+		stop();
+	});
+
+	it("a steer into a chat whose turn has just ended starts its next turn", async () => {
+		const f = fixture();
+		expect(
+			await f.queue.submit(request(1, { sentBy: "super-agent" }), {
+				released: true,
+			}),
+		).toMatchObject({ started: true });
+		expect(f.queue.waiting(CHAT)).toEqual([]);
+	});
+
+	it("the page cannot mark its own send released", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit({ ...request(2), released: true } as never);
+		expect(f.queue.waiting(CHAT)[0]).not.toHaveProperty("released");
+	});
+
 	it("starts a released message no turn read first, once the turn ends", async () => {
 		const f = fixture();
 		await f.queue.submit(request(1));
