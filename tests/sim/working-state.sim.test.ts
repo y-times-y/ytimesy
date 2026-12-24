@@ -87,6 +87,14 @@ const commands = [
 			w.switchTo(CHAT_IDS[i] as string);
 		}),
 	),
+	// An older read, the server's record, the browser's copy: at any moment, whatever it says.
+	fc
+		.constantFrom("idle", "completed", "failed", "running")
+		.map((status) =>
+			event(`viewFromElsewhere(${status})`, (w) =>
+				w.fromElsewhere(status as never),
+			),
+		),
 	fc.constant(event("pageRefresh", () => undefined, "full")),
 	fc.constantFrom(...MS).map((ms) =>
 		event(`advance(${ms}ms)`, async (w) => {
