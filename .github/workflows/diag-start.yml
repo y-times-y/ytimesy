@@ -12,8 +12,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        copy: [a, b, c, d]
-        electron: ["45.4.1", "44.12.1"]
+        include:
+          - { copy: a, electron: "45.4.1" }
+          - { copy: b, electron: "45.4.1" }
+          - { copy: c, electron: "44.12.1" }
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
