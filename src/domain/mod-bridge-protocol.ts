@@ -28,6 +28,8 @@ export type FrameMessage =
 			readonly params: Record<string, unknown>;
 	  }
 	| { readonly kind: "ready" }
+	/** The graphics process restarted: the page's canvases came back empty. */
+	| { readonly kind: "canvases-lost" }
 	| { readonly kind: "crash"; readonly message: string }
 	| { readonly kind: "resize"; readonly height: number };
 
@@ -36,6 +38,7 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
 	const message = data as Record<string, unknown>;
 	if (message.ytimesyMod !== 1) return null;
 	if (message.type === "ready") return { kind: "ready" };
+	if (message.type === "canvases-lost") return { kind: "canvases-lost" };
 	if (message.type === "crash")
 		return {
 			kind: "crash",
