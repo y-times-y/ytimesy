@@ -6,6 +6,7 @@ import {
 	environmentRecipe,
 } from "#/domain/project-environment";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
+import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 const ENVIRONMENT_REPORT_PATH = "/tmp/ytimesy-environment.json";
@@ -80,7 +81,8 @@ for ((i=0;i<${service.timeoutSeconds};i++)); do
   if ready; then exit 0; fi
   sleep 1
 done
-tmux capture-pane -p -t ${quote(session)} 2>/dev/null | tail -n 20
+# Joined as the terminal wrapped them, and replaced on the way: this is kept in the environment report.
+tmux capture-pane -p -J -S -200 -t ${quote(session)} 2>/dev/null | python3 -c ${quote(LAST_LINES_SCRIPT)}
 exit 1`;
 			const result = await exec(
 				`bash -c ${quote(script)}`,
@@ -97,6 +99,11 @@ exit 1`;
 	}
 	return results;
 }
+
+/** Prints the last 20 lines of its input before the terminal's empty rows, the VM's secrets replaced. */
+const LAST_LINES_SCRIPT = `${VM_SECRETS_PYTHON}
+import sys
+print('\\n'.join(''.join(masked([sys.stdin.read()], vm_secret_forms())).rstrip().splitlines()[-20:]))`;
 
 /** Stops the services startRecipeServices started (the build checks them once). */
 export async function stopRecipeServices(

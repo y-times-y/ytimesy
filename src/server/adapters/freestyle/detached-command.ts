@@ -2,6 +2,7 @@ import {
 	posixShellCommand,
 	posixShellQuoted as quote,
 } from "#/domain/posix-command";
+import { withoutCutSecrets } from "#/domain/project-secret";
 import { commandOutputListener } from "../command-output";
 import { ResumeLater } from "../resumable-commands";
 import type { RuntimeCommandResult } from "../workspace-runtime";
@@ -88,7 +89,10 @@ export async function runDetachedCommand(
 			if (tail !== reported) {
 				reported = tail;
 				// The live view is best effort: it never fails the command.
-				await Promise.resolve(listener(tail)).catch(() => undefined);
+				const shown = withoutCutSecrets(tail, Object.values(env), {
+					goesOn: true,
+				});
+				await Promise.resolve(listener(shown)).catch(() => undefined);
 			}
 		}
 		const timedOut = Date.now() > startedAt + timeoutMs + 60_000;
@@ -98,7 +102,11 @@ export async function runDetachedCommand(
 			);
 			return {
 				exitCode: code ? Number(code) : 124,
-				stdout: output.stdout,
+				// Cut at its start, perhaps inside a value, which nobody recognises later.
+				stdout:
+					Buffer.byteLength(output.stdout) >= OUTPUT_LIMIT
+						? withoutCutSecrets(output.stdout, Object.values(env))
+						: output.stdout,
 				stderr: "",
 			};
 		}

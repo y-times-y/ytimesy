@@ -13,6 +13,7 @@ import {
 	noteMcpServerFailure,
 	noteMcpServerRecovered,
 } from "./mcp-server-health";
+import { redactedBeforeCut } from "./turn-secrets";
 
 type ConnectableMcpServer = {
 	name: string;
@@ -43,7 +44,7 @@ function bounded(result: unknown) {
 		: {
 				truncated: true,
 				originalCharacters: text.length,
-				preview: text.slice(0, MAX_OUTPUT_CHARACTERS),
+				preview: redactedBeforeCut(text).slice(0, MAX_OUTPUT_CHARACTERS),
 			};
 }
 
