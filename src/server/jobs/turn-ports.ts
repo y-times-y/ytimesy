@@ -147,6 +147,8 @@ export interface TurnPorts {
 	readonly harnessVariantForUser: typeof harnessVariantForUser;
 	readonly isDevEvalUser: typeof isDevEvalUser;
 	readonly connectableMcpServers: typeof connectableMcpServers;
+	/** Set where this process has no database: who records a failure the person saw. */
+	readonly reportTurnFailed?: (cause: string) => Promise<void>;
 	/** The person's reply-block renderers (mods); absent, the agent hears of none. */
 	readonly replyRenderers?: typeof replyRenderersForUser;
 

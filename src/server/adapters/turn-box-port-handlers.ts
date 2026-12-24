@@ -10,6 +10,7 @@ import { subscriptionRefusalOf } from "#/domain/turn-box-subscription";
 import { hasManagedCodexAuth } from "../auth/codex-managed-auth";
 import { gitRuntimeOverMachines } from "../services/chat-workspace";
 import { ensureConversationCodePoint } from "../services/conversation-recovery";
+import { reportInterruption } from "../services/interruption-monitoring";
 import { managedGitAuthorForUser } from "../services/managed-git-author";
 import { materializeMessageAttachments } from "../services/message-attachments";
 import { recordCloudProjectReport } from "../services/project-knowledge";
@@ -384,6 +385,18 @@ async function handle(
 			return enabledPluginSkillIndex(user, call.args.projectId);
 		case "pluginSkillBody":
 			return pluginSkillBody(user, call.args.installId, call.args.skill);
+		case "turnFailed":
+			// The turn and chat are the grant's own; a computer's turns are not reported.
+			if (turn.executor === "device") throw new TurnBoxPortForbidden(call.op);
+			await reportInterruption({
+				kind: "turn-failed",
+				turnId: turn.id,
+				sessionId: session,
+				cause: call.args.cause,
+				recovered: false,
+				userVisible: true,
+			});
+			return null;
 		case "replyRenderers":
 			return replyRenderersForUser(user);
 		case "harnessVariant":

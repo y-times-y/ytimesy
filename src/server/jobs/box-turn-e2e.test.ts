@@ -595,6 +595,8 @@ describe("the super agent (Y²) and helpers on a box", () => {
 					turnStatus: "idle",
 				};
 			if (a.dep === "send") return { turnStatus: "running" };
+			if (a.dep === "localChats" || a.dep === "superAgents") return [];
+			if (a.dep === "isYSquared") return false;
 			return null;
 		};
 		await s.run();
@@ -604,7 +606,11 @@ describe("the super agent (Y²) and helpers on a box", () => {
 		expect(deps).toEqual([
 			"list",
 			"crewList",
+			"localChats",
 			"metadata",
+			"isYSquared",
+			"crewThread",
+			"superAgents",
 			"crewNoteY2Sent",
 			"send",
 		]);
@@ -1161,6 +1167,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"request_push_approval",
 				"web_fetch",
 				"canvas",
+				"html_preview",
+				"html_render",
 				"open_customize",
 				"save_project_environment",
 				"save_project_secret",
@@ -1172,9 +1180,9 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"message_thread",
 			].sort(),
 		);
-		// A cloud chat's agent knows ytimesy itself changes only through Customize.
+		// A cloud chat's agent knows how ytimesy itself is changed.
 		expect(bodies[0]).toContain(
-			"Customize in the desktop app (Settings, Mods)",
+			"ytimesy, the app this chat is in, can be changed by asking",
 		);
 	}, 60_000);
 
@@ -1210,6 +1218,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		for (const [tool, input] of [
 			["run_code", { code: "return 1 + 1;" }],
 			["canvas", { title: "Probe", html: "<html><body>hi</body></html>" }],
+			["html_preview", { html: "<p>hi</p>" }],
+			["html_render", { title: "Probe", html: "<p>hi</p>" }],
 			["update_plan", { plan: [{ step: "one", status: "in_progress" }] }],
 			["goal", { op: "get" }],
 			[

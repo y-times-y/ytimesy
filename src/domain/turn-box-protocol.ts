@@ -603,6 +603,7 @@ export const Y_SQUARED_PORT_DEPS = [
 	"setModel",
 	"place",
 	"deviceChats",
+	"localChats",
 	"isYSquared",
 	"threadExtras",
 	"logDecisions",
@@ -736,6 +737,8 @@ export const boxPortArgs = {
 	pluginSkillIndex: z.object({ projectId: optionalText }),
 	pluginSkillBody: z.object({ installId: portText, skill: portText }),
 	harnessVariant: z.object({}),
+	/** The turn failed and the person saw it: recorded, and the owner alerted, by the edge. */
+	turnFailed: z.object({ cause: z.string().max(200) }),
 	/** The names and hints of the person's reply-block renderers (mods), never their files. */
 	replyRenderers: z.object({}),
 	isDevEvalUser: z.object({}),

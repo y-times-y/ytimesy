@@ -217,4 +217,5 @@ export const localTurnPorts: TurnPorts = {
 	machinePauseAtSettle: undefined,
 	// The shared reading (adapters/write-pressure-live.ts) is used.
 	writePressure: undefined,
+	reportTurnFailed: undefined,
 };

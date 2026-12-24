@@ -112,6 +112,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		}
 		return loading;
 	};
+	let failureReported: Promise<unknown> = Promise.resolve();
 	let inboxEmptyAt = Number.NEGATIVE_INFINITY;
 	let savedDirectory: string | undefined;
 	const sdk = session.modelSdkSettings();
@@ -130,7 +131,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// The step's analytics go first: once the turn is settled the edge
 		// refuses this turn's port calls.
 		finalizeApiTurn: (async (...args: unknown[]) => {
-			await flush();
+			await Promise.all([flush(), failureReported]);
 			return (
 				adapters.finalizeApiTurn as unknown as (...a: unknown[]) => unknown
 			)(...args);
@@ -236,6 +237,12 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			return once(`plugins:${projectId}`, () =>
 				call("pluginSkillIndex", { projectId }),
 			);
+		},
+		reportTurnFailed: async (cause) => {
+			failureReported = call("turnFailed", {
+				cause: cause.slice(0, 200),
+			}).catch(() => undefined);
+			await failureReported;
 		},
 		replyRenderers: async (userId) => {
 			ownUser(userId);
@@ -412,8 +419,9 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 				call<never[]>("helperStep", { op: "descendantUsage" }),
 		},
 		helperReportsAtSettle: true,
-		// A box reads the shared write pressure as the Durable Object does.
-		writePressure: undefined,
+		// The reading is the database's own counter, which a box cannot ask for:
+		// its turns' progress is not slowed by the shared write budget.
+		writePressure: { factor: () => 1, sampleIfDue: async () => undefined },
 		machinePauseAtSettle: true,
 		remoteTool: (name, input, cwd) =>
 			call("remoteTool", { tool: name, input, ...(cwd ? { cwd } : {}) }),
@@ -916,6 +924,8 @@ export function boxYSquaredToolDeps(
 		// Which chats are on Y²'s own computer (the edge knows which that is).
 		deviceChats: async (userId, _deviceId, ids) =>
 			new Set(await dep<string[]>("deviceChats", userId, [...ids])),
+		localChats: async (userId, ids) =>
+			new Set(await dep<string[]>("localChats", userId, [...ids])),
 		isYSquared: (userId, sessionId) => dep("isYSquared", userId, sessionId),
 		setModel: (change) => dep("setModel", change),
 		superAgents: (userId, projectId) => dep("superAgents", userId, projectId),

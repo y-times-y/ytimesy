@@ -328,6 +328,18 @@ export async function ySquaredPort(
 			if (!computer) return [];
 			return [...(await run.deviceChats(user, computer.deviceId, ids))];
 		}
+		case "localChats": {
+			// Which of these chats are private to a computer: a cloud Y² reads only their titles.
+			ownUser(args[0]);
+			const ids = args[1];
+			if (
+				!Array.isArray(ids) ||
+				ids.length > 500 ||
+				!ids.every((id) => typeof id === "string" && id.length <= 128)
+			)
+				throw new TurnBoxPortForbidden("y2:localChats:ids");
+			return [...(await run.localChats(user, ids))];
+		}
 		case "isYSquared": {
 			// Whether one chat is a Y² of this project (read from the project's mode).
 			ownUser(args[0]);

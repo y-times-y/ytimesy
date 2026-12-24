@@ -476,6 +476,8 @@ export async function deviceTurnPorts(
 		machineGit: () => null,
 		remoteTool: undefined,
 		claudeBox: undefined,
+		// A failed turn stays on the computer.
+		reportTurnFailed: async () => undefined,
 		// A computer has no database to measure.
 		writePressure: { factor: () => 1, sampleIfDue: async () => undefined },
 		planFailover: undefined,

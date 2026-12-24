@@ -194,6 +194,12 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 			],
 			["isDevEvalUser", () => ports.isDevEvalUser(USER), {}, false],
 			[
+				"turnFailed",
+				() => ports.reportTurnFailed?.("model/overloaded") as Promise<void>,
+				{ cause: "model/overloaded" },
+				undefined,
+			],
+			[
 				"replyRenderers",
 				() => ports.replyRenderers?.(USER) ?? Promise.resolve(null),
 				{},
