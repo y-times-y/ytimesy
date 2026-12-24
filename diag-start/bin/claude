@@ -1,0 +1,2 @@
+#!/usr/bin/env node
+if (process.argv.includes("--version")) console.log("2.1.300 (Claude Code)"); else console.log('{"loggedIn":true}');

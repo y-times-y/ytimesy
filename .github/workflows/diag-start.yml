@@ -1,0 +1,40 @@
+# Throwaway (never merge): many app starts on a hosted Mac, to catch the start hang.
+name: diag-start
+on:
+  push:
+    branches: [diag/start-hang]
+permissions:
+  contents: read
+jobs:
+  starts:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        par: [1, 3]
+        copy: [a]
+        include:
+          - { par: 1, copy: b }
+          - { par: 3, copy: b }
+          - { par: 6, copy: a }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - run: pnpm build
+        working-directory: packages/desktop
+      - name: The first folder watch while children start
+        working-directory: diag-start
+        run: FAKE_CLAUDE="$PWD/bin/claude" node many.mjs "$GITHUB_WORKSPACE/packages/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" 6 electron 1
+      - name: App starts
+        working-directory: diag-start
+        run: DESK="$GITHUB_WORKSPACE/packages/desktop" MINUTES=25 PAR=${{ matrix.par }} node loop.mjs
