@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	DEVICE_CONTENT_PORTS,
 	deviceContentPortAnswer,
@@ -30,8 +31,10 @@ import {
  * (id, lease_id, state='running', not cancel_requested). Never ships.
  */
 export const FAKE_TURN = {
-	id: "22222222-2222-4222-8222-222222222222",
-	session_id: "11111111-1111-4111-8111-111111111111",
+	// Each test file's own: turns that run real commands keep their scope in the
+	// machine's /tmp, where files that run side by side would stop each other's.
+	id: randomUUID(),
+	session_id: randomUUID(),
 	user_id: "user-1",
 	lease_id: "33333333-3333-4333-8333-333333333333",
 };
