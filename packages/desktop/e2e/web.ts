@@ -317,9 +317,11 @@ export class WebPage {
 		await browserContext.addInitScript(TOAST_RECORDER);
 		const page = await browserContext.newPage();
 		const web = new WebPage(context, browser, page);
-		page.on("pageerror", (error) =>
-			web.pageErrors.push(String(error).slice(0, 300)),
-		);
+		page.on("pageerror", (error) => {
+			// A mod's own frame is not the page (mods.ts watchProblems does the same).
+			if (/about:srcdoc/.test(error.stack ?? "")) return;
+			web.pageErrors.push(String(error).slice(0, 300));
+		});
 		await page.goto(context.origin, { waitUntil: "domcontentloaded" });
 		await web.settle();
 		await web.loadedCleanly(0);
