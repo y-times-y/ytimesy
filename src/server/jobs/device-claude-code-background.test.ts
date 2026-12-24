@@ -56,11 +56,29 @@ const answer = (text) => {
   // Writes a long answer: a message with priority "now" cuts it, as in the real CLI.
   if (text.includes('at length')) {
     slow = true;
-    const writing = setTimeout(() => { slow = false; say('the whole long answer'); pump(); }, 5000);
+    // As --include-partial-messages prints it: each piece, then the block as far as it came.
+    const said = text.includes('only think') ? '' : 'the whole long ';
+    const id = 'msg_' + Date.now();
+    const stream = (event) => out({ type: 'stream_event', session_id: session, event });
+    stream({ type: 'message_start', message: { id } });
+    stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Hm.' } });
+    if (said) {
+      out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm.' }] } });
+      for (const piece of ['the whole ', 'long ']) stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: piece } });
+    }
+    const block = (text) => out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'text', text }] } });
+    const writing = setTimeout(() => {
+      cut = null;
+      slow = false;
+      block('the whole long answer');
+      out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'the whole long answer', session_id: session });
+      pump();
+    }, text.includes('briefly') ? 600 : 5000);
     cut = () => {
       cut = null;
       clearTimeout(writing);
       slow = false;
+      if (said) block(said);
       out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, session_id: session });
     };
     return;
@@ -176,6 +194,8 @@ function computer() {
 			keep?: boolean;
 			taskWaitMs?: number;
 			finalize?: "completed" | "cancelled";
+			progress?: (items: readonly SessionItem[]) => void;
+			stopped?: () => boolean;
 		} = {},
 	) => {
 		const id = `turn-${++turns}`;
@@ -189,9 +209,9 @@ function computer() {
 					messages: [{ role: "user", content: text }],
 				}),
 				port: async () => ({ folder }),
-				renew: async () => "ok",
+				renew: async () => (extra.stopped?.() ? "cancel" : "ok"),
 				wasStopped: () => false,
-				publishProgress: () => undefined,
+				publishProgress: extra.progress ?? (() => undefined),
 				queuedSends: extra.queuedSends ?? null,
 				finalize: async (
 					state: string,
@@ -432,6 +452,54 @@ function sendsNow() {
 	};
 }
 
+const shown = (item: SessionItem) =>
+	`${item.kind}: ${
+		item.kind === "reasoning"
+			? item.summaries.join("")
+			: "text" in item
+				? item.text
+				: ""
+	}`;
+
+describe("the answer as Claude Code writes it", () => {
+	it("is in the chat while it is written, and the complete one adds no second copy", async () => {
+		const c = computer();
+		const seen: string[][] = [];
+		const { items } = await c.run("briefly, at length", {
+			progress: (now) => seen.push(now.map(shown)),
+		});
+		const user = "userMessage: briefly, at length";
+		expect(seen).toContainEqual([user, "reasoning: Hm."]);
+		expect(seen).toContainEqual([
+			user,
+			"reasoning: Hm.",
+			"agentMessage: the whole long ",
+		]);
+		expect(items.map(shown)).toEqual([
+			user,
+			"reasoning: Hm.",
+			"agentMessage: the whole long answer",
+		]);
+	}, 30_000);
+
+	it("stays as far as it came when the person stops it", async () => {
+		const c = computer();
+		let stopped = false;
+		const { outcome, items } = await c.run("explain at length", {
+			progress: (now) => {
+				if (JSON.stringify(now).includes("the whole long ")) stopped = true;
+			},
+			stopped: () => stopped,
+		});
+		expect(outcome).toBe("cancelled");
+		expect(items.at(-1)).toMatchObject({
+			kind: "agentMessage",
+			text: "the whole long ",
+			streaming: false,
+		});
+	}, 30_000);
+});
+
 describe("Send now while Claude Code works", () => {
 	it("while it writes: its answer is cut and it reads the message at once, in the same turn", async () => {
 		const c = computer();
@@ -447,12 +515,36 @@ describe("Send now while Claude Code works", () => {
 		expect(Date.now() - sentAt).toBeLessThan(1_500);
 		const { outcome, items, messages } = await running;
 		expect(outcome).toBe("completed");
-		expect(JSON.stringify(items)).not.toContain("the whole long answer");
+		// What the person was reading stays, once, before the message that cut it.
+		expect(items.map(shown)).toEqual([
+			"userMessage: explain at length",
+			"reasoning: Hm.",
+			"agentMessage: the whole long ",
+			"userMessage: shorter",
+			"agentMessage: answer to: shorter",
+		]);
 		expect(messages).toMatchObject([
 			{ role: "user", content: "explain at length" },
+			{ role: "assistant", content: "the whole long " },
 			{ role: "user", content: "shorter" },
 			{ role: "assistant", content: "answer to: shorter" },
 		]);
+	}, 30_000);
+
+	it("while it only thinks: nothing of that is left", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("only think at length", { queuedSends: sends.link });
+		await until("it thinks", () => c.log().some((line) => line.text));
+		await new Promise((done) => setTimeout(done, 200));
+		sends.send("shorter");
+		const { items, messages } = await running;
+		expect(items.map(shown)).toEqual([
+			"userMessage: only think at length",
+			"userMessage: shorter",
+			"agentMessage: answer to: shorter",
+		]);
+		expect(messages).toHaveLength(3);
 	}, 30_000);
 
 	it("while one of ytimesy's own tools runs, which the chat shows no event for: it is not cut off either", async () => {
@@ -549,6 +641,7 @@ describe("Send now while Claude Code works", () => {
 		expect(c.log().filter((line) => line.text)).toHaveLength(2);
 		expect(messages).toMatchObject([
 			{ role: "user", content: "think slowly" },
+			{ role: "assistant", content: "done" },
 			{ role: "user", content: "shorter please" },
 			{ role: "assistant", content: "answer to: shorter please" },
 		]);

@@ -27,6 +27,7 @@ import {
 	UNFINISHED_REQUEST_NOTE,
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
+import { createClaudeLiveWords } from "#/domain/claude-live-words";
 import {
 	HTML_PREVIEW_TOOL,
 	HTML_RENDER_TOOL,
@@ -1109,7 +1110,7 @@ async function runClaudeCodeTurn(
 	/** Messages written to the running CLI and not read by it yet, by the id they were written with. */
 	const written = new Map<string, SteeredMessage>();
 	/** Messages of the person the turn took while it ran. */
-	const steered: string[] = [];
+	const steered: { role: "user" | "assistant"; content: string }[] = [];
 	const queued = background ? session.queuedSends : null;
 	let taking = Boolean(queued);
 	/** The CLI has read this turn's own message: before that nothing may overtake it. */
@@ -1164,7 +1165,12 @@ async function runClaudeCodeTurn(
 		if (!message) return;
 		written.delete(String(uuid));
 		clearTimeout(unreadTimer);
-		steered.push(message.text);
+		items = [...words.cut(items)];
+		// What it had written when the message cut it is part of the conversation.
+		const last = items.at(-1);
+		if (last?.kind === "agentMessage" && last.text.trim())
+			steered.push({ role: "assistant", content: last.text });
+		steered.push({ role: "user", content: message.text });
 		items = [
 			...items,
 			{ ...message.item, timing: { startedAt: Date.now() } } as SessionItem,
@@ -1211,9 +1217,21 @@ async function runClaudeCodeTurn(
 		}, 500);
 		answeredTimer.unref?.();
 	};
+	/** The answer as it is written; over once the turn is settled. */
+	const words = createClaudeLiveWords(turn.id);
+	let settled = false;
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
+		if (!settled) {
+			const live = words.line(items, line);
+			if (live !== items) {
+				items = [...live];
+				dirty = false;
+				// (Sent together with the words that follow at once: publishProgress batches.)
+				session.publishProgress(items);
+			}
+		}
 		trackTasks(line);
 		trackCalls(line);
 		trackRead(line);
@@ -1246,8 +1264,17 @@ async function runClaudeCodeTurn(
 					(cancelled || lost || session.wasStopped())
 						? { ...effect.event, failed: false }
 						: effect.event;
-				items = applyApiProgress(items, turn.id, event);
 				dirty = true;
+				if (event.type === "text-delta" || event.type === "reasoning-delta") {
+					const live = words.settle(
+						items,
+						event.type === "text-delta" ? "text" : "reasoning",
+						event.text,
+					);
+					items = [...live.items];
+					if (live.shown) continue;
+				}
+				items = applyApiProgress(items, turn.id, event);
 			} else if (effect.kind === "context") {
 				// The composer's context ring: how full the window is after this
 				// message (the window itself comes from the picked model).
@@ -1381,6 +1408,7 @@ async function runClaudeCodeTurn(
 	stopTaking?.();
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
+	settled = true;
 	items = applyApiProgress(items, turn.id, {
 		type: "finish",
 		inputTokens: null,
@@ -1467,10 +1495,7 @@ async function runClaudeCodeTurn(
 				)
 		)
 			return fail("Claude Code ended without an answer. Send again.");
-		messages.push(
-			...steered.map((content) => ({ role: "user" as const, content })),
-			{ role: "assistant", content: answer.text },
-		);
+		messages.push(...steered, { role: "assistant", content: answer.text });
 		// The turn's work, committed on the chat's branch here, as for any local
 		// turn. Y² has no worktree: it changes nothing.
 		const tree = worktree;
