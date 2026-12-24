@@ -19,6 +19,7 @@ import {
 	mkdirSync,
 	readFileSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -448,6 +449,8 @@ export type DesktopOptions = {
 	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
 	 */
 	codexCli?: boolean;
+	/** The person's own Codex CLI login on this computer, read where it is (opt-in runs only: real model turns on their plan). */
+	realCodex?: boolean;
 	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
 	slowApp?: boolean;
 	/** Extra environment for the app (development hooks), given the journey's folder. */
@@ -916,6 +919,13 @@ export class Desktop {
 					},
 					last_refresh: new Date().toISOString(),
 				}),
+			);
+		}
+		if (options.realCodex) {
+			mkdirSync(join(desktop.home, ".codex"), { recursive: true });
+			symlinkSync(
+				join(homedir(), ".codex", "auth.json"),
+				join(desktop.home, ".codex", "auth.json"),
 			);
 		}
 		if (options.realClaude) {
