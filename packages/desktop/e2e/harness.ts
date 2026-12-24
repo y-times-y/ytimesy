@@ -2368,11 +2368,14 @@ export class Desktop {
 
 	// ---- reload, restart, close ----
 
-	async reload() {
+	/** A reload, or with `path` a full page load of another address, as after a site update. */
+	async reload(path?: string) {
 		await this.keepToasts();
 		this.loading = true;
 		this.step = "a reload of the app's page";
-		await this.c.send("Page.reload");
+		if (path)
+			await this.c.eval(`location.assign(${JSON.stringify(path)})`, false);
+		else await this.c.send("Page.reload");
 		await delay(1500);
 		// The new page has no recorder of its own (the script of the first one went with it).
 		await this.c.eval(TOAST_RECORDER, false).catch(() => undefined);

@@ -537,6 +537,28 @@ export async function localChatIds(
 	return new Set(result.rows.map((row) => row.id));
 }
 
+/**
+ * Which of these are chats of this account's project that never ran on a
+ * computer: the only ones a turn server's Super agent may read. The opposite
+ * of localChatIds, so an id that is not named (another account's, another
+ * project's, unknown) stays closed.
+ */
+export async function cloudThreadIds(
+	userId: string,
+	projectId: string,
+	ids: readonly string[],
+): Promise<string[]> {
+	if (!ids.length) return [];
+	const result = await database().query<{ id: string }>(
+		`select s.id::text as id from agent_session s
+		 where s.user_id=$1 and s.project_id::text=$2 and s.id::text = any($3::text[])
+		 and s.execution_place is distinct from 'device'
+		 and not exists(select 1 from api_turn d where d.session_id=s.id and d.executor='device')`,
+		[userId, projectId, [...ids]],
+	);
+	return result.rows.map((row) => row.id);
+}
+
 /** Moves a local chat to the cloud: its next turn runs on a VM (docs/local-execution.md). */
 export async function placeChatInCloud(
 	userId: string,

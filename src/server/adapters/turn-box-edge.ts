@@ -19,6 +19,7 @@ import { SessionItemId } from "../../domain/ids";
 import { cleanNextSuggestion } from "../../domain/next-suggestion";
 import { xaiSubscriptionFetch } from "../auth/xai-subscription";
 import type { TurnBoxEdgeOps } from "../edge/turn-box-routes";
+import { reportInterruption } from "../services/interruption-monitoring";
 import { connectionApiKey } from "../services/model-connections";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { boxTurnHistory } from "./active-turn-history";
@@ -337,6 +338,19 @@ export function createTurnBoxEdgeOps(
 				// What the chat's own loop tells Y² and the open tabs when a turn ends.
 				if (saved)
 					await noteChat(turn, settledHubTurnStatus(saved), input.items);
+				// The turn server has no database to record its failed turn in. Only
+				// what this write settled as failed: a repeat settles nothing, and a
+				// turn the person stopped settles as cancelled. A computer's failures
+				// are its owner's own (a sign-in, no network), not an alert.
+				if (saved === "failed" && turn.executor !== "device")
+					await reportInterruption({
+						kind: "turn-failed",
+						turnId: turn.id,
+						sessionId: turn.session_id,
+						cause: input.failure ?? "not-given",
+						recovered: false,
+						userVisible: true,
+					});
 				// What the Durable Object's turn does after it is settled and needs
 				// the account key (the push, the queued message): the edge does it.
 				const machines = options.machines;

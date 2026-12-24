@@ -2,14 +2,20 @@ import { RouterProvider } from "@tanstack/react-router";
 import { hydrateStart } from "@tanstack/react-start/client";
 import { StrictMode, startTransition } from "react";
 import { hydrateRoot } from "react-dom/client";
+import { desktopBridge } from "./domain/desktop-bridge";
 import { readyToHydrate } from "./features/app/hydration-ready";
 import {
 	recoverFromStaleChunks,
 	watchForNewBuild,
 } from "./features/app/new-build-reload";
+import { hideLeftoverPage } from "./features/workspace/browser-layer";
 
 // Before any route's code loads: a chunk the last deploy removed reloads the tab.
 recoverFromStaleChunks();
+
+// The desktop app's browser page outlives a page load: one still on top is hidden.
+const builtInBrowser = desktopBridge()?.browser;
+if (builtInBrowser) hideLeftoverPage(sessionStorage, builtInBrowser);
 
 // TanStack Start's own client entry, except that React hydrates once
 // nothing in the server HTML would suspend (see readyToHydrate).

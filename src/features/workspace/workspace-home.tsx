@@ -141,6 +141,7 @@ import { openChatCookie } from "#/domain/open-chat-cookie";
 import { customizePrefillFromSearch } from "#/domain/open-customize";
 import {
 	computerSaysTurnEnded,
+	computerTurnStands,
 	reconcileOpenView,
 } from "#/domain/open-view-reconcile";
 import {
@@ -434,10 +435,11 @@ import {
 	changeQueuedOnComputer,
 	chatMovedToCloud,
 	computerChatDeviceId,
+	computerTurn,
 	isLiveComputer,
 	liveChatBusy,
 	needsLiveRead,
-	noteLocalTurnStarted,
+	noteLocalTurn,
 	onComputerChat,
 	readComputerHelpers,
 	readLocalChatEntries,
@@ -1680,6 +1682,7 @@ export function WorkspaceHome({
 					current,
 					received: next,
 					sends: sendsRef.current,
+					computerTurnRuns: computerTurn(current.agentSessionId) === "running",
 					progressFresh:
 						next.turnStatus === "running" &&
 						progressIsFresh(
@@ -3311,7 +3314,7 @@ export function WorkspaceHome({
 				noteLocalSuggestion(event.suggestion);
 				return;
 			}
-			noteLocalTurnStarted(event.sessionId);
+			noteLocalTurn(event.sessionId, event.settled ? "ended" : "running");
 			if (event.settled) sessionDeltaReader.turnEnded(event.sessionId);
 			localProgress.current = event;
 			showLocalProgress();
@@ -3453,6 +3456,12 @@ export function WorkspaceHome({
 			setSession((current) => {
 				const next = shown(current);
 				if (!progressMatchesTurn(current.items, next.items)) return current;
+				const stands = computerTurnStands({
+					computerTurnRuns: computerTurn(activeSessionId) === "running",
+					shown: current.turnStatus,
+					said: progress.turnStatus,
+					stopRequested: stopRequestedFor.current === activeSessionId,
+				});
 				const updated = {
 					...current,
 					items: itemsWithProgress(
@@ -3460,7 +3469,7 @@ export function WorkspaceHome({
 						withLivePreviews(next.items, stillPreviewed),
 					),
 					hasOlderItems: next.hasOlderItems,
-					turnStatus: progress.turnStatus,
+					turnStatus: stands ? current.turnStatus : progress.turnStatus,
 					turnPhase: progress.phase,
 					usage: progress.usage ?? current.usage,
 				};
@@ -4582,7 +4591,11 @@ export function WorkspaceHome({
 		const entry = localEntries?.find(
 			(item) => item.id === id && item.complete && !item.movedToCloud,
 		);
-		return entry ? localTurnStatus(entry.state) : undefined;
+		const listed = entry ? localTurnStatus(entry.state) : undefined;
+		// The list the page holds is some seconds old; the store's last word is newer.
+		const turn = computerTurn(id);
+		if (turn === "running") return "running";
+		return turn === "ended" && listed === "running" ? "completed" : listed;
 	}
 
 	/** What the page knows of a chat's harness now: its row, its place, the view held (use-chat-harness.ts decides). */
@@ -4689,7 +4702,10 @@ export function WorkspaceHome({
 				return;
 			setSession((current) =>
 				current.agentSessionId === id && current.items.length === 0
-					? view
+					? // The copy's transcript, never its word on a turn known to run now.
+						isTurnRunning(current.turnStatus)
+						? { ...view, turnStatus: current.turnStatus }
+						: view
 					: current,
 			);
 		});
