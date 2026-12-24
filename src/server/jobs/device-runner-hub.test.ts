@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { HubToDevice } from "#/domain/device-hub-protocol";
+import {
+	DEVICE_INBOX_ACK_PATH,
+	DEVICE_INBOX_PATH,
+	type HubToDevice,
+} from "#/domain/device-hub-protocol";
+import {
+	generateSealingKey,
+	sealedContext,
+	sealToPublicKey,
+	toBase64Url,
+} from "#/domain/sealed-box";
 import { FAKE_DEVICE, FAKE_TURN, fakeEdge } from "../edge/turn-box-fake-edge";
 import type { HubSocket, HubSocketFactory } from "./device-hub-client";
 import { startDeviceRunner } from "./device-runner";
@@ -159,6 +169,95 @@ describe("a renewed identity", () => {
 		sockets[0]?.drop();
 		expect(await until(() => connected.length > 1)).toBe(true);
 		expect(connected[1]).toBe("ytdi1.renewed.sig");
+	});
+});
+
+describe("sealed messages waiting at the server", () => {
+	it("are pulled one pull at a time, and a wake during a pull is not lost", async () => {
+		const edge = await fakeEdge({ deviceUsers: FAKE_TURN.user_id });
+		const hub = fakeHub();
+		const sealing = await generateSealingKey();
+		const CHAT = FAKE_TURN.session_id;
+		const row = async (messageId: string) => ({
+			id: crypto.randomUUID(),
+			chatId: CHAT,
+			messageId,
+			sealed: toBase64Url(
+				await sealToPublicKey(
+					sealing.publicKey,
+					new TextEncoder().encode(messageId),
+					sealedContext(FAKE_DEVICE, CHAT, messageId),
+				),
+			),
+			recipientKey: sealing.publicKey,
+			createdAt: new Date().toISOString(),
+		});
+		let waiting = [await row("first")];
+		const second = await row("second");
+		const events: string[] = [];
+		let pulls = 0;
+		let release = () => {};
+		const held = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const runner = startDeviceRunner({
+			edgeUrl: EDGE,
+			identity: edge.deviceIdentity,
+			logins: { apiKey: async () => null, saveLogin: async () => undefined },
+			allowed: () => false,
+			fetch: async (url, init) => {
+				const path = new URL(String(url)).pathname;
+				if (path === DEVICE_INBOX_PATH) {
+					pulls++;
+					const messages = [...waiting];
+					// The connect's own pull has read the list and is still on its way.
+					if (pulls === 1) await held;
+					return Response.json({ messages });
+				}
+				if (path === DEVICE_INBOX_ACK_PATH) {
+					const { ids } = JSON.parse(String(init?.body)) as { ids: string[] };
+					for (const id of ids)
+						events.push(
+							`ack ${waiting.find((message) => message.id === id)?.messageId}`,
+						);
+					waiting = waiting.filter((message) => !ids.includes(message.id));
+					return Response.json({ ok: true });
+				}
+				return edge.fetchEdge(url, init);
+			},
+			now: () => edge.state.now,
+			pollMs: 600_000,
+			hub: {
+				socket: hub.factory,
+				backoff: { minMs: 20, maxMs: 100 },
+				pingMs: 60_000,
+				livenessMs: 120_000,
+				publicKey: () => sealing.publicKey,
+				inbox: {
+					keys: () => [sealing],
+					store: async (message) => {
+						events.push(`store ${message.messageId}`);
+					},
+				},
+			},
+		});
+		stops.push(() => runner.stop());
+		expect(await until(() => pulls === 1)).toBe(true);
+		// A message arrives now, and the server says so twice.
+		waiting.push(second);
+		hub.current()?.push({ t: "wake", why: "inbox" });
+		hub.current()?.push({ t: "wake", why: "inbox" });
+		await new Promise((r) => setTimeout(r, 50));
+		expect(pulls).toBe(1);
+		release();
+		expect(await until(() => events.includes("ack second"))).toBe(true);
+		expect(events).toEqual([
+			"store first",
+			"ack first",
+			"store second",
+			"ack second",
+		]);
+		expect(pulls).toBe(2);
 	});
 });
 
