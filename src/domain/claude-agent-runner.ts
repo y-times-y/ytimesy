@@ -32,8 +32,8 @@ import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
  * the run's end and is not printed. Its usage is added to the final result's:
  * it counts the calls finished before the cut, and never the cut call itself,
  * whose input is known from its first partial message (not printed either) and
- * whose output, never reported, is estimated from what it wrote. One fetch runs at a time, so the hooks
- * and the stream never both get a message.
+ * whose output, never reported, is estimated from what it wrote. One fetch
+ * runs at a time, so the hooks and the stream never both get a message.
  *
  * When options.json names box tools (a runner box run with
  * YTIMESY_CLAUDE_BOX_TOOLS, claude-box-tools.ts), it imports that module,
@@ -44,7 +44,7 @@ import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
  * It writes the served tools' names to box-tools-active for the step. If
  * they do not start, every tool stays on the edge, as without them.
  */
-export const CLAUDE_AGENT_RUNNER_SCRIPT = `import { randomUUID } from "node:crypto";
+const SOURCE = `import { randomUUID } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 ${CLAUDE_FEED_SENDER_SOURCE}
 const [sdkModule, inputs, cwd] = process.argv.slice(2);
@@ -252,3 +252,12 @@ process.exitCode = finished && !failed ? 0 : 1;
 await feed?.finish(process.exitCode);
 await boxTools?.close().catch(() => {});
 `;
+
+/**
+ * What is written to the VM: without comments and indentation, so a run's
+ * inputs still fit one command (a second one costs every run a round trip).
+ */
+export const CLAUDE_AGENT_RUNNER_SCRIPT = SOURCE.replace(
+	/^\s*\/\*\*[^]*?\*\/\n|^\s*\/\/.*\n|^\t+/gm,
+	"",
+);
