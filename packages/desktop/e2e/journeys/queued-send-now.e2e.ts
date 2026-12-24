@@ -281,3 +281,103 @@ test("from the web, a message waiting in a chat on the computer can be sent now,
 		},
 		{ repos: ["queue-app"], claudeCode: true },
 	));
+
+// The web page showed "Working on it…" for good, with a message the person had
+// removed back in the queue, while the computer had answered everything: a read
+// from before the Remove landed after it (2026-12-24, 3 of 120 runs). Here that
+// read is held back every time.
+test("from the web, a removed waiting message stays gone when an older read lands after it, and the next answers show", () =>
+	journey(
+		context,
+		"queued-removed-late-read",
+		async (app) => {
+			let web: WebPage | null = null;
+			let letGo = () => {};
+			try {
+				await app.addProjectFromFolder();
+				const title = "Write the release notes";
+				const { chatId } = await app.startChat(title, {
+					source: "claude-code",
+				});
+				await app.waitForReply(chatId, title);
+				web = await WebPage.open(context);
+				await web.openComputerChat(chatId, title);
+				expect(await web.shows(`Echo: ${title}`), "the chat is open").toBe(
+					true,
+				);
+				const tab = web.page;
+				const page: Page = { eval: (code) => tab.evaluate(code) as never };
+
+				const long = "A long turn to wait behind";
+				const next = "The one to keep";
+				const unwanted = "Never mind this one";
+				app.model.sent.add(long).add(next);
+				const release = app.model.hold(long);
+				await web.send(long);
+				await until("the long turn", async () =>
+					Boolean(app.model.requestsFor(long).length),
+				);
+				await web.send(next);
+				await web.send(unwanted);
+				await until("two waiting", () =>
+					sees(
+						page,
+						`document.querySelectorAll('button[aria-label="Edit queued message"]').length === 2`,
+					),
+				);
+
+				// One read that still lists the unwanted message is held back.
+				const gate = new Promise<void>((resolve) => {
+					letGo = resolve;
+				});
+				let held = 0;
+				let landed = false;
+				await tab.route("**/api/local-live/read", async (route) => {
+					const response = await route.fetch();
+					const stale = !held && (await response.text()).includes(unwanted);
+					if (stale) {
+						held++;
+						await gate;
+					}
+					await route.fulfill({ response });
+					if (stale) landed = true;
+				});
+				await until("a read from before the Remove", async () => held === 1);
+				const removed = tab.waitForResponse(
+					(response) =>
+						response.url().endsWith("/api/local-live/computer") &&
+						Boolean(response.request().postData()?.includes('"remove"')),
+				);
+				await page.eval(
+					`[...document.querySelectorAll('button[aria-label="Remove queued message"]')].at(-1).click()`,
+					false,
+				);
+				await (await removed).finished();
+				letGo();
+				await until("the held read landed", async () => landed);
+				// The rest of the reads go as they are (one under way when the page closes is no error).
+				await tab.unrouteAll({ behavior: "ignoreErrors" });
+				await delay(1000);
+				expect(
+					await sees(
+						page,
+						`document.body.innerText.includes(${JSON.stringify(unwanted)})`,
+					),
+					"the removed message is back",
+				).toBe(false);
+
+				release();
+				expect(await web.shows(`Echo: ${next}`), "the next answer").toBe(true);
+				expect(app.model.requestsFor(unwanted)).toEqual([]);
+			} catch (error) {
+				// The picture kept for a failed journey is the app's window.
+				await web?.keepEvidence("queued-removed-late-read");
+				throw error;
+			} finally {
+				letGo();
+				await web?.page.unrouteAll({ behavior: "ignoreErrors" });
+				await web?.close();
+			}
+		},
+		{ repos: ["queue-app"], claudeCode: true },
+	));

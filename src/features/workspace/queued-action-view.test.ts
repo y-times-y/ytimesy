@@ -60,6 +60,20 @@ it("a message in this computer's own queue is taken back there, before the serve
 	);
 });
 
+it("a removed waiting message is remembered before any read lands, and forgotten when the Remove failed", () => {
+	const remove = between(
+		"function removeQueuedMessage(",
+		"function editQueuedMessage(",
+	);
+	const remembered = remove.indexOf("removedQueued.current.add(messageId)");
+	expect(remembered).toBeGreaterThan(-1);
+	expect(remembered).toBeLessThan(remove.indexOf("setSession("));
+	expect(remove.slice(remove.indexOf(".catch("))).toContain(
+		"removedQueued.current.delete(messageId)",
+	);
+	expect(source).toContain("removed: removedQueued.current,");
+});
+
 it("the chat view sits inside its own error boundary and the blank-chat check runs", () => {
 	expect(source).toMatch(
 		/<GuardedSessionLauncher\s+chatKey=\{activeSessionId \?\? "new-session"\}/,
