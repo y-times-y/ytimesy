@@ -217,6 +217,8 @@ export interface TurnPorts {
 		import("./local-queue").QueuedSendsLink,
 		"released" | "onRelease"
 	>;
+	/** Only a runner box's (and a computer's) turn has it: its last lease renewal said that a message sent now waits on the server. */
+	readonly sentMessageWaiting?: () => boolean;
 	/** The app's own helper store serves this turn: a chat whose content stays here still has helpers. */
 	readonly localHelpers?: () => boolean;
 	/**

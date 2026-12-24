@@ -792,6 +792,19 @@ describe("turn box socket (Durable Object side)", () => {
 			edge.ops,
 		);
 		expect(renew.reply).toEqual([{ t: "ack", seq: 2, ok: true }]);
+		// A message sent now waits: the same answer says so, with no other read.
+		edge.state.sentWaiting = true;
+		const before = edge.calls.length;
+		const told = await answerTurnBoxSocketMessage(
+			attachment,
+			JSON.stringify({ t: "renew", seq: 3 }),
+			edge.ops,
+		);
+		expect(told.reply).toEqual([{ t: "ack", seq: 3, ok: true, sent: true }]);
+		const calls = edge.calls.slice(before);
+		expect(calls.filter((call) => call === "renew")).toHaveLength(1);
+		expect(calls).not.toContain("port");
+		edge.state.sentWaiting = false;
 		edge.row.cancel_requested = true;
 		const stopped = await answerTurnBoxSocketMessage(
 			attachment,
