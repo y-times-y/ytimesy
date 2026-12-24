@@ -487,7 +487,7 @@ export function ModFrame(props: {
 		[mod, kind, entry, theme, ready],
 	);
 	useEffect(() => {
-		const target = ref.current?.contentWindow;
+		const target = ready ? ref.current?.contentWindow : null;
 		if (!target) return;
 		modRuntime.forget(mod.folder);
 		return modRuntime.register(target, {
@@ -504,7 +504,7 @@ export function ModFrame(props: {
 				? { onResize: (next: number) => setHeight(Math.min(maxHeight, next)) }
 				: {}),
 		});
-	}, [mod, kind, autoHeight, maxHeight]);
+	}, [mod, kind, autoHeight, maxHeight, ready]);
 	useEffect(() => {
 		if (!loaded || inputText === null) return;
 		ref.current?.contentWindow?.postMessage(
@@ -517,6 +517,8 @@ export function ModFrame(props: {
 			"*",
 		);
 	}, [loaded, inputText]);
+	// Never an empty frame first: Chrome often does not paint one whose document is replaced a moment later.
+	if (!ready) return null;
 	return (
 		<iframe
 			ref={ref}
