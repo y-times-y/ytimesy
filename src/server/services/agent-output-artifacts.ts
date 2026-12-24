@@ -2,10 +2,18 @@ import { createHash, randomUUID } from "node:crypto";
 import { tool } from "ai";
 import { z } from "zod";
 import { projectSourceEvidence } from "#/domain/project-source-evidence";
+import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import {
 	type AgentToolWorkspaceInput,
 	resolveToolWorkspace,
 } from "./agent-tool-workspace";
+import { OUTPUT_DIRECTORY_PREFIX } from "./output-locations";
+import {
+	type Around,
+	cutMarginVariable,
+	outputMayGoOn,
+	shownWindow,
+} from "./turn-secrets";
 
 const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
 /**
@@ -29,7 +37,8 @@ export const agentOutputPageSchema = z.object({
 	start: z.number().int().min(0).max(32_000_000).default(0),
 	view: z.enum(["page", "summary"]).optional(),
 });
-const PAGE_SCRIPT = `import hashlib, json, os, pathlib, stat, sys
+const PAGE_SCRIPT = `${VM_SECRETS_PYTHON}
+import hashlib, pathlib, stat, sys
 root = pathlib.Path(sys.argv[1])
 if root.is_symlink():
     raise ValueError('Artifact root cannot be a symlink')
@@ -37,21 +46,12 @@ reference, stream, start = sys.argv[2], sys.argv[3], int(sys.argv[4])
 view = sys.argv[5]
 if view == 'summary' and start != 0:
     raise ValueError('Summary reads cannot have a page offset')
-descriptor = os.open(root / (reference + '.' + stream), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-with os.fdopen(descriptor, 'r', encoding='utf-8', errors='replace') as handle:
+def opened():
+    handle = os.fdopen(os.open(root / (reference + '.' + stream), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'r', encoding='utf-8', errors='replace')
     if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
         raise ValueError('Artifact must be a regular file')
-    if view == 'summary':
-        digest, characters, tail = hashlib.sha256(), 0, ''
-        for chunk in iter(lambda: handle.read(65536), ''):
-            digest.update(chunk.encode('utf-8'))
-            characters += len(chunk)
-            tail = (tail + chunk)[-2000:]
-        page = {'reference': reference, 'stream': stream, 'view': 'summary', 'content': tail, 'characters': characters, 'omittedCharacters': characters - len(tail), 'contentSha256': digest.hexdigest(), 'fullOutput': {'reference': reference, 'stream': stream, 'start': 0, 'view': 'page'}}
-    else:
-        handle.read(start)
-        content = handle.read(32001)
-        page = {'reference': reference, 'stream': stream, 'start': start, 'content': content[:32000], 'nextStart': start + 32000 if len(content) > 32000 else None}
+    return handle
+page = {'reference': reference, 'stream': stream}
 try:
     descriptor = os.open(root / (reference + '.receipt.json'), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
 except FileNotFoundError:
@@ -73,6 +73,21 @@ else:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
             raise ValueError('Verification receipt must be a regular file')
         page['verification'] = json.loads(handle.read(65537))
+# Without a receipt the command is still running or was killed: its output may stop in the middle of a secret.
+completion = page.get('completion') or {'status': None, 'stopped': None}
+goes_on = may_go_on(completion['status'], completion['stopped'])
+forms = vm_secret_forms()
+if view == 'summary':
+    digest = hashlib.sha256()
+    with opened() as handle:
+        for chunk in iter(lambda: handle.read(65536), ''):
+            digest.update(chunk.encode('utf-8'))
+    tail = tail_window(opened, 0, 2000, forms, MARGIN, goes_on)
+    page.update({'view': 'summary', 'content': tail['text'], 'characters': tail['total'], 'omittedCharacters': tail['first'], 'contentSha256': digest.hexdigest(), 'fullOutput': {'reference': reference, 'stream': stream, 'start': 0, 'view': 'page'}, 'around': tail['around']})
+else:
+    with opened() as handle:
+        part = window(handle, start, 32000, forms, MARGIN, goes_on)
+    page.update({'start': start, 'content': part['text'], 'nextStart': part['end'] if part['more'] else None, 'around': part['around']})
 print(json.dumps(page, ensure_ascii=False))`;
 
 // Reuse the exact page reader, including its confinement and receipt checks.
@@ -101,7 +116,8 @@ with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
 /** A captured command is stopped once its stdout or stderr passes this ("output_limit"). */
 export const AGENT_OUTPUT_LIMIT_BYTES = 16 * 1024 * 1024;
 
-const CAPTURE_SCRIPT = `import json, os, pathlib, signal, subprocess, sys, time
+const CAPTURE_SCRIPT = `${VM_SECRETS_PYTHON}
+import pathlib, signal, sys, time
 root = pathlib.Path(sys.argv[1])
 root.mkdir(mode=0o700, exist_ok=True)
 if root.is_symlink():
@@ -109,6 +125,10 @@ if root.is_symlink():
 reference, command, timeout = sys.argv[2], sys.argv[3], int(sys.argv[4])
 merge = len(sys.argv) > 5 and sys.argv[5] == '1'
 handles = []
+# Secrets given as variables (a local chat) are gone with the turn, and a background command may end after it:
+# its last lines are kept masked for the notice (background-command-observation.ts), empty until then.
+last_lines = root / (reference + '.lines')
+if env_secrets(): last_lines.write_text('')
 try:
     for stream in ('stdout', 'stderr'):
         descriptor = os.open(root / (reference + '.' + stream), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -146,17 +166,28 @@ try:
         process.wait()
     for handle in handles:
         handle.close()
-    output = {'reference': reference, 'exitCode': process.returncode, 'stopped': stopped}
+    output = {'reference': reference, 'exitCode': process.returncode, 'stopped': stopped, 'around': {}}
+    forms = vm_secret_forms()
     for stream in ('stdout', 'stderr'):
         path = root / (reference + '.' + stream)
         if path.stat().st_size > ${AGENT_OUTPUT_LIMIT_BYTES}:
             stopped = 'output_limit'
             with path.open('r+b') as handle:
                 handle.truncate(${AGENT_OUTPUT_LIMIT_BYTES})
+        goes_on = may_go_on(process.returncode, stopped)
+        if goes_on and forms:
+            # The output stops in the middle: the file must not end with a part of a secret either.
+            with path.open('r+b') as handle:
+                size = handle.seek(0, 2); handle.seek(max(0, size - 4 * len(forms[0])))
+                end = handle.read().decode('utf-8', 'surrogateescape')
+                handle.truncate(size - len(end[held_from(end, forms, spans(end, forms)):].encode('utf-8', 'surrogateescape')))
         with path.open(encoding='utf-8', errors='replace') as handle:
-            content = handle.read(32001)
-        output[stream] = content[:32000]
-        output[stream + 'NextStart'] = 32000 if len(content) > 32000 else None
+            page = window(handle, 0, 32000, forms, MARGIN, goes_on)
+        output[stream] = page['text']
+        output[stream + 'NextStart'] = page['end'] if page['more'] else None
+        output['around'][stream] = page['around']
+    if last_lines.exists():
+        last_lines.write_text(tail_window(lambda: (root / (reference + '.stdout')).open(encoding='utf-8', errors='replace'), 0, 4000, forms)['text'], encoding='utf-8')
     output['stopped'] = stopped
     if stopped:
         output['exitCode'] = 124 if stopped == 'timeout' else 125
@@ -180,7 +211,23 @@ export type AgentOutput = {
 
 /** The guest directory holding a session's complete command output (`<reference>.stdout`). */
 export function agentOutputDirectory(sessionId: string) {
-	return `/tmp/ytimesy-output-${createHash("sha256").update(sessionId).digest("hex")}`;
+	return `${OUTPUT_DIRECTORY_PREFIX}${createHash("sha256").update(sessionId).digest("hex")}`;
+}
+
+/** A page as PAGE_SCRIPT printed it, with the turn's own values masked across its edges. */
+// biome-ignore lint/suspicious/noExplicitAny: parsed by the callers
+function shownArtifact(printed: Record<string, any>) {
+	const { around, ...page } = printed;
+	const completion = page.completion as
+		| { status: number; stopped: string | null }
+		| undefined;
+	return {
+		...page,
+		content: shownWindow(page.content as string, around, {
+			goesOn:
+				(page.nextStart ?? null) === null && outputMayGoOn(completion ?? {}),
+		}).text,
+	} as Record<string, unknown>;
 }
 
 /** Guest-local, session-scoped evidence; never accepts an arbitrary host path. */
@@ -201,12 +248,12 @@ export function agentOutputArtifacts(
 		const { machines, vm } = await resolveToolWorkspace(input);
 		const result = await machines.exec(
 			vm,
-			`python3 -c ${quote(PAGE_SCRIPT)} ${quote(directory)} ${quote(parsed.reference)} ${parsed.stream} ${parsed.start} ${parsed.view ?? "page"}`,
+			`${cutMarginVariable()}python3 -c ${quote(PAGE_SCRIPT)} ${quote(directory)} ${quote(parsed.reference)} ${parsed.stream} ${parsed.start} ${parsed.view ?? "page"}`,
 			15_000,
 		);
 		if (result.exitCode)
 			throw new Error("Output reference is unavailable in this session.");
-		const pageResult = JSON.parse(result.stdout);
+		const pageResult = shownArtifact(JSON.parse(result.stdout));
 		if (pageResult.verification)
 			pageResult.verification = verificationReceiptSchema.parse(
 				pageResult.verification,
@@ -241,7 +288,7 @@ export function agentOutputArtifacts(
 			const { machines, vm } = await resolveToolWorkspace(input);
 			const result = await machines.exec(
 				vm,
-				`python3 -c ${quote(BUNDLE_SCRIPT)} ${quote(directory)} ${quote(JSON.stringify(ids))} ${quote(PAGE_SCRIPT)}`,
+				`${cutMarginVariable()}python3 -c ${quote(BUNDLE_SCRIPT)} ${quote(directory)} ${quote(JSON.stringify(ids))} ${quote(PAGE_SCRIPT)}`,
 				15000,
 			);
 			if (result.exitCode)
@@ -255,7 +302,9 @@ export function agentOutputArtifacts(
 				)
 				.length(ids.length)
 				.parse(JSON.parse(result.stdout));
-			return bundles.map(({ stdout, stderr }, index) => {
+			return bundles.map((bundle, index) => {
+				const stdout = shownArtifact(bundle.stdout);
+				const stderr = shownArtifact(bundle.stderr);
 				for (const page of [stdout, stderr]) {
 					if (page.reference !== ids[index])
 						throw new Error("Check reference mismatch.");
@@ -291,12 +340,20 @@ export function agentOutputArtifacts(
 			const { machines, vm } = await resolveToolWorkspace(input);
 			const result = await machines.exec(
 				vm,
-				captureCommand(command, timeoutSeconds, randomUUID()),
+				`${cutMarginVariable()}${captureCommand(command, timeoutSeconds, randomUUID())}`,
 				(timeoutSeconds + 5) * 1000,
 			);
 			if (result.exitCode)
 				throw new Error("Could not capture tool output safely.");
-			return JSON.parse(result.stdout) as AgentOutput;
+			const { around, ...output } = JSON.parse(result.stdout) as AgentOutput & {
+				around?: Partial<Record<"stdout" | "stderr", Around>>;
+			};
+			const goesOn = outputMayGoOn({ ...output, status: output.exitCode });
+			for (const stream of ["stdout", "stderr"] as const)
+				output[stream] = shownWindow(output[stream], around?.[stream], {
+					goesOn: goesOn && output[`${stream}NextStart`] === null,
+				}).text;
+			return output;
 		},
 		readTool: tool({
 			description:

@@ -92,7 +92,12 @@ async function start(
 		approvals?: ReadApprovals;
 		remoteReads?: boolean;
 		sealing?: SealingKey;
-		stored?: { chatId: string; messageId: string; text: string }[];
+		stored?: {
+			rowId: string;
+			messageId: string;
+			text: string;
+			acked: boolean;
+		}[];
 		storeFails?: boolean;
 	} = {},
 ) {
@@ -144,10 +149,14 @@ async function start(
 							keys: () => (options.sealing ? [options.sealing] : []),
 							store: async (message) => {
 								if (options.storeFails) throw new Error("disk full");
+								// Like the app's store: a row it holds already is not kept twice.
+								if (options.stored?.some((m) => m.rowId === message.rowId))
+									return;
 								options.stored?.push({
-									chatId: message.chatId,
+									rowId: message.rowId,
 									messageId: message.messageId,
 									text: new TextDecoder().decode(message.plaintext),
+									acked: harness.state.acked.includes(message.rowId),
 								});
 							},
 						},
@@ -255,9 +264,16 @@ describe("the runner on the real hub", () => {
 		expect(lines).toEqual([{ t: "error", code: "denied" }]);
 	});
 
-	it("pulls a sealed message when pushed, stores it BEFORE the ack, and an unstored one is not acked", async () => {
+	it("pulls a sealed message when pushed, stores it before the ack, keeps one copy, and does not ack an unstored one", async () => {
 		const sealing = await generateSealingKey();
-		const stored: { chatId: string; messageId: string; text: string }[] = [];
+		// What is promised: stored before the ack, one copy kept. The server may
+		// hand a message over again until it hears the ack.
+		const stored: {
+			rowId: string;
+			messageId: string;
+			text: string;
+			acked: boolean;
+		}[] = [];
 		const t = await start({ sealing, stored });
 		await until(() => t.runner.hubConnected());
 		const row = async (messageId: string, text: string) => ({
@@ -285,7 +301,12 @@ describe("the runner on the real hub", () => {
 		await harness.notify(DEVICE, "inbox");
 		expect(await until(() => harness.state.acked.includes(good.id))).toBe(true);
 		expect(stored).toEqual([
-			{ chatId: CHAT, messageId: "message-1", text: "hello from my phone" },
+			{
+				rowId: good.id,
+				messageId: "message-1",
+				text: "hello from my phone",
+				acked: false,
+			},
 		]);
 		expect(harness.state.acked).not.toContain(foreign.id);
 		expect(harness.state.inbox.map((r) => r.id)).toEqual([foreign.id]);

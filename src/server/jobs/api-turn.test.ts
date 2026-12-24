@@ -1604,6 +1604,28 @@ it("does not show a storage failure for progress fenced by the user's cancellati
 	);
 });
 
+it("ends as stopped, not as a failure, when saving a step is what finds the person's Stop", async () => {
+	mocks.checkpoint.mockRejectedValueOnce(new ApiTurnCancelled());
+	mocks.runtime.mockImplementation(async (input) => {
+		await input.onStep([
+			...input.messages,
+			{ role: "assistant", content: "First" },
+		]);
+		return input.messages;
+	});
+	expect(await runApiTurn({} as WorkspaceMachines, childTurn)).toBe(
+		"cancelled",
+	);
+	expect(mocks.finalize).toHaveBeenCalledWith(
+		expect.anything(),
+		"cancelled",
+		expect.not.arrayContaining([expect.objectContaining({ kind: "error" })]),
+	);
+	expect(mocks.finalize.mock.calls.at(-1)?.[2].at(-1)).toMatchObject({
+		stopped: true,
+	});
+});
+
 it("saves and queues child failures, including failures before runtime startup", async () => {
 	mocks.owner.mockResolvedValue({
 		id: "session",

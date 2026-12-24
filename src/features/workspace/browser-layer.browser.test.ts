@@ -167,6 +167,38 @@ describe.skipIf(!CHROME)(
 			await page.close();
 		});
 
+		it("still hides, and looks seldom, while the page changes at every frame", async () => {
+			const page = await open();
+			await page.evaluate(() => {
+				const w = window as never as { looks: number };
+				w.looks = 0;
+				const area = document.querySelector("#area") as HTMLElement;
+				const rect = area.getBoundingClientRect.bind(area);
+				area.getBoundingClientRect = () => {
+					w.looks++;
+					return rect();
+				};
+				const main = document.querySelector("main") as HTMLElement;
+				(function stream() {
+					main.append(document.createElement("i"));
+					requestAnimationFrame(stream);
+				})();
+			});
+			await page.waitForTimeout(1000);
+			// Two reads a look: the tick's (7 a second) and one per pause at most (10), not one per frame (60).
+			expect(
+				await page.evaluate(() => (window as never as { looks: number }).looks),
+			).toBeLessThan(60);
+			expect(await shown(page)).toBe(true);
+			await add(page, "position:fixed;inset:0");
+			await settle(page);
+			expect(await shown(page)).toBe(false);
+			await uncover(page);
+			await settle(page);
+			expect(await shown(page)).toBe(true);
+			await page.close();
+		});
+
 		it("is not hidden by something beside it", async () => {
 			const page = await open();
 			await add(page, "position:fixed;top:0;left:0;width:600px;height:800px");

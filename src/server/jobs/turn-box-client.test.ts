@@ -309,6 +309,21 @@ describe("turn box client against the edge", () => {
 		);
 	});
 
+	it("sends why a turn failed with its last write, and only with a failed one", async () => {
+		for (const [state, sent] of [
+			["failed", "model/ProviderError/Error/429/-"],
+			["cancelled", undefined],
+		] as const) {
+			const { client, edge } = await setup();
+			const session = await client.claim();
+			if (!session) throw new Error("no turn claimed");
+			session.failureAtFinalize = "model/ProviderError/Error/429/-";
+			await session.finalize(state, [START_ITEM]);
+			expect(edge.state.finalized).toMatchObject({ state });
+			expect(edge.state.finalized?.failure).toBe(sent);
+		}
+	});
+
 	it("returns null when no turn is queued", async () => {
 		const { client, edge } = await setup();
 		edge.queue.length = 0;

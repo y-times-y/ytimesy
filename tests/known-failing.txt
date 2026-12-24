@@ -12,14 +12,12 @@ packages/desktop/src/local/agent-sessions.test.ts
 packages/ytimesy-cli/src/repo-snapshot.test.ts
 src/domain/subagent-reader.test.ts
 src/features/landing/preview/preview-drift.test.tsx
-src/features/sessions/tool-mapping.test.ts
 src/local-sessions/import-items.test.ts
 src/server/adapters/agent-session-egress.test.ts
 src/server/adapters/agent-session-items.test.ts
 src/server/adapters/agent-session-pages.test.ts
 src/server/adapters/held-for-setup.test.ts
 src/server/adapters/turn-cost-invariant.sql.test.ts
-src/server/claude-box-tools/server.test.ts
 src/server/jobs/api-turn-y-squared-matrix.test.ts
 src/server/jobs/box-claude-turn-e2e.test.ts
 src/server/jobs/box-subscription-turn-e2e.test.ts
@@ -28,7 +26,6 @@ src/server/jobs/turn-box-bundle-imports.test.ts
 src/server/services/command-output-artifacts.test.ts
 src/server/services/lean-helpers.test.ts
 src/server/services/lean-tools.test.ts
-src/server/services/repository-guidance.test.ts
 src/server/sockets/desktop-session.test.ts
 tests/agent-session-delete.test.ts
 tests/api-send-idempotency.test.ts

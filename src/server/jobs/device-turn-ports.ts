@@ -16,6 +16,7 @@ import {
 	LOOK_SCREENS,
 	LOOK_TOOL,
 } from "#/domain/mods-self-check";
+import { REDACTED_NAMES_VARIABLE } from "#/domain/project-secret";
 import type { FileChangeEntry, SessionItem } from "#/domain/session-item";
 import { managedAuth } from "../auth/codex-managed-auth";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
@@ -85,8 +86,14 @@ export function deviceSecretMemory() {
 		set(name: string, value: string) {
 			variables[name] = value;
 		},
-		load(values: Record<string, string>) {
-			loaded = values;
+		/** `redacted`: the names of those that are replaced in what commands print. */
+		load(values: Record<string, string>, redacted: readonly string[]) {
+			loaded = {
+				...values,
+				...(redacted.length
+					? { [REDACTED_NAMES_VARIABLE]: redacted.join(" ") }
+					: {}),
+			};
 		},
 		/** The harness writes secrets for this turn (a reader never does). */
 		activate() {
@@ -510,6 +517,7 @@ export async function deviceTurnPorts(
 			};
 			input.secrets?.load(
 				Object.fromEntries(answer.secrets.map((s) => [s.name, s.value])),
+				answer.secrets.filter((s) => s.kind === "runtime").map((s) => s.name),
 			);
 			return {
 				envFile: "",

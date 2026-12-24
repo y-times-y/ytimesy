@@ -1,4 +1,6 @@
+import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import { LOCKED_APPLY_EDIT } from "./edit-scripts";
+import { COMMAND_OUTPUT_PREFIXES } from "./output-locations";
 
 /**
  * The Python the lean engine (lean-engine.ts) runs on the workspace VM:
@@ -7,7 +9,8 @@ import { LOCKED_APPLY_EDIT } from "./edit-scripts";
  */
 
 /** A file's page (or, in `full` mode, its whole UTF-8 text and hash); images as base64. */
-export const READ_SCRIPT = String.raw`import base64, hashlib, json, os, sys
+export const READ_SCRIPT = String.raw`${VM_SECRETS_PYTHON}
+import hashlib, re, sys
 path, cwd, mode = os.path.expanduser(sys.argv[1]), sys.argv[2], sys.argv[3]
 offset, limit, max_bytes, max_line = int(sys.argv[4]), int(sys.argv[5]), int(sys.argv[6]), int(sys.argv[7])
 if not os.path.isabs(path): path = os.path.join(cwd, path)
@@ -29,18 +32,33 @@ if image:
     if size > 5000000: out({'error': 'Image is larger than 5 MB'})
     out({'image': image, 'base64': base64.b64encode(open(path, 'rb').read()).decode(), 'bytes': size})
 if b'\0' in head: out({'binary': True, 'bytes': size})
-lines, used, total, cut = [], 0, 0, False
+def lines_of(pieces):
+    rest = ''
+    for piece in pieces:
+        if not re.search('[\r\n]', piece): rest += piece; continue
+        found = re.findall('[^\r\n]*(?:\r\n|\n|\r(?!\Z))|[^\r\n]+\r?\Z|\r\Z', rest + piece)
+        rest = '' if found[-1].endswith('\n') or re.search('\r.', found[-1]) else found.pop()
+        yield from found
+    if rest: yield rest
+lines, used, total, cut, before, after, rests = [], 0, 0, False, '', '', {}
+# A command's own output file may end in the middle of a line, and of a secret.
+goes_on = path.startswith(tuple(${JSON.stringify(COMMAND_OUTPUT_PREFIXES)}))
 with open(path, encoding='utf-8', errors='replace', newline='') as handle:
-    for line in handle:
+    for line in lines_of(masked(iter(lambda: handle.read(65536), ''), vm_secret_forms(), lines=True, goes_on=goes_on)):
         total += 1
-        if total < offset or cut: continue
-        if len(lines) >= limit: cut = True; continue
-        text = line.rstrip('\r\n')
-        if max_line and len(text) > max_line: text = text[:max_line] + '... [line truncated]'
+        if total < offset:
+            if MARGIN: before = (before + line)[-MARGIN:]
+            continue
+        text = line.rstrip('\r\n'); rest = ''
+        if max_line and len(text) > max_line: rest = text[max_line:max_line + MARGIN]; text = text[:max_line] + '... [line truncated]'
         size_of = len(text.encode('utf-8')) + 1
-        if used + size_of > max_bytes and lines: cut = True; continue
+        if cut or len(lines) >= limit or (used + size_of > max_bytes and lines):
+            cut = True
+            if len(after) < MARGIN: after = (after + line)[:MARGIN]
+            continue
+        if rest: rests[len(lines)] = rest
         lines.append(text); used += size_of
-out({'lines': lines, 'totalLines': total, 'startLine': offset, 'cut': cut})`;
+out(dict({'lines': lines, 'totalLines': total, 'startLine': offset, 'cut': cut}, **({'around': [before, after], 'rests': rests} if MARGIN else {})))`;
 
 /**
  * Writes a whole file with the runtime's own edit function
@@ -90,16 +108,19 @@ except (ValueError, UnicodeDecodeError, OSError) as error:
 encoded = data.encode('utf-8')
 out({'created': expected is None, 'bytes': len(encoded), 'lines': encoded.count(b'\\n') + (0 if encoded.endswith(b'\\n') or not encoded else 1)})`;
 
-/** A command output file's text from a character offset, its tail kept under a limit. */
-export const TAIL_SCRIPT = String.raw`import json, sys
+/**
+ * The end of a command's output file from a character offset, under a limit,
+ * without a part of a secret at the cut (argv 4: "1" when the output may go
+ * on; `end` then stops before a tail that may be the start of one).
+ */
+export const TAIL_SCRIPT = `${VM_SECRETS_PYTHON}
+import sys
 path, start, max_chars = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
 try:
-    with open(path, encoding='utf-8', errors='replace') as handle: text = handle.read()
+    shown = tail_window(lambda: open(path, encoding='utf-8', errors='replace'), start, max_chars, vm_secret_forms(), MARGIN, sys.argv[4:] == ['1'])
 except FileNotFoundError:
-    text = ''
-part = text[start:]
-lines = part.count('\n') + (1 if part and not part.endswith('\n') else 0)
-print(json.dumps({'text': part[-max_chars:], 'cut': len(part) > max_chars, 'lines': lines, 'end': len(text)}, ensure_ascii=False))`;
+    shown = {'text': '', 'first': 0, 'lines': 0, 'end': 0, 'around': ['', '']}
+print(json.dumps({'text': shown['text'], 'cut': shown['first'] > 0, 'lines': shown['lines'], 'end': shown['end'], 'around': shown['around']}, ensure_ascii=False))`;
 
 /** Absolute paths of rg's file list (stdin), at most 100, with a note when there were more. */
 export const GLOB_RESULTS_SCRIPT = String.raw`import os,sys; lines=[os.path.abspath(l.rstrip('\n')) for l in sys.stdin]; print('\n'.join(lines[:100])); print('(Results are truncated: more than 100 files. Use a more specific path or pattern.)' if len(lines) > 100 else '', end='')`;

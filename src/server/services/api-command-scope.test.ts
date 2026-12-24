@@ -88,10 +88,14 @@ it.runIf(process.platform === "linux")(
 					seconds: 30,
 				}),
 			]).catch(() => {});
-			await vi.waitFor(async () =>
-				expect(
-					(await readFile(join(cwd, "ticks"), "utf8")).length,
-				).toBeGreaterThan(0),
+			// Only that the command started matters here, not how fast: a login
+			// shell on a busy machine can take over a second to reach its first tick.
+			await vi.waitFor(
+				async () =>
+					expect(
+						(await readFile(join(cwd, "ticks"), "utf8")).length,
+					).toBeGreaterThan(0),
+				{ timeout: 8_000 },
 			);
 			await stopApiTurnCommands(workspace, turnId);
 			await command;
@@ -122,7 +126,7 @@ it.runIf(process.platform === "linux")(
 			});
 		}
 	},
-	10_000,
+	20_000,
 );
 
 it("keeps quote-heavy scripts linear in size through nested shell layers", () => {

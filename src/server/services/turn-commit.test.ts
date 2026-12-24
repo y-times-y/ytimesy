@@ -1,4 +1,8 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionItemId } from "#/domain/ids";
 import type { SessionItem } from "#/domain/session-item";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
@@ -346,6 +350,118 @@ it("commits nothing, and says how to go back, when the agent left the checkout o
 		expect(outcome?.notice).toContain(`the checkout is on ${branch}`);
 		expect(outcome?.notice).toContain(`git switch ${chat.workingBranch}`);
 	}
+});
+
+/** Real git: a chat whose turn left its checkout on main (a live first turn, 2026-12-23). */
+describe("a turn that left the checkout on the default branch", () => {
+	let root = "";
+	let app = "";
+	let docs = "";
+	const git = (directory: string, ...args: string[]) => {
+		const result = spawnSync("git", [
+			...["-C", directory, "-c", "user.name=t", "-c", "user.email=t@t"],
+			...args,
+		]);
+		if (result.status !== 0) throw new Error(result.stderr.toString());
+		return result.stdout.toString().trim();
+	};
+	/** As a first turn finds it: main as fetched, and the chat's own branch from there. */
+	async function checkout(name: string) {
+		const directory = join(root, name);
+		await mkdir(directory);
+		git(directory, "init", "-q", "-b", "main");
+		await writeFile(join(directory, "one.txt"), "one\n");
+		git(directory, "add", ".");
+		git(directory, "commit", "-qm", "one");
+		git(directory, "update-ref", "refs/remotes/origin/main", "HEAD");
+		git(directory, "update-ref", "refs/ytimesy/base", "HEAD");
+		git(directory, "branch", chat.workingBranch as string);
+		return directory;
+	}
+	class RealGit extends MemoryWorkspaceRuntime {
+		override async exec(_providerRef: string, argv: string[]) {
+			const result = spawnSync(argv[0] as string, argv.slice(1));
+			return {
+				exitCode: result.status ?? 1,
+				stdout: result.stdout.toString(),
+				stderr: result.stderr.toString(),
+			};
+		}
+		async readTextFile(_providerRef: string, path: string) {
+			return path === "/tmp/ytimesy-project-cwd"
+				? `${app}\n`
+				: await readFile(path, "utf8").catch(() => null);
+		}
+	}
+	const turn = (runtime = new RealGit()) =>
+		commitCompletedSessionTurn(chat, items, runtime);
+
+	beforeEach(async () => {
+		root = await mkdtemp(join(tmpdir(), "ytimesy-turn-"));
+		app = await checkout("primary");
+		docs = await checkout("docs");
+		publication.publish.mockClear();
+		lookup.mockResolvedValue({
+			fullName: "owner/primary",
+			branch: "main",
+			repositories: [
+				{ fullName: "owner/primary", branch: "main" },
+				{ fullName: "owner/docs", branch: "main" },
+			],
+		});
+	});
+	afterEach(() => rm(root, { recursive: true, force: true }));
+
+	it("says nothing when it changed nothing", async () => {
+		expect((await turn())?.notice).toBeUndefined();
+		// What a commit leaves out anyway is not a change either.
+		await mkdir(join(app, "node_modules"));
+		await writeFile(join(app, "node_modules/a.js"), "a\n");
+		expect((await turn())?.notice).toBeUndefined();
+		expect(git(app, "diff", "--cached", "--name-only")).toBe("");
+		expect(publication.publish).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["an edited file", () => writeFile(join(app, "one.txt"), "two\n")],
+		["a new file", () => writeFile(join(app, "new file.txt"), "new\n")],
+		["a deleted file", () => rm(join(app, "one.txt"))],
+		[
+			"a commit made on main",
+			async () => {
+				git(app, "commit", "-q", "--allow-empty", "-m", "mine");
+			},
+		],
+		[
+			"a commit left on the chat's branch",
+			async () => {
+				git(app, "switch", "-q", chat.workingBranch as string);
+				git(app, "commit", "-q", "--allow-empty", "-m", "mine");
+				git(app, "switch", "-q", "main");
+			},
+		],
+		[
+			"a change in the other repository",
+			() => writeFile(join(docs, "one.txt"), "two\n"),
+		],
+	])("still says so for %s", async (_what, change) => {
+		await change();
+		expect((await turn())?.notice).toContain("the checkout is on main");
+		expect(publication.publish).not.toHaveBeenCalled();
+	});
+
+	it("says nothing once the chat's own commits are on GitHub", async () => {
+		git(app, "switch", "-q", chat.workingBranch as string);
+		git(app, "commit", "-q", "--allow-empty", "-m", "mine");
+		git(app, "update-ref", "refs/ytimesy/published", "HEAD");
+		git(app, "switch", "-q", "main");
+		expect((await turn())?.notice).toBeUndefined();
+	});
+
+	it("still says so when the checkout cannot be read", async () => {
+		await rm(join(docs, ".git"), { recursive: true });
+		expect((await turn())?.notice).toContain("the checkout is on main");
+	});
 });
 
 describe("commitSubject", () => {
