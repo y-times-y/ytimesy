@@ -1,8 +1,8 @@
-# Throwaway (never merge): many app starts on a hosted Mac, to catch the start hang.
+# Throwaway (never merge): app starts on a busy hosted Mac, to catch the start hang.
 name: diag-start
 on:
   push:
-    branches: [diag/start-hang]
+    branches: [diag/start-hang-load]
 permissions:
   contents: read
 jobs:
@@ -12,12 +12,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        par: [1, 3]
-        copy: [a]
-        include:
-          - { par: 1, copy: b }
-          - { par: 3, copy: b }
-          - { par: 6, copy: a }
+        copy: [a, b, c, d]
+        electron: ["45.4.1", "44.12.1"]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -27,14 +23,22 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - run: sysctl -n hw.ncpu hw.memsize; sw_vers
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
         working-directory: packages/desktop
       - run: pnpm build
         working-directory: packages/desktop
-      - name: The first folder watch while children start
+      - name: The other Electron
+        if: ${{ matrix.electron != '45.4.1' }}
+        working-directory: packages/desktop
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/e.zip" "https://github.com/electron/electron/releases/download/v${{ matrix.electron }}/electron-v${{ matrix.electron }}-darwin-arm64.zip"
+          D="$(cd node_modules/electron && pwd -P)/dist"
+          mv "$D" "$D.old" && mkdir "$D" && ditto -x -k "$RUNNER_TEMP/e.zip" "$D" && cat "$D/version"
+      - name: App starts while the processor is busy
         working-directory: diag-start
-        run: FAKE_CLAUDE="$PWD/bin/claude" node many.mjs "$GITHUB_WORKSPACE/packages/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron" 6 electron 1
-      - name: App starts
-        working-directory: diag-start
-        run: DESK="$GITHUB_WORKSPACE/packages/desktop" MINUTES=25 PAR=${{ matrix.par }} node loop.mjs
+        run: |
+          for i in 1 2 3 4 5 6; do yes > /dev/null & done
+          DESK="$GITHUB_WORKSPACE/packages/desktop" MINUTES=18 PAR=1 node loop.mjs
+          pkill yes
