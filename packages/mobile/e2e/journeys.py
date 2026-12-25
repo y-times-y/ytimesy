@@ -313,6 +313,28 @@ def sidebar():
     shot("super-agent")
 
 
+def fast_search():
+    """Searching and opening threads quickly, over and over, never closes the app."""
+    def at(text):
+        item = until(lambda: next((i for i in screen() if i["text"] == text), None), f"find {text!r}")
+        return f"input tap {int(item['x'])} {int(item['y'])}; "
+    app = PACKAGE or "host.exp.exponent"
+    running = adb("shell", "pidof", app)
+    menu = at("Open sidebar")
+    open_sidebar()
+    field = at("Search")
+    tap("Search")
+    write("router")
+    gone("Pick a database")
+    row = at("Move routes to the new router")
+    tap("Move routes to the new router")
+    see("Thread actions")
+    for turn in range(25):
+        adb("shell", f"{menu}sleep 0.5; {field}sleep 0.3; input text router; sleep 0.4; {row}sleep 0.4")
+        assert adb("shell", "pidof", app) == running, f"the app closed at search {turn + 1}"
+    see("Thread actions")
+
+
 def merge():
     tap("Pull requests")
     see("Fix flaky checkout test")
@@ -378,7 +400,7 @@ def delete_account():
     assert server()["deletions"] == 2, server()["deletions"]
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, sidebar, merge, older, archive, settings, delete_account]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, sidebar, fast_search, merge, older, archive, settings, delete_account]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
@@ -386,7 +408,7 @@ if PACKAGE:
     JOURNEYS.insert(0, sign_in)
 only = [name for name in os.environ.get("ONLY", "").split(",") if name]
 # These begin on the first screen; the others on the sidebar's list.
-FROM_CHAT = (new_thread, sidebar)
+FROM_CHAT = (new_thread, sidebar, fast_search)
 # These end signed out; an installed build then signs in through the browser again.
 SIGNS_OUT = (settings, delete_account)
 signed_out = False
