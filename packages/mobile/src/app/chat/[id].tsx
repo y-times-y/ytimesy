@@ -46,6 +46,7 @@ import {
 } from "@/components/ui";
 import { type Chat, elapsed, projectName } from "@/lib/chats";
 import { chatWebUrl } from "@/lib/links";
+import { showApp } from "@/lib/splash";
 import { color, space } from "@/lib/theme";
 import { isStepRunning, type TimelineRow } from "@/lib/timeline";
 import { markSeen, useApp } from "@/stores/app";
@@ -281,7 +282,10 @@ function Transcript({
 				initialScrollIndex={firstRow}
 				onLoad={() => {
 					keepEnd();
-					requestAnimationFrame(() => setDrawn(true));
+					requestAnimationFrame(() => {
+						setDrawn(true);
+						showApp();
+					});
 				}}
 				onContentSizeChange={keepEnd}
 				onLayout={keepEnd}

@@ -1,11 +1,11 @@
 import * as Crypto from "expo-crypto";
 import { Platform } from "react-native";
-import { APP_VERSION, BASE_URL } from "./config";
 import {
 	SERVER_FUNCTIONS,
 	type ServerFunction,
 	serverFunctionSource,
-} from "./server-functions";
+} from "#/domain/mobile-server-functions";
+import { APP_VERSION, BASE_URL } from "./config";
 import {
 	decodeAnswer,
 	encodeCall,

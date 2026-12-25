@@ -130,12 +130,18 @@ def home():
     """A fresh server, and the app opened again on its list."""
     server("reset")
     adb("shell", "am", "force-stop", "host.exp.exponent")
-    for _ in range(4):
+    # Opening it again while it loads starts the load over: wait first.
+    for _ in range(3):
         adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", URL, "host.exp.exponent")
-        time.sleep(4)
-        if any("Needs you" in t for t in texts()):
+        try:
+            see("Needs you", 30)
             break
-    see("Needs you", 20)
+        except AssertionError:
+            pass
+    shown = texts()
+    assert any("Needs you" in t for t in shown), f"the list never came: {shown}"
+    # A route's own name must never be a title.
+    assert "index" not in shown, shown
 
 
 def question():

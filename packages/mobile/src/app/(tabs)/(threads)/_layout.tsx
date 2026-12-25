@@ -9,7 +9,13 @@ export default function TabStack() {
 				headerShadowVisible: false,
 				headerStyle: { backgroundColor: color.background },
 				headerTintColor: color.text,
+				headerLargeTitle: true,
+				headerLargeStyle: { backgroundColor: color.background },
+				headerLargeTitleShadowVisible: false,
 			}}
-		/>
+		>
+			{/* Here, not in the screen: a screen's own options arrive a frame late. */}
+			<Stack.Screen name="index" options={{ title: "Threads" }} />
+		</Stack>
 	);
 }

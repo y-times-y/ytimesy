@@ -1,5 +1,5 @@
 import { FlashList } from "@shopify/flash-list";
-import { router, Stack } from "expo-router";
+import { router } from "expo-router";
 import {
 	CircleCheck,
 	CircleDot,
@@ -55,45 +55,35 @@ export default function PullsScreen() {
 		[projects, openPulls],
 	);
 	return (
-		<>
-			<Stack.Screen
-				options={{
-					title: "Pull requests",
-					headerLargeTitle: true,
-					headerLargeStyle: { backgroundColor: color.background },
-					headerLargeTitleShadowVisible: false,
-				}}
-			/>
-			<FlashList
-				contentInsetAdjustmentBehavior="automatic"
-				data={rows}
-				keyExtractor={({ projectId, pull }) => `${projectId}-${pull.number}`}
-				ListEmptyComponent={
-					<View style={styles.fill}>
-						{error ? (
-							<Empty
-								action={{ title: "Try again", onPress: () => void read() }}
-								detail={error}
-								title="Could not load"
-							/>
-						) : pullsLoaded || !hasProjects ? (
-							<Empty title="No open pull requests" />
-						) : (
-							<Loading />
-						)}
-					</View>
-				}
-				refreshControl={
-					<RefreshControl
-						onRefresh={read}
-						refreshing={reading && pullsLoaded}
-						tintColor={color.muted}
-					/>
-				}
-				renderItem={({ item }) => <PullRow {...item} />}
-				testID="pull-list"
-			/>
-		</>
+		<FlashList
+			contentInsetAdjustmentBehavior="automatic"
+			data={rows}
+			keyExtractor={({ projectId, pull }) => `${projectId}-${pull.number}`}
+			ListEmptyComponent={
+				<View style={styles.fill}>
+					{error ? (
+						<Empty
+							action={{ title: "Try again", onPress: () => void read() }}
+							detail={error}
+							title="Could not load"
+						/>
+					) : pullsLoaded || !hasProjects ? (
+						<Empty title="No open pull requests" />
+					) : (
+						<Loading />
+					)}
+				</View>
+			}
+			refreshControl={
+				<RefreshControl
+					onRefresh={read}
+					refreshing={reading && pullsLoaded}
+					tintColor={color.muted}
+				/>
+			}
+			renderItem={({ item }) => <PullRow {...item} />}
+			testID="pull-list"
+		/>
 	);
 }
 

@@ -7,9 +7,11 @@ import { AppState, Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { MenuHost } from "@/components/menu";
+import { holdSplash } from "@/lib/splash";
 import { color } from "@/lib/theme";
 import { startRefreshing, stopRefreshing, useApp } from "@/stores/app";
 
+holdSplash();
 void SystemUI.setBackgroundColorAsync(color.background);
 
 const theme = {
@@ -68,8 +70,8 @@ export default function RootLayout() {
 					>
 						<Stack.Protected guard={signedIn}>
 							<Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-							<Stack.Screen name="chat/[id]" />
-							<Stack.Screen name="pull/[number]" />
+							<Stack.Screen name="chat/[id]" options={{ title: "" }} />
+							<Stack.Screen name="pull/[number]" options={{ title: "" }} />
 							<Stack.Screen
 								name="new"
 								options={{ ...sheet, sheetAllowedDetents: [0.5, 1] }}

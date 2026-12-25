@@ -1,5 +1,5 @@
 /**
- * The web app's server functions this app calls. A function's id on the wire
+ * The web app's server functions the phone app calls. A function's id on the wire
  * is the SHA-256 of where it is declared, which the server's build derives
  * the same way. An installed app cannot follow a rename, so
  * `src/features/sessions/mobile-server-functions.test.ts` in the repository

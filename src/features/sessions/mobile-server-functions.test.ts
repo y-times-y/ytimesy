@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { SERVER_FUNCTIONS } from "../../../packages/mobile/src/lib/server-functions";
+import { SERVER_FUNCTIONS } from "../../domain/mobile-server-functions";
 
 /**
  * An installed phone app finds a server function by its file and its name, and

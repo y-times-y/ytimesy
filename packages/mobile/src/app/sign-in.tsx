@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Wordmark } from "@/components/brand";
@@ -7,6 +7,7 @@ import { Button, ErrorNote, Txt } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { BASE_URL } from "@/lib/config";
 import { signIn } from "@/lib/sign-in";
+import { showApp } from "@/lib/splash";
 import { space } from "@/lib/theme";
 import { adoptSession } from "@/stores/app";
 
@@ -17,6 +18,7 @@ const WAYS = [
 ] as const;
 
 export default function SignInScreen() {
+	useEffect(showApp, []);
 	const insets = useSafeAreaInsets();
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);

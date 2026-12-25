@@ -2,7 +2,7 @@ import { FlashList } from "@shopify/flash-list";
 import { Image } from "expo-image";
 import { router, Stack } from "expo-router";
 import { ChevronDown, ChevronRight, Plus } from "lucide-react-native";
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import {
 	Platform,
 	RefreshControl,
@@ -18,6 +18,7 @@ import { Empty, Icon, IconButton, Loading, Press, Txt } from "@/components/ui";
 import { type Chat, projectName, sectionOf } from "@/lib/chats";
 import { BASE_URL } from "@/lib/config";
 import { haptic } from "@/lib/haptics";
+import { showApp } from "@/lib/splash";
 import { color, space } from "@/lib/theme";
 import { refresh, useApp } from "@/stores/app";
 
@@ -80,6 +81,12 @@ export default function ThreadsScreen() {
 		return homeRows(shown, showAll || search !== "");
 	}, [chats, project, search, showAll, byId]);
 
+	// With no rows there is no list to wait for.
+	const empty = !rows.length;
+	useEffect(() => {
+		if (empty) showApp();
+	}, [empty]);
+
 	const newThread = () => {
 		haptic("tap");
 		const target = project ?? (projects.length === 1 ? projects[0]?.id : null);
@@ -95,10 +102,6 @@ export default function ThreadsScreen() {
 		<>
 			<Stack.Screen
 				options={{
-					title: "Threads",
-					headerLargeTitle: true,
-					headerLargeStyle: { backgroundColor: color.background },
-					headerLargeTitleShadowVisible: false,
 					headerSearchBarOptions: {
 						placeholder: "Search threads",
 						hideWhenScrolling: true,
@@ -144,6 +147,7 @@ export default function ThreadsScreen() {
 				keyboardDismissMode="on-drag"
 				keyboardShouldPersistTaps="handled"
 				keyExtractor={(row) => row.id}
+				onLoad={showApp}
 				ListEmptyComponent={
 					!loaded || error ? (
 						<View style={styles.fill}>
