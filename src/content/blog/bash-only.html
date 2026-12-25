@@ -11,7 +11,7 @@
 	<li><strong>All 240 runs passed</strong>, with the tools and without them.</li>
 	<li><strong>20 to 38% fewer input tokens</strong> with only bash, and fewer on every one of the ten tasks.</li>
 	<li><strong>Nobody used read.</strong> Not once in 120 runs where it was available.</li>
-	<li><strong>In real work, Opus 5.6 never used the edit tool on code.</strong> It writes its own in Python.</li>
+	<li><strong>In real work, Opus 5.6 never used the edit tool on code.</strong> It used bash.</li>
 </ul>
 
 <h2>The test</h2>
@@ -121,27 +121,6 @@ change files with it too.</pre>
 <figcaption>Calls from November 2 to December 24, 2026; Opus 5.6 from December 21. Read counts text files. Bash counts only commands that edited a file.</figcaption>
 </figure>
 <p>All five of Opus 5.6’s edits were to Claude Code’s own memory notes. <strong>On the code itself: zero.</strong></p>
-
-<h2>It writes its own edit tool</h2>
-<p>You might expect a lot of <code>sed</code>. It’s mostly Python.</p>
-<figure>
-<div class="chart-head"><span class="ch-title">What Opus 5.6 runs in bash to edit a file</span></div>
-<div class="bar"><span>Python</span><i style="--v: 77"></i><b>77%</b></div>
-<div class="bar"><span>sed</span><i style="--v: 15"></i><b>15%</b></div>
-<div class="bar"><span>Both</span><i style="--v: 4"></i><b>4%</b></div>
-<div class="bar"><span>Other</span><i style="--v: 4"></i><b>4%</b></div>
-<figcaption>Of 1,540 bash edits. Other is Node, Perl and patches.</figcaption>
-</figure>
-<p>A typical one looks like this:</p>
-<pre class="snippet">python3 - &lt;&lt;'E'
-p = 'src/app.ts'
-s = open(p).read()
-assert s.count(old) == 1
-s = s.replace(old, new)
-open(p, 'w').write(s)
-E</pre>
-<p>Find the old text, make sure it appears exactly once, replace it. That’s an edit tool. The model had one the whole time and wrote its own.</p>
-<p>And its own does more. One script can change five files, check each one and run the tests, all in a single step. With a built-in edit tool, that’s often several steps, and the model rereads everything at each one.</p>
 
 <h2>So I deleted them</h2>
 <p>In ytimesy’s own agent, read, write and edit are gone, whichever model you pick. It works on your files with just bash.</p>
