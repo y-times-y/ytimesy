@@ -359,7 +359,7 @@ it("gives product turns run_code beside the normal tools, with the bridge's text
 	// codeMode=on, not primary: tools are direct and nothing is deferred.
 	expect(input.toolOrder).toBeUndefined();
 	expect(Object.keys(input.tools)[0]).not.toBe("run_code");
-	expect(input.instructions).toContain(codeModeInstructions("core"));
+	expect(input.instructions).toContain(codeModeInstructions("bash"));
 	expect(input.instructions).not.toContain("run_code is your main tool");
 	for (const name of [
 		"bash",
