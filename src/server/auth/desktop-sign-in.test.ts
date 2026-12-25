@@ -2,6 +2,8 @@ import { betterAuth } from "better-auth";
 import { memoryAdapter } from "better-auth/adapters/memory";
 import { describe, expect, it, vi } from "vitest";
 import {
+	APP_EXCHANGE_HEADER,
+	APP_HAND_BACK,
 	DESKTOP_EXCHANGE_HEADER,
 	DESKTOP_SIGN_IN_CALLBACK_PATH,
 	desktopSignInChallenge,
@@ -282,6 +284,77 @@ describe("signing in to the desktop app in the browser", () => {
 		expect(await read(signed, now + 11 * 60_000)).toBeNull();
 	});
 
+	it("hands the phone app its code through the app's scheme, and answers its exchange with a cookie it can read", async () => {
+		const auth = testAuth();
+		const browser = await browserSession(auth);
+		const verifier = randomDesktopSignInToken();
+		const start = new URL("/api/desktop/sign-in", appUrl);
+		start.search = new URLSearchParams({
+			provider: "email",
+			challenge: await desktopSignInChallenge(verifier),
+			handBack: APP_HAND_BACK,
+		}).toString();
+		const started = await startDesktopSignIn(
+			new Request(start),
+			appUrl,
+			async () => {
+				throw new Error("Email never asks a provider");
+			},
+			SECRET,
+		);
+		expect(started.headers.get("location")).toBe(
+			`${appUrl}/auth/sign-in?redirectTo=%2Fapp-sign-in`,
+		);
+		const finished = await finishInBrowser(
+			auth,
+			`${browser}; ${cookiesOf(started).join("; ")}`,
+		);
+		const back = new URL(finished.headers.get("location") ?? "");
+		expect(back.href).toMatch(/^ytimesy:\/\/sign-in\?code=/);
+		const headers = {
+			[DESKTOP_EXCHANGE_HEADER.code]: back.searchParams.get("code") ?? "",
+			[APP_EXCHANGE_HEADER]: "1",
+		};
+		const spent = await exchange(auth, {
+			...headers,
+			[DESKTOP_EXCHANGE_HEADER.verifier]: verifier,
+		});
+		expect(spent.status).toBe(200);
+		const session = await auth.api.getSession({
+			headers: new Headers({ cookie: cookiesOf(spent).join("; ") }),
+		});
+		expect(session?.user.email).toBe("ada@example.com");
+		// Spent: a second try is refused as JSON, with no session.
+		const again = await exchange(auth, {
+			...headers,
+			[DESKTOP_EXCHANGE_HEADER.verifier]: verifier,
+		});
+		expect(again.status).toBe(401);
+		expect(cookiesOf(again).some((c) => c.includes("session_token"))).toBe(
+			false,
+		);
+	});
+
+	it("another app that takes the scheme cannot spend the phone's code", async () => {
+		const auth = testAuth();
+		const browser = await browserSession(auth);
+		const { challenge } = await appStarts();
+		const pending = `ytimesy_desktop_sign_in=${await pendingCookieValue(
+			{ challenge, port: APP_HAND_BACK, returnTo: "/" },
+			SECRET,
+		)}`;
+		const finished = await finishInBrowser(auth, `${browser}; ${pending}`);
+		const code = new URL(
+			finished.headers.get("location") ?? "",
+		).searchParams.get("code");
+		const stolen = await exchange(auth, {
+			[DESKTOP_EXCHANGE_HEADER.code]: code ?? "",
+			[DESKTOP_EXCHANGE_HEADER.verifier]: randomDesktopSignInToken(),
+			[APP_EXCHANGE_HEADER]: "1",
+		});
+		expect(stolen.status).toBe(401);
+	});
+
 	it("refuses unusable start links", () => {
 		const link = (query: string) =>
 			parseStartQuery(new URL(`${appUrl}/api/desktop/sign-in?${query}`));
@@ -291,6 +364,14 @@ describe("signing in to the desktop app in the browser", () => {
 		).not.toBeNull();
 		expect(
 			link(`provider=twitter&challenge=${challenge}&port=5000`),
+		).toBeNull();
+		// Email starts only from the phone app; the desktop app has its own form.
+		expect(link(`provider=email&challenge=${challenge}&port=5000`)).toBeNull();
+		expect(
+			link(`provider=email&challenge=${challenge}&handBack=app`),
+		).not.toBeNull();
+		expect(
+			link(`provider=github&challenge=${challenge}&handBack=other`),
 		).toBeNull();
 		expect(link(`provider=github&challenge=short&port=5000`)).toBeNull();
 		expect(link(`provider=github&challenge=${challenge}&port=80`)).toBeNull();

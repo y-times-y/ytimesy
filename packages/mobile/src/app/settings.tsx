@@ -1,0 +1,77 @@
+import { router } from "expo-router";
+import { ArrowUpRight } from "lucide-react-native";
+import { StyleSheet, View } from "react-native";
+import { openLink } from "@/components/markdown";
+import { confirm } from "@/components/menu";
+import { Sheet } from "@/components/sheet";
+import { Button, Icon, Press, Txt } from "@/components/ui";
+import { APP_VERSION, BASE_URL } from "@/lib/config";
+import { color, space } from "@/lib/theme";
+import { signOut, useApp } from "@/stores/app";
+
+const LINKS = [
+	{ title: "Models, GitHub and usage", path: "/" },
+	{ title: "Privacy", path: "/privacy" },
+	{ title: "Terms", path: "/terms" },
+] as const;
+
+export default function SettingsSheet() {
+	const account = useApp((state) => state.account);
+	return (
+		<Sheet title={account?.name || "Account"}>
+			{account ? (
+				<Txt selectable size="label" tone="muted">
+					{account.email}
+				</Txt>
+			) : null}
+			<View>
+				{LINKS.map(({ title, path }) => (
+					<Press
+						accessibilityRole="link"
+						key={title}
+						onPress={() => openLink(`${BASE_URL}${path}`)}
+						style={styles.row}
+					>
+						<Txt size="row" style={styles.grow}>
+							{title}
+						</Txt>
+						<Icon of={ArrowUpRight} size={16} tint={color.muted} />
+					</Press>
+				))}
+			</View>
+			<Button
+				kind="danger"
+				onPress={() =>
+					confirm({
+						title: "Sign out of ytimesy?",
+						action: "Sign out",
+						danger: true,
+						onConfirm: () => {
+							router.back();
+							void signOut();
+						},
+					})
+				}
+				style={styles.signOut}
+				testID="sign-out"
+				title="Sign out"
+			/>
+			<Txt size="tiny" style={styles.version} tone="faint">
+				Version {APP_VERSION}
+			</Txt>
+		</Sheet>
+	);
+}
+
+const styles = StyleSheet.create({
+	row: {
+		alignItems: "center",
+		borderBottomColor: color.line,
+		borderBottomWidth: 1,
+		flexDirection: "row",
+		minHeight: 54,
+	},
+	grow: { flex: 1 },
+	signOut: { backgroundColor: color.press, marginTop: space.sm },
+	version: { textAlign: "center" },
+});

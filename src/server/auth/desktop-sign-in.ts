@@ -1,36 +1,48 @@
 import type { BetterAuthPlugin } from "better-auth";
-import { createAuthEndpoint, getSessionFromCtx } from "better-auth/api";
+import {
+	APIError,
+	createAuthEndpoint,
+	getSessionFromCtx,
+} from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import * as z from "zod";
 import {
+	APP_EXCHANGE_HEADER,
+	APP_HAND_BACK,
+	APP_SIGN_IN_RETURN,
 	DESKTOP_EXCHANGE_HEADER,
 	DESKTOP_SIGN_IN_CODE_TTL_MS,
 	DESKTOP_SIGN_IN_FINISH,
 	DESKTOP_SIGN_IN_WINDOW_MS,
 	type DesktopSignInProvider,
 	desktopSignInChallenge,
+	handBackUrl,
 	isDesktopSignInProvider,
 	isDesktopSignInToken,
-	loopbackCallbackUrl,
 	loopbackPort,
 	randomDesktopSignInToken,
+	type SignInHandBack,
 } from "#/domain/desktop-sign-in";
-import { safeReturnTo } from "#/domain/return-to";
+import { RETURN_TO_PARAM, safeReturnTo } from "#/domain/return-to";
 
 /**
  * The server's side of signing in to the desktop app in the user's browser
  * (src/domain/desktop-sign-in.ts has the whole flow and why it is safe).
  */
 
-/** The browser's sign-in in progress: the app's challenge and port. */
+/** The browser's sign-in in progress: the app's challenge and where its code goes. */
 const PENDING_COOKIE = "ytimesy_desktop_sign_in";
 const VERIFICATION_PREFIX = "desktop-sign-in:";
 
 type Pending = {
 	readonly challenge: string;
-	readonly port: number;
+	/** The app's port on 127.0.0.1, or "app" for the phone app's scheme. */
+	readonly port: SignInHandBack;
 	readonly returnTo: string;
 };
+
+const handBack = (value: unknown): SignInHandBack | null =>
+	value === APP_HAND_BACK ? APP_HAND_BACK : loopbackPort(value);
 
 const encoder = new TextEncoder();
 
@@ -95,7 +107,7 @@ export async function readPendingCookie(
 				Buffer.from(payload, "base64url").toString("utf8"),
 			) as Pending & { exp?: number };
 			if (typeof value.exp !== "number" || value.exp < now) return null;
-			const port = loopbackPort(value?.port);
+			const port = handBack(value?.port);
 			if (!isDesktopSignInToken(value?.challenge) || !port) return null;
 			return {
 				challenge: value.challenge,
@@ -116,15 +128,21 @@ function pendingCookie(appUrl: string, value: string, maxAgeSeconds: number) {
 
 /** What the browser's start link asks for; null when any part is unusable. */
 export function parseStartQuery(url: URL): {
-	readonly provider: DesktopSignInProvider;
+	readonly provider: DesktopSignInProvider | "email";
 	readonly pending: Pending;
 } | null {
 	const provider = url.searchParams.get("provider");
 	const challenge = url.searchParams.get("challenge");
-	const port = loopbackPort(url.searchParams.get("port"));
-	if (!isDesktopSignInProvider(provider) || !isDesktopSignInToken(challenge))
-		return null;
-	if (!port) return null;
+	const port =
+		url.searchParams.get("handBack") === APP_HAND_BACK
+			? APP_HAND_BACK
+			: loopbackPort(url.searchParams.get("port"));
+	if (!port || !isDesktopSignInToken(challenge)) return null;
+	// Email is the phone app's: the desktop app shows that form itself.
+	const known =
+		isDesktopSignInProvider(provider) ||
+		(provider === "email" && port === APP_HAND_BACK);
+	if (!known) return null;
 	return {
 		provider,
 		pending: {
@@ -165,6 +183,23 @@ export async function startDesktopSignIn(
 			"This sign-in link is not valid",
 			"Go back to the ytimesy app and choose how to sign in again.",
 		);
+	const pending = pendingCookie(
+		appUrl,
+		await pendingCookieValue(asked.pending, secret),
+		DESKTOP_SIGN_IN_WINDOW_MS / 1000,
+	);
+	if (asked.provider === "email") {
+		const page = new URL("/auth/sign-in", appUrl);
+		page.searchParams.set(RETURN_TO_PARAM, APP_SIGN_IN_RETURN);
+		return new Response(null, {
+			status: 302,
+			headers: {
+				Location: page.toString(),
+				"Cache-Control": "no-store",
+				"Set-Cookie": pending,
+			},
+		});
+	}
 	const finish = new URL(DESKTOP_SIGN_IN_FINISH, appUrl).toString();
 	// A provider the server has not set up throws: a page, not a crash.
 	const started = await signInSocial({
@@ -189,14 +224,7 @@ export async function startDesktopSignIn(
 	});
 	for (const cookie of started.headers.getSetCookie())
 		headers.append("Set-Cookie", cookie);
-	headers.append(
-		"Set-Cookie",
-		pendingCookie(
-			appUrl,
-			await pendingCookieValue(asked.pending, secret),
-			DESKTOP_SIGN_IN_WINDOW_MS / 1000,
-		),
-	);
+	headers.append("Set-Cookie", pending);
 	return new Response(null, { status: 302, headers });
 }
 
@@ -233,7 +261,7 @@ const codeIdentifier = async (code: string) =>
  *
  * - GET /desktop/finish (in the browser, after the provider): one code for the
  *   account the browser just signed in as and the app's challenge, handed to
- *   the app on 127.0.0.1.
+ *   the app on 127.0.0.1, or to the phone app through its scheme.
  * - GET /desktop/exchange (in the app's window, with its headers): the code and
  *   verifier become a new session of the app's own, set as Better Auth sets
  *   every session cookie.
@@ -273,7 +301,7 @@ export function desktopSignIn(): BetterAuthPlugin {
 						: await getSessionFromCtx(c).catch(() => null);
 					if (!session)
 						throw c.redirect(
-							loopbackCallbackUrl(pending.port, { error: "sign_in_failed" }),
+							handBackUrl(pending.port, { error: "sign_in_failed" }),
 						);
 					const code = randomDesktopSignInToken();
 					const stored: StoredCode = {
@@ -286,7 +314,7 @@ export function desktopSignIn(): BetterAuthPlugin {
 						value: JSON.stringify(stored),
 						expiresAt: new Date(Date.now() + DESKTOP_SIGN_IN_CODE_TTL_MS),
 					});
-					throw c.redirect(loopbackCallbackUrl(pending.port, { code }));
+					throw c.redirect(handBackUrl(pending.port, { code }));
 				},
 			),
 			desktopSignInExchange: createAuthEndpoint(
@@ -297,8 +325,15 @@ export function desktopSignIn(): BetterAuthPlugin {
 					metadata: { isAction: false },
 				},
 				async (c) => {
+					const fromPhone = c.headers?.get(APP_EXCHANGE_HEADER) === "1";
 					const failed = () =>
-						c.redirect(new URL("/auth/sign-in", c.context.baseURL).toString());
+						fromPhone
+							? new APIError("UNAUTHORIZED", {
+									message: "Sign-in did not finish. Try again.",
+								})
+							: c.redirect(
+									new URL("/auth/sign-in", c.context.baseURL).toString(),
+								);
 					const code = c.headers?.get(DESKTOP_EXCHANGE_HEADER.code);
 					const verifier = c.headers?.get(DESKTOP_EXCHANGE_HEADER.verifier);
 					// Only the app's window sends these headers: no link or
@@ -330,6 +365,7 @@ export function desktopSignIn(): BetterAuthPlugin {
 						user.id,
 					);
 					await setSessionCookie(c, { session, user });
+					if (fromPhone) return c.json({ signedIn: true });
 					throw c.redirect(
 						new URL(
 							safeReturnTo(stored.returnTo),

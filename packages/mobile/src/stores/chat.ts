@@ -1,0 +1,487 @@
+import * as Crypto from "expo-crypto";
+import { createStore, type StoreApi } from "zustand";
+import type { ListedModel } from "#/domain/listed-model";
+import type { SendBlocker } from "#/domain/send-blocked";
+import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
+import type { TurnPhase } from "#/domain/turn-phase";
+import { call, errorMessage } from "@/lib/api";
+import { haptic } from "@/lib/haptics";
+import { followChat, type LiveProgress } from "@/lib/live";
+import {
+	harnessOf,
+	type ModelSection,
+	modelSections,
+	offersFast,
+} from "@/lib/models";
+import { readStored, removeStored, writeStored } from "@/lib/storage";
+import { reuseRows, type TimelineRow, timelineRows } from "@/lib/timeline";
+import { noteChat, refresh, useApp } from "./app";
+
+export type PickedImage = {
+	readonly id: string;
+	readonly name: string;
+	readonly uri: string;
+	readonly mediaType: string;
+	readonly base64: string;
+};
+
+/** The server's view of a chat (`PublicCodexSession`), as far as the phone reads it. */
+type ServerView = {
+	readonly agentSessionId?: string | null;
+	readonly selectedBranch?: string | null;
+	readonly models?: readonly ListedModel[];
+	readonly listedModelId?: string;
+	readonly canSend?: boolean;
+	readonly sendBlockers?: readonly SendBlocker[];
+	readonly turnStatus?: SessionTurnStatus;
+	readonly turnPhase?: TurnPhase;
+	readonly items?: readonly SessionItem[];
+	readonly hasOlderItems?: boolean;
+};
+
+export type ChatState = {
+	readonly projectId: string;
+	readonly sessionId: string | null;
+	readonly items: readonly SessionItem[];
+	readonly rows: readonly TimelineRow[];
+	readonly turnStatus: SessionTurnStatus;
+	readonly phase?: TurnPhase;
+	readonly hasOlderItems: boolean;
+	readonly branch: string | null;
+	readonly models: readonly ListedModel[];
+	readonly sections: readonly ModelSection[];
+	readonly listedModelId: string;
+	readonly canSend: boolean;
+	readonly blockers: readonly SendBlocker[];
+	readonly loading: boolean;
+	readonly loadingOlder: boolean;
+	readonly sending: boolean;
+	readonly stopping: boolean;
+	readonly connected: boolean;
+	readonly error: string | null;
+	readonly draft: string;
+	readonly images: readonly PickedImage[];
+	readonly modelId: string | null;
+	readonly levelId: string | null;
+	readonly fast: boolean;
+};
+
+type SavedChat = Pick<
+	ChatState,
+	"items" | "hasOlderItems" | "models" | "listedModelId" | "branch"
+>;
+
+/** The end of a chat kept on the phone, so opening it again is instant. */
+const SAVED_ITEMS = 60;
+const SAVED_BYTES = 400_000;
+
+/**
+ * The transcript after a newer copy of its end: turns the reader scrolled up
+ * to stay in place above it. Null when the copy does not join what is shown.
+ */
+export function joinOlder(
+	shown: readonly SessionItem[],
+	latest: readonly SessionItem[],
+): readonly SessionItem[] | null {
+	const first = latest[0]?.id;
+	const joint = first ? shown.findIndex(({ id }) => id === first) : -1;
+	return joint > 0 ? [...shown.slice(0, joint), ...latest] : null;
+}
+
+export type ChatHandle = ReturnType<typeof createChat>;
+
+function createChat(projectId: string, openedId: string | null) {
+	const savedKey = (id: string) => `chat:${id}`;
+	const draftKey = (id: string | null) => `draft:${id ?? `new-${projectId}`}`;
+	const saved = openedId ? readStored<SavedChat>(savedKey(openedId)) : null;
+	const items = saved?.items ?? [];
+
+	const store: StoreApi<ChatState> = createStore<ChatState>(() => ({
+		projectId,
+		sessionId: openedId,
+		items,
+		rows: timelineRows(items),
+		turnStatus: "idle",
+		hasOlderItems: saved?.hasOlderItems ?? false,
+		branch: saved?.branch ?? null,
+		models: saved?.models ?? [],
+		sections: [],
+		listedModelId: saved?.listedModelId ?? "",
+		canSend: true,
+		blockers: [],
+		loading: openedId !== null && saved === null,
+		loadingOlder: false,
+		sending: false,
+		stopping: false,
+		connected: true,
+		error: null,
+		draft: readStored<string>(draftKey(openedId)) ?? "",
+		images: [],
+		modelId: null,
+		levelId: null,
+		fast: false,
+	}));
+	const { getState: get, setState: set } = store;
+
+	/** Shown at once, until a copy from the server holds it. */
+	let pending: SessionItem | null = null;
+	let unfollow: (() => void) | null = null;
+	let polling: ReturnType<typeof setTimeout> | null = null;
+	let viewers = 0;
+	let modelsRead: Promise<void> = Promise.resolve();
+
+	const listed = () =>
+		useApp.getState().chats.find(({ id }) => id === get().sessionId);
+
+	const scope = () => ({
+		projectId,
+		...(get().sessionId ? { sessionId: get().sessionId } : {}),
+		...(listed()?.harnessId ? { harnessId: listed()?.harnessId } : {}),
+	});
+
+	function showItems(latest: readonly SessionItem[], hasOlderItems: boolean) {
+		const shown = get().items.filter(({ id }) => id !== pending?.id);
+		if (pending && latest.some(({ id }) => id === pending?.id)) pending = null;
+		const joined = joinOlder(shown, latest);
+		const next = [...(joined ?? latest), ...(pending ? [pending] : [])];
+		set((state) => ({
+			items: next,
+			rows: reuseRows(state.rows, timelineRows(next)),
+			hasOlderItems: joined ? state.hasOlderItems : hasOlderItems,
+		}));
+	}
+
+	function save() {
+		const { sessionId, items, hasOlderItems, models, listedModelId, branch } =
+			get();
+		if (!sessionId || !items.length) return;
+		const kept: SavedChat = {
+			items: items.slice(-SAVED_ITEMS),
+			hasOlderItems: hasOlderItems || items.length > SAVED_ITEMS,
+			models,
+			listedModelId,
+			branch,
+		};
+		if (JSON.stringify(kept).length <= SAVED_BYTES)
+			writeStored(savedKey(sessionId), kept);
+	}
+
+	function takeView(view: ServerView) {
+		const turnStatus = view.turnStatus ?? "idle";
+		set((state) => ({
+			turnStatus,
+			phase: view.turnPhase,
+			branch: view.selectedBranch ?? state.branch,
+			models: view.models?.length ? view.models : state.models,
+			listedModelId: view.listedModelId || state.listedModelId,
+			canSend: view.canSend ?? true,
+			blockers: view.sendBlockers ?? [],
+			loading: false,
+			error: null,
+		}));
+		showItems(view.items ?? [], view.hasOlderItems ?? false);
+		const { sessionId } = get();
+		if (sessionId) noteChat(sessionId, { turnStatus });
+		save();
+	}
+
+	async function read() {
+		try {
+			const answer = await call<{ mode: string; view?: ServerView }>(
+				"readChat",
+				scope(),
+			);
+			if (answer.mode !== "full" || !answer.view) return;
+			if (get().sessionId) takeView(answer.view);
+			else {
+				// Not made yet: only what a first message needs to know.
+				const { models, listedModelId, canSend, sendBlockers } = answer.view;
+				set({
+					models: models ?? [],
+					listedModelId: listedModelId ?? "",
+					canSend: canSend ?? true,
+					blockers: sendBlockers ?? [],
+				});
+			}
+		} catch (error) {
+			// Before a first message only a model matters, from whichever source.
+			if (!get().sessionId) await modelsRead;
+			const { items, sessionId, sections } = get();
+			const usable = items.length > 0 || (!sessionId && sections.length > 0);
+			set({
+				loading: false,
+				...(usable ? {} : { error: errorMessage(error) }),
+			});
+		}
+	}
+
+	async function readModels() {
+		const [chatgpt, api] = await Promise.all(
+			["codex", "api"].map((provider) =>
+				call<ListedModel[]>("modelCatalog", { provider }).catch(() => []),
+			),
+		);
+		set({ sections: modelSections(chatgpt ?? [], api ?? []) });
+	}
+
+	function takeProgress(progress: LiveProgress) {
+		const before = get().turnStatus;
+		const { turnStatus, phase } = progress;
+		set({ turnStatus, phase, loading: false, connected: true, error: null });
+		showItems(progress.items, progress.hasOlderItems);
+		noteChat(progress.sessionId, { turnStatus });
+		if (before === "running" && turnStatus !== "running") {
+			haptic(turnStatus === "failed" ? "failure" : "success");
+			save();
+			// The turn's end can change what may be sent next.
+			void read();
+			void refresh();
+		}
+	}
+
+	function poll() {
+		if (polling) return;
+		const next = async () => {
+			await read();
+			if (!polling) return;
+			const running = get().turnStatus === "running";
+			polling = setTimeout(next, running ? 1_500 : 10_000);
+		};
+		polling = setTimeout(next, 0);
+	}
+
+	function stopPolling() {
+		if (polling) clearTimeout(polling);
+		polling = null;
+	}
+
+	function follow() {
+		const { sessionId } = get();
+		if (unfollow || !sessionId || viewers === 0) return;
+		unfollow = followChat(
+			{ projectId, sessionId },
+			{
+				progress: takeProgress,
+				notOffered: poll,
+				gone: () => set({ error: "This thread is no longer available." }),
+				connection: (connected) => {
+					set({ connected });
+					// Some networks block sockets but not requests.
+					if (connected) stopPolling();
+					else poll();
+				},
+			},
+		);
+	}
+
+	function rest() {
+		unfollow?.();
+		unfollow = null;
+		stopPolling();
+		save();
+	}
+
+	const selectedModel = () => {
+		const { modelId, listedModelId, sections, models } = get();
+		const known = [...sections.flatMap((section) => section.models), ...models];
+		const id = modelId ?? listedModelId;
+		return known.find((model) => model.id === id) ?? known[0];
+	};
+
+	async function send(
+		text: string,
+		options: {
+			readonly images?: readonly PickedImage[];
+			readonly continueOn?: string;
+			readonly approvesPlan?: boolean;
+		} = {},
+	): Promise<boolean> {
+		const model = selectedModel();
+		if (!model || get().sending) return false;
+		const messageId = Crypto.randomUUID();
+		const { sessionId, levelId, fast } = get();
+		const images = options.images ?? [];
+		const level = model.reasoning?.levels.some(({ id }) => id === levelId)
+			? levelId
+			: model.reasoning?.defaultLevelId;
+		pending = {
+			kind: "userMessage",
+			id: messageId as SessionItem["id"],
+			text,
+			sending: true,
+			sentBy: "person",
+		};
+		set({ sending: true, error: null });
+		showItems(get().items, get().hasOlderItems);
+		haptic("send");
+		try {
+			const view = await call<ServerView>("send", {
+				...scope(),
+				harnessId: harnessOf(model.id),
+				text,
+				modelId: model.id,
+				userMessageId: messageId,
+				...(sessionId ? {} : { createNew: true }),
+				...(level ? { variant: level } : {}),
+				...(fast && offersFast(model) ? { fast: true, speed: "fast" } : {}),
+				...(options.continueOn ? { continueOn: options.continueOn } : {}),
+				...(options.approvesPlan ? { approvesPlan: true } : {}),
+				...(images.length
+					? {
+							attachments: images.map(({ name, mediaType, base64 }) => ({
+								name,
+								mediaType,
+								base64,
+							})),
+						}
+					: {}),
+			});
+			if (!sessionId && view.agentSessionId) {
+				set({ sessionId: view.agentSessionId });
+				open.set(view.agentSessionId, handle);
+				open.delete(newKey(projectId));
+			}
+			takeView(view);
+			follow();
+			void refresh();
+			return true;
+		} catch (error) {
+			const failed = pending?.id;
+			pending = null;
+			const kept = get().items.filter(({ id }) => id !== failed);
+			set({
+				items: kept,
+				rows: timelineRows(kept),
+				error: errorMessage(error),
+			});
+			haptic("failure");
+			return false;
+		} finally {
+			set({ sending: false });
+		}
+	}
+
+	const handle = {
+		store,
+		selectedModel,
+		send,
+		/** The screen is showing the chat; the answer stops that. */
+		view() {
+			viewers += 1;
+			modelsRead = readModels();
+			void read();
+			follow();
+			return () => {
+				viewers -= 1;
+				if (viewers === 0) rest();
+			};
+		},
+		/** The app came back to the front: the socket may be long dead. */
+		wake() {
+			if (viewers === 0) return;
+			rest();
+			follow();
+		},
+		sleep: rest,
+		setDraft(draft: string) {
+			set({ draft });
+			const key = draftKey(get().sessionId);
+			if (draft) writeStored(key, draft);
+			else removeStored(key);
+		},
+		addImages(images: readonly PickedImage[]) {
+			set((state) => ({ images: [...state.images, ...images] }));
+		},
+		removeImage(id: string) {
+			set((state) => ({ images: state.images.filter((i) => i.id !== id) }));
+		},
+		async sendDraft() {
+			const { draft, images, sessionId } = get();
+			const text = draft.trim();
+			if (!text && !images.length) return;
+			removeStored(draftKey(sessionId));
+			set({ draft: "", images: [] });
+			if (await send(text, { images })) return;
+			// Not sent: back in the composer, unless something new was typed.
+			if (!get().draft) handle.setDraft(draft);
+			set((state) => ({ images: [...images, ...state.images] }));
+		},
+		async stop() {
+			if (!get().sessionId || get().stopping) return;
+			set({ stopping: true });
+			haptic("tap");
+			try {
+				takeView(await call<ServerView>("stop", scope()));
+			} catch (error) {
+				set({ error: errorMessage(error) });
+			} finally {
+				set({ stopping: false });
+			}
+		},
+		async removeQueued(messageId: string) {
+			await call("removeQueued", { ...scope(), messageId }).catch(
+				(error: unknown) => set({ error: errorMessage(error) }),
+			);
+			await read();
+		},
+		async sendQueuedNow(messageId: string) {
+			await call("releaseQueued", { ...scope(), messageId }).catch(
+				(error: unknown) => set({ error: errorMessage(error) }),
+			);
+			await read();
+		},
+		async loadOlder() {
+			const { hasOlderItems, loadingOlder, sessionId, items } = get();
+			const before = items[0]?.id;
+			if (!hasOlderItems || loadingOlder || !sessionId || !before) return;
+			set({ loadingOlder: true });
+			try {
+				const page = await call<{
+					items: SessionItem[];
+					hasOlderItems: boolean;
+					found: boolean;
+				}>("olderItems", { projectId, sessionId, before });
+				if (!page.found) return void (await read());
+				set((state) => {
+					const items = [...page.items, ...state.items];
+					return {
+						items,
+						rows: reuseRows(state.rows, timelineRows(items)),
+						hasOlderItems: page.hasOlderItems,
+					};
+				});
+			} catch (error) {
+				set({ error: errorMessage(error) });
+			} finally {
+				set({ loadingOlder: false });
+			}
+		},
+		pickModel: (modelId: string) => set({ modelId, levelId: null }),
+		pickLevel: (levelId: string) => set({ levelId }),
+		setFast: (fast: boolean) => set({ fast }),
+		dismissError: () => set({ error: null }),
+	};
+	return handle;
+}
+
+const open = new Map<string, ChatHandle>();
+const newKey = (projectId: string) => `new-${projectId}`;
+
+/** The one store of a chat, shared by its screen and its sheets. */
+export function chatFor(projectId: string, sessionId: string | null) {
+	const key = sessionId ?? newKey(projectId);
+	let chat = open.get(key);
+	if (!chat) {
+		chat = createChat(projectId, sessionId);
+		open.set(key, chat);
+	}
+	return chat;
+}
+
+/** Signing out forgets every open chat. */
+useApp.subscribe((state, before) => {
+	if (before.signedIn && !state.signedIn) {
+		for (const chat of open.values()) chat.sleep();
+		open.clear();
+	}
+});
