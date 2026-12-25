@@ -5,7 +5,7 @@
 
 PACKAGE=com.ytimesy.app drives an installed build instead of Expo Go, and signs
 in first through the browser (e2e/android.sh, what CI runs).
-ONLY=push,merge runs some journeys; PART=1/2 runs the first of two halves. Each starts from a fresh server and app.
+ONLY=push,merge runs some journeys, REPEAT=10 each of them ten times; PART=1/2 runs the first of two halves. Each starts from a fresh server and app.
 """
 import json, os, re, subprocess, threading, time, urllib.request
 
@@ -390,10 +390,11 @@ FROM_CHAT = (new_thread, sidebar)
 # These end signed out; an installed build then signs in through the browser again.
 SIGNS_OUT = (settings, delete_account)
 signed_out = False
+if only:
+    JOURNEYS = [j for j in JOURNEYS if j is sign_in or j.__name__ in only]
+JOURNEYS = [j for j in JOURNEYS for _ in range(1 if j is sign_in else int(os.environ.get("REPEAT") or 1))]
 failures = 0
 for journey in JOURNEYS:
-    if only and journey is not sign_in and journey.__name__ not in only:
-        continue
     started = time.time()
     try:
         STARTS_IN_CHAT = journey in FROM_CHAT
