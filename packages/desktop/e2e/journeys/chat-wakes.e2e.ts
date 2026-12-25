@@ -165,8 +165,8 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 			const id = randomUUID();
 			const token = randomBytes(32).toString("hex");
 			const { rows } = await server.client.query<{ chat: string }>(
-				`insert into chat_wake(id,user_id,session_id,reason,trigger,kind,repeats,timezone,token_hash,created_at)
-				 select $1,s.user_id,s.id,$2,'{"kind":"webhook","source":"CI"}'::jsonb,'webhook',true,'UTC',$3,$4
+				`insert into chat_wake(id,user_id,session_id,reason,trigger,kind,repeats,timezone,token_hash,created_at,expires_at)
+				 select $1,s.user_id,s.id,$2,'{"kind":"webhook","source":"CI"}'::jsonb,'webhook',true,'UTC',$3,$4::float8,$4::float8+3600000
 				 from agent_session s where s.title=$5 limit 1 returning session_id as chat`,
 				[
 					id,
@@ -176,6 +176,7 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 					title,
 				],
 			);
+			expect(rows, `${title} is one of the seeded chats`).toHaveLength(1);
 			made.push(id);
 			return { id, token, chatId: rows[0]?.chat as string };
 		};
@@ -215,6 +216,11 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 				[called.id],
 			);
 			expect(JSON.stringify(held.rows)).toContain("deployed");
+			await server.client.query(
+				"update chat_wake set status='cancelled' where id=$1",
+				[called.id],
+			);
+			expect(await post(called.token), "the same address, cancelled").toBe(404);
 		} finally {
 			await server.client.query("delete from chat_wake where id = any($1)", [
 				made,
