@@ -3,7 +3,7 @@ import { desktopBridge } from "#/domain/desktop-bridge";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { localChats, useLocalFirstActive } from "#/domain/local-first-active";
 import {
-	LOCAL_ENTRIES_CHANGED,
+	LOCAL_MESSAGE_TAKEN,
 	noteLocalChatProjects,
 	readLocalChatEntries,
 } from "./session-source";
@@ -13,7 +13,8 @@ import { trailingThrottle } from "./trailing-throttle";
 const TITLES_EVERY_MS = 5_000;
 /** While the bulk import runs, the list is read again as it progresses, at most this often. */
 export const IMPORT_REREAD_MS = 700;
-export { LOCAL_ENTRIES_CHANGED };
+/** Fired when the list changed under the page (a chat was hidden or brought back): it is read again at once. */
+export const LOCAL_ENTRIES_CHANGED = "ytimesy:local-entries-changed";
 
 /**
  * This computer's own chat list (the desktop app with the local store), or
@@ -42,6 +43,7 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 		// the sidebar follows it instead of waiting for the next tick.
 		const reread = trailingThrottle(read, IMPORT_REREAD_MS);
 		window.addEventListener(LOCAL_ENTRIES_CHANGED, read);
+		window.addEventListener(LOCAL_MESSAGE_TAKEN, read);
 		const stopProgress =
 			desktopBridge()?.local?.agentSessions?.onImportProgress?.(reread);
 		return () => {
@@ -49,6 +51,7 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 			clearInterval(timer);
 			reread.cancel();
 			window.removeEventListener(LOCAL_ENTRIES_CHANGED, read);
+			window.removeEventListener(LOCAL_MESSAGE_TAKEN, read);
 			stopProgress?.();
 		};
 	}, [active]);

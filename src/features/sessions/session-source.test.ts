@@ -325,7 +325,7 @@ describe("the sidebar's list after a send on this computer", () => {
 		});
 		if (bridge.current) bridge.current.list = list;
 		let after: ReturnType<typeof source.readLocalChatEntries> | undefined;
-		page.addEventListener(source.LOCAL_ENTRIES_CHANGED, () => {
+		page.addEventListener(source.LOCAL_MESSAGE_TAKEN, () => {
 			after = source.readLocalChatEntries();
 		});
 		await source.sendOnThisComputerOrServer({
@@ -344,7 +344,7 @@ describe("the sidebar's list after a send on this computer", () => {
 		wiredBridge(async () => ({ started: false, reason: "route-changed" }));
 		const source = await import("./session-source");
 		const heard = vi.fn();
-		page.addEventListener(source.LOCAL_ENTRIES_CHANGED, heard);
+		page.addEventListener(source.LOCAL_MESSAGE_TAKEN, heard);
 		await source.sendOnThisComputerOrServer({
 			...SEND,
 			viaServer: vi.fn(async () => ({ via: "server" })),
