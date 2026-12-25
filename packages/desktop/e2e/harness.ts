@@ -92,6 +92,8 @@ export type E2eContext = {
 	cookie: string;
 	/** A second signed-in person, with nothing, for whom "make the app your own" is off. */
 	cookie2: string;
+	/** Someone who just signed up: no project, no chat, nothing connected. */
+	cookieNew: string;
 	databaseUrl: string;
 	/** The paired profile of the app; every journey starts from a copy. */
 	baseProfile: string;

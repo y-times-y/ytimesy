@@ -1935,12 +1935,14 @@ export function SessionLauncher({
 		(cloudModelIds?.length === 0 || session.sendBlockers?.includes("no_model"));
 	// A message kept from before a reload (GitHub, a plan) still says what it needs.
 	const [waitingText, setWaitingText] = useState<string | null>(null);
+	const emptyNewChat = newChat && !side && !ySquaredKind;
 	useEffect(() => {
-		if (side) return;
-		setWaitingText(
-			readWaitingMessage(window.sessionStorage, Date.now())?.text ?? null,
-		);
-	}, [side]);
+		const waiting = readWaitingMessage(window.sessionStorage, Date.now());
+		if (!emptyNewChat || !waiting) return;
+		setWaitingText(waiting.text);
+		// It was typed under a chat the page may not open again: back in the box.
+		setDraft((current) => current || waiting.text);
+	}, [emptyNewChat]);
 	const shownSendBlock =
 		sendBlock &&
 		(sendBlock.kind === triedBlock ||
