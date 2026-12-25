@@ -21,12 +21,12 @@ read_screen = screen
 
 
 def screen():
-    """What is on screen. The reader waits for a still screen, and can give up."""
-    for _ in range(3):
+    """What is on screen. The reader fails while an app starts or keeps moving."""
+    for _ in range(4):
         try:
             return read_screen()
-        except subprocess.TimeoutExpired:
-            pass
+        except (subprocess.TimeoutExpired, RuntimeError):
+            time.sleep(1)
     return read_screen()
 
 
