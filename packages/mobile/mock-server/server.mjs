@@ -572,7 +572,10 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, { ok: true }, { "set-cookie": `${COOKIE_NAME}=renewed; Path=/; HttpOnly; Max-Age=60` });
 	if (url.pathname === "/__test/reset") {
 		for (const chat of state?.chats.values() ?? []) cancelTurn(chat);
+		// An app that signed in stays signed in.
+		const sessions = state?.sessions ?? [];
 		seed();
+		for (const session of sessions) state.sessions.add(session);
 		return send(response, 200, { ok: true });
 	}
 	if (url.pathname === "/__test/state") {

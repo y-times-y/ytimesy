@@ -1,0 +1,80 @@
+name: Mobile (Android journeys)
+# A release build of the phone app on an emulator, driven like a person drives
+# it, against the made-up server in packages/mobile/mock-server. Only when the
+# app itself changes. No secrets: the build is signed with the public debug key.
+on:
+  pull_request:
+    paths:
+      - "packages/mobile/**"
+      - "src/domain/mobile-server-functions.ts"
+      - ".github/workflows/mobile-android.yml"
+  workflow_dispatch:
+concurrency:
+  group: mobile-android-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            packages/mobile/pnpm-lock.yaml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: packages/mobile/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - name: Build the app
+        env:
+          EXPO_PUBLIC_YTIMESY_URL: http://127.0.0.1:8787
+        run: |
+          pnpm exec expo prebuild --platform android --no-install
+          # The made-up server has no certificate; the shipped app allows HTTPS only.
+          sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --console=plain
+      - name: Start the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          image="system-images;android-35;google_apis;x86_64"
+          (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
+          echo no | "$tools/avdmanager" create avd --name phone --device pixel_7 --package "$image"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect -memory 4096 -cores 4 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
+            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+      - name: Journeys
+        run: |
+          pipx install phone-harness==0.3.4
+          phone-harness config set telemetry false
+          e2e/android.sh android/app/build/outputs/apk/release/app-release.apk
+        env:
+          OUT: ${{ runner.temp }}/journeys
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-journeys
+          path: |
+            ${{ runner.temp }}/journeys
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: ignore

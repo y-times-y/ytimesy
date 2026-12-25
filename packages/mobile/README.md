@@ -27,6 +27,10 @@ development only.
 - `PHONE_HARNESS_PLATFORM=android phone-harness < e2e/journeys.py` drives the
   app on an Android emulator like a person does; `ONLY=push,merge` picks
   journeys.
+- `e2e/android.sh <app.apk>` runs the same journeys on a release build, sign-in
+  through the browser included. CI does this for each change to the app
+  (`.github/workflows/mobile-android.yml`).
+- `e2e/ios.sh` drives the app on the iOS simulator.
 - `src/features/sessions/mobile-server-functions.test.ts` in the repository
   fails when a server function the app calls is moved or renamed.
 

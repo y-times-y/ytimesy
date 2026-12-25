@@ -3,12 +3,15 @@
     pnpm mock & pnpm start --port 8090     (with the variables in README.md)
     PHONE_HARNESS_PLATFORM=android phone-harness < e2e/journeys.py
 
+PACKAGE=com.ytimesy.app drives an installed build instead of Expo Go, and signs
+in first through the browser (e2e/android.sh, what CI runs).
 ONLY=push,merge runs some journeys. Each starts from a fresh server and app.
 """
 import json, os, re, subprocess, threading, time, urllib.request
 
 SHOTS = os.environ.get("SHOTS", "/tmp/ytimesy-mobile-shots")
 URL = os.environ.get("APP", "exp://127.0.0.1:8090")
+PACKAGE = os.environ.get("PACKAGE")
 MOCK = "http://127.0.0.1:8787/__test/"
 os.makedirs(SHOTS, exist_ok=True)
 
@@ -121,23 +124,42 @@ def back():
 def keep_ports():
     """An emulator drops its forwarded ports whenever adb reconnects to it."""
     while True:
-        for port in ("8090", "8787"):
+        for port in ("8787",) if PACKAGE else ("8090", "8787"):
             adb("reverse", f"tcp:{port}", f"tcp:{port}")
         time.sleep(1)
+
+
+def launch(first):
+    """Opens the app from nothing, until its first screen shows `first`."""
+    adb("shell", "am", "force-stop", PACKAGE or "host.exp.exponent")
+    # Opening it again while it loads starts the load over: wait first.
+    for _ in range(3):
+        if PACKAGE:
+            adb("shell", "am", "start", "-n", f"{PACKAGE}/.MainActivity")
+        else:
+            adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", URL, "host.exp.exponent")
+        try:
+            return see(first, 30)
+        except AssertionError as error:
+            missed = error
+    raise missed
+
+
+def sign_in():
+    """A new install: the browser signs in and hands back to the app."""
+    server("reset")
+    adb("shell", "pm", "clear", PACKAGE)
+    launch("Continue with GitHub")
+    shot("signed-out")
+    tap("Continue with GitHub")
+    see("Needs you", 40)
+    shot("signed-in")
 
 
 def home():
     """A fresh server, and the app opened again on its list."""
     server("reset")
-    adb("shell", "am", "force-stop", "host.exp.exponent")
-    # Opening it again while it loads starts the load over: wait first.
-    for _ in range(3):
-        adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", URL, "host.exp.exponent")
-        try:
-            see("Needs you", 30)
-            break
-        except AssertionError:
-            pass
+    launch("Needs you")
     shown = texts()
     assert any("Needs you" in t for t in shown), f"the list never came: {shown}"
     # A route's own name must never be a title.
@@ -302,14 +324,17 @@ def settings():
 
 JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, merge, older, archive, settings]
 threading.Thread(target=keep_ports, daemon=True).start()
+if PACKAGE:
+    JOURNEYS.insert(0, sign_in)
 only = [name for name in os.environ.get("ONLY", "").split(",") if name]
 failures = 0
 for journey in JOURNEYS:
-    if only and journey.__name__ not in only:
+    if only and journey is not sign_in and journey.__name__ not in only:
         continue
     started = time.time()
     try:
-        home()
+        if journey is not sign_in:
+            home()
         journey()
         print(f"PASS {journey.__name__} ({time.time() - started:.0f}s)", flush=True)
     except Exception as error:
@@ -317,3 +342,4 @@ for journey in JOURNEYS:
         shot(f"FAIL-{journey.__name__}")
         print(f"FAIL {journey.__name__}: {error}", flush=True)
 print("all passed" if not failures else f"{failures} failed")
+raise SystemExit(1 if failures else 0)
