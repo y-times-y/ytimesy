@@ -39,7 +39,7 @@ export const HARNESS_VARIANT_VALUES = {
 	 * vendor harness tools; lean-bash = bash and image viewing, no read, write
 	 * or edit; lean-by-model = lean-bash for the models measured to do as well
 	 * with it (editsWithBash) and lean for the rest (what real users get,
-	 * docs/decisions/2026-12-25-bash-first.md).
+	 * docs/builder-tool-surface.md).
 	 */
 	toolSurface: ["current", "lean-native", "lean", "lean-bash", "lean-by-model"],
 	/**

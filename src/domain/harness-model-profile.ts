@@ -95,7 +95,7 @@ export function leanToolShape(
 
 /**
  * The models measured to edit as well with bash alone as with read, write and
- * edit beside it, for fewer tokens (docs/decisions/2026-12-25-bash-first.md).
+ * edit beside it, for fewer tokens (docs/builder-tool-surface.md).
  * Any other model keeps the core four: weaker ones make edit errors in a shell.
  * Matches every spelling of an id: direct, OpenRouter's, Bedrock's, a route's.
  */
