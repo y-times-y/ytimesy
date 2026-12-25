@@ -79,6 +79,13 @@ const BASELINE: Record<string, "routed-off" | "debt"> = {
 	"server/services/api-agent-tools.ts": "debt",
 	"server/services/project-memory-tools.ts": "debt",
 	"server/services/project-knowledge.ts": "debt", // recordCloudProjectReport is the edge's now
+	"server/services/interruption-monitoring.ts": "debt", // a box's failed turn goes to the edge (turnFailed); its other reports are skipped there
+	"server/services/canary-text-only.ts": "debt", // off unless YTIMESY_CANARY_TEXT_ONLY=on; a failed read answers no
+	"server/services/project-workspace.ts": "debt", // the edge clones and signs (vm/ensure, machineGit)
+	"server/services/managed-git-author.ts": "debt", // called by project-workspace.ts
+	"server/auth/test-account-github.ts": "debt", // called by github-connection.ts
+	"server/services/template-rebuild.ts": "routed-off", // asked for while the edge binds the machine
+	"server/services/workspace-placement.ts": "routed-off", // the edge chooses where a machine runs
 };
 
 function resolveImport(from: string, specifier: string): string | null {

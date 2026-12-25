@@ -9,6 +9,7 @@ import {
 import { SHADER_EXAMPLE_FILES, SHADER_EXAMPLE_ID } from "./mod-shader-example";
 import { SHADER_HELP } from "./mod-shader-help";
 import { SURFACE_GUIDE, SURFACE_SLOT_HELP } from "./mod-surface-guide";
+import { DRAWING_SECTION } from "./mods-drawing";
 import {
 	GROUP_BY_PROJECT_CSS,
 	UI_CONTROLS,
@@ -136,7 +137,7 @@ The sidebar's nav items (\`.sidebar-nav-item\`), thread rows (\`.sidebar-chat\`)
 
 ### What the sandbox allows
 
-A mod page and a style run offline: no network, \`data:\` URLs for images and fonts, capabilities from the manifest (below). Pages are 2D: CSS, inline SVG, canvas. Live data (PR checks, git, tests, builds) comes from a full-access plugin on this computer that a panel mod shows; the person turns on "Allow full-access plugins" first. Say when data is a placeholder.`;
+A mod page and a style run offline: no network, \`data:\` URLs for images and fonts, capabilities from the manifest (below). Pages draw with CSS, inline SVG, canvas 2D and WebGL. Live data (PR checks, git, tests, builds) comes from a full-access plugin on this computer that a panel mod shows; the person turns on "Allow full-access plugins" first. Say when data is a placeholder.`;
 
 const RULES_SECTION = `## Safety net
 
@@ -150,6 +151,7 @@ export type GuideSection = { readonly title: string; readonly body: string };
 
 export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const sections = [
+		DRAWING_SECTION,
 		STYLES_SECTION,
 		APP_SECTION,
 		...extra.map((section) => `## ${section.title}\n\n${section.body}`),
@@ -158,6 +160,8 @@ export function modsGuideFiles(extra: readonly GuideSection[] = []) {
 	const agents = `# Customizations for ytimesy
 
 This folder holds the person's changes to the ytimesy app. The app watches it and applies every saved file live. \`${SKILL_PATH}\` has the app's layers, hooks and tokens, the mods API and drawing recipes.
+
+${DRAWING_SECTION}
 
 ${RULES_SECTION}
 `;
@@ -239,7 +243,7 @@ export const SHADERS_SECTION: GuideSection = {
 - **On one element:** \`background-image\` takes several layers (gradients, \`data:\` SVG or PNG), each with its own \`background-size\`, \`background-position\` and \`background-repeat\`. The element's token must be a plain colour or \`transparent\`, or its own \`background\` shorthand replaces your layers.
 - **Behind everything:** a \`background\` mod draws a page behind the app (fixed, no clicks). It shows through a layer only when that layer is see-through: set \`--app-bg\`, \`--app-sidebar-bg\`, \`--app-panel-bg\` or \`--app-composer-bg\` to \`transparent\` or an \`rgba()\` colour. \`inspect\` at a point lists the layers over it and marks the opaque ones; clear those and the scene appears.
 - **Room for art:** a background is drawn under a region's rows and text, so detailed art there runs behind the words. The sidebar is a column: its list scrolls and takes the free height, and the account row is last. \`padding-bottom\` (or \`padding-top\`) on \`[data-slot="sidebar"]\` keeps a strip with no rows in it, and art of that height at \`center bottom\` stays clear of them. Plain texture (sky, stars, a gradient) can fill the rest.
-- **Dithering:** the app ships a two-colour dithering shader for a mod's page (a \`background\` or a panel). It moves on the GPU, needs no network and takes your colours:
+- **Dithering patterns:** the app ships a two-colour dithering shader for a mod's page (a \`background\` or a panel). It moves on the GPU, needs no network and takes your colours:
 
 \`\`\`html
 <div id="art" style="position:fixed;inset:0"></div>
@@ -251,8 +255,8 @@ ytimesyShaders.mount(document.getElementById("art"), "dithering", {
 </script>
 \`\`\`
 
-  Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. Any other art is yours to draw: CSS, SVG or a 2D canvas.
-- Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame.
+  Settings: ${SHADER_HELP.dithering}; \`speed\` (0 is still) and \`scale\`. One per page. It draws only its own shapes; \`ytimesyShaders.dither\` prints a scene you draw yourself (see "What you have to draw with").
+- Set motion still when \`matchMedia("(prefers-reduced-motion: reduce)").matches\`. Size a \`<canvas>\` when the window resizes, not on every frame. What you paint only once, paint again on \`resize\`: the page also gets it when the graphics card restarted and the canvases came back empty.
 
 ### Pixel art in CSS, SVG and canvas
 

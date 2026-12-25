@@ -1,10 +1,12 @@
 import type { ToolSet } from "ai";
 import { redactSecretValues } from "#/domain/project-secret";
+import { withTurnSecrets } from "./turn-secrets";
 
 /**
  * Replaces runtime secret values in every tool result and error before the
  * model, lifecycle hooks or the chat see them. `secrets` is read on each
  * call: a turn adds values (the memory clone's token) after its tools exist.
+ * What cuts text before that knows them too (turn-secrets.ts).
  */
 export function withRedactedResults(
 	tools: ToolSet,
@@ -22,7 +24,9 @@ export function withRedactedResults(
 					...definition,
 					execute: async (...args: Parameters<typeof execute>) => {
 						try {
-							const result = await execute(...args);
+							const result = await withTurnSecrets(secrets, () =>
+								execute(...args),
+							);
 							if (
 								result &&
 								typeof result === "object" &&

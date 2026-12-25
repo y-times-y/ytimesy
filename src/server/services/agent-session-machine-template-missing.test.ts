@@ -70,6 +70,31 @@ describe("a project whose template is gone", () => {
 		expect(isTemplateRebuilding(failure)).toBe(true);
 	});
 
+	// Production 2026-12-24: the snapshot was there, its build VM was not, so the
+	// spending check could not read its size. The chat retried for good.
+	it.each(["repo-vm", null])(
+		"rebuilds when the snapshot exists but cannot be booted because its build VM is gone (template VM %s)",
+		async (templateProviderRef) => {
+			const machines = runtime({
+				provisionError:
+					"Owned snapshot resources cannot be verified before spending.",
+				ensureError: "not found: vm repo-vm (404 NOT_FOUND)",
+			});
+			let rebuilds = 0;
+			const failure = await executeSessionMachinePlan({
+				...base,
+				machines: machines.api,
+				templateProviderRef,
+				rebuildMissingTemplate: async () => {
+					rebuilds += 1;
+				},
+			}).catch((cause) => cause);
+			expect(rebuilds).toBe(1);
+			expect(isTemplateRebuilding(failure)).toBe(true);
+			expect(isMachineRefusalThatPasses(failure)).toBe(true);
+		},
+	);
+
 	it("still reseals from the build VM when it exists (no rebuild)", async () => {
 		const sealed: string[] = [];
 		let first = true;

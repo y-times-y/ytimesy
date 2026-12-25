@@ -1,5 +1,6 @@
 import type { Freestyle } from "freestyle";
 import { database } from "../database";
+import { deleteUnusedVm } from "./delete-vm";
 import { WORKSPACE_METADATA_PURPOSE } from "./product-vm";
 import { chatOfSlugVerdict } from "./slug-chat-exists";
 import { sessionSlugMatch, uuidSlugMatch } from "./slug-sql";
@@ -108,6 +109,8 @@ export async function sweepOrphanVms(
 		elsewhere?: (vm: { id: string; slug?: string | null }) => Promise<boolean>;
 		/** A row names the machine itself (default: vmIsNamedByRow). */
 		namedByRow?: (vm: { id: string }) => Promise<boolean>;
+		/** The shared rule, asked right before the delete (default: machineInUse). */
+		inUse?: (vmId: string) => Promise<boolean>;
 		env?: NodeJS.ProcessEnv;
 	} = {},
 ) {
@@ -143,7 +146,7 @@ export async function sweepOrphanVms(
 				counts.skipped += 1;
 				continue;
 			}
-			await client.vms.ref(vm.id).delete();
+			await deleteUnusedVm(client, vm.id, options.inUse);
 			counts.deleted += 1;
 		} catch {
 			counts.skipped += 1;

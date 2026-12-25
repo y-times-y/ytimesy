@@ -559,7 +559,7 @@ export function SessionTimeline({
 			estimate: 30,
 			content: connection ? (
 				<p className="session-working">{LOCAL_CONNECTION_LABEL[connection]}</p>
-			) : awaitingFirstActivity ? (
+			) : awaitingFirstActivity && !compactingContext(items) ? (
 				<StartingTurn
 					key={lastItem?.id ?? "empty"}
 					phase={turnPhase}

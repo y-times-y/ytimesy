@@ -1,3 +1,4 @@
+import { SETUP_FILES_REF } from "#/domain/git-branch-switch";
 import { clearStaleGitIndexLock } from "#/domain/git-stale-lock";
 import { SECRET_COMMIT_GUARD } from "#/domain/project-secret";
 import {
@@ -47,7 +48,20 @@ const GENERATED_PATTERNS = [
  * Paths travel NUL-separated and literal, so spaces, newlines and glob
  * characters in names are safe.
  */
-export const UNSTAGE_NEW_GENERATED_FILES = `git diff --cached --name-only --diff-filter=A --find-renames -z | { while IFS= read -r -d '' path; do case "$path" in ${GENERATED_PATTERNS.join("|")}) printf '%s\\0' "$path";; esac; done; } | xargs -0 -r git --literal-pathspecs rm -q --cached --ignore-unmatch --`;
+const UNSTAGE_GENERATED_FILES = `git diff --cached --name-only --diff-filter=A --find-renames -z | { while IFS= read -r -d '' path; do case "$path" in ${GENERATED_PATTERNS.join("|")}) printf '%s\\0' "$path";; esac; done; } | xargs -0 -r git --literal-pathspecs rm -q --cached --ignore-unmatch --`;
+
+/**
+ * Unstages files the project's setup left before the chat began, while they
+ * are as setup left them: on disk, but not the chat's work to push. They are
+ * the added files that do not differ from the recorded tree (listed once
+ * here, where a differing one is listed three times). One the chat edited, or
+ * committed itself, commits like any other. NUL and newline trade places so
+ * `sort` and `uniq` see one path a line.
+ */
+const UNSTAGE_SETUP_FILES = `if git rev-parse -q --verify ${SETUP_FILES_REF} >/dev/null; then { git diff --cached --name-only --no-renames --diff-filter=A -z; for twice in 1 2; do git diff --cached --name-only --no-renames -z ${SETUP_FILES_REF}; done; } | tr '\\n\\0' '\\0\\n' | LC_ALL=C sort | LC_ALL=C uniq -u | tr '\\n\\0' '\\0\\n' | xargs -0 -r git --literal-pathspecs rm -q --cached --ignore-unmatch --; fi`;
+
+/** Everything an automatic commit leaves out: generated files, and setup's own. */
+export const UNSTAGE_NEW_GENERATED_FILES = `${UNSTAGE_GENERATED_FILES} && ${UNSTAGE_SETUP_FILES}`;
 
 export function commitAllArgv(
 	directory: string,

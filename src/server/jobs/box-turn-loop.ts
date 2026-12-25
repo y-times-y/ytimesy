@@ -1,8 +1,12 @@
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import { SessionItemId } from "#/domain/ids";
 import { MAX_WORKFLOW_MODEL_STEPS } from "#/domain/model-workflow";
 import {
+	ABANDONED_TURN_MESSAGE,
+	isCertainStartRefusal,
 	isEdgeOutage,
 	isTransientInfrastructureFailure,
+	MACHINE_CANNOT_START_MESSAGE,
 	shouldRetryStep,
 	stepRetryDelayMs,
 } from "#/domain/turn-interruption";
@@ -47,7 +51,12 @@ export async function runBoxTurn(
 			why?: "next-step" | "failed",
 		) => Promise<ApiTurn | null>;
 		/** Fails the turn (it kept failing); true when this lease still held it. */
-		readonly abandon: (turnId: string, leaseId: string) => Promise<boolean>;
+		readonly abandon: (
+			turnId: string,
+			leaseId: string,
+			/** What the chat says: a turn never ends in silence. */
+			message: string,
+		) => Promise<boolean>;
 		readonly pause?: (ms: number) => Promise<void>;
 	},
 ) {
@@ -60,6 +69,7 @@ export async function runBoxTurn(
 	let resumed = (claimed.run_attempts ?? 0) > 0;
 	let failures = 0;
 	let firstFailureAt = 0;
+	let certainRefusals = 0;
 	for (let index = 1; ; ) {
 		try {
 			const outcome = await run(machines, turn, {
@@ -72,6 +82,7 @@ export async function runBoxTurn(
 			if (outcome !== "continue") return outcome;
 			failures = 0;
 			firstFailureAt = 0;
+			certainRefusals = 0;
 			index++;
 			resumed = false;
 		} catch (error) {
@@ -89,12 +100,27 @@ export async function runBoxTurn(
 				isEdgeOutage(error);
 			const now = Date.now();
 			if (++failures === 1 || !firstFailureAt) firstFailureAt = now;
-			if (!shouldRetryStep({ transient, failures, firstFailureAt, now })) {
+			certainRefusals = isCertainStartRefusal(error) ? certainRefusals + 1 : 0;
+			if (
+				!shouldRetryStep({
+					transient,
+					failures,
+					firstFailureAt,
+					now,
+					certainRefusals,
+				})
+			) {
 				console.warn("Box turn kept failing; turn abandoned.", {
 					index,
 					transient,
 				});
-				await abandon(turn.id, leaseId).catch(() => false);
+				await abandon(
+					turn.id,
+					leaseId,
+					certainRefusals
+						? MACHINE_CANNOT_START_MESSAGE
+						: ABANDONED_TURN_MESSAGE,
+				).catch(() => false);
 				throw error;
 			}
 			console.warn("Box step failed; retrying.", {
@@ -168,10 +194,16 @@ export function edgeTurnDeps(
 				throw error;
 			}
 		},
-		abandon: async () => {
+		abandon: async (turnId: string, _leaseId: string, message: string) => {
 			try {
 				const history = await session.history();
-				return (await session.finalize("failed", history.items)) !== null;
+				const id = SessionItemId(`${turnId}:lost`);
+				return (
+					(await session.finalize("failed", [
+						...history.items.filter((item) => item.id !== id),
+						{ kind: "error", id, message },
+					])) !== null
+				);
 			} catch {
 				return false;
 			}

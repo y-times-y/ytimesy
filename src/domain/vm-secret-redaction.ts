@@ -1,5 +1,9 @@
 import { posixShellQuoted as quote } from "./posix-command";
-import { AGENT_SECRETS_ENV_PATH, REDACTED } from "./project-secret";
+import {
+	AGENT_SECRETS_ENV_PATH,
+	LEGACY_AGENT_SECRETS_DIRECTORY,
+	REDACTED,
+} from "./project-secret";
 
 /**
  * Runtime secrets redacted on the chat's VM itself, for the workspace tools a
@@ -18,47 +22,144 @@ import { AGENT_SECRETS_ENV_PATH, REDACTED } from "./project-secret";
 const MARKER = "ytimesy-vm-redaction:";
 
 /**
- * The filter (argv: the directory holding `o` and `e`). A port of
- * `secretForms` and `redactSecretValues`: lengths in UTF-16 units as in
- * JavaScript, the same forms in the same order, sorted longest first
- * (stably), replaced one after another. Tool helpers on the VM print JSON
- * (some with ASCII escapes), which the edge decodes before redacting, so each
- * form is also matched JSON-escaped; for ordinary values that is the same
- * text. Bytes are replaced as UTF-8, which matches the edge on text.
+ * Python shared by the filter and by every script on the VM that shows a part
+ * of a command's output or of a file. Output is cut there (a page, the last
+ * lines, what a running command has written so far), and a cut can run
+ * through a secret, whose rest no filter recognises afterwards. So the
+ * values are masked before the cut:
+ *
+ * - `secret_forms(values)`: the forms of the edge's `secretForms`
+ *   (project-secret.ts), lengths in UTF-16 units as in JavaScript. Tool
+ *   helpers print JSON (some with ASCII escapes), which the edge decodes
+ *   before redacting, so each form is also matched JSON-escaped.
+ * - `vm_secret_forms()`: those of this VM's env file, and of the variables a
+ *   local chat's commands get instead of a file; none when this user has none. It fails, and with it the script, when the file is there
+ *   and cannot be used.
+ * - `masked(chunks, forms)`: a text stream with every match replaced. It holds
+ *   back as much as the longest form, so nothing is passed on that may still
+ *   become one, and never keeps more than that and one chunk.
+ * - `window(handle, start, size, forms, margin, goes_on)`: `size` characters of
+ *   a text file from `start`, masked with what lies on either side of the cuts,
+ *   and those sides (`margin` characters, masked too) for a caller that knows
+ *   more secrets than this VM. `goes_on`: the file is still being written or
+ *   was stopped in the middle, so a tail that begins a secret is held back.
  */
-export const VM_REDACTION_SCRIPT = String.raw`import base64, json, os, sys, urllib.parse
+export const VM_SECRETS_PYTHON = String.raw`import base64, json, os, subprocess, urllib.parse
 def units(s): return len(s.encode('utf-16-le', 'surrogatepass')) // 2
-def raw(s): return s.encode('utf-8', 'surrogateescape')
-def b64(b): return base64.b64encode(b).decode()
-def forms(s):
-    out = [s]
-    def add(f):
-        if f not in out: out.append(f)
-    if units(s) >= 8:
-        b = raw(s)
-        add(json.dumps(s, ensure_ascii=False)[1:-1])
-        add(urllib.parse.quote(b, safe="!'()*-._~"))
-        h = b.hex(); add(h); add(h.upper())
-        p = b64(b); encoded = [p, p.rstrip('=')]
-        for o in (0, 1, 2):
-            a = 4 if o else 0
-            m = b64(bytes(o) + b)[a:a + (len(b) - (3 - o if o else 0)) // 3 * 4]
-            if len(m) >= 8: encoded.append(m)
-        for f in encoded: add(f); add(f.replace('+', '-').replace('/', '_'))
-    return [f for f in out if units(f) >= 6]
-def escaped(f): return [f, json.dumps(f, ensure_ascii=False)[1:-1], json.dumps(f)[1:-1]]
-names = os.environ.get('YTIMESY_REDACTED_SECRETS', '').split()
-values = [os.environ[n] for n in names if os.environ.get(n)]
-usable = [raw(e) for e in sorted([e for v in values if units(v) >= 6 for f in forms(v) for e in escaped(f)], key=units, reverse=True)]
-placeholder = ${JSON.stringify(REDACTED)}.encode()
-replaced = 0
+def secret_forms(values):
+    b64 = lambda b: base64.b64encode(b).decode()
+    found = []
+    for s in values:
+        if units(s) < 6: continue
+        out = [s]
+        if units(s) >= 8:
+            b = s.encode('utf-8', 'surrogateescape')
+            out += [json.dumps(s, ensure_ascii=False)[1:-1], urllib.parse.quote(b, safe="!'()*-._~"), b.hex(), b.hex().upper()]
+            p = b64(b); encoded = [p, p.rstrip('=')]
+            for o in (0, 1, 2):
+                a = 4 if o else 0
+                m = b64(bytes(o) + b)[a:a + (len(b) - (3 - o if o else 0)) // 3 * 4]
+                if len(m) >= 8: encoded.append(m)
+            for f in encoded: out += [f, f.replace('+', '-').replace('/', '_')]
+        for f in out:
+            if units(f) >= 6: found += [f, json.dumps(f, ensure_ascii=False)[1:-1], json.dumps(f)[1:-1]]
+    return sorted(set(found), key=len, reverse=True)
+def env_secrets(): return [os.environ[n] for n in os.environ.get('YTIMESY_REDACTED_SECRETS', '').split() if os.environ.get(n)]
+def vm_secret_forms():
+    values = env_secrets()
+    for path in [os.environ['YTIMESY_AGENT_SECRETS_ENV']] if os.environ.get('YTIMESY_AGENT_SECRETS_ENV') else ${JSON.stringify([AGENT_SECRETS_ENV_PATH, `${LEGACY_AGENT_SECRETS_DIRECTORY}/agent.env`])}:
+        if not os.access(path, os.R_OK): continue
+        read = subprocess.run(['bash', '-c', '. "$1" && for n in $YTIMESY_REDACTED_SECRETS; do printf "%s\\0" "$'+'{!n}"; done', 'secrets', path], capture_output=True, check=True, stdin=subprocess.DEVNULL).stdout
+        values += [v.decode('utf-8', 'surrogateescape') for v in read.split(b'\0') if v]; break
+    return secret_forms(values)
+def spans(text, forms):
+    found, out = [], []
+    for f in forms:
+        at = text.find(f)
+        while at >= 0: found.append((at, at + len(f))); at = text.find(f, at + 1)
+    for a, b in sorted(found):
+        if out and a < out[-1][1]: out[-1][1] = max(out[-1][1], b)
+        else: out.append([a, b])
+    return out
+def held_from(text, forms, found):
+    end = len(text)
+    for f in forms:
+        for size in range(min(len(f) - 1, len(text)), len(text) - end, -1):
+            if text.endswith(f[:size]): end = len(text) - size; break
+    for a, b in found:
+        if a <= end < b: end = b
+    return end
+REDACTED = ${JSON.stringify(REDACTED)}
+MARGIN = int(os.environ.get('YTIMESY_CUT_MARGIN') or 0)
+def may_go_on(status, stopped): return not isinstance(status, int) or status < 0 or status >= 124 or bool(stopped)
+def cover(text, found, start, end):
+    out, at = [], start
+    for a, b in found:
+        if b <= start or a >= end: continue
+        out += [text[at:max(at, a)], REDACTED]; at = min(b, end)
+    return ''.join(out) + text[at:end]
+def masked(chunks, forms, lines=False, count=None, goes_on=False):
+    if not forms:
+        for chunk in chunks: yield chunk
+        return
+    keep, text, inside = len(forms[0]) - 1, '', 0
+    def ready(size):
+        # Every match that starts before size is complete in text.
+        nonlocal text, inside
+        out, at, rest = [], min(inside, size), 0
+        if lines: out.append('\n' * text.count('\n', 0, at))
+        for a, b in spans(text, forms):
+            if a >= size: break
+            if a >= at and a >= inside:
+                out += [text[at:a], REDACTED]
+                if count is not None: count[0] += 1
+            start = max(at, min(a, size)); at = max(at, min(b, size)); rest = max(rest, b - size)
+            if lines: out.append('\n' * text.count('\n', start, at))
+        out.append(text[at:size])
+        inside = max(rest, inside - size, 0); text = text[size:]
+        return ''.join(out)
+    for chunk in chunks:
+        text += chunk
+        if len(text) > 2 * keep: yield ready(len(text) - keep)
+    yield ready(held_from(text, forms, spans(text, forms)) if goes_on else len(text))
+def skip(handle, size):
+    while size > 0:
+        passed = len(handle.read(min(size, 1048576)))
+        if not passed: break
+        size -= passed
+def tail_window(open_file, start, size, forms, margin=0, goes_on=False):
+    # The last size characters after start; counted first, so the file is never held whole.
+    with open_file() as handle:
+        skip(handle, start); total = lines = 0; last = ''
+        for chunk in iter(lambda: handle.read(1048576), ''): total += len(chunk); lines += chunk.count('\n'); last = chunk[-1]
+    first = max(0, total - size)
+    with open_file() as handle: shown = window(handle, start + first, total - first, forms, margin, goes_on)
+    return dict(shown, first=first, total=total, lines=lines + (1 if last not in ('', '\n') else 0))
+def window(handle, start, size, forms, margin=0, goes_on=False):
+    reach = max(margin, len(forms[0]) - 1 if forms else 0)
+    lead = min(start, reach); skip(handle, start - lead)
+    text = handle.read(lead + size + max(reach, 1))
+    lead = min(lead, len(text)); end = min(len(text), lead + size); more = len(text) > end
+    found = spans(text, forms)
+    if goes_on and not more: end = max(lead, held_from(text, forms, found))
+    near = lambda a, b: cover(text, found, a, b) if margin else ''
+    return {'text': cover(text, found, lead, end), 'end': start + end - lead, 'more': more, 'around': [near(max(0, lead - margin), lead), near(end, min(len(text), end + margin)) if more else '']}
+`;
+
+/**
+ * The filter (argv: the directory holding `o` and `e`): streams both files
+ * through `masked` and ends with the count. Bytes that are not UTF-8 pass
+ * unchanged.
+ */
+export const VM_REDACTION_SCRIPT = String.raw`${VM_SECRETS_PYTHON}
+import sys
+forms = secret_forms(env_secrets())
+replaced = [0]
 for name, stream in (('o', sys.stdout.buffer), ('e', sys.stderr.buffer)):
-    with open(os.path.join(sys.argv[1], name), 'rb') as handle: data = handle.read()
-    for form in usable:
-        found = data.count(form)
-        if found: replaced += found; data = data.replace(form, placeholder)
-    stream.write(data); stream.flush()
-sys.stderr.buffer.write(b'\n${MARKER}%d\n' % replaced); sys.stderr.flush()`;
+    with open(os.path.join(sys.argv[1], name), encoding='utf-8', errors='surrogateescape', newline='') as handle:
+        for text in masked(iter(lambda: handle.read(65536), ''), forms, count=replaced): stream.write(text.encode('utf-8', 'surrogateescape'))
+    stream.flush()
+sys.stderr.buffer.write(b'\n${MARKER}%d\n' % replaced[0]); sys.stderr.flush()`;
 
 /** What the box shows when the filter could not run: the output stays on the VM. */
 export const VM_REDACTION_FAILED =
@@ -74,9 +175,13 @@ export function vmRedactedCommand(
 	command: string,
 	envPath: string = AGENT_SECRETS_ENV_PATH,
 ) {
+	const scripts =
+		envPath === AGENT_SECRETS_ENV_PATH
+			? ""
+			: `export YTIMESY_AGENT_SECRETS_ENV=${quote(envPath)}\n`;
 	return `ytimesy_vm_redaction=$(mktemp -d) || exit 125
 (
-${command}
+${scripts}${command}
 ) >"$ytimesy_vm_redaction/o" 2>"$ytimesy_vm_redaction/e"
 ytimesy_vm_status=$?
 ( . ${quote(envPath)} && export YTIMESY_REDACTED_SECRETS && exec python3 -c ${quote(VM_REDACTION_SCRIPT)} "$ytimesy_vm_redaction" ) || { ytimesy_vm_status=125; echo ${quote(VM_REDACTION_FAILED)} >&2; }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	computerAttachmentRefusal,
+	folderProjectNeedsComputer,
 	folderProjectSendRefusal,
 	TEXT_ONLY_LINE,
 } from "./live-computer-send";
@@ -37,5 +38,25 @@ describe("a send in a project that lives on a computer the composer cannot start
 		expect(folderProjectSendRefusal(undefined)).toBe(
 			"This project is a folder on this computer. Choose this computer to chat.",
 		);
+	});
+});
+
+describe("folderProjectNeedsComputer", () => {
+	const folder = { folderProject: true, chatMoved: false, onComputer: false };
+	it("keeps a folder project's chat on its computer", () => {
+		expect(folderProjectNeedsComputer(folder)).toBe(true);
+		expect(folderProjectNeedsComputer({ ...folder, onComputer: true })).toBe(
+			false,
+		);
+	});
+	it("lets a chat that moved to the cloud go there", () => {
+		expect(folderProjectNeedsComputer({ ...folder, chatMoved: true })).toBe(
+			false,
+		);
+	});
+	it("asks nothing of a repository project", () => {
+		expect(
+			folderProjectNeedsComputer({ ...folder, folderProject: false }),
+		).toBe(false);
 	});
 });

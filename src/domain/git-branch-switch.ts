@@ -1,6 +1,38 @@
 import { clearStaleGitIndexLock } from "./git-stale-lock";
 import { posixShellQuoted as quote } from "./posix-command";
 
+/**
+ * The files of a checkout as a new chat found them: what its project's setup
+ * left untracked is in this tree, so a turn's commit can tell it from the
+ * chat's own work (UNSTAGE_SETUP_FILES in repository-setup.ts).
+ */
+export const SETUP_FILES_REF = "refs/ytimesy/setup";
+
+/**
+ * Lists the changes a switch to `branch` must not carry along. A branch made
+ * by the switch is a new chat's: its checkout may hold files setup left
+ * untracked, which stay as they are (Git itself refuses to overwrite one).
+ * On a branch that exists they may be the chat's own work, so they count.
+ */
+export function changesBlockingSwitch(directory: string, branch: string) {
+	const git = `git -C ${quote(directory)}`;
+	return `if ${git} show-ref --verify --quiet ${quote(`refs/heads/${branch}`)}; then ${git} status --porcelain; else ${git} status --porcelain --untracked-files=no; fi`;
+}
+
+/** Records the untracked files a new chat starts with; a failure only loses the distinction. */
+function rememberSetupFiles(directory: string) {
+	const git = `git -C ${quote(directory)}`;
+	return `if [ -n "$(${git} ls-files --others --exclude-standard | head -n 1)" ]; then (
+    set -e
+    temporary=$(mktemp -d)
+    trap 'rm -rf "$temporary"' EXIT
+    cp "$(${git} rev-parse --absolute-git-dir)/index" "$temporary/index"
+    export GIT_INDEX_FILE="$temporary/index"
+    ${git} add -A
+    ${git} update-ref ${SETUP_FILES_REF} "$(${git} write-tree)"
+  ) || true; fi`;
+}
+
 /** Preserve local branch histories; never carry dirty edits into a different branch. */
 export function switchBrokeredBranchCommand(
 	directory: string,
@@ -11,10 +43,11 @@ export function switchBrokeredBranchCommand(
 	const dest = quote(directory);
 	const target = quote(branch);
 	return `${clearStaleGitIndexLock(directory)}
-test -z "$(git -C ${dest} status --porcelain)" || { echo 'Commit or stash uncommitted changes before switching branches.' >&2; exit 1; }
+test -z "$(${changesBlockingSwitch(directory, branch)})" || { echo 'Commit or stash uncommitted changes before switching branches.' >&2; exit 1; }
 if git -C ${dest} show-ref --verify --quiet ${quote(`refs/heads/${branch}`)}; then
   git -C ${dest} -c core.hooksPath=/dev/null checkout ${target}
 else
+  ${rememberSetupFiles(directory)}
   git -C ${dest} -c core.hooksPath=/dev/null checkout -b ${target} ${start}
 fi`;
 }

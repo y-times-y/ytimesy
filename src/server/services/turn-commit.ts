@@ -19,7 +19,11 @@ import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime
 import { githubCommitIdentityForToken } from "../adapters/github/commit-identity";
 import { MANAGED_GIT_BOT } from "../adapters/managed-git-identity";
 import { projectForOwner } from "../adapters/projects";
-import { automaticTurnCommitArgv } from "../adapters/turn-commit";
+import {
+	automaticTurnCommitArgv,
+	NOTHING_TO_COMMIT,
+	nothingToCommitArgv,
+} from "../adapters/turn-commit";
 import { githubAccessToken } from "../auth/github-connection";
 import { chatCheckouts } from "./chat-checkouts";
 import { timed } from "./step-timing";
@@ -155,7 +159,16 @@ async function commitChatTurn(
 			?.directory,
 		[project.branch, session.baseBranch ?? ""],
 	);
-	if ("refused" in followed) return { notice: followed.refused };
+	if ("refused" in followed) {
+		// Only work that stays behind is worth a word: a turn that only looked
+		// at main has none.
+		const clean = await Promise.all(
+			repositories.map(({ directory }) =>
+				nothingToCommit(host, session, directory),
+			),
+		);
+		return clean.every(Boolean) ? {} : { notice: followed.refused };
+	}
 	const current = followed;
 	const humanCredit = await humanCoAuthor;
 	// Each repository is its own branch and pull request: one that cannot be
@@ -294,6 +307,23 @@ async function followAgentBranch(
 		branch,
 	).catch(() => null);
 	return saved ? { ...saved, providerRef: session.providerRef } : session;
+}
+
+/** Whether a checkout holds nothing a commit or a push would take; one that cannot be read may. */
+async function nothingToCommit(
+	host: TurnGitRuntime,
+	session: AgentSessionRecord & { providerRef: string },
+	directory: string,
+) {
+	const looked = await host
+		.exec(
+			session.providerRef,
+			nothingToCommitArgv(directory, session.workingBranch ?? ""),
+			{},
+			30_000,
+		)
+		.catch(() => null);
+	return looked?.exitCode === 0 && looked.stdout.trim() === NOTHING_TO_COMMIT;
 }
 
 function hasOpenedPullRequest(item: SessionItem) {

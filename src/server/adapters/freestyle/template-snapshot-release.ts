@@ -1,5 +1,6 @@
 import { type Freestyle, FreestyleApiError } from "freestyle";
 import { database } from "../database";
+import { deleteUnusedSnapshot } from "./delete-vm";
 
 /** A replaced template stays a day, so a chat copy started from it just before the switch still finds it. */
 const REPLACED_GRACE = "1 day";
@@ -33,9 +34,10 @@ export async function releaseReplacedTemplateSnapshots(client: Freestyle) {
 			const snapshot = await client.vms.snapshots.get(row.snapshot_id);
 			// Only a private snapshot this build's own machine made; any other is
 			// left alone (and not retried).
-			if (!snapshot.public && snapshot.sourceVmId === row.provider_ref)
-				await client.vms.snapshots.delete(row.snapshot_id);
-			else
+			if (!snapshot.public && snapshot.sourceVmId === row.provider_ref) {
+				// A project took it back since the list above: asked again next run.
+				if (!(await deleteUnusedSnapshot(client, row.snapshot_id))) continue;
+			} else
 				console.warn(
 					"Replaced template snapshot kept: ownership not verified.",
 					{

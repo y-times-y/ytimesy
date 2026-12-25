@@ -9,9 +9,16 @@
 
 /** Points are this far from the area's edge: its rounded corners and the panel's resize edge are not cover. */
 const INSET = 8;
-/** At most this far apart, so a small menu cannot sit between two points; a large area gets MOST per side. */
+/** At most this far apart, until a side has as many points as the look allows. */
 const STEP = 24;
-const MOST = 16;
+/**
+ * Points per side. A full look (the tick, a resize) finds anything about 50 px
+ * wide on a usual panel. The page changes at every frame while an answer
+ * streams, so the look a change asks for is coarser and has a pause after it.
+ */
+const FULL = 16;
+const QUICK = 6;
+const QUICK_MS = 100;
 /** How long the area must have been clear before a covered page comes back. */
 export const CLEAR_MS = 120;
 const TICK_MS = 150;
@@ -23,9 +30,9 @@ export type LayerBounds = {
 	height: number;
 };
 
-function spread(from: number, length: number) {
+function spread(from: number, length: number, most: number) {
 	const room = length - 2 * INSET;
-	const count = Math.min(MOST, Math.max(2, Math.ceil(room / STEP) + 1));
+	const count = Math.min(most, Math.max(2, Math.ceil(room / STEP) + 1));
 	return Array.from(
 		{ length: count },
 		(_, index) => from + INSET + (room * index) / (count - 1),
@@ -33,12 +40,12 @@ function spread(from: number, length: number) {
 }
 
 /** True while every point of the area is on screen and belongs to it. */
-export function areaIsOnTop(element: Element) {
+function areaIsOnTop(element: Element, most: number) {
 	const doc = element.ownerDocument;
 	const rect = element.getBoundingClientRect();
 	if (rect.width < 4 * INSET || rect.height < 4 * INSET) return false;
-	for (const y of spread(rect.top, rect.height))
-		for (const x of spread(rect.left, rect.width)) {
+	for (const y of spread(rect.top, rect.height, most))
+		for (const x of spread(rect.left, rect.width, most)) {
 			// Null outside the window: a panel that slides out is not on screen.
 			const hit = doc.elementFromPoint(x, y);
 			if (!hit || !element.contains(hit)) return false;
@@ -59,8 +66,12 @@ export function layPageOver(
 	// The first look needs no wait: nothing was over the area a moment ago.
 	let clearSince = Number.NEGATIVE_INFINITY;
 	let frame = 0;
-	const check = () => {
-		if (!areaIsOnTop(element)) {
+	let pause = 0;
+	let changed = false;
+	const check = (quick = false) => {
+		// A quick look only hides: to come back, the page needs a full one.
+		if (quick && !shown) return;
+		if (!areaIsOnTop(element, quick ? QUICK : FULL)) {
 			clearSince = Number.POSITIVE_INFINITY;
 			if (shown) page.hide();
 			shown = "";
@@ -75,11 +86,19 @@ export function layPageOver(
 		shown = key;
 		page.show({ x: left, y: top, width, height });
 	};
+	const full = () => check();
+	/** At the next frame after a change; changes during the pause wait for its end. */
 	const soon = () => {
-		if (frame) return;
+		changed = true;
+		if (frame || pause) return;
 		frame = win.requestAnimationFrame(() => {
 			frame = 0;
-			check();
+			changed = false;
+			check(true);
+			pause = win.setTimeout(() => {
+				pause = 0;
+				if (changed) soon();
+			}, QUICK_MS);
 		});
 	};
 	page.hide();
@@ -91,18 +110,19 @@ export function layPageOver(
 		attributes: true,
 		attributeFilter: ["class", "style", "hidden", "open", "data-state"],
 	});
-	const sizes = new win.ResizeObserver(check);
+	const sizes = new win.ResizeObserver(full);
 	sizes.observe(element);
-	win.addEventListener("resize", check);
+	win.addEventListener("resize", full);
 	// A move or a cover that changes nothing in the DOM (an animation) does not notify.
-	const timer = win.setInterval(check, TICK_MS);
+	const timer = win.setInterval(full, TICK_MS);
 	const stop = () => {
 		mutations.disconnect();
 		sizes.disconnect();
-		win.removeEventListener("resize", check);
+		win.removeEventListener("resize", full);
 		win.removeEventListener("pagehide", stop);
 		win.clearInterval(timer);
 		if (frame) win.cancelAnimationFrame(frame);
+		win.clearTimeout(pause);
 		page.hide();
 	};
 	// A reload, or a full load onto a newer build, runs no cleanup of React's.

@@ -280,14 +280,8 @@ export const TRANSCRIPT_USER_MESSAGES = `(async () => {
 })()`;
 
 export class WebPage {
-	/** Uncaught page errors after the page loaded. */
+	/** Uncaught page errors. One while the page loads (a React hydration error) fails the load itself. */
 	readonly pageErrors: string[] = [];
-	/**
-	 * Uncaught errors while the page loads (set aside: React's hydration error
-	 * #418 is thrown during load on main today); logged, never failed on.
-	 */
-	readonly loadErrors: string[] = [];
-	private loading = true;
 	/** Each chat's composer model at every open (the invariant: one model per chat). */
 	readonly models = new Map<string, string[]>();
 	readonly placeMismatches: string[] = [];
@@ -323,23 +317,26 @@ export class WebPage {
 		await browserContext.addInitScript(TOAST_RECORDER);
 		const page = await browserContext.newPage();
 		const web = new WebPage(context, browser, page);
-		page.on("pageerror", (error) =>
-			(web.loading ? web.loadErrors : web.pageErrors).push(
-				String(error).slice(0, 300),
-			),
-		);
+		page.on("pageerror", (error) => {
+			// A mod's own frame is not the page (mods.ts watchProblems does the same).
+			if (/about:srcdoc/.test(error.stack ?? "")) return;
+			web.pageErrors.push(String(error).slice(0, 300));
+		});
 		await page.goto(context.origin, { waitUntil: "domcontentloaded" });
 		await web.settle();
-		web.loaded();
+		await web.loadedCleanly(0);
 		return web;
 	}
 
-	private loaded() {
-		this.loading = false;
-		if (this.loadErrors.length)
-			console.log(
-				`[e2e] web: ${this.loadErrors.length} error(s) during page load set aside (hydration #418 is known on main): ${this.loadErrors.at(-1)}`,
-			);
+	/** A page that threw while it loaded is a failure, in every journey. */
+	private async loadedCleanly(errorsBefore: number) {
+		const errors = this.pageErrors.slice(errorsBefore);
+		if (!errors.length) return;
+		await this.keepEvidence("load-errors");
+		await this.close();
+		throw new Error(
+			`The web page threw while it loaded:\n${errors.join("\n")}`,
+		);
 	}
 
 	/** The cookie banner away and the left sidebar open, as a person leaves them. */
@@ -377,10 +374,10 @@ export class WebPage {
 	async reload() {
 		// The recorder starts again with the new page: keep what it saw so far.
 		this.earlierToasts.push(...(await this.toasts()));
-		this.loading = true;
+		const errorsBefore = this.pageErrors.length;
 		await this.page.reload({ waitUntil: "domcontentloaded" });
 		await this.settle();
-		this.loaded();
+		await this.loadedCleanly(errorsBefore);
 	}
 
 	/** Waits until `read` answers something `ok` takes; the last answer either way. */
@@ -794,9 +791,11 @@ export class WebPage {
 		const text = await this.page
 			.evaluate(() => document.body.innerText.slice(0, 8000))
 			.catch(() => "");
+		// A refused or failed send says so in a toast, gone by the time of the picture.
+		const toasts = await this.toasts();
 		writeFileSync(
 			join(dir, `web-${label.replace(/[^\w.-]+/g, "_")}.txt`),
-			`${this.path()}\n\n${text}\n\n--- page errors\n${this.pageErrors.join("\n")}\n`,
+			`${this.path()}\n\n${text}\n\n--- page errors\n${this.pageErrors.join("\n")}\n\n--- toasts\n${toasts.map((toast) => `${toast.type}: ${toast.text}`).join("\n")}\n`,
 		);
 	}
 
