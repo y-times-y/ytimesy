@@ -48,6 +48,15 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 			...input,
 			received: withoutRemoved(input.received, input.removed),
 		};
+	// The server names no chat for one it has no record of (a computer's chat):
+	// it says nothing about the open chat's messages. Taken as it was, the chat
+	// became a new one, and what was typed then went with it when it came back.
+	if (
+		!input.received.agentSessionId &&
+		current.agentSessionId &&
+		current.items.length > 0
+	)
+		return null;
 	// An older state (read before a newer one, delivered after it) is ignored.
 	if (viewIsBehind(current.items, input.received.items, input.sends ?? []))
 		return withComputerQueue(current, input.received.items);
@@ -63,9 +72,8 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	)
 		return withComputerQueue(current, input.received.items);
 	let next = input.received;
-	// The server names no chat for one it has no record of (a new chat in a
-	// project of this computer): its connection and models count, but the chat
-	// stays open. Without its id the composer started over, and the folder,
+	// For a chat with no messages yet (a new chat in a project of this
+	// computer) such a view's connection and models count, but the chat stays open. Without its id the composer started over, and the folder,
 	// model and text chosen in it were lost.
 	if (
 		!next.agentSessionId &&

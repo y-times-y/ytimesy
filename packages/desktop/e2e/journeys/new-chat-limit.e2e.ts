@@ -101,6 +101,16 @@ async function heldJourney(
 ) {
 	const profile = join(context.root, `profile-${name}`);
 	await pairBaseProfile(context, profile, context.cookie2);
+	// Seen on GitHub's Macs (runs 51689683673 and 51697075327): the account still
+	// had the quit computers of the journeys before, all of one name. The browser
+	// journey picked one, so the page rightly said it is offline, not the limit.
+	await inDatabase((db) =>
+		db.query(
+			`update local_device old set revoked_at=now()
+			 from (select id,user_id from local_device order by created_at desc limit 1) mine
+			 where old.user_id=mine.user_id and old.id<>mine.id and old.revoked_at is null`,
+		),
+	);
 	await newChatsThisHour(40);
 	await journey({ ...context, baseProfile: profile }, name, body, {
 		repos: ["notes-app"],
@@ -211,11 +221,14 @@ test("in a browser, an Enter the limit refuses says why and keeps every letter",
 					await web.newChat();
 					// The person runs it on their computer: the cloud has no model here.
 					await web.page.locator("[data-kind=where-it-runs] button").click();
-					await web.page
+					const computers = web.page
 						.locator("[role=option]")
-						.filter({ hasNotText: "Cloud" })
-						.first()
-						.click();
+						.filter({ hasNotText: "Cloud" });
+					await computers.first().waitFor();
+					expect(await computers.count(), "only this journey's computer").toBe(
+						1,
+					);
+					await computers.click();
 					await delay(1000);
 					await web.send(FIRST);
 				},

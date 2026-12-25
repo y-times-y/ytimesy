@@ -416,6 +416,41 @@ test("new chats from other devices are off on the computer: a new chat from the 
 		{ expected: [/New chats from other devices are off/] },
 	));
 
+// Seen on Linux (run 51697074870): the page's read of the chat failed for a
+// moment, the server (which holds no record of a computer's chat) was asked
+// instead, and its empty answer turned the open chat into a new one. The Enter
+// was refused there, then the chat came back with an empty box: the message
+// was gone, with nothing said.
+test("a read of the computer's chat that fails for a moment leaves the chat open, and the message typed meanwhile is sent", () =>
+	withWeb("web-read-fails", async (app, open) => {
+		const { chatId } = await projectWithChat(app, "Write the release notes");
+		await remoteStarts(false);
+		const web = await open();
+		await web.openThread(chatId);
+		expect(await web.shows("Echo: Write the release notes")).toBe(true);
+		await web.newChat();
+		let failing = true;
+		let failed = 0;
+		await web.page.route("**/api/local-live/read", async (route) => {
+			if (!failing) return route.continue();
+			failed++;
+			await route.fulfill({ status: 503, json: { error: "unavailable" } });
+		});
+		await web.openThread(chatId);
+		await web.until(
+			async () => failed,
+			(count) => count > 0,
+			20_000,
+		);
+		expect(failed, "a read of the chat failed").toBeGreaterThan(0);
+		await delay(1000);
+		app.model.sent.add("Add a changelog");
+		await web.send("Add a changelog");
+		failing = false;
+		expect(await web.shows("Echo: Add a changelog")).toBe(true);
+		expect(await web.page.locator("textarea").first().inputValue()).toBe("");
+	}));
+
 test("from the web, a file attached to a message for a chat on the computer is never dropped silently", () =>
 	withWeb(
 		"web-attachment",
