@@ -1,9 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { localRevision } from "#/domain/local-route";
+import type { ThreadModel } from "#/domain/y-squared-models";
+import type { AgentSessionRecord } from "../adapters/agent-sessions";
+import { subagentTools } from "../services/subagent-tools";
+import { deviceSubagentToolDeps } from "./device-subagent-deps";
 import { createLocalHelpers } from "./local-helper-runner";
 import { memoryHelperStorage } from "./local-helpers";
 import type { LocalSendRequest } from "./local-send";
 import { TurnBoxTurnSession } from "./turn-box-client";
+import { boxSubagentToolDeps } from "./turn-box-ports";
 
 const identity = (sessionId: string, turnId: string) => ({
 	id: turnId,
@@ -18,15 +23,37 @@ const identity = (sessionId: string, turnId: string) => ({
 	run_attempts: 0,
 });
 
+const sessionPorts = (sessionId: string) => async (op: string) => {
+	if (op === "sessionMetadata")
+		return { id: sessionId, listedModelId: null, parentSessionId: null };
+	if (op === "deviceModels") return { models: HERE };
+	if (op === "devicePlacement") return { folder: null };
+	return null;
+};
+
 /** A standalone session whose own ports answer nothing: everything helper-related is the store's. */
 const sessionFor = (sessionId: string, turnId: string) =>
 	TurnBoxTurnSession.standalone(identity(sessionId, turnId), {
-		ports: async (op) => {
-			if (op === "sessionMetadata")
-				return { id: sessionId, listedModelId: null, parentSessionId: null };
-			return null;
-		},
+		ports: sessionPorts(sessionId),
 	});
+
+/** This computer's models: two plans, each with its own reasoning levels. */
+const HERE: ThreadModel[] = [
+	["codex", "gpt-test", ["low", "high"]],
+	["codex", "gpt-quick", ["low", "medium"]],
+	["claude-code", "claude-strong", ["high", "max"]],
+].map(([provider, model, reasoning]) => ({
+	id: `local/${provider}/${model}`,
+	label: model as string,
+	harness: "api",
+	route: "This computer",
+	tier: null,
+	reasoning: reasoning as string[],
+	defaultReasoning: (reasoning as string[])[0],
+	speeds: [],
+	usable: true,
+	billing: "plan",
+}));
 
 function setup(
 	submit: (request: LocalSendRequest, call: number) => unknown = () => ({
@@ -42,6 +69,7 @@ function setup(
 		retryMs: 5,
 		userId: "u1",
 		storage,
+		models: () => HERE,
 		items: () => [],
 		messages: () => [],
 		facts: () => ({ folder: "/work/app", projectId: "p1", title: null }),
@@ -273,6 +301,117 @@ describe("the helper link of a local turn", () => {
 		s.link.detach(wakeTurn);
 		await vi.waitFor(() => expect(s.submitted).toHaveLength(2));
 		expect(s.submitted[1]?.text).toContain("BETA-OK");
+		s.link.close();
+	});
+});
+
+/** The agent tool as a turn of `session` has it, over the session's own ports. */
+async function agentOf(session: TurnBoxTurnSession, reasoning?: string) {
+	const call = <T>(op: string, args: unknown) =>
+		session.port(op as never, args as never) as Promise<T>;
+	const deps = deviceSubagentToolDeps({
+		session,
+		base: boxSubagentToolDeps(call as never),
+		vm: () => undefined,
+	});
+	const id = session.turn.session_id;
+	const parent = ((await deps.tree?.("u1", id)) ?? []).find(
+		(entry) => entry.id === id,
+	) as AgentSessionRecord;
+	const tools = subagentTools({
+		machines: {} as never,
+		parent,
+		workspace: async () => ({}) as never,
+		signal: new AbortController().signal,
+		modelChoice: true,
+		...(reasoning ? { parentReasoning: reasoning } : {}),
+		deps: {
+			...deps,
+			ancestors: (user, chat) =>
+				call("subagent", { dep: "ancestors", args: [user, chat] }),
+		},
+	});
+	return (input: object) =>
+		(
+			tools.agent as unknown as {
+				execute: (input: object, options: object) => Promise<unknown>;
+			}
+		).execute(
+			{ role: "researcher", title: "Look", brief: "look", ...input },
+			{ toolCallId: "t", messages: [] },
+		);
+}
+
+describe("helpers of a chat that stays on this computer choose their own helpers' models", () => {
+	const ranOn = (session: TurnBoxTurnSession | undefined) => ({
+		provider: session?.turn.connection_revision,
+		model: session?.turn.model_id,
+		settings: session?.turn.settings,
+	});
+
+	it("runs levels 1, 2 and 3 each on the model and level its parent chose", async () => {
+		const s = setup();
+		const lead = TurnBoxTurnSession.standalone(
+			{
+				...identity("lead-1", "turn-1"),
+				settings: { reasoning: "high", speed: "fast" },
+			} as never,
+			{ ports: sessionPorts("lead-1") },
+		);
+		await s.link.attach(lead);
+		const chosen = [
+			{ model: "local/claude-code/claude-strong", reasoning: "max" },
+			{ model: "local/codex/gpt-quick", reasoning: "medium" },
+			{ model: "local/codex/gpt-test", reasoning: "low" },
+		];
+		let parent = lead;
+		for (const [index, choice] of chosen.entries()) {
+			await (await agentOf(parent))(choice);
+			await vi.waitFor(() => expect(s.ran).toHaveLength(index + 1));
+			parent = s.ran[index] as TurnBoxTurnSession;
+			// Its own helper asks while it works, over its own turn's ports.
+			await s.link.attach(parent);
+		}
+		expect(s.ran.map(ranOn)).toEqual([
+			{
+				provider: localRevision("claude-code"),
+				model: "claude-strong",
+				settings: { reasoning: "max" },
+			},
+			{
+				provider: localRevision("codex"),
+				model: "gpt-quick",
+				settings: { reasoning: "medium" },
+			},
+			{
+				provider: localRevision("codex"),
+				model: "gpt-test",
+				settings: { reasoning: "low", speed: "fast" },
+			},
+		]);
+		s.link.close();
+	});
+
+	it("keeps a helper's level when a message resumes it", async () => {
+		const s = setup();
+		const lead = sessionFor("lead-1", "turn-1");
+		await s.link.attach(lead);
+		await (await agentOf(lead))({
+			model: "local/codex/gpt-quick",
+			reasoning: "medium",
+		});
+		await vi.waitFor(() => expect(s.ran).toHaveLength(1));
+		const helper = s.ran[0]?.turn.session_id as string;
+		await lead.port("subagent", {
+			dep: "message",
+			args: ["lead-1", helper, "one more thing"],
+		} as never);
+		await vi.waitFor(() => expect(s.ran).toHaveLength(2));
+		expect(ranOn(s.ran[1])).toEqual({
+			provider: localRevision("codex"),
+			model: "gpt-quick",
+			settings: { reasoning: "medium" },
+		});
 		s.link.close();
 	});
 });

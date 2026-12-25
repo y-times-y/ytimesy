@@ -52,6 +52,10 @@ import {
 } from "./local-devices";
 import { projectImportedSessions } from "./local-imports";
 import { loadModelConnection } from "./model-connections";
+import {
+	DEFAULT_MODEL_FAILOVER_PREFERENCES,
+	loadModelFailoverPreferences,
+} from "./model-failover-preferences";
 import { enabledPluginSkillIndex, pluginSkillBody } from "./plugin-installs";
 import {
 	readPreparedCheckoutDirectory,
@@ -178,8 +182,16 @@ async function handle(
 				placement.deviceId !== turn.device_id
 			)
 				throw new TurnBoxPortForbidden(call.op);
-			const device = await localDeviceOffer(user, turn.device_id);
-			return { models: localSubagentModels(device?.capabilities ?? null) };
+			const [device, { askBeforePaid }] = await Promise.all([
+				localDeviceOffer(user, turn.device_id),
+				loadModelFailoverPreferences(user).catch(
+					() => DEFAULT_MODEL_FAILOVER_PREFERENCES,
+				),
+			]);
+			return {
+				models: localSubagentModels(device?.capabilities ?? null),
+				askBeforePaid,
+			};
 		}
 		case "deviceCommitAuthor": {
 			if (turn.executor !== "device") throw new TurnBoxPortForbidden(call.op);

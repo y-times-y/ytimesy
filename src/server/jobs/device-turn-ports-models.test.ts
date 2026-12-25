@@ -4,39 +4,57 @@ import { deviceTurnPorts } from "./device-turn-ports";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 
 describe("a computer's helper model choices", () => {
-	it("come from the computer's own list through the edge, never the cloud's", async () => {
-		const port = vi.fn(async (op: string) =>
-			op === "deviceModels"
-				? { models: [{ id: "local/openai/gpt-6-luna", label: "Luna" }] }
-				: null,
-		);
-		const session = {
-			turn: {
-				user_id: "u1",
-				session_id: "s1",
-				connection_revision: localRevision("openai"),
-			},
-			port,
-			modelSdkSettings: () => ({}),
-			adapters: () => ({}),
-			edgeOrigin: () => "https://edge.test",
-			claudeRelay: () => undefined,
-		} as unknown as TurnBoxTurnSession;
-		const ports = await deviceTurnPorts(session, {
-			logins: { apiKey: async () => "key" },
-			workspace: (() => {
-				throw new Error("unused");
-			}) as never,
-			commit: async () => undefined,
-		});
-		const models = await ports.subagentToolDeps?.modelChoices?.(
-			"u1",
-			"p1",
-			"local/openai/gpt-6-luna",
-		);
-		expect(models).toEqual([{ id: "local/openai/gpt-6-luna", label: "Luna" }]);
-		expect(port.mock.calls.map(([op]) => op)).toEqual(["deviceModels"]);
-	});
+	it.each([
+		{ asks: undefined, usable: ["local/codex/gpt-6-luna"] },
+		{ asks: true, usable: ["local/codex/gpt-6-luna"] },
+		{
+			asks: false,
+			usable: ["local/codex/gpt-6-luna", "local/openai/gpt-6-luna"],
+		},
+	])(
+		"come from the computer's own list, a paid key held back unless the person is not asked (ask: $asks)",
+		async ({ asks, usable }) => {
+			const port = vi.fn(async (op: string) =>
+				op === "deviceModels"
+					? {
+							models: [
+								{ id: "local/codex/gpt-6-luna", usable: true, billing: "plan" },
+								{ id: "local/openai/gpt-6-luna", usable: true, billing: "key" },
+							],
+							...(asks === undefined ? {} : { askBeforePaid: asks }),
+						}
+					: null,
+			);
+			const session = {
+				turn: {
+					user_id: "u1",
+					session_id: "s1",
+					connection_revision: localRevision("openai"),
+				},
+				port,
+				modelSdkSettings: () => ({}),
+				adapters: () => ({}),
+				edgeOrigin: () => "https://edge.test",
+				claudeRelay: () => undefined,
+			} as unknown as TurnBoxTurnSession;
+			const ports = await deviceTurnPorts(session, {
+				logins: { apiKey: async () => "key" },
+				workspace: (() => {
+					throw new Error("unused");
+				}) as never,
+				commit: async () => undefined,
+			});
+			const models = await ports.subagentToolDeps?.modelChoices?.(
+				"u1",
+				"p1",
+				"local/codex/gpt-6-luna",
+			);
+			expect(
+				models?.filter((model) => model.usable).map((model) => model.id),
+			).toEqual(usable);
+			expect(port.mock.calls.map(([op]) => op)).toEqual(["deviceModels"]);
+		},
+	);
 });
 
 describe("Grok with the computer's xAI sign-in", () => {

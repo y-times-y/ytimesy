@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { withheldPaidModels } from "#/domain/subagent-model-choice";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import type { SubagentToolDeps } from "../services/subagent-tools";
 import { forkWriterWorkspace } from "../services/subagent-writer";
@@ -42,12 +43,14 @@ export function deviceSubagentToolDeps(input: {
 			return forkWriterWorkspace(fork);
 		},
 		routes: async () => [],
-		modelChoices: async () =>
-			(
-				(await session.port("deviceModels", {})) as {
-					models: ThreadModel[];
-				}
-			).models,
+		modelChoices: async (_userId, _projectId, leadModelId) => {
+			const { models, askBeforePaid } = (await session.port(
+				"deviceModels",
+				{},
+			)) as { models: ThreadModel[]; askBeforePaid?: boolean };
+			// Only the account knows the person's setting: without its word, they are asked.
+			return withheldPaidModels(models, leadModelId, askBeforePaid ?? true);
+		},
 		mergeFork: async (sessionId, fields) => {
 			await (base?.mergeFork ?? missing("mergeFork"))(sessionId, fields);
 			const directory = localWorkspaceDirectory(input.vm());

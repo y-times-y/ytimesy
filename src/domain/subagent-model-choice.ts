@@ -26,9 +26,12 @@ export const SUBAGENT_MODELS_TOOL = "agent_models";
 export const SUBAGENT_MODELS_DESCRIPTION =
 	"The models an agent can run on right now, each with its id, cost class and reasoning levels: what to pick from when a helper's work suits a quicker, a stronger or simply a different model than the default.";
 
+/** What choosing gains: said wherever an agent learns of the two fields. */
+export const SUBAGENT_MODEL_GAIN =
+	"model and reasoning set what it runs on: a cheap, quick model finishes a search or a simple edit sooner and for less, a stronger one or higher reasoning gets further on a hard bug, and one from another family gives a second opinion that does not share your blind spots";
+
 /** Appended to the agent tool's description when the choice is on. */
-export const SUBAGENT_MODEL_TOOL_NOTE =
-	" model and reasoning set what it runs on: a cheap, quick model finishes a search or a simple edit sooner and for less, a stronger one or higher reasoning gets further on a hard bug, and one from another family gives a second opinion that does not share your blind spots (ids from agent_models). Either works alone; with neither it runs on the default.";
+export const SUBAGENT_MODEL_TOOL_NOTE = ` ${SUBAGENT_MODEL_GAIN} (ids from agent_models). Either works alone; with neither it runs on the default.`;
 
 export const subagentModelFields = {
 	model: z

@@ -1,4 +1,5 @@
 import type { ToolSet } from "ai";
+import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { subagentTools } from "../services/subagent-tools";
 import { deviceSubagentToolDeps } from "./device-subagent-deps";
@@ -11,7 +12,7 @@ import { boxSubagentToolDeps } from "./turn-box-ports";
 
 /**
  * Delegation for a local chat on the Claude Code route (docs/local-helpers.md):
- * ytimesy's `agent` and `agent_send`, the same tools the cloud's Claude Code
+ * ytimesy's `agent`, `agent_send` and `agent_models`, the same tools the cloud's Claude Code
  * turn serves in place of Claude's own Task tool, served on the loopback MCP
  * server for this turn. A helper is a chat the edge opens and starts (its
  * database stays there); a writer gets its own worktree here, made from the
@@ -55,7 +56,11 @@ export async function fileHelperReport(
 }
 
 /** The ytimesy tools this module serves, by their unprefixed names. */
-export const LOCAL_DELEGATION_TOOLS = ["agent", "agent_send"] as const;
+export const LOCAL_DELEGATION_TOOLS = [
+	"agent",
+	"agent_send",
+	SUBAGENT_MODELS_TOOL,
+] as const;
 
 export async function localDelegationTools(input: {
 	readonly session: TurnBoxTurnSession;
@@ -111,12 +116,13 @@ export async function localDelegationTools(input: {
 		}),
 		signal: input.signal,
 		deps,
+		modelChoice: true,
 		...(input.reasoning ? { parentReasoning: input.reasoning } : {}),
 	});
 	const served: ToolSet = {};
 	for (const name of LOCAL_DELEGATION_TOOLS)
 		if (all[name]) served[name] = all[name];
-	// Both or neither: a helper that cannot be messaged or stopped is worse
+	// All or none: a helper that cannot be messaged or stopped is worse
 	// than Claude's own tool.
 	return Object.keys(served).length === LOCAL_DELEGATION_TOOLS.length
 		? served

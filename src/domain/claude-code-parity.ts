@@ -5,6 +5,8 @@
  * system prompt. One place, so the two cannot drift apart.
  */
 
+import { SUBAGENT_MODEL_GAIN } from "./subagent-model-choice";
+
 /** File and shell tools. The cloud routes them to a remote machine; on a computer the files are right here. */
 export const CLAUDE_WORKSPACE_NATIVE_TOOLS = [
 	"Bash",
@@ -80,15 +82,17 @@ export function localClaudeDisallowedTools(offered: {
 const TOOL_LINES: Readonly<Record<string, string>> = {
 	agent:
 		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
+	agent_models: `"agent_models" lists the models a helper can run on; agent's ${SUBAGENT_MODEL_GAIN}`,
 	request_project_secret: '"request_project_secret" asks the user for a secret',
 	ask_user: '"ask_user" asks the user a question (end your turn after asking)',
 	move_to_cloud:
 		'"move_to_cloud" moves this chat to ytimesy\'s cloud when the user asks: call it with action "plan" at once and show what it returns, never a plan of your own, then move after their yes',
 };
 
-/** The tools of these that are offered, in the order the cloud has always named them (the last one only a computer has). */
+/** The tools of these that are offered, in the order the cloud has always named them (agent_models and move_to_cloud only a computer names here). */
 const NAMED_ORDER = [
 	"agent",
+	"agent_models",
 	"request_project_secret",
 	"ask_user",
 	"move_to_cloud",
@@ -96,7 +100,8 @@ const NAMED_ORDER = [
 
 /**
  * The system prompt line that names ytimesy's own MCP tools, naming only the
- * ones really offered to this run. The first three: exactly the cloud's line.
+ * ones really offered to this run. agent, request_project_secret and ask_user
+ * alone: exactly the cloud's line.
  */
 export function ytimesyToolsPrompt(
 	server: string,
