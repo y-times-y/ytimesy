@@ -1197,8 +1197,8 @@ if (values.try) {
 }
 await step("privacy", async () => {
 	// The desktop app's one privacy step: training and analytics together,
-	// and no cookie banner beside it.
-	await page.goto(origin);
+	// and no cookie banner beside it. It waits for an answer on screen.
+	await page.goto(`${origin}/?chat=${chats.rich}`);
 	await page.getByText("Your privacy choice").waitFor({ timeout: 30_000 });
 	await page.locator("#usage-choice").waitFor();
 	if (await page.locator("[data-consent-banner]").count())

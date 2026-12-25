@@ -25,6 +25,10 @@ const SHOWN = (selector: string) =>
 const pressed = (name: string) =>
 	`(() => { const b = [...document.querySelectorAll('button')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)}); b?.click(); return Boolean(b); })()`;
 
+/** The person's chats: a project's Super agent has one of its own. */
+const threads = async (app: Desktop) =>
+	(await app.chats()).filter((chat) => chat.role !== "y2");
+
 const hello = (app: Desktop) =>
 	app.c.eval<string>(
 		"document.querySelector('.first-hello h2')?.innerText.replace(/\\s+/g, ' ').trim() ?? ''",
@@ -50,10 +54,10 @@ test("a new person with a coding session on this computer carries on with one pr
 			app.model.sent.add("Carry on from where we stopped.");
 			expect(await app.c.eval(pressed("Carry on"), false)).toBe(true);
 			await waitUntil(
-				async () => (await app.chats()).length === 1,
+				async () => (await threads(app)).length === 1,
 				"the session became a chat",
 			);
-			const chat = (await app.chats())[0];
+			const chat = (await threads(app))[0];
 			await app.waitForReply(
 				chat?.id as string,
 				"Carry on from where we stopped.",
@@ -81,7 +85,7 @@ test("a new person brings their sessions in and continues one", async () => {
 		"first-hello-bring-in",
 		async (app) => {
 			await app.importSessions(1);
-			const chat = (await app.chats())[0];
+			const chat = (await threads(app))[0];
 			await app.openThread(chat?.id as string);
 			await app.send("Now run it ten times");
 			await app.waitForReply(chat?.id as string, "Now run it ten times");
@@ -122,10 +126,10 @@ test("a task sent before there is a project waits, and goes by itself once a fol
 				false,
 			);
 			await waitUntil(
-				async () => (await app.chats()).some((chat) => chat.role !== "y2"),
+				async () => (await threads(app)).length === 1,
 				"the message started a chat",
 			);
-			const chat = (await app.chats()).find((row) => row.role !== "y2");
+			const chat = (await threads(app))[0];
 			await app.waitForReply(chat?.id as string, "Add a changelog");
 			expect(
 				(await app.history()).filter((m) => m.role === "user"),

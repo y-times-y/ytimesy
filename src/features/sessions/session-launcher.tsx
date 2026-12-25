@@ -2274,8 +2274,16 @@ export function SessionLauncher({
 	// Project setup: its request goes as soon as the new chat
 	// can take it. A send block (no model connected, say) shows its fix after
 	// a moment instead of the request waiting silently.
+	// A folder project has no cloud: a chat in it runs on this computer. A chat
+	// just opened says so only once its model and its place are read.
+	const needsComputer = folderProjectNeedsComputer({
+		folderProject: Boolean(folderProject),
+		chatMoved: openChatMoved,
+		onComputer: Boolean(parseLocalRouteId(modelId) && target),
+	});
 	const autoSendReady =
 		autoSendAt !== null &&
+		!needsComputer &&
 		autoSend.current !== null &&
 		// The new chat exists: a send before that is refused as "still opening".
 		Boolean(session.agentSessionId) &&
@@ -2284,7 +2292,7 @@ export function SessionLauncher({
 		autoSendAt !== null &&
 		autoSend.current !== null &&
 		Boolean(session.agentSessionId) &&
-		Boolean(sendBlock);
+		(needsComputer || Boolean(sendBlock));
 	// biome-ignore lint/correctness/useExhaustiveDependencies: fires on readiness, sending the text it holds.
 	useEffect(() => {
 		const request = autoSend.current;
@@ -2371,14 +2379,7 @@ export function SessionLauncher({
 			waitToSend(typed);
 			return;
 		}
-		// A folder project has no cloud: a chat in it runs on this computer.
-		if (
-			folderProjectNeedsComputer({
-				folderProject: Boolean(folderProject),
-				chatMoved: openChatMoved,
-				onComputer: Boolean(parseLocalRouteId(modelId) && target),
-			})
-		) {
+		if (needsComputer) {
 			// Say why its computer cannot take it (new chats from other devices
 			// off there, or off), not to choose a computer that cannot be chosen.
 			setAttachmentError(
