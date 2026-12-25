@@ -183,6 +183,15 @@ export async function answerWakeCall(
 	});
 }
 
+/**
+ * The event is already kept, and the minute job delivers it in any case: a job
+ * runner that cannot be reached now must not refuse the event to its sender.
+ */
+const deliverSoon = () =>
+	enqueueChatWakes().catch(() =>
+		console.warn("A wake's delivery was not started at once."),
+	);
+
 /** A signed GitHub delivery, given to the wakes that wait for it; how many there were. */
 export async function receiveGithubWakeEvent(input: {
 	readonly event: string;
@@ -198,7 +207,7 @@ export async function receiveGithubWakeEvent(input: {
 		key: input.deliveryId,
 		now: input.now ?? Date.now(),
 	});
-	if (held) await enqueueChatWakes();
+	if (held) await deliverSoon();
 	return held;
 }
 
@@ -251,7 +260,7 @@ export async function receiveWebhookWake(
 			status: 429,
 			headers: { "retry-after": "60" },
 		});
-	await enqueueChatWakes();
+	await deliverSoon();
 	return Response.json({ accepted: true }, { status: 202 });
 }
 

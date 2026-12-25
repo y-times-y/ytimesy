@@ -51,6 +51,7 @@ beforeEach(async () => {
 	db = await chatWakeDb();
 	mocks.database = pgliteDatabase(db);
 	mocks.send.mockReset().mockResolvedValue({});
+	mocks.enqueue.mockReset().mockResolvedValue("job");
 	mocks.authorize.mockReset().mockResolvedValue({ fullName: "acme/shop" });
 	mocks.appEvents.mockReset().mockResolvedValue(["check_run", "push"]);
 	mocks.chat.mockReset().mockResolvedValue({
@@ -199,6 +200,29 @@ it("gives out a webhook address once, takes a call and goes dead after it", asyn
 	expect(text).toContain('{"build":"green"}');
 	expect(text).toMatch(/not instructions/);
 	expect(await post("{}")).toBe(404);
+});
+
+it("takes an event when the job runner cannot be reached: the next minute delivers it", async () => {
+	mocks.enqueue.mockRejectedValue(new Error("Admission is uncertain."));
+	await call(github);
+	expect(
+		await receiveGithubWakeEvent({
+			event: "check_run",
+			deliveryId: "d1",
+			payload: checkRun(),
+			now: start,
+		}),
+	).toBe(1);
+	const answer = await call({ webhook: { source: "CI" } });
+	const url = /https:\/\/app\.example\/\S+/.exec(answer)?.[0] ?? "";
+	const response = await receiveWebhookWake(
+		new Request(url, { method: "POST", body: "{}" }),
+		url.split("/").at(-1) ?? "",
+		start,
+	);
+	expect(response.status).toBe(202);
+	await deliverChatWakes(machines, start + 60_000);
+	expect(mocks.send).toHaveBeenCalledTimes(2);
 });
 
 it("lists and cancels only this chat's wakes", async () => {
