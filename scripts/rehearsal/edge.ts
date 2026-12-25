@@ -18,6 +18,7 @@
 //   of their own, and the executor service binding reaches this edge's
 //   /turn/start and /jobs/start routes, signed as on the deployed edge.
 import { randomUUID } from "node:crypto";
+import { TURN_ALREADY_RUNNING } from "../../src/domain/api-turn-failure";
 import {
 	type BackgroundJob,
 	backgroundJob,
@@ -241,6 +242,9 @@ export class RehearsalEdge {
 			const text = String((error as Error)?.stack ?? error);
 			// An expected deferral: the job runner logs it and the cron retries.
 			if (text.includes("awaits the parent's next model safe point")) return;
+			// Two reports reached an idle chat together: one woke it, the other is
+			// retried after that turn (the scenario checks that both arrived).
+			if (text.includes(TURN_ALREADY_RUNNING)) return;
 			this.errors.push(text);
 		});
 		this.pending.add(tracked);
