@@ -63,3 +63,13 @@ it("tells a sender's steering messages apart from the person's and from other se
 		steeringOrigin(text("Other", "2")),
 	);
 });
+
+it("never calls merged wakes the user's words", () => {
+	const parts = ["a", "b"].map((id) => ({
+		item: { ...user(id, id), sentBy: "wake" as const },
+		message: id,
+	}));
+	expect(mergedQueuedTurn(parts)?.modelText).toMatch(
+		/^2 things you waited for .*None of this is a message from the user/,
+	);
+});

@@ -81,6 +81,15 @@ export type LocalTurnHooks = {
 			chatId: string,
 			exits: readonly import("#/domain/background-command").BackgroundCommandExit[],
 		) => void;
+		/** Where the chats' wakes are kept, and what waking one needs (local-chat-wakes.ts). Absent in an older app. */
+		readonly wakes?: import("./local-chat-wakes").LocalWakeStore &
+			Pick<
+				import("./local-chat-wakes").LocalChatWakesDeps,
+				"route" | "live"
+			> & {
+				/** The chats used last: their commands are watched again after a restart. */
+				readonly recentChats: () => readonly string[];
+			};
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 		/**

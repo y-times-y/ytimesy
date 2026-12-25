@@ -539,6 +539,50 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}),
 				},
 				outgoing: store,
+				wakes: {
+					all: () => safe("wakes", undefined, () => store.wakes(), []),
+					// Not `safe`: a wake that was not written down must not be promised or sent.
+					save: (wake) => store.wakeSave(wake),
+					remove: (id) =>
+						safe(
+							"wake-remove",
+							undefined,
+							() => store.wakeRemove(id),
+							undefined,
+						),
+					route: (chatId) =>
+						safe(
+							"wake-route",
+							undefined,
+							() =>
+								localRouteOf(
+									routes.get(chatId) ?? store.chatInfo(chatId)?.meta?.route,
+								),
+							null,
+						),
+					live: (chatId) =>
+						safe(
+							"wake-chat",
+							undefined,
+							() => {
+								const meta = store.chatInfo(chatId)?.meta;
+								return !meta?.hiddenAt && !meta?.movedToCloud;
+							},
+							true,
+						),
+					recentChats: () =>
+						safe(
+							"wake-chats",
+							undefined,
+							() =>
+								store
+									.chatInfos()
+									.filter((chat) => !chat.meta?.hiddenAt)
+									.slice(0, 30)
+									.map((chat) => chat.id),
+							[],
+						),
+				},
 				openBackground: (chatId, also = []) =>
 					safe(
 						"open-background",

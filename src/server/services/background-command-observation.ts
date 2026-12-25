@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { BackgroundCommandExit } from "#/domain/background-command";
+import type { WorkspaceId } from "#/domain/ids";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import { agentOutputDirectory } from "./agent-output-artifacts";
@@ -7,8 +8,19 @@ import {
 	type AgentToolWorkspaceInput,
 	resolveToolWorkspace,
 } from "./agent-tool-workspace";
-import { COMMAND_TMUX_SOCKET, commandRoot } from "./api-agent-command-tools";
+import {
+	COMMAND_TMUX_SOCKET,
+	commandRoot,
+	commandSessionName,
+	STOPPED_COMMAND_STATUS,
+} from "./api-agent-command-tools";
+import {
+	backgroundCommandScope,
+	COMMAND_STOP_SCRIPT,
+	commandScopeRoot,
+} from "./api-command-scope";
 import { cutMarginVariable, outputMayGoOn, shownWindow } from "./turn-secrets";
+import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
  * The machine side of background commands (background-command.ts): the
@@ -199,4 +211,25 @@ export async function unnotifiedBackgroundCommandIds(
 		.array(z.string())
 		.parse(JSON.parse(result.stdout))
 		.filter((id) => z.uuid().safeParse(id).success);
+}
+
+/** Ends one background command of a chat on the machine it runs on; its exit wakes no one. */
+export async function stopBackgroundCommand(
+	machines: WorkspaceMachines,
+	vm: WorkspaceId,
+	sessionId: string,
+	commandId: string,
+) {
+	z.uuid().parse(commandId);
+	const base = `${commandRoot(sessionId)}/${commandId}`;
+	const result = await machines.exec(
+		vm,
+		`test -f ${quote(`${base}.background`)} || exit 2; test -f ${quote(`${base}.notified`)} || printf user >${quote(`${base}.notified`)}; python3 -c ${quote(COMMAND_STOP_SCRIPT)} ${quote(commandScopeRoot(backgroundCommandScope(sessionId)))} ${quote(commandId)}; tmux -L ${COMMAND_TMUX_SOCKET} kill-session -t ${quote(commandSessionName(commandId))} 2>/dev/null; test -f ${quote(`${base}.status`)} || printf '${STOPPED_COMMAND_STATUS}\\n' >${quote(`${base}.status`)}`,
+		20_000,
+	);
+	if (result.exitCode === 2)
+		throw new Error("That background command is not in this chat.");
+	if (result.exitCode)
+		throw new Error("The background command could not be stopped.");
+	return { stopped: true };
 }

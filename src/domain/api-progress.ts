@@ -1,7 +1,7 @@
 import { PLAN_TEXT_LIMIT, PROPOSE_PLAN_TOOL } from "./agent-plan";
 import { PLAN_TOOL } from "./agent-todos";
 import type { ApiAgentEvent } from "./api-agent-event";
-import { backgroundCommandLabel } from "./background-command";
+import { startedBackgroundRecord } from "./background-command";
 import {
 	CANVAS_TOOL,
 	canvasItem,
@@ -318,7 +318,7 @@ function applyProgress(
 			existing?.kind === "dynamicToolCall" && existing.background
 				? existing.background
 				: event.type === "tool-result" && !event.failed
-					? startedBackgroundCommand(event.output)
+					? startedBackgroundRecord(event.output, Date.now())
 					: null;
 		if (background) next = { ...next, background };
 	} else return [...items];
@@ -340,26 +340,6 @@ export function withoutImageBytes(value: unknown): unknown {
 		...rest,
 		image: `[${Math.round((base64.length * 3) / 4 / 1024)} KB, not stored]`,
 	};
-}
-
-/** A lean command result that started a background command (lean-engine.ts). */
-function startedBackgroundCommand(value: unknown) {
-	const output = value as {
-		background?: unknown;
-		status?: unknown;
-		id?: unknown;
-		command?: unknown;
-	} | null;
-	return output?.background === true &&
-		output.status === "running" &&
-		typeof output.id === "string" &&
-		typeof output.command === "string"
-		? {
-				id: output.id,
-				label: backgroundCommandLabel(output.command),
-				startedAt: Date.now(),
-			}
-		: null;
 }
 
 /**

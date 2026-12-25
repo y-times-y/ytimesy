@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib";
 import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import type { WakeInput } from "#/domain/chat-wake";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
 import {
 	DEVICE_HUB_KEY_PATH,
@@ -1334,6 +1335,9 @@ export class TurnBoxTurnSession {
 			}));
 			return [...(rows ?? []), ...sent];
 		}
+		// This computer keeps the wakes of the chats it runs (local-chat-wakes.ts).
+		if (this.localWakes && op === "wakes")
+			return this.localWakes.answer((args as BoxPortArgs<"wakes">).input);
 		if (queued && op === "peerInboxAccept")
 			for (const id of (args as { ids: readonly string[] }).ids)
 				queued.taken(id);
@@ -1342,6 +1346,12 @@ export class TurnBoxTurnSession {
 
 	/** The app's queue behind this chat's turn (local-queue.ts, set by the runner); absent: none. */
 	queuedSends: QueuedSendsLink | null = null;
+
+	/** The app's wakes for this chat (set by the runner); absent: none are kept here. */
+	localWakes: {
+		readonly answer: (input: WakeInput) => string;
+		readonly waiting: () => number;
+	} | null = null;
 
 	private async answerPort<Op extends BoxPortOp>(
 		op: Op,

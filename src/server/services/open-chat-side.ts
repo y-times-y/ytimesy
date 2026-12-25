@@ -1,7 +1,9 @@
 import type { AgentProviderId } from "#/domain/agent-provider";
 import type { RunningBackgroundCommand } from "#/domain/background-command";
+import type { WakeView } from "#/domain/chat-wake";
 import type { AgentTaskActivity } from "#/domain/child-task-activity";
 import type { ListedModel } from "#/domain/listed-model";
+import { activeWakes } from "#/server/adapters/chat-wakes";
 import { projectAgentTasksAndBackground } from "#/server/services/agent-task-activity";
 import { listConversationRecoveryPoints } from "#/server/services/conversation-recovery";
 
@@ -15,6 +17,8 @@ export type OpenChatSide = {
 	readonly tasks?: readonly AgentTaskActivity[];
 	/** By chat id, for the chat and the helpers backgroundReadChatIds picks from `tasks`. */
 	readonly background?: Record<string, RunningBackgroundCommand[]>;
+	/** What the chat waits to be woken for (chat-wake.ts). */
+	readonly wakes?: readonly WakeView[];
 	readonly recoveryPoints?: readonly {
 		messageId: string;
 		codeAvailable: boolean;
@@ -37,7 +41,7 @@ export async function openChatSide(
 	projectId: string,
 	sessionId: string,
 ): Promise<OpenChatSide> {
-	const [tree, recoveryPoints] = await Promise.all([
+	const [tree, recoveryPoints, wakes] = await Promise.all([
 		// The page applies deltas (their positions come with the first read).
 		projectAgentTasksAndBackground(
 			userId,
@@ -52,10 +56,12 @@ export async function openChatSide(
 		listConversationRecoveryPoints(userId, projectId, sessionId).catch(
 			() => undefined,
 		),
+		activeWakes(userId, sessionId).catch(() => undefined),
 	]);
 	return {
 		tasks: tree?.tasks,
 		background: tree?.background,
 		recoveryPoints,
+		wakes,
 	};
 }

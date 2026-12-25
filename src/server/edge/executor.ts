@@ -2443,7 +2443,7 @@ const edgeExecutorWorker = {
 					action,
 				}),
 			),
-			...(["task-event", "pr-repair"] as const).map((kind) =>
+			...(["task-event", "pr-repair", "chat-wakes"] as const).map((kind) =>
 				backgroundJob.parse({
 					id: backgroundJobId(`cron:${minute}:${kind}`),
 					kind,

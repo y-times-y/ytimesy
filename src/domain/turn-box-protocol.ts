@@ -2,6 +2,7 @@ import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { type ServerAnalyticsEvent, serverAnalyticsEvents } from "./analytics";
 import type { ApiTokenUsage } from "./api-token-usage";
+import { wakeInput } from "./chat-wake";
 import { deviceCapabilitiesSchema } from "./local-capabilities";
 import {
 	MESSAGE_ATTACHMENT_LIMITS,
@@ -909,6 +910,8 @@ export const boxPortArgs = {
 	}),
 	/** One read of another thread of the turn's project (read_thread); the edge takes the user, project and chat from the grant. */
 	peerThread: z.object({ id: portText }),
+	/** wake_me in the turn's own chat (chat-wake.ts); the user and the chat come from the grant. */
+	wakes: z.object({ input: wakeInput }),
 	/** One message from the turn's chat to another thread of its project (message_thread); user, project and chat come from the grant. */
 	peerSend: z.object({
 		id: portText,

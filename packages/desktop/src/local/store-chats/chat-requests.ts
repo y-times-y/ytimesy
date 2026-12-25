@@ -160,6 +160,12 @@ export type ChatsRequest =
 			readonly chatId: string;
 	  }
 	| {
+			/** What a chat here waits to be woken for; `cancel` ends that one first. The runner answers it. */
+			readonly op: "wakes";
+			readonly chatId: string;
+			readonly cancel?: string;
+	  }
+	| {
 			/** The person's own title for a chat held here: answers the saved title, or null (kept as it was). */
 			readonly op: "rename";
 			readonly chatId: string;
@@ -424,6 +430,13 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 		case "stop": {
 			const chatId = id(raw.chatId);
 			return chatId ? { op: "stop", chatId } : null;
+		}
+		case "wakes": {
+			const chatId = id(raw.chatId);
+			const cancel = id(raw.cancel);
+			return chatId
+				? { op: "wakes", chatId, ...(cancel ? { cancel } : {}) }
+				: null;
 		}
 		case "import-states": {
 			if (!Array.isArray(raw.ids) || raw.ids.length > 1000) return null;

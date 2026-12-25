@@ -10,6 +10,7 @@ import {
 } from "#/domain/api-turn-failure";
 import { artifactInstructions } from "#/domain/artifact";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
+import { WAKE_TOOL } from "#/domain/chat-wake";
 import { CLAUDE_AGENT_RUNNER_SCRIPT } from "#/domain/claude-agent-runner";
 import {
 	CLAUDE_BOX_TOOLS_ACTIVE,
@@ -522,6 +523,7 @@ export function systemPrompt(
 			"agent",
 			"request_project_secret",
 			"ask_user",
+			...(reader ? [] : [WAKE_TOOL]),
 		]),
 		reader ? "" : PULL_REQUEST_INSTRUCTIONS,
 		reader ? "" : (pullRequest ?? ""),

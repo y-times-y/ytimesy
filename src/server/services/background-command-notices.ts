@@ -8,7 +8,6 @@ import {
 	withBackgroundCommandExits,
 } from "#/domain/background-command";
 import { WorkspaceId } from "#/domain/ids";
-import { posixShellQuoted as quote } from "#/domain/posix-command";
 import type { SessionItem } from "#/domain/session-item";
 import {
 	type AgentSessionRecord,
@@ -24,19 +23,11 @@ import {
 	ReportHeldForTurn,
 } from "./agent-task-event-delivery";
 import type { AgentToolWorkspaceInput } from "./agent-tool-workspace";
+import { backgroundCommandMaxSeconds } from "./api-command-scope";
 import {
-	COMMAND_TMUX_SOCKET,
-	commandRoot,
-	commandSessionName,
-	STOPPED_COMMAND_STATUS,
-} from "./api-agent-command-tools";
-import {
-	backgroundCommandMaxSeconds,
-	backgroundCommandScope,
-	COMMAND_STOP_SCRIPT,
-	commandScopeRoot,
-} from "./api-command-scope";
-import { observeBackgroundCommands } from "./background-command-observation";
+	observeBackgroundCommands,
+	stopBackgroundCommand,
+} from "./background-command-observation";
 import { settleBackgroundIdleTimeout } from "./background-idle-timeout";
 import { machinesForAgentSession } from "./session-workspace-machines";
 import type { WorkspaceMachines } from "./workspace-machines";
@@ -387,16 +378,5 @@ export async function stopBackgroundCommandForUser(
 	const scoped = machinesForAgentSession(machines, session);
 	const vm = WorkspaceId(session.providerRef);
 	if (!(await scoped.isRunning(vm))) return { stopped: false };
-	const root = commandRoot(session.id);
-	const base = `${root}/${commandId}`;
-	const result = await scoped.exec(
-		vm,
-		`test -f ${quote(`${base}.background`)} || exit 2; test -f ${quote(`${base}.notified`)} || printf user >${quote(`${base}.notified`)}; python3 -c ${quote(COMMAND_STOP_SCRIPT)} ${quote(commandScopeRoot(backgroundCommandScope(session.id)))} ${quote(commandId)}; tmux -L ${COMMAND_TMUX_SOCKET} kill-session -t ${quote(commandSessionName(commandId))} 2>/dev/null; test -f ${quote(`${base}.status`)} || printf '${STOPPED_COMMAND_STATUS}\\n' >${quote(`${base}.status`)}`,
-		20_000,
-	);
-	if (result.exitCode === 2)
-		throw new Error("That background command is not in this chat.");
-	if (result.exitCode)
-		throw new Error("The background command could not be stopped.");
-	return { stopped: true };
+	return stopBackgroundCommand(scoped, vm, session.id, commandId);
 }

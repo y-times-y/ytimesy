@@ -62,6 +62,8 @@ export const backgroundJob = z.discriminatedUnion("kind", [
 		})
 		.strict(),
 	z.object({ ...identity, kind: z.literal("pr-repair") }).strict(),
+	// The chats' wakes that are due (chat-wakes.ts): each minute, and at once when an event came in.
+	z.object({ ...identity, kind: z.literal("chat-wakes") }).strict(),
 	// Messages held for setup, once the workspace's environment is ready.
 	z
 		.object({
@@ -142,6 +144,7 @@ const REPLAYABLE_AFTER_INTERRUPTION: ReadonlySet<BackgroundJob["kind"]> =
 		"peer-message",
 		"checkpoint",
 		"pr-repair",
+		"chat-wakes",
 		"conversation-fork",
 		"pr-evidence",
 		"memory",

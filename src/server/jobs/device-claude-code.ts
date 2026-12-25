@@ -56,8 +56,10 @@ import {
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
+import { apiAgentCommandTools } from "../services/api-agent-command-tools";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
+import { chatWakeTools } from "../services/chat-wake-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { chatMoveTools } from "../services/move-to-cloud-tool";
@@ -745,12 +747,34 @@ async function runClaudeCodeTurn(
 			: {};
 	// Moving this chat to the cloud: the same tool, approval and native
 	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
+	const rootChat = Boolean(owner) && !owner?.parentSessionId;
 	const moveTools: ToolSet =
 		!ySquared && worktree
 			? chatMoveTools({
-					rootChat: Boolean(owner) && !owner?.parentSessionId,
+					rootChat,
 					turnId: turn.id,
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
+				})
+			: {};
+	// Waking this chat later: the same tool as our own agent's. Its commands are ytimesy's own background commands.
+	const wakeTools: ToolSet =
+		session.localWakes && worktree && !ySquared && rootChat
+			? chatWakeTools({
+					answer: async (input) =>
+						(await session.port("wakes", { input })) as string,
+					items: () => items,
+					commandTools: apiAgentCommandTools({
+						workspace: async () => ({
+							machines: localWorkspaceMachines({ env }),
+							vm: localWorkspaceId(worktree.directory),
+							cwd: worktree.directory,
+						}),
+						sessionId: turn.session_id,
+						turnId: turn.id,
+						readOnly: false,
+						signal: delegationAbort.signal,
+						once: (_id, run) => run(),
+					}),
 				})
 			: {};
 	const claudeConfig = localClaudeConfig({
@@ -760,6 +784,7 @@ async function runClaudeCodeTurn(
 					...LOCAL_YTIMESY_TOOLS,
 					...Object.keys(delegation),
 					...Object.keys(moveTools),
+					...Object.keys(wakeTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 		readOnly,
@@ -900,6 +925,7 @@ async function runClaudeCodeTurn(
 					...askUserTools(),
 					...pushApproval,
 					...moveTools,
+					...wakeTools,
 					...delegation,
 					...computerTurn?.tools,
 				},

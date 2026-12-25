@@ -464,6 +464,15 @@ export interface LocalChatsReadBridge {
 		readonly chatId: string;
 		readonly inChat?: string;
 	}): Promise<boolean>;
+	/**
+	 * What a chat this computer holds waits to be woken for (chat-wake.ts).
+	 * With `cancel` (a wake's id, or its command's), that one ends first.
+	 * Absent in an older app.
+	 */
+	wakes?(input: {
+		readonly chatId: string;
+		readonly cancel?: string;
+	}): Promise<readonly import("./chat-wake").WakeView[]>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */

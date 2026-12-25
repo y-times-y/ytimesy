@@ -57,6 +57,7 @@ import { Route as ApiLocalImportStartRouteImport } from './routes/api/local-impo
 import { Route as ApiLocalImportTranscriptRouteImport } from './routes/api/local-import/transcript'
 import { Route as ApiProjectsPublishRouteImport } from './routes/api/projects/publish'
 import { Route as ApiVmEdgeAuthorizeRouteImport } from './routes/api/vm-edge/authorize'
+import { Route as ApiWakeTokenRouteImport } from './routes/api/wake/$token'
 import { Route as ApiWorkspacesRetryRouteImport } from './routes/api/workspaces.retry'
 import { Route as ApiMcpOauthCallbackRouteImport } from './routes/api/mcp/oauth/callback'
 import { Route as ApiMcpOauthClientMetadataRouteImport } from './routes/api/mcp/oauth/client-metadata'
@@ -307,6 +308,11 @@ const ApiVmEdgeAuthorizeRoute = ApiVmEdgeAuthorizeRouteImport.update({
   path: '/api/vm-edge/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiWakeTokenRoute = ApiWakeTokenRouteImport.update({
+  id: '/api/wake/$token',
+  path: '/api/wake/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWorkspacesRetryRoute = ApiWorkspacesRetryRouteImport.update({
   id: '/retry',
   path: '/retry',
@@ -391,6 +397,7 @@ export interface FileRoutesByFullPath {
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
+  '/api/wake/$token': typeof ApiWakeTokenRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
   '/api/mcp/oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp/oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
@@ -447,6 +454,7 @@ export interface FileRoutesByTo {
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
+  '/api/wake/$token': typeof ApiWakeTokenRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
   '/api/mcp/oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp/oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
@@ -504,6 +512,7 @@ export interface FileRoutesById {
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
+  '/api/wake/$token': typeof ApiWakeTokenRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
   '/api/mcp/oauth/callback': typeof ApiMcpOauthCallbackRoute
   '/api/mcp/oauth/client-metadata': typeof ApiMcpOauthClientMetadataRoute
@@ -562,6 +571,7 @@ export interface FileRouteTypes {
     | '/api/local-import/transcript'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
+    | '/api/wake/$token'
     | '/api/workspaces/retry'
     | '/api/mcp/oauth/callback'
     | '/api/mcp/oauth/client-metadata'
@@ -618,6 +628,7 @@ export interface FileRouteTypes {
     | '/api/local-import/transcript'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
+    | '/api/wake/$token'
     | '/api/workspaces/retry'
     | '/api/mcp/oauth/callback'
     | '/api/mcp/oauth/client-metadata'
@@ -674,6 +685,7 @@ export interface FileRouteTypes {
     | '/api/local-import/transcript'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
+    | '/api/wake/$token'
     | '/api/workspaces/retry'
     | '/api/mcp/oauth/callback'
     | '/api/mcp/oauth/client-metadata'
@@ -730,6 +742,7 @@ export interface RootRouteChildren {
   ApiLocalImportStartRoute: typeof ApiLocalImportStartRoute
   ApiLocalImportTranscriptRoute: typeof ApiLocalImportTranscriptRoute
   ApiVmEdgeAuthorizeRoute: typeof ApiVmEdgeAuthorizeRoute
+  ApiWakeTokenRoute: typeof ApiWakeTokenRoute
   ApiMcpOauthCallbackRoute: typeof ApiMcpOauthCallbackRoute
   ApiMcpOauthClientMetadataRoute: typeof ApiMcpOauthClientMetadataRoute
   ProjectsProjectIdEvidenceEvidenceIdRoute: typeof ProjectsProjectIdEvidenceEvidenceIdRoute
@@ -1074,6 +1087,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiVmEdgeAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/wake/$token': {
+      id: '/api/wake/$token'
+      path: '/api/wake/$token'
+      fullPath: '/api/wake/$token'
+      preLoaderRoute: typeof ApiWakeTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/workspaces/retry': {
       id: '/api/workspaces/retry'
       path: '/retry'
@@ -1194,6 +1214,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiLocalImportStartRoute: ApiLocalImportStartRoute,
   ApiLocalImportTranscriptRoute: ApiLocalImportTranscriptRoute,
   ApiVmEdgeAuthorizeRoute: ApiVmEdgeAuthorizeRoute,
+  ApiWakeTokenRoute: ApiWakeTokenRoute,
   ApiMcpOauthCallbackRoute: ApiMcpOauthCallbackRoute,
   ApiMcpOauthClientMetadataRoute: ApiMcpOauthClientMetadataRoute,
   ProjectsProjectIdEvidenceEvidenceIdRoute:
@@ -1203,13 +1224,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}

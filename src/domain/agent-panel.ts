@@ -87,6 +87,8 @@ export type BackgroundRun = {
 	readonly exitCode?: number | null;
 	readonly startedAt: number;
 	readonly endedAt?: number | null;
+	/** The chat asked to be woken by it (chat-wake.ts): shown as a waiting line, not in the list. */
+	readonly wake?: true;
 };
 
 /** A steering message to a helper that its next step has not taken yet. */
@@ -458,6 +460,7 @@ export function backgroundRunsFromReadModel(
 				command: command.label,
 				status: command.status,
 				startedAt: command.startedAt,
+				...(command.wake ? { wake: true as const } : {}),
 			});
 	return [...runs.values()].sort((a, b) => a.startedAt - b.startedAt);
 }

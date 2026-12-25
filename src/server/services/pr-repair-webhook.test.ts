@@ -6,7 +6,9 @@ const mocks = vi.hoisted(() => ({
 	query: vi.fn(async () => ({ rows: [] })),
 	enqueue: vi.fn(async () => null),
 	stageWakes: vi.fn(async () => 1),
+	chatWake: vi.fn(async () => 0),
 }));
+vi.mock("./chat-wakes", () => ({ receiveGithubWakeEvent: mocks.chatWake }));
 vi.mock("../adapters/pull-request-links", () => ({
 	stagePullRequestWakes: mocks.stageWakes,
 }));
@@ -144,4 +146,18 @@ it("stages @ytimesy comments and failed checks as chat wake-ups", async () => {
 	// Retired child-task PR repair staged its own rows; nothing else is written.
 	expect(mocks.query).not.toHaveBeenCalled();
 	expect(mocks.enqueue).toHaveBeenCalledTimes(2);
+});
+
+it("offers every signed event to the chats' wakes, also one nothing else uses", async () => {
+	vi.stubEnv("YTIMESY_PR_REPAIR_ENABLED", "1");
+	vi.stubEnv("GITHUB_PR_REPAIR_WEBHOOK_SECRET", "fixture-only");
+	const payload = { action: "published", repository: { id: 1 } };
+	const request = await signedDelivery("release", payload);
+	const deliveryId = request.headers.get("x-github-delivery");
+	expect((await receivePrRepairWebhook(request)).status).toBe(200);
+	expect(mocks.chatWake).toHaveBeenCalledWith({
+		event: "release",
+		deliveryId,
+		payload,
+	});
 });

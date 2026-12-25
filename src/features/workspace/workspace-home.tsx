@@ -462,6 +462,7 @@ import {
 } from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
+import { useChatWaits } from "../sessions/use-chat-waits";
 import { ChatHeaderTitle } from "./chat-header-title";
 import {
 	getWorkspaceDesktop,
@@ -835,6 +836,7 @@ export function WorkspaceHome({
 				),
 				side.background,
 			);
+		seed(chatSideKeys.wakes(sessionId, false), side.wakes);
 		seed(
 			chatSideKeys.recoveryPoints(
 				projectId,
@@ -2430,6 +2432,16 @@ export function WorkspaceHome({
 		)
 			setWakeWatch({ sessionId: activeSessionId, since: Date.now() });
 	}, [activeSessionId, helpersWorking, backgroundRunning]);
+	const chatWaits = useChatWaits({
+		sessionId: activeSessionId,
+		heldHere: backgroundHeldHere,
+		turnStatus: session.turnStatus,
+		runs: backgroundRuns,
+		// The turn it starts is not in the page yet: listen for it.
+		onChange: () =>
+			activeSessionId &&
+			setWakeWatch({ sessionId: activeSessionId, since: Date.now() }),
+	});
 	useEffect(() => {
 		if (!wakeWatch) return;
 		const timer = window.setTimeout(() => setWakeWatch(null), WAKE_WATCH_MS);
@@ -6458,6 +6470,8 @@ export function WorkspaceHome({
 													onLoad: loadOlderHelperItems,
 												}}
 												backgroundRuns={backgroundRuns}
+												waits={chatWaits.waits}
+												onCancelWait={chatWaits.cancel}
 												onCommandStopped={() => refetchOpenSession.current()}
 												memoryActions={memoryActions}
 												key={composerKey.current.key}

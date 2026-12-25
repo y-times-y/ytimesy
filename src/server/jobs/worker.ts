@@ -25,6 +25,7 @@ import {
 } from "../services/agent-peer-messaging";
 import { deliverAgentTaskEvents } from "../services/agent-task-event-delivery";
 import { wakeChatsForBackgroundCommands } from "../services/background-command-notices";
+import { deliverChatWakes } from "../services/chat-wakes";
 import { deliverPrRepairEvents } from "../services/pr-repair";
 import {
 	captureSessionCheckpoint,
@@ -41,6 +42,7 @@ import {
 import {
 	AGENT_PEER_MESSAGE_QUEUE,
 	AGENT_TASK_EVENT_QUEUE,
+	CHAT_WAKES_QUEUE,
 	jobQueue,
 	PR_REPAIR_QUEUE,
 	PREPARE_WORKSPACE_QUEUE,
@@ -91,6 +93,13 @@ export async function startWorkspaceWorker(machines?: WorkspaceMachines) {
 		{ localConcurrency: 1, pollingIntervalSeconds: 1 },
 		async () => {
 			await deliverPrRepairEvents(taskMachines);
+		},
+	);
+	await queue.work(
+		CHAT_WAKES_QUEUE,
+		{ localConcurrency: 1, pollingIntervalSeconds: 1 },
+		async () => {
+			await deliverChatWakes(taskMachines);
 		},
 	);
 	await queue.work<{ userId?: string; sessionId?: string }>(
@@ -190,6 +199,7 @@ export async function startWorkspaceWorker(machines?: WorkspaceMachines) {
 				await wakeChatsForBackgroundCommands(taskMachines);
 				await teardownSubagentForks(taskMachines);
 				await deliverPrRepairEvents(taskMachines);
+				await deliverChatWakes(taskMachines);
 			}
 		} catch {
 			// The next sweep retries after a database or provider outage.

@@ -549,6 +549,15 @@ async function handle(
 				id: call.args.id,
 			});
 		}
+		case "wakes":
+			// The app answers this one itself (local-chat-wakes.ts); here means it holds no copy of its chats.
+			if (turn.executor === "device")
+				return "Not created. This computer keeps no copy of its chats, so nothing here could wake this one.";
+			return (await import("../services/chat-wakes")).answerWakeCall({
+				userId: user,
+				sessionId: turn.session_id,
+				input: call.args.input,
+			});
 		case "peerSend": {
 			const { agentSessionMetadataForOwner } = await import("./agent-sessions");
 			const self = await agentSessionMetadataForOwner(user, turn.session_id);
