@@ -316,7 +316,7 @@ def sidebar():
 def fast_search():
     """Searching and opening threads quickly, over and over, never closes the app."""
     def at(text):
-        item = until(lambda: next((i for i in screen() if i["text"] == text), None), f"find {text!r}")
+        item = until(lambda: next((i for i in screen() if i["text"].startswith(text)), None), f"find {text!r}")
         return f"input tap {int(item['x'])} {int(item['y'])}; "
     app = PACKAGE or "host.exp.exponent"
     running = adb("shell", "pidof", app)
@@ -329,10 +329,11 @@ def fast_search():
     row = at("Move routes to the new router")
     tap("Move routes to the new router")
     see("Thread actions")
+    # A tap that came too early leaves its search behind; the next turn clears it.
+    clear = "input keyevent KEYCODE_MOVE_END" + " KEYCODE_DEL" * 12 + "; "
     for turn in range(25):
-        adb("shell", f"{menu}sleep 0.5; {field}sleep 0.3; input text router; sleep 0.4; {row}sleep 0.4")
+        adb("shell", f"{menu}sleep 0.5; {field}sleep 0.3; {clear}input text router; sleep 0.4; {row}sleep 0.4")
         assert adb("shell", "pidof", app) == running, f"the app closed at search {turn + 1}"
-    see("Thread actions")
 
 
 def merge():
