@@ -1,3 +1,5 @@
+import { guestMemoryPolicyScript } from "./guest-memory-policy";
+
 /**
  * Cloud metadata endpoints a guest must never reach: the provider answers on
  * 169.254.169.254 (an AWS-style token PUT returned 200 in a live proof),
@@ -45,9 +47,12 @@ for spec in ${GUEST_METADATA_DESTINATIONS.map(([table, destination]) => `${table
   done
 done`;
 
-/** Runs the block as root from the builder's user (passwordless sudo). */
+/**
+ * Runs the block as root from the builder's user (passwordless sudo). The
+ * memory policy goes in the same call: it too needs root on every machine.
+ */
 export function guestMetadataBlockCommand() {
-	return `sudo -n bash -c "$(printf %s ${Buffer.from(GUEST_METADATA_BLOCK_SCRIPT, "utf8").toString("base64")} | base64 -d)"`;
+	return `sudo -n bash -c "$(printf %s ${Buffer.from(`${GUEST_METADATA_BLOCK_SCRIPT}\n${guestMemoryPolicyScript()}`, "utf8").toString("base64")} | base64 -d)"`;
 }
 
 /**
