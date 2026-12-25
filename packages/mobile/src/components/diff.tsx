@@ -4,6 +4,7 @@ import { ScrollView, StyleSheet, View } from "react-native";
 import type { FileChangeEntry } from "#/domain/session-item";
 import { color, radius, space } from "@/lib/theme";
 import { diffLines } from "@/lib/timeline";
+import { Code } from "./code";
 import { Icon, Press, Txt } from "./ui";
 
 /** Lines drawn at first; a longer diff opens in full on request. */
@@ -78,12 +79,24 @@ export const FileDiff = memo(function FileDiff({
 				</View>
 				<Counts additions={change.additions} deletions={change.deletions} />
 			</Press>
-			{open ? <Patch patch={change.preview} /> : null}
+			{open ? (
+				<Patch
+					language={change.path.split(".").pop() ?? ""}
+					patch={change.preview}
+				/>
+			) : null}
 		</View>
 	);
 });
 
-function Patch({ patch }: { patch: string | null }) {
+function Patch({
+	patch,
+	language,
+}: {
+	patch: string | null;
+	/** The file's ending, for the colours. */
+	language: string;
+}) {
 	const [all, setAll] = useState(false);
 	const lines = useMemo(() => (patch ? diffLines(patch) : []), [patch]);
 	if (!lines.length)
@@ -108,12 +121,16 @@ function Patch({ patch }: { patch: string | null }) {
 								selectable={false}
 								size="code"
 								style={styles.gutter}
-								tone="faint"
+								tone={lineTone[line.kind]}
 							>
 								{line.number ?? ""}
 							</Txt>
-							<Txt selectable size="code" tone={lineTone[line.kind]}>
-								{line.text || " "}
+							<Txt selectable size="code" tone="faint">
+								{line.kind === "hunk" ? (
+									line.text
+								) : (
+									<Code language={language} text={line.text || " "} />
+								)}
 							</Txt>
 						</View>
 					))}
@@ -133,7 +150,7 @@ function Patch({ patch }: { patch: string | null }) {
 const lineTone = {
 	added: "added",
 	removed: "removed",
-	context: "secondary",
+	context: "faint",
 	hunk: "faint",
 } as const;
 

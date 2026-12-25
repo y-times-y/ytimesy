@@ -132,6 +132,7 @@ def keep_ports():
 def launch(first):
     """Opens the app from nothing, until its first screen shows `first`."""
     adb("shell", "am", "force-stop", PACKAGE or "host.exp.exponent")
+    time.sleep(1)  # Opened while it is still being stopped, it never comes up.
     # Opening it again while it loads starts the load over: wait first.
     for _ in range(3):
         if PACKAGE:
@@ -152,18 +153,27 @@ def sign_in():
     launch("Continue with GitHub")
     shot("signed-out")
     tap("Continue with GitHub")
-    see("Needs you", 40)
+    see("What should we build?", 40)
     shot("signed-in")
 
 
+def open_sidebar():
+    tap("Open sidebar")
+    see("Needs you")
+
+
 def home():
-    """A fresh server, and the app opened again on its list."""
+    """A fresh server, and the app opened again: in a new thread, the sidebar a tap away."""
     server("reset")
-    launch("Needs you")
+    launch("What should we build?")
     shown = texts()
-    assert any("Needs you" in t for t in shown), f"the list never came: {shown}"
+    assert "Ask anything" in shown, f"no composer at the start: {shown}"
+    assert not any("Needs you" in t for t in shown), f"the sidebar is open at the start: {shown}"
     # A route's own name must never be a title.
     assert "index" not in shown, shown
+    shot("home")
+    if not STARTS_IN_CHAT:
+        open_sidebar()
 
 
 def question():
@@ -172,7 +182,7 @@ def question():
     shot("ask")
     tap("SQLite")
     until(lambda: chat("Pick a database")["items"] > 2, "answer reached the server")
-    see("Threads")
+    see("Recent")
 
 
 def secret():
@@ -260,18 +270,49 @@ def changes():
 
 
 def new_thread():
-    tap("New thread")
+    tap("Project: web")
     see("New thread in")
     tap("acme/api")
-    see("What should we build?")
+    see("Project: api")
+    time.sleep(1)
     shot("new")
     write("Add a health check")
     tap("Send")
     until(lambda: chat("Add a health check"), "thread made")
     see("You said")
-    back()
-    back()
+    see("Thread actions")
+    open_sidebar()
     see("Add a health check")
+    shot("sidebar-current")
+    # From the sidebar, and from a thread: a new one in the same project.
+    tap("New thread")
+    see("What should we build?")
+    see("Project: api")
+
+
+def sidebar():
+    """It opens by a swipe, closes by Back, finds threads, and holds Super agent."""
+    adb("shell", "input", "swipe", "180", "1200", "900", "1200", "200")
+    see("Needs you")
+    time.sleep(0.5)
+    shot("sidebar")
+    back()
+    see("What should we build?")
+    gone("Needs you")
+    open_sidebar()
+    tap("Search threads")
+    write("router")
+    gone("Pick a database")
+    shot("search")
+    tap("Move routes to the new router")
+    see("Thread actions")
+    gone("Search threads")
+    tap("Open sidebar")
+    adb("shell", "input", "tap", "300", "140")
+    adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 8)
+    tap("Super agent")
+    see("Thread actions")
+    shot("super-agent")
 
 
 def merge():
@@ -307,7 +348,8 @@ def archive():
     tap("Thread actions")
     tap("Archive")
     until(lambda: chat("Upgrade dependencies") is None, "archived")
-    see("Threads")
+    see("What should we build?")
+    open_sidebar()
     gone("Upgrade dependencies")
 
 
@@ -322,19 +364,22 @@ def settings():
     shot("sign-in")
 
 
-JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, merge, older, archive, settings]
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, sidebar, merge, older, archive, settings]
 threading.Thread(target=keep_ports, daemon=True).start()
 part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
 JOURNEYS = JOURNEYS[part - 1 :: parts]
 if PACKAGE:
     JOURNEYS.insert(0, sign_in)
 only = [name for name in os.environ.get("ONLY", "").split(",") if name]
+# These begin on the first screen; the others on the sidebar's list.
+FROM_CHAT = (new_thread, sidebar)
 failures = 0
 for journey in JOURNEYS:
     if only and journey is not sign_in and journey.__name__ not in only:
         continue
     started = time.time()
     try:
+        STARTS_IN_CHAT = journey in FROM_CHAT
         if journey is not sign_in:
             home()
         journey()

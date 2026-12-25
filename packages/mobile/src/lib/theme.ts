@@ -34,6 +34,17 @@ export const color = {
 	errorText: "#D7C4C4",
 } as const;
 
+/** The web app's code theme (src/features/sessions/code-theme.ts), by role. */
+export const code = {
+	plain: "#F8F8F2",
+	comment: "#6B6660",
+	string: "#B8E986",
+	number: "#FFB38A",
+	keyword: "#FF6F7D",
+	type: "#6CB6FF",
+	call: "#FFCC4D",
+} as const;
+
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24 } as const;
 export const radius = { sm: 8, md: 12, lg: 16, bubble: 20 } as const;
 

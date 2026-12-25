@@ -1,12 +1,14 @@
 import { FlashList, type FlashListRef } from "@shopify/flash-list";
-import { router, Stack, useLocalSearchParams } from "expo-router";
+import { router } from "expo-router";
 import {
 	Archive,
 	ArrowDown,
+	ChevronDown,
 	Ellipsis,
 	FileDiff,
 	Globe,
 	Share as ShareIcon,
+	SquarePen,
 } from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -29,6 +31,7 @@ import { useStore } from "zustand";
 import { threadColor } from "#/domain/thread-color";
 import { threadLabel } from "#/domain/thread-label";
 import { startingTurnLabel } from "#/domain/turn-phase";
+import { Bar } from "@/components/bar";
 import { Spinner, YMark } from "@/components/brand";
 import { archiveChat } from "@/components/chat-row";
 import { Composer } from "@/components/composer";
@@ -46,29 +49,35 @@ import {
 } from "@/components/ui";
 import { type Chat, elapsed, projectName } from "@/lib/chats";
 import { chatWebUrl } from "@/lib/links";
-import { showApp } from "@/lib/splash";
 import { color, space } from "@/lib/theme";
 import { isStepRunning, type TimelineRow } from "@/lib/timeline";
 import { markSeen, useApp } from "@/stores/app";
 import { type ChatHandle, type ChatState, chatFor } from "@/stores/chat";
+import { nameChat, newThread } from "@/stores/here";
 
 /** Farther than this from the end, new text no longer pulls the reader down. */
 const NEAR_END = 120;
 /** Drawn in the first frame: a screenful, so a chat never opens half empty. */
 const FIRST_ROWS = 10;
 
-export default function ChatScreen() {
-	const params = useLocalSearchParams<{ id: string; projectId: string }>();
+export function ChatView({
+	projectId,
+	chatId,
+	autoFocus,
+}: {
+	projectId: string;
+	/** Null for a thread that has not started. */
+	chatId: string | null;
+	autoFocus: boolean;
+}) {
 	// Kept while the screen lives: a new thread gets its id without a new screen.
-	const [chat] = useState(() =>
-		chatFor(params.projectId, params.id === "new" ? null : params.id),
-	);
+	const [chat] = useState(() => chatFor(projectId, chatId));
 	const state = useStore(chat.store);
 	const listed = useApp(({ chats }) =>
 		chats.find(({ id }) => id === state.sessionId),
 	);
 	const project = useApp(({ projects }) =>
-		projects.find(({ id }) => id === params.projectId),
+		projects.find(({ id }) => id === projectId),
 	);
 	const insets = useSafeAreaInsets();
 	// The screen ends at the window's edge, so it gives up what the keyboard
@@ -93,6 +102,10 @@ export default function ChatScreen() {
 			leave();
 		};
 	}, [chat]);
+	const { sessionId } = state;
+	useEffect(() => {
+		if (sessionId) nameChat(sessionId);
+	}, [sessionId]);
 	const updatedAt = listed?.updatedAt;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: read again at each new reply
 	useEffect(() => {
@@ -101,35 +114,68 @@ export default function ChatScreen() {
 
 	return (
 		<View style={styles.screen}>
-			<Stack.Screen
-				options={{
-					headerTitle: () => (
-						<Title chat={listed} project={projectName(project)} state={state} />
-					),
-					headerRight: () =>
-						state.sessionId ? (
+			<Bar
+				actions={
+					sessionId ? (
+						<>
+							<IconButton
+								icon={SquarePen}
+								label="New thread"
+								onPress={() => newThread(projectId)}
+								testID="new-thread"
+							/>
 							<IconButton
 								icon={Ellipsis}
 								label="Thread actions"
 								onPress={() => chatMenu(chat, listed)}
 								testID="chat-menu"
 							/>
-						) : null,
-				}}
-			/>
+						</>
+					) : null
+				}
+			>
+				{sessionId ? (
+					<Title chat={listed} project={projectName(project)} state={state} />
+				) : (
+					<ProjectTitle name={projectName(project)} />
+				)}
+			</Bar>
 			<Animated.View style={[styles.screen, aboveKeyboard]}>
 				<Transcript
 					chat={chat}
 					since={listed?.workingSince ?? null}
 					state={state}
 				/>
-				<Composer
-					autoFocus={params.id === "new"}
-					bottom={insets.bottom}
-					chat={chat}
-				/>
+				<Composer autoFocus={autoFocus} bottom={insets.bottom} chat={chat} />
 			</Animated.View>
 		</View>
+	);
+}
+
+/** A thread not started yet: the project it will be in, to change by a tap. */
+function ProjectTitle({ name }: { name: string }) {
+	const several = useApp(({ projects }) => projects.length > 1);
+	return (
+		<Press
+			accessibilityLabel={`Project: ${name}`}
+			disabled={!several}
+			hitSlop={8}
+			onPress={() => router.push("/new")}
+			quietlyDisabled
+			style={styles.titleLine}
+			testID="choose-project"
+		>
+			<Txt
+				numberOfLines={1}
+				size="label"
+				style={styles.shrink}
+				tone="strong"
+				weight="600"
+			>
+				{name}
+			</Txt>
+			{several ? <Icon of={ChevronDown} size={15} tint={color.muted} /> : null}
+		</Press>
 	);
 }
 
@@ -200,10 +246,7 @@ function chatMenu(chat: ChatHandle, listed: Chat | undefined) {
 							title: "Archive",
 							icon: Archive,
 							danger: true,
-							onPress: () => {
-								router.back();
-								void archiveChat(listed);
-							},
+							onPress: () => void archiveChat(listed),
 						},
 					]
 				: []),
@@ -282,10 +325,7 @@ function Transcript({
 				initialScrollIndex={firstRow}
 				onLoad={() => {
 					keepEnd();
-					requestAnimationFrame(() => {
-						setDrawn(true);
-						showApp();
-					});
+					requestAnimationFrame(() => setDrawn(true));
 				}}
 				onContentSizeChange={keepEnd}
 				onLayout={keepEnd}
@@ -370,7 +410,7 @@ function Elapsed({ since }: { since: string }) {
 }
 
 const styles = StyleSheet.create({
-	screen: { flex: 1 },
+	screen: { backgroundColor: color.background, flex: 1 },
 	alone: { flex: 1, justifyContent: "center", padding: space.lg },
 	title: { alignItems: "center", maxWidth: 250 },
 	titleLine: { alignItems: "center", flexDirection: "row", gap: 6 },

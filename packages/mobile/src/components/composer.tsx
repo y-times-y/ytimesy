@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Crypto from "expo-crypto";
 import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import {
 	ArrowUp,
 	Camera,
@@ -13,6 +13,7 @@ import {
 	Square,
 	X,
 } from "lucide-react-native";
+import { type ComponentRef, useCallback, useRef } from "react";
 import {
 	ActivityIndicator,
 	Alert,
@@ -38,6 +39,8 @@ const BLOCKED: Record<SendBlocker, string> = {
 };
 const MOST_IMAGES = 6;
 const PHOTO_QUALITY = 0.7;
+/** A sheet that is closing takes the focus with it: ask again once it is gone. */
+const SHEET_CLOSES_MS = 400;
 
 function picked(
 	assets: readonly ImagePicker.ImagePickerAsset[],
@@ -108,6 +111,18 @@ export function Composer({
 	autoFocus?: boolean;
 }) {
 	const state = useStore(chat.store);
+	const input = useRef<ComponentRef<typeof TextInput>>(null);
+	const typing = useRef(autoFocus);
+	useFocusEffect(
+		useCallback(() => {
+			if (!typing.current) return;
+			const focus = setTimeout(() => {
+				typing.current = false;
+				input.current?.focus();
+			}, SHEET_CLOSES_MS);
+			return () => clearTimeout(focus);
+		}, []),
+	);
 	const { draft, images, sending, stopping, projectId } = state;
 	const running = state.turnStatus === "running";
 	const model = chat.selectedModel();
@@ -190,6 +205,7 @@ export function Composer({
 					onChangeText={chat.setDraft}
 					placeholder={running ? "Add a follow-up" : "Ask anything"}
 					placeholderTextColor={color.muted}
+					ref={input}
 					selectionColor={color.link}
 					style={styles.input}
 					testID="composer-input"
@@ -220,7 +236,7 @@ export function Composer({
 							style={styles.name}
 							tone="secondary"
 						>
-							{model?.label ?? "Choose a model"}
+							{model?.label ?? (state.modelsRead ? "Choose a model" : "")}
 						</Txt>
 						{level ? (
 							<Txt numberOfLines={1} size="small" tone="muted">

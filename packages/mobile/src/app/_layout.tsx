@@ -69,8 +69,9 @@ export default function RootLayout() {
 						}}
 					>
 						<Stack.Protected guard={signedIn}>
-							<Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-							<Stack.Screen name="chat/[id]" options={{ title: "" }} />
+							<Stack.Screen name="index" options={{ headerShown: false }} />
+							{/* Here, not in the screen: its own options arrive a frame late. */}
+							<Stack.Screen name="pulls" options={{ title: "Pull requests" }} />
 							<Stack.Screen name="pull/[number]" options={{ title: "" }} />
 							<Stack.Screen
 								name="new"
