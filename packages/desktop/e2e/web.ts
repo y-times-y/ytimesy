@@ -322,6 +322,11 @@ export class WebPage {
 			if (/about:srcdoc/.test(error.stack ?? "")) return;
 			web.pageErrors.push(String(error).slice(0, 300));
 		});
+		page.on("console", (message) => {
+			// The components around a redrawn element, beside React's error #418.
+			if (message.text().startsWith("[redraw]"))
+				web.pageErrors.push(message.text());
+		});
 		await page.goto(context.origin, { waitUntil: "domcontentloaded" });
 		await web.settle();
 		await web.loadedCleanly(0);

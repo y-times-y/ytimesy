@@ -6,6 +6,7 @@ import { Press, Txt } from "@/components/ui";
 import { projectName } from "@/lib/chats";
 import { space } from "@/lib/theme";
 import { useApp } from "@/stores/app";
+import { newThread } from "@/stores/here";
 
 /** Which project a new thread is for, when there are several. */
 export default function NewThreadSheet() {
@@ -16,12 +17,10 @@ export default function NewThreadSheet() {
 				{projects.map((project) => (
 					<Press
 						key={project.id}
-						onPress={() =>
-							router.replace({
-								pathname: "/chat/[id]",
-								params: { id: "new", projectId: project.id },
-							})
-						}
+						onPress={() => {
+							router.back();
+							newThread(project.id);
+						}}
 						style={styles.row}
 						testID={`new-in-${project.id}`}
 					>

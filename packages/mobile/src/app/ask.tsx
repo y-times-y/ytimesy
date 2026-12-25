@@ -3,12 +3,12 @@ import { useCallback, useEffect, useState } from "react";
 import { requestedSecrets } from "#/domain/secret-request";
 import type { ThreadAsk } from "#/domain/thread-ask";
 import { QuestionCard, SecretsCard } from "@/components/asks";
-import { openChat } from "@/components/chat-row";
 import { Sheet } from "@/components/sheet";
 import { Button, ErrorNote, Loading, Txt } from "@/components/ui";
 import { call, errorMessage } from "@/lib/api";
 import { haptic } from "@/lib/haptics";
 import { noteChat, refresh, useApp } from "@/stores/app";
+import { openChat } from "@/stores/here";
 
 /** What a waiting thread asks, answered from the list without opening it. */
 export default function AskSheet() {

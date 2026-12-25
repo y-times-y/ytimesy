@@ -8,6 +8,7 @@ import {
 	recoverFromStaleChunks,
 	watchForNewBuild,
 } from "./features/app/new-build-reload";
+import { reportRedraw } from "./features/app/redraw-report";
 import { hideLeftoverPage } from "./features/workspace/browser-layer";
 
 // Before any route's code loads: a chunk the last deploy removed reloads the tab.
@@ -27,6 +28,7 @@ void hydrateStart().then(async (router) => {
 			<StrictMode>
 				<RouterProvider router={router} />
 			</StrictMode>,
+			{ onRecoverableError: reportRedraw },
 		);
 	});
 	watchForNewBuild(router);

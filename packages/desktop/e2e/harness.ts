@@ -1095,6 +1095,8 @@ export class Desktop {
 				.map((a) => String(a.value ?? ""))
 				.join(" ");
 			if (line.startsWith("[local-send]")) this.consoleLines.push(line);
+			// The components around a redrawn element, beside React's error #418.
+			if (line.startsWith("[redraw]")) this.pageErrors.push(line);
 		});
 		this.step = "the first calls to the app's page";
 		// Every toast the page shows, kept after it fades (the browser's recorder, web.ts).

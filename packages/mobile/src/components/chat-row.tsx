@@ -12,7 +12,6 @@ import {
 } from "lucide-react-native";
 import { memo } from "react";
 import { Alert, StyleSheet, View } from "react-native";
-import Swipeable from "react-native-gesture-handler/ReanimatedSwipeable";
 import {
 	chatWaitingOnLabel,
 	compactRelativeAge,
@@ -36,18 +35,14 @@ import { haptic } from "@/lib/haptics";
 import { chatWebUrl } from "@/lib/links";
 import { color, radius, space } from "@/lib/theme";
 import { archive, useApp } from "@/stores/app";
+import { leaveChat, openChat, useHere } from "@/stores/here";
 import { Spinner, YMark } from "./brand";
 import { showMenu } from "./menu";
 import { Icon, Press, Txt } from "./ui";
 
-export const openChat = (chat: Chat) =>
-	router.push({
-		pathname: "/chat/[id]",
-		params: { id: chat.id, projectId: chat.projectId },
-	});
-
 export async function archiveChat(chat: Chat) {
 	haptic("tap");
+	leaveChat(chat);
 	await archive(chat).catch((error) =>
 		Alert.alert("Not archived", errorMessage(error)),
 	);
@@ -109,13 +104,15 @@ export const ChatRow = memo(function ChatRow({
 		workingBranch: chat.workingBranch,
 		pullRequests: pulls ?? [],
 	})?.pr;
-	const row = (
+	const here = useHere((state) => state.chatId === chat.id);
+	return (
 		<Press
 			accessibilityHint="Long press for actions"
+			accessibilityState={{ selected: here }}
 			onLongPress={() => rowMenu(chat)}
 			onPress={() => openChat(chat)}
 			sink={0.985}
-			style={styles.row}
+			style={[styles.row, here ? styles.here : null]}
 			testID={`thread-${chat.id}`}
 		>
 			<View style={styles.mark}>
@@ -188,21 +185,6 @@ export const ChatRow = memo(function ChatRow({
 			</View>
 		</Press>
 	);
-	return (
-		<Swipeable
-			friction={1.6}
-			onSwipeableWillOpen={() => void archiveChat(chat)}
-			overshootFriction={8}
-			renderRightActions={() => (
-				<View style={styles.archive}>
-					<Icon of={Archive} size={20} tint={color.text} />
-				</View>
-			)}
-			rightThreshold={110}
-		>
-			<View style={styles.cover}>{row}</View>
-		</Swipeable>
-	);
 });
 
 function PullMark({
@@ -246,23 +228,24 @@ export const SuperAgentRow = memo(function SuperAgentRow({
 	threads: readonly Chat[];
 }) {
 	const waiting = threads.some((thread) => sectionOf(thread) === "needs-you");
+	const here = useHere((state) => state.chatId === chat.id);
 	return (
 		<Press
 			onLongPress={() => rowMenu(chat)}
 			onPress={() => openChat(chat)}
 			sink={0.98}
-			style={styles.agent}
+			style={[styles.row, here ? styles.here : null]}
 			testID={`super-agent-${chat.projectId}`}
 		>
-			<View style={styles.agentMark}>
-				{isRunning(chat) ? <Spinner size={18} /> : <YMark size={22} />}
+			<View style={styles.mark}>
+				{isRunning(chat) ? <Spinner size={17} /> : <YMark size={20} />}
 			</View>
 			<View style={styles.body}>
 				<Txt numberOfLines={1} size="row" tone="strong" weight="600">
-					{projectName(project)}
+					Super agent
 				</Txt>
 				<Txt numberOfLines={1} size="small" tone="muted">
-					Super agent · {crewSummary(threads)}
+					{projectName(project)} · {crewSummary(threads)}
 				</Txt>
 			</View>
 			{waiting ? <View style={[styles.badge, styles.attention]} /> : null}
@@ -271,16 +254,18 @@ export const SuperAgentRow = memo(function SuperAgentRow({
 });
 
 const styles = StyleSheet.create({
-	// Stays solid while a held row dims, so the action behind never shows through.
-	cover: { backgroundColor: color.background },
 	row: {
 		alignItems: "center",
 		flexDirection: "row",
 		gap: space.md,
-		minHeight: 62,
-		paddingHorizontal: space.lg,
+		borderCurve: "continuous",
+		borderRadius: radius.md,
+		marginHorizontal: space.sm,
+		minHeight: 58,
+		paddingHorizontal: space.sm,
 		paddingVertical: space.sm,
 	},
+	here: { backgroundColor: color.selected },
 	mark: { alignItems: "center", width: 24 },
 	body: { flex: 1, gap: 3 },
 	shrink: { flexShrink: 1 },
@@ -302,26 +287,5 @@ const styles = StyleSheet.create({
 		minHeight: 30,
 		paddingHorizontal: space.md,
 	},
-	archive: {
-		alignItems: "center",
-		backgroundColor: color.raised,
-		justifyContent: "center",
-		width: 84,
-	},
 	pull: { alignItems: "center", flexDirection: "row", gap: 3 },
-	agent: {
-		alignItems: "center",
-		backgroundColor: color.surface,
-		borderColor: color.line,
-		borderCurve: "continuous",
-		borderRadius: radius.lg,
-		borderWidth: 1,
-		flexDirection: "row",
-		gap: space.md,
-		marginHorizontal: space.lg,
-		marginTop: space.lg,
-		minHeight: 66,
-		paddingHorizontal: space.md,
-	},
-	agentMark: { alignItems: "center", width: 28 },
 });
