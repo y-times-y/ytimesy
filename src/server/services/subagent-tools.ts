@@ -507,7 +507,8 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 		inputSchema: agentSchema.extend({
 			...(choosesModel ? subagentModelFields : {}),
 			...(sharesMachine ? { separate_machine: separateMachineField } : {}),
-		}),
+			// Typed as the fields every agent has; `execute` names the optional ones.
+		}) as typeof agentInput,
 		execute: async (
 			input: z.infer<typeof agentInput> & {
 				explore?: boolean;
