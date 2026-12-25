@@ -1,0 +1,65 @@
+/**
+ * The web app's server functions the phone app calls. A function's id on the wire
+ * is the SHA-256 of where it is declared, which the server's build derives
+ * the same way. An installed app cannot follow a rename, so
+ * `src/features/sessions/mobile-server-functions.test.ts` in the repository
+ * fails when one of these is moved, renamed or changes method.
+ */
+export type ServerFunction = {
+	readonly file: string;
+	readonly name: string;
+	readonly method: "GET" | "POST";
+};
+
+const SESSIONS = "src/features/sessions/codex-session.fn.ts";
+const AGENTS = "src/features/sessions/agent-session.fn.ts";
+const PUSHES = "src/features/sessions/push-approval.fn.ts";
+
+export const SERVER_FUNCTIONS = {
+	listChats: { file: AGENTS, name: "listProjectAgentSessions", method: "GET" },
+	archiveChat: {
+		file: AGENTS,
+		name: "deleteProjectAgentSession",
+		method: "POST",
+	},
+	readThreadAsk: { file: AGENTS, name: "readThreadAskFn", method: "GET" },
+	answerThread: { file: AGENTS, name: "answerThreadFn", method: "POST" },
+	readChat: { file: SESSIONS, name: "getCodexSessionDelta", method: "GET" },
+	olderItems: { file: SESSIONS, name: "getOlderSessionItems", method: "GET" },
+	itemDetail: { file: SESSIONS, name: "getSessionItemDetail", method: "GET" },
+	send: { file: SESSIONS, name: "sendCodexSessionTask", method: "POST" },
+	stop: { file: SESSIONS, name: "stopCodexSessionTurn", method: "POST" },
+	removeQueued: {
+		file: SESSIONS,
+		name: "removeQueuedSessionMessage",
+		method: "POST",
+	},
+	releaseQueued: {
+		file: SESSIONS,
+		name: "releaseQueuedSessionMessage",
+		method: "POST",
+	},
+	pushStatus: { file: PUSHES, name: "pushApprovalStatusFn", method: "POST" },
+	push: { file: PUSHES, name: "pushApprovedChangeFn", method: "POST" },
+	cancelPush: { file: PUSHES, name: "cancelPushApprovalFn", method: "POST" },
+	saveSecret: {
+		file: "src/features/workspace/project-secrets.fn.ts",
+		name: "saveProjectSecretFn",
+		method: "POST",
+	},
+	modelCatalog: {
+		file: "src/features/sessions/model-catalog.fn.ts",
+		name: "getAgentModelCatalog",
+		method: "GET",
+	},
+	changes: {
+		file: "src/features/workspace/explorer.fn.ts",
+		name: "readWorkspaceChangesFn",
+		method: "GET",
+	},
+} as const satisfies Record<string, ServerFunction>;
+
+/** What the server's build hashes into the function's id. */
+export function serverFunctionSource(fn: ServerFunction) {
+	return `${fn.file}--${fn.name}_createServerFn_handler`;
+}

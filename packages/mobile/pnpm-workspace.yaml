@@ -1,0 +1,3 @@
+packages: []
+# React Native's native build and Metro expect a flat node_modules.
+nodeLinker: hoisted

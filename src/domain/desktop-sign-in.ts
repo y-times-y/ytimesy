@@ -17,10 +17,29 @@
  * A code is useless without the verifier, and the exchange answers only a
  * request with the app's header (no page can send one cross-site), so a link
  * can neither sign the app into someone else's account nor a browser into it.
+ *
+ * The phone app (packages/mobile) signs in the same way with one difference:
+ * its system sign-in sheet hands the answer back through the app's own scheme
+ * (`ytimesy://sign-in?code=…`) instead of a listener on 127.0.0.1. Another app
+ * that registers the scheme can see the code but not the verifier, so it
+ * cannot spend it. The phone may also start with email: the web's own sign-in
+ * page, which then comes back through `APP_SIGN_IN_RETURN`.
  */
 
 export const DESKTOP_SIGN_IN_PROVIDERS = ["github", "google"] as const;
 export type DesktopSignInProvider = (typeof DESKTOP_SIGN_IN_PROVIDERS)[number];
+
+/** The phone app's own scheme takes the code when no port is asked for. */
+export const APP_SIGN_IN_CALLBACK = "ytimesy://sign-in";
+/** The start link's `handBack` for the phone app. */
+export const APP_HAND_BACK = "app";
+/** The page the web's email sign-in returns to, on its way back to the phone app. */
+export const APP_SIGN_IN_RETURN = "/app-sign-in";
+/** The phone app asks for the exchange's answer as JSON: it cannot read a redirect's cookie. */
+export const APP_EXCHANGE_HEADER = "x-ytimesy-app";
+
+/** Where a finished sign-in hands its code: a port on 127.0.0.1, or the phone app. */
+export type SignInHandBack = number | typeof APP_HAND_BACK;
 
 /** Opened in the user's browser by the app. */
 export const DESKTOP_SIGN_IN_START = "/api/desktop/sign-in";
@@ -78,6 +97,20 @@ export function loopbackCallbackUrl(
 	if ("code" in answer) url.searchParams.set("code", answer.code);
 	else url.searchParams.set("error", answer.error.slice(0, 64));
 	return url.toString();
+}
+
+/** The address that gives the app its code (or why there is none). */
+export function handBackUrl(
+	to: SignInHandBack,
+	answer: { readonly code: string } | { readonly error: string },
+) {
+	if (to !== APP_HAND_BACK) return loopbackCallbackUrl(to, answer);
+	const query = new URLSearchParams(
+		"code" in answer
+			? { code: answer.code }
+			: { error: answer.error.slice(0, 64) },
+	);
+	return `${APP_SIGN_IN_CALLBACK}?${query}`;
 }
 
 function base64url(bytes: Uint8Array) {
