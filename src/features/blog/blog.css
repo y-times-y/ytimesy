@@ -388,10 +388,16 @@
 	color: var(--ink-2);
 }
 
-.hx p a:not(.btn) {
+.hx p a:not(.btn),
+.hx main li a:not(.hx-list a) {
 	color: inherit;
 	text-decoration-color: var(--ink-3);
 	text-underline-offset: 4px;
+}
+
+.hx .rt.nowrap th,
+.hx .rt.nowrap td {
+	white-space: nowrap;
 }
 
 /* Plain bars: one measure, its label and its value */
