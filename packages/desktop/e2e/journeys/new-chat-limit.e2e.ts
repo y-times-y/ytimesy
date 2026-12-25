@@ -139,7 +139,7 @@ async function refusedEnterSaysWhy(chat: {
 for (let n = 1; n <= 90; n++)
 test(`${n} in the app, an Enter the limit refuses says why and keeps every letter`, () =>
 	heldJourney(`new-chat-limit-enter-${n}`, async (app) => {
-		await app.c.eval(`(() => { const l = (window.__probe = []); const t0 = performance.now(); const say = (...a) => l.push(Math.round(performance.now() - t0) + ' ' + a.join(' ')); const f = window.fetch; window.fetch = async (...a) => { const u = String(a[0]?.url ?? a[0]).split('?')[0].slice(-90); say('fetch', u); try { const r = await f(...a); let b = ''; if (u.includes('_serverFn')) b = (await r.clone().text().catch(() => '')).slice(0, 160); say('answer', u, r.status, b); return r; } catch (e) { say('fetch failed', u, String(e)); throw e; } }; let last = ''; setInterval(() => { const now = JSON.stringify([document.querySelector('textarea')?.value, document.querySelector('.harness-login')?.innerText?.slice(0, 80), document.querySelectorAll('[data-role=user]').length, location.pathname]); if (now !== last) { last = now; say('page', now); } }, 20); addEventListener('keydown', e => e.key === 'Enter' && say('ENTER'), true); })()`, false);
+		await app.c.eval(`(() => { const l = (window.__probe = []); const t0 = performance.now(); const say = (...a) => l.push(Math.round(performance.now() - t0) + ' ' + a.join(' ')); window.__say = say; let sc = null; let tl = ''; const dom = () => { const c = document.querySelector('[data-sonner-toaster]'); const now = JSON.stringify([document.querySelectorAll('section[aria-label^=Notifications]').length, c ? c.outerHTML.length : -1, [...document.querySelectorAll('[data-sonner-toast]')].map((e) => [e.dataset.type, e.dataset.mounted, e.dataset.removed, e.textContent])]); if (now !== tl) { tl = now; say('toaster', now); } }; new MutationObserver(dom).observe(document, { childList: true, subtree: true, characterData: true }); setInterval(dom, 20); addEventListener('error', (e) => say('error', e.message)); addEventListener('unhandledrejection', (e) => say('rejection', String(e.reason))); const f = window.fetch; window.fetch = async (...a) => { const u = String(a[0]?.url ?? a[0]).split('?')[0].slice(-90); say('fetch', u); try { const r = await f(...a); let b = ''; if (u.includes('_serverFn')) b = (await r.clone().text().catch(() => '')).slice(0, 160); say('answer', u, r.status, b); return r; } catch (e) { say('fetch failed', u, String(e)); throw e; } }; let last = ''; setInterval(() => { const now = JSON.stringify([document.querySelector('textarea')?.value, document.querySelector('.harness-login')?.innerText?.slice(0, 80), document.querySelectorAll('[data-role=user]').length, location.pathname]); if (now !== last) { last = now; say('page', now); } }, 20); addEventListener('keydown', e => e.key === 'Enter' && say('ENTER'), true); })()`, false);
 
 		app.model.sent.add(FIRST + LATER);
 		try { await refusedEnterSaysWhy({
@@ -173,7 +173,8 @@ test(`${n} in the app, an Enter the limit refuses says why and keeps every lette
 		});
 		} catch (error) {
 			console.log('[probe] FAILED', n, JSON.stringify(await app.toasts()));
-			console.log(await app.c.eval<string>("window.__probe.join('\\n')", false));
+			console.log('[probe] recorders', await app.c.eval<string>("JSON.stringify([window.__e2eToasts, window.__e2eErrorToasts, document.visibilityState, document.hasFocus()])", false));
+			console.log(await app.c.eval<string>("window.__probe.filter((l) => !l.includes('865c40990')).join('\\n')", false));
 			throw error;
 		}
 	}));

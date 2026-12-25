@@ -4898,6 +4898,9 @@ export function WorkspaceHome({
 	/** The send did not go out: take its message back, unlock the turn, say why. */
 	function abandonSend(pending: PendingSend, message: string | null) {
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
+		(window as unknown as { __say?: (t: string) => void }).__say?.(
+			`abandonSend ${JSON.stringify(message)}`,
+		);
 		if (message) toast.error(message);
 		sendsRef.current = sendsRef.current.filter(
 			(send) => send.id !== pending.messageId,
