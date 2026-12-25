@@ -4,6 +4,12 @@ import { posixShellCommand } from "#/domain/posix-command";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 
+/**
+ * A command inherits its launcher's memory protection (a workspace VM's exec
+ * service has oom_score_adj -900), so a build that filled the machine lived
+ * while the kernel killed that service, Docker and the user's own servers.
+ * Measured on a 4 vCPU / 8 GiB VM, 2026-12-25: raised, only the build dies.
+ */
 const RUN = `import base64, json, os, pathlib, signal, subprocess, sys
 def started(pid):
     # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
@@ -17,11 +23,17 @@ try: os.chmod(root,0o1777)
 except OSError: pass
 if (root/'stopped').exists() or (root/(sys.argv[2]+'.stopped')).exists(): sys.exit(130)
 record=root/(sys.argv[2]+'.json')
+def expendable():
+    # Runs in the child: when memory runs out the kernel kills this command, not the machine's own services.
+    try:
+        with open('/proc/self/oom_score_adj','r+') as score:
+            if int(score.read())<500: score.seek(0); score.write('500')
+    except (OSError,ValueError): pass
 environment=os.environ.copy()
 environment.pop('FORCE_COLOR',None)
 environment['NO_COLOR']='1'
 environment['TERM']='dumb'
-process=subprocess.Popen(['bash','-lc',base64.b64decode(sys.argv[4]).decode('utf-8')],cwd=sys.argv[3],env=environment,start_new_session=True)
+process=subprocess.Popen(['bash','-lc',base64.b64decode(sys.argv[4]).decode('utf-8')],cwd=sys.argv[3],env=environment,start_new_session=True,preexec_fn=expendable)
 tick=started(process.pid)
 temporary=record.with_suffix('.tmp')
 temporary.write_text(json.dumps({'pid':process.pid,'start':tick})); temporary.replace(record)
