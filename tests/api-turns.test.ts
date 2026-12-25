@@ -1100,7 +1100,7 @@ it("moves a running turn to its fallback in one fenced checkpoint and keeps the 
 it("stores failover preferences per user with safe defaults", async () => {
 	expect(await loadModelFailoverPreferences("bob")).toEqual({
 		enabled: true,
-		askBeforePaid: false,
+		askBeforePaid: true,
 		connectionOrder: [],
 	});
 	await saveModelFailoverPreferences("bob", {
