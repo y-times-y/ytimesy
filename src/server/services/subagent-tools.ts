@@ -17,9 +17,14 @@ import {
 	MAX_STRONG_CHECKER_WORKERS,
 } from "#/domain/checker-pair";
 import { latestUserRequestText } from "#/domain/child-task-activity";
+import { isComputerWorkspace } from "#/domain/computer-workspace";
 import { AGENT_TOOL_DESCRIPTION } from "#/domain/delegation-policy";
 import { fusionPairProfile } from "#/domain/fusion-pairs";
-import type { CheckerMode, LeadMode } from "#/domain/harness-variant";
+import type {
+	CheckerMode,
+	HelperMachine,
+	LeadMode,
+} from "#/domain/harness-variant";
 import { WorkspaceId } from "#/domain/ids";
 import { parseLocalRouteId } from "#/domain/local-route";
 import type { FailoverConnection } from "#/domain/model-failover";
@@ -128,6 +133,13 @@ import { startPreparedAgentTask } from "./harness-workspace-session";
 import { failoverConnections } from "./model-failover";
 import { markSidekickRoundStart } from "./sidekick-workspace";
 import { retireSidekick } from "./subagent-runtime";
+import {
+	addWriterWorktree,
+	parseSharedMachineProbe,
+	removeWriterWorktree,
+	SHARED_MACHINE_PROBE,
+	sharedMachineRefusal,
+} from "./subagent-worktree";
 import { forkWriterWorkspace } from "./subagent-writer";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -306,6 +318,8 @@ export type SubagentToolContext = {
 	readonly roleModels?: RoleModels;
 	/** Harness variant subagentModel=on: `agent` takes model and reasoning, and `agent_models` lists the choices. */
 	readonly modelChoice?: boolean;
+	/** Harness variant helperMachine: worktree lets a writer share this machine in its own git worktree. */
+	readonly helperMachine?: HelperMachine;
 	/** Harness variant lead: fusion makes the root's first writer a persistent sidekick. */
 	readonly lead?: LeadMode;
 	/** Harness variant y=on: the root is Y, and its writers' patches are applied for it (src/domain/y-agent.ts). */
@@ -415,6 +429,16 @@ const exploreField = z
 		"Writer only: an exploration round. It changes no files and returns the relevant file paths, key snippets with line ranges, the check commands and open questions for you to plan from.",
 	);
 
+/** helperMachine=worktree: the lead's way to ask for isolation. */
+const separateMachineField = z
+	.boolean()
+	.optional()
+	.describe(
+		"Writer only: give it a machine of its own, a copy of yours. Set it when its work would disturb yours: a fixed port, a shared database or service, or system packages.",
+	);
+const SHARED_MACHINE_TOOL_NOTE =
+	' A writer normally works on your machine in its own git worktree and branch (vm: "worktree"), so it shares your memory, ports and services but never your files (builds and full test runs there take turns); it gets a machine of its own (vm: "fork") when you set separate_machine or yours has no room.';
+
 const AGENT_SEND_MODES = ["steer", "queue", "interrupt"] as const;
 /** The one line of guidance on choosing a mode (also in the agent instructions). */
 const AGENT_SEND_MODE_TEXT =
@@ -462,6 +486,11 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 	// The lead's choice of a child's model (harness variant subagentModel=on).
 	// Off: the tool's text and schema are exactly what they were.
 	const choosesModel = !!context.modelChoice && !isY;
+	// A writer may share this machine. Off: text and schema exactly as before.
+	const sharesMachine =
+		context.helperMachine === "worktree" &&
+		!isLead &&
+		!isReaderRole(parent.agentRole);
 	const agentDescription = isY
 		? Y_AGENT_TOOL_DESCRIPTION
 		: isLead
@@ -474,17 +503,18 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 			})
 		: agentInput;
 	const agent = tool({
-		description: choosesModel
-			? `${agentDescription}${SUBAGENT_MODEL_TOOL_NOTE}`
-			: agentDescription,
-		inputSchema: choosesModel
-			? agentSchema.extend(subagentModelFields)
-			: agentSchema,
+		description: `${agentDescription}${choosesModel ? SUBAGENT_MODEL_TOOL_NOTE : ""}${sharesMachine ? SHARED_MACHINE_TOOL_NOTE : ""}`,
+		inputSchema: agentSchema.extend({
+			...(choosesModel ? subagentModelFields : {}),
+			...(sharesMachine ? { separate_machine: separateMachineField } : {}),
+			// Typed as the fields every agent has; `execute` names the optional ones.
+		}) as typeof agentInput,
 		execute: async (
 			input: z.infer<typeof agentInput> & {
 				explore?: boolean;
 				model?: string;
 				reasoning?: string;
+				separate_machine?: boolean;
 			},
 		) => {
 			const role: SubagentRole = input.role;
@@ -504,6 +534,8 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				throw new Error(
 					"A read-only agent cannot start a writer; report what should change instead.",
 				);
+			if (input.separate_machine && role !== "writer")
+				throw new Error("separate_machine applies only to a writer.");
 			if (input.explore && !(isLead && role === "writer"))
 				throw new Error("explore applies only to your writer.");
 			const chosen = choosesModel
@@ -592,6 +624,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 					role,
 					modelRole: role,
 					...(chosen ? { choice: chosen } : {}),
+					...(input.separate_machine ? { separateMachine: true } : {}),
 					...(role === "checker" && context.checkerMode === "pair"
 						? { pair: "judge" as const }
 						: {}),
@@ -1320,6 +1353,8 @@ async function spawnSubagent(
 		readonly modelRole: ModelRole;
 		/** The lead's explicit model (subagentModel=on): overrides roleModels for this child only. */
 		readonly choice?: { model: ResolvedChildModel; notice?: string };
+		/** The lead asked for a writer isolated on its own machine. */
+		readonly separateMachine?: boolean;
 		readonly title: string;
 		readonly brief: (tree: LoadedTree) => Promise<string>;
 		readonly cap?: Partial<SubagentBudget>;
@@ -1386,25 +1421,42 @@ async function spawnSubagent(
 		.filter(Boolean)
 		.join("\n\n");
 	// Lead mode fusion's sidekick works in the lead's own checkout.
+	const worktree =
+		role === "writer" && !input.sidekick
+			? await shareMachine(
+					context,
+					workspace,
+					tree,
+					input.separateMachine === true,
+				)
+			: null;
 	const placement: SubagentPlacement = input.sidekick
 		? "shared-writer"
-		: subagentPlacement(role);
+		: worktree
+			? "worktree"
+			: subagentPlacement(role);
 	if (input.sidekick) {
 		context.onSidekickRound?.();
 		await context.leadWritesSettled?.();
 	}
-	const child = await deps.openTask({
-		userId: parent.userId,
-		projectId: parent.projectId,
-		parentSessionId: parent.id,
-		title: input.title,
-		harness: model.harness,
-		modelId: model.listedModelId,
-		prompt: brief,
-		placement: placement === "fork" ? "fresh" : "shared",
-		access: placement === "shared-read-only" ? "read_only" : "read_write",
-		...(placement === "shared-writer" ? { sharedWriter: true } : {}),
-	});
+	const child = await deps
+		.openTask({
+			userId: parent.userId,
+			projectId: parent.projectId,
+			parentSessionId: parent.id,
+			title: input.title,
+			harness: model.harness,
+			modelId: model.listedModelId,
+			prompt: brief,
+			placement: placement === "fork" ? "fresh" : "shared",
+			access: placement === "shared-read-only" ? "read_only" : "read_write",
+			...(placement === "shared-writer" ? { sharedWriter: true } : {}),
+			...(worktree ? { worktreeWriter: true } : {}),
+		})
+		.catch(async (cause) => {
+			await worktree?.discard();
+			throw cause;
+		});
 	const childId = child.id;
 	const startScope = {
 		userId: parent.userId,
@@ -1487,6 +1539,29 @@ async function spawnSubagent(
 					forkRecorded = true;
 				}
 			}
+			if (worktree && !forkRecorded) {
+				stage = "fork";
+				await deps.saveProviderRef(childId, workspace.vm);
+				await deps.mergeFork(childId, {
+					vmId: workspace.vm,
+					sourceVmId: workspace.vm,
+					forkMs: worktree.ms,
+					bootedAt: new Date(deps.now()).toISOString(),
+					...worktree.made,
+				});
+				worktree.recorded();
+				forkRecorded = true;
+			}
+			// A worktree writer's reader looks at that writer's files.
+			if (
+				placement === "shared-read-only" &&
+				parent.agentFork?.worktree &&
+				!forkRecorded
+			) {
+				stage = "fork";
+				await deps.mergeFork(childId, { worktree: parent.agentFork.worktree });
+				forkRecorded = true;
+			}
 			stage = "reserve";
 			await deps.start(
 				startScope,
@@ -1517,8 +1592,11 @@ async function spawnSubagent(
 					return { childId, budget, placement, model, notice };
 			}
 			const last = attempt === SUBAGENT_START_ATTEMPTS;
-			if (!failure.retryable || last || context.signal.aborted || !released)
+			if (!failure.retryable || last || context.signal.aborted || !released) {
+				// Nothing ran there (a turn that may be queued keeps its folder).
+				if (released) await worktree?.discard();
 				break;
+			}
 			await deps.sleep(
 				SUBAGENT_START_BACKOFF_MS[attempt - 1] as number,
 				context.signal,
@@ -1537,6 +1615,95 @@ async function spawnSubagent(
 		failure.stage,
 		failure.retryable,
 	);
+}
+
+/** Writers whose worktree is being made, by machine: not in the tree yet. */
+const startingOnMachine = new Map<string, number>();
+
+/**
+ * helperMachine=worktree: a new writer's worktree on its parent's machine, or
+ * null when it gets a machine of its own. Whatever goes wrong here falls back
+ * to that, except for a writer's own writer: a copy of the machine would hold
+ * the root chat's checkout, not its parent's.
+ */
+async function shareMachine(
+	context: SubagentToolContext,
+	workspace: AgentToolWorkspace,
+	tree: LoadedTree,
+	separate: boolean,
+) {
+	const { vm, machines, cwd } = workspace;
+	if (context.helperMachine !== "worktree" || isComputerWorkspace(String(vm)))
+		return null;
+	const live = new Set(
+		tree.nodes.filter((node) => node.live).map((node) => node.id),
+	);
+	const writers = tree.sessions.filter(
+		(session) =>
+			session.agentRole === "writer" &&
+			session.agentFork?.worktree &&
+			session.agentFork.vmId === vm &&
+			live.has(session.id) &&
+			// The caller itself waits while its writer works.
+			session.id !== context.parent.id,
+	).length;
+	const started = Date.now();
+	const starting = startingOnMachine.get(vm) ?? 0;
+	startingOnMachine.set(vm, starting + 1);
+	let counted = true;
+	const recorded = () => {
+		if (!counted) return;
+		counted = false;
+		const left = (startingOnMachine.get(vm) ?? 1) - 1;
+		if (left > 0) startingOnMachine.set(vm, left);
+		else startingOnMachine.delete(vm);
+	};
+	let reason: string | null = separate ? "asked" : null;
+	try {
+		if (!reason)
+			reason = sharedMachineRefusal({
+				...parseSharedMachineProbe(
+					(await machines.exec(vm, SHARED_MACHINE_PROBE, 15_000)).stdout,
+				),
+				writers,
+				starting,
+			});
+		if (!reason) {
+			const made = await addWriterWorktree({ machines, vm, cwd });
+			if (!("refused" in made)) {
+				const ms = Date.now() - started;
+				console.info("helper.machine", { placement: "worktree", ms });
+				return {
+					made,
+					ms,
+					recorded,
+					discard: async () => {
+						recorded();
+						await removeWriterWorktree({
+							machines,
+							vm,
+							worktree: made.worktree,
+							branch: made.branch,
+							keepBranch: false,
+						}).catch(() => {});
+					},
+				};
+			}
+			reason = made.refused;
+		}
+	} catch (cause) {
+		reason = "failed";
+		console.warn("A writer could not share its parent's machine.", {
+			message: cause instanceof Error ? cause.message.slice(0, 300) : "",
+		});
+	}
+	recorded();
+	console.info("helper.machine", { placement: "fork", reason });
+	if (context.parent.agentFork?.worktree)
+		throw new Error(
+			`A writer you start works on this machine beside you, and it cannot now (${reason}). Do this work yourself.`,
+		);
+	return null;
 }
 
 /**

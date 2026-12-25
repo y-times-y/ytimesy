@@ -43,6 +43,7 @@ describe("harness variants", () => {
 			checks: "full",
 			y: "off",
 			subagentModel: "off",
+			helperMachine: "fork",
 			roleModels: {},
 		});
 	});
@@ -83,6 +84,7 @@ describe("harness variants", () => {
 			checks: "full",
 			y: "off",
 			subagentModel: "off",
+			helperMachine: "fork",
 			roleModels: {},
 		});
 		expect(
@@ -117,6 +119,7 @@ describe("harness variants", () => {
 			checks: "full",
 			y: "off",
 			subagentModel: "off",
+			helperMachine: "fork",
 			roleModels: {},
 		});
 		expect(
@@ -171,6 +174,7 @@ describe("harness variants", () => {
 			checks: "full",
 			y: "off",
 			subagentModel: "off",
+			helperMachine: "fork",
 			roleModels: {},
 		});
 		expect(harnessVariantFromUnknown({ memoryWriter: "agent" })).toEqual({
@@ -314,5 +318,15 @@ describe("subagentModel", () => {
 			"on",
 		);
 		expect(() => harnessVariantFromFlags(["subagentModel=maybe"])).toThrow();
+	});
+});
+
+describe("helperMachine", () => {
+	it("keeps every writer on a machine of its own unless set, for real users too", () => {
+		expect(DEFAULT_HARNESS_VARIANT.helperMachine).toBe("fork");
+		expect(PRODUCT_HARNESS_VARIANT.helperMachine).toBe("fork");
+		expect(
+			harnessVariantFromFlags(["helperMachine=worktree"]).helperMachine,
+		).toBe("worktree");
 	});
 });

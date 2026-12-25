@@ -21,7 +21,12 @@ export async function establishVerificationBaselines(
 		sessionId: string;
 		additionalRepositoryNames?: readonly string[];
 		/** A forked writer: its parent session and its recorded fork base. */
-		forkedFrom?: { parentSessionId: string; forkBase: string };
+		forkedFrom?: {
+			parentSessionId: string;
+			forkBase: string;
+			/** The parent's checkout, when the writer works in another folder (a worktree). */
+			parentDirectory?: string;
+		};
 	},
 ) {
 	for (const directory of [
@@ -40,7 +45,7 @@ export async function establishVerificationBaselines(
 			? ((await readVerificationBaseline(
 					input.userId,
 					input.forkedFrom.parentSessionId,
-					directory,
+					input.forkedFrom.parentDirectory ?? directory,
 				)) ?? (directory === input.cwd ? input.forkedFrom.forkBase : null))
 			: null;
 		if (inherited) {

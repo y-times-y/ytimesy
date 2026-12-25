@@ -9,8 +9,13 @@ on:
       - "src/domain/mobile-server-functions.ts"
       - ".github/workflows/mobile-android.yml"
   workflow_dispatch:
+    inputs:
+      phone:
+        description: Build for a real phone against ytimesy.com, without the journeys
+        type: boolean
+        default: false
 concurrency:
-  group: mobile-android-${{ github.ref }}
+  group: mobile-android-${{ github.ref }}-${{ inputs.phone && 'phone' || 'journeys' }}
   cancel-in-progress: true
 permissions:
   contents: read
@@ -44,19 +49,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Build the app
         env:
-          EXPO_PUBLIC_YTIMESY_URL: http://127.0.0.1:8787
+          EXPO_PUBLIC_YTIMESY_URL: ${{ inputs.phone && 'https://ytimesy.com' || 'http://127.0.0.1:8787' }}
+          ABI: ${{ inputs.phone && 'arm64-v8a' || 'x86_64' }}
         run: |
           pnpm exec expo prebuild --platform android --no-install
           # The made-up server has no certificate; the shipped app allows HTTPS only.
-          sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
-          cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --console=plain
+          if [ "$ABI" = x86_64 ]; then
+            sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
+          fi
+          cd android && ./gradlew assembleRelease -PreactNativeArchitectures="$ABI" --console=plain
       - uses: actions/upload-artifact@v4
         with:
-          name: android-app
+          name: ${{ inputs.phone && 'android-phone' || 'android-app' }}
           path: packages/mobile/android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
   journeys:
     needs: app
+    if: ${{ !inputs.phone }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

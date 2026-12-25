@@ -2301,6 +2301,7 @@ async function runApiTurnAttempt(
 			waitDeadlineAt: step?.waitDeadlineAt,
 			roleModels: variant.roleModels,
 			modelChoice: variant.subagentModel === "on",
+			helperMachine: variant.helperMachine,
 			lead: variant.lead,
 			y: variant.y === "on",
 			parentReasoning: turnReasoning,

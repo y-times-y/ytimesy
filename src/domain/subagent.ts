@@ -54,9 +54,15 @@ export function writesOwnCheckout(session: {
 /**
  * Where a child runs; not an argument, because it follows from the role.
  * Lead mode fusion's sidekick is the exception: a writer in the lead's own
- * checkout ("shared-writer", src/domain/sidekick.ts).
+ * checkout ("shared-writer", src/domain/sidekick.ts). With
+ * helperMachine=worktree a writer shares its parent's machine in a git
+ * worktree of its own ("worktree", src/server/services/subagent-worktree.ts).
  */
-export type SubagentPlacement = "fork" | "shared-read-only" | "shared-writer";
+export type SubagentPlacement =
+	| "fork"
+	| "shared-read-only"
+	| "shared-writer"
+	| "worktree";
 
 export function subagentPlacement(role: SubagentRole): SubagentPlacement {
 	return role === "writer" ? "fork" : "shared-read-only";
@@ -504,6 +510,14 @@ export type SubagentFork = {
 	/** The teardown claimed the fork (the session no longer names it) and is deleting it. */
 	readonly releasingAt?: string;
 	readonly deletedAt?: string;
+	/**
+	 * The writer's git worktree on its parent's machine (task_placement
+	 * 'shared', helperMachine=worktree): what it sees as the repository. A
+	 * reader that such a writer started carries only this field.
+	 */
+	readonly worktree?: string;
+	/** The worktree's own branch. */
+	readonly branch?: string;
 };
 
 /**

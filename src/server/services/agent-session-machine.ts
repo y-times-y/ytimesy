@@ -64,6 +64,7 @@ import {
 	recreateLostEc2Workspace,
 	restoreEc2WorkInProgressOnFreestyle,
 } from "../adapters/ec2-workspace/work-in-progress";
+import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import {
 	freestyleRunningCapRefusal,
 	machineBudgetSpent,
@@ -95,6 +96,8 @@ import { startEnvironmentServices } from "./environment-services";
 import { WorkspaceProvisionError } from "./errors";
 import { detachedFromTurn } from "./machine-call-signal";
 import { restoreSessionWorkspace } from "./session-checkpoint";
+import { baseWorkspaceMachines } from "./session-workspace-machines";
+import { ensureWriterWorktree } from "./subagent-worktree";
 import { forkWriterWorkspace } from "./subagent-writer";
 import { requestTemplateRebuild } from "./template-rebuild";
 import { turnSpan } from "./turn-timing";
@@ -317,6 +320,8 @@ export async function openAgentTask(input: {
 	readonly access: AgentTaskAccess;
 	/** Lead mode fusion's sidekick: a writer on its parent's machine (src/domain/sidekick.ts). */
 	readonly sharedWriter?: boolean;
+	/** A writer in its own worktree on its parent's machine (subagent-worktree.ts). */
+	readonly worktreeWriter?: boolean;
 }) {
 	const parent = await agentSessionMetadataForOwner(
 		input.userId,
@@ -328,7 +333,8 @@ export async function openAgentTask(input: {
 	if (
 		input.placement === "shared" &&
 		input.access !== "read_only" &&
-		!input.sharedWriter
+		!input.sharedWriter &&
+		!input.worktreeWriter
 	)
 		throw new Error("A subagent on its parent's VM must be read-only.");
 	const { session } = await resolveAgentSessionRecord({
@@ -791,11 +797,24 @@ export async function bindPreparedAgentTaskMachine(
 		);
 		const parentProviderRef = recovered ?? parent.providerRef;
 		await machines.ensureRunning(WorkspaceId(parentProviderRef));
+		const parentCwd =
+			input.task.agentRole === "writer" && input.task.agentFork?.worktree
+				? await returnToWorktree(
+						baseWorkspaceMachines(machines),
+						input.task,
+						parent,
+						parentProviderRef,
+					)
+				: undefined;
 		const session = await saveAgentSessionProviderRef(
 			input.task.id,
 			parentProviderRef,
 		);
-		return { session, providerRef: parentProviderRef };
+		return {
+			session,
+			providerRef: parentProviderRef,
+			...(parentCwd ? { parentCwd } : {}),
+		};
 	}
 	if (input.task.agentRole === "writer")
 		await reforkReleasedWriter(machines, input);
@@ -806,6 +825,39 @@ export async function bindPreparedAgentTaskMachine(
 		sessionId: input.task.id,
 		createNew: false,
 	});
+}
+
+/**
+ * A writer's worktree on its parent's machine, made again when it is gone
+ * (removed after its report, or the machine was replaced). Returns the
+ * parent's own checkout.
+ */
+async function returnToWorktree(
+	machines: WorkspaceMachines,
+	task: AgentSessionRecord,
+	parent: Pick<AgentSessionRecord, "agentFork">,
+	vmId: string,
+) {
+	const vm = WorkspaceId(vmId);
+	const cwd =
+		parent.agentFork?.worktree ??
+		(await machines.readTextFile(vm, PROJECT_CWD_PATH))?.trim();
+	if (!cwd?.startsWith("/"))
+		throw new Error("The parent's repository path is unavailable.");
+	const made = await ensureWriterWorktree({
+		machines,
+		vm,
+		cwd,
+		record: task.agentFork ?? {},
+	});
+	if (made)
+		await replaceHelperFork(task.id, {
+			vmId,
+			sourceVmId: vmId,
+			bootedAt: new Date().toISOString(),
+			...made,
+		});
+	return cwd;
 }
 
 /**

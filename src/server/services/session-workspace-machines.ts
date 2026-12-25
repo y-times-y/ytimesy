@@ -1,5 +1,6 @@
 import { isReaderRole, sharesParentMachine } from "#/domain/subagent";
 import type { AgentSessionRecord } from "#/server/adapters/agent-sessions";
+import { PROJECT_CWD_PATH } from "../adapters/freestyle/clone-project";
 import { readerWorkspaceMachines } from "./reader-workspace-machines";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -11,7 +12,9 @@ const SESSION_LOCAL_PATHS = [
 
 const unscopedMachines = new WeakMap<WorkspaceMachines, WorkspaceMachines>();
 
-function baseWorkspaceMachines(machines: WorkspaceMachines): WorkspaceMachines {
+export function baseWorkspaceMachines(
+	machines: WorkspaceMachines,
+): WorkspaceMachines {
 	return unscopedMachines.get(machines) ?? machines;
 }
 
@@ -39,6 +42,8 @@ export function scopeSessionRuntimeText(
 export function sessionScopedWorkspaceMachines(
 	machines: WorkspaceMachines,
 	sessionId: string,
+	/** The session's own worktree, which it sees as the repository. */
+	worktree?: string,
 ): WorkspaceMachines {
 	const base = baseWorkspaceMachines(machines);
 	const root = sessionRuntimeRoot(sessionId);
@@ -80,8 +85,13 @@ export function sessionScopedWorkspaceMachines(
 				scopeSessionRuntimeText(contents, sessionId),
 			);
 		},
-		readTextFile: (workspaceId, path) =>
-			base.readTextFile(workspaceId, scopeSessionRuntimeText(path, sessionId)),
+		readTextFile: async (workspaceId, path) =>
+			worktree && path === PROJECT_CWD_PATH
+				? `${worktree}\n`
+				: base.readTextFile(
+						workspaceId,
+						scopeSessionRuntimeText(path, sessionId),
+					),
 		readFile: readBytes
 			? (workspaceId, path) =>
 					readBytes(workspaceId, scopeSessionRuntimeText(path, sessionId))
@@ -94,21 +104,25 @@ export function sessionScopedWorkspaceMachines(
 /**
  * A session's machines: a reader subagent gets its own runtime state on the
  * parent's VM and runs as the reader Linux user (reader-workspace-machines.ts).
+ * A writer in a worktree, and a reader it started, see that worktree as the
+ * repository; the machine's own path note stays the root chat's.
  */
 export function machinesForAgentSession(
 	machines: WorkspaceMachines,
 	session: Pick<AgentSessionRecord, "id" | "taskPlacement"> &
-		Partial<Pick<AgentSessionRecord, "agentRole">>,
+		Partial<Pick<AgentSessionRecord, "agentRole" | "agentFork">>,
 ) {
 	const base = baseWorkspaceMachines(machines);
 	if (!sharesParentMachine(session)) return base;
+	const worktree = session.agentFork?.worktree;
 	// A shared writer keeps its own runtime state but runs as the builder's user.
 	if (!isReaderRole(session.agentRole))
-		return sessionScopedWorkspaceMachines(machines, session.id);
+		return sessionScopedWorkspaceMachines(machines, session.id, worktree);
 	const reader = readerWorkspaceMachines(base, {
 		sessionId: session.id,
 		sessionRoot: sessionRuntimeRoot(session.id),
 		scope: (text) => scopeSessionRuntimeText(text, session.id),
+		...(worktree ? { worktree } : {}),
 	});
 	unscopedMachines.set(reader, base);
 	return reader;

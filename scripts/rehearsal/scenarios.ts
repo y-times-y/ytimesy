@@ -18,6 +18,7 @@ export type ScenarioId =
 	| "fusion-handback"
 	| "fusion-classifier-fail"
 	| "subagents"
+	| "share"
 	| "rigor"
 	| "fork";
 
@@ -463,6 +464,86 @@ return JSON.stringify(r);`);
 			return {
 				text: "Rehearsal researcher report: the checkout builds with make test.",
 			};
+		},
+	};
+}
+
+// ---------------------------------------------------------------------------
+// d2. helperMachine=worktree: two writers work at once on the lead's own VM,
+// each in its own worktree with the lead's uncommitted work, and both change
+// the same line. The lead applies the first patch, is refused the second,
+// then sends the first writer another round after its worktree was removed.
+// A worktree is outside the task container's folders, so the writers' commands
+// run on the VM itself, as in a product chat.
+
+export const SHARE_FILE = "include/mvcc_lsm/types.h";
+export const SHARE_DRAFT = "lead-draft.txt";
+export const SHARE_AGAIN = "[rehearsal:share-again]";
+/** What each writer leaves running: only its own machine or cleanup ends it. */
+export const SHARE_LEFTOVER = "sleep 987";
+
+/** The labels ("1", "2") whose patches the lead applied, or was refused. */
+const shareApplied = (context: ScriptContext, outcome: string) =>
+	context.calls.flatMap((call) =>
+		call.name === "run_code" && call.output.includes(outcome)
+			? [/agents\/(\d+)\.patch/.exec(JSON.stringify(call.args))?.[1] ?? "?"]
+			: [],
+	);
+
+function shareLeadScript(tag: string): AgentScript {
+	return {
+		name: "share-lead",
+		match: (first) => first.includes(tag) && !isChecker(first),
+		reply: (context) => {
+			const { calls, step } = context;
+			if (step === 0)
+				return bash(`echo uncommitted > ${SHARE_DRAFT} && echo DRAFTED`);
+			if (!calls.some((call) => call.name === "agent"))
+				return {
+					calls: ["one", "two"].map((name) => ({
+						name: "agent",
+						args: {
+							role: "writer",
+							title: `Share ${name}`,
+							brief: `[rehearsal:share-${name}] Mark ${SHARE_FILE} and add notes-${name}.txt.`,
+						},
+					})),
+				};
+			const tried = calls.filter((call) =>
+				JSON.stringify(call.args).includes("git apply"),
+			).length;
+			const patch = reports(context)[tried];
+			if (patch)
+				return runCode(`const apply = await tools.bash({ command: ${JSON.stringify(`git add -A; if git apply --index ${patch}; then echo PATCH_LANDED; else echo PATCH_REFUSED; fi; git status --short`)} });
+return JSON.stringify(apply);`);
+			if (tried === 2 && !calls.some((call) => call.name === "agent_send"))
+				return send({
+					id: shareApplied(context, "PATCH_LANDED")[0] ?? "1",
+					message: `${SHARE_AGAIN} Add again.txt.`,
+				});
+			if (tried === 3)
+				return { text: "Rehearsal lead finished: three reports handled." };
+			return handOff();
+		},
+	};
+}
+
+function shareWriterScript(name: string): AgentScript {
+	return {
+		name: `share-${name}`,
+		match: marked(`[rehearsal:share-${name}]`),
+		reply: ({ calls, userTexts }) => {
+			const rounds = userTexts.some((text) => text.includes(SHARE_AGAIN))
+				? 2
+				: 1;
+			if (calls.length >= rounds)
+				return { text: `Rehearsal share-${name} round ${rounds} done.` };
+			return bash(
+				rounds === 2
+					? `pwd; ls; echo more > again.txt; echo ROUND_TWO`
+					: // Long enough that both writers are at work together.
+						`pwd; git branch --show-current; cat ${SHARE_DRAFT}; sed -i '1i // writer ${name}' ${SHARE_FILE}; echo ${name} > notes-${name}.txt; (setsid ${SHARE_LEFTOVER} >/dev/null 2>&1 &); sleep 8; ls notes-*; echo ROUND_ONE`,
+			);
 		},
 	};
 }
@@ -1205,6 +1286,17 @@ export function scenarios(): Scenario[] {
 				researcherScript(),
 			],
 			memory: REHEARSAL_MEMORY,
+		},
+		{
+			id: "share",
+			title:
+				"d2. helperMachine=worktree: two writers at once in worktrees on the lead's VM, a conflict, cleanup and a resumed writer",
+			variant: "codeMode=primary,subagents=on,helperMachine=worktree",
+			scripts: [
+				shareLeadScript("[rehearsal:share]"),
+				shareWriterScript("one"),
+				shareWriterScript("two"),
+			],
 		},
 		{
 			id: "rigor",

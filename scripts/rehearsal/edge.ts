@@ -18,6 +18,7 @@
 //   of their own, and the executor service binding reaches this edge's
 //   /turn/start and /jobs/start routes, signed as on the deployed edge.
 import { randomUUID } from "node:crypto";
+import { TURN_ALREADY_RUNNING } from "../../src/domain/api-turn-failure";
 import {
 	type BackgroundJob,
 	backgroundJob,
@@ -241,6 +242,9 @@ export class RehearsalEdge {
 			const text = String((error as Error)?.stack ?? error);
 			// An expected deferral: the job runner logs it and the cron retries.
 			if (text.includes("awaits the parent's next model safe point")) return;
+			// Two reports reached an idle chat together: one woke it, the other is
+			// retried after that turn (the scenario checks that both arrived).
+			if (text.includes(TURN_ALREADY_RUNNING)) return;
 			this.errors.push(text);
 		});
 		this.pending.add(tracked);
@@ -374,22 +378,32 @@ export class RehearsalEdge {
 		if (receipt && !resume) return { kind: "unavailable" };
 		const row = (
 			await database().query<
-				ApiTurn & { fresh: boolean; cancel_requested: boolean }
+				Omit<ApiTurn, "items_from"> & {
+					items_from: string | null;
+					fresh: boolean;
+					cancel_requested: boolean;
+				}
 			>(
 				`select t.id,t.session_id,t.user_id,t.connection_id,t.connection_revision,t.model_id,t.settings,t.failover,
-				 t.state,t.lease_id,t.cancel_requested,api_turn_effective_messages(t) as messages,t.items,
+				 t.state,t.lease_id,t.cancel_requested,api_turn_effective_messages(t) as messages,
+				 -- A turn row names its first item; the chat holds the items (as the real edge reads them).
+				 t.items->>'from' as items_from,
+				 case when jsonb_typeof(t.items)='array' then t.items else agent_session_effective_items(s) end as items,
 				 heartbeat_at>=now()-interval '45 seconds' as fresh
-				 from api_turn t where t.id=$1 and t.lease_id=$2 and t.executor='durable-object'`,
+				 from api_turn t join agent_session s on s.id=t.session_id
+				 where t.id=$1 and t.lease_id=$2 and t.executor='durable-object'`,
 				[step.turnId, step.leaseId],
 			)
 		).rows[0];
 		if (!row) return { kind: "unavailable" };
+		const { items_from: itemsFrom, ...rest } = row;
+		const turn = { ...rest, ...(itemsFrom ? { items_from: itemsFrom } : {}) };
 		if (["completed", "failed", "cancelled"].includes(row.state))
 			return { kind: "done", outcome: row.state as WorkflowStepOutcome };
 		if (row.state !== "running" || !row.fresh) return { kind: "unavailable" };
-		if (row.cancel_requested) return { kind: "cancelled", turn: row };
+		if (row.cancel_requested) return { kind: "cancelled", turn };
 		const claimed = claimConversationStep(this.steps, step, Date.now(), resume);
-		return claimed.kind === "claimed" ? { ...claimed, turn: row } : claimed;
+		return claimed.kind === "claimed" ? { ...claimed, turn } : claimed;
 	}
 
 	/** Whether a chat's turn loop (with its turn-end work) is still running. */
