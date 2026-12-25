@@ -261,7 +261,9 @@ describe("a send from the desktop on this computer", () => {
 	it("says why a chat that the page does not read from the store is sent the server's way", async () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
 		const calls = wiredBridge(async () => ({ started: true }));
-		(bridge.current?.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+		vi.mocked(
+			bridge.current?.list as ReturnType<typeof vi.fn>,
+		).mockResolvedValue({
 			available: true,
 			chats: [],
 		});
