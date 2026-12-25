@@ -40,6 +40,7 @@ import {
 	sessionItemsWithMergedUsers,
 	sessionTitleFromItems,
 } from "#/domain/session-item";
+import { helperReasoning } from "#/domain/subagent-model-choice";
 import { localDevicesEnabledFor } from "#/domain/turn-executor";
 import {
 	chatHoldingSend,
@@ -541,7 +542,9 @@ async function sendLocalTask(
 	}
 	const revision = localRevision(route.provider);
 	const modelId = route.modelId;
-	const effort = apiReasoningEffort(input.variant);
+	const effort = apiReasoningEffort(
+		input.variant ?? helperReasoning(session, input.modelId),
+	);
 	const planned = input.approvesPlan
 		? await wholeTranscript(scope, session.id, held)
 		: held;

@@ -23,6 +23,14 @@ export const CLAUDE_WORKSPACE_NATIVE_TOOLS = [
 	"LS",
 ] as const;
 
+/** The file tools that change files: off for a helper that only reads. */
+export const CLAUDE_EDIT_NATIVE_TOOLS = [
+	"Write",
+	"Edit",
+	"MultiEdit",
+	"NotebookEdit",
+] as const;
+
 /** Delegation: ytimesy's `agent` and `agent_send` replace them in the cloud. */
 export const CLAUDE_DELEGATION_NATIVE_TOOLS = [
 	"Task",
@@ -78,6 +86,10 @@ export function localClaudeDisallowedTools(offered: {
 		...CLAUDE_ACCOUNT_SERVICE_NATIVE_TOOLS,
 	];
 }
+
+/** What a helper that only reads is told, in the cloud and on a computer. */
+export const READ_ONLY_HELPER_LINE =
+	"You are a read-only helper: do not change files; report what you find.";
 
 const TOOL_LINES: Readonly<Record<string, string>> = {
 	agent:

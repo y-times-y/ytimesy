@@ -5,7 +5,7 @@ import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { subagentTools } from "../services/subagent-tools";
 import { deviceSubagentToolDeps } from "./device-subagent-deps";
 import { createLocalHelpers } from "./local-helper-runner";
-import { memoryHelperStorage } from "./local-helpers";
+import { type LocalHelperRecord, memoryHelperStorage } from "./local-helpers";
 import type { LocalSendRequest } from "./local-send";
 import { TurnBoxTurnSession } from "./turn-box-client";
 import { boxSubagentToolDeps } from "./turn-box-ports";
@@ -190,7 +190,7 @@ describe("the helper link of a local turn", () => {
 		} as never)) as { id: string };
 		// A helper that has started and is running.
 		s.storage.put({
-			...(s.storage.get(child.id) as never),
+			...(s.storage.get(child.id) as LocalHelperRecord),
 			turnStatus: "running",
 		});
 		lead.cancelNow();
@@ -355,7 +355,7 @@ describe("helpers of a chat that stays on this computer choose their own helpers
 			{
 				...identity("lead-1", "turn-1"),
 				settings: { reasoning: "high", speed: "fast" },
-			} as never,
+			},
 			{ ports: sessionPorts("lead-1") },
 		);
 		await s.link.attach(lead);

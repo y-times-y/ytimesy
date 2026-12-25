@@ -123,7 +123,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 			settings: {
 				// The chat's level and speed belong to its model: another model may have neither.
 				...(lead?.root.listedModelId === helper.listedModelId
-					? lead?.settings
+					? (lead?.settings as object | undefined)
 					: {}),
 				...(reasoning ? { reasoning } : {}),
 			} as TurnBoxTurnIdentity["settings"],

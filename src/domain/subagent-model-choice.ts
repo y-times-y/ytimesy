@@ -7,6 +7,7 @@ import {
 import { parseLocalRouteId } from "./local-route";
 import { modelTier, SUBSCRIPTION_MODEL_EQUIVALENTS } from "./model-failover";
 import type { ResolvedChildModel } from "./role-models";
+import type { SubagentBudget } from "./subagent";
 import {
 	canonicalReasoning,
 	resolveThreadModel,
@@ -220,6 +221,19 @@ export function pickSubagentReasoning(input: {
 	return level
 		? { ok: true, model: childModelOn(listed, level) }
 		: { ok: false, error: missingLevel(listed, input.reasoning) };
+}
+
+/** The level a helper was started at: what a message that resumes it, on the same model, runs at too. */
+export function helperReasoning(
+	helper: {
+		readonly listedModelId?: string | null;
+		readonly agentBudget?: SubagentBudget | null;
+	},
+	modelId: string,
+) {
+	return helper.listedModelId === modelId
+		? helper.agentBudget?.reasoning
+		: undefined;
 }
 
 /**

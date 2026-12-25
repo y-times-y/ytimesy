@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	helperReasoning,
 	localSubagentModels,
 	pickSubagentModel,
 	pickSubagentReasoning,
@@ -260,6 +261,23 @@ describe("withheldPaidModels: a paid API key is never spent unasked", () => {
 			true,
 		);
 		expect(down?.unavailable).toBe("sign-in expired");
+	});
+});
+
+describe("helperReasoning", () => {
+	const helper = {
+		listedModelId: "local/codex/gpt-6-luna",
+		agentBudget: { steps: 1, minutes: 1, tokens: 1, reasoning: "high" },
+	};
+	it("is the level a helper was started at, on the model it was started on", () => {
+		expect(helperReasoning(helper, helper.listedModelId)).toBe("high");
+		expect(helperReasoning(helper, "local/codex/other")).toBeUndefined();
+		expect(
+			helperReasoning(
+				{ listedModelId: helper.listedModelId },
+				helper.listedModelId,
+			),
+		).toBeUndefined();
 	});
 });
 
