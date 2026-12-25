@@ -809,6 +809,32 @@ describe("agents list rows", () => {
 		});
 		expect(card.detail).not.toContain("[agent");
 	});
+	it("says what model and level each helper runs on, at every depth, on its row and its finish card", () => {
+		const on = (id: string, depth: number, model: string, reasoning: string) =>
+			task(id, {
+				depth,
+				listedModelId: model,
+				subagent: { ...task(id).subagent, reasoning } as never,
+			});
+		const tasks = [
+			on("a", 1, "gpt-6-luna", "low"),
+			on("b", 2, "claude-code/claude-opus-5-5", "high"),
+			on("c", 3, "local/codex/gpt-6-luna", "medium"),
+		];
+		const { helpers } = agentPanelRows({
+			tasks,
+			leadItems: [],
+			leadTurnStatus: "running",
+		});
+		expect(helpers.map((row) => row.runsOn)).toEqual([
+			"GPT-6 Luna · Low",
+			"Claude Opus 5.5 · High",
+			"GPT-6 Luna · Medium",
+		]);
+		expect(helperFinishCard(tasks[1] as AgentTaskActivity).runsOn).toBe(
+			"Claude Opus 5.5 · High",
+		);
+	});
 	it("says failed on a failed helper's card, with its error as the line", () => {
 		const failed = task("f", {
 			status: "failed",

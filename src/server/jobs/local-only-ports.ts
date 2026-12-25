@@ -5,6 +5,7 @@ import type {
 	DeviceMoveAnswer,
 	DeviceMoveRequest,
 } from "#/domain/turn-box-protocol";
+import type { ThreadModel } from "#/domain/y-squared-models";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import {
 	type LocalYSquaredSource,
@@ -61,7 +62,6 @@ const EMPTY: Readonly<Partial<Record<BoxPortOp, unknown>>> = {
 	projectSecretNames: { names: [] },
 	deviceProjectSecrets: { secrets: [], names: [] },
 	deviceAdopted: {},
-	deviceModels: { models: [] },
 	deviceCommitAuthor: { author: null },
 	projectYMode: null,
 	conversationPointCodeRef: null,
@@ -137,6 +137,8 @@ export function localOnlyPorts(input: {
 	readonly messageAgent?: LocalAgentMessenger;
 	/** The reply-block renderers of this computer's running mods; absent, none. */
 	readonly replyRenderers?: () => readonly ReplyRenderer[];
+	/** This computer's own models, which a helper may run on; absent, none are offered. */
+	readonly models?: () => readonly ThreadModel[];
 }): StandalonePorts {
 	// The attempt now under way: its id, and how many history items it staged.
 	let attempt: { id: string; staged: number } | null = null;
@@ -146,6 +148,7 @@ export function localOnlyPorts(input: {
 	};
 	return async (op, args) => {
 		if (op === "replyRenderers") return input.replyRenderers?.() ?? [];
+		if (op === "deviceModels") return { models: input.models?.() ?? [] };
 		if (input.move && op === "deviceMoveState")
 			// The server holds nothing of this chat: every item goes up, and a failed move drops its stage.
 			return { ids: [], contentHome: "device" };

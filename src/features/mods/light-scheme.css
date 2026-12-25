@@ -1018,6 +1018,7 @@ html[data-app-scheme="light"] .agent-row-tag { background: rgba(0, 0, 0, 0.039);
 html[data-app-scheme="light"] .agent-row-metric { color: #757575; }
 html[data-app-scheme="light"] .agent-metric-tooltip { border: 1px solid #d3d3d3; background: #f5f5f5; color: #292929; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.233); }
 html[data-app-scheme="light"] .agent-row-task { color: #575757; }
+html[data-app-scheme="light"] .agent-row-model { color: #757575; }
 html[data-app-scheme="light"] .agent-row-doing { color: #7a7a7a; }
 html[data-app-scheme="light"] .agent-row-queued { background: rgba(0, 0, 0, 0.059); color: #424242; }
 html[data-app-scheme="light"] .agent-row[data-status="failed"] .agent-row-doing { color: #aa2832; }

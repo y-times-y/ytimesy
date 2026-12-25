@@ -46,25 +46,20 @@ launch config is `src/server/jobs/local-claude-config.ts`.
    files are right here, in the chat's worktree: Claude Code's own tools are the
    direct way, and replacing them would add a hop and lose what a person chose
    Claude Code for. Their calls still show in the timeline from the CLI's stream.
-2. **The Task (delegation) tools stay on, until helpers are served.** The cloud
-   replaces `Task`/`Agent` with ytimesy's `agent` and `agent_send`. Those tools run
-   helper chats through the server's chat store, queue and turn machinery
-   (`subagentTools` needs the chat's record, its machines and ports to the edge).
-   A chat whose content stays on the computer has no helper store (the turn code
-   offers no agent tools then), so serving them to a local Claude Code would first
-   need helper chats on the computer itself. Switching the built-in tool off
-   without that would leave a local Claude chat with no delegation at all, which
-   is worse than today, so it stays on. `localClaudeDisallowedTools` switches
-   delegation off the moment `agent` and `agent_send` are offered; the drift test
-   already covers that case.
+2. **The Task (delegation) tools go only when ytimesy's are served.**
+   `agent`, `agent_send` and `agent_models` are served for a chat the server
+   holds and for one whose content stays on the computer
+   ([local-helpers.md](local-helpers.md)). When the chat's helper store cannot
+   be read, or the chat works in its folder in place, none is served and
+   Claude's own Task tool stays, so a chat is never left with neither.
 3. **`request_project_secret`, `update_plan`, `run_code`** are not served.
    Project secrets are a cloud concept (a local chat's secrets are the
    computer's own environment); Claude Code's own todo list becomes the plan card
    already (`TodoWrite`); `run_code` batches calls to ytimesy's workspace tools,
    which a computer does not use.
    Also not served, though our own agent has them on a computer:
-   `save_project_secret`, `describe_secret`, `read_thread`, `message_thread`,
-   `agent_models` and `goal`. A gap, not a decision (listed 2026-12-22).
+   `save_project_secret`, `describe_secret`, `read_thread`, `message_thread`
+   and `goal`. A gap, not a decision (listed 2026-12-22).
 
 4. **Version.** A computer's CLI cannot be pinned (see the table).
 5. **Account services** (`PushNotification`, `DesignSync`, `ClaudeDesign`) are

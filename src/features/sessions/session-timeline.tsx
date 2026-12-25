@@ -1021,8 +1021,10 @@ const HelperFinishCard = memo(function HelperFinishCard({
 					</span>
 					{` · ${card.task}`}
 				</span>
-				{card.duration ? (
-					<span className="helper-card-time">{card.duration}</span>
+				{card.runsOn || card.duration ? (
+					<span className="helper-card-time">
+						{[card.runsOn, card.duration].filter(Boolean).join(" · ")}
+					</span>
 				) : null}
 			</span>
 			{card.line ? (

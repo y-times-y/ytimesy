@@ -236,6 +236,8 @@ export type SubagentTaskView = {
 	readonly steps: number;
 	readonly minutes: number;
 	readonly budget: SubagentBudget | null;
+	/** The reasoning level it runs at. */
+	readonly reasoning?: string;
 	/** Own spend, children excluded. */
 	readonly spend: AgentSpend;
 	/** Own plus every descendant's spend. */
@@ -258,6 +260,7 @@ export function subagentTaskViews(
 				steps: node.steps,
 				minutes: node.minutes,
 				budget: node.budget,
+				...(node.budget?.reasoning ? { reasoning: node.budget.reasoning } : {}),
 				spend: node.spend,
 				subtree: node.subtree,
 			},

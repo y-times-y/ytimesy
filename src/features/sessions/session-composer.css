@@ -3178,6 +3178,16 @@ div.agent-row:hover {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.agent-row-model {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 34%;
+	overflow: hidden;
+	color: #8a8a8a;
+	font-size: 11px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
 .agent-row-doing {
 	flex: 1 1 auto;
 	min-width: 0;

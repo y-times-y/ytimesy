@@ -159,6 +159,9 @@ export type LocalHelperListEntry = {
 	readonly title: string;
 	/** The task state the agent panel shows: working, idle, done, failed. */
 	readonly taskState: string;
+	/** The route it runs on (`local/<provider>/<model>`) and its reasoning level; an older app sends neither. */
+	readonly modelId?: string;
+	readonly reasoning?: string;
 	/** The app was closed while its turn ran. */
 	readonly interrupted: boolean;
 	readonly updatedAt: number;

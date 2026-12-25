@@ -2050,6 +2050,8 @@ async function runApiTurnAttempt(
 		const surface = builderToolSurface({
 			variant: variant.toolSurface,
 			modelId: route.modelId,
+			// Only a chat on a computer runs this code on Windows.
+			onWindows: process.platform === "win32",
 			tools: repositoryContext.tools,
 			readOnly: reader,
 			lean: {

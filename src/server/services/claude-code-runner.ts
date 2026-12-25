@@ -17,7 +17,10 @@ import {
 	CLAUDE_BOX_TOOLS_CONFIG,
 } from "#/domain/claude-box-tools";
 import { issueClaudeCodeGrant } from "#/domain/claude-code-grant";
-import { ytimesyToolsPrompt } from "#/domain/claude-code-parity";
+import {
+	READ_ONLY_HELPER_LINE,
+	ytimesyToolsPrompt,
+} from "#/domain/claude-code-parity";
 import { CLAUDE_CODE_PROXY_PREFIX } from "#/domain/claude-code-proxy";
 import {
 	CLAUDE_CODE_MCP_PREFIX,
@@ -542,9 +545,7 @@ export function systemPrompt(
 					`mcp__${CLAUDE_CODE_MCP_SERVER}__${OPEN_CUSTOMIZE_TOOL}`,
 				),
 		...claudeWorkspaceCommandsPrompt({ reader }),
-		reader
-			? "You are a read-only helper: do not change files; report what you find."
-			: "",
+		reader ? READ_ONLY_HELPER_LINE : "",
 		reader ? "" : (secretsLine ?? ""),
 	]
 		.filter(Boolean)

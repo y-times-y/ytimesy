@@ -1142,7 +1142,7 @@ export async function committedChanges(
  * a reader in its lead's checkout. Null for the chat itself. Only a worktree
  * of the chat's own repository is accepted.
  */
-async function helperCheckout(
+export async function helperCheckout(
 	folder: string,
 	owner: {
 		readonly id: string;
