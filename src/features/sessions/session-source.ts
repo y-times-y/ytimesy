@@ -220,6 +220,9 @@ export function serverOnlySendReason(pending: {
 	return undefined;
 }
 
+/** Fired when this computer took a message: its list is read again at once. Where the chat runs did not change. */
+export const LOCAL_MESSAGE_TAKEN = "ytimesy:local-message-taken";
+
 /**
  * What a desktop send does: start the turn on this computer when the chat is
  * held whole here and the app takes it (`chats.send`), else send through the
@@ -229,6 +232,9 @@ export function serverOnlySendReason(pending: {
  * holds the message, so marking first would decline the very send it
  * precedes). Why a send goes the server's way is logged, content-free (a name,
  * never an id or text): `[local-send] declined: <reason>`.
+ *
+ * `{ accepted: true }`: the computer has the message, but the chat could not be
+ * read after it. It is sent; the page reads the chat again.
  *
  * `serverOnly` is a name for what only the server can do (attachments, a held
  * setup, a plan approval, ...): the app is not asked at all.
@@ -275,7 +281,12 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 			chatId: send.chatId ?? crypto.randomUUID(),
 			...(newChat ? { newChat } : {}),
 		});
-		if ("view" in answer) return answer.view;
+		if ("view" in answer || "accepted" in answer) {
+			// A new chat has its title and project in the computer's list from now on.
+			if (typeof window !== "undefined")
+				window.dispatchEvent(new Event(LOCAL_MESSAGE_TAKEN));
+			return "view" in answer ? answer.view : answer;
+		}
 		if ("refused" in answer) throw new Error(answer.refused);
 		declined = answer.declined;
 	}

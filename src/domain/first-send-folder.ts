@@ -55,12 +55,18 @@ const CHOOSE_FALLBACK = "Choose a folder to work in.";
 export async function prepareFirstSend(input: {
 	readonly chatId: string;
 	readonly folder: string | null;
+	/** The page's kept list: a folder on it is allowed; one missing from it may have been added since. */
 	readonly allowed: readonly string[];
+	/** The computer's list as it is now, read before a folder counts as not allowed. */
+	readonly readAllowed?: () => Promise<readonly string[]>;
 	readonly allow:
 		| ((chatId: string) => Promise<AllowChatFolderResult>)
 		| undefined;
 }): Promise<FirstSendStep> {
 	if (!input.folder || input.allowed.includes(input.folder))
+		return { kind: "ready", folder: input.folder, note: null };
+	const now = (await input.readAllowed?.().catch(() => [])) ?? [];
+	if (now.includes(input.folder))
 		return { kind: "ready", folder: input.folder, note: null };
 	if (!input.allow)
 		return { kind: "choose", reason: "unreadable", message: CHOOSE_FALLBACK };

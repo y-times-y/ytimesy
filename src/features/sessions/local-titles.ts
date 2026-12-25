@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { localChats, useLocalFirstActive } from "#/domain/local-first-active";
-import { noteLocalChatProjects, readLocalChatEntries } from "./session-source";
+import {
+	LOCAL_MESSAGE_TAKEN,
+	noteLocalChatProjects,
+	readLocalChatEntries,
+} from "./session-source";
 import { trailingThrottle } from "./trailing-throttle";
 
 /** How often the desktop app asks its store for its chat list. */
@@ -39,6 +43,7 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 		// the sidebar follows it instead of waiting for the next tick.
 		const reread = trailingThrottle(read, IMPORT_REREAD_MS);
 		window.addEventListener(LOCAL_ENTRIES_CHANGED, read);
+		window.addEventListener(LOCAL_MESSAGE_TAKEN, read);
 		const stopProgress =
 			desktopBridge()?.local?.agentSessions?.onImportProgress?.(reread);
 		return () => {
@@ -46,6 +51,7 @@ export function useLocalChatEntries(): readonly LocalChatListEntry[] | null {
 			clearInterval(timer);
 			reread.cancel();
 			window.removeEventListener(LOCAL_ENTRIES_CHANGED, read);
+			window.removeEventListener(LOCAL_MESSAGE_TAKEN, read);
 			stopProgress?.();
 		};
 	}, [active]);

@@ -425,6 +425,78 @@ describe("the page's data source for a chat on this computer", () => {
 		await expect(source.session(read)).rejects.toThrow("unavailable");
 	});
 
+	describe("a message the computer took", () => {
+		const SEND = {
+			chatId: CHAT,
+			harnessId: "api",
+			text: "Add a changelog",
+			modelId: "local/anthropic/x",
+			messageId: "sent",
+		};
+		const held = {
+			local: true as const,
+			chatId: CHAT,
+			items: [user("u1"), user("sent")],
+			hasOlderItems: false,
+			pageFound: true,
+			token: { rev: 5, count: 2 },
+			turnStatus: "running" as const,
+			fields: FIELDS,
+		};
+
+		it("is sent, whether or not the read after it works", async () => {
+			const throwing = setup({
+				page: () => Promise.reject(new Error("unavailable")),
+			});
+			throwing.bridge.send.mockResolvedValue({
+				started: false,
+				queued: true,
+				position: 1,
+			} as never);
+			expect(await throwing.source.send(SEND)).toEqual({ accepted: true });
+
+			vi.useFakeTimers();
+			try {
+				const missing = setup({ page: { local: false, reason: "absent" } });
+				missing.bridge.send.mockResolvedValue({
+					started: true,
+					turnId: "t",
+					messageId: "sent",
+				} as never);
+				const answer = missing.source.send(SEND);
+				await vi.advanceTimersByTimeAsync(10_000);
+				expect(await answer).toEqual({ accepted: true });
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("is sent when the computer's answer was lost but the chat holds it", async () => {
+			const lost = Object.assign(new Error("lost"), {
+				refusal: true,
+				code: "device-disconnected",
+			});
+			const { source, bridge } = setup({ page: held });
+			bridge.send.mockRejectedValueOnce(lost);
+			expect(await source.send(SEND)).toMatchObject({
+				view: { items: [{ id: "u1" }, { id: "sent" }] },
+			});
+			// The app's own runner did not answer in time: "off".
+			expect(await source.send(SEND)).toHaveProperty("view");
+		});
+
+		it("is not sent when the chat does not hold it: the page says why", async () => {
+			const lost = Object.assign(new Error("lost"), {
+				refusal: true,
+				code: "device-disconnected",
+			});
+			const { source, bridge } = setup();
+			bridge.send.mockRejectedValueOnce(lost);
+			expect(await source.send(SEND)).toEqual({ refused: "lost" });
+			expect(await source.send(SEND)).toEqual({ declined: "app-declined:off" });
+		});
+	});
+
 	it("with the server offline and no local copy, the read fails as it does today", async () => {
 		const { source } = setup({
 			list: { available: true, chats: [] },

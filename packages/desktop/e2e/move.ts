@@ -9,6 +9,7 @@ import {
 	existsSync,
 	mkdirSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -43,7 +44,10 @@ export function moveQuestions(app: Desktop): MoveQuestion[] {
 
 /** The person's click on the Mac's question. */
 export function answerMove(app: Desktop, yes: boolean) {
-	writeFileSync(`${moveQuestionFile(app.dir)}.answer`, yes ? "yes" : "no");
+	const answer = `${moveQuestionFile(app.dir)}.answer`;
+	// Whole at once: the app reads it as soon as it is there, and an empty one is a no.
+	writeFileSync(`${answer}.new`, yes ? "yes" : "no");
+	renameSync(`${answer}.new`, answer);
 }
 
 /** The stack's database, for what the server really holds. */
