@@ -1,0 +1,47 @@
+# Throwaway (never merge): app starts on a busy hosted Mac, to catch the start hang.
+name: diag-start
+on:
+  push:
+    branches: [diag/start-hang-44]
+permissions:
+  contents: read
+jobs:
+  starts:
+    runs-on: macos-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { copy: a, electron: "44.13.3" }
+          - { copy: b, electron: "44.13.3" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: sysctl -n hw.ncpu hw.memsize; sw_vers
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - run: pnpm build
+        working-directory: packages/desktop
+      - name: The other Electron
+        if: false
+        working-directory: packages/desktop
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/e.zip" "https://github.com/electron/electron/releases/download/v${{ matrix.electron }}/electron-v${{ matrix.electron }}-darwin-arm64.zip"
+          D="$(cd node_modules/electron && pwd -P)/dist"
+          mv "$D" "$D.old" && mkdir "$D" && ditto -x -k "$RUNNER_TEMP/e.zip" "$D" && cat "$D/version"
+      - run: grep -x 44.13.3 node_modules/electron/dist/version
+        working-directory: packages/desktop
+      - name: App starts while the processor is busy
+        working-directory: diag-start
+        run: |
+          for i in 1 2 3 4 5 6; do yes > /dev/null & done
+          DESK="$GITHUB_WORKSPACE/packages/desktop" MINUTES=18 PAR=1 node loop.mjs
+          pkill yes
