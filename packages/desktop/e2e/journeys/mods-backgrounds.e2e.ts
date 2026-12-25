@@ -66,7 +66,7 @@ test("a background mod draws behind the app and is never in the way; its pages h
 				request.lastUser.includes(ASK)
 					? request.toolsSince === 0
 						? {
-								tool: { name: "read", input: { path: "README.md" } },
+								tool: { name: "bash", input: { command: "cat README.md" } },
 								// Long enough to see the turn running.
 								delayMs: 3000,
 							}

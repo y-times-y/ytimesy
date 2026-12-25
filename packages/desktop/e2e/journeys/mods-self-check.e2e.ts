@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { boxFontFace } from "../../../../src/features/mods/box-font";
+import { writeFileCall } from "../file-calls";
 import { type Desktop, journey, type ModelRequest } from "../harness";
 import {
 	askCustomize,
@@ -24,7 +25,7 @@ type Scenario = {
 };
 
 const write = (path: string, content: string): Step => ({
-	tool: { name: "write", input: { path, content } },
+	tool: writeFileCall(path, content),
 });
 const look = (screens: string[] = []): Step => ({
 	tool: { name: "look", input: screens.length ? { screens } : {} },

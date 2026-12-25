@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
+import { writeFileCall } from "../file-calls";
 import { type Desktop, journey } from "../harness";
 import {
 	askCustomize,
@@ -33,10 +34,8 @@ const code = (id: string, version: string) =>
 exports.activate = (y) => { y.data.publish("v", ${JSON.stringify(version)}); y.data.handle("ping", () => "pong"); };`;
 
 type Step = { name: string; input: Record<string, unknown> };
-const write = (path: string, content: string): Step => ({
-	name: "write",
-	input: { path, content },
-});
+const write = (path: string, content: string): Step =>
+	writeFileCall(path, content);
 const approve = (folder: string): Step => ({
 	name: "app_customize",
 	input: { action: "approve_plugin", path: folder },
