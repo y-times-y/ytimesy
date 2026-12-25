@@ -1,7 +1,13 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpToolName } from "../../domain/mcp-tool-call";
 
 /**
@@ -22,7 +28,14 @@ vi.mock("../adapters/database", () => ({
 	withDatabaseScope: async (_: unknown, run: () => unknown) => run(),
 }));
 
-import { type ModelStep, scenario, sse } from "./box-turn-scenario";
+import { FAKE_TURN } from "../edge/turn-box-fake-edge";
+import { commandScopeRoot } from "../services/api-command-scope";
+import {
+	type ModelStep,
+	scenario,
+	sse,
+	stopFakeMachines,
+} from "./box-turn-scenario";
 
 beforeEach(() => {
 	dbCalls.stacks.length = 0;
@@ -104,10 +117,12 @@ describe("attached files on a box", () => {
 			),
 		).toEqual([]);
 		expect(s.reads).toEqual([]);
-		// The note names the image tool this surface offers (read), not view_image.
+		// The note names the image tool this surface offers (view_image), not the removed read.
 		const sent = s.modelBodies.join("\n");
-		expect(sent).toContain("attached image with read (pass the absolute path)");
-		expect(sent).not.toContain("with view_image");
+		expect(sent).toContain(
+			"attached image with view_image (pass the absolute path)",
+		);
+		expect(sent).not.toContain("attached image with read");
 	});
 });
 
@@ -740,8 +755,12 @@ describe("MCP listing failure on a box", () => {
 	});
 });
 
+afterAll(stopFakeMachines);
+
 describe("every product tool on a box (a real shell as the VM, the database blocked)", () => {
 	async function run(tool: string, input: Record<string, unknown>) {
+		// Every run here is the same turn, and a finished turn refuses commands.
+		rmSync(commandScopeRoot(FAKE_TURN.id), { recursive: true, force: true });
 		const dir = mkdtempSync(join(tmpdir(), "box-tool-"));
 		mkdirSync(join(dir, "repo"));
 		mkdirSync(join(dir, "home"));
@@ -799,16 +818,14 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 	}
 
 	it("offers exactly these tools (a new one needs a box check here)", async () => {
-		const { bodies } = await run("read", { path: "README.md" });
+		const { bodies } = await run("bash", { command: "cat README.md" });
 		const offered = (
 			JSON.parse(bodies[0] ?? "{}").tools as { function: { name: string } }[]
 		).map((entry) => entry.function.name);
 		expect(offered.sort()).toEqual(
 			[
-				"read",
-				"write",
-				"edit",
 				"bash",
+				"view_image",
 				"agent",
 				// subagentModel=on (the product default): lists the models a helper may use; a list that cannot be read on a box is empty, never wider.
 				"agent_models",
@@ -847,21 +864,17 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		).toContain("sent t2 steer");
 	}, 120_000);
 
-	it("reads, writes and edits files on the VM, with receipts at the edge", async () => {
-		const read = await run("read", { path: "README.md" });
-		expect(read.call?.output).toContain("hello");
-		const write = await run("write", { path: "a.txt", content: "new\n" });
-		expect(write.call?.output).toContain("Overwrote");
+	it("reads and changes files on the VM with bash and shows an image, with receipts at the edge", async () => {
+		const read = await run("bash", { command: "cat README.md" });
+		expect(JSON.stringify(read.call?.output)).toContain("hello");
+		const write = await run("bash", { command: "printf 'new\\n' > a.txt" });
 		expect(readFileSync(join(write.dir, "repo", "a.txt"), "utf8")).toBe(
 			"new\n",
 		);
 		expect(write.receipts.size).toBe(1);
-		const edit = await run("edit", {
-			path: "a.txt",
-			edits: [{ old_string: "x", new_string: "y" }],
-		});
-		expect(edit.call?.output).toContain("1 edit applied");
-		expect(readFileSync(join(edit.dir, "repo", "a.txt"), "utf8")).toBe("y\n");
+		// The one thing a shell cannot do. The repository's text file is refused with the way to read it.
+		const text = await run("view_image", { path: "README.md" });
+		expect(JSON.stringify(text.call?.output)).toContain("is not an image");
 		expect(dbCalls.stacks).toEqual([]);
 	}, 120_000);
 

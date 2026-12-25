@@ -16,6 +16,7 @@ import {
 import { artifactInstructions } from "#/domain/artifact";
 import { backgroundCommandLabel } from "#/domain/background-command";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
+import { READ_ONLY_HELPER_LINE } from "#/domain/claude-code-parity";
 import {
 	CLAUDE_CODE_MCP_SERVER,
 	CLAUDE_CODE_SIGNED_OUT_MESSAGE,
@@ -54,6 +55,8 @@ import {
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { isReaderRole } from "#/domain/subagent";
+import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
@@ -90,6 +93,7 @@ import {
 	type ChatBranchRecord,
 	ensureChatWorktree,
 	FolderAccessBlocked,
+	helperCheckout,
 	isFirstUserTurn,
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
@@ -246,18 +250,18 @@ const HELPER_CALL_MS = 11 * 60_000;
 const PERSON_CALL_MS = 60 * 60_000;
 
 /**
- * Whether the chat is a person's own root chat, not a helper's (the rule our
- * own agent's turn reads from the chat's record). Fails closed: a role that
- * cannot be read moves nothing.
+ * The chat's own record: whether it is a helper, and whose. Null when it
+ * cannot be read, which callers take as "not known to be a person's root chat".
  */
-async function isRootChat(session: TurnBoxTurnSession): Promise<boolean> {
+async function ownChat(
+	session: TurnBoxTurnSession,
+): Promise<AgentSessionRecord | null> {
 	try {
-		const owner = (await session.port("sessionMetadata", {
+		return (await session.port("sessionMetadata", {
 			sessionId: session.turn.session_id,
-		})) as { parentSessionId?: string | null } | null;
-		return Boolean(owner) && !owner?.parentSessionId;
+		})) as AgentSessionRecord | null;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -556,6 +560,13 @@ async function runClaudeCodeTurn(
 	const history = await session.history();
 	let items = [...(history.items as SessionItem[])];
 	const messages = [...(history.messages as ModelMessage[])];
+	let worktree: Awaited<ReturnType<typeof ensureChatWorktree>> | undefined;
+	let owner: AgentSessionRecord | null = null;
+	/** What a writer's report needs to bring its files to its lead; a reader's is its words. */
+	const writerReport = () =>
+		owner?.agentRole === "writer" && worktree
+			? { owner, items, env: baseEnv, directory: worktree.directory }
+			: undefined;
 	const fail = async (message: string, needs?: "claude-code-sign-in") => {
 		items = [
 			...items,
@@ -566,7 +577,7 @@ async function runClaudeCodeTurn(
 				...(needs ? { needs } : {}),
 			},
 		];
-		await fileHelperReport(session, "failed", message);
+		await fileHelperReport(session, "failed", message, writerReport());
 		const saved = await session.finalize("failed", items, messages);
 		return saved === "cancelled" ? "cancelled" : ("failed" as const);
 	};
@@ -611,15 +622,19 @@ async function runClaudeCodeTurn(
 	const closeYSquared = () => void ySquared?.close();
 	let folder: string | null = null;
 	let workingDirectory: string;
-	let worktree: Awaited<ReturnType<typeof ensureChatWorktree>> | undefined;
 	let env: NodeJS.ProcessEnv;
 	if (ySquared) {
 		workingDirectory = ySquared.cwd;
 		env = { ...baseEnv, ...ySquared.env };
 	} else {
-		({ folder } = (await session.port("devicePlacement", {})) as {
-			folder: string | null;
-		});
+		const [placement, own] = await Promise.all([
+			session.port("devicePlacement", {}) as Promise<{
+				folder: string | null;
+			}>,
+			ownChat(session),
+		]);
+		folder = placement.folder;
+		owner = own;
 		if (!folder || !options.allowed(folder))
 			return fail(
 				"This computer did not pick this chat's folder. Add it in Settings › This computer, then send again.",
@@ -630,30 +645,35 @@ async function runClaudeCodeTurn(
 			if (error instanceof FolderAccessBlocked) return fail(error.message);
 			throw error;
 		}
+		const checkout = owner
+			? await helperCheckout(folder, owner, baseEnv)
+			: null;
 		// The app's own folders (the mods folder) are edited live, never in a worktree copy.
-		worktree = options.worksInPlace?.(folder)
-			? {
-					repository: path.resolve(folder),
-					directory: path.resolve(folder),
-					branch: "",
-					inPlace: true,
-				}
-			: await ensureChatWorktree(
-					folder,
-					turn.session_id,
-					baseEnv,
-					{
-						allowed: options.allowed,
-						confirmed: await lastMessageConfirmsGitSetup({
-							history: async () => ({ items }),
-						}),
-						firstTurn: await isFirstUserTurn({
-							history: async () => ({ messages }),
-						}),
-						commitAuthor: portCommitAuthor(session),
-					},
-					options.chatBranch,
-				);
+		worktree = checkout
+			? { repository: path.resolve(folder), directory: checkout, branch: "" }
+			: options.worksInPlace?.(folder)
+				? {
+						repository: path.resolve(folder),
+						directory: path.resolve(folder),
+						branch: "",
+						inPlace: true,
+					}
+				: await ensureChatWorktree(
+						folder,
+						turn.session_id,
+						baseEnv,
+						{
+							allowed: options.allowed,
+							confirmed: await lastMessageConfirmsGitSetup({
+								history: async () => ({ items }),
+							}),
+							firstTurn: await isFirstUserTurn({
+								history: async () => ({ messages }),
+							}),
+							commitAuthor: portCommitAuthor(session),
+						},
+						options.chatBranch,
+					);
 		workingDirectory = worktree.directory;
 		const home = baseEnv.HOME ?? baseEnv.USERPROFILE ?? os.homedir();
 		// The agent's pushes to the default branch wait for the user's approval.
@@ -668,6 +688,7 @@ async function runClaudeCodeTurn(
 				: "0",
 		};
 	}
+	const readOnly = isReaderRole(owner?.agentRole);
 	const resume = readSessionId(baseEnv, turn.session_id);
 	// A request the person stopped has no answer after it: it is not asked again
 	// with the new message, and the model is told once that it did not finish.
@@ -738,7 +759,7 @@ async function runClaudeCodeTurn(
 	const moveTools: ToolSet =
 		!ySquared && worktree
 			? chatMoveTools({
-					rootChat: await isRootChat(session),
+					rootChat: Boolean(owner) && !owner?.parentSessionId,
 					turnId: turn.id,
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
 				})
@@ -752,6 +773,7 @@ async function runClaudeCodeTurn(
 					...Object.keys(moveTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
+		readOnly,
 	});
 	if (!ySquared)
 		args.push(
@@ -932,6 +954,7 @@ async function runClaudeCodeTurn(
 				"--append-system-prompt",
 				[
 					claudeConfig.toolsPrompt,
+					readOnly ? READ_ONLY_HELPER_LINE : "",
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
 					HTML_RENDER_TOOL in canvas
@@ -1502,7 +1525,8 @@ async function runClaudeCodeTurn(
 		messages.push(...steered, { role: "assistant", content: answer.text });
 		// The turn's work, committed on the chat's branch here, as for any local
 		// turn. Y² has no worktree: it changes nothing.
-		const tree = worktree;
+		// A helper commits nothing: its work is its report's (a writer's patch).
+		const tree = owner?.agentRole ? undefined : worktree;
 		debugStep("claude:commit-start");
 		const committed = tree
 			? await localTurnCommit(
@@ -1540,7 +1564,7 @@ async function runClaudeCodeTurn(
 		}
 		// A helper's report goes with finalize (a lead's own turn files none).
 		debugStep("claude:finalize-start");
-		await fileHelperReport(session, "completed", answer.text);
+		await fileHelperReport(session, "completed", answer.text, writerReport());
 		const saved = await session.finalize("completed", items, messages);
 		debugStep("claude:finalize-end", { saved: String(saved) });
 		if (

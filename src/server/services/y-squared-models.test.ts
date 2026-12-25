@@ -15,6 +15,11 @@ vi.mock("../adapters/y-squared-crew-client", () => ({
 	ySquaredCrewFor: () => ({ proactive: mocks.settings }),
 }));
 vi.mock("../adapters/model-failover-preferences", () => ({
+	DEFAULT_MODEL_FAILOVER_PREFERENCES: {
+		enabled: true,
+		askBeforePaid: true,
+		connectionOrder: [],
+	},
 	loadModelFailoverPreferences: mocks.failover,
 }));
 vi.mock("../auth/codex-managed-auth", () => ({
@@ -35,6 +40,7 @@ vi.mock("../adapters/claude-subscription", () => ({
 }));
 vi.mock("../adapters/plan-spent", () => ({ planSpentUntil: mocks.spent }));
 
+import { subagentToolDefaultDeps } from "./subagent-tools";
 import { codexPlanState, ySquaredThreadModels } from "./y-squared-models";
 
 const CONNECTION = "6c1f6a52-4f1e-4d1b-9a7e-3f2d9b1c0a11";
@@ -190,6 +196,26 @@ describe("the models Y² can choose from", () => {
 		expect(byId[`api/${CONNECTION}/x-ai%2Fgrok-4.7`]?.usable).toBe(false);
 	});
 
+	it("says which routes are plans and which bill a key, and whether to ask before a key", async () => {
+		const billing = async () =>
+			(await ySquaredThreadModels("u", "p")).models.map((m) => m.billing);
+		expect(await billing()).toEqual(["plan", "plan", "plan", "plan"]);
+		mocks.connections.mockResolvedValue([
+			{
+				id: CONNECTION,
+				label: "My key",
+				provider: "openrouter",
+				baseUrl: "https://openrouter.ai/api/v1",
+				models: [],
+			},
+		]);
+		expect(await billing()).toEqual(["plan", "plan", "plan", "key"]);
+		mocks.failover.mockResolvedValue({ enabled: true, askBeforePaid: false });
+		expect((await ySquaredThreadModels("u", "p")).askBeforePaid).toBe(false);
+		mocks.failover.mockRejectedValue(new Error("db"));
+		expect((await ySquaredThreadModels("u", "p")).askBeforePaid).toBe(true);
+	});
+
 	it("carries the person's failover and model-choice settings", async () => {
 		mocks.failover.mockResolvedValue({ enabled: false });
 		mocks.settings.mockResolvedValue({ settings: { modelChoice: false } });
@@ -206,6 +232,33 @@ describe("the models Y² can choose from", () => {
 			enabled: true,
 			failover: true,
 		});
+	});
+});
+
+describe("a cloud lead's choices for a helper", () => {
+	const GROK = `api/${CONNECTION}/x-ai%2Fgrok-4.7`;
+	const usable = async (lead: string) =>
+		(await subagentToolDefaultDeps.modelChoices("u", "p", lead))
+			.filter((model) => model.usable)
+			.map((model) => model.id);
+
+	it("holds a paid key back from a lead on a plan until the person turns asking off", async () => {
+		mocks.connections.mockResolvedValue([
+			{
+				id: CONNECTION,
+				label: "My key",
+				provider: "openrouter",
+				baseUrl: "https://openrouter.ai/api/v1",
+				models: [],
+			},
+		]);
+		mocks.failover.mockResolvedValue({ enabled: true, askBeforePaid: true });
+		expect(await usable("gpt-6.2-sol")).not.toContain(GROK);
+		expect(await usable(GROK)).toContain(GROK);
+		mocks.failover.mockRejectedValue(new Error("db"));
+		expect(await usable("gpt-6.2-sol")).not.toContain(GROK);
+		mocks.failover.mockResolvedValue({ enabled: true, askBeforePaid: false });
+		expect(await usable("gpt-6.2-sol")).toContain(GROK);
 	});
 });
 

@@ -2795,6 +2795,9 @@ export function SessionLauncher({
 								{selectedHelper.task}
 							</span>
 						) : null}
+						{selectedHelper.runsOn ? (
+							<span className="agent-row-model">{selectedHelper.runsOn}</span>
+						) : null}
 						<button
 							type="button"
 							className="helper-view-back"

@@ -66,7 +66,7 @@ test("a background mod draws behind the app and is never in the way; its pages h
 				request.lastUser.includes(ASK)
 					? request.toolsSince === 0
 						? {
-								tool: { name: "read", input: { path: "README.md" } },
+								tool: { name: "bash", input: { command: "cat README.md" } },
 								// Long enough to see the turn running.
 								delayMs: 3000,
 							}
@@ -193,7 +193,7 @@ test("a background mod draws behind the app and is never in the way; its pages h
 				throw new Error(`${error.message}: got "${await stored(app, "sky")}"`);
 			});
 			await waitUntil(
-				async () => (await stored(app, "tools")).includes("read:README.md"),
+				async () => (await stored(app, "tools")).includes("bash:cat README.md"),
 				"chat.read to list the tool call",
 			);
 			await delay(300);

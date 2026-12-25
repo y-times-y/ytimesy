@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import {
 	type MessageAttachment,
 	withAttachmentNote,
@@ -111,6 +112,25 @@ export const sse = (step: ModelStep) => {
 		headers: { "content-type": "text/event-stream" },
 	});
 };
+
+/** Each fake machine's own tmux server, by its directory: one shared server keeps the first machine's HOME. */
+const tmuxFolders = new Map<string, string>();
+function tmuxFolder(machine: string) {
+	const folder = tmuxFolders.get(machine) ?? mkdtempSync("/tmp/ytb-");
+	tmuxFolders.set(machine, folder);
+	return folder;
+}
+
+/** Ends every fake machine's tmux server; a test file that uses `shell` calls it last. */
+export function stopFakeMachines() {
+	for (const folder of tmuxFolders.values()) {
+		spawnSync("tmux", ["-L", "ytimesy-api", "kill-server"], {
+			env: { ...process.env, TMUX_TMPDIR: folder },
+		});
+		rmSync(folder, { recursive: true, force: true });
+	}
+	tmuxFolders.clear();
+}
 
 export async function scenario(input: {
 	model: ModelStep[];
@@ -287,6 +307,8 @@ export async function scenario(input: {
 						// reach the machine running the tests.
 						PATH: `${input.shell}/shim:${process.env.PATH ?? "/usr/bin:/bin"}`,
 						HOME: `${input.shell}/home`,
+						// Commands run in tmux, whose socket path must be short.
+						TMUX_TMPDIR: tmuxFolder(input.shell),
 					},
 					encoding: "utf8",
 					timeout: 30_000,

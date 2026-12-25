@@ -262,6 +262,11 @@ describe("claudeCodeDelegation", () => {
 		expect(main).toContain("one writer per part");
 		expect(main).not.toMatch(/sparingly|one at a time/i);
 		expect(claudeCodeDelegation(["bash"], null)).toBeUndefined();
+		// The model choice is named only where it is offered.
+		expect(main).not.toContain("agent_models");
+		expect(
+			claudeCodeDelegation(["agent", "agent_send", "agent_models"], null),
+		).toContain("mcp__ytimesy__agent_models");
 		const reader = claudeCodeDelegation(["agent"], "researcher") ?? "";
 		expect(reader).not.toContain("one writer per part");
 	});

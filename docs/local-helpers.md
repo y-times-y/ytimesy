@@ -36,13 +36,15 @@ matches folders only, so the link's path is added to the repository's own
 
 | Chat | Harness route (Codex plan, keys) | Claude Code route |
 |---|---|---|
-| Server holds the chat (the flag off, the owner's mode today) | Works: `device-turn-ports.ts` gives the turn the edge's helper port plus the computer's own deps | **New:** `local-delegation.ts` serves `mcp__ytimesy__agent` and `agent_send` on the turn's loopback MCP server, then Claude's own Task tool is switched off (the same line the cloud has) |
+| Server holds the chat (the flag off, the owner's mode today) | Works: `device-turn-ports.ts` gives the turn the edge's helper port plus the computer's own deps | **New:** `local-delegation.ts` serves `mcp__ytimesy__agent`, `agent_send` and `agent_models` on the turn's loopback MCP server, then Claude's own Task tool is switched off (the same line the cloud has) |
 | Content stays on the computer (content-free under local-first, or local-only) | Works: the app's own helper store (`local-helpers.ts`), see below | Works: the same, over the same tools; Task stays off |
 
 The deps a computer needs are one function, `deviceSubagentToolDeps`
 (`device-subagent-deps.ts`), used by both routes, so a helper starts the same
-way whichever route the lead runs on. Helpers run on their lead's route and
-model (`routes: []`, `modelChoices` from this computer's own models).
+way whichever route the lead runs on. A helper runs on its lead's route and
+model unless the lead chooses another of this computer's models
+(`modelChoices`; [local-execution.md](local-execution.md), "Choosing a helper's
+model"), so a lead on one route may have helpers on the other.
 
 ## How the Claude Code route gets the tools
 
@@ -50,8 +52,8 @@ model (`routes: []`, `modelChoices` from this computer's own models).
    is the parent record the tools need. If the edge will not name it, no
    delegation is served this turn.
 2. `subagentTools` is built with the computer's machines, the chat's worktree
-   as the workspace, the turn's abort signal and the shared deps. Only `agent`
-   and `agent_send` are served, both or neither.
+   as the workspace, the turn's abort signal and the shared deps. Only `agent`,
+   `agent_send` and `agent_models` are served, all or none.
 3. They join the canvas, memory and `ask_user` tools on the loopback server;
    `localClaudeConfig` sees them offered and adds Task, Agent, TaskOutput and
    TaskStop to `--disallowedTools`, and the appended prompt names `agent`.
@@ -94,10 +96,11 @@ a copy of the Codex CLI login (`scripts/ademark/real-claude-proof.ts` steps
   not delay (`device-turn-e2e.test.ts` pins it), and the proof chat was
   content-free for real (`content_home='device'` in the database), so nothing
   was changed.
-- **Writers on the Claude route** file a text report only: the patch export a
-  harness-route writer makes (`reportBeforeFinalize`) is not done there. A
-  writer started from a Claude chat reports in words; its files stay in its own
-  worktree.
+- **Writers on the Claude route** filed a text report only and their files
+  stayed in their own worktree. Fixed 2026-12-25: a writer works in its fork of
+  the lead's checkout and its patch reaches the lead with its report, and a
+  reader looks at the lead's own checkout
+  (`device-claude-code-helper.test.ts`).
 
 ## Helpers in the app's own store (content stays on the computer)
 
@@ -143,10 +146,9 @@ it unchanged.
 - A helper's turn is a standalone local turn of its own chat (the same
   pipeline a local-only chat runs on: `TurnBoxTurnSession.standalone`,
   `runDeviceTurn`), started by the runner (`local-helper-runner.ts`) on the
-  lead's route and model. A reader shares the lead's checkout read-only on the
-  harness route; a writer gets its own worktree (`forkWriterWorkspace`, as for
-  a server-held lead). The Claude route's helper works in its own chat
-  worktree (`ensureChatWorktree` for its chat id).
+  lead's route and model or the ones chosen for it. A reader shares the lead's
+  checkout (on the Claude route without the file editing tools); a writer gets
+  its own worktree (`forkWriterWorkspace`, as for a server-held lead).
 - A report is filed with the turn's end (`reportAtFinalize`) and reaches the
   lead as a message: read from the peer inbox at the lead's next step (harness
   route), or, when the lead is at rest or ends its turn, the runner starts the
@@ -170,8 +172,8 @@ it unchanged.
 - A report wakes a lead on the Claude route as a new turn whose first message
   is the report text (shown as a message of the chat); the cloud shows an
   agent message. The harness route reads it mid-turn as the cloud does.
-- No role models, no failover to another account, no cloud model choice:
-  a helper runs on its lead's route and model on this computer's login.
+- No role models, no failover to another account, no cloud models: a helper
+  runs on this computer's own logins.
 - Helpers do not count in the account's usage windows (nothing is metered
   on the server for a chat that stays here).
 - A helper that needs this computer to stay awake dies with it: it is

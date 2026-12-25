@@ -82,6 +82,10 @@ export default function RootLayout() {
 								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
 							/>
 							<Stack.Screen
+								name="delete-account"
+								options={{ ...sheet, sheetAllowedDetents: [0.65, 1] }}
+							/>
+							<Stack.Screen
 								name="models"
 								options={{ ...sheet, sheetAllowedDetents: [0.6, 1] }}
 							/>

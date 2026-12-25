@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { MOD_IDEAS } from "../../../../src/features/mods/mod-ideas";
+import { writeFileCall } from "../file-calls";
 import { type Desktop, journey } from "../harness";
 import {
 	addExample,
@@ -63,7 +64,7 @@ function agentWrites(
 			const next = files[request.toolsSince];
 			if (next)
 				return {
-					tool: { name: "write", input: { path: next[0], content: next[1] } },
+					tool: writeFileCall(next[0], next[1]),
 				};
 			return request.toolsSince > files.length ? { text: done } : look;
 		}

@@ -1,0 +1,43 @@
+diff --git a/dist/recyclerview/RecyclerView.js b/dist/recyclerview/RecyclerView.js
+index 6799c8a61bff4607633196097da35c7a6975f0b6..9306f9352aac49a0292dda9f4437a190b7338273 100644
+--- a/dist/recyclerview/RecyclerView.js
++++ b/dist/recyclerview/RecyclerView.js
+@@ -149,8 +149,11 @@ const RecyclerViewComponent = (props, ref) => {
+     const onScrollHandler = useCallback((event) => {
+         var _a, _b, _c;
+         if (recyclerViewManager.ignoreScrollEvents) {
++            // Handled once events count again: a fling can end in between.
++            recyclerViewManager.ignoredScrollEvent = event;
+             return;
+         }
++        recyclerViewManager.ignoredScrollEvent = undefined;
+         let scrollOffset = horizontal
+             ? event.nativeEvent.contentOffset.x
+             : event.nativeEvent.contentOffset.y;
+@@ -194,6 +197,12 @@ const RecyclerViewComponent = (props, ref) => {
+         recyclerViewManager,
+         velocityTracker,
+     ]);
++    recyclerViewManager.handleIgnoredScroll = () => {
++        const event = recyclerViewManager.ignoredScrollEvent;
++        if (event) {
++            onScrollHandler(event);
++        }
++    };
+     const parentRecyclerViewContext = useRecyclerViewContext();
+     const recyclerViewId = useId();
+     // Create context for child components
+diff --git a/dist/recyclerview/hooks/useRecyclerViewController.js b/dist/recyclerview/hooks/useRecyclerViewController.js
+index 08724d1f33824ef563948cff17904d7f497739d4..f4247f8ad4b576f444a353d9ea1f5a76eacb94d1 100644
+--- a/dist/recyclerview/hooks/useRecyclerViewController.js
++++ b/dist/recyclerview/hooks/useRecyclerViewController.js
+@@ -145,7 +145,9 @@ export function useRecyclerViewController(recyclerViewManager, ref, scrollViewRe
+                             updateScrollOffsetWithCallback(recyclerViewManager.getAbsoluteLastScrollOffset() + diff, () => { });
+                             recyclerViewManager.ignoreScrollEvents = true;
+                             setTimeout(() => {
++                                var _a;
+                                 recyclerViewManager.ignoreScrollEvents = false;
++                                (_a = recyclerViewManager.handleIgnoredScroll) === null || _a === void 0 ? void 0 : _a.call(recyclerViewManager);
+                             }, 100);
+                         }
+                     }

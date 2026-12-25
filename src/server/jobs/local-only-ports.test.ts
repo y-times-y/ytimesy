@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isProjectYSquared } from "#/domain/project-y-mode";
+import type { ThreadModel } from "#/domain/y-squared-models";
 import { localOnlyPorts } from "./local-only-ports";
 import type { LocalYSquaredSource } from "./local-y-squared";
 import { TurnPortUnavailable } from "./turn-ports";
@@ -42,6 +43,28 @@ const ports = (over: { y2?: LocalYSquaredSource | null; chatId?: string }) =>
 			y2: over.y2 === undefined ? y2 : over.y2,
 		}),
 	});
+
+describe("the models a local-only chat's helpers can run on", () => {
+	it("are this computer's own, read when asked", async () => {
+		const facts = () => ({ folder: null, projectId: null, title: null });
+		const models: ThreadModel[] = [];
+		const port = localOnlyPorts({
+			userId: "u",
+			chatId: "c",
+			facts,
+			models: () => models,
+		});
+		expect(await port("deviceModels", {})).toEqual({ models: [] });
+		models.push({ id: "local/codex/gpt-6-luna" } as ThreadModel);
+		expect(await port("deviceModels", {})).toEqual({ models });
+		expect(
+			await localOnlyPorts({ userId: "u", chatId: "c", facts })(
+				"deviceModels",
+				{},
+			),
+		).toEqual({ models: [] });
+	});
+});
 
 describe("the ports of a local-only turn, for a Y2 and for any other chat", () => {
 	it("tells the Y2's own turn it is its project's computer Y2", async () => {

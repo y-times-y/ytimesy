@@ -54,7 +54,13 @@ const SPECIALIST_TOOLS = [
 ];
 
 /** A lean surface's tool names and argument shapes: a vendor harness's, or our own core set. */
-export type LeanToolShape = "codex" | "claude" | "gemini" | "qwen" | "core";
+export type LeanToolShape =
+	| "codex"
+	| "claude"
+	| "gemini"
+	| "qwen"
+	| "core"
+	| "bash";
 
 /**
  * The vendor harness a model was post-trained in, from its id (an
@@ -69,6 +75,7 @@ export function leanToolShape(
 	modelId: string,
 ): LeanToolShape {
 	if (variant === "lean") return "core";
+	if (variant === "lean-bash") return "bash";
 	const id = modelId.toLowerCase();
 	const name = id.split("/").at(-1) ?? id;
 	if (
@@ -140,6 +147,8 @@ export const LEAN_SHAPE_TOOLS = {
 		edit: "edit",
 		image: "read",
 	},
+	/** The core shape's bash, which also reads and edits, and a tool that shows an image. */
+	bash: { command: "bash", edit: "bash", image: "view_image" },
 } as const satisfies Record<
 	LeanToolShape,
 	Partial<Record<LeanToolRole, string>> & {
@@ -178,8 +187,11 @@ export function leanToolNames(
 	const names = new Set<LeanToolName>();
 	for (const tools of Object.values(LEAN_SHAPE_TOOLS))
 		for (const role of roles) {
-			const name = (tools as Partial<Record<LeanToolRole, LeanToolName>>)[role];
-			if (name) names.add(name);
+			const byRole = tools as Partial<Record<LeanToolRole, LeanToolName>>;
+			const name = byRole[role];
+			// A shell that also edits (the bash shape) is a command, never an edit tool.
+			if (name && (role === "command" || name !== byRole.command))
+				names.add(name);
 		}
 	return [...names];
 }
@@ -222,7 +234,11 @@ export function leanSurfaceShape(
 	toolNames: readonly string[],
 ): LeanToolShape | null {
 	const offered = new Set(toolNames);
-	const shapes = Object.keys(LEAN_SHAPE_TOOLS) as LeanToolShape[];
+	// The core shape offers bash too: the bash shape is the one without its read tool.
+	const shapes = (Object.keys(LEAN_SHAPE_TOOLS) as LeanToolShape[]).filter(
+		(shape) =>
+			shape !== "bash" || (offered.has("bash") && !offered.has("read")),
+	);
 	const matches = (shape: LeanToolShape, readOnly: boolean) => {
 		const tools: Partial<Record<LeanToolRole, string>> =
 			LEAN_SHAPE_TOOLS[shape];
@@ -340,7 +356,7 @@ function leanHarnessInstructions(
 		]
 			.filter(Boolean)
 			.join(" ");
-	const header = `Harness tool profile ${label} (${family}): Edit files with ${edit}, or from ${run} when you can make the edit and run its check in the same command. ${context}`;
+	const header = `Harness tool profile ${label} (${family}): Edit files with ${edit}${edit === run ? ", and when you can, make the edit and run its check in the same command" : `, or from ${run} when you can make the edit and run its check in the same command`}. ${context}`;
 	if (profile === "concise")
 		return `${header} Inspect with ${run}, reading related files together in one command. ${CONCISE_GUIDANCE}`;
 	return [

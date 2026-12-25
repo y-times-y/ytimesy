@@ -17,6 +17,7 @@ import {
 	type SealingKey,
 	sealedContext,
 } from "#/domain/sealed-box";
+import { localSubagentModels } from "#/domain/subagent-model-choice";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
 import type { DeviceMoveRequest } from "#/domain/turn-box-protocol";
 import {
@@ -587,6 +588,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	let running = 0;
 	/** The helper link of this launch (local-helper-runner.ts); turns run with it in `local`. */
 	let helperLink: LocalHelpersLink | undefined;
+	/** What a helper of a chat that stays here may run on, as this computer offers it now. */
+	const helperModels = () =>
+		localSubagentModels(options.capabilities?.() ?? null);
 	const turnOptions = () => ({
 		...options,
 		...(helperLink && options.local
@@ -1018,6 +1022,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 															// Move to cloud creates the cloud chat, with this
 															// computer's own identity (no server session).
 															move: (step) => client.move(step),
+															models: helperModels,
 															...(options.replyRenderers
 																? { replyRenderers: options.replyRenderers }
 																: {}),
@@ -1177,6 +1182,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			},
 			submitLead: (request) => localQueue.submit(request),
 			stopChat: (chatId) => ownTurns.stop(chatId),
+			models: helperModels,
 			...(onLocalProgress ? { onLocalProgress } : {}),
 			...(options.now ? { now: options.now } : {}),
 		});

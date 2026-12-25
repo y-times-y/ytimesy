@@ -30,6 +30,7 @@ import {
 	KIND_TAGS,
 	MAIN_NAME,
 } from "./helper-names";
+import { helperRunsOn } from "./helper-runs-on";
 import { reportSummaryLine } from "./markdown-text";
 import { sessionBilling, usageCostUsd } from "./model-pricing";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
@@ -119,6 +120,8 @@ export type AgentPanelRow = {
 	readonly queued: number;
 	readonly title: string;
 	readonly metric?: AgentMetric;
+	/** A helper's model and reasoning level ("GPT-6 Luna · Low"). */
+	readonly runsOn?: string;
 	/** The user can write to it: running, or a sidekick resting between rounds. */
 	readonly messageable: boolean;
 };
@@ -608,6 +611,7 @@ export function agentPanelRows(input: {
 				queued: queuedSteeringFor(task).length,
 				title: task.title,
 				metric: helperMetric(task),
+				...taskRunsOn(task),
 				// A helper of a chat on this computer is read-only here: no server holds it to send to.
 				messageable: !task.local && (status === "working" || restingSidekick),
 			};
@@ -722,6 +726,16 @@ export function foldAgentRows(
 	return { shown: active, folded: finished };
 }
 
+function taskRunsOn(
+	task: Pick<AgentTaskActivity, "listedModelId" | "subagent">,
+): { readonly runsOn?: string } {
+	const runsOn = helperRunsOn({
+		listedModelId: task.listedModelId,
+		reasoning: task.subagent?.reasoning,
+	});
+	return runsOn ? { runsOn } : {};
+}
+
 /**
  * A helper's finish card in its parent's chat: "build-1 finished · Fix
  * pricing rounding · 1m 12s", over its report's first line. The full report
@@ -739,6 +753,7 @@ export function helperFinishCard(
 	readonly duration: string;
 	readonly line: string;
 	readonly detail: string;
+	readonly runsOn?: string;
 } {
 	const failed = helperStatus(task.status) === "failed";
 	const items = withoutWakeTurnStarts(task.items);
@@ -774,6 +789,7 @@ export function helperFinishCard(
 				? ""
 				: formatElapsed(metric.endedAt - metric.startedAt),
 		line,
+		...taskRunsOn(task),
 		detail: [body || line, facts.join(" · ")].filter(Boolean).join("\n\n"),
 	};
 }

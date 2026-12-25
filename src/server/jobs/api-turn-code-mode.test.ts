@@ -354,14 +354,20 @@ it("saves each accepted plan update as the turn's one checklist item", async () 
 it("gives product turns run_code beside the normal tools, with the bridge's text", async () => {
 	const input = await offered(PRODUCT_HARNESS_VARIANT);
 	expect(Object.keys(input.tools)).toEqual(
-		expect.arrayContaining(["bash", "read", "write", "edit", "run_code"]),
+		expect.arrayContaining(["bash", "view_image", "run_code"]),
 	);
 	// codeMode=on, not primary: tools are direct and nothing is deferred.
 	expect(input.toolOrder).toBeUndefined();
 	expect(Object.keys(input.tools)[0]).not.toBe("run_code");
-	expect(input.instructions).toContain(codeModeInstructions("core"));
+	expect(input.instructions).toContain(codeModeInstructions("bash"));
 	expect(input.instructions).not.toContain("run_code is your main tool");
-	for (const name of ["bash", "read", "agent", "web_fetch", "update_plan"])
+	for (const name of [
+		"bash",
+		"view_image",
+		"agent",
+		"web_fetch",
+		"update_plan",
+	])
 		expect(input.tools.run_code.description).toContain(`tools.${name}(args)`);
 });
 

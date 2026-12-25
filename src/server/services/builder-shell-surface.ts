@@ -84,12 +84,18 @@ export function builderToolSurface(input: {
 		return { tools: builderShellTools(input.tools) };
 	const shape = leanToolShape(input.variant, input.modelId);
 	const { tools, engine } = leanShapeTools(shape, input.tools, input.lean);
-	const names: { stdin?: string; read?: string; write?: string; edit: string } =
-		LEAN_SHAPE_TOOLS[shape];
+	const names: {
+		command: string;
+		stdin?: string;
+		read?: string;
+		write?: string;
+		edit: string;
+	} = LEAN_SHAPE_TOOLS[shape];
 	const changing = new Set(
 		input.readOnly
 			? [names.write, names.edit].filter(
-					(name): name is string => !!name && name !== names.read,
+					(name): name is string =>
+						!!name && name !== names.read && name !== names.command,
 				)
 			: [],
 	);
@@ -107,7 +113,7 @@ export function builderToolSurface(input: {
 			readOnly: !!input.readOnly,
 			commandReader: names.stdin
 				? `${names.stdin} (its session_id)`
-				: `${names.read} on ${engine.outputPath("<id>")}`,
+				: `${names.read ?? "bash (tail)"} on ${engine.outputPath("<id>")}`,
 			waitHint: (ids) =>
 				names.stdin
 					? `Use ${names.stdin} with each session_id to wait for them (\\u0003 stops one)`

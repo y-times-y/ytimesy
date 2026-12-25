@@ -1901,20 +1901,25 @@ describe("the lead chooses a child's model (subagentModel=on)", () => {
 		expect(deps.modelChoices).not.toHaveBeenCalled();
 	});
 
-	it("falls back to the model's default level with a notice", async () => {
-		const { deps, call } = withModels([luna]);
-		const result = await call("agent", {
-			...brief,
-			model: "gpt-6-luna",
-			reasoning: "max",
+	it("runs the default model at a level asked for alone", async () => {
+		const own = choice({
+			id: "anthropic/claude-sonnet-5.5",
+			label: "Claude Sonnet 5.5",
+			reasoning: ["low", "high"],
+			defaultReasoning: "low",
 		});
+		const { deps, call } = withModels([luna, own]);
+		const result = await call("agent", { ...brief, reasoning: "high" });
+		expect(deps.openTask).toHaveBeenCalledWith(
+			expect.objectContaining({ modelId: own.id }),
+		);
 		expect(deps.start).toHaveBeenCalledWith(expect.anything(), "child-1", {
-			reasoning: "medium",
+			reasoning: "high",
 		});
-		expect(result.modelNotice).toContain('"max" is not offered by GPT-6 Luna');
+		expect(result.model).toBe("Claude Sonnet 5.5 · high");
 	});
 
-	it("refuses an unknown, unusable or reasoning-only request without starting anything", async () => {
+	it("refuses an unknown or unusable model and a missing level without starting anything", async () => {
 		const { deps, call } = withModels([luna, spent]);
 		await expect(call("agent", { ...brief, model: "gpt-9" })).rejects.toThrow(
 			'Unknown model "gpt-9". See agent_models.',
@@ -1922,10 +1927,83 @@ describe("the lead chooses a child's model (subagentModel=on)", () => {
 		await expect(call("agent", { ...brief, model: "Spent" })).rejects.toThrow(
 			"Spent is not usable now: plan used up. See agent_models.",
 		);
+		await expect(
+			call("agent", { ...brief, model: "gpt-6-luna", reasoning: "max" }),
+		).rejects.toThrow(
+			'GPT-6 Luna has no reasoning level "max" (it has low, medium, high).',
+		);
 		await expect(call("agent", { ...brief, reasoning: "low" })).rejects.toThrow(
-			"Pass model with reasoning",
+			"The default model's reasoning levels cannot be read right now",
 		);
 		expect(deps.openTask).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		{ level: 1, ancestors: [] as string[] },
+		{ level: 2, ancestors: ["root"] },
+		{ level: 3, ancestors: ["root", "one"] },
+	])(
+		"a level $level helper runs on the model and level its parent chose",
+		async ({ level, ancestors }) => {
+			const ids = ["root", "one", "two"].slice(0, level);
+			const sessions = ids.map((id, index) =>
+				row(id, ids[index - 1] ?? null, {
+					items: index ? [] : userTask,
+					turnStatus: "running",
+					...(index
+						? {
+								agentRole: "researcher" as const,
+								agentBudget: { steps: 150, minutes: 30, tokens: 2_000_000 },
+							}
+						: {}),
+				}),
+			);
+			const { deps, call } = withModels([luna, opus], {
+				sessions,
+				parent: sessions.at(-1),
+				ancestors: sessions.filter((entry) => ancestors.includes(entry.id)),
+			});
+			await call("agent", { ...brief, model: "gpt-6-luna", reasoning: "low" });
+			expect(deps.openTask).toHaveBeenCalledWith(
+				expect.objectContaining({
+					parentSessionId: ids.at(-1),
+					harness: "codex",
+					modelId: "gpt-6-luna",
+				}),
+			);
+			expect(deps.start).toHaveBeenCalledWith(expect.anything(), "child-1", {
+				reasoning: "low",
+			});
+			expect(vi.mocked(deps.saveSpec).mock.calls[0]?.[2].budget).toMatchObject({
+				reasoning: "low",
+			});
+		},
+	);
+
+	it("records the level an inheriting helper runs at: its parent's", async () => {
+		const { deps, call } = withModels([luna], { parentReasoning: "high" });
+		await call("agent", brief);
+		expect(vi.mocked(deps.saveSpec).mock.calls[0]?.[2].budget).toMatchObject({
+			reasoning: "high",
+		});
+		expect(deps.start).toHaveBeenCalledWith(
+			expect.anything(),
+			"child-1",
+			undefined,
+		);
+	});
+
+	it("starts a Claude plan helper for a cloud lead on another route", async () => {
+		const claude = choice({
+			id: "claude-code/claude-opus-5-5",
+			label: "Claude Opus 5.5 plan",
+			reasoning: ["high"],
+		});
+		const { deps, call } = withModels([luna, claude]);
+		await call("agent", { ...brief, model: claude.id, reasoning: "high" });
+		expect(deps.openTask).toHaveBeenCalledWith(
+			expect.objectContaining({ harness: "api", modelId: claude.id }),
+		);
 	});
 
 	it("refuses a list that cannot be read instead of widening the choice", async () => {

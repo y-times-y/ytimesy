@@ -35,6 +35,8 @@ export type ThreadModel = {
 	readonly unavailable?: string;
 	/** A plan window is at 90% or more: usable, but close to the limit. */
 	readonly nearlySpent?: boolean;
+	/** What a turn on it costs the person: a prepaid plan, or their API key's bill. Absent: not known. */
+	readonly billing?: "plan" | "key";
 };
 
 /** What Y² may choose from right now. */
@@ -43,6 +45,8 @@ export type ThreadModelChoices = {
 	readonly enabled: boolean;
 	/** Automatic failover (a turn moves to another route when its plan runs out). */
 	readonly failover: boolean;
+	/** The person is asked before work on a plan moves to a paid API key. */
+	readonly askBeforePaid?: boolean;
 	readonly models: readonly ThreadModel[];
 	/**
 	 * Why no model can run, in words the person can act on (no login on the

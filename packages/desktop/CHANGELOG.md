@@ -11,6 +11,8 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ### Changed
 - With Claude Code on this computer, an answer shows as it is written instead of all at once at the end. Stopping it, or sending it a message, keeps what it had written.
+- ytimesy's own agent works on your files with just bash. Its separate read, write and edit tools are gone. Claude Code on this computer keeps its own tools.
+- An agent picks the model and reasoning level for each helper it starts, and so can its helpers.
 - Animations and scenes pause while nobody can see the window, and a working chat costs your Mac about a third of what it did.
 
 ### Fixed

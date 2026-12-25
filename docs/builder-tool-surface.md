@@ -2,6 +2,8 @@
 
 Decision recorded 2026-10-17. Status: decided; implementation and measurement in progress (branch `lean-tools`).
 
+Update 2026-12-25: every model now gets `bash` and `view_image` in the product, and no `read`, `write` or `edit` (`toolSurface=lean-bash`, the owner's decision). Evidence: ten quick edit tasks, three runs each, 240 runs, all passed with both setups; bash alone used 33%, 38%, 21% and 20% fewer input tokens (GPT-6.3 Astra, GPT-6 Astra, Opus 5.5, Opus 5.6) and cost 24%, 22%, 8% and 9% less (the Claude cost differences are within noise). Not measured when decided: hard tasks (every run passed), Claude Sonnet and Haiku, open models, and Windows. The October edit errors of open models came from our `apply_patch`, not from a shell. An edit made in bash shows as a command in the chat; changed files still come from git. Evals keep `lean` as their baseline. To undo: `toolSurface: "lean"` in `PRODUCT_HARNESS_VARIANT`.
+
 Update 2026-10-17: `lean` (our own core four tools, `read`, `write`, `edit{path, edits[{old_string, new_string}]}`, `bash`, for every model) is now the default surface for everyone; `current` and `lean-native` stay selectable as development harness variants. See docs/decisions/2026-10-17-lean-tool-surface.md.
 
 ## Decision

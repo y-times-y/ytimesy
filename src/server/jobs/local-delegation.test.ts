@@ -109,7 +109,7 @@ describe("fileHelperReport", () => {
 });
 
 describe("localDelegationTools", () => {
-	it("serves agent and agent_send for a chat the server holds", async () => {
+	it("serves agent, agent_send and the model list for a chat the server holds", async () => {
 		const { session, calls } = fakeSession({ tree: [record] });
 		const tools = await localDelegationTools({
 			session,
@@ -121,6 +121,7 @@ describe("localDelegationTools", () => {
 		expect(Object.keys(tools).sort()).toEqual(
 			[...LOCAL_DELEGATION_TOOLS].sort(),
 		);
+		expect(tools.agent?.description).toContain("model and reasoning set");
 		// It asked the edge for the chat's own tree, as the user and chat of the turn.
 		expect(calls.find((c) => c.args.dep === "tree")?.args.args).toEqual([
 			"u1",
@@ -183,6 +184,7 @@ describe("localDelegationTools", () => {
 		});
 		expect(withTools.disallowedTools).toContain("Task");
 		expect(withTools.toolsPrompt).toContain('"agent" starts a helper agent');
+		expect(withTools.toolsPrompt).toContain('"agent_models" lists');
 		const without = localClaudeConfig({
 			offered: ["ask_user"],
 			userSettings: true,
