@@ -5,6 +5,7 @@ import {
 	type LeanEngineContext,
 	leanEngine,
 } from "./lean-engine";
+import { bashTools } from "./lean-shapes/bash";
 import { claudeTools } from "./lean-shapes/claude";
 import { codexTools } from "./lean-shapes/codex";
 import { coreTools } from "./lean-shapes/core";
@@ -28,6 +29,8 @@ export function leanShapeSurface(
 				? claudeTools(engine)
 				: shape === "gemini" || shape === "qwen"
 					? geminiTools(engine, shape === "qwen")
-					: coreTools(engine);
+					: shape === "bash"
+						? bashTools(engine)
+						: coreTools(engine);
 	return { tools, engine };
 }
