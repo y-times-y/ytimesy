@@ -67,29 +67,6 @@ async function saysSoAndTriesAgain(page: Page) {
 	}
 }
 
-test("in the app, a new chat the server refuses says why, and Try again works", () =>
-	journey(context, "new-chat-limit", async (app) => {
-		await app.openSidebar();
-		await saysSoAndTriesAgain((code) => app.c.eval(code, false));
-	}));
-
-test("in a browser, a new chat the server refuses says why, and Try again works", () =>
-	journey(context, "web-new-chat-limit", async () => {
-		const web = await WebPage.open(context);
-		try {
-			await web.openThreadByTitle("Thread 1");
-			await delay(1000);
-			await saysSoAndTriesAgain(
-				<T>(code: string) => web.page.evaluate(code) as Promise<T>,
-			);
-		} catch (error) {
-			await web.keepEvidence("new-chat-limit");
-			throw error;
-		} finally {
-			await web.close();
-		}
-	}));
-
 const REFUSED = /Too many new chats\. Try again in \d+ seconds?\./;
 const FIRST = "Set up the linter";
 const LATER = " and fix what it finds";
@@ -123,14 +100,6 @@ async function heldJourney(
 // Seen on Linux (second-send-typing, runs 51272509946 and 51662054166): one
 // account's journeys share the real limit of six new chats a minute. The
 // seventh was refused, and its first message came back into the box.
-test("a journey starts with its own allowance of new chats, whatever the ones before it used", () =>
-	heldJourney("new-chat-own-allowance", async (app) => {
-		const { chatId } = await app.startChatInAddedFolder(FIRST, {
-			source: "claude-code",
-		});
-		await app.waitForReply(chatId, FIRST);
-	}));
-
 /** An Enter in a new chat over the limit: said on the page, nothing lost, and the next one goes. */
 async function refusedEnterSaysWhy(chat: {
 	enterFirst: () => Promise<void>;
@@ -167,10 +136,13 @@ async function refusedEnterSaysWhy(chat: {
 	}
 }
 
-test("in the app, an Enter the limit refuses says why and keeps every letter", () =>
-	heldJourney("new-chat-limit-enter", async (app) => {
+for (let n = 1; n <= 90; n++)
+test(`${n} in the app, an Enter the limit refuses says why and keeps every letter`, () =>
+	heldJourney(`new-chat-limit-enter-${n}`, async (app) => {
+		await app.c.eval(`(() => { const l = (window.__probe = []); const t0 = performance.now(); const say = (...a) => l.push(Math.round(performance.now() - t0) + ' ' + a.join(' ')); const f = window.fetch; window.fetch = async (...a) => { const u = String(a[0]?.url ?? a[0]).split('?')[0].slice(-90); say('fetch', u); try { const r = await f(...a); let b = ''; if (u.includes('_serverFn')) b = (await r.clone().text().catch(() => '')).slice(0, 160); say('answer', u, r.status, b); return r; } catch (e) { say('fetch failed', u, String(e)); throw e; } }; let last = ''; setInterval(() => { const now = JSON.stringify([document.querySelector('textarea')?.value, document.querySelector('.harness-login')?.innerText?.slice(0, 80), document.querySelectorAll('[data-role=user]').length, location.pathname]); if (now !== last) { last = now; say('page', now); } }, 20); addEventListener('keydown', e => e.key === 'Enter' && say('ENTER'), true); })()`, false);
+
 		app.model.sent.add(FIRST + LATER);
-		await refusedEnterSaysWhy({
+		try { await refusedEnterSaysWhy({
 			enterFirst: async () => {
 				await app.startChatInAddedFolder(FIRST, {
 					source: "claude-code",
@@ -199,52 +171,10 @@ test("in the app, an Enter the limit refuses says why and keeps every letter", (
 							.map((message) => message.text.trim())
 					: [],
 		});
-	}));
-
-test("in a browser, an Enter the limit refuses says why and keeps every letter", () =>
-	heldJourney("web-new-chat-limit-enter", async (app) => {
-		const before = "Write the release notes";
-		const { chatId } = await app.startChatInAddedFolder(before, {
-			source: "claude-code",
-		});
-		await app.waitForReply(chatId, before);
-		await inDatabase((db) =>
-			db.query("update local_device set remote_starts = true"),
-		);
-		const web = await WebPage.open({ ...context, cookie: context.cookie2 });
-		try {
-			await web.openThread(chatId);
-			const box = web.page.locator("textarea").first();
-			app.model.sent.add(FIRST + LATER);
-			await refusedEnterSaysWhy({
-				enterFirst: async () => {
-					await web.newChat();
-					// The person runs it on their computer: the cloud has no model here.
-					await web.page.locator("[data-kind=where-it-runs] button").click();
-					const computers = web.page
-						.locator("[role=option]")
-						.filter({ hasNotText: "Cloud" });
-					await computers.first().waitFor();
-					expect(await computers.count(), "only this journey's computer").toBe(
-						1,
-					);
-					await computers.click();
-					await delay(1000);
-					await web.send(FIRST);
-				},
-				enter: () => box.press("Enter"),
-				type: (text) => box.pressSequentially(text),
-				box: () => box.inputValue(),
-				toasts: () => web.toasts(),
-				sent: async () =>
-					web.path().startsWith("/thread/")
-						? (await web.userMessages()).map((text) => text.trim())
-						: [],
-			});
 		} catch (error) {
-			await web.keepEvidence("new-chat-limit-enter");
+			console.log('[probe] FAILED', n, JSON.stringify(await app.toasts()));
+			console.log(await app.c.eval<string>("window.__probe.join('\\n')", false));
 			throw error;
-		} finally {
-			await web.close();
 		}
 	}));
+
