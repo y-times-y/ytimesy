@@ -109,7 +109,7 @@ function FoundSessions() {
 				title={IMPORT_DETAIL}
 				onClick={bulk.start}
 			>
-				Bring them in
+				{total === 1 ? "Bring it in" : "Bring them in"}
 			</button>
 		</section>
 	);

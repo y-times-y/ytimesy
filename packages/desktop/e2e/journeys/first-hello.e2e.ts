@@ -22,6 +22,8 @@ function newPersonsApp() {
 
 const SHOWN = (selector: string) =>
 	`[...document.querySelectorAll(${JSON.stringify(selector)})].filter(e => e.getClientRects().length).map(e => e.textContent.trim())`;
+const pressable = (name: string) =>
+	`[...document.querySelectorAll('button')].some(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)})`;
 const pressed = (name: string) =>
 	`(() => { const b = [...document.querySelectorAll('button')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(name)}); b?.click(); return Boolean(b); })()`;
 
@@ -84,7 +86,23 @@ test("a new person brings their sessions in and continues one", async () => {
 		{ ...context, baseProfile: await newPersonsApp() },
 		"first-hello-bring-in",
 		async (app) => {
-			await app.importSessions(1);
+			await app.openSidebar();
+			await waitUntil(
+				() => app.c.eval<boolean>(pressable("Bring it in"), false),
+				"the sidebar offers the chats on this computer",
+			);
+			await app.shot("sessions-found");
+			expect(await app.c.eval(pressed("Bring it in"), false)).toBe(true);
+			await waitUntil(
+				async () => (await threads(app)).length === 1,
+				"the session became a chat",
+			);
+			await waitUntil(
+				async () =>
+					!(await app.c.eval<boolean>(pressable("Bring it in"), false)),
+				"the offer is gone once used",
+			);
+			await app.shot("sessions-brought-in");
 			const chat = (await threads(app))[0];
 			await app.openThread(chat?.id as string);
 			await app.send("Now run it ten times");

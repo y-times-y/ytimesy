@@ -161,6 +161,9 @@ html[data-app-scheme="light"] :where(:root[data-sidebar="open"]) .workspace-shel
 html[data-app-scheme="light"] [data-slot="select-content"] { border-color: #b7b7b7; }
 .dark[data-app-scheme="light"] { --background: #fbfbfb; --foreground: #141414; --card: #f5f5f5; --card-foreground: #141414; --popover: #f5f5f5; --popover-foreground: #141414; --primary: #1a1a1a; --primary-foreground: #f5f5f5; --secondary: #eeeeee; --secondary-foreground: #141414; --muted: #eeeeee; --muted-foreground: #5e5e5e; --accent: #eeeeee; --accent-foreground: #141414; --destructive: #b6162c; --border: rgba(0, 0, 0, 0.1); --input: rgba(0, 0, 0, 0.15); --ring: #8c8c8c; --chart-1: #2b2b2b; --chart-2: #8c8c8c; --chart-3: #adadad; --chart-4: #bfbfbf; --chart-5: #eeeeee; --sidebar: #f5f5f5; --sidebar-foreground: #141414; --sidebar-primary: #97c5ff; --sidebar-primary-foreground: #141414; --sidebar-accent: #eeeeee; --sidebar-accent-foreground: #141414; --sidebar-border: rgba(0, 0, 0, 0.1); --sidebar-ring: #8c8c8c; }
 html[data-app-scheme="light"] .onboarding-shell { background: radial-gradient( 700px 420px at 50% 0, rgba(0, 0, 0, 0.1), transparent 70% ), #fdfdfd; }
+@media (min-width: 1080px) {
+html[data-app-scheme="light"] .sign-in-stage { background: #f9f9f9; }
+}
 html[data-app-scheme="light"] .onboarding-shell::before { background-image: radial-gradient( rgba(0, 0, 0, 0.16) 1px, transparent 1.2px ); mask-image: radial-gradient(600px 460px at 50% 38%, #ffffff 0, transparent 75%); }
 html[data-app-scheme="light"] .onboarding-shell::after { background: linear-gradient( 90deg, transparent, rgba(0, 0, 0, 0.45), transparent ); }
 html[data-app-scheme="light"] .auth-page-status { color: #707070; }
@@ -533,9 +536,6 @@ html[data-app-scheme="light"] .artifact-table td[data-label]::before { color: va
 }
 html[data-app-scheme="light"] .artifact-invalid { color: var(--text-muted, #6c6c6c); }
 /* src/features/auth/sign-in-stage.css */
-@media (min-width: 1080px) {
-html[data-app-scheme="light"] .sign-in-stage { background: #f9f9f9; }
-}
 html[data-app-scheme="light"] .sign-in-stage-window { border: 1px solid rgba(0, 0, 0, 0.14); background: #f7f7f7; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.158); }
 /* src/features/canvas/canvas.css */
 html[data-app-scheme="light"] .canvas-card { border: 1px solid rgba(0, 0, 0, 0.11); background: rgba(0, 0, 0, 0.016); }

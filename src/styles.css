@@ -3128,6 +3128,32 @@ html:not([data-desktop]) .inspector-tab-desktop-only {
 		#050505;
 	overflow: hidden;
 }
+/* The sign-in page on a wide screen: the form on the left, the app on the right. */
+.onboarding-form {
+	display: grid;
+	place-items: center;
+	width: 100%;
+}
+.sign-in-stage {
+	display: none;
+}
+@media (min-width: 1080px) {
+	.onboarding-shell[data-beside] {
+		grid-template-columns: minmax(420px, 5fr) 7fr;
+		place-items: stretch;
+		padding: 12px;
+	}
+	.onboarding-shell[data-beside] .onboarding-form {
+		padding: 12px 24px;
+	}
+	.sign-in-stage {
+		position: relative;
+		display: block;
+		overflow: hidden;
+		border-radius: 18px;
+		background: #0d0d0d;
+	}
+}
 .onboarding-shell::before {
 	content: "";
 	position: absolute;
