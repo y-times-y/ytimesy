@@ -1,0 +1,300 @@
+"""Drives the app on an Android emulator the way a person does, against the mock server.
+
+    pnpm mock & pnpm start --port 8090     (with the variables in README.md)
+    PHONE_HARNESS_PLATFORM=android phone-harness < e2e/journeys.py
+
+ONLY=push,merge runs some journeys. Each starts from a fresh server and app.
+"""
+import json, os, re, subprocess, threading, time, urllib.request
+
+SHOTS = os.environ.get("SHOTS", "/tmp/ytimesy-mobile-shots")
+URL = os.environ.get("APP", "exp://127.0.0.1:8090")
+MOCK = "http://127.0.0.1:8787/__test/"
+os.makedirs(SHOTS, exist_ok=True)
+
+
+def adb(*args):
+    return subprocess.run(["adb", *args], capture_output=True).stdout
+
+
+def server(path="state"):
+    return json.load(urllib.request.urlopen(MOCK + path))
+
+
+def in_view(text):
+    """Text drawn between the header and the composer, not merely in the list."""
+    def shown():
+        items = screen()
+        composer = next((i["y"] for i in items if i["text"] == "Attach an image"), 0) - 120
+        return any(text in i["text"] and 250 < i["y"] < composer for i in items)
+    return until(shown, f"{text!r} in view")
+
+
+def chat(title):
+    return next((c for c in server()["chats"] if c["title"].startswith(title)), None)
+
+
+def shot(name):
+    with open(f"{SHOTS}/{name}.png", "wb") as file:
+        file.write(adb("exec-out", "screencap", "-p"))
+
+
+def texts():
+    return [item["text"] for item in screen()]
+
+
+def until(check, what, seconds=9):
+    end = time.time() + seconds
+    while time.time() < end:
+        found = check()
+        if found:
+            return found
+        time.sleep(0.25)
+    raise AssertionError(f"never: {what}\n  on screen: {texts()}")
+
+
+def see(text, seconds=9):
+    return until(lambda: any(text in t for t in texts()), f"see {text!r}", seconds)
+
+
+def gone(text):
+    return until(lambda: not any(text in t for t in texts()), f"{text!r} gone")
+
+
+def tap(text, last=False):
+    """The control whose text or label is exactly this, else one that holds it."""
+    def find():
+        items = screen()
+        exact = [i for i in items if i["text"] == text]
+        return exact or [i for i in items if text in i["text"]]
+    item = until(find, f"find {text!r}")[-1 if last else 0]
+    adb("shell", "input", "tap", str(int(item["x"])), str(int(item["y"])))
+    time.sleep(0.6)
+
+
+def open_chat(title):
+    """Taps a thread's row until its chat is there."""
+    for _ in range(3):
+        tap(title)
+        if any("Thread actions" in t for t in texts()):
+            return
+    see("Thread actions")
+
+
+def write(text):
+    adb("shell", "input", "text", text.replace(" ", "%s"))
+    time.sleep(0.4)
+
+
+def compose(text):
+    """Types into the composer; a draft kept from an earlier run goes first."""
+    def field():
+        items = screen()
+        at = next((i for i, item in enumerate(items) if item["text"] == "Attach an image"), 0)
+        return items[at - 1] if at else None
+    item = until(field, "find the composer")
+    adb("shell", "input", "tap", str(int(item["x"])), str(int(item["y"])))
+    time.sleep(0.8)
+    if item["text"] not in ("Ask anything", "Add a follow-up"):
+        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * len(item["text"]))
+    write(text)
+
+
+def back():
+    adb("shell", "input", "keyevent", "4")
+    time.sleep(0.7)
+
+
+def keep_ports():
+    """An emulator drops its forwarded ports whenever adb reconnects to it."""
+    while True:
+        for port in ("8090", "8787"):
+            adb("reverse", f"tcp:{port}", f"tcp:{port}")
+        time.sleep(1)
+
+
+def home():
+    """A fresh server, and the app opened again on its list."""
+    server("reset")
+    adb("shell", "am", "force-stop", "host.exp.exponent")
+    for _ in range(4):
+        adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", URL, "host.exp.exponent")
+        time.sleep(4)
+        if any("Needs you" in t for t in texts()):
+            break
+    see("Needs you", 20)
+
+
+def question():
+    tap("Answer Pick a database")
+    see("Which database should orders use?")
+    shot("ask")
+    tap("SQLite")
+    until(lambda: chat("Pick a database")["items"] > 2, "answer reached the server")
+    see("Threads")
+
+
+def secret():
+    tap("Answer Send receipts by email")
+    see("RESEND_API_KEY")
+    tap("RESEND_API_KEY", last=True)
+    write("re_123")
+    shot("secret")
+    back()
+    tap("Save")
+    until(lambda: server()["secrets"], "secret saved")
+    assert [s["name"] for s in server()["secrets"]] == ["RESEND_API_KEY"], server()["secrets"]
+
+
+def push():
+    tap("Release the billing fix")
+    see("Push 2 commits to main on acme/web?")
+    shot("push")
+    tap("Push")
+    see("Pushed to main (5d6e7f8)")
+    shot("pushed")
+
+
+def talk():
+    tap("Fix flaky checkout test")
+    compose("run it again")
+    in_view("#128")
+    shot("typing")
+    tap("Send")
+    see("run it again", 3)
+    see("You said")
+    until(lambda: chat("Fix flaky")["turnStatus"] == "completed", "turn ended")
+    in_view("I ran the checks and they pass.")
+    shot("replied")
+
+
+def stop():
+    tap("Fix flaky checkout test")
+    compose("slow please")
+    tap("Send")
+    tap("Stop")
+    until(lambda: chat("Fix flaky")["turnStatus"] == "idle", "turn stopped")
+    see("Stopped")
+
+
+def failed_send():
+    tap("Fix flaky checkout test")
+    compose("fail now")
+    tap("Send")
+    see("not available right now")
+    see("fail now")
+    shot("failed-send")
+
+
+def model():
+    tap("Fix flaky checkout test")
+    tap("Model: GPT-6.1 Sol")
+    see("Reasoning")
+    tap("High")
+    shot("models")
+    tap("Claude Opus 5.5")
+    back()
+    see("Claude Opus 5.5")
+    compose("hello")
+    tap("Send")
+    sent = until(lambda: chat("Fix flaky")["lastSend"], "message sent")
+    assert chat("Fix flaky")["listedModelId"] == "claude-code/claude-opus-5-5", sent
+
+
+def steps():
+    tap("Fix flaky checkout test")
+    tap("Edited 1 file, ran 2 commands")
+    shot("steps")
+    tap("checkout.test.ts")
+    see("await waitFor(() => cart.ready);")
+    shot("step")
+
+
+def changes():
+    open_chat("Fix flaky checkout test")
+    tap("Thread actions")
+    tap("Changes")
+    see("1 file")
+    shot("changes")
+
+
+def new_thread():
+    tap("New thread")
+    see("New thread in")
+    tap("acme/api")
+    see("What should we build?")
+    shot("new")
+    write("Add a health check")
+    tap("Send")
+    until(lambda: chat("Add a health check"), "thread made")
+    see("You said")
+    back()
+    back()
+    see("Add a health check")
+
+
+def merge():
+    tap("Pull requests")
+    see("Fix flaky checkout test")
+    shot("pulls")
+    tap("Fix flaky checkout test")
+    see("Unit tests")
+    shot("pull")
+    tap("Merge")
+    see("Merge #128 into main?")
+    tap("MERGE")
+    until(lambda: server()["merged"] == [128], "merged")
+    see("Merged")
+
+
+def older():
+    tap("Move routes to the new router")
+    see("Route 60 now uses the new router.")
+    shot("long")
+    for _ in range(9):
+        adb("shell", "input", "swipe", "540", "700", "540", "1900", "90")
+        time.sleep(0.5)
+    seen = [int(n) for t in texts() for n in re.findall(r"Route (\d+) now", t)]
+    assert seen and max(seen) < 50, f"older turns did not load: {seen}"
+    shot("older")
+
+
+def archive():
+    tap("Upgrade dependencies")
+    see("The model stopped responding.")
+    shot("error")
+    tap("Thread actions")
+    tap("Archive")
+    until(lambda: chat("Upgrade dependencies") is None, "archived")
+    see("Threads")
+    gone("Upgrade dependencies")
+
+
+def settings():
+    tap("Settings")
+    see("test@example.test")
+    shot("settings")
+    tap("Sign out")
+    see("Sign out of ytimesy?")
+    tap("SIGN OUT")
+    see("Continue with GitHub")
+    shot("sign-in")
+
+
+JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, merge, older, archive, settings]
+threading.Thread(target=keep_ports, daemon=True).start()
+only = [name for name in os.environ.get("ONLY", "").split(",") if name]
+failures = 0
+for journey in JOURNEYS:
+    if only and journey.__name__ not in only:
+        continue
+    started = time.time()
+    try:
+        home()
+        journey()
+        print(f"PASS {journey.__name__} ({time.time() - started:.0f}s)", flush=True)
+    except Exception as error:
+        failures += 1
+        shot(f"FAIL-{journey.__name__}")
+        print(f"FAIL {journey.__name__}: {error}", flush=True)
+print("all passed" if not failures else f"{failures} failed")

@@ -1,0 +1,700 @@
+// A stand-in for the product's server, for running the app without an account.
+// It speaks the real wire: server functions at /_serverFn/<sha256 id> with
+// seroval payloads (read and written by the same seroval the web app ships),
+// the same Origin and cookie checks, the browser sign-in exchange, and the
+// /api/agent/live socket's full-copy-then-deltas frames. All data is made up.
+//
+//   node mock-server/server.mjs [--port 8787]
+//
+// Resolves `seroval` and `ws` from the repository's node_modules.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const modulesRoot = process.env.YTIMESY_NODE_MODULES_ROOT ?? resolve(here, "../../..");
+const requireFromRepo = createRequire(resolve(modulesRoot, "package.json"));
+const startRoot = dirname(requireFromRepo.resolve("@tanstack/react-start/package.json"));
+const { fromJSON, toCrossJSON } = createRequire(resolve(startRoot, "package.json"))("seroval");
+const { WebSocketServer } = requireFromRepo("ws");
+
+const portArg = process.argv.indexOf("--port");
+const PORT = Number(portArg > 0 ? process.argv[portArg + 1] : (process.env.PORT ?? 8787));
+const STEP_MS = Number(process.env.MOCK_STEP_MS ?? 120);
+const COOKIE_NAME = "better-auth.session_token";
+
+const functionId = (file, name) =>
+	createHash("sha256").update(`${file}--${name}_createServerFn_handler`).digest("hex");
+const SESSIONS = "src/features/sessions/codex-session.fn.ts";
+const AGENTS = "src/features/sessions/agent-session.fn.ts";
+const PUSHES = "src/features/sessions/push-approval.fn.ts";
+const EXPLORER = "src/features/workspace/explorer.fn.ts";
+const functions = new Map(
+	[
+		[AGENTS, "listProjectAgentSessions", "GET"],
+		[AGENTS, "deleteProjectAgentSession", "POST"],
+		[AGENTS, "readThreadAskFn", "GET"],
+		[AGENTS, "answerThreadFn", "POST"],
+		[SESSIONS, "getCodexSessionDelta", "GET"],
+		[SESSIONS, "getSessionItemDetail", "GET"],
+		[PUSHES, "pushApprovalStatusFn", "POST"],
+		[PUSHES, "pushApprovedChangeFn", "POST"],
+		[PUSHES, "cancelPushApprovalFn", "POST"],
+		["src/features/workspace/project-secrets.fn.ts", "saveProjectSecretFn", "POST"],
+		[SESSIONS, "getOlderSessionItems", "GET"],
+		[SESSIONS, "sendCodexSessionTask", "POST"],
+		[SESSIONS, "stopCodexSessionTurn", "POST"],
+		[SESSIONS, "removeQueuedSessionMessage", "POST"],
+		[SESSIONS, "releaseQueuedSessionMessage", "POST"],
+		[EXPLORER, "readWorkspaceChangesFn", "GET"],
+		["src/features/sessions/model-catalog.fn.ts", "getAgentModelCatalog", "GET"],
+	].map(([file, name, method]) => [functionId(file, name), { name, method }]),
+);
+
+const reasoning = {
+	levels: [
+		{ id: "low", label: "Low" },
+		{ id: "medium", label: "Medium" },
+		{ id: "high", label: "High" },
+	],
+	defaultLevelId: "medium",
+};
+/** The ChatGPT plan's models: bare ids. */
+const MODELS = [
+	{ id: "gpt-6.1-sol", label: "GPT-6.1 Sol", supportsFastMode: true, speeds: [{ id: "fast", priceMultiple: 2 }], reasoning },
+	{ id: "gpt-6-astra", label: "GPT-6 Astra", reasoning: { levels: [{ id: "high", label: "High" }], defaultLevelId: "high" } },
+];
+/** The other runtime's: the Claude plan, then models on API keys ("api/<connection>/<model>"). */
+const KEY = "33333333-3333-4333-8333-333333333333";
+const API_MODELS = [
+	{ id: "claude-code/claude-opus-5-5", label: "Claude Opus 5.5" },
+	{ id: "claude-code/claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+	{ id: `api/${KEY}/${encodeURIComponent("x-ai/grok-4.7")}`, label: "Grok 4.7" },
+	{ id: `api/${KEY}/${encodeURIComponent("google/gemini-3-pro")}`, label: "Gemini 3 Pro" },
+	{ id: `api/${KEY}/${encodeURIComponent("anthropic/claude-haiku-5.5")}`, label: "Claude Haiku 5.5", notice: "Uses your API key" },
+];
+
+const DIFF = [
+	"diff --git a/tests/checkout.test.ts b/tests/checkout.test.ts",
+	"index 1a2b3c4..5d6e7f8 100644",
+	"--- a/tests/checkout.test.ts",
+	"+++ b/tests/checkout.test.ts",
+	"@@ -12,7 +12,8 @@ describe(\"checkout\", () => {",
+	"   it(\"charges once\", async () => {",
+	"     const cart = await seedCart();",
+	"-    await sleep(500);",
+	"+    await waitFor(() => cart.ready);",
+	"+    expect(cart.total).toBe(4200);",
+	"     await checkout(cart);",
+	"   });",
+].join("\n");
+
+let state;
+
+function seed() {
+	const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000).toISOString();
+	const web = "11111111-1111-4111-8111-111111111111";
+	const api = "2b2b2b2b-2222-4222-8222-22222222222c";
+	state = {
+		sessions: new Set(["test"]),
+		codes: new Map(),
+		requests: [],
+		projects: [
+			{ id: web, name: "web", fullName: "acme/web", branch: "main", repositoryId: 1, installationId: 1, yEnabled: true, ySquaredId: "aaaaaaaa-0000-4000-8000-0000000000y2".replace("y2", "f2") },
+			{ id: api, name: "api", fullName: "acme/api", branch: "main", repositoryId: 2, installationId: 1 },
+		],
+		chats: new Map(),
+		secrets: [],
+		merged: new Set(),
+	};
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-0000000000f2",
+		projectId: web,
+		role: "y2",
+		title: "Super agent",
+		turnStatus: "completed",
+		updatedAt: minutesAgo(3),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Start a dark mode toggle and fix the flaky checkout test. Only interrupt me for decisions." },
+			{ kind: "agentMessage", id: "a1", text: "Started web-2 (dark mode toggle) and web-1 (flaky checkout test), each on its own cloud machine. I'll stay quiet until one needs you or finishes." },
+		],
+	});
+	state.chats.get("aaaaaaaa-0000-4000-8000-0000000000f2").threadNumber = null;
+	state.nextThread = 1;
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000001",
+		projectId: web,
+		title: "Fix flaky checkout test",
+		turnStatus: "completed",
+		updatedAt: minutesAgo(42),
+		workingBranch: "fix/flaky-checkout",
+		workspaceId: "44444444-4444-4444-8444-444444444444",
+		items: [
+			{ kind: "userMessage", id: "u1", text: "The checkout test fails about one run in five. Find out why and fix it." },
+			{ kind: "reasoning", id: "r1", summaries: ["**Looking at the test**\nThe test sleeps for a fixed 500 ms."], durationSeconds: 6 },
+			{ kind: "commandExecution", id: "c1", command: "pnpm vitest run tests/checkout.test.ts", cwd: "/repo", status: "completed", output: "FAIL tests/checkout.test.ts\n  charges once\n    expected 4200, received 0", exitCode: 1 },
+			{
+				kind: "fileChange",
+				id: "f1",
+				status: "completed",
+				changes: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
+			},
+			{ kind: "commandExecution", id: "c2", command: "pnpm vitest run tests/checkout.test.ts", cwd: "/repo", status: "completed", output: "PASS tests/checkout.test.ts (20 runs)", exitCode: 0 },
+			{
+				kind: "agentMessage",
+				id: "a1",
+				text: [
+					"## Fixed",
+					"",
+					"The test raced the cart seed: it slept for a fixed `500 ms`, and the seed sometimes took longer.",
+					"",
+					"- Replaced the sleep with `waitFor(() => cart.ready)`",
+					"- Added an assertion on the total",
+					"",
+					"```ts",
+					"await waitFor(() => cart.ready);",
+					"expect(cart.total).toBe(4200);",
+					"```",
+					"",
+					"| Runs | Before | After |",
+					"| --- | --- | --- |",
+					"| 20 | 16 pass | 20 pass |",
+				].join("\n"),
+			},
+			{ kind: "notice", id: "n1", message: "", pullRequest: { state: "opened", number: 128, url: "https://github.com/acme/web/pull/128", draft: false, created: true } },
+		],
+	});
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000002",
+		projectId: web,
+		title: "Add dark mode toggle",
+		turnStatus: "running",
+		updatedAt: minutesAgo(1),
+		workingSince: minutesAgo(1),
+		workingBranch: "feat/dark-mode",
+		workspaceId: "55555555-5555-4555-8555-555555555555",
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Add a dark mode toggle to settings." },
+			{ kind: "plan", id: "p1", text: "", todos: [{ text: "Add theme context", status: "completed" }, { text: "Build the toggle", status: "in_progress" }, { text: "Persist the choice", status: "pending" }] },
+			{ kind: "commandExecution", id: "c1", command: "pnpm typecheck", cwd: "/repo", status: "inProgress", output: null, exitCode: null },
+		],
+	});
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000003",
+		projectId: api,
+		title: "Pick a database",
+		turnStatus: "completed",
+		waitingOn: "question",
+		updatedAt: minutesAgo(180),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Set up persistence for the orders service." },
+			{ kind: "userQuestion", id: "q1", questions: [{ question: "Which database should orders use?", header: "Database", options: [{ label: "Postgres", description: "Already used by billing" }, { label: "SQLite", description: "Simplest to run" }] }] },
+		],
+	});
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000004",
+		projectId: api,
+		title: "Upgrade dependencies",
+		turnStatus: "failed",
+		waitingOn: "failed",
+		updatedAt: minutesAgo(60 * 26),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Upgrade all dependencies." },
+			{ kind: "error", id: "e1", message: "The model stopped responding.", cause: "Upstream timeout" },
+		],
+	});
+	seedMore(minutesAgo);
+}
+
+/** Threads for the cards the first five do not show, and one long transcript. */
+function seedMore(minutesAgo) {
+	const [web, api] = state.projects.map(({ id }) => id);
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000005",
+		projectId: web,
+		title: "Release the billing fix",
+		turnStatus: "completed",
+		waitingOn: "push",
+		updatedAt: minutesAgo(12),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Ship the billing rounding fix to main." },
+			{ kind: "agentMessage", id: "a1", text: "The fix is ready and its tests pass. It needs your go to reach `main`." },
+			{ kind: "pushApproval", id: "push1", requestId: "req-1", repo: "acme/web", branch: "main", commits: 2, summary: "Rounds invoice totals once, at the end, instead of per line." },
+		],
+	});
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000006",
+		projectId: api,
+		title: "Send receipts by email",
+		turnStatus: "completed",
+		waitingOn: "secret",
+		updatedAt: minutesAgo(25),
+		items: [
+			{ kind: "userMessage", id: "u1", text: "Email a receipt after each order." },
+			{ kind: "secretRequest", id: "s1", secrets: [{ name: "RESEND_API_KEY", secretKind: "runtime", reason: "Sends the receipts" }, { name: "MAIL_FROM", secretKind: "environment", reason: "The address receipts come from" }] },
+		],
+	});
+	const long = [];
+	for (let turn = 1; turn <= 60; turn++)
+		long.push(
+			{ kind: "userMessage", id: `u${turn}`, text: `Step ${turn}: move the next route to the new router.` },
+			{ kind: "commandExecution", id: `c${turn}`, command: `pnpm vitest run routes/${turn}`, cwd: "/repo", status: "completed", output: `PASS routes/${turn}.test.ts`, exitCode: 0 },
+			{ kind: "fileChange", id: `f${turn}`, status: "completed", changes: [{ path: `src/routes/route-${turn}.ts`, change: "update", additions: turn, deletions: 2, preview: DIFF }] },
+			{ kind: "agentMessage", id: `a${turn}`, text: `Route ${turn} now uses the new router.\n\n- Loader moved\n- Tests pass` },
+		);
+	addChat({
+		id: "aaaaaaaa-0000-4000-8000-000000000007",
+		projectId: web,
+		title: "Move routes to the new router",
+		turnStatus: "completed",
+		updatedAt: minutesAgo(60 * 5),
+		workingBranch: "refactor/router",
+		workspaceId: "66666666-6666-4666-8666-666666666666",
+		items: long,
+	});
+}
+
+const PULLS = [
+	{ number: 128, title: "Fix flaky checkout test", head: "fix/flaky-checkout", waiting: true, checks: { passed: 4, failed: 0, pending: 0 }, body: "The test raced the cart seed.\n\n- Waits for `cart.ready` instead of sleeping\n- Asserts the total" },
+	{ number: 131, title: "Add dark mode toggle to settings", head: "feat/dark-mode", waiting: false, checks: { passed: 2, failed: 1, pending: 1 }, body: "Adds the toggle and keeps the choice." },
+];
+
+const listedPull = (pull) => ({
+	number: pull.number,
+	title: pull.title,
+	url: `https://github.com/acme/web/pull/${pull.number}`,
+	author: "acme-dev",
+	authorAvatarUrl: null,
+	draft: false,
+	state: "open",
+	head: pull.head,
+	base: "main",
+	updatedAt: new Date(Date.now() - pull.number * 60_000).toISOString(),
+	labels: [],
+	checks: pull.checks,
+	additions: 2,
+	deletions: 1,
+	waiting: pull.waiting,
+});
+
+const pullDetail = (pull) => ({
+	...listedPull(pull),
+	state: state.merged.has(pull.number) ? "merged" : "open",
+	body: pull.body,
+	headSha: "5d6e7f8",
+	createdAt: new Date(Date.now() - 86_400_000).toISOString(),
+	mergeable: true,
+	mergeableState: "clean",
+	changedFiles: 1,
+	comments: 0,
+	checks: [
+		{ name: "Lint", state: "passed", url: null },
+		{ name: "Unit tests", state: pull.checks.failed ? "failed" : "passed", url: "https://github.com/acme/web/actions" },
+		{ name: "Preview", state: pull.checks.pending ? "pending" : "passed", url: null },
+	],
+	reviews: [],
+	files: [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }],
+	conversation: [],
+	participants: [],
+});
+
+function addChat(chat) {
+	state.chats.set(chat.id, {
+		harnessId: "codex",
+		listedModelId: MODELS[0].id,
+		createdAt: chat.updatedAt,
+		threadNumber: chat.role === "y2" ? null : (state.nextThread = (state.nextThread ?? 1) + 1) - 1,
+		itemsRev: 1,
+		revision: 1,
+		sockets: new Set(),
+		timers: [],
+		...chat,
+	});
+}
+
+const publicChat = (chat) => ({
+	id: chat.id,
+	title: chat.title,
+	turnStatus: chat.turnStatus,
+	listedModelId: chat.listedModelId,
+	harnessId: chat.harnessId,
+	updatedAt: chat.updatedAt,
+	createdAt: chat.createdAt,
+	workspaceId: chat.workspaceId ?? null,
+	workingBranch: chat.workingBranch ?? null,
+	waitingOn: chat.waitingOn ?? null,
+	workingSince: chat.workingSince ?? null,
+	threadNumber: chat.threadNumber,
+	...(chat.role ? { role: chat.role } : {}),
+});
+
+/** How many items a view carries; older ones are read a page at a time. */
+const PAGE = 40;
+
+const sessionView = (chat) => ({
+	snapshotAvailable: false,
+	workspaceId: null,
+	agentSessionId: chat?.id ?? null,
+	selectedBranch: chat?.workingBranch ?? null,
+	connection: { status: "authenticated" },
+	models: chat && !MODELS.some((model) => model.id === chat.listedModelId) ? API_MODELS : MODELS,
+	listedModelId: chat?.listedModelId ?? MODELS[0].id,
+	blockedListedModelIds: [],
+	canSend: true,
+	turnStatus: chat?.turnStatus ?? "idle",
+	items: (chat?.items ?? []).slice(-PAGE),
+	hasOlderItems: (chat?.items.length ?? 0) > PAGE,
+});
+
+// ---- live socket ----
+
+const progressFrame = (chat) => ({
+	revision: String(chat.revision),
+	progress: {
+		sessionId: chat.id,
+		items: chat.items.slice(-PAGE),
+		hasOlderItems: chat.items.length > PAGE,
+		turnStatus: chat.turnStatus,
+		window: { itemsRev: String(chat.itemsRev), first: Math.max(0, chat.items.length - PAGE), end: chat.items.length, hidden: [] },
+	},
+});
+
+/** Applies `change` to the chat's items and tells every viewer with a delta. */
+function update(chat, change) {
+	const before = chat.items.map((item) => JSON.stringify(item));
+	change(chat);
+	chat.updatedAt = new Date().toISOString();
+	const baseItemsRev = String(chat.itemsRev);
+	chat.itemsRev += 1;
+	chat.revision += 1;
+	const rows = [];
+	chat.items.forEach((item, position) => {
+		if (before[position] !== JSON.stringify(item)) rows.push({ position, item });
+	});
+	const frame = JSON.stringify({
+		revision: String(chat.revision),
+		delta: {
+			kind: "delta",
+			userId: "user",
+			sessionId: chat.id,
+			revision: String(chat.revision),
+			baseItemsRev,
+			window: { itemsRev: String(chat.itemsRev), first: Math.max(0, chat.items.length - PAGE), end: chat.items.length },
+			rows,
+			queued: [],
+			hasOlderItems: chat.items.length > PAGE,
+			turnStatus: chat.turnStatus,
+		},
+	});
+	for (const socket of chat.sockets) socket.send(frame);
+}
+
+function cancelTurn(chat) {
+	for (const timer of chat.timers) clearTimeout(timer);
+	chat.timers = [];
+}
+
+/** A scripted turn: think, run a command, edit a file, then stream a reply. */
+function runTurn(chat, text) {
+	cancelTurn(chat);
+	const slow = /slow/i.test(text);
+	const step = slow ? 1500 : STEP_MS;
+	const tag = randomUUID().slice(0, 8);
+	const reply = `Done. You said: **${text}**\n\nI ran the checks and they pass.`;
+	const words = reply.split(" ");
+	const steps = [
+		(c) => c.items.push({ kind: "reasoning", id: `r-${tag}`, summaries: ["**Planning the change**"], durationSeconds: 2 }),
+		(c) => c.items.push({ kind: "commandExecution", id: `c-${tag}`, command: "pnpm test", cwd: "/repo", status: "inProgress", output: null, exitCode: null }),
+		(c) => {
+			c.items[c.items.length - 1] = { ...c.items[c.items.length - 1], status: "completed", output: "PASS 12 tests", exitCode: 0 };
+		},
+		(c) => c.items.push({ kind: "fileChange", id: `f-${tag}`, status: "completed", changes: [{ path: "src/app.ts", change: "update", additions: 3, deletions: 1, preview: "@@ -1,2 +1,4 @@\n-old line\n+new line\n+another\n+third\n context" }] }),
+		...[0.3, 0.6, 1].map((part) => (c) => {
+			const shown = words.slice(0, Math.ceil(words.length * part)).join(" ");
+			const item = { kind: "agentMessage", id: `a-${tag}`, text: shown, ...(part < 1 ? { streaming: true } : {}) };
+			const index = c.items.findIndex((existing) => existing.id === item.id);
+			if (index < 0) c.items.push(item);
+			else c.items[index] = item;
+		}),
+		(c) => {
+			c.turnStatus = "completed";
+			c.workingSince = null;
+		},
+	];
+	steps.forEach((apply, index) => {
+		chat.timers.push(setTimeout(() => update(chat, apply), step * (index + 1)));
+	});
+}
+
+// ---- http ----
+
+function readCookie(request) {
+	const match = /(?:^|;\s*)(?:__Secure-)?better-auth\.session_token=([^;]+)/.exec(request.headers.cookie ?? "");
+	return match && state.sessions.has(match[1]) ? match[1] : null;
+}
+
+const send = (response, status, body, headers = {}) => {
+	const text = typeof body === "string" ? body : JSON.stringify(body);
+	response.writeHead(status, { "content-type": typeof body === "string" ? "text/plain" : "application/json", ...headers });
+	response.end(text);
+};
+
+async function readBody(request) {
+	const chunks = [];
+	for await (const chunk of request) chunks.push(chunk);
+	return Buffer.concat(chunks).toString("utf8");
+}
+
+const base64url = (buffer) => buffer.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+function olderItems(chat, before) {
+	const end = chat.items.findIndex(({ id }) => id === before);
+	if (end < 0) return { items: [], hasOlderItems: false, found: false };
+	const first = Math.max(0, end - PAGE);
+	return { items: chat.items.slice(first, end), hasOlderItems: first > 0, found: true };
+}
+
+function pushState(chat, itemId) {
+	const card = chat.items.find(({ id }) => id === itemId);
+	const notice = chat.items.find((item) => item.pushResult?.requestId === card?.requestId);
+	return notice ? { answer: notice.pushResult.answer, detail: notice.pushResult.detail } : { answer: "pending" };
+}
+
+function answerPush(chat, itemId, result) {
+	const { requestId } = chat.items.find(({ id }) => id === itemId);
+	update(chat, (c) => {
+		c.items.push({ kind: "notice", id: `push-${requestId}`, message: result.answer === "pushed" ? "Pushed to main" : "Push cancelled", pushResult: { requestId, ...result } });
+		c.waitingOn = null;
+	});
+	return result;
+}
+
+function startTurn(chat, text, id = randomUUID()) {
+	update(chat, (c) => {
+		c.items.push({ kind: "userMessage", id, text });
+		c.turnStatus = "running";
+		c.waitingOn = null;
+		c.workingSince = new Date().toISOString();
+	});
+	runTurn(chat, text);
+}
+
+function callFunction(name, data) {
+	const chatFor = () => {
+		const chat = state.chats.get(data.sessionId);
+		if (!chat) throw new Error("This chat is no longer available.");
+		return chat;
+	};
+	switch (name) {
+		case "listProjectAgentSessions":
+			return [...state.chats.values()].filter((chat) => chat.projectId === data.projectId).map(publicChat);
+		case "deleteProjectAgentSession":
+			cancelTurn(chatFor());
+			state.chats.delete(data.sessionId);
+			return { id: data.sessionId };
+		case "getCodexSessionDelta": {
+			const chat = data.sessionId ? chatFor() : null;
+			return { mode: "full", view: sessionView(chat), token: chat ? { rev: chat.revision, count: chat.items.length } : null, queuedCount: 0 };
+		}
+		case "getOlderSessionItems":
+			return olderItems(chatFor(), data.before);
+		case "getSessionItemDetail": {
+			const item = chatFor().items.find(({ id }) => id === data.itemId);
+			return item ? JSON.stringify(item) : null;
+		}
+		case "readThreadAskFn": {
+			const item = state.chats.get(data.threadId)?.items.at(-1);
+			if (item?.kind === "userQuestion") return { kind: "question", item };
+			return item?.kind === "secretRequest" ? { kind: "secret", item } : null;
+		}
+		case "answerThreadFn": {
+			const chat = state.chats.get(data.threadId);
+			if (!chat) return { ok: false, error: "This chat is no longer available." };
+			startTurn(chat, data.text);
+			return { ok: true };
+		}
+		case "pushApprovalStatusFn":
+			return pushState(chatFor(), data.itemId);
+		case "pushApprovedChangeFn":
+			return answerPush(chatFor(), data.itemId, { answer: "pushed", detail: "5d6e7f8" });
+		case "cancelPushApprovalFn":
+			return answerPush(chatFor(), data.itemId, { answer: "cancelled", detail: "" });
+		case "saveProjectSecretFn":
+			if (!data.name || !data.value) throw new Error("Enter a value.");
+			state.secrets.push({ projectId: data.projectId, name: data.name, kind: data.kind });
+			return null;
+		case "sendCodexSessionTask": {
+			if (typeof data.text !== "string" || typeof data.modelId !== "string") throw new Error("Write a message first.");
+			if (/fail/i.test(data.text)) throw new Error("The model is not available right now.");
+			let chat;
+			if (data.createNew || !data.sessionId) {
+				const id = randomUUID();
+				addChat({ id, projectId: data.projectId, title: data.text.slice(0, 48), turnStatus: "idle", updatedAt: new Date().toISOString(), items: [] });
+				chat = state.chats.get(id);
+			} else {
+				chat = chatFor();
+			}
+			chat.listedModelId = data.modelId;
+			chat.lastSend = { harnessId: data.harnessId ?? null, variant: data.variant ?? null, fast: data.fast === true, attachments: Array.isArray(data.attachments) ? data.attachments.length : 0 };
+			startTurn(chat, data.text, data.userMessageId);
+			return sessionView(chat);
+		}
+		case "stopCodexSessionTurn": {
+			const chat = chatFor();
+			cancelTurn(chat);
+			update(chat, (c) => {
+				c.items = c.items.map((item) => (item.status === "inProgress" ? { ...item, status: "failed" } : item.streaming ? { ...item, streaming: false } : item));
+				c.items.push({ kind: "notice", id: `stopped-${randomUUID().slice(0, 8)}`, message: "Stopped", stopped: true });
+				c.turnStatus = "idle";
+				c.workingSince = null;
+			});
+			return sessionView(chat);
+		}
+		case "getAgentModelCatalog":
+			if (data.provider !== "codex" && data.provider !== "api") throw new Error("Unsupported runtime");
+			return data.provider === "codex" ? MODELS : API_MODELS;
+		case "readWorkspaceChangesFn":
+			return [{ path: "tests/checkout.test.ts", change: "update", additions: 2, deletions: 1, preview: DIFF }];
+		default:
+			return null;
+	}
+}
+
+const server = createServer(async (request, response) => {
+	const url = new URL(request.url, `http://${request.headers.host}`);
+	const origin = `http://${request.headers.host}`;
+	state.requests.push({ method: request.method, path: url.pathname, origin: request.headers.origin ?? null, agent: request.headers["user-agent"] ?? null });
+
+	// Test controls.
+	if (url.pathname === "/__test/setcookie")
+		return send(response, 200, { ok: true }, { "set-cookie": `${COOKIE_NAME}=renewed; Path=/; HttpOnly; Max-Age=60` });
+	if (url.pathname === "/__test/reset") {
+		for (const chat of state?.chats.values() ?? []) cancelTurn(chat);
+		seed();
+		return send(response, 200, { ok: true });
+	}
+	if (url.pathname === "/__test/state") {
+		return send(response, 200, {
+			requests: state.requests,
+			secrets: state.secrets,
+			merged: [...state.merged],
+			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
+		});
+	}
+
+	// Browser sign-in: the provider's pages are skipped, the hand-back is real.
+	if (url.pathname === "/api/desktop/sign-in") {
+		const challenge = url.searchParams.get("challenge");
+		const port = Number(url.searchParams.get("port"));
+		const app = url.searchParams.get("handBack") === "app";
+		if (!/^[A-Za-z0-9_-]{43}$/.test(challenge ?? "") || !(app || (port >= 1024 && port <= 65535))) return send(response, 400, "This sign-in link is not valid");
+		const code = base64url(randomBytes(32));
+		state.codes.set(code, challenge);
+		response.writeHead(302, { location: app ? `ytimesy://sign-in?code=${code}` : `http://127.0.0.1:${port}/ytimesy-sign-in?code=${code}` });
+		return response.end();
+	}
+	if (url.pathname === "/api/auth/desktop/exchange") {
+		const code = request.headers["x-ytimesy-desktop-code"];
+		const verifier = request.headers["x-ytimesy-desktop-verifier"];
+		const challenge = state.codes.get(code);
+		state.codes.delete(code);
+		const app = request.headers["x-ytimesy-app"] === "1";
+		if (!challenge || base64url(createHash("sha256").update(String(verifier)).digest()) !== challenge) {
+			if (app) return send(response, 401, { error: "Sign in again" });
+			response.writeHead(302, { location: `${origin}/auth/sign-in` });
+			return response.end();
+		}
+		const token = randomUUID();
+		state.sessions.add(token);
+		if (app) return send(response, 200, { signedIn: true }, { "set-cookie": `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800` });
+		response.writeHead(302, { location: `${origin}/`, "set-cookie": `${COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800` });
+		return response.end();
+	}
+
+	const session = readCookie(request);
+	if (request.method !== "GET" && request.headers.origin !== origin) return send(response, 403, "Cross-origin request blocked.");
+
+	if (url.pathname === "/api/auth/sign-out") {
+		if (session) state.sessions.delete(session);
+		return send(response, 200, { success: true });
+	}
+	if (url.pathname.startsWith("/_serverFn/")) {
+		const fn = functions.get(url.pathname.slice("/_serverFn/".length));
+		if (!fn) return send(response, 404, "Not found");
+		if (fn.method !== request.method) return send(response, 405, "Method not allowed");
+		// As production answers: a thrown error rides in a 200, as the router's error plugin.
+		const thrown = (message) =>
+			send(
+				response,
+				200,
+				{ t: 10, i: 0, p: { k: ["result", "error", "context"], v: [{ t: 2, s: 1 }, { t: 25, i: 1, s: { message: { t: 1, s: message.replace(/\\/g, "\\\\").replace(/"/g, '\\"') } }, c: "$TSR/Error" }, { t: 10, i: 2, p: { k: [], v: [] }, o: 0 }] }, o: 0 },
+				{ "x-tss-serialized": "true" },
+			);
+		if (!session) return thrown("Sign in required");
+		if (request.headers["x-tsr-serverfn"] !== "true") return send(response, 400, "Not a server function call");
+		if (request.method === "POST" && !String(request.headers["content-type"]).startsWith("application/json")) return send(response, 415, "JSON only");
+		let result;
+		try {
+			const payload = request.method === "GET" ? url.searchParams.get("payload") : await readBody(request);
+			const { data } = fromJSON(JSON.parse(payload)) ?? {};
+			result = callFunction(fn.name, data ?? {});
+		} catch (cause) {
+			return thrown(cause instanceof Error ? cause.message : String(cause));
+		}
+		return send(response, 200, toCrossJSON({ result, error: undefined, context: {} }), { "x-tss-serialized": "true" });
+	}
+	if (!session) return send(response, 401, { error: "Sign in required" });
+	if (url.pathname === "/api/account") {
+		return send(response, 200, { user: { id: "user", name: "Test Person", email: "test@example.test", image: null }, githubConnected: true });
+	}
+	if (url.pathname === "/api/projects") return send(response, 200, state.projects);
+	if (url.pathname === "/api/github/pull-requests") {
+		const mine = url.searchParams.get("repositoryId") === "1";
+		return send(response, 200, {
+			pullRequests: mine
+				? [{ number: 128, url: "https://github.com/acme/web/pull/128", head: "fix/flaky-checkout", draft: false, state: "open", merged: false, mergeable: true, mergeableState: "clean", checks: { passed: 4, failed: 0, pending: 0 } }]
+				: [],
+		});
+	}
+	if (url.pathname === "/api/github/pull-request") {
+		const body = request.method === "POST" ? JSON.parse(await readBody(request)) : null;
+		const number = Number(body?.number ?? url.searchParams.get("number"));
+		const mine = String(body?.repositoryId ?? url.searchParams.get("repositoryId")) === "1";
+		if (!number) return send(response, 200, { pullRequests: mine ? PULLS.filter((pull) => !state.merged.has(pull.number)).map(listedPull) : [] });
+		const pull = PULLS.find((entry) => entry.number === number);
+		if (!mine || !pull) return send(response, 404, { error: "Pull request not found" });
+		if (body?.action === "merge") {
+			if (body.headSha !== "5d6e7f8") return send(response, 409, { error: "The pull request changed. Read it again." });
+			state.merged.add(number);
+		}
+		return send(response, 200, pullDetail(pull));
+	}
+	return send(response, 404, { error: "Not found" });
+});
+
+const sockets = new WebSocketServer({ noServer: true });
+server.on("upgrade", (request, socket, head) => {
+	const url = new URL(request.url, `http://${request.headers.host}`);
+	const refuse = (status) => {
+		socket.write(`HTTP/1.1 ${status} Refused\r\n\r\n`);
+		socket.destroy();
+	};
+	if (url.pathname !== "/api/agent/live") return refuse(404);
+	if (request.headers.origin !== `http://${request.headers.host}`) return refuse(403);
+	if (!readCookie(request)) return refuse(401);
+	const chat = state.chats.get(url.searchParams.get("sessionId"));
+	if (!chat || chat.projectId !== url.searchParams.get("projectId")) return refuse(404);
+	sockets.handleUpgrade(request, socket, head, (ws) => {
+		chat.sockets.add(ws);
+		ws.send(JSON.stringify(progressFrame(chat)));
+		ws.on("message", (message) => {
+			if (String(message) === "ping") ws.send("pong");
+		});
+		ws.on("close", () => chat.sockets.delete(ws));
+	});
+});
+
+seed();
+server.listen(PORT, "127.0.0.1", () => console.log(`mock ytimesy server on http://127.0.0.1:${PORT}`));

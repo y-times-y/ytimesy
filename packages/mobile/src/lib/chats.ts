@@ -1,0 +1,99 @@
+import type { SessionTurnStatus } from "#/domain/session-item";
+import { type ChatWaitingOn, sidebarStatusGroup } from "#/domain/sidebar-chats";
+
+export type Project = {
+	readonly id: string;
+	readonly name?: string | null;
+	readonly fullName: string;
+	readonly branch: string;
+	readonly repositoryId?: number | null;
+	readonly installationId?: number | null;
+};
+
+/** One row of `listProjectAgentSessions`, with the project it was listed for. */
+export type Chat = {
+	readonly id: string;
+	readonly projectId: string;
+	readonly title: string;
+	readonly turnStatus: SessionTurnStatus;
+	readonly listedModelId?: string | null;
+	readonly harnessId?: string | null;
+	readonly updatedAt?: string | null;
+	readonly workspaceId?: string | null;
+	readonly workingBranch?: string | null;
+	readonly waitingOn?: ChatWaitingOn | null;
+	readonly workingSince?: string | null;
+	readonly unused?: boolean;
+	readonly starting?: boolean;
+	readonly waitsForSetup?: boolean;
+	readonly threadNumber?: number | null;
+	readonly role?: "y2";
+	readonly computerName?: string | null;
+	readonly executionPlace?: "cloud" | "device" | null;
+};
+
+export function projectName(project: Project | undefined) {
+	return project?.name || project?.fullName.split("/").at(-1) || "Project";
+}
+
+export const isRunning = (chat: Pick<Chat, "turnStatus" | "starting">) =>
+	chat.turnStatus === "running" || chat.starting === true;
+
+export const sectionOf = (chat: Chat) =>
+	sidebarStatusGroup({ ...chat, running: isRunning(chat) });
+
+const time = (value: string | null | undefined) => Date.parse(value ?? "") || 0;
+
+/** Listed chats: those in use, newest activity first. */
+export function listedChats(chats: readonly Chat[]) {
+	return chats
+		.filter((chat) => !chat.unused || chat.waitsForSetup)
+		.sort((a, b) => time(b.updatedAt) - time(a.updatedAt));
+}
+
+/** When a chat's reply was last read here, and since when this phone counts. */
+export type SeenMarks = {
+	readonly since: number;
+	readonly at: Readonly<Record<string, number>>;
+};
+
+export function isUnread(chat: Chat, seen: SeenMarks) {
+	return (
+		chat.turnStatus === "completed" &&
+		time(chat.updatedAt) > Math.max(seen.since, seen.at[chat.id] ?? 0)
+	);
+}
+
+/** The marks with this chat read; marks of chats no longer listed fall off. */
+export function withSeen(
+	seen: SeenMarks,
+	chat: Chat,
+	listed: readonly Chat[],
+	now = Date.now(),
+): SeenMarks {
+	const ids = new Set(listed.map(({ id }) => id));
+	const kept = Object.entries(seen.at).filter(([id]) => ids.has(id));
+	const read = Math.max(now, time(chat.updatedAt));
+	return { ...seen, at: { ...Object.fromEntries(kept), [chat.id]: read } };
+}
+
+/** "2 working · 1 needs you", the line under a Super agent. */
+export function crewSummary(threads: readonly Chat[]) {
+	const working = threads.filter((c) => sectionOf(c) === "working").length;
+	const waiting = threads.filter((c) => sectionOf(c) === "needs-you").length;
+	const parts = [
+		...(working ? [`${working} working`] : []),
+		...(waiting ? [`${waiting} ${waiting === 1 ? "needs" : "need"} you`] : []),
+	];
+	if (parts.length) return parts.join(" · ");
+	if (!threads.length) return "No threads yet";
+	return `All idle · ${threads.length} ${threads.length === 1 ? "thread" : "threads"}`;
+}
+
+/** "12s", "1m 12s", "1h 5m". */
+export function elapsed(since: string, now = Date.now()) {
+	const seconds = Math.max(0, Math.floor((now - time(since)) / 1000));
+	if (seconds < 60) return `${seconds}s`;
+	if (seconds < 3600) return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+	return `${Math.floor(seconds / 3600)}h ${Math.floor((seconds % 3600) / 60)}m`;
+}

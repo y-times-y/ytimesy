@@ -1,0 +1,40 @@
+name: Mobile
+# The phone app's types and unit tests, and that both apps still bundle. Only
+# when the app or the shared rules it imports change. No secrets.
+on:
+  pull_request:
+    paths: ["packages/mobile/**", "src/domain/**", ".github/workflows/mobile.yml"]
+  push:
+    branches: [main]
+    paths: ["packages/mobile/**", "src/domain/**", ".github/workflows/mobile.yml"]
+concurrency:
+  group: mobile-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: |
+            pnpm-lock.yaml
+            packages/mobile/pnpm-lock.yaml
+      # The shared rules resolve their own packages from the root.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm exec expo export --platform ios --platform android --output-dir "$RUNNER_TEMP/export"

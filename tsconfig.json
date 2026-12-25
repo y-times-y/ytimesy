@@ -3,6 +3,7 @@
 	"exclude": [
 		"node_modules",
 		"packages/desktop",
+		"packages/mobile",
 		"src/workflows",
 		"src/server/edge",
 		"infra/alchemy",

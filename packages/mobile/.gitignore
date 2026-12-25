@@ -1,0 +1,8 @@
+node_modules
+.expo
+ios
+android
+dist
+expo-env.d.ts
+*.log
+e2e/ios/*.xcodeproj
