@@ -82,6 +82,8 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
 	request_project_secret: '"request_project_secret" asks the user for a secret',
 	ask_user: '"ask_user" asks the user a question (end your turn after asking)',
+	wake_me:
+		'"wake_me" wakes you in this chat later, when a command ends, at a time, or when something happens elsewhere: use it when work goes on after your turn (tests, a deploy, a review), so the person gets the result without coming back to ask',
 	move_to_cloud:
 		'"move_to_cloud" moves this chat to ytimesy\'s cloud when the user asks: call it with action "plan" at once and show what it returns, never a plan of your own, then move after their yes',
 };
@@ -91,6 +93,7 @@ const NAMED_ORDER = [
 	"agent",
 	"request_project_secret",
 	"ask_user",
+	"wake_me",
 	"move_to_cloud",
 ] as const;
 

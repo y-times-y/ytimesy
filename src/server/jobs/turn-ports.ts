@@ -1,3 +1,4 @@
+import type { WakeInput } from "#/domain/chat-wake";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type { HarnessVariant } from "#/domain/harness-variant";
 import type { HtmlPreviewPort } from "#/domain/html-render";
@@ -312,6 +313,12 @@ export interface TurnPorts {
 		readonly hop: number;
 		readonly turnId: string;
 		readonly machines?: WorkspaceMachines;
+	}) => Promise<string>;
+	/** wake_me's answer, from where the chat's wakes are kept (chat-wake.ts). */
+	readonly wakes: (input: {
+		readonly userId: string;
+		readonly sessionId: string;
+		readonly input: WakeInput;
 	}) => Promise<string>;
 	readonly peerThreadRead: (input: {
 		readonly userId: string;

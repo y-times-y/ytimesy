@@ -36,6 +36,7 @@ const KEPT = new Set<string>([
 	AGENT_TOOL,
 	AGENT_SEND_TOOL,
 	"ask_user",
+	"wake_me",
 	"report_task_blocked",
 	"request_project_secret",
 	CANVAS_TOOL,

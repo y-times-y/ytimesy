@@ -38,6 +38,7 @@ import {
 import { APP_CUSTOMIZE_TOOL } from "#/domain/app-customize";
 import { attemptLimit } from "#/domain/attempt-loop";
 import { chatBranchLine } from "#/domain/chat-branch";
+import { WAKE_TOOL } from "#/domain/chat-wake";
 import {
 	CHECKER_FORCED_FINAL_MARK,
 	hasCheckerFinalNotice,
@@ -234,6 +235,7 @@ import {
 } from "../services/builder-shell-surface";
 import { canaryTextOnlyTurn } from "../services/canary-text-only";
 import { canvasTools } from "../services/canvas-tool";
+import { chatWakeTools } from "../services/chat-wake-tool";
 import { checkerPairGate } from "../services/checker-pair-gate";
 import {
 	type BoxToolIdentityStore,
@@ -2476,6 +2478,19 @@ async function runApiTurnAttempt(
 						async () => (await workspace()).cwd,
 					)
 				: {},
+			wakes:
+				rootChat && !ySquared
+					? chatWakeTools({
+							answer: (input) =>
+								ports.wakes({
+									userId: owner.userId,
+									sessionId: owner.id,
+									input,
+								}),
+							items: () => items,
+							commandTools: originalTools,
+						})
+					: {},
 			onComputer: Boolean(ports.contentStaysHere),
 			moveToCloud: chatMoveTools({
 				rootChat,
@@ -4994,6 +5009,8 @@ function turnTools(input: {
 	saveSecret: ToolSet;
 	/** describe_secret, in a person's root chats in a project that receives secrets. */
 	describeSecret: ToolSet;
+	/** wake_me, for a person's root chat's own agent. */
+	wakes: ToolSet;
 	/** move_to_cloud, in a root chat on a computer. */
 	moveToCloud: ToolSet;
 	/** The chat runs on the person's own computer. */
@@ -5036,6 +5053,7 @@ function turnTools(input: {
 					...input.pushApproval,
 					...input.saveSecret,
 					...input.describeSecret,
+					...input.wakes,
 					...input.moveToCloud,
 				},
 				redact,
@@ -5070,6 +5088,7 @@ function inLeanToolOrder(
 		...groups.webSearch,
 		REQUEST_PROJECT_SECRET_TOOL,
 		ASK_USER_TOOL,
+		WAKE_TOOL,
 		REQUEST_PUSH_APPROVAL_TOOL,
 		MOVE_TO_CLOUD_TOOL,
 	].filter((name) => name in tools);

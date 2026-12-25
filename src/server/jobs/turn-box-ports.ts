@@ -401,6 +401,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		// The edge reads from the grant's own user, project and chat.
 		peerThreadSend: ({ id, text, mode, exchangeId, hop }) =>
 			call<string>("peerSend", { id, text, mode, exchangeId, hop }),
+		wakes: ({ input }) => call<string>("wakes", { input }),
 		peerThreadRead: ({ id }) => call<string>("peerThread", { id }),
 		planFailover: (input) => call("planFailover", input),
 		helperStepDeps: {

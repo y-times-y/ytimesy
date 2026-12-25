@@ -3,8 +3,8 @@ import { Effect } from "effect";
 import { readBoundedRequestBody } from "#/domain/bounded-request-body";
 import {
 	CHAT_WAKE_LIMITS,
+	chatWakeKey,
 	chatWakeMessage,
-	chatWakeMessageId,
 	chatWakeQueueText,
 	describeWakeTrigger,
 	parseWakeCreate,
@@ -13,6 +13,7 @@ import {
 	wakeListText,
 } from "#/domain/chat-wake";
 import { githubWakeEvent } from "#/domain/github-wake-event";
+import { wakeMessageId } from "#/domain/pull-request-wake";
 import { formatLocal } from "#/domain/y-squared-proactive";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import {
@@ -296,7 +297,7 @@ async function sendFire(
 				),
 				sentBy: "wake",
 				modelId: chat.listedModelId,
-				idempotencyKey: chatWakeMessageId(fire.id, fire.fire),
+				idempotencyKey: wakeMessageId(chatWakeKey(fire.id, fire.fire)),
 			},
 		),
 	);

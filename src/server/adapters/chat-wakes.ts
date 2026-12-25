@@ -111,7 +111,7 @@ export async function createWake(input: {
 			const inserted = await query(
 				`insert into chat_wake(id,user_id,session_id,reason,note,trigger,kind,repeats,timezone,due_at,expires_at,repository_id,token_hash,created_at)
 			 select $1,$2,s.id,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14
-			 from agent_session s where s.id=$3 and s.user_id=$2 and s.archived_at is null
+			 from agent_session s where s.id=$3 and s.user_id=$2 and s.archived_at is null and s.parent_session_id is null
 			 returning id`,
 				[
 					id,

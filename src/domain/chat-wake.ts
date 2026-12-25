@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { z } from "zod";
 import { formatCommandDuration } from "./background-command";
 import {
@@ -133,9 +132,6 @@ export type WakeInput = z.infer<typeof wakeInput>;
 export type WakeCreateInput = Omit<WakeInput, "action" | "id">;
 
 export const WAKE_TOOL_DESCRIPTION = `Wake yourself in this chat later: at a time, when a command ends, when something happens on GitHub, or when a service calls a private address. Your turn ends now and you get a new one, with the details, when it happens. This way the person gets the finished result without coming back to ask how it went: end with "I will tell you when the tests are done" and mean it. Decide yourself when it helps. The person sees "Waiting for ..." with a Cancel button. action "create" takes a reason, a note to yourself and one of time, command, github or webhook; "list" and "cancel" manage the ones you have.`;
-
-/** The line in a chat's instructions; the tool's description holds the rest. */
-export const WAKE_PROMPT_LINE = `${WAKE_TOOL}: when the work goes on after your turn (tests, a deploy, a review, a date), wait for it with this and finish the job when it happens, so the person does not have to come back and ask.`;
 
 export type StoredWakeTrigger =
 	| {
@@ -417,10 +413,6 @@ export function chatWakeMessage(input: {
 export const chatWakeQueueText = (id: string, seq: number, message: string) =>
 	`${childTaskEventQueueText(`wake:${id}:${seq}`)}\n${message}`;
 
-/** One message id per fire, so a delivery that is tried again is never a second turn. */
-export function chatWakeMessageId(id: string, seq: number) {
-	const hex = createHash("sha256")
-		.update(`chat-wake:${id}:${seq}`)
-		.digest("hex");
-	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-}
+/** One key per fire (wakeMessageId makes the message id of it), so a delivery that is tried again is never a second turn. */
+export const chatWakeKey = (id: string, seq: number) =>
+	`chat-wake:${id}:${seq}`;

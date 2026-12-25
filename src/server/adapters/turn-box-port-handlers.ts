@@ -537,6 +537,12 @@ async function handle(
 				id: call.args.id,
 			});
 		}
+		case "wakes":
+			return (await import("../services/chat-wakes")).answerWakeCall({
+				userId: user,
+				sessionId: turn.session_id,
+				input: call.args.input,
+			});
 		case "peerSend": {
 			const { agentSessionMetadataForOwner } = await import("./agent-sessions");
 			const self = await agentSessionMetadataForOwner(user, turn.session_id);

@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	CHAT_WAKE_LIMITS,
 	chatWakeMessage,
-	chatWakeMessageId,
 	nextWakeDueAt,
 	parseWakeCreate,
 	type WakeCreateInput,
@@ -19,7 +18,7 @@ const create = (input: Partial<WakeCreateInput>) =>
 	);
 const draft = (input: Partial<WakeCreateInput>) => {
 	const parsed = create(input);
-	if (!parsed.ok) throw new Error(parsed.error);
+	if (!parsed.ok || parsed.kind !== "stored") throw new Error("not stored");
 	return parsed.draft;
 };
 const refusal = (input: Partial<WakeCreateInput>) => {
@@ -177,11 +176,6 @@ describe("what the agent reads", () => {
 		expect(message.length).toBeLessThan(26_000);
 		expect(message).toContain("NOTHING_TO_REPORT");
 	});
-});
-
-it("gives each fire of a wake one message id", () => {
-	expect(chatWakeMessageId("a", 1)).toBe(chatWakeMessageId("a", 1));
-	expect(chatWakeMessageId("a", 1)).not.toBe(chatWakeMessageId("a", 2));
 });
 
 it("names an active wake in one short line", () => {
