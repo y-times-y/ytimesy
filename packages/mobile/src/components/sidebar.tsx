@@ -12,6 +12,7 @@ import {
 	type ComponentRef,
 	type RefObject,
 	useDeferredValue,
+	useEffect,
 	useMemo,
 	useState,
 } from "react";
@@ -73,9 +74,12 @@ export function Sidebar({
 	search: RefObject<ComponentRef<typeof TextInput> | null>;
 }) {
 	const insets = useSafeAreaInsets();
-	const last = useHere((state) => state.projectId);
+	const { projectId: last, opened } = useHere();
 	const { projects, chats, pulls, loaded, error, account } = useApp();
 	const [query, setQuery] = useState("");
+	// The search has done its work once a thread opens.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: at each opening
+	useEffect(() => setQuery(""), [opened]);
 	const [only, setOnly] = useState<string | null>(null);
 	const [showAll, setShowAll] = useState(false);
 	const [pulling, setPulling] = useState(false);
@@ -119,6 +123,7 @@ export function Sidebar({
 						selectionColor={color.link}
 						style={styles.searchInput}
 						testID="search-threads"
+						value={query}
 					/>
 				</View>
 				<IconButton
