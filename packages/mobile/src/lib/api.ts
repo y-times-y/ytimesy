@@ -1,0 +1,191 @@
+import * as Crypto from "expo-crypto";
+import { Platform } from "react-native";
+import {
+	SERVER_FUNCTIONS,
+	type ServerFunction,
+	serverFunctionSource,
+} from "#/domain/mobile-server-functions";
+import { APP_VERSION, BASE_URL } from "./config";
+import {
+	decodeAnswer,
+	encodeCall,
+	refusalText,
+	sessionCookieFrom,
+} from "./wire";
+
+export type ApiErrorKind = "signed-out" | "offline" | "server";
+
+export class ApiError extends Error {
+	constructor(
+		readonly kind: ApiErrorKind,
+		message: string,
+	) {
+		super(message);
+	}
+}
+
+const REQUEST_TIMEOUT_MS = 60_000;
+
+/** `name=value` of the server's session cookie. */
+let session: string | null = null;
+let onSessionChange: (session: string | null) => void = () => undefined;
+
+export function setSession(next: string | null) {
+	session = next;
+}
+
+/** Called when the server renews the session or ends it. */
+export function watchSession(listener: (session: string | null) => void) {
+	onSessionChange = listener;
+}
+
+/**
+ * Every request carries the server's own origin (its CSRF checks compare it)
+ * and the session by hand: it lives in the keychain, not in a cookie jar.
+ */
+export function requestHeaders(): Record<string, string> {
+	return {
+		Origin: BASE_URL,
+		"User-Agent": `ytimesy-mobile/${APP_VERSION} (${Platform.OS})`,
+		...(session ? { Cookie: session } : {}),
+	};
+}
+
+function sessionEnded(): never {
+	if (session) {
+		session = null;
+		onSessionChange(null);
+	}
+	throw new ApiError("signed-out", "Sign in again to continue.");
+}
+
+async function request(path: string, init: RequestInit = {}) {
+	const sentWith = session;
+	const abort = new AbortController();
+	const timeout = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+	let response: Response;
+	try {
+		response = await fetch(`${BASE_URL}${path}`, {
+			...init,
+			credentials: "omit",
+			signal: abort.signal,
+			headers: {
+				Accept: "application/json",
+				...requestHeaders(),
+				...(init.headers as Record<string, string>),
+			},
+		});
+	} catch {
+		throw new ApiError(
+			"offline",
+			"No connection. Check your network and try again.",
+		);
+	} finally {
+		clearTimeout(timeout);
+	}
+	// An answer to a session since replaced says nothing about the current one.
+	if (sentWith === session) {
+		if (response.status === 401) sessionEnded();
+		const renewed = sessionCookieFrom(response.headers.get("set-cookie"));
+		if (session && renewed && renewed !== session) {
+			session = renewed;
+			onSessionChange(renewed);
+		}
+	}
+	return response;
+}
+
+const answered = (status: number) =>
+	new ApiError("server", `The server answered ${status}.`);
+
+async function readJson<T>(response: Response): Promise<T> {
+	const text = await response.text();
+	if (!response.ok) {
+		const said = refusalText(text);
+		throw said ? new ApiError("server", said) : answered(response.status);
+	}
+	try {
+		return JSON.parse(text) as T;
+	} catch {
+		// A sign-in page of the network's own, for one.
+		throw new ApiError("server", "The server's answer could not be read.");
+	}
+}
+
+export async function getJson<T>(
+	path: string,
+	query: Record<string, string | number> = {},
+) {
+	const search = new URLSearchParams(
+		Object.entries(query).map(([name, value]) => [name, String(value)]),
+	).toString();
+	return readJson<T>(await request(search ? `${path}?${search}` : path));
+}
+
+export async function postJson<T>(path: string, body: unknown) {
+	return readJson<T>(
+		await request(path, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+		}),
+	);
+}
+
+const ids = new Map<string, Promise<string>>();
+
+function functionId(fn: ServerFunction) {
+	const source = serverFunctionSource(fn);
+	let id = ids.get(source);
+	if (!id) {
+		id = Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, source);
+		ids.set(source, id);
+	}
+	return id;
+}
+
+/** Calls one of the web app's server functions. */
+export async function call<T>(
+	name: keyof typeof SERVER_FUNCTIONS,
+	data: unknown,
+): Promise<T> {
+	const fn: ServerFunction = SERVER_FUNCTIONS[name];
+	const [id, payload] = await Promise.all([functionId(fn), encodeCall(data)]);
+	const path = `/_serverFn/${id}`;
+	const headers = { "x-tsr-serverFn": "true" };
+	const response =
+		fn.method === "GET"
+			? await request(`${path}?payload=${encodeURIComponent(payload)}`, {
+					headers,
+				})
+			: await request(path, {
+					method: "POST",
+					headers: { ...headers, "Content-Type": "application/json" },
+					body: payload,
+				});
+	const text = await response.text();
+	if (response.headers.get("x-tss-raw"))
+		throw text.trim()
+			? new ApiError("server", text.trim())
+			: answered(response.status);
+	if (response.status === 404)
+		throw new ApiError(
+			"server",
+			"This version of the app is out of date. Update it to continue.",
+		);
+	if (!response.headers.get("x-tss-serialized")) {
+		if (!response.ok) throw answered(response.status);
+		return JSON.parse(text) as T;
+	}
+	try {
+		return decodeAnswer(text) as T;
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (message === "Sign in required") sessionEnded();
+		throw new ApiError("server", message);
+	}
+}
+
+export function errorMessage(error: unknown) {
+	return error instanceof Error ? error.message : "Something went wrong.";
+}

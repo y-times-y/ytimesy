@@ -89,10 +89,8 @@ export async function hangReport(
 	const pages = await fetch(`http://127.0.0.1:${app.port}/json`, {
 		signal: AbortSignal.timeout(3000),
 	})
-		.then((answer) => answer.json())
-		.then((list: { type: string; url: string }[]) =>
-			list.map((page) => `${page.type} ${page.url}`).join(", "),
-		)
+		.then((answer) => answer.json() as Promise<{ type: string; url: string }[]>)
+		.then((list) => list.map((page) => `${page.type} ${page.url}`).join(", "))
 		.catch((error: unknown) => `no answer (${String(error)})`);
 	lines.push(`its pages: ${pages}`);
 	const table = await run("ps", [
