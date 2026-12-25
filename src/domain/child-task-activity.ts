@@ -346,7 +346,10 @@ export const WAKE_OPENING_CHANGED =
 export const WAKE_OPENING_PROACTIVE = "Proactive check-in: no thread changed.";
 export const WAKE_OPENING_STEERED =
 	"This arrived while you were working on your current reply.";
+/** A chat's own wake (chat-wake.ts). */
+export const WAKE_OPENING_CHAT = "Your wake fired:";
 export const INTERNAL_INPUT_OPENINGS = [
+	WAKE_OPENING_CHAT,
 	WAKE_OPENING_CHANGED,
 	WAKE_OPENING_PROACTIVE,
 	WAKE_OPENING_STEERED,
