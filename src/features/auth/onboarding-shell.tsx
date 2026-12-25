@@ -10,6 +10,19 @@ export function YtimesyBrand() {
 	);
 }
 
-export function OnboardingShell({ children }: { children: ReactNode }) {
-	return <main className="onboarding-shell">{children}</main>;
+export function OnboardingShell({
+	children,
+	beside,
+}: {
+	children: ReactNode;
+	/** The app beside the form on a wide screen (sign-in-stage.tsx). */
+	beside?: ReactNode;
+}) {
+	if (!beside) return <main className="onboarding-shell">{children}</main>;
+	return (
+		<main className="onboarding-shell" data-beside="true">
+			<div className="onboarding-form">{children}</div>
+			{beside}
+		</main>
+	);
 }
