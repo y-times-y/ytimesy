@@ -60,6 +60,8 @@ const { values } = parseArgs({
 		"second-user": { type: "boolean", default: false },
 		// The second user gets a repository project of their own, like the first (their computer chats are held by the server when they are off the local-only rollout).
 		"second-user-project": { type: "boolean", default: false },
+		// One more signed-in person, brand new: no project, no chat, nothing connected (stack.json `cookieNew`).
+		"new-user": { type: "boolean", default: false },
 		// Who gets "make the app your own" (YTIMESY_CUSTOMIZATION_USERS, src/domain/customization-flag.ts):
 		// everyone by default here; "first-user" only the seeded person (the second user has it off); "" nobody.
 		customization: { type: "string", default: "*" },
@@ -93,6 +95,35 @@ const turn = (n: number, tag: string) => [
 	},
 ];
 
+/** Signs a user in: the cookie value their browser would hold. */
+async function signIn(userId: string) {
+	const { database } = await import("../../src/server/adapters/database");
+	const token = randomBytes(24).toString("base64url");
+	await database().query(
+		`insert into auth_session(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 day',$2,now(),$3)`,
+		[randomUUID(), token, userId],
+	);
+	const signature = createHmac("sha256", process.env.BETTER_AUTH_SECRET ?? "")
+		.update(token)
+		.digest("base64");
+	return encodeURIComponent(`${token}.${signature}`);
+}
+
+/** A person who just signed up and accepted the terms, and did nothing else yet. */
+async function createNewUser(name: string) {
+	const { database } = await import("../../src/server/adapters/database");
+	const { recordLegalAcceptance } = await import(
+		"../../src/server/adapters/legal-acceptance"
+	);
+	const userId = `fresh-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+	await database().query(
+		`insert into auth_user(id,name,email,"emailVerified") values($1,$2,$3,true)`,
+		[userId, name, `${userId}@ytimesy-eval.invalid`],
+	);
+	await recordLegalAcceptance(userId, "signup");
+	return userId;
+}
+
 async function seed() {
 	const { seedOwner, createRehearsalUser } = await import("../rehearsal/seed");
 	const { harnessVariantFromFlags } = await import(
@@ -106,29 +137,14 @@ async function seed() {
 		"../../src/server/adapters/legal-acceptance"
 	);
 	if (values["fresh-user"]) {
-		const userId = `fresh-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-		await database().query(
-			`insert into auth_user(id,name,email,"emailVerified") values($1,$2,$3,true)`,
-			[userId, "New user", `${userId}@ytimesy-eval.invalid`],
-		);
-		await recordLegalAcceptance(userId, "signup");
-		const freshToken = randomBytes(24).toString("base64url");
-		await database().query(
-			`insert into auth_session(id,"expiresAt",token,"updatedAt","userId") values($1,now()+interval '1 day',$2,now(),$3)`,
-			[randomUUID(), freshToken, userId],
-		);
-		const freshSignature = createHmac(
-			"sha256",
-			process.env.BETTER_AUTH_SECRET ?? "",
-		)
-			.update(freshToken)
-			.digest("base64");
+		const userId = await createNewUser("New user");
 		return {
 			threads: [] as string[],
 			long: "",
 			userId,
-			cookie: encodeURIComponent(`${freshToken}.${freshSignature}`),
+			cookie: await signIn(userId),
 			cookie2: undefined as string | undefined,
+			cookieNew: undefined as string | undefined,
 		};
 	}
 	const owner = await seedOwner();
@@ -212,6 +228,9 @@ async function seed() {
 		userId: user.userId,
 		cookie: encodeURIComponent(`${token}.${signature}`),
 		cookie2,
+		cookieNew: values["new-user"]
+			? await signIn(await createNewUser("Maya Chen"))
+			: undefined,
 	};
 }
 
@@ -772,7 +791,7 @@ const limitBefore = {
 };
 process.env.YTIMESY_USER_NEW_CHATS_PER_MINUTE = "1000";
 process.env.YTIMESY_USER_NEW_CHATS_PER_HOUR = "10000";
-const { threads, long, cookie, cookie2, userId } = await seed();
+const { threads, long, cookie, cookie2, cookieNew, userId } = await seed();
 // The seed's chats took new-chat slots (dozens in one minute and hour): the app under test would
 // meet "Too many new chats" on its first send. Clear the counter of this throwaway database.
 await (await import("../../src/server/adapters/database"))
@@ -900,6 +919,7 @@ await writeFile(
 		cookie,
 		userId,
 		...(cookie2 ? { cookie2 } : {}),
+		...(cookieNew ? { cookieNew } : {}),
 		modelUrl,
 		databaseUrl,
 		threads,

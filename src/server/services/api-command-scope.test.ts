@@ -148,3 +148,29 @@ it("keeps quote-heavy scripts linear in size through nested shell layers", () =>
 	expect(nested.length).toBeLessThan(scoped.length * 2);
 	expect(nested.length).toBeLessThan(script.length * 4 + 8_000);
 });
+
+it.runIf(process.platform === "linux")(
+	"is the first thing the kernel kills when the machine runs out of memory",
+	async () => {
+		const turnId = crypto.randomUUID();
+		try {
+			const own = Number(await readFile("/proc/self/oom_score_adj", "utf8"));
+			const result = await run("bash", [
+				"-lc",
+				scopedShellCommand({
+					turnId,
+					cwd: "/tmp",
+					// A child of the command's shell: builds are never the shell itself.
+					command: "bash -c 'cat /proc/self/oom_score_adj'",
+					seconds: 5,
+				}),
+			]);
+			expect(Number(result.stdout.trim())).toBe(Math.max(500, own));
+		} finally {
+			await rm(`/tmp/ytimesy-api-command-scopes/${turnId}`, {
+				recursive: true,
+				force: true,
+			});
+		}
+	},
+);

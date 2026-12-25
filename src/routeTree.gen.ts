@@ -34,6 +34,7 @@ import { Route as ApiAgentAccountRouteImport } from './routes/api/agent/account'
 import { Route as ApiAgentProgressRouteImport } from './routes/api/agent/progress'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiDesktopSignInRouteImport } from './routes/api/desktop/sign-in'
+import { Route as ApiGithubAttentionRouteImport } from './routes/api/github/attention'
 import { Route as ApiGithubBranchesRouteImport } from './routes/api/github/branches'
 import { Route as ApiGithubCallbackRouteImport } from './routes/api/github/callback'
 import { Route as ApiGithubConnectRouteImport } from './routes/api/github/connect'
@@ -186,6 +187,11 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
 const ApiDesktopSignInRoute = ApiDesktopSignInRouteImport.update({
   id: '/api/desktop/sign-in',
   path: '/api/desktop/sign-in',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiGithubAttentionRoute = ApiGithubAttentionRouteImport.update({
+  id: '/api/github/attention',
+  path: '/api/github/attention',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiGithubBranchesRoute = ApiGithubBranchesRouteImport.update({
@@ -362,6 +368,7 @@ export interface FileRoutesByFullPath {
   '/api/agent/progress': typeof ApiAgentProgressRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
+  '/api/github/attention': typeof ApiGithubAttentionRoute
   '/api/github/branches': typeof ApiGithubBranchesRoute
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
@@ -417,6 +424,7 @@ export interface FileRoutesByTo {
   '/api/agent/progress': typeof ApiAgentProgressRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
+  '/api/github/attention': typeof ApiGithubAttentionRoute
   '/api/github/branches': typeof ApiGithubBranchesRoute
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
@@ -473,6 +481,7 @@ export interface FileRoutesById {
   '/api/agent/progress': typeof ApiAgentProgressRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/desktop/sign-in': typeof ApiDesktopSignInRoute
+  '/api/github/attention': typeof ApiGithubAttentionRoute
   '/api/github/branches': typeof ApiGithubBranchesRoute
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
@@ -530,6 +539,7 @@ export interface FileRouteTypes {
     | '/api/agent/progress'
     | '/api/auth/$'
     | '/api/desktop/sign-in'
+    | '/api/github/attention'
     | '/api/github/branches'
     | '/api/github/callback'
     | '/api/github/connect'
@@ -585,6 +595,7 @@ export interface FileRouteTypes {
     | '/api/agent/progress'
     | '/api/auth/$'
     | '/api/desktop/sign-in'
+    | '/api/github/attention'
     | '/api/github/branches'
     | '/api/github/callback'
     | '/api/github/connect'
@@ -640,6 +651,7 @@ export interface FileRouteTypes {
     | '/api/agent/progress'
     | '/api/auth/$'
     | '/api/desktop/sign-in'
+    | '/api/github/attention'
     | '/api/github/branches'
     | '/api/github/callback'
     | '/api/github/connect'
@@ -696,6 +708,7 @@ export interface RootRouteChildren {
   ApiAgentProgressRoute: typeof ApiAgentProgressRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiDesktopSignInRoute: typeof ApiDesktopSignInRoute
+  ApiGithubAttentionRoute: typeof ApiGithubAttentionRoute
   ApiGithubBranchesRoute: typeof ApiGithubBranchesRoute
   ApiGithubCallbackRoute: typeof ApiGithubCallbackRoute
   ApiGithubConnectRoute: typeof ApiGithubConnectRoute
@@ -898,6 +911,13 @@ declare module '@tanstack/react-router' {
       path: '/api/desktop/sign-in'
       fullPath: '/api/desktop/sign-in'
       preLoaderRoute: typeof ApiDesktopSignInRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/github/attention': {
+      id: '/api/github/attention'
+      path: '/api/github/attention'
+      fullPath: '/api/github/attention'
+      preLoaderRoute: typeof ApiGithubAttentionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/github/branches': {
@@ -1152,6 +1172,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAgentProgressRoute: ApiAgentProgressRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiDesktopSignInRoute: ApiDesktopSignInRoute,
+  ApiGithubAttentionRoute: ApiGithubAttentionRoute,
   ApiGithubBranchesRoute: ApiGithubBranchesRoute,
   ApiGithubCallbackRoute: ApiGithubCallbackRoute,
   ApiGithubConnectRoute: ApiGithubConnectRoute,

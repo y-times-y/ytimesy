@@ -472,7 +472,7 @@ async function runModal(c: Cdp) {
 	}
 	out.blueInSettings = blueSettings;
 	await setTheme(c, "dark");
-	// The setup checklist row (GitHub step) once the import step is passed.
+	// The home screen once the import step is passed.
 	await c.send("Page.navigate", { url: `${stack.origin}/` });
 	await waitFor(c, COMPOSER, 60_000);
 	await delay(1500);

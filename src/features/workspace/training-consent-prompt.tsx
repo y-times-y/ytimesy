@@ -111,7 +111,7 @@ export function useTrainingPromptPending(): boolean {
 export function TrainingConsentPrompt({
 	hold = false,
 }: {
-	/** Wait (show nothing yet): the setup card is still asking for GitHub or a model. */
+	/** Wait (show nothing yet): no agent has finished anything yet, or GitHub or a model is missing. */
 	readonly hold?: boolean;
 }) {
 	const { userId, prompt } = useTrainingPrompt();
@@ -153,7 +153,7 @@ export function TrainingConsentCard(props: {
 		<section
 			role="dialog"
 			aria-labelledby="training-prompt-title"
-			className="training-card fixed left-1/2 top-1/2 z-[250] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-lg border bg-background p-4 text-sm shadow-lg"
+			className="fixed top-14 right-4 z-[250] flex w-[calc(100%-2rem)] max-w-sm flex-col gap-3 rounded-xl border bg-background p-4 text-sm shadow-lg"
 		>
 			<div className="flex items-center justify-between gap-2">
 				<h2 id="training-prompt-title" className="font-semibold">

@@ -23,7 +23,8 @@ import {
 } from "../features/blog/posts";
 import { landingHeadLinks } from "../features/landing/landing-first-paint";
 import { LandingPage } from "../features/landing/landing-page";
-import { useSetupOpen } from "../features/onboarding/setup-checklist";
+import { useFirstAnswerSeen } from "../features/onboarding/first-answer";
+import { useSetupOpen } from "../features/onboarding/setup-open";
 import {
 	getWorkspaceBootstrap,
 	type OpenChatView,
@@ -212,7 +213,8 @@ function StarPromptAfterHydration() {
 	);
 }
 
-/** The privacy card waits until the setup card has nothing left to ask: one thing at a time. */
+/** The privacy card waits until an agent has done something for the person, and nothing else is being asked. */
 function TrainingPromptAfterSetup() {
-	return <TrainingConsentPrompt hold={useSetupOpen()} />;
+	const setupOpen = useSetupOpen();
+	return <TrainingConsentPrompt hold={!useFirstAnswerSeen() || setupOpen} />;
 }

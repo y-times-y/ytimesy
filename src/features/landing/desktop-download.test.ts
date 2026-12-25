@@ -11,8 +11,8 @@ import {
 } from "./desktop-download";
 import { DownloadPage } from "./download-page";
 
+vi.mock("./app-preview", () => ({ AppPreview: () => null }));
 vi.mock("./landing-page", () => ({
-	AppPreview: () => null,
 	LandingHeader: () => null,
 	SiteFooter: () => null,
 }));

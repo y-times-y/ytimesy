@@ -14,7 +14,7 @@ html[data-desktop] .open-folder:disabled {
 	opacity: 0.6;
 	cursor: default;
 }
-/* Under the first-project heading: a quiet pill like the picker's actions. */
+/* A quiet pill like the picker's actions. */
 html[data-desktop] .open-folder-hero {
 	align-self: center;
 	margin-top: 4px;
