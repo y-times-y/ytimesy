@@ -1,7 +1,6 @@
 import type { ToolSet } from "ai";
 import { describe, expect, it } from "vitest";
 import {
-	editsWithBash,
 	harnessModelToolInstructions,
 	leanSurfaceShape,
 	leanToolNames,
@@ -19,9 +18,9 @@ import { builderToolSurface } from "./builder-shell-surface";
 import type { LeanSurfaceContext } from "./lean-tools";
 
 const surface = (
-	variant: "lean" | "lean-bash" | "lean-by-model",
+	variant: "lean" | "lean-bash",
 	modelId = "claude-opus-5-6",
-	more: { readOnly?: boolean; onWindows?: boolean } = {},
+	more: { readOnly?: boolean } = {},
 ) =>
 	builderToolSurface({
 		variant,
@@ -70,48 +69,27 @@ describe("bash alone against bash with read, write and edit", () => {
 		expect(onlyIn(bash, core).length).toBeLessThanOrEqual(4);
 	});
 
-	it("is what a tested model gets in the product, and nobody else", () => {
-		expect(PRODUCT_HARNESS_VARIANT.toolSurface).toBe("lean-by-model");
+	it("is what every model gets in the product", () => {
+		expect(PRODUCT_HARNESS_VARIANT.toolSurface).toBe("lean-bash");
 		expect(DEFAULT_HARNESS_VARIANT.toolSurface).toBe("lean");
 		for (const id of [
 			"claude-opus-5-6",
-			"claude-code/claude-opus-5-5",
-			"anthropic/claude-opus-5.6",
-			"us.anthropic.claude-opus-5-5-v1:0",
-			"gpt-6.3-astra",
-			"openai/gpt-6-astra",
-			"global.openai.gpt-6-astra",
+			"claude-code/claude-sonnet-5-6",
+			"us.anthropic.claude-haiku-5-5-v1:0",
+			"gpt-6.1-sol",
+			"openai/gpt-6-luna",
+			"google/gemini-3-pro",
+			"qwen/qwen4-coder",
+			"local/ollama/any-model",
 		])
-			expect(Object.keys(surface("lean-by-model", id).tools), id).toEqual([
+			expect(Object.keys(surface("lean-bash", id).tools), id).toEqual([
 				"bash",
 				"view_image",
 			]);
-		for (const id of [
-			"claude-sonnet-5-6",
-			"claude-haiku-5-5",
-			"claude-opus-4-5",
-			"gpt-6.1-sol",
-			"gpt-6-astra-mini",
-			"deepseek/deepseek-v4",
-			"qwen/qwen4-coder",
-		]) {
-			expect(editsWithBash(id), id).toBe(false);
-			expect(Object.keys(surface("lean-by-model", id).tools).sort()).toEqual([
-				"bash",
-				"edit",
-				"read",
-				"write",
-			]);
-		}
-	});
-
-	it("keeps the four tools on a Windows computer", () => {
-		const { tools } = surface("lean-by-model", undefined, { onWindows: true });
-		expect(Object.keys(tools)).toContain("edit");
 	});
 
 	it("leaves a read-only helper its shell", () => {
-		const { tools } = surface("lean-by-model", undefined, { readOnly: true });
+		const { tools } = surface("lean-bash", undefined, { readOnly: true });
 		expect(Object.keys(tools)).toEqual(["bash", "view_image"]);
 	});
 

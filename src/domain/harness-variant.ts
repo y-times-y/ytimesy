@@ -36,12 +36,11 @@ export const HARNESS_VARIANT_VALUES = {
 	 * tools (read, write, edit, bash) for every model (the default,
 	 * docs/decisions/2026-10-17-lean-tool-surface.md); current = the
 	 * earlier measured shell surface; lean-native = each model family's own
-	 * vendor harness tools; lean-bash = bash and image viewing, no read, write
-	 * or edit; lean-by-model = lean-bash for the models measured to do as well
-	 * with it (editsWithBash) and lean for the rest (what real users get,
+	 * vendor harness tools; lean-bash = bash and image viewing for
+	 * every model, no read, write or edit (what real users get,
 	 * docs/builder-tool-surface.md).
 	 */
-	toolSurface: ["current", "lean-native", "lean", "lean-bash", "lean-by-model"],
+	toolSurface: ["current", "lean-native", "lean", "lean-bash"],
 	/**
 	 * Which requests share a provider prompt-cache routing key (the Codex
 	 * subscription's session-id and prompt_cache_key, an API route's cache
@@ -374,7 +373,7 @@ export const PRODUCT_HARNESS_VARIANT: HarnessVariant = {
 	fetch: "on",
 	plan: "on",
 	subagentModel: "on",
-	toolSurface: "lean-by-model",
+	toolSurface: "lean-bash",
 };
 
 /** The outputCap variant's limit in characters; undefined when off. */
