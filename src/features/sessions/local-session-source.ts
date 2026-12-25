@@ -715,8 +715,9 @@ export function createLocalSessionSource(options: {
 			}
 			// The computer has the message from here on: whatever the reads below
 			// say, it is sent. Reported as not sent, it went back into the box and
-			// the next Enter ran it a second time.
-			listed = null;
+			// the next Enter ran it a second time. A list read under way began
+			// before it and does not hold it.
+			forgetList();
 			try {
 				// A new chat exists in the store only now: the note before the send
 				// found nothing to keep the model with.
