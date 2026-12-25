@@ -4194,6 +4194,23 @@ export function WorkspaceHome({
 	});
 	const listedProjects = useRef(projects.data);
 	listedProjects.current = projects.data;
+	/** The folder's project, once the page lists it: a send before that has no project to go to. */
+	async function listedProjectForFolder(folder: string) {
+		const project = await projectForFolder(folder);
+		if (!project) return null;
+		const listed = () =>
+			listedProjects.current?.some((entry) => entry.id === project.id);
+		if (!listed())
+			void queryClient.invalidateQueries({ queryKey: ["projects"] });
+		for (let waited = 0; waited < 5000 && !listed(); waited += 100)
+			await new Promise((done) => setTimeout(done, 100));
+		return project;
+	}
+	/** Without the project the chat still opens; sending in it asks for one. */
+	async function selectProjectOfFolder(folder: string) {
+		const project = await listedProjectForFolder(folder).catch(() => null);
+		if (project) setSelectedProjectId(project.id);
+	}
 	// The desktop's mods service, only with the customization flag (customization-flag.tsx).
 	const customizationBridge = useCustomizationBridge();
 	/**
@@ -4208,16 +4225,8 @@ export function WorkspaceHome({
 		const mods = customizationBridge;
 		if (!mods) return;
 		const { folder } = await mods.prepareCustomize();
-		const project = await projectForFolder(folder);
+		const project = await listedProjectForFolder(folder);
 		if (!project) throw new Error("The app could not open the mods folder.");
-		// A send before the project is listed has no project to go to: wait for it.
-		for (
-			let waited = 0;
-			waited < 5000 &&
-			!listedProjects.current?.some((listed) => listed.id === project.id);
-			waited += 100
-		)
-			await new Promise((done) => setTimeout(done, 100));
 		setSettingsOpen(false);
 		startNewChat(project.id);
 		if (options.send === false) {
@@ -4589,9 +4598,15 @@ export function WorkspaceHome({
 		openChat(id);
 	}
 
-	/** The first hello's Carry on: the session's chat opens and its work goes on. */
-	function carryOnImported(opened: OpenedSessionView) {
+	/** A session just brought in opens in its folder's project: a new account has none yet. */
+	async function openSessionChat(opened: OpenedSessionView) {
+		await selectProjectOfFolder(opened.folder);
 		openImportedChat(opened.chatId);
+	}
+
+	/** The first hello's Carry on: the session's chat opens and its work goes on. */
+	async function carryOnImported(opened: OpenedSessionView) {
+		await openSessionChat(opened);
 		autoSendEpochRef.current = sessionEpoch.current;
 		setComposerPrefill({ text: CARRY_ON_TEXT, at: Date.now(), send: true });
 	}
@@ -4618,6 +4633,11 @@ export function WorkspaceHome({
 		setSelectedFilePath(undefined);
 		setDesktop({ status: "stopped" });
 		showChatView(id, rowsBeside(id));
+		// Chats brought in before there is any project: this one's folder becomes the first.
+		const folder = selectedProject
+			? undefined
+			: localEntries?.find((entry) => entry.id === id)?.folder;
+		if (folder) void selectProjectOfFolder(folder);
 	}
 
 	/** The status of a chat in this computer's store (the desktop app); absent for a chat it does not hold. */
@@ -6036,7 +6056,7 @@ export function WorkspaceHome({
 									onSessionReady={(opened) => {
 										// The session is a chat already: it opens like any other.
 										setSettingsOpen(false);
-										openImportedChat(opened.chatId);
+										void openSessionChat(opened);
 									}}
 									codexUsage={session.usage}
 									open={settingsOpen}

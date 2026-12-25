@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey, pairBaseProfile } from "../harness";
+import { type Desktop, journey, pairBaseProfile, press } from "../harness";
 import { waitUntil } from "../mods";
 
 const context = inject("e2e");
@@ -75,6 +75,30 @@ test("a new person with a coding session on this computer carries on with one pr
 	);
 });
 
+test("a new person brings their sessions in and continues one", async () => {
+	await journey(
+		{ ...context, baseProfile: await newPersonsApp() },
+		"first-hello-bring-in",
+		async (app) => {
+			await app.importSessions(1);
+			const chat = (await app.chats())[0];
+			await app.openThread(chat?.id as string);
+			await app.send("Now run it ten times");
+			await app.waitForReply(chat?.id as string, "Now run it ten times");
+		},
+		{
+			repos: ["web-app"],
+			sessions: [
+				{
+					id: "first-hello-2",
+					repo: "web-app",
+					firstMessage: "Fix the flaky login test",
+				},
+			],
+		},
+	);
+});
+
 test("a task sent before there is a project waits, and goes by itself once a folder is open", async () => {
 	await journey(
 		{ ...context, baseProfile: await newPersonsApp() },
@@ -84,7 +108,9 @@ test("a task sent before there is a project waits, and goes by itself once a fol
 				async () => (await hello(app)).startsWith("Hi Maya."),
 				"the hello",
 			);
-			await app.send("Add a changelog");
+			app.model.sent.add("Add a changelog");
+			await app.typeInComposer("Add a changelog");
+			await press(app.c, { key: "Enter", code: "Enter", vk: 13 });
 			await waitUntil(
 				async () =>
 					(await hello(app)) === "Open a folder and I’ll start on it.",

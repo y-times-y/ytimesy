@@ -2331,7 +2331,11 @@ export function SessionLauncher({
 		setWaitingText(typed.trim());
 	}
 	const cannotSendYet =
-		!selectedProject || sendBlocked || !composerCanSend(draft, false);
+		!selectedProject ||
+		sendBlocked ||
+		// Until the account is read, "can send" may only mean "can start a sign-in".
+		!modelId ||
+		!composerCanSend(draft, false);
 	useEffect(() => {
 		// An empty box is one whose text is still being restored.
 		if (side || followUpLayout || !draft.trim()) return;
@@ -2403,6 +2407,11 @@ export function SessionLauncher({
 			return;
 		}
 		heldEnter.current = null;
+		// What the account can run is still being read: a click in the hello is not lost.
+		if (greeting && text && !modelId) {
+			waitToSend(typed);
+			return;
+		}
 		// A new chat goes where the person put it, or nowhere: the text stays.
 		if (!goesWhereChosen) {
 			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
@@ -2410,11 +2419,8 @@ export function SessionLauncher({
 			return;
 		}
 		setWrongPlaceFor(null);
-		if (!composerCanSend(text, false) || attachmentError || sideUnavailable) {
-			// What the account can run is still being read: a click in the hello is not lost.
-			if (greeting && text) waitToSend(typed);
+		if (!composerCanSend(text, false) || attachmentError || sideUnavailable)
 			return;
-		}
 		// A new local chat names the folder it works in on this computer.
 		const localPlace =
 			!followUpLayout && !ySquaredKind && parseLocalRouteId(modelId) && target

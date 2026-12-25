@@ -133,7 +133,7 @@ async function must(
 			`Timed out after ${timeoutMs / 1000} s waiting for ${what}`,
 		);
 }
-async function press(
+export async function press(
 	c: Cdp,
 	o: { key: string; code: string; vk: number; modifiers?: number },
 ) {

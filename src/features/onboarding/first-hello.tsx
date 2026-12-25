@@ -41,7 +41,7 @@ export type FirstHelloActions = {
 	readonly onChooseRepository: () => void;
 	readonly onOpenedFolder: (project: Project) => void;
 	/** A coding session from this computer became a chat, and its work goes on. */
-	readonly onCarryOn: (opened: OpenedSessionView) => void;
+	readonly onCarryOn: (opened: OpenedSessionView) => Promise<void>;
 };
 
 /**
@@ -316,13 +316,16 @@ function CarryOn({
 	onCarryOn,
 }: {
 	readonly session: AgentSessionRow;
-	readonly onCarryOn: (opened: OpenedSessionView) => void;
+	readonly onCarryOn: (opened: OpenedSessionView) => Promise<void>;
 }) {
 	const [asking, setAsking] = useState(false);
 	const allowedFolders = useAllowedFolders(true);
 	const open = useMutation({
-		mutationFn: () => openSession(session, allowedFolders),
-		onSuccess: (opened) => (opened ? onCarryOn(opened) : setAsking(true)),
+		mutationFn: async () => {
+			const opened = await openSession(session, allowedFolders);
+			if (opened) await onCarryOn(opened);
+			else setAsking(true);
+		},
 		onError: () => setAsking(true),
 	});
 	return (
