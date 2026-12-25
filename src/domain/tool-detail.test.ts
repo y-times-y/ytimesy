@@ -103,3 +103,26 @@ it("labels a web_fetch call with the page it fetched", () => {
 		}),
 	).toMatchObject({ verb: "Fetched", target: "docs.example.com/api" });
 });
+
+it("says what a wake waits for, and never that a refused one waits", () => {
+	const shown = (input: object, output = "You wake up for the tests") =>
+		toolActivity({
+			kind: "dynamicToolCall",
+			id: SessionItemId("w"),
+			tool: "wake_me",
+			input: JSON.stringify(input),
+			output,
+			status: "completed",
+		});
+	const create = { action: "create", reason: "the tests" };
+	expect(shown(create)).toMatchObject({
+		verb: "Set a wake for",
+		target: "the tests",
+	});
+	expect(shown(create, "Not created. No repository.")).toMatchObject({
+		verb: "Set no wake for",
+	});
+	expect(shown({ action: "cancel", id: "x" })).toMatchObject({
+		verb: "Cancelled a wake",
+	});
+});

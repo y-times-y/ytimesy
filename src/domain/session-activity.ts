@@ -106,6 +106,7 @@ const TOOL_GLYPHS: Readonly<Record<string, SessionActivityGlyph>> = {
 	read_tool_output: "read",
 	compose_tools: "code",
 	update_plan: "plan",
+	wake_me: "wait",
 	read_work_plan: "plan",
 	plan_parallel_work: "plan",
 	remember_project: "guide",
