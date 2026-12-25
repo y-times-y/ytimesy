@@ -32,6 +32,8 @@ function toolsSentence(shape: LeanToolShape, readOnly: boolean) {
 	const tools = LEAN_SHAPE_TOOLS[shape];
 	if ("stdin" in tools)
 		return `${tools.command} runs shell commands (${tools.stdin} continues one that is still running);${readOnly ? "" : ` ${tools.edit} changes files;`} ${tools.image} shows you an image.`;
+	if (!("read" in tools))
+		return `${tools.command} runs shell commands; read, create and change files with it too. ${tools.image} shows you an image.`;
 	return `${[
 		`${tools.command} runs shell commands`,
 		...(readOnly ? [] : [`${tools.edit} and ${tools.write} change files`]),
@@ -105,6 +107,8 @@ const gitRemoteLine = `- git to GitHub works normally here. Push work to your ow
 
 /** Small edits over rewrites: a whole file re-sent through a heredoc costs its full length in output. */
 function editLine(shape: LeanToolShape) {
+	if (shape === "bash")
+		return "- Change an existing file with a targeted edit, never by re-sending the whole file; write a whole file only when it is new or most of it changes. Keep one-off scripts short; put a longer check in a file once and edit it rather than sending it again.";
 	return `- Change an existing file with ${LEAN_SHAPE_TOOLS[shape].edit} (targeted edits), never by re-sending it through a shell heredoc or a generating script; write a whole file only when it is new or most of it changes. Keep one-off scripts short; put a longer check in a file once and edit it rather than sending it again.`;
 }
 
@@ -112,7 +116,10 @@ function editLine(shape: LeanToolShape) {
 export function codeModeInstructions(shape: LeanToolShape) {
 	const tools = LEAN_SHAPE_TOOLS[shape];
 	const read = "read" in tools ? tools.read : tools.command;
-	return `run_code runs one JavaScript program that calls your tools as async functions (tools.${read}, tools.${tools.command}, …) and gives you back only what it returns, in a single step. Use it when you already know several calls to make: reading or searching several files, looping over files or test cases, running independent checks together with Promise.all, or gathering output and filtering it down before you decide. Call tools directly for a single call, when each step depends on judging the previous result, and for interactive or long-running processes.`;
+	const called = [...new Set([read, tools.command])]
+		.map((name) => `tools.${name}`)
+		.join(", ");
+	return `run_code runs one JavaScript program that calls your tools as async functions (${called}, …) and gives you back only what it returns, in a single step. Use it when you already know several calls to make: reading or searching several files, looping over files or test cases, running independent checks together with Promise.all, or gathering output and filtering it down before you decide. Call tools directly for a single call, when each step depends on judging the previous result, and for interactive or long-running processes.`;
 }
 
 /**
@@ -126,8 +133,17 @@ export function primaryCodeModeInstructions(
 ) {
 	const tools = LEAN_SHAPE_TOOLS[shape];
 	const read = "read" in tools ? tools.read : tools.command;
+	const called = [
+		...new Set([
+			read,
+			tools.command,
+			...(options.readOnly ? [] : [tools.edit]),
+		]),
+	]
+		.map((name) => `tools.${name}`)
+		.join(", ");
 	return [
-		`run_code is your main tool: one JavaScript program calls your tools (tools.${read}, tools.${tools.command}${options.readOnly ? "" : `, tools.${tools.edit}`}, …) and returns only what you need, in one step.`,
+		`run_code is your main tool: one JavaScript program calls your tools (${called}, …) and returns only what you need, in one step.`,
 		`Explore with one run_code program: list the tree and read the task's files with Promise.all.`,
 		options.readOnly
 			? "Run independent checks together in one program."

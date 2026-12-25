@@ -184,8 +184,8 @@ export function claudeWorkspaceCommandsPrompt(input: {
 }) {
 	return [
 		input.reader
-			? "To look at a running page, use the shell tool: `ytimesy-browser open <url>`, `ytimesy-browser screenshot` (it prints the PNG path; view it with the read tool) and `ytimesy-browser inspect <url>` (rendered text, controls, console and network). Do not change files."
-			: "To check a UI change or any web page, use the shell tool with `ytimesy-browser`: `open <url>` opens it in the shared desktop's Chrome (the user can watch in the Desktop tab), `screenshot` prints the PNG path (view it with the read tool), `inspect <url>` returns rendered text, controls, console and network as JSON, `record <seconds>` makes a short video, and `exec` runs Browser Use CLI Python in that Chrome. Start the dev server as a background command first. Captures stay outside the repository in ~/.ytimesy/captures; copy one into the repository only when the user asks.",
+			? "To look at a running page, use the shell tool: `ytimesy-browser open <url>`, `ytimesy-browser screenshot` (it prints the PNG path; then view that image) and `ytimesy-browser inspect <url>` (rendered text, controls, console and network). Do not change files."
+			: "To check a UI change or any web page, use the shell tool with `ytimesy-browser`: `open <url>` opens it in the shared desktop's Chrome (the user can watch in the Desktop tab), `screenshot` prints the PNG path (then view that image), `inspect <url>` returns rendered text, controls, console and network as JSON, `record <seconds>` makes a short video, and `exec` runs Browser Use CLI Python in that Chrome. Start the dev server as a background command first. Captures stay outside the repository in ~/.ytimesy/captures; copy one into the repository only when the user asks.",
 		"`ytimesy-job wait <id>` waits for a background command and `ytimesy-job stop <id>` stops it.",
 	];
 }

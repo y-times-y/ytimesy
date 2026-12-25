@@ -54,7 +54,13 @@ const SPECIALIST_TOOLS = [
 ];
 
 /** A lean surface's tool names and argument shapes: a vendor harness's, or our own core set. */
-export type LeanToolShape = "codex" | "claude" | "gemini" | "qwen" | "core";
+export type LeanToolShape =
+	| "codex"
+	| "claude"
+	| "gemini"
+	| "qwen"
+	| "core"
+	| "bash";
 
 /**
  * The vendor harness a model was post-trained in, from its id (an
@@ -67,8 +73,13 @@ export type LeanToolShape = "codex" | "claude" | "gemini" | "qwen" | "core";
 export function leanToolShape(
 	variant: Exclude<HarnessToolSurfaceId, "current">,
 	modelId: string,
+	/** The commands run on a Windows computer, where bash editing is unmeasured. */
+	options: { windows?: boolean } = {},
 ): LeanToolShape {
 	if (variant === "lean") return "core";
+	if (variant === "lean-bash") return "bash";
+	if (variant === "lean-by-model")
+		return editsWithBash(modelId) && !options.windows ? "bash" : "core";
 	const id = modelId.toLowerCase();
 	const name = id.split("/").at(-1) ?? id;
 	if (
@@ -80,6 +91,19 @@ export function leanToolShape(
 	if (id.startsWith("google/") || name.includes("gemini")) return "gemini";
 	if (id.startsWith("qwen/") || name.includes("qwen")) return "qwen";
 	return "claude";
+}
+
+/**
+ * The models measured to edit as well with bash alone as with read, write and
+ * edit beside it, for fewer tokens (docs/decisions/2026-12-25-bash-first.md).
+ * Any other model keeps the core four: weaker ones make edit errors in a shell.
+ * Matches every spelling of an id: direct, OpenRouter's, Bedrock's, a route's.
+ */
+const BASH_EDITORS =
+	/(?:^|[/.:])(?:gpt-6(?:\.3)?-astra|claude-opus-5[.-][56])(?:-v\d+(?::\d+)?)?(?:\[1m\])?$/;
+
+export function editsWithBash(modelId: string) {
+	return BASH_EDITORS.test(modelId.toLowerCase());
 }
 
 /** What a lean tool does, whatever its shape calls it. */
@@ -140,6 +164,8 @@ export const LEAN_SHAPE_TOOLS = {
 		edit: "edit",
 		image: "read",
 	},
+	/** The core shape's bash, which also reads and edits, and a tool that shows an image. */
+	bash: { command: "bash", edit: "bash", image: "view_image" },
 } as const satisfies Record<
 	LeanToolShape,
 	Partial<Record<LeanToolRole, string>> & {
@@ -178,8 +204,11 @@ export function leanToolNames(
 	const names = new Set<LeanToolName>();
 	for (const tools of Object.values(LEAN_SHAPE_TOOLS))
 		for (const role of roles) {
-			const name = (tools as Partial<Record<LeanToolRole, LeanToolName>>)[role];
-			if (name) names.add(name);
+			const byRole = tools as Partial<Record<LeanToolRole, LeanToolName>>;
+			const name = byRole[role];
+			// A shell that also edits (the bash shape) is a command, never an edit tool.
+			if (name && (role === "command" || name !== byRole.command))
+				names.add(name);
 		}
 	return [...names];
 }
@@ -222,7 +251,11 @@ export function leanSurfaceShape(
 	toolNames: readonly string[],
 ): LeanToolShape | null {
 	const offered = new Set(toolNames);
-	const shapes = Object.keys(LEAN_SHAPE_TOOLS) as LeanToolShape[];
+	// The core shape offers bash too: the bash shape is the one without its read tool.
+	const shapes = (Object.keys(LEAN_SHAPE_TOOLS) as LeanToolShape[]).filter(
+		(shape) =>
+			shape !== "bash" || (offered.has("bash") && !offered.has("read")),
+	);
 	const matches = (shape: LeanToolShape, readOnly: boolean) => {
 		const tools: Partial<Record<LeanToolRole, string>> =
 			LEAN_SHAPE_TOOLS[shape];
@@ -340,7 +373,7 @@ function leanHarnessInstructions(
 		]
 			.filter(Boolean)
 			.join(" ");
-	const header = `Harness tool profile ${label} (${family}): Edit files with ${edit}, or from ${run} when you can make the edit and run its check in the same command. ${context}`;
+	const header = `Harness tool profile ${label} (${family}): Edit files with ${edit}${edit === run ? ", and when you can, make the edit and run its check in the same command" : `, or from ${run} when you can make the edit and run its check in the same command`}. ${context}`;
 	if (profile === "concise")
 		return `${header} Inspect with ${run}, reading related files together in one command. ${CONCISE_GUIDANCE}`;
 	return [
