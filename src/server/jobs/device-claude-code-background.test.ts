@@ -53,10 +53,53 @@ const answer = (text) => {
   if (text.includes('serve two')) { serve('dev'); serve('api'); }
   else if (text.includes('serve')) serve('dev');
   if (text.includes('say nothing')) return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '', session_id: session });
+  // Writes a long answer: a message with priority "now" cuts it, as in the real CLI.
+  if (text.includes('at length')) {
+    slow = true;
+    // As --include-partial-messages prints it: each piece, then the block as far as it came.
+    const said = text.includes('only think') ? '' : 'the whole long ';
+    const id = 'msg_' + Date.now();
+    const stream = (event) => out({ type: 'stream_event', session_id: session, event });
+    stream({ type: 'message_start', message: { id } });
+    stream({ type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Hm.' } });
+    if (said) {
+      out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'thinking', thinking: 'Hm.' }] } });
+      for (const piece of text.includes('many pieces') ? 'the whole long '.split('').flatMap((letter) => [letter, ...Array(40).fill('')]).concat(Array(400).fill('.')) : ['the whole ', 'long ']) stream({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: piece } });
+    }
+    const block = (text) => out({ type: 'assistant', message: { id, role: 'assistant', content: [{ type: 'text', text }] } });
+    const writing = setTimeout(() => {
+      cut = null;
+      slow = false;
+      block('the whole long answer');
+      out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'the whole long answer', session_id: session });
+      pump();
+    }, text.includes('briefly') ? 600 : 5000);
+    cut = () => {
+      cut = null;
+      clearTimeout(writing);
+      slow = false;
+      if (said) block(said);
+      out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 1, session_id: session });
+    };
+    return;
+  }
+  // Runs a command: what is written meanwhile is read right after it, in the same run.
+  if (text.includes('run a command')) {
+    slow = true;
+    out({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 'cmd', name: text.includes('own tool') ? 'mcp__ytimesy__agent' : 'Bash', input: { command: 'sleep 1' } }] } });
+    return setTimeout(() => {
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'cmd', content: 'ok' }] } });
+      const read = inbox.splice(0);
+      for (const event of read) out({ ...event, isReplay: true });
+      slow = false;
+      say('after the command: ' + read.map((event) => event.message.content[0].text).join(' + '));
+    }, 900);
+  }
   if (text.includes('slowly')) return setTimeout(() => { slow = false; say('done'); pump(); }, 700, (slow = true));
   say('answer to: ' + text.split('\\n').pop());
 };
 let slow = false;
+let cut = null;
 const inbox = [];
 const pump = () => {
   while (!slow && inbox.length) {
@@ -84,10 +127,15 @@ process.stdin.on('data', (chunk) => {
     if (event.type === 'control_request') {
       fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(event.request) + '\\n');
       if (event.request.subtype === 'stop_task') servers.get(event.request.task_id)?.kill();
-    } else { inbox.push(event); pump(); }
+    } else {
+      fs.appendFileSync(process.env.FAKE_LOG + '.written', JSON.stringify({ written: event.message.content[0].text, priority: event.priority }) + '\\n');
+      inbox.push(event);
+      if (event.priority === 'now') cut?.();
+      pump();
+    }
   }
 });
-process.stdin.on('end', () => { if (!streaming) answer(buffer); if (!servers.size) process.exit(0); });
+process.stdin.on('end', () => { if (!streaming) answer(buffer); if (!servers.size && !slow) process.exit(0); });
 `;
 
 const alive = (pid: number) => {
@@ -146,6 +194,8 @@ function computer() {
 			keep?: boolean;
 			taskWaitMs?: number;
 			finalize?: "completed" | "cancelled";
+			progress?: (items: readonly SessionItem[]) => void;
+			stopped?: () => boolean;
 		} = {},
 	) => {
 		const id = `turn-${++turns}`;
@@ -159,9 +209,9 @@ function computer() {
 					messages: [{ role: "user", content: text }],
 				}),
 				port: async () => ({ folder }),
-				renew: async () => "ok",
+				renew: async () => (extra.stopped?.() ? "cancel" : "ok"),
 				wasStopped: () => false,
-				publishProgress: () => undefined,
+				publishProgress: extra.progress ?? (() => undefined),
 				queuedSends: extra.queuedSends ?? null,
 				finalize: async (
 					state: string,
@@ -200,6 +250,7 @@ function computer() {
 		runningPids: () => pids.running,
 		servers: () => lines("pids").filter(Boolean).map(Number),
 		log: () => lines("log").map((line) => JSON.parse(line)),
+		written: () => lines("log.written").map((line) => JSON.parse(line)),
 	};
 }
 
@@ -365,7 +416,227 @@ describe("a Claude Code turn that leaves a command running", () => {
 	});
 });
 
+/** A chat's queue as the running turn sees it, and a way to send into it now. */
+function sendsNow() {
+	let waiting: { item: UserMessageItem; text: string }[] = [];
+	let told = () => {};
+	const taken: string[] = [];
+	return {
+		taken,
+		waiting: () => waiting.length,
+		send(...texts: string[]) {
+			waiting = [
+				...waiting,
+				...texts.map((text) => ({
+					item: {
+						kind: "userMessage",
+						id: `sent-${text}`,
+						text,
+					} as unknown as UserMessageItem,
+					text,
+				})),
+			];
+			told();
+		},
+		link: {
+			released: () => waiting,
+			taken: (id: string) => {
+				taken.push(id);
+				waiting = waiting.filter(({ item }) => item.id !== id);
+			},
+			onRelease: (listener: () => void) => {
+				told = listener;
+				return () => undefined;
+			},
+		},
+	};
+}
+
+const shown = (item: SessionItem) =>
+	`${item.kind}: ${
+		item.kind === "reasoning"
+			? item.summaries.join("")
+			: "text" in item
+				? item.text
+				: ""
+	}`;
+
+describe("the answer as Claude Code writes it", () => {
+	it("is in the chat while it is written, and the complete one adds no second copy", async () => {
+		const c = computer();
+		const seen: string[][] = [];
+		const { items } = await c.run("briefly, at length", {
+			progress: (now) => seen.push(now.map(shown)),
+		});
+		const user = "userMessage: briefly, at length";
+		expect(seen).toContainEqual([user, "reasoning: Hm."]);
+		expect(seen).toContainEqual([
+			user,
+			"reasoning: Hm.",
+			"agentMessage: the whole long ",
+		]);
+		expect(items.map(shown)).toEqual([
+			user,
+			"reasoning: Hm.",
+			"agentMessage: the whole long answer",
+		]);
+	}, 30_000);
+
+	it("is written to the chat a few times a second, not once per piece", async () => {
+		const c = computer();
+		let writes = 0;
+		await c.run("briefly, at length, many pieces", {
+			progress: () => writes++,
+		});
+		expect(writes).toBeGreaterThan(0);
+		expect(writes).toBeLessThan(10);
+	}, 30_000);
+
+	it("of a helper too, whose Claude Code keeps no commands running", async () => {
+		const c = computer();
+		const seen: string[] = [];
+		await c.run("briefly, at length", {
+			keep: false,
+			progress: (now) => seen.push(...now.map(shown)),
+		});
+		expect(c.log()[0]).toContain("--include-partial-messages");
+		expect(seen).toContain("agentMessage: the whole long ");
+	}, 30_000);
+
+	it("stays as far as it came when the person stops it", async () => {
+		const c = computer();
+		let stopped = false;
+		const { outcome, items } = await c.run("explain at length", {
+			progress: (now) => {
+				if (JSON.stringify(now).includes("the whole long ")) stopped = true;
+			},
+			stopped: () => stopped,
+		});
+		expect(outcome).toBe("cancelled");
+		expect(items.at(-1)).toMatchObject({
+			kind: "agentMessage",
+			text: "the whole long ",
+			streaming: false,
+		});
+	}, 30_000);
+});
+
 describe("Send now while Claude Code works", () => {
+	it("while it writes: its answer is cut and it reads the message at once, in the same turn", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("explain at length", { queuedSends: sends.link });
+		await until("it writes", () =>
+			c.log().some((line) => line.text === "explain at length"),
+		);
+		await new Promise((done) => setTimeout(done, 200));
+		const sentAt = Date.now();
+		sends.send("shorter");
+		await until("read", () => sends.taken.length > 0);
+		expect(Date.now() - sentAt).toBeLessThan(1_500);
+		const { outcome, items, messages } = await running;
+		expect(outcome).toBe("completed");
+		// What the person was reading stays, once, before the message that cut it.
+		expect(items.map(shown)).toEqual([
+			"userMessage: explain at length",
+			"reasoning: Hm.",
+			"agentMessage: the whole long ",
+			"userMessage: shorter",
+			"agentMessage: answer to: shorter",
+		]);
+		expect(messages).toMatchObject([
+			{ role: "user", content: "explain at length" },
+			{ role: "assistant", content: "the whole long " },
+			{ role: "user", content: "shorter" },
+			{ role: "assistant", content: "answer to: shorter" },
+		]);
+	}, 30_000);
+
+	it("while it only thinks: nothing of that is left", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("only think at length", { queuedSends: sends.link });
+		await until("it thinks", () => c.log().some((line) => line.text));
+		await new Promise((done) => setTimeout(done, 200));
+		sends.send("shorter");
+		const { items, messages } = await running;
+		expect(items.map(shown)).toEqual([
+			"userMessage: only think at length",
+			"userMessage: shorter",
+			"agentMessage: answer to: shorter",
+		]);
+		expect(messages).toHaveLength(3);
+	}, 30_000);
+
+	it("while one of ytimesy's own tools runs, which the chat shows no event for: it is not cut off either", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("use an own tool, run a command", {
+			queuedSends: sends.link,
+		});
+		await until("it runs", () => c.log().some((line) => line.text));
+		await new Promise((done) => setTimeout(done, 200));
+		sends.send("one");
+		expect((await running).outcome).toBe("completed");
+		expect(c.written().map((line) => line.priority ?? "after it")).toEqual([
+			"after it",
+			"after it",
+		]);
+	}, 30_000);
+
+	it("while a command runs: the command is left alone and several messages are read right after it, in order", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		const running = c.run("run a command", { queuedSends: sends.link });
+		await until("it runs", () =>
+			c.log().some((line) => line.text === "run a command"),
+		);
+		await new Promise((done) => setTimeout(done, 200));
+		sends.send("one");
+		sends.send("two", "three");
+		const { outcome, items } = await running;
+		expect(outcome).toBe("completed");
+		expect(sends.taken).toEqual(["sent-one", "sent-two", "sent-three"]);
+		expect(
+			c.written().filter((line) => line.priority),
+			"nothing asked it to drop the command",
+		).toEqual([]);
+		// Shown where they were read: after the command, before the answer.
+		expect(
+			items.flatMap((item) =>
+				item.kind === "userMessage"
+					? [item.text]
+					: item.kind === "dynamicToolCall"
+						? ["(command)"]
+						: item.kind === "agentMessage"
+							? [item.text]
+							: [],
+			),
+		).toEqual([
+			"run a command",
+			"(command)",
+			"one",
+			"two",
+			"three",
+			"after the command: one + two + three",
+		]);
+	}, 30_000);
+
+	it("sent before it has read the turn's own message: it is given after that one, never instead of it", async () => {
+		const c = computer();
+		const sends = sendsNow();
+		sends.send("early");
+		const { outcome } = await c.run("explain at length", {
+			queuedSends: sends.link,
+		});
+		expect(outcome).toBe("completed");
+		expect(c.written().map((line) => line.written)).toEqual([
+			"explain at length",
+			"early",
+		]);
+		expect(sends.taken).toEqual(["sent-early"]);
+	}, 30_000);
+
 	it("gives the message to the running CLI; it leaves the queue once the CLI has read it", async () => {
 		const c = computer();
 		const item = {
@@ -391,6 +662,7 @@ describe("Send now while Claude Code works", () => {
 		expect(c.log().filter((line) => line.text)).toHaveLength(2);
 		expect(messages).toMatchObject([
 			{ role: "user", content: "think slowly" },
+			{ role: "assistant", content: "done" },
 			{ role: "user", content: "shorter please" },
 			{ role: "assistant", content: "answer to: shorter please" },
 		]);

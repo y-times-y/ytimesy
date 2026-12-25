@@ -37,6 +37,13 @@ pnpm dist:dir      # unpacked app only (quick check)
 
 macOS builds only on a Mac, Windows only on Windows (or CI), Linux on Linux.
 
+### Which Electron, and why
+
+Electron 44, not 45 (2026-12-24). On a busy Mac with three cores the app on
+45.4.1 stayed on its loading page in 17 of 73 starts, and never on 44.12.1
+(140 starts): electron/electron#55368. No 45 release up to 45.8.2 says it is
+fixed. Before moving to 45 again, repeat that comparison on a busy hosted Mac.
+
 ## Release workflow
 
 The workflow is `.github/workflows/desktop.yml` (live).

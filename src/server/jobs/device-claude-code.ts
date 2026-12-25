@@ -27,6 +27,7 @@ import {
 	UNFINISHED_REQUEST_NOTE,
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
+import { createClaudeLiveWords } from "#/domain/claude-live-words";
 import {
 	HTML_PREVIEW_TOOL,
 	HTML_RENDER_TOOL,
@@ -61,6 +62,7 @@ import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
+import { turnProgressWriter } from "../services/turn-progress-writer";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -185,9 +187,15 @@ const PARK_GRACE_MS = 300;
 /** A message written to the CLI is read at once when it is idle; not read by then, it is not going to be. */
 const UNREAD_MESSAGE_MS = 30_000;
 
-/** One message as the CLI reads it from an open input (`--input-format stream-json`). */
-const inputLine = (uuid: string, text: string) =>
-	`${JSON.stringify({ type: "user", uuid, message: { role: "user", content: [{ type: "text", text }] } })}\n`;
+/**
+ * One message as the CLI reads it from an open input (`--input-format
+ * stream-json`). Written while it works it is read after the next tool result;
+ * an answer without tools has none, so there `cut` ends the model call that
+ * writes it and the next call has the message (measured on 2.1.296 and
+ * 2.1.357: 0.02 s, where it otherwise waited for the whole answer).
+ */
+const inputLine = (uuid: string, text: string, cut = false) =>
+	`${JSON.stringify({ type: "user", uuid, ...(cut ? { priority: "now" } : {}), message: { role: "user", content: [{ type: "text", text }] } })}\n`;
 
 /** What a model that starts beside its own running commands is told (the CLI says they did not finish). */
 const stillRunningNote = (labels: readonly string[]) =>
@@ -693,6 +701,9 @@ async function runClaudeCodeTurn(
 		...(background
 			? ["--input-format", "stream-json", "--replay-user-messages"]
 			: []),
+		// Its words as it writes them (claude-live-words.ts). A message it read is
+		// also repeated at once with it, not only when its whole answer is written.
+		"--include-partial-messages",
 		// As the agent's own tools do here: it works in the chat's worktree.
 		// (Y²'s tools are all its own MCP ones: nothing else is on.)
 		"--permission-mode",
@@ -1032,7 +1043,8 @@ async function runClaudeCodeTurn(
 		resume && left.length
 			? `${stillRunningNote(left.map((task) => task.label))}\n\n${prompt}`
 			: prompt;
-	if (background) child.stdin?.write(inputLine(randomUUID(), sentPrompt));
+	const promptId = randomUUID();
+	if (background) child.stdin?.write(inputLine(promptId, sentPrompt));
 	else child.stdin?.end(sentPrompt);
 	background?.track({
 		chatId: turn.session_id,
@@ -1096,39 +1108,78 @@ async function runClaudeCodeTurn(
 	/** Messages written to the running CLI and not read by it yet, by the id they were written with. */
 	const written = new Map<string, SteeredMessage>();
 	/** Messages of the person the turn took while it ran. */
-	const steered: string[] = [];
+	const steered: { role: "user" | "assistant"; content: string }[] = [];
 	const queued = background ? session.queuedSends : null;
 	let taking = Boolean(queued);
+	/** The CLI has read this turn's own message: before that nothing may overtake it. */
+	let promptRead = false;
+	/** Tool calls without a result yet: a message never cuts one off. */
+	const openCalls = new Set<string>();
+	/** (Read from the lines themselves: ytimesy's own tools have no event of their own.) */
+	const trackCalls = (line: string) => {
+		if (!queued || !line.includes('"tool_')) return;
+		try {
+			const event = JSON.parse(line) as {
+				type?: string;
+				parent_tool_use_id?: unknown;
+				message?: { content?: unknown };
+			};
+			const content = event.message?.content;
+			if (event.parent_tool_use_id || !Array.isArray(content)) return;
+			for (const block of content) {
+				if (event.type === "assistant" && block?.type === "tool_use")
+					openCalls.add(String(block.id));
+				else if (event.type === "user" && block?.type === "tool_result")
+					openCalls.delete(String(block.tool_use_id));
+			}
+		} catch {}
+	};
 	const takeReleased = () => {
-		if (!taking || !queued) return;
+		if (!taking || !queued || !promptRead) return;
 		for (const message of queued.released()) {
 			if ([...written.values()].some(({ item }) => item.id === message.item.id))
 				continue;
 			const uuid = randomUUID();
 			written.set(uuid, message);
-			child.stdin?.write(inputLine(uuid, message.text));
+			child.stdin?.write(inputLine(uuid, message.text, !openCalls.size));
 		}
 	};
 	/** The CLI repeats a message as it reads it: only then is it the turn's, and no longer waiting. */
 	const trackRead = (line: string) => {
-		if (!written.size || !line.includes('"isReplay"')) return;
+		if ((promptRead && !written.size) || !line.includes('"isReplay"')) return;
 		let uuid: unknown;
 		try {
 			uuid = (JSON.parse(line) as { uuid?: unknown }).uuid;
 		} catch {
 			return;
 		}
+		if (uuid === promptId) {
+			promptRead = true;
+			// What was sent now while the turn was being set up.
+			takeReleased();
+			return;
+		}
 		const message = written.get(String(uuid));
 		if (!message) return;
 		written.delete(String(uuid));
 		clearTimeout(unreadTimer);
-		steered.push(message.text);
+		items = [...words.cut(items)];
+		// What it had written when the message cut it is part of the conversation.
+		const last = items.at(-1);
+		if (last?.kind === "agentMessage" && last.text.trim())
+			steered.push({ role: "assistant", content: last.text });
+		steered.push({ role: "user", content: message.text });
 		items = [
 			...items,
 			{ ...message.item, timing: { startedAt: Date.now() } } as SessionItem,
 		];
-		session.publishProgress(items);
+		publish();
 		queued?.taken(message.item.id);
+	};
+	/** The newest items, whoever asks: nothing older can land after them. */
+	const publish = () => {
+		dirty = false;
+		session.publishProgress(items);
 	};
 	let unreadTimer: ReturnType<typeof setTimeout> | undefined;
 	/** The CLI is not wanted after its answer (it did not read a message, or its commands may not run on). */
@@ -1169,11 +1220,29 @@ async function runClaudeCodeTurn(
 		}, 500);
 		answeredTimer.unref?.();
 	};
+	/** The answer as it is written; over once the turn is settled. */
+	const words = createClaudeLiveWords(turn.id);
+	/** Every write stores the chat's items: the words go out in our own loop's windows. */
+	const live = turnProgressWriter(
+		async () => publish(),
+		() => undefined,
+	);
+	let settled = false;
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
+		if (!settled) {
+			const written = words.line(items, line);
+			if (written !== items) {
+				items = [...written];
+				live.stream(items, live.window(items));
+			}
+		}
 		trackTasks(line);
+		trackCalls(line);
 		trackRead(line);
+		// It goes on after a result: what was written to it is being read.
+		if (line.includes('"subtype":"init"')) clearTimeout(unreadTimer);
 		for (const effect of claudeCodeEffects(line, key, {
 			toolName: (id) => tools.get(id),
 		})) {
@@ -1201,8 +1270,17 @@ async function runClaudeCodeTurn(
 					(cancelled || lost || session.wasStopped())
 						? { ...effect.event, failed: false }
 						: effect.event;
-				items = applyApiProgress(items, turn.id, event);
 				dirty = true;
+				if (event.type === "text-delta" || event.type === "reasoning-delta") {
+					const taken = words.settle(
+						items,
+						event.type === "text-delta" ? "text" : "reasoning",
+						event.text,
+					);
+					items = [...taken.items];
+					if (taken.shown) continue;
+				}
+				items = applyApiProgress(items, turn.id, event);
 			} else if (effect.kind === "context") {
 				// The composer's context ring: how full the window is after this
 				// message (the window itself comes from the picked model).
@@ -1298,15 +1376,10 @@ async function runClaudeCodeTurn(
 	});
 
 	const stopTaking = queued?.onRelease(takeReleased);
-	// What was sent now while the turn was being set up.
-	takeReleased();
 
 	// Progress to the chat, and a Stop looked for, while Claude Code works.
 	const watch = setInterval(() => {
-		if (dirty) {
-			dirty = false;
-			session.publishProgress(items);
-		}
+		if (dirty) publish();
 		void session.renew().then(
 			(state) => {
 				if (state === "cancel") cancelled = true;
@@ -1338,6 +1411,8 @@ async function runClaudeCodeTurn(
 	stopTaking?.();
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
+	settled = true;
+	live.supersede();
 	items = applyApiProgress(items, turn.id, {
 		type: "finish",
 		inputTokens: null,
@@ -1424,10 +1499,7 @@ async function runClaudeCodeTurn(
 				)
 		)
 			return fail("Claude Code ended without an answer. Send again.");
-		messages.push(
-			...steered.map((content) => ({ role: "user" as const, content })),
-			{ role: "assistant", content: answer.text },
-		);
+		messages.push(...steered, { role: "assistant", content: answer.text });
 		// The turn's work, committed on the chat's branch here, as for any local
 		// turn. Y² has no worktree: it changes nothing.
 		const tree = worktree;
