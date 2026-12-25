@@ -21,6 +21,7 @@ import { database } from "../database";
 import { alertOwner } from "../owner-alerts";
 import { readFreestyleApiKey } from "./api-key";
 import { boundedFreestyleFetch } from "./bounded-fetch";
+import { deleteUnusedVm } from "./delete-vm";
 import { makeRoomAtMostEvery } from "./machine-failure";
 
 const HOUR_MS = 3_600_000;
@@ -365,11 +366,7 @@ function freestyleFleetReads(client: Freestyle) {
 		},
 		snapshotCount: async () =>
 			(await client.vms.snapshots.list({ limit: 1 })).totalCount,
-		destroyVm: (id: string) =>
-			client.vms
-				.ref(id)
-				.delete()
-				.then(() => undefined),
+		destroyVm: (id: string) => deleteUnusedVm(client, id),
 	};
 }
 

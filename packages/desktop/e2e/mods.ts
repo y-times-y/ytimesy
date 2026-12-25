@@ -40,9 +40,6 @@ export const TOAST_RECORDER = `(() => {
 export const PROBLEM_TOAST =
 	/couldn'?t|could not|can'?t|cannot|failed|went wrong|error|try again|refused|not available/i;
 
-/** React #418 (a hydration text mismatch) during load is known on main; set aside load-time only. */
-const KNOWN_LOAD_ERROR = /Minified React error #418/;
-
 export async function waitUntil(
 	read: () => Promise<boolean>,
 	what: string,
@@ -61,7 +58,7 @@ export async function waitUntil(
 
 /**
  * The page's problems from now on: error toasts and the app's own exceptions
- * (React #418 at load set aside). A mod frame's errors (about:srcdoc) are the
+ * (a reload's too). A mod frame's errors (about:srcdoc) are the
  * mod's, handled by going back to its last working version, not the app's.
  */
 export async function watchProblems(app: Desktop) {
@@ -98,7 +95,7 @@ export async function watchProblems(app: Desktop) {
 					(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
 				)
 				.map((toast) => toast.text),
-			pageErrors: pageErrors.filter((error) => !KNOWN_LOAD_ERROR.test(error)),
+			pageErrors: [...pageErrors],
 		};
 	};
 }
@@ -308,9 +305,7 @@ export class WebTab {
 					(toast) => toast.type === "error" || PROBLEM_TOAST.test(toast.text),
 				)
 				.map((toast) => toast.text),
-			pageErrors: this.pageErrors.filter(
-				(error) => !KNOWN_LOAD_ERROR.test(error),
-			),
+			pageErrors: [...this.pageErrors],
 		};
 	}
 	async screenshot(path: string) {

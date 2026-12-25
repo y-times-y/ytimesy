@@ -9,7 +9,7 @@
 
 # ytimesy
 
-### 云端的 AI 软件工程师
+### 开源 AI 智能体 harness。你自己的编程智能体团队。
 
 <a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="下载 macOS 应用" width="180"></a>
 
@@ -19,7 +19,9 @@
 
 [**官网**](https://ytimesy.com) · [**下载 Mac 版**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**架构**](docs/architecture.md) · [**参与贡献**](CONTRIBUTING.md)
 
-**ytimesy 是一名 AI 软件工程师。** 你可以在任意浏览器里通过云端使用它，也可以用 Mac 桌面应用，凭自己的 Claude Code、ChatGPT 或 API 密钥在自己的电脑上运行对话。两边的对话可以随时互相迁移。
+**每个项目都有一个 Super agent。** 它把工作分给多个编程智能体，跟进它们的进展，需要你做决定时会来问你。
+
+它们可以在你自己的机器上运行，也可以在云端运行，两者都能从任意浏览器远程控制。使用你自己的 Claude、ChatGPT 或 Grok 套餐，或者 API 密钥。应用里有不喜欢的地方？说一声，让它改。
 
 <img src="docs/images/hero.svg" alt="ytimesy 应用界面，包含 Super agent 及其线程。输入一句要求，整个应用就变成那种外观：巨大的行星、漫画页面、夏日傍晚、16 位像素村庄，再回到经典外观" width="900">
 
@@ -40,6 +42,7 @@
 - **供智能体使用的内置浏览器。** 它会打开你的本地应用或文档页面，查看、点击、输入并截图，全程你都能看到。
 - **记忆以普通文件的形式**保存在你的电脑上，图表和示意图等可视化内容直接绘制在对话里。
 - **本机或云端，随你选择。** 想把对话迁到云端，跟智能体说一声就行：它先制定计划，你批准之后才会上传任何内容。ytimesy 也可以完全在云端使用，根本不需要 Mac：云端对话运行在云端机器上，随时可用，任意浏览器都能访问。
+- **远程控制。** 应用运行时，你可以从任意浏览器（包括手机）打开 Mac 上的对话并发送消息。允许哪些操作，由你在那台 Mac 的应用里决定。
 
 ## 为什么选择 ytimesy
 
@@ -59,7 +62,7 @@ ytimesy 本身就是智能体，而不是别家智能体的操作界面。它运
 <img src="docs/images/harness.svg" alt="ChatGPT、Claude、Grok 套餐和 API 密钥接入 ytimesy harness，由它拆分工作、在浏览器中试用、修复未通过的检查并记住你的习惯" width="900">
 </div>
 
-### 每个项目都有自己的机器人
+### 每个项目都有一个 Super agent
 
 **Super agent** 负责协调项目里的所有对话。它会一直关注这些对话，让失败的重新开工，把跑偏的拉回正轨，需要你做决定时主动找你。你可以在它这一个对话里回复所有对话。
 

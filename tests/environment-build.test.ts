@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { environmentRecipe } from "../src/domain/project-environment";
+import { savedTemplateResources } from "../src/server/adapters/freestyle/template-resources";
 import { MemoryWorkspaceRuntime } from "../src/server/adapters/workspace-runtime";
 import {
 	activateEnvironmentBuild,
@@ -59,10 +60,13 @@ beforeAll(async () => {
 		"20260913221500_workspaces_jobs_agent_accounts.sql",
 		"20260927210000_project_environments.sql",
 		"20261013101000_environment_build_release.sql",
+		"20261004020000_project_machine_size.sql",
+		"20261205000000_local_folder_project.sql",
+		"20261224230000_workspace_template_resources.sql",
 	])
 		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
 	await db.exec(
-		`alter table workspace add column template_snapshot_id text, add column template_source_ref text, add column template_source_sha text;`,
+		`alter table workspace add column template_snapshot_id text, add column template_source_ref text, add column template_source_sha text; alter table project add column y_enabled boolean not null default true;`,
 	);
 	await db.exec(
 		await readFile(
@@ -426,4 +430,33 @@ it("builds on the active template when the build is incremental", async () => {
 		expect.objectContaining({ snapshotId: "previous-snapshot" }),
 	);
 	await db.exec("delete from environment_build");
+});
+
+// Production 2026-12-24: the size was only on the build machine, which expired.
+it("saves the template's size with the project when a build is activated", async () => {
+	const runtime = new MemoryWorkspaceRuntime();
+	const size = { cpu: 4, memory: 8192, storage: 16384 };
+	Object.assign(runtime, { resources: async () => size });
+	await db.exec("delete from environment_build");
+	await readyBuild(runtime);
+	const { rows } = await db.query<{
+		template_snapshot_id: string;
+		template_resources: unknown;
+	}>(
+		"select template_snapshot_id,template_resources from workspace where id=$1",
+		[input.workspaceId],
+	);
+	expect(rows[0].template_resources).toEqual({
+		snapshotId: rows[0].template_snapshot_id,
+		...size,
+	});
+	expect(await savedTemplateResources(rows[0].template_snapshot_id)).toEqual(
+		size,
+	);
+	// Another image never borrows it.
+	await db.query(
+		"update workspace set template_snapshot_id='newer' where id=$1",
+		[input.workspaceId],
+	);
+	expect(await savedTemplateResources("newer")).toBeNull();
 });

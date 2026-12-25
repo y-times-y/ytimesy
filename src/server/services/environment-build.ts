@@ -4,6 +4,10 @@ import {
 	dependencyUploadsSettledCommand,
 } from "#/domain/dependency-cache";
 import {
+	ec2TemplateFromSnapshotId,
+	freestyleSnapshotId,
+} from "#/domain/ec2-template";
+import {
 	ENVIRONMENT_BUILD_RECOVERY_SECONDS,
 	ENVIRONMENT_BUILD_TIMEOUT_SECONDS,
 } from "#/domain/environment-build-limits";
@@ -53,6 +57,7 @@ import {
 import { latestEnvironmentRecipes } from "../adapters/environment-recipes";
 import { DETACHED_COMMAND_ROOT } from "../adapters/freestyle/detached-command";
 import { resumableMachineStart } from "../adapters/freestyle/machine-failure";
+import { saveTemplateResources } from "../adapters/freestyle/template-resources";
 import { workspaceRuntimeFromEnv } from "../adapters/freestyle/workspace-runtime";
 import { authorizedRepository, repositoryBranchSha } from "../adapters/github";
 import { receiveBrokeredRepository } from "../adapters/github/git-broker";
@@ -62,10 +67,6 @@ import { projectForOwner } from "../adapters/projects";
 import { guestNodePath } from "../adapters/repository-setup";
 import { ResumeLater } from "../adapters/resumable-commands";
 import { noteUserHub } from "../adapters/user-hub-notes";
-import {
-	ec2TemplateFromSnapshotId,
-	freestyleSnapshotId,
-} from "#/domain/ec2-template";
 import type { WorkspaceRuntime } from "../adapters/workspace-runtime";
 import {
 	recordWorkspaceEvent,
@@ -1143,6 +1144,17 @@ export async function activateEnvironmentBuild(
 	);
 	if (!result.rows.length)
 		throw new Error("Environment build is no longer active.");
+	// Its size is saved with it: the machine it was built on expires. Best
+	// effort; the daily check fills in what is missing.
+	if (!ec2Template)
+		await runtime
+			.resources?.(vm)
+			.then((resources) => saveTemplateResources(snapshotId, resources))
+			.catch(() =>
+				console.warn("Template size was not saved; the daily check retries.", {
+					buildId: id,
+				}),
+			);
 	if (ec2Template)
 		await database().query(
 			"update workspace set ec2_template=$2, ec2_template_built_at=now() where id=$1",

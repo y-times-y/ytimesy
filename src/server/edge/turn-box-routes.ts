@@ -62,7 +62,9 @@ import {
 	localFirstEnabledFor,
 	localOnlyEnabledFor,
 } from "../../domain/turn-executor";
+import { MACHINE_CANNOT_START_MESSAGE } from "../../domain/turn-interruption";
 import type { ApiTurn } from "../adapters/api-turns";
+import { alertMachineCannotStart } from "../adapters/owner-alerts";
 import type { DeviceStartOutcome } from "../services/device-send-start";
 import { deviceCheckFor } from "./turn-box-runner-check";
 import {
@@ -238,6 +240,8 @@ export type TurnBoxEdgeDeps = {
 	readonly countRequest?: (userId: string | null) => void;
 	/** The `vm/*` endpoints (turn-box-vm-routes.ts); absent: they answer 404. */
 	readonly vm?: TurnBoxVmOps;
+	/** Tells the owner a chat gave up on its machine (default: alertMachineCannotStart). */
+	readonly machineCannotStart?: (sessionId: string) => Promise<void>;
 	/**
 	 * Who STS says signed an enrollment request (its instance id), or null;
 	 * absent: enrollment is off (docs/turn-runner-boxes.md, "Enrollment").
@@ -1046,6 +1050,18 @@ export async function routeTurnBoxEdge(
 				return refuse("bad-request", 400);
 			const state = await deps.ops.finalize(turn, input.data);
 			if (state !== null) await releaseTurnBoxVmIdentity(deps.vm, turn);
+			// The box gave the chat up: its machine start is refused for good.
+			if (
+				state === "failed" &&
+				input.data.items?.some(
+					(item) =>
+						item.kind === "error" &&
+						item.message === MACHINE_CANNOT_START_MESSAGE,
+				)
+			)
+				await (deps.machineCannotStart ?? alertMachineCannotStart)(
+					turn.session_id,
+				);
 			return state === null
 				? json({ ok: false, reason: "lease-lost", state: null }, 409)
 				: json({ ok: true, state });

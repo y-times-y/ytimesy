@@ -104,6 +104,11 @@ import {
 	harnessRequiresAccountLogin,
 	selectedHarnessIsConnected,
 } from "#/domain/harness-access";
+import {
+	enterMayWait,
+	type HeldEnter,
+	heldEnterStep,
+} from "#/domain/held-enter";
 import { MAIN_NAME } from "#/domain/helper-names";
 import { SessionItemId } from "#/domain/ids";
 import {
@@ -114,6 +119,7 @@ import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
 import {
 	computerAttachmentRefusal,
+	folderProjectNeedsComputer,
 	folderProjectSendRefusal,
 } from "#/domain/live-computer-send";
 import {
@@ -370,6 +376,7 @@ export function SessionLauncher({
 	projects,
 	selectedProject,
 	projectComputer,
+	openChatMoved = false,
 	onSelectProject,
 	listedTitle,
 	opening = false,
@@ -536,6 +543,8 @@ export function SessionLauncher({
 	 * chat there starts on that computer, in that folder.
 	 */
 	projectComputer?: { readonly deviceId: string; readonly folder: string };
+	/** The open chat moved to the cloud: its next message goes to the project the cloud has it in. */
+	openChatMoved?: boolean;
 	onSelectProject: (id: string) => void;
 	listedTitle?: string;
 	/** An opened chat whose read has not landed: it holds the chat layout, not the new-chat one. */
@@ -1909,6 +1918,26 @@ export function SessionLauncher({
 		sendBlock && (sendBlock.kind === triedBlock || noModelYet)
 			? sendBlock
 			: null;
+	// An Enter refused only because one read of the computers lacked the model
+	// goes when the next read has it, once (domain/held-enter.ts).
+	const heldEnter = useRef<HeldEnter | null>(null);
+	const sendTextLatest = useRef(sendText);
+	sendTextLatest.current = sendText;
+	const sendBlocked = sendBlock !== null;
+	useEffect(() => {
+		const held = heldEnter.current;
+		if (!held) return;
+		const step = heldEnterStep(held, {
+			text: draft,
+			modelId,
+			box: draftKey,
+			at: Date.now(),
+			blocked: sendBlocked,
+		});
+		if (step === "wait") return;
+		heldEnter.current = null;
+		if (step === "send") sendTextLatest.current(held.text.trim());
+	}, [draft, modelId, draftKey, sendBlocked]);
 	function openSendBlockFix(block: ComposerSendBlock) {
 		if (block.action === "model_picker")
 			document.getElementById(MODEL_PICKER_ID)?.click();
@@ -2256,7 +2285,13 @@ export function SessionLauncher({
 		// The text stays in the box; nothing is sent until there is a project.
 		if (projectNotice) return;
 		// A folder project has no cloud: a chat in it runs on this computer.
-		if (folderProject && !(parseLocalRouteId(modelId) && target)) {
+		if (
+			folderProjectNeedsComputer({
+				folderProject: Boolean(folderProject),
+				chatMoved: openChatMoved,
+				onComputer: Boolean(parseLocalRouteId(modelId) && target),
+			})
+		) {
 			// Say why its computer cannot take it (new chats from other devices
 			// off there, or off), not to choose a computer that cannot be chosen.
 			setAttachmentError(
@@ -2272,8 +2307,13 @@ export function SessionLauncher({
 		const blocked = blockedSendAttempt(text, sendBlock);
 		if (blocked) {
 			setTriedBlock(blocked.kind);
+			heldEnter.current =
+				enterMayWait(blocked, modelId) && typed.trim() === draft.trim()
+					? { text: draft, modelId, box: draftKey, at: Date.now() }
+					: null;
 			return;
 		}
+		heldEnter.current = null;
 		// A new chat goes where the person put it, or nowhere: the text stays.
 		if (!goesWhereChosen) {
 			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
@@ -2952,12 +2992,15 @@ export function SessionLauncher({
 				session.agentSessionId &&
 				!placement.data &&
 				(placementWanted || opening) &&
-				!placement.isError &&
-				desktopBridge()?.local ? (
+				!placement.isError ? (
 					// Holds the toggle's room while its place is read, so the chat does not jump when it lands.
+					// Drawn by the server too, and shown only in the app (html[data-desktop], local-devices.css).
 					<div className="chat-place chat-place-holding" aria-hidden="true" />
 				) : null}
-				{!side && session.agentSessionId && desktopBridge()?.computer ? (
+				{!side &&
+				hydrated &&
+				session.agentSessionId &&
+				desktopBridge()?.computer ? (
 					<Suspense fallback={null}>
 						<ComputerUseBanner chatId={session.agentSessionId} />
 					</Suspense>

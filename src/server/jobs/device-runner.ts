@@ -86,6 +86,7 @@ import {
 	localWorkspaceMachines,
 } from "./local-workspace-machines";
 import { createMovedTurnRest } from "./moved-turn-rest";
+import { oneAtATime } from "./one-at-a-time";
 import {
 	DeviceEdgeClient,
 	DeviceNotAuthorized,
@@ -238,6 +239,9 @@ export type DeviceHubOptions = {
 	readonly stableMs?: number;
 	readonly random?: () => number;
 };
+
+/** A pull with no answer after this long no longer holds back the next (the store keeps one copy either way). */
+const INBOX_PULL_GIVE_UP_MS = 30_000;
 
 const DEFAULT_POLL_MS = 3_000;
 /** A Super agent's interrupt waits this long for the stopped turn to be over; its message then waits in the queue. */
@@ -762,7 +766,9 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			? { publicKey: options.hub.publicKey() }
 			: {}),
 	});
-	const pullInbox = async () => {
+	// One pull at a time: the connect and a push often ask together, and both
+	// then fetched and stored the same messages before either ack.
+	const pullInbox = oneAtATime(async () => {
 		const inbox = options.hub?.inbox;
 		if (!inbox || refused || stopped) return;
 		try {
@@ -796,7 +802,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		} catch (error) {
 			refuse(error);
 		}
-	};
+	}, INBOX_PULL_GIVE_UP_MS);
 	const hub = options.hub
 		? new DeviceHubClient({
 				edgeUrl: options.edgeUrl,
@@ -825,7 +831,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				onFrame: (frame: HubToDevice) => {
 					if (frame.t === "wake") {
 						lastWakeAt = Date.now();
-						if (frame.why === "inbox") void pullInbox();
+						if (frame.why === "inbox") pullInbox();
 						else dispatcher.wake();
 					}
 					if (frame.t === "req" && live)
@@ -840,7 +846,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					// A push sent while the socket was down is not repeated: claim now,
 					// and fetch anything sealed that waited.
 					dispatcher.wake();
-					void pullInbox();
+					pullInbox();
 				},
 				onUnavailable: () => {
 					console.log("device hub unavailable: claiming by polling");

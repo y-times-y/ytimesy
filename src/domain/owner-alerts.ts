@@ -12,6 +12,7 @@ export type OwnerAlertKind =
 	| "provider-capacity"
 	| "storage-quota"
 	| "template-missing"
+	| "machine-cannot-start"
 	| "machine-failure-rate"
 	| "canary-stale"
 	| "write-pressure"

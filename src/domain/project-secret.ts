@@ -65,7 +65,7 @@ export const LINK_LEGACY_AGENT_SECRETS = `if [ ! -e ${LEGACY_AGENT_SECRETS_DIREC
 export const SCRUB_AGENT_SECRETS = `rm -rf ${AGENT_SECRETS_DIRECTORY} ${LEGACY_AGENT_SECRETS_DIRECTORY} && test ! -e ${AGENT_SECRETS_DIRECTORY} && test ! -e ${LEGACY_AGENT_SECRETS_DIRECTORY}`;
 
 /** Holds the names of the runtime secrets in the env file, for the commit guard. */
-const REDACTED_NAMES_VARIABLE = "YTIMESY_REDACTED_SECRETS";
+export const REDACTED_NAMES_VARIABLE = "YTIMESY_REDACTED_SECRETS";
 
 export const PROJECT_SECRET_KINDS = [
 	"environment",
@@ -288,19 +288,128 @@ export function secretForms(secret: string): string[] {
 	return [...forms].filter((form) => form.length >= MIN_RUNTIME_SECRET_LENGTH);
 }
 
+/** Every text form of the usable secrets, longest first. */
+export function secretTextForms(secrets: readonly string[]): string[] {
+	return [
+		...new Set(
+			secrets
+				.filter((secret) => secret.length >= MIN_RUNTIME_SECRET_LENGTH)
+				.flatMap(secretForms),
+		),
+	].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Where any form occurs in `text`, as [start, end) in order. Matches that
+ * overlap are one: replacing them one after another would leave the rest of
+ * the second in view.
+ */
+function secretSpans(text: string, forms: readonly string[]) {
+	const found: [number, number][] = [];
+	for (const form of forms)
+		for (let at = text.indexOf(form); at >= 0; at = text.indexOf(form, at + 1))
+			found.push([at, at + form.length]);
+	found.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+	const spans: [number, number][] = [];
+	for (const [start, end] of found) {
+		const last = spans.at(-1);
+		if (last && start < last[1]) last[1] = Math.max(last[1], end);
+		else spans.push([start, end]);
+	}
+	return spans;
+}
+
+/** Where a text that may go on ends safely: before a tail that begins a secret. */
+function heldFrom(
+	text: string,
+	forms: readonly string[],
+	spans: readonly (readonly [number, number])[],
+) {
+	let from = text.length;
+	for (const form of forms)
+		for (
+			let size = Math.min(form.length - 1, text.length);
+			size > text.length - from;
+			size--
+		)
+			if (text.endsWith(form.slice(0, size))) from = text.length - size;
+	for (const [start, end] of spans) if (start <= from && from < end) from = end;
+	return from;
+}
+
+/**
+ * The part of a longer text that is shown, without any part of a secret that
+ * the cut runs through. `before` and `after` are the text on either side of
+ * the cut (at least the longest form's length, less one, or all there is):
+ * they are only looked at. A secret across a cut shows as the placeholder.
+ * With `goesOn` (output still being written, or stopped in the middle), a
+ * tail that may be the start of a secret is left out and returned as `held`.
+ */
+export function maskSecretWindow(
+	window: { before?: string; text: string; after?: string },
+	forms: readonly string[],
+	options: { goesOn?: boolean; keepNewlines?: boolean } = {},
+): { text: string; held: string } {
+	const { before = "", text, after = "" } = window;
+	if (!forms.length) return { text, held: "" };
+	const whole = before + text + after;
+	const spans = secretSpans(whole, forms);
+	const from = before.length;
+	const end = from + text.length;
+	const to =
+		options.goesOn && !after
+			? Math.max(from, heldFrom(whole, forms, spans))
+			: end;
+	let shown = "";
+	let at = from;
+	for (const [start, stop] of spans) {
+		if (stop <= from || start >= to) continue;
+		const last = Math.min(stop, to);
+		shown += whole.slice(at, Math.max(at, start)) + REDACTED;
+		if (options.keepNewlines)
+			shown += "\n".repeat(
+				whole.slice(Math.max(from, start), last).split("\n").length - 1,
+			);
+		at = last;
+	}
+	return { text: shown + whole.slice(at, to), held: whole.slice(to, end) };
+}
+
+/**
+ * The end of a longer text whose start is not at hand, its secrets replaced:
+ * without a first piece that may be the rest of one, and, when it `goesOn`,
+ * without a last one that may be the start of one.
+ */
+export function withoutCutSecrets(
+	text: string,
+	secrets: readonly string[],
+	options: { goesOn?: boolean } = {},
+) {
+	const forms = secretTextForms(secrets);
+	// A piece out of the middle of a long one (a key), with neither end.
+	if (text && forms.some((form) => form !== text && form.includes(text)))
+		return "";
+	let from = 0;
+	for (const form of forms)
+		for (let size = Math.min(form.length - 1, text.length); size > from; size--)
+			if (text.startsWith(form.slice(-size))) from = size;
+	// Up to the end of a whole value it runs into: half of that is no value.
+	for (const [start, end] of secretSpans(text, forms))
+		if (start < from && from < end) from = end;
+	return maskSecretWindow(
+		{ before: text.slice(0, from), text: text.slice(from) },
+		forms,
+		options,
+	).text;
+}
+
 /** Replaces every runtime secret value, and its common encodings, in strings anywhere inside `value`. */
 export function redactSecretValues<T>(value: T, secrets: readonly string[]): T {
-	const usable = secrets
-		.filter((secret) => secret.length >= MIN_RUNTIME_SECRET_LENGTH)
-		.flatMap(secretForms)
-		.sort((a, b) => b.length - a.length);
+	const usable = secretTextForms(secrets);
 	if (!usable.length) return value;
 	const visit = (item: unknown): unknown => {
 		if (typeof item === "string")
-			return usable.reduce(
-				(text, secret) => text.split(secret).join(REDACTED),
-				item,
-			);
+			return maskSecretWindow({ text: item }, usable).text;
 		if (Array.isArray(item)) return item.map(visit);
 		if (item && typeof item === "object" && item.constructor === Object)
 			return Object.fromEntries(

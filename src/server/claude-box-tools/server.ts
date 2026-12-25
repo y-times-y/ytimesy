@@ -18,6 +18,7 @@ import type { AgentToolWorkspace } from "#/server/services/agent-tool-workspace"
 import { apiAgentCommandTools } from "#/server/services/api-agent-command-tools";
 import { leanShapeSurface } from "#/server/services/lean-shape-surface";
 import { runToolForMcp } from "#/server/services/mcp-tool-call";
+import { withTurnSecrets } from "#/server/services/turn-secrets";
 import {
 	BoxMachineRefused,
 	BoxRedactedWrite,
@@ -278,10 +279,12 @@ export async function startClaudeBoxTools(input: {
 		const call = { ran: false, redacted: false };
 		try {
 			const ran = await calls.run(call, () =>
-				runToolForMcp(definition, name, args, {
-					toolCallId: `box-${invocationId ?? randomUUID()}`,
-					signal,
-				}),
+				withTurnSecrets(redact, () =>
+					runToolForMcp(definition, name, args, {
+						toolCallId: `box-${invocationId ?? randomUUID()}`,
+						signal,
+					}),
+				),
 			);
 			return redact.length ? redactSecretValues(ran.reply, redact) : ran.reply;
 		} catch (error) {

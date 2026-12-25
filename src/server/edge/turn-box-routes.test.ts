@@ -12,6 +12,7 @@ import {
 	TURN_BOX_MAX_HISTORY_BYTES,
 	TURN_BOX_PATHS,
 } from "../../domain/turn-box-protocol";
+import { MACHINE_CANNOT_START_MESSAGE } from "../../domain/turn-interruption";
 import {
 	FAKE_DEVICE,
 	FAKE_ITEMS_FROM,
@@ -402,6 +403,32 @@ describe("turn box edge: lease and user checks", () => {
 		expect(
 			(await post(edge, TURN_BOX_PATHS.progress, grant, START)).status,
 		).toBe(409);
+	});
+
+	it("tells the owner when a box gave a chat up because its machine cannot start, and for nothing else", async () => {
+		const told: string[] = [];
+		const finish = async (message: string) => {
+			const edge = await fakeEdge();
+			Object.assign(edge.deps, {
+				machineCannotStart: async (id: string) => {
+					told.push(id);
+				},
+			});
+			const grant = await grantFor(edge);
+			const items = [
+				...START.items,
+				{ kind: "error", id: `${edge.row.id}:lost`, message },
+			];
+			return post(edge, TURN_BOX_PATHS.finalize, grant, {
+				state: "failed",
+				...START,
+				items,
+			});
+		};
+		expect((await finish("Something else.")).status).toBe(200);
+		expect(told).toEqual([]);
+		expect((await finish(MACHINE_CANNOT_START_MESSAGE)).status).toBe(200);
+		expect(told).toHaveLength(1);
 	});
 
 	it("renew refreshes a grant past half its life once, never on replay", async () => {

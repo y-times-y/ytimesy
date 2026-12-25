@@ -374,6 +374,7 @@ import { forgetTurnMemo, setTurnMemo, turnMemo } from "../services/turn-memo";
 import type { TurnMemory } from "../services/turn-memory";
 import { startNextSuggestion } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
+import { withTurnSecrets } from "../services/turn-secrets";
 import {
 	type EarlyRequestReason,
 	type TurnTiming,
@@ -3145,12 +3146,14 @@ async function runApiTurnAttempt(
 				// Background commands that exited since the last step: their cards and notices.
 				const background = noWorkspace
 					? null
-					: await withBackgroundCommandNotices({
-							workspace,
-							sessionId: owner.id,
-							items,
-							messages: history,
-						}).catch((error: unknown) => {
+					: await withTurnSecrets(redact, () =>
+							withBackgroundCommandNotices({
+								workspace,
+								sessionId: owner.id,
+								items,
+								messages: history,
+							}),
+						).catch((error: unknown) => {
 							console.warn("Background commands were not observed.", error);
 							return null;
 						});
@@ -4719,8 +4722,10 @@ async function runApiTurnAttempt(
 										apiTurnFailureMessage(failureStage, error)) +
 									developmentFailureDetail(error);
 		// The heartbeat or the room usually notices the user's Stop before progress does.
+		// Or saving a step does: its write is refused, and that is no failure.
 		const userCancelled =
-			abort.signal.reason instanceof ApiTurnCancelled ||
+			userStopped(abort.signal.reason) ||
+			userStopped(error) ||
 			(abort.signal.aborted &&
 				(await apiTurnCancelRequested(turn).catch(() => false)));
 		items = userCancelled
@@ -4752,19 +4757,23 @@ async function runApiTurnAttempt(
 			}).catch(() => {});
 		// Every failure the user saw leaves a cause, whichever executor ran the turn (the record above is for
 		// turns without model access only).
-		if (!userCancelled)
-			void reportInterruption({
-				kind: "turn-failed",
-				turnId: turn.id,
-				sessionId: turn.session_id,
-				cause: turnFailureCause(
-					failureStage,
-					error,
-					machineFailureMessage(error) ? machineFailureClass(error) : null,
-				),
-				recovered: false,
-				userVisible: true,
-			}).catch(() => {});
+		if (!userCancelled) {
+			const cause = turnFailureCause(
+				failureStage,
+				error,
+				machineFailureMessage(error) ? machineFailureClass(error) : null,
+			);
+			if (ports.turnFailed) ports.turnFailed(cause);
+			else
+				void reportInterruption({
+					kind: "turn-failed",
+					turnId: turn.id,
+					sessionId: turn.session_id,
+					cause,
+					recovered: false,
+					userVisible: true,
+				}).catch(() => {});
+		}
 		// A turn out of time failed, not stopped: the user and a parent agent both hear why.
 		const timedOut = abort.signal.reason instanceof TurnTimeLimitReached;
 		const settledState =

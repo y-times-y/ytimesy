@@ -48,6 +48,7 @@ import {
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
 import { JourneyHung, withDeadline } from "./deadline";
+import { sampleStuck } from "./stuck-process";
 import {
 	modelDrift,
 	notePlaceMismatch,
@@ -846,18 +847,10 @@ export class Desktop {
 	private claudeBin = "";
 	/** The journey's repositories by name. */
 	readonly repos: Record<string, string> = {};
-	/** Uncaught page errors after the page loaded. */
+	/** Uncaught page errors, those while the page loads included (a React hydration error is one). */
 	readonly pageErrors: string[] = [];
 	/** The page's console lines (`[local-send] ...`), for a journey that asserts why a send went the server's way. */
 	readonly consoleLines: string[] = [];
-	/**
-	 * Errors thrown while the page was still loading (before `ready()`): main
-	 * throws a React hydration error (#418) at the app's first load today,
-	 * which no journey here causes. Kept apart so `problems()` can assert that
-	 * nothing is thrown once the page is up.
-	 */
-	readonly loadErrors: string[] = [];
-	private loading = true;
 	/** Toasts of the pages before the last reload or restart. */
 	private readonly earlierToasts: { type: string; text: string }[] = [];
 	/** Each chat's composer model at every open (the invariant: one model per chat). */
@@ -1032,7 +1025,6 @@ export class Desktop {
 			},
 		});
 		this.watchForCrash(this.app);
-		this.loading = true;
 		this.step = "the app's first page (its debugger)";
 		if (first) {
 			const target = await pageTarget(this.app.port, 90_000);
@@ -1041,14 +1033,13 @@ export class Desktop {
 			await first.early(this.cdp);
 		} else this.cdp = await attach(this.context, this.app);
 		this.cdp.on("Runtime.exceptionThrown", (p) => {
-			const error = String(
-				p.exceptionDetails?.exception?.description ??
-					p.exceptionDetails?.text ??
-					"",
-			).slice(0, 300);
-			if (this.loading && error.includes("Minified React error #418"))
-				this.loadErrors.push(error);
-			else this.pageErrors.push(error);
+			this.pageErrors.push(
+				String(
+					p.exceptionDetails?.exception?.description ??
+						p.exceptionDetails?.text ??
+						"",
+				).slice(0, 300),
+			);
 		});
 		this.cdp.on("Runtime.consoleAPICalled", (p) => {
 			const line = ((p.args ?? []) as { value?: unknown }[])
@@ -1063,15 +1054,6 @@ export class Desktop {
 		});
 		await this.cdp.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
-		this.loaded();
-	}
-
-	private loaded() {
-		this.loading = false;
-		if (this.loadErrors.length)
-			console.log(
-				`[e2e] ${this.name}: ${this.loadErrors.length} error(s) during page load set aside (hydration #418 is known on main): ${this.loadErrors.at(-1)}`,
-			);
 	}
 
 	/** Every toast the app's page showed so far (kept across reloads and restarts). */
@@ -1124,12 +1106,10 @@ export class Desktop {
 
 	/** The page is loaded, its composer shows and the chat store is open. */
 	async ready() {
-		this.loading = true;
 		const first = this.options.firstLaunch;
 		if (first) {
 			await must(this.c, first.settled, "the first page to settle", 90_000);
 			await delay(1500);
-			this.loading = false;
 			return;
 		}
 		this.step = "the composer on the app's page";
@@ -1138,7 +1118,6 @@ export class Desktop {
 		await storeOpen(this.c);
 		await this.recordErrorToasts();
 		await delay(1500);
-		this.loading = false;
 	}
 
 	/** Every error toast the page shows from now on, even one that leaves again (window.__e2eErrorToasts). */
@@ -1370,15 +1349,13 @@ export class Desktop {
 		await this.openSidebar();
 		const row = `document.querySelector('li.sidebar-chat-row[data-chat-id="${chatId}"] button.sidebar-chat')`;
 		// Past the five newest finished chats a row waits under "Settled", which a person opens.
+		// Found and clicked in one step: a chat finishing in between moves the row
+		// into the folded section, and a click after the look would find nothing.
 		await must(
 			this.c,
-			`${row} || (document.querySelector('.sidebar-settled > .sidebar-settled-toggle[aria-expanded=false]')?.click(), null)`,
+			`(() => { const row = ${row}; if (row) { row.scrollIntoView({ block: 'center' }); row.click(); return true; } document.querySelector('.sidebar-settled > .sidebar-settled-toggle[aria-expanded=false]')?.click(); return null; })()`,
 			`the sidebar row of ${chatId}`,
 			20_000,
-		);
-		await this.c.eval(
-			`(${row}).scrollIntoView({ block: 'center' }); (${row}).click()`,
-			false,
 		);
 		await must(
 			this.c,
@@ -2399,7 +2376,6 @@ export class Desktop {
 	/** A reload, or with `path` a full page load of another address, as after a site update. */
 	async reload(path?: string) {
 		await this.keepToasts();
-		this.loading = true;
 		this.step = "a reload of the app's page";
 		if (path)
 			await this.c.eval(`location.assign(${JSON.stringify(path)})`, false);
@@ -2408,7 +2384,6 @@ export class Desktop {
 		// The new page has no recorder of its own (the script of the first one went with it).
 		await this.c.eval(TOAST_RECORDER, false).catch(() => undefined);
 		await this.ready();
-		this.loaded();
 		this.step = "the journey's own steps, after a reload";
 	}
 
@@ -2487,7 +2462,8 @@ export class Desktop {
 		lines.push(`its pages: ${pages}`);
 		const table = await run("ps", [
 			"-axo",
-			"pid=,ppid=,stat=,etime=,%cpu=,command=",
+			// (ucomm: what a dead child was, whose command is gone)
+			"pid=,ppid=,stat=,etime=,%cpu=,ucomm=,command=",
 		]);
 		const processes = table
 			.split("\n")
@@ -2499,18 +2475,7 @@ export class Desktop {
 		lines.push("its processes:", ...processes.map((p) => p.slice(0, 220)));
 		// macOS says what a stuck process is doing: the app's own and its pages'.
 		if (process.platform === "darwin")
-			lines.push(
-				...(await Promise.all(
-					processes
-						.filter((p) => !/--type=(?!renderer)/.test(p))
-						.slice(0, 4)
-						.map(async (p) => {
-							const of = p.split(/\s+/)[0] as string;
-							const sample = await run("/usr/bin/sample", [of, "1", "-mayDie"]);
-							return `--- sample of ${of}\n${sample.split("Total number in stack")[0]?.slice(0, 30_000)}`;
-						}),
-				)),
-			);
+			lines.push(...(await sampleStuck(pid, processes)));
 		return lines.join("\n");
 	}
 
@@ -2602,6 +2567,10 @@ function sourceModels(source: string) {
  * Its stored quiet failures go too: the server keeps 30 an hour for a person,
  * and the page errors of the journeys before used them up, so quiet-failures
  * late in a group found nothing stored.
+ *
+ * And its count of new chats: the server allows six a minute (docs/limits.md),
+ * the short journeys of second-send-typing start one every nine seconds, and
+ * the seventh's first message was refused and came back into the box.
  */
 async function resetAccount(context: E2eContext) {
 	const client = new pg.Client({
@@ -2615,12 +2584,13 @@ async function resetAccount(context: E2eContext) {
 	try {
 		await client.query("delete from user_customizations");
 		await client.query("delete from quiet_failure_event");
+		await client.query("delete from chat_creation_rate");
 	} catch (error) {
 		const { rows } = await client.query(
 			"select pid, state, wait_event, now() - xact_start as open_for, left(query, 160) as query from pg_stat_activity where xact_start is not null and pid <> pg_backend_pid()",
 		);
 		throw new Error(
-			`The account's customizations and quiet failures could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
+			`The account's customizations, quiet failures and new-chat count could not be reset: ${String(error)}; open transactions: ${JSON.stringify(rows)}`,
 		);
 	} finally {
 		await client.end().catch(() => undefined);
@@ -2654,7 +2624,8 @@ export async function journey(
 	const limit = TestRunner.getCurrentTest()?.timeout ?? 240_000;
 	const app = await Desktop.create(context, name, options);
 	const all = async () => {
-		app.step = "the reset of the account's customizations and quiet failures";
+		app.step =
+			"the reset of the account's customizations, quiet failures and new-chat count";
 		await resetAccount(context);
 		await app.start();
 		await body(app);

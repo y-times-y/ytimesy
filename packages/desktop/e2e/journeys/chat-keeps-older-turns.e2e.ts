@@ -23,7 +23,6 @@ test("in a browser, a cloud chat with seven turns shows every turn (scrolling up
 		let web: WebPage | null = null;
 		try {
 			web = await WebPage.open(context);
-			const errorsAtLoad = web.pageErrors.length;
 			await web.openThreadByTitle(LONG);
 			expect(await web.shows(longTurns[6] as string)).toBe(true);
 			expect(await web.userMessages(), "every turn, on open").toEqual(
@@ -34,9 +33,7 @@ test("in a browser, a cloud chat with seven turns shows every turn (scrolling up
 			expect(await web.userMessages(), "every turn, after a reload").toEqual(
 				expect.arrayContaining(longTurns),
 			);
-			expect
-				.soft(web.pageErrors.slice(errorsAtLoad), "no page error")
-				.toEqual([]);
+			expect.soft(web.pageErrors, "no page error").toEqual([]);
 		} catch (error) {
 			await web?.keepEvidence("older-turns-cloud-web");
 			throw error;
@@ -84,7 +81,6 @@ test("from the web, a chat on the computer with six turns shows every turn, a se
 				);
 
 				web = await WebPage.open(context);
-				const errorsAtLoad = web.pageErrors.length;
 				await web.openComputerChat(chat.chatId, asks[0] as string);
 				expect(await web.shows(`Echo: ${asks[5]}`)).toBe(true);
 				expect(await web.userMessages(), "every turn, on open").toEqual(
@@ -105,9 +101,7 @@ test("from the web, a chat on the computer with six turns shows every turn, a se
 				expect(await web.userMessages(), "every turn, after a reload").toEqual(
 					expect.arrayContaining([...asks, "Step 7 of the release"]),
 				);
-				expect
-					.soft(web.pageErrors.slice(errorsAtLoad), "no page error")
-					.toEqual([]);
+				expect.soft(web.pageErrors, "no page error").toEqual([]);
 			} catch (error) {
 				await web?.keepEvidence("older-turns-mac-web");
 				throw error;

@@ -75,6 +75,7 @@ import {
 	isEdgeOutage,
 	isMachineRefusalThatPasses,
 	isTransientInfrastructureFailure,
+	MACHINE_CANNOT_START_MESSAGE,
 	ownHoldMessage,
 	shouldRetryStep,
 	stepRetryDelayMs,
@@ -134,6 +135,7 @@ import {
 } from "../adapters/email";
 import { withExecutorBinding } from "../adapters/executor-fetch";
 import { readFreestyleApiKey } from "../adapters/freestyle/api-key";
+import { certainStartRefusal } from "../adapters/freestyle/machine-failure";
 import {
 	isCutConnection,
 	isPlatformRestart,
@@ -1358,6 +1360,8 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	private stepFailuresSince: number | null = null;
 	/** Our own hold's short message while a step only waits for a slot; shown if the window runs out. */
 	private stepWaitMessage: string | null = null;
+	/** Start refusals in a row whose cause waiting does not change (CERTAIN_START_ATTEMPTS). */
+	private certainRefusals = 0;
 	private async advanceTurn(alarmDelayMs = 0) {
 		const active = this.activeTurn();
 		if (!active) return this.wake("turn", null);
@@ -1391,6 +1395,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				failures: active.resumes + 1,
 				firstFailureAt: this.stepFailuresSince ?? Date.now(),
 				now: Date.now(),
+				certainRefusals: this.certainRefusals,
 			})
 		) {
 			// Stop driving it and fail it now, so the chat is free and the user is
@@ -1504,7 +1509,12 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				isPlatformRestart(error) ||
 				isEdgeOutage(error);
 			this.stepFailureTransient = transient;
-			this.stepWaitMessage = ownHoldMessage(error);
+			this.certainRefusals = certainStartRefusal(error)
+				? this.certainRefusals + 1
+				: 0;
+			this.stepWaitMessage = this.certainRefusals
+				? MACHINE_CANNOT_START_MESSAGE
+				: ownHoldMessage(error);
 			this.stepFailuresSince ??= Date.now();
 			const attempt = active.resumes + 1;
 			const delay = !transient
@@ -1522,6 +1532,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		this.stepFailureTransient = null;
 		this.stepFailuresSince = null;
 		this.stepWaitMessage = null;
+		this.certainRefusals = 0;
 		// The step's checkpoint is saved: so is where it read the run's feed.
 		feed?.commit();
 		// The lines that arrived during the step were read: the next batch's
@@ -2358,6 +2369,7 @@ const CRON_EVERY_MINUTES: Readonly<Record<string, number>> = {
 	"evidence-expiry": 360,
 	"archive-expiry": 360,
 	"template-gc": 360,
+	"template-check": 1440,
 };
 
 const edgeExecutorWorker = {
@@ -2477,6 +2489,15 @@ const edgeExecutorWorker = {
 					id: backgroundJobId(`cron:${minute}:template-gc`),
 					kind: "maintenance",
 					action: "template-gc",
+				}),
+			);
+		// Once a day (02:40 Pacific in winter): can every project's chats still start?
+		if (minute % 1440 === 640)
+			jobs.push(
+				backgroundJob.parse({
+					id: backgroundJobId(`cron:${minute}:template-check`),
+					kind: "maintenance",
+					action: "template-check",
 				}),
 			);
 		// Every 6 hours, not hourly: each refresh boots a VM per ready workspace

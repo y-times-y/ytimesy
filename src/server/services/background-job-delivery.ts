@@ -98,6 +98,7 @@ import {
 import { recoverStaleQueuedWorkspaces } from "./stale-workspace-queue";
 import { teardownSubagentForks } from "./subagent-runtime";
 import { recoverChildTurnEvents } from "./subagent-turn-recovery";
+import { checkTemplatesLive } from "./template-check";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
@@ -341,6 +342,14 @@ export async function deliverBackgroundJob(
 					// archived chats whose workspace is checkpointed.
 					await releaseArchivedMachines(machines);
 					await purgeExpiredArchives(machines);
+					break;
+				case "template-check":
+					await checkTemplatesLive(
+						new Freestyle({
+							apiKey: Effect.runSync(readFreestyleApiKey()),
+							fetch: boundedFreestyleFetch(),
+						}),
+					);
 					break;
 				case "template-gc":
 					// EC2 template images no project needs (disks are finite).

@@ -477,6 +477,36 @@ describe("vm/* endpoints", () => {
 		expect(broken.state.handedOff).toEqual([]);
 	});
 
+	// Production 2026-12-24: the box repeated such a start for 15 minutes.
+	it("says when a start is refused for a reason that waiting does not change, and only then", async () => {
+		const ensure = async (detail: string, message = "Could not provision.") => {
+			const edge = await vmEdge({
+				prepare: async () => {
+					throw Object.assign(new Error(message), {
+						name: "WorkspaceProvisionError",
+						detail,
+					});
+				},
+			});
+			return edge.fetchEdge(TURN_BOX_VM_PATHS.ensure, await edge.grant());
+		};
+		const refused = await ensure(
+			"Owned snapshot resources cannot be verified before spending",
+		);
+		expect(refused.status).toBe(503);
+		expect(refused.body).toMatchObject({ reason: "start-refused" });
+		for (const passing of [
+			await ensure("502 bad gateway"),
+			await ensure(
+				"snapshot not found",
+				"This project's workspace environment is being rebuilt",
+			),
+		]) {
+			expect(passing.status).toBe(503);
+			expect(passing.body).not.toMatchObject({ reason: "start-refused" });
+		}
+	});
+
 	it("hands a turn on a machine that grants no identity (EC2) to its chat's object, which serves the tools; without a handoff it is a 503", async () => {
 		const ec2 = await vmEdge({ noGrant: true, handOff: true });
 		const handed = await ec2.fetchEdge(

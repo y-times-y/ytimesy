@@ -1,6 +1,7 @@
+import { posixShellQuoted as quote } from "#/domain/posix-command";
 import type { PublicationAuthor } from "#/domain/publication";
 import { MANAGED_GIT_BOT } from "./managed-git-identity";
-import { commitAllArgv } from "./repository-setup";
+import { commitAllArgv, UNSTAGE_NEW_GENERATED_FILES } from "./repository-setup";
 
 const lockedTurnCommitScript = `import fcntl, os, pathlib, subprocess, sys, tempfile
 directory, turn, command, expected_tree = sys.argv[1:]
@@ -63,5 +64,40 @@ export function automaticTurnCommitArgv(
 		turn,
 		command,
 		expectedTree,
+	];
+}
+
+/** What `nothingToCommitArgv` prints when the checkout holds no work of its own. */
+export const NOTHING_TO_COMMIT = "YTIMESY_NOTHING_TO_COMMIT";
+
+/**
+ * Whether a checkout holds work a commit or a push would take: files as an
+ * automatic commit would stage them (in an index of its own, so the
+ * checkout's stays as it is), and commits, here or on the chat's branch,
+ * that GitHub does not have. Anything it cannot read counts as work.
+ */
+export function nothingToCommitArgv(directory: string, chatBranch: string) {
+	return [
+		"bash",
+		"-c",
+		`set -euo pipefail
+cd ${quote(directory)}
+temporary=$(mktemp -d)
+trap 'rm -rf "$temporary"' EXIT
+index=$(git rev-parse --absolute-git-dir)/index
+if [ -e "$index" ]; then cp "$index" "$temporary/index"; fi
+export GIT_INDEX_FILE="$temporary/index"
+git add -A
+${UNSTAGE_NEW_GENERATED_FILES}
+git diff --cached --quiet
+set -- HEAD
+own=${quote(`refs/heads/${chatBranch}`)}
+if git show-ref --verify --quiet "$own"; then set -- "$@" "$own"; fi
+set -- "$@" --not --remotes
+for ref in refs/ytimesy/base refs/ytimesy/published; do
+  if git show-ref --verify --quiet "$ref"; then set -- "$@" "$ref"; fi
+done
+[ "$(git rev-list --count "$@")" = 0 ]
+echo ${NOTHING_TO_COMMIT}`,
 	];
 }

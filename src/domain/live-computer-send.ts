@@ -17,6 +17,22 @@ export function computerAttachmentRefusal(input: {
 }
 
 /**
+ * Whether a message in this project must run on the project's computer: a
+ * folder project has no cloud. A chat that moved to the cloud is no longer in
+ * the folder, although the page still has the folder project open until the
+ * next message takes it to the chat's new project.
+ */
+export function folderProjectNeedsComputer(input: {
+	readonly folderProject: boolean;
+	/** The open chat moved to the cloud from this page. */
+	readonly chatMoved: boolean;
+	/** A model of a computer that is there is chosen. */
+	readonly onComputer: boolean;
+}): boolean {
+	return input.folderProject && !input.chatMoved && !input.onComputer;
+}
+
+/**
  * Why a message in a project that lives on a computer cannot start a chat
  * there from this composer, in one line: its computer is closed to new chats
  * from other devices (the person turns that on in the app there, not here),

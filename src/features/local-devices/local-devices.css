@@ -51,6 +51,10 @@
 .chat-place-holding {
 	min-height: 28px;
 }
+/* Only the app shows the toggle for every chat; its mark is set before the first paint. */
+html:not([data-desktop]) .chat-place-holding {
+	display: none;
+}
 .chat-place-toggle {
 	display: inline-flex;
 	padding: 2px;
