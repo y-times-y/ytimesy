@@ -261,7 +261,9 @@ describe("a send from the desktop on this computer", () => {
 	it("says why a chat that the page does not read from the store is sent the server's way", async () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
 		const calls = wiredBridge(async () => ({ started: true }));
-		(bridge.current?.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+		vi.mocked(
+			bridge.current?.list as ReturnType<typeof vi.fn>,
+		).mockResolvedValue({
 			available: true,
 			chats: [],
 		});
@@ -295,6 +297,9 @@ describe("the first message of a chat only this computer holds", () => {
 			// In the store under a folder, with no project: the server has no record.
 			{ folder: "/f" },
 		);
+		// It did not take the message, so its copy of the chat does not hold it.
+		if (bridge.current)
+			bridge.current.page = vi.fn(async () => ({ ...page, items: [] }));
 		const { sendOnThisComputerOrServer } = await import("./session-source");
 		const viaServer = vi.fn(async () => "server");
 		await expect(

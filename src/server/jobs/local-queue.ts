@@ -88,6 +88,10 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 	const alone = new Set<string>();
 	const runsAlone = (request: LocalSendRequest) =>
 		alone.has(request.chatId) || deps.runsAlone?.(request) === true;
+	/** Sends being taken now, by message id: the same one again gets the same answer. */
+	const taking = new Map<string, Promise<LocalQueueOutcome>>();
+	/** The message each chat's running turn started from (the store holds it a moment later). */
+	const startedFrom = new Map<string, string>();
 	/** The running turn of a chat that takes released messages as they come. */
 	const takers = new Map<string, () => void>();
 	let pumping: Promise<void> | null = null;
@@ -197,6 +201,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			}
 			if (result.started) {
 				// The chat stays busy until `turnEnded`.
+				startedFrom.set(chatId, head.messageId);
 				store.queueRemove(head.messageId);
 				return;
 			}
@@ -223,31 +228,66 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		return pumping;
 	}
 
+	/** What a message this computer already has is answered with; null for a new one. */
+	function takenBefore(
+		chatId: string,
+		messageId: string,
+		turnId: string,
+	): LocalQueueOutcome | null {
+		const at = store
+			.queueList(chatId)
+			.findIndex((entry) => entry.messageId === messageId);
+		if (at >= 0) return { started: false, queued: true, position: at + 1 };
+		if (
+			startedFrom.get(chatId) === messageId ||
+			(store.positionOfItem?.(chatId, messageId) ?? null) !== null
+		)
+			return { started: true, turnId, messageId };
+		return null;
+	}
+
+	async function takeOnce(
+		request: LocalSendRequest,
+	): Promise<LocalQueueOutcome> {
+		const waiting = store.queueList(request.chatId).length > 0;
+		if (waiting || busy.has(request.chatId)) {
+			// Behind others: the content rules still apply, the state ones are the queue's.
+			const reason = contentDecline(request, {
+				claudeCode: runsAlone(request),
+			});
+			if (reason) return { started: false, reason };
+			return enqueue(request);
+		}
+		const startsAlone = runsAlone(request);
+		const result = await deps.start(request);
+		if (result.started) {
+			busy.add(request.chatId);
+			if (request.messageId) startedFrom.set(request.chatId, request.messageId);
+			if (startsAlone) alone.add(request.chatId);
+			return result;
+		}
+		if (result.reason === "turn-running") return enqueue(request);
+		return result;
+	}
+
 	return {
 		/**
 		 * A send from the page: started now when the chat is idle with nothing
 		 * waiting; kept in order behind a running turn or waiting messages; or
-		 * handed back with the reason it is the server's (`started: false`).
+		 * handed back with the reason it is the server's (`started: false`). The
+		 * same message (by its id) sent again is never taken a second time: the page
+		 * may not have heard the first answer.
 		 */
 		async submit(request: LocalSendRequest): Promise<LocalQueueOutcome> {
-			const waiting = store.queueList(request.chatId).length > 0;
-			if (waiting || busy.has(request.chatId)) {
-				// Behind others: the content rules still apply, the state ones are the queue's.
-				const reason = contentDecline(request, {
-					claudeCode: runsAlone(request),
-				});
-				if (reason) return { started: false, reason };
-				return enqueue(request);
-			}
-			const startsAlone = runsAlone(request);
-			const result = await deps.start(request);
-			if (result.started) {
-				busy.add(request.chatId);
-				if (startsAlone) alone.add(request.chatId);
-				return result;
-			}
-			if (result.reason === "turn-running") return enqueue(request);
-			return result;
+			const id = request.messageId;
+			if (!id) return takeOnce(request);
+			const under = taking.get(id);
+			if (under) return under;
+			const already = takenBefore(request.chatId, id, request.clientTurnId);
+			if (already) return already;
+			const answer = takeOnce(request).finally(() => taking.delete(id));
+			taking.set(id, answer);
+			return answer;
 		},
 		/**
 		 * A started turn in the chat has ended (completed, failed or stopped):
@@ -256,6 +296,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		 */
 		async turnEnded(chatId: string) {
 			busy.delete(chatId);
+			startedFrom.delete(chatId);
 			await pump();
 		},
 		/** Starts what waits where the chat is idle (also the safety net behind `turnEnded`, and a restart's resume). */

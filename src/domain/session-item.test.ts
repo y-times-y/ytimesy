@@ -18,6 +18,7 @@ import {
 	SENDING_AFTER_MS,
 	type SessionItem,
 	sendAppendedItems,
+	sendsAccepted,
 	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
@@ -787,6 +788,27 @@ describe("a repeated message is matched by its client id, never by its words", (
 			now,
 		);
 		expect(kept.map((item) => item.id)).toEqual(["r0", "srv1", "m2"]);
+	});
+
+	it("never calls a message its computer took 'Sending' or not started, however long the chat cannot be read", () => {
+		const shown = {
+			kind: "userMessage" as const,
+			id: SessionItemId("took"),
+			text: "Add a changelog",
+			sending: true as const,
+		};
+		const sends = sendsAccepted(
+			[{ id: "took", text: "Add a changelog", sentAt: 0 }],
+			"took",
+		);
+		for (const now of [SENDING_AFTER_MS + 1, SEND_STALLED_AFTER_MS + 1]) {
+			const [item] = itemsKeepingSends([shown], [], sends, now);
+			expect(item).toEqual({
+				kind: "userMessage",
+				id: "took",
+				text: "Add a changelog",
+			});
+		}
 	});
 
 	it("a send no view holds is 'Sending' first, then reported as not started", () => {

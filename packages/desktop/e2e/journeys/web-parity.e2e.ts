@@ -451,6 +451,50 @@ test("a read of the computer's chat that fails for a moment leaves the chat open
 		expect(await web.page.locator("textarea").first().inputValue()).toBe("");
 	}));
 
+// The computer took the message, then the read right after it failed: the page
+// said it was not sent and put it back in the box, and it ran a second time.
+test("a message the computer took stays sent when the chat cannot be read after it, and runs once", () =>
+	withWeb("web-accepted-unread", async (app, open) => {
+		const { chatId } = await projectWithChat(app, "Write the release notes");
+		const web = await open();
+		await web.openThread(chatId);
+		expect(await web.shows("Echo: Write the release notes")).toBe(true);
+		const box = web.page.locator("textarea").first();
+		let failing = false;
+		let failed = 0;
+		await web.page.route("**/api/local-live/read", async (route) => {
+			if (!failing) return route.continue();
+			failed++;
+			await route.fulfill({ status: 503, json: { error: "unavailable" } });
+		});
+		app.model.sent.add("Add a changelog");
+		await box.click();
+		await box.fill("Add a changelog");
+		failing = true;
+		await box.press("Enter");
+		await web.until(
+			async () => app.model.requestsFor("Add a changelog").length,
+			(count) => count > 0,
+			20_000,
+		);
+		// Past the 30 s after which an unanswered send is called not started.
+		await delay(33_000);
+		expect(failed, "the reads after the send failed").toBeGreaterThan(0);
+		expect(await box.inputValue(), "not put back in the box").toBe("");
+		expect(await web.userMessages()).toEqual([
+			"Write the release notes",
+			"Add a changelog",
+		]);
+		expect(await web.toasts()).toEqual([]);
+		failing = false;
+		expect(await web.shows("Echo: Add a changelog")).toBe(true);
+		expect(await web.userMessages(), "shown once").toEqual([
+			"Write the release notes",
+			"Add a changelog",
+		]);
+		expect(app.model.requestsFor("Add a changelog")).toHaveLength(1);
+	}));
+
 test("from the web, a file attached to a message for a chat on the computer is never dropped silently", () =>
 	withWeb(
 		"web-attachment",
