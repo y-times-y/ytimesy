@@ -35,6 +35,7 @@ import {
 	backgroundRunsOfHeldChat,
 } from "#/domain/agent-panel";
 import type { AgentProviderId } from "#/domain/agent-provider";
+import type { OpenedSessionView } from "#/domain/agent-sessions-view";
 import { shouldPollSubagents } from "#/domain/agent-task";
 import { chatCanvases } from "#/domain/canvas";
 import {
@@ -83,8 +84,10 @@ import {
 } from "#/domain/edited-file-panel";
 import {
 	ENVIRONMENT_SETUP_PROMPT,
+	isSetupChatTitle,
 	setupRequestKeeping,
 } from "#/domain/environment-setup";
+import { CARRY_ON_TEXT, showFirstHello } from "#/domain/first-hello";
 import { issueNumberFromChatTitle } from "#/domain/github-issues";
 import {
 	harnessLoginIsPending,
@@ -348,12 +351,13 @@ import { modPage } from "../mods/mod-page";
 import { ModPart } from "../mods/mod-parts";
 import { modThreadsOf, useModPaletteItems } from "../mods/mod-small-slots";
 import { modThreads } from "../mods/mod-surface-services";
+import { noteFirstAnswer } from "../onboarding/first-answer";
+import { FirstHello } from "../onboarding/first-hello";
 import { requestJson, retryTransientRead } from "../projects/api";
 import {
 	environmentProgressQuery,
 	HeldForSetupMessage,
 } from "../projects/environment-build-progress";
-import { FirstProjectHeading } from "../projects/first-project-heading";
 import { useProjectForFolder } from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
 import { noteChatOpened, noteMessageSent } from "../projects/still-here";
@@ -498,7 +502,6 @@ import {
 import type { PullRequestChat } from "./pull-request-marks";
 import { referenceClick } from "./reference-click";
 import { chatRemoval, projectRemoval } from "./sidebar-removals";
-import { ThreadEmptyState } from "./thread-empty-state";
 import { readCloudConsentFn } from "./training-consent.fn";
 import { UsageWarningBanner } from "./usage-warning-banner";
 import { useChatHarness } from "./use-chat-harness";
@@ -1040,8 +1043,14 @@ export function WorkspaceHome({
 	const allChatListsLoaded =
 		projects.data !== undefined &&
 		projectChatLists.every((list) => list.data !== undefined);
-	const totalChatCount = projectChats.reduce(
-		(sum, group) => sum + group.chats.length,
+	/** Without what is there before anyone writes: a Super agent, a setup chat, an empty new chat. */
+	const personalChatCount = projectChats.reduce(
+		(sum, group) =>
+			sum +
+			group.chats.filter(
+				(chat) =>
+					chat.role !== "y2" && !chat.unused && !isSetupChatTitle(chat.title),
+			).length,
 		0,
 	);
 	// Every repository connected to a project: the Pull requests and Issues pages
@@ -2568,6 +2577,13 @@ export function WorkspaceHome({
 		projects: projectChats,
 		local: localChatTitleMap,
 	});
+	const answered =
+		personalChatCount > 1 ||
+		(session.turnStatus === "completed" &&
+			session.items.some((item) => item.kind === "agentMessage"));
+	useEffect(() => {
+		if (answered) noteFirstAnswer();
+	}, [answered]);
 	const followUpLayout =
 		(loadingChatId !== null && loadingChatId === activeSessionId) ||
 		sessionUsesFollowUpLayout({
@@ -2576,7 +2592,6 @@ export function WorkspaceHome({
 			listedTitle,
 		});
 	// Read from the server's list, so the first paint already shows it.
-	const noProjects = projects.data?.length === 0;
 
 	function sessionScope() {
 		return {
@@ -4574,6 +4589,17 @@ export function WorkspaceHome({
 		openChat(id);
 	}
 
+	/** The first hello's Carry on: the session's chat opens and its work goes on. */
+	function carryOnImported(opened: OpenedSessionView) {
+		openImportedChat(opened.chatId);
+		autoSendEpochRef.current = sessionEpoch.current;
+		setComposerPrefill({ text: CARRY_ON_TEXT, at: Date.now(), send: true });
+	}
+	const openRepositoryPicker = useCallback(
+		() => setProjectPickerOpen(true),
+		[],
+	);
+
 	function openChat(id: string) {
 		noteUiAction("open-chat");
 		noteChatOpened();
@@ -5325,6 +5351,15 @@ export function WorkspaceHome({
 		activeSessionId,
 		project: selectedProject,
 	});
+	const greeting =
+		!followUpLayout &&
+		!ySquaredOpen &&
+		showFirstHello({
+			projectCount: projects.data?.length ?? null,
+			chatCount: allChatListsLoaded ? personalChatCount : null,
+		});
+	// The hello has the message box where the first chat will have it.
+	const paneLayout = followUpLayout || greeting ? "chat" : "empty";
 	const splitRatio = inspectorSplitRatio({
 		custom: customSplit,
 		pane: inspectorPaneWidth({
@@ -6141,14 +6176,14 @@ export function WorkspaceHome({
 									compact={singlePane}
 									ratio={splitRatio}
 									view={inspectorView}
-									layout={followUpLayout ? "chat" : "empty"}
+									layout={paneLayout}
 									onResize={setCustomSplit}
 									onReset={() => setCustomSplit(null)}
 								>
 									<section
 										className="welcome-panel"
 										aria-label="Get started"
-										data-layout={followUpLayout ? "chat" : "empty"}
+										data-layout={paneLayout}
 										inert={singlePane && inspectorOpen}
 										aria-hidden={singlePane && inspectorOpen}
 									>
@@ -6224,10 +6259,7 @@ export function WorkspaceHome({
 												<div className="session-title-copy" />
 											</div>
 										)}
-										<div
-											className="welcome-content"
-											data-layout={followUpLayout ? "chat" : "empty"}
-										>
+										<div className="welcome-content" data-layout={paneLayout}>
 											{followUpLayout ? null : (
 												// A mod may draw the new-thread screen above the composer (mod-parts.ts).
 												<ModPart
@@ -6244,14 +6276,7 @@ export function WorkspaceHome({
 													}
 													maxHeight={720}
 												>
-													{noProjects ? (
-														<FirstProjectHeading
-															projects={projects.data ?? []}
-															onOpenedFolder={(project) =>
-																selectProject(project.id)
-															}
-														/>
-													) : null}
+													{null}
 												</ModPart>
 											)}
 											<GuardedSessionLauncher
@@ -6264,25 +6289,30 @@ export function WorkspaceHome({
 												}}
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
+												greeting={greeting}
 												projectComputer={projectComputer}
 												openChatMoved={openChatMoved && !composerDraft}
 												mentionThreads={mentionThreads}
 												emptyState={
 													ySquaredOpen
-														? (send, welcome) => (
+														? (_send, welcome) => (
 																<YSquaredEmptyState
-																	onSend={send}
 																	{...(welcome ? { welcome } : {})}
 																/>
 															)
-														: selectedProject
-															? (send) => (
-																	<ThreadEmptyState
+														: greeting
+															? (send, _welcome, waiting) => (
+																	<FirstHello
+																		accountName={account?.name}
+																		project={selectedProject}
+																		projects={projects.data ?? []}
+																		waiting={waiting}
 																		onSend={send}
-																		projectCount={projects.data?.length ?? 0}
-																		chatCount={
-																			allChatListsLoaded ? totalChatCount : null
+																		onChooseRepository={openRepositoryPicker}
+																		onOpenedFolder={(project) =>
+																			selectProject(project.id)
 																		}
+																		onCarryOn={carryOnImported}
 																	/>
 																)
 															: undefined

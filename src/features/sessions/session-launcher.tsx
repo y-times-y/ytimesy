@@ -176,6 +176,12 @@ import {
 	composerSendBlock,
 } from "#/domain/send-blocked";
 import {
+	dropWaitingMessage,
+	keepWaitingMessage,
+	readWaitingMessage,
+	waitingMessageStep,
+} from "#/domain/send-when-ready";
+import {
 	continuedChatAwaitsMessage,
 	isQueuedUserMessage,
 	lastUserMessageText,
@@ -251,7 +257,12 @@ import type { PublicCodexSession } from "#/server/services/codex-workspace-sessi
 import type { OpenChatSide } from "#/server/services/open-chat-side";
 import { useLocalChatPrivate } from "../analytics/use-local-chat-private";
 import type { CanvasFocus } from "../canvas/canvas-open-context";
-import { SetupChecklist } from "../onboarding/setup-checklist";
+import { ChangeAppCard } from "../mods/change-app-card";
+import { useCustomizationOn } from "../mods/customization-flag";
+import {
+	closeFirstChatCard,
+	takesFirstChatCard,
+} from "../onboarding/first-chat-card";
 import { saveDefaultBranchPushFn } from "../workspace/default-branch-push.fn";
 import { listProjectCommandsFn } from "../workspace/explorer.fn";
 import { saveProjectSecretFn } from "../workspace/project-secrets.fn";
@@ -403,6 +414,7 @@ export function SessionLauncher({
 	onOpenSettings,
 	setupPlaceholder,
 	branchless = false,
+	greeting = false,
 	emptyState,
 	mentionThreads = NO_MENTION_THREADS,
 }: {
@@ -415,11 +427,18 @@ export function SessionLauncher({
 	mentionThreads?: readonly MentionThread[];
 	/** A chat without a branch of its own (Y²): no branch pill or picker. */
 	branchless?: boolean;
+	/** The empty state is a new account's first hello: the box sits at the bottom, as in a chat. */
+	greeting?: boolean;
 	/**
 	 * Drawn instead of the transcript while the chat has no messages; `send`
-	 * sends a message the way the message box does.
+	 * sends a message the way the message box does. `waiting`: a message was
+	 * sent and waits in the box for a project.
 	 */
-	emptyState?: (send: (text: string) => void, welcome?: string) => ReactNode;
+	emptyState?: (
+		send: (text: string) => void,
+		welcome: string | undefined,
+		waiting: boolean,
+	) => ReactNode;
 	/** The project's setup runs in the background: the empty composer says so. */
 	setupPlaceholder?: string | null;
 	/** Opens Settings at a section: the fix a blocked send points to. */
@@ -1914,8 +1933,19 @@ export function SessionLauncher({
 		(sendBlock?.kind === "no_model" ||
 			sendBlock?.kind === "model_unavailable") &&
 		(cloudModelIds?.length === 0 || session.sendBlockers?.includes("no_model"));
+	// A message kept from before a reload (GitHub, a plan) still says what it needs.
+	const [waitingText, setWaitingText] = useState<string | null>(null);
+	useEffect(() => {
+		if (side) return;
+		setWaitingText(
+			readWaitingMessage(window.sessionStorage, Date.now())?.text ?? null,
+		);
+	}, [side]);
 	const shownSendBlock =
-		sendBlock && (sendBlock.kind === triedBlock || noModelYet)
+		sendBlock &&
+		(sendBlock.kind === triedBlock ||
+			noModelYet ||
+			waitingText === draft.trim())
 			? sendBlock
 			: null;
 	// An Enter refused only because one read of the computers lacked the model
@@ -2074,6 +2104,21 @@ export function SessionLauncher({
 	const catalogSettled =
 		connectedProviderId(session.connection) === harnessId ||
 		(catalog.isFetched && !catalog.isPlaceholderData);
+	// A new chat starts on the ChatGPT account. Without one it goes on ytimesy's
+	// own agent, which runs every other plan and key and says when there is none.
+	const noChatgptAccount =
+		newChat &&
+		!side &&
+		!ySquaredKind &&
+		!opening &&
+		harnessId === "codex" &&
+		connectedProviderId(session.connection) !== "codex" &&
+		catalog.isFetched &&
+		!catalog.isPlaceholderData &&
+		catalog.data?.length === 0;
+	useEffect(() => {
+		if (noChatgptAccount) onHarnessIdChange("api");
+	}, [noChatgptAccount, onHarnessIdChange]);
 	/** The chat the composer's model was set for: another chat's never carries over. */
 	const modelChat = useRef(session.agentSessionId ?? null);
 	// One rule decides the composer's model (chat-composer-model.ts): this chat's
@@ -2273,6 +2318,39 @@ export function SessionLauncher({
 		});
 	}, [side]);
 
+	/** Sent before the account could run it: the text waits in the box, and goes by itself (send-when-ready.ts). */
+	function waitToSend(typed: string) {
+		if (side || followUpLayout || !typed.trim()) return;
+		if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
+		keepWaitingMessage(window.sessionStorage, {
+			text: typed.trim(),
+			at: Date.now(),
+		});
+		setWaitingText(typed.trim());
+	}
+	const cannotSendYet =
+		!selectedProject || sendBlocked || !composerCanSend(draft, false);
+	useEffect(() => {
+		// An empty box is one whose text is still being restored.
+		if (side || followUpLayout || !draft.trim()) return;
+		const waiting = readWaitingMessage(window.sessionStorage, Date.now());
+		const step = waitingMessageStep({ waiting, draft, blocked: cannotSendYet });
+		if (step !== "send" && step !== "drop") return;
+		dropWaitingMessage(window.sessionStorage);
+		setWaitingText(null);
+		if (step === "send") sendTextLatest.current(draft);
+	}, [draft, cannotSendYet, followUpLayout, side]);
+
+	const customizationOn = useCustomizationOn();
+	const [changeCardFor, setChangeCardFor] = useState<string | null>(null);
+	const hasTurn = timelineItems.length > 0;
+	// Read after hydration: only this browser knows whether this is the first chat.
+	useEffect(() => {
+		const id = session.agentSessionId;
+		if (side || ySquaredKind || !customizationOn || !id || !hasTurn) return;
+		setChangeCardFor(takesFirstChatCard(id) ? id : null);
+	}, [side, ySquaredKind, customizationOn, session.agentSessionId, hasTurn]);
+
 	function sendText(typed: string, continueOn?: string, messageId?: string) {
 		const text = sendableDraft(typed);
 		const projectNotice = text
@@ -2282,8 +2360,11 @@ export function SessionLauncher({
 				})
 			: null;
 		setNoProject(projectNotice);
-		// The text stays in the box; nothing is sent until there is a project.
-		if (projectNotice) return;
+		// The text stays in the box; it goes by itself once there is a project.
+		if (projectNotice) {
+			waitToSend(typed);
+			return;
+		}
 		// A folder project has no cloud: a chat in it runs on this computer.
 		if (
 			folderProjectNeedsComputer({
@@ -2307,6 +2388,12 @@ export function SessionLauncher({
 		const blocked = blockedSendAttempt(text, sendBlock);
 		if (blocked) {
 			setTriedBlock(blocked.kind);
+			// A computer missing from one read has its own, shorter wait (heldEnter).
+			if (
+				(blocked.kind === "no_model" || blocked.kind === "github") &&
+				!enterMayWait(blocked, modelId)
+			)
+				waitToSend(typed);
 			heldEnter.current =
 				enterMayWait(blocked, modelId) && typed.trim() === draft.trim()
 					? { text: draft, modelId, box: draftKey, at: Date.now() }
@@ -2321,8 +2408,11 @@ export function SessionLauncher({
 			return;
 		}
 		setWrongPlaceFor(null);
-		if (!composerCanSend(text, false) || attachmentError || sideUnavailable)
+		if (!composerCanSend(text, false) || attachmentError || sideUnavailable) {
+			// What the account can run is still being read: a click in the hello is not lost.
+			if (greeting && text) waitToSend(typed);
 			return;
+		}
 		// A new local chat names the folder it works in on this computer.
 		const localPlace =
 			!followUpLayout && !ySquaredKind && parseLocalRouteId(modelId) && target
@@ -2338,6 +2428,9 @@ export function SessionLauncher({
 			return;
 		}
 		setFolderAskedFor(null);
+		// It is going now, whoever sent it: nothing waits to send it again.
+		dropWaitingMessage(window.sessionStorage);
+		setWaitingText(null);
 		const files = attachments;
 		captureAnalytics("prompt_submitted", {
 			runtime: harnessId,
@@ -2672,7 +2765,7 @@ export function SessionLauncher({
 		<section
 			className="session-launcher"
 			aria-labelledby="session-title"
-			data-layout={followUpLayout ? "chat" : "empty"}
+			data-layout={followUpLayout || greeting ? "chat" : "empty"}
 			// The chat this view holds (absent until the page has taken it): what a driven run waits for.
 			data-open-chat={session.agentSessionId ?? undefined}
 		>
@@ -2748,6 +2841,7 @@ export function SessionLauncher({
 					{emptyState(
 						(text) => sendText(text),
 						welcomeOnlyText(timelineItems) ?? undefined,
+						noProject !== null && !selectedProject,
 					)}
 				</div>
 			) : (
@@ -2863,6 +2957,17 @@ export function SessionLauncher({
 								)
 							: undefined
 					}
+					closing={
+						changeCardFor !== null &&
+						changeCardFor === session.agentSessionId ? (
+							<ChangeAppCard
+								onClose={() => {
+									closeFirstChatCard();
+									setChangeCardFor(null);
+								}}
+							/>
+						) : undefined
+					}
 					stopping={stopping}
 					onRemoveQueued={onRemoveQueued}
 					onEditQueued={onEditQueued}
@@ -2874,6 +2979,8 @@ export function SessionLauncher({
 			)}
 			<div className="session-dock">
 				{!side &&
+				// The hello asks for the first project itself.
+				!(greeting && !selectedProject && !projectPickerOpen) &&
 				visibleSlashCommands.length === 0 &&
 				visibleMentions.length === 0 ? (
 					<ProjectContext
@@ -3087,31 +3194,6 @@ export function SessionLauncher({
 							{Y_SQUARED_CLAUDE_CODE_NOTE}
 						</p>
 					) : null}
-					{/* Above the composer, not in it: the composer is a grid of named areas and an unplaced card lands in one cell. */}
-					{/* Not for a chat that runs on this computer (it needs no GitHub app) or one already working. */}
-					{!side &&
-					!opening &&
-					session.items.length === 0 &&
-					session.turnStatus !== "running" &&
-					!(session.agentSessionId && placement.data?.place === "device") &&
-					// A new chat on a computer this browser lists live needs no GitHub app either.
-					!(
-						modelPlaces.local &&
-						localModelChosen &&
-						isLiveComputer(target?.id)
-					) ? (
-						<SetupChecklist
-							{...(target?.here && desktopBridge()?.local?.agentSessions
-								? {
-										sessionImport: {
-											currentFolder: localFolder,
-											allowedFolders: target.folders.map((entry) => entry.path),
-											onReady: openImported,
-										},
-									}
-								: {})}
-						/>
-					) : null}
 					{/* Above the composer, not in it: inside, the card lands in one cell of its grid and bends the composer. */}
 					{shownSendBlock && !(noProject && !selectedProject) ? (
 						<SendBlockStep
@@ -3279,7 +3361,7 @@ export function SessionLauncher({
 								{helperError}
 							</p>
 						) : null}
-						{noProject && !selectedProject ? (
+						{noProject && !selectedProject && !greeting ? (
 							<p className="session-attachment-error" role="alert">
 								{noProject}{" "}
 								<button

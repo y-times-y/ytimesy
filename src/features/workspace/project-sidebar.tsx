@@ -118,6 +118,7 @@ import {
 	useFirstPaint,
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
+import { SessionsFoundCard } from "../local-import/sessions-found-card";
 import { ModPageNavItems } from "../mods/mod-full-page";
 import { ModSidebarSections } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
@@ -1974,6 +1975,7 @@ export function ProjectSidebar({
 					{projects.length || projectsLoading ? null : (
 						<p className="sidebar-empty">No projects yet.</p>
 					)}
+					<SessionsFoundCard />
 					{onOpenSettings ? (
 						<SidebarAccountButton onOpen={onOpenSettings} initial={account} />
 					) : null}

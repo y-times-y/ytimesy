@@ -1,0 +1,53 @@
+/* The sign-in page on a wide screen: the form on the left, the app on the right. */
+.onboarding-form {
+	display: grid;
+	place-items: center;
+	width: 100%;
+}
+.sign-in-stage {
+	display: none;
+}
+@media (min-width: 1080px) {
+	.onboarding-shell[data-beside] {
+		grid-template-columns: minmax(420px, 5fr) 7fr;
+		place-items: stretch;
+		padding: 12px;
+	}
+	.onboarding-shell[data-beside] .onboarding-form {
+		padding: 12px 24px;
+	}
+	.sign-in-stage {
+		position: relative;
+		display: block;
+		overflow: hidden;
+		border-radius: 18px;
+		background: #0d0d0d;
+	}
+}
+.sign-in-stage-view {
+	position: absolute;
+	inset: 0;
+	animation: sign-in-stage-in 0.9s ease both;
+}
+.sign-in-stage-window {
+	container-type: inline-size;
+	position: absolute;
+	top: 9%;
+	left: 7%;
+	width: 1240px;
+	overflow: hidden;
+	border: 1px solid rgb(255 255 255 / 0.14);
+	border-radius: 14px;
+	background: #111;
+	box-shadow: 0 30px 80px rgb(0 0 0 / 0.45);
+}
+@keyframes sign-in-stage-in {
+	from {
+		opacity: 0;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sign-in-stage-view {
+		animation: none;
+	}
+}

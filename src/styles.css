@@ -6253,7 +6253,7 @@ details.environment-build[open] > summary .session-activity-chevron {
 
 /* An empty chat's own content in place of its transcript (SessionLauncher
    emptyState), centered in the space the transcript would fill. Y²'s says
-   what it is for and offers questions that send at a click. */
+   what it is for. */
 .session-empty-state {
 	display: flex;
 	flex: 1;
@@ -6275,33 +6275,6 @@ details.environment-build[open] > summary .session-activity-chevron {
 	color: var(--list-text-muted);
 	font-size: 13px;
 	line-height: 18px;
-}
-.y-squared-suggestions {
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	gap: 6px;
-	margin: 0;
-	padding: 0;
-	list-style: none;
-}
-.y-squared-suggestion {
-	height: 26px;
-	padding: 0 10px;
-	border: 1px solid #ffffff14;
-	border-radius: 13px;
-	background: #ffffff06;
-	color: var(--list-text-secondary);
-	font-size: 12px;
-	cursor: pointer;
-}
-.y-squared-suggestion:hover {
-	background: #ffffff0f;
-	color: var(--list-text-strong);
-}
-.y-squared-suggestion:focus-visible {
-	outline: 2px solid #aaa;
-	outline-offset: 1px;
 }
 
 /* Live references in Y and Y² replies (agent-reference-chips.tsx): a thread

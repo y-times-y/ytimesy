@@ -838,7 +838,7 @@ export async function listSessionPullRequests(token: string, fullName: string) {
 }
 
 /** The latest check runs and commit statuses on a commit; empty when GitHub refuses. */
-async function headChecks(
+export async function headChecks(
 	github: ReturnType<typeof githubClient>,
 	owner: string,
 	repo: string,

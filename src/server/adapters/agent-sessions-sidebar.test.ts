@@ -257,6 +257,21 @@ it("never opens the project's setup chat by itself, only when it is linked", asy
 	expect((await chatToOpenMetadata("alice", project, setup))?.id).toBe(setup);
 });
 
+it("never opens the Super agent by itself: a project opens on a fresh thread", async () => {
+	const { chatToOpenMetadata } = await import("./agent-sessions");
+	const superAgent = await chat("Super agent");
+	await db.query(
+		"update agent_session set chat_role='y2', updated_at=now()+interval '1 hour' where id=$1",
+		[superAgent],
+	);
+	expect(await chatToOpenMetadata("alice", project)).toBeNull();
+	const task = await chat("Fix login");
+	expect((await chatToOpenMetadata("alice", project))?.id).toBe(task);
+	expect((await chatToOpenMetadata("alice", project, superAgent))?.id).toBe(
+		superAgent,
+	);
+});
+
 it("marks only opened, never-used chats as unused", async () => {
 	const { chatsFromAgentSessions } = await import("#/domain/agent-session");
 	const draft = await chat("New session");
