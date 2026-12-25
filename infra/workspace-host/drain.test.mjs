@@ -93,6 +93,15 @@ describe("draining", () => {
 		assert.equal((await workspaces.exec("aaaa1111", { command: "true" })).exitCode, 0);
 	});
 
+	it("says when it is only restarting, and a reclaim notice during the restart wins", async () => {
+		const { backend } = memoryBackend();
+		const workspaces = host(backend, { capacity: 5 });
+		workspaces.setDraining("restart");
+		assert.deepEqual([(await workspaces.health()).draining, (await workspaces.health()).restarting], [true, true]);
+		workspaces.setDraining("terminate");
+		assert.deepEqual([(await workspaces.health()).draining, (await workspaces.health()).restarting], [true, undefined]);
+	});
+
 	it("tells the edge in its heartbeat the moment it drains", async () => {
 		const { backend } = memoryBackend();
 		const workspaces = host(backend);
@@ -312,6 +321,23 @@ describe("an agent that restarts after the notice", () => {
 		await drain.terminate("spot interruption", "{}");
 		assert.deepEqual(events, ["persist:spot interruption", "save", "exit"]);
 	});
+
+	// 2026-12-24: an ordinary service restart left the marker too, so both hosts came back refusing all work, for good.
+	for (const signal of ["SIGTERM", "SIGINT"])
+		it(`an ordinary restart (${signal}) saves and exits but leaves no marker, so the next agent takes work`, async () => {
+			const kept = [];
+			const exits = [];
+			const reasons = [];
+			const drain = createDrain({
+				server: { close() {} },
+				workspaces: { setDraining: (reason) => reasons.push(reason), checkpointAll: async () => [] },
+				persist: (reason) => kept.push(reason),
+				exit: (code) => exits.push(code),
+				log: { log() {} },
+			});
+			await drain.terminate(signal);
+			assert.deepEqual([kept, exits, reasons], [[], [0], ["restart"]]);
+		});
 
 	it("starts draining when the marker is there, and starts normally when it is not", () => {
 		const reasons = [];

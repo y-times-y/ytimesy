@@ -112,7 +112,8 @@ export function createWorkspaces({
 	 */
 	let drainingReason = null;
 	const setDraining = (reason = "draining") => {
-		drainingReason ??= reason;
+		// The first reason stands, except that a real drain replaces a mere agent restart.
+		if (drainingReason === null || drainingReason === "restart") drainingReason = reason;
 	};
 
 	/** How many more workspaces this host may admit now, from its real memory and disk. */
@@ -322,6 +323,8 @@ export function createWorkspaces({
 			freeSlots,
 			// Only a draining host says so; a healthy host's answer is unchanged.
 			...(drainingReason ? { draining: true } : {}),
+			// Back in seconds with all its room: the scaler must not order a replacement for it.
+			...(drainingReason === "restart" ? { restarting: true } : {}),
 			memoryAvailableMiB: memoryAvailableMiB(),
 			runtime: backend.runtime,
 			// The templates this host can start chats from (the edge prefers such a host).
