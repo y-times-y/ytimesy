@@ -105,6 +105,8 @@ export const CHANNELS = {
 	/** A page's notification was clicked: bring its window back (even from the tray). */
 	focusWindow: "ytimesy:focus-window",
 	/** macOS: a press on the empty top bar starts moving the window until the page ends it. */
+	/** Whether anyone can see the window (window-seen.ts), main to the page. */
+	windowSeen: "ytimesy:window-seen",
 	windowDragStart: "ytimesy:window-drag-start",
 	windowDragEnd: "ytimesy:window-drag-end",
 	/** macOS: a double-click on the empty top bar zooms the window like a title bar. */
