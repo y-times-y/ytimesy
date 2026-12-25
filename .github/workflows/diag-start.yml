@@ -1,0 +1,35 @@
+# Throwaway (never merge): app starts on one hosted Mac, to catch the main process that answers nothing.
+name: diag-start
+on:
+  push:
+    branches: [diag/start-hang-main]
+permissions:
+  contents: read
+jobs:
+  starts:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: sysctl -n hw.ncpu hw.memsize; sw_vers
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - run: pnpm build
+        working-directory: packages/desktop
+      - name: App starts
+        working-directory: diag-start
+        run: DESK="$GITHUB_WORKSPACE/packages/desktop" MINUTES=50 PAR=3 node loop.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kept
+          path: diag-start/kept-*
+          if-no-files-found: ignore
