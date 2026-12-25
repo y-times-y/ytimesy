@@ -12,7 +12,8 @@ export type ModelFailoverPreferences = {
 
 export const DEFAULT_MODEL_FAILOVER_PREFERENCES: ModelFailoverPreferences = {
 	enabled: true,
-	askBeforePaid: false,
+	// A plan moves to another plan by itself; a paid key is never spent unasked.
+	askBeforePaid: true,
 	connectionOrder: [],
 };
 
