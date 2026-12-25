@@ -56,7 +56,9 @@ const { harnessVariantFromFlags } = await import(
 	"../../src/domain/harness-variant"
 );
 const { taskMessage } = await import("../hard-set/environment");
-const { closeDatabase } = await import("../../src/server/adapters/database");
+const { closeDatabase, database } = await import(
+	"../../src/server/adapters/database"
+);
 
 const selected = scenarios().filter(
 	(scenario) =>
@@ -82,6 +84,13 @@ const fake = new FakeCodex([
 const machines = vms.machines();
 const edge = new RehearsalEdge({ databaseUrl, machines, egress: fake.fetch });
 const owner = await edge.invoke(() => seedOwner());
+// Y off here only (the desktop journeys share the seed and need it on): the
+// scripted leads work in the checkout themselves.
+await edge.invoke(() =>
+	database().query("update project set y_enabled=false where id=$1", [
+		owner.projectId,
+	]),
+);
 edge.startCron();
 
 const outDir = join(
