@@ -51,7 +51,7 @@ beforeEach(async () => {
 	db = await chatWakeDb();
 	mocks.database = pgliteDatabase(db);
 	mocks.send.mockReset().mockResolvedValue({});
-	mocks.enqueue.mockReset().mockResolvedValue("job");
+	mocks.enqueue.mockReset().mockResolvedValue(null);
 	mocks.authorize.mockReset().mockResolvedValue({ fullName: "acme/shop" });
 	mocks.appEvents.mockReset().mockResolvedValue(["check_run", "push"]);
 	mocks.chat.mockReset().mockResolvedValue({
