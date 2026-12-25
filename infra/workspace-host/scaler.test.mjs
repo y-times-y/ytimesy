@@ -111,6 +111,17 @@ describe("the scaler", () => {
 		assert.deepEqual(calls, [["desired", 4]]);
 	});
 
+	// 2026-12-24: a host restarting its agent reported no room for a few seconds and ordered a second bare-metal host.
+	it("orders nothing while its own agent is only restarting, and still replaces a host that is being reclaimed", async () => {
+		const full = { hosts: 1, capacity: 5, freeSlots: 0 };
+		const restarting = harness({ health: { workspaces: 5, stopped: 0, freeSlots: 0, draining: true, restarting: true } });
+		await restarting.scaler.onFleet(full);
+		assert.deepEqual(restarting.calls, []);
+		const reclaimed = harness({ health: { workspaces: 5, stopped: 0, freeSlots: 0, draining: true } });
+		await reclaimed.scaler.onFleet(full);
+		assert.deepEqual(reclaimed.calls, [["desired", 4]]);
+	});
+
 	it("retires itself once empty long enough, and not before", async () => {
 		const { scaler, calls, time } = harness({ health: { workspaces: 0, stopped: 0, freeSlots: 70 } });
 		const fleet = { hosts: 2, capacity: 140, freeSlots: 130 };

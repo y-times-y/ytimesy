@@ -421,7 +421,13 @@ export function noticeDeadlineMs(notice, nowMs = Date.now()) {
 	}
 }
 
-/** A tmpfs marker left by a drain that is exiting: the unit restarts the agent, which must then stay drained. */
+/** Signals of an ordinary stop or restart of the unit (a system update, an operator): the instance itself stays. */
+const RESTART_SIGNALS = new Set(["SIGTERM", "SIGINT"]);
+
+/**
+ * A tmpfs marker left when EC2 takes the instance: the unit restarts the agent, which must then stay drained. Never left
+ * by an ordinary restart: that agent would refuse all work for the rest of the instance's life (2026-12-24).
+ */
 export const DRAIN_MARKER = "/run/ytimesy-host-draining";
 
 /** True (and the host drains) when a previous run left the marker; off EC2 and on a fresh instance it is absent. */
@@ -468,9 +474,10 @@ export function createDrain({ server, workspaces, beat, persist, exit = process.
 			final = true;
 			const deadlineMs = noticeDeadlineMs(notice, now());
 			say({ message: "Workspace host shutting down", reason, deadlineMs });
-			workspaces.setDraining?.("terminate");
+			const restarting = RESTART_SIGNALS.has(reason);
+			workspaces.setDraining?.(restarting ? "restart" : "terminate");
 			try {
-				persist?.(reason);
+				if (!restarting) persist?.(reason);
 			} catch (error) {
 				log.warn?.(JSON.stringify({ level: "warn", message: "Could not leave the draining marker", error: String(error) }));
 			}
