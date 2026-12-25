@@ -263,7 +263,8 @@ describe("pull request evidence", () => {
 		);
 		const stored = storage.files();
 		expect(Object.keys(stored)).toEqual(["01-home.png", "recording.webm"]);
-		expect(stored["recording.webm"].data).toEqual(webm);
+		// Buffer.equals: toEqual walks a megabyte byte by byte (seconds in CI).
+		expect(stored["recording.webm"].data.equals(webm)).toBe(true);
 		expect(stored["recording.webm"].contentType).toBe("video/webm");
 		expect([...storage.objects.keys()][0]).toMatch(
 			/^pr-evidence\/[a-f0-9]{64}\/[a-f0-9]{64}\/a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d\/01-home\.png$/,
@@ -501,12 +502,16 @@ describe("reading media out of the workspace", () => {
 				sha256: "0".repeat(64),
 			}),
 		).rejects.toThrow("changed after capture");
-		expect(
-			await readEvidenceBytes(rt, "vm", "/tmp/x/out/recording.webm", {
+		const read = await readEvidenceBytes(
+			rt,
+			"vm",
+			"/tmp/x/out/recording.webm",
+			{
 				name: "recording.webm",
 				bytes: webm.length,
 				sha256: digest(webm),
-			}),
-		).toEqual(webm);
+			},
+		);
+		expect(webm.equals(read)).toBe(true);
 	});
 });
