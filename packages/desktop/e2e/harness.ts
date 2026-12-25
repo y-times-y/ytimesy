@@ -1044,7 +1044,7 @@ export class Desktop {
 					p.exceptionDetails?.exception?.description ??
 						p.exceptionDetails?.text ??
 						"",
-				).slice(0, 300),
+				).slice(0, 6000),
 			);
 		});
 		this.cdp.on("Runtime.consoleAPICalled", (p) => {
