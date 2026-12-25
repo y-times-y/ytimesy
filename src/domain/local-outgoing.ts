@@ -79,6 +79,8 @@ export type OutgoingStore = {
 	/** Rewrites a waiting message in its place; nothing when it no longer waits. */
 	queueUpdate(entry: QueuedSend): void;
 	queueRemove(messageId: string): void;
+	/** Where the chat holds an item (a message it already took); null when it does not. */
+	positionOfItem?(chatId: string, itemId: string): number | null;
 	putBlob(bytes: Uint8Array, mime?: string): string;
 	blob(hash: string): Uint8Array | null;
 };

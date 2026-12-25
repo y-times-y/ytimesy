@@ -261,7 +261,9 @@ describe("a send from the desktop on this computer", () => {
 	it("says why a chat that the page does not read from the store is sent the server's way", async () => {
 		const info = vi.spyOn(console, "info").mockImplementation(() => undefined);
 		const calls = wiredBridge(async () => ({ started: true }));
-		(bridge.current?.list as ReturnType<typeof vi.fn>).mockResolvedValue({
+		vi.mocked(
+			bridge.current?.list as ReturnType<typeof vi.fn>,
+		).mockResolvedValue({
 			available: true,
 			chats: [],
 		});
@@ -284,6 +286,73 @@ describe("a send from the desktop on this computer", () => {
 	});
 });
 
+describe("the sidebar's list after a send on this computer", () => {
+	const listening = () => {
+		const page = new EventTarget();
+		vi.stubGlobal("window", page);
+		return page;
+	};
+	afterEach(() => vi.unstubAllGlobals());
+
+	it("is read again once the computer has the message, past a read that began before it was taken", async () => {
+		const page = listening();
+		const clock = vi.spyOn(Date, "now");
+		const chat = {
+			id: CHAT,
+			state: "idle",
+			updatedAt: 1,
+			itemsRev: 2,
+			complete: true,
+		};
+		const list = vi.fn();
+		list.mockResolvedValueOnce({ available: true, chats: [] });
+		// Under way while the computer takes the message: it does not hold the chat.
+		list.mockImplementationOnce(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 300));
+			return { available: true, chats: [] };
+		});
+		list.mockResolvedValue({
+			available: true,
+			chats: [{ ...chat, title: "hi", projectId: "folder-project" }],
+		});
+		const source = await import("./session-source");
+		wiredBridge(async () => {
+			// The page's list is older than it trusts, and it looks again.
+			clock.mockReturnValue(Date.now() + 60_000);
+			void source.readLocalChatEntries();
+			await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+			return { started: true };
+		});
+		if (bridge.current) bridge.current.list = list;
+		let after: ReturnType<typeof source.readLocalChatEntries> | undefined;
+		page.addEventListener(source.LOCAL_MESSAGE_TAKEN, () => {
+			after = source.readLocalChatEntries();
+		});
+		await source.sendOnThisComputerOrServer({
+			...SEND,
+			newChat: { projectId: "folder-project", folder: "/code/app" },
+			viaServer: vi.fn(),
+		});
+		expect(await after).toMatchObject([
+			{ id: CHAT, title: "hi", projectId: "folder-project" },
+		]);
+	});
+
+	it("is left alone when the computer did not take the message", async () => {
+		vi.spyOn(console, "info").mockImplementation(() => undefined);
+		const page = listening();
+		wiredBridge(async () => ({ started: false, reason: "route-changed" }));
+		const source = await import("./session-source");
+		const heard = vi.fn();
+		page.addEventListener(source.LOCAL_MESSAGE_TAKEN, heard);
+		await source.sendOnThisComputerOrServer({
+			...SEND,
+			viaServer: vi.fn(async () => ({ via: "server" })),
+		});
+		expect(heard).not.toHaveBeenCalled();
+	});
+});
+
 describe("the first message of a chat only this computer holds", () => {
 	it("opens the chat on this computer with its folder project and is never sent the server's way, even when the app declines", async () => {
 		const sent: unknown[] = [];
@@ -295,6 +364,9 @@ describe("the first message of a chat only this computer holds", () => {
 			// In the store under a folder, with no project: the server has no record.
 			{ folder: "/f" },
 		);
+		// It did not take the message, so its copy of the chat does not hold it.
+		if (bridge.current)
+			bridge.current.page = vi.fn(async () => ({ ...page, items: [] }));
 		const { sendOnThisComputerOrServer } = await import("./session-source");
 		const viaServer = vi.fn(async () => "server");
 		await expect(

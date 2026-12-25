@@ -2535,6 +2535,7 @@ export function SessionLauncher({
 							chatId: session.agentSessionId ?? "",
 							folder: firstSendPlace.folder,
 							allowed: allowedFolders,
+							readAllowed: async () => (await local?.status())?.folders ?? [],
 							allow: local?.allowChatFolder
 								? (chatId) =>
 										local.allowChatFolder?.(
