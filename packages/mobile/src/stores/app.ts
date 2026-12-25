@@ -4,6 +4,7 @@ import type { ListedPullRequest } from "#/domain/sidebar-pr";
 import {
 	ApiError,
 	call,
+	deleteAccountCall,
 	errorMessage,
 	getJson,
 	postJson,
@@ -109,6 +110,14 @@ export async function adoptSession(session: string) {
 export async function signOut() {
 	// The phone is signed out even when the server cannot be told.
 	await postJson("/api/auth/sign-out", {}).catch(() => undefined);
+	setSession(null);
+	await storeSession(null);
+	signedOut();
+}
+
+/** Throws, still signed in, when the server did not delete it. */
+export async function deleteAccount(confirmation: string) {
+	await deleteAccountCall(confirmation);
 	setSession(null);
 	await storeSession(null);
 	signedOut();
