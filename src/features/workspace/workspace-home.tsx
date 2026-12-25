@@ -184,6 +184,7 @@ import {
 	openChatForSend,
 	type SendRecord,
 	type SessionTurnStatus,
+	sendsAccepted,
 	sendsAfterView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
@@ -192,6 +193,7 @@ import {
 	sessionViewAfterRecovery,
 	sessionWithoutFailedSend,
 	waitsOnComputer,
+	withoutSendingMarks,
 } from "#/domain/session-item";
 import {
 	HELD_DELIVERY_WATCH_MS,
@@ -1444,7 +1446,14 @@ export function WorkspaceHome({
 				sendsRef.current.some(
 					(send) => send.id === messageId && send.confirmedAt === undefined,
 				),
-			onUnconfirmed: (messageId) =>
+			onUnconfirmed: (messageId) => {
+				// Its computer has it: sent, only not read back yet.
+				if (
+					sendsRef.current.some(
+						(send) => send.id === messageId && send.accepted,
+					)
+				)
+					return;
 				setSession((current) => ({
 					...current,
 					items: current.items.map((item) =>
@@ -1452,7 +1461,8 @@ export function WorkspaceHome({
 							? { ...item, sending: true as const }
 							: item,
 					),
-				})),
+				}));
+			},
 		}),
 	);
 	useEffect(() => {
@@ -5193,29 +5203,47 @@ export function WorkspaceHome({
 					});
 				},
 			);
-			// A reply that holds neither the message nor a running turn means
-			// no turn is behind the "Thinking": report it, never leave it.
-			const outcome = sendReplyOutcome(next, pending.messageId);
-			if (outcome.kind === "failed") throw new Error(outcome.message);
-			if (outcome.kind === "await_sign_in") {
-				// The saved sign-in was gone: show the code, send once it is entered.
+			// The computer has the message but the chat could not be read after it: the
+			// message stays shown and the chat is read until it holds it (sendConfirmer).
+			const unread = "accepted" in next;
+			if (unread) {
+				sendsRef.current = sendsAccepted(sendsRef.current, pending.messageId);
 				if (epoch === sessionEpoch.current)
 					setSession((current) => ({
-						...sessionWithoutFailedSend(
-							current,
-							pending.messageId,
-							pending.previousTurnStatus,
+						...current,
+						items: current.items.map((item) =>
+							item.kind === "userMessage" && item.id === pending.messageId
+								? withoutSendingMarks(item)
+								: item,
 						),
-						connection: next.connection,
 					}));
-				pendingSendRef.current = pending;
-				return;
 			}
-			applySessionView(epoch, next);
+			const startedChatId = unread ? sendChatId : next.agentSessionId;
+			if (!unread) {
+				// A reply that holds neither the message nor a running turn means
+				// no turn is behind the "Thinking": report it, never leave it.
+				const outcome = sendReplyOutcome(next, pending.messageId);
+				if (outcome.kind === "failed") throw new Error(outcome.message);
+				if (outcome.kind === "await_sign_in") {
+					// The saved sign-in was gone: show the code, send once it is entered.
+					if (epoch === sessionEpoch.current)
+						setSession((current) => ({
+							...sessionWithoutFailedSend(
+								current,
+								pending.messageId,
+								pending.previousTurnStatus,
+							),
+							connection: next.connection,
+						}));
+					pendingSendRef.current = pending;
+					return;
+				}
+				applySessionView(epoch, next);
+			}
 			// A new chat that started on a computer: its place is the computer from now
 			// on (the draft's cached cloud place would show Cloud as active for 30 s).
-			if (pending.localPlace && next.agentSessionId)
-				queryClient.setQueryData(chatPlacementKey(next.agentSessionId), {
+			if (pending.localPlace && startedChatId)
+				queryClient.setQueryData(chatPlacementKey(startedChatId), {
 					place: "device" as const,
 					deviceId: pending.localPlace.deviceId,
 					folder: pending.localPlace.folder,

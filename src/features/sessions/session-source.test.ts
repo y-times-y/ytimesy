@@ -295,6 +295,9 @@ describe("the first message of a chat only this computer holds", () => {
 			// In the store under a folder, with no project: the server has no record.
 			{ folder: "/f" },
 		);
+		// It did not take the message, so its copy of the chat does not hold it.
+		if (bridge.current)
+			bridge.current.page = vi.fn(async () => ({ ...page, items: [] }));
 		const { sendOnThisComputerOrServer } = await import("./session-source");
 		const viaServer = vi.fn(async () => "server");
 		await expect(

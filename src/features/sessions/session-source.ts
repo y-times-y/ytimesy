@@ -230,6 +230,9 @@ export function serverOnlySendReason(pending: {
  * precedes). Why a send goes the server's way is logged, content-free (a name,
  * never an id or text): `[local-send] declined: <reason>`.
  *
+ * `{ accepted: true }`: the computer has the message, but the chat could not be
+ * read after it. It is sent; the page reads the chat again.
+ *
  * `serverOnly` is a name for what only the server can do (attachments, a held
  * setup, a plan approval, ...): the app is not asked at all.
  */
@@ -276,6 +279,7 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 			...(newChat ? { newChat } : {}),
 		});
 		if ("view" in answer) return answer.view;
+		if ("accepted" in answer) return answer;
 		if ("refused" in answer) throw new Error(answer.refused);
 		declined = answer.declined;
 	}

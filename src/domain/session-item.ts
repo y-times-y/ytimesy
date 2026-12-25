@@ -917,7 +917,25 @@ export type SendRecord = {
 	readonly sentAt: number;
 	/** When a view first held it; it is kept a little longer against stale views. */
 	readonly confirmedAt?: number;
+	/** Its computer said it has the message, though no view holds it yet: sent, never "Sending…" or not started. */
+	readonly accepted?: true;
 };
+
+/** The records once a computer said it has the message. */
+export function sendsAccepted(
+	sends: readonly SendRecord[],
+	messageId: string,
+): SendRecord[] {
+	return sends.map((send) =>
+		send.id === messageId ? { ...send, accepted: true as const } : send,
+	);
+}
+
+/** A message without the marks of a send nothing has answered for. */
+export function withoutSendingMarks(item: UserMessageItem): UserMessageItem {
+	const { sending: _sending, sendStalled: _stalled, ...sent } = item;
+	return sent;
+}
 
 /** An unconfirmed send shows a subtle "Sending…" after this long (the send confirmer reads again: send-confirmer.ts). */
 export const SENDING_AFTER_MS = 2_000;
@@ -1034,8 +1052,9 @@ export function itemsKeepingSends(
 			(item) => item.kind === "userMessage" && item.id === send.id,
 		);
 		if (!shown || shown.kind !== "userMessage") continue;
-		const item: SessionItem =
-			send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
+		const item: SessionItem = send.accepted
+			? withoutSendingMarks(shown)
+			: send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
 				? now - send.sentAt >= SEND_STALLED_AFTER_MS
 					? { ...shown, sending: true, sendStalled: true }
 					: { ...shown, sending: true }

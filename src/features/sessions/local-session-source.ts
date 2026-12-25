@@ -130,6 +130,20 @@ function serverHasIt<Answer>(
 	return answer;
 }
 
+/** Failures after which the computer may still have taken the send: the way back broke, not the send. */
+const LOST_ANSWERS = new Set([
+	"unavailable",
+	"slow-computer",
+	"idle",
+	"device-disconnected",
+	"cancelled",
+	"internal",
+]);
+function answerWasLost(error: unknown) {
+	const code = (error as { code?: unknown } | null)?.code;
+	return code === undefined || LOST_ANSWERS.has(String(code));
+}
+
 function rememberedFields(view: Partial<PublicCodexSession>): LocalViewFields {
 	const out: Record<string, unknown> = {};
 	for (const key of REMEMBERED)
@@ -471,6 +485,20 @@ export function createLocalSessionSource(options: {
 		return result;
 	}
 
+	/** The chat as this computer holds it, if it has the message (in the chat or waiting). */
+	async function viewHolding(sent: { chatId: string; messageId: string }) {
+		try {
+			const page = await bridge.page({ chatId: sent.chatId });
+			if (!page.local) return null;
+			const { view } = await full(sent.chatId, page);
+			return view.items.some((item) => item.id === sent.messageId)
+				? view
+				: null;
+		} catch {
+			return null;
+		}
+	}
+
 	/**
 	 * The model a chat this computer holds was last set to (a send, or a pick in
 	 * its composer). The chat's view names it from then on, so opening the chat
@@ -629,6 +657,8 @@ export function createLocalSessionSource(options: {
 			newChat?: LocalChatSendInput["newChat"];
 		}): Promise<
 			| { readonly view: PublicCodexSession }
+			// The computer has the message; the chat could not be read after it.
+			| { readonly accepted: true }
 			| { readonly declined: string }
 			// The bridge refused with a line the page shows as it is (a browser's send to a computer).
 			| { readonly refused: string }
@@ -651,8 +681,9 @@ export function createLocalSessionSource(options: {
 				return { declined: await whyNotRead(input.chatId) };
 			// Before the send: the view read after it already names this model.
 			await noteChatModel(input.chatId, input.modelId);
+			let answer: Awaited<ReturnType<NonNullable<typeof bridge.send>>>;
 			try {
-				const answer = await bridge.send({
+				answer = await bridge.send({
 					chatId: input.chatId,
 					...(input.newChat ? { newChat: input.newChat } : {}),
 					text: input.text,
@@ -666,35 +697,43 @@ export function createLocalSessionSource(options: {
 						? { attachments: input.attachments }
 						: {}),
 				});
-				// Kept by the computer behind a running turn: shown as waiting.
-				if (!answer.started && "queued" in answer) {
-					listed = null;
-					const waiting = await bridge.page({ chatId: input.chatId });
-					if (!waiting.local) return { declined: "queued-but-unreadable" };
-					return { view: (await full(input.chatId, waiting)).view };
-				}
-				if (!answer.started)
-					return { declined: `app-declined:${answer.reason ?? "unknown"}` };
-				listed = null;
+			} catch (error) {
+				const landed = answerWasLost(error) ? await viewHolding(input) : null;
+				if (landed) return { view: landed };
+				if (error instanceof Error && "refusal" in error)
+					return { refused: error.message };
+				return { declined: "send-error" };
+			}
+			const queued = !answer.started && "queued" in answer;
+			if (!answer.started && !queued) {
+				const reason = ("reason" in answer && answer.reason) || "unknown";
+				// "off" is also a runner that took the send and did not answer in time.
+				const landed = reason === "off" ? await viewHolding(input) : null;
+				return landed
+					? { view: landed }
+					: { declined: `app-declined:${reason}` };
+			}
+			// The computer has the message from here on: whatever the reads below
+			// say, it is sent. Reported as not sent, it went back into the box and
+			// the next Enter ran it a second time.
+			listed = null;
+			try {
 				// A new chat exists in the store only now: the note before the send
 				// found nothing to keep the model with.
 				if (input.newChat) await noteChatModel(input.chatId, input.modelId);
-				// The turn started: the read that follows may meet a runner that died
-				// a moment later. It is waited for like the list above; a send that
-				// started is never reported as one that sent nothing.
+				// The read may meet a runner that died a moment later: it is waited
+				// for like the list above.
 				let page = await bridge.page({ chatId: input.chatId });
 				const readEnd = Date.now() + LIST_WAIT_MS;
 				while (!page.local && Date.now() < readEnd) {
 					await new Promise((resolve) => setTimeout(resolve, 100));
 					page = await bridge.page({ chatId: input.chatId });
 				}
-				if (!page.local) return { declined: "started-but-unreadable" };
-				return { view: (await full(input.chatId, page)).view };
-			} catch (error) {
-				if (error instanceof Error && "refusal" in error)
-					return { refused: error.message };
-				return { declined: "send-error" };
+				if (page.local) return { view: (await full(input.chatId, page)).view };
+			} catch {
+				// Read again by the page (it follows every send until a view holds it).
 			}
+			return { accepted: true };
 		},
 		/**
 		 * Takes back a message this computer keeps in its own queue. "removed": the

@@ -11,12 +11,18 @@ const CHAT = "11111111-1111-4111-8111-111111111111";
 const ROUTE = "local/anthropic/x";
 
 /** A store that holds the queue in memory (the real one is sealed SQLite). */
-function memoryStore(): OutgoingStore & { blobs: Map<string, Uint8Array> } {
+function memoryStore(): OutgoingStore & {
+	blobs: Map<string, Uint8Array>;
+	items: Set<string>;
+} {
 	const queue: QueuedSend[] = [];
 	const outbox: OutboxEntry[] = [];
 	const blobs = new Map<string, Uint8Array>();
+	const items = new Set<string>();
 	return {
 		blobs,
+		items,
+		positionOfItem: (_chatId, itemId) => (items.has(itemId) ? 0 : null),
 		outboxPut: (entry) => void outbox.push(entry),
 		outboxRemove: () => undefined,
 		outboxList: () => outbox,
@@ -89,6 +95,54 @@ function fixture(
 	};
 	return { store, started, dropped, queue, finishTurn };
 }
+
+// A send whose answer the page could not read came back to the box: the next
+// Enter sent the same message again, and it ran twice.
+describe("the same message sent again", () => {
+	it("runs once: while it starts, while it runs, and once the chat holds it", async () => {
+		const f = fixture();
+		const [first, second] = await Promise.all([
+			f.queue.submit(request(1)),
+			f.queue.submit(request(1, { clientTurnId: "turn-1b" })),
+		]);
+		expect(first).toMatchObject({ started: true, messageId: "msg-1" });
+		expect(second).toMatchObject({ started: true, messageId: "msg-1" });
+		expect(await f.queue.submit(request(1))).toMatchObject({ started: true });
+		f.store.items.add("msg-1");
+		await f.finishTurn();
+		expect(await f.queue.submit(request(1))).toMatchObject({ started: true });
+		expect(f.started).toHaveLength(1);
+		expect(f.queue.waiting(CHAT)).toEqual([]);
+	});
+
+	it("waits once behind a running turn", async () => {
+		const f = fixture();
+		await f.queue.submit(request(1));
+		await f.queue.submit(request(2));
+		expect(await f.queue.submit(request(2))).toEqual({
+			started: false,
+			queued: true,
+			position: 1,
+		});
+		await f.finishTurn();
+		// The queue started it: still the same message.
+		expect(await f.queue.submit(request(2))).toMatchObject({ started: true });
+		expect(f.started.map((one) => one.messageId)).toEqual(["msg-1", "msg-2"]);
+		expect(f.queue.waiting(CHAT)).toEqual([]);
+	});
+
+	it("is sent when the first try did not start, or its turn was taken back", async () => {
+		let refuse = true;
+		const f = fixture({ declineWith: () => (refuse ? "off" : null) });
+		expect(await f.queue.submit(request(1))).toMatchObject({ started: false });
+		refuse = false;
+		await f.queue.submit(request(1));
+		// Refused by the server: the turn ended and its message left the chat.
+		await f.finishTurn();
+		await f.queue.submit(request(1));
+		expect(f.started).toHaveLength(2);
+	});
+});
 
 describe("Send now and Edit on a waiting message", () => {
 	it("offers a released message to the running turn, with its rewritten text, until the turn has read it", async () => {
