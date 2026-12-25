@@ -56,6 +56,17 @@ export default function SettingsSheet() {
 				testID="sign-out"
 				title="Sign out"
 			/>
+			{account ? (
+				<Press
+					onPress={() => router.replace("/delete-account")}
+					style={styles.remove}
+					testID="delete-account"
+				>
+					<Txt size="label" tone="muted">
+						Delete account
+					</Txt>
+				</Press>
+			) : null}
 			<Txt size="tiny" style={styles.version} tone="faint">
 				Version {APP_VERSION}
 			</Txt>
@@ -73,5 +84,6 @@ const styles = StyleSheet.create({
 	},
 	grow: { flex: 1 },
 	signOut: { backgroundColor: color.press, marginTop: space.sm },
+	remove: { alignItems: "center", justifyContent: "center", minHeight: 44 },
 	version: { textAlign: "center" },
 });

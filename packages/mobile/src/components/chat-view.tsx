@@ -348,7 +348,6 @@ function Transcript({
 						row={item}
 					/>
 				)}
-				scrollEventThrottle={64}
 				testID="transcript"
 			/>
 			{away ? (

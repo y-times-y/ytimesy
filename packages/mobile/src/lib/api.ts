@@ -25,6 +25,8 @@ export class ApiError extends Error {
 }
 
 const REQUEST_TIMEOUT_MS = 60_000;
+/** The server stops turns and removes every file of the account first. */
+const DELETION_TIMEOUT_MS = 300_000;
 
 /** `name=value` of the server's session cookie. */
 let session: string | null = null;
@@ -59,10 +61,14 @@ function sessionEnded(): never {
 	throw new ApiError("signed-out", "Sign in again to continue.");
 }
 
-async function request(path: string, init: RequestInit = {}) {
+async function request(
+	path: string,
+	init: RequestInit = {},
+	patience = REQUEST_TIMEOUT_MS,
+) {
 	const sentWith = session;
 	const abort = new AbortController();
-	const timeout = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+	const timeout = setTimeout(() => abort.abort(), patience);
 	let response: Response;
 	try {
 		response = await fetch(`${BASE_URL}${path}`, {
@@ -129,6 +135,21 @@ export async function postJson<T>(path: string, body: unknown) {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
 		}),
+	);
+}
+
+/** Deletes the signed-in account; `confirmation` is what the person typed. */
+export async function deleteAccountCall(confirmation: string) {
+	await readJson(
+		await request(
+			"/api/account",
+			{
+				method: "DELETE",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ confirmation }),
+			},
+			DELETION_TIMEOUT_MS,
+		),
 	);
 }
 
