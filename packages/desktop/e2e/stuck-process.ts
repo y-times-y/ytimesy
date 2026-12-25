@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import type { Cdp, Launched } from "../../../scripts/ademark/lib";
 
 /** What a command printed: `ended` is null when it finished by itself, else why it did not. */
 export type Ran = { out: string; ended: string | null };
@@ -60,4 +61,55 @@ export async function sampleStuck(
 		await look(app, OWN_MS),
 		...(await Promise.all(pages.map((one) => look(one.pid, PAGE_MS)))),
 	];
+}
+
+/** What a command printed; its error text when it failed. Never waits for long. */
+const run = (command: string, args: string[]) =>
+	new Promise<string>((done) =>
+		execFile(
+			command,
+			args,
+			{ timeout: 12_000, maxBuffer: 16 * 1024 * 1024 },
+			(error, out) => done(out || String(error)),
+		),
+	);
+
+/** The page's calls nobody answered and what each of the app's processes does. */
+export async function hangReport(
+	step: string,
+	app: Launched | undefined,
+	cdp: Cdp | undefined | null,
+) {
+	const lines = [`at: ${step}`];
+	lines.push(`unanswered calls: ${cdp?.unanswered().join(" | ") || "none"}`);
+	if (!app?.pid) return lines.join("\n");
+	const { pid } = app;
+	const { exitCode, signalCode } = app.child;
+	lines.push(`the app: pid ${pid}, exit ${exitCode ?? signalCode ?? "none"}`);
+	const pages = await fetch(`http://127.0.0.1:${app.port}/json`, {
+		signal: AbortSignal.timeout(3000),
+	})
+		.then((answer) => answer.json())
+		.then((list: { type: string; url: string }[]) =>
+			list.map((page) => `${page.type} ${page.url}`).join(", "),
+		)
+		.catch((error: unknown) => `no answer (${String(error)})`);
+	lines.push(`its pages: ${pages}`);
+	const table = await run("ps", [
+		"-axo",
+		// (ucomm: what a dead child was, whose command is gone)
+		"pid=,ppid=,stat=,etime=,%cpu=,ucomm=,command=",
+	]);
+	const processes = table
+		.split("\n")
+		.map((line) => line.trim())
+		.filter((line) => {
+			const [own, parent] = line.split(/\s+/).map(Number);
+			return own === pid || parent === pid;
+		});
+	lines.push("its processes:", ...processes.map((p) => p.slice(0, 220)));
+	// macOS says what a stuck process is doing: the app's own and its pages'.
+	if (process.platform === "darwin")
+		lines.push(...(await sampleStuck(pid, processes)));
+	return lines.join("\n");
 }
