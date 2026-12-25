@@ -229,6 +229,11 @@ function AgentRow({
 			{row.queued ? (
 				<span className="agent-row-queued">{row.queued} queued</span>
 			) : null}
+			{row.runsOn ? (
+				<span className="agent-row-model" title={row.runsOn}>
+					{row.runsOn}
+				</span>
+			) : null}
 			{row.metric && metricText(row.metric, now) ? (
 				detail ? (
 					<TooltipPrimitive.Root>

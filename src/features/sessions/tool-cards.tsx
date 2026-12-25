@@ -8,6 +8,7 @@ import {
 import type { AgentCall } from "#/domain/agent-call";
 import type { CheckSummary } from "#/domain/check-summary";
 import { helperCallLabel } from "#/domain/helper-names";
+import { namedModel } from "#/domain/helper-runs-on";
 import type { DynamicToolCallItem } from "#/domain/session-item";
 import { ActivityIcon } from "./activity-icon";
 import { AgentMarkdown } from "./agent-markdown";
@@ -213,7 +214,7 @@ export function AgentCallView({
 						)
 					) : null}
 					{call.tool === "agent" && call.model ? (
-						<span className="session-tool-note">{call.model}</span>
+						<span className="session-tool-note">{namedModel(call.model)}</span>
 					) : null}
 				</span>
 				{helper?.tag ? (

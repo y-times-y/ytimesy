@@ -11,6 +11,7 @@ import { helperIdentities } from "#/domain/agent-panel";
 import type { AgentTask, AgentTaskStatus } from "#/domain/agent-task";
 import { foldFinished } from "#/domain/folded-list";
 import { helperName, KIND_ICONS } from "#/domain/helper-names";
+import { helperRunsOn } from "#/domain/helper-runs-on";
 import type { SubagentTaskView } from "#/domain/subagent-tree";
 import { AgentIcon } from "./agent-icon";
 
@@ -110,7 +111,10 @@ export function TaskPanel({ tasks }: { tasks: readonly PanelTask[] }) {
 										</span>
 									</div>
 									<small>
-										{task.listedModelId ?? task.harnessId}
+										{helperRunsOn({
+											listedModelId: task.listedModelId,
+											reasoning: task.subagent?.reasoning,
+										}) ?? task.harnessId}
 										<span aria-hidden="true"> · </span>
 										{statusLabels[task.status]}
 									</small>

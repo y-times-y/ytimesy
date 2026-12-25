@@ -10,6 +10,7 @@ import {
 } from "#/domain/local-route";
 import { queuedUserItem, type SessionItem } from "#/domain/session-item";
 import type { TurnBoxTurnIdentity } from "#/domain/turn-box-protocol";
+import type { ThreadModel } from "#/domain/y-squared-models";
 import {
 	LocalHelperHost,
 	type LocalHelperRecord,
@@ -65,6 +66,8 @@ export type LocalHelpersInput = {
 	readonly submitLead: (request: LocalSendRequest) => Promise<unknown>;
 	/** Tells a chat's turn to stop; false when none runs here. */
 	readonly stopChat: (chatId: string) => boolean;
+	/** This computer's models, which a helper may start its own helpers on. */
+	readonly models?: () => readonly ThreadModel[];
 	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 	readonly now?: () => number;
 	/** How often a report no lead could take yet is tried again (default 2 s). */
@@ -108,6 +111,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 		const route = parseLocalRouteId(helper.listedModelId ?? "");
 		if (!route) return null;
 		const lead = leads.get(helper.rootId);
+		const reasoning = options?.reasoning ?? helper.budget?.reasoning;
 		return {
 			id: randomUUID(),
 			session_id: helper.id,
@@ -117,8 +121,11 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 			model_id: route.modelId,
 			lease_id: randomUUID(),
 			settings: {
-				...(lead?.settings ?? {}),
-				...(options?.reasoning ? { reasoning: options.reasoning } : {}),
+				// The chat's level and speed belong to its model: another model may have neither.
+				...(lead?.root.listedModelId === helper.listedModelId
+					? (lead?.settings as object | undefined)
+					: {}),
+				...(reasoning ? { reasoning } : {}),
 			} as TurnBoxTurnIdentity["settings"],
 			failover: null,
 			run_attempts: 0,
@@ -162,6 +169,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 							...input.facts(helper.id, placement),
 							title: helper.title,
 						}),
+						...(input.models ? { models: input.models } : {}),
 					}),
 					...(progress ? { onLocalProgress: progress } : {}),
 					...(input.now ? { now: input.now } : {}),

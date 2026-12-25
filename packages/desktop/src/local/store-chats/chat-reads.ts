@@ -177,6 +177,12 @@ export function listChats(
 							role: record.role,
 							title: record.title,
 							taskState: record.taskState,
+							...(record.listedModelId
+								? { modelId: record.listedModelId }
+								: {}),
+							...(record.budget?.reasoning
+								? { reasoning: record.budget.reasoning }
+								: {}),
 							interrupted: record.interrupted === true,
 							updatedAt:
 								helperUpdated.get(record.id) ?? Date.parse(record.updatedAt),

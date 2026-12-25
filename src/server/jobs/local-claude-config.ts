@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { apiTurnSettings } from "#/domain/api-turn-settings";
 import {
+	CLAUDE_EDIT_NATIVE_TOOLS,
 	localClaudeDisallowedTools,
 	ytimesyToolsPrompt,
 } from "#/domain/claude-code-parity";
@@ -43,14 +44,19 @@ export function localClaudeConfig(input: {
 	/** The ytimesy tools (unprefixed names) served to this run. */
 	readonly offered: readonly string[];
 	readonly userSettings: boolean;
+	/** A helper that only reads: it works in its lead's own checkout. */
+	readonly readOnly?: boolean;
 }): LocalClaudeConfig {
 	const delegation =
 		input.offered.includes("agent") && input.offered.includes("agent_send");
 	return {
-		disallowedTools: localClaudeDisallowedTools({
-			askUser: input.offered.includes("ask_user"),
-			delegation,
-		}),
+		disallowedTools: [
+			...localClaudeDisallowedTools({
+				askUser: input.offered.includes("ask_user"),
+				delegation,
+			}),
+			...(input.readOnly ? CLAUDE_EDIT_NATIVE_TOOLS : []),
+		],
 		settingSources: input.userSettings ? null : "project,local",
 		toolsPrompt: ytimesyToolsPrompt(CLAUDE_CODE_MCP_SERVER, input.offered),
 	};

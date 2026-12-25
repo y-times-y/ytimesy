@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+	helperReasoning,
+	localSubagentModels,
 	pickSubagentModel,
+	pickSubagentReasoning,
 	subagentModelListText,
 	subagentModelPool,
+	withheldPaidModels,
 } from "./subagent-model-choice";
 import type { ThreadModel } from "./y-squared-models";
 
@@ -48,10 +52,10 @@ const local = model({
 
 describe("subagentModelPool", () => {
 	const all = [luna, sol, used, claude, local];
-	it("gives a cloud lead no local and no Claude-plan model", () => {
+	it("gives a cloud lead every cloud model, the Claude plan's too, and no local one", () => {
 		expect(
 			subagentModelPool(all, "gpt-6-luna").map((entry) => entry.id),
-		).toEqual([luna.id, sol.id, used.id]);
+		).toEqual([luna.id, sol.id, used.id, claude.id]);
 	});
 	it("gives a lead on a computer only that computer's models", () => {
 		expect(
@@ -70,6 +74,17 @@ describe("subagentModelListText", () => {
 		);
 		expect(text).toContain("| costly |");
 		expect(text).not.toContain("Spent");
+	});
+	it("marks the lead's own model, so it can tell another family apart", () => {
+		const lines = subagentModelListText([luna, sol], false, luna.id).split(
+			"\n",
+		);
+		expect(lines.find((line) => line.startsWith(luna.id))).toContain(
+			"your own model",
+		);
+		expect(lines.find((line) => line.startsWith(sol.id))).not.toContain(
+			"your own model",
+		);
 	});
 	it("says when nothing is usable", () => {
 		expect(subagentModelListText([used], false)).toBe(
@@ -97,17 +112,21 @@ describe("pickSubagentModel", () => {
 		const picked = pickSubagentModel({ request: "claude opus 5.5", pool });
 		expect(picked.ok && picked.model.listedModelId).toBe(sol.id);
 	});
-	it("falls back to the model's default with a notice for an unsupported level", () => {
-		const picked = pickSubagentModel({
-			request: "gpt-6-luna",
-			reasoning: "max",
-			pool,
+	it("refuses a level the model does not offer, naming the ones it does", () => {
+		expect(
+			pickSubagentModel({ request: "gpt-6-luna", reasoning: "max", pool }),
+		).toEqual({
+			ok: false,
+			error:
+				'GPT-6 Luna has no reasoning level "max" (it has low, medium, high).',
 		});
-		expect(picked).toMatchObject({
-			ok: true,
-			model: { reasoning: "medium" },
-			notice: expect.stringContaining('"max" is not offered by GPT-6 Luna'),
-		});
+		expect(
+			pickSubagentModel({
+				request: "Plain",
+				reasoning: "high",
+				pool: [model({ id: "plain", label: "Plain" })],
+			}),
+		).toEqual({ ok: false, error: "Plain has no reasoning setting." });
 	});
 	it("uses the lead's effort when the model offers it and none is asked for", () => {
 		const picked = pickSubagentModel({
@@ -143,5 +162,139 @@ describe("pickSubagentModel", () => {
 		expect(pickSubagentModel({ request: local.id, pool: cloud }).ok).toBe(
 			false,
 		);
+	});
+});
+
+describe("pickSubagentReasoning", () => {
+	const own = {
+		harness: "codex",
+		listedModelId: luna.id,
+		label: luna.id,
+	} as const;
+	it("runs the default model at the level asked for, even while the list calls it unusable", () => {
+		expect(
+			pickSubagentReasoning({
+				model: own,
+				reasoning: "High",
+				pool: [{ ...luna, usable: false }],
+			}),
+		).toEqual({
+			ok: true,
+			model: {
+				harness: "codex",
+				listedModelId: luna.id,
+				reasoning: "high",
+				label: "GPT-6 Luna · high",
+			},
+		});
+	});
+	it("refuses a level the default model lacks", () => {
+		expect(
+			pickSubagentReasoning({ model: own, reasoning: "max", pool: [luna] }),
+		).toEqual({
+			ok: false,
+			error:
+				'GPT-6 Luna has no reasoning level "max" (it has low, medium, high).',
+		});
+	});
+	it("refuses when the default model's levels cannot be read, never guessing", () => {
+		const picked = pickSubagentReasoning({
+			model: own,
+			reasoning: "high",
+			pool: [],
+		});
+		expect(picked).toEqual({
+			ok: false,
+			error:
+				"The default model's reasoning levels cannot be read right now; pass a model from agent_models with it, or omit reasoning.",
+		});
+	});
+});
+
+describe("withheldPaidModels: a paid API key is never spent unasked", () => {
+	const key = { ...sol, billing: "key" as const };
+	const otherKey = model({ id: "api/c9/x", label: "X", billing: "key" });
+	const plan = { ...luna, billing: "plan" as const };
+	const grokPlan = model({ id: "api/g1/grok", billing: "plan" });
+	const usable = (models: readonly ThreadModel[]) =>
+		models.filter((entry) => entry.usable).map((entry) => entry.id);
+	const all = [plan, grokPlan, key, otherKey];
+
+	it("keeps every key from a lead on a plan while the person is asked first", () => {
+		const held = withheldPaidModels(all, plan.id, true);
+		expect(usable(held)).toEqual([plan.id, grokPlan.id]);
+		expect(pickSubagentModel({ request: key.id, pool: held })).toEqual({
+			ok: false,
+			error:
+				"Claude Opus 5.5 is not usable now: it bills an API key, and this person is asked before one is used. See agent_models.",
+		});
+	});
+	it("lets them through when the person turned that off, or the lead already bills a key", () => {
+		expect(usable(withheldPaidModels(all, plan.id, false))).toHaveLength(4);
+		expect(usable(withheldPaidModels(all, key.id, true))).toHaveLength(4);
+	});
+	it("treats a lead it does not know as one on a plan", () => {
+		expect(usable(withheldPaidModels(all, "gone", true))).toEqual([
+			plan.id,
+			grokPlan.id,
+		]);
+	});
+	it("holds back a login that may be a key, except for a lead on that same login", () => {
+		const grok = model({ id: "local/xai/grok-5" });
+		const grokMini = model({ id: "local/xai/grok-5-mini" });
+		const paid = model({ id: "local/openai/gpt-6-luna", billing: "key" });
+		const codex = model({ id: "local/codex/gpt-6-luna", billing: "plan" });
+		const here = [grok, grokMini, paid, codex];
+		expect(usable(withheldPaidModels(here, codex.id, true))).toEqual([
+			codex.id,
+		]);
+		expect(usable(withheldPaidModels(here, grok.id, true))).toEqual([
+			grok.id,
+			grokMini.id,
+			codex.id,
+		]);
+	});
+	it("keeps the reason a model was already down for", () => {
+		const [down] = withheldPaidModels(
+			[{ ...key, usable: false, unavailable: "sign-in expired" }],
+			plan.id,
+			true,
+		);
+		expect(down?.unavailable).toBe("sign-in expired");
+	});
+});
+
+describe("helperReasoning", () => {
+	const helper = {
+		listedModelId: "local/codex/gpt-6-luna",
+		agentBudget: { steps: 1, minutes: 1, tokens: 1, reasoning: "high" },
+	};
+	it("is the level a helper was started at, on the model it was started on", () => {
+		expect(helperReasoning(helper, helper.listedModelId)).toBe("high");
+		expect(helperReasoning(helper, "local/codex/other")).toBeUndefined();
+		expect(
+			helperReasoning(
+				{ listedModelId: helper.listedModelId },
+				helper.listedModelId,
+			),
+		).toBeUndefined();
+	});
+});
+
+describe("localSubagentModels", () => {
+	it("says which of a computer's logins are plans and which are keys", () => {
+		const billing = new Map(
+			localSubagentModels({
+				providers: ["codex", "claude-code", "openai", "xai"],
+				folders: [],
+				planModels: { codex: [{ id: "gpt-6-luna", label: "GPT-6 Luna" }] },
+			}).map((entry) => [entry.id.split("/")[1], entry.billing]),
+		);
+		expect(Object.fromEntries(billing)).toEqual({
+			codex: "plan",
+			"claude-code": "plan",
+			openai: "key",
+			xai: undefined,
+		});
 	});
 });

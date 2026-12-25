@@ -205,19 +205,37 @@ worktree back as committed. The registry is `~/.ytimesy/helper-forks/`
 (`YTIMESY_STATE_DIR`); a chat's own worktree is never removed.
 
 **Choosing a helper's model.** With harness variant `subagentModel=on` (the
-product; off for every eval and benchmark arm) the lead's `agent` tool takes an
-optional `model` and `reasoning`, and `agent_models` lists the choices (one line
-each: id, cost class, reasoning levels; nothing is added to the prompt until the
-lead calls it). An explicit choice overrides `roleModels` for that child only;
-omitting both changes nothing. A lead on a computer chooses only from that
-computer's own models (the `deviceModels` port answers from the capabilities
-the computer reported); a cloud lead never gets a `local/` model, and the tool
-filters by the lead's own model even if a list says otherwise. The enqueue gate
-(`localTurnExecutor`) still refuses any other pairing, and the child stays on
-the computer. A reasoning level the model lacks falls back to its default with a
-`modelNotice`; an unknown or unusable model is refused. The usage-window check
-and failover rules apply as for any child. Not offered: the Claude plan's
-models, a checker, the persistent fusion writer.
+product; off for every eval and benchmark arm, whose tool text and schema stay
+as they were: `subagent-tools-frozen.test.ts`) the `agent` tool of every lead,
+and of helpers at levels 1 and 2, takes an optional `model` and `reasoning`,
+and `agent_models` lists the choices (one line each: id, cost class, reasoning
+levels). Either field works alone: `reasoning` without `model` runs the default
+model at that level. An explicit choice overrides `roleModels` for that helper
+only; omitting both changes nothing.
+
+- **Place.** A lead on a computer chooses only from that computer's own models
+  (the `deviceModels` port: the capabilities the computer reported, or, for a
+  chat whose content stays there, the app's own answer in `local-only-ports.ts`).
+  A cloud lead chooses from the person's cloud routes, the Claude plan's
+  included, and never gets a `local/` model. The tool filters by the lead's own
+  model even if a list says otherwise, and the enqueue gate
+  (`localTurnExecutor`) refuses any other pairing.
+- **Paid keys.** While "Ask before using a paid key" is on (the default, and
+  what an unreadable setting counts as), a lead on a plan cannot choose a model
+  that bills an API key: nobody can be asked while a helper starts, the same
+  rule as for a helper's failover (`withheldPaidModels`). A lead already on a
+  key may. A chat whose content stays on the computer does not know the
+  account's setting, so it counts as on. A computer reports only that it has a
+  Grok login, not whether it is a plan or a key, so it counts as a key except
+  for a lead on Grok.
+- **Refusals.** An unknown or unusable model, or a level the model lacks, is
+  refused in one line with the reason, and nothing starts. The usage-window
+  check and failover rules apply as for any helper.
+- **What it runs at** is kept on the helper (`agent_budget.reasoning`), so a
+  message that resumes it keeps the level, and its row, card and opened view
+  show it.
+
+Not offered: a checker's model and the persistent fusion writer's.
 
 **Y² and local chats.** A project has two kinds of Super agent (Y²) and they
 never move between places. The cloud Y² is a cloud chat on a cloud model: it

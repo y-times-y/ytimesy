@@ -20,6 +20,20 @@ const agentText = (text: string) =>
 	({ kind: "agentMessage", id: "m1", text }) as unknown as SessionItem;
 
 describe("localHelperTasks", () => {
+	it("carries the model and reasoning level each helper runs at", () => {
+		const [task] = localHelperTasks({
+			rootId: "root",
+			helpers: [
+				helper({ modelId: "local/codex/gpt-6-luna", reasoning: "low" }),
+			],
+			pages: new Map(),
+			harnessId: "api",
+		});
+		expect(task).toMatchObject({
+			listedModelId: "local/codex/gpt-6-luna",
+			subagent: { reasoning: "low" },
+		});
+	});
 	it("shows a chat's helpers as the agent panel's tasks, from the app's own store", () => {
 		const tasks = localHelperTasks({
 			rootId: "root",
