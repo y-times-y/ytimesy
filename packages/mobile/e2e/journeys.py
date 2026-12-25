@@ -5,7 +5,7 @@
 
 PACKAGE=com.ytimesy.app drives an installed build instead of Expo Go, and signs
 in first through the browser (e2e/android.sh, what CI runs).
-ONLY=push,merge runs some journeys. Each starts from a fresh server and app.
+ONLY=push,merge runs some journeys; PART=1/2 runs the first of two halves. Each starts from a fresh server and app.
 """
 import json, os, re, subprocess, threading, time, urllib.request
 
@@ -324,6 +324,8 @@ def settings():
 
 JOURNEYS = [question, secret, push, talk, stop, failed_send, model, steps, changes, new_thread, merge, older, archive, settings]
 threading.Thread(target=keep_ports, daemon=True).start()
+part, parts = map(int, os.environ.get("PART", "1/1").split("/"))
+JOURNEYS = JOURNEYS[part - 1 :: parts]
 if PACKAGE:
     JOURNEYS.insert(0, sign_in)
 only = [name for name in os.environ.get("ONLY", "").split(",") if name]

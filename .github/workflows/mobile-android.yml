@@ -15,9 +15,9 @@ concurrency:
 permissions:
   contents: read
 jobs:
-  android:
+  app:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: packages/mobile
@@ -50,10 +50,47 @@ jobs:
           # The made-up server has no certificate; the shipped app allows HTTPS only.
           sed -i 's/<application /<application android:usesCleartextTraffic="true" /' android/app/src/main/AndroidManifest.xml
           cd android && ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-app
+          path: packages/mobile/android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+  journeys:
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    env:
+      # The tools that make and start the phone disagree on the default folder.
+      ANDROID_AVD_HOME: ${{ github.workspace }}/.avd
+    defaults:
+      run:
+        working-directory: packages/mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+      # The made-up server speaks the wire with the repository's own packages.
+      - run: pnpm install --frozen-lockfile
+        working-directory: .
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-app
+          path: ${{ runner.temp }}/app
       - name: Start the emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           image="system-images;android-35;google_apis;x86_64"
           (yes || true) | "$tools/sdkmanager" --install emulator platform-tools "$image" > /dev/null
@@ -67,13 +104,14 @@ jobs:
         run: |
           pipx install phone-harness==0.3.4
           phone-harness config set telemetry false
-          e2e/android.sh android/app/build/outputs/apk/release/app-release.apk
+          e2e/android.sh "$RUNNER_TEMP/app/app-release.apk"
         env:
+          PART: ${{ matrix.part }}/2
           OUT: ${{ runner.temp }}/journeys
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-journeys
+          name: android-journeys-${{ matrix.part }}
           path: |
             ${{ runner.temp }}/journeys
             ${{ runner.temp }}/emulator.log
