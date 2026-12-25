@@ -572,6 +572,66 @@ describe("live plugin data in the mod runtime", () => {
 	});
 });
 
+describe("a window nobody can see", () => {
+	it("tells pages, and pages that load meanwhile; a mod's logic keeps working", () => {
+		const { runtime, frame } = setup();
+		const page = { postMessage: vi.fn() };
+		const late = { postMessage: vi.fn() };
+		const register = (target: typeof page, scene?: boolean) =>
+			runtime.register(target, {
+				folder: "demo",
+				manifest: manifest({}),
+				kind: "page",
+				...(scene ? { scene } : {}),
+			});
+		register(page, true);
+		runtime.setSeen(true);
+		expect(page.postMessage).not.toHaveBeenCalled();
+		runtime.setSeen(false);
+		expect(page.postMessage.mock.calls).toEqual([
+			[
+				{ ytimesyMod: 1, type: "seen", seen: false, scene: true, pace: 60 },
+				"*",
+			],
+		]);
+		register(late);
+		void runtime.handleMessage(late, { ytimesyMod: 1, type: "ready" });
+		expect(late.postMessage).toHaveBeenCalledWith(
+			{ ytimesyMod: 1, type: "seen", seen: false, scene: false },
+			"*",
+		);
+		runtime.setSeen(true);
+		expect(page.postMessage).toHaveBeenLastCalledWith(
+			{ ytimesyMod: 1, type: "seen", seen: true, scene: true, pace: 60 },
+			"*",
+		);
+		expect(frame.postMessage).not.toHaveBeenCalled();
+	});
+});
+
+it("tells a scene its pace once loaded and on each change, and no other page", () => {
+	const { runtime } = setup();
+	const scene = { postMessage: vi.fn() };
+	const game = { postMessage: vi.fn() };
+	const page = {
+		folder: "demo",
+		manifest: manifest({}),
+		kind: "page",
+	} as const;
+	runtime.register(scene, { ...page, scene: true });
+	runtime.register(game, page);
+	const paces = (target: typeof scene) =>
+		target.postMessage.mock.calls.flatMap(([m]) =>
+			m.type === "seen" ? [m.pace] : [],
+		);
+	for (const target of [scene, game])
+		void runtime.handleMessage(target, { ytimesyMod: 1, type: "ready" });
+	runtime.setPace(30);
+	runtime.setPace(30);
+	expect(paces(scene)).toEqual([60, 30]);
+	expect(paces(game)).toEqual([]);
+});
+
 it("says when a page's canvases came back empty, once per message and only from its own frame", () => {
 	const { runtime } = setup();
 	const page = { postMessage: vi.fn() };

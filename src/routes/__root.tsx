@@ -3,6 +3,7 @@ import { createRootRoute, HeadContent, Scripts } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { DESKTOP_MARK_SCRIPT } from "#/domain/desktop-bridge";
 import { DIAGNOSTIC_BOOT_SCRIPT } from "#/features/app/diagnostic-switches";
+import { startLoopClock } from "#/features/app/loop-clock";
 import { startRendererDiagnostics } from "#/features/app/renderer-diagnostics";
 import {
 	refetchOnFocusUnlessPushed,
@@ -135,6 +136,7 @@ function RootDocument({ children }: { children: React.ReactNode }) {
 	useEffect(() => followOtherTabSaves(queryClient), [queryClient]);
 	// The page's own errors go to the desktop app's diagnostics (nothing in a browser).
 	useEffect(() => startRendererDiagnostics(), []);
+	useEffect(() => startLoopClock(), []);
 	// Any successful read shows the connection works (and is the moment to try
 	// the live socket again): the "Reconnecting…" notice never outlives it.
 	useEffect(
