@@ -1122,6 +1122,9 @@ export class Desktop {
 		await must(this.c, COMPOSER, "the composer", 90_000);
 		this.step = "the app's chat store to open";
 		await storeOpen(this.c);
+		// The page can be replaced just as start() installs the recorder, and then
+		// has none: seen on Linux in 11 of 450 starts, with the toast on screen.
+		await this.c.eval(TOAST_RECORDER, false);
 		await this.recordErrorToasts();
 		await delay(1500);
 	}
