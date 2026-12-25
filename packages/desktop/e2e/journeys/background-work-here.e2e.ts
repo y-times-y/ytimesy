@@ -116,13 +116,26 @@ test("Claude Code: a task left in the background shows as running, a message sen
 				const ask = `Run the checks ${CLAUDE_BACKGROUND_TASK}`;
 				const { chatId } = await app.startChat(ask, { source: "claude-code" });
 				// Its first answer shows while the task still runs.
-				await new Promise((done) => setTimeout(done, 4000));
-				const stop = await app.c.eval<boolean>(
-					`Boolean(document.querySelector('button.session-send[aria-label="Stop"]')?.getClientRects().length)`,
-					false,
-				);
-				const group = await app.groupOf(chatId);
-				const list = await agentsList(app);
+				await app.waitForReply(chatId, ask);
+				// The page reads this computer's list of chats every 5 s: the new
+				// chat's row and its agents list can be that much later.
+				const look = async () => ({
+					stop: await app.c.eval<boolean>(
+						`Boolean(document.querySelector('button.session-send[aria-label="Stop"]')?.getClientRects().length)`,
+						false,
+					),
+					group: await app.groupOf(chatId),
+					list: await agentsList(app),
+				});
+				const answered = Date.now();
+				let { stop, group, list } = await look();
+				while (
+					(stop || !/background running/i.test(list)) &&
+					Date.now() - answered < 10_000
+				) {
+					await delay(300);
+					({ stop, group, list } = await look());
+				}
 				if (stop || !/background running/i.test(list))
 					wrong.push(
 						`while the task runs (Stop: ${stop}, row: ${group}, agents list: "${list}")`,
