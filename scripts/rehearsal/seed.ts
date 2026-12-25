@@ -81,8 +81,9 @@ export async function seedOwner() {
 	);
 	const projectId = randomUUID();
 	await db.query(
-		`insert into project(id,user_id,repository_id,installation_id,full_name,branch,name)
-		 values($1,$2,1001,2002,'y-times-y/ytimesy','main','ytimesy')`,
+		// Y off: the scripted leads work in the checkout themselves.
+		`insert into project(id,user_id,repository_id,installation_id,full_name,branch,name,y_enabled)
+		 values($1,$2,1001,2002,'y-times-y/ytimesy','main','ytimesy',false)`,
 		[projectId, ownerId],
 	);
 	const workspaceId = randomUUID();

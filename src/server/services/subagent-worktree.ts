@@ -3,6 +3,7 @@ import type { WorkspaceId } from "#/domain/ids";
 import { MANAGED_GIT_TRAILER } from "#/domain/managed-git-bot";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import type { SubagentFork } from "#/domain/subagent";
+import { repositoryLock } from "./repository-lock";
 import { parseForkBase } from "./subagent-writer";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -32,6 +33,13 @@ export type WriterWorktree = {
 	readonly base: string;
 	readonly parentHead: string;
 };
+
+/**
+ * One worktree change at a time in a repository: git reads every other
+ * worktree's record while it adds, prunes or removes one, and fails on (or
+ * prunes) a record half written.
+ */
+const WORKTREE_LOCK = repositoryLock("worktrees");
 
 type Shell = Pick<WorkspaceMachines, "exec">;
 
@@ -83,24 +91,6 @@ function prelude(cwd: string) {
 }
 
 /**
- * One worktree change at a time in a repository: git reads every other
- * worktree's record while it adds, prunes or removes one, and fails on (or
- * prunes) a record half written. A lock left by a killed command expires.
- */
-const LOCK = [
-	'lock="$common/ytimesy-worktrees.lock"',
-	"waited=0",
-	'until mkdir "$lock" 2>/dev/null; do',
-	'  [ -z "$(find "$lock" -maxdepth 0 -mmin +2 2>/dev/null)" ] || rmdir "$lock" 2>/dev/null || true',
-	"  waited=$((waited + 1))",
-	'  [ "$waited" -lt 300 ] || { echo "another worktree change is still running" >&2; exit 1; }',
-	"  sleep 0.1",
-	"done",
-	`trap 'rmdir "$lock" 2>/dev/null' EXIT`,
-];
-const UNLOCK = ['rmdir "$lock" 2>/dev/null || true', "trap - EXIT"];
-
-/**
  * Makes `$dir` on `$branch` from the parent's working tree. A temporary index
  * takes the snapshot, so the parent may keep working (its index is neither
  * locked nor changed); no hook of the repository runs.
@@ -112,13 +102,13 @@ const CREATE = [
 	'tree=$(export GIT_INDEX_FILE="$index"; git add -A && git write-tree)',
 	'rm -f "$index" "$index.lock"',
 	`base=$(git commit-tree "$tree" -p "$parent_head" -m "ytimesy fork base" -m ${quote(MANAGED_GIT_TRAILER)})`,
-	...LOCK,
+	...WORKTREE_LOCK.take,
 	"git worktree prune",
 	'mkdir -p "$(dirname "$dir")"',
 	// A reader started by this writer reaches it by path, whatever the umask.
 	'chmod 755 "$(dirname "$(dirname "$dir")")" "$(dirname "$dir")"',
 	'git -c core.hooksPath=/dev/null worktree add -q -B "$branch" "$dir" "$base" >&2',
-	...UNLOCK,
+	...WORKTREE_LOCK.release,
 ];
 
 /**
@@ -232,11 +222,11 @@ export async function ensureWriterWorktree(input: {
 		patch && base && parentHead
 			? [
 					`if git show-ref -q --verify "refs/heads/$branch" && ! git apply -R --check ${quote(patch.path)} 2>/dev/null; then`,
-					...LOCK,
+					...WORKTREE_LOCK.take,
 					"  git worktree prune",
 					'  mkdir -p "$(dirname "$dir")"',
 					'  git -c core.hooksPath=/dev/null worktree add -q "$dir" "$branch" >&2',
-					...UNLOCK,
+					...WORKTREE_LOCK.release,
 					`  parent_head=${quote(parentHead)}`,
 					`  base=${quote(base)}`,
 					"else",
@@ -298,9 +288,9 @@ export async function removeWriterWorktree(input: {
 			"}",
 			"found=0; stop_inside -TERM",
 			'[ "$found" = 0 ] || { sleep 1; stop_inside -KILL; }',
-			...LOCK,
+			...WORKTREE_LOCK.take,
 			'git worktree remove --force "$dir" || exit 1',
-			...UNLOCK,
+			...WORKTREE_LOCK.release,
 			// Only when empty.
 			'rmdir "$(dirname "$dir")" 2>/dev/null',
 			input.keepBranch ? "true" : `git branch -q -D ${quote(branch)}`,

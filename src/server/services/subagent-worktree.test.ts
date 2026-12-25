@@ -173,6 +173,36 @@ describe("writers sharing their parent's machine (real git, real processes)", ()
 		);
 	});
 
+	it("applies the patches of writers that finish at the same moment, waiting out another git command", async () => {
+		const vms = setup();
+		const made = await Promise.all([vms.add(), vms.add(), vms.add()]);
+		const patches = await Promise.all(
+			made.map((entry, index) => {
+				writeFileSync(join(entry.worktree, `own-${index}.ts`), "own\n");
+				return vms.transfer(String(index + 1), entry);
+			}),
+		);
+		// The parent's own git command holds the index for a moment.
+		const lock = join(vms.parentRepo, ".git/index.lock");
+		writeFileSync(lock, "");
+		setTimeout(() => rmSync(lock), 700);
+		const applied = await Promise.all(
+			patches.map((patch) =>
+				applyWriterPatchToParent({
+					machines: vms.machines,
+					parentVm,
+					patchPath: patch?.path as string,
+				}),
+			),
+		);
+		expect(applied).toEqual(made.map(() => ({ applied: true })));
+		expect(
+			made.every((_, index) =>
+				existsSync(join(vms.parentRepo, `own-${index}.ts`)),
+			),
+		).toBe(true);
+	});
+
 	it("removes only its own worktree, keeping the parent's checkout and a sibling's", async () => {
 		const vms = setup();
 		const [one, two] = await Promise.all([vms.add(), vms.add()]);

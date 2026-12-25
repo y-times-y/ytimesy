@@ -16,6 +16,7 @@ import {
 	MANAGED_GIT_TRAILER,
 	managedGitSetupCommand,
 } from "../adapters/managed-git-identity";
+import { repositoryLock } from "./repository-lock";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
@@ -300,6 +301,8 @@ export async function forkWriterWorkspace(input: {
 	};
 }
 
+const APPLY_LOCK = repositoryLock("apply");
+
 /**
  * Applies a writer's stored patch to its parent's working tree (Y's thread,
  * harness variant y=on): the runtime integrates, so Y never runs git. Only a
@@ -326,11 +329,18 @@ export async function applyWriterPatchToParent(input: {
 	const result = await input.machines.exec(
 		input.parentVm,
 		[
+			"set -e",
 			`cd ${quote(cwd)}`,
+			"common=$(git rev-parse --path-format=absolute --git-common-dir)",
+			// Writers may finish together, and the parent's own git commands hold
+			// the index for a moment: neither is a reason to refuse a patch.
+			...APPLY_LOCK.take,
+			"index=$(git rev-parse --path-format=absolute --git-path index)",
+			'for _ in $(seq 100); do [ -e "$index.lock" ] || break; sleep 0.1; done',
 			"git add -A",
 			`git apply --index --check ${patchFile}`,
 			`git apply --index ${patchFile}`,
-		].join(" && "),
+		].join("\n"),
 		120_000,
 	);
 	return result.exitCode === 0
