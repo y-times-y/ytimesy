@@ -67,9 +67,9 @@ it.skipIf(process.platform === "win32")(
 		expect(pid).toBeGreaterThan(0);
 		expect(text).toContain("the app's main process did not answer /json");
 		expect(text).toContain("its pages: no answer");
-		// The app itself, and its page process.
-		expect(text).toMatch(new RegExp(`^${pid} \\d+ .*hung-app`, "m"));
-		expect(text).toMatch(new RegExp(`^\\d+ ${pid} .*--type=renderer`, "m"));
+		// The app itself, and its page process (Linux pads the columns).
+		expect(text).toMatch(new RegExp(`^${pid} +\\d+ .*hung-app`, "m"));
+		expect(text).toMatch(new RegExp(`^\\d+ +${pid} .*--type=renderer`, "m"));
 		expect(text).toContain(PRINTED);
 		if (process.platform === "darwin") {
 			expect(text).toContain(`--- sample of ${pid}\n`);
