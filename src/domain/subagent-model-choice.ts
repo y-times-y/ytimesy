@@ -24,11 +24,11 @@ import {
 export const SUBAGENT_MODELS_TOOL = "agent_models";
 
 export const SUBAGENT_MODELS_DESCRIPTION =
-	"The models an agent can run on right now: id, cost class, reasoning levels. Pass an id as `model` to agent. Only when a task is worth a different model than yours.";
+	"The models an agent can run on right now, each with its id, cost class and reasoning levels: what to pick from when a helper's work suits a quicker, a stronger or simply a different model than the default.";
 
 /** Appended to the agent tool's description when the choice is on. */
 export const SUBAGENT_MODEL_TOOL_NOTE =
-	" Optional model and reasoning run it on another model (ids from agent_models); omit both for the default.";
+	" model and reasoning set what it runs on: a cheap, quick model finishes a search or a simple edit sooner and for less, a stronger one or higher reasoning gets further on a hard bug, and one from another family gives a second opinion that does not share your blind spots (ids from agent_models). Either works alone; with neither it runs on the default.";
 
 export const subagentModelFields = {
 	model: z
@@ -38,7 +38,7 @@ export const subagentModelFields = {
 		.max(300)
 		.optional()
 		.describe(
-			"A model id from agent_models. Omit for the default. Unknown or unusable ids are refused.",
+			"A model id from agent_models; the default when omitted. One that cannot run is refused with the reason, never swapped.",
 		),
 	reasoning: z
 		.string()
@@ -46,14 +46,15 @@ export const subagentModelFields = {
 		.min(1)
 		.max(40)
 		.optional()
-		.describe("One of that model's reasoning levels; needs model."),
+		.describe(
+			"How hard it thinks: one of the model's levels in agent_models. Without model it applies to the default model.",
+		),
 };
 
 /**
  * The models one lead may choose from, whatever the list it was given holds:
  * a chat on a computer only that computer's (`local/` routes), a cloud chat
- * never one of them, and never the Claude plan's (its children are not started
- * from here). The privacy rule of docs/local-execution.md.
+ * never one of them. The privacy rule of docs/local-execution.md.
  */
 export function subagentModelPool(
 	models: readonly ThreadModel[],
@@ -61,11 +62,44 @@ export function subagentModelPool(
 	leadModelId: string,
 ): readonly ThreadModel[] {
 	const onComputer = parseLocalRouteId(leadModelId) !== null;
-	return models.filter((model) =>
-		onComputer
-			? parseLocalRouteId(model.id) !== null
-			: parseLocalRouteId(model.id) === null &&
-				!model.id.startsWith("claude-code/"),
+	return models.filter(
+		(model) => (parseLocalRouteId(model.id) !== null) === onComputer,
+	);
+}
+
+/** The login a route runs on: a computer's provider, a connection, or a plan. */
+function routeLogin(modelId: string) {
+	const local = parseLocalRouteId(modelId);
+	if (local) return `local/${local.provider}`;
+	if (modelId.startsWith("api/")) return modelId.split("/", 2).join("/");
+	return modelId.startsWith("claude-code/") ? "claude-code" : "codex";
+}
+
+/**
+ * "Ask before using a paid key" for a lead's explicit choice. Nobody can be
+ * asked while a helper starts, so, as when a helper's turn fails over
+ * (decideFailover), a lead on a plan cannot move work onto the person's bill.
+ * A lead that already bills a key may choose any. A login that may be either
+ * counts as a key, except for a lead on that same login.
+ */
+export function withheldPaidModels(
+	models: readonly ThreadModel[],
+	leadModelId: string,
+	askBeforePaid: boolean,
+): readonly ThreadModel[] {
+	const lead = models.find((model) => model.id === leadModelId);
+	if (!askBeforePaid || lead?.billing === "key") return models;
+	const leadLogin = lead ? routeLogin(lead.id) : null;
+	return models.map((model) =>
+		!model.usable ||
+		model.billing === "plan" ||
+		routeLogin(model.id) === leadLogin
+			? model
+			: {
+					...model,
+					usable: false,
+					unavailable: `it ${model.billing === "key" ? "bills" : "may bill"} an API key, and this person is asked before one is used`,
+				},
 	);
 }
 
@@ -79,6 +113,7 @@ const COST: Record<NonNullable<ThreadModel["tier"]>, string> = {
 export function subagentModelListText(
 	pool: readonly ThreadModel[],
 	onComputer: boolean,
+	leadModelId?: string,
 ) {
 	const usable = pool.filter((model) => model.usable);
 	if (!usable.length) return "No other model is usable right now.";
@@ -95,6 +130,7 @@ export function subagentModelListText(
 					? `reasoning ${model.reasoning.join("/")}${model.defaultReasoning ? ` (default ${model.defaultReasoning})` : ""}`
 					: "no reasoning setting",
 				model.nearlySpent ? "plan nearly used up" : "",
+				model.id === leadModelId ? "your own model" : "",
 			]
 				.filter(Boolean)
 				.join(" | "),
@@ -103,19 +139,31 @@ export function subagentModelListText(
 }
 
 export type SubagentModelPick =
-	| {
-			readonly ok: true;
-			readonly model: ResolvedChildModel;
-			/** Set when the reasoning asked for was not offered and the default is used. */
-			readonly notice?: string;
-	  }
+	| { readonly ok: true; readonly model: ResolvedChildModel }
 	| { readonly ok: false; readonly error: string };
+
+function missingLevel(model: ThreadModel, requested: string) {
+	return model.reasoning.length
+		? `${model.label} has no reasoning level "${requested.slice(0, 40)}" (it has ${model.reasoning.join(", ")}).`
+		: `${model.label} has no reasoning setting.`;
+}
+
+function childModelOn(
+	model: ThreadModel,
+	reasoning: string | undefined,
+): ResolvedChildModel {
+	return {
+		harness: model.harness,
+		listedModelId: model.id,
+		...(reasoning ? { reasoning } : {}),
+		label: reasoning ? `${model.label} · ${reasoning}` : model.label,
+	};
+}
 
 /**
  * The child's model and reasoning from the lead's request, checked against
- * the pool. An unknown or unusable model is refused in one line (never
- * replaced by another); a reasoning level the model lacks falls back to its
- * default, with a notice.
+ * the pool. An unknown or unusable model, or a level the model lacks, is
+ * refused in one line and never replaced.
  */
 export function pickSubagentModel(input: {
 	readonly request: string;
@@ -132,30 +180,53 @@ export function pickSubagentModel(input: {
 		return { ok: false, error: `${reason} See agent_models.` };
 	}
 	const { model } = picked;
-	let reasoning: string | undefined;
-	let notice: string | undefined;
 	if (input.reasoning !== undefined) {
-		reasoning = canonicalReasoning(model, input.reasoning);
-		if (!reasoning) {
-			notice = `reasoning "${input.reasoning.slice(0, 40)}" is not offered by ${model.label} (offered: ${model.reasoning.join(", ") || "none"}); using its default.`;
-			reasoning = model.defaultReasoning;
-		}
-	} else {
-		reasoning =
-			(input.parentEffort
-				? canonicalReasoning(model, input.parentEffort)
-				: undefined) ?? model.defaultReasoning;
+		const level = canonicalReasoning(model, input.reasoning);
+		return level
+			? { ok: true, model: childModelOn(model, level) }
+			: { ok: false, error: missingLevel(model, input.reasoning) };
 	}
+	const inherited = input.parentEffort
+		? canonicalReasoning(model, input.parentEffort)
+		: undefined;
 	return {
 		ok: true,
-		model: {
-			harness: model.harness,
-			listedModelId: model.id,
-			...(reasoning ? { reasoning } : {}),
-			label: reasoning ? `${model.label} · ${reasoning}` : model.label,
-		},
-		...(notice ? { notice } : {}),
+		model: childModelOn(model, inherited ?? model.defaultReasoning),
 	};
+}
+
+/**
+ * A level without a model: the default model at that level. The default is
+ * what would run anyway, so whether the list calls it usable does not matter.
+ */
+export function pickSubagentReasoning(input: {
+	readonly model: ResolvedChildModel;
+	readonly reasoning: string;
+	readonly pool: readonly ThreadModel[];
+}): SubagentModelPick {
+	const listed = input.pool.find(
+		(model) => model.id === input.model.listedModelId,
+	);
+	if (!listed)
+		return {
+			ok: false,
+			error:
+				"The default model's reasoning levels cannot be read right now; pass a model from agent_models with it, or omit reasoning.",
+		};
+	const level = canonicalReasoning(listed, input.reasoning);
+	return level
+		? { ok: true, model: childModelOn(listed, level) }
+		: { ok: false, error: missingLevel(listed, input.reasoning) };
+}
+
+/**
+ * How a computer's login is billed, by its provider. A Grok login can be a
+ * plan or a key, and the computer reports only the provider.
+ */
+function localBilling(modelId: string): ThreadModel["billing"] {
+	const provider = parseLocalRouteId(modelId)?.provider;
+	if (!provider || provider === "xai") return undefined;
+	return provider === "codex" || provider === "claude-code" ? "plan" : "key";
 }
 
 /**
@@ -169,6 +240,7 @@ export function localSubagentModels(
 	if (!caps) return [];
 	return capabilityModels(caps).map((model) => {
 		const bare = parseLocalRouteId(model.id)?.modelId ?? model.id;
+		const billing = localBilling(model.id);
 		return {
 			id: model.id,
 			label: model.label,
@@ -183,6 +255,7 @@ export function localSubagentModels(
 				: {}),
 			speeds: [],
 			usable: true,
+			...(billing ? { billing } : {}),
 		};
 	});
 }

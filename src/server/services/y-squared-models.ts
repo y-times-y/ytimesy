@@ -25,7 +25,10 @@ import {
 	readCodexSubscriptionUsage,
 } from "../adapters/codex-subscription";
 import { listModelConnections } from "../adapters/model-connections";
-import { loadModelFailoverPreferences } from "../adapters/model-failover-preferences";
+import {
+	DEFAULT_MODEL_FAILOVER_PREFERENCES,
+	loadModelFailoverPreferences,
+} from "../adapters/model-failover-preferences";
 import { planSpentUntil } from "../adapters/plan-spent";
 import { ySquaredCrewFor } from "../adapters/y-squared-crew-client";
 import { hasManagedCodexAuth } from "../auth/codex-managed-auth";
@@ -113,9 +116,9 @@ export async function ySquaredThreadModels(
 	const [enabled, failover, hasCodex, apiModels, connections, claude] =
 		await Promise.all([
 			modelChoiceEnabled(projectId),
-			loadModelFailoverPreferences(userId)
-				.then((preferences) => preferences.enabled)
-				.catch(() => true),
+			loadModelFailoverPreferences(userId).catch(
+				() => DEFAULT_MODEL_FAILOVER_PREFERENCES,
+			),
 			hasManagedCodexAuth(userId).catch(() => false),
 			apiModelCatalog(userId).catch(() => [] as readonly ListedModel[]),
 			listModelConnections(userId).catch(() => []),
@@ -154,6 +157,7 @@ export async function ySquaredThreadModels(
 		listed: ListedModel,
 		route: string,
 		tier: ThreadModel["tier"],
+		billing: ThreadModel["billing"],
 		state: { until: number | null; nearly?: boolean; down?: string },
 	) => {
 		const down =
@@ -172,6 +176,7 @@ export async function ySquaredThreadModels(
 				? { defaultReasoning: listed.reasoning.defaultLevelId }
 				: {}),
 			speeds: speedsOf(listed),
+			billing,
 			usable: !down,
 			...(down ? { unavailable: down } : {}),
 			...(!down && state.nearly ? { nearlySpent: true } : {}),
@@ -182,6 +187,7 @@ export async function ySquaredThreadModels(
 			listed,
 			`${SUBSCRIPTION_LABEL} (ChatGPT plan)`,
 			modelTier(canonicalModelId({ kind: "subscription" }, listed.id) ?? ""),
+			"plan",
 			{ until: codexState.spentUntil, nearly: codexState.nearly },
 		);
 	for (const listed of apiModels) {
@@ -191,6 +197,7 @@ export async function ySquaredThreadModels(
 				listed,
 				`${CLAUDE_CODE_LABEL} (Claude plan)`,
 				modelTier(canonicalModelId({ kind: "subscription" }, modelId) ?? ""),
+				"plan",
 				{
 					until: await spentUntil("claude-code", null),
 					...(claude?.status === "refused"
@@ -220,6 +227,7 @@ export async function ySquaredThreadModels(
 					route.modelId,
 				) ?? "",
 			),
+			connection.subscription ? "plan" : "key",
 			{
 				until: connection.subscription
 					? await spentUntil(connection.id, connection.id)
@@ -231,5 +239,10 @@ export async function ySquaredThreadModels(
 			},
 		);
 	}
-	return { enabled, failover, models };
+	return {
+		enabled,
+		failover: failover.enabled,
+		askBeforePaid: failover.askBeforePaid,
+		models,
+	};
 }

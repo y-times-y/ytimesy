@@ -88,6 +88,8 @@ export type SubagentBudget = {
 	 * tokens.
 	 */
 	readonly priceBasis?: string;
+	/** The reasoning level this helper runs at: its first turn's, kept when a message resumes it, and shown on its card. */
+	readonly reasoning?: string;
 	/**
 	 * Lead mode fusion: this writer is the lead's persistent sidekick
 	 * (src/domain/sidekick.ts). steps and minutes then apply per round,

@@ -76,12 +76,14 @@ import {
 } from "#/domain/subagent";
 import {
 	pickSubagentModel,
+	pickSubagentReasoning,
 	SUBAGENT_MODEL_TOOL_NOTE,
 	SUBAGENT_MODELS_DESCRIPTION,
 	SUBAGENT_MODELS_TOOL,
 	subagentModelFields,
 	subagentModelListText,
 	subagentModelPool,
+	withheldPaidModels,
 } from "#/domain/subagent-model-choice";
 import {
 	COULDNT_START_PREFIX,
@@ -259,14 +261,14 @@ export const subagentToolDefaultDeps: SubagentToolDeps = {
 		return result.success;
 	},
 	routes: (userId) => failoverConnections(userId),
-	modelChoices: async (userId, projectId) =>
+	modelChoices: async (userId, projectId, leadModelId) => {
 		// A cloud lead's routes; a computer's chat gets its own list from the
 		// device's turn ports.
-		(
-			await (
-				await import("./y-squared-models")
-			).ySquaredThreadModels(userId, projectId)
-		).models,
+		const { models, askBeforePaid } = await (
+			await import("./y-squared-models")
+		).ySquaredThreadModels(userId, projectId);
+		return withheldPaidModels(models, leadModelId, askBeforePaid ?? true);
+	},
 	markFailed: (sessionId) => saveAgentTaskState(sessionId, "failed"),
 	releaseStart: (...args) => releaseAgentTaskStart(...args),
 	logStartFailure: (event) => logSubagentStartFailure(event),
@@ -852,6 +854,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 							subagentModelListText(
 								await modelPool(context, deps),
 								isOnComputer(parent),
+								parent.listedModelId ?? undefined,
 							),
 					}),
 				}
@@ -902,22 +905,40 @@ async function chooseChildModel(
 ): Promise<{ model: ResolvedChildModel; notice?: string } | undefined> {
 	if (input.model === undefined && input.reasoning === undefined)
 		return undefined;
-	if (input.model === undefined)
-		throw new Error("Pass model with reasoning (see agent_models).");
 	if (role === "checker")
 		throw new Error("A checker's model is the harness's choice.");
 	if (input.persistent)
 		throw new Error("Your persistent writer keeps its own model.");
-	const picked = pickSubagentModel({
-		request: input.model,
-		...(input.reasoning !== undefined ? { reasoning: input.reasoning } : {}),
-		pool: await modelPool(context, deps),
-		...(context.parentReasoning
-			? { parentEffort: context.parentReasoning }
-			: {}),
+	const pool = await modelPool(context, deps);
+	const { model: request, reasoning } = input;
+	if (request !== undefined) {
+		const picked = pickSubagentModel({
+			request,
+			...(reasoning !== undefined ? { reasoning } : {}),
+			pool,
+			...(context.parentReasoning
+				? { parentEffort: context.parentReasoning }
+				: {}),
+		});
+		if (!picked.ok) throw new Error(picked.error);
+		return { model: picked.model };
+	}
+	if (reasoning === undefined) return undefined;
+	if (!context.parent.listedModelId)
+		throw new Error("Your session has no model for a subagent to inherit.");
+	const standard = await childModel(
+		context,
+		deps,
+		role,
+		context.parent.listedModelId,
+	);
+	const picked = pickSubagentReasoning({
+		model: standard.model,
+		reasoning,
+		pool,
 	});
 	if (!picked.ok) throw new Error(picked.error);
-	return { model: picked.model, notice: picked.notice };
+	return { model: picked.model, notice: standard.notice };
 }
 
 const workerBrief = z
@@ -1405,12 +1426,19 @@ async function spawnSubagent(
 					input.workerShare,
 				)
 			: admission.budget;
+	// With no level of its own, a helper on its parent's model runs at the parent's.
+	const reasoning =
+		model.reasoning ??
+		(model.listedModelId === parent.listedModelId
+			? context.parentReasoning
+			: undefined);
 	let budget: SubagentBudget = {
 		steps: Math.min(admitted.steps, input.cap?.steps ?? Infinity),
 		minutes: Math.min(admitted.minutes, input.cap?.minutes ?? Infinity),
 		tokens: Math.min(admitted.tokens, input.cap?.tokens ?? Infinity),
 		// Counted in the builder's tokens: a cheaper child's tokens weigh less.
 		...(tree.root.listedModelId ? { priceBasis: tree.root.listedModelId } : {}),
+		...(reasoning ? { reasoning } : {}),
 		...(input.pair ? { checkerPair: input.pair } : {}),
 		...(input.strongWorker ? { checkerStrong: true as const } : {}),
 	};
