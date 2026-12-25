@@ -48,10 +48,12 @@ async function one(slot, blockIt = false) {
       console.log(`--- trail\n${trailOf(dir).split("\n").slice(-60).join("\n")}`);
       console.log("--- processes\n" + (await sh("ps", ["-axo", "pid=,ppid=,stat=,etime=,%cpu=,ucomm=,command="])).split("\n").filter((l) => l.trim().split(/\s+/).slice(0, 2).includes(String(child.pid))).join("\n"));
       const keep = join(DIR, `kept-${id}`); mkdirSync(keep, { recursive: true });
-      const spin = await step("spindump", "sudo", ["-n", "/usr/sbin/spindump", String(child.pid), "1", "10", "-stdout"], 120_000); writeFileSync(join(keep, "spindump.txt"), spin);
-      const main = spin.slice(Math.max(0, spin.search(new RegExp(`Process: .*\\[${child.pid}\\]`)))); console.log(main.slice(0, 60_000));
-      const bt = await step("lldb", "sudo", ["-n", "lldb", "-p", String(child.pid), "--batch", "-o", "thread backtrace all"], 120_000); writeFileSync(join(keep, "lldb.txt"), bt); console.log(bt.slice(0, 60_000));
-      const t = await step("sample", "/usr/bin/sample", [String(child.pid), "1", "-mayDie"], 150_000); writeFileSync(join(keep, "sample.txt"), t); console.log(t.split("Total number in stack")[0].slice(0, blockIt ? 4000 : 60_000));
+      const pid = String(child.pid);
+      const spin = await step("spindump, this process", "sudo", ["-n", "/usr/sbin/spindump", pid, "1", "10", "-onlyTarget", "-noBinary", "-stdout"], 120_000); writeFileSync(join(keep, "spindump.txt"), spin); console.log(spin.slice(0, 60_000));
+      const plain = await step("sample", "/usr/bin/sample", [pid, "1"], 150_000); writeFileSync(join(keep, "sample.txt"), plain); console.log(plain.split("Total number in stack")[0].slice(0, blockIt ? 4000 : 60_000));
+      const bt = await step("lldb", "sudo", ["-n", "lldb", "-p", pid, "--batch", "-o", "thread backtrace all"], 120_000); writeFileSync(join(keep, "lldb.txt"), bt); console.log(bt.slice(0, blockIt ? 4000 : 60_000));
+      if (blockIt) await step("sample -mayDie", "/usr/bin/sample", [pid, "1", "-mayDie"], 150_000);
+      else writeFileSync(join(keep, "spindump-all.txt"), await step("spindump, every process", "sudo", ["-n", "/usr/sbin/spindump", pid, "1", "10", "-noBinary", "-stdout"], 150_000));
       cpSync(join(dir, "app.log"), join(keep, "app.log")); writeFileSync(join(keep, "trail.log"), trailOf(dir));
     }
   }
