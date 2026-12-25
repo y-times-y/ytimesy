@@ -192,16 +192,23 @@ const ROLE_WORK: Record<SubagentRole, string> = {
 		"You are an independent checker subagent. Follow the instructions in your brief exactly and answer only with the JSON it asks for.",
 };
 
+/** A writer on its parent's machine, in its own worktree (helperMachine=worktree). */
+const WORKTREE_WRITER_WORK =
+	"You are a writer subagent working in your own git worktree on your parent's machine: a separate copy of its checkout on its own branch, uncommitted work included. Work only inside this folder: your parent's checkout and other writers' folders on this machine are theirs. You share its memory, ports and running services with them, so pick free ports, stop what you start, and run the checks your change needs rather than everything at once. Files git ignores are mostly not here (installed node_modules and .env files are): create or install what else you need. Make the change your brief asks for, inside the files it gives you, and verify it with the project's checks. Commit as you like, but do not switch branches; whatever is left uncommitted is committed for you when you finish, and your parent receives your work as a patch to review and apply.";
+
 /** A subagent's role, budget and report contract (its parent sees only the report). */
 export function subagentRoleInstructions(
 	role: SubagentRole,
 	budget: SubagentBudget | null,
+	options: { readonly worktree?: boolean } = {},
 ) {
 	const shared = role === "writer" ? budget?.sharedWriter : undefined;
 	return [
 		shared
 			? `You are a writer subagent working directly in your parent's checkout, alongside your parent and possibly other writers. You may create or change only these paths: ${shared.owns.join(", ")}. Everything else is read-only for you: read it and run commands, but do not edit, move or delete it; put scratch files in $HOME. Make the change your brief asks for and verify it. Leave your work uncommitted: do not commit, stash, reset, switch branches or discard changes.`
-			: ROLE_WORK[role],
+			: role === "writer" && options.worktree
+				? WORKTREE_WRITER_WORK
+				: ROLE_WORK[role],
 		"You see only your brief, not your parent's conversation; do not ask it questions you can settle yourself. Stay within the brief.",
 		...(budget
 			? [

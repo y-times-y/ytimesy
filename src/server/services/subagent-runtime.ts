@@ -81,6 +81,7 @@ import {
 	subagentAncestors,
 	updateSidekickState,
 } from "../adapters/subagents";
+import { pendingAgentCommandIds } from "./background-command-context";
 import {
 	classifySidekick,
 	type SidekickClassification,
@@ -90,6 +91,7 @@ import {
 	sidekickRoundChanges,
 } from "./sidekick-workspace";
 import type { SubagentToolDeps } from "./subagent-tools";
+import { removeWriterWorktree } from "./subagent-worktree";
 import {
 	applyWriterPatchToParent,
 	transferWriterPatch,
@@ -357,6 +359,10 @@ export async function subagentReport(input: {
 				label,
 				base: fork.base,
 				parentHead: fork.parentHead,
+				...(fork.worktree ? { forkCwd: fork.worktree } : {}),
+				...(parent.agentFork?.worktree
+					? { parentCwd: parent.agentFork.worktree }
+					: {}),
 				named: input.items
 					.flatMap((item) => (item.kind === "userMessage" ? [item.text] : []))
 					.join("\n"),
@@ -367,11 +373,38 @@ export async function subagentReport(input: {
 		// Written after the patch and ref reached the parent's checkout: the
 		// teardown sweep deletes the fork only once this says so (and keeps it
 		// when the export failed, as the fork then holds the only copy).
-		await (input.deps?.mergeFork ?? mergeSubagentFork)(session.id, {
-			patch,
-			patchError: failure ? failure.slice(0, 400) : null,
-			reportedAt: new Date(now).toISOString(),
-		}).catch(() => {});
+		const captured = await (input.deps?.mergeFork ?? mergeSubagentFork)(
+			session.id,
+			{
+				patch,
+				patchError: failure ? failure.slice(0, 400) : null,
+				reportedAt: new Date(now).toISOString(),
+			},
+		).then(
+			() => !failure,
+			() => false,
+		);
+		// Only this writer's own worktree goes, never the machine it shares. It
+		// stays while its helpers or background commands still work there.
+		if (
+			captured &&
+			fork?.worktree &&
+			fork.branch &&
+			parent?.providerRef &&
+			!pendingAgentCommandIds(input.items).length &&
+			!tree?.nodes.some((other) => other.parentId === session.id && other.live)
+		)
+			await (input.deps?.removeWorktree ?? removeWriterWorktree)({
+				machines: input.machines,
+				vm: WorkspaceId(parent.providerRef),
+				worktree: fork.worktree,
+				branch: fork.branch,
+				keepBranch: !!patch,
+			}).catch((cause: unknown) => {
+				console.warn("A helper's worktree could not be removed.", {
+					message: cause instanceof Error ? cause.message.slice(0, 200) : "",
+				});
+			});
 		const siblings = (tree?.nodes ?? []).filter(
 			(other) =>
 				other.id !== session.id &&
@@ -480,6 +513,7 @@ export type SidekickRuntimeDeps = {
 	readonly tree?: SubagentToolDeps["tree"];
 	readonly transfer?: typeof transferWriterPatch;
 	readonly applyPatch?: typeof applyWriterPatchToParent;
+	readonly removeWorktree?: typeof removeWriterWorktree;
 	readonly roundChanges?: typeof sidekickRoundChanges;
 	readonly mergeFork?: typeof mergeSubagentFork;
 	readonly saveState?: typeof saveSidekickState;

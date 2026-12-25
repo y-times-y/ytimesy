@@ -150,6 +150,8 @@ export function writerExportScript(input: {
 	readonly excludeFile?: string;
 	/** The fork is a worktree on the user's computer: commit by the local attribution rule. */
 	readonly local?: boolean;
+	/** The parent has the same repository: no bundle is needed to reach the commits. */
+	readonly sameRepository?: boolean;
 }) {
 	const out = quote(input.outDir);
 	return [
@@ -167,7 +169,11 @@ export function writerExportScript(input: {
 		`git diff --binary ${input.base} HEAD > ${out}/patch`,
 		`git diff --numstat ${input.base} HEAD > ${out}/numstat`,
 		`{ sha256sum ${out}/patch 2>/dev/null || shasum -a 256 ${out}/patch; } | cut -d' ' -f1 > ${out}/sha256`,
-		`if git bundle create -q ${out}/bundle ${input.parentHead}..HEAD 2>/dev/null; then base64 < ${out}/bundle | tr -d '\\n' > ${out}/bundle.b64; else : > ${out}/bundle.b64; fi`,
+		...(input.sameRepository
+			? [`: > ${out}/bundle.b64`]
+			: [
+					`if git bundle create -q ${out}/bundle ${input.parentHead}..HEAD 2>/dev/null; then base64 < ${out}/bundle | tr -d '\\n' > ${out}/bundle.b64; else : > ${out}/bundle.b64; fi`,
+				]),
 		`git rev-parse HEAD > ${out}/head`,
 	].join("\n");
 }
@@ -194,6 +200,8 @@ export function parentImportScript(input: {
 	readonly label: string;
 	readonly patchPayload: string;
 	readonly bundlePayload: string | null;
+	/** The writer's last commit, when it is in this repository already. */
+	readonly head?: string;
 }) {
 	const directory = '"$HOME/.ytimesy/agents"';
 	const ref = writerPatchRef(input.label);
@@ -209,6 +217,9 @@ export function parentImportScript(input: {
 					`git -C ${quote(input.cwd)} fetch -q "$bundle" +HEAD:${ref}`,
 					'rm -f "$bundle"',
 				]
+			: []),
+		...(input.head
+			? [`git -C ${quote(input.cwd)} update-ref ${ref} ${quote(input.head)}`]
 			: []),
 		// The absolute path: the parent's commands may run as another user
 		// (a hard-set task container runs them as root), where ~ is not this home.
@@ -345,13 +356,23 @@ export async function transferWriterPatch(input: {
 	readonly parentHead: string;
 	/** The writer's brief and messages: a file they name is a deliverable. */
 	readonly named?: string;
+	/** The writer's own folder when it is not its machine's repository path (subagent-worktree.ts). */
+	readonly forkCwd?: string;
+	/** The parent's, when the parent itself works in such a folder. */
+	readonly parentCwd?: string;
 }): Promise<WriterPatch | null> {
 	const { machines, forkVm, parentVm } = input;
 	const [forkCwd, parentCwd] = await Promise.all(
-		[forkVm, parentVm].map(async (vm) =>
-			(await machines.readTextFile(vm, PROJECT_CWD_PATH))?.trim(),
+		[
+			[forkVm, input.forkCwd] as const,
+			[parentVm, input.parentCwd] as const,
+		].map(
+			async ([vm, known]) =>
+				known ?? (await machines.readTextFile(vm, PROJECT_CWD_PATH))?.trim(),
 		),
 	);
+	// A worktree on the parent's machine: its commits are in the parent's repository.
+	const sameRepository = !!input.forkCwd && forkVm === parentVm;
 	if (!forkCwd?.startsWith("/") || !parentCwd?.startsWith("/"))
 		throw new Error("A repository path is unavailable.");
 	const listed = await machines.exec(
@@ -397,6 +418,7 @@ export async function transferWriterPatch(input: {
 			outDir,
 			excludeFile,
 			local: String(forkVm).startsWith(COMPUTER_WORKSPACE_PREFIX),
+			sameRepository,
 		}),
 		120_000,
 	);
@@ -406,12 +428,18 @@ export async function transferWriterPatch(input: {
 		);
 	const read = (name: string) =>
 		machines.readTextFile(forkVm, `${outDir}/${name}`);
-	const [patch, numstat, sha256, bundle] = await Promise.all([
+	const [patch, numstat, sha256, bundle, head] = await Promise.all([
 		read("patch"),
 		read("numstat"),
 		read("sha256"),
 		read("bundle.b64"),
+		sameRepository ? read("head") : null,
 	]);
+	// The parent's machine lives on: its /tmp is not thrown away with a fork.
+	if (sameRepository)
+		await machines
+			.exec(forkVm, `rm -rf ${quote(outDir)}`, 15_000)
+			.catch(() => {});
 	if (!patch?.trim()) {
 		if (excluded)
 			throw new Error(
@@ -433,6 +461,7 @@ export async function transferWriterPatch(input: {
 			label: input.label,
 			patchPayload,
 			bundlePayload,
+			...(head ? { head: head.trim() } : {}),
 		}),
 		120_000,
 	);
@@ -449,9 +478,10 @@ export async function transferWriterPatch(input: {
 				.trim() || writerPatchPath(input.label),
 		...parseNumstat(numstat ?? ""),
 		sha256: (sha256 ?? "").trim(),
-		ref: bundlePayload
-			? writerPatchRef(input.label)
-			: "(bundle too large; patch only)",
+		ref:
+			bundlePayload || head
+				? writerPatchRef(input.label)
+				: "(bundle too large; patch only)",
 		base: input.base,
 		...(excluded ? { excluded } : {}),
 	};

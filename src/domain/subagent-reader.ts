@@ -77,6 +77,8 @@ export const SHARED_RUNTIME_PARENTS = [
 export function readerPreparationScript(input: {
 	readonly sessionId: string;
 	readonly checkout?: string;
+	/** A writer's worktree the reader looks at; its git data is in the checkout. */
+	readonly worktree?: string;
 }) {
 	const scratch = readerScratchDirectory(input.sessionId);
 	return [
@@ -91,6 +93,7 @@ export function readerPreparationScript(input: {
 		'chmod o-rw,o+x "$HOME"',
 		`if [ -d ${AGENT_SECRETS_DIRECTORY} ]; then chmod 0700 ${AGENT_SECRETS_DIRECTORY}; fi`,
 		...(input.checkout ? [readerCheckoutAccessScript(input.checkout)] : []),
+		...(input.worktree ? [readerCheckoutAccessScript(input.worktree)] : []),
 	].join("\n");
 }
 

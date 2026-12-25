@@ -149,6 +149,7 @@ export async function subagentPort(
 				parentSessionId: parent.id,
 				// Lead mode fusion's shared writer never runs from a box.
 				sharedWriter: false,
+				worktreeWriter: input.worktreeWriter === true,
 			});
 		}
 		case "saveSpec":

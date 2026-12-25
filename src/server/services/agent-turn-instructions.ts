@@ -319,6 +319,8 @@ function roleInstructions(
 	if (session.agentRole === "writer" && session.agentBudget?.sidekick)
 		return sidekickRoleInstructions(session.agentBudget);
 	return session.agentRole
-		? subagentRoleInstructions(session.agentRole, session.agentBudget ?? null)
+		? subagentRoleInstructions(session.agentRole, session.agentBudget ?? null, {
+				worktree: !!session.agentFork?.worktree,
+			})
 		: cloudAgentRoleInstructions({ delegates, unattended, checkInProportion });
 }

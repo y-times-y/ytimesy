@@ -397,11 +397,36 @@ export function deferredApiTurnWorkspace(
 				signal.throwIfAborted();
 				await scoped.ensureRunning(vm);
 				const cwd = (await scoped.readTextFile(vm, PROJECT_CWD_PATH))?.trim();
-				if (cwd?.startsWith("/"))
+				if (cwd?.startsWith("/")) {
+					const parentDirectory =
+						"parentCwd" in bound ? bound.parentCwd : undefined;
+					const base = bound.session.agentFork?.base;
+					// A writer in its own worktree: its work is measured as a fork's is.
+					if (parentDirectory && base)
+						await establishVerificationBaselines({
+							machines: scoped,
+							vm,
+							cwd,
+							userId: owner.userId,
+							sessionId: owner.id,
+							forkedFrom: {
+								parentSessionId: parent.id,
+								forkBase: base,
+								parentDirectory,
+							},
+						});
 					return {
-						workspace: { machines: scoped, vm, cwd },
+						workspace: {
+							machines: scoped,
+							vm,
+							cwd,
+							...(parentDirectory && bound.session.machineProvider === "ec2"
+								? { provider: "ec2" as const }
+								: {}),
+						},
 						session: bound.session,
 					};
+				}
 				reason = "its prepared repository path is not readable";
 			} catch (error) {
 				signal.throwIfAborted();

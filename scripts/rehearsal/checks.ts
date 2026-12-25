@@ -37,6 +37,9 @@ import {
 	RIGOR_BLOCK,
 	RIGOR_CHECKER_LINES,
 	type ScenarioId,
+	SHARE_DRAFT,
+	SHARE_FILE,
+	SHARE_LEFTOVER,
 } from "./scenarios";
 import type { RehearsalVms } from "./vm";
 
@@ -740,6 +743,93 @@ export async function checkScenario(
 						request.model === "gpt-6-luna" && request.effort === "high",
 				),
 			checker.map((request) => `${request.model}@${request.effort}`).join(","),
+		);
+	}
+
+	if (id === "share") {
+		const writers = data.children.filter(
+			(child) => child.agent_role === "writer",
+		);
+		const folder = (child: (typeof writers)[number]) =>
+			String(child.agent_fork?.worktree ?? "");
+		const ran = (child: (typeof writers)[number]) =>
+			calls(child.items, "bash").map((item) => item.output ?? "");
+		check(
+			"the lead started two writers in worktrees",
+			writers.length === 2 &&
+				calls(data.rootItems, "agent").every((item) =>
+					has(item.output, '"vm": "worktree"'),
+				),
+			clip(JSON.stringify(calls(data.rootItems, "agent").map((c) => c.output))),
+		);
+		check(
+			"both ran on the lead's VM: no VM was forked or destroyed",
+			writers.every(
+				(child) =>
+					child.provider_ref === data.vm && child.task_placement === "shared",
+			) &&
+				!data.forks.some((fork) => fork.source === data.vm) &&
+				!data.destroyed.includes(data.vm),
+			JSON.stringify({ forks: data.forks, destroyed: data.destroyed }),
+		);
+		check(
+			"each worked in its own worktree and branch, with the lead's uncommitted work and without the other's",
+			new Set(writers.map(folder)).size === 2 &&
+				writers.every((child, index) => {
+					const name = index === 0 ? "one" : "two";
+					const own =
+						child.title === `Share ${name}`
+							? name
+							: name === "one"
+								? "two"
+								: "one";
+					const first = ran(child)[0];
+					return (
+						has(
+							first,
+							folder(child),
+							"ytimesy/helper-",
+							"uncommitted",
+							`notes-${own}.txt`,
+							"ROUND_ONE",
+						) && !has(first, `notes-${own === "one" ? "two" : "one"}.txt`)
+					);
+				}),
+			writers.map((child) => clip(ran(child)[0], 400)).join(" / "),
+		);
+		const spans = writers.map((child) => data.childTurns[child.id]?.length);
+		check(
+			"one writer had a second round after its worktree was removed, at the same path, from the lead's checkout",
+			spans.toSorted().join() === "1,2" &&
+				writers.some((child) => {
+					const again = ran(child)[1];
+					return (
+						has(again, folder(child), "ROUND_TWO", SHARE_DRAFT) &&
+						has(again, "notes-")
+					);
+				}),
+			writers.map((child) => clip(ran(child)[1], 400)).join(" / "),
+		);
+		const applied = calls(data.rootItems, "run_code").map(
+			(item) => parseOutput(item).result ?? "",
+		);
+		check(
+			"the first patch landed, the overlapping one was refused, the second round's landed",
+			applied
+				.map((out) => (has(out, "PATCH_LANDED") ? "landed" : "refused"))
+				.join() === "landed,refused,landed",
+			applied.map((out) => clip(out)).join(" / "),
+		);
+		const state = await vmFile(
+			data.vm,
+			`cd /app; git() { command git -c safe.directory='*' "$@"; }; head -2 ${SHARE_FILE} | grep -c '// writer'; ls ${SHARE_DRAFT} again.txt; git worktree list | wc -l; ls /home/ubuntu/ytimesy-worktrees | wc -l; pgrep -fc '^${SHARE_LEFTOVER}' || true; git symbolic-ref --short HEAD`,
+		);
+		check(
+			"afterwards the lead's VM and checkout stand: one writer's mark, its draft, no worktree and nothing the writers left running",
+			/^1\nagain\.txt\nlead-draft\.txt\n1\n0\n0\n(?!ytimesy\/helper-)\S+\n$/.test(
+				state,
+			),
+			clip(state),
 		);
 	}
 
