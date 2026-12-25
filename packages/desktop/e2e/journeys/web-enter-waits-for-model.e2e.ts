@@ -53,7 +53,7 @@ test("from the web, a message sent while one read of the computers lacks the cha
 				app.model.sent.add("Add a changelog");
 				await web.send("Add a changelog");
 				expect(
-					await web.shows("Choose a model to send"),
+					await web.shows("Connect a plan to run it"),
 					"the page says why it did not go",
 				).toBe(true);
 				missing = false;

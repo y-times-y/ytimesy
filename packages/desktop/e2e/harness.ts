@@ -93,6 +93,8 @@ export type E2eContext = {
 	cookie: string;
 	/** A second signed-in person, with nothing, for whom "make the app your own" is off. */
 	cookie2: string;
+	/** Someone who just signed up: no project, no chat, nothing connected. */
+	cookieNew: string;
 	databaseUrl: string;
 	/** The paired profile of the app; every journey starts from a copy. */
 	baseProfile: string;
@@ -132,7 +134,7 @@ async function must(
 			`Timed out after ${timeoutMs / 1000} s waiting for ${what}`,
 		);
 }
-async function press(
+export async function press(
 	c: Cdp,
 	o: { key: string; code: string; vk: number; modifiers?: number },
 ) {

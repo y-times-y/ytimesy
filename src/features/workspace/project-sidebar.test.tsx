@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { folderGroupProject } from "#/domain/local-thread-list";
 import type { Project } from "#/domain/projects";
 import {
 	CHAT_SEEN_SINCE_STORAGE_KEY,
@@ -76,6 +77,33 @@ function render(
 
 afterEach(() => {
 	delete (globalThis as { window?: unknown }).window;
+});
+
+describe("left sidebar: an account with no project", () => {
+	const none = { projects: [], projectChats: [], chats: [] };
+	it("lists the chats brought in from this computer", () => {
+		const html = render(true, {
+			...none,
+			localRows: [
+				{
+					project: folderGroupProject("/work/web-app"),
+					chat: {
+						id: "l1",
+						title: "Fix the flaky login test",
+						updatedAt: "2026-10-19T00:00:00Z",
+						executionPlace: "device",
+						localOnly: true,
+					},
+				},
+			],
+		});
+		expect(html).toContain("Fix the flaky login test");
+		expect(html).not.toContain("No projects yet.");
+		expect(html).not.toContain("Super agent");
+	});
+	it("says there is nothing yet without any", () => {
+		expect(render(true, none)).toContain("No projects yet.");
+	});
 });
 
 describe("left sidebar: Issues and Pull requests", () => {

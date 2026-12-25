@@ -78,14 +78,14 @@ function MissingStep({
 			<div>
 				<h2 className="text-[0.8125rem] font-semibold">
 					{kind === "github"
-						? "Connect GitHub to send"
+						? "Connect GitHub to run it"
 						: desktop && onComputer && !computerHasModels(local)
 							? "Set up a model on this computer"
-							: "Choose a model to send"}
+							: "Connect a plan to run it"}
 				</h2>
 				<p className="mt-1 flex items-center gap-1.5 text-muted-foreground">
 					<Check size={12} aria-hidden="true" />
-					Your message is saved. It stays in the box.
+					Your message goes by itself after that.
 				</p>
 			</div>
 			{kind === "github" ? (
@@ -112,15 +112,14 @@ function MissingStep({
 				</>
 			) : (
 				// A cloud chat: the cloud's own ways in (ChatGPT, a key, Claude and Grok plans where offered).
-				<>
-					<ModelOptions
-						ready={Boolean(state.data?.modelReady)}
-						xaiSubscription={state.data?.xaiSubscription}
-						claudeSubscription={state.data?.claudeSubscription}
-						// A full load, so the page starts with the model ready.
-						onDone={() => window.location.reload()}
-					/>
-				</>
+				<ModelOptions
+					ready={Boolean(state.data?.modelReady)}
+					xaiSubscription={state.data?.xaiSubscription}
+					claudeSubscription={state.data?.claudeSubscription}
+					continueOnConnect
+					// A full load, so the page starts with the model ready.
+					onDone={() => window.location.reload()}
+				/>
 			)}
 		</section>
 	);

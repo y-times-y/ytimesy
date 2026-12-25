@@ -1,10 +1,11 @@
 import { Download } from "lucide-react";
+import { AppPreview } from "./app-preview";
 import {
 	DESKTOP_INTEL_MAC_DOWNLOAD_PATH,
 	DESKTOP_MAC_DOWNLOAD_PATH,
 	DESKTOP_RELEASES_URL,
 } from "./desktop-download";
-import { AppPreview, LandingHeader, SiteFooter } from "./landing-page";
+import { LandingHeader, SiteFooter } from "./landing-page";
 import "./landing-page.css";
 
 const STEPS = [

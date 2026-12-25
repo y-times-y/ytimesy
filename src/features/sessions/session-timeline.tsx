@@ -234,6 +234,7 @@ export function SessionTimeline({
 	olderItems,
 	onReaderAtEnd,
 	trailing,
+	closing,
 	setupProjectId,
 }: {
 	/**
@@ -246,6 +247,8 @@ export function SessionTimeline({
 	 * with the setup's progress (workspace-home.tsx).
 	 */
 	trailing?: ReactNode;
+	/** The last row, under everything else; the list does not follow it. */
+	closing?: ReactNode;
 	/** The chat's project: a setup chat shows its build under the setup's request. */
 	setupProjectId?: string;
 	/**
@@ -633,6 +636,13 @@ export function SessionTimeline({
 			kind: "environment-setup",
 			estimate: 220,
 			content: trailing,
+		});
+	if (closing)
+		add({
+			key: "closing",
+			kind: "closing",
+			estimate: 240,
+			content: closing,
 		});
 	flushQuiet();
 

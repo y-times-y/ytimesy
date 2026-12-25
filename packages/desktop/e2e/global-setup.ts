@@ -85,6 +85,8 @@ async function startStack(out: string) {
 			// second user has it off (customization-off.e2e.ts).
 			"--second-user",
 			"--second-user-project",
+			// And one who just signed up (first-hello.e2e.ts).
+			"--new-user",
 			"--customization",
 			"first-user",
 		],
@@ -165,6 +167,7 @@ export default async function setup(project: TestProject) {
 			origin: string;
 			cookie: string;
 			cookie2: string;
+			cookieNew: string;
 			databaseUrl: string;
 		};
 		databaseUrl = info.databaseUrl;
@@ -173,6 +176,7 @@ export default async function setup(project: TestProject) {
 			origin: info.origin,
 			cookie: info.cookie,
 			cookie2: info.cookie2,
+			cookieNew: info.cookieNew,
 			databaseUrl: info.databaseUrl,
 			baseProfile: join(root, "base-profile"),
 			cdpPort: E2E_CDP_BASE,

@@ -321,18 +321,6 @@ export const Y_SQUARED_TOOLS: ReadonlySet<string> = new Set([
 
 /** What an empty Y² chat says it is for, and the questions it offers to send. */
 export const Y_SQUARED_EMPTY_TEXT = `${SUPER_AGENT_NAME} keeps track of this project's threads.`;
-export const Y_SQUARED_SUGGESTIONS = [
-	"What needs me?",
-	"What's running?",
-	"Summarize today",
-] as const;
-
-/** First things to ask in a fresh thread (a new project's landing), each one sends as typed. */
-export const THREAD_SUGGESTIONS = [
-	"Explain how this project is organized",
-	"Find the riskiest part of the code",
-	"What should I work on first?",
-] as const;
 
 /** Threads listed in one overview, most recently active first. */
 export const Y_SQUARED_THREAD_LIMIT = 25;

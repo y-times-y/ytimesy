@@ -338,7 +338,12 @@ try {
 		phone: { width: 390, height: 844 },
 	};
 	const pages = [
-		{ name: "landing", path: "/", signedIn: false, expect: "Start building" },
+		{
+			name: "landing",
+			path: "/",
+			signedIn: false,
+			expect: "AI Software Engineer in the Cloud",
+		},
 		{
 			name: "signin",
 			path: "/auth/sign-in",

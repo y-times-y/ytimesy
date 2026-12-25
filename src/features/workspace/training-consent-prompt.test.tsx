@@ -99,11 +99,11 @@ it("records Settings changes as settings and the card's choice as onboarding", (
 	).toThrow();
 });
 
-it("sits in the middle of the screen, not at the top over the setup card", () => {
+it("sits in the corner, clear of the message box, and covers nothing", () => {
 	const html = renderToStaticMarkup(
 		<TrainingConsentCard onContinue={vi.fn()} onDismiss={vi.fn()} />,
 	);
-	expect(html).toContain("top-1/2");
-	expect(html).toContain("-translate-y-1/2");
-	expect(html).not.toContain("top-14");
+	expect(html).toContain("fixed top-14 right-4");
+	expect(html).not.toContain("training-card");
+	expect(html).not.toContain("aria-modal");
 });
