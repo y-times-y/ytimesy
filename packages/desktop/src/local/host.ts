@@ -1243,6 +1243,9 @@ export async function startLocalChats(input: {
 	handle(CHANNELS.chatsStop, (_event, value) =>
 		chats({ ...object(value), op: "stop" }),
 	);
+	handle(CHANNELS.chatsWakes, (_event, value) =>
+		chats({ ...object(value), op: "wakes" }),
+	);
 	handle(CHANNELS.chatsSend, async (_event, value) => {
 		// A new chat's first send goes local only while the server agrees: the
 		// server refuses a content-free first message otherwise.

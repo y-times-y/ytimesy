@@ -53,8 +53,10 @@ import {
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { apiAgentCommandTools } from "../services/api-agent-command-tools";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
+import { chatWakeTools } from "../services/chat-wake-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { chatMoveTools } from "../services/move-to-cloud-tool";
@@ -732,6 +734,27 @@ async function runClaudeCodeTurn(
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
 				})
 			: {};
+	// Waking this chat later: the same tool as our own agent's. Its commands are ytimesy's own background commands.
+	const wakeTools: ToolSet =
+		session.localWakes && worktree && !ySquared && (await isRootChat(session))
+			? chatWakeTools({
+					answer: async (input) =>
+						(await session.port("wakes", { input })) as string,
+					items: () => items,
+					commandTools: apiAgentCommandTools({
+						workspace: async () => ({
+							machines: localWorkspaceMachines({ env }),
+							vm: localWorkspaceId(worktree.directory),
+							cwd: worktree.directory,
+						}),
+						sessionId: turn.session_id,
+						turnId: turn.id,
+						readOnly: false,
+						signal: delegationAbort.signal,
+						once: (_id, run) => run(),
+					}),
+				})
+			: {};
 	const claudeConfig = localClaudeConfig({
 		offered: ySquared
 			? []
@@ -739,6 +762,7 @@ async function runClaudeCodeTurn(
 					...LOCAL_YTIMESY_TOOLS,
 					...Object.keys(delegation),
 					...Object.keys(moveTools),
+					...Object.keys(wakeTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 	});
@@ -878,6 +902,7 @@ async function runClaudeCodeTurn(
 					...askUserTools(),
 					...pushApproval,
 					...moveTools,
+					...wakeTools,
 					...delegation,
 					...computerTurn?.tools,
 				},

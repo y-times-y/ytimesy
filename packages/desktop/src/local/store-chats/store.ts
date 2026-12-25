@@ -220,6 +220,11 @@ create index local_super_agent_by_project on local_super_agent(project_id);
 		version: 8,
 		sql: "alter table turn add column model_id text;",
 	},
+	{
+		// What a chat here asked to be woken for (src/server/jobs/local-chat-wakes.ts). Sealed: it is the chat's own words.
+		version: 9,
+		sql: "create table local_wake (id text primary key, body blob not null);",
+	},
 ];
 
 import {
@@ -229,6 +234,7 @@ import {
 	SUPER_AGENTS_PER_PROJECT,
 	type SuperAgent,
 } from "../../../../../src/domain/super-agents.ts";
+import type { LocalWake } from "../../../../../src/server/jobs/local-chat-wakes.ts";
 import type { LocalHelperRecord } from "../../../../../src/server/jobs/local-helpers.ts";
 
 export type StoreHook = (point: string) => void;
@@ -2381,6 +2387,42 @@ export class ChatStore {
 	queueRemove(messageId: string) {
 		this.write("queue-remove", true, () => {
 			this.prepare("delete from queue where message_id=?").run(messageId);
+		});
+	}
+
+	/** Every chat's wakes; one that cannot be read is left out, so it never holds up the others. */
+	wakes(): LocalWake[] {
+		const rows = this.prepare("select id, body from local_wake").all() as {
+			id: string;
+			body: Uint8Array;
+		}[];
+		return rows.flatMap((row) => {
+			try {
+				return [
+					JSON.parse(
+						this.sealer.open(row.body, `local-wake|${row.id}`),
+					) as LocalWake,
+				];
+			} catch {
+				return [];
+			}
+		});
+	}
+
+	wakeSave(wake: LocalWake) {
+		this.write("wake-save", true, () => {
+			this.prepare(
+				"insert into local_wake(id, body) values(?,?) on conflict(id) do update set body=excluded.body",
+			).run(
+				wake.id,
+				this.sealer.seal(JSON.stringify(wake), `local-wake|${wake.id}`),
+			);
+		});
+	}
+
+	wakeRemove(id: string) {
+		this.write("wake-remove", false, () => {
+			this.prepare("delete from local_wake where id=?").run(id);
 		});
 	}
 

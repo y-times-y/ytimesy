@@ -413,6 +413,132 @@ describe("a local-only chat's turn with the server unreachable", () => {
 		}
 	}, 60_000);
 
+	it("wake_me: a time that passed while the app was closed wakes the chat when it opens, once", async () => {
+		const s = setup([
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the nightly build",
+					note: "Read its result.",
+					time: { inMinutes: 30 },
+				},
+			},
+			{ text: "I will tell you when it is done." },
+			{ text: "The build passed." },
+		]);
+		const first = s.runner();
+		await first.startLocal?.(
+			request("watch it", "54444444-4444-4444-8444-444444444441", true),
+		);
+		await vi.waitFor(
+			() => expect(s.store.turns()[0]?.state).toBe("completed"),
+			20_000,
+		);
+		const [wake] = await first.wakes(CHAT);
+		expect(wake).toMatchObject({ reason: "the nightly build" });
+		await first.stop();
+		const saved = s.store.wakes()[0];
+		if (!saved) throw new Error("The wake was not saved.");
+		s.store.wakeSave({ ...saved, dueAt: Date.now() - 60 * 60_000 });
+		const second = s.runner();
+		try {
+			await vi.waitFor(
+				() =>
+					expect(s.store.turns().map((turn) => turn.state)).toEqual([
+						"completed",
+						"completed",
+					]),
+				20_000,
+			);
+			expect(JSON.stringify(s.store.messages(CHAT))).toMatch(
+				/late.*Read its result\./,
+			);
+			expect(await second.wakes(CHAT)).toEqual([]);
+			expect(s.serverCalls.filter((call) => /wake/.test(call))).toEqual([]);
+		} finally {
+			await second.stop();
+		}
+	}, 60_000);
+
+	it("wake_me: a command's matching line wakes the chat, and the person's Cancel stops a command", async () => {
+		const s = setup([
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the server",
+					command: {
+						command: "echo booting; sleep 1; echo ready; sleep 600",
+						until: "ready",
+					},
+				},
+			},
+			{ text: "Waiting." },
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the long job",
+					command: { command: "sleep 600" },
+				},
+			},
+			{ text: "It is up." },
+		]);
+		const runner = s.runner();
+		try {
+			await runner.startLocal?.(
+				request("start it", "54444444-4444-4444-8444-444444444442", true),
+			);
+			await vi.waitFor(
+				() =>
+					expect(s.store.turns().map((turn) => turn.state)).toEqual([
+						"completed",
+						"completed",
+					]),
+				30_000,
+			);
+			const open = () => s.hooks.send?.openBackground?.(CHAT)?.ids ?? [];
+			await vi.waitFor(() => expect(open()).toHaveLength(1), 10_000);
+			await runner.wakes(CHAT, open()[0]);
+			await vi.waitFor(() => expect(open()).toEqual([]), 20_000);
+			// The cancelled command woke no one.
+			expect(s.store.turns()).toHaveLength(2);
+		} finally {
+			await runner.stop();
+		}
+	}, 90_000);
+
+	it("wake_me: GitHub and web addresses are refused here, and the agent reads why", async () => {
+		const s = setup([
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the checks",
+					github: { event: "check_run" },
+				},
+			},
+			{ text: "I will use a command." },
+		]);
+		const runner = s.runner();
+		try {
+			await runner.startLocal?.(
+				request("watch CI", "54444444-4444-4444-8444-444444444443", true),
+			);
+			await vi.waitFor(
+				() => expect(s.store.turns()[0]?.state).toBe("completed"),
+				20_000,
+			);
+			expect(JSON.stringify(s.store.messages(CHAT))).toContain(
+				"cannot reach it there",
+			);
+			expect(await runner.wakes(CHAT)).toEqual([]);
+		} finally {
+			await runner.stop();
+		}
+	}, 60_000);
+
 	it("tells the agent Move to cloud is not available yet, in one line", async () => {
 		const s = setup([
 			{
