@@ -13,7 +13,7 @@
  * No real model is ever called: the app's model base URL is the scripted
  * model on loopback, and the only key it holds is a fake one.
  */
-import { execFile, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
@@ -23,7 +23,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import pg from "pg";
 import { TestRunner } from "vitest";
@@ -47,7 +47,7 @@ import {
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
 import { JourneyHung, withDeadline } from "./deadline";
-import { sampleStuck } from "./stuck-process";
+import { hangReport } from "./stuck-process";
 import {
 	modelDrift,
 	notePlaceMismatch,
@@ -167,11 +167,12 @@ async function launchApp(
 		modelUrl?: string;
 		env?: Record<string, string>;
 		logFile?: string;
+		app?: string;
 	},
 ) {
 	const port = await freeCdpPort(context.cdpPort);
 	return launch({
-		app: ELECTRON,
+		app: input.app ?? ELECTRON,
 		appDir: APP_DIR,
 		profile: input.profile,
 		origin: context.origin,
@@ -192,8 +193,8 @@ async function launchApp(
 		},
 	});
 }
-async function attach(context: E2eContext, app: Launched) {
-	const target = await pageTarget(app.port, 90_000, (url) =>
+async function attach(context: E2eContext, app: Launched, waitMs = 90_000) {
+	const target = await pageTarget(app.port, waitMs, (url) =>
 		url.startsWith(context.origin),
 	);
 	const c = await Cdp.connect(target.webSocketDebuggerUrl);
@@ -222,12 +223,21 @@ export async function pairBaseProfile(
 	context: E2eContext,
 	profile: string,
 	cookie: string,
+	/** For its own test (e2e-setup-start.test.ts): another program as the app, and a shorter wait for its page. */
+	stand: { app?: string; waitMs?: number } = {},
 ) {
 	const home = join(context.root, "base-home");
 	mkdirSync(home, { recursive: true });
-	const app = await launchApp(context, { profile, home });
+	const logFile = `${profile}.log`;
+	const app = await launchApp(context, {
+		profile,
+		home,
+		logFile,
+		app: stand.app,
+	});
+	let c: Cdp | undefined;
 	try {
-		const c = await attach(context, app);
+		c = await attach(context, app, stand.waitMs);
 		await c.send("Network.enable");
 		await c.send("Network.setCookie", {
 			name: "better-auth.session_token",
@@ -258,9 +268,39 @@ export async function pairBaseProfile(
 		);
 		await delay(1000);
 		c.close();
-	} finally {
-		await app.quit();
+	} catch (error) {
+		await keepSetupEvidence(profile, logFile, app, c, error);
+		// Not a normal quit: a hung app takes all of its 15 s, and the test's limit is near.
+		c?.close();
+		app.kill();
+		await Promise.race([app.closed, delay(5000)]);
+		throw error;
 	}
+	await app.quit();
+}
+
+/** What a failed start of a profile being set up leaves (E2E_ARTIFACTS): no journey is there to keep it. */
+async function keepSetupEvidence(
+	profile: string,
+	logFile: string,
+	app: Launched,
+	c: Cdp | undefined,
+	error: unknown,
+) {
+	const name = `setup-${basename(profile)}`;
+	const report = await hangReport("setting up a profile", app, c);
+	console.error(`[e2e] ${name}: ${String(error)}\n${report.slice(0, 4000)}`);
+	const dir = process.env.E2E_ARTIFACTS;
+	if (!dir) return;
+	mkdirSync(dir, { recursive: true });
+	const printed = existsSync(logFile)
+		? readFileSync(logFile, "utf8").slice(-200_000)
+		: "";
+	writeFileSync(
+		// (its pid: one profile can be set up more than once in a run)
+		join(dir, `${name}-${app.pid}-failed.txt`.replace(/[^\w.-]+/g, "_")),
+		`${String(error)}\n\n--- at\n${report}\n\n--- the app printed\n${printed}\n`,
+	);
 }
 
 // ---- the scripted model -------------------------------------------------------------------------
@@ -2401,41 +2441,7 @@ export class Desktop {
 
 	/** The page's calls nobody answered and what each of the app's processes does. */
 	async hangReport() {
-		const pid = this.app?.pid;
-		const lines = [`at: ${this.step}`];
-		lines.push(
-			`unanswered calls: ${this.cdp?.unanswered().join(" | ") || "none"}`,
-		);
-		if (!pid) return lines.join("\n");
-		const { exitCode, signalCode } = (this.app as Launched).child;
-		lines.push(`the app: pid ${pid}, exit ${exitCode ?? signalCode ?? "none"}`);
-		const pages = await fetch(
-			`http://127.0.0.1:${(this.app as Launched).port}/json`,
-			{ signal: AbortSignal.timeout(3000) },
-		)
-			.then((answer) => answer.json())
-			.then((list: { type: string; url: string }[]) =>
-				list.map((page) => `${page.type} ${page.url}`).join(", "),
-			)
-			.catch((error: unknown) => `no answer (${String(error)})`);
-		lines.push(`its pages: ${pages}`);
-		const table = await run("ps", [
-			"-axo",
-			// (ucomm: what a dead child was, whose command is gone)
-			"pid=,ppid=,stat=,etime=,%cpu=,ucomm=,command=",
-		]);
-		const processes = table
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => {
-				const [own, parent] = line.split(/\s+/).map(Number);
-				return own === pid || parent === pid;
-			});
-		lines.push("its processes:", ...processes.map((p) => p.slice(0, 220)));
-		// macOS says what a stuck process is doing: the app's own and its pages'.
-		if (process.platform === "darwin")
-			lines.push(...(await sampleStuck(pid, processes)));
-		return lines.join("\n");
+		return hangReport(this.step, this.app, this.cdp);
 	}
 
 	async keepEvidence(label: string, error?: unknown) {
@@ -2558,17 +2564,6 @@ async function resetAccount(context: E2eContext) {
 
 /** What the evidence and the close of a hung journey may take before the test's own limit. */
 const EVIDENCE_MS = 40_000;
-
-/** What a command printed; its error text when it failed. Never waits for long. */
-const run = (command: string, args: string[]) =>
-	new Promise<string>((done) =>
-		execFile(
-			command,
-			args,
-			{ timeout: 12_000, maxBuffer: 16 * 1024 * 1024 },
-			(error, out) => done(out || String(error)),
-		),
-	);
 
 /**
  * Runs one journey on a fresh app and always closes it. On a failure the
