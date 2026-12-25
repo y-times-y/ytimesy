@@ -1,8 +1,19 @@
 // The evidence of an app that hung while starting (2026-12-24): four samples at
 // once ran out of time together, two of them of children already dead, and
 // nothing said so.
-import { expect, it } from "vitest";
-import { type Run, runFor, sampleStuck } from "../e2e/stuck-process";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+	lookAtMain,
+	type Run,
+	runFor,
+	sampleStuck,
+} from "../e2e/stuck-process";
+
+beforeEach(() => vi.stubEnv("CI", ""));
+afterEach(() => {
+	vi.unstubAllEnvs();
+	vi.useRealTimers();
+});
 
 const LINES = [
 	"100 1 S< 01:33 0.0 Electron /x/Electron /x/desktop --app-url=http://127.0.0.1",
@@ -37,4 +48,37 @@ it("says that a look was cut short, or why it failed", async () => {
 	expect(failed).toEqual({ out: "no", ended: "failed (3)" });
 	const [own] = await sampleStuck(100, LINES, async () => slow);
 	expect(own).toMatch(/^--- sample of 100: stopped after/);
+});
+
+it("on a hosted Mac a second tool gives the main process's stack when sample never answers", async () => {
+	vi.stubEnv("CI", "true");
+	const asked: string[][] = [];
+	const run: Run = (command, args, ms) => {
+		asked.push([command, ...args]);
+		return command.endsWith("/sudo")
+			? Promise.resolve({ out: "semaphore_wait_trap", ended: null })
+			: runFor("/bin/sh", ["-c", "echo Sampling; exec sleep 30"], ms);
+	};
+	const look = lookAtMain(100, 400, run);
+	await look.done;
+	expect(look.said[0]).toBe("--- spindump of 100\nsemaphore_wait_trap");
+	expect(look.said[1]).toMatch(/^--- sample of 100: stopped after/);
+	expect(asked[0]?.slice(0, 4)).toEqual([
+		"/usr/bin/sudo",
+		"-n",
+		"/usr/sbin/spindump",
+		"100",
+	]);
+});
+
+it("uses the look begun while the app was silent, and says when it has no answer yet", async () => {
+	vi.useFakeTimers();
+	const run: Run = async () => ({ out: "a page", ended: null });
+	const begun = lookAtMain(100, 60_000, () => new Promise(() => undefined));
+	const said = sampleStuck(100, LINES, run, begun);
+	await vi.advanceTimersByTimeAsync(23_000);
+	expect(await said).toEqual([
+		"--- sample of 100: no answer yet when this was written",
+		"--- sample of 102\na page",
+	]);
 });

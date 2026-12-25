@@ -47,7 +47,7 @@ import {
 	writeJsonl,
 } from "../../../src/local-sessions/test-fixtures";
 import { JourneyHung, withDeadline } from "./deadline";
-import { hangReport } from "./stuck-process";
+import { hangReport, watchSilentStart } from "./stuck-process";
 import {
 	modelDrift,
 	notePlaceMismatch,
@@ -190,12 +190,46 @@ async function launchApp(
 				? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" }
 				: {}),
 			...input.env,
+			...startTrail(input.profile, input.env?.NODE_OPTIONS),
 		},
 	});
 }
-async function attach(context: E2eContext, app: Launched, waitMs = 90_000) {
-	const target = await pageTarget(app.port, waitMs, (url) =>
-		url.startsWith(context.origin),
+const START_TRAIL = join(import.meta.dirname, "start-trail.cjs");
+/** Where a start writes down the processes its main process starts. */
+const trailOf = (profile: string) => `${profile}.started`;
+/** Loads the trail before what the journey itself loads into the app. */
+function startTrail(profile: string, options?: string) {
+	return {
+		NODE_OPTIONS: [`--require=${JSON.stringify(START_TRAIL)}`, options]
+			.filter(Boolean)
+			.join(" "),
+		E2E_START_TRAIL: trailOf(profile),
+		...(options ? { E2E_START_TRAIL_OPTIONS: options } : {}),
+	};
+}
+/** The app's page once it is there; a start that stays silent is looked at meanwhile. */
+async function startedPage(
+	app: Launched,
+	waitMs: number,
+	match?: (url: string) => boolean,
+	silentMs?: number,
+) {
+	const there = watchSilentStart(app, silentMs);
+	const target = await pageTarget(app.port, waitMs, match);
+	there();
+	return target;
+}
+async function attach(
+	context: E2eContext,
+	app: Launched,
+	waitMs = 90_000,
+	silentMs?: number,
+) {
+	const target = await startedPage(
+		app,
+		waitMs,
+		(url) => url.startsWith(context.origin),
+		silentMs,
 	);
 	const c = await Cdp.connect(target.webSocketDebuggerUrl);
 	await c.send("Runtime.enable");
@@ -224,7 +258,7 @@ export async function pairBaseProfile(
 	profile: string,
 	cookie: string,
 	/** For its own test (e2e-setup-start.test.ts): another program as the app, and a shorter wait for its page. */
-	stand: { app?: string; waitMs?: number } = {},
+	stand: { app?: string; waitMs?: number; silentMs?: number } = {},
 ) {
 	const home = join(context.root, "base-home");
 	mkdirSync(home, { recursive: true });
@@ -237,7 +271,7 @@ export async function pairBaseProfile(
 	});
 	let c: Cdp | undefined;
 	try {
-		c = await attach(context, app, stand.waitMs);
+		c = await attach(context, app, stand.waitMs, stand.silentMs);
 		await c.send("Network.enable");
 		await c.send("Network.setCookie", {
 			name: "better-auth.session_token",
@@ -288,7 +322,12 @@ async function keepSetupEvidence(
 	error: unknown,
 ) {
 	const name = `setup-${basename(profile)}`;
-	const report = await hangReport("setting up a profile", app, c);
+	const report = await hangReport(
+		"setting up a profile",
+		app,
+		c,
+		trailOf(profile),
+	);
 	console.error(`[e2e] ${name}: ${String(error)}\n${report.slice(0, 4000)}`);
 	const dir = process.env.E2E_ARTIFACTS;
 	if (!dir) return;
@@ -1026,7 +1065,7 @@ export class Desktop {
 		this.watchForCrash(this.app);
 		this.step = "the app's first page (its debugger)";
 		if (first) {
-			const target = await pageTarget(this.app.port, 90_000);
+			const target = await startedPage(this.app, 90_000);
 			this.cdp = await Cdp.connect(target.webSocketDebuggerUrl);
 			await this.cdp.send("Runtime.enable");
 			await first.early(this.cdp);
@@ -2441,7 +2480,7 @@ export class Desktop {
 
 	/** The page's calls nobody answered and what each of the app's processes does. */
 	async hangReport() {
-		return hangReport(this.step, this.app, this.cdp);
+		return hangReport(this.step, this.app, this.cdp, trailOf(this.profile));
 	}
 
 	async keepEvidence(label: string, error?: unknown) {
