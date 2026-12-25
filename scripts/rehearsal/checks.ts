@@ -65,21 +65,36 @@ export async function collect(input: {
 	edge: RehearsalEdge;
 }) {
 	const db = database();
-	const turns = async (sessionId: string) =>
-		(
-			await db.query<{ id: string; state: string; items: Item[] }>(
-				"select id,state,items from api_turn where session_id=$1 order by created_at",
-				[sessionId],
-			)
-		).rows;
+	// Each turn with the chat as it stood when the turn ended: a turn row names
+	// only its first item, and the chat holds the items.
+	const turns = async (sessionId: string) => {
+		const { rows } = await db.query<{
+			id: string;
+			state: string;
+			from: string | null;
+			items: Item[];
+		}>(
+			`select t.id,t.state,t.items->>'from' as "from",
+			 case when jsonb_typeof(t.items)='array' then t.items else agent_session_effective_items(s) end as items
+			 from api_turn t join agent_session s on s.id=t.session_id where t.session_id=$1 order by t.created_at`,
+			[sessionId],
+		);
+		return rows.map(({ from, ...turn }, index) => {
+			const next = rows[index + 1]?.from;
+			const end =
+				from && next ? turn.items.findIndex((i) => i.id === next) : -1;
+			return end < 0 ? turn : { ...turn, items: turn.items.slice(0, end) };
+		});
+	};
 	const session = (
 		await db.query<{
 			items: Item[];
 			listed_model_id: string | null;
 			harness: string;
-		}>("select items,listed_model_id,harness from agent_session where id=$1", [
-			input.sessionId,
-		])
+		}>(
+			"select agent_session_effective_items(agent_session) as items,listed_model_id,harness from agent_session where id=$1",
+			[input.sessionId],
+		)
 	).rows[0];
 	const children = (
 		await db.query<{
@@ -99,7 +114,7 @@ export async function collect(input: {
 		}>(
 			`with recursive tree as (select id from agent_session where id=$1
 			 union all select s.id from agent_session s join tree t on s.parent_session_id=t.id)
-			 select id,parent_session_id,agent_role,title,task_state,task_placement,task_access,provider_ref,agent_fork,agent_budget,listed_model_id,harness,items
+			 select id,parent_session_id,agent_role,title,task_state,task_placement,task_access,provider_ref,agent_fork,agent_budget,listed_model_id,harness,agent_session_effective_items(agent_session) as items
 			 from agent_session where id in (select id from tree) and id<>$1 order by created_at`,
 			[input.sessionId],
 		)

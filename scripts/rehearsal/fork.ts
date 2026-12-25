@@ -71,7 +71,7 @@ export async function rehearseFork(input: {
 						parent_session_id: string | null;
 						status: string;
 					}>(
-						"select items,provider_ref,working_branch,selected_branch,parent_session_id,status from agent_session where id=$1",
+						"select agent_session_effective_items(agent_session) as items,provider_ref,working_branch,selected_branch,parent_session_id,status from agent_session where id=$1",
 						[id],
 					)
 				).rows[0],
