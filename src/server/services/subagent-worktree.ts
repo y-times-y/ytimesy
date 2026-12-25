@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { OPEN_HEAVY_SLOTS } from "#/domain/heavy-jobs";
 import type { WorkspaceId } from "#/domain/ids";
 import { MANAGED_GIT_TRAILER } from "#/domain/managed-git-bot";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
@@ -22,10 +23,13 @@ const WORKTREE_PATH = new RegExp(
 );
 const WORKTREE_BRANCH = new RegExp(`^ytimesy/helper-(${UUID})$`);
 
-/** Writers in worktrees working on one machine at once. */
-export const WORKTREE_WRITERS_PER_MACHINE = 3;
-/** Memory that must be free for each writer about to start (its model runs elsewhere; its builds and tests here). */
-const FREE_MIB_PER_WRITER = 1_536;
+/**
+ * A safety net only: free memory decides, and heavy commands take turns
+ * (heavy-jobs.ts). Twelve editing at once is the most measured to stay quick.
+ */
+export const WORKTREE_WRITERS_PER_MACHINE = 12;
+/** Memory that must be free for each writer about to start: a targeted test run is 0.4 GiB. */
+const FREE_MIB_PER_WRITER = 512;
 
 export type WriterWorktree = {
 	readonly worktree: string;
@@ -102,6 +106,7 @@ const CREATE = [
 	'tree=$(export GIT_INDEX_FILE="$index"; git add -A && git write-tree)',
 	'rm -f "$index" "$index.lock"',
 	`base=$(git commit-tree "$tree" -p "$parent_head" -m "ytimesy fork base" -m ${quote(MANAGED_GIT_TRAILER)})`,
+	OPEN_HEAVY_SLOTS,
 	...WORKTREE_LOCK.take,
 	"git worktree prune",
 	'mkdir -p "$(dirname "$dir")"',

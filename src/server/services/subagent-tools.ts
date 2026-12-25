@@ -434,10 +434,10 @@ const separateMachineField = z
 	.boolean()
 	.optional()
 	.describe(
-		"Writer only: give it a machine of its own, a copy of yours. Set it when its work would disturb yours: a fixed port, a shared database or service, system packages, or a heavy build beside another.",
+		"Writer only: give it a machine of its own, a copy of yours. Set it when its work would disturb yours: a fixed port, a shared database or service, or system packages.",
 	);
 const SHARED_MACHINE_TOOL_NOTE =
-	' A writer normally works on your machine in its own git worktree and branch (vm: "worktree"), so it shares your memory, ports and services but never your files; it gets a machine of its own (vm: "fork") when you set separate_machine or yours has no room.';
+	' A writer normally works on your machine in its own git worktree and branch (vm: "worktree"), so it shares your memory, ports and services but never your files (builds and full test runs there take turns); it gets a machine of its own (vm: "fork") when you set separate_machine or yours has no room.';
 
 const AGENT_SEND_MODES = ["steer", "queue", "interrupt"] as const;
 /** The one line of guidance on choosing a mode (also in the agent instructions). */

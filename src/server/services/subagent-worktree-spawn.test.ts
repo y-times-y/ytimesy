@@ -6,6 +6,7 @@ import type { SessionItem } from "#/domain/session-item";
 import type { SubagentFork } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { localVms } from "./local-vms.testing";
+import { WORKTREE_WRITERS_PER_MACHINE } from "./subagent-worktree";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 // Real git on a local "VM"; only the database is replaced, by these rows.
@@ -167,16 +168,13 @@ describe("where a new writer runs", () => {
 		expect(worktrees()).toBe(0);
 	});
 
-	it("puts three writers started together in worktrees and the fourth on its own machine", async () => {
+	it("puts writers started together in worktrees, and the one past the safety net on its own machine", async () => {
 		const { start } = lead();
-		const placed = await Promise.all([start(), start(), start(), start()]);
-		expect(placed.map((entry) => entry.vm).sort()).toEqual([
-			"fork",
-			"worktree",
-			"worktree",
-			"worktree",
-		]);
-		expect(worktrees()).toBe(3);
+		const placed = await Promise.all(
+			Array.from({ length: WORKTREE_WRITERS_PER_MACHINE + 1 }, () => start()),
+		);
+		expect(placed.filter((entry) => entry.vm === "fork")).toHaveLength(1);
+		expect(worktrees()).toBe(WORKTREE_WRITERS_PER_MACHINE);
 	});
 
 	it("falls back to its own machine when memory is short or the worktree cannot be made", async () => {
@@ -184,7 +182,7 @@ describe("where a new writer runs", () => {
 		const spy = vi.spyOn(vms.machines, "exec");
 		spy.mockImplementation(async (id, command, timeout) =>
 			command.includes("MemAvailable")
-				? { exitCode: 0, stdout: "MemAvailable: 900000 kB\n", stderr: "" }
+				? { exitCode: 0, stdout: "MemAvailable: 400000 kB\n", stderr: "" }
 				: real(id, command, timeout),
 		);
 		expect((await lead().start()).vm).toBe("fork");

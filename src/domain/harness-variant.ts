@@ -285,8 +285,8 @@ export const HARNESS_VARIANT_VALUES = {
 	/**
 	 * Where a cloud chat's writer helpers run
 	 * (src/server/services/subagent-worktree.ts): worktree puts each in its
-	 * own git worktree on its parent's machine, up to
-	 * WORKTREE_WRITERS_PER_MACHINE at once while memory is free, and on a
+	 * own git worktree on its parent's machine while memory is free (heavy
+	 * commands take turns there, heavy-jobs.ts), and on a
 	 * machine of its own when the lead asks (separate_machine), there is no
 	 * room, or a worktree cannot hold the repository. fork = always a machine
 	 * of its own (the default). A computer's chats and the hard-set's task

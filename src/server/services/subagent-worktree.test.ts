@@ -20,6 +20,7 @@ import {
 	parseSharedMachineProbe,
 	removeWriterWorktree,
 	sharedMachineRefusal,
+	WORKTREE_WRITERS_PER_MACHINE,
 	type WriterWorktree,
 } from "./subagent-worktree";
 import {
@@ -440,10 +441,10 @@ describe("room for another writer", () => {
 			starting,
 		});
 	it("needs free memory for each writer about to start, and stops at the cap", () => {
-		expect(room(3_000, 0, 0)).toBeNull();
-		expect(room(1_000, 0, 0)).toBe("memory");
-		expect(room(3_000, 0, 2)).toBe("memory");
-		expect(room(64_000, 3, 0)).toBe("cap");
-		expect(room(64_000, 2, 1)).toBe("cap");
+		expect(room(1_000, 6, 0)).toBeNull();
+		expect(room(400, 0, 0)).toBe("memory");
+		expect(room(1_000, 0, 1)).toBe("memory");
+		expect(room(64_000, WORKTREE_WRITERS_PER_MACHINE, 0)).toBe("cap");
+		expect(room(64_000, WORKTREE_WRITERS_PER_MACHINE - 1, 1)).toBe("cap");
 	});
 });
