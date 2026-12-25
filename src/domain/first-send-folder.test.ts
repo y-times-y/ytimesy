@@ -24,6 +24,43 @@ describe("prepareFirstSend", () => {
 		expect(allow).not.toHaveBeenCalled();
 	});
 
+	it("sends at once in a folder added since the page last read the list (it said the chat had no folder)", async () => {
+		const allow = vi.fn(async () => ({
+			ok: false as const,
+			reason: "missing" as const,
+			message: "This chat has no folder.",
+		}));
+		expect(
+			await prepareFirstSend({
+				chatId: "c1",
+				folder: "/work/api",
+				allowed: ["/work/web"],
+				readAllowed: async () => ["/work/web", "/work/api"],
+				allow,
+			}),
+		).toEqual({ kind: "ready", folder: "/work/api", note: null });
+		expect(allow).not.toHaveBeenCalled();
+	});
+
+	it("asks the app when the list cannot be read", async () => {
+		const allow = vi.fn(async () => ({
+			ok: true as const,
+			folder: "/work/api",
+		}));
+		expect(
+			await prepareFirstSend({
+				chatId: "c1",
+				folder: "/work/api",
+				allowed: [],
+				readAllowed: async () => {
+					throw new Error("off");
+				},
+				allow,
+			}),
+		).toMatchObject({ kind: "ready" });
+		expect(allow).toHaveBeenCalledWith("c1");
+	});
+
 	it("allows the folder by the first message, then sends, with one quiet line", async () => {
 		const allow = vi.fn(async () => allowOk("/w/api"));
 		const step = await prepareFirstSend({
