@@ -144,6 +144,7 @@ import {
 import { nodePtySpawn } from "./terminal/pty.ts";
 import { terminalShell } from "./terminal/shell.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
+import { showIcon, whenChanged } from "./tray-icon.ts";
 import {
 	failingVersion,
 	HEALTHY_AFTER_MS,
@@ -1753,6 +1754,7 @@ function changeLaunchAtLogin(enabled: boolean) {
 		setPreferences({ launchAtLogin: enabled });
 	} catch {
 		notify("Launch at login could not be changed", "Try again from the menu.");
+		trayMenu.again();
 		refreshChrome();
 	}
 }
@@ -1760,50 +1762,65 @@ function changeLaunchAtLogin(enabled: boolean) {
 // ---- the tray or menu bar icon (tray.ts) -----------------------------------
 
 let tray: Tray | null = null;
+/** The icon has its menu, and changes reach it (macOS puts it up in steps: tray-icon.ts). */
+let trayReady = false;
+/** This desktop shows an icon, or will in a moment. */
+let trayExpected = true;
 
 function createTray() {
-	const icon = nativeImage
-		.createFromPath(path.join(__dirname, "tray.png"))
-		.resize({ width: process.platform === "darwin" ? 18 : 22 });
-	try {
-		tray = new Tray(icon);
-	} catch {
+	const icon = () =>
+		nativeImage
+			.createFromPath(path.join(__dirname, "tray.png"))
+			.resize({ width: process.platform === "darwin" ? 18 : 22 });
+	showIcon({
+		platform: process.platform,
+		stopped: () => quitting,
+		create: (empty) => {
+			tray = new Tray(empty ? nativeImage.createEmpty() : icon());
+			// Windows and Linux open the window on a click; the menu is on right-click.
+			tray.on("click", () => {
+				if (process.platform !== "darwin") showWindow();
+			});
+		},
+		picture: () => tray?.setImage(icon()),
+		menu: () => {
+			tray?.setToolTip("ytimesy");
+			trayReady = true;
+			refreshChrome();
+		},
 		// A Linux desktop without a tray: the window and its menu still work.
-		tray = null;
-		return;
-	}
-	tray.setToolTip("ytimesy");
-	// Windows and Linux open the window on a click; the menu is on right-click.
-	tray.on("click", () => {
-		if (process.platform !== "darwin") showWindow();
+		failed: () => {
+			tray = null;
+			trayExpected = false;
+		},
 	});
-	refreshChrome();
 }
+const trayMenu = whenChanged((menu) =>
+	tray?.setContextMenu(Menu.buildFromTemplate(menu)),
+);
 
 /** The tray's and the app menu's states, after anything they show changed. */
 function refreshChrome() {
-	if (tray) {
+	if (trayReady) {
 		const update = updates?.state();
-		tray.setContextMenu(
-			Menu.buildFromTemplate(
-				trayMenuTemplate(
-					{
-						local: local?.state() ?? null,
-						launchAtLogin: preferences.launchAtLogin,
-						keepRunningInTray: preferences.keepRunningInTray,
-						platform: process.platform,
-						updateLabel: update ? updateMenuLabel(update) : null,
-					},
-					{
-						open: showWindow,
-						openComputerSettings: () => openInApp("/?settings=computer"),
-						setLaunchAtLogin: changeLaunchAtLogin,
-						setKeepRunningInTray: (enabled) =>
-							setPreferences({ keepRunningInTray: enabled }),
-						update: () => updates?.menuAction(),
-						quit,
-					},
-				),
+		trayMenu.show(
+			trayMenuTemplate(
+				{
+					local: local?.state() ?? null,
+					launchAtLogin: preferences.launchAtLogin,
+					keepRunningInTray: preferences.keepRunningInTray,
+					platform: process.platform,
+					updateLabel: update ? updateMenuLabel(update) : null,
+				},
+				{
+					open: showWindow,
+					openComputerSettings: () => openInApp("/?settings=computer"),
+					setLaunchAtLogin: changeLaunchAtLogin,
+					setKeepRunningInTray: (enabled) =>
+						setPreferences({ keepRunningInTray: enabled }),
+					update: () => updates?.menuAction(),
+					quit,
+				},
 			),
 		);
 	}
@@ -2232,7 +2249,7 @@ const starting = app.whenReady().then(async () => {
 			value: devSession,
 		});
 	openPages(target ?? APP_ORIGIN);
-	if (HIDDEN_START) createWindow(null, tray === null);
+	if (HIDDEN_START) createWindow(null, !trayExpected);
 });
 // A start that failed part way still opens the app's page.
 void starting.finally(() => openPages(APP_ORIGIN));
