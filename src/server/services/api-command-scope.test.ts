@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { expect, it, vi } from "vitest";
+import { HEAVY_SLOTS_DIRECTORY, OPEN_HEAVY_SLOTS } from "#/domain/heavy-jobs";
 import { WorkspaceId } from "#/domain/ids";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
 import { scopedShellCommand, stopApiTurnCommands } from "./api-command-scope";
@@ -173,4 +174,48 @@ it.runIf(process.platform === "linux")(
 			});
 		}
 	},
+);
+
+it.runIf(process.platform === "linux")(
+	"on a shared machine heavy commands take turns and light ones do not wait",
+	async () => {
+		const turnId = crypto.randomUUID();
+		const cwd = await mkdtemp(join(tmpdir(), "ytimesy-heavy-"));
+		const start = (command: string) =>
+			run("bash", [
+				"-lc",
+				scopedShellCommand({ turnId, cwd, command, seconds: 30 }),
+			]);
+		await rm(HEAVY_SLOTS_DIRECTORY, { recursive: true, force: true });
+		try {
+			await run("bash", ["-ec", OPEN_HEAVY_SLOTS]);
+			// Room for one, whatever this machine's size.
+			await run("bash", [
+				"-c",
+				`find ${HEAVY_SLOTS_DIRECTORY} -type f ! -name slot-1 -delete`,
+			]);
+			await writeFile(
+				join(cwd, "Makefile"),
+				"all:\n\t@echo start >>log; sleep 1.5; echo end >>log\n",
+			);
+			const heavy = [start("make"), start("make")];
+			await new Promise((resolve) => setTimeout(resolve, 500));
+			await start("echo light >>log");
+			const results = await Promise.all(heavy);
+			expect(await readFile(join(cwd, "log"), "utf8")).toBe(
+				"start\nlight\nend\nstart\nend\n",
+			);
+			expect(results.map((result) => result.stderr).join("")).toContain(
+				"other heavy commands on this shared machine",
+			);
+		} finally {
+			for (const path of [
+				HEAVY_SLOTS_DIRECTORY,
+				cwd,
+				`/tmp/ytimesy-api-command-scopes/${turnId}`,
+			])
+				await rm(path, { recursive: true, force: true });
+		}
+	},
+	20_000,
 );

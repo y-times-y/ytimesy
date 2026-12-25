@@ -77,6 +77,8 @@ export function agentTurnInstructions(input: {
 	session: {
 		/** A subagent started through the agent tool (subagents=on). */
 		readonly agentRole?: SubagentRole | null;
+		/** Set for a writer in its own worktree on its parent's machine. */
+		readonly agentFork?: { readonly worktree?: string } | null;
 		readonly agentBudget?: SubagentBudget | null;
 	};
 	tools: ToolSet;
@@ -319,6 +321,8 @@ function roleInstructions(
 	if (session.agentRole === "writer" && session.agentBudget?.sidekick)
 		return sidekickRoleInstructions(session.agentBudget);
 	return session.agentRole
-		? subagentRoleInstructions(session.agentRole, session.agentBudget ?? null)
+		? subagentRoleInstructions(session.agentRole, session.agentBudget ?? null, {
+				worktree: !!session.agentFork?.worktree,
+			})
 		: cloudAgentRoleInstructions({ delegates, unattended, checkInProportion });
 }

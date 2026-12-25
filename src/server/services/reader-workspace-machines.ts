@@ -34,9 +34,11 @@ export function readerWorkspaceMachines(
 		readonly sessionId: string;
 		readonly sessionRoot: string;
 		readonly scope: (text: string) => string;
+		/** The worktree of the writer that started this reader: what it looks at. */
+		readonly worktree?: string;
 	},
 ): WorkspaceMachines {
-	const { sessionId, sessionRoot, scope } = input;
+	const { sessionId, sessionRoot, scope, worktree } = input;
 	const prepare = (vm: Parameters<WorkspaceMachines["exec"]>[0]) => {
 		const key = `${vm}:${sessionId}`;
 		let ready = prepared.get(key);
@@ -50,6 +52,7 @@ export function readerWorkspaceMachines(
 					`${readerPreparationScript({
 						sessionId,
 						checkout: checkout?.startsWith("/") ? checkout : undefined,
+						...(worktree ? { worktree } : {}),
 					})}\nsudo -n install -d -o ${READER_LINUX_USER} -g ${READER_LINUX_USER} -m 0700 ${posixShellQuoted(sessionRoot)}`,
 					30_000,
 				);
@@ -95,7 +98,7 @@ export function readerWorkspaceMachines(
 		},
 		readTextFile: async (vm, requested) => {
 			if (RUNTIME_READABLE.has(requested))
-				return base.readTextFile(vm, requested);
+				return worktree ? `${worktree}\n` : base.readTextFile(vm, requested);
 			const path = posixShellQuoted(scope(requested));
 			await prepare(vm);
 			const result = await runAsReader(

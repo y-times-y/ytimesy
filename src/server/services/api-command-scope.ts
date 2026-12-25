@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS } from "#/domain/background-command";
+import { HEAVY_SLOTS_DIRECTORY, isHeavyJob } from "#/domain/heavy-jobs";
 import { posixShellCommand } from "#/domain/posix-command";
 import { SOURCE_AGENT_SECRETS } from "#/domain/project-secret";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
+
+/** A heavy command waits for a slot this long at most (or half its own time), then runs anyway. */
+const HEAVY_WAIT_MAX_SECONDS = 300;
 
 /**
  * A command inherits its launcher's memory protection (a workspace VM's exec
@@ -10,7 +14,7 @@ import type { AgentToolWorkspace } from "./agent-tool-workspace";
  * while the kernel killed that service, Docker and the user's own servers.
  * Measured on a 4 vCPU / 8 GiB VM, 2026-12-25: raised, only the build dies.
  */
-const RUN = `import base64, json, os, pathlib, signal, subprocess, sys
+const RUN = `import base64, fcntl, json, os, pathlib, signal, subprocess, sys, time
 def started(pid):
     # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
     if os.path.isdir('/proc/self'):
@@ -21,7 +25,27 @@ def started(pid):
 root=pathlib.Path(sys.argv[1]); root.mkdir(parents=True,exist_ok=True)
 try: os.chmod(root,0o1777)
 except OSError: pass
-if (root/'stopped').exists() or (root/(sys.argv[2]+'.stopped')).exists(): sys.exit(130)
+def stopped(): return (root/'stopped').exists() or (root/(sys.argv[2]+'.stopped')).exists()
+if stopped(): sys.exit(130)
+ends=time.monotonic()+int(sys.argv[5])
+def turn():
+    # Held until this process exits; a machine nobody shares has no slots and never waits.
+    slots=[]
+    for path in sorted(pathlib.Path('${HEAVY_SLOTS_DIRECTORY}').glob('slot-*')):
+        try: slots.append(open(path))
+        except OSError: pass
+    since=time.monotonic(); limit=min(int(sys.argv[5])/2,${HEAVY_WAIT_MAX_SECONDS})
+    while slots:
+        for slot in slots:
+            try: fcntl.flock(slot,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except OSError: continue
+            return slot, time.monotonic()-since
+        if stopped(): sys.exit(130)
+        if time.monotonic()-since>=limit: return None, limit
+        time.sleep(.2)
+    return None, 0
+held,waited=turn() if sys.argv[6:]==['heavy'] else (None,0)
+if waited>=1: print('[Waited '+str(round(waited))+' s for other heavy commands on this shared machine.]',file=sys.stderr,flush=True)
 record=root/(sys.argv[2]+'.json')
 def expendable():
     # Runs in the child: when memory runs out the kernel kills this command, not the machine's own services.
@@ -46,9 +70,9 @@ def stop(*_):
         except ProcessLookupError: pass
         process.wait()
 signal.signal(signal.SIGTERM,stop); signal.signal(signal.SIGHUP,stop)
-if (root/'stopped').exists() or (root/(sys.argv[2]+'.stopped')).exists(): stop()
+if stopped(): stop()
 try:
-    try: result=process.wait(timeout=int(sys.argv[5]))
+    try: result=process.wait(timeout=max(1,ends-time.monotonic()))
     except subprocess.TimeoutExpired: stop(); result=124
 finally:
     try: os.killpg(process.pid,signal.SIGKILL)
@@ -142,6 +166,7 @@ export function scopedShellCommand(input: {
 			"base64",
 		),
 		String(input.seconds),
+		...(isHeavyJob(input.command) ? ["heavy"] : []),
 	]);
 }
 

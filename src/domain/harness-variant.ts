@@ -282,6 +282,17 @@ export const HARNESS_VARIANT_VALUES = {
 	 * benchmark arm); on for real users (PRODUCT_HARNESS_VARIANT).
 	 */
 	subagentModel: ["off", "on"],
+	/**
+	 * Where a cloud chat's writer helpers run
+	 * (src/server/services/subagent-worktree.ts): worktree puts each in its
+	 * own git worktree on its parent's machine while memory is free (heavy
+	 * commands take turns there, heavy-jobs.ts), and on a
+	 * machine of its own when the lead asks (separate_machine), there is no
+	 * room, or a worktree cannot hold the repository. fork = always a machine
+	 * of its own (the default). A computer's chats and the hard-set's task
+	 * containers do not use it.
+	 */
+	helperMachine: ["fork", "worktree"],
 } as const;
 
 type Values = typeof HARNESS_VARIANT_VALUES;
@@ -306,6 +317,7 @@ export type InstructionVariant = HarnessVariant["instructions"];
 export type AttemptsMode = HarnessVariant["attempts"];
 export type ReviewMode = HarnessVariant["review"];
 export type CheckerMode = HarnessVariant["checkerMode"];
+export type HelperMachine = HarnessVariant["helperMachine"];
 export type LeadMode = HarnessVariant["lead"];
 export type LeadTools = HarnessVariant["leadTools"];
 export type LeadEffort = HarnessVariant["leadEffort"];
@@ -342,6 +354,7 @@ export const DEFAULT_HARNESS_VARIANT: HarnessVariant = {
 	checks: "full",
 	y: "off",
 	subagentModel: "off",
+	helperMachine: "fork",
 	roleModels: {},
 };
 
