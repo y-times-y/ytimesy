@@ -1771,6 +1771,14 @@ function createTray() {
 
 /** The tray's and the app menu's states, after anything they show changed. */
 function refreshChrome() {
+	try {
+		const u = updates?.state();
+		const now = JSON.stringify([
+			local?.state().paired, local?.state().runner, local?.state().running,
+			preferences.launchAtLogin, preferences.keepRunningInTray, u ? updateMenuLabel(u) : null,
+		]);
+		require("node:fs").appendFileSync("/tmp/tray-count.log", `${process.pid} ${Math.round(performance.now())} ${tray ? "tray" : "none"} ${now}\n`);
+	} catch {}
 	if (tray) {
 		const update = updates?.state();
 		tray.setContextMenu(

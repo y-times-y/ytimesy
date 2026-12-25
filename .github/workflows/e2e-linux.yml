@@ -115,6 +115,8 @@ jobs:
           # shellcheck disable=SC2086
           xvfb-run --auto-servernum --server-args="-screen 0 1600x1000x24" \
             pnpm e2e:desktop $FILES --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      - if: always()
+        run: cat /tmp/tray-count.log
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
