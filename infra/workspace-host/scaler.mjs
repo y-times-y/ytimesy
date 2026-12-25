@@ -116,6 +116,8 @@ export function createScaler({ workspaces, aws, instanceId, now = Date.now, log 
 			if (!fleet || typeof fleet.hosts !== "number") return;
 			try {
 				const health = await workspaces.health();
+				// Its missing room is its own agent restarting, not a full fleet.
+				if (health.restarting) return;
 				const empty = health.workspaces === 0 && (health.stopped ?? 0) === 0;
 				if (empty) emptySince ??= now();
 				else emptySince = null;
