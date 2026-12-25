@@ -277,6 +277,13 @@
 	padding: 12px 22px;
 	border-radius: 10px;
 }
+.hx .btn-quiet {
+	background: transparent;
+	color: var(--ink);
+	border: 1px solid var(--edge);
+	margin-left: 8px;
+	padding: 11px 21px;
+}
 .hx .btn:hover {
 	opacity: 0.88;
 }

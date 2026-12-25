@@ -52,7 +52,7 @@ it("/blog/bash-only renders the post with its banner, bars and links", () => {
 	expect(html).toContain("<h1>Bash is the only tool a coding agent needs</h1>");
 	expect(html).toContain('src="/blog/bash-only/banner.jpg"');
 	expect(html.match(/class="bar"/g)?.length).toBe(3);
-	expect(html).toContain('href="/auth/sign-up"');
+	expect(html).toContain('<a class="btn" href="/">Try ytimesy</a>');
 	expect(html.match(/class="rt/g)?.length).toBe(6);
 	for (const script of ["make_tasks.py", "count_history.py"])
 		expect(html).toContain(`evals/bash-only/${script}`);
