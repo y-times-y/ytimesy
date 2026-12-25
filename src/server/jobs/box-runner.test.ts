@@ -8,8 +8,14 @@ vi.mock("./conversation-delivery", () => ({
 }));
 
 import { CoordinationFailure } from "#/domain/conversation-turn-control";
-import { TRANSIENT_RETRY_WINDOW_MS } from "#/domain/turn-interruption";
+import {
+	CERTAIN_START_ATTEMPTS,
+	MACHINE_CANNOT_START_MESSAGE,
+	TRANSIENT_RETRY_WINDOW_MS,
+} from "#/domain/turn-interruption";
 import { MAX_BOX_STEP_RETRIES, runBoxTurn } from "./box-runner";
+import { edgeTurnDeps } from "./box-turn-loop";
+import { TurnBoxVmRefused } from "./turn-box-vm-machines";
 
 const machines = {} as WorkspaceMachines;
 const turn = (extra: Partial<ApiTurn> = {}) =>
@@ -95,8 +101,45 @@ describe("runBoxTurn", () => {
 		await expect(runBoxTurn(machines, turn(), bad.d)).rejects.toThrow(
 			"socket closed",
 		);
-		expect(bad.abandon).toHaveBeenCalledWith("t1", "lease-1");
+		expect(bad.abandon).toHaveBeenCalledWith(
+			"t1",
+			"lease-1",
+			expect.stringContaining("the turn was stopped"),
+		);
 		expect(bad.run).toHaveBeenCalledTimes(MAX_BOX_STEP_RETRIES + 1);
+	});
+
+	// Production 2026-12-24: such a start was repeated for 15 minutes, and the
+	// chat then ended without a word.
+	it("stops after a few tries when the machine start is refused for good, and says so", async () => {
+		const refused = () =>
+			Promise.reject(
+				new TurnBoxVmRefused(503, "unavailable", { reason: "start-refused" }),
+			);
+		const d = deps(Array.from({ length: 20 }, () => refused));
+		await expect(runBoxTurn(machines, turn(), d.d)).rejects.toThrow();
+		expect(d.run).toHaveBeenCalledTimes(CERTAIN_START_ATTEMPTS);
+		expect(d.abandon).toHaveBeenCalledWith(
+			"t1",
+			"lease-1",
+			MACHINE_CANNOT_START_MESSAGE,
+		);
+	});
+
+	it("starts the count again when something else fails in between", async () => {
+		const refused = () =>
+			Promise.reject(
+				new TurnBoxVmRefused(503, "unavailable", { reason: "start-refused" }),
+			);
+		const other = () =>
+			Promise.reject(new TurnBoxVmRefused(503, "unavailable"));
+		const d = deps([
+			...Array.from({ length: CERTAIN_START_ATTEMPTS - 1 }, () => refused),
+			other,
+			refused,
+			async () => "completed",
+		]);
+		await expect(runBoxTurn(machines, turn(), d.d)).resolves.toBe("completed");
 	});
 
 	it("rides out a 10-minute coordinator outage with backoff and completes the turn (fault injection)", async () => {
@@ -176,5 +219,28 @@ describe("runBoxTurn", () => {
 		await expect(
 			runBoxTurn(machines, turn({ lease_id: null }), ended.d),
 		).resolves.toBe("unavailable");
+	});
+});
+
+describe("a turn a box gives up", () => {
+	it("keeps what it had and ends with the reason, never in silence", async () => {
+		const finalize = vi.fn(async () => "failed");
+		const d = edgeTurnDeps(
+			{
+				history: async () => ({
+					messages: [],
+					items: [{ kind: "userMessage", id: "t1:user", text: "hi" }],
+				}),
+				finalize,
+			} as never,
+			{} as never,
+		);
+		await expect(
+			d.abandon("t1", "lease-1", MACHINE_CANNOT_START_MESSAGE),
+		).resolves.toBe(true);
+		expect(finalize).toHaveBeenCalledWith("failed", [
+			{ kind: "userMessage", id: "t1:user", text: "hi" },
+			{ kind: "error", id: "t1:lost", message: MACHINE_CANNOT_START_MESSAGE },
+		]);
 	});
 });

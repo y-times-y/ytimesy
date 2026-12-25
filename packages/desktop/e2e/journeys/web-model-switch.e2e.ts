@@ -32,7 +32,6 @@ test("from the web, a person switches the model of a chat on the computer: the p
 				expect(appModels.length, "the key lists two models").toBeGreaterThan(1);
 
 				web = await WebPage.open(context);
-				const errorsAtLoad = web.pageErrors.length;
 				await web.openComputerChat(chat.chatId, "Write the release notes");
 				expect(
 					await web.shows("Echo: Write the release notes"),
@@ -119,9 +118,7 @@ test("from the web, a person switches the model of a chat on the computer: the p
 						"no toast in the browser",
 					)
 					.toEqual([]);
-				expect
-					.soft(web.pageErrors.slice(errorsAtLoad), "no page error")
-					.toEqual([]);
+				expect.soft(web.pageErrors, "no page error").toEqual([]);
 			} catch (error) {
 				await web?.keepEvidence("web-model-switch");
 				throw error;

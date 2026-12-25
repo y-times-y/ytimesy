@@ -356,7 +356,7 @@ import {
 import { FirstProjectHeading } from "../projects/first-project-heading";
 import { useProjectForFolder } from "../projects/open-folder";
 import { deleteOwnedProject } from "../projects/project.fn";
-import { noteChatOpened } from "../projects/still-here";
+import { noteChatOpened, noteMessageSent } from "../projects/still-here";
 import {
 	HeldForSetupContext,
 	retryWorkspace,
@@ -1435,6 +1435,8 @@ export function WorkspaceHome({
 	const keepViewIds = useRef<readonly string[]>([]);
 	/** What this page sent that no server view is known to hold yet (session-item.ts). */
 	const sendsRef = useRef<SendRecord[]>([]);
+	/** Waiting messages removed on this page: a read already under way must not bring one back. */
+	const removedQueued = useRef(new Set<string>());
 	const sendConfirmer = useRef(
 		createSendConfirmer({
 			reread: () => refetchOpenSession.current(),
@@ -1682,6 +1684,7 @@ export function WorkspaceHome({
 					current,
 					received: next,
 					sends: sendsRef.current,
+					removed: removedQueued.current,
 					computerTurnRuns: computerTurn(current.agentSessionId) === "running",
 					progressFresh:
 						next.turnStatus === "running" &&
@@ -3786,6 +3789,9 @@ export function WorkspaceHome({
 		const scope = sessionScope();
 		const index = session.items.findIndex((item) => item.id === messageId);
 		const removed = session.items[index];
+		const send = sendsRef.current.find((one) => one.id === messageId);
+		removedQueued.current.add(messageId);
+		sendsRef.current = sendsRef.current.filter((one) => one !== send);
 		setSession((current) => ({
 			...current,
 			items: current.items.filter((item) => item.id !== messageId),
@@ -3810,6 +3816,8 @@ export function WorkspaceHome({
 			})
 			.catch((cause) => {
 				toast.error(publicFailureMessage(cause));
+				removedQueued.current.delete(messageId);
+				if (send) sendsRef.current = [...sendsRef.current, send];
 				// Put the queued message back where it was, in the same chat.
 				if (!removed || epoch !== sessionEpoch.current) return;
 				setSession((current) =>
@@ -6257,6 +6265,7 @@ export function WorkspaceHome({
 												setupPlaceholder={setupPlaceholder}
 												branchless={ySquaredOpen}
 												projectComputer={projectComputer}
+												openChatMoved={openChatMoved && !composerDraft}
 												mentionThreads={mentionThreads}
 												emptyState={
 													ySquaredOpen
@@ -6393,6 +6402,7 @@ export function WorkspaceHome({
 												onSend={rememberSend(
 													withCloudConsent((text, modelId, options) => {
 														askForFinishNotifications();
+														noteMessageSent();
 														const epoch = sessionEpoch.current;
 														const previousTurnStatus = session.turnStatus;
 														// A running chat keeps the follow-up. Clearing its id here is
@@ -6438,6 +6448,22 @@ export function WorkspaceHome({
 														if (target.waitForChat) {
 															toast(
 																"This chat is still opening. Send that message again in a moment.",
+															);
+															return Promise.resolve("unsent");
+														}
+														// It moved to the cloud, and no list names its project there yet:
+														// this computer's project cannot take it.
+														if (
+															!target.startsNewChat &&
+															openChatMoved &&
+															!movedTo &&
+															isLocalProjectId(selectedProject?.id)
+														) {
+															void queryClient.invalidateQueries({
+																queryKey: ["agent-sessions"],
+															});
+															toast(
+																"This chat is still opening in the cloud. Send that message again in a moment.",
 															);
 															return Promise.resolve("unsent");
 														}

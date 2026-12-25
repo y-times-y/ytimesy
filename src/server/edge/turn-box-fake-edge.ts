@@ -108,12 +108,16 @@ export async function fakeEdge(
 		/** The saved model messages the server holds for a started turn (its count is answered). */
 		startMessages: [] as unknown[],
 		/** What the last finalize carried (a computer's helper report). */
-		finalized: null as null | { state: string; report?: unknown },
+		finalized: null as null | {
+			state: string;
+			report?: unknown;
+			failure?: string;
+		},
 		/** What the box was sent as history and wrote back (counts, to assert nothing grows with the chat). */
 		historySent: [] as { messages: number; items: number }[],
 		written: [] as { path: string; items: number }[],
 		/** In-memory handlers of the turn ports (an op with none answers 501). */
-		ports: {} as Partial<
+		ports: { replyRenderers: () => [] } as Partial<
 			Record<
 				BoxPortOp,
 				(args: never, turn: ApiTurn) => Promise<unknown> | unknown
@@ -283,6 +287,7 @@ export async function fakeEdge(
 			state.finalized = {
 				state: input.state,
 				...(input.report ? { report: input.report } : {}),
+				...(input.failure ? { failure: input.failure } : {}),
 			};
 			// Like finalizeApiTurn's SQL: a turn asked to stop still finalizes (as
 			// cancelled); only a lease that moved, or a settled turn, is refused.

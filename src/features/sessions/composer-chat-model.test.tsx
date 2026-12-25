@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { desktopBridge } from "#/domain/desktop-bridge";
 import type { SessionItem } from "#/domain/session-item";
 import { DEVICES_KEY } from "#/features/local-devices/use-computers";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
@@ -151,6 +152,46 @@ describe("where a chat runs is asked in one place", () => {
 		"a chat with messages (%s) shows only the toggle",
 		(place) => {
 			expect(placeRows(sent, place)).toEqual({ picker: false, toggle: true });
+		},
+	);
+});
+
+describe("the composer's first render", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	/** An open computer chat whose place is not read yet, as the server and a first client render draw it. */
+	function firstRender(opening: boolean) {
+		return renderToStaticMarkup(
+			<QueryClientProvider client={new QueryClient()}>
+				<SessionLauncher
+					session={session("chat-first", OPUS)}
+					busy={false}
+					opening={opening}
+					harnessId="api"
+					onHarnessIdChange={() => {}}
+					onSend={() => undefined}
+					onConnect={() => {}}
+					onStop={() => {}}
+					onOpenInspector={() => {}}
+					projects={[]}
+					selectedProject={undefined}
+					onSelectProject={() => {}}
+				/>
+			</QueryClientProvider>,
+		);
+	}
+
+	it.each([false, true])(
+		"is the server's HTML in the desktop app too (opening: %s): anything else makes React rebuild the page",
+		(opening) => {
+			const server = firstRender(opening);
+			vi.stubGlobal("window", {
+				ytimesyDesktop: { version: 1000, local: {}, computer: {} },
+			});
+			expect(desktopBridge(), "the app's bridge is there").not.toBeNull();
+			expect(firstRender(opening)).toBe(server);
 		},
 	);
 });

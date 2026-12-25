@@ -1,11 +1,12 @@
 import { hostname } from "node:os";
-import { turnBoxCapacity } from "../../domain/turn-box-capacity";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { TURN_BOX_CLAIM_WAIT_MS } from "#/domain/turn-box-protocol";
 import { configuredTurnExecutor } from "#/domain/turn-executor";
+import { turnBoxCapacity } from "../../domain/turn-box-capacity";
 import type { GuestExec } from "../claude-box-tools/identity-machines";
 import { provideCodeModeWasmModule } from "../services/code-mode-sandbox";
+import { keepCatalogInProcessOnly } from "../services/codex-catalog-home";
 import { registerRemoteCommandReceipts } from "../services/remote-command-receipts";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
@@ -121,6 +122,7 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 	const env = options.env ?? process.env;
 	// A box with secrets in its environment must fail loudly, before anything else.
 	assertTurnBoxHoldsNoSecrets(env);
+	keepCatalogInProcessOnly();
 	// Boxes serve a deployment whose turns run in Durable Objects; routing a
 	// turn here is decided when it is queued (chooseTurnExecutor).
 	if (

@@ -1,3 +1,4 @@
+import type { VmResources } from "freestyle";
 import type { TemplateSnapshotPreparation } from "./freestyle/template-snapshot";
 export interface RuntimeCommandResult {
 	exitCode: number;
@@ -33,6 +34,8 @@ export interface WorkspaceRuntime {
 		preparation?: TemplateSnapshotPreparation,
 	): Promise<string>;
 	snapshotExists?(snapshotId: string): Promise<boolean>;
+	/** The machine's size, which a snapshot of it starts at. */
+	resources?(providerRef: string): Promise<VmResources>;
 	pause?(providerRef: string): Promise<void>;
 	/** Succeeds when the machine is already gone. */
 	delete?(providerRef: string): Promise<void>;

@@ -1329,6 +1329,16 @@ async function runSessionMachinePlan(input: {
 	return { providerRef: copied, planKind: plan.kind };
 }
 
+/** The spending check could not read a snapshot's size (usage-admission.ts), looking through causes. */
+function snapshotCannotBeVerified(cause: unknown, depth = 0): boolean {
+	if (depth > 4 || !(cause instanceof Error)) return false;
+	return (
+		/cannot be verified before spending/i.test(
+			`${cause.message} ${(cause as { detail?: unknown }).detail ?? ""}`,
+		) || snapshotCannotBeVerified(cause.cause, depth + 1)
+	);
+}
+
 async function copyAgentSessionFromTemplate(
 	input: {
 		readonly machines: Pick<
@@ -1358,9 +1368,10 @@ async function copyAgentSessionFromTemplate(
 		const message = failureMessage(cause);
 		// Only the project's own template can be rebuilt: not a fork source or the fresh-boot image.
 		const rebuildable =
-			!!input.rebuildMissingTemplate &&
-			snapshotId === input.templateSnapshotId &&
-			workspaceLooksGone(message);
+			!!input.rebuildMissingTemplate && snapshotId === input.templateSnapshotId;
+		// Gone, or there but not startable: its size is read from its build VM.
+		const templateLost =
+			workspaceLooksGone(message) || snapshotCannotBeVerified(cause);
 		if (
 			shouldResealProjectSnapshotAfterCopyFailure(message) &&
 			input.templateProviderRef
@@ -1376,7 +1387,8 @@ async function copyAgentSessionFromTemplate(
 					input.machineSize,
 				);
 			} catch (resealCause) {
-				// The snapshot and the VM it was built from are both gone.
+				// The VM it was built from is gone, so the snapshot (if it is still
+				// there) cannot be started from or sealed again.
 				if (rebuildable && workspaceLooksGone(failureMessage(resealCause)))
 					return await rebuildTemplateAndWait(input, snapshotId);
 				throw resealCause;
@@ -1389,7 +1401,7 @@ async function copyAgentSessionFromTemplate(
 			);
 		}
 		// The snapshot is gone and nothing remains to reseal it from.
-		if (rebuildable && !input.templateProviderRef)
+		if (rebuildable && templateLost && !input.templateProviderRef)
 			return await rebuildTemplateAndWait(input, snapshotId);
 		return await retryCopyAfterCapacityLag(input.machines, slug, snapshotId, {
 			cause,

@@ -7,6 +7,7 @@ import {
 	type WorkspaceRuntime,
 } from "../workspace-runtime";
 import { boundedFreestyleFetch } from "./bounded-fetch";
+import { deleteUnusedVm } from "./delete-vm";
 import { runDetachedCommand } from "./detached-command";
 import { withdrawVmEdgeRoutes } from "./edge-routes";
 import { runLongCommand } from "./long-command";
@@ -19,6 +20,7 @@ import {
 import { retryTransientProviderFailure } from "./provider-retry";
 import { forgetRunningGuest } from "./recent-guest-state";
 import { scrubAgentSecrets } from "./scrub-agent-secrets";
+import { savedTemplateResources } from "./template-resources";
 import {
 	prepareTemplateSnapshot,
 	type TemplateSnapshotPreparation,
@@ -248,6 +250,11 @@ export class FreestyleWorkspaceRuntime implements WorkspaceRuntime {
 		return created.snapshotId;
 	}
 
+	/** The machine's size, which a snapshot of it starts at. */
+	async resources(providerRef: string) {
+		return (await this.client().vms.ref(providerRef).data()).resources;
+	}
+
 	/** Also takes down the VM's desktop and tool-service routes; a later start republishes them. */
 	async pause(providerRef: string) {
 		const vm = this.client().vms.ref(providerRef);
@@ -263,17 +270,26 @@ export class FreestyleWorkspaceRuntime implements WorkspaceRuntime {
 
 	async delete(providerRef: string) {
 		try {
-			await this.client().vms.ref(providerRef).delete();
+			await deleteUnusedVm(this.client(), providerRef);
 		} catch (error) {
 			if (error instanceof FreestyleApiError && error.status === 404) return;
 			throw error;
 		}
 	}
 
+	/** Whether a machine can still be started from this snapshot of ours. */
 	async snapshotExists(snapshotId: string) {
 		try {
 			const snapshot = await this.client().vms.snapshots.get(snapshotId);
-			return !snapshot.public;
+			if (snapshot.public) return false;
+			// The spending check needs the snapshot's size (admitVmCreate): saved
+			// with the project, else read from the VM it was taken of. With
+			// neither, nothing can start from it.
+			if (!infrastructureAdmissionEnabled()) return true;
+			if (await savedTemplateResources(snapshotId)) return true;
+			if (!snapshot.sourceVmId) return false;
+			await this.client().vms.ref(snapshot.sourceVmId).data();
+			return true;
 		} catch (error) {
 			if (error instanceof FreestyleApiError && error.status === 404)
 				return false;

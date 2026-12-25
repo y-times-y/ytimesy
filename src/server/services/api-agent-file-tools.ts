@@ -6,6 +6,7 @@ import { z } from "zod";
 import { checkExecutionGroups } from "#/domain/check-execution-groups";
 import { clip } from "#/domain/clip";
 import { publicToolDetail } from "#/domain/tool-detail";
+import { VM_SECRETS_PYTHON } from "#/domain/vm-secret-redaction";
 import type { agentOutputArtifacts } from "./agent-output-artifacts";
 import {
 	type AgentToolWorkspaceInput,
@@ -38,6 +39,13 @@ import {
 import { inspectRepositoryChangesCommand } from "./repository-inspection";
 import { repositoryToolPath } from "./repository-tool-path";
 import { structuredCodeTools } from "./structured-code-reads";
+import {
+	type Around,
+	codePoints,
+	cutMarginVariable,
+	redactedBeforeCut,
+	shownWindow,
+} from "./turn-secrets";
 import { editLanguage, warmEditDiagnostics } from "./warm-edit-diagnostics";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -143,7 +151,8 @@ with os.fdopen(descriptor, 'r', encoding='utf-8') as handle:
     text = handle.read(${FILE_TOOL_CHARACTERS + 1})
 print(json.dumps({'available': True, 'start': start, 'text': text[:${FILE_TOOL_CHARACTERS}], 'nextStart': start + ${FILE_TOOL_CHARACTERS} if len(text) > ${FILE_TOOL_CHARACTERS} else None}, ensure_ascii=False))`;
 
-const READ_FILES_SCRIPT = `import hashlib, json, pathlib, sys
+const READ_FILES_SCRIPT = `${VM_SECRETS_PYTHON}
+import hashlib, pathlib, sys
 root = pathlib.Path(sys.argv[1]).resolve(strict=True)
 paths = json.loads(sys.argv[2])
 options = json.loads(sys.argv[3])
@@ -193,17 +202,15 @@ for path in paths:
             digest.update(chunk)
     limit = min(maximum, remaining)
     with target.open('r', encoding='utf-8', newline='') as handle:
-        handle.read(start)
-        content = handle.read(limit + 1)
+        shown = window(handle, start, limit, [] if options.get('raw') else vm_secret_forms(), 0 if options.get('raw') else MARGIN)
     after = target.stat()
     fingerprint = {'sha256': digest.hexdigest()} if (before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) == (after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns) else {}
-    truncated = len(content) > limit
-    content = content[:limit]
-    remaining -= len(content)
+    truncated, content, around = shown['more'], shown['text'], shown['around']
+    remaining -= shown['end'] - start
     if page:
-        results.append({'path': path, **fingerprint, 'start': start, 'content': content, 'nextStart': start + len(content) if truncated else None})
+        results.append({'path': path, **fingerprint, 'start': start, 'content': content, 'around': around, 'nextStart': shown['end'] if truncated else None})
     else:
-        results.append({'path': path, **fingerprint, 'content': content, 'truncated': truncated})
+        results.append({'path': path, **fingerprint, 'content': content, 'around': around, 'truncated': truncated})
 print(json.dumps(results[0] if page else results, ensure_ascii=False))`;
 
 const EDIT_SCRIPT = `import fcntl, hashlib, json, os, pathlib, stat, sys, tempfile
@@ -286,12 +293,15 @@ export function apiAgentFileTools(
 		paths: string[],
 		start: number,
 		maxCharacters?: number,
+		guidance?: undefined,
+		raw?: boolean,
 	): Promise<RepositoryFilePage>;
 	function readRepositoryFiles(
 		paths: string[],
 		start: undefined,
 		maxCharacters?: number,
 		guidance?: FileReadGuidance,
+		raw?: boolean,
 	): Promise<RepositoryFileBatch>;
 	function readRepositoryFiles(
 		paths: string[],
@@ -304,6 +314,8 @@ export function apiAgentFileTools(
 		start?: number,
 		maxCharacters = FILE_TOOL_CHARACTERS,
 		guidance?: FileReadGuidance,
+		/** The text as it is, to be written back (a patch), never shown. */
+		raw = false,
 	): Promise<
 		RepositoryFileBatch | RepositoryFilePage | RepositoryGuidanceReadReceipt
 	> {
@@ -311,15 +323,25 @@ export function apiAgentFileTools(
 		const { machines, vm, cwd } = await resolveToolWorkspace(input);
 		const result = await machines.exec(
 			vm,
-			`python3 -c ${quote(READ_FILES_SCRIPT)} ${quote(cwd)} ${quote(JSON.stringify(paths))} ${quote(JSON.stringify({ start: start ?? null, maxCharacters, ...(guidance && !guidance.repeatCompleteBody ? { knownDocuments: knownGuidanceDocuments(guidance.messages), archivedDocuments: archivedGuidanceDocuments(guidance.messages) } : {}) }))}`,
+			`${cutMarginVariable()}python3 -c ${quote(READ_FILES_SCRIPT)} ${quote(cwd)} ${quote(JSON.stringify(paths))} ${quote(JSON.stringify({ start: start ?? null, maxCharacters, ...(raw ? { raw } : {}), ...(guidance && !guidance.repeatCompleteBody ? { knownDocuments: knownGuidanceDocuments(guidance.messages), archivedDocuments: archivedGuidanceDocuments(guidance.messages) } : {}) }))}`,
 			15_000,
 		);
 		if (result.exitCode)
 			throw new Error("Could not safely read requested repository files.");
-		return JSON.parse(result.stdout) as
+		const read = JSON.parse(result.stdout) as
 			| RepositoryFileBatch
 			| RepositoryFilePage
 			| RepositoryGuidanceReadReceipt;
+		// The turn's own values, masked across each page's edges.
+		for (const file of (Array.isArray(read) ? read : [read]) as {
+			content?: string;
+			around?: Around;
+		}[]) {
+			if (file.content !== undefined && !raw)
+				file.content = shownWindow(file.content, file.around).text;
+			delete file.around;
+		}
+		return read;
 	}
 	const inspect_changes = tool({
 		description:
@@ -439,7 +461,7 @@ export function apiAgentFileTools(
 				return {
 					passed: result.exitCode === 0,
 					output: clip(
-						`${result.stdout}${result.stderr}`,
+						redactedBeforeCut(`${result.stdout}${result.stderr}`),
 						FILE_TOOL_CHARACTERS,
 						"\n[output truncated]",
 					),
@@ -479,7 +501,10 @@ export function apiAgentFileTools(
 				20_000,
 			);
 			if (result.exitCode)
-				throw new Error(result.stderr.slice(-1200) || "Could not edit file.");
+				throw new Error(
+					redactedBeforeCut(result.stderr).slice(-1200) ||
+						"Could not edit file.",
+				);
 			const receipt = JSON.parse(result.stdout) as
 				| FileEditReceipt
 				| BatchEditReceipt;
@@ -937,17 +962,25 @@ export function apiAgentFileTools(
 	async function readOptionalRepositoryFile(
 		path: string,
 	): Promise<string | null> {
-		const [entry] = await readRepositoryFiles([path], undefined, 128_000);
+		const [entry] = await readRepositoryFiles(
+			[path],
+			undefined,
+			128_000,
+			undefined,
+			true,
+		);
 		if (!entry || "error" in entry) return null;
 		if (!("content" in entry))
 			throw new Error(`Could not read ${path} for patching.`);
 		let content = entry.content;
-		let start: number | null = entry.truncated ? content.length : null;
+		let start: number | null = entry.truncated ? codePoints(content) : null;
 		while (start !== null) {
 			const page: RepositoryFilePage = await readRepositoryFiles(
 				[path],
 				start,
 				128_000,
+				undefined,
+				true,
 			);
 			content += page.content;
 			if (content.length > 1_000_000)

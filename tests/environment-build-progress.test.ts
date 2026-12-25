@@ -68,10 +68,13 @@ beforeAll(async () => {
 		"20260913221500_workspaces_jobs_agent_accounts.sql",
 		"20260927210000_project_environments.sql",
 		"20261013101000_environment_build_release.sql",
+		"20261004020000_project_machine_size.sql",
+		"20261205000000_local_folder_project.sql",
+		"20261224230000_workspace_template_resources.sql",
 	])
 		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
 	await db.exec(
-		"alter table workspace add column template_snapshot_id text, add column template_source_ref text, add column template_source_sha text;",
+		"alter table workspace add column template_snapshot_id text, add column template_source_ref text, add column template_source_sha text; alter table project add column y_enabled boolean not null default true;",
 	);
 	await db.exec(
 		await readFile(

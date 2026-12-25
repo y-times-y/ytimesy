@@ -67,6 +67,39 @@ it("reports a watched command's output tail while it runs, polling faster", asyn
 	expect(sleeps).toEqual([250, 250]);
 });
 
+it("keeps the values a command was given out of its cut output, also in part", async () => {
+	const { withCommandOutput } = await import("../command-output");
+	const value = "QZWXJKVB-LMNR";
+	const tails: string[] = [];
+	let polls = 0;
+	const result = await withCommandOutput(
+		(tail) => {
+			tails.push(tail);
+		},
+		() =>
+			runDetachedCommand(
+				async (command) => {
+					if (command.includes("run.sh"))
+						return ok(String(Math.floor(Date.now() / 1000)));
+					if (command.startsWith("tail -c"))
+						return ok(`${value.slice(5)}\n${"x".repeat(1024 * 1024)}`);
+					const marker = "\n--ytimesy-output--\n";
+					return ++polls === 1
+						? ok(`${marker}${value.slice(5)} one ${value.slice(0, 6)}`)
+						: ok(`0${marker}two ${value}`);
+				},
+				"0123456789abcdee",
+				["npm", "ci"],
+				{ TOKEN: value },
+				60_000,
+				Date.now() + 60_000,
+				async () => {},
+			),
+	);
+	expect(tails).toEqual([" one ", "two [REDACTED]"]);
+	expect(result.stdout.slice(0, 5)).toBe("\nxxxx");
+});
+
 it("reads a short command's status often for four seconds, then backs off to the poll interval", async () => {
 	const { detachedPollDelay } = await import("./detached-command");
 	const first = [

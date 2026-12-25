@@ -1,14 +1,23 @@
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createServer as createNetServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { promisify } from "node:util";
 import { chromium } from "playwright-core";
 import { expect, it } from "vitest";
+import { agentSecretsEnvFile } from "#/domain/project-secret";
 import {
 	BROWSER_INSPECTION_SOURCE,
 	browserInspection,
+	shownInspection,
 } from "./browser-inspection";
+import { withTurnSecrets } from "./turn-secrets";
+
+/** Made up. */
+const VALUE = "QZWXJKVB-LMNR";
+const TURN_VALUE = "VKJQPZGH-TRWM";
 
 const browserPath =
 	process.env.YTIMESY_TEST_BROWSER_PATH ??
@@ -26,6 +35,14 @@ it.skipIf(!existsSync(browserPath))(
 				return;
 			}
 			response.setHeader("Content-Type", "text/html");
+			if (request.url === "/cut") {
+				const at = (limit: number, secret: string) =>
+					`${"x".repeat(limit - 6)}${secret}`;
+				response.end(
+					`<title>${at(1000, VALUE)}</title><p>${at(24_000, VALUE)}</p><button aria-label="${at(200, VALUE)}"></button><button aria-label="${at(200, TURN_VALUE)}"></button><script>setInterval(() => console.log("${at(1000, VALUE)}"), 100)</script>`,
+				);
+				return;
+			}
 			response.end(
 				'<title>Fixture</title><h1>Ready</h1><input value="private-input-value"><button>Save</button><script>setInterval(() => { console.log("fixture-observation"); fetch("/ping?token=private-query-value"); }, 100)</script>',
 			);
@@ -43,6 +60,12 @@ it.skipIf(!existsSync(browserPath))(
 			throw new Error("Debug port did not bind");
 		await new Promise<void>((resolve, reject) =>
 			reserve.close((error) => (error ? reject(error) : resolve())),
+		);
+		const directory = mkdtempSync(join(tmpdir(), "inspection-"));
+		const envPath = join(directory, "agent.env");
+		writeFileSync(
+			envPath,
+			agentSecretsEnvFile([{ name: "TOKEN", value: VALUE, kind: "runtime" }]),
 		);
 		const browser = await chromium.launch({
 			executablePath: browserPath,
@@ -91,8 +114,43 @@ it.skipIf(!existsSync(browserPath))(
 			expect(output.stdout).not.toContain("private-input-value");
 			expect(output.stdout).not.toContain("private-query-value");
 			expect(page.isClosed()).toBe(false);
+
+			await page.goto(`${url}cut`);
+			const cut = await run(
+				process.execPath,
+				[
+					"--input-type=module",
+					"-e",
+					BROWSER_INSPECTION_SOURCE.replace(
+						"http://127.0.0.1:9222",
+						`http://127.0.0.1:${debug.port}`,
+					),
+					process.cwd(),
+					JSON.stringify({
+						url: `${url}cut`,
+						observeMilliseconds: 300,
+						assertions: [],
+					}),
+				],
+				{
+					timeout: 20000,
+					env: { ...process.env, YTIMESY_AGENT_SECRETS_ENV: envPath },
+				},
+			);
+			// The machine knows one value, only the turn knows the other.
+			expect(cut.stdout).not.toContain(VALUE.slice(0, 4));
+			expect(cut.stdout).toContain(TURN_VALUE.slice(0, 4));
+			const shown = withTurnSecrets([TURN_VALUE], () =>
+				shownInspection(browserInspection.parse(JSON.parse(cut.stdout))),
+			);
+			expect(JSON.stringify(shown)).not.toContain(TURN_VALUE.slice(0, 4));
+			expect(shown.truncated).toBe(true);
+			expect(shown.snapshot.length).toBeGreaterThan(23_900);
+			expect(shown.console.length).toBeGreaterThan(0);
+			expect(shown.controls).toHaveLength(2);
 		} finally {
 			await browser.close();
+			rmSync(directory, { recursive: true, force: true });
 			await new Promise<void>((resolve, reject) =>
 				http.close((error) => (error ? reject(error) : resolve())),
 			);

@@ -7,6 +7,7 @@ import {
 	TURN_BOX_VM_PATHS,
 	TURN_BOX_VM_PREFIX,
 	type VmErrorBody,
+	type VmPlanResponse,
 	vmEnsureRequest,
 	vmEnsureResponse,
 	vmOpRequest,
@@ -15,10 +16,13 @@ import {
 	vmPauseResponse,
 	vmPlanRequest,
 	vmPlanResponse,
-	type VmPlanResponse,
 } from "../../domain/turn-box-vm-protocol";
+import { CERTAIN_START_REFUSAL } from "../../domain/turn-interruption";
 import type { ApiTurn } from "../adapters/api-turns";
-import { freestyleRunningCapRefusal } from "../adapters/freestyle/machine-failure";
+import {
+	certainStartRefusal,
+	freestyleRunningCapRefusal,
+} from "../adapters/freestyle/machine-failure";
 import { freestyleStorageRefusal } from "../adapters/freestyle/storage-guard";
 import {
 	type BoxToolIdentityStore,
@@ -338,6 +342,13 @@ async function ensure(
 		if (freestyleRunningCapRefusal(error) || freestyleStorageRefusal(error)) {
 			const handed = await handOff("freestyle-refused");
 			if (handed) return handed;
+		}
+		// Waiting does not change it: the box stops after a few tries.
+		if (certainStartRefusal(error)) {
+			deps.log?.("Turn box vm start refused for good.", {
+				message: failureText(error),
+			});
+			return refuse("unavailable", 503, { reason: CERTAIN_START_REFUSAL });
 		}
 		throw error;
 	}

@@ -43,7 +43,8 @@ async function recentBuilds(workspaceId: string) {
  * bookkeeping and alerts must not fail the start they describe.
  */
 export async function requestTemplateRebuild(
-	input: { readonly workspaceId: string; readonly sessionId: string },
+	/** `sessionId`: the chat whose start found it, or null for the daily check. */
+	input: { readonly workspaceId: string; readonly sessionId: string | null },
 	deps: RebuildDeps = {},
 ): Promise<"requested" | "already-building"> {
 	const now = (deps.now ?? (() => new Date()))();

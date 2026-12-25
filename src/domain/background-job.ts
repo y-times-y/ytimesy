@@ -20,6 +20,7 @@ export const backgroundJob = z.discriminatedUnion("kind", [
 				"evidence-expiry",
 				"archive-expiry",
 				"template-gc",
+				"template-check",
 			]),
 		})
 		.strict(),
