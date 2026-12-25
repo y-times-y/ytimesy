@@ -42,7 +42,7 @@ const replies = async (app: Desktop) =>
 /** The first request with each phrase calls wake_me; a woken turn says so. */
 function agentThatWaits(app: Desktop, asks: Record<string, object>) {
 	app.model.script = (request) => {
-		if (request.lastUser.includes("You asked to be woken"))
+		if (request.lastUser.includes("Your wake fired:"))
 			return { text: "Woken by the time." };
 		if (request.lastUser.includes("ackground command"))
 			return { text: "Woken by the command." };
@@ -146,7 +146,7 @@ test("a time that passes while the app is closed wakes the chat once it is open 
 			);
 			expect(
 				(await app.userMessages()).filter((text) =>
-					JSON.stringify(text).includes("You asked to be woken"),
+					JSON.stringify(text).includes("Your wake fired:"),
 				),
 				"the wake is not shown as the person's message",
 			).toEqual([]);
@@ -187,7 +187,7 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 		try {
 			const shown = await wakeOn("Thread 1", "the deploy");
 			const html = await fetch(`${context.origin}/thread/${shown.chatId}`, {
-				headers: { cookie: context.cookie },
+				headers: { cookie: `better-auth.session_token=${context.cookie}` },
 			}).then((response) => response.text());
 			expect(html, "the server's own page has the line").toContain(
 				"Waiting for the deploy",
