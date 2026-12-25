@@ -45,19 +45,23 @@ final class Journeys: XCTestCase {
 		XCTAssertTrue(element(label).waitForExistence(timeout: timeout), "never saw \(label)")
 	}
 
-	/// On the list, signed in: through the sign-in page when the app asks.
+	/// On the sidebar's list, signed in: through the sign-in page when the app asks.
 	private func arrive() {
 		let github = id("sign-in-github")
-		let settings = id("open-settings")
+		let menu = id("open-sidebar")
 		let end = Date().addingTimeInterval(40)
-		while Date() < end, !github.exists, !settings.exists { usleep(300_000) }
+		while Date() < end, !github.exists, !menu.exists { usleep(300_000) }
 		if github.exists {
 			github.tap()
 			let go = springboard.buttons["Continue"]
 			XCTAssertTrue(go.waitForExistence(timeout: 10), "the system asks before the browser sheet")
 			go.tap()
 		}
-		see("Fix flaky checkout test", 20)
+		see("What should we build?", 20)
+		menu.tap()
+		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
+		usleep(700_000)
+		XCTAssertTrue(id("open-settings").isHittable, "the sidebar did not open")
 	}
 
 	private func compose(_ text: String) {
@@ -110,7 +114,7 @@ final class Journeys: XCTestCase {
 
 	func test5MergeAPullRequest() throws {
 		arrive()
-		app.tabBars.buttons["Pull requests"].tap()
+		id("open-pulls").tap()
 		id("pull-128").tap()
 		see("Unit tests")
 		id("merge").tap()

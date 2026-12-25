@@ -50,6 +50,8 @@ export type ChatState = {
 	readonly branch: string | null;
 	readonly models: readonly ListedModel[];
 	readonly sections: readonly ModelSection[];
+	/** Before the first answer nothing is known, which is not "no model". */
+	readonly modelsRead: boolean;
 	readonly listedModelId: string;
 	readonly canSend: boolean;
 	readonly blockers: readonly SendBlocker[];
@@ -70,6 +72,9 @@ type SavedChat = Pick<
 	ChatState,
 	"items" | "hasOlderItems" | "models" | "listedModelId" | "branch"
 >;
+
+type Offered = Pick<ChatState, "models" | "sections" | "listedModelId">;
+const NEW_KEY = "new-thread";
 
 /** The end of a chat kept on the phone, so opening it again is instant. */
 const SAVED_ITEMS = 60;
@@ -95,6 +100,8 @@ function createChat(projectId: string, openedId: string | null) {
 	const draftKey = (id: string | null) => `draft:${id ?? `new-${projectId}`}`;
 	const saved = openedId ? readStored<SavedChat>(savedKey(openedId)) : null;
 	const items = saved?.items ?? [];
+	/** What a new thread offered last time, so the first frame has its model. */
+	const offered = openedId ? null : readStored<Offered>(NEW_KEY);
 
 	const store: StoreApi<ChatState> = createStore<ChatState>(() => ({
 		projectId,
@@ -104,9 +111,10 @@ function createChat(projectId: string, openedId: string | null) {
 		turnStatus: "idle",
 		hasOlderItems: saved?.hasOlderItems ?? false,
 		branch: saved?.branch ?? null,
-		models: saved?.models ?? [],
-		sections: [],
-		listedModelId: saved?.listedModelId ?? "",
+		models: saved?.models ?? offered?.models ?? [],
+		sections: offered?.sections ?? [],
+		modelsRead: saved !== null || offered !== null,
+		listedModelId: saved?.listedModelId ?? offered?.listedModelId ?? "",
 		canSend: true,
 		blockers: [],
 		loading: openedId !== null && saved === null,
@@ -202,6 +210,7 @@ function createChat(projectId: string, openedId: string | null) {
 					canSend: canSend ?? true,
 					blockers: sendBlockers ?? [],
 				});
+				saveOffered();
 			}
 		} catch (error) {
 			// Before a first message only a model matters, from whichever source.
@@ -221,7 +230,19 @@ function createChat(projectId: string, openedId: string | null) {
 				call<ListedModel[]>("modelCatalog", { provider }).catch(() => []),
 			),
 		);
-		set({ sections: modelSections(chatgpt ?? [], api ?? []) });
+		const sections = modelSections(chatgpt ?? [], api ?? []);
+		set({ sections, modelsRead: true });
+		if (!get().sessionId) saveOffered();
+	}
+
+	function saveOffered() {
+		const { models, sections, listedModelId } = get();
+		if (sections.length)
+			writeStored(NEW_KEY, {
+				models,
+				sections,
+				listedModelId,
+			} satisfies Offered);
 	}
 
 	function takeProgress(progress: LiveProgress) {

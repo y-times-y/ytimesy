@@ -56,7 +56,6 @@ export default function PullsScreen() {
 	);
 	return (
 		<FlashList
-			contentInsetAdjustmentBehavior="automatic"
 			data={rows}
 			keyExtractor={({ projectId, pull }) => `${projectId}-${pull.number}`}
 			ListEmptyComponent={

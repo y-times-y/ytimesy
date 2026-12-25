@@ -13,6 +13,11 @@ describe("highlight", () => {
 	it("tells keywords, calls, strings, numbers and comments apart", () => {
 		expect(tones('await run("x", 42) // go', "ts")).toMatchObject({ await: "keyword", run: "call", '"x"': "string", "42": "number", "// go": "comment" });
 	});
+	it("colours types, constants and shell commands", () => {
+		expect(tones("const order: Order = null", "ts")).toMatchObject({ const: "type", Order: "type", null: "number" });
+		expect(tones("order.type", "ts")).toEqual({ "order.type": "plain" });
+		expect(tones("pnpm test | grep checkout # quick", "command")).toMatchObject({ pnpm: "call", grep: "call", "# quick": "comment" });
+	});
 	it("reads # as a comment only where it is one", () => {
 		expect(tones("# note", "py")).toEqual({ "# note": "comment" });
 		expect(tones("color: #abc", "css")).not.toHaveProperty("#abc", "comment");

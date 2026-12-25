@@ -5,8 +5,8 @@ import { marked, type Token, type Tokens } from "marked";
 import { memo, type ReactNode, useMemo, useState } from "react";
 import { Linking, ScrollView, StyleSheet, Text, View } from "react-native";
 import { haptic } from "@/lib/haptics";
-import { highlight } from "@/lib/highlight";
-import { color, mono, radius, space, type } from "@/lib/theme";
+import { code, color, mono, radius, space, type } from "@/lib/theme";
+import { Code } from "./code";
 import { Icon, Press, Txt } from "./ui";
 
 /** Links in a reply open over the app; anything that is not a web page is the system's. */
@@ -222,10 +222,6 @@ export function CodeBlock({
 	language?: string;
 }) {
 	const [copied, setCopied] = useState(false);
-	const parts = useMemo(
-		() => highlight(text.replace(/\n$/, ""), language),
-		[text, language],
-	);
 	const copy = async () => {
 		await Clipboard.setStringAsync(text);
 		haptic("select");
@@ -248,12 +244,7 @@ export function CodeBlock({
 			</View>
 			<ScrollView horizontal showsHorizontalScrollIndicator={false}>
 				<Text selectable style={styles.codeText}>
-					{parts.map((part, index) => (
-						// biome-ignore lint/suspicious/noArrayIndexKey: parts follow the text's order
-						<Text key={index} style={toneStyle[part.tone]}>
-							{part.text}
-						</Text>
-					))}
+					<Code language={language} text={text.replace(/\n$/, "")} />
 				</Text>
 			</ScrollView>
 		</View>
@@ -320,15 +311,5 @@ const styles = StyleSheet.create({
 		paddingHorizontal: space.md,
 		paddingTop: space.sm,
 	},
-	codeText: { ...type.code, color: color.text, padding: space.md },
-});
-
-/** Close to the app's greys: code is read, not decorated. */
-const toneStyle = StyleSheet.create({
-	plain: {},
-	comment: { color: color.muted },
-	string: { color: "#A8D5A2" },
-	number: { color: "#E5C08A" },
-	keyword: { color: "#C3A6F0" },
-	call: { color: "#8FC1F2" },
+	codeText: { ...type.code, color: code.plain, padding: space.md },
 });

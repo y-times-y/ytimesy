@@ -1,26 +1,38 @@
 import { FlashList } from "@shopify/flash-list";
 import { Image } from "expo-image";
-import { router, Stack } from "expo-router";
-import { ChevronDown, ChevronRight, Plus } from "lucide-react-native";
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { router } from "expo-router";
 import {
-	Platform,
+	ChevronDown,
+	ChevronRight,
+	GitPullRequest,
+	Search,
+	SquarePen,
+} from "lucide-react-native";
+import {
+	type ComponentRef,
+	type RefObject,
+	useDeferredValue,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
+import {
 	RefreshControl,
 	ScrollView,
 	StyleSheet,
+	TextInput,
 	View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { projectColor, sidebarStatusSections } from "#/domain/sidebar-chats";
 import { matchesWords } from "#/domain/sidebar-search";
 import { ChatRow, SuperAgentRow } from "@/components/chat-row";
-import { openLink } from "@/components/markdown";
 import { Empty, Icon, IconButton, Loading, Press, Txt } from "@/components/ui";
 import { type Chat, projectName, sectionOf } from "@/lib/chats";
-import { BASE_URL } from "@/lib/config";
 import { haptic } from "@/lib/haptics";
-import { showApp } from "@/lib/splash";
 import { color, space } from "@/lib/theme";
 import { refresh, useApp } from "@/stores/app";
+import { newThread, startingProject, useHere } from "@/stores/here";
 
 type Row =
 	| { kind: "agent"; id: string; chat: Chat }
@@ -43,10 +55,10 @@ function homeRows(chats: readonly Chat[], showAll: boolean): Row[] {
 				]
 			: [];
 	return [
-		...group("Needs you", sections.needsYou, sections.needsYou.length),
 		...chats
 			.filter((chat) => chat.role === "y2")
 			.map((chat): Row => ({ kind: "agent", id: chat.id, chat })),
+		...group("Needs you", sections.needsYou, sections.needsYou.length),
 		...group("Working", sections.working, sections.working.length),
 		...group("Recent", sections.done, sections.doneTotal),
 		...(sections.doneHidden || (showAll && sections.doneTotal > 8)
@@ -55,9 +67,19 @@ function homeRows(chats: readonly Chat[], showAll: boolean): Row[] {
 	];
 }
 
-export default function ThreadsScreen() {
+/** Everything that is not the thread on screen. */
+export function Sidebar({
+	search: field,
+}: {
+	search: RefObject<ComponentRef<typeof TextInput> | null>;
+}) {
+	const insets = useSafeAreaInsets();
+	const { projectId: last, opened } = useHere();
 	const { projects, chats, pulls, loaded, error, account } = useApp();
 	const [query, setQuery] = useState("");
+	// The search has done its work once a thread opens.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: at each opening
+	useEffect(() => setQuery(""), [opened]);
 	const [only, setOnly] = useState<string | null>(null);
 	const [showAll, setShowAll] = useState(false);
 	const [pulling, setPulling] = useState(false);
@@ -81,73 +103,48 @@ export default function ThreadsScreen() {
 		return homeRows(shown, showAll || search !== "");
 	}, [chats, project, search, showAll, byId]);
 
-	// With no rows there is no list to wait for.
-	const empty = !rows.length;
-	useEffect(() => {
-		if (empty) showApp();
-	}, [empty]);
-
-	const newThread = () => {
-		haptic("tap");
-		const target = project ?? (projects.length === 1 ? projects[0]?.id : null);
-		if (target)
-			router.push({
-				pathname: "/chat/[id]",
-				params: { id: "new", projectId: target },
-			});
-		else router.push("/new");
-	};
-
+	const start = startingProject(projects, chats, project ?? last)?.id;
 	return (
-		<>
-			<Stack.Screen
-				options={{
-					headerSearchBarOptions: {
-						placeholder: "Search threads",
-						hideWhenScrolling: true,
-						onChangeText: (event) => setQuery(event.nativeEvent.text),
-						onClose: () => setQuery(""),
-						textColor: color.text,
-						headerIconColor: color.text,
-						hintTextColor: color.muted,
-					},
-					headerLeft: () => (
-						<Press
-							accessibilityLabel="Settings"
-							hitSlop={8}
-							onPress={() => router.push("/settings")}
-							style={styles.avatar}
-							testID="open-settings"
-						>
-							{account?.image ? (
-								<Image source={account.image} style={styles.avatarImage} />
-							) : (
-								<Txt size="tiny" weight="600">
-									{(account?.name || account?.email || " ")[0]?.toUpperCase()}
-								</Txt>
-							)}
-						</Press>
-					),
-					headerRight: () => (
-						<IconButton
-							disabled={!projects.length}
-							icon={Plus}
-							label="New thread"
-							onPress={newThread}
-							size={23}
-							testID="new-thread"
-						/>
-					),
-				}}
-			/>
+		<View style={[styles.screen, { paddingTop: insets.top }]}>
+			<View style={styles.top}>
+				<View style={styles.search}>
+					<Icon of={Search} size={17} tint={color.muted} />
+					<TextInput
+						accessibilityLabel="Search threads"
+						autoCorrect={false}
+						clearButtonMode="while-editing"
+						keyboardAppearance="dark"
+						maxFontSizeMultiplier={1.4}
+						onChangeText={setQuery}
+						placeholder="Search"
+						placeholderTextColor={color.muted}
+						ref={field}
+						returnKeyType="search"
+						selectionColor={color.link}
+						style={styles.searchInput}
+						testID="search-threads"
+						value={query}
+					/>
+				</View>
+				<IconButton
+					disabled={!start}
+					icon={SquarePen}
+					label="New thread"
+					onPress={() => {
+						haptic("tap");
+						if (start) newThread(start);
+					}}
+					size={21}
+					testID="sidebar-new-thread"
+				/>
+			</View>
 			<FlashList
-				contentInsetAdjustmentBehavior="automatic"
+				contentContainerStyle={styles.list}
 				data={rows}
 				getItemType={(row) => row.kind}
 				keyboardDismissMode="on-drag"
 				keyboardShouldPersistTaps="handled"
 				keyExtractor={(row) => row.id}
-				onLoad={showApp}
 				ListEmptyComponent={
 					!loaded || error ? (
 						<View style={styles.fill}>
@@ -163,23 +160,7 @@ export default function ThreadsScreen() {
 						</View>
 					) : (
 						<View style={styles.fill}>
-							{search ? (
-								<Empty title="No threads match" />
-							) : projects.length ? (
-								<Empty
-									action={{ title: "New thread", onPress: newThread }}
-									title="No threads yet"
-								/>
-							) : (
-								<Empty
-									action={{
-										title: "Open ytimesy.com",
-										onPress: () => openLink(BASE_URL),
-									}}
-									detail="Add a repository on the web, then start threads here."
-									title="No projects yet"
-								/>
-							)}
+							<Empty title={search ? "No threads match" : "No threads yet"} />
 						</View>
 					)
 				}
@@ -195,6 +176,16 @@ export default function ThreadsScreen() {
 								Could not refresh. {error}
 							</Txt>
 						) : null}
+						<Press
+							onPress={() => router.push("/pulls")}
+							style={styles.link}
+							testID="open-pulls"
+						>
+							<View style={styles.linkIcon}>
+								<Icon of={GitPullRequest} size={19} tint={color.text} />
+							</View>
+							<Txt size="row">Pull requests</Txt>
+						</Press>
 						{projects.length > 1 ? (
 							<ScrollView
 								contentContainerStyle={styles.filters}
@@ -288,21 +279,90 @@ export default function ThreadsScreen() {
 						/>
 					);
 				}}
+				style={styles.fillRest}
 				testID="thread-list"
 			/>
-		</>
+			<Press
+				accessibilityLabel="Settings"
+				onPress={() => router.push("/settings")}
+				style={[styles.account, { paddingBottom: insets.bottom + space.sm }]}
+				testID="open-settings"
+			>
+				<View style={styles.avatar}>
+					{account?.image ? (
+						<Image source={account.image} style={styles.avatarImage} />
+					) : (
+						<Txt size="tiny" weight="600">
+							{(account?.name || account?.email || " ")[0]?.toUpperCase()}
+						</Txt>
+					)}
+				</View>
+				<Txt numberOfLines={1} size="label" style={styles.shrink} weight="500">
+					{account?.name || account?.email || "Account"}
+				</Txt>
+			</Press>
+		</View>
 	);
 }
 
 const styles = StyleSheet.create({
+	screen: {
+		borderColor: color.line,
+		borderRightWidth: StyleSheet.hairlineWidth,
+		flex: 1,
+	},
+	top: {
+		alignItems: "center",
+		flexDirection: "row",
+		gap: space.sm,
+		// As tall as the bar of the thread beside it.
+		height: 56,
+		paddingLeft: space.lg,
+		paddingRight: space.md,
+	},
+	search: {
+		alignItems: "center",
+		backgroundColor: color.raised,
+		borderRadius: 20,
+		flex: 1,
+		flexDirection: "row",
+		gap: space.sm,
+		height: 40,
+		paddingHorizontal: space.md,
+	},
+	searchInput: {
+		color: color.text,
+		flex: 1,
+		fontSize: 16,
+		height: 40,
+		paddingVertical: 0,
+	},
+	list: { paddingBottom: space.lg },
+	fillRest: { flex: 1 },
+	link: {
+		alignItems: "center",
+		flexDirection: "row",
+		gap: space.md,
+		minHeight: 48,
+		paddingHorizontal: space.lg,
+	},
+	linkIcon: { alignItems: "center", width: 24 },
+	account: {
+		alignItems: "center",
+		borderTopColor: color.line,
+		borderTopWidth: StyleSheet.hairlineWidth,
+		flexDirection: "row",
+		gap: space.md,
+		paddingHorizontal: space.lg,
+		paddingTop: space.md,
+	},
+	shrink: { flexShrink: 1 },
 	avatar: {
 		alignItems: "center",
 		backgroundColor: color.bubble,
 		borderRadius: 15,
 		height: 30,
 		justifyContent: "center",
-		// Android sets the title right after it.
-		marginRight: Platform.OS === "android" ? space.md : 0,
 		overflow: "hidden",
 		width: 30,
 	},
