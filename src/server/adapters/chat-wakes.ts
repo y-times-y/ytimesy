@@ -13,11 +13,14 @@ import {
 	type GithubWakeEvent,
 	matchesGithubWake,
 } from "#/domain/github-wake-event";
+import { hubTopic } from "#/domain/user-hub";
+import { validTimeZone } from "#/domain/y-squared-proactive";
 import {
 	type PgQuery,
 	poolQuery,
 	withKeyedTransaction,
 } from "./pg-transaction";
+import { noteUserHub } from "./user-hub-notes";
 
 /**
  * The cloud's wakes (supabase/migrations/20261226000000_chat_wakes.sql). A
@@ -54,6 +57,9 @@ type WakeRow = {
 const COLUMNS =
 	"w.id,w.user_id,w.session_id,w.reason,w.note,w.trigger,w.repeats,w.timezone,w.status,w.problem,w.due_at,w.expires_at,w.repository_id::text,w.fires,w.uncounted,w.failures";
 
+const noteWakes = (userId: string, sessionId: string) =>
+	noteUserHub(userId, [hubTopic.wakes(sessionId)]);
+
 /** One writer per account: its limits are counted and spent under this key. */
 const accountKey = (userId: string) => `chat-wakes:${userId}`;
 
@@ -78,54 +84,59 @@ export async function createWake(input: {
 	readonly now: number;
 }): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
 	const { draft, now } = input;
-	return withKeyedTransaction(accountKey(input.userId), async (query) => {
-		await query("delete from chat_wake where user_id=$1 and ended_at<$2", [
-			input.userId,
-			now - KEEP_ENDED_MS,
-		]);
-		const { rows } = await query(
-			`select count(*)::int as account, (count(*) filter (where session_id=$2))::int as chat
+	const made = await withKeyedTransaction(
+		accountKey(input.userId),
+		async (query) => {
+			await query("delete from chat_wake where user_id=$1 and ended_at<$2", [
+				input.userId,
+				now - KEEP_ENDED_MS,
+			]);
+			const { rows } = await query(
+				`select count(*)::int as account, (count(*) filter (where session_id=$2))::int as chat
 			 from chat_wake where user_id=$1 and status='active'`,
-			[input.userId, input.sessionId],
-		);
-		const active = rows[0] as { account: number; chat: number };
-		if (active.chat >= CHAT_WAKE_LIMITS.activePerChat)
-			return {
-				ok: false,
-				error: `This chat already has ${CHAT_WAKE_LIMITS.activePerChat} active wakes. Cancel one first.`,
-			};
-		if (active.account >= CHAT_WAKE_LIMITS.activePerAccount)
-			return {
-				ok: false,
-				error: `This account already has ${CHAT_WAKE_LIMITS.activePerAccount} active wakes. Cancel one first.`,
-			};
-		const id = randomUUID();
-		const made = await query(
-			`insert into chat_wake(id,user_id,session_id,reason,note,trigger,kind,repeats,timezone,due_at,expires_at,repository_id,token_hash,created_at)
+				[input.userId, input.sessionId],
+			);
+			const active = rows[0] as { account: number; chat: number };
+			if (active.chat >= CHAT_WAKE_LIMITS.activePerChat)
+				return {
+					ok: false as const,
+					error: `This chat already has ${CHAT_WAKE_LIMITS.activePerChat} active wakes. Cancel one first.`,
+				};
+			if (active.account >= CHAT_WAKE_LIMITS.activePerAccount)
+				return {
+					ok: false as const,
+					error: `This account already has ${CHAT_WAKE_LIMITS.activePerAccount} active wakes. Cancel one first.`,
+				};
+			const id = randomUUID();
+			const inserted = await query(
+				`insert into chat_wake(id,user_id,session_id,reason,note,trigger,kind,repeats,timezone,due_at,expires_at,repository_id,token_hash,created_at)
 			 select $1,$2,s.id,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14
 			 from agent_session s where s.id=$3 and s.user_id=$2 and s.archived_at is null
 			 returning id`,
-			[
-				id,
-				input.userId,
-				input.sessionId,
-				draft.reason,
-				draft.note,
-				JSON.stringify(draft.trigger),
-				draft.trigger.kind,
-				draft.repeats,
-				input.timezone,
-				draft.dueAt,
-				draft.expiresAt,
-				input.repositoryId,
-				input.tokenHash,
-				now,
-			],
-		);
-		return made.rows.length
-			? { ok: true, id }
-			: { ok: false, error: "This chat is not available." };
-	});
+				[
+					id,
+					input.userId,
+					input.sessionId,
+					draft.reason,
+					draft.note,
+					JSON.stringify(draft.trigger),
+					draft.trigger.kind,
+					draft.repeats,
+					input.timezone,
+					draft.dueAt,
+					draft.expiresAt,
+					input.repositoryId,
+					input.tokenHash,
+					now,
+				],
+			);
+			return inserted.rows.length
+				? { ok: true as const, id }
+				: { ok: false as const, error: "This chat is not available." };
+		},
+	);
+	if (made.ok) noteWakes(input.userId, input.sessionId);
+	return made;
 }
 
 /** A chat's wakes that still wait, and those that stopped on a problem. */
@@ -153,10 +164,12 @@ export async function cancelWake(input: {
 		`update chat_wake set status='cancelled',due_at=null,ended_at=$3
 		 where id::text=$1 and user_id=$2 and status in ('active','blocked')
 		   and ($4::text is null or session_id::text=$4)
-		 returning id`,
+		 returning session_id`,
 		[input.id, input.userId, input.now, input.sessionId ?? null],
 	);
-	return rows.length > 0;
+	const [cancelled] = rows;
+	if (cancelled) noteWakes(input.userId, String(cancelled.session_id));
+	return cancelled !== undefined;
 }
 
 type HeldEvent = {
@@ -484,4 +497,30 @@ export async function settleWake(fire: WakeFire, outcome: WakeOutcome) {
 			[fire.id, now - 3 * DAY],
 		);
 	});
+	noteWakes(fire.userId, fire.sessionId);
+}
+
+/** The repositories of the chat's project, the main one first. */
+export async function chatRepositories(userId: string, sessionId: string) {
+	const { rows } = await poolQuery(
+		`select r.repository_id::text as repository_id,r.installation_id::text as installation_id,r.full_name
+		 from agent_session s join project p on p.id=s.project_id and p.user_id=s.user_id
+		 join project_repository r on r.project_id=p.id
+		 where s.id=$2 and s.user_id=$1 order by r.position`,
+		[userId, sessionId],
+	);
+	return rows.map((row) => ({
+		repositoryId: Number(row.repository_id),
+		installationId: Number(row.installation_id),
+		fullName: String(row.full_name),
+	}));
+}
+
+/** The person's time zone, as their browser last saved it for a project. */
+export async function wakeTimezone(userId: string) {
+	const { rows } = await poolQuery(
+		"select timezone from ysq_wake_state where user_id=$1 and timezone is not null order by last_wake_at desc limit 1",
+		[userId],
+	);
+	return validTimeZone(rows[0]?.timezone);
 }

@@ -15,7 +15,7 @@ export async function chatWakeDb() {
 		create table project(id uuid primary key, user_id text not null, archived_at timestamptz);
 		create table project_repository(project_id uuid not null, repository_id bigint not null, installation_id bigint not null, full_name text not null, position integer not null);
 		create table agent_session(id uuid primary key, user_id text not null, project_id uuid, archived_at timestamptz);
-		create table ysq_wake_state(project_id text primary key, user_id text, timezone text);
+		create table ysq_wake_state(project_id text primary key, user_id text, timezone text, last_wake_at double precision not null default 0);
 		insert into auth_user values('${WAKE_USER}'),('stranger');
 		insert into project values('${WAKE_PROJECT}','${WAKE_USER}');
 		insert into project_repository values('${WAKE_PROJECT}',7,9,'acme/shop',0);
