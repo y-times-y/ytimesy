@@ -9,6 +9,18 @@ type SessionReadSelection = {
 	harnessId: AgentProviderId;
 };
 
+/** Why a live read of a computer's chat can fail and pass a moment later (READ_ERRORS, and the door's own "unavailable"). */
+const PASSING_READ_FAILURES = new Set([
+	"unavailable",
+	"slow-computer",
+	"idle",
+	"device-disconnected",
+	"rate-limited",
+	"busy",
+	"internal",
+]);
+const PASSING_READ_RETRIES = 5;
+
 export function sessionReconciliationQuery(
 	selection: SessionReadSelection,
 	epoch: number,
@@ -29,7 +41,12 @@ export function sessionReconciliationQuery(
 			signal.throwIfAborted();
 			return { epoch, view };
 		},
-		retry: false,
+		// Nothing else reads an idle computer's chat again by itself.
+		retry: (failures, error) =>
+			failures < PASSING_READ_RETRIES &&
+			PASSING_READ_FAILURES.has(
+				String((error as { code?: unknown } | null)?.code),
+			),
 		refetchOnWindowFocus: false,
 	});
 }

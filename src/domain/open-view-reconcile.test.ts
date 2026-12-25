@@ -269,6 +269,25 @@ it("a view that names no chat leaves the new empty chat open", () => {
 	expect(kept?.agentSessionId).toBe("new-chat");
 });
 
+// Linux CI, run 51697074870: a read of a computer's chat failed for a moment
+// and the server, which has no record of it, answered with that empty view. The
+// open chat became a new one, and what was typed then was gone when it came back.
+it("a view that names no chat never takes an open chat's messages away", () => {
+	const kept = reconcileOpenView<OpenChatView>({
+		current: {
+			agentSessionId: "chat",
+			turnStatus: "completed",
+			items: [
+				{ kind: "userMessage", id: SessionItemId(MESSAGE), text: "Hello" },
+			],
+		},
+		received: accountOnly,
+		progressFresh: false,
+		stopRequested: false,
+	});
+	expect(kept).toBeNull();
+});
+
 it("a view that names no chat is taken as it is when none is open", () => {
 	const taken = reconcileOpenView<OpenChatView>({
 		current: { agentSessionId: null, items: [], turnStatus: "idle" },

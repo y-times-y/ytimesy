@@ -50,3 +50,30 @@ it("discards the response from a cancelled read", async () => {
 	expect(client.getQueryData(options.queryKey)).toBeUndefined();
 	client.clear();
 });
+
+it("tries again when a computer's chat could not be read for a moment, and not when its computer is off", async () => {
+	vi.useFakeTimers();
+	try {
+		const client = new QueryClient();
+		const fails = (code: string) =>
+			Object.assign(new Error(code), { code }) as Error;
+		const passing = vi
+			.fn(async () => ({ agentSessionId: "session" }) as PublicCodexSession)
+			.mockRejectedValueOnce(fails("busy"));
+		const read = client.fetchQuery(
+			sessionReconciliationQuery(selection, 1, passing),
+		);
+		await vi.advanceTimersByTimeAsync(2000);
+		expect((await read).view.agentSessionId).toBe("session");
+		expect(passing).toHaveBeenCalledTimes(2);
+
+		const off = vi.fn(() => Promise.reject(fails("computer-off")));
+		await expect(
+			client.fetchQuery(sessionReconciliationQuery(selection, 2, off)),
+		).rejects.toThrow("computer-off");
+		expect(off).toHaveBeenCalledTimes(1);
+		client.clear();
+	} finally {
+		vi.useRealTimers();
+	}
+});

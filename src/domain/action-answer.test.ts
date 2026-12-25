@@ -66,15 +66,16 @@ function pageAfter(shown: View, answer: View) {
 }
 
 describe("an action's answer on the open chat (a waiting message's Remove, Edit or Send, Stop)", () => {
-	it("applied as it was, the server's empty draft blanks a chat that is not running", () => {
-		// The fault itself: the reducer takes any view over a chat that is not running.
-		const blank = reconcileOpenView({
+	it("even applied as it was, the server's empty draft does not blank a chat that is not running", () => {
+		// The fault these answers had, and a failed read after them: the reducer
+		// took any view over a chat that is not running.
+		const kept = reconcileOpenView({
 			current: { ...open, items: [asked, answered] },
 			received: emptyDraft,
 			progressFresh: false,
 			stopRequested: false,
 		});
-		expect(blank).toMatchObject({ agentSessionId: null, items: [] });
+		expect(kept).toBeNull();
 	});
 
 	it("Remove: the empty draft never replaces the chat; the chat is read again", () => {

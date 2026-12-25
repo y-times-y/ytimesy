@@ -405,6 +405,26 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(throwing.server.delta).toHaveBeenCalledTimes(1);
 	});
 
+	it("a failed read of a chat the server has no record of is a failed read, not an empty chat", async () => {
+		const { source, server } = setup({
+			page: () => Promise.reject(new Error("unavailable")),
+		});
+		const nothing = {
+			...serverView([]),
+			agentSessionId: null,
+		} as PublicCodexSession;
+		server.delta.mockResolvedValue({
+			mode: "full",
+			view: nothing,
+			token: null,
+			queuedCount: 0,
+		} as never);
+		server.session.mockResolvedValue(nothing as never);
+		const read = { projectId: "p", sessionId: CHAT };
+		await expect(source.delta(read)).rejects.toThrow("unavailable");
+		await expect(source.session(read)).rejects.toThrow("unavailable");
+	});
+
 	it("with the server offline and no local copy, the read fails as it does today", async () => {
 		const { source } = setup({
 			list: { available: true, chats: [] },

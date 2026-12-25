@@ -116,6 +116,20 @@ function computerOff(error: unknown) {
 	);
 }
 
+/**
+ * The server's answer after this computer's copy could not be read. A server
+ * with no record of the chat answers with an empty view that names none: that
+ * is a failed read, never an empty chat.
+ */
+function serverHasIt<Answer>(
+	answer: Answer,
+	view: Pick<PublicCodexSession, "agentSessionId"> | null,
+	failure: unknown,
+): Answer {
+	if (view && !view.agentSessionId) throw failure;
+	return answer;
+}
+
 function rememberedFields(view: Partial<PublicCodexSession>): LocalViewFields {
 	const out: Record<string, unknown> = {};
 	for (const key of REMEMBERED)
@@ -531,25 +545,33 @@ export function createLocalSessionSource(options: {
 				if (computerOff(error)) throw error;
 				// Missing, incomplete or failing: the server, whole.
 				listed = null;
-				return viaServerDelta(input);
+				const answer = await viaServerDelta(input);
+				return serverHasIt(
+					answer,
+					answer.mode === "full" ? answer.view : null,
+					error,
+				);
 			}
 		},
 		/** `getCodexSession`: the page whole. */
 		async session(input: SessionRead) {
 			const chatId = input.sessionId;
+			let failure: unknown;
 			if (chatId && (await reads(chatId))) {
 				try {
 					const page = await bridge.page({ chatId });
 					if (page.local) return (await full(chatId, page, input)).view;
+					failure = new Error(page.reason);
 				} catch (error) {
 					if (computerOff(error)) throw error;
+					failure = error;
 					listed = null;
 				}
 			}
 			await noteIfMoved(chatId);
 			const view = await server.session(input);
 			if (chatId) void noteServerView(chatId, view);
-			return view;
+			return failure ? serverHasIt(view, view, failure) : view;
 		},
 		/** `getOlderSessionItems`. */
 		async older(input: OlderInput) {
