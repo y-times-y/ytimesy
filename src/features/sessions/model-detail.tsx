@@ -9,13 +9,10 @@ import {
 	useState,
 } from "react";
 import { isClaudeCodeRoute } from "#/domain/claude-code-route";
+import { reasoningLevelLabel } from "#/domain/helper-runs-on";
 import { parseLocalRouteId } from "#/domain/local-route";
 import { parseModelRouteId } from "#/domain/model-connection";
-import {
-	type ReasoningLevel,
-	reasoningLevelLabel,
-	type SessionModel,
-} from "./model-capabilities";
+import type { ReasoningLevel, SessionModel } from "./model-capabilities";
 import {
 	INCLUDED_IN_PLAN,
 	modelContextLabel,

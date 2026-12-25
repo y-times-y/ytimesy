@@ -44,13 +44,6 @@ export interface ReasoningLevel {
 	label: string;
 }
 
-export function reasoningLevelLabel(id: string): string {
-	if (id === "xhigh") return "Extra high";
-	return id
-		.replace(/[_-]+/g, " ")
-		.replace(/^./, (letter) => letter.toUpperCase());
-}
-
 export interface SessionModel {
 	id: string;
 	label: string;

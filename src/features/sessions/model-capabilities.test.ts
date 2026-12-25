@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { exampleModel } from "#/domain/example-models";
+import { reasoningLevelLabel } from "#/domain/helper-runs-on";
 import {
 	composerListedModels,
 	preferredSessionModelId,
-	reasoningLevelLabel,
 	sessionModelsFromListed,
 } from "./model-capabilities";
 
