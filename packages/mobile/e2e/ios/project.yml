@@ -1,0 +1,19 @@
+# Journeys on the iOS simulator, driven by Xcode's UI tests against Expo Go
+# (or any installed build: APP_BUNDLE). See ../ios.sh.
+name: Journeys
+options:
+  deploymentTarget: { iOS: "17.0" }
+targets:
+  Journeys:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Journeys.swift]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.ytimesy.app.journeys
+        SWIFT_VERSION: "5.0"
+schemes:
+  Journeys:
+    build: { targets: { Journeys: [test] } }
+    test: { targets: [Journeys] }

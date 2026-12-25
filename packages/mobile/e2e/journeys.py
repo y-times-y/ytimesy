@@ -17,6 +17,19 @@ def adb(*args):
     return subprocess.run(["adb", *args], capture_output=True).stdout
 
 
+read_screen = screen
+
+
+def screen():
+    """What is on screen. The reader waits for a still screen, and can give up."""
+    for _ in range(3):
+        try:
+            return read_screen()
+        except subprocess.TimeoutExpired:
+            pass
+    return read_screen()
+
+
 def server(path="state"):
     return json.load(urllib.request.urlopen(MOCK + path))
 
