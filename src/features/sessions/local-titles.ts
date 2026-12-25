@@ -2,15 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { LocalChatListEntry } from "#/domain/local-chat-reads";
 import { localChats, useLocalFirstActive } from "#/domain/local-first-active";
-import { noteLocalChatProjects, readLocalChatEntries } from "./session-source";
+import {
+	LOCAL_ENTRIES_CHANGED,
+	noteLocalChatProjects,
+	readLocalChatEntries,
+} from "./session-source";
 import { trailingThrottle } from "./trailing-throttle";
 
 /** How often the desktop app asks its store for its chat list. */
 const TITLES_EVERY_MS = 5_000;
 /** While the bulk import runs, the list is read again as it progresses, at most this often. */
 export const IMPORT_REREAD_MS = 700;
-/** Fired when the list changed under the page (a chat was hidden or brought back): it is read again at once. */
-export const LOCAL_ENTRIES_CHANGED = "ytimesy:local-entries-changed";
+export { LOCAL_ENTRIES_CHANGED };
 
 /**
  * This computer's own chat list (the desktop app with the local store), or

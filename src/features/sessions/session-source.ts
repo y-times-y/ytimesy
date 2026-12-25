@@ -220,6 +220,9 @@ export function serverOnlySendReason(pending: {
 	return undefined;
 }
 
+/** Fired when this computer's list changed under the page (a message was taken, a chat was hidden or brought back): it is read again at once. */
+export const LOCAL_ENTRIES_CHANGED = "ytimesy:local-entries-changed";
+
 /**
  * What a desktop send does: start the turn on this computer when the chat is
  * held whole here and the app takes it (`chats.send`), else send through the
@@ -278,8 +281,12 @@ export async function sendOnThisComputerOrServer<Server>(input: {
 			chatId: send.chatId ?? crypto.randomUUID(),
 			...(newChat ? { newChat } : {}),
 		});
-		if ("view" in answer) return answer.view;
-		if ("accepted" in answer) return answer;
+		if ("view" in answer || "accepted" in answer) {
+			// A new chat has its title and project in the computer's list from now on.
+			if (typeof window !== "undefined")
+				window.dispatchEvent(new Event(LOCAL_ENTRIES_CHANGED));
+			return "view" in answer ? answer.view : answer;
+		}
 		if ("refused" in answer) throw new Error(answer.refused);
 		declined = answer.declined;
 	}
