@@ -22,7 +22,7 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
-import { BlogIndex, HarnessPost } from "./blog-pages";
+import { BashPost, BlogIndex, HarnessPost } from "./blog-pages";
 
 it("/blog/harness-1-0 renders the whole post with its chart, diagrams and links", () => {
 	const html = renderToStaticMarkup(<HarnessPost />);
@@ -47,9 +47,21 @@ it("/blog/harness-1-0 renders the whole post with its chart, diagrams and links"
 	expect(/\p{Extended_Pictographic}/u.test(text)).toBe(false);
 });
 
-it("/blog lists the post", () => {
+it("/blog/bash-only renders the post with its banner, bars and links", () => {
+	const html = renderToStaticMarkup(<BashPost />);
+	expect(html).toContain("<h1>Bash is the only tool a coding agent needs</h1>");
+	expect(html).toContain('src="/blog/bash-only/banner.jpg"');
+	expect(html.match(/class="bar"/g)?.length).toBe(7);
+	expect(html).toContain('href="/auth/sign-up"');
+	expect(html).toContain('href="https://github.com/y-times-y/ytimesy"');
+});
+
+it("/blog lists the posts, newest first", () => {
 	const html = renderToStaticMarkup(<BlogIndex />);
 	expect(html).toContain('href="/blog/harness-1-0"');
+	expect(html.indexOf("/blog/bash-only")).toBeLessThan(
+		html.indexOf("/blog/harness-1-0"),
+	);
 	expect(html).toContain("Introducing ytimesy harness 1.0");
 	expect(html).toMatch(/datetime="2026-11-01"/i);
 });

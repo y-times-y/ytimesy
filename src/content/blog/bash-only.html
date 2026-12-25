@@ -1,0 +1,52 @@
+<div class="hero">
+	<h1>Bash is the only tool a coding agent needs</h1>
+	<div class="meta"><span></span><time datetime="2026-12-25">12.25.26</time></div>
+	<img class="banner" src="/blog/bash-only/banner.jpg" width="1200" height="630" alt="Times each model used bash against write and edit when it had all four tools: GPT-6 Astra 100 and 38, GPT-6.3 Astra 86 and 38, Opus 5.5 82 and 14, Opus 5.6 70 and 14. With only bash, input tokens fell 38%, 33%, 21% and 20%." />
+</div>
+
+<p>Most coding agents give the model at least four tools for working with files: read, write, edit and bash.</p>
+<p>The first three were there for a good reason. Earlier models were bad at editing through a shell. They broke quotes, botched <code>sed</code> and rewrote whole files to change one line.</p>
+<p>So when GPT-6.3 Astra and Opus 5.6 came out, I wanted to see if they even need those tools anymore.</p>
+
+<h2>I took the tools away</h2>
+<p>I ran 10 file-editing tasks on those two and the models before them: a rename across files, tricky quotes, Windows line endings, a large file, three bugs at once. 240 runs in total, half with all four tools and half with only bash.</p>
+<p><strong>Every run passed, with or without the tools.</strong></p>
+<p>Even with all four available, the models mostly reached for bash. Nobody used read. Not once in 120 runs.</p>
+<p>With only bash, they also used 20 to 38% fewer input tokens. Input tokens are everything the model reads before each step: its instructions, its list of tools and all the work so far. Fewer tools and fewer steps mean less to reread every time.</p>
+
+<h2>Then I checked real work</h2>
+<p>Those were tasks I picked. So I also went through 8 weeks of my own Claude Code history: real features and real bugs in a real codebase, where the models had every tool and could choose.</p>
+<figure class="bars">
+	<div class="chart-head"><span class="ch-title">File changes made with the edit tool</span></div>
+	<div class="bar"><span>Sonnet 5.5</span><i style="--v: 31"></i><b>31%</b></div>
+	<div class="bar"><span>Opus 5.5</span><i style="--v: 20"></i><b>20%</b></div>
+	<div class="bar"><span>Opus 5.6</span><i style="--v: 0.3"></i><b>0.3%</b></div>
+	<figcaption>Share of all file changes made with edit, write or a bash command that edits a file, November 2 to December 24, 2026. Opus 5.6 from December 21: 1,540 bash edits and 5 uses of the edit tool.</figcaption>
+</figure>
+<p>Opus 5.6 used the edit tool five times, all on Claude Code’s own memory notes. <strong>On the code itself: zero.</strong></p>
+
+<h2>It writes its own edit tool</h2>
+<p>I expected a lot of <code>sed</code>. It’s mostly Python.</p>
+<figure class="bars">
+	<div class="chart-head"><span class="ch-title">What Opus 5.6 runs in bash to edit a file</span></div>
+	<div class="bar"><span>Python</span><i style="--v: 77"></i><b>77%</b></div>
+	<div class="bar"><span>sed</span><i style="--v: 15"></i><b>15%</b></div>
+	<div class="bar"><span>Both</span><i style="--v: 4"></i><b>4%</b></div>
+	<div class="bar"><span>Other</span><i style="--v: 4"></i><b>4%</b></div>
+	<figcaption>Of 1,540 bash edits. Other is Node, Perl and patches.</figcaption>
+</figure>
+<p>A typical one looks like this:</p>
+<pre class="snippet">python3 - &lt;&lt;'E'
+p = 'src/app.ts'
+s = open(p).read()
+assert s.count(old) == 1
+s = s.replace(old, new)
+open(p, 'w').write(s)
+E</pre>
+<p>Find the old text, make sure it appears exactly once, replace it. That’s an edit tool. The model had one the whole time and wrote its own.</p>
+
+<h2>So I deleted them</h2>
+<p>In ytimesy’s own agent, read, write and edit are gone, whichever model you pick. It works on your files with just bash. The one file tool left is for looking at images, because bash can’t show a model a picture.</p>
+<p>Every new model should delete something from your harness.</p>
+<p>ytimesy is an open source coding agent that runs on your computer or in the cloud, with the ChatGPT, Claude or Grok plan you already have. The code is <a href="https://github.com/y-times-y/ytimesy">on GitHub</a>.</p>
+<p class="cta"><a class="btn" href="/auth/sign-up">Try ytimesy</a></p>
