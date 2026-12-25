@@ -53,8 +53,8 @@ const claude = composerSendBlock({
 it("opens the model step in place, keeping the message, instead of a line pointing at Settings", () => {
 	if (!noModel) throw new Error("expected a block");
 	const html = render(noModel);
-	expect(html).toContain("Choose a model to send");
-	expect(html).toContain("Your message is saved");
+	expect(html).toContain("Connect a plan to run it");
+	expect(html).toContain("Your message goes by itself after that");
 	expect(html).toContain("MODEL STEP");
 	expect(html).not.toContain("Open Settings");
 	expect(html).not.toContain('role="alert"');
@@ -63,7 +63,7 @@ it("opens the model step in place, keeping the message, instead of a line pointi
 it("opens the GitHub step in place", () => {
 	if (!github) throw new Error("expected a block");
 	const html = render(github);
-	expect(html).toContain("Connect GitHub to send");
+	expect(html).toContain("Connect GitHub to run it");
 	expect(html).toContain("GITHUB STEP");
 });
 

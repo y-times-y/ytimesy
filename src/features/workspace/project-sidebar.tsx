@@ -118,6 +118,7 @@ import {
 	useFirstPaint,
 } from "../app/first-paint";
 import { useShortcutHint } from "../app/keyboard-shortcuts";
+import { SessionsFoundCard } from "../local-import/sessions-found-card";
 import { ModPageNavItems } from "../mods/mod-full-page";
 import { ModSidebarSections } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
@@ -1229,7 +1230,7 @@ export function ProjectSidebar({
 	}
 
 	function threadsSection() {
-		if (!projects.length) return null;
+		if (!projects.length && !localRows.length) return null;
 		const name = newChatProject ? projectDisplayName(newChatProject) : "";
 		return (
 			<section
@@ -1953,11 +1954,14 @@ export function ProjectSidebar({
 								: "sidebar-scroll-off"
 						}
 					>
-						{projects.length ? (
+						{projects.length || localRows.length ? (
 							<div className="sidebar-y-sections" data-slot="sidebar-lists">
-								{searchState
-									? y2Section(searchState.y, searchState.pending)
-									: y2Section(yRows, yPending)}
+								{/* Chats brought in before the first project have no Super agent yet. */}
+								{projects.length === 0
+									? null
+									: searchState
+										? y2Section(searchState.y, searchState.pending)
+										: y2Section(yRows, yPending)}
 								<ModSidebarSections />
 								{threadsSection()}
 							</div>
@@ -1971,9 +1975,10 @@ export function ProjectSidebar({
 							</Suspense>
 						) : null}
 					</div>
-					{projects.length || projectsLoading ? null : (
+					{projects.length || localRows.length || projectsLoading ? null : (
 						<p className="sidebar-empty">No projects yet.</p>
 					)}
+					<SessionsFoundCard />
 					{onOpenSettings ? (
 						<SidebarAccountButton onOpen={onOpenSettings} initial={account} />
 					) : null}

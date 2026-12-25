@@ -1,0 +1,106 @@
+/* The first screen of a new account (first-hello.tsx): the app says one thing
+   in the middle, and the message box waits at the bottom, where it stays once
+   the chat starts. */
+.first-hello {
+	display: flex;
+	flex-direction: column;
+	gap: 20px;
+	width: 100%;
+	max-width: 44rem;
+	padding-bottom: 6vh;
+	animation: first-hello-in 0.42s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.first-hello h2 {
+	margin: 0;
+	color: var(--list-text-strong);
+	font-size: 26px;
+	font-weight: 500;
+	line-height: 1.32;
+	letter-spacing: -0.018em;
+	text-wrap: pretty;
+	overflow-wrap: anywhere;
+}
+.first-hello-actions,
+.first-hello-actions > span {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.first-hello .first-hello-primary,
+.first-hello .first-hello-secondary {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 9px;
+	width: auto;
+	height: 38px;
+	margin: 0;
+	padding: 0 16px;
+	border: 1px solid transparent;
+	border-radius: 10px;
+	font-size: 14px;
+	font-weight: 550;
+	cursor: pointer;
+	transition:
+		opacity 0.15s,
+		background 0.15s,
+		transform 0.1s;
+}
+.first-hello .first-hello-primary {
+	background: var(--list-text-strong);
+	color: var(--app-canvas, #111);
+}
+.first-hello .first-hello-primary:hover {
+	opacity: 0.88;
+}
+.first-hello .first-hello-secondary {
+	border-color: color-mix(in srgb, var(--list-text-strong) 18%, transparent);
+	background: transparent;
+	color: var(--list-text-strong);
+}
+.first-hello .first-hello-secondary:hover {
+	background: color-mix(in srgb, var(--list-text-strong) 8%, transparent);
+}
+.first-hello button:active {
+	transform: scale(0.98);
+}
+.first-hello button:disabled {
+	opacity: 0.6;
+	cursor: default;
+}
+.first-hello button:focus-visible {
+	outline: 2px solid var(--list-text-strong);
+	outline-offset: 2px;
+}
+.first-hello-error {
+	margin: 0;
+	color: var(--list-text-muted);
+	font-size: 13px;
+}
+.first-hello .first-hello-desktop,
+html[data-desktop] .first-hello .first-hello-web {
+	display: none;
+}
+html[data-desktop] .first-hello h2 .first-hello-desktop {
+	display: inline;
+}
+html[data-desktop] .first-hello .first-hello-actions > .first-hello-desktop {
+	display: flex;
+}
+@keyframes first-hello-in {
+	from {
+		opacity: 0;
+		transform: translateY(8px);
+	}
+}
+@media (max-width: 600px) {
+	.first-hello h2 {
+		font-size: 22px;
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.first-hello {
+		animation: none;
+	}
+}

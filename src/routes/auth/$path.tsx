@@ -11,6 +11,7 @@ import { authClient } from "#/features/auth/client";
 import { trackAuthFunnel } from "#/features/auth/funnel";
 import { useIdentityOptions } from "#/features/auth/identity-options";
 import { OnboardingShell } from "#/features/auth/onboarding-shell";
+import { SignInStage } from "#/features/auth/sign-in-stage";
 
 const authPaths = new Set(Object.values(viewPaths.auth));
 /** Views that only work when the server can send email. */
@@ -64,7 +65,7 @@ function AuthPage() {
 	const emailUnavailable =
 		emailOnlyPaths.has(path) && identity.data?.emailDelivery !== true;
 	return (
-		<OnboardingShell>
+		<OnboardingShell beside={<SignInStage />}>
 			<BinaryRain />
 			<div className="auth-page">
 				{message ? <p role="alert">{message}</p> : null}

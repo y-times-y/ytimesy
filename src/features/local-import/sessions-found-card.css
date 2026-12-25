@@ -1,0 +1,94 @@
+/* The sidebar's "186 chats on this computer" (sessions-found-card.tsx). */
+.sessions-found {
+	position: relative;
+	display: grid;
+	flex-shrink: 0;
+	gap: 8px;
+	margin: 10px 2px;
+	padding: 12px;
+	border-radius: 12px;
+	background: color-mix(in srgb, var(--list-text-strong) 6%, transparent);
+	color: var(--list-text-strong);
+	font-size: 13px;
+	line-height: 18px;
+	animation: sessions-found-in 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.sessions-found-marks {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	min-height: 18px;
+}
+.sessions-found p {
+	display: grid;
+	margin: 0;
+}
+.sessions-found strong {
+	font-weight: 550;
+}
+.sessions-found p span {
+	color: var(--list-text-muted);
+	font-size: 12px;
+}
+.sessions-found button {
+	margin: 0;
+	border: 0;
+	cursor: pointer;
+}
+.sessions-found .sessions-found-bring {
+	justify-self: start;
+	width: auto;
+	height: 28px;
+	padding: 0 11px;
+	border-radius: 8px;
+	background: var(--list-text-strong);
+	color: var(--app-sidebar-bg, #0a0a0a);
+	font-size: 12.5px;
+	font-weight: 550;
+}
+.sessions-found .sessions-found-bring:hover {
+	opacity: 0.88;
+}
+.sessions-found .sessions-found-close {
+	position: absolute;
+	top: 8px;
+	right: 8px;
+	display: grid;
+	place-items: center;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border-radius: 6px;
+	background: none;
+	color: var(--list-text-muted);
+}
+.sessions-found .sessions-found-close:hover {
+	color: var(--list-text-strong);
+}
+.sessions-found button:focus-visible {
+	outline: 2px solid var(--list-text-strong);
+	outline-offset: 2px;
+}
+.sessions-found-bar {
+	height: 3px;
+	overflow: hidden;
+	border-radius: 2px;
+	background: color-mix(in srgb, var(--list-text-strong) 12%, transparent);
+}
+.sessions-found-bar span {
+	display: block;
+	height: 100%;
+	background: var(--list-text-strong);
+	transition: width 0.3s;
+}
+@keyframes sessions-found-in {
+	from {
+		opacity: 0;
+		transform: translateY(6px);
+	}
+}
+@media (prefers-reduced-motion: reduce) {
+	.sessions-found {
+		animation: none;
+	}
+}
