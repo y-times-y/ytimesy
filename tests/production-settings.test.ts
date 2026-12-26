@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import { retentionTouchParams } from "#/server/adapters/freestyle/workspace-retention";
 import {
 	appHostOnTunnel,
+	assertBuiltAnalytics,
 	assertEc2TrialUsersExist,
 	assertProductionBuildAnalytics,
 	assertProductionRoutes,
 	ec2TrialUserIds,
 	localChatSettings,
+	originPublishEnvironment,
 	PRODUCTION_RETENTION_ENROLL_AFTER,
 	PROJECT_FORWARDED_SETTINGS,
 	productionAnalyticsSettings,
@@ -465,4 +467,38 @@ it('leaves "make the app your own" off in production unless the project names wh
 		productionRuntimeSettings({ YTIMESY_CUSTOMIZATION_USERS: "owner-id" })
 			.YTIMESY_CUSTOMIZATION_USERS,
 	).toBe("owner-id");
+});
+
+it("the origin's own build gets the browser analytics key: without it the live site records no visitor", () => {
+	const publish = originPublishEnvironment(
+		{
+			PATH: "/bin",
+			AWS_ACCESS_KEY_ID: "id",
+			YTIMESY_BUILD_ID: "b1",
+			YTIMESY_ORIGIN_SET_FLAG: "on",
+			VITE_POSTHOG_PROJECT_TOKEN: "phc_browser",
+			DATABASE_URL: "postgres://never",
+		},
+		{ APP_URL: "https://example.test" },
+	);
+	expect(publish).toMatchObject({
+		PATH: "/bin",
+		AWS_ACCESS_KEY_ID: "id",
+		YTIMESY_BUILD_ID: "b1",
+		YTIMESY_ORIGIN_SET_FLAG: "on",
+		VITE_POSTHOG_PROJECT_TOKEN: "phc_browser",
+		YTIMESY_ORIGIN_RUNTIME_JSON: '{"APP_URL":"https://example.test"}',
+	});
+	expect(publish).not.toHaveProperty("DATABASE_URL");
+});
+
+it("a release whose browser files do not hold the analytics key is refused", () => {
+	const files = ["const a=1", 'init("phc_browser",{})'];
+	expect(() => assertBuiltAnalytics("phc_browser", files)).not.toThrow();
+	expect(() => assertBuiltAnalytics("phc_browser", ["const a=1"])).toThrow(
+		/analytics/,
+	);
+	expect(() => assertBuiltAnalytics(undefined, files)).toThrow(
+		/VITE_POSTHOG_PROJECT_TOKEN/,
+	);
 });
