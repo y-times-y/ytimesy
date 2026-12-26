@@ -381,3 +381,93 @@ it("reports the setup in the turn's commit notice even when the turn changed not
 	);
 	expect(changed?.notice?.startsWith("Set up. Committed on")).toBe(true);
 });
+
+it("makes the first commit in a repository that has none yet, so its first message runs", async () => {
+	const { folder, env, git } = plainFolder(
+		"[user]\n\tname = Ada\n\temail = ada@example.com\n",
+	);
+	git(folder, "init", "--quiet", "-b", "trunk");
+	git(folder, "remote", "add", "origin", "https://github.com/ada/notes.git");
+	fs.writeFileSync(path.join(folder, ".env"), "TOKEN=1\n");
+	const tree = await ensureChatWorktree(folder, SESSION, env, allowAll);
+	expect(tree.gitSetupNotice).toBe(
+		"This folder (notes) had no commits yet, so I made the first one.",
+	);
+	expect(tree.inPlace).toBeUndefined();
+	expect(fs.readFileSync(path.join(tree.directory, "a.txt"), "utf8")).toBe(
+		"a\n",
+	);
+	expect(git(folder, "ls-tree", "-r", "--name-only", "HEAD")).toBe("a.txt");
+	// The person's own repository: their branch and remote stay as they were.
+	expect(git(folder, "symbolic-ref", "--short", "HEAD")).toBe("trunk");
+	expect(git(folder, "remote")).toBe("origin");
+	expect(git(folder, "rev-list", "--count", "HEAD")).toBe("1");
+	const again = await ensureChatWorktree(folder, SESSION, env, allowAll);
+	expect(again.gitSetupNotice).toBeUndefined();
+});
+
+it("leaves a repository with no commits exactly as it was when the first commit fails", async () => {
+	const { folder, env, git } = plainFolder("");
+	git(folder, "init", "--quiet");
+	fs.writeFileSync(path.join(folder, "package.json"), "{}");
+	fs.writeFileSync(path.join(folder, "staged.txt"), "s\n");
+	git(folder, "add", "staged.txt");
+	const hook = path.join(folder, ".git", "hooks", "pre-commit");
+	fs.mkdirSync(path.dirname(hook), { recursive: true });
+	fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+	const exclude = path.join(folder, ".git", "info", "exclude");
+	const before = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
+	await expect(
+		ensureChatWorktree(folder, SESSION, env, allowAll),
+	).rejects.toThrow(/Make one commit in notes/);
+	expect(git(folder, "diff", "--cached", "--name-only")).toBe("staged.txt");
+	expect(fs.existsSync(hook)).toBe(true);
+	expect(fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "").toBe(
+		before,
+	);
+});
+
+it("does not commit for the person when the repository has commits elsewhere, or the folder was not picked", async () => {
+	const { folder, env, git } = plainFolder("");
+	git(folder, "init", "--quiet");
+	await expect(
+		ensureChatWorktree(folder, SESSION, env, {
+			allowed: () => false,
+			confirmed: true,
+		}),
+	).rejects.toThrow(/did not pick/);
+	git(folder, "add", ".");
+	git(
+		folder,
+		"-c",
+		"user.name=t",
+		"-c",
+		"user.email=t@example.test",
+		"commit",
+		"-qm",
+		"one",
+	);
+	git(folder, "checkout", "-q", "--orphan", "fresh");
+	await expect(
+		ensureChatWorktree(folder, SESSION, env, allowAll),
+	).rejects.toThrow(/Make one commit in notes/);
+	expect(git(folder, "symbolic-ref", "--short", "HEAD")).toBe("fresh");
+});
+
+it("makes one first commit when several chats start at once in a new repository", async () => {
+	const { folder, env, git } = plainFolder("");
+	git(folder, "init", "--quiet");
+	const trees = await Promise.all(
+		["1", "2", "3"].map((n) =>
+			ensureChatWorktree(
+				folder,
+				`${n}bcdef12-0000-4000-8000-0000000000bb`,
+				env,
+				allowAll,
+			),
+		),
+	);
+	expect(new Set(trees.map((tree) => tree.directory)).size).toBe(3);
+	expect(git(folder, "rev-list", "--count", "HEAD")).toBe("1");
+	expect(trees.filter((tree) => tree.gitSetupNotice)).toHaveLength(1);
+});

@@ -78,7 +78,7 @@ const token = (max: number) =>
  * (TypeError, AbortError, our own). A key, token or sentence that was put in
  * `name` does not look like one and is replaced by "Error".
  */
-const identifier = z
+export const errorClassName = z
 	.string()
 	.regex(/^(?:Error|NonError|[A-Z][A-Za-z0-9]{0,38}(?:Error|Exception))$/);
 const functionName = z.string().regex(/^[A-Za-z_$][A-Za-z0-9_$.<>]{0,60}$/);
@@ -108,7 +108,7 @@ export const diagnosticEvent = z.strictObject({
 		version: token(32).optional(),
 	}),
 	arch: z.enum(["x64", "arm64", "ia32", "arm", "other"]),
-	errorClass: identifier,
+	errorClass: errorClassName,
 	frames: z.array(frame).max(DIAGNOSTIC_MAX_FRAMES),
 	/** A route name with ids collapsed ("/api/projects/:x"). */
 	route: route.optional(),
@@ -302,7 +302,15 @@ export function scrubStack(stack: unknown): DiagnosticFrame[] {
 	return frames;
 }
 
-/** The error's class name only (never its message); "Error" when it is not a plain identifier. */
+/** Our own failures whose names do not end in Error: without this they all read "Error". */
+const OWN_FAILURES = new Set([
+	"DeviceWorkspaceFailure",
+	"GitTimedOut",
+	"LocalFolderRefused",
+	"LocalLoginMissing",
+]);
+
+/** The error's class name only (never its message); "Error" when it is not a plain errorClassName. */
 export function errorClassOf(error: unknown): string {
 	let name: unknown;
 	if (error instanceof Error) name = error.name;
@@ -311,7 +319,8 @@ export function errorClassOf(error: unknown): string {
 		const candidate = (error as { name?: unknown }).name;
 		name = typeof candidate === "string" ? candidate : "NonError";
 	} else name = "NonError";
-	return identifier.safeParse(name).success ? (name as string) : "Error";
+	if (typeof name === "string" && OWN_FAILURES.has(name)) return `${name}Error`;
+	return errorClassName.safeParse(name).success ? (name as string) : "Error";
 }
 
 export type DiagnosticContext = {
@@ -375,7 +384,7 @@ export function buildDiagnosticEvent(
 		const frames = scrubStack(stack);
 		// Electron stacks begin with "Name: message": the message is never read.
 		const errorClass =
-			input.errorClass && identifier.safeParse(input.errorClass).success
+			input.errorClass && errorClassName.safeParse(input.errorClass).success
 				? input.errorClass
 				: input.error === undefined && input.stack === undefined
 					? TYPE_CLASS[input.type]

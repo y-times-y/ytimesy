@@ -80,8 +80,11 @@ export function Analytics() {
 		const desktop = desktopBridge();
 		if (!desktop || !analyticsOn) return;
 		captureAnalytics("desktop_opened", {});
-		return desktop.onAppEvent?.((name) =>
-			captureAnalytics("desktop_event", { name }),
+		return desktop.onAppEvent?.((name, errorClass) =>
+			captureAnalytics("desktop_event", {
+				name,
+				...(errorClass ? { error_class: errorClass } : {}),
+			}),
 		);
 	}, [analyticsOn]);
 	useEffect(() => {

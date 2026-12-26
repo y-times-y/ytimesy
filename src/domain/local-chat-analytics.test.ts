@@ -15,6 +15,7 @@ const ALLOWED_PROPERTIES = new Set([
 	"duration_ms",
 	"name",
 	"agent",
+	"error_class",
 ]);
 
 function keysOf(schemas: Record<string, unknown>) {

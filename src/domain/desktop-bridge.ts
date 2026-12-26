@@ -195,7 +195,10 @@ export interface DesktopBridge {
 	 * runner's state), for the page to send to analytics under the user's own
 	 * consent: the app has no tracker of its own. Absent in older apps.
 	 */
-	onAppEvent?(listener: (name: DesktopEventName) => void): () => void;
+	onAppEvent?(
+		/** `errorClass`: why a turn failed, a class name only (newer apps). */
+		listener: (name: DesktopEventName, errorClass?: string) => void,
+	): () => void;
 	/** Starts GitHub or Google sign-in in the user's browser (the welcome screen); absent in older apps. */
 	signIn?(provider: DesktopSignInProvider): Promise<void>;
 	/** A clicked link that did not reach the browser (refused or not openable); returns the unsubscribe. Absent in older apps. */
