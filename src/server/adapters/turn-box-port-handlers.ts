@@ -549,6 +549,16 @@ async function handle(
 				id: call.args.id,
 			});
 		}
+		case "ownModel":
+			return (await import("../services/own-model-cloud")).answerCloudOwnModel({
+				userId: user,
+				sessionId: turn.session_id,
+				request: call.args.request,
+				running: call.args.running,
+				...(turn.executor === "device" && turn.device_id
+					? { deviceId: turn.device_id }
+					: {}),
+			});
 		case "peerSend": {
 			const { agentSessionMetadataForOwner } = await import("./agent-sessions");
 			const self = await agentSessionMetadataForOwner(user, turn.session_id);

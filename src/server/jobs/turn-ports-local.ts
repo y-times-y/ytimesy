@@ -205,6 +205,8 @@ export const localTurnPorts: TurnPorts = {
 			machines: input.machines,
 		});
 	},
+	ownModel: async (input) =>
+		(await import("../services/own-model-cloud")).answerCloudOwnModel(input),
 	peerThreadRead: async (input) =>
 		(await import("../services/thread-peer-read")).readPeerThread(input),
 	// The failover plan reads the database here.

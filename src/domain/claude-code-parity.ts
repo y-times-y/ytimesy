@@ -5,6 +5,7 @@
  * system prompt. One place, so the two cannot drift apart.
  */
 
+import { OWN_MODEL_GAIN } from "./own-model";
 import { SUBAGENT_MODEL_GAIN } from "./subagent-model-choice";
 
 /** File and shell tools. The cloud routes them to a remote machine; on a computer the files are right here. */
@@ -95,6 +96,7 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 	agent:
 		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
 	agent_models: `"agent_models" lists the models a helper can run on; agent's ${SUBAGENT_MODEL_GAIN}`,
+	change_model: `"change_model" ${OWN_MODEL_GAIN}`,
 	request_project_secret: '"request_project_secret" asks the user for a secret',
 	ask_user: '"ask_user" asks the user a question (end your turn after asking)',
 	move_to_cloud:
@@ -105,6 +107,7 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 const NAMED_ORDER = [
 	"agent",
 	"agent_models",
+	"change_model",
 	"request_project_secret",
 	"ask_user",
 	"move_to_cloud",

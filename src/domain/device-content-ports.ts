@@ -16,6 +16,7 @@ export const DEVICE_CONTENT_PORTS: ReadonlySet<BoxPortOp> = new Set<BoxPortOp>([
 	"memory",
 	"commandReceipt",
 	"canvasRevision",
+	"ownModel",
 	"peerThread",
 	"peerSend",
 	"peerInboxRead",

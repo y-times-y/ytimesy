@@ -288,7 +288,13 @@ import {
 	pastedTextFile,
 	sentFileFields,
 } from "./attachment-tile";
-import { chatModelChoice, noteChatModelChoice } from "./chat-model-choices";
+import {
+	chatModelChoice,
+	composerHarnessOf,
+	followedModelChange,
+	noteChatModelChoice,
+	noteFollowedModelChange,
+} from "./chat-model-choices";
 import { chatSideKeys } from "./chat-side-queries";
 import { getClaudeSubscription } from "./claude-subscription.fn";
 import { ContextUsage } from "./context-usage";
@@ -694,13 +700,16 @@ export function SessionLauncher({
 	const ensureFolderProject = useEnsureFolderProject();
 	// The chat's model (chat-composer-model.ts): the one it was last sent on or
 	// set to in this page, else the one its view names.
+	const agentChange = followedModelChange(session.agentSessionId, session);
 	const [modelId, setModelId] = useState(
 		() =>
+			agentChange?.modelId ||
 			chatModelChoice(
 				session.agentSessionId,
 				harnessId,
 				session.listedModelAt,
-			) || session.listedModelId,
+			) ||
+			session.listedModelId,
 	);
 	/** A new chat's choice before it has an id (its draft). */
 	const draftChoice = useRef<{
@@ -1367,7 +1376,7 @@ export function SessionLauncher({
 	useEffect(() => {
 		if (drafting && !runsOnComputerRef.current) draftStarted.current?.();
 	}, [drafting]);
-	const [reasoningId, setReasoningId] = useState("");
+	const [reasoningId, setReasoningId] = useState(agentChange?.reasoning ?? "");
 	const [speed, setSpeed] = useState<ComposerSpeed>("");
 	// A speed picked for a model that was only browsed: applied once it is chosen.
 	const pendingSpeed = useRef<ComposerSpeed | null>(null);
@@ -2123,11 +2132,21 @@ export function SessionLauncher({
 	}, [noChatgptAccount, onHarnessIdChange]);
 	/** The chat the composer's model was set for: another chat's never carries over. */
 	const modelChat = useRef(session.agentSessionId ?? null);
+	// The agent changed its own model: this chat's choice, before the rule below reads it.
+	const agentChangedAt = agentChange?.at;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per change; its time names it.
+	useEffect(() => {
+		if (!agentChange || !session.agentSessionId) return;
+		noteFollowedModelChange(session.agentSessionId, agentChange);
+		const harness = composerHarnessOf(agentChange);
+		if (harness !== harnessId) onHarnessIdChange(harness);
+	}, [agentChangedAt, session.agentSessionId]);
 	// One rule decides the composer's model (chat-composer-model.ts): this chat's
 	// choice in this page, else its own model, else what the composer holds.
 	// A pick from another harness's section switches the harness first; until
 	// that harness's own catalog arrives the list is a stand-in that may not
 	// hold the pick, so a choice is kept, not replaced.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the agent's change is noted as the chat's choice just above.
 	useEffect(() => {
 		const chatId = session.agentSessionId ?? null;
 		// Opening another chat (not a new chat's draft getting its id): what the
@@ -2199,6 +2218,7 @@ export function SessionLauncher({
 		lastModelByHarness,
 		rememberedChoice,
 		ownModelId,
+		agentChangedAt,
 		opening,
 		session.agentSessionId,
 		session.items.length,
@@ -2257,6 +2277,12 @@ export function SessionLauncher({
 		pendingSpeed.current = null;
 		setAlternateContext(false);
 	}, [selectedModel?.id, selectedModel?.reasoning?.defaultLevelId]);
+	// After the reset above: the level the agent chose with its model.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per change, when its model is the selected one.
+	useEffect(() => {
+		if (agentChange?.reasoning && agentChange.modelId === selectedModel?.id)
+			setReasoningId(agentChange.reasoning);
+	}, [agentChangedAt, session.agentSessionId, selectedModel?.id]);
 
 	useEffect(() => {
 		setOptimisticItems((current) =>

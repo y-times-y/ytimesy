@@ -29,6 +29,7 @@ import {
 } from "./code-mode-sandbox";
 import { LEAN_COMMAND_MAX_SECONDS } from "./lean-engine";
 import { keepHead, LEAN_MAX_BYTES, LEAN_MAX_LINES } from "./lean-output";
+import { endsTurn } from "./paid-model-ask";
 import { toolRequestFingerprint } from "./tool-execution-identity";
 
 export { CODE_MODE_TOOL } from "#/domain/code-mode";
@@ -148,6 +149,11 @@ async function programValue(
 	result: unknown,
 	toolCallId: string,
 ) {
+	// A program's calls draw no cards, so nobody would see the question.
+	if (endsTurn(result))
+		throw new InnerToolError(
+			`${name} has a question for the person: call it directly, not from a program.`,
+		);
 	const shown = definition.toModelOutput
 		? modelOutputValue(
 				await definition.toModelOutput({
