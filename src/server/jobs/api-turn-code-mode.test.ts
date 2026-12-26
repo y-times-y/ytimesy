@@ -7,6 +7,7 @@ import { SessionItemId } from "#/domain/ids";
 import { codeModeInstructions } from "#/domain/lean-tool-instructions";
 import type { SessionItem } from "#/domain/session-item";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
+import { TEST_ACCOUNT_ID } from "#/domain/test-account";
 import type { ApiTurn } from "../adapters/api-turns";
 import { coordinateConversationTurn } from "../adapters/conversation-turn-control";
 import { planTool } from "../services/plan-tool";
@@ -15,6 +16,7 @@ import type { WorkspaceMachines } from "../services/workspace-machines";
 import { runApiTurn } from "./api-turn";
 
 const mocks = vi.hoisted(() => ({
+	evalUsers: true,
 	renew: vi.fn(),
 	finalize: vi.fn(),
 	stop: vi.fn(),
@@ -138,7 +140,7 @@ beforeEach(() => {
 });
 
 vi.mock("../adapters/dev-eval-users", () => ({
-	devEvalUsersEnabled: () => true,
+	devEvalUsersEnabled: () => mocks.evalUsers,
 	harnessVariantForUser: mocks.variant,
 	isDevEvalUser: async () => false,
 }));
@@ -213,7 +215,10 @@ const subscriptionTurn = {
 	lease_id: "lease",
 } as ApiTurn;
 
-async function offered(variant: Partial<typeof DEFAULT_HARNESS_VARIANT>) {
+async function offered(
+	variant: Partial<typeof DEFAULT_HARNESS_VARIANT>,
+	turn = subscriptionTurn,
+) {
 	mocks.variant.mockResolvedValue({ ...DEFAULT_HARNESS_VARIANT, ...variant });
 	mocks.promptSubmit.mockResolvedValue({ block: false });
 	let seen:
@@ -228,7 +233,7 @@ async function offered(variant: Partial<typeof DEFAULT_HARNESS_VARIANT>) {
 		return [];
 	});
 	// The model returns nothing, so the turn ends incomplete; only its input matters.
-	await runApiTurn({} as WorkspaceMachines, subscriptionTurn);
+	await runApiTurn({} as WorkspaceMachines, turn);
 	if (!seen) throw new Error("The model was not called.");
 	return seen;
 }
@@ -354,14 +359,20 @@ it("saves each accepted plan update as the turn's one checklist item", async () 
 it("gives product turns run_code beside the normal tools, with the bridge's text", async () => {
 	const input = await offered(PRODUCT_HARNESS_VARIANT);
 	expect(Object.keys(input.tools)).toEqual(
-		expect.arrayContaining(["bash", "read", "write", "edit", "run_code"]),
+		expect.arrayContaining(["bash", "view_image", "run_code"]),
 	);
 	// codeMode=on, not primary: tools are direct and nothing is deferred.
 	expect(input.toolOrder).toBeUndefined();
 	expect(Object.keys(input.tools)[0]).not.toBe("run_code");
-	expect(input.instructions).toContain(codeModeInstructions("core"));
+	expect(input.instructions).toContain(codeModeInstructions("bash"));
 	expect(input.instructions).not.toContain("run_code is your main tool");
-	for (const name of ["bash", "read", "agent", "web_fetch", "update_plan"])
+	for (const name of [
+		"bash",
+		"view_image",
+		"agent",
+		"web_fetch",
+		"update_plan",
+	])
 		expect(input.tools.run_code.description).toContain(`tools.${name}(args)`);
 });
 
@@ -410,4 +421,29 @@ it("refuses private and metadata hosts from a product turn's web_fetch", async (
 		expect.stringMatching(/169\.254\.169\.254 is not a public host/),
 		expect.stringMatching(/localhost is not a public host/),
 	]);
+});
+
+// Production reads no eval users, and once skipped the test account's variant
+// with them: what it was set to try live never reached a turn.
+it("in production, reads the variant of the test account and of nobody else", async () => {
+	mocks.evalUsers = false;
+	try {
+		const tried = { ...PRODUCT_HARNESS_VARIANT, helperMachine: "worktree" };
+		const shares = "works on your machine in its own git worktree";
+		const test = await offered(tried as typeof PRODUCT_HARNESS_VARIANT, {
+			...subscriptionTurn,
+			id: "test-account-turn",
+			user_id: TEST_ACCOUNT_ID,
+		});
+		expect(test.tools.agent?.description).toContain(shares);
+		mocks.variant.mockClear();
+		const person = await offered(tried as typeof PRODUCT_HARNESS_VARIANT, {
+			...subscriptionTurn,
+			id: "person-turn",
+		});
+		expect(person.tools.agent?.description).not.toContain(shares);
+		expect(mocks.variant).not.toHaveBeenCalled();
+	} finally {
+		mocks.evalUsers = true;
+	}
 });

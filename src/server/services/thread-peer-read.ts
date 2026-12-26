@@ -252,8 +252,9 @@ export async function sendPeerMessage(
 		.recordSend(input.userId, input.selfId, input.exchangeId, input.hop)
 		.catch(() => undefined);
 	const back = " Its reply comes back into this chat by itself and wakes you.";
-	if (running)
-		return input.mode === "steer"
+	// As the send reports it, never as it was asked for.
+	if (running && sent.delivery !== "started")
+		return input.mode === "steer" && sent.delivery === "steered"
 			? `Sent to "${target.title}": it takes the message at its next step.${back}`
 			: `Queued for "${target.title}": it goes in when its current turn ends.${back}`;
 	return sent.turnStatus === "running"

@@ -86,12 +86,14 @@ type ComposerSend = Parameters<typeof sendHarnessWorkspaceTask>[2] & {
 	readonly released?: boolean;
 	/** Who wrote it: every caller says (undefined: stored before messages were marked). */
 	readonly sentBy: MessageSender | undefined;
+	/** Told when the message waits behind a running turn, and whether it waits released. */
+	readonly onWaiting?: (released: boolean) => void;
 };
 
 function harnessTask(
 	input: ComposerSend,
 ): Parameters<typeof sendHarnessWorkspaceTask>[2] {
-	const { released: _released, ...task } = input;
+	const { released: _released, onWaiting: _onWaiting, ...task } = input;
 	return task;
 }
 
@@ -303,8 +305,11 @@ async function queueBehindRunningTurn(
 	// A merged batch is one turn's start: queued alone it would drop the
 	// earlier messages (deliverQueuedSend puts them all back).
 	if (input.merged) throw new Error("A turn is already running.");
-	if (await sessionHoldsUserMessage(scope.userId, session.id, messageId))
+	if (await sessionHoldsUserMessage(scope.userId, session.id, messageId)) {
+		// A replay: a turn has read it already.
+		input.onWaiting?.(true);
 		return { view: await publicSessionView(scope) };
+	}
 	const attachments = input.storedAttachments
 		? [...input.storedAttachments]
 		: await storeMessageAttachments(
@@ -349,6 +354,13 @@ async function queueBehindRunningTurn(
 		);
 	// The turn ended meanwhile: this send starts the next one with the stored files.
 	if (outcome === "not-running") return { storedAttachments: attachments };
+	if (input.onWaiting) {
+		// As the row says: a replay of a message that waits already keeps its mark.
+		const row = (await queuedUserMessageItems(session.id)).find(
+			(waiting) => waiting.id === messageId,
+		);
+		input.onWaiting(row ? row.released === true : input.released === true);
+	}
 	return { view: await publicSessionView(scope) };
 }
 

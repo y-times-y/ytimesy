@@ -1,11 +1,18 @@
 import type { SessionTurnStatus } from "./session-item";
 import type { ChatWaitingOn } from "./sidebar-chats";
+import { SUPER_AGENT_NAME } from "./y-squared";
 
 /** A chat as the finish alerts watch it. */
 export type WatchedChat = {
 	readonly id: string;
 	readonly title: string;
 	readonly running: boolean;
+	/** A message the person sent from this page is on its way. */
+	readonly sending?: boolean;
+	/** The open chat: its state is read live, not from the list. */
+	readonly open?: boolean;
+	readonly role?: "y2" | undefined;
+	readonly updatedAt?: string | null | undefined;
 	readonly turnStatus?: SessionTurnStatus;
 	readonly waitingOn?: ChatWaitingOn | null;
 };
@@ -16,23 +23,61 @@ export type FinishedChat = {
 	readonly outcome: "finished" | "failed" | "needs-you";
 };
 
-/** Chats that were running at the last look and no longer are. */
+/** What the last look at a chat left behind. */
+export type SeenChat = {
+	readonly running: boolean;
+	/** The person's own message started the running turn. */
+	readonly asked: boolean;
+	/** The row's `updatedAt` when its last turn was seen to end. */
+	readonly endedAt: string | null;
+};
+
+/**
+ * Chats that were running at the last look and no longer are, and what to
+ * remember for the next look.
+ *
+ * - A Super agent wakes by itself whenever a thread changes. Such a wake is not
+ *   work the person asked for: it alerts only when it needs them.
+ * - A chat that ended while open can still be running in the list, which was
+ *   read before the end. The same row again (`updatedAt`) is not a new turn.
+ */
 export function finishedChats(
-	wasRunning: ReadonlySet<string>,
+	seen: ReadonlyMap<string, SeenChat>,
 	chats: readonly WatchedChat[],
-): FinishedChat[] {
-	return chats
-		.filter((chat) => wasRunning.has(chat.id) && !chat.running)
-		.map((chat) => ({
+): { finished: FinishedChat[]; seen: Map<string, SeenChat> } {
+	const finished: FinishedChat[] = [];
+	const next = new Map<string, SeenChat>();
+	for (const chat of chats) {
+		const last = seen.get(chat.id);
+		const oldRow =
+			!chat.open &&
+			!chat.sending &&
+			Boolean(chat.updatedAt) &&
+			last?.endedAt === chat.updatedAt;
+		const running = chat.running && !oldRow;
+		const ended = Boolean(last?.running) && !running;
+		next.set(chat.id, {
+			running,
+			asked: running && Boolean(chat.sending || (last?.running && last.asked)),
+			endedAt: ended ? (chat.updatedAt ?? null) : (last?.endedAt ?? null),
+		});
+		if (!ended) continue;
+		const outcome =
+			chat.waitingOn && chat.waitingOn !== "failed"
+				? "needs-you"
+				: chat.turnStatus === "failed" || chat.waitingOn === "failed"
+					? "failed"
+					: "finished";
+		const superAgent = chat.role === "y2";
+		if (superAgent && !last?.asked && outcome !== "needs-you") continue;
+		finished.push({
 			id: chat.id,
-			title: chat.title,
-			outcome:
-				chat.waitingOn && chat.waitingOn !== "failed"
-					? "needs-you"
-					: chat.turnStatus === "failed" || chat.waitingOn === "failed"
-						? "failed"
-						: "finished",
-		}));
+			// Its own title can be the text of the wake that started it.
+			title: superAgent ? SUPER_AGENT_NAME : chat.title,
+			outcome,
+		});
+	}
+	return { finished, seen: next };
 }
 
 export function finishedChatBody(outcome: FinishedChat["outcome"]): string {

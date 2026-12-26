@@ -71,8 +71,6 @@ export function builderToolSurface(input: {
 	variant: HarnessToolSurfaceId;
 	modelId: string;
 	tools: ToolSet;
-	/** The chat's commands run on a Windows computer. */
-	onWindows?: boolean;
 	/** Used by the lean variants only. */
 	lean: LeanSurfaceContext;
 	/**
@@ -84,9 +82,7 @@ export function builderToolSurface(input: {
 }): { tools: ToolSet; lean?: LeanBuilderSurface } {
 	if (input.variant === "current")
 		return { tools: builderShellTools(input.tools) };
-	const shape = leanToolShape(input.variant, input.modelId, {
-		windows: input.onWindows,
-	});
+	const shape = leanToolShape(input.variant, input.modelId);
 	const { tools, engine } = leanShapeTools(shape, input.tools, input.lean);
 	const names: {
 		command: string;

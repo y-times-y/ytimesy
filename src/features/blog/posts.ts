@@ -3,6 +3,15 @@ import { HARNESS_POST_PATH } from "#/features/landing/landing-facts";
 /** The site's public address, for links that leave the page (og:image, canonical). */
 export const SITE_ORIGIN = "https://ytimesy.com";
 
+/** The blog's RSS feed (server/web/blog-feed.ts), and the tag that lets readers find it. */
+export const FEED_PATH = "/rss.xml";
+export const FEED_LINK = {
+	rel: "alternate",
+	type: "application/rss+xml",
+	title: "ytimesy blog",
+	href: FEED_PATH,
+};
+
 export type BlogPost = {
 	path: string;
 	title: string;
@@ -26,8 +35,20 @@ export const HARNESS_POST: BlogPost = {
 		"ytimesy: 58.5% on Terminal-Bench 4.0 with GPT-6 Astra at xhigh, against Codex at 58.2% with GPT-6 Astra max and 57.9% with GPT-6 Astra xhigh.",
 };
 
+export const BASH_POST: BlogPost = {
+	path: "/blog/bash-only",
+	title: "Bash is the only tool a coding agent needs",
+	date: "2026-12-25",
+	dateLabel: "12.25.26",
+	description:
+		"I took read, write and edit away from GPT and Claude. All 240 runs passed, on up to 38% fewer input tokens. Opus 5.6 had already stopped using the edit tool.",
+	banner: "/blog/bash-only/banner.jpg",
+	bannerAlt:
+		"Given every tool, they picked bash. Given only bash, they used fewer tokens: 38% fewer for GPT-6 Astra, 33% for GPT-6.3 Astra, 21% for Opus 5.5 and 20% for Opus 5.6.",
+};
+
 /** Newest first. */
-export const BLOG_POSTS: readonly BlogPost[] = [HARNESS_POST];
+export const BLOG_POSTS: readonly BlogPost[] = [BASH_POST, HARNESS_POST];
 
 /** Link-preview tags (Open Graph and X) with the harness post's banner as the card. */
 export function sitePreviewMeta({

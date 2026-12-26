@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import {
 	finishedChatBody,
 	finishedChats,
+	type SeenChat,
 	tabTitle,
 	type WatchedChat,
 } from "#/domain/turn-finish-alerts";
@@ -23,15 +24,13 @@ export function useTurnFinishAlerts(
 	chats: readonly WatchedChat[],
 	onOpenChat: (chatId: string) => void,
 ) {
-	const wasRunning = useRef<ReadonlySet<string>>(new Set());
+	const seen = useRef<ReadonlyMap<string, SeenChat>>(new Map());
 	const openChat = useRef(onOpenChat);
 	openChat.current = onOpenChat;
 	// Every render: a cheap look at which chats stopped running since the last.
 	useEffect(() => {
-		const finished = finishedChats(wasRunning.current, chats);
-		wasRunning.current = new Set(
-			chats.filter((chat) => chat.running).map((chat) => chat.id),
-		);
+		const { finished, seen: now } = finishedChats(seen.current, chats);
+		seen.current = now;
 		if (finished.length === 0 || !pageAway()) return;
 		document.title = tabTitle(document.title, true);
 		for (const chat of finished) {

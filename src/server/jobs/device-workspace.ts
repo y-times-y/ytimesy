@@ -435,14 +435,120 @@ async function setUpGit(
 	});
 	const undo = () =>
 		fs.rmSync(path.join(folder, ".git"), { recursive: true, force: true });
+	const left = await firstCommit(folder, options, undo, env);
+	return left === null
+		? null
+		: `This folder (${name}) was not a git repository, so I set one up here (git init and a first commit).${left}`;
+}
+
+const firstCommits = new Map<string, Promise<unknown>>();
+/** Chats that start together in one new repository take turns: the first makes the commit, the others find it. */
+async function oneAtATime<T>(repository: string, run: () => Promise<T>) {
+	const turn = (firstCommits.get(repository) ?? Promise.resolve())
+		.catch(() => undefined)
+		.then(run);
+	firstCommits.set(repository, turn);
+	try {
+		return await turn;
+	} finally {
+		if (firstCommits.get(repository) === turn) firstCommits.delete(repository);
+	}
+}
+
+/** Whether a repository has no commit at all: HEAD names a branch not born yet, and nothing else is there. */
+async function hasNoCommits(repository: string, env?: NodeJS.ProcessEnv) {
+	try {
+		await git(repository, ["symbolic-ref", "--quiet", "HEAD"], env);
+		return (
+			(await git(repository, ["rev-list", "--all", "--max-count=1"], env)) ===
+			""
+		);
+	} catch {
+		return false;
+	}
+}
+
+const needsCommit = (name: string, why = "") =>
+	new LocalFolderRefused(
+		`This project has no commit to start from yet${why}. Make one commit in ${name}, then send again.`,
+	);
+
+/**
+ * The first commit of a repository the person made themselves and has not
+ * committed in yet (`git init` in a new project), under the same rules as
+ * setUpGit. It is their repository: nothing in it is ever removed, and their
+ * index and exclude file are put back when the commit cannot be made.
+ */
+async function commitFirst(
+	repository: string,
+	options: GitSetupOptions,
+	env?: NodeJS.ProcessEnv,
+): Promise<string> {
+	const name = path.basename(repository) || repository;
+	if (!options.allowed(repository))
+		throw new LocalFolderRefused(
+			"This computer did not pick this chat's folder. Start local chats from the desktop app on this computer.",
+		);
+	const homes = [env?.HOME, env?.USERPROFILE, os.homedir()].filter(
+		(home): home is string => Boolean(home),
+	);
+	if (
+		repository === path.parse(repository).root ||
+		homes.some((home) => sameDirectory(repository, home)) ||
+		isPersonalFolder(repository, homes)
+	)
+		throw needsCommit(name);
+	const kept = await Promise.all(
+		["index", "info/exclude"].map(async (file) => {
+			const at = path.resolve(
+				repository,
+				await git(repository, ["rev-parse", "--git-path", file], env),
+			);
+			return { at, was: fs.existsSync(at) ? fs.readFileSync(at) : null };
+		}),
+	);
+	const undo = () => {
+		for (const { at, was } of kept)
+			if (was) fs.writeFileSync(at, was);
+			else fs.rmSync(at, { force: true });
+	};
+	let left: string | null;
+	try {
+		left = await firstCommit(repository, options, undo, env);
+	} catch (error) {
+		console.warn("The first commit could not be made here.", {
+			detail: gitDetail(error),
+		});
+		throw needsCommit(name, ", and I could not make the first one");
+	}
+	if (left === null)
+		throw needsCommit(name, ", and it is too large for me to make one");
+	return `This folder (${name}) had no commits yet, so I made the first one.${left}`;
+}
+
+/**
+ * Commits what a folder holds as its repository's first commit. Returns what
+ * to add to the notice about files left out, or null (after `undo`) for a
+ * large folder with no project files. `undo` also runs when it fails.
+ */
+async function firstCommit(
+	folder: string,
+	options: GitSetupOptions,
+	undo: () => void,
+	env?: NodeJS.ProcessEnv,
+): Promise<string | null> {
+	const name = path.basename(folder) || folder;
 	let largeLeftOut = 0;
 	try {
 		const project = hasProjectMarker(folder);
 		if (project) {
-			const info = path.join(folder, ".git", "info");
-			fs.mkdirSync(info, { recursive: true });
+			const exclude = path.resolve(
+				folder,
+				await git(folder, ["rev-parse", "--git-path", "info/exclude"], env),
+			);
+			fs.mkdirSync(path.dirname(exclude), { recursive: true });
 			fs.appendFileSync(
-				path.join(info, "exclude"),
+				exclude,
 				`\n# Set up by ytimesy\n${DEFAULT_PROJECT_EXCLUDES.join("\n")}\n`,
 			);
 		}
@@ -487,11 +593,9 @@ async function setUpGit(
 			`Could not set up git in ${name}: ${gitDetail(error)}`,
 		);
 	}
-	const left =
-		largeLeftOut > 0
-			? ` ${largeLeftOut} large ${largeLeftOut === 1 ? "file was" : "files were"} left out of the first commit.`
-			: "";
-	return `This folder (${name}) was not a git repository, so I set one up here (git init and a first commit).${left}`;
+	return largeLeftOut > 0
+		? ` ${largeLeftOut} large ${largeLeftOut === 1 ? "file was" : "files were"} left out of the first commit.`
+		: "";
 }
 
 /**
@@ -780,6 +884,13 @@ export async function ensureChatWorktree(
 		throw new LocalFolderRefused(
 			`Pick the top folder of the repository: ${repository}`,
 		);
+	// `git init` and nothing committed yet: a worktree needs a commit to start from.
+	if (setup && (await hasNoCommits(repository, env)))
+		gitSetupNotice = await oneAtATime(repository, async () =>
+			(await hasNoCommits(repository, env))
+				? commitFirst(repository, setup, env)
+				: undefined,
+		);
 	const place = chatWorktreePlace(repository, sessionId);
 	const recorded = chatBranch?.recorded(sessionId) ?? null;
 	const said = (extra: { branch: string; note?: string }) => ({
@@ -862,8 +973,10 @@ export async function ensureChatWorktree(
 				branch = null;
 				continue;
 			}
+			if (/not a valid object name|invalid reference: HEAD/i.test(detail ?? ""))
+				throw needsCommit(path.basename(repository));
 			throw new LocalFolderRefused(
-				`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}. A repository needs at least one commit.`,
+				`Could not make this chat's worktree in ${place.directory}${detail ? `: ${detail.split("\n").at(-1)}` : ""}.`,
 			);
 		}
 	}

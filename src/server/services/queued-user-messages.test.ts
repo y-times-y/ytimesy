@@ -602,6 +602,42 @@ it("steers a new message while a turn runs by queuing it already released", asyn
 	);
 });
 
+it("tells its caller how a message waits: released, plain, or not at all", async () => {
+	const waits = vi.fn();
+	const send = (released?: true) =>
+		Effect.runPromise(
+			sendComposerMessage(machines, scope, {
+				sentBy: "super-agent",
+				text: "Use the other API",
+				modelId: "connection|model",
+				idempotencyKey: messageId,
+				...(released ? { released } : {}),
+				onWaiting: waits,
+			}),
+		);
+	await send(true);
+	expect(waits.mock.lastCall).toEqual([true]);
+	await send();
+	expect(waits.mock.lastCall).toEqual([false]);
+	// The same message is already there, queued without the mark: not steered.
+	waits.mockClear();
+	mocks.queued.mockResolvedValue([
+		{ kind: "userMessage", id: messageId, text: "Use the other API" },
+	]);
+	await send(true);
+	expect(waits.mock.lastCall).toEqual([false]);
+	// A row the step took between the write and the read was released.
+	mocks.queued.mockResolvedValue([]);
+	await send(true);
+	expect(waits.mock.lastCall).toEqual([true]);
+	// The turn ended meanwhile: it starts the next one.
+	waits.mockClear();
+	mocks.queue.mockResolvedValue("not-running");
+	await send(true);
+	expect(waits).not.toHaveBeenCalled();
+	expect(mocks.send.mock.lastCall?.[2]).not.toHaveProperty("onWaiting");
+});
+
 it("keeps queued messages through Stop and starts them once nothing runs", async () => {
 	mocks.stop.mockReturnValue(Effect.succeed(undefined));
 	mocks.read.mockReturnValue(Effect.succeed(view("running")));

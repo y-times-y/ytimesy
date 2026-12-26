@@ -77,6 +77,12 @@ the AWS origin without one, and Claude turns failed). The composer is labelled
 "Task description"; the sidebar's "New chat in <project>" button is hidden behind the
 main pane in the headless viewport, so use the shortcut.
 
+## Send now to a turn in the cloud
+
+`node --import tsx scripts/steer-live.ts --shot /tmp/steer.png` asks the test account's model for a long
+answer, sends "Stop and say <word>" with Send now while it is written, and prints the seconds from Send to
+the word on the page (one short model turn; exit 0 only when the long answer was cut).
+
 ## Load check
 
 `node --import tsx scripts/load-live.ts --chats 10 --stagger 1500` opens N chats at once as the

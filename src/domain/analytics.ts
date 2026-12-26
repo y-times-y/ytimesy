@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { authFunnelEvent } from "./auth-funnel";
+import { errorClassName } from "./diagnostics-event";
 import { githubConnectionFailureReasons } from "./github-connection-callback";
 import { harnessModelMetric, harnessToolMetric } from "./harness-performance";
 import { interactionTimingEvent, webVitalEvent } from "./web-vitals";
@@ -148,7 +149,11 @@ export const analyticsEvents = {
 	/** The desktop app opened the web app (once per page load in the app). */
 	desktop_opened: z.object({}),
 	/** Something the desktop app itself saw, relayed through this page (so consent applies). */
-	desktop_event: z.object({ name: desktopEventName }),
+	desktop_event: z.object({
+		name: desktopEventName,
+		/** Why a turn failed here: the error's class name, never its text. */
+		error_class: errorClassName.optional().catch(undefined),
+	}),
 	/** "Continue in the cloud" from the desktop's list of local sessions ended. */
 	local_handoff_finished: z.object({
 		outcome: z.enum(["done", "error", "cancelled"]),

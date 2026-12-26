@@ -144,6 +144,7 @@ import {
 import { nodePtySpawn } from "./terminal/pty.ts";
 import { terminalShell } from "./terminal/shell.ts";
 import { quitQuestion, trayMenuTemplate } from "./tray.ts";
+import { showIcon, whenChanged } from "./tray-icon.ts";
 import {
 	failingVersion,
 	HEALTHY_AFTER_MS,
@@ -168,6 +169,7 @@ import {
 } from "./version-info.ts";
 import { fetchVersionPolicy } from "./version-policy.ts";
 import { createWindowDrag } from "./window-drag.ts";
+import { watchWindowSeen } from "./window-seen.ts";
 import {
 	fitToWorkArea,
 	keepOnScreen,
@@ -244,6 +246,9 @@ suppressNativeDialogs(dialog as unknown as Record<string, unknown>, {
 if (devMockKeychain({ packaged: app.isPackaged, env: process.env }))
 	app.commandLine.appendSwitch("use-mock-keychain");
 // Development only: WebGL without a GPU (a Linux runner under xvfb), see dev-hooks.ts.
+// Chromium refuses WebGL to a site after its graphics process crashed a few
+// times, until the app restarts: a mod's scene would stay blank all day.
+app.disableDomainBlockingFor3DAPIs();
 if (devSoftwareGl({ packaged: app.isPackaged, env: process.env })) {
 	app.commandLine.appendSwitch("use-gl", "angle");
 	app.commandLine.appendSwitch("use-angle", "swiftshader");
@@ -420,20 +425,21 @@ async function startCrashReporter() {
  * then handed to it: the page sends them to analytics under the user's
  * consent. The app has no tracker of its own. Bounded, oldest dropped.
  */
-const pendingAppEvents: DesktopEventName[] = [];
+const pendingAppEvents: { name: DesktopEventName; errorClass?: string }[] = [];
 /** The same names, kept for diagnostics (no content: names only). */
 const recentAppEvents: DesktopEventName[] = [];
 /** App pages listening now (onAppEvent): they get each event as it happens. */
 const appEventListeners = new Set<WebContents>();
-function reportAppEvent(name: DesktopEventName) {
+function reportAppEvent(name: DesktopEventName, errorClass?: string) {
 	const live = [...appEventListeners].filter(
 		(contents) =>
 			!contents.isDestroyed() &&
 			appOriginFrom(contents.getURL()) === APP_ORIGIN,
 	);
-	for (const contents of live) contents.send(CHANNELS.appEvent, name);
+	for (const contents of live)
+		contents.send(CHANNELS.appEvent, name, errorClass);
 	if (live.length === 0) {
-		pendingAppEvents.push(name);
+		pendingAppEvents.push({ name, errorClass });
 		if (pendingAppEvents.length > 50) pendingAppEvents.shift();
 	}
 	recentAppEvents.push(name);
@@ -850,6 +856,13 @@ function createWindow(target: string | null = APP_ORIGIN, show = true) {
 	});
 	rememberState(window);
 	guardWindowPlacement(window);
+	// A driven run's window is never on screen, yet stands for one that is.
+	watchWindowSeen(window, show || hiddenRun(), (seen) => {
+		if (!window.isDestroyed()) {
+			browser?.windowSeen(window, seen);
+			window.webContents.send(CHANNELS.windowSeen, seen);
+		}
+	});
 	window.on("close", (event) => {
 		if (!hidesOnClose()) return;
 		event.preventDefault();
@@ -1175,8 +1188,8 @@ function registerBridge() {
 			contents.once("did-navigate", forget);
 			contents.once("destroyed", forget);
 		}
-		for (const name of pendingAppEvents.splice(0))
-			contents.send(CHANNELS.appEvent, name);
+		for (const { name, errorClass } of pendingAppEvents.splice(0))
+			contents.send(CHANNELS.appEvent, name, errorClass);
 	});
 	ipcMain.handle(CHANNELS.openLink, (event, url: unknown) => {
 		const from = event.senderFrame?.url;
@@ -1742,6 +1755,7 @@ function changeLaunchAtLogin(enabled: boolean) {
 		setPreferences({ launchAtLogin: enabled });
 	} catch {
 		notify("Launch at login could not be changed", "Try again from the menu.");
+		trayMenu.again();
 		refreshChrome();
 	}
 }
@@ -1749,50 +1763,65 @@ function changeLaunchAtLogin(enabled: boolean) {
 // ---- the tray or menu bar icon (tray.ts) -----------------------------------
 
 let tray: Tray | null = null;
+/** The icon has its menu, and changes reach it (macOS puts it up in steps: tray-icon.ts). */
+let trayReady = false;
+/** This desktop shows an icon, or will in a moment. */
+let trayExpected = true;
 
 function createTray() {
-	const icon = nativeImage
-		.createFromPath(path.join(__dirname, "tray.png"))
-		.resize({ width: process.platform === "darwin" ? 18 : 22 });
-	try {
-		tray = new Tray(icon);
-	} catch {
+	const icon = () =>
+		nativeImage
+			.createFromPath(path.join(__dirname, "tray.png"))
+			.resize({ width: process.platform === "darwin" ? 18 : 22 });
+	showIcon({
+		platform: process.platform,
+		stopped: () => quitting,
+		create: (empty) => {
+			tray = new Tray(empty ? nativeImage.createEmpty() : icon());
+			// Windows and Linux open the window on a click; the menu is on right-click.
+			tray.on("click", () => {
+				if (process.platform !== "darwin") showWindow();
+			});
+		},
+		picture: () => tray?.setImage(icon()),
+		menu: () => {
+			tray?.setToolTip("ytimesy");
+			trayReady = true;
+			refreshChrome();
+		},
 		// A Linux desktop without a tray: the window and its menu still work.
-		tray = null;
-		return;
-	}
-	tray.setToolTip("ytimesy");
-	// Windows and Linux open the window on a click; the menu is on right-click.
-	tray.on("click", () => {
-		if (process.platform !== "darwin") showWindow();
+		failed: () => {
+			tray = null;
+			trayExpected = false;
+		},
 	});
-	refreshChrome();
 }
+const trayMenu = whenChanged((menu) =>
+	tray?.setContextMenu(Menu.buildFromTemplate(menu)),
+);
 
 /** The tray's and the app menu's states, after anything they show changed. */
 function refreshChrome() {
-	if (tray) {
+	if (trayReady) {
 		const update = updates?.state();
-		tray.setContextMenu(
-			Menu.buildFromTemplate(
-				trayMenuTemplate(
-					{
-						local: local?.state() ?? null,
-						launchAtLogin: preferences.launchAtLogin,
-						keepRunningInTray: preferences.keepRunningInTray,
-						platform: process.platform,
-						updateLabel: update ? updateMenuLabel(update) : null,
-					},
-					{
-						open: showWindow,
-						openComputerSettings: () => openInApp("/?settings=computer"),
-						setLaunchAtLogin: changeLaunchAtLogin,
-						setKeepRunningInTray: (enabled) =>
-							setPreferences({ keepRunningInTray: enabled }),
-						update: () => updates?.menuAction(),
-						quit,
-					},
-				),
+		trayMenu.show(
+			trayMenuTemplate(
+				{
+					local: local?.state() ?? null,
+					launchAtLogin: preferences.launchAtLogin,
+					keepRunningInTray: preferences.keepRunningInTray,
+					platform: process.platform,
+					updateLabel: update ? updateMenuLabel(update) : null,
+				},
+				{
+					open: showWindow,
+					openComputerSettings: () => openInApp("/?settings=computer"),
+					setLaunchAtLogin: changeLaunchAtLogin,
+					setKeepRunningInTray: (enabled) =>
+						setPreferences({ keepRunningInTray: enabled }),
+					update: () => updates?.menuAction(),
+					quit,
+				},
 			),
 		);
 	}
@@ -2221,7 +2250,7 @@ const starting = app.whenReady().then(async () => {
 			value: devSession,
 		});
 	openPages(target ?? APP_ORIGIN);
-	if (HIDDEN_START) createWindow(null, tray === null);
+	if (HIDDEN_START) createWindow(null, !trayExpected);
 });
 // A start that failed part way still opens the app's page.
 void starting.finally(() => openPages(APP_ORIGIN));

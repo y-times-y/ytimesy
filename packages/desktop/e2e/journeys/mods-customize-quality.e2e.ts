@@ -5,6 +5,7 @@ import {
 	SHADER_EXAMPLE_FILES,
 	SHADER_EXAMPLE_ID,
 } from "../../../../src/domain/mod-shader-example";
+import { writeFileCall } from "../file-calls";
 import { type Desktop, journey, type ModelRequest } from "../harness";
 import {
 	askCustomize,
@@ -37,7 +38,7 @@ type Scenario = {
 };
 
 const write = (path: string, content: string): Step => ({
-	tool: { name: "write", input: { path, content } },
+	tool: writeFileCall(path, content),
 });
 const done = (text = "Done."): Step => ({ text });
 const inspect = (input: object): Step => ({

@@ -154,7 +154,7 @@ describe("diagnostics", () => {
 	it("has versions and states, never a path, folder, key or URL", () => {
 		const input = {
 			appVersion: "0.2.0",
-			versions: { electron: "45.4.1", chrome: "140", node: "22" },
+			versions: { electron: "44.13.3", chrome: "140", node: "22" },
 			platform: "linux",
 			osRelease: "6.8",
 			arch: "x64",

@@ -56,6 +56,7 @@ import {
 	TURN_COORDINATION_RENEW_EVERY_MS,
 	type TurnControl,
 } from "#/domain/conversation-turn-control";
+import { keepCutAnswer } from "#/domain/cut-answer";
 import { userForbidsDelegation } from "#/domain/delegation-policy";
 import { isDevelopmentEnvironment } from "#/domain/development-environment";
 import { SETUP_CAUGHT_UP_NOTICE } from "#/domain/fresh-machine-setup";
@@ -158,6 +159,7 @@ import {
 import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import { isTemplateRebuilding } from "#/domain/template-rebuild";
+import { TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { withStoppedNotice } from "#/domain/turn-end";
 import {
 	isEdgeOutage,
@@ -949,6 +951,35 @@ async function runApiTurnAttempt(
 					},
 					Math.max(0, step.softDeadlineAt - Date.now()),
 				);
+	/** Messages sent now that a step was already given: they drop no other call. */
+	let offeredSends: ReadonlySet<string> = new Set();
+	/** The call was dropped for a message sent now, not for the step's deadline. */
+	let droppedForSend = false;
+	/**
+	 * A message was sent to this turn now: a model call still sampling (no tool
+	 * started) is dropped like a soft deadline, so the next step reads the
+	 * message now. A running tool is never interrupted.
+	 */
+	const dropCallForSentMessage = () => {
+		if (
+			toolsStarted ||
+			turnSettled ||
+			softStop.signal.aborted ||
+			!turn.session_id
+		)
+			return;
+		if (
+			queuedMessageSentNow(turn.session_id) ||
+			ports.sentMessageWaiting?.() ||
+			ports.queuedSends
+				?.released()
+				.some(({ item }) => !offeredSends.has(item.id))
+		) {
+			droppedForSend = true;
+			softStop.abort(new Error("A queued message was sent."));
+		}
+	};
+	const stopHearingSends = ports.queuedSends?.onRelease(dropCallForSentMessage);
 	const pressure = ports.writePressure ?? writePressure;
 	const progress = turnProgressWriter(
 		async (snapshot) => {
@@ -1165,17 +1196,7 @@ async function runApiTurnAttempt(
 					// The lease is lost: its runner box loses its VM grant.
 					void releaseBoxTools();
 				}
-				// Send on a queued message: a model call still sampling (no tool
-				// started) is dropped like a soft deadline, so the next step
-				// reads the message now. A running tool is never interrupted.
-				if (
-					alive &&
-					!toolsStarted &&
-					!softStop.signal.aborted &&
-					turn.session_id &&
-					queuedMessageSentNow(turn.session_id)
-				)
-					softStop.abort(new Error("A queued message was sent."));
+				if (alive) dropCallForSentMessage();
 			}),
 		);
 		const evaluationHeartbeat = evaluation
@@ -2050,8 +2071,6 @@ async function runApiTurnAttempt(
 		const surface = builderToolSurface({
 			variant: variant.toolSurface,
 			modelId: route.modelId,
-			// Only a chat on a computer runs this code on Windows.
-			onWindows: process.platform === "win32",
 			tools: repositoryContext.tools,
 			readOnly: reader,
 			lean: {
@@ -2275,6 +2294,9 @@ async function runApiTurnAttempt(
 			owner.agentRole === "checker" &&
 			owner.agentBudget?.checkerPair === "judge" &&
 			subagentLevel < MAX_SUBAGENT_LEVEL;
+		// A computer's helpers have their own folders already (local-helpers.ts).
+		const sharedMachine =
+			variant.helperMachine === "worktree" && !ports.contentStaysHere;
 		const subagentContext: SubagentToolContext = {
 			// On a box the tools' database and helper-VM work goes to the edge.
 			...(ports.subagentToolDeps ? { deps: ports.subagentToolDeps } : {}),
@@ -2285,7 +2307,7 @@ async function runApiTurnAttempt(
 			waitDeadlineAt: step?.waitDeadlineAt,
 			roleModels: variant.roleModels,
 			modelChoice: variant.subagentModel === "on",
-			helperMachine: variant.helperMachine,
+			helperMachine: sharedMachine ? "worktree" : "fork",
 			lead: variant.lead,
 			y: variant.y === "on",
 			parentReasoning: turnReasoning,
@@ -3038,6 +3060,7 @@ async function runApiTurnAttempt(
 					leadTools: thinLead ? "thin" : "full",
 					rigor: variant.rigor === "on",
 					forceDelegation: variant.subagents === "force" && delegates,
+					sharedMachine,
 					y: yAgent,
 					ySquared,
 					onComputer: Boolean(ports.contentStaysHere),
@@ -3176,6 +3199,9 @@ async function runApiTurnAttempt(
 					await publishProgress?.("running");
 				}
 				let setupCatchUpReady = false;
+				offeredSends = new Set(
+					ports.queuedSends?.released().map(({ item }) => item.id),
+				);
 				history = await injectServerPeerMessages(
 					owner.id,
 					history,
@@ -3546,6 +3572,7 @@ async function runApiTurnAttempt(
 						// The effort chosen in the picker (Claude Code's `effort`).
 						effort: apiReasoningEffort(turnReasoning) ?? undefined,
 						agentRole: owner.agentRole,
+						sharedMachine,
 						// Claude starts once the checkout is ready; ~/memory keeps
 						// cloning beside it (22-72 s per turn in production), and the
 						// tools that read it wait for it through `workspace`.
@@ -4320,14 +4347,24 @@ async function runApiTurnAttempt(
 		) {
 			try {
 				const partial = failedAttempt?.uncommittedIds ?? [];
-				if (partial.length)
+				if (failedAttempt?.droppedStepSaved) messages = failedAttempt.committed;
+				// Dropped for a sent message: the words already read stay. (Without
+				// steps the next call would reuse their ids: retracted then.)
+				if (partial.length && step && droppedForSend) {
+					const kept = keepCutAnswer(
+						items,
+						turn.id,
+						partial.map((id) => `step-${step.index}:${id}`),
+					);
+					items = kept.items;
+					messages = [...messages, ...kept.messages];
+				} else if (partial.length)
 					items = applyApiProgress(items, turn.id, {
 						type: "retract",
 						ids: step
 							? partial.map((id) => `step-${step.index}:${id}`)
 							: [...partial],
 					});
-				if (failedAttempt?.droppedStepSaved) messages = failedAttempt.committed;
 				await checkpointApiTurn(turn, messages, items);
 				console.warn("Model step was cut short; it continues.", {
 					index: step?.index,
@@ -4878,6 +4915,7 @@ async function runApiTurnAttempt(
 		settleSuggestion?.(null);
 		thinkingPause?.dispose();
 		clearTimeout(softTimer);
+		stopHearingSends?.();
 		// A turn that ended at its answer lets its preparation finish, bounded
 		// (a VM that does not answer); a stopped step's ends at its next check.
 		if (preparation && !abort.signal.aborted)
@@ -4979,7 +5017,8 @@ function turnHarnessVariant(
 	userId: string,
 	harnessVariantForUser: TurnPorts["harnessVariantForUser"],
 ) {
-	return devEvalUsersEnabled()
+	// Real users all run the product's: no lookup for them in production.
+	return devEvalUsersEnabled() || userId === TEST_ACCOUNT_ID
 		? turnMemo(`${turnId}:harness-variant`, () => harnessVariantForUser(userId))
 		: Promise.resolve(PRODUCT_HARNESS_VARIANT);
 }

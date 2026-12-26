@@ -11,7 +11,6 @@ import {
 import {
 	type ComponentRef,
 	type RefObject,
-	useDeferredValue,
 	useEffect,
 	useMemo,
 	useState,
@@ -83,7 +82,9 @@ export function Sidebar({
 	const [only, setOnly] = useState<string | null>(null);
 	const [showAll, setShowAll] = useState(false);
 	const [pulling, setPulling] = useState(false);
-	const search = useDeferredValue(query.trim());
+	// Never deferred (`useDeferredValue`, transitions): the list keeps the rows of
+	// a render React dropped, then crashes drawing the ones before it.
+	const search = query.trim();
 	const byId = useMemo(
 		() => new Map(projects.map((project) => [project.id, project])),
 		[projects],

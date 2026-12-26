@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
+import { writeFileCall } from "../file-calls";
 import { type Desktop, journey } from "../harness";
 import {
 	computed,
@@ -179,15 +180,7 @@ test("the person's own project UI is edited in the project, not the app; an uncl
 			agentCalls(
 				app,
 				project,
-				[
-					{
-						name: "write",
-						input: {
-							path: "sidebar.html",
-							content: "<nav>Home Settings</nav>\n",
-						},
-					},
-				],
+				[writeFileCall("sidebar.html", "<nav>Home Settings</nav>\n")],
 				"Added a sidebar to your app.",
 			);
 			const unclear = "Make the sidebar darker";

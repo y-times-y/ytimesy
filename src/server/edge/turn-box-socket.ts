@@ -182,7 +182,10 @@ export type TurnBoxSocketOps = Pick<
 	TurnBoxEdgeOps,
 	"loadOwned" | "renew" | "progress" | "cancelRequested" | "boxActive"
 > &
-	Pick<TurnBoxEdgeOps, "loadOwnedIdentity" | "deviceActive">;
+	Pick<
+		TurnBoxEdgeOps,
+		"loadOwnedIdentity" | "deviceActive" | "sentMessageWaiting"
+	>;
 
 /** The reply for one message from the box; `close` when it is malformed. */
 export async function answerTurnBoxSocketMessage(
@@ -250,7 +253,17 @@ export async function answerTurnBoxSocketMessage(
 		// Stop reaches the box here: a stop asked for after the renewal ran.
 		return (await ops.cancelRequested(turn))
 			? { reply: [{ t: "cancel" }], close: false }
-			: { reply: [{ t: "ack", seq, ok: true }], close: false };
+			: {
+					reply: [
+						{
+							t: "ack",
+							seq,
+							ok: true,
+							...(ops.sentMessageWaiting?.(turn) ? { sent: true } : {}),
+						},
+					],
+					close: false,
+				};
 	}
 	// A chat whose content stays on its computer (local-first phase 3): progress
 	// is never stored here, whatever a client sends.

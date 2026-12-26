@@ -17,7 +17,7 @@ import {
 import { alertHour } from "#/domain/owner-alerts";
 import { userUsageLine } from "#/domain/platform-limits";
 import type { SessionItem } from "#/domain/session-item";
-import { isLoadUserId } from "#/domain/test-account";
+import { isTestAccountId } from "#/domain/test-account";
 import { trafficAlertKey, trafficAlerts } from "#/domain/traffic-alerts";
 import { database } from "../adapters/database";
 import {
@@ -57,13 +57,13 @@ export async function reportInterruption(
 		const outcome = await (deps.record ?? recordInterruption)(event);
 		// "limited": an earlier row for this turn stands and alerted already.
 		if (!event.userVisible || outcome === "limited") return;
-		// A synthetic load user's interruption is recorded above but never emailed: an email means a person had a problem.
+		// The test account and the load users are recorded above but never emailed: an email means a person had a problem.
 		// A lookup that fails is not a reason to stay quiet.
 		if (event.turnId) {
 			const user = await (deps.userOfTurn ?? userOfTurn)(event.turnId).catch(
 				() => null,
 			);
-			if (isLoadUserId(user)) return;
+			if (isTestAccountId(user)) return;
 		}
 		await (deps.alert ?? alertOwner)({
 			kind: "interruption",

@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { SessionItem } from "#/domain/session-item";
+import { RenderAsHydrated } from "#/features/app/first-paint";
 import { DEVICES_KEY } from "#/features/local-devices/use-computers";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 
@@ -68,21 +69,23 @@ function modelButton(chatId: string, listedModelId: string) {
 		folder: "/Users/me/ytimesy",
 	});
 	const html = renderToStaticMarkup(
-		<QueryClientProvider client={client}>
-			<SessionLauncher
-				session={session(chatId, listedModelId)}
-				busy={false}
-				harnessId="api"
-				onHarnessIdChange={() => {}}
-				onSend={() => undefined}
-				onConnect={() => {}}
-				onStop={() => {}}
-				onOpenInspector={() => {}}
-				projects={[]}
-				selectedProject={undefined}
-				onSelectProject={() => {}}
-			/>
-		</QueryClientProvider>,
+		<RenderAsHydrated.Provider value={true}>
+			<QueryClientProvider client={client}>
+				<SessionLauncher
+					session={session(chatId, listedModelId)}
+					busy={false}
+					harnessId="api"
+					onHarnessIdChange={() => {}}
+					onSend={() => undefined}
+					onConnect={() => {}}
+					onStop={() => {}}
+					onOpenInspector={() => {}}
+					projects={[]}
+					selectedProject={undefined}
+					onSelectProject={() => {}}
+				/>
+			</QueryClientProvider>
+		</RenderAsHydrated.Provider>,
 	);
 	const button = html.match(
 		/<button[^>]*id="session-harness-select"[^>]*>(.*?)<\/button>/s,
@@ -118,21 +121,23 @@ function placeRows(items: SessionItem[], place: "cloud" | "device") {
 			: { place, deviceId: "dev-1", folder: "/Users/me/ytimesy" },
 	);
 	const html = renderToStaticMarkup(
-		<QueryClientProvider client={client}>
-			<SessionLauncher
-				session={{ ...session("chat-place", OPUS), items }}
-				busy={false}
-				harnessId="api"
-				onHarnessIdChange={() => {}}
-				onSend={() => undefined}
-				onConnect={() => {}}
-				onStop={() => {}}
-				onOpenInspector={() => {}}
-				projects={[]}
-				selectedProject={undefined}
-				onSelectProject={() => {}}
-			/>
-		</QueryClientProvider>,
+		<RenderAsHydrated.Provider value={true}>
+			<QueryClientProvider client={client}>
+				<SessionLauncher
+					session={{ ...session("chat-place", OPUS), items }}
+					busy={false}
+					harnessId="api"
+					onHarnessIdChange={() => {}}
+					onSend={() => undefined}
+					onConnect={() => {}}
+					onStop={() => {}}
+					onOpenInspector={() => {}}
+					projects={[]}
+					selectedProject={undefined}
+					onSelectProject={() => {}}
+				/>
+			</QueryClientProvider>
+		</RenderAsHydrated.Provider>,
 	);
 	return {
 		picker: html.includes('data-kind="where-it-runs"'),

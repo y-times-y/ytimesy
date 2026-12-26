@@ -239,6 +239,7 @@ export const SHADERS_SECTION: GuideSection = {
 
 ### Behind a region or the whole app
 
+- A scene behind the app gets at most about 60 frames a second, and 30 while nobody uses the window: move things by the time each frame is given, not by a fixed step per frame.
 - **On one element:** \`background-image\` takes several layers (gradients, \`data:\` SVG or PNG), each with its own \`background-size\`, \`background-position\` and \`background-repeat\`. The element's token must be a plain colour or \`transparent\`, or its own \`background\` shorthand replaces your layers.
 - **Behind everything:** a \`background\` mod draws a page behind the app (fixed, no clicks). It shows through a layer only when that layer is see-through: set \`--app-bg\`, \`--app-sidebar-bg\`, \`--app-panel-bg\` or \`--app-composer-bg\` to \`transparent\` or an \`rgba()\` colour. \`inspect\` at a point lists the layers over it and marks the opaque ones; clear those and the scene appears.
 - **Room for art:** a background is drawn under a region's rows and text, so detailed art there runs behind the words. The sidebar is a column: its list scrolls and takes the free height, and the account row is last. \`padding-bottom\` (or \`padding-top\`) on \`[data-slot="sidebar"]\` keeps a strip with no rows in it, and art of that height at \`center bottom\` stays clear of them. Plain texture (sky, stars, a gradient) can fill the rest.

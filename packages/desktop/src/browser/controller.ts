@@ -64,6 +64,8 @@ type Entry = {
 	page: PageSurface & { destroy(): void };
 	window: BrowserWindow | null;
 	loading: boolean;
+	/** The panel shows it. Drawn only while its window can be seen too. */
+	open: boolean;
 };
 
 /** The parts of the debugger's console and network events that are read. */
@@ -387,7 +389,13 @@ export function createBrowserController(deps: {
 				});
 			},
 		};
-		const entry: Entry = { view, page, window: null, loading: false };
+		const entry: Entry = {
+			view,
+			page,
+			window: null,
+			loading: false,
+			open: false,
+		};
 		entries.set(chatId, entry);
 		return entry;
 	}
@@ -412,7 +420,7 @@ export function createBrowserController(deps: {
 					entry?.window &&
 						!entry.window.isDestroyed() &&
 						!entry.view.webContents.isDestroyed() &&
-						entry.view.getVisible(),
+						entry.open,
 				);
 				if (shown) service.touch(id);
 				else service.closePage(id);
@@ -427,7 +435,11 @@ export function createBrowserController(deps: {
 	}, 60_000);
 	reaper.unref?.();
 
+	/** Minimized windows: their open page is not drawn. */
+	const unseen = new WeakSet<BrowserWindow>();
+
 	function hideEntry(entry: Entry) {
+		entry.open = false;
 		if (!entry.window) return;
 		try {
 			if (!entry.view.webContents.isDestroyed()) entry.view.setVisible(false);
@@ -470,7 +482,8 @@ export function createBrowserController(deps: {
 			});
 			// One page at a time: a chat left without its cleanup must not stay on top.
 			hideOthers(window, entry);
-			entry.view.setVisible(true);
+			entry.open = true;
+			entry.view.setVisible(!unseen.has(window));
 			emit(chatId);
 		},
 		/** The panel is hidden (another view, another chat): the page stays, unseen. */
@@ -481,6 +494,24 @@ export function createBrowserController(deps: {
 		/** The window's own page loads again or crashed: nothing in it would hide these. */
 		hideIn(window: BrowserWindow) {
 			hideOthers(window);
+		},
+		/**
+		 * Whether anyone can see the window (window-seen.ts). Its open page is not
+		 * drawn while it is minimized. On another desktop it stays drawn: word that
+		 * the window is back comes after the window is, and the panel was empty
+		 * until the page was drawn again.
+		 */
+		windowSeen(window: BrowserWindow, seen: boolean) {
+			const drawn = seen || !window.isMinimized();
+			if (drawn) unseen.delete(window);
+			else unseen.add(window);
+			for (const entry of entries.values())
+				if (
+					entry.window === window &&
+					entry.open &&
+					!entry.view.webContents.isDestroyed()
+				)
+					entry.view.setVisible(drawn);
 		},
 		async navigate(chatId: string, raw: string) {
 			if (typeof raw !== "string" || raw.length > MAX_ADDRESS)

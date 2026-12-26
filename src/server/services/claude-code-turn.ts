@@ -12,6 +12,7 @@ import {
 	claudeRunnerSessionWorkdir,
 } from "#/domain/claude-runner";
 import { CODE_MODE_TOOL } from "#/domain/code-mode";
+import { SHARED_WRITER_PLACE } from "#/domain/delegation-policy";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import type { WorkspaceId } from "#/domain/ids";
 import { isReaderRole, type SubagentRole } from "#/domain/subagent";
@@ -84,12 +85,14 @@ import type { WorkspaceMachines } from "./workspace-machines";
 export function claudeCodeDelegation(
 	toolNames: readonly string[],
 	agentRole: SubagentRole | null | undefined,
+	/** Harness variant helperMachine=worktree: writers share this VM. */
+	sharedMachine = false,
 ): string | undefined {
 	if (!toolNames.includes("agent")) return undefined;
 	const reader = isReaderRole(agentRole);
 	return [
 		"Your built-in Task/Agent tool is off; ytimesy's mcp__ytimesy__agent (start) and mcp__ytimesy__agent_send (message or stop) replace it. If only their names are listed, load their schemas first (ToolSearch select:mcp__ytimesy__agent,mcp__ytimesy__agent_send); never skip delegation for that.",
-		`Helpers get only your brief (goal, paths, findings, constraints, report format; what not to touch) and report back as messages that wake you: do not poll. Readers (role researcher, reviewer; checker for pass or fail) share your VM read-only: use them freely, one reader per file or question when a request names several, started together in one step.${reader ? " You may start only readers." : " Writers edit on a fork of your VM: one writer per part when the work splits into independent edits, together, with the interfaces in the briefs; do your own part meanwhile, then integrate and run the final checks. Do dependent steps, one small lookup or one quick edit yourself."}`,
+		`Helpers get only your brief (goal, paths, findings, constraints, report format; what not to touch) and report back as messages that wake you: do not poll. Readers (role researcher, reviewer; checker for pass or fail) share your VM read-only: use them freely, one reader per file or question when a request names several, started together in one step.${reader ? " You may start only readers." : ` Writers edit ${sharedMachine ? SHARED_WRITER_PLACE : "on a fork of your VM"}: one writer per part when the work splits into independent edits, together, with the interfaces in the briefs; do your own part meanwhile, then integrate and run the final checks. Do dependent steps, one small lookup or one quick edit yourself.`}`,
 		...(toolNames.includes(SUBAGENT_MODELS_TOOL)
 			? [
 					`mcp__ytimesy__agent's ${SUBAGENT_MODEL_GAIN}. mcp__ytimesy__agent_models lists what can run now.`,
@@ -172,6 +175,8 @@ export async function runClaudeCodeTurnStep(input: {
 	/** Ask the SDK for its next message suggestion. */
 	readonly promptSuggestions?: boolean;
 	readonly agentRole: SubagentRole | null | undefined;
+	/** Harness variant helperMachine=worktree: writers share this VM. */
+	readonly sharedMachine?: boolean;
 	/** The pull request the platform opened for this chat (pullRequestNote). */
 	readonly pullRequestNote?: string;
 	/** Set when the step runs on a turn runner box. */
@@ -432,7 +437,11 @@ export async function runClaudeCodeTurnStep(input: {
 			...(() => {
 				const delegation = ySquared
 					? undefined
-					: claudeCodeDelegation(Object.keys(input.tools), input.agentRole);
+					: claudeCodeDelegation(
+							Object.keys(input.tools),
+							input.agentRole,
+							input.sharedMachine,
+						);
 				return delegation ? { delegation } : {};
 			})(),
 			// The prompt names the tools really offered over MCP.

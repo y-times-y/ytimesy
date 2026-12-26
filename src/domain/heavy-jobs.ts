@@ -27,9 +27,16 @@ fi`;
 
 /** What may stand before the program: variables, and runners that only start it. */
 const LEAD =
-	/^(?:\s|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s|(?:time|command|exec|npx|bunx|pnpx)\s|(?:pnpm|yarn|npm|bun)\s+(?:exec|x|dlx)\s|timeout\s+(?:-\S+\s+)*\S+\s|--\s)+/;
+	/^(?:\s|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)\s|(?:time|command|exec|npx|bunx|pnpx)\s|(?:pnpm|yarn|npm|bun)\s+(?:exec|x|dlx)\s|(?:uv|poetry)\s+run\s|python[\d.]*\s+-m\s|timeout\s+(?:-\S+\s+)*\S+\s|--\s)+/;
+/**
+ * A package manager's own flags (which package, which folder), before its
+ * command. A value never starts with "-", so each flag matches one way only
+ * and a long line cannot make the match slow.
+ */
+const MANAGER_FLAGS =
+	/^(pnpm|npm|yarn|bun)\s+(?:(?:(?:--filter|-F|--dir|-C|--prefix|--cwd|--workspace)\s+[^-\s]\S*|-\S+)\s+)+/;
 const SCRIPT =
-	/^(?:pnpm|npm|yarn|bun)\s+(?:(?:-\S+|--\S+)\s+)*(?:run\s+)?(?:build|typecheck|type-check|check-types|tsc)(?=$|[\s:])/;
+	/^(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:build|typecheck|type-check|check-types|tsc)(?=$|[\s:])/;
 const TOOL =
 	/^(?:tsc|vue-tsc|vite\s+build|next\s+build|webpack|turbo\s+(?:run\s+)?\S+|cargo\s+(?:build|test|clippy|check)|go\s+(?:build|test|vet)\s+\S*\.\.\.|docker\s+build|mvn|gradle|\.\/gradlew|make)(?=$|\s)/;
 const TESTS =
@@ -42,7 +49,11 @@ const TARGETED = /\s(?!-)\S*(?:\/|\.(?:test|spec)\b|\.py\b)/;
 /** Whether a command holds a whole build, type-check or full test run. */
 export function isHeavyJob(command: string) {
 	return command.split(/&&|\|\||[;|\n(){}]/).some((part) => {
-		const run = part.replace(LEAD, "").trim();
+		const run = part
+			.replace(LEAD, "")
+			.replace(MANAGER_FLAGS, "$1 ")
+			.replace(LEAD, "")
+			.trim();
 		if (ENDLESS.test(run)) return false;
 		return (
 			SCRIPT.test(run) ||

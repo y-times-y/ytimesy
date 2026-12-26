@@ -130,3 +130,39 @@ it("reads a helper of a thread by its id, as a helper (never in the threads list
 	});
 	expect(source?.thread("nope")).toBeNull();
 });
+
+it("passes a steer on as a steer, and says what the queue did with it", async () => {
+	const project = store.addLocalProject("/work/shop-app");
+	chat("c1", "/work/shop-app", "fix the cart");
+	const asked: unknown[] = [];
+	let answer = "steered";
+	const source = localY2Source(store, project.id, undefined, {
+		submit: async (request) => {
+			asked.push(request);
+			return answer;
+		},
+	});
+	const send = (released?: true) =>
+		source?.send?.({
+			chatId: "c1",
+			text: "use tabs",
+			modelId: "local/anthropic/x",
+			...(released ? { released } : {}),
+		});
+	expect(await send(true)).toMatchObject({
+		turnStatus: "running",
+		delivery: "steered",
+	});
+	expect(asked[0]).toMatchObject({ chatId: "c1", released: true });
+	answer = "queued";
+	expect(await send()).toMatchObject({
+		turnStatus: "queued",
+		delivery: "queued",
+	});
+	expect(asked[1]).not.toHaveProperty("released");
+	answer = "started";
+	expect(await send(true)).toMatchObject({
+		turnStatus: "running",
+		delivery: "started",
+	});
+});

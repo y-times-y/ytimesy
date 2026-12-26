@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
+import { writeFileCall } from "../file-calls";
 import { journey } from "../harness";
 import {
 	askCustomize,
@@ -37,10 +38,7 @@ test("a person asks Customize for a style: the agent writes it, it shows live, f
 			request.lastUser.includes(ASK)
 				? request.toolsSince === 0
 					? {
-							tool: {
-								name: "write",
-								input: { path: "styles/sidebar.css", content: STYLE },
-							},
+							tool: writeFileCall("styles/sidebar.css", STYLE),
 						}
 					: request.toolsSince === 1
 						? { tool: { name: "look", input: { screens: ["chat"] } } }

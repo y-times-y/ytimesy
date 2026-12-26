@@ -102,6 +102,8 @@ export async function fakeEdge(
 		/** A computer's own sends registered (local-first phase 2), in order. */
 		started: [] as DeviceStartRequest[],
 		/** What the next registration answers: ok, or a refusal (code and message). */
+		/** A message sent now waits in the chat's inbox (the renewal's own read saw it). */
+		sentWaiting: false,
 		startVerdict: "ok" as "ok" | { code: DeviceStartRefusal; message: string },
 		/** The saved model messages the server holds for a started turn (its count is answered). */
 		startMessages: [] as unknown[],
@@ -260,6 +262,7 @@ export async function fakeEdge(
 			calls.push("renew");
 			return holds(turn);
 		},
+		sentMessageWaiting: () => state.sentWaiting,
 		checkpoint: async (turn, input) => {
 			calls.push("checkpoint");
 			fence(turn);

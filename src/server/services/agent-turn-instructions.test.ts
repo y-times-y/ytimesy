@@ -14,6 +14,7 @@ import {
 	READER_DELEGATION_POLICY,
 	REFUSED_START,
 	REPORT_IS_A_CLAIM,
+	SHARED_WRITER_POLICY,
 	WRITER_DELEGATION_POLICY,
 } from "#/domain/delegation-policy";
 import {
@@ -171,6 +172,17 @@ describe("subagent instructions", () => {
 				forceDelegation: true,
 			}),
 		).not.toContain(FORCED_DELEGATION);
+	});
+	it("tells a lead whose writers share its machine so, and never of a fork", () => {
+		const lead = agentTurnInstructions({
+			...base,
+			session: {},
+			tools: { bash: stub, agent: stub },
+			sharedMachine: true,
+		});
+		expect(lead).toContain(SHARED_WRITER_POLICY);
+		expect(lead).toContain("writer edits in its own git worktree on your VM");
+		expect(lead).not.toContain("fork of your VM");
 	});
 	it("teaches the builder cost-aware orchestration only when it has the agent tool", () => {
 		const without = agentTurnInstructions({

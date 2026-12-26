@@ -6,9 +6,12 @@ import {
 	isStalePairing,
 	STALE_PAIRING_REASON,
 } from "#/domain/local-capabilities";
+import { useHydrated } from "../app/first-paint";
 import { localDevicesFn } from "./local-devices.fn";
 
 export const DEVICES_KEY = ["local-devices"] as const;
+
+type ComputersView = Awaited<ReturnType<typeof localDevicesFn>>;
 
 /**
  * The user's paired computers with what each offers and whether it is online
@@ -16,12 +19,19 @@ export const DEVICES_KEY = ["local-devices"] as const;
  * a browser too: a chat can start on an online computer from any device.
  * Online follows the computer's heartbeat, so it is read again while the
  * composer is open.
+ *
+ * The server's page never has this list. A chat it reads slowly is taken over
+ * late, when another part of the page may have the list already: until then
+ * nothing is known here either, or the first draw would differ from the
+ * server's and the chat's page would be drawn again.
  */
 export function useComputers(enabled = true) {
 	const list = useServerFn(localDevicesFn);
+	const hydrated = useHydrated();
 	return useQuery({
 		queryKey: DEVICES_KEY,
 		queryFn: () => list(),
+		select: (view: ComputersView) => (hydrated ? view : undefined),
 		enabled,
 		staleTime: 10_000,
 		refetchInterval: enabled ? 30_000 : false,

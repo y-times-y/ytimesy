@@ -8,8 +8,10 @@ OUT=${OUT:-/tmp/ytimesy-mobile-shots}
 mkdir -p "$OUT"
 
 node mock-server/server.mjs > "$OUT/mock.log" 2>&1 &
-trap 'kill %1 2>/dev/null; adb logcat -d -t 3000 > "$OUT/logcat.txt" 2>/dev/null || true' EXIT
+trap 'kill %1 2>/dev/null; adb logcat -d > "$OUT/logcat.txt" 2>/dev/null; adb logcat -b crash -d > "$OUT/crash.txt" 2>/dev/null || true' EXIT
 
+# The whole run fits, so a crash early in it is still there at the end.
+adb logcat -G 64M
 adb install -r "$APK"
 # The browser's own welcome pages are not ours to test.
 adb shell "echo 'chrome --disable-fre --no-first-run --no-default-browser-check' > /data/local/tmp/chrome-command-line"

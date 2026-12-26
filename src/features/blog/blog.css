@@ -277,6 +277,13 @@
 	padding: 12px 22px;
 	border-radius: 10px;
 }
+.hx .btn-quiet {
+	background: transparent;
+	color: var(--ink);
+	border: 1px solid var(--edge);
+	margin-left: 8px;
+	padding: 11px 21px;
+}
 .hx .btn:hover {
 	opacity: 0.88;
 }
@@ -386,6 +393,48 @@
 .hx .ch-hint {
 	font-size: 15px;
 	color: var(--ink-2);
+}
+
+.hx p a:not(.btn),
+.hx main li a:not(.hx-list a) {
+	color: inherit;
+	text-decoration-color: var(--ink-3);
+	text-underline-offset: 4px;
+}
+
+.hx .rt.nowrap th,
+.hx .rt.nowrap td {
+	white-space: nowrap;
+}
+
+/* Plain bars: one measure, its label and its value */
+.hx .bar {
+	display: grid;
+	grid-template-columns: 96px 1fr 52px;
+	gap: 12px;
+	align-items: center;
+	margin: 12px 0;
+	font-size: 15px;
+}
+.hx .bar i {
+	height: 22px;
+	width: max(2px, calc(var(--v) * 1%));
+	border-radius: 0 4px 4px 0;
+	background: var(--accent);
+}
+.hx .bar b {
+	font-weight: 500;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+.hx .snippet {
+	margin: 0 0 24px;
+	padding: 16px 18px;
+	background: var(--panel);
+	border: 1px solid var(--line);
+	border-radius: 14px;
+	font: 13.5px / 1.65 var(--mono);
+	overflow-x: auto;
 }
 
 /* /blog */

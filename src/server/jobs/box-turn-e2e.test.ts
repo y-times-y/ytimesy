@@ -1,16 +1,14 @@
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpToolName } from "../../domain/mcp-tool-call";
-import {
-	type MessageAttachment,
-	withAttachmentNote,
-} from "../../domain/message-attachment";
-import type { VmEnsureResponse } from "../../domain/turn-box-vm-protocol";
-import type { GuestExec } from "../claude-box-tools/identity-machines";
-import { fakeEdge } from "../edge/turn-box-fake-edge";
 
 /**
  * A whole turn through the real `runApiTurn` on a box: claim, steps, tools on
@@ -30,349 +28,14 @@ vi.mock("../adapters/database", () => ({
 	withDatabaseScope: async (_: unknown, run: () => unknown) => run(),
 }));
 
-import { runTurnRunnerBox } from "./box-runner";
-import { TurnBoxEdgeClient } from "./turn-box-client";
-import { boxWorkspaceMachines } from "./turn-box-vm-machines";
-
-const CLEAN_ENV = {
-	YTIMESY_EDGE_URL: "https://edge.test",
-	YTIMESY_BOX_IDENTITY: "ytbi1.x.y",
-	YTIMESY_MODEL_EXECUTION_TARGET: "durable-object",
-	TURN_BOX_EDGE_PUBLIC_KEY: "public",
-	PATH: "/usr/bin",
-	HOME: "/home/box",
-};
-const SECRET_NAME =
-	/DATABASE|_API_KEY|FREESTYLE|TOKEN_VAULT|PRIVATE_KEY|_SECRET/i;
-const PACKET = JSON.stringify({
-	scope: "",
-	revision: null,
-	nestedInstructionFiles: [],
-	nestedInstructionFilesTruncated: false,
-	instructions: [],
-	referencedDocuments: [],
-	configuration: [],
-	documentLimitReached: false,
-	skills: [],
-	skillLimitReached: false,
-	scopeFiles: [],
-	scopeFilesTruncated: false,
-	scopeFilesUnavailable: false,
-	unreadableFiles: [],
-});
-
-type ModelStep =
-	| { text: string }
-	| { tool: string; input: Record<string, unknown> };
-const sse = (step: ModelStep) => {
-	const chunk = (delta: unknown, finish: string | null, usage?: unknown) =>
-		`data: ${JSON.stringify({
-			id: "c",
-			object: "chat.completion.chunk",
-			created: 1,
-			model: "m1",
-			choices: [{ index: 0, delta, finish_reason: finish }],
-			...(usage ? { usage } : {}),
-		})}\n\n`;
-	const usage = { prompt_tokens: 5, completion_tokens: 2, total_tokens: 7 };
-	const body =
-		"text" in step
-			? chunk({ role: "assistant", content: step.text }, null) +
-				chunk({}, "stop", usage)
-			: chunk(
-					{
-						role: "assistant",
-						content: null,
-						tool_calls: [
-							{
-								index: 0,
-								id: "call_1",
-								type: "function",
-								function: {
-									name: step.tool,
-									arguments: JSON.stringify(step.input),
-								},
-							},
-						],
-					},
-					null,
-				) + chunk({}, "tool_calls", usage);
-	return new Response(`${body}data: [DONE]\n\n`, {
-		headers: { "content-type": "text/event-stream" },
-	});
-};
-
-async function scenario(input: {
-	model: ModelStep[];
-	stuckSocket?: boolean;
-	/** Called when the n-th (1-based) model request reaches the upstream. */
-	onModel?: (n: number, edge: Awaited<ReturnType<typeof fakeEdge>>) => void;
-	env?: Record<string, string>;
-	commit?: { notice?: string; publish: boolean } | null;
-	/** A real local shell as the VM: commands run with bash in this directory (its repo/). */
-	shell?: string;
-	/** Files the person attached to the turn's message. */
-	attachments?: readonly unknown[];
-}) {
-	const edge = await fakeEdge();
-	edge.row.messages = [
-		{
-			role: "user",
-			content: withAttachmentNote(
-				"add a file",
-				input.attachments as MessageAttachment[] | undefined,
-			),
-		},
-	];
-	edge.row.items_from = "m1";
-	edge.row.items = [
-		{
-			kind: "userMessage",
-			id: "m1",
-			text: "add a file",
-			...(input.attachments ? { attachments: input.attachments } : {}),
-		} as never,
-	];
-	edge.row.connection_id = "c1";
-	edge.row.model_id = "m1";
-	edge.queue.push({ ...edge.row });
-	const requests: string[] = [];
-	const finalizes: unknown[] = [];
-	const finalize = edge.ops.finalize;
-	edge.ops.finalize = async (turn, body) => {
-		finalizes.push(body);
-		return finalize(turn, body);
-	};
-	let modelCalls = 0;
-	const modelBodies: string[] = [];
-	(edge.deps as { upstream: unknown }).upstream = async (
-		target: unknown,
-		init?: RequestInit,
-	) => {
-		modelCalls += 1;
-		if (target instanceof Request)
-			modelBodies.push(await target.clone().text());
-		else if (init?.body !== undefined && init.body !== null)
-			modelBodies.push(await new Response(init.body).text());
-		input.onModel?.(modelCalls, edge);
-		const step = input.model[Math.min(modelCalls, input.model.length) - 1];
-		return sse(step as ModelStep);
-	};
-	const owner = {
-		id: edge.row.session_id,
-		userId: edge.row.user_id,
-		projectId: "p1",
-		workspaceId: "w1",
-		harness: "api",
-		providerRef: "vm-1",
-		parentSessionId: null,
-		title: "t",
-		briefing: null,
-		items: [],
-		listedModelId: null,
-		turnStatus: "running",
-		status: "ready",
-		taskPrompt: null,
-		taskState: null,
-		taskPlacement: null,
-		taskAccess: null,
-		taskSummary: null,
-		taskReviewState: null,
-		taskBranch: null,
-		createdAt: "",
-		updatedAt: "",
-	};
-	const defaults: Record<string, unknown> = {
-		sessionAncestors: [],
-		importedSessions: [],
-		lifecycleContinuations: [],
-		pluginSkillIndex: [],
-		otherRunningTurnOnMachine: false,
-		isDevEvalUser: false,
-		peerInboxRead: [],
-		projectSecretNames: { names: [] },
-		sessionMetadata: owner,
-		modelConnection: {
-			id: "c1",
-			provider: "compatible",
-			label: "x",
-			baseUrl: "https://llm.test/v1",
-			models: [{ id: "m1", label: "m1" }],
-			revision: "rev-1",
-		},
-		commitTurn: input.commit === undefined ? { publish: false } : input.commit,
-		mcpListing: { catalog: [], purposes: {}, unavailable: [] },
-	};
-	const ports = edge.state.ports as Record<string, unknown>;
-	const portArgs: { op: string; args: unknown }[] = [];
-	for (const op of [
-		...Object.keys(defaults),
-		"projectYMode",
-		"conversationPointCodeRef",
-		"verificationBaseline",
-		"preparedCheckoutDirectory",
-		"projectDerivedValue",
-		"sessionDerivedValue",
-		"pluginSkillBody",
-		"harnessVariant",
-		"savePreparedCheckoutDirectory",
-		"saveSessionDerivedValue",
-		"archiveContext",
-		"releaseHeldTaskEvents",
-		"analytics",
-		"userHubNote",
-		"crewWaiting",
-		"writeSecretsToVm",
-		"writeAttachmentsToVm",
-		"ensureCodePoint",
-	])
-		ports[op] = async (args: unknown) => {
-			portArgs.push({ op, args });
-			return defaults[op] ?? null;
-		};
-
-	const vmWorld = {
-		ensures: 0,
-		releases: 0,
-		commands: [] as string[],
-		tokens: new Set<string>(),
-	};
-	const vmEdge = {
-		ensure: async (): Promise<VmEnsureResponse> => {
-			vmWorld.ensures += 1;
-			return {
-				vm: "vm-1",
-				grant:
-					vmWorld.ensures === 1
-						? { token: "scoped-token", linuxUser: "ubuntu", redactOnVm: false }
-						: null,
-			};
-		},
-		pause: async () => "skipped" as const,
-		op: async () => ({}),
-		release: async () => {
-			vmWorld.releases += 1;
-		},
-	};
-	const guest =
-		(grant: { token: string }): GuestExec =>
-		async (options) => {
-			vmWorld.tokens.add(grant.token);
-			vmWorld.commands.push(options.command.slice(0, 200));
-			const command = options.command;
-			if (input.shell) {
-				if (command.includes("ytimesy-project-cwd"))
-					return { stdout: `${input.shell}/repo`, stderr: "", statusCode: 0 };
-				const ran = spawnSync("bash", ["-c", command], {
-					...(options.stdin
-						? { input: Buffer.from(options.stdin, "base64") }
-						: {}),
-					cwd: `${input.shell}/repo`,
-					env: {
-						// Its own sudo refuses: the VM's setup (linking commands
-						// into /usr/local/bin, installing packages) must never
-						// reach the machine running the tests.
-						PATH: `${input.shell}/shim:${process.env.PATH ?? "/usr/bin:/bin"}`,
-						HOME: `${input.shell}/home`,
-					},
-					encoding: "utf8",
-					timeout: 30_000,
-				});
-				return {
-					stdout: ran.stdout ?? "",
-					stderr: ran.stderr ?? "",
-					statusCode: ran.status ?? 1,
-				};
-			}
-			if (command.includes("ytimesy-project-cwd"))
-				return { stdout: "/home/ubuntu/repo", stderr: "", statusCode: 0 };
-			// A reader helper's commands run wrapped (as the reader user, base64).
-			if (
-				command.startsWith("python3 -c") ||
-				command.includes(
-					Buffer.from("python3 -c").toString("base64").slice(0, 12),
-				)
-			)
-				return { stdout: PACKET, stderr: "", statusCode: 0 };
-			return { stdout: "ok\n", stderr: "", statusCode: 0 };
-		};
-
-	const counted = (async (target: RequestInfo | URL, init?: RequestInit) => {
-		let next = init;
-		if (typeof next?.body === "string") {
-			// A real fetch computes it; the in-process routes need it for the model proxy.
-			const headers = new Headers(next.headers);
-			headers.set(
-				"content-length",
-				String(new TextEncoder().encode(next.body).length),
-			);
-			next = { ...next, headers };
-		}
-		const path = new URL(String(target)).pathname;
-		let label = path.replace("/box/v1/", "");
-		if (path.endsWith("/port") && typeof next?.body === "string")
-			label = `port:${(JSON.parse(next.body) as { op: string }).op}`;
-		requests.push(label);
-		return edge.fetchEdge(target, next);
-	}) as typeof fetch;
-	const client = new TurnBoxEdgeClient({
-		edgeUrl: "https://edge.test",
-		identity: edge.identity,
-		fetch: counted,
-		now: () => edge.state.now,
-		socket: async () => {
-			if (input.stuckSocket) return new Promise(() => {});
-			throw new Error("no socket in this test");
-		},
-	});
-
-	// A clean environment, watched: no secret-shaped variable may be read.
-	const reads: string[] = [];
-	const env = new Proxy(
-		{ ...CLEAN_ENV, ...(input.env ?? {}) } as Record<string, string>,
-		{
-			get(target, key) {
-				if (typeof key === "string" && SECRET_NAME.test(key)) reads.push(key);
-				return target[key as string];
-			},
-		},
-	);
-	const realEnv = process.env;
-	const watched = new Proxy(realEnv, {
-		get(target, key) {
-			if (typeof key === "string" && SECRET_NAME.test(key)) reads.push(key);
-			return target[key as string];
-		},
-	});
-
-	const run = async () => {
-		process.env = watched;
-		try {
-			const box = await runTurnRunnerBox({
-				env,
-				client,
-				machinesFor: () =>
-					boxWorkspaceMachines({ edge: vmEdge, guest, now: () => Date.now() }),
-				signalHandlers: false,
-			});
-			await box.dispatcher.drain();
-		} finally {
-			process.env = realEnv;
-		}
-	};
-	return {
-		edge,
-		run,
-		requests,
-		finalizes,
-		vmWorld,
-		reads,
-		modelCalls: () => modelCalls,
-		modelBodies,
-		owner,
-		portArgs,
-	};
-}
+import { FAKE_TURN } from "../edge/turn-box-fake-edge";
+import { commandScopeRoot } from "../services/api-command-scope";
+import {
+	type ModelStep,
+	scenario,
+	sse,
+	stopFakeMachines,
+} from "./box-turn-scenario";
 
 beforeEach(() => {
 	dbCalls.stacks.length = 0;
@@ -454,10 +117,12 @@ describe("attached files on a box", () => {
 			),
 		).toEqual([]);
 		expect(s.reads).toEqual([]);
-		// The note names the image tool this surface offers (read), not view_image.
+		// The note names the image tool this surface offers (view_image), not the removed read.
 		const sent = s.modelBodies.join("\n");
-		expect(sent).toContain("attached image with read (pass the absolute path)");
-		expect(sent).not.toContain("with view_image");
+		expect(sent).toContain(
+			"attached image with view_image (pass the absolute path)",
+		);
+		expect(sent).not.toContain("attached image with read");
 	});
 });
 
@@ -1090,8 +755,12 @@ describe("MCP listing failure on a box", () => {
 	});
 });
 
+afterAll(stopFakeMachines);
+
 describe("every product tool on a box (a real shell as the VM, the database blocked)", () => {
 	async function run(tool: string, input: Record<string, unknown>) {
+		// Every run here is the same turn, and a finished turn refuses commands.
+		rmSync(commandScopeRoot(FAKE_TURN.id), { recursive: true, force: true });
 		const dir = mkdtempSync(join(tmpdir(), "box-tool-"));
 		mkdirSync(join(dir, "repo"));
 		mkdirSync(join(dir, "home"));
@@ -1149,16 +818,14 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 	}
 
 	it("offers exactly these tools (a new one needs a box check here)", async () => {
-		const { bodies } = await run("read", { path: "README.md" });
+		const { bodies } = await run("bash", { command: "cat README.md" });
 		const offered = (
 			JSON.parse(bodies[0] ?? "{}").tools as { function: { name: string } }[]
 		).map((entry) => entry.function.name);
 		expect(offered.sort()).toEqual(
 			[
-				"read",
-				"write",
-				"edit",
 				"bash",
+				"view_image",
 				"agent",
 				// subagentModel=on (the product default): lists the models a helper may use; a list that cannot be read on a box is empty, never wider.
 				"agent_models",
@@ -1197,21 +864,17 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		).toContain("sent t2 steer");
 	}, 120_000);
 
-	it("reads, writes and edits files on the VM, with receipts at the edge", async () => {
-		const read = await run("read", { path: "README.md" });
-		expect(read.call?.output).toContain("hello");
-		const write = await run("write", { path: "a.txt", content: "new\n" });
-		expect(write.call?.output).toContain("Overwrote");
+	it("reads and changes files on the VM with bash and shows an image, with receipts at the edge", async () => {
+		const read = await run("bash", { command: "cat README.md" });
+		expect(JSON.stringify(read.call?.output)).toContain("hello");
+		const write = await run("bash", { command: "printf 'new\\n' > a.txt" });
 		expect(readFileSync(join(write.dir, "repo", "a.txt"), "utf8")).toBe(
 			"new\n",
 		);
 		expect(write.receipts.size).toBe(1);
-		const edit = await run("edit", {
-			path: "a.txt",
-			edits: [{ old_string: "x", new_string: "y" }],
-		});
-		expect(edit.call?.output).toContain("1 edit applied");
-		expect(readFileSync(join(edit.dir, "repo", "a.txt"), "utf8")).toBe("y\n");
+		// The one thing a shell cannot do. The repository's text file is refused with the way to read it.
+		const text = await run("view_image", { path: "README.md" });
+		expect(JSON.stringify(text.call?.output)).toContain("is not an image");
 		expect(dbCalls.stacks).toEqual([]);
 	}, 120_000);
 

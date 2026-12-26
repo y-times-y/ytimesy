@@ -62,6 +62,7 @@ import {
 	readCanvasInput,
 	retryThreadInput,
 	reuseCandidatesInput,
+	type SendDelivery,
 	showCanvasInput,
 	startThreadInput,
 	stopThreadInput,
@@ -239,9 +240,14 @@ type Deps = {
 		machines: WorkspaceMachines,
 		scope: Parameters<typeof sendComposerMessage>[1],
 		/** Marked as the Super agent's where it is sent, never by the tool. */
-		message: Omit<Parameters<typeof sendComposerMessage>[2], "sentBy">,
+		message: Omit<
+			Parameters<typeof sendComposerMessage>[2],
+			"sentBy" | "onWaiting"
+		>,
 	) => Promise<{
 		readonly turnStatus: string;
+		/** What became of the message; absent from an older edge or app. */
+		readonly delivery?: SendDelivery;
 		readonly failed?: string;
 		/** The chat the message went to (a new thread's id); absent from an older edge. */
 		readonly sessionId?: string | null;
@@ -334,9 +340,17 @@ const defaultDeps: Deps = {
 	outcome: (...args) => threadOutcomeForOwner(...args),
 	canvas: (...args) => latestCanvasForOwner(...args),
 	send: async (machines, scope, input) => {
+		let delivery: SendDelivery | undefined;
+		// Claude Code on a computer reads the app's own queue only, never this
+		// server's inbox: there a released message still waits for the turn's end.
+		const readsInbox =
+			parseLocalRouteId(input.modelId)?.provider !== "claude-code";
 		const view = await Effect.runPromise(
 			sendComposerMessage(machines, scope, {
 				...input,
+				onWaiting: (released) => {
+					delivery = released && readsInbox ? "steered" : "queued";
+				},
 				// Said here, not by the tool: what a turn sends is never the person's.
 				sentBy: "super-agent",
 			}),
@@ -344,6 +358,8 @@ const defaultDeps: Deps = {
 		return {
 			turnStatus: view.turnStatus,
 			sessionId: view.agentSessionId,
+			delivery:
+				delivery ?? (view.turnStatus === "running" ? "started" : "queued"),
 			...(view.connection.status === "failed"
 				? { failed: view.connection.message }
 				: {}),
@@ -1521,13 +1537,14 @@ export function ySquaredTools(input: {
 				if (sent.failed) return `Not sent: ${sent.failed}`;
 				if (interrupted)
 					return `INTERRUPTED "${chat.title}": its running turn was stopped and the message sent; ${
-						sent.turnStatus === "running"
+						sent.turnStatus === "running" && sent.delivery !== "queued"
 							? "its new turn started."
 							: "it is queued and starts by itself."
 					}${sizeNote}`;
-				if (steered)
-					return `STEERED "${chat.title}"${requestedMode ? "" : " (no mode given, so steer)"}: the message goes in at its next step (a Claude Code thread takes it after its next tool call, a runner box up to 10 s late); if its turn ends first it starts its next turn with it.${sizeNote}`;
-				return chat.turnStatus === "running"
+				// Said as the send reports it: an older app or edge drops the mark.
+				if (steered && sent.delivery === "steered")
+					return `STEERED "${chat.title}"${requestedMode ? "" : " (no mode given, so steer)"}: the message goes in at its next step (a command it is running finishes first; in the cloud a Claude Code thread takes it after its next tool call, a runner box up to 10 s late); if its turn ends first it starts its next turn with it.${sizeNote}`;
+				return chat.turnStatus === "running" && sent.delivery !== "started"
 					? `QUEUED (not steered) in "${chat.title}": it is read only when its current turn ends, as the next turn.${sizeNote}`
 					: sent.turnStatus === "running"
 						? `Sent to "${chat.title}": its turn started.${sizeNote}`

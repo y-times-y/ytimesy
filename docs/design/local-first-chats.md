@@ -302,13 +302,13 @@ Key facts behind the diagram **[V]**:
 
 **Engine.** SQLite through `node:sqlite` (`DatabaseSync`) in the runner
 worker. `src/local-sessions/sqlite.ts` already uses it as an optional reader
-(needs Node 22.13+) **[V]**; the desktop pins Electron 45.4.1
-(`packages/desktop/package.json`) **[V]**, which embeds Node 24.22.3 and
+(needs Node 22.13+) **[V]**; the desktop pins Electron 44.13.3
+(`packages/desktop/package.json`) **[V]**, which embeds Node 24.24.0 and
 SQLite 3.54.1 (with FTS5). **[spike: loads and works in the packaged macOS
 build in main, a worker_thread and a utilityProcess; +2.1 ms cold start; no
 ASAR unpack needed (the DB lives in `userData`); Windows and Linux not run]**.
 Fallback not needed; if ever wanted, `better-sqlite3-multiple-ciphers` ships
-N-API prebuilds that load in Electron 45 without a rebuild.
+N-API prebuilds that load in Electron 44 and 45 without a rebuild.
 Alternatives rejected: JSON/NDJSON files per chat (no atomic multi-row update,
 no index for paging, the very thing that loses threads); IndexedDB in the
 renderer (the renderer crashes on large chats, `crash-recovery.ts` **[V]**).

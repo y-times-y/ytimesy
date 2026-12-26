@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { RenderAsHydrated } from "#/features/app/first-paint";
 import { DEVICES_KEY } from "#/features/local-devices/use-computers";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 
@@ -67,22 +68,24 @@ function render(kind: "computer" | "cloud") {
 			: { place: "cloud" },
 	);
 	return renderToStaticMarkup(
-		<QueryClientProvider client={client}>
-			<SessionLauncher
-				session={session(kind === "computer" ? LOCAL : CLOUD)}
-				busy={false}
-				harnessId={kind === "computer" ? "api" : "codex"}
-				onHarnessIdChange={() => {}}
-				onSend={() => undefined}
-				onConnect={() => {}}
-				onStop={() => {}}
-				onOpenInspector={() => {}}
-				projects={[]}
-				selectedProject={undefined}
-				onSelectProject={() => {}}
-				branchless
-			/>
-		</QueryClientProvider>,
+		<RenderAsHydrated.Provider value={true}>
+			<QueryClientProvider client={client}>
+				<SessionLauncher
+					session={session(kind === "computer" ? LOCAL : CLOUD)}
+					busy={false}
+					harnessId={kind === "computer" ? "api" : "codex"}
+					onHarnessIdChange={() => {}}
+					onSend={() => undefined}
+					onConnect={() => {}}
+					onStop={() => {}}
+					onOpenInspector={() => {}}
+					projects={[]}
+					selectedProject={undefined}
+					onSelectProject={() => {}}
+					branchless
+				/>
+			</QueryClientProvider>
+		</RenderAsHydrated.Provider>,
 	);
 }
 

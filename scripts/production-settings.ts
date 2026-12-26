@@ -220,6 +220,46 @@ export function productionAnalyticsSettings(
 	};
 }
 
+/**
+ * What publishing the AWS origin runs with: the settings the deploy computed,
+ * AWS access, and the public VITE_ values its own web build embeds. The origin
+ * serves the site's visitors; built without VITE_POSTHOG_PROJECT_TOKEN it
+ * recorded none of them from 2026-12-20 to 2026-12-25.
+ */
+export function originPublishEnvironment(
+	env: Readonly<Record<string, string | undefined>>,
+	runtime: Readonly<Record<string, string>>,
+): Record<string, string | undefined> {
+	return {
+		PATH: env.PATH,
+		HOME: env.HOME,
+		SUPABASE_CA_CERT: env.SUPABASE_CA_CERT,
+		YTIMESY_ORIGIN_RUNTIME_JSON: JSON.stringify(runtime),
+		...Object.fromEntries(
+			Object.entries(env).filter(([name]) =>
+				/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+|YTIMESY_BUILD_ID|VITE_POSTHOG_[A-Z_]+)$/.test(
+					name,
+				),
+			),
+		),
+	};
+}
+
+/** Refuses a built release whose browser files do not hold the analytics key. */
+export function assertBuiltAnalytics(
+	token: string | undefined,
+	files: Iterable<string>,
+) {
+	if (!token?.trim())
+		throw new Error(
+			"The origin's web build requires VITE_POSTHOG_PROJECT_TOKEN (browser analytics and error capture).",
+		);
+	for (const file of files) if (file.includes(token)) return;
+	throw new Error(
+		"The built site does not hold the browser analytics key: no visitor would be recorded. Nothing was published.",
+	);
+}
+
 /** A production web build without the browser PostHog token ships blind. */
 export function assertProductionBuildAnalytics(
 	env: Readonly<Record<string, string | undefined>>,

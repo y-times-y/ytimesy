@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
+import { writeFileCall } from "../file-calls";
 import { journey } from "../harness";
 import {
 	askCustomize,
@@ -43,7 +44,7 @@ const THEME = `:root { --app-accent: #6cc4b8; --app-radius: 8px; --app-gap: 8px;
 
 type Step = { tool: { name: string; input: unknown } } | { text: string };
 const write = (path: string, content: string): Step => ({
-	tool: { name: "write", input: { path, content } },
+	tool: writeFileCall(path, content),
 });
 const look = (screens: string[]): Step => ({
 	tool: { name: "look", input: { screens } },

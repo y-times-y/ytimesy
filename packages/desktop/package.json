@@ -22,7 +22,7 @@
 		"smoke": "node --import tsx smoke/smoke.mts"
 	},
 	"devDependencies": {
-		"electron": "45.4.1",
+		"electron": "44.13.3",
 		"electron-builder": "26.18.0"
 	},
 	"desktopName": "ytimesy.desktop",

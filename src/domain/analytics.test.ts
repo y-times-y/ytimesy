@@ -165,6 +165,22 @@ it("keeps the desktop's events to their allowed values", () => {
 	expect(
 		filteredAnalyticsProperties("desktop_event", { name: "/Users/me/secret" }),
 	).toBeNull();
+	// Why a turn failed: a class name, and anything else is left out.
+	expect(
+		filteredAnalyticsProperties("desktop_event", {
+			name: "local_turn_failed",
+			error_class: "LocalFolderRefusedError",
+		}),
+	).toEqual({
+		name: "local_turn_failed",
+		error_class: "LocalFolderRefusedError",
+	});
+	expect(
+		filteredAnalyticsProperties("desktop_event", {
+			name: "local_turn_failed",
+			error_class: "ENOENT /Users/me/secret",
+		}),
+	).toEqual({ name: "local_turn_failed" });
 	expect(
 		filteredAnalyticsProperties("local_handoff_finished", {
 			outcome: "done",

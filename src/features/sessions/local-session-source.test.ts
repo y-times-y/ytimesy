@@ -405,6 +405,27 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(throwing.server.delta).toHaveBeenCalledTimes(1);
 	});
 
+	it("a failed read of a chat whose words are only on its computer is a failed read, not the server's empty record", async () => {
+		const { source, server } = setup({
+			page: () => Promise.reject(new Error("slow-computer")),
+		});
+		const record = {
+			...serverView([]),
+			agentSessionId: CHAT,
+			contentHome: "device",
+		} as PublicCodexSession;
+		server.delta.mockResolvedValue({
+			mode: "full",
+			view: record,
+			token: null,
+			queuedCount: 0,
+		} as never);
+		server.session.mockResolvedValue(record as never);
+		const read = { projectId: "p", sessionId: CHAT };
+		await expect(source.delta(read)).rejects.toThrow("slow-computer");
+		await expect(source.session(read)).rejects.toThrow("slow-computer");
+	});
+
 	it("a failed read of a chat the server has no record of is a failed read, not an empty chat", async () => {
 		const { source, server } = setup({
 			page: () => Promise.reject(new Error("unavailable")),

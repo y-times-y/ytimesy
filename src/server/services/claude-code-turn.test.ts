@@ -262,6 +262,10 @@ describe("claudeCodeDelegation", () => {
 		expect(main).toContain("one writer per part");
 		expect(main).not.toMatch(/sparingly|one at a time/i);
 		expect(claudeCodeDelegation(["bash"], null)).toBeUndefined();
+		expect(main).toContain("Writers edit on a fork of your VM");
+		const shared = claudeCodeDelegation(["agent"], null, true);
+		expect(shared).toContain("Writers edit in their own git worktree");
+		expect(shared).not.toContain("fork of your VM");
 		// The model choice is named only where it is offered.
 		expect(main).not.toContain("agent_models");
 		expect(

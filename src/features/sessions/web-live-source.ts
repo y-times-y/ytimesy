@@ -741,6 +741,7 @@ export function createWebLiveSource(input: {
 		live,
 		source: createLocalSessionSource({
 			bridge: live.bridge,
+			onlyThere: (chatId) => live.computerOf(chatId) !== undefined,
 			server: {
 				...input.server,
 				// A chat only a computer holds (named by its list) has no queue on the

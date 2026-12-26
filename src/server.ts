@@ -14,6 +14,7 @@ import { handleLocalLiveRead } from "./server/sockets/local-live-read";
 import { handleUserHubSocket } from "./server/sockets/user-hub-socket";
 import { handleWorkerSocket } from "./server/sockets/worker-sockets";
 import { proxyAnalytics } from "./server/web/analytics-proxy";
+import { blogFeed } from "./server/web/blog-feed";
 import { canonicalOriginRedirect } from "./server/web/canonical-origin";
 import { EARLY_HINT_LINKS } from "./server/web/early-hints";
 import {
@@ -21,6 +22,7 @@ import {
 	serveLiveEc2Preview,
 } from "./server/web/ec2-preview";
 import type { WebWorkerEnvironment } from "./server/web/environment";
+import { acceptingPage } from "./server/web/page-accept";
 import { withWebRequestScope } from "./server/web/request-scope";
 import { limitRequestBody } from "./server/web/request-size";
 import { withSecurityHeaders } from "./server/web/security-headers";
@@ -71,7 +73,9 @@ function renderPage(request: Request) {
 			nextSuggestionsCookieOn(request.headers.get("cookie")),
 			() =>
 				withRequestMemo(() =>
-					handler.fetch(request, { responseLinkHeader: EARLY_HINT_LINKS }),
+					handler.fetch(acceptingPage(request), {
+						responseLinkHeader: EARLY_HINT_LINKS,
+					}),
 				),
 		),
 	);
@@ -93,6 +97,8 @@ export default createServerEntry({
 		}
 		const redirect = canonicalOriginRedirect(incoming, process.env.APP_URL);
 		if (redirect) return redirect;
+		const feed = blogFeed(incoming);
+		if (feed) return withSecurityHeaders(feed);
 		const crossOrigin = serverFnOriginRejection(incoming, process.env.APP_URL);
 		if (crossOrigin) return withSecurityHeaders(crossOrigin);
 		const request = limitRequestBody(incoming);

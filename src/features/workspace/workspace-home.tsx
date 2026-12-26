@@ -3707,6 +3707,10 @@ export function WorkspaceHome({
 			turnStatus:
 				chat.id === activeSessionId ? openTurnStatus : chat.turnStatus,
 			waitingOn: chat.waitingOn,
+			role: chat.role ?? chat.chatRole,
+			updatedAt: chat.updatedAt,
+			open: chat.id === activeSessionId,
+			sending: busyChatIds.includes(chat.id),
 		})),
 		openChat,
 	);

@@ -34,6 +34,7 @@ import {
 	assertProductionRoutes,
 	ec2TrialUserIds,
 	localChatSettings,
+	originPublishEnvironment,
 	productionAnalyticsSettings,
 	productionRuntimeSettings,
 } from "./production-settings";
@@ -578,21 +579,7 @@ function publishOriginNow(extraArguments: string[]) {
 		["--import", "tsx", "scripts/publish-origin.ts", ...extraArguments],
 		{
 			stdio: "inherit",
-			env: {
-				PATH: process.env.PATH,
-				HOME: process.env.HOME,
-				SUPABASE_CA_CERT: process.env.SUPABASE_CA_CERT,
-				YTIMESY_ORIGIN_RUNTIME_JSON: JSON.stringify(webRuntime),
-				// The release is the build this deploy made, with its build id (open tabs reload onto it).
-				...(process.env.YTIMESY_BUILD_ID
-					? { YTIMESY_BUILD_ID: process.env.YTIMESY_BUILD_ID }
-					: {}),
-				...Object.fromEntries(
-					Object.entries(process.env).filter(([name]) =>
-						/^(AWS_[A-Z_]+|YTIMESY_ORIGIN_SET_[A-Z0-9_]+)$/.test(name),
-					),
-				),
-			},
+			env: originPublishEnvironment(process.env, webRuntime),
 		},
 	);
 	if (result.status !== 0)

@@ -28,6 +28,7 @@ import type {
 	DevicePairing,
 	LocalChatsState,
 } from "../../../../src/domain/desktop-bridge.ts";
+import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
 import type {
 	HtmlPreviewCapture,
 	HtmlPreviewPort,
@@ -252,7 +253,7 @@ export async function startLocalChats(input: {
 	readonly appVersion: string;
 	readonly fromApp: (event: IpcMainInvokeEvent) => void;
 	readonly isAppUrl: (url: string) => boolean;
-	readonly report: (name: DesktopEventName) => void;
+	readonly report: (name: DesktopEventName, errorClass?: string) => void;
 	/** A failed local turn or a runner that stopped (error class only is kept). */
 	/** A local turn or the runner failed: the error object, or only its class name (from the runner's worker). */
 	readonly reportFailure?: (error?: unknown, errorClass?: string) => void;
@@ -1039,7 +1040,7 @@ export async function startLocalChats(input: {
 					return;
 				}
 				if (message.type === "turn-failed") {
-					input.report("local_turn_failed");
+					input.report("local_turn_failed", message.errorClass);
 					input.reportFailure?.(undefined, message.errorClass);
 					return;
 				}
@@ -1098,7 +1099,7 @@ export async function startLocalChats(input: {
 		started.on("error", (error) => {
 			if (worker !== started) return;
 			endClaudePids("all");
-			input.report("local_turn_failed");
+			input.report("local_turn_failed", errorClassOf(error));
 			input.reportFailure?.(error);
 			worker = null;
 			const now = Date.now();

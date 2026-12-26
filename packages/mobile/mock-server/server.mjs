@@ -108,6 +108,7 @@ function seed() {
 		chats: new Map(),
 		secrets: [],
 		merged: new Set(),
+		deletions: 0,
 	};
 	addChat({
 		id: "aaaaaaaa-0000-4000-8000-0000000000f2",
@@ -583,6 +584,7 @@ const server = createServer(async (request, response) => {
 			requests: state.requests,
 			secrets: state.secrets,
 			merged: [...state.merged],
+			deletions: state.deletions,
 			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
 	}
@@ -649,6 +651,15 @@ const server = createServer(async (request, response) => {
 		return send(response, 200, toCrossJSON({ result, error: undefined, context: {} }), { "x-tss-serialized": "true" });
 	}
 	if (!session) return send(response, 401, { error: "Sign in required" });
+	if (url.pathname === "/api/account" && request.method === "DELETE") {
+		const { confirmation } = JSON.parse(await readBody(request));
+		if (confirmation.trim().toLowerCase() !== "test@example.test") return send(response, 400, "Type the confirmation exactly to delete.");
+		// Refused once, as when a running turn cannot be stopped.
+		state.deletions += 1;
+		if (state.deletions === 1) return send(response, 503, "Your account was not deleted because a running turn could not be stopped. Try again.");
+		state.sessions.clear();
+		return send(response, 200, { deleted: true });
+	}
 	if (url.pathname === "/api/account") {
 		return send(response, 200, { user: { id: "user", name: "Test Person", email: "test@example.test", image: null }, githubConnected: true });
 	}

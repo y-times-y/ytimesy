@@ -336,7 +336,16 @@ describe("ySquaredTools write tools", () => {
 		const metadata = vi.fn(async (_user: string, id: string) =>
 			id in chats ? (chats[id] as never) : null,
 		);
-		const send = vi.fn(async () => ({ turnStatus: turn }) as never);
+		// As the real send answers: a released message behind a running turn is steered.
+		const send = vi.fn(
+			async (...[, , message]: unknown[]) =>
+				({
+					turnStatus: turn,
+					...((message as { released?: boolean } | undefined)?.released
+						? { delivery: "steered" }
+						: {}),
+				}) as never,
+		);
 		const stop = vi.fn(async () => ({ turnStatus: "idle" }));
 		const list = vi.fn();
 		const crew = vi.fn(() => null);
@@ -560,7 +569,9 @@ describe("ySquaredTools write tools", () => {
 			{ ...note, state: "working", lastRequest: said } as never,
 			NOW - 120_000,
 		);
-		const send = vi.fn(async () => ({ turnStatus: "running" }) as never);
+		const send = vi.fn(
+			async () => ({ turnStatus: "running", delivery: "steered" }) as never,
+		);
 		const tools = ySquaredTools({
 			userId: "u",
 			projectId: "p",
@@ -853,6 +864,53 @@ describe("ySquaredTools write tools", () => {
 		expect(
 			(idle.send.mock.calls[0] as unknown[] | undefined)?.[2],
 		).not.toHaveProperty("released");
+	});
+
+	it.each([
+		["steered", /^STEERED/],
+		["queued", /^QUEUED \(not steered\)/],
+		["started", /its turn started/],
+		// An older app or edge does not say: never claim a steer.
+		[undefined, /^QUEUED \(not steered\)/],
+	])(
+		"a steer whose send reports %s says exactly that",
+		async (delivery, said) => {
+			const f = writeFixture({ t1: chat({ turnStatus: "running" }) });
+			f.send.mockResolvedValue({ turnStatus: "running", delivery } as never);
+			const text = await run(f.tools, "message_thread", {
+				id: "t1",
+				text: "use port 4001",
+				mode: "steer",
+			});
+			expect(text).toMatch(said);
+			if (delivery !== "steered") expect(text).not.toContain("STEERED");
+		},
+	);
+
+	it("an interrupt whose message waits behind others does not claim its new turn started; a queued one whose turn had ended says it started", async () => {
+		const f = writeFixture({ t1: chat({ turnStatus: "running" }) });
+		f.send.mockResolvedValue({
+			turnStatus: "running",
+			delivery: "queued",
+		} as never);
+		const text = await run(f.tools, "message_thread", {
+			id: "t1",
+			text: "do this",
+			mode: "interrupt",
+		});
+		expect(text).toContain("INTERRUPTED");
+		expect(text).not.toContain("its new turn started");
+		f.send.mockResolvedValue({
+			turnStatus: "running",
+			delivery: "started",
+		} as never);
+		expect(
+			await run(f.tools, "message_thread", {
+				id: "t1",
+				text: "later",
+				mode: "queue",
+			}),
+		).toContain("its turn started");
 	});
 
 	it("the message_thread schema leaves the mode optional (queue is applied in execute) and rejects an unknown one; the description no longer says steer is queue", async () => {

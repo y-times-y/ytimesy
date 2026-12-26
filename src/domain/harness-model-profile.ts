@@ -73,13 +73,9 @@ export type LeanToolShape =
 export function leanToolShape(
 	variant: Exclude<HarnessToolSurfaceId, "current">,
 	modelId: string,
-	/** The commands run on a Windows computer, where bash editing is unmeasured. */
-	options: { windows?: boolean } = {},
 ): LeanToolShape {
 	if (variant === "lean") return "core";
 	if (variant === "lean-bash") return "bash";
-	if (variant === "lean-by-model")
-		return editsWithBash(modelId) && !options.windows ? "bash" : "core";
 	const id = modelId.toLowerCase();
 	const name = id.split("/").at(-1) ?? id;
 	if (
@@ -91,19 +87,6 @@ export function leanToolShape(
 	if (id.startsWith("google/") || name.includes("gemini")) return "gemini";
 	if (id.startsWith("qwen/") || name.includes("qwen")) return "qwen";
 	return "claude";
-}
-
-/**
- * The models measured to edit as well with bash alone as with read, write and
- * edit beside it, for fewer tokens (docs/builder-tool-surface.md).
- * Any other model keeps the core four: weaker ones make edit errors in a shell.
- * Matches every spelling of an id: direct, OpenRouter's, Bedrock's, a route's.
- */
-const BASH_EDITORS =
-	/(?:^|[/.:])(?:gpt-6(?:\.3)?-astra|claude-opus-5[.-][56])(?:-v\d+(?::\d+)?)?(?:\[1m\])?$/;
-
-export function editsWithBash(modelId: string) {
-	return BASH_EDITORS.test(modelId.toLowerCase());
 }
 
 /** What a lean tool does, whatever its shape calls it. */

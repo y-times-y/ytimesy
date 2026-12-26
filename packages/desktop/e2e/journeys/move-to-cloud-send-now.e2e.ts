@@ -106,7 +106,7 @@ for (const [source, label, bash, options] of [
 			{ repos: ["move-app"], ...options, env: moveQuestionEnv },
 		));
 
-	test(`a Super agent's yes sent now into the person's turn does not count, on ${label}`, () =>
+	test(`a Super agent's yes steered into the person's turn does not count, on ${label}`, () =>
 		journey(
 			context,
 			`move-super-yes-sent-now-${source}`,
@@ -164,8 +164,8 @@ for (const [source, label, bash, options] of [
 							),
 						"the Super agent's message sent",
 					);
+					// It steers: the person's running turn reads it, with nothing to press.
 					await app.openThread(chatId);
-					await sendNow(app);
 					await eventually(
 						() => answered(app) || moveQuestions(app).length,
 						"the move's answer",

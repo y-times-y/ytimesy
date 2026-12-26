@@ -6,6 +6,7 @@ import {
 	Y_SQUARED_MESSAGE_THREAD_TOOL,
 	Y_SQUARED_RETRY_THREAD_TOOL,
 	Y_SQUARED_START_THREAD_TOOL,
+	Y_SQUARED_STOP_THREAD_TOOL,
 	Y_SQUARED_THREAD_TOOL,
 	Y_SQUARED_THREADS_TOOL,
 } from "#/domain/y-squared";
@@ -289,6 +290,92 @@ describe("the computer Y2 of a local project runs threads on the computer's mode
 			chatId: "t-deploy",
 			modelId: "local/claude-code/claude-sonnet-5-5",
 		});
+	});
+
+	it("steers a working thread through the port, queue stays queue, and with an app that cannot stop one interrupt is refused with nothing sent", async () => {
+		const asked: { released?: boolean }[] = [];
+		const { source: from } = sending(claudeOnly);
+		const working: LocalYSquaredSource = {
+			...from,
+			thread: (id) => {
+				const thread = from.thread(id);
+				return thread ? { ...thread, state: "running" } : null;
+			},
+			send: async (request) => {
+				asked.push(request as { released?: boolean });
+				const { released } = request as { released?: boolean };
+				return {
+					turnStatus: released ? "running" : "queued",
+					sessionId: request.chatId,
+					delivery: released ? "steered" : "queued",
+				} as never;
+			},
+		};
+		const say = (mode: string) =>
+			runOn(working, Y_SQUARED_MESSAGE_THREAD_TOOL, {
+				id: "t-deploy",
+				text: `Use the staging bucket (${mode})`,
+				mode,
+				addsNewInformation: true,
+			});
+		expect(await say("steer")).toMatch(/^STEERED/);
+		expect(asked[0]).toMatchObject({ released: true });
+		expect(await say("queue")).toMatch(/^QUEUED \(not steered\)/);
+		expect(asked[1]).not.toHaveProperty("released");
+		await expect(say("interrupt")).rejects.toThrow(
+			/cannot start, message or stop/,
+		);
+		expect(asked).toHaveLength(2);
+	});
+
+	it("interrupts and stops a working thread: the turn ends first, then the message goes in", async () => {
+		const did: string[] = [];
+		let stopped: true | "not-here" = true;
+		const { source: from } = sending(claudeOnly);
+		const working: LocalYSquaredSource = {
+			...from,
+			thread: (id) => {
+				const thread = from.thread(id);
+				return thread ? { ...thread, state: "running" } : null;
+			},
+			stop: async (chatId) => {
+				did.push(`stop ${chatId}`);
+				return stopped;
+			},
+			send: async (request) => {
+				did.push(`send ${request.text}`);
+				return {
+					turnStatus: "running",
+					sessionId: request.chatId,
+					delivery: "started",
+				};
+			},
+		};
+		const say = () =>
+			runOn(working, Y_SQUARED_MESSAGE_THREAD_TOOL, {
+				id: "t-deploy",
+				text: "Wrong folder, start over",
+				mode: "interrupt",
+				addsNewInformation: true,
+			});
+		expect(await say()).toMatch(/^INTERRUPTED .*its new turn started/);
+		expect(did).toEqual(["stop t-deploy", "send Wrong folder, start over"]);
+		expect(
+			await runOn(working, Y_SQUARED_STOP_THREAD_TOOL, { id: "t-deploy" }),
+		).toMatch(/^Stopped/);
+
+		// A turn this app does not run: nothing is claimed and nothing sent.
+		stopped = "not-here";
+		did.length = 0;
+		await expect(say()).rejects.toThrow(/could not be stopped/);
+		expect(did).toEqual(["stop t-deploy"]);
+		// Another project's thread is not its to stop.
+		await expect(
+			localYSquaredPort(working, "user-1")("stop", [
+				{ userId: "user-1", projectId: from.projectId, sessionId: "elsewhere" },
+			]),
+		).rejects.toThrow();
+		expect(did).toHaveLength(1);
 	});
 
 	it("never starts a thread on a model the computer does not offer", async () => {

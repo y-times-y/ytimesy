@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
+import { writeFileCall } from "../file-calls";
 import { type Desktop, journey } from "../harness";
 import {
 	askCustomize,
@@ -71,10 +72,7 @@ test("a full-access plugin the agent wrote is blocked until allowed, then its to
 				const next = files[request.toolsSince];
 				return next
 					? {
-							tool: {
-								name: "write",
-								input: { path: next[0], content: next[1] },
-							},
+							tool: writeFileCall(next[0], next[1]),
 						}
 					: { text: "Done: a test runner plugin. Allow it in Settings, Mods." };
 			};

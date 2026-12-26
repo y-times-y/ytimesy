@@ -7,6 +7,7 @@ import {
 	PRODUCT_WRITER_POLICY,
 	REFUSED_START,
 	REPORT_IS_A_CLAIM,
+	SHARED_WRITER_POLICY,
 } from "./delegation-policy";
 import type { FusionPairProfile } from "./fusion-pairs";
 import { SIDEKICK_MAX_RESTARTS } from "./sidekick";
@@ -40,9 +41,11 @@ export function orchestratorInstructions(
 		 * finish, and hands off and ends its turn instead of waiting.
 		 */
 		main?: boolean;
+		/** Harness variant helperMachine=worktree: writers share this VM. */
+		sharedMachine?: boolean;
 	} = {},
 ) {
-	const { codeMode, readOnly, force, main } = options;
+	const { codeMode, readOnly, force, main, sharedMachine } = options;
 	const parallel = readOnly
 		? 'await Promise.all([tools.agent({ role: "researcher", title: "Map the parser", brief: "…" }), tools.agent({ role: "researcher", title: "Map the cache", brief: "…" })])'
 		: 'await Promise.all([tools.agent({ role: "writer", title: "Build the parser", brief: "…" }), tools.agent({ role: "writer", title: "Build the storage engine", brief: "…" })])';
@@ -53,8 +56,10 @@ export function orchestratorInstructions(
 		`Subagents: \`agent\` starts a helper (a background agent) with only your brief and returns its id at once; \`agent_send\` messages or stops one (mode: steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work). Their reports arrive as messages.${readOnly ? " You may start only researchers, reviewers and checkers." : ""}`,
 		readOnly
 			? "Roles: researcher and reviewer read your VM and cannot change it; checker gets only the user's task and the current work and returns pass or fail."
-			: "Roles: writer edits on a fork of your VM (your uncommitted work included) and returns a patch and git ref; researcher and reviewer read your VM and cannot change it; checker gets only the user's task and your current work and returns pass or fail.",
-		...(readOnly ? [] : [PRODUCT_WRITER_POLICY]),
+			: `Roles: writer edits ${sharedMachine ? "in its own git worktree on your VM" : "on a fork of your VM"} (your uncommitted work included) and returns a patch and git ref; researcher and reviewer read your VM and cannot change it; checker gets only the user's task and your current work and returns pass or fail.`,
+		...(readOnly
+			? []
+			: [sharedMachine ? SHARED_WRITER_POLICY : PRODUCT_WRITER_POLICY]),
 		PRODUCT_READER_POLICY,
 		readOnly ? PRODUCT_READER_EXAMPLE : PRODUCT_DELEGATION_EXAMPLES,
 		`Start helpers that run side by side together, ${howParallel}.`,
@@ -194,7 +199,7 @@ const ROLE_WORK: Record<SubagentRole, string> = {
 
 /** A writer on its parent's machine, in its own worktree (helperMachine=worktree). */
 const WORKTREE_WRITER_WORK =
-	"You are a writer subagent working in your own git worktree on your parent's machine: a separate copy of its checkout on its own branch, uncommitted work included. Work only inside this folder: your parent's checkout and other writers' folders on this machine are theirs. You share its memory, ports and running services with them, so pick free ports, stop what you start, and run the checks your change needs rather than everything at once. Files git ignores are mostly not here (installed node_modules and .env files are): create or install what else you need. Make the change your brief asks for, inside the files it gives you, and verify it with the project's checks. Commit as you like, but do not switch branches; whatever is left uncommitted is committed for you when you finish, and your parent receives your work as a patch to review and apply.";
+	"You are a writer subagent working in your own git worktree on your parent's machine: a separate copy of its checkout on its own branch, uncommitted work included. Work only inside this folder: your parent's checkout and other writers' folders on this machine are theirs. You share its memory, ports and running services with them, so pick free ports, stop what you start, and run the checks your change needs rather than everything at once. Files git ignores are mostly not here (.env files and installed node_modules are; while ../copying-packages exists the packages are still arriving, so wait for it to go rather than installing): create or install what else you need. Make the change your brief asks for, inside the files it gives you, and verify it with the project's checks. Commit as you like, but do not switch branches; whatever is left uncommitted is committed for you when you finish, and your parent receives your work as a patch to review and apply.";
 
 /** A subagent's role, budget and report contract (its parent sees only the report). */
 export function subagentRoleInstructions(

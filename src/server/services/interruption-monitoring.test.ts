@@ -57,6 +57,18 @@ it("records but does not email an interruption a synthetic load user saw, and st
 	expect(alert).toHaveBeenCalledTimes(1);
 });
 
+it("records but does not email an interruption of the test account: it would use up the hour's one email", async () => {
+	// 2026-12-25: a live test ran out of the test account's plan and it emailed the owner.
+	const record = vi.fn(async () => "recorded" as const);
+	const alert = vi.fn(async () => "sent" as const);
+	await reportInterruption(
+		{ kind: "turn-failed", turnId: "t", userVisible: true },
+		{ record, alert, now, userOfTurn: async () => "ytimesy-test-account" },
+	);
+	expect(record).toHaveBeenCalledTimes(1);
+	expect(alert).not.toHaveBeenCalled();
+});
+
 it("does not alert for hidden, limited, and survives failures", async () => {
 	const alert = vi.fn(async () => "sent" as const);
 	await reportInterruption(

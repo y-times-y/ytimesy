@@ -24,6 +24,7 @@ import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWorkspacesRouteImport } from './routes/api/workspaces'
 import { Route as AuthPathRouteImport } from './routes/auth/$path'
 import { Route as BlogIndexRouteImport } from './routes/blog/index'
+import { Route as BlogBashOnlyRouteImport } from './routes/blog/bash-only'
 import { Route as BlogHarnessRouteImport } from './routes/blog/harness'
 import { Route as BlogHarness10RouteImport } from './routes/blog/harness-1-0'
 import { Route as DevelopersIndexRouteImport } from './routes/developers/index'
@@ -138,6 +139,11 @@ const AuthPathRoute = AuthPathRouteImport.update({
 const BlogIndexRoute = BlogIndexRouteImport.update({
   id: '/blog/',
   path: '/blog/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BlogBashOnlyRoute = BlogBashOnlyRouteImport.update({
+  id: '/blog/bash-only',
+  path: '/blog/bash-only',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BlogHarnessRoute = BlogHarnessRouteImport.update({
@@ -363,6 +369,7 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/$path': typeof AuthPathRoute
+  '/blog/bash-only': typeof BlogBashOnlyRoute
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
@@ -420,6 +427,7 @@ export interface FileRoutesByTo {
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/$path': typeof AuthPathRoute
+  '/blog/bash-only': typeof BlogBashOnlyRoute
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
@@ -478,6 +486,7 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/api/workspaces': typeof ApiWorkspacesRouteWithChildren
   '/auth/$path': typeof AuthPathRoute
+  '/blog/bash-only': typeof BlogBashOnlyRoute
   '/blog/harness': typeof BlogHarnessRoute
   '/blog/harness-1-0': typeof BlogHarness10Route
   '/developers/$': typeof DevelopersSplatRoute
@@ -537,6 +546,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/workspaces'
     | '/auth/$path'
+    | '/blog/bash-only'
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
@@ -594,6 +604,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/workspaces'
     | '/auth/$path'
+    | '/blog/bash-only'
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
@@ -651,6 +662,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/workspaces'
     | '/auth/$path'
+    | '/blog/bash-only'
     | '/blog/harness'
     | '/blog/harness-1-0'
     | '/developers/$'
@@ -709,6 +721,7 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWorkspacesRoute: typeof ApiWorkspacesRouteWithChildren
   AuthPathRoute: typeof AuthPathRoute
+  BlogBashOnlyRoute: typeof BlogBashOnlyRoute
   BlogHarnessRoute: typeof BlogHarnessRoute
   BlogHarness10Route: typeof BlogHarness10Route
   DevelopersSplatRoute: typeof DevelopersSplatRoute
@@ -854,6 +867,13 @@ declare module '@tanstack/react-router' {
       path: '/blog'
       fullPath: '/blog/'
       preLoaderRoute: typeof BlogIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/blog/bash-only': {
+      id: '/blog/bash-only'
+      path: '/blog/bash-only'
+      fullPath: '/blog/bash-only'
+      preLoaderRoute: typeof BlogBashOnlyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/blog/harness': {
@@ -1181,6 +1201,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   ApiWorkspacesRoute: ApiWorkspacesRouteWithChildren,
   AuthPathRoute: AuthPathRoute,
+  BlogBashOnlyRoute: BlogBashOnlyRoute,
   BlogHarnessRoute: BlogHarnessRoute,
   BlogHarness10Route: BlogHarness10Route,
   DevelopersSplatRoute: DevelopersSplatRoute,

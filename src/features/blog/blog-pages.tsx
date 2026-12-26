@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import bashPost from "#/content/blog/bash-only.html?raw";
 import post from "#/content/blog/harness-1-0.html?raw";
 import { BLOG_POSTS } from "./posts";
 import { ScoreCostChart } from "./score-cost-chart";
@@ -94,6 +95,17 @@ export function HarnessPost() {
 					</figcaption>
 				</figure>
 				<PostHtml html={POST_AFTER_CHART} />
+			</main>
+		</BlogShell>
+	);
+}
+
+/** /blog/bash-only: read, write and edit removed. */
+export function BashPost() {
+	return (
+		<BlogShell>
+			<main>
+				<PostHtml html={bashPost} />
 			</main>
 		</BlogShell>
 	);

@@ -1,6 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { HarnessPost } from "#/features/blog/blog-pages";
-import { HARNESS_POST as POST, SITE_ORIGIN } from "#/features/blog/posts";
+import {
+	FEED_LINK,
+	HARNESS_POST as POST,
+	SITE_ORIGIN,
+} from "#/features/blog/posts";
 
 const SOCIAL_TITLE = `${POST.title}: 58.5% on Terminal-Bench 4.0`;
 
@@ -23,6 +27,7 @@ export const Route = createFileRoute("/blog/harness-1-0")({
 			{ name: "twitter:image", content: `${SITE_ORIGIN}${POST.banner}` },
 		],
 		links: [
+			FEED_LINK,
 			{ rel: "canonical", href: `${SITE_ORIGIN}${POST.path}` },
 			{ rel: "preconnect", href: "https://fonts.googleapis.com" },
 			{

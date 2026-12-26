@@ -32,6 +32,7 @@ import {
 	type LocalRoute,
 } from "../../../../../src/server/jobs/local-send.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
+import type { LocalYSquaredSource } from "../../../../../src/server/jobs/local-y-squared.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { localAgentMessenger, localRouteOf } from "./agent-replies.ts";
 import {
@@ -190,6 +191,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 
 	/** The app's queue, once the runner hands it over: a local Super agent's sends go through it. */
 	let queueSubmit: LocalQueueSubmit | undefined;
+	/** The person's own Stop on this computer, for its threads. */
+	let stopTurn: LocalYSquaredSource["stop"];
 	// A new local-only chat's placement (its project and folder), named by the
 	// send before the chat's row exists; written with the turn's first receipt.
 	const placements = new Map<
@@ -218,6 +221,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 				y2 = localY2Source(store, project.id, chatId, {
 					...(options.computer ? { computer: options.computer } : {}),
 					...(queueSubmit ? { submit: queueSubmit } : {}),
+					...(stopTurn ? { stop: stopTurn } : {}),
 					ownModel: (id) =>
 						localRouteOf(routes.get(id) ?? store.chatInfo(id)?.meta?.route),
 				});
@@ -525,8 +529,9 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 					facts: localOnlyFacts,
 					mode: Boolean(options.localOnly),
 					// A local Super agent's starts, messages and retries go through the queue.
-					ySquaredSender: (submit) => {
+					ySquaredSender: (submit, stop) => {
 						queueSubmit = submit;
+						stopTurn = stop;
 					},
 					// A Super agent's request to another of its project's Super agents.
 					agentMessenger: (submit) =>

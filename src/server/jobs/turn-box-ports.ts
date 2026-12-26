@@ -299,6 +299,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 				waitingOn: hint.waitingOn,
 			}).catch(() => undefined);
 		},
+		sentMessageWaiting: () => session.sentMessageWaiting(),
 		injectServerPeerMessages: async (
 			recipientId,
 			history,
@@ -311,13 +312,16 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			// An empty inbox is asked again no sooner than INBOX_RECHECK_MS: the Durable
 			// Object reads it every step, which here is a Worker request each; a
 			// message sent meanwhile reaches the turn that much later.
-			// (A message sent now on this computer costs nothing to look for.)
+			// (A message sent now on this computer costs nothing to look for, and
+			// a renewal says when one waits on the server.)
 			if (
+				!session.sentMessageWaiting() &&
 				Date.now() - inboxEmptyAt < INBOX_RECHECK_MS &&
 				!session.queuedSends?.released().length
 			)
 				return history;
 			const rows = await call<PeerInboxRow[]>("peerInboxRead", {});
+			session.inboxRead();
 			if (!rows.length) {
 				inboxEmptyAt = Date.now();
 				return history;
@@ -332,6 +336,7 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			// Persist the history first; the rows are accepted only after.
 			await checkpoint(plan.injected, plan.users);
 			await call("peerInboxAccept", { ids: plan.delivering });
+			session.inboxRead();
 			return plan.injected;
 		},
 		archiveModelContext: async (userId, sessionId, messages) => {

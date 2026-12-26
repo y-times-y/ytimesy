@@ -142,6 +142,8 @@ type Frame = {
 	 * be what broke it). The mod is not judged for it.
 	 */
 	readonly isolated?: boolean;
+	/** A picture behind the app: its clock stops too while nobody can see the window. */
+	readonly scene?: boolean;
 	readonly registeredAt: number;
 	loadedAt: number | null;
 	timedOut?: boolean;
@@ -173,6 +175,22 @@ export function createModRuntime(
 		if (theme)
 			target.postMessage({ ytimesyMod: 1, type: "theme", ...theme }, "*");
 	};
+
+	/** Whether anyone can see the window; pages of mods stand still while not. */
+	let seen = true;
+	/** Pictures a second of a scene (scene-pace.ts); other pages draw at the screen's rate. */
+	let pace = 60;
+	const sendSeen = (target: Target, frame: Frame) =>
+		target.postMessage(
+			{
+				ytimesyMod: 1,
+				type: "seen",
+				seen,
+				scene: frame.scene === true,
+				...(frame.scene ? { pace } : {}),
+			},
+			"*",
+		);
 
 	const reply = (
 		target: Target,
@@ -348,6 +366,8 @@ export function createModRuntime(
 					frame.loadedAt = now();
 					readyAt.set(source as Target, frame.loadedAt);
 					sendTheme(source as Target);
+					if (frame.scene || (!seen && frame.kind === "page"))
+						sendSeen(source as Target, frame);
 					frame.onReady?.();
 					services.loaded(frame.folder);
 				}
@@ -437,6 +457,20 @@ export function createModRuntime(
 		setTheme(tokens: ModThemeTokens, scheme: "light" | "dark" = "dark") {
 			theme = { scheme, tokens: cleanTokens(tokens) };
 			for (const target of frames.keys()) sendTheme(target);
+		},
+		/** Nobody can see the window, or it is back (window-seen.ts). A mod's logic file keeps working. */
+		setSeen(next: boolean) {
+			if (next === seen) return;
+			seen = next;
+			for (const [target, frame] of frames)
+				if (frame.kind === "page") sendSeen(target, frame);
+		},
+		/** The person uses the window, or it rests (scene-pace.ts). */
+		setPace(next: number) {
+			if (next === pace) return;
+			pace = next;
+			for (const [target, frame] of frames)
+				if (frame.scene) sendSeen(target, frame);
 		},
 		/**
 		 * An event to the mods' frames: turn events go to the logic file and the

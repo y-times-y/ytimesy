@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
 import { PART_EXAMPLE_MODS } from "../../../../src/features/mods/part-examples";
+import { writeFileCall } from "../file-calls";
 import { type Desktop, journey } from "../harness";
 import {
 	closeSettings,
@@ -231,13 +232,10 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 				if (!request.lastUser.includes(ASK)) return undefined;
 				return request.toolsSince === 0
 					? {
-							tool: {
-								name: "write",
-								input: {
-									path: "sales.csv",
-									content: "region,total,share\nNorth,12,0.63\nSouth,7,0.37\n",
-								},
-							},
+							tool: writeFileCall(
+								"sales.csv",
+								"region,total,share\nNorth,12,0.63\nSouth,7,0.37\n",
+							),
 						}
 					: { text: REPLY };
 			};

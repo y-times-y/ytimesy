@@ -17,7 +17,17 @@ export function createLocalTurnRegistry(abortLive: (turnId: string) => void) {
 	const starting = new Set<string>();
 	/** A Stop asked while a chat's send was starting: the turn stops as soon as it exists. */
 	const stopAsked = new Set<string>();
+	/** Who waits for a turn to be over. */
+	const over = new Map<OwnTurn, (() => void)[]>();
 	return {
+		/** Resolves once the turn the chat runs now is over (at once with none). */
+		ended(chatId: string) {
+			const session = byChat.get(chatId);
+			if (!session) return Promise.resolve();
+			return new Promise<void>((resolve) => {
+				over.set(session, [...(over.get(session) ?? []), resolve]);
+			});
+		},
 		/** A send for this chat has begun and its turn does not exist yet. */
 		starting(chatId: string) {
 			starting.add(chatId);
@@ -39,6 +49,8 @@ export function createLocalTurnRegistry(abortLive: (turnId: string) => void) {
 		remove(session: OwnTurn) {
 			if (byChat.get(session.turn.session_id) === session)
 				byChat.delete(session.turn.session_id);
+			for (const done of over.get(session) ?? []) done();
+			over.delete(session);
 		},
 		/** True when the chat had a turn here and it was told to stop. */
 		stop(chatId: string) {

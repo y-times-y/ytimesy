@@ -16,6 +16,22 @@ describe("the turns this app's own window started, by chat", () => {
 		expect(registered.cancelNow).toHaveBeenCalledTimes(1);
 		expect(aborted).toEqual(["turn-1"]);
 	});
+	it("tells who waits for a stopped turn once it is over, not when a newer turn of the chat goes on", async () => {
+		const registry = createLocalTurnRegistry(() => undefined);
+		const first = turn("chat-1", "turn-1");
+		registry.add(first);
+		let over = false;
+		const waiting = registry.ended("chat-1").then(() => {
+			over = true;
+		});
+		await Promise.resolve();
+		expect(over).toBe(false);
+		registry.add(turn("chat-1", "turn-2"));
+		registry.remove(first);
+		await waiting;
+		expect(over).toBe(true);
+		await registry.ended("chat-without-a-turn");
+	});
 	it("says no for a chat with no running turn here, so the caller may stop it the server's way", () => {
 		const registry = createLocalTurnRegistry(() => undefined);
 		expect(registry.stop("chat-9")).toBe(false);

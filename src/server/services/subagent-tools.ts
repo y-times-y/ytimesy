@@ -138,8 +138,10 @@ import { retireSidekick } from "./subagent-runtime";
 import {
 	addWriterWorktree,
 	parseSharedMachineProbe,
+	releaseStoppedWriter,
 	removeWriterWorktree,
 	SHARED_MACHINE_PROBE,
+	STOPPED_WORKTREE_MINUTES,
 	sharedMachineRefusal,
 } from "./subagent-worktree";
 import { forkWriterWorkspace } from "./subagent-writer";
@@ -497,7 +499,12 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 		? Y_AGENT_TOOL_DESCRIPTION
 		: isLead
 			? "Start a subagent. It sees only your brief (never this conversation), works within its own budget and reports back as a message. Your writer persists for this chat and works directly in your checkout: while it works your edits and commands are refused, its report wakes you, and you review its changes in place with git diff. Readers share your VM read-only and run in the background. Returns its id and budget."
-			: AGENT_TOOL_DESCRIPTION;
+			: sharesMachine
+				? AGENT_TOOL_DESCRIPTION.replace(
+						"gets a fork of your VM",
+						"works in its own git worktree",
+					)
+				: AGENT_TOOL_DESCRIPTION;
 	const agentSchema = isLead
 		? agentInput.extend({
 				role: z.enum(SUBAGENT_ROLES).describe(LEAD_ROLE_TEXT),
@@ -508,7 +515,19 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 		description: `${agentDescription}${choosesModel ? SUBAGENT_MODEL_TOOL_NOTE : ""}${sharesMachine ? SHARED_MACHINE_TOOL_NOTE : ""}`,
 		inputSchema: agentSchema.extend({
 			...(choosesModel ? subagentModelFields : {}),
-			...(sharesMachine ? { separate_machine: separateMachineField } : {}),
+			...(sharesMachine
+				? {
+						role: z
+							.enum(SUBAGENT_ROLES)
+							.describe(
+								ROLE_TEXT.replace(
+									"on a fork of your VM",
+									"in its own git worktree",
+								),
+							),
+						separate_machine: separateMachineField,
+					}
+				: {}),
 			// Typed as the fields every agent has; `execute` names the optional ones.
 		}) as typeof agentInput,
 		execute: async (
@@ -1453,6 +1472,7 @@ async function spawnSubagent(
 		role === "writer" && !input.sidekick
 			? await shareMachine(
 					context,
+					deps,
 					workspace,
 					tree,
 					input.separateMachine === true,
@@ -1645,6 +1665,67 @@ async function spawnSubagent(
 	);
 }
 
+/** Stopped writers whose folder is being released: writers started together do it once. */
+const releasingStopped = new Set<string>();
+
+/**
+ * The caller's own writers stopped a while ago give their folders back before
+ * another starts. Here, in the lead's live turn, because a stopped turn is
+ * refused at once and its machine may sleep later. Never holds up the start.
+ */
+async function releaseStoppedWriters(
+	context: SubagentToolContext,
+	deps: SubagentToolDeps,
+	{ vm, machines, cwd }: AgentToolWorkspace,
+	tree: LoadedTree,
+) {
+	const before = deps.now() - STOPPED_WORKTREE_MINUTES * 60_000;
+	const stopped = (sessions: readonly SubagentTreeSession[], id: string) =>
+		sessions.some(
+			(session) =>
+				session.id === id &&
+				// A stop is the one end that leaves a writer idle: a finished or
+				// failed one reported, and its folder went with the report.
+				session.turnStatus === "idle" &&
+				!sessions.some(
+					(child) =>
+						child.parentSessionId === id && child.turnStatus === "running",
+				),
+		);
+	for (const session of tree.sessions) {
+		const { id, agentFork: fork } = session;
+		if (
+			session.parentSessionId !== context.parent.id ||
+			session.agentRole !== "writer" ||
+			!fork?.worktree ||
+			fork.vmId !== vm ||
+			Date.parse(session.updatedAt) > before ||
+			!stopped(tree.sessions, id) ||
+			releasingStopped.has(id)
+		)
+			continue;
+		const label = tree.nodes.find((node) => node.id === id)?.label;
+		if (!label) continue;
+		releasingStopped.add(id);
+		await releaseStoppedWriter({
+			machines,
+			vm,
+			label,
+			fork,
+			parentCwd: cwd,
+			save: (fields) => deps.mergeFork(id, fields),
+			stillStopped: async () =>
+				stopped((await loadTreeFor(deps, context.parent)).sessions, id),
+		})
+			.catch((cause: unknown) => {
+				console.warn("A stopped helper's worktree was kept.", {
+					message: cause instanceof Error ? cause.message.slice(0, 200) : "",
+				});
+			})
+			.finally(() => releasingStopped.delete(id));
+	}
+}
+
 /** Writers whose worktree is being made, by machine: not in the tree yet. */
 const startingOnMachine = new Map<string, number>();
 
@@ -1656,6 +1737,7 @@ const startingOnMachine = new Map<string, number>();
  */
 async function shareMachine(
 	context: SubagentToolContext,
+	deps: SubagentToolDeps,
 	workspace: AgentToolWorkspace,
 	tree: LoadedTree,
 	separate: boolean,
@@ -1663,6 +1745,7 @@ async function shareMachine(
 	const { vm, machines, cwd } = workspace;
 	if (context.helperMachine !== "worktree" || isComputerWorkspace(String(vm)))
 		return null;
+	await releaseStoppedWriters(context, deps, workspace, tree);
 	const live = new Set(
 		tree.nodes.filter((node) => node.live).map((node) => node.id),
 	);
