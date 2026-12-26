@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import {
 	existsSync,
 	mkdirSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -19,6 +20,7 @@ import {
 	isWriterWorktreePath,
 	parseSharedMachineProbe,
 	removeWriterWorktree,
+	SHARED_MACHINE_PROBE,
 	sharedMachineRefusal,
 	WORKTREE_WRITERS_PER_MACHINE,
 	type WriterWorktree,
@@ -381,6 +383,95 @@ describe("writers sharing their parent's machine (real git, real processes)", ()
 		]);
 	});
 
+	/** Packages whose copy takes `seconds`: a `cp` of our own first on PATH. */
+	const slowCopy = (vms: ReturnType<typeof setup>, seconds: number) => {
+		const repo = vms.parentRepo;
+		writeFileSync(join(repo, ".gitignore"), "node_modules/\n");
+		mkdirSync(join(repo, "node_modules/dep"), { recursive: true });
+		writeFileSync(join(repo, "node_modules/dep/index.js"), "dep\n");
+		const bin = join(vms.home, "slow-bin");
+		mkdirSync(bin);
+		writeFileSync(
+			join(bin, "cp"),
+			`#!/bin/bash\n[ "$1" != -al ] || sleep ${seconds}\nexec /bin/cp "$@"\n`,
+			{ mode: 0o755 },
+		);
+		const exec = vms.machines.exec;
+		vi.spyOn(vms.machines, "exec").mockImplementation((id, command, timeout) =>
+			exec(id, `export PATH=${bin}:$PATH\n${command}`, timeout),
+		);
+	};
+
+	it("does not wait for a slow copy of packages; they arrive later", async () => {
+		const vms = setup();
+		slowCopy(vms, 10);
+		const started = Date.now();
+		const made = await vms.add();
+		expect(Date.now() - started).toBeLessThan(9_900);
+		const modules = join(made.worktree, "node_modules/dep/index.js");
+		const copying = join(made.worktree, "../copying-packages");
+		expect(existsSync(modules)).toBe(false);
+		expect(existsSync(copying)).toBe(true);
+		await vi.waitFor(() => expect(existsSync(copying)).toBe(false), 10_000);
+		expect(existsSync(modules)).toBe(true);
+	}, 30_000);
+
+	it("removed while packages still arrive, leaves nothing and nothing comes back", async () => {
+		const vms = setup();
+		slowCopy(vms, 9);
+		const made = await vms.add();
+		expect(await vms.remove(made, false)).toBe(true);
+		await new Promise((resolve) => setTimeout(resolve, 2_500));
+		expect(existsSync(join(made.worktree, ".."))).toBe(false);
+	}, 30_000);
+
+	it("repeated by the connection, answers the same worktree; half-made, makes it afresh", async () => {
+		const vms = setup();
+		const exec = vms.machines.exec;
+		let half = false;
+		vi.spyOn(vms.machines, "exec").mockImplementation(
+			async (id, command, timeout) => {
+				if (!command.includes("worktree add"))
+					return exec(id, command, timeout);
+				if (half) {
+					// Cut off right after git made it, before it was recorded.
+					await exec(
+						id,
+						command.replace(/printf 'ytimesy-worktree[^\n]*/, "exit 1"),
+						timeout,
+					);
+					return exec(id, command, timeout);
+				}
+				const first = await exec(id, command, timeout);
+				expect(await exec(id, command, timeout)).toEqual(first);
+				return first;
+			},
+		);
+		const whole = await vms.add();
+		half = true;
+		const again = await vms.add();
+		for (const made of [whole, again])
+			expect(existsSync(join(made.worktree, "a.ts"))).toBe(true);
+	});
+
+	it("that could not be made leaves no folder, record or branch", async () => {
+		const vms = setup();
+		const exec = vms.machines.exec;
+		vi.spyOn(vms.machines, "exec").mockImplementation((id, command, timeout) =>
+			exec(
+				id,
+				command.replace(/printf 'ytimesy-worktree[^\n]*/, "exit 1"),
+				timeout,
+			),
+		);
+		await expect(vms.add()).rejects.toThrow("could not be made");
+		expect(readdirSync(join(vms.home, "ytimesy-worktrees"))).toEqual([]);
+		expect(vms.git(vms.parentRepo, "branch", "--list", "ytimesy/*")).toBe("");
+		expect(
+			vms.git(vms.parentRepo, "worktree", "list").split("\n"),
+		).toHaveLength(1);
+	});
+
 	it("refuses a repository a worktree cannot hold, leaving nothing behind", async () => {
 		const vms = setup();
 		const attempt = () =>
@@ -434,12 +525,26 @@ describe("what a session sees as its repository", () => {
 });
 
 describe("room for another writer", () => {
-	const room = (mib: number, writers: number, starting: number) =>
+	const room = (mib: number, writers: number, starting: number, disk = 9_000) =>
 		sharedMachineRefusal({
-			...parseSharedMachineProbe(`MemAvailable:   ${mib * 1024} kB\n`),
+			...parseSharedMachineProbe(
+				`MemAvailable:   ${mib * 1024} kB\nDiskFree: ${disk * 1024}\n`,
+			),
 			writers,
 			starting,
 		});
+	it("needs free disk too; a machine that does not say is not refused", async () => {
+		expect(room(64_000, 0, 0, 400)).toBe("disk");
+		expect(room(64_000, 0, 2, 1_000)).toBe("disk");
+		expect(room(64_000, 0, 2, 2_900)).toBeNull();
+		expect(parseSharedMachineProbe("")).toEqual({
+			freeMib: null,
+			freeDiskMib: null,
+		});
+		const vms = setup();
+		const { stdout } = await vms.machines.exec(parentVm, SHARED_MACHINE_PROBE);
+		expect(parseSharedMachineProbe(stdout).freeDiskMib).toBeGreaterThan(0);
+	});
 	it("needs free memory for each writer about to start, and stops at the cap", () => {
 		expect(room(1_000, 6, 0)).toBeNull();
 		expect(room(400, 0, 0)).toBe("memory");
