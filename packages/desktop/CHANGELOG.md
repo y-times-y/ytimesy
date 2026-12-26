@@ -9,6 +9,8 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ## [Unreleased]
 
+## [0.2.0-beta.12] - 2026-12-25
+
 ### Changed
 - With Claude Code on this computer, an answer shows as it is written instead of all at once at the end. Stopping it, or sending it a message, keeps what it had written.
 - ytimesy's own agent works on your files with just bash. Its separate read, write and edit tools are gone. Claude Code on this computer keeps its own tools.
