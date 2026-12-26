@@ -23,6 +23,14 @@ export const AGENT_REQUEST_QUOTE_LIMIT = 600;
 /** Longest reply delivered back. */
 export const AGENT_REPLY_LIMIT = 8_000;
 
+/**
+ * An exchange between threads a computer keeps: its app delivers the reply.
+ * The mark stops the server from delivering it too, for a chat both hold.
+ */
+export const LOCAL_EXCHANGE = "here-";
+export const isLocalExchange = (exchangeId: string) =>
+	exchangeId.startsWith(LOCAL_EXCHANGE);
+
 export type AgentParty = {
 	readonly kind: "agent" | "thread";
 	readonly title: string;

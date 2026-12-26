@@ -1365,6 +1365,15 @@ export class TurnBoxTurnSession {
 				(args as BoxPortArgs<"ownModel">).request,
 				Boolean(this.standalonePorts),
 			);
+		// This computer keeps the project's threads too (thread-peers.ts in the app).
+		if (
+			(op === "peerThread" || op === "peerSend") &&
+			this.localThreads &&
+			(this.standalonePorts || this.contentStaysHereNow())
+		)
+			return op === "peerThread"
+				? this.localThreads.read((args as BoxPortArgs<"peerThread">).id)
+				: this.localThreads.send(args as BoxPortArgs<"peerSend">);
 		if (queued && op === "peerInboxAccept")
 			for (const id of (args as { ids: readonly string[] }).ids)
 				queued.taken(id);
@@ -1381,6 +1390,11 @@ export class TurnBoxTurnSession {
 		readonly waiting: () => number;
 		/** A helper's turn: what it still waits for as it ends with these items. */
 		readonly waitsFor?: (items: readonly SessionItem[]) => readonly string[];
+	} | null = null;
+	/** The project's other threads, for a chat this computer keeps (set by the runner); absent: the edge answers. */
+	localThreads: {
+		readonly read: (id: string) => string;
+		readonly send: (message: BoxPortArgs<"peerSend">) => Promise<string>;
 	} | null = null;
 	/** change_model for the chats this computer keeps (set by the runner); absent: the edge answers. */
 	localOwnModel: Pick<LocalOwnModel, "answer"> | null = null;

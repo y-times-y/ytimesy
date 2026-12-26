@@ -6,6 +6,10 @@ import {
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import { threadOutcomeLines } from "#/domain/thread-outcome";
 import {
+	noPeerThreadText,
+	PEER_THREADS_LISTED,
+	type PeerThreadRow,
+	peerThreadByTitle,
 	THREAD_PEER_MESSAGE_LIMIT,
 	type ThreadPeerMode,
 } from "#/domain/thread-peer";
@@ -17,7 +21,6 @@ import { isYSquaredSession } from "../adapters/y-mode";
 import type { WorkspaceMachines } from "./workspace-machines";
 import { ySquaredToolDefaultDeps } from "./y-squared-tools";
 
-export const NO_PEER_THREAD = "No such thread in this project.";
 export const LOCAL_PEER_READ =
 	"This thread runs on the person's computer, so its replies stay there and cannot be read from a cloud thread.";
 export const LOCAL_PEER_SEND =
@@ -35,7 +38,29 @@ type Deps = {
 		projectId: string,
 		number: number,
 	) => Promise<string | null>;
+	/** The project's other threads, the most recent first: what a title is looked up in. */
+	readonly others: (
+		userId: string,
+		projectId: string,
+		selfId: string,
+	) => Promise<readonly PeerThreadRow[]>;
 };
+
+/** A thread has no role: a Super agent's chat and the canary's have one. */
+export async function otherThreads(
+	userId: string,
+	projectId: string,
+	selfId: string,
+): Promise<readonly PeerThreadRow[]> {
+	const { rows } = await database().query<PeerThreadRow>(
+		`select id::text as id,title,coalesce(turn_status='running',false) as working from agent_session
+		 where user_id=$1 and project_id=$2 and id<>$3 and parent_session_id is null
+		   and agent_role is null and chat_role is null and archived_at is null
+		 order by updated_at desc limit ${PEER_THREADS_LISTED}`,
+		[userId, projectId, selfId],
+	);
+	return rows;
+}
 
 async function threadIdByNumber(
 	userId: string,
@@ -52,21 +77,36 @@ async function threadIdByNumber(
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const THREAD_NAME = /^@?[a-z0-9][a-z0-9-]*?-(\d{1,6})$/i;
 
-/** The thread's id from what the agent passed: the id, or its name ("ytimesy-52"). Null when it is neither. */
-async function resolveThreadId(
-	userId: string,
-	projectId: string,
-	ref: string,
-	byNumber: Deps["byNumber"],
-): Promise<string | null> {
-	const trimmed = ref.trim();
-	if (UUID.test(trimmed)) return trimmed;
-	const number = Number(THREAD_NAME.exec(trimmed)?.[1]);
-	return number ? byNumber(userId, projectId, number) : null;
+/** The thread's id from what the agent passed (its id, its name "ytimesy-52", or its title), and what to say when there is none. */
+async function resolveThread(
+	input: {
+		readonly userId: string;
+		readonly projectId: string;
+		readonly selfId: string;
+		readonly id: string;
+	},
+	deps: Pick<Deps, "byNumber" | "others">,
+) {
+	const { userId, projectId, selfId } = input;
+	const others = () =>
+		deps.others(userId, projectId, selfId).catch(() => [] as const);
+	const ref = input.id.trim();
+	const number = Number(THREAD_NAME.exec(ref)?.[1]);
+	const named = UUID.test(ref)
+		? ref
+		: number
+			? await deps.byNumber(userId, projectId, number)
+			: null;
+	return {
+		id:
+			named ?? (UUID.test(ref) ? null : peerThreadByTitle(ref, await others())),
+		none: async () => noPeerThreadText(await others()),
+	};
 }
 
 const defaultDeps: Deps = {
 	byNumber: threadIdByNumber,
+	others: otherThreads,
 	metadata: (...args) => agentSessionMetadataForOwner(...args),
 	outcome: (...args) => threadOutcomeForOwner(...args),
 	isY2: (...args) => isYSquaredSession(...args),
@@ -89,12 +129,7 @@ export async function readPeerThread(
 	overrides: Partial<Deps> = {},
 ): Promise<string> {
 	const deps = { ...defaultDeps, ...overrides };
-	const id = await resolveThreadId(
-		input.userId,
-		input.projectId,
-		input.id,
-		deps.byNumber,
-	);
+	const { id, none } = await resolveThread(input, deps);
 	const chat =
 		!id || id === input.selfId ? null : await deps.metadata(input.userId, id);
 	if (
@@ -105,7 +140,7 @@ export async function readPeerThread(
 		chat.agentRole ||
 		(await deps.isY2(input.userId, id).catch(() => true))
 	)
-		return NO_PEER_THREAD;
+		return none();
 	const state = chat.turnStatus === "running" ? "working" : "idle";
 	// A local thread's words reach only a thread that is local itself; a failed
 	// lookup counts as local.
@@ -127,6 +162,7 @@ type SendDeps = {
 	readonly local: typeof localChatIds;
 	readonly send: typeof ySquaredToolDefaultDeps.send;
 	readonly byNumber: Deps["byNumber"];
+	readonly others: Deps["others"];
 	/** The hourly cap per agent (src/domain/agent-exchange.ts). */
 	readonly sendsLastHour: (userId: string, senderId: string) => Promise<number>;
 	readonly recordSend: (
@@ -160,6 +196,7 @@ export async function sendPeerMessage(
 ): Promise<string> {
 	const deps = {
 		byNumber: threadIdByNumber,
+		others: otherThreads,
 		metadata: (...args: Parameters<typeof agentSessionMetadataForOwner>) =>
 			agentSessionMetadataForOwner(...args),
 		isY2: (...args: Parameters<typeof isYSquaredSession>) =>
@@ -186,12 +223,7 @@ export async function sendPeerMessage(
 			),
 		...overrides,
 	};
-	const targetId = await resolveThreadId(
-		input.userId,
-		input.projectId,
-		input.id,
-		deps.byNumber,
-	);
+	const { id: targetId, none } = await resolveThread(input, deps);
 	const [target, self] =
 		!targetId || targetId === input.selfId
 			? [null, null]
@@ -208,7 +240,7 @@ export async function sendPeerMessage(
 		target.agentRole ||
 		(await deps.isY2(input.userId, targetId).catch(() => true))
 	)
-		return NO_PEER_THREAD;
+		return none();
 	// What a local thread writes stays on its computer: not into a cloud thread.
 	const local = await deps
 		.local(input.userId, [targetId, input.selfId])

@@ -859,7 +859,7 @@ if (local && data.localStore) {
 }
 
 /**
- * A Super agent's turn that another's request started has ended: its final
+ * A turn that another Super agent's or thread's request started has ended: its final
  * reply goes back into the asker's chat, which wakes it (agent-replies.ts).
  * Once per reply, however many settled events the turn sends.
  */

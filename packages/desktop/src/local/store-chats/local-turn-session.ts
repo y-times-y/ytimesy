@@ -43,6 +43,7 @@ import {
 } from "./local-y2-source.ts";
 import { compareChat } from "./parity.ts";
 import type { ChatStore } from "./store.ts";
+import { localThreadPeers } from "./thread-peers.ts";
 import { storeThreadSource } from "./y-squared-source.ts";
 
 export type LocalHooksOptions = {
@@ -549,6 +550,9 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						queueSubmit = submit;
 						stopTurn = stop;
 					},
+					// A thread's reads of its project's other threads, and its messages to them.
+					threadPeers: (submit) =>
+						localThreadPeers(store, { submit, route: nextRoute }),
 					// A Super agent's request to another of its project's Super agents.
 					agentMessenger: (submit) =>
 						localAgentMessenger(store, {
