@@ -874,7 +874,7 @@ export class TurnBoxTurnSession {
 	private seq = 0;
 	private cancelled = false;
 	private lost = false;
-	private waiting = new Map<number, (ok: boolean) => void>();
+	private waiting = new Map<number, (ok: boolean, sent?: boolean) => void>();
 	private historyCache: {
 		version: string;
 		messages: ModelMessage[];
@@ -1307,7 +1307,7 @@ export class TurnBoxTurnSession {
 		}
 		if (message.t === "cancel") this.markCancelled();
 		else if (message.t === "lease-lost") this.lost = true;
-		else this.waiting.get(message.seq)?.(message.ok);
+		else this.waiting.get(message.seq)?.(message.ok, message.sent);
 		if (message.t !== "ack")
 			for (const done of this.waiting.values()) done(false);
 	}
@@ -1453,13 +1453,15 @@ export class TurnBoxTurnSession {
 		const grantAging =
 			this.clock() - this.grantIssuedAt >=
 			TURN_BOX_GRANT_TTL_MS - TURN_BOX_GRANT_REFRESH_MS;
+		const reads = this.inboxReads;
 		if (this.socket && this.options.renewOverSocket !== false && !grantAging) {
 			const seq = ++this.seq;
 			const acked = await new Promise<boolean>((resolve) => {
 				const timer = setTimeout(() => resolve(false), 10_000);
-				this.waiting.set(seq, (ok) => {
+				this.waiting.set(seq, (ok, sent) => {
 					clearTimeout(timer);
 					this.waiting.delete(seq);
+					if (ok) this.noteSent(reads, sent);
 					resolve(ok);
 				});
 				this.socket?.send(JSON.stringify({ t: "renew", seq }));
@@ -1481,6 +1483,7 @@ export class TurnBoxTurnSession {
 		}
 		if (response.renewed) {
 			this.renewedAt = this.clock();
+			this.noteSent(reads, response.sent);
 			return "renewed";
 		}
 		if (response.cancelRequested) this.markCancelled();
@@ -1564,6 +1567,7 @@ export class TurnBoxTurnSession {
 			this.saved = { messages: [...messages], items: [...items] };
 			return;
 		}
+		const reads = this.inboxReads;
 		const response = await this.post(TURN_BOX_PATHS.checkpoint, {
 			messages,
 			...(this.messagesOffset ? { messagesFrom: this.messagesOffset } : {}),
@@ -1578,8 +1582,12 @@ export class TurnBoxTurnSession {
 		if (failover !== undefined) this.turn = { ...this.turn, failover };
 		const body = (await response.json().catch(() => ({}))) as {
 			renewed?: boolean;
+			sent?: boolean;
 		};
-		if (body.renewed) this.renewedAt = this.clock();
+		if (body.renewed) {
+			this.renewedAt = this.clock();
+			this.noteSent(reads, body.sent);
+		}
 		this.historyCache = null;
 		this.saved = {
 			messages: [...messages],
@@ -1589,6 +1597,22 @@ export class TurnBoxTurnSession {
 
 	private clock() {
 		return (this.options.now ?? Date.now)();
+	}
+
+	/** Inbox reads so far: a renewal that left before one says nothing about what waits after it. */
+	private inboxReads = 0;
+	private sentWaits = false;
+	private noteSent(reads: number, sent: boolean | undefined) {
+		if (reads === this.inboxReads) this.sentWaits = sent === true;
+	}
+	/** The last renewal said that a message sent now waits, and the inbox was not read since. */
+	sentMessageWaiting() {
+		return this.sentWaits;
+	}
+	/** The turn read its inbox (and accepted what it took). */
+	inboxRead() {
+		this.inboxReads++;
+		this.sentWaits = false;
 	}
 
 	/** Whether the edge confirmed the lease within `ms` (a renewal or a checkpoint). */

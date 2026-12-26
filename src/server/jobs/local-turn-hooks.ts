@@ -118,7 +118,11 @@ export type LocalTurnHooks = {
 					text: string;
 					modelId: string;
 					newChat?: { projectId: string; folder: string };
+					/** A steer: the thread's running turn takes it at its next step. */
+					released?: true;
 				}) => Promise<string>,
+				/** Stops a thread's running turn here and resolves once it is over. */
+				stop?: (chatId: string) => Promise<true | "not-here">,
 			) => void;
 			readonly agentMessenger?: (
 				submit: (request: {

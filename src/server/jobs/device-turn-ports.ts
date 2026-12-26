@@ -472,6 +472,7 @@ export async function deviceTurnPorts(
 		ySquaredComputer: true,
 		hiddenTools: DEVICE_HIDDEN_TOOLS,
 		contentStaysHere: () => session.contentStaysHereNow(),
+		...(session.queuedSends ? { queuedSends: session.queuedSends } : {}),
 		localHelpers: () => session.hasLocalHelpers(),
 		// One chat per worktree: nothing else runs in it.
 		otherRunningTurnOnMachine: async () => false,

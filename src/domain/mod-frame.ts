@@ -45,6 +45,47 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 		pending.set(id, { resolve, reject });
 		post({ id, method, params: params || {} });
 	});
+	// Nobody can see the window: frames wait and endless animations pause, with the last picture left in place.
+	// For a scene the clock it draws by (performance.now and a frame's time) stops too, so it goes on without a jump.
+	// A scene is also drawn at a pace the app sets (scene-pace.ts), always a whole number of the screen's frames apart.
+	const frame = window.requestAnimationFrame.bind(window), clock = performance.now.bind(performance);
+	const asked = new Map(), paused = new Set();
+	let seen = true, away = 0, since = null, turn = 0, pace = 0, drawn = -Infinity, waiting = false;
+	performance.now = () => (since === null ? clock() : since) - away;
+	const wake = () => { if (!waiting && seen && asked.size) { waiting = true; frame(tick); } };
+	const tick = (time) => {
+		waiting = false;
+		if (!seen) return;
+		// 4 ms covers a screen that is not a multiple of the pace.
+		if (!pace || time - drawn >= 1000 / pace - 4) {
+			drawn = time;
+			for (const [id, callback] of [...asked]) {
+				// Cancelled by a callback before it.
+				if (!asked.delete(id)) continue;
+				try { callback(Math.max(0, time - away)); } catch (error) { reportError(error); }
+			}
+		}
+		wake();
+	};
+	window.requestAnimationFrame = (callback) => { asked.set(++turn, callback); wake(); return turn; };
+	window.cancelAnimationFrame = (id) => { asked.delete(id); };
+	const rest = () => {
+		for (const animation of document.getAnimations ? document.getAnimations() : []) {
+			if (animation.playState !== "running" || !animation.effect || animation.effect.getComputedTiming().iterations !== Infinity) continue;
+			animation.pause();
+			paused.add(animation);
+		}
+	};
+	addEventListener("animationstart", () => { if (!seen) rest(); }, true);
+	const setSeen = (next, scene) => {
+		if (next === seen) return;
+		seen = next;
+		if (!seen) { if (scene) since = clock(); rest(); return; }
+		if (since !== null) { away += clock() - since; since = null; }
+		wake();
+		for (const animation of paused) if (animation.playState === "paused") animation.play();
+		paused.clear();
+	};
 	// The graphics process restarted (sleep, a driver reset) and every canvas lost its picture. The app loads a scene
 	// again; another page keeps its state and hears a resize, when pages draw their canvases anew.
 	const known = new WeakSet();
@@ -87,6 +128,8 @@ export const MOD_SDK_SCRIPT = `<script>(() => {
 			}
 			return;
 		}
+		if (message.type === "seen") pace = message.scene === true && message.pace > 0 ? message.pace : 0;
+		if (message.type === "seen") return setSeen(message.seen !== false, message.scene === true);
 		if (message.type === "event" && message.name === "data") {
 			const update = message.data || {};
 			for (const watcher of dataWatchers.slice()) {
