@@ -929,7 +929,8 @@ export const boxPortArgs = {
 		}),
 	}),
 	/** One read of another thread of the turn's project (read_thread); the edge takes the user, project and chat from the grant. */
-	peerThread: z.object({ id: portText }),
+	/** Without an id: the project's other threads. */
+	peerThread: z.object({ id: portText.optional() }),
 	/** wake_me in the turn's own chat (chat-wake.ts); the user and the chat come from the grant. */
 	wakes: z.object({ input: wakeInput }),
 	/** One message from the turn's chat to another thread of its project (message_thread); user, project and chat come from the grant. */
@@ -942,7 +943,7 @@ export const boxPortArgs = {
 			.string()
 			.regex(/^[\w-]{1,64}$/)
 			.optional(),
-		hop: z.number().int().min(1).max(10).optional(),
+		hop: z.number().int().min(1).max(1_000).optional(),
 	}),
 	/** A helper's step count and its own helpers' token use (guardSubagentStep). */
 	helperStep: z.object({ op: z.enum(["record", "descendantUsage"]) }),

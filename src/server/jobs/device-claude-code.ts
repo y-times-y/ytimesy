@@ -81,6 +81,7 @@ import {
 	STOP_COMMAND_TOOL,
 	stopCommandTools,
 } from "../services/stop-command-tool";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import { threadPeerTools } from "../services/thread-peer-tools";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
@@ -843,9 +844,12 @@ async function runClaudeCodeTurn(
 		!ySquared && worktree && rootChat && owner && !isSideChat(owner)
 			? threadPeerTools({
 					read: async (id) =>
-						(await session.port("peerThread", { id })) as string,
+						(await session.port(
+							"peerThread",
+							id === undefined ? {} : { id },
+						)) as string,
 					send: async (message) =>
-						(await session.port("peerSend", message)) as string,
+						(await session.port("peerSend", message)) as PeerSendAnswer,
 					exchange: () => exchangeOfTurn(items),
 				})
 			: {};

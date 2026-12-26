@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { expect, it, vi } from "vitest";
 
@@ -18,9 +19,49 @@ it("lists a project's other threads, newest first: no helper, Super agent, archi
 		('${id(6)}','u','${id(9)}','Archived',null,null,null,null,now(),now()),
 		('${id(7)}','u','${id(8)}','Elsewhere',null,null,null,null,null,now()),
 		('${id(8)}','other','${id(9)}','Not mine',null,null,null,null,null,now());`);
-	const { otherThreads } = await import("./thread-peer-read");
+	const { otherThreads, readPeerThread } = await import("./thread-peer-read");
 	expect(await otherThreads("u", id(9), id(1))).toEqual([
 		{ id: id(3), title: "Newer", working: true },
 		{ id: id(2), title: "Older", working: false },
 	]);
+	const list = await readPeerThread({
+		userId: "u",
+		projectId: id(9),
+		selfId: id(1),
+	});
+	expect(list).toContain(`"Newer" (id ${id(3)}, working)`);
+	expect(list).toContain(`"Older" (id ${id(2)}, idle)`);
+	expect(list).not.toContain("No such thread");
+});
+
+it("remembers who a message went to and only a digest of its words", async () => {
+	await db.exec(
+		(
+			await Promise.all(
+				[
+					"20261212130000_agent_exchange_send",
+					"20261226120000_agent_exchange_receiver",
+				].map((name) => readFile(`supabase/migrations/${name}.sql`, "utf8")),
+			)
+		)
+			.join("\n")
+			.replace(/revoke all[^;]*;/g, ""),
+	);
+	const { agentMessageDigest, agentSendsTo, recordAgentSend } = await import(
+		"../adapters/agent-exchange-sends"
+	);
+	await recordAgentSend({
+		userId: "u",
+		senderId: "a",
+		toId: "b",
+		text: "Private words",
+		exchangeId: "x1",
+		hop: 1,
+	});
+	const [sent] = await agentSendsTo("u", "a", "b");
+	expect(sent?.key).toBe(agentMessageDigest("private  words"));
+	expect(Math.abs(Date.now() - (sent?.at ?? 0))).toBeLessThan(60_000);
+	expect(await agentSendsTo("u", "a", "c")).toEqual([]);
+	const { rows } = await db.query("select * from agent_exchange_send");
+	expect(JSON.stringify(rows)).not.toContain("Private");
 });

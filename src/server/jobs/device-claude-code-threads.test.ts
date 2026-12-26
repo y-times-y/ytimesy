@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { agentRequestText } from "#/domain/agent-exchange";
+import { askAboutPaidModel } from "../services/paid-model-ask";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
 
 const folders: string[] = [];
@@ -44,7 +45,11 @@ const after = (flag) => { const index = args.indexOf(flag); return index >= 0 ? 
 `;
 
 /** One turn of a fake `claude` that calls the thread tools as the real CLI would. */
-async function turn(parent: string | null, asked = "ask the API thread") {
+async function turn(
+	parent: string | null,
+	asked = "ask the API thread",
+	answer: unknown = "Sent",
+) {
 	const folder = repository();
 	const bin = path.join(folder, "..", `fake-claude-${path.basename(folder)}`);
 	fs.writeFileSync(bin, FAKE_CLAUDE, { mode: 0o755 });
@@ -66,7 +71,7 @@ async function turn(parent: string | null, asked = "ask the API thread") {
 				if (op === "peerThread") return `Read ${args.id}`;
 				if (op === "peerSend") {
 					sent.push(args);
-					return "Sent";
+					return answer;
 				}
 				return op === "sessionMetadata"
 					? { parentSessionId: parent, agentRole: null }
@@ -92,14 +97,18 @@ async function turn(parent: string | null, asked = "ask the API thread") {
 	);
 	expect(outcome).toBe("completed");
 	const messages = finalized[0]?.[2] as { content: string }[];
-	return { sent, reply: JSON.parse(String(messages.at(-1)?.content)) };
+	return {
+		sent,
+		items: finalized[0]?.[1] as { kind: string }[],
+		reply: JSON.parse(String(messages.at(-1)?.content)),
+	};
 }
 
 it("gives a Claude Code chat on a computer the project's other threads, in place of its own session messages", async () => {
 	const { sent, reply } = await turn(null);
 	expect(reply).toEqual({
 		names: ["message_thread", "read_thread"],
-		said: ['"Read Build the API"', '"Sent"'],
+		said: ['"Read Build the API"', "Sent"],
 		named: true,
 		native: true,
 	});
@@ -120,6 +129,32 @@ it("a turn another thread's message started goes on in that exchange", async () 
 	expect(sent).toEqual([
 		expect.objectContaining({ exchangeId: "here-x1", hop: 2 }),
 	]);
+}, 30_000);
+
+it("shows the person the question about a thread on a paid key", async () => {
+	const { items, reply } = await turn(
+		null,
+		undefined,
+		askAboutPaidModel(
+			{
+				id: "local/anthropic/claude-opus-5-5",
+				label: "Claude Opus 5.5",
+				route: "This computer",
+				billing: "key",
+			},
+			"Build the API",
+		),
+	);
+	expect(reply.said[1]).toContain("Nothing ran yet");
+	expect(items).toContainEqual(
+		expect.objectContaining({
+			kind: "userQuestion",
+			paidModel: {
+				id: "local/anthropic/claude-opus-5-5",
+				label: "Claude Opus 5.5",
+			},
+		}),
+	);
 }, 30_000);
 
 it("offers them to no helper", async () => {

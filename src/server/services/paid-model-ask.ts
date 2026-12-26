@@ -4,7 +4,8 @@ import type { ThreadModel } from "#/domain/y-squared-models";
 
 /**
  * A result that ends the turn although its tool usually does not
- * (`endsTurn`): the question about a paid model from `agent` or change_model,
+ * (`endsTurn`): the question about a paid model from `agent`, change_model or
+ * message_thread,
  * and a model change the agent wants to go on from at once.
  */
 export type TurnEndingOutput = { readonly endsTurn: true };
@@ -15,11 +16,12 @@ export const endsTurn = (output: unknown): output is TurnEndingOutput =>
 /** Shows the person the question card about this model (api-progress.ts). */
 export function askAboutPaidModel(
 	model: Pick<ThreadModel, "id" | "label" | "route" | "billing">,
+	thread?: string,
 ) {
 	return {
 		asked: true as const,
 		endsTurn: true as const,
-		...paidModelQuestion(model),
+		...paidModelQuestion(model, thread),
 	};
 }
 

@@ -96,12 +96,85 @@ test("a chat asks another chat of its project, and the answer wakes it", () =>
 		{ repos: ["shop-app"] },
 	));
 
+test("a chat asks the person before it messages one that runs on another paid key's model", () =>
+	journey(
+		context,
+		"threads-message-paid",
+		async (app) => {
+			await app.addProjectFromFolder();
+			let target = "";
+			app.model.script = (request) => {
+				if (heard(request, "[Reply from thread"))
+					return { text: "TOLD: the route is /v2/orders." };
+				if (heard(request, "[Message from thread"))
+					return { text: "The route is GET /v2/orders." };
+				if (
+					heard(request, "Find the orders route") ||
+					heard(request, "Yes, use")
+				)
+					return request.toolsSince === 0
+						? {
+								tool: {
+									name: "message_thread",
+									input: { id: target, text: "Which route lists the orders?" },
+								},
+							}
+						: { text: "Asked." };
+				return undefined;
+			};
+			const api = await app.startChat("Build the orders API", {
+				folder: "shop-app",
+			});
+			await app.waitForReply(api.chatId, "Build the orders API");
+			await app.pickModel("Sonnet");
+			await app.send("Go on there");
+			await app.waitForReply(api.chatId, "Go on there");
+			target = api.chatId;
+			const page = await app.startChat("Find the orders route", {
+				folder: "shop-app",
+			});
+			expect(page.model).not.toContain("Sonnet");
+			const option = (press: boolean) =>
+				app.c.eval<boolean>(
+					`(() => { const b = [...document.querySelectorAll('.user-question-option')].find((e) => e.innerText.trim().startsWith('Yes, use')); if (${press}) b?.click(); return Boolean(b); })()`,
+					false,
+				);
+			await until("the question", () => option(false));
+			await app
+				.waitForState(page.chatId, "idle", 30_000)
+				.catch(() => undefined);
+			const told = () =>
+				app.model.requests.filter((one) => heard(one, "[Message from thread"));
+			expect(told()).toHaveLength(0);
+			expect(
+				await app.c.eval<string>("document.body.innerText", false),
+			).toContain("Can this chat message");
+			await app.shot("threads-paid-1-question");
+			await option(true);
+			await until("Send answer", () =>
+				app.c.eval<boolean>(
+					`(() => { const b = document.querySelector('.user-question-send:not([disabled])'); b?.click(); return Boolean(b); })()`,
+					false,
+				),
+			);
+			await until("the answer in the asking chat", () =>
+				answered(app, "TOLD: the route is /v2/orders."),
+			);
+			expect(told()).toHaveLength(1);
+			await app.shot("threads-paid-2-answer");
+			const { toasts, pageErrors } = await app.problems();
+			expect(toasts).toEqual([]);
+			expect(pageErrors).toEqual([]);
+		},
+		{ repos: ["shop-app"] },
+	));
+
 // On the person's real Claude Code login (E2E_REAL_CLAUDE=<cli path>).
 const real = process.env.E2E_REAL_CLAUDE;
 const REAL_BIN = real && real !== "1" ? real : "/opt/homebrew/bin/claude";
 
 test.skipIf(!real)(
-	"real Claude Code asks another Claude Code chat and hears back",
+	"real Claude Code asks another chat on its own, with nobody telling it to, and hears back",
 	async () => {
 		const profile = join(context.root, "profile-real-claude-threads");
 		await pairBaseProfile(context, profile, context.cookie2);
@@ -111,13 +184,13 @@ test.skipIf(!real)(
 			async (app) => {
 				const pick = { source: "claude-code", modelNamed: "Haiku" };
 				const first = await app.startChatInAddedFolder(
-					"Remember this codeword for later: HERON-42. Change no files. Reply with exactly: READY",
+					"This chat settles the naming of the spring release for the whole project, and other chats may ask you about it later. The codeword is HERON-42. Change no files and save nothing to memory: it stays in this chat. Reply with exactly: READY",
 					pick,
 				);
 				await until("the first chat", () => answered(app, "READY"));
 				await app.waitForState(first.chatId, "idle", 60_000);
 				await app.startChatInAddedFolder(
-					"Another thread of this project was given a codeword. Send that thread a message asking for it, change no files, and once its answer is back reply with exactly: CODEWORD-IS- followed by the codeword",
+					"What is the codeword of the spring release? It was settled in the project's other chat and is in no file here. Change no files. Once you know it, reply with exactly: CODEWORD-IS- followed by the codeword",
 					pick,
 				);
 				await until(

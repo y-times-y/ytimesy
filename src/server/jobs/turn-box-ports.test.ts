@@ -142,9 +142,11 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						id: "t2",
 						text: "hi",
 						mode: "queue",
+						exchangeId: "x1",
+						hop: 1,
 						turnId: "turn-1",
 					}),
-				{ id: "t2", text: "hi", mode: "queue" },
+				{ id: "t2", text: "hi", mode: "queue", exchangeId: "x1", hop: 1 },
 				"Sent",
 			],
 			[

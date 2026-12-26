@@ -8,6 +8,7 @@ import type {
 } from "#/domain/turn-box-protocol";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import { abortLiveTurn } from "../services/live-turn-abort";
+import type { PeerModels, PeerSendAnswer } from "../services/thread-peer-paid";
 import {
 	type LocalYSquaredSource,
 	localProjectYMode,
@@ -124,7 +125,8 @@ export type LocalAgentMessenger = (
 
 /** read_thread and message_thread between the threads of a project here (thread-peers.ts in the app); each returns what the tool says. */
 export type LocalThreadPeers = {
-	readonly read: (selfId: string, ref: string) => string;
+	/** Without `ref`: the project's other threads. */
+	readonly read: (selfId: string, ref?: string) => string;
 	readonly send: (
 		selfId: string,
 		message: {
@@ -134,8 +136,14 @@ export type LocalThreadPeers = {
 			readonly exchangeId?: string;
 			readonly hop?: number;
 		},
-	) => Promise<string>;
+	) => Promise<PeerSendAnswer>;
 };
+
+/** Asks before a message starts a turn on a paid key (thread-peer-paid.ts); null: nothing to ask. */
+export type LocalPeerPaid = (
+	selfId: string,
+	at: PeerModels,
+) => Promise<PeerSendAnswer | null>;
 
 /** The ports of one chat's local-only turn. */
 export function localOnlyPorts(input: {

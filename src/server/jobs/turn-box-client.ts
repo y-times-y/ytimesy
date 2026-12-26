@@ -50,6 +50,7 @@ import {
 import { turnUsageFact } from "#/domain/usage-report";
 import type { LocalNextSuggestion } from "../../domain/next-suggestion";
 import type { InboxRow } from "../edge/device-hub/device-hub-routes";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
 import type { LocalOwnModel } from "./local-own-model";
 import type { QueuedSendsLink } from "./local-queue";
@@ -1393,8 +1394,10 @@ export class TurnBoxTurnSession {
 	} | null = null;
 	/** The project's other threads, for a chat this computer keeps (set by the runner); absent: the edge answers. */
 	localThreads: {
-		readonly read: (id: string) => string;
-		readonly send: (message: BoxPortArgs<"peerSend">) => Promise<string>;
+		readonly read: (id?: string) => string;
+		readonly send: (
+			message: BoxPortArgs<"peerSend">,
+		) => Promise<PeerSendAnswer>;
 	} | null = null;
 	/** change_model for the chats this computer keeps (set by the runner); absent: the edge answers. */
 	localOwnModel: Pick<LocalOwnModel, "answer"> | null = null;
