@@ -322,9 +322,9 @@ describe("subagentModel", () => {
 });
 
 describe("helperMachine", () => {
-	it("keeps every writer on a machine of its own unless set, for real users too", () => {
+	it("shares the lead's machine for real users; an eval run keeps a machine per writer unless set", () => {
 		expect(DEFAULT_HARNESS_VARIANT.helperMachine).toBe("fork");
-		expect(PRODUCT_HARNESS_VARIANT.helperMachine).toBe("fork");
+		expect(PRODUCT_HARNESS_VARIANT.helperMachine).toBe("worktree");
 		expect(
 			harnessVariantFromFlags(["helperMachine=worktree"]).helperMachine,
 		).toBe("worktree");

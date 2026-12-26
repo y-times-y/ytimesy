@@ -373,6 +373,7 @@ export const PRODUCT_HARNESS_VARIANT: HarnessVariant = {
 	fetch: "on",
 	plan: "on",
 	subagentModel: "on",
+	helperMachine: "worktree",
 	toolSurface: "lean-bash",
 };
 
