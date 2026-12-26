@@ -49,13 +49,15 @@ export function localClaudeConfig(input: {
 }): LocalClaudeConfig {
 	const delegation =
 		input.offered.includes("agent") && input.offered.includes("agent_send");
+	const bashOnly = input.offered.includes("view_image");
 	return {
 		disallowedTools: [
 			...localClaudeDisallowedTools({
 				askUser: input.offered.includes("ask_user"),
 				delegation,
+				bashOnly,
 			}),
-			...(input.readOnly ? CLAUDE_EDIT_NATIVE_TOOLS : []),
+			...(input.readOnly && !bashOnly ? CLAUDE_EDIT_NATIVE_TOOLS : []),
 		],
 		settingSources: input.userSettings ? null : "project,local",
 		toolsPrompt: ytimesyToolsPrompt(CLAUDE_CODE_MCP_SERVER, input.offered),

@@ -40,12 +40,15 @@ launch config is `src/server/jobs/local-claude-config.ts`.
 
 ## Exceptions, and why
 
-1. **File and shell tools stay on.** The cloud switches `Bash`, `Read`, `Write`,
-   `Edit`, `Glob`, `Grep` off because its files are on a remote machine and
-   ytimesy's own tools carry the calls there with job tracking. On a computer the
-   files are right here, in the chat's worktree: Claude Code's own tools are the
-   direct way, and replacing them would add a hop and lose what a person chose
-   Claude Code for. Their calls still show in the timeline from the CLI's stream.
+1. **Its own `Bash` stays on.** Both places work on files with bash and
+   `view_image` alone (since 2026-12-26; ten edit tasks x3 with Opus 5.6 on
+   Claude Code: 30 of 30 with and without the file tools, 8% fewer input tokens
+   without). The cloud's bash is ytimesy's, because its files are on a remote
+   machine; a computer's files are right here, so Claude Code's own is the direct
+   way. `Read`, `Write`, `Edit`, `Glob` and `Grep` stay on in three cases: the
+   settings that load have a hook, deny or ask rule about them that Bash would
+   not trigger (`claude-file-tool-rules.ts`), the computer runs Windows, where
+   the CLI may have no Bash, or `view_image` could not be served.
 2. **The Task (delegation) tools go only when ytimesy's are served.**
    `agent`, `agent_send` and `agent_models` are served for a chat the server
    holds and for one whose content stays on the computer

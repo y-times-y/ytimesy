@@ -387,7 +387,7 @@ describe("the hooks endpoint (information only)", () => {
 		const hooks = JSON.parse(
 			fs.readFileSync(running.settingsFile as string, "utf8"),
 		).hooks.PostToolUse[0];
-		expect(hooks.matcher).toBe("Write|Edit|MultiEdit|NotebookEdit");
+		expect(hooks.matcher).toBe("Bash|Write|Edit|MultiEdit|NotebookEdit");
 		const hook = hooks.hooks[0];
 		const answer = await (
 			await fetch(hook.url, {
