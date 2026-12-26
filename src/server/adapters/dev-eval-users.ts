@@ -4,6 +4,7 @@ import {
 	harnessVariantFromUnknown,
 	PRODUCT_HARNESS_VARIANT,
 } from "#/domain/harness-variant";
+import { TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { database } from "./database";
 import {
 	type InvocationSharedRead,
@@ -80,10 +81,21 @@ export async function isDevEvalUser(userId: string): Promise<boolean> {
 	return Boolean(await evalUserRow(userId));
 }
 
-/** The eval user's harness variant; the product's for everyone else. */
+/**
+ * What the synthetic test account runs, in production too: the product's
+ * variant plus what is being tried live before real users get it. Now:
+ * writer helpers that share their lead's machine.
+ */
+const TEST_ACCOUNT_VARIANT: HarnessVariant = {
+	...PRODUCT_HARNESS_VARIANT,
+	helperMachine: "worktree",
+};
+
+/** The eval user's harness variant; the test account's; the product's for everyone else. */
 export async function harnessVariantForUser(
 	userId: string,
 ): Promise<HarnessVariant> {
+	if (userId === TEST_ACCOUNT_ID) return TEST_ACCOUNT_VARIANT;
 	if (!devEvalUsersEnabled()) return PRODUCT_HARNESS_VARIANT;
 	const row = await evalUserRow(userId);
 	return row
