@@ -638,6 +638,10 @@ function harnessToolActivity(
 			return { verb: "Asked to push", target: text("branch") };
 		case "ask_user":
 			return { verb: "Asked you to choose" };
+		case "change_model":
+			return { verb: "Changed its model", target: text("model") };
+		case "agent_models":
+			return { verb: "Looked up models" };
 		case "request_project_secret": {
 			const secrets = Array.isArray(input.secrets) ? input.secrets : null;
 			if (!secrets)

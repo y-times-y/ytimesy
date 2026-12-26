@@ -118,6 +118,21 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				"No active wakes.",
 			],
 			[
+				"ownModel",
+				() =>
+					ports.ownModel({
+						userId: USER,
+						sessionId: SESSION,
+						request: { model: "claude-code/opus", continue: true },
+						running: { reasoning: "low" },
+					}),
+				{
+					request: { model: "claude-code/opus", continue: true },
+					running: { reasoning: "low" },
+				},
+				{ changed: false, error: "No." },
+			],
+			[
 				"peerSend",
 				() =>
 					ports.peerThreadSend({

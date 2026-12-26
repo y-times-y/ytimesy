@@ -348,8 +348,11 @@ export const WAKE_OPENING_STEERED =
 	"This arrived while you were working on your current reply.";
 /** A chat's own wake (chat-wake.ts). */
 export const WAKE_OPENING_CHAT = "Your wake fired:";
+/** An agent changed its own model and goes on at once (own-model.ts). */
+export const OWN_MODEL_OPENING = "Your model change took effect:";
 export const INTERNAL_INPUT_OPENINGS = [
 	WAKE_OPENING_CHAT,
+	OWN_MODEL_OPENING,
 	WAKE_OPENING_CHANGED,
 	WAKE_OPENING_PROACTIVE,
 	WAKE_OPENING_STEERED,

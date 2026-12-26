@@ -117,6 +117,7 @@ import {
 	cleanNextSuggestion,
 	nextSuggestionAllowed,
 } from "#/domain/next-suggestion";
+import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { posixShellCommand, posixShellQuoted } from "#/domain/posix-command";
 import {
 	agentSecretsEnvFile,
@@ -328,6 +329,7 @@ import {
 	type NextSuggestionPrefix,
 } from "../services/next-message-suggestion";
 import { openCustomizeTools } from "../services/open-customize-tool";
+import { changeModelTools } from "../services/own-model-tool";
 import { planTool } from "../services/plan-tool";
 import { pluginSkillTools } from "../services/plugin-skill-tools";
 import {
@@ -2311,6 +2313,7 @@ async function runApiTurnAttempt(
 			waitDeadlineAt: step?.waitDeadlineAt,
 			roleModels: variant.roleModels,
 			modelChoice: variant.subagentModel === "on",
+			personCanAnswer: rootChat,
 			helperMachine: sharedMachine ? "worktree" : "fork",
 			lead: variant.lead,
 			y: variant.y === "on",
@@ -2326,6 +2329,22 @@ async function runApiTurnAttempt(
 			? withRedactedResults(subagentTools(subagentContext), redact)
 			: pairJudge
 				? withRedactedResults(checkerWorkerTools(subagentContext), redact)
+				: {};
+		// An agent that can list the models may change its own (own-model.ts). A
+		// checker's and a persistent writer's are the harness's choice.
+		const changesOwnModel =
+			SUBAGENT_MODELS_TOOL in delegation &&
+			!evaluation &&
+			!sideConversation &&
+			!ySquared &&
+			owner.agentRole !== "checker" &&
+			!isActiveSidekick(owner);
+		const runsAlternateContext =
+			(subscription?.alternateContext ?? apiSettings.alternateContext) === true;
+		const runningSpeed = subscription?.fast
+			? { speed: "fast" as const }
+			: apiSettings.speed
+				? { speed: apiSettings.speed }
 				: {};
 		// Lead mode fusion (src/server/services/fusion-lead.ts): the harness
 		// starts the request's exploration and Main waits for it; during build
@@ -2520,6 +2539,22 @@ async function runApiTurnAttempt(
 							commandTools: originalTools,
 						})
 					: {},
+			ownModel: changesOwnModel
+				? changeModelTools({
+						helper: !!owner.parentSessionId,
+						answer: (request) =>
+							ports.ownModel({
+								userId: owner.userId,
+								sessionId: owner.id,
+								request,
+								running: {
+									...(turnReasoning ? { reasoning: turnReasoning } : {}),
+									...runningSpeed,
+									...(runsAlternateContext ? { alternateContext: true } : {}),
+								},
+							}),
+					})
+				: {},
 			onComputer: Boolean(ports.contentStaysHere),
 			moveToCloud: chatMoveTools({
 				rootChat,
@@ -2959,6 +2994,7 @@ async function runApiTurnAttempt(
 							...SECRET_REQUEST_END_TURN_TOOLS,
 							...ASK_USER_END_TURN_TOOLS,
 						],
+						endTurnWhenSaid: [AGENT_TOOL, CHANGE_MODEL_TOOL],
 					}
 				: {}),
 			onToolMetric: (metric) => {
@@ -3825,7 +3861,9 @@ async function runApiTurnAttempt(
 					// A proposed plan or a secret request is the turn's result; it waits for the user.
 					item.kind === "planProposal" ||
 					item.kind === "secretRequest" ||
-					item.kind === "userQuestion",
+					item.kind === "userQuestion" ||
+					// The agent moved to another model, whose turn carries on.
+					(item.kind === "notice" && item.modelChange),
 			)
 		)
 			throw new IncompleteAgentTurn("missing-final-result");
@@ -5068,6 +5106,8 @@ function turnTools(input: {
 	describeSecret: ToolSet;
 	/** wake_me, for a person's root chat's own agent and its helpers. */
 	wakes: ToolSet;
+	/** change_model, where the agent can also list the models. */
+	ownModel: ToolSet;
 	/** move_to_cloud, in a root chat on a computer. */
 	moveToCloud: ToolSet;
 	/** The chat runs on the person's own computer. */
@@ -5111,6 +5151,7 @@ function turnTools(input: {
 					...input.saveSecret,
 					...input.describeSecret,
 					...input.wakes,
+					...input.ownModel,
 					...input.moveToCloud,
 				},
 				redact,
@@ -5142,6 +5183,7 @@ function inLeanToolOrder(
 		AGENT_TOOL,
 		AGENT_SEND_TOOL,
 		SUBAGENT_MODELS_TOOL,
+		CHANGE_MODEL_TOOL,
 		...groups.webSearch,
 		REQUEST_PROJECT_SECRET_TOOL,
 		ASK_USER_TOOL,

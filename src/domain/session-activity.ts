@@ -83,6 +83,8 @@ const TOOL_GLYPHS: Readonly<Record<string, SessionActivityGlyph>> = {
 	ask_user: "plan",
 	agent: "agent",
 	agent_send: "agent",
+	agent_models: "agent",
+	change_model: "agent",
 	[CODE_MODE_TOOL]: "code",
 	// Written by the review and attempt loops.
 	review_check: "review",

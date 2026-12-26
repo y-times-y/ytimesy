@@ -24,6 +24,7 @@ import type { LimitRotation } from "../adapters/subscription-accounts";
 import type { YSquaredCrewClient } from "../adapters/y-squared-crew-client";
 import type { MachineGitStep } from "../services/machine-git";
 import type { McpCatalogEntry } from "../services/mcp-tools";
+import type { OwnModelAnswer } from "../services/own-model";
 import type { RemoteCommandReceipts } from "../services/remote-command-receipts";
 import type { SubagentToolDeps } from "../services/subagent-tools";
 import type { SubagentMemory, TurnMemory } from "../services/turn-memory";
@@ -409,6 +410,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		wakes: ({ input }) => call<string>("wakes", { input }),
 		// The edge decides when it settles the turn (settleHelperReport).
 		parkWaitingHelper: async () => false,
+		ownModel: ({ request, running }) =>
+			call<OwnModelAnswer>("ownModel", { request, running }),
 		peerThreadRead: ({ id }) => call<string>("peerThread", { id }),
 		planFailover: (input) => call("planFailover", input),
 		helperStepDeps: {

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { mcpToolName } from "../../domain/mcp-tool-call";
+import { paidModelQuestion } from "../../domain/paid-model";
 
 /**
  * A whole turn through the real `runApiTurn` on a box: claim, steps, tools on
@@ -832,6 +833,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				// subagentModel=on (the product default): lists the models a helper may use; a list that cannot be read on a box is empty, never wider.
 				"agent_models",
 				"agent_send",
+				// Its own model, wherever agent_models is offered.
+				"change_model",
 				"request_project_secret",
 				"ask_user",
 				"request_push_approval",
@@ -854,6 +857,78 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		// A cloud chat's agent knows how ytimesy itself is changed.
 		expect(bodies[0]).toContain(
 			"ytimesy, the app this chat is in, can be changed by asking",
+		);
+	}, 60_000);
+
+	it("changes its own model at the edge, ends the turn there and leaves one quiet line", async () => {
+		const s = await scenario({
+			model: [
+				{
+					tool: "change_model",
+					input: { model: "claude-code/opus", continue: true },
+				},
+				{ text: "Never asked for." },
+			],
+		});
+		const asked: unknown[] = [];
+		(s.edge.state.ports as Record<string, unknown>).ownModel = async (
+			args: unknown,
+		) => {
+			asked.push(args);
+			return {
+				changed: true,
+				endsTurn: true,
+				next: "Stop here.",
+				modelChange: {
+					modelId: "claude-code/opus",
+					harness: "api",
+					label: "Opus",
+					at: 1,
+				},
+			};
+		};
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+		expect(s.modelCalls()).toBe(1);
+		expect(asked).toEqual([
+			{
+				request: { model: "claude-code/opus", continue: true },
+				running: expect.any(Object),
+			},
+		]);
+		expect(s.edge.row.items).toContainEqual(
+			expect.objectContaining({
+				kind: "notice",
+				message: "Model changed to Opus by the agent",
+			}),
+		);
+	}, 60_000);
+
+	it("a question about a paid model ends the turn with its card", async () => {
+		const s = await scenario({
+			model: [
+				{ tool: "change_model", input: { model: "api/c1/sol" } },
+				{ text: "Never asked for." },
+			],
+		});
+		(s.edge.state.ports as Record<string, unknown>).ownModel = async () => ({
+			asked: true,
+			endsTurn: true,
+			...paidModelQuestion({
+				id: "api/c1/sol",
+				label: "Sol",
+				route: "My key",
+				billing: "key",
+			}),
+		});
+		await s.run();
+		expect(s.edge.row.state).toBe("completed");
+		expect(s.modelCalls()).toBe(1);
+		expect(s.edge.row.items).toContainEqual(
+			expect.objectContaining({
+				kind: "userQuestion",
+				paidModel: { id: "api/c1/sol", label: "Sol" },
+			}),
 		);
 	}, 60_000);
 

@@ -316,7 +316,7 @@ export async function sendSubscriptionTask(
 		throw new Error("Selected subscription model is unavailable.");
 	const alternateContext =
 		input.alternateContext ??
-		(!selection && inherited?.alternateContext === true);
+		(selection ?? inherited)?.alternateContext === true;
 	if (
 		alternateContext &&
 		!continuing &&

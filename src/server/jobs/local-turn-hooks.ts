@@ -90,6 +90,8 @@ export type LocalTurnHooks = {
 				/** The chats used last: their commands are watched again after a restart. */
 				readonly recentChats: () => readonly string[];
 			};
+		/** The chat's row shows this model from now on (its agent changed it). Absent in an older app. */
+		readonly noteModel?: (chatId: string, modelId: string) => void;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 		/**

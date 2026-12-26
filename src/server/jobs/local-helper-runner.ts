@@ -79,6 +79,8 @@ export type LocalHelpersInput = {
 	readonly stopChat: (chatId: string) => boolean;
 	/** This computer's models, which a helper may start its own helpers on. */
 	readonly models?: () => readonly ThreadModel[];
+	/** The person's "Ask before using a paid key" (local-only-ports.ts). */
+	readonly askBeforePaid?: () => Promise<boolean>;
 	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
 	/** What wakes the helpers (local-helper-waits.ts). Absent: nothing does here. */
 	readonly waits?: HelperWaits;
@@ -186,6 +188,9 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 							title: helper.title,
 						}),
 						...(input.models ? { models: input.models } : {}),
+						...(input.askBeforePaid
+							? { askBeforePaid: input.askBeforePaid }
+							: {}),
 					}),
 					...(progress ? { onLocalProgress: progress } : {}),
 					...(input.now ? { now: input.now } : {}),

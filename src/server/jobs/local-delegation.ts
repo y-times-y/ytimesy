@@ -1,8 +1,17 @@
-import type { ToolSet } from "ai";
+import { type ToolSet, tool } from "ai";
+import { z } from "zod";
 import { helperMayWake, helperWaitingText } from "#/domain/helper-wait";
 import type { SessionItem } from "#/domain/session-item";
-import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
+import {
+	SUBAGENT_MODELS_TOOL,
+	subagentModelListText,
+	subagentModelPool,
+	withheldPaidModels,
+} from "#/domain/subagent-model-choice";
+import type { ThreadModel } from "#/domain/y-squared-models";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
+import type { OwnModelAnswer } from "../services/own-model";
+import { changeModelTools } from "../services/own-model-tool";
 import { subagentReport } from "../services/subagent-runtime";
 import { subagentTools } from "../services/subagent-tools";
 import { deviceSubagentToolDeps } from "./device-subagent-deps";
@@ -145,6 +154,53 @@ export const LOCAL_DELEGATION_TOOLS = [
 	SUBAGENT_MODELS_TOOL,
 ] as const;
 
+/**
+ * change_model for a Claude Code turn on this computer, with the list to
+ * choose from: `agent_models` is among the delegation tools; a folder without
+ * git has none of those, so there it is served alone.
+ */
+export function localOwnModelTools(input: {
+	readonly session: TurnBoxTurnSession;
+	readonly delegation: ToolSet;
+	readonly helper: boolean;
+	/** The route id this turn runs on. */
+	readonly modelId: string;
+	readonly reasoning?: string;
+}): ToolSet {
+	const { session, reasoning } = input;
+	const models = async () => {
+		const { models, askBeforePaid } = (await session.port(
+			"deviceModels",
+			{},
+		)) as { models: ThreadModel[]; askBeforePaid?: boolean };
+		return subagentModelPool(
+			withheldPaidModels(models, input.modelId, askBeforePaid ?? true),
+			input.modelId,
+		);
+	};
+	return {
+		...(SUBAGENT_MODELS_TOOL in input.delegation
+			? {}
+			: {
+					[SUBAGENT_MODELS_TOOL]: tool({
+						description:
+							"The models this chat can run on right now, each with its id, cost class and reasoning levels.",
+						inputSchema: z.object({}),
+						execute: async () =>
+							subagentModelListText(await models(), true, input.modelId),
+					}),
+				}),
+		...changeModelTools({
+			helper: input.helper,
+			answer: async (request) =>
+				(await session.port("ownModel", {
+					request,
+					running: reasoning ? { reasoning } : {},
+				})) as OwnModelAnswer,
+		}),
+	};
+}
+
 export async function localDelegationTools(input: {
 	readonly session: TurnBoxTurnSession;
 	readonly env: NodeJS.ProcessEnv;
@@ -191,6 +247,7 @@ export async function localDelegationTools(input: {
 		signal: input.signal,
 		deps,
 		modelChoice: true,
+		personCanAnswer: !parent.parentSessionId,
 		...(input.reasoning ? { parentReasoning: input.reasoning } : {}),
 	});
 	const served: ToolSet = {};

@@ -16,6 +16,7 @@ import { CODE_MODE_TOOL } from "#/domain/code-mode";
 import { SHARED_WRITER_PLACE } from "#/domain/delegation-policy";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import type { WorkspaceId } from "#/domain/ids";
+import { CHANGE_MODEL_TOOL, OWN_MODEL_GAIN } from "#/domain/own-model";
 import { isReaderRole, type SubagentRole } from "#/domain/subagent";
 import {
 	SUBAGENT_MODEL_GAIN,
@@ -98,6 +99,9 @@ export function claudeCodeDelegation(
 			? [
 					`mcp__ytimesy__agent's ${SUBAGENT_MODEL_GAIN}. mcp__ytimesy__agent_models lists what can run now.`,
 				]
+			: []),
+		...(toolNames.includes(CHANGE_MODEL_TOOL)
+			? [`mcp__ytimesy__${CHANGE_MODEL_TOOL} ${OWN_MODEL_GAIN}`]
 			: []),
 		"Keep working while helpers run; stop them with agent_send once you have what you need. A report is a claim: verify it. A refused start means do the work yourself.",
 		...(agentRole

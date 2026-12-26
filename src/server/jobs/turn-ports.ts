@@ -2,6 +2,7 @@ import type { WakeInput } from "#/domain/chat-wake";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type { HarnessVariant } from "#/domain/harness-variant";
 import type { HtmlPreviewPort } from "#/domain/html-render";
+import type { OwnModelRequest } from "#/domain/own-model";
 import type { SessionItem } from "#/domain/session-item";
 import type {
 	AgentSessionRecord,
@@ -80,6 +81,8 @@ import type { MachineGitStep } from "../services/machine-git";
 import type { McpConnection } from "../services/mcp-tools";
 import type { materializeMessageAttachments } from "../services/message-attachments";
 import type { FailoverPlan } from "../services/model-failover";
+import type { OwnModelAnswer } from "../services/own-model";
+import type { RunningTurnSettings } from "../services/own-model-cloud";
 import type { recordCloudProjectReport } from "../services/project-knowledge";
 import type {
 	loadAgentProjectSecrets,
@@ -343,6 +346,13 @@ export interface TurnPorts {
 		helper: AgentSessionRecord,
 		items: readonly SessionItem[],
 	) => Promise<boolean>;
+	/** change_model's answer, from where the chat is kept (own-model.ts). */
+	readonly ownModel: (input: {
+		readonly userId: string;
+		readonly sessionId: string;
+		readonly request: OwnModelRequest;
+		readonly running: RunningTurnSettings;
+	}) => Promise<OwnModelAnswer>;
 	readonly peerThreadRead: (input: {
 		readonly userId: string;
 		readonly projectId: string;

@@ -5,6 +5,7 @@
  * system prompt. One place, so the two cannot drift apart.
  */
 
+import { OWN_MODEL_GAIN } from "./own-model";
 import { SUBAGENT_MODEL_GAIN } from "./subagent-model-choice";
 
 /** The file tools. Bash does their work everywhere, with `view_image` beside it (docs/builder-tool-surface.md). */
@@ -108,6 +109,7 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 	agent:
 		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
 	agent_models: `"agent_models" lists the models a helper can run on; agent's ${SUBAGENT_MODEL_GAIN}`,
+	change_model: `"change_model" ${OWN_MODEL_GAIN}`,
 	view_image:
 		'"view_image" shows you an image file; everything else about files is Bash',
 	request_project_secret: '"request_project_secret" asks the user for a secret',
@@ -122,6 +124,7 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 const NAMED_ORDER = [
 	"agent",
 	"agent_models",
+	"change_model",
 	"view_image",
 	"request_project_secret",
 	"ask_user",

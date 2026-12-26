@@ -338,6 +338,8 @@ export type ChatMeta = {
 	readonly model?: string;
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
 	readonly route?: { readonly modelId: string; readonly revision: string };
+	/** The model (its route id) the chat's agent moved itself to in the last turn; gone once another turn starts. */
+	readonly nextModel?: string;
 	/**
 	 * The chat's git branch on this computer: decided once before its first
 	 * turn and then only followed (src/domain/chat-branch.ts). A branch name

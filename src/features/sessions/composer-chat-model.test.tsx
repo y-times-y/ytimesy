@@ -44,7 +44,11 @@ const sent = [
 	{ kind: "agentMessage", id: "a1", text: "Hello there" },
 ] as unknown as SessionItem[];
 
-function session(chatId: string, listedModelId: string): PublicCodexSession {
+function session(
+	chatId: string,
+	listedModelId: string,
+	items: SessionItem[] = sent,
+): PublicCodexSession {
 	return {
 		snapshotAvailable: false,
 		workspaceId: "w",
@@ -55,12 +59,16 @@ function session(chatId: string, listedModelId: string): PublicCodexSession {
 		blockedListedModelIds: [],
 		canSend: true,
 		turnStatus: "idle",
-		items: sent,
+		items,
 	};
 }
 
 /** The composer's model button for the open chat, as the page draws it. */
-function modelButton(chatId: string, listedModelId: string) {
+function modelButton(
+	chatId: string,
+	listedModelId: string,
+	items: SessionItem[] = sent,
+) {
 	const client = new QueryClient();
 	client.setQueryData(DEVICES_KEY, { enabled: true, devices: [computer] });
 	client.setQueryData(chatPlacementKey(chatId), {
@@ -72,7 +80,7 @@ function modelButton(chatId: string, listedModelId: string) {
 		<RenderAsHydrated.Provider value={true}>
 			<QueryClientProvider client={client}>
 				<SessionLauncher
-					session={session(chatId, listedModelId)}
+					session={session(chatId, listedModelId, items)}
 					busy={false}
 					harnessId="api"
 					onHarnessIdChange={() => {}}
@@ -107,6 +115,34 @@ describe("the composer's model across a thread switch", () => {
 		noteChatModelChoice("chat-a", "api", OPUS);
 		expect(modelButton("chat-b", SONNET)).toContain("Sonnet");
 		expect(modelButton("chat-b", SONNET)).not.toContain("Opus");
+	});
+});
+
+describe("the agent changed its own model", () => {
+	beforeEach(() => forgetChatModelChoices());
+	const changed = [
+		...sent,
+		{
+			kind: "notice",
+			id: "c1",
+			message: "Model changed to Claude Opus by the agent",
+			modelChange: {
+				modelId: OPUS,
+				harness: "api",
+				label: "Claude Opus",
+				at: 100,
+			},
+		},
+	] as unknown as SessionItem[];
+
+	it("the first paint is on its model, over what this page last sent on", () => {
+		noteChatModelChoice("chat-a", "api", SONNET, 50);
+		expect(modelButton("chat-a", SONNET, changed)).toContain("Opus");
+	});
+
+	it("a model the person picked after it stays", () => {
+		noteChatModelChoice("chat-a", "api", SONNET, 200);
+		expect(modelButton("chat-a", OPUS, changed)).toContain("Sonnet");
 	});
 });
 

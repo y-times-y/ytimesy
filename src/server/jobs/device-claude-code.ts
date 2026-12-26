@@ -43,7 +43,7 @@ import {
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { LocalComputerLink, TurnOrigin } from "#/domain/local-computer";
-import { isSafeLocalModelId } from "#/domain/local-route";
+import { isSafeLocalModelId, localRouteId } from "#/domain/local-route";
 import {
 	localMemoryInstructions,
 	localMemoryPart,
@@ -59,7 +59,9 @@ import {
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
+import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { isSideChat } from "#/domain/side-chat";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { apiAgentCommandTools } from "../services/api-agent-command-tools";
@@ -131,6 +133,7 @@ import {
 	canWakeHelper,
 	fileHelperReport,
 	localDelegationTools,
+	localOwnModelTools,
 	parkWaitingHelper,
 } from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
@@ -768,6 +771,21 @@ async function runClaudeCodeTurn(
 					...(turnReasoning ? { reasoning: turnReasoning } : {}),
 				}).catch(() => ({}))
 			: {};
+	// Its own model, as our own agent's turn has it (own-model.ts).
+	const ownModelTools: ToolSet =
+		!ySquared &&
+		worktree &&
+		owner &&
+		!isSideChat(owner) &&
+		owner.agentRole !== "checker"
+			? localOwnModelTools({
+					session,
+					delegation,
+					helper: Boolean(owner.parentSessionId),
+					modelId: localRouteId("claude-code", turn.model_id),
+					...(turnReasoning ? { reasoning: turnReasoning } : {}),
+				})
+			: {};
 	// Moving this chat to the cloud: the same tool, approval and native
 	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
 	const rootChat = Boolean(owner) && !owner?.parentSessionId;
@@ -826,6 +844,7 @@ async function runClaudeCodeTurn(
 					...LOCAL_YTIMESY_TOOLS,
 					...Object.keys(viewImage),
 					...Object.keys(delegation),
+					...(CHANGE_MODEL_TOOL in ownModelTools ? [CHANGE_MODEL_TOOL] : []),
 					...Object.keys(moveTools),
 					...Object.keys(wakeTools),
 				],
@@ -970,6 +989,7 @@ async function runClaudeCodeTurn(
 					...pushApproval,
 					...moveTools,
 					...wakeTools,
+					...ownModelTools,
 					...delegation,
 					...computerTurn?.tools,
 				},

@@ -794,6 +794,12 @@ describe("the start note's request", () => {
 				{ kind: "agentMessage", id: "a", text: "ok" } as never,
 			]),
 		).toBeNull();
+		// What ytimesy writes to the agent itself is nobody's message.
+		for (const own of [
+			"Your model change took effect: you now run on Sonnet · high.",
+			"Agent 1 (researcher) finished:\n\nAll good.",
+		])
+			expect(crewRequestFromStartItems([msg(own)])).toBeNull();
 		expect(crewRequestFromStartItems([])).toBeNull();
 		expect(crewRequestFromStartItems([msg("x".repeat(500))])?.length).toBe(200);
 	});
