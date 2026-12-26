@@ -161,6 +161,16 @@ describe("assistant Markdown", () => {
 			expect(textOf(html)).not.toContain(":needs-you:");
 		}
 	});
+	it("marks a thread that needs you with a question, never the issue icon", () => {
+		for (const text of [
+			":needs-you: Ship it that way?",
+			'::event{kind="needs-you"} Ship it?',
+		]) {
+			const html = render(text);
+			expect(html).toMatch(/<svg[^>]*lucide-message-circle-question/);
+			expect(html).not.toContain("lucide-circle-dot");
+		}
+	});
 	it("does not execute raw HTML or unsafe URLs or load remote images", () => {
 		const html = render(
 			"[bad](javascript:alert%281%29)\n\n<script>alert(1)</script>\n\n![Preview](https://example.com/tracker.png)",
