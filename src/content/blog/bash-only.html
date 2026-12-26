@@ -5,6 +5,7 @@
 </div>
 
 <p>Most coding agents give the model at least four tools for working with files: read, write, edit and bash.</p>
+<p>ytimesy’s agent has other tools too: code mode, where the model writes a small program that calls its tools, plus tools to view images, open web pages, keep a plan and start other agents. This post isn’t about those. It compares bash with read, write and edit.</p>
 <p>The first three were there for a good reason. Earlier models were bad at editing through a shell. They broke quotes, botched <code>sed</code> and rewrote whole files to change one line.</p>
 <p>So when GPT-6.3 Astra and Opus 5.6 came out, I wanted to see if they even need those tools anymore. What I found:</p>
 <ul>
@@ -72,7 +73,7 @@ change files with it too.</pre>
 <p>Quotes, backticks and Makefile tabs are where shell editing used to fall apart. Now they’re some of bash’s biggest wins.</p>
 
 <h2>In our real setup, the gap got bigger</h2>
-<p>The test above was stripped down on purpose. ytimesy’s own agent also has a tool that runs small programs and a planning tool. So I ran the ten tasks again that way, once each, with GPT-6.3 Astra.</p>
+<p>The test above was stripped down on purpose. ytimesy’s own agent also has code mode and a planning tool. So I ran the ten tasks again that way, once each, with GPT-6.3 Astra.</p>
 <figure class="tbl">
 <table class="rt">
 <thead><tr><th class="model"></th><th>Four tools</th><th>Only bash</th><th class="us">Change</th></tr></thead>
@@ -123,7 +124,7 @@ change files with it too.</pre>
 <p>All five of Opus 5.6’s edits were to Claude Code’s own memory notes. <strong>On the code itself: zero.</strong></p>
 
 <h2>So I deleted them</h2>
-<p>ytimesy’s agent now just uses bash.</p>
+<p>ytimesy’s agent no longer has read, write or edit. It does all of that with bash, and keeps code mode and its other tools.</p>
 
 <h2>Check it yourself</h2>
 <ul>
