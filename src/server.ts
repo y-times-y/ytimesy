@@ -14,6 +14,7 @@ import { handleLocalLiveRead } from "./server/sockets/local-live-read";
 import { handleUserHubSocket } from "./server/sockets/user-hub-socket";
 import { handleWorkerSocket } from "./server/sockets/worker-sockets";
 import { proxyAnalytics } from "./server/web/analytics-proxy";
+import { blogFeed } from "./server/web/blog-feed";
 import { canonicalOriginRedirect } from "./server/web/canonical-origin";
 import { EARLY_HINT_LINKS } from "./server/web/early-hints";
 import {
@@ -96,6 +97,8 @@ export default createServerEntry({
 		}
 		const redirect = canonicalOriginRedirect(incoming, process.env.APP_URL);
 		if (redirect) return redirect;
+		const feed = blogFeed(incoming);
+		if (feed) return withSecurityHeaders(feed);
 		const crossOrigin = serverFnOriginRejection(incoming, process.env.APP_URL);
 		if (crossOrigin) return withSecurityHeaders(crossOrigin);
 		const request = limitRequestBody(incoming);
