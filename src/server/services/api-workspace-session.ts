@@ -52,7 +52,6 @@ import {
 	type AgentSessionRecord,
 	agentSessionForOwner,
 	agentSessionMetadataForOwner,
-	descendantAgentSessionMetadata,
 	openPageForOwner,
 	sessionHoldsUserMessage,
 } from "../adapters/agent-sessions";
@@ -82,7 +81,7 @@ import {
 import { loadModelFailoverPreferences } from "../adapters/model-failover-preferences";
 import { threadModelSettings } from "../adapters/thread-model";
 import { openAgentSession } from "./agent-session-machine";
-import { cancelServerTurn } from "./cancel-server-turn";
+import { stopChatAndHelpers } from "./cancel-server-turn";
 import {
 	type CodexSessionScope,
 	emptyCodexSession,
@@ -894,15 +893,5 @@ async function sentView(
 export async function stopApiWorkspaceTask(scope: CodexSessionScope) {
 	if (!scope.sessionId) throw new Error("Select a chat first.");
 	const { userId, sessionId } = scope;
-	await cancelServerTurn(userId, sessionId, "user-stop");
-	// Stop on a parent stops its whole subagent tree; cancelled children send no reports.
-	await Promise.all(
-		(await descendantAgentSessionMetadata(userId, sessionId))
-			.filter((child) => child.agentRole && child.turnStatus === "running")
-			.map((child) =>
-				cancelServerTurn(userId, child.id, "user-stop-subagent").catch(
-					() => {},
-				),
-			),
-	);
+	await stopChatAndHelpers(userId, sessionId);
 }
