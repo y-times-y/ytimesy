@@ -14,6 +14,8 @@ export type MemoryLoad = {
 	readonly agents: { readonly count: number; readonly bytes: number };
 	/** Commands agents left running (a dev server), and what those started. */
 	readonly servers: { readonly bytes: number };
+	/** The GitHub repository (`owner/name`) of the folder the chat would work in; it stays in the page. */
+	readonly repository?: string | null;
 };
 
 const MB = 1024 * 1024;

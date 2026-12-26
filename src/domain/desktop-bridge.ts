@@ -822,8 +822,8 @@ export interface LocalChatsBridge {
 		folder: string,
 		guard: boolean,
 	): Promise<LocalChatsState>;
-	/** This computer's memory while the system says it is low; null while it does not. Absent in older apps. */
-	memoryLoad?(): Promise<MemoryLoad | null>;
+	/** This computer's memory while the system says it is low, with the repository of a picked folder; null while it is not low. Absent in older apps. */
+	memoryLoad?(folder?: string): Promise<MemoryLoad | null>;
 	/**
 	 * Allows the folder of a chat continued from a coding session (the first
 	 * message is the person's intent). The app reads the folder from its own

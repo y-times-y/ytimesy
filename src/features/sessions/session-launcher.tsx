@@ -2377,11 +2377,12 @@ export function SessionLauncher({
 			localModelChosen &&
 			target?.here === true,
 		Boolean(draft.trim()),
+		localFolder ?? null,
 	);
 	// Start in the cloud: the message goes once the chat is placed there, through
 	// the cloud's own steps (its model, GitHub, the consent question).
 	const cloudProject = cloudProjectOfFolder(
-		target?.folders.find((folder) => folder.path === localFolder)?.repo,
+		lowMemory.shown?.repository,
 		selectedProject,
 		projects,
 	);

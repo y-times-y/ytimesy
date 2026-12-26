@@ -1768,9 +1768,19 @@ export async function startLocalChats(input: {
 		packaged: app.isPackaged,
 		env: process.env,
 	});
-	handle(CHANNELS.localMemoryLoad, () =>
-		fakeMemory ? fakeMemory() : readMemoryLoad({ pids: claudePids }),
-	);
+	handle(CHANNELS.localMemoryLoad, async (_event, value) => {
+		const load = fakeMemory
+			? fakeMemory()
+			: await readMemoryLoad({ pids: claudePids });
+		if (!load) return null;
+		// Where the cloud would start: read here and now, only for a folder picked on this computer.
+		const folder =
+			typeof value === "string" ? store.allowedFolder(value) : null;
+		const repository = folder
+			? await folderRepository(folder, env).catch(() => null)
+			: null;
+		return { ...load, repository };
+	});
 	// A chat continued from a coding session: its first message allows its own
 	// folder (read here from the store by chat id, never named by the page),
 	// when that folder is still there and not too broad. See allow-chat-folder.ts.

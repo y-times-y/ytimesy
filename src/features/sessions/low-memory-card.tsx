@@ -36,11 +36,15 @@ function readAnswer(): LowMemoryAnswer | null {
  * read when the chat opens and again while the message is written, so a send
  * never waits for it. `here`: a new chat that starts on this computer.
  */
-export function useLowMemoryQuestion(here: boolean, writing: boolean) {
+export function useLowMemoryQuestion(
+	here: boolean,
+	writing: boolean,
+	folder: string | null,
+) {
 	const read = desktopBridge()?.local?.memoryLoad;
 	const reading = useQuery({
-		queryKey: ["local-memory-load"],
-		queryFn: () => read?.() ?? null,
+		queryKey: ["local-memory-load", folder],
+		queryFn: () => read?.(folder ?? undefined) ?? null,
 		enabled: here && Boolean(read) && stored(SWITCH) === "1",
 		refetchInterval: writing ? 30_000 : false,
 		staleTime: 5_000,
