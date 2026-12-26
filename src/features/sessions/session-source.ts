@@ -162,6 +162,9 @@ function read<K extends ReadKind>(
 	const id = (data as { sessionId?: string }).sessionId;
 	if (id && onComputer.has(id)) return live().then((web) => web[kind](data));
 	return server().then((result) => {
+		// Learned while the server was asked (the computer's list came): what the
+		// server holds of such a chat is an empty record, never the chat.
+		if (id && onComputer.has(id)) return live().then((web) => web[kind](data));
 		// A whole delta holds the view; a session read is the view.
 		const marked = ((result as { view?: unknown }).view ?? result) as {
 			agentSessionId?: string;
@@ -439,17 +442,21 @@ export async function noteComputerChat(chatId: string, deviceId: string) {
 	movedToCloud.delete(chatId);
 	const known = computerOfChat.get(chatId) === deviceId;
 	computerOfChat.set(chatId, deviceId);
-	// A place read before the page knew this (a reload opens the chat before the
-	// computer's list arrives) said Cloud: it is read again.
-	if (!known && typeof window !== "undefined")
-		window.dispatchEvent(
-			new CustomEvent(COMPUTER_CHAT_NOTED, { detail: { chatId } }),
-		);
 	// The computer answers sends for its own chat; nothing on the server says otherwise, so the page may send.
-	(await liveSource()).noteComputer(chatId, deviceId, {
-		canSend: true,
-		sendBlockers: [],
-	});
+	try {
+		(await liveSource()).noteComputer(chatId, deviceId, {
+			canSend: true,
+			sendBlockers: [],
+		});
+	} finally {
+		// A place, and a chat, read before the page knew this (a reload opens the
+		// chat before the computer's list arrives) were the server's: both are
+		// read again, now that the reads go to the computer.
+		if (!known && typeof window !== "undefined")
+			window.dispatchEvent(
+				new CustomEvent(COMPUTER_CHAT_NOTED, { detail: { chatId } }),
+			);
+	}
 }
 
 /** The chats this page saw move from a computer to the cloud. */

@@ -438,6 +438,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	COMPUTER_CHAT_NOTED,
 	changeQueuedOnComputer,
 	chatMovedToCloud,
 	computerChatDeviceId,
@@ -2994,6 +2995,23 @@ export function WorkspaceHome({
 		refetchOnWindowFocus: true,
 	});
 	refetchOpenSession.current = () => void sessionRead.refetch();
+	// The open chat turns out to be on a computer: the empty view the server gave
+	// is not the chat. It is opening until the computer answers.
+	useEffect(() => {
+		const noted = (event: Event) => {
+			const { chatId } = (event as CustomEvent<{ chatId: string }>).detail;
+			if (
+				chatId !== selectedSessionIdRef.current ||
+				composerDraftRef.current ||
+				currentSessionRef.current.items.length > 0
+			)
+				return;
+			setLoadingChatId(chatId);
+			refetchOpenSession.current();
+		};
+		window.addEventListener(COMPUTER_CHAT_NOTED, noted);
+		return () => window.removeEventListener(COMPUTER_CHAT_NOTED, noted);
+	}, []);
 	// The blank-chat check (docs/diagnostics.md): a chat is selected and, for
 	// three seconds, its view is not on the page (no transcript and no
 	// composer, or a view that is not this chat's). Reported once per chat
