@@ -449,7 +449,7 @@ export async function startLoopbackMcp(input: {
 						? {
 								PostToolUse: [
 									{
-										matcher: "Write|Edit|MultiEdit|NotebookEdit",
+										matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit",
 										hooks: [
 											{
 												type: "http",
