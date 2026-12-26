@@ -233,7 +233,7 @@ describe("deciding the branch before the first turn", () => {
 		const memory = memoryRecord();
 		await expect(
 			ensureChatWorktree(repo, CHAT, env, undefined, memory.record),
-		).rejects.toThrow(/at least one commit/);
+		).rejects.toThrow(/Make one commit in app/);
 		expect(
 			fs.existsSync(path.join(base, ".ytimesy-worktrees", "app-abcdef12")),
 		).toBe(false);

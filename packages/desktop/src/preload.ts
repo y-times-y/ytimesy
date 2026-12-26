@@ -100,8 +100,9 @@ if (
 				}
 			: {}),
 		onAppEvent: (listener) => {
-			const forward = (_event: unknown, name: unknown) => {
-				if (typeof name === "string") listener(name as never);
+			const forward = (_event: unknown, name: unknown, why: unknown) => {
+				if (typeof name === "string")
+					listener(name as never, typeof why === "string" ? why : undefined);
 			};
 			ipcRenderer.on(CHANNELS.appEvent, forward);
 			// The page is listening: the app hands over what it kept meanwhile.

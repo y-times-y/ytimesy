@@ -425,20 +425,21 @@ async function startCrashReporter() {
  * then handed to it: the page sends them to analytics under the user's
  * consent. The app has no tracker of its own. Bounded, oldest dropped.
  */
-const pendingAppEvents: DesktopEventName[] = [];
+const pendingAppEvents: { name: DesktopEventName; errorClass?: string }[] = [];
 /** The same names, kept for diagnostics (no content: names only). */
 const recentAppEvents: DesktopEventName[] = [];
 /** App pages listening now (onAppEvent): they get each event as it happens. */
 const appEventListeners = new Set<WebContents>();
-function reportAppEvent(name: DesktopEventName) {
+function reportAppEvent(name: DesktopEventName, errorClass?: string) {
 	const live = [...appEventListeners].filter(
 		(contents) =>
 			!contents.isDestroyed() &&
 			appOriginFrom(contents.getURL()) === APP_ORIGIN,
 	);
-	for (const contents of live) contents.send(CHANNELS.appEvent, name);
+	for (const contents of live)
+		contents.send(CHANNELS.appEvent, name, errorClass);
 	if (live.length === 0) {
-		pendingAppEvents.push(name);
+		pendingAppEvents.push({ name, errorClass });
 		if (pendingAppEvents.length > 50) pendingAppEvents.shift();
 	}
 	recentAppEvents.push(name);
@@ -1187,8 +1188,8 @@ function registerBridge() {
 			contents.once("did-navigate", forget);
 			contents.once("destroyed", forget);
 		}
-		for (const name of pendingAppEvents.splice(0))
-			contents.send(CHANNELS.appEvent, name);
+		for (const { name, errorClass } of pendingAppEvents.splice(0))
+			contents.send(CHANNELS.appEvent, name, errorClass);
 	});
 	ipcMain.handle(CHANNELS.openLink, (event, url: unknown) => {
 		const from = event.senderFrame?.url;
