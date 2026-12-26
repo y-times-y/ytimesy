@@ -29,6 +29,7 @@ import {
 	cpSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	rmSync,
 	writeFileSync,
@@ -45,6 +46,7 @@ import { buildOrigin } from "./build-origin";
 import { bootCheck } from "./origin-boot-check";
 import { originEnvironment, staleParameters } from "./origin-env";
 import { acceptedBy, swapSteps } from "./origin-rollout";
+import { assertBuiltAnalytics } from "./production-settings";
 
 const root = resolve(import.meta.dirname, "..");
 const flag = (name: string) => process.argv.includes(name);
@@ -111,6 +113,14 @@ function buildRelease(folder: string): {
 	assets: string;
 } {
 	execFileSync("pnpm", ["build:node"], { cwd: root, stdio: "inherit" });
+	// Before anything is uploaded: the site must record its visitors.
+	const client = join(root, ".output/public/assets");
+	assertBuiltAnalytics(
+		process.env.VITE_POSTHOG_PROJECT_TOKEN,
+		readdirSync(client)
+			.filter((name) => name.endsWith(".js"))
+			.map((name) => readFileSync(join(client, name), "utf8")),
+	);
 	const stage = join(folder, "release");
 	mkdirSync(stage, { recursive: true });
 	cpSync(join(root, ".output"), join(stage, "output"), { recursive: true });
