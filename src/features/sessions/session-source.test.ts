@@ -425,3 +425,28 @@ describe("a browser that is given a chat on a computer already open", () => {
 		).toBe(false);
 	});
 });
+
+describe("a browser that learns late that a chat is on a computer", () => {
+	it("never takes the server's empty record of it for the chat (the read began before the computer's list came)", async () => {
+		const server = await import("./codex-session.fn");
+		const source = await import("./session-source");
+		let answer: (view: unknown) => void = () => undefined;
+		vi.mocked(server.getCodexSession).mockReturnValue(
+			new Promise((resolve) => {
+				answer = resolve;
+			}) as never,
+		);
+		// The computer does not answer either.
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async () => new Response("", { status: 504 })),
+		);
+		const read = source.readSession({
+			data: { projectId: "p", sessionId: CHAT, harnessId: "api" },
+		} as never);
+		await source.noteComputerChat(CHAT, "device");
+		answer({ agentSessionId: CHAT, items: [], turnStatus: "idle" });
+		await expect(read).rejects.toThrow();
+		vi.unstubAllGlobals();
+	});
+});
