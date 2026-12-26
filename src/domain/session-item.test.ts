@@ -20,6 +20,7 @@ import {
 	sendAppendedItems,
 	sendsAccepted,
 	sendsAfterView,
+	sendsNotInView,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionItemsWithMergedUsers,
@@ -911,5 +912,26 @@ describe("the chat a message goes to when the page changed after Enter", () => {
 			openChatForSend({ selectedChatId: "other", createdChatId: "made" }),
 		).toBeUndefined();
 		expect(openChatForSend({ createdChatId: null })).toBeUndefined();
+	});
+});
+
+describe("the page's own copies of sent messages", () => {
+	const sent = (id: string) => ({
+		kind: "userMessage" as const,
+		id: SessionItemId(id),
+		text: id,
+	});
+
+	it("leaves out the ones the chat's view holds", () => {
+		expect(sendsNotInView([sent("one"), sent("two")], [sent("one")])).toEqual([
+			sent("two"),
+		]);
+	});
+
+	it("is the same list when nothing arrived, so the page does not draw again", () => {
+		const none: ReturnType<typeof sent>[] = [];
+		expect(sendsNotInView(none, [sent("one")])).toBe(none);
+		const waiting = [sent("two")];
+		expect(sendsNotInView(waiting, [sent("one")])).toBe(waiting);
 	});
 });

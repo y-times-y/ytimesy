@@ -188,6 +188,7 @@ import {
 	type PushApprovalItem,
 	type SessionItem,
 	type SessionTurnStatus,
+	sendsNotInView,
 	sessionUsesFollowUpLayout,
 	visibleSessionItems,
 } from "#/domain/session-item";
@@ -601,19 +602,24 @@ export function SessionLauncher({
 		snapshotAvailable: session.snapshotAvailable,
 	});
 	const composerReady = (harnessReady && session.canSend) || canResumeFollowUp;
-	const listedCatalog =
-		session.models.length > 0
-			? session.models
-			: session.listedModelId
-				? [
-						{
-							id: session.listedModelId,
-							label:
-								listedModelDisplayName(session.listedModelId) ||
-								session.listedModelId,
-						},
-					]
-				: [];
+	// The same list while nothing it is made of changed: every model list below
+	// follows it, and the composer's model is checked again when those change.
+	const listedCatalog = useMemo(
+		() =>
+			session.models.length > 0
+				? session.models
+				: session.listedModelId
+					? [
+							{
+								id: session.listedModelId,
+								label:
+									listedModelDisplayName(session.listedModelId) ||
+									session.listedModelId,
+							},
+						]
+					: [],
+		[session.models, session.listedModelId],
+	);
 	const loadCatalog = useServerFn(getAgentModelCatalog);
 	const identity = authClient.useSession();
 	const queryClient = useQueryClient();
@@ -2259,16 +2265,7 @@ export function SessionLauncher({
 	}, [selectedModel?.id, selectedModel?.reasoning?.defaultLevelId]);
 
 	useEffect(() => {
-		setOptimisticItems((current) =>
-			current.filter(
-				(item) =>
-					item.kind !== "userMessage" ||
-					!session.items.some(
-						(existing) =>
-							existing.kind === "userMessage" && existing.id === item.id,
-					),
-			),
-		);
+		setOptimisticItems((current) => sendsNotInView(current, session.items));
 	}, [session.items]);
 
 	// Project setup: its request goes as soon as the new chat
