@@ -7,6 +7,12 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## Unreleased
+
+### Fixed
+- Opened straight from the download window or from Downloads, ytimesy could never update itself. It now offers to move to Applications, and opens the copy you already have there if that one is as new.
+- The first message in a project with no commits yet gets its answer.
+
 ## [0.2.0-beta.12] - 2026-12-25
 
 ### Changed
