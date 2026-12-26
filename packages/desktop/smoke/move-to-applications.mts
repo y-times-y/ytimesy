@@ -80,10 +80,19 @@ const image = path.join(work, "ytimesy.dmg");
 console.log(
 	run("/usr/bin/hdiutil", ["create", "-quiet", "-srcfolder", source, "-volname", "ytimesy", "-format", "UDRO", image]),
 );
-fs.mkdirSync(volume);
-console.log(
-	run("/usr/bin/hdiutil", ["attach", image, "-readonly", "-nobrowse", "-mountpoint", volume]),
-);
+const attach = () => {
+	fs.mkdirSync(volume, { recursive: true });
+	run("/usr/bin/hdiutil", [
+		"attach",
+		image,
+		"-readonly",
+		"-nobrowse",
+		"-mountpoint",
+		volume,
+	]);
+	if (!fs.existsSync(fromImage)) throw new Error("The disk image did not open.");
+};
+attach();
 try {
 	open();
 	await until("it offers to move", asked);
@@ -110,6 +119,8 @@ try {
 	console.log("ok   the moved app does not ask");
 	await quitAll();
 
+	// The move ejected the image, as macOS does after an install: open it again.
+	if (!fs.existsSync(fromImage)) attach();
 	open();
 	await until("opened from the image again, the installed app opens instead", () => running(INSTALLED) === 1 && running(fromImage) === 0, 120);
 	await quitAll();
