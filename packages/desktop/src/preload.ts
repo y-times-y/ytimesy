@@ -120,6 +120,7 @@ if (
 		setModelKey: (provider, key) =>
 			ipcRenderer.invoke(CHANNELS.localSetKey, { provider, key }),
 		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),
+		memoryLoad: () => ipcRenderer.invoke(CHANNELS.localMemoryLoad),
 		allowChatFolder: (chatId, options) =>
 			ipcRenderer.invoke(CHANNELS.localAllowChatFolder, { chatId, ...options }),
 		chooseChatFolder: (input) =>

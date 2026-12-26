@@ -139,6 +139,7 @@ import {
 	detectLogins,
 } from "./logins.ts";
 import { localMemoryDirectory, registerMemoryIpc } from "./memory-ipc.ts";
+import { readMemoryLoad } from "./memory-load.ts";
 import { ReadApprovalCenter, readQuestion } from "./read-approvals.ts";
 import { gitVersion } from "./requirements.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
@@ -1762,6 +1763,7 @@ export async function startLocalChats(input: {
 		// The dialog normally grants access; this says so when it did not.
 		return { folder, state: state(), access: await folderAccessNotice(folder) };
 	});
+	handle(CHANNELS.localMemoryLoad, () => readMemoryLoad({ pids: claudePids }));
 	// A chat continued from a coding session: its first message allows its own
 	// folder (read here from the store by chat id, never named by the page),
 	// when that folder is still there and not too broad. See allow-chat-folder.ts.

@@ -1,3 +1,4 @@
+import type { MemoryLoad } from "./low-memory";
 import type { SuperAgentAnswer, SuperAgentChange } from "./super-agents";
 /**
  * What the ytimesy desktop app (packages/desktop) adds to the web app:
@@ -821,6 +822,8 @@ export interface LocalChatsBridge {
 		folder: string,
 		guard: boolean,
 	): Promise<LocalChatsState>;
+	/** This computer's memory while the system says it is low; null while it does not. Absent in older apps. */
+	memoryLoad?(): Promise<MemoryLoad | null>;
 	/**
 	 * Allows the folder of a chat continued from a coding session (the first
 	 * message is the person's intent). The app reads the folder from its own

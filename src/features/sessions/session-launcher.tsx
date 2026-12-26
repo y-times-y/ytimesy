@@ -29,6 +29,7 @@ import { modelMismatch } from "#/domain/quiet-failure";
 import { noteModelLook } from "#/features/app/quiet-model-look";
 import { modRuntime, useModSlots } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
+import { LowMemoryCard, useLowMemoryQuestion } from "./low-memory-card";
 import { useLocalSuggestion, useSuggestionsOn } from "./next-suggestion-client";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
@@ -2365,6 +2366,26 @@ export function SessionLauncher({
 		setChangeCardFor(takesFirstChatCard(id) ? id : null);
 	}, [side, ySquaredKind, customizationOn, session.agentSessionId, hasTurn]);
 
+	const lowMemory = useLowMemoryQuestion(
+		newChat &&
+			!side &&
+			!ySquaredKind &&
+			localModelChosen &&
+			target?.here === true &&
+			Boolean(draft.trim()),
+	);
+	// Start in the cloud: the message goes once the chat is placed there, through
+	// the cloud's own steps (its model, GitHub, the consent question).
+	const [startingInCloud, setStartingInCloud] = useState<string | null>(null);
+	useEffect(() => {
+		if (startingInCloud === null) return;
+		// Changed since: the person sends it themselves.
+		if (draft !== startingInCloud) return setStartingInCloud(null);
+		if (newChatPlace?.kind !== "cloud" || localModelChosen) return;
+		setStartingInCloud(null);
+		sendTextLatest.current(draft);
+	}, [startingInCloud, newChatPlace, localModelChosen, draft]);
+
 	function sendText(typed: string, continueOn?: string, messageId?: string) {
 		const text = sendableDraft(typed);
 		const projectNotice = text
@@ -2437,6 +2458,11 @@ export function SessionLauncher({
 			return;
 		}
 		setFolderAskedFor(null);
+		// The Mac is low on memory: the person says where it starts. The text stays.
+		if (localPlace && lowMemory.holds()) {
+			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
+			return;
+		}
 		// It is going now, whoever sent it: nothing waits to send it again.
 		dropWaitingMessage(window.sessionStorage);
 		setWaitingText(null);
@@ -3170,6 +3196,24 @@ export function SessionLauncher({
 									: MOVE_ASK_NO_REPOSITORY_TEXT,
 							)
 						}
+					/>
+				) : null}
+				{lowMemory.shown ? (
+					<LowMemoryCard
+						load={lowMemory.shown}
+						onCloud={
+							folderProject
+								? undefined
+								: () => {
+										lowMemory.close();
+										setStartingInCloud(draft);
+										chooseWhere(WHERE_CLOUD);
+									}
+						}
+						onRunHere={() => {
+							lowMemory.runHere();
+							sendText(draft.trim());
+						}}
 					/>
 				) : null}
 				<div className="composer-shell" data-slot="composer">
