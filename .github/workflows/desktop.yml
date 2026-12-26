@@ -553,4 +553,7 @@ jobs:
             fi
             gh release upload "$feed" feed/latest*.yml --repo "$GITHUB_REPOSITORY" --clobber
           done
+          # What people get now is what GitHub calls Latest. GitHub never gives a
+          # pre-release that mark; the app's updater does not read either one.
+          gh release edit "$source" --repo "$GITHUB_REPOSITORY" --prerelease=false --latest
           echo "${channels} now serve ${VERSION}."

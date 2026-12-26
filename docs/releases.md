@@ -84,6 +84,10 @@ journeys ([Nightly QA](nightly-qa.md)).
    the deploy back by itself and opens a `deploy-check` issue
    (docs/after-deploy-check.md). Then try the thing you changed.
 
+**Production deploy** then publishes the next product version by itself:
+`v0.0.N`, with the pull requests since the last one. A deploy with nothing new
+makes none. The Mac app's promote marks its release as GitHub's Latest.
+
 `skip_ci` deploys without the CI check. It is for an emergency fix when CI is
 broken for an unrelated reason; say why in the pull request.
 
