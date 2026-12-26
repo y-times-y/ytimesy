@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { type DesktopAbout, desktopBridge } from "#/domain/desktop-bridge";
 import { type AppUpdateView, updateStatusLine } from "#/domain/desktop-update";
+import { desktopChannelName } from "#/domain/desktop-version";
 import { startDesktopUpdate } from "#/features/workspace/desktop-updating";
 
-/** `0.2.0-beta.1 (beta, a1b2c3d)`: the version, channel and build, as copied. */
+/** `0.2.0-beta.1 (early access, a1b2c3d)`: the version, channel and build, as copied. */
 export function aboutLine(about: DesktopAbout): string {
-	return `${about.version} (${about.channel}, ${about.commit})`;
+	return `${about.version} (${desktopChannelName(about.channel)}, ${about.commit})`;
 }
 
 /**

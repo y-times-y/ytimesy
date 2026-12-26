@@ -7,9 +7,10 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
-## Unreleased
+## [0.2.0-beta.13] - 2026-12-26
 
 ### Changed
+- Help › Updates calls the newest versions Early access instead of Beta.
 - Claude Code chats on your computer work on files the way cloud chats do: with Bash, and an image viewer for pictures. If you have your own Claude Code hooks or rules for its file tools, those tools stay on.
 
 ### Fixed

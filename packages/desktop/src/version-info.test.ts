@@ -14,7 +14,7 @@ const info = {
 };
 
 it("says the version, channel and commit in one copyable line", () => {
-	expect(versionLine(info)).toBe("0.2.0-beta.1 (beta, a1b2c3d)");
+	expect(versionLine(info)).toBe("0.2.0-beta.1 (early access, a1b2c3d)");
 	expect(versionLine({ ...info, channel: "stable", version: "0.2.0" })).toBe(
 		"0.2.0 (stable, a1b2c3d)",
 	);
@@ -24,7 +24,7 @@ it("gives the About panel the version and the build", () => {
 	expect(aboutPanelOptions(info)).toEqual({
 		applicationName: "ytimesy",
 		applicationVersion: "0.2.0-beta.1",
-		version: "beta a1b2c3d",
+		version: "early access a1b2c3d",
 		copyright: "ytimesy",
 	});
 });
@@ -39,9 +39,11 @@ it("knows a Developer ID signature from an ad-hoc or missing one", () => {
 			"Authority=Developer ID Application: Someone (ABCDE12345)\nAuthority=Developer ID Certification Authority",
 		),
 	).toBe(true);
-	expect(isDeveloperIdSignature("Signature=adhoc\nTeamIdentifier=not set")).toBe(
+	expect(
+		isDeveloperIdSignature("Signature=adhoc\nTeamIdentifier=not set"),
+	).toBe(false);
+	expect(isDeveloperIdSignature("code object is not signed at all")).toBe(
 		false,
 	);
-	expect(isDeveloperIdSignature("code object is not signed at all")).toBe(false);
 	expect(isDeveloperIdSignature("")).toBe(false);
 });
