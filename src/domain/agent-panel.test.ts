@@ -511,6 +511,72 @@ describe("the background commands of a chat this computer holds", () => {
 	});
 });
 
+describe("a chat held here whose computer says what runs", () => {
+	const card = (id: string, startedAt: number, exitCode?: number) =>
+		({
+			kind: "dynamicToolCall",
+			id: SessionItemId(`t:${id}`),
+			tool: "Bash",
+			input: "{}",
+			status: "completed",
+			background: {
+				id,
+				label: id,
+				startedAt,
+				...(exitCode === undefined ? {} : { exitCode, endedAt: 9 }),
+			},
+		}) as SessionItem;
+	const ids = (
+		items: SessionItem[],
+		open?: Parameters<typeof backgroundRunsOfHeldChat>[0]["open"],
+	) =>
+		backgroundRunsOfHeldChat({
+			chatId: "c",
+			items,
+			open,
+			server: {},
+			now: 5_000,
+		}).map((run) => run.id);
+
+	// Found 2026-12-26: seven of eight rows counted on up to 22 minutes after their commands ended.
+	it("drops one whose card in an older turn still reads as running", () => {
+		const old = card("claude-old", 1_000);
+		expect(ids([old])).toEqual(["claude-old"]);
+		expect(ids([old], { at: 4_000, running: [] })).toEqual([]);
+	});
+
+	it("lists one that began before the turns the page holds", () => {
+		const running = [{ id: "claude-long", label: "x", startedAt: 100 }];
+		expect(ids([], { at: 4_000, running })).toEqual(["claude-long"]);
+	});
+
+	it("keeps one the running turn just started, and one end shown here counts at once", () => {
+		const running = [{ id: "claude-a", label: "a", startedAt: 100 }];
+		expect(
+			ids([card("claude-a", 100, 0), card("new", 4_500)], {
+				at: 4_000,
+				running,
+			}),
+		).toEqual(["new"]);
+	});
+
+	it("names a row by its command, or as a command when the agent said what it is for", () => {
+		const name = (label: string) =>
+			backgroundRows([
+				{
+					id: "x",
+					chatId: "c",
+					command: label,
+					status: "running",
+					startedAt: 1,
+				},
+			] as never)[0]?.name;
+		expect(name("Wait for the Mac tests to start")).toBe("command");
+		expect(name("Start the dev server")).toBe("dev server");
+		expect(name("pnpm vitest")).toBe("test suite");
+	});
+});
+
 describe("the background commands read model", () => {
 	it("lists each running command once, oldest first, named by what it runs", () => {
 		const runs = backgroundRunsFromReadModel({

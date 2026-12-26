@@ -3,8 +3,9 @@ import type { AgentTaskStatus } from "./agent-task";
 import { visibleErrorMessage } from "./api-turn-failure";
 import {
 	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+	type OpenCommands,
 	type RunningBackgroundCommand,
-	runningBackgroundCommands,
+	runningCommandsOfHeldChat,
 } from "./background-command";
 import {
 	type AgentTaskActivity,
@@ -438,6 +439,9 @@ export function leadMetric(input: {
 /** A background command's short name: "dev server", "test suite", or its program. */
 export function backgroundLabel(command: string) {
 	const text = command.replace(/\s+/g, " ").trim();
+	// Words about the command, not the command ("Wait for the Mac tests").
+	if (/^[A-Z][a-z]+ /.test(text))
+		return /\bdev server\b/i.test(text) ? "dev server" : "command";
 	if (
 		/\b(dev|serve|start|preview)\b/.test(text) ||
 		/\bvite\b(?! build)/.test(text)
@@ -476,13 +480,15 @@ export function backgroundRunsFromReadModel(
 /**
  * The background commands of a chat this computer holds (the desktop app's
  * local chats): the server keeps no transcript of it, so its read finds none
- * for the chat itself. The chat's own items say which run, by the rule the
- * server's read applies to its timelines (runningBackgroundCommands); what the
+ * for the chat itself. The computer says which run (`open`), and the chat's
+ * items for what the running turn just started; what the
  * server read for the other chats asked (its helpers) is kept.
  */
 export function backgroundRunsOfHeldChat(input: {
 	readonly chatId: string;
 	readonly items: readonly SessionItem[];
+	/** Absent from an app that does not say: the items alone then. */
+	readonly open?: OpenCommands | undefined;
 	readonly server: Readonly<
 		Record<string, readonly RunningBackgroundCommand[]>
 	>;
@@ -490,8 +496,9 @@ export function backgroundRunsOfHeldChat(input: {
 }): BackgroundRun[] {
 	return backgroundRunsFromReadModel({
 		...input.server,
-		[input.chatId]: runningBackgroundCommands(
+		[input.chatId]: runningCommandsOfHeldChat(
 			input.items,
+			input.open,
 			input.now,
 			BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
 		),

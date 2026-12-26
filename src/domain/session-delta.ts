@@ -1,5 +1,6 @@
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 import { recordedContextUsage } from "./api-progress";
+import type { OpenCommands } from "./background-command";
 import type {
 	SessionItem,
 	SessionTurnStatus,
@@ -48,6 +49,8 @@ export type SessionReadDelta = {
 	 * on the chat row or in its transcript, read as a whole read reads them.
 	 */
 	readonly fields?: SessionViewFields;
+	/** What runs in a chat on this computer, now (local reads only). */
+	readonly openCommands?: OpenCommands;
 };
 
 /** The view's fields a delta can refresh without the transcript. A key left out means the view has none. */
@@ -144,6 +147,7 @@ export function applySessionDelta<View extends DeltaView>(
 		workspaceId: delta.row.workspaceId,
 		listedModelId: delta.row.listedModelId,
 		selectedBranch: delta.row.selectedBranch ?? undefined,
+		...(delta.openCommands ? { openCommands: delta.openCommands } : {}),
 		...(keepsUsage ? { usage: recordedContextUsage(items) } : {}),
 	} as View;
 	return { view, queuedCount: shown.length - items.length };

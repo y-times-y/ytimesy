@@ -2399,6 +2399,7 @@ export function WorkspaceHome({
 			? backgroundRunsOfHeldChat({
 					chatId: activeSessionId,
 					items: session.items,
+					open: session.openCommands,
 					server: backgroundCommands.data ?? {},
 					now: Date.now(),
 				})

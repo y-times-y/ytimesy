@@ -265,7 +265,7 @@ describe("a Claude Code turn that leaves a command running", () => {
 		const { outcome, items } = await c.run("serve it");
 		expect(outcome).toBe("completed");
 		const [command] = commands(items);
-		expect(command).toMatchObject({ label: "npm run dev" });
+		expect(command).toMatchObject({ label: "dev" });
 		expect(command?.id).toMatch(/^claude-/);
 		expect(command?.exitCode).toBeUndefined();
 		const [server] = c.servers() as [number];
@@ -295,7 +295,9 @@ describe("a Claude Code turn that leaves a command running", () => {
 		});
 		const [, , args, asked] = c.log();
 		expect(args).toContain("--fork-session");
-		expect(asked.text).toMatch(/still running.*`npm run dev`/);
+		const [{ commandId } = { commandId: "" }] = c.background.running(CHAT);
+		expect(asked.text).toMatch(/still running.*`dev` \(\d+s, id claude-/);
+		expect(asked.text).toContain(`id ${commandId}`);
 		expect(alive(c.servers()[0] as number)).toBe(true);
 
 		c.background.stopAll();

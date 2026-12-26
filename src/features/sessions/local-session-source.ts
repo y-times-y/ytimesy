@@ -397,6 +397,7 @@ export function createLocalSessionSource(options: {
 				...shown.map((item) => ({ ...item, queued: true as const })),
 			],
 			...(page.hasOlderItems ? { hasOlderItems: true } : {}),
+			...(page.openCommands ? { openCommands: page.openCommands } : {}),
 		};
 	}
 
@@ -568,6 +569,9 @@ export function createLocalSessionSource(options: {
 							row,
 							change: since.change,
 							queued,
+							...(since.openCommands
+								? { openCommands: since.openCommands }
+								: {}),
 							...(input.fields
 								? { fields: pickViewFields(since.fields as LocalViewFields) }
 								: {}),

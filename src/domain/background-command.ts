@@ -38,15 +38,17 @@ export type BackgroundCommandStatus = "running" | "exited" | "failed";
 
 const LABEL_MAX_CHARACTERS = 60;
 
-/** A short label for a command: its first meaningful line, without a leading `cd … &&`. */
+/** A short label for a command: its first meaningful line, without a leading `cd …`. */
 export function backgroundCommandLabel(command: string): string {
 	const line =
 		command
 			.split("\n")
 			.map((part) => part.trim())
-			.find((part) => part && !part.startsWith("#")) ?? "";
+			.find(
+				(part) => part && !part.startsWith("#") && !/^cd\s+[^;&|]+$/.test(part),
+			) ?? "";
 	const text = line
-		.replace(/^(cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*)+/, "")
+		.replace(/^(cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*)+/, "")
 		.replace(/\s+/g, " ")
 		.trim();
 	if (!text) return "command";
@@ -152,6 +154,58 @@ export function runningBackgroundCommands(
 		});
 	}
 	return [...running.values()].sort((a, b) => a.startedAt - b.startedAt);
+}
+
+/**
+ * What the computer that keeps a chat says runs in it: every command its
+ * timeline left open when `at` was read. The open chat keeps older turns as
+ * they were when they were read, so their cards alone do not say an end.
+ */
+export type OpenCommands = {
+	/** Epoch ms. A command started later (by the turn that runs now) is not judged by this. */
+	readonly at: number;
+	readonly running: readonly BackgroundCommandRecord[];
+};
+
+/** The commands that run, by the computer's word, and by the cards for what started after it. */
+export function runningCommandsOfHeldChat(
+	items: readonly SessionItem[],
+	open: OpenCommands | undefined,
+	now: number,
+	maxSeconds: number,
+): RunningBackgroundCommand[] {
+	const shown = runningBackgroundCommands(items, now, maxSeconds);
+	if (!open) return shown;
+	const said = open.running
+		.filter(
+			(record) =>
+				isClaudeCommandId(record.id) ||
+				now - record.startedAt <= maxSeconds * 1000,
+		)
+		.map(
+			({ id, label, startedAt, wake }): RunningBackgroundCommand => ({
+				id,
+				label,
+				startedAt,
+				...(wake ? { wake } : {}),
+				status: "running",
+			}),
+		);
+	// A card shown here may already say the end of one the word still names.
+	const ended = new Set(
+		items.flatMap((item) =>
+			item.kind === "dynamicToolCall" && item.background?.exitCode !== undefined
+				? [item.background.id]
+				: [],
+		),
+	);
+	const known = new Set(said.map(({ id }) => id));
+	return [
+		...said.filter(({ id }) => !ended.has(id)),
+		...shown.filter(
+			({ id, startedAt }) => startedAt > open.at && !known.has(id),
+		),
+	].sort((a, b) => a.startedAt - b.startedAt);
 }
 
 /** Whether the timeline records a background command that has not exited yet. */
