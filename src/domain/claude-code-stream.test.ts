@@ -34,6 +34,21 @@ describe("Claude Code stream-json", () => {
 		]);
 	});
 
+	it("tells when Claude Code starts and finishes compacting", () => {
+		const status = (fields: object) =>
+			claudeCodeEffects(
+				JSON.stringify({ type: "system", subtype: "status", ...fields }),
+				"k",
+			);
+		expect(status({ status: "compacting" })).toEqual([
+			{ kind: "compacting", active: true },
+		]);
+		expect(status({ status: null, compact_result: "success" })).toEqual([
+			{ kind: "compacting", active: false },
+		]);
+		expect(status({ status: "requesting" })).toEqual([]);
+	});
+
 	it("maps assistant text, thinking and tool calls to timeline events", () => {
 		const effects = claudeCodeEffects(
 			line({

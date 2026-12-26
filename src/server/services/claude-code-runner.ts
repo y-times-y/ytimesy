@@ -1008,6 +1008,11 @@ class ClaudeLineReader {
 			} else if (effect.kind === "result") result = effect.result;
 			else if (effect.kind === "context")
 				this.contextTokens = effect.totalTokens;
+			else if (effect.kind === "compacting")
+				await this.input.onEvent({
+					type: "context",
+					compacting: effect.active,
+				});
 			// The SDK script's suggestion is read apart (suggestionOfRun): it follows the result.
 			else if (effect.kind === "event") {
 				if (

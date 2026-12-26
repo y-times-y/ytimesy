@@ -3424,6 +3424,15 @@ export function SessionLauncher({
 												) ?? selectedModel?.contextCapacity
 											}
 											modelChanged={modelId !== session.listedModelId}
+											onCompact={
+												slashCommands.some(
+													(command) =>
+														command.id === "compact" &&
+														command.availability === "ready",
+												)
+													? () => sendText(COMPACT_COMMAND_TEXT)
+													: undefined
+											}
 											context={
 												session.usage?.context ??
 												recordedContextUsage(session.items)?.context

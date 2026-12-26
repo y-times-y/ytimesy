@@ -52,6 +52,8 @@ export type ClaudeCodeEffect =
 	| { readonly kind: "suggestion"; readonly text: string }
 	/** The context one model call used (its whole input and output), from an assistant line's usage. */
 	| { readonly kind: "context"; readonly totalTokens: number }
+	/** Claude Code started or finished summarizing its own history. */
+	| { readonly kind: "compacting"; readonly active: boolean }
 	/** Claude Code's own API error, written as an assistant line: never the agent's reply. */
 	| {
 			readonly kind: "api-error";
@@ -282,6 +284,12 @@ export function claudeCodeEffects(
 	}
 	const event = record(parsed);
 	if (!event) return [];
+	if (event.type === "system" && event.subtype === "status")
+		return event.status === "compacting"
+			? [{ kind: "compacting", active: true }]
+			: "compact_result" in event
+				? [{ kind: "compacting", active: false }]
+				: [];
 	if (event.type === "system" && event.subtype === "init") {
 		const sessionId =
 			typeof event.session_id === "string" ? event.session_id : null;

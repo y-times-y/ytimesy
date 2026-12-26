@@ -1339,6 +1339,12 @@ async function runClaudeCodeTurn(
 					if (taken.shown) continue;
 				}
 				items = applyApiProgress(items, turn.id, event);
+			} else if (effect.kind === "compacting") {
+				items = applyApiProgress(items, turn.id, {
+					type: "context",
+					compacting: effect.active,
+				});
+				dirty = true;
 			} else if (effect.kind === "context") {
 				// The composer's context ring: how full the window is after this
 				// message (the window itself comes from the picked model).
