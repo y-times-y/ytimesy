@@ -126,21 +126,44 @@ test("a computer's chat opened before the browser knows it is on a computer stop
 					)
 					.first();
 				await row.waitFor({ timeout: 60_000 });
-				// The computer's list has come to this browser, but the page gets it only after the click.
-				let deliver: () => void = () => undefined;
-				const clicked = new Promise<void>((done) => {
-					deliver = done;
-				});
+				// The order seen on CI: the page asks the server for the chat, learns
+				// from the computer's list that it is on a computer, and only then
+				// gets the server's answer, an empty record.
+				const step = () => {
+					let done: () => void = () => undefined;
+					const reached = new Promise<void>((resolve) => {
+						done = resolve;
+					});
+					return { reached, done };
+				};
+				const asked = step();
+				const learned = step();
+				let answers = 0;
 				await page.route("**/api/local-live/computer", async (route) => {
 					const response = await route.fetch().catch(() => null);
-					await clicked;
+					await asked.reached;
 					if (response)
 						await route.fulfill({ response }).catch(() => undefined);
 					else await route.abort().catch(() => undefined);
+					setTimeout(learned.done, 1500);
 				});
+				await page.route(
+					(url) =>
+						url.pathname.includes("_serverFn") &&
+						decodeURIComponent(url.search).includes(chat.chatId),
+					async (route) => {
+						const response = await route.fetch().catch(() => null);
+						if (!response) return route.abort().catch(() => undefined);
+						if ((await response.text()).includes("snapshotAvailable")) {
+							answers++;
+							asked.done();
+							await learned.reached;
+						}
+						await route.fulfill({ response }).catch(() => undefined);
+					},
+				);
 				await page.reload();
 				await row.waitFor({ timeout: 60_000 });
-				await delay(3000);
 				// The app and every process of it stop answering, for longer than a read waits.
 				frozen = execFileSync("pgrep", ["-f", app.dir], { encoding: "utf8" })
 					.split("\n")
@@ -148,12 +171,8 @@ test("a computer's chat opened before the browser knows it is on a computer stop
 				execFileSync("kill", ["-STOP", ...frozen]);
 				await row.click();
 				const newChatBox = page.locator("[data-kind=where-it-runs]");
-				await delay(1500);
-				console.log(
-					`[e2e] before the list: ${await newChatBox.count()} new chat box`,
-				);
-				deliver();
-				await delay(1000);
+				await learned.reached;
+				expect(answers, "the server was asked for the chat").toBeGreaterThan(0);
 				for (let second = 0; second < 10; second++) {
 					await delay(1000);
 					expect(
