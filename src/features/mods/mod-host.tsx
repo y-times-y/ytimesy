@@ -48,6 +48,8 @@ import {
 	NO_SLOTS,
 	placeModSlots,
 } from "#/domain/mod-registry";
+import { onScenePace } from "#/features/app/scene-pace";
+import { onWindowSeen, windowSeen } from "#/features/app/window-seen";
 import {
 	type CustomizationsView,
 	customizationsStore,
@@ -418,6 +420,7 @@ function SwappingFrame(props: {
 	readonly autoHeight?: boolean;
 	readonly className?: string;
 	readonly slotKey?: string;
+	readonly scene?: boolean;
 	readonly onCanvasesLost?: () => void;
 }) {
 	const key = filesKey(props.mod);
@@ -448,6 +451,8 @@ export function ModFrame(props: {
 	readonly autoHeight?: boolean;
 	readonly className?: string;
 	readonly slotKey?: string;
+	/** A picture behind the app (mod-runtime.ts). */
+	readonly scene?: boolean;
 	readonly onLoaded?: () => void;
 	/** The page's canvases came back empty after a graphics restart. */
 	readonly onCanvasesLost?: () => void;
@@ -463,7 +468,7 @@ export function ModFrame(props: {
 	const ref = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState<number | null>(null);
 	const [loaded, setLoaded] = useState(false);
-	const { mod, kind, entry, autoHeight } = props;
+	const { mod, kind, entry, autoHeight, scene } = props;
 	const onLoaded = useRef(props.onLoaded);
 	onLoaded.current = props.onLoaded;
 	const contentWindow = useCallback(() => ref.current?.contentWindow, []);
@@ -494,6 +499,7 @@ export function ModFrame(props: {
 			folder: mod.folder,
 			manifest: mod.manifest,
 			kind,
+			...(scene ? { scene } : {}),
 			onReady: () => {
 				setLoaded(true);
 				onLoaded.current?.();
@@ -504,7 +510,7 @@ export function ModFrame(props: {
 				? { onResize: (next: number) => setHeight(Math.min(maxHeight, next)) }
 				: {}),
 		});
-	}, [mod, kind, autoHeight, maxHeight, ready]);
+	}, [mod, kind, autoHeight, maxHeight, scene, ready]);
 	useEffect(() => {
 		if (!loaded || inputText === null) return;
 		ref.current?.contentWindow?.postMessage(
@@ -575,6 +581,12 @@ export function ModHost() {
 			stopTheme();
 		};
 	}, []);
+	// Scenes and panels stand still while nobody can see the window.
+	useEffect(() => {
+		modRuntime.setSeen(windowSeen());
+		return onWindowSeen((seen) => modRuntime.setSeen(seen));
+	}, []);
+	useEffect(() => onScenePace((pace) => modRuntime.setPace(pace)), []);
 	// Live plugin data (desktop): published values reach subscribed panels, and a plugin's state change tells them why data stopped.
 	useEffect(() => {
 		const stopData = desktopBridge()?.mods?.onData?.((event) =>
@@ -662,6 +674,7 @@ function ModBackgroundSlot() {
 				entry={placed.slot.entry}
 				title={placed.slot.title}
 				className="mod-background-frame"
+				scene
 			/>
 		</div>
 	);

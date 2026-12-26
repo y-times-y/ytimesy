@@ -30,7 +30,8 @@ import {
  * Send now marks a waiting message released: the chat's running turn takes it
  * at its next step (Claude Code reads it from its open input, our own loop from
  * its inbox) and only then does it leave the queue, so a message no turn took
- * still starts by itself when the turn ends.
+ * still starts by itself when the turn ends. A Super agent's steer is stored
+ * released from the start.
  */
 
 /** A released message as a running turn takes it. */
@@ -54,7 +55,12 @@ export type LocalQueueOutcome =
 			readonly started: false;
 			readonly queued: true;
 			readonly position: number;
+			/** Stored released (a steer): the running turn was told and takes it at its next step. */
+			readonly released?: true;
 	  };
+
+/** How a send waits when it has to. Not part of the request: a page's send stays editable. */
+export type LocalSubmitOptions = { readonly released?: boolean };
 
 export type LocalQueueDeps = {
 	readonly store: OutgoingStore;
@@ -90,8 +96,10 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		alone.has(request.chatId) || deps.runsAlone?.(request) === true;
 	/** Sends being taken now, by message id: the same one again gets the same answer. */
 	const taking = new Map<string, Promise<LocalQueueOutcome>>();
-	/** The message each chat's running turn started from (the store holds it a moment later). */
-	const startedFrom = new Map<string, string>();
+	/** The messages each chat's running turn started from or read (the store holds them a moment later). */
+	const inTurn = new Map<string, Set<string>>();
+	const nowInTurn = (chatId: string, messageId: string) =>
+		inTurn.set(chatId, (inTurn.get(chatId) ?? new Set()).add(messageId));
 	/** The running turn of a chat that takes released messages as they come. */
 	const takers = new Map<string, () => void>();
 	let pumping: Promise<void> | null = null;
@@ -154,7 +162,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		};
 	}
 
-	function enqueue(request: LocalSendRequest) {
+	function enqueue(request: LocalSendRequest, options: LocalSubmitOptions) {
 		const attachments = (request.attachments ?? []).map((file) => {
 			const bytes = Buffer.from(file.base64, "base64");
 			return {
@@ -176,13 +184,22 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			...(request.speed ? { speed: request.speed } : {}),
 			...(request.suggest ? { suggest: request.suggest } : {}),
 			...(attachments.length ? { attachments } : {}),
+			...(options.released ? { released: true as const } : {}),
 			queuedAt: now(),
 		});
+		if (options.released) tellTurn(request.chatId);
 		return {
 			started: false as const,
 			queued: true as const,
 			position: store.queueList(request.chatId).length,
+			...(options.released ? { released: true as const } : {}),
 		};
+	}
+
+	/** A message was released: the running turn is told; with none, it starts one. */
+	function tellTurn(chatId: string) {
+		takers.get(chatId)?.();
+		void pump().catch(() => undefined);
 	}
 
 	async function pumpChat(chatId: string) {
@@ -201,7 +218,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			}
 			if (result.started) {
 				// The chat stays busy until `turnEnded`.
-				startedFrom.set(chatId, head.messageId);
+				nowInTurn(chatId, head.messageId);
 				store.queueRemove(head.messageId);
 				return;
 			}
@@ -234,12 +251,17 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		messageId: string,
 		turnId: string,
 	): LocalQueueOutcome | null {
-		const at = store
-			.queueList(chatId)
-			.findIndex((entry) => entry.messageId === messageId);
-		if (at >= 0) return { started: false, queued: true, position: at + 1 };
+		const waiting = store.queueList(chatId);
+		const at = waiting.findIndex((entry) => entry.messageId === messageId);
+		if (at >= 0)
+			return {
+				started: false,
+				queued: true,
+				position: at + 1,
+				...(waiting[at]?.released ? { released: true as const } : {}),
+			};
 		if (
-			startedFrom.get(chatId) === messageId ||
+			inTurn.get(chatId)?.has(messageId) ||
 			(store.positionOfItem?.(chatId, messageId) ?? null) !== null
 		)
 			return { started: true, turnId, messageId };
@@ -248,6 +270,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 
 	async function takeOnce(
 		request: LocalSendRequest,
+		options: LocalSubmitOptions,
 	): Promise<LocalQueueOutcome> {
 		const waiting = store.queueList(request.chatId).length > 0;
 		if (waiting || busy.has(request.chatId)) {
@@ -256,17 +279,17 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 				claudeCode: runsAlone(request),
 			});
 			if (reason) return { started: false, reason };
-			return enqueue(request);
+			return enqueue(request, options);
 		}
 		const startsAlone = runsAlone(request);
 		const result = await deps.start(request);
 		if (result.started) {
 			busy.add(request.chatId);
-			if (request.messageId) startedFrom.set(request.chatId, request.messageId);
+			if (request.messageId) nowInTurn(request.chatId, request.messageId);
 			if (startsAlone) alone.add(request.chatId);
 			return result;
 		}
-		if (result.reason === "turn-running") return enqueue(request);
+		if (result.reason === "turn-running") return enqueue(request, options);
 		return result;
 	}
 
@@ -278,14 +301,19 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		 * same message (by its id) sent again is never taken a second time: the page
 		 * may not have heard the first answer.
 		 */
-		async submit(request: LocalSendRequest): Promise<LocalQueueOutcome> {
+		async submit(
+			request: LocalSendRequest,
+			options: LocalSubmitOptions = {},
+		): Promise<LocalQueueOutcome> {
 			const id = request.messageId;
-			if (!id) return takeOnce(request);
+			if (!id) return takeOnce(request, options);
 			const under = taking.get(id);
 			if (under) return under;
 			const already = takenBefore(request.chatId, id, request.clientTurnId);
 			if (already) return already;
-			const answer = takeOnce(request).finally(() => taking.delete(id));
+			const answer = takeOnce(request, options).finally(() =>
+				taking.delete(id),
+			);
 			taking.set(id, answer);
 			return answer;
 		},
@@ -296,7 +324,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 		 */
 		async turnEnded(chatId: string) {
 			busy.delete(chatId);
-			startedFrom.delete(chatId);
+			inTurn.delete(chatId);
 			await pump();
 		},
 		/** Starts what waits where the chat is idle (also the safety net behind `turnEnded`, and a restart's resume). */
@@ -319,8 +347,7 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 				...(text?.trim() ? { text } : {}),
 				released: true,
 			});
-			takers.get(chatId)?.();
-			void pump().catch(() => undefined);
+			tellTurn(chatId);
 			return true;
 		},
 		/** The released messages a running turn may take now, first to send first. */
@@ -331,7 +358,9 @@ export function createLocalQueue(deps: LocalQueueDeps) {
 			}),
 		/** A running turn has the message: it no longer waits. */
 		taken(chatId: string, messageId: string) {
-			if (waitingOf(chatId, messageId)) store.queueRemove(messageId);
+			if (!waitingOf(chatId, messageId)) return;
+			nowInTurn(chatId, messageId);
+			store.queueRemove(messageId);
 		},
 		/** A running turn asks to be told when a message is released; returns the way out. */
 		onRelease(chatId: string, listener: () => void) {

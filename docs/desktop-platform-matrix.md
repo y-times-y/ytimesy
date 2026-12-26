@@ -49,7 +49,7 @@ at the end.
 | `/tmp/ytimesy-api-command-scopes` is a POSIX path (the agent's command scopes). On Windows the stand-in runs in Git Bash, where `/tmp` maps into the Git installation; `local-windows.test.ts` covers it. | `src/server/services/api-command-scope.ts` | Guarded (Windows CI job) |
 | Commit attribution: the user's own git identity as author, ytimesy bot as committer. | `attributedCommit` reads `git config` through the same environment on every OS. | Proven in CI |
 | Non-git folder: `git init` and a first commit on the first send. | `device-git-setup.test.ts` and the smoke test. | Proven in CI |
-| `node:sqlite` (the chat store) needs Node 22.5+; Electron 45 ships Node 24. | The smoke test opens a database in the app's own Node and reopens it after a relaunch. | Proven in CI |
+| `node:sqlite` (the chat store) needs Node 22.5+; Electron 44 ships Node 24. | The smoke test opens a database in the app's own Node and reopens it after a relaunch. | Proven in CI |
 
 ## Model CLIs and logins
 

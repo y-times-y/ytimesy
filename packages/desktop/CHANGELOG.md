@@ -9,8 +9,19 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ## [Unreleased]
 
+### Changed
+- With Claude Code on this computer, an answer shows as it is written instead of all at once at the end. Stopping it, or sending it a message, keeps what it had written.
+- ytimesy's own agent works on your files with just bash. Its separate read, write and edit tools are gone. Claude Code on this computer keeps its own tools.
+- An agent picks the model and reasoning level for each helper it starts, and so can its helpers.
+- Animations and scenes pause while nobody can see the window, and a working chat costs your Mac about a third of what it did.
+
 ### Fixed
+- A message you send now, or the Super agent's steer, reaches a thread working on your computer at once: while it writes, it stops and reads it; while it runs a command, it reads it right after. It no longer waits for the turn to end, and what it had already written stays in the chat. The Super agent now says what really happened: steered, queued or started.
+- The Super agent can stop a thread working on your computer, and interrupt it with a new message.
 - Project secrets stay hidden in long output, in the output of a command that is still running, and in what an agent is told when a background command ends.
+- On a busy Mac the app could open and stay on its loading page. It opens now.
+- The app froze now and then in its first second, inside macOS's menu bar icon code. The icon now appears about 3 seconds after the start, which makes that much rarer.
+- A message sent again after a lost answer runs once on your computer, not twice.
 
 ## [0.2.0-beta.11] - 2026-12-23
 
