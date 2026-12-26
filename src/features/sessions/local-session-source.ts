@@ -118,15 +118,18 @@ function computerOff(error: unknown) {
 
 /**
  * The server's answer after this computer's copy could not be read. A server
- * with no record of the chat answers with an empty view that names none: that
- * is a failed read, never an empty chat.
+ * with no record of the chat answers with an empty view that names none, and
+ * one that only keeps a record of it (its words are on the computer:
+ * `contentHome`) with an empty view that does: both are a failed read, never
+ * an empty chat.
  */
 function serverHasIt<Answer>(
 	answer: Answer,
-	view: Pick<PublicCodexSession, "agentSessionId"> | null,
+	view: Pick<PublicCodexSession, "agentSessionId" | "contentHome"> | null,
 	failure: unknown,
 ): Answer {
-	if (view && !view.agentSessionId) throw failure;
+	if (view && (!view.agentSessionId || view.contentHome === "device"))
+		throw failure;
 	return answer;
 }
 
@@ -229,6 +232,12 @@ export function createLocalSessionSource(options: {
 	readonly bridge: LocalChatsReadBridge;
 	readonly server: ServerReads;
 	readonly now?: () => number;
+	/**
+	 * A chat the page knows a computer holds (its list names it): when that
+	 * computer does not answer, the read fails. The server may keep an empty
+	 * record of such a chat, which would show as an empty new chat.
+	 */
+	readonly onlyThere?: (chatId: string) => boolean;
 	/** A chat this computer's list marks moved to the cloud is about to be read from the server. */
 	readonly onMoved?: (chatId: string) => void;
 	/** Told what this computer's store says of each chat's turn (the desktop app only). */
@@ -570,7 +579,7 @@ export function createLocalSessionSource(options: {
 				if (!page.local) throw new Error(page.reason);
 				return await full(chatId, page, input);
 			} catch (error) {
-				if (computerOff(error)) throw error;
+				if (computerOff(error) || options.onlyThere?.(chatId)) throw error;
 				// Missing, incomplete or failing: the server, whole.
 				listed = null;
 				const answer = await viaServerDelta(input);
@@ -591,7 +600,7 @@ export function createLocalSessionSource(options: {
 					if (page.local) return (await full(chatId, page, input)).view;
 					failure = new Error(page.reason);
 				} catch (error) {
-					if (computerOff(error)) throw error;
+					if (computerOff(error) || options.onlyThere?.(chatId)) throw error;
 					failure = error;
 					listed = null;
 				}
