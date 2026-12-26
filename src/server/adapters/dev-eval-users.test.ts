@@ -43,3 +43,20 @@ it("gives real users builder subagents; an eval user keeps the eval baseline", a
 	vi.stubEnv("YTIMESY_ENVIRONMENT", "production");
 	expect((await harnessVariantForUser("person")).subagents).toBe("on");
 });
+
+it("tries helpers on a shared machine on the test account only", async () => {
+	vi.stubEnv("YTIMESY_ENVIRONMENT", "production");
+	const { harnessVariantForUser } = await import("./dev-eval-users");
+	const { TEST_ACCOUNT_ID, loadUserId } = await import("#/domain/test-account");
+	const { PRODUCT_HARNESS_VARIANT } = await import("#/domain/harness-variant");
+	expect(await harnessVariantForUser(TEST_ACCOUNT_ID)).toEqual({
+		...PRODUCT_HARNESS_VARIANT,
+		helperMachine: "worktree",
+	});
+	expect(await harnessVariantForUser("person")).toEqual(
+		PRODUCT_HARNESS_VARIANT,
+	);
+	expect(await harnessVariantForUser(loadUserId(1))).toEqual(
+		PRODUCT_HARNESS_VARIANT,
+	);
+});
