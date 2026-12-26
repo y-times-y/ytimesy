@@ -118,6 +118,7 @@ import {
 	safeModeAfterCrash,
 } from "./mods/safe-mode.ts";
 import { electronSelfCheckPage } from "./mods/self-check-page.ts";
+import { INSTALLED_APP, offerMove } from "./move-to-applications.ts";
 import {
 	allowedAppOrigin,
 	appOriginFrom,
@@ -448,7 +449,7 @@ function reportAppEvent(name: DesktopEventName, errorClass?: string) {
 	if (name === "update_failed")
 		reporter.record("desktop-main", {
 			type: "update-failed",
-			errorClass: "UpdateFailedError",
+			errorClass: errorClass ?? "UpdateFailedError",
 		});
 }
 
@@ -1708,6 +1709,64 @@ async function readBuildSigned(): Promise<boolean | null> {
 	});
 }
 
+/** An app opened from its download window or from Downloads offers to move (move-to-applications.ts). */
+function offerMoveToApplications() {
+	return offerMove({
+		platform: process.platform,
+		packaged: app.isPackaged,
+		exe: app.getPath("exe"),
+		version: APP_VERSION,
+		quiet: HIDDEN_START || hiddenRun(),
+		declined: preferences.moveDeclined,
+		decline: (version) => setPreferences({ moveDeclined: version }),
+		installedVersion: () =>
+			new Promise((resolve) => {
+				execFile(
+					"/usr/bin/plutil",
+					[
+						"-extract",
+						"CFBundleShortVersionString",
+						"raw",
+						path.join(INSTALLED_APP, "Contents", "Info.plist"),
+					],
+					{ timeout: 5000 },
+					(error, out) => resolve(error ? null : out.trim() || null),
+				);
+			}),
+		ask: async () => {
+			const { response } = await dialog.showMessageBox({
+				type: "question",
+				message: "Move ytimesy to Applications?",
+				detail: "It can't update itself from where it is now.",
+				buttons: ["Move to Applications", "Not Now"],
+				defaultId: 0,
+				cancelId: 1,
+				noLink: true,
+			});
+			return response === 0;
+		},
+		// Replaces an older copy (the older one goes to the Trash).
+		move: () => app.moveToApplicationsFolder({ conflictHandler: () => true }),
+		openInstalled: () => {
+			app.relaunch({
+				execPath: path.join(INSTALLED_APP, "Contents", "MacOS", "ytimesy"),
+				args: [],
+			});
+			app.quit();
+		},
+		failed: async () => {
+			await dialog.showMessageBox({
+				type: "warning",
+				message: "ytimesy couldn't be moved",
+				detail:
+					"Quit ytimesy, then drag it into your Applications folder in Finder.",
+				buttons: ["OK"],
+				noLink: true,
+			});
+		},
+	});
+}
+
 /**
  * Rollback (update-health.ts): this start is counted, a start that stays up
  * a minute marks the version good, and a version that keeps failing to start
@@ -1855,6 +1914,8 @@ const starting = app.whenReady().then(async () => {
 	};
 	screen.on("display-removed", recheck);
 	screen.on("display-metrics-changed", recheck);
+	// Before anything else opens: a copy that updates could never replace.
+	if ((await offerMoveToApplications()) === "leaving") return;
 	// Crash and error diagnostics start before any window exists.
 	startDiagnostics();
 	// With a saved choice the crash reporter starts now; on the first run it

@@ -52,6 +52,30 @@ export const UPDATE_FEEDS: Record<UpdateChannel, string> = {
  */
 export const DOWNLOAD_PAGE = "https://ytimesy.com/download";
 
+/**
+ * Why an update failed, as a class name (never the message: it can hold a
+ * path). The updater's own errors are all plain "Error".
+ */
+export function updateFailureClass(
+	error: Error | undefined,
+	step: "check" | "download",
+) {
+	const text = `${(error as { code?: string } | undefined)?.code ?? ""} ${error?.message ?? ""}`;
+	if (/read-only volume/i.test(text)) return "UpdateReadOnlyFolderError";
+	if (
+		/ERR_(INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|NETWORK|CONNECTION|TIMED_OUT|ADDRESS)|ENOTFOUND|ECONN|ETIMEDOUT|EAI_AGAIN/.test(
+			text,
+		)
+	)
+		return "UpdateOfflineError";
+	if (/ENOSPC|no space left/i.test(text)) return "UpdateDiskFullError";
+	if (/native updater did not answer/.test(text))
+		return "UpdateNotPreparedError";
+	if (/code signature|not signed/i.test(text)) return "UpdateSignatureError";
+	if (/checksum/i.test(text)) return "UpdateChecksumError";
+	return step === "download" ? "UpdateDownloadError" : "UpdateCheckError";
+}
+
 export const FIRST_CHECK_DELAY_MS = 15_000;
 export const CHECK_EVERY_MS = 60 * 60 * 1000;
 /** A Mac that wakes from sleep checks this long after (the network needs a moment). */
@@ -165,7 +189,10 @@ export function startUpdates(input: {
 	readonly updater: AppUpdater;
 	readonly channel?: UpdateChannel;
 	readonly onState: (state: UpdateState) => void;
-	readonly report: (name: "update_ready" | "update_failed") => void;
+	readonly report: (
+		name: "update_ready" | "update_failed",
+		errorClass?: string,
+	) => void;
 	/** Called once with the version when an update has downloaded (the app's native notification). */
 	readonly notifyReady?: (version: string) => void;
 	/**
@@ -392,8 +419,9 @@ export function startUpdates(input: {
 			}, input.failedCheckRetryMs ?? FAILED_CHECK_RETRY_MS);
 			(retryTimer as { unref?: () => void }).unref?.();
 		}
+		const step = state.kind === "downloading" ? "download" : "check";
 		set({ kind: "failed", message: error?.message ?? "update failed" });
-		input.report("update_failed");
+		input.report("update_failed", updateFailureClass(error, step));
 	};
 	// A native failure arrives twice: forwarded, then from the download it ends.
 	let lastError: unknown;
