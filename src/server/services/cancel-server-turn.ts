@@ -1,3 +1,4 @@
+import { descendantAgentSessionMetadata } from "../adapters/agent-sessions";
 import { cancelApiTurn } from "../adapters/api-turns";
 import { coordinateConversationTurn } from "../adapters/conversation-turn-control";
 import { abortLiveTurn } from "./live-turn-abort";
@@ -34,6 +35,24 @@ export async function cancelServerTurn(
 						"Live cancellation delivery failed; durable stop intent remains recorded.",
 					);
 				}),
+			),
+	);
+}
+
+/**
+ * The person's Stop, whatever model the chat runs on: its own turn first,
+ * then every helper still working under it (a stopped helper sends no
+ * report, so none starts the chat again).
+ */
+export async function stopChatAndHelpers(userId: string, sessionId: string) {
+	await cancelServerTurn(userId, sessionId, "user-stop");
+	await Promise.all(
+		(await descendantAgentSessionMetadata(userId, sessionId))
+			.filter((child) => child.agentRole && child.turnStatus === "running")
+			.map((child) =>
+				cancelServerTurn(userId, child.id, "user-stop-subagent").catch(
+					() => {},
+				),
 			),
 	);
 }
