@@ -1,20 +1,90 @@
 import { describe, expect, it } from "vitest";
-import { finishedChats, tabTitle } from "./turn-finish-alerts";
+import {
+	finishedChats,
+	type SeenChat,
+	tabTitle,
+	type WatchedChat,
+} from "./turn-finish-alerts";
+
+/** Looks at one chat's states in order; the outcomes and titles alerted. */
+function alerts(...states: Partial<WatchedChat>[]) {
+	let seen: ReadonlyMap<string, SeenChat> = new Map();
+	const told: string[] = [];
+	for (const state of states) {
+		const look = finishedChats(seen, [
+			{ id: "a", title: "A", running: false, ...state },
+		]);
+		seen = look.seen;
+		told.push(...look.finished.map((chat) => `${chat.title}: ${chat.outcome}`));
+	}
+	return told;
+}
 
 describe("finishedChats", () => {
 	it("names chats that stopped running, by how they ended", () => {
-		const finished = finishedChats(new Set(["a", "b", "c", "d"]), [
-			{ id: "a", title: "A", running: false, turnStatus: "completed" },
-			{ id: "b", title: "B", running: false, turnStatus: "failed" },
-			{ id: "c", title: "C", running: false, waitingOn: "question" },
-			{ id: "d", title: "D", running: true, turnStatus: "running" },
-			{ id: "e", title: "E", running: false, turnStatus: "completed" },
+		const running = { running: true, turnStatus: "running" as const };
+		expect(alerts(running, { turnStatus: "completed" })).toEqual([
+			"A: finished",
 		]);
-		expect(finished).toEqual([
-			{ id: "a", title: "A", outcome: "finished" },
-			{ id: "b", title: "B", outcome: "failed" },
-			{ id: "c", title: "C", outcome: "needs-you" },
+		expect(alerts(running, { turnStatus: "failed" })).toEqual(["A: failed"]);
+		expect(alerts(running, { waitingOn: "question" })).toEqual([
+			"A: needs-you",
 		]);
+		expect(alerts(running, running)).toEqual([]);
+		expect(alerts({ turnStatus: "completed" })).toEqual([]);
+	});
+
+	it("says nothing about a Super agent's own wake, unless it needs the person", () => {
+		const wake = { role: "y2" as const, running: true, title: "internal text" };
+		expect(alerts(wake, { role: "y2" })).toEqual([]);
+		expect(alerts(wake, { role: "y2", turnStatus: "failed" })).toEqual([]);
+		expect(alerts(wake, { role: "y2", waitingOn: "question" })).toEqual([
+			"Super agent: needs-you",
+		]);
+	});
+
+	it("tells the end of what the person asked a Super agent, by its name", () => {
+		const row = { role: "y2" as const, title: "internal text" };
+		expect(
+			alerts(
+				{ ...row, running: true, sending: true },
+				{ ...row, running: true },
+				row,
+				// The next wake is its own again.
+				{ ...row, running: true },
+				row,
+			),
+		).toEqual(["Super agent: finished"]);
+	});
+
+	it("tells one end once, when the list still has the row from before it", () => {
+		const old = { updatedAt: "2026-12-25T10:00:00Z" };
+		const later = { updatedAt: "2026-12-25T10:00:09Z" };
+		expect(
+			alerts(
+				{ ...old, open: true, running: true },
+				{ ...old, open: true },
+				{ ...old, running: true },
+				later,
+			),
+		).toEqual(["A: finished"]);
+		// A new turn has a new row, or is sent from here.
+		expect(
+			alerts(
+				{ ...old, running: true },
+				old,
+				{ ...later, running: true },
+				later,
+			),
+		).toHaveLength(2);
+		expect(
+			alerts(
+				{ ...old, running: true },
+				old,
+				{ ...old, running: true, sending: true },
+				later,
+			),
+		).toHaveLength(2);
 	});
 });
 
