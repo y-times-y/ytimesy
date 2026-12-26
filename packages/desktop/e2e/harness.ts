@@ -1053,6 +1053,8 @@ export class Desktop {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
+				// While this file exists it is what the app reads of this computer's memory.
+				YTIMESY_DEV_MEMORY_LOAD_FILE: join(this.dir, "memory-load"),
 				// Links go to this file, not to a browser on the screen; while the second file exists the hand-off is refused.
 				YTIMESY_DEV_OPEN_LOG: this.openedLinksFile,
 				YTIMESY_DEV_OPEN_FAIL: this.refuseLinksFile,

@@ -2371,8 +2371,8 @@ export function SessionLauncher({
 			!side &&
 			!ySquaredKind &&
 			localModelChosen &&
-			target?.here === true &&
-			Boolean(draft.trim()),
+			target?.here === true,
+		Boolean(draft.trim()),
 	);
 	// Start in the cloud: the message goes once the chat is placed there, through
 	// the cloud's own steps (its model, GitHub, the consent question).

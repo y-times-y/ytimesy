@@ -12,6 +12,7 @@ import {
 	LOCAL_PROVIDERS,
 	type LocalProvider,
 } from "../../../src/domain/local-route.ts";
+import type { MemoryLoad } from "../../../src/domain/low-memory.ts";
 import type { RecoveryDialogs } from "./local/store-chats/setup.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -57,6 +58,19 @@ export function devHoldSends(input: { packaged: boolean; env: Env }) {
 	const file = input.env.YTIMESY_DEV_HOLD_SENDS_FILE || undefined;
 	if (!file) return undefined;
 	return () => fs.existsSync(file);
+}
+
+/**
+ * A driven run's low memory: what the page reads of this computer's memory
+ * while this file exists (its JSON), so no journey has to fill a computer
+ * (journeys/low-memory-card.e2e.ts). Never in an installed build.
+ */
+export function devMemoryLoad(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	const file = input.env.YTIMESY_DEV_MEMORY_LOAD_FILE || undefined;
+	if (!file) return undefined;
+	return (): MemoryLoad | null =>
+		fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;
 }
 
 /**

@@ -94,6 +94,7 @@ import {
 	devCodexBackend,
 	devCrashRunnerFile,
 	devHoldSends,
+	devMemoryLoad,
 	devMockKeychain,
 	devMoveAnswer,
 	devPickChatFolder,
@@ -1763,7 +1764,13 @@ export async function startLocalChats(input: {
 		// The dialog normally grants access; this says so when it did not.
 		return { folder, state: state(), access: await folderAccessNotice(folder) };
 	});
-	handle(CHANNELS.localMemoryLoad, () => readMemoryLoad({ pids: claudePids }));
+	const fakeMemory = devMemoryLoad({
+		packaged: app.isPackaged,
+		env: process.env,
+	});
+	handle(CHANNELS.localMemoryLoad, () =>
+		fakeMemory ? fakeMemory() : readMemoryLoad({ pids: claudePids }),
+	);
 	// A chat continued from a coding session: its first message allows its own
 	// folder (read here from the store by chat id, never named by the page),
 	// when that folder is still there and not too broad. See allow-chat-folder.ts.

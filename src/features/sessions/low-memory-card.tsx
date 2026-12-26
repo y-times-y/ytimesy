@@ -33,25 +33,26 @@ function readAnswer(): LowMemoryAnswer | null {
 
 /**
  * The question a new chat on this computer asks while memory is low. It is
- * read while the message is written, so a send never waits for it.
+ * read when the chat opens and again while the message is written, so a send
+ * never waits for it. `here`: a new chat that starts on this computer.
  */
-export function useLowMemoryQuestion(writing: boolean) {
+export function useLowMemoryQuestion(here: boolean, writing: boolean) {
 	const read = desktopBridge()?.local?.memoryLoad;
 	const reading = useQuery({
 		queryKey: ["local-memory-load"],
 		queryFn: () => read?.() ?? null,
-		enabled: writing && Boolean(read) && stored(SWITCH) === "1",
-		refetchInterval: 15_000,
+		enabled: here && Boolean(read) && stored(SWITCH) === "1",
+		refetchInterval: writing ? 30_000 : false,
 		staleTime: 5_000,
 		gcTime: 30_000,
 		retry: false,
 	});
 	const [asked, setAsked] = useState<MemoryLoad | null>(null);
 	const answered = useRef<LowMemoryAnswer | null>(null);
-	const load = writing ? (reading.data ?? null) : null;
+	const load = here ? (reading.data ?? null) : null;
 	return {
 		/** The question on screen, with the numbers it was asked with. */
-		shown: writing ? asked : null,
+		shown: here && writing ? asked : null,
 		/** At a send: true when it must wait for the person's answer. */
 		holds() {
 			if (
