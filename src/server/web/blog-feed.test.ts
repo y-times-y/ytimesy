@@ -19,6 +19,26 @@ it("serves every post, newest first, at /rss.xml", async () => {
 	expect(xml).toContain("<pubDate>Fri, 25 Dec 2026 12:00:00 GMT</pubDate>");
 });
 
+it("dates the channel from the newest post regardless of input order", () => {
+	const [post] = BLOG_POSTS;
+	if (!post) throw new Error("no posts");
+	const xml = feedXml([
+		{ ...post, path: "/blog/earlier", date: "2024-02-01" },
+		{ ...post, path: "/blog/newest", date: "2025-03-14" },
+		{ ...post, path: "/blog/middle", date: "2024-12-31" },
+	]);
+	expect(xml.match(/<lastBuildDate>.*?<\/lastBuildDate>/g)).toEqual([
+		"<lastBuildDate>Fri, 14 Mar 2025 12:00:00 GMT</lastBuildDate>",
+	]);
+});
+
+it("omits the build date when there are no posts", () => {
+	const xml = feedXml([]);
+	expect(xml).not.toContain("<lastBuildDate>");
+	expect(xml).not.toContain("<item>");
+	expect(xml).toContain("</channel></rss>");
+});
+
 it("escapes what a title or description may hold", () => {
 	const [post] = BLOG_POSTS;
 	if (!post) throw new Error("no posts");
