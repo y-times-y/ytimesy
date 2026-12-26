@@ -28,6 +28,8 @@ type Computer = {
 	modelAt?: number;
 	state: string;
 	online: boolean;
+	/** The read fails with this: the computer is on, and did not answer in time. */
+	fails?: string;
 	starts: boolean;
 	/** The chat moved to the cloud: this copy is a snapshot. */
 	moved?: true;
@@ -51,6 +53,7 @@ function world(initial: Partial<Computer> = {}) {
 		if (url.endsWith("/read")) {
 			reads.push({ op: body.op, args: body.args });
 			if (!computer.online) return failure("computer-off", 404);
+			if (computer.fails) return failure(computer.fails, 503);
 			if (body.op === "page")
 				return lines(
 					{
@@ -106,13 +109,14 @@ function world(initial: Partial<Computer> = {}) {
 	}) as typeof fetch;
 	let clock = 1_000;
 	/** What the server answers for a chat that is its own (set by a test). */
-	const onServer: { view?: object } = {};
+	const onServer: { view?: object; session?: object } = {};
 	const server = {
 		delta: async () => {
 			if (onServer.view) return onServer.view;
 			throw new Error("the server is not asked for a computer's content");
 		},
 		session: async () => {
+			if (onServer.session) return onServer.session;
 			throw new Error("the server is not asked for a computer's content");
 		},
 		older: async () => ({ items: [], hasOlderItems: false, found: false }),
@@ -232,6 +236,23 @@ describe("reading a computer's chat live", () => {
 			since: (first as unknown as { token: never }).token,
 		});
 		expect(w.serverQueued.count).toBe(0);
+	});
+
+	it("a computer that does not answer in time fails the read of its chat; the server's empty record is not the chat", async () => {
+		const w = world({ items: [user("u1", "q")], fails: "slow-computer" });
+		w.live.noteComputer(CHAT, "11111111-1111-4111-8111-111111111111");
+		const record = { agentSessionId: CHAT, items: [], turnStatus: "idle" };
+		w.onServer.session = record;
+		w.onServer.view = { mode: "full", view: record, token: null };
+		const slow = { code: "slow-computer" };
+		await expect(w.source.session({ sessionId: CHAT })).rejects.toMatchObject(
+			slow,
+		);
+		await expect(w.source.delta({ sessionId: CHAT })).rejects.toMatchObject(
+			slow,
+		);
+		delete w.computer.fails;
+		expect((await w.source.session({ sessionId: CHAT })).items).toHaveLength(1);
 	});
 
 	it("reads the page whole when a delta cannot say where it attaches", async () => {
