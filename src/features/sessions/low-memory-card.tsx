@@ -89,7 +89,7 @@ export function LowMemoryCard({
 	onRunHere,
 }: {
 	load: MemoryLoad;
-	/** Absent when the project has no repository a cloud machine could start from. */
+	/** Absent when no project holds the folder's repository. */
 	onCloud?: () => void;
 	onRunHere: () => void;
 }) {
@@ -136,7 +136,7 @@ export function LowMemoryCard({
 				<span>
 					{onCloud
 						? "Starts from what is on GitHub"
-						: "The cloud needs a GitHub repository"}
+						: "The cloud needs this folder on GitHub"}
 				</span>
 			</div>
 		</section>

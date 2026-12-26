@@ -112,9 +112,9 @@ test("low on memory, Start in the cloud sends the message to the cloud and nothi
 			const server = await serverOf(context);
 			let undo: (() => Promise<void>) | undefined;
 			try {
-				undo = (await cloudChatsOn(server, RECORDS["a ChatGPT plan"], context))
+				undo = (await cloudChatsOn(server, RECORDS["an API key"], context))
 					.undo;
-				await readyToMove(app, server, "osprey-app");
+				const { fullName } = await readyToMove(app, server, "osprey-app");
 				await app.reload();
 				const { chatId } = await app.startChatInAddedFolder("Hello there");
 				await app.waitForReply(chatId, "Hello there");
@@ -136,10 +136,20 @@ test("low on memory, Start in the cloud sends the message to the cloud and nothi
 					return Number(rows[0]?.n) > 0;
 				});
 				expect(app.model.requestsFor(text), "nothing ran here").toHaveLength(0);
+				const { rows } = await server.client.query<{ full_name: string }>(
+					`select p.full_name from agent_session s join project p on p.id = s.project_id
+					 where s.items::text like $1 or s.title like $1
+					 or exists (select 1 from agent_session_item i where i.session_id = s.id and i.item::text like $1)`,
+					[`%${text}%`],
+				);
+				expect(rows, "in the folder's own repository").toEqual([
+					{ full_name: fullName },
+				]);
+				await app.shot("low-memory-card-in-the-cloud");
 			} finally {
 				await undo?.();
 				await server.close();
 			}
 		},
-		{ repos: ["osprey-app"], codexCli: true },
+		{ repos: ["osprey-app"] },
 	));

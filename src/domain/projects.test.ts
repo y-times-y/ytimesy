@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+	cloudProjectOfFolder,
+	type Project,
 	projectDisplayName,
 	projectFolderName,
 	projectMachineRefsToDestroy,
@@ -100,5 +102,26 @@ describe("projectRepositoryName", () => {
 	it("is null when there is no project", () => {
 		expect(projectRepositoryName(undefined)).toBeNull();
 		expect(projectRepositoryName(null)).toBeNull();
+	});
+});
+
+describe("cloudProjectOfFolder", () => {
+	const project = (id: string, fullName: string, localFolderId?: string) =>
+		({ id, fullName, ...(localFolderId ? { localFolderId } : {}) }) as Project;
+	const web = project("web", "org/web");
+	const shop = project("shop", "org/shop");
+	const folder = project("folder", "shop", "opaque");
+
+	it("is the project that holds the folder's repository, whatever is selected", () => {
+		expect(cloudProjectOfFolder("Org/Shop", web, [web, shop])).toBe(shop);
+		expect(cloudProjectOfFolder("org/shop", folder, [folder, web, shop])).toBe(
+			shop,
+		);
+	});
+
+	it("is none for a folder no project's repository belongs to", () => {
+		expect(cloudProjectOfFolder(undefined, web, [web, shop])).toBeNull();
+		expect(cloudProjectOfFolder("org/other", web, [web, shop])).toBeNull();
+		expect(cloudProjectOfFolder("shop", folder, [folder])).toBeNull();
 	});
 });

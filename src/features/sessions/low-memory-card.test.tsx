@@ -32,6 +32,6 @@ describe("the low-memory card", () => {
 			renderToStaticMarkup(<LowMemoryCard load={load} onRunHere={() => {}} />),
 		);
 		expect(html).not.toContain("Start in the cloud");
-		expect(html).toContain("The cloud needs a GitHub repository");
+		expect(html).toContain("The cloud needs this folder on GitHub");
 	});
 });

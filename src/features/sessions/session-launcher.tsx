@@ -158,7 +158,11 @@ import {
 	isPastedText,
 	nextPastedTextNumber,
 } from "#/domain/pasted-text";
-import { type Project, projectRepositoryName } from "#/domain/projects";
+import {
+	cloudProjectOfFolder,
+	type Project,
+	projectRepositoryName,
+} from "#/domain/projects";
 import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
 import {
 	draftWithReturned,
@@ -2376,15 +2380,31 @@ export function SessionLauncher({
 	);
 	// Start in the cloud: the message goes once the chat is placed there, through
 	// the cloud's own steps (its model, GitHub, the consent question).
-	const [startingInCloud, setStartingInCloud] = useState<string | null>(null);
+	const cloudProject = cloudProjectOfFolder(
+		target?.folders.find((folder) => folder.path === localFolder)?.repo,
+		selectedProject,
+		projects,
+	);
+	const [startingInCloud, setStartingInCloud] = useState<{
+		draft: string;
+		projectId: string;
+	} | null>(null);
 	useEffect(() => {
 		if (startingInCloud === null) return;
 		// Changed since: the person sends it themselves.
-		if (draft !== startingInCloud) return setStartingInCloud(null);
+		if (draft !== startingInCloud.draft) return setStartingInCloud(null);
 		if (newChatPlace?.kind !== "cloud" || localModelChosen) return;
+		// Never into a project that does not hold the folder's repository.
+		if (startingInCloud.projectId !== selectedProject?.id) return;
 		setStartingInCloud(null);
 		sendTextLatest.current(draft);
-	}, [startingInCloud, newChatPlace, localModelChosen, draft]);
+	}, [
+		startingInCloud,
+		newChatPlace,
+		localModelChosen,
+		draft,
+		selectedProject?.id,
+	]);
 
 	function sendText(typed: string, continueOn?: string, messageId?: string) {
 		const text = sendableDraft(typed);
@@ -3202,13 +3222,15 @@ export function SessionLauncher({
 					<LowMemoryCard
 						load={lowMemory.shown}
 						onCloud={
-							folderProject
-								? undefined
-								: () => {
+							cloudProject
+								? () => {
 										lowMemory.close();
-										setStartingInCloud(draft);
+										setStartingInCloud({ draft, projectId: cloudProject.id });
+										if (cloudProject.id !== selectedProject?.id)
+											onSelectProject(cloudProject.id);
 										chooseWhere(WHERE_CLOUD);
 									}
+								: undefined
 						}
 						onRunHere={() => {
 							lowMemory.runHere();
