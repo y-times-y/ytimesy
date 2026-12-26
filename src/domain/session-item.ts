@@ -1073,6 +1073,26 @@ export function itemsKeepingSends(
 }
 
 /**
+ * The messages the page added itself that the chat's view does not hold yet.
+ * The same list when the view holds none of them: a new list each time would
+ * make the page draw again for nothing.
+ */
+export function sendsNotInView(
+	shown: SessionItem[],
+	view: readonly SessionItem[],
+): SessionItem[] {
+	const left = shown.filter(
+		(item) =>
+			item.kind !== "userMessage" ||
+			!view.some(
+				(existing) =>
+					existing.kind === "userMessage" && existing.id === item.id,
+			),
+	);
+	return left.length === shown.length ? shown : left;
+}
+
+/**
  * Whether a server view is an older state of the chat than the page shows:
  * its newest item is one the page already has behind newer server items. A
  * view read before a turn settled, delivered after the settled one, must not
