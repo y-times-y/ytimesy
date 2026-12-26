@@ -10,7 +10,7 @@ it("writes the version, channel and build as one copyable line", () => {
 			commit: "a1b2c3d",
 			signed: true,
 		}),
-	).toBe("0.2.0-beta.1 (beta, a1b2c3d)");
+	).toBe("0.2.0-beta.1 (early access, a1b2c3d)");
 });
 
 it("shows the version row even where the app does not update itself, and offers a download for an unsigned build", () => {

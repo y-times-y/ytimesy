@@ -1557,8 +1557,7 @@ function buildMenu() {
 							{
 								label: "Updates",
 								submenu: (["stable", "beta"] as const).map((channel) => ({
-									label:
-										channel === "stable" ? "Stable" : "Beta (early versions)",
+									label: channel === "stable" ? "Stable" : "Early access",
 									type: "radio" as const,
 									checked: preferences.updateChannel === channel,
 									click: () => changeUpdateChannel(channel),
