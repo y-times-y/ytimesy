@@ -16,7 +16,11 @@ import {
 import { artifactInstructions } from "#/domain/artifact";
 import { backgroundCommandLabel } from "#/domain/background-command";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
-import { READ_ONLY_HELPER_LINE } from "#/domain/claude-code-parity";
+import {
+	CLAUDE_EDIT_NATIVE_TOOLS,
+	CLAUDE_FILE_NATIVE_TOOLS,
+	READ_ONLY_HELPER_LINE,
+} from "#/domain/claude-code-parity";
 import {
 	CLAUDE_CODE_MCP_SERVER,
 	CLAUDE_CODE_SIGNED_OUT_MESSAGE,
@@ -68,6 +72,7 @@ import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
+import { claudeFileToolRules } from "./claude-file-tool-rules";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -129,6 +134,7 @@ import {
 import { localGitGuard } from "./local-git-guard";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { SteeredMessage } from "./local-queue";
+import { localViewImageTools } from "./local-view-image";
 import {
 	localWorkspaceId,
 	localWorkspaceMachines,
@@ -785,11 +791,28 @@ async function runClaudeCodeTurn(
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
 				})
 			: {};
+	// Bash alone for files, as in the cloud, with view_image for pictures. The
+	// file tools stay where the person's own rules are about them, and on Windows,
+	// where the CLI may have no Bash.
+	const viewImage: ToolSet =
+		!ySquared &&
+		process.platform !== "win32" &&
+		!claudeFileToolRules({
+			env: baseEnv,
+			cwd: workingDirectory,
+			userSettings: claudeUserSettingsOn(baseEnv),
+		})
+			? localViewImageTools({
+					cwd: workingDirectory,
+					home: baseEnv.HOME ?? os.homedir(),
+				})
+			: {};
 	const claudeConfig = localClaudeConfig({
 		offered: ySquared
 			? []
 			: [
 					...LOCAL_YTIMESY_TOOLS,
+					...Object.keys(viewImage),
 					...Object.keys(delegation),
 					...(CHANGE_MODEL_TOOL in ownModelTools ? [CHANGE_MODEL_TOOL] : []),
 					...Object.keys(moveTools),
@@ -921,6 +944,7 @@ async function runClaudeCodeTurn(
 			browserServer = await startLocalBrowserMcp({
 				...(browserTurn ? { browser: browserTurn } : {}),
 				extraTools: {
+					...viewImage,
 					...canvas,
 					...customize,
 					...(checks && seeing
@@ -1002,7 +1026,18 @@ async function runClaudeCodeTurn(
 					.join("\n"),
 			);
 		} catch {
-			// No browser or canvas this turn; the turn itself is unaffected.
+			// No browser or canvas this turn; the turn itself is unaffected. Without
+			// view_image the CLI keeps its own file tools.
+			const off = args.indexOf("--disallowedTools") + 1;
+			if (off)
+				args[off] = claudeConfig.disallowedTools
+					.filter(
+						(name) =>
+							!(CLAUDE_FILE_NATIVE_TOOLS as readonly string[]).includes(name) ||
+							(readOnly &&
+								(CLAUDE_EDIT_NATIVE_TOOLS as readonly string[]).includes(name)),
+					)
+					.join(",");
 			browserTurn?.end();
 			computerTurn?.end();
 		}

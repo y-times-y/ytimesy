@@ -157,9 +157,9 @@ describe("Claude Code's turn with the built-in browser", () => {
 				YTIMESY_STATE_DIR: path.join(home, "state"),
 			},
 		});
-		// Only the canvas, the two inline page tools, ask_user, open_customize, request_push_approval, move_to_cloud, change_model and its agent_models list are on the server then: the browser's tools are not.
+		// Only the canvas, the two inline page tools, ask_user, open_customize, request_push_approval, move_to_cloud, view_image, change_model and its agent_models list are on the server then: the browser's tools are not.
 		expect(JSON.stringify(fake.finalized[0])).toContain(
-			"9 tools; Unknown tool",
+			"10 tools; Unknown tool",
 		);
 	}, 30_000);
 });

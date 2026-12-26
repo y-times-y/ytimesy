@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
 	CLAUDE_ACCOUNT_SERVICE_NATIVE_TOOLS,
 	CLAUDE_DELEGATION_NATIVE_TOOLS,
+	CLAUDE_FILE_NATIVE_TOOLS,
 	CLAUDE_ORCHESTRATION_NATIVE_TOOLS,
 	CLAUDE_QUESTION_NATIVE_TOOLS,
+	CLAUDE_SHELL_NATIVE_TOOLS,
 	CLAUDE_WORKSPACE_NATIVE_TOOLS,
 	localClaudeDisallowedTools,
 	ytimesyToolsPrompt,
@@ -58,9 +60,20 @@ describe("the cloud's disallowed native tools, as one shared list", () => {
 });
 
 describe("localClaudeDisallowedTools", () => {
-	it("never switches off the file and shell tools: the computer's files are right here", () => {
-		const off = localClaudeDisallowedTools({ askUser: true, delegation: true });
+	it("switches off the file tools only when Bash and view_image do their work, and never the shell", () => {
+		const kept = localClaudeDisallowedTools({
+			askUser: true,
+			delegation: true,
+		});
 		for (const name of CLAUDE_WORKSPACE_NATIVE_TOOLS)
+			expect(kept).not.toContain(name);
+		const off = localClaudeDisallowedTools({
+			askUser: true,
+			delegation: true,
+			bashOnly: true,
+		});
+		expect(off).toEqual(expect.arrayContaining([...CLAUDE_FILE_NATIVE_TOOLS]));
+		for (const name of CLAUDE_SHELL_NATIVE_TOOLS)
 			expect(off).not.toContain(name);
 	});
 	it("switches off the question tool only when ytimesy's ask_user replaces it", () => {

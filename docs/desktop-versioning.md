@@ -33,7 +33,7 @@ files (`latest*.yml`) name it. The `version` in the repository's
 ## Channels
 
 - **Stable**: only releases without a pre-release part. The default.
-- **Beta**: every release, pre-releases included (Help > Updates > Beta).
+- **Beta**: every release, pre-releases included (Help > Updates > Early access; its key stays `beta` in feeds, settings and version numbers).
   A build starts on the channel its version implies until the person picks one: a pre-release (`0.2.0-beta.1`) starts on Beta, so the first public beta finds its own updates; a release starts on Stable. The choice is saved only when made in Help > Updates.
 
 A channel is a GitHub release that holds one set of update files
@@ -120,7 +120,7 @@ A computer's app talks to the DeviceHub over one WebSocket
 ## Showing the version
 
 - **About ytimesy** (macOS app menu): the version and the build.
-- **Settings > This computer**: `ytimesy 0.2.0-beta.1 (beta, a1b2c3d)` with a
+- **Settings > This computer**: `ytimesy 0.2.0-beta.1 (early access, a1b2c3d)` with a
   Copy button (the version, the channel the app follows and the short commit the
   build came from; the commit is stamped at build time from `GITHUB_SHA` or the
   checkout).

@@ -3,7 +3,7 @@ import { artifactInstructions } from "#/domain/artifact";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
 	CLAUDE_DELEGATION_NATIVE_TOOLS,
-	CLAUDE_WORKSPACE_NATIVE_TOOLS,
+	CLAUDE_SHELL_NATIVE_TOOLS,
 } from "#/domain/claude-code-parity";
 import { CLAUDE_CODE_MCP_SERVER } from "#/domain/claude-code-stream";
 import { CLAUDE_RUNNER_DISALLOWED_TOOLS } from "#/domain/claude-runner";
@@ -31,7 +31,7 @@ const cloudOff = new Set<string>(CLAUDE_RUNNER_DISALLOWED_TOOLS);
 
 describe("local and cloud Claude Code turns, side by side", () => {
 	const local = localClaudeConfig({
-		offered: [...LOCAL_YTIMESY_TOOLS],
+		offered: [...LOCAL_YTIMESY_TOOLS, "view_image"],
 		userSettings: true,
 	});
 	const localOff = new Set(local.disallowedTools);
@@ -43,23 +43,23 @@ describe("local and cloud Claude Code turns, side by side", () => {
 	it("differs from the cloud's disallowed tools only by the documented exceptions", () => {
 		const missing = [...cloudOff].filter((name) => !localOff.has(name)).sort();
 		const documented = [
-			// File and shell tools: the computer's files are here, the cloud's are on a remote machine.
-			...CLAUDE_WORKSPACE_NATIVE_TOOLS,
+			// The shell: the computer's files are here, the cloud's are on a remote machine.
+			...CLAUDE_SHELL_NATIVE_TOOLS,
 			// Delegation: ytimesy's agent tools are not served on a computer yet.
 			...CLAUDE_DELEGATION_NATIVE_TOOLS,
 		].sort();
 		expect(missing).toEqual(documented);
 	});
 
-	it("matches the cloud except for the file and shell tools once the agent tools are served", () => {
+	it("matches the cloud except for the shell once the agent tools are served", () => {
 		const withAgents = localClaudeConfig({
-			offered: ["ask_user", "agent", "agent_send"],
+			offered: ["ask_user", "agent", "agent_send", "view_image"],
 			userSettings: true,
 		});
 		const missing = [...cloudOff]
 			.filter((name) => !withAgents.disallowedTools.includes(name))
 			.sort();
-		expect(missing).toEqual([...CLAUDE_WORKSPACE_NATIVE_TOOLS].sort());
+		expect(missing).toEqual([...CLAUDE_SHELL_NATIVE_TOOLS].sort());
 	});
 
 	it("names ytimesy's tools with the cloud's own words", () => {
