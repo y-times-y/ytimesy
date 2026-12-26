@@ -158,6 +158,7 @@ import {
 import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import { subscriptionTurnSettings } from "#/domain/subscription-turn";
 import { isTemplateRebuilding } from "#/domain/template-rebuild";
+import { TEST_ACCOUNT_ID } from "#/domain/test-account";
 import { withStoppedNotice } from "#/domain/turn-end";
 import {
 	isEdgeOutage,
@@ -4996,7 +4997,8 @@ function turnHarnessVariant(
 	userId: string,
 	harnessVariantForUser: TurnPorts["harnessVariantForUser"],
 ) {
-	return devEvalUsersEnabled()
+	// Real users all run the product's: no lookup for them in production.
+	return devEvalUsersEnabled() || userId === TEST_ACCOUNT_ID
 		? turnMemo(`${turnId}:harness-variant`, () => harnessVariantForUser(userId))
 		: Promise.resolve(PRODUCT_HARNESS_VARIANT);
 }
