@@ -178,7 +178,7 @@ jobs:
           next=$(node --import tsx scripts/release-notes.ts --next-version \
             --repo "$GITHUB_REPOSITORY" --build "$build" --out notes.md)
           if [ -z "$next" ]; then echo "Nothing new since the last version."; exit 0; fi
-          version="${next%%$'\t'*}"
+          version=$(cut -f1 <<< "$next")
           git tag "$version" HEAD
           git push origin "$version"
-          gh release create "$version" --verify-tag --title "${next#*$'\t'}" --notes-file notes.md --latest=false
+          gh release create "$version" --verify-tag --title "$(cut -f2- <<< "$next")" --notes-file notes.md --latest=false
