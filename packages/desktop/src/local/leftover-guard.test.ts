@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, expect, it } from "vitest";
@@ -6,7 +7,7 @@ import { afterEach, expect, it } from "vitest";
 /** The app stands in as a process of its own, so it can die as an app does. */
 const APP = `
 const { createLeftoverGuard } = await import(process.argv[1]);
-const guard = createLeftoverGuard();
+const guard = createLeftoverGuard({ shell: process.argv[2] });
 process.stdin.on("data", (lines) => {
 	for (const line of String(lines).trim().split("\\n")) guard.watch(JSON.parse(line));
 	process.stdout.write("ok");
@@ -23,7 +24,7 @@ const command = () => {
 	left.push(child);
 	return child;
 };
-const app = () => {
+const app = (shell = "/bin/sh") => {
 	const child = spawn(
 		process.execPath,
 		[
@@ -32,6 +33,7 @@ const app = () => {
 			"-e",
 			APP,
 			path.join(import.meta.dirname, "leftover-guard.ts"),
+			shell,
 		],
 		{ stdio: ["pipe", "pipe", "inherit"] },
 	);
@@ -51,11 +53,14 @@ const until = async (check: () => boolean) => {
 	return check();
 };
 
-it.skipIf(process.platform === "win32")(
-	"ends what the app left running the moment the app is killed, and only what it still watched",
-	async () => {
+// The system's own shell, and dash (many Linux systems' /bin/sh) wherever there is one.
+it
+	.skipIf(process.platform === "win32")
+	.each(["/bin/sh", "/bin/dash"].filter((shell) => existsSync(shell)))(
+	"ends what the app left running the moment the app is killed, and only what it still watched (%s)",
+	async (shell) => {
 		const [server, finished] = [command(), command()];
-		const { child, watch } = app();
+		const { child, watch } = app(shell);
 		await watch([server.pid, finished.pid]);
 		await watch([server.pid]);
 		await delay(200);

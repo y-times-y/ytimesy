@@ -10,20 +10,24 @@ import { type ChildProcess, spawn } from "node:child_process";
  * One small shell waits on a pipe only this app holds. Each line is the whole
  * list of process groups; the pipe's end, which the system makes whatever
  * ended the app, is what it acts on. SIGTERM, not SIGKILL: the CLI then ends
- * its own commands, which live in groups of their own.
+ * its own commands, which live in groups of their own. (`-s TERM --`: the
+ * `-TERM --` form is an error in dash, the /bin/sh of many Linux systems.)
  */
 const SCRIPT = `trap '' HUP INT
 groups=
 while IFS= read -r line; do groups=$line; done
-for group in $groups; do kill -TERM -- "-$group" 2>/dev/null; done`;
+for group in $groups; do kill -s TERM -- "-$group" 2>/dev/null; done`;
 
 export function createLeftoverGuard(
-	options: { readonly platform?: NodeJS.Platform } = {},
+	options: {
+		readonly platform?: NodeJS.Platform;
+		readonly shell?: string;
+	} = {},
 ) {
 	let guard: ChildProcess | null = null;
 	const start = () => {
 		// Its own group: what ends the app's does not end it.
-		const child = spawn("/bin/sh", ["-c", SCRIPT], {
+		const child = spawn(options.shell ?? "/bin/sh", ["-c", SCRIPT], {
 			detached: true,
 			stdio: ["pipe", "ignore", "ignore"],
 		});
