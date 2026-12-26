@@ -3,6 +3,15 @@ import { HARNESS_POST_PATH } from "#/features/landing/landing-facts";
 /** The site's public address, for links that leave the page (og:image, canonical). */
 export const SITE_ORIGIN = "https://ytimesy.com";
 
+/** The blog's RSS feed (server/web/blog-feed.ts), and the tag that lets readers find it. */
+export const FEED_PATH = "/rss.xml";
+export const FEED_LINK = {
+	rel: "alternate",
+	type: "application/rss+xml",
+	title: "ytimesy blog",
+	href: FEED_PATH,
+};
+
 export type BlogPost = {
 	path: string;
 	title: string;

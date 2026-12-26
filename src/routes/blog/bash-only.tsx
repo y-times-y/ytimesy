@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { BashPost } from "#/features/blog/blog-pages";
 import {
+	FEED_LINK,
 	BASH_POST as POST,
 	SITE_ORIGIN,
 	sitePreviewMeta,
@@ -19,7 +20,10 @@ export const Route = createFileRoute("/blog/bash-only")({
 			}),
 			{ property: "og:type", content: "article" },
 		],
-		links: [{ rel: "canonical", href: `${SITE_ORIGIN}${POST.path}` }],
+		links: [
+			FEED_LINK,
+			{ rel: "canonical", href: `${SITE_ORIGIN}${POST.path}` },
+		],
 	}),
 	component: BashPost,
 });
