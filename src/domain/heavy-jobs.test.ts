@@ -13,6 +13,9 @@ it.each([
 	"deno test",
 	"deno test --allow-read",
 	"cargo test",
+	"bazel build //app:server",
+	"bazel test //lib:unit_tests",
+	"bazel build //tools:formatter --config=release",
 	"go test ./...",
 	"(cd web && next build)",
 	"vitest run --watch=false",
@@ -46,6 +49,9 @@ it.each([
 	"python -m http.server",
 	"python -m pytest tests/test_a.py",
 	"ls build",
+	"bazel query //...",
+	"bazel buildifier",
+	"bazel testing",
 ])("starts at once: %s", (command) => {
 	expect(isHeavyJob(command)).toBe(false);
 });

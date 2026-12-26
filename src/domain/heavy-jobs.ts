@@ -38,7 +38,7 @@ const MANAGER_FLAGS =
 const SCRIPT =
 	/^(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?(?:build|typecheck|type-check|check-types|tsc)(?=$|[\s:])/;
 const TOOL =
-	/^(?:tsc|vue-tsc|vite\s+build|next\s+build|webpack|turbo\s+(?:run\s+)?\S+|cargo\s+(?:build|test|clippy|check)|go\s+(?:build|test|vet)\s+\S*\.\.\.|docker\s+build|mvn|gradle|\.\/gradlew|make)(?=$|\s)/;
+	/^(?:tsc|vue-tsc|vite\s+build|next\s+build|webpack|turbo\s+(?:run\s+)?\S+|cargo\s+(?:build|test|clippy|check)|bazel\s+(?:build|test)|go\s+(?:build|test|vet)\s+\S*\.\.\.|docker\s+build|mvn|gradle|\.\/gradlew|make)(?=$|\s)/;
 const TESTS =
 	/^(?:(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?test(?=$|[\s:])|vitest(?=$|\s)|jest(?=$|\s)|pytest(?=$|\s)|deno\s+test(?=$|\s))/;
 /** Runs until stopped: it would keep a slot for good. */
