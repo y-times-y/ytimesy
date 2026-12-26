@@ -6,8 +6,14 @@ import {
 	type FolderAccess,
 } from "../../domain/folder-access";
 
-/** How long a folder may take to open before it counts as waiting on a permission prompt. */
+/** How long a folder may take to open before a permission prompt is suspected. */
 export const FOLDER_ACCESS_TIMEOUT_MS = 5_000;
+/** How long a folder may take when the computer is what is slow. */
+export const FOLDER_SLOW_MS = 30_000;
+
+/** Folders this process has opened. A later silence there is a busy computer: a refusal answers at once. */
+const opened = new Set<string>();
+export const folderOpenedBefore = (folder: string) => opened.has(folder);
 
 /**
  * Whether this process can open a folder, within a bound. A folder behind the
@@ -15,13 +21,23 @@ export const FOLDER_ACCESS_TIMEOUT_MS = 5_000;
  * probe runs in a child that is killed at the bound, so nothing here (or in
  * the turn that asked) waits for it. Content-free: only the folder is
  * touched, nothing is read from it.
+ *
+ * Silence alone is no proof of a prompt: a computer short of memory can take
+ * longer than the bound. A folder opened before, or a computer that is as slow
+ * with a folder no permission guards, gets more time, and is then called slow.
  */
 export function checkFolderAccess(
 	folder: string,
 	options: {
 		readonly timeoutMs?: number;
+		readonly slowMs?: number;
 		/** A test's stand-in for the probe command (run with the folder as its cwd). */
 		readonly probe?: {
+			readonly file: string;
+			readonly args: readonly string[];
+		};
+		/** A test's stand-in for the look at a folder no permission guards. */
+		readonly control?: {
 			readonly file: string;
 			readonly args: readonly string[];
 		};
@@ -36,26 +52,54 @@ export function checkFolderAccess(
 			),
 			timeoutMs,
 		);
+	const slowMs = Math.max(options.slowMs ?? FOLDER_SLOW_MS, timeoutMs);
+	const control = options.control ?? { file: "/bin/ls", args: ["-d", "/"] };
 	const probe = options.probe ?? { file: "/bin/ls", args: ["-A", "."] };
 	return new Promise((resolve) => {
 		let settled = false;
 		let child: ReturnType<typeof spawn> | undefined;
+		let other: ReturnType<typeof spawn> | undefined;
 		const done = (result: FolderAccess) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timer);
-			try {
-				child?.kill("SIGKILL");
-			} catch {
-				// Already gone.
-			}
+			for (const process of [child, other])
+				try {
+					process?.kill("SIGKILL");
+				} catch {
+					// Already gone.
+				}
+			if (result.ok) opened.add(folder);
 			resolve(result);
 		};
-		const timer = setTimeout(
-			() => done({ ok: false, reason: "timeout" }),
-			timeoutMs,
-		);
-		timer.unref?.();
+		const after = (ms: number, action: () => void) => {
+			clearTimeout(timer);
+			timer = setTimeout(action, ms);
+			timer.unref?.();
+		};
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		after(timeoutMs, () => {
+			after(slowMs - timeoutMs, () => done({ ok: false, reason: "slow" }));
+			if (opened.has(folder)) return;
+			// The computer answers elsewhere: this folder alone is waiting, on the person.
+			const answered = () => {
+				if (!settled)
+					after(Math.min(timeoutMs, 1_000), () =>
+						done({ ok: false, reason: "timeout" }),
+					);
+			};
+			try {
+				other = spawn(control.file, [...control.args], {
+					cwd: "/",
+					stdio: "ignore",
+					windowsHide: true,
+				});
+				other.on("error", answered);
+				other.on("close", answered);
+			} catch {
+				answered();
+			}
+		});
 		try {
 			child = spawn(probe.file, [...probe.args], {
 				cwd: folder,
@@ -91,7 +135,8 @@ export async function folderAccessNotice(
 	check: (folder: string) => Promise<FolderAccess> = checkFolderAccess,
 ): Promise<{ readonly message: string; readonly detail: string } | null> {
 	const access = await check(folder);
-	if (access.ok || access.reason === "missing") return null;
+	if (access.ok || access.reason === "missing" || access.reason === "slow")
+		return null;
 	return { message: FOLDER_ACCESS_MESSAGE, detail: FOLDER_ACCESS_DETAIL };
 }
 
