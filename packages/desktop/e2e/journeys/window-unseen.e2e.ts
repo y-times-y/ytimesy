@@ -79,16 +79,26 @@ test("@mac a window nobody can see draws nothing, and its chat goes on", async (
 
 			// The chat's reply and its notice arrive while nobody looks.
 			await app.c.eval(
-				`(() => { window.notices = []; document.hasFocus = () => false; window.Notification = class { static permission = "granted"; constructor(title) { window.notices.push(title); } close() {} }; })()`,
+				`(() => { window.notices = []; document.hasFocus = () => false; window.Notification = class { static permission = "granted"; constructor(title, options) { window.notices.push({ title, body: options?.body, tag: options?.tag, at: Date.now() }); } close() {} }; })()`,
 				false,
 			);
+			// None at all and one too many are different bugs: the failure says which, and when.
+			const notices = () =>
+				app.c.eval<{ title: string; body?: string }[]>("window.notices", false);
 			await delay(20_000);
+			expect(await notices(), "notices while the chat still works").toEqual([]);
 			release();
 			await app.waitForReply(chat.chatId, "Work for a while", 30_000);
 			await waitUntil(
-				() => app.c.eval<boolean>("window.notices.length === 1", false),
+				async () => (await notices()).length > 0,
 				"the notice of the finished turn",
 			);
+			const shown = await notices();
+			expect(shown, `the notices: ${JSON.stringify(shown)}`).toHaveLength(1);
+			expect(shown[0]).toMatchObject({
+				title: "Work for a while",
+				body: "Finished",
+			});
 			expect(await marked()).toBe(true);
 
 			// A page that loads while unseen is told too.
