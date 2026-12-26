@@ -1,4 +1,4 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionItemId, WorkspaceId } from "#/domain/ids";
@@ -64,6 +64,7 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(vms.root, { recursive: true, force: true }));
 
+let opened = 0;
 const mergeFork = async (id: string, fields: Partial<SubagentFork>) => {
 	set(id, { agentFork: { ...get(id)?.agentFork, ...fields } });
 };
@@ -72,7 +73,6 @@ function lead(
 	options: { parent?: string; off?: boolean; deps?: Partial<Deps> } = {},
 ) {
 	const parent = get(options.parent ?? "root") as AgentSessionRecord;
-	let opened = 0;
 	const deps = {
 		usageWindowsOpen: async () => {},
 		ancestors: async () => (options.parent ? [get("root")] : []),
@@ -216,6 +216,84 @@ describe("where a new writer runs", () => {
 			);
 		expect(shape(lead().tools)).toContain("separate_machine");
 		expect(shape(lead({ off: true }).tools)).not.toContain("separate_machine");
+		const text = (tools: ReturnType<typeof lead>["tools"]) =>
+			JSON.stringify([
+				tools.agent?.description,
+				(
+					tools.agent as unknown as {
+						inputSchema: { shape: { role: { description: string } } };
+					}
+				).inputSchema.shape.role.description,
+			]);
+		expect(text(lead({ off: true }).tools)).toMatch(/fork of your VM/);
+		expect(text(lead().tools)).not.toMatch(/fork of your VM/);
+	});
+});
+
+describe("a stopped writer's worktree", () => {
+	const minutesAgo = (minutes: number) =>
+		new Date(Date.now() - minutes * 60_000).toISOString();
+	/** A writer stopped (no report) with unfinished work in its folder. */
+	async function stopped(fields: object = {}) {
+		const { taskId } = await lead().start();
+		const worktree = get(taskId)?.agentFork?.worktree as string;
+		writeFileSync(join(worktree, "half.ts"), "half done\n");
+		set(taskId, { turnStatus: "idle", updatedAt: minutesAgo(30), ...fields });
+		return { taskId, worktree };
+	}
+
+	it("goes when the lead starts another writer, its unfinished work saved and restored on a resume", async () => {
+		const { taskId, worktree } = await stopped();
+		await lead().start();
+		expect(existsSync(worktree)).toBe(false);
+		expect(worktrees()).toBe(1);
+		expect(get(taskId)?.agentFork?.patch?.files).toEqual(["half.ts"]);
+		expect(existsSync(join(vms.parentRepo, "half.ts"))).toBe(false);
+
+		const machines = {
+			...vms.machines,
+			ensureRunning: async (id: string) => id,
+		} as unknown as WorkspaceMachines;
+		await bindPreparedAgentTaskMachine(
+			machinesForAgentSession(machines, get(taskId) as AgentSessionRecord),
+			{
+				userId: "user",
+				projectId: "project",
+				task: get(taskId) as AgentSessionRecord,
+			},
+		);
+		expect(readFileSync(join(worktree, "half.ts"), "utf8")).toBe("half done\n");
+	});
+
+	it("stays while it works, was stopped just now, or came back meanwhile", async () => {
+		const working = await stopped({ turnStatus: "running" });
+		const recent = await stopped({ updatedAt: minutesAgo(1) });
+		const back = await stopped();
+		await lead({
+			deps: {
+				tree: async () => {
+					const rows = [...db.rows.values()];
+					// Read again before removal: a message started its next turn.
+					set(back.taskId, { turnStatus: "running" });
+					return rows;
+				},
+			} as never,
+		}).start();
+		for (const { worktree } of [working, recent, back])
+			expect(existsSync(join(worktree, "half.ts"))).toBe(true);
+	});
+
+	it("stays when its work or the record of it could not be saved", async () => {
+		const { taskId, worktree } = await stopped();
+		await lead({
+			deps: {
+				mergeFork: async (id: string, fields: Partial<SubagentFork>) => {
+					if (id === taskId) throw new Error("database away");
+					await mergeFork(id, fields);
+				},
+			} as never,
+		}).start();
+		expect(existsSync(join(worktree, "half.ts"))).toBe(true);
 	});
 });
 

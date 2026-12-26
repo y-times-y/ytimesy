@@ -54,8 +54,17 @@ export const REFUSED_START = "A refused start means do the work yourself.";
 export const PRODUCT_READER_POLICY =
 	"Readers (researcher, reviewer) share your VM read-only and start at once: use them freely for research, exploration, review and large reads. When a request names two or more files, areas, questions or sources to investigate or review, start one reader per item together in one step and work on the rest or synthesize as the reports arrive; so too when a read would flood your context. Decide from the request itself, before you read the items one by one yourself: a quick look to name the areas is enough. Do a single small lookup or one quick edit yourself.";
 
-export const PRODUCT_WRITER_POLICY =
-	"Writers edit on a fork of your VM: start as many as the work needs whenever it splits into independent edits (different files or directories that can be built and checked without the others), one per part, together, each with its own files and the interfaces between parts in the briefs. Do your own part meanwhile, then integrate and run the final checks. A change whose steps depend on each other you do yourself.";
+const WRITER_POLICY_REST =
+	"start as many as the work needs whenever it splits into independent edits (different files or directories that can be built and checked without the others), one per part, together, each with its own files and the interfaces between parts in the briefs. Do your own part meanwhile, then integrate and run the final checks. A change whose steps depend on each other you do yourself.";
+
+export const PRODUCT_WRITER_POLICY = `Writers edit on a fork of your VM: ${WRITER_POLICY_REST}`;
+
+/** Where a writer works when it may share its lead's machine (helperMachine=worktree). */
+export const SHARED_WRITER_PLACE =
+	"in their own git worktree and branch on your VM (a machine of their own when yours has no room or you set separate_machine)";
+
+/** The same policy when writers share the lead's machine. */
+export const SHARED_WRITER_POLICY = `Writers edit ${SHARED_WRITER_PLACE}, so they share its memory, ports and services but never your files: ${WRITER_POLICY_REST}`;
 
 export const PRODUCT_READER_EXAMPLE =
 	'Example: "review these three files" or "investigate X and Y" -> one reader per file or question in one step, then answer from their reports.';

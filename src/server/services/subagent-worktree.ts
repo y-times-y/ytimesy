@@ -5,7 +5,7 @@ import { MANAGED_GIT_TRAILER } from "#/domain/managed-git-bot";
 import { posixShellQuoted as quote } from "#/domain/posix-command";
 import type { SubagentFork } from "#/domain/subagent";
 import { repositoryLock } from "./repository-lock";
-import { parseForkBase } from "./subagent-writer";
+import { parseForkBase, transferWriterPatch } from "./subagent-writer";
 import type { WorkspaceMachines } from "./workspace-machines";
 
 /**
@@ -303,4 +303,56 @@ export async function removeWriterWorktree(input: {
 		60_000,
 	);
 	return result.exitCode === 0;
+}
+
+/** How long a stopped writer's folder is left as it is, for a message that resumes it. */
+export const STOPPED_WORKTREE_MINUTES = 10;
+
+/**
+ * A stopped writer reports nothing, so nothing removed its worktree. Its
+ * unfinished work is saved as a report saves it (patch, git ref, its branch)
+ * and only then is the folder removed; a message brings it back
+ * (ensureWriterWorktree). Left alone when it is live again by then, when
+ * anything could not be saved, and when it is already gone.
+ */
+export async function releaseStoppedWriter(input: {
+	readonly machines: WorkspaceMachines;
+	readonly vm: WorkspaceId;
+	readonly label: string;
+	readonly fork: SubagentFork;
+	/** The parent's own checkout. */
+	readonly parentCwd: string;
+	readonly save: (fields: Partial<SubagentFork>) => Promise<unknown>;
+	/** Read again just before the removal. */
+	readonly stillStopped: () => Promise<boolean>;
+}): Promise<boolean> {
+	const { machines, vm, fork } = input;
+	const { worktree, branch, base, parentHead } = fork;
+	if (!worktree || !branch || !base || !parentHead) return false;
+	if (!isWriterWorktreePath(worktree)) return false;
+	const there = await machines.exec(
+		vm,
+		`[ -e ${quote(worktree)}/.git ]`,
+		15_000,
+	);
+	if (there.exitCode !== 0 || !(await input.stillStopped())) return false;
+	const patch = await transferWriterPatch({
+		machines,
+		forkVm: vm,
+		parentVm: vm,
+		label: input.label,
+		base,
+		parentHead,
+		forkCwd: worktree,
+		parentCwd: input.parentCwd,
+	});
+	await input.save({ patch, patchError: null });
+	if (!(await input.stillStopped())) return false;
+	return removeWriterWorktree({
+		machines,
+		vm,
+		worktree,
+		branch,
+		keepBranch: !!patch,
+	});
 }
