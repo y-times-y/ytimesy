@@ -30,6 +30,8 @@ const WORKTREE_BRANCH = new RegExp(`^ytimesy/helper-(${UUID})$`);
 export const WORKTREE_WRITERS_PER_MACHINE = 12;
 /** Memory that must be free for each writer about to start: a targeted test run is 0.4 GiB. */
 const FREE_MIB_PER_WRITER = 512;
+/** Disk that must be free for each writer about to start: its files (0.1 GiB) and what it builds. */
+const FREE_DISK_MIB_PER_WRITER = 512;
 
 export type WriterWorktree = {
 	readonly worktree: string;
@@ -56,22 +58,29 @@ export function isWriterWorktreePath(path: string) {
 }
 
 export const SHARED_MACHINE_PROBE =
-	"grep -s '^MemAvailable:' /proc/meminfo || true";
+	"grep -s '^MemAvailable:' /proc/meminfo; echo \"DiskFree: $(df -Pk \"$HOME\" | awk 'END {print $4}')\"";
 
 export function parseSharedMachineProbe(stdout: string) {
-	const kib = /^MemAvailable:\s+(\d+)\s+kB/m.exec(stdout)?.[1];
-	return { freeMib: kib ? Math.floor(Number(kib) / 1024) : null };
+	const mib = (pattern: RegExp) => {
+		const kib = pattern.exec(stdout)?.[1];
+		return kib ? Math.floor(Number(kib) / 1024) : null;
+	};
+	return {
+		freeMib: mib(/^MemAvailable:\s+(\d+)\s+kB/m),
+		freeDiskMib: mib(/^DiskFree: (\d+)$/m),
+	};
 }
 
 /** Why another writer needs its own machine, or null when it may share. */
 export function sharedMachineRefusal(input: {
 	/** Null when the machine does not say: not a reason to refuse. */
 	readonly freeMib: number | null;
+	readonly freeDiskMib?: number | null;
 	/** Writers already working in worktrees on it. */
 	readonly writers: number;
 	/** Others starting there now, whose memory is not in use yet. */
 	readonly starting: number;
-}): "cap" | "memory" | null {
+}): "cap" | "memory" | "disk" | null {
 	if (input.writers + input.starting >= WORKTREE_WRITERS_PER_MACHINE)
 		return "cap";
 	if (
@@ -79,6 +88,11 @@ export function sharedMachineRefusal(input: {
 		input.freeMib < FREE_MIB_PER_WRITER * (input.starting + 1)
 	)
 		return "memory";
+	if (
+		input.freeDiskMib != null &&
+		input.freeDiskMib < FREE_DISK_MIB_PER_WRITER * (input.starting + 1)
+	)
+		return "disk";
 	return null;
 }
 
@@ -100,6 +114,7 @@ function prelude(cwd: string) {
  * locked nor changed); no hook of the repository runs.
  */
 const CREATE = [
+	'folder=$(dirname "$dir")',
 	"parent_head=$(git rev-parse HEAD)",
 	"index=$(mktemp)",
 	'cp "$(git rev-parse --git-path index)" "$index"',
@@ -116,20 +131,24 @@ const CREATE = [
 	...WORKTREE_LOCK.release,
 ];
 
+/** Beside the worktree: there while installed packages are still arriving (holds the copier's process id). */
+const COPYING = "copying-packages";
+/** Beside the worktree: its record once it is whole, so a repeated command answers the same. */
+const MADE = "made";
+/** How long a start waits for the packages; a warm machine takes about 4 s. */
+const PACKAGES_WAIT_S = 8;
+
 /**
- * What git leaves out of a worktree but the project needs to run: ignored
- * dotenv files are copied, and installed packages are copied as hard links
- * when the lockfiles match. Links to the parent's folder would not do: a
- * workspace package would resolve to the parent's sources, and an install in
- * the worktree would rewrite the parent's packages. Never fatal.
+ * Installed packages, copied as hard links when the lockfiles match. Links to
+ * the parent's folder would not do: a workspace package would resolve to the
+ * parent's sources, and an install in the worktree would rewrite the parent's
+ * packages. In the background: on a machine just started, reading 90,000
+ * files took over 90 seconds and failed the start (2026-12-25).
  */
-const DEPENDENCIES = [
-	"(",
-	"set +e",
+const COPY_PACKAGES = [
+	'top=$1; dir=$2; folder=$(dirname "$dir")',
+	`echo $$ > "$folder/${COPYING}"`,
 	'cd "$top" || exit 0',
-	"find . -maxdepth 4 \\( -name node_modules -o -name .git \\) -prune -o -type f -name '.env*' -print | while IFS= read -r file; do",
-	'  [ -e "$dir/$file" ] || [ ! -d "$dir/$(dirname "$file")" ] || { git check-ignore -q -- "$file" && cp -p "$file" "$dir/$file"; }',
-	"done",
 	"find . -maxdepth 4 -name .git -prune -o -type d -name node_modules -prune -print | while IFS= read -r modules; do",
 	'  package=$(dirname "$modules")',
 	'  [ -d "$dir/$package" ] && [ ! -e "$dir/$modules" ] && git check-ignore -q -- "$modules" || continue',
@@ -141,19 +160,39 @@ const DEPENDENCIES = [
 	"  done",
 	'  [ "$same" = 1 ] || continue',
 	// Beside the worktree until complete, so a cut-off copy never looks installed.
-	'  partial="$(dirname "$dir")/partial"',
-	'  if cp -al "$modules" "$partial"; then',
+	'  partial="$folder/partial"',
+	'  rm -rf "$partial"',
+	'  if cp -al "$modules" "$partial" && [ -e "$dir/.git" ] && [ ! -e "$dir/$modules" ]; then',
 	// Caches are rewritten in place: a hard link would share them.
 	'    rm -rf "$partial/.cache" "$partial/.vite" "$partial/.vitest"',
 	'    mv "$partial" "$dir/$modules"',
 	'  else rm -rf "$partial"; fi',
 	"done",
+	`rm -f "$folder/${COPYING}"`,
+].join("\n");
+
+/**
+ * What git leaves out of a worktree but the project needs to run: ignored
+ * dotenv files, at once, and installed packages (COPY_PACKAGES). Never fatal.
+ */
+const DEPENDENCIES = [
+	"(",
+	"set +e",
+	'cd "$top" || exit 0',
+	"find . -maxdepth 4 \\( -name node_modules -o -name .git \\) -prune -o -type f -name '.env*' -print | while IFS= read -r file; do",
+	'  [ -e "$dir/$file" ] || [ ! -d "$dir/$(dirname "$file")" ] || { git check-ignore -q -- "$file" && cp -p "$file" "$dir/$file"; }',
+	"done",
+	// Marked before it starts, so the wait below never misses it.
+	`: > "$folder/${COPYING}"`,
+	"own=; command -v setsid >/dev/null 2>&1 && own=setsid",
+	`$own nohup bash -c ${quote(COPY_PACKAGES)} _ "$top" "$dir" </dev/null >/dev/null 2>&1 &`,
+	`waited=0; while [ -e "$folder/${COPYING}" ] && [ "$waited" -lt ${PACKAGES_WAIT_S * 5} ]; do sleep 0.2; waited=$((waited + 1)); done`,
 	") >&2",
 ];
 
 const REPORT = [
-	'echo "ytimesy-worktree:$dir"',
-	'echo "$parent_head $base"',
+	`printf 'ytimesy-worktree:%s\\n%s %s\\n' "$dir" "$parent_head" "$base" > "$folder/${MADE}"`,
+	`cat "$folder/${MADE}"`,
 ].join("\n");
 
 function parseWorktree(stdout: string, branch: string): WriterWorktree {
@@ -191,16 +230,34 @@ export async function addWriterWorktree(input: {
 			`home=$(cd "$HOME" && pwd -P)`,
 			`dir="$home/${WORKTREES_FOLDER}/${id}/$(basename "$top")"`,
 			`branch=${quote(branch)}`,
+			// The connection may repeat a command: a whole worktree is answered
+			// again, a half-made one is made afresh.
+			`if [ -e "$dir/.git" ] && [ -f "$(dirname "$dir")/${MADE}" ]; then cat "$(dirname "$dir")/${MADE}"; exit 0; fi`,
+			'[ ! -e "$dir" ] || { git worktree remove --force "$dir" 2>/dev/null || rm -rf "$dir"; }',
 			...CREATE,
-			...DEPENDENCIES,
 			REPORT,
+			...DEPENDENCIES,
 		].join("\n"),
 		90_000,
 	);
-	if (result.exitCode !== 0)
+	if (result.exitCode !== 0) {
+		// Nothing half-made stays: the writer gets a machine of its own.
+		await input.machines
+			.exec(
+				input.vm,
+				[
+					`cd ${quote(input.cwd)} || exit 1`,
+					`rm -rf "$HOME/${WORKTREES_FOLDER}/${id}"`,
+					"git worktree prune",
+					`git branch -q -D ${quote(branch)}`,
+				].join("\n"),
+				30_000,
+			)
+			.catch(() => {});
 		throw new Error(
 			`The helper's worktree could not be made: ${result.stderr.slice(-400)}`,
 		);
+	}
 	const refused = /^ytimesy-refused:([a-z-]+)$/m.exec(result.stdout)?.[1];
 	return refused ? { refused } : parseWorktree(result.stdout, branch);
 }
@@ -227,6 +284,7 @@ export async function ensureWriterWorktree(input: {
 		patch && base && parentHead
 			? [
 					`if git show-ref -q --verify "refs/heads/$branch" && ! git apply -R --check ${quote(patch.path)} 2>/dev/null; then`,
+					'  folder=$(dirname "$dir")',
 					...WORKTREE_LOCK.take,
 					"  git worktree prune",
 					'  mkdir -p "$(dirname "$dir")"',
@@ -247,8 +305,8 @@ export async function ensureWriterWorktree(input: {
 			...restore,
 			...CREATE,
 			"fi",
-			...DEPENDENCIES,
 			REPORT,
+			...DEPENDENCIES,
 		].join("\n"),
 		90_000,
 	);
@@ -291,13 +349,18 @@ export async function removeWriterWorktree(input: {
 			"    esac",
 			"  done",
 			"}",
+			// Packages still arriving: the copier first, then what it started.
+			'folder=$(dirname "$dir")',
+			`copier=$(cat "$folder/${COPYING}" 2>/dev/null)`,
+			'[ -z "$copier" ] || { children=$(pgrep -P "$copier"); kill -KILL "$copier" $children $(for c in $children; do pgrep -P "$c"; done) 2>/dev/null; }',
 			"found=0; stop_inside -TERM",
 			'[ "$found" = 0 ] || { sleep 1; stop_inside -KILL; }',
 			...WORKTREE_LOCK.take,
 			'git worktree remove --force "$dir" || exit 1',
 			...WORKTREE_LOCK.release,
+			`rm -rf "$folder/partial" "$folder/${COPYING}" "$folder/${MADE}"`,
 			// Only when empty.
-			'rmdir "$(dirname "$dir")" 2>/dev/null',
+			'rmdir "$folder" 2>/dev/null',
 			input.keepBranch ? "true" : `git branch -q -D ${quote(branch)}`,
 		].join("\n"),
 		60_000,
