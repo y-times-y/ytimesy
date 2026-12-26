@@ -70,6 +70,7 @@ import type { PublicCodexSession } from "./codex-workspace-session";
 import {
 	type HarnessSessionScope,
 	readHarnessWorkspaceSession,
+	type StopOptions,
 	sendHarnessWorkspaceTask,
 	stopHarnessWorkspaceTurn,
 } from "./harness-workspace-session";
@@ -710,8 +711,9 @@ async function deliverQueuedSend(
 export function stopTurnKeepingQueue(
 	machines: WorkspaceMachines,
 	scope: HarnessSessionScope,
+	options: StopOptions = {},
 ): Effect.Effect<PublicCodexSession> {
-	return Effect.flatMap(stopHarnessWorkspaceTurn(scope), () =>
+	return Effect.flatMap(stopHarnessWorkspaceTurn(scope, options), () =>
 		Effect.promise(async () => {
 			// One read after the stop (the browser already shows it stopped).
 			const view = await publicSessionView(scope);

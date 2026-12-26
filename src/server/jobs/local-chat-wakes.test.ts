@@ -30,8 +30,11 @@ let store = memoryStore();
 const submit = vi.fn();
 const route = vi.fn((_chatId: string): string | null => "local/openai/model");
 const live = vi.fn((_chatId: string) => true);
+const commandWakes = vi.fn(() => ({ running: 0, today: 0 }));
 const engine = () =>
 	createLocalChatWakes({
+		rootOf: (chatId) => (chatId.startsWith("helper") ? "chat" : null),
+		commandWakes,
 		store,
 		submit,
 		route,
@@ -132,7 +135,7 @@ it("counts a cancelled wake's fires too, and limits the active ones", async () =
 	const wakes = engine();
 	for (let n = 0; n < CHAT_WAKE_LIMITS.activePerChat; n++)
 		call(wakes, { time: { inMinutes: 5 } });
-	expect(call(wakes, { time: { inMinutes: 5 } })).toMatch(/already has 10/);
+	expect(call(wakes, { time: { inMinutes: 5 } })).toMatch(/already have 10/);
 	const [first] = wakes.waiting("chat");
 	expect(wakes.cancel("chat", first?.id ?? "")).toBe(true);
 	expect(call(wakes, { time: { inMinutes: 5 } })).not.toMatch(/^Not/);
@@ -163,4 +166,34 @@ it("ends the wakes of a chat that was archived, removed or moved away", async ()
 	await wakes.tick();
 	expect(submit).not.toHaveBeenCalled();
 	expect(wakes.waiting("chat")).toEqual([]);
+});
+
+it("counts a helper's wakes as its chat's, shows them there, and lets each cancel only its own", () => {
+	const wakes = engine();
+	for (let n = 0; n < CHAT_WAKE_LIMITS.activePerChat; n++)
+		call(wakes, { time: { inMinutes: 5 } }, `helper-${n % 3}`);
+	for (const chatId of ["chat", "helper-1", "helper-new"])
+		expect(call(wakes, { time: { inMinutes: 5 } }, chatId)).toMatch(
+			/already have 10/,
+		);
+	const shown = wakes.waiting("chat");
+	expect(shown).toHaveLength(CHAT_WAKE_LIMITS.activePerChat);
+	expect(shown[0]).toMatchObject({ helperId: "helper-0" });
+	const id = shown[0]?.id ?? "";
+	const cancel = { action: "cancel" as const, id };
+	expect(wakes.answer("helper-1", wakeInput.parse(cancel))).toMatch(/^No/);
+	expect(wakes.cancel("another chat", id)).toBe(false);
+	expect(wakes.cancel("chat", id)).toBe(true);
+	wakes.endOf(["helper-1"]);
+	expect(wakes.ofHelper("helper-1")).toEqual([]);
+	expect(wakes.ofHelper("helper-2")).toHaveLength(3);
+});
+
+it("lets a helper wait for no command past its chat's limit", () => {
+	const wakes = engine();
+	const command = { command: { command: "pnpm test" } };
+	expect(call(wakes, command, "helper-1")).toBe("allowed");
+	commandWakes.mockReturnValueOnce({ running: 1_000, today: 0 });
+	expect(call(wakes, command, "helper-1")).toMatch(/^Not created/);
+	expect(commandWakes).toHaveBeenLastCalledWith("chat");
 });

@@ -2,7 +2,9 @@ import type { WakeInput } from "#/domain/chat-wake";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type { HarnessVariant } from "#/domain/harness-variant";
 import type { HtmlPreviewPort } from "#/domain/html-render";
+import type { SessionItem } from "#/domain/session-item";
 import type {
+	AgentSessionRecord,
 	agentSessionMetadataForOwner,
 	descendantTokenUsageItemsForOwner,
 } from "../adapters/agent-sessions";
@@ -331,6 +333,16 @@ export interface TurnPorts {
 		readonly sessionId: string;
 		readonly input: WakeInput;
 	}) => Promise<string>;
+	/** Only a computer's turn has it: whether this computer would wake its helpers. Unset elsewhere: they are woken. */
+	readonly wakesHelpers?: () => boolean;
+	/**
+	 * A helper's turn completed: true when it still waits to be woken
+	 * (domain/helper-wait.ts) and was put to waiting, so nothing is reported.
+	 */
+	readonly parkWaitingHelper: (
+		helper: AgentSessionRecord,
+		items: readonly SessionItem[],
+	) => Promise<boolean>;
 	readonly peerThreadRead: (input: {
 		readonly userId: string;
 		readonly projectId: string;

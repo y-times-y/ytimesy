@@ -177,6 +177,7 @@ export function listChats(
 							role: record.role,
 							title: record.title,
 							taskState: record.taskState,
+							...(record.waitingFor ? { waitingFor: record.waitingFor } : {}),
 							...(record.listedModelId
 								? { modelId: record.listedModelId }
 								: {}),

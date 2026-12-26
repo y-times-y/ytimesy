@@ -195,7 +195,7 @@ it("reads background commands as slim records for the agents list, items without
 		input: big,
 		output: big,
 		status: "completed",
-		background: { id: "one", label: "run one", startedAt: 5 },
+		background: { id: "one", label: "run one", startedAt: 5, wake: true },
 	};
 	const exited = {
 		...running,
@@ -220,7 +220,7 @@ it("reads background commands as slim records for the agents list, items without
 	expect(slim.get(id)).toEqual([
 		{
 			kind: "dynamicToolCall",
-			background: { id: "one", label: "run one", startedAt: 5 },
+			background: { id: "one", label: "run one", startedAt: 5, wake: true },
 		},
 		{
 			kind: "dynamicToolCall",

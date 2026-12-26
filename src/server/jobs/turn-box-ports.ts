@@ -407,6 +407,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		peerThreadSend: ({ id, text, mode, exchangeId, hop }) =>
 			call<string>("peerSend", { id, text, mode, exchangeId, hop }),
 		wakes: ({ input }) => call<string>("wakes", { input }),
+		// The edge decides when it settles the turn (settleHelperReport).
+		parkWaitingHelper: async () => false,
 		peerThreadRead: ({ id }) => call<string>("peerThread", { id }),
 		planFailover: (input) => call("planFailover", input),
 		helperStepDeps: {

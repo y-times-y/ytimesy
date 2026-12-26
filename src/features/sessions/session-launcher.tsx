@@ -3206,7 +3206,11 @@ export function SessionLauncher({
 						</div>
 					) : null}
 					{side || !onCancelWait ? null : (
-						<WakeLines waits={waits} onCancel={onCancelWait} />
+						<WakeLines
+							waits={waits}
+							helperName={(id) => identities.get(id)?.name}
+							onCancel={onCancelWait}
+						/>
 					)}
 					{withoutClaudeCode &&
 					[modelId, session.listedModelId, lastModelByHarness.api].some(

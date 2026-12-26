@@ -475,7 +475,7 @@ export interface LocalChatsReadBridge {
 	wakes?(input: {
 		readonly chatId: string;
 		readonly cancel?: string;
-	}): Promise<readonly import("./chat-wake").WakeView[]>;
+	}): Promise<readonly import("./chat-wake").WakeLineView[]>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */

@@ -781,6 +781,8 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				if (handled) return handled;
 			}
 			const mode = input.mode ?? "steer";
+			// One that waits to be woken is at rest: a message starts its next turn now.
+			const working = target.live && target.state !== "waiting";
 			if (
 				mode !== "steer" &&
 				input.message &&
@@ -791,7 +793,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				throw new Error(
 					`Your writer ${target.label} is working: a ${mode} would start a round outside its budget. Use steer for a correction now, or wait for its report (it wakes you) and send the next brief.`,
 				);
-			const sentToRunning = !!input.message && !input.stop && target.live;
+			const sentToRunning = !!input.message && !input.stop && working;
 			if (mode === "queue" && sentToRunning && input.message) {
 				const queued = await deps.queueAfterTurn(
 					parent,
@@ -846,7 +848,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				.join("\n\n");
 			await deps.message(parent, target.id, text, randomUUID());
 			// A message to an idle agent has no step to wait for: it starts its next round.
-			const idle = !!input.message && !input.stop && !target.live;
+			const idle = !!input.message && !input.stop && !working;
 			return {
 				id: target.label,
 				name: target.name,

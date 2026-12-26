@@ -29,6 +29,7 @@ import {
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
 import { createClaudeLiveWords } from "#/domain/claude-live-words";
+import { helperMayWake } from "#/domain/helper-wait";
 import {
 	HTML_PREVIEW_TOOL,
 	HTML_RENDER_TOOL,
@@ -121,7 +122,12 @@ import {
 	localClaudeEffortArgs,
 } from "./local-claude-config";
 import { startComputerTurnForClaude } from "./local-computer-use";
-import { fileHelperReport, localDelegationTools } from "./local-delegation";
+import {
+	canWakeHelper,
+	fileHelperReport,
+	localDelegationTools,
+	parkWaitingHelper,
+} from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { SteeredMessage } from "./local-queue";
@@ -759,6 +765,8 @@ async function runClaudeCodeTurn(
 	// Moving this chat to the cloud: the same tool, approval and native
 	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
 	const rootChat = Boolean(owner) && !owner?.parentSessionId;
+	const wakeableHelper =
+		owner !== null && helperMayWake(owner) && canWakeHelper(session);
 	const moveTools: ToolSet =
 		!ySquared && worktree
 			? chatMoveTools({
@@ -767,10 +775,11 @@ async function runClaudeCodeTurn(
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
 				})
 			: {};
-	// Waking this chat later: the same tool as our own agent's. Its commands are ytimesy's own background commands.
+	// Waking this chat, or this helper, later: the same tool as our own agent's. Its commands are ytimesy's own background commands.
 	const wakeTools: ToolSet =
-		session.localWakes && worktree && !ySquared && rootChat
+		session.localWakes && worktree && !ySquared && (rootChat || wakeableHelper)
 			? chatWakeTools({
+					helper: wakeableHelper,
 					answer: async (input) =>
 						(await session.port("wakes", { input })) as string,
 					items: () => items,
@@ -782,7 +791,7 @@ async function runClaudeCodeTurn(
 						}),
 						sessionId: turn.session_id,
 						turnId: turn.id,
-						readOnly: false,
+						readOnly,
 						signal: delegationAbort.signal,
 						once: (_id, run) => run(),
 					}),
@@ -1590,7 +1599,8 @@ async function runClaudeCodeTurn(
 		}
 		// A helper's report goes with finalize (a lead's own turn files none).
 		debugStep("claude:finalize-start");
-		await fileHelperReport(session, "completed", answer.text, writerReport());
+		if (!owner || !parkWaitingHelper(session, owner, items))
+			await fileHelperReport(session, "completed", answer.text, writerReport());
 		const saved = await session.finalize("completed", items, messages);
 		debugStep("claude:finalize-end", { saved: String(saved) });
 		if (

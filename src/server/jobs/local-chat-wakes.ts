@@ -4,14 +4,17 @@ import {
 	chatWakeKey,
 	chatWakeMessage,
 	chatWakeQueueText,
+	commandWakeRefusal,
 	describeWakeTrigger,
 	nextWakeDueAt,
 	parseWakeCreate,
+	WAKE_COMMAND_ALLOWED,
 	type WakeDraft,
 	type WakeInput,
 	type WakeView,
 	wakeListText,
 } from "../../domain/chat-wake";
+import type { HelperWake } from "../../domain/helper-wait";
 import { wakeMessageId } from "../../domain/pull-request-wake";
 import { formatLocal } from "../../domain/y-squared-proactive";
 import type { LocalSendRequest } from "./local-send";
@@ -28,7 +31,10 @@ const MINUTE = 60_000;
 
 export type LocalWake = WakeDraft & {
 	readonly id: string;
+	/** The agent that wakes: the chat itself, or one of its helpers. */
 	readonly chatId: string;
+	/** A helper's wake: the person's chat it works for, whose limits and page it shares. */
+	readonly rootId?: string;
 	readonly timezone: string;
 	readonly status: "active" | "blocked" | "ended";
 	readonly problem: string | null;
@@ -55,12 +61,19 @@ export type LocalWakeStore = {
 
 export type LocalChatWakesDeps = {
 	readonly store: LocalWakeStore;
-	/** The app's own queue: starts the turn now, or keeps it behind the running one. */
+	/** The app's own queue (a helper's: its host): starts the turn now, or keeps it behind the running one. */
 	readonly submit: (request: LocalSendRequest) => Promise<unknown>;
 	/** The model route the chat last ran on; null when none is known. */
 	readonly route: (chatId: string) => string | null;
 	/** Whether the chat is still here: not archived, not moved to the cloud. */
 	readonly live: (chatId: string) => boolean;
+	/** The person's chat a helper works for; null: not a helper. Absent: no helpers here. */
+	readonly rootOf?: (chatId: string) => string | null;
+	/** The commands a chat and its helpers asked to be woken by. */
+	readonly commandWakes?: (rootId: string) => {
+		readonly running: number;
+		readonly today: number;
+	};
 	/** The chat's wakes changed: its open page reads them again. */
 	readonly changed?: (chatId: string) => void;
 	readonly now?: () => number;
@@ -85,7 +98,10 @@ const toView = (wake: LocalWake): WakeView => ({
 	dueAt: wake.dueAt,
 	expiresAt: wake.expiresAt,
 	problem: wake.status === "blocked" ? wake.problem : null,
+	...(wake.rootId ? { helperId: wake.chatId } : {}),
 });
+
+const rootIdOf = (wake: LocalWake) => wake.rootId ?? wake.chatId;
 
 export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 	const { store } = deps;
@@ -96,22 +112,32 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 
 	const save = (wake: LocalWake) => {
 		store.save(wake);
-		deps.changed?.(wake.chatId);
+		deps.changed?.(rootIdOf(wake));
 	};
 	const end = (wake: LocalWake) =>
 		save({ ...wake, status: "ended", sending: null, dueAt: null });
 	const active = () => store.all().filter((wake) => wake.status === "active");
-	const shown = (chatId: string) =>
+	const unended = (belongs: (wake: LocalWake) => boolean) =>
 		store
 			.all()
-			.filter((wake) => wake.chatId === chatId && wake.status !== "ended")
+			.filter((wake) => wake.status !== "ended" && belongs(wake))
 			.sort((a, b) => a.createdAt - b.createdAt);
+	const own = (chatId: string) => unended((wake) => wake.chatId === chatId);
+	const ofTree = (rootId: string) =>
+		unended((wake) => rootIdOf(wake) === rootId);
 
 	function create(chatId: string, input: WakeInput) {
 		const parsed = parseWakeCreate(input, { now: now(), timezone: timezone() });
 		if (!parsed.ok) return `Not created. ${parsed.error}`;
+		const helperOf = deps.rootOf?.(chatId) ?? null;
+		const rootId = helperOf ?? chatId;
+		// The command itself is started in the chat's folder, by the agent's own turn.
 		if (parsed.kind === "command")
-			return "Not created. A command is started on the chat's machine, not here.";
+			return (
+				commandWakeRefusal(
+					deps.commandWakes?.(rootId) ?? { running: 0, today: 0 },
+				) ?? WAKE_COMMAND_ALLOWED
+			);
 		const { draft } = parsed;
 		if (draft.trigger.kind !== "time")
 			return NOT_ON_A_COMPUTER(
@@ -119,10 +145,10 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 			);
 		const waiting = active();
 		if (
-			waiting.filter((wake) => wake.chatId === chatId).length >=
+			waiting.filter((wake) => rootIdOf(wake) === rootId).length >=
 			CHAT_WAKE_LIMITS.activePerChat
 		)
-			return `Not created. This chat already has ${CHAT_WAKE_LIMITS.activePerChat} active wakes. Cancel one first.`;
+			return `Not created. This chat and its helpers already have ${CHAT_WAKE_LIMITS.activePerChat} active wakes. Cancel one first.`;
 		if (waiting.length >= CHAT_WAKE_LIMITS.activePerAccount)
 			return `Not created. This computer already has ${CHAT_WAKE_LIMITS.activePerAccount} active wakes. Cancel one first.`;
 		const zone = draft.trigger.timezone;
@@ -130,6 +156,7 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 			...draft,
 			id: randomUUID(),
 			chatId,
+			...(helperOf ? { rootId: helperOf } : {}),
 			timezone: zone,
 			status: "active",
 			problem: null,
@@ -153,21 +180,21 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 			.join("\n");
 	}
 
-	/** The person's Cancel, or the agent's; only the chat's own. */
-	function cancel(chatId: string, id: string) {
-		const wake = shown(chatId).find((entry) => entry.id === id);
+	/** Ends one of these; false when it is none of them. */
+	function cancelOf(wakes: readonly LocalWake[], id: string) {
+		const wake = wakes.find((entry) => entry.id === id);
 		if (wake) end(wake);
 		return wake !== undefined;
 	}
 
 	/** When the daily limits allow the chat's next fire; null: now. */
-	function allowedAgainAt(chatId: string, at: number) {
+	function allowedAgainAt(rootId: string, at: number) {
 		const fired = store
 			.all()
 			.flatMap((wake) =>
 				wake.firedAt
 					.filter((time) => time > at - DAY)
-					.map((time) => ({ time, own: wake.chatId === chatId })),
+					.map((time) => ({ time, own: rootIdOf(wake) === rootId })),
 			);
 		const over = (times: number[], limit: number) =>
 			times.length < limit
@@ -189,7 +216,7 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 
 	function begun(wake: LocalWake, at: number): LocalWake | null {
 		if (wake.sending) return wake;
-		const again = allowedAgainAt(wake.chatId, at);
+		const again = allowedAgainAt(rootIdOf(wake), at);
 		if (again !== null) {
 			save({ ...wake, notBefore: again });
 			return null;
@@ -229,6 +256,7 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 								events: [],
 								moreEvents: 0,
 								timezone: started.timezone,
+								helper: started.rootId !== undefined,
 							}),
 						),
 						sentBy: "wake",
@@ -281,7 +309,7 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 					store.remove(wake.id);
 				continue;
 			}
-			if (!deps.live(wake.chatId)) {
+			if (!deps.live(rootIdOf(wake))) {
 				end(wake);
 				continue;
 			}
@@ -307,13 +335,31 @@ export function createLocalChatWakes(deps: LocalChatWakesDeps) {
 		answer(chatId: string, input: WakeInput): string {
 			if (input.action === "create") return create(chatId, input);
 			if (input.action === "list")
-				return wakeListText(shown(chatId).map(toView), timezone());
-			return input.id && cancel(chatId, input.id)
+				return wakeListText(own(chatId).map(toView), timezone());
+			return input.id && cancelOf(own(chatId), input.id)
 				? "Cancelled."
 				: "No active wake of this chat has that id.";
 		},
-		waiting: (chatId: string) => shown(chatId).map(toView),
-		cancel,
+		/** What the chat's page shows, its helpers' wakes too, and the person's Cancel there. */
+		waiting: (rootId: string) => ofTree(rootId).map(toView),
+		cancel: (rootId: string, id: string) => cancelOf(ofTree(rootId), id),
+		/** What a helper waits for (helper-wait.ts); what it has not read yet is in its host's inbox. */
+		ofHelper: (helperId: string): HelperWake[] =>
+			own(helperId)
+				.filter((wake) => wake.status === "active")
+				.map((wake) => ({
+					id: wake.id,
+					reason: wake.reason,
+					repeats: wake.repeats,
+					active: true,
+					fires: wake.fires,
+					unread: false,
+				})),
+		/** These helpers were stopped, or have reported: nothing wakes them again. */
+		endOf(helperIds: readonly string[]) {
+			for (const wake of unended((entry) => helperIds.includes(entry.chatId)))
+				end(wake);
+		},
 		tick,
 		/** Looks every few seconds: a timer set for hours would not see the computer sleep. */
 		start() {

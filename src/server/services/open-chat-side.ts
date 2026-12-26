@@ -3,7 +3,7 @@ import type { RunningBackgroundCommand } from "#/domain/background-command";
 import type { WakeView } from "#/domain/chat-wake";
 import type { AgentTaskActivity } from "#/domain/child-task-activity";
 import type { ListedModel } from "#/domain/listed-model";
-import { activeWakes } from "#/server/adapters/chat-wakes";
+import { treeWakes } from "#/server/adapters/chat-wakes";
 import { projectAgentTasksAndBackground } from "#/server/services/agent-task-activity";
 import { listConversationRecoveryPoints } from "#/server/services/conversation-recovery";
 
@@ -56,7 +56,7 @@ export async function openChatSide(
 		listConversationRecoveryPoints(userId, projectId, sessionId).catch(
 			() => undefined,
 		),
-		activeWakes(userId, sessionId).catch(() => undefined),
+		treeWakes(userId, sessionId).catch(() => undefined),
 	]);
 	return {
 		tasks: tree?.tasks,

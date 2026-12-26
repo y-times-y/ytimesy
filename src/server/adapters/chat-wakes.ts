@@ -39,6 +39,7 @@ type WakeRow = {
 	id: string;
 	user_id: string;
 	session_id: string;
+	root_session_id: string;
 	reason: string;
 	note: string | null;
 	trigger: StoredWakeTrigger;
@@ -55,10 +56,18 @@ type WakeRow = {
 };
 
 const COLUMNS =
-	"w.id,w.user_id,w.session_id,w.reason,w.note,w.trigger,w.repeats,w.timezone,w.status,w.problem,w.due_at,w.expires_at,w.repository_id::text,w.fires,w.uncounted,w.failures";
+	"w.id,w.user_id,w.session_id,w.root_session_id,w.reason,w.note,w.trigger,w.repeats,w.timezone,w.status,w.problem,w.due_at,w.expires_at,w.repository_id::text,w.fires,w.uncounted,w.failures";
 
-const noteWakes = (userId: string, sessionId: string) =>
-	noteUserHub(userId, [hubTopic.wakes(sessionId)]);
+/** The page that shows a wake is the person's chat, also when a helper of it waits. */
+export const noteWakes = (userId: string, rootId: string) =>
+	noteUserHub(userId, [hubTopic.wakes(rootId)]);
+
+/** `$1` is an agent's id, `$2` its owner: the person's chat it works for, unless that was archived. */
+export const LIVE_ROOT_SQL = `with recursive up as (
+	   select id,parent_session_id,archived_at from agent_session where id=$1 and user_id=$2
+	   union all
+	   select p.id,p.parent_session_id,p.archived_at from agent_session p join up on p.id=up.parent_session_id)
+	 select id from up where parent_session_id is null and archived_at is null`;
 
 /** One writer per account: its limits are counted and spent under this key. */
 const accountKey = (userId: string) => `chat-wakes:${userId}`;
@@ -91,16 +100,20 @@ export async function createWake(input: {
 				input.userId,
 				now - KEEP_ENDED_MS,
 			]);
+			const root = (await query(LIVE_ROOT_SQL, [input.sessionId, input.userId]))
+				.rows[0]?.id;
+			if (typeof root !== "string")
+				return { ok: false as const, error: "This chat is not available." };
 			const { rows } = await query(
-				`select count(*)::int as account, (count(*) filter (where session_id=$2))::int as chat
+				`select count(*)::int as account, (count(*) filter (where root_session_id=$2))::int as chat
 			 from chat_wake where user_id=$1 and status='active'`,
-				[input.userId, input.sessionId],
+				[input.userId, root],
 			);
 			const active = rows[0] as { account: number; chat: number };
 			if (active.chat >= CHAT_WAKE_LIMITS.activePerChat)
 				return {
 					ok: false as const,
-					error: `This chat already has ${CHAT_WAKE_LIMITS.activePerChat} active wakes. Cancel one first.`,
+					error: `This chat and its helpers already have ${CHAT_WAKE_LIMITS.activePerChat} active wakes. Cancel one first.`,
 				};
 			if (active.account >= CHAT_WAKE_LIMITS.activePerAccount)
 				return {
@@ -108,11 +121,9 @@ export async function createWake(input: {
 					error: `This account already has ${CHAT_WAKE_LIMITS.activePerAccount} active wakes. Cancel one first.`,
 				};
 			const id = randomUUID();
-			const inserted = await query(
-				`insert into chat_wake(id,user_id,session_id,reason,note,trigger,kind,repeats,timezone,due_at,expires_at,repository_id,token_hash,created_at)
-			 select $1,$2,s.id,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14
-			 from agent_session s where s.id=$3 and s.user_id=$2 and s.archived_at is null and s.parent_session_id is null
-			 returning id`,
+			await query(
+				`insert into chat_wake(id,user_id,session_id,reason,note,trigger,kind,repeats,timezone,due_at,expires_at,repository_id,token_hash,created_at,root_session_id)
+			 values($1,$2,$3,$4,$5,$6::jsonb,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 				[
 					id,
 					input.userId,
@@ -128,18 +139,18 @@ export async function createWake(input: {
 					input.repositoryId,
 					input.tokenHash,
 					now,
+					root,
 				],
 			);
-			return inserted.rows.length
-				? { ok: true as const, id }
-				: { ok: false as const, error: "This chat is not available." };
+			return { ok: true as const, id, root };
 		},
 	);
-	if (made.ok) noteWakes(input.userId, input.sessionId);
-	return made;
+	if (!made.ok) return made;
+	noteWakes(input.userId, made.root);
+	return { ok: true, id: made.id };
 }
 
-/** A chat's wakes that still wait, and those that stopped on a problem. */
+/** One agent's own wakes that still wait, and those that stopped on a problem. */
 export async function activeWakes(
 	userId: string,
 	sessionId: string,
@@ -153,22 +164,47 @@ export async function activeWakes(
 	return (rows as WakeRow[]).map(toView);
 }
 
-/** Whether there was one to cancel; `sessionId` keeps an agent to its own chat. */
+/** What the chat's page shows: the chat's own wakes and those of its helpers. */
+export async function treeWakes(
+	userId: string,
+	rootId: string,
+): Promise<WakeView[]> {
+	const { rows } = await poolQuery(
+		`select ${COLUMNS} from chat_wake w
+		 where w.user_id=$1 and w.root_session_id=$2 and w.status in ('active','blocked')
+		 order by w.created_at, w.id`,
+		[userId, rootId],
+	);
+	return (rows as WakeRow[]).map((row) => ({
+		...toView(row),
+		...(row.session_id === rootId ? {} : { helperId: row.session_id }),
+	}));
+}
+
+/** Whether there was one to cancel; `sessionId` keeps an agent to its own, `rootId` a page to its chat's. */
 export async function cancelWake(input: {
 	readonly userId: string;
 	readonly id: string;
 	readonly sessionId?: string;
+	readonly rootId?: string;
 	readonly now: number;
 }) {
 	const { rows } = await poolQuery(
 		`update chat_wake set status='cancelled',due_at=null,ended_at=$3
 		 where id::text=$1 and user_id=$2 and status in ('active','blocked')
 		   and ($4::text is null or session_id::text=$4)
-		 returning session_id`,
-		[input.id, input.userId, input.now, input.sessionId ?? null],
+		   and ($5::text is null or root_session_id::text=$5)
+		 returning root_session_id`,
+		[
+			input.id,
+			input.userId,
+			input.now,
+			input.sessionId ?? null,
+			input.rootId ?? null,
+		],
 	);
 	const [cancelled] = rows;
-	if (cancelled) noteWakes(input.userId, String(cancelled.session_id));
+	if (cancelled) noteWakes(input.userId, String(cancelled.root_session_id));
 	return cancelled !== undefined;
 }
 
@@ -291,6 +327,8 @@ export type WakeFire = {
 	readonly id: string;
 	readonly userId: string;
 	readonly sessionId: string;
+	/** The person's chat: the agent's own, or the one its helper works for. */
+	readonly rootId: string;
 	readonly reason: string;
 	readonly note: string | null;
 	readonly trigger: StoredWakeTrigger;
@@ -309,11 +347,11 @@ export type WakeFire = {
 async function allowedAgainAt(query: PgQuery, row: WakeRow, now: number) {
 	const { rows } = await query(
 		`select greatest(
-		   (select at from chat_wake_fire where user_id=$1 and session_id=$2 and at>$3 order by at desc offset $4 limit 1),
+		   (select at from chat_wake_fire where user_id=$1 and root_session_id=$2 and at>$3 order by at desc offset $4 limit 1),
 		   (select at from chat_wake_fire where user_id=$1 and at>$3 order by at desc offset $5 limit 1)) as at`,
 		[
 			row.user_id,
-			row.session_id,
+			row.root_session_id,
 			now - DAY,
 			CHAT_WAKE_LIMITS.firesPerChatPerDay - 1,
 			CHAT_WAKE_LIMITS.firesPerAccountPerDay - 1,
@@ -354,13 +392,13 @@ async function startFire(
 	const dueAt =
 		(kind === "expired" ? row.expires_at : row.due_at) ?? row.due_at ?? now;
 	const { rows } = await query(
-		`insert into chat_wake_fire(wake_id,fire,user_id,session_id,kind,at,due_at,uncounted)
+		`insert into chat_wake_fire(wake_id,fire,user_id,root_session_id,kind,at,due_at,uncounted)
 		 values($1,$2,$3,$4,$5,$6,$7,$8) returning kind,at,due_at,uncounted`,
 		[
 			row.id,
 			fire,
 			row.user_id,
-			row.session_id,
+			row.root_session_id,
 			kind,
 			now,
 			dueAt,
@@ -404,6 +442,7 @@ async function claimWake(
 		id,
 		userId: row.user_id,
 		sessionId: row.session_id,
+		rootId: row.root_session_id,
 		reason: row.reason,
 		note: row.note,
 		trigger: row.trigger,
@@ -497,7 +536,7 @@ export async function settleWake(fire: WakeFire, outcome: WakeOutcome) {
 			[fire.id, now - 3 * DAY],
 		);
 	});
-	noteWakes(fire.userId, fire.sessionId);
+	noteWakes(fire.userId, fire.rootId);
 }
 
 /** The repositories of the chat's project, the main one first. */

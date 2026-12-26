@@ -1,8 +1,10 @@
 import { type Tool, type ToolSet, tool } from "ai";
 import { runningBackgroundCommands } from "#/domain/background-command";
 import {
-	CHAT_WAKE_LIMITS,
+	commandWakeRefusal,
+	HELPER_WAKE_TOOL_DESCRIPTION,
 	parseWakeCreate,
+	WAKE_COMMAND_ALLOWED,
 	WAKE_TOOL,
 	WAKE_TOOL_DESCRIPTION,
 	type WakeInput,
@@ -48,15 +50,18 @@ type CommandTools = {
 };
 type ExecuteOptions = Parameters<NonNullable<Tool["execute"]>>[1];
 
-const wakeRecords = (items: readonly SessionItem[]) =>
-	items.flatMap((item) =>
+/** This turn's own commands may not be stored yet, so they are counted from its items too. */
+function ownCommandWakes(items: readonly SessionItem[], now: number) {
+	const records = items.flatMap((item) =>
 		item.kind === "dynamicToolCall" && item.background?.wake
 			? [item.background]
 			: [],
 	);
+	return records.filter((record) => record.startedAt > now - DAY).length;
+}
 
 /**
- * wake_me, for the main agent of a chat. A command it waits for is the
+ * wake_me, for the main agent of a chat and for its helpers (helper-wait.ts). A command it waits for is the
  * chat's own background command (background-command.ts): its exit wakes the
  * chat, Stop and the agents list know it, and no second record can disagree.
  * The other triggers are kept where the chat is kept (`answer`).
@@ -65,6 +70,8 @@ export function chatWakeTools(input: {
 	readonly answer: (input: WakeInput) => Promise<string>;
 	readonly items: () => readonly SessionItem[];
 	readonly commandTools: CommandTools;
+	/** A helper: its outcome goes to its lead, as its report. */
+	readonly helper?: boolean;
 }): ToolSet {
 	const answer = (asked: WakeInput) =>
 		input.answer(asked).catch(() => "This did not work: nothing was changed.");
@@ -79,13 +86,14 @@ export function chatWakeTools(input: {
 		const parsed = parseWakeCreate(asked, { now: Date.now(), timezone: null });
 		if (!parsed.ok) return `Not created. ${parsed.error}`;
 		if (parsed.kind !== "command") return answer(asked);
-		if (running().length >= CHAT_WAKE_LIMITS.activePerChat)
-			return `Not created. This chat already waits for ${CHAT_WAKE_LIMITS.activePerChat} commands. Cancel one first.`;
-		const today = wakeRecords(input.items()).filter(
-			(record) => record.startedAt > Date.now() - DAY,
-		);
-		if (today.length >= CHAT_WAKE_LIMITS.firesPerChatPerDay)
-			return `Not created. Commands may wake a chat ${CHAT_WAKE_LIMITS.firesPerChatPerDay} times a day.`;
+		const refused = commandWakeRefusal({
+			running: running().length,
+			today: ownCommandWakes(input.items(), Date.now()),
+		});
+		if (refused) return refused;
+		// Where the chat is kept, its helpers' commands are counted as well.
+		const allowed = await answer(asked);
+		if (allowed !== WAKE_COMMAND_ALLOWED) return allowed;
 		const { command, until, reason, note } = parsed.draft;
 		const execute = input.commandTools.execute_command?.execute;
 		if (!execute) return "Not created. This chat cannot run commands.";
@@ -107,13 +115,15 @@ export function chatWakeTools(input: {
 			id: started.id,
 			command,
 			label: reason,
-			note: `You wake up when it ${until === null ? "exits" : "prints a matching line or exits"}, at the latest after ${Math.round(backgroundCommandMaxSeconds() / 3600)} hours.${note ? ` Then: ${note}` : ""} If there is nothing worth telling the person then, reply with exactly ${Y_SQUARED_QUIET_REPLY}.`,
+			note: `You wake up when it ${until === null ? "exits" : "prints a matching line or exits"}, at the latest after ${Math.round(backgroundCommandMaxSeconds() / 3600)} hours.${note ? ` Then: ${note}` : ""} ${input.helper ? "End your turn now; your lead gets your report after that." : `If there is nothing worth telling the person then, reply with exactly ${Y_SQUARED_QUIET_REPLY}.`}`,
 		};
 	}
 
 	return {
 		[WAKE_TOOL]: tool({
-			description: WAKE_TOOL_DESCRIPTION,
+			description: input.helper
+				? HELPER_WAKE_TOOL_DESCRIPTION
+				: WAKE_TOOL_DESCRIPTION,
 			inputSchema: wakeInput,
 			execute: async (asked, options) => {
 				if (asked.action === "create" && asked.command)

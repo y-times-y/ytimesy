@@ -1,17 +1,20 @@
 import { Clock } from "lucide-react";
 import { useState } from "react";
-import { type WakeView, wakeLine } from "#/domain/chat-wake";
+import { type WakeLineView, wakeLine } from "#/domain/chat-wake";
 
-export type ChatWait = Pick<WakeView, "id" | "reason" | "problem">;
+export type ChatWait = WakeLineView;
 
 const SHOWN = 2;
 
 /** What the chat waits to be woken for, one short line each, above the composer. */
 export function WakeLines({
 	waits,
+	helperName = () => undefined,
 	onCancel,
 }: {
 	waits: readonly ChatWait[];
+	/** A helper's short name ("research-1"), once the chat's helpers are known. */
+	helperName?: (helperId: string) => string | undefined;
 	onCancel: (id: string) => void;
 }) {
 	const [open, setOpen] = useState(false);
@@ -20,9 +23,11 @@ export function WakeLines({
 	return (
 		<>
 			{shown.map((wait) => {
+				const helper =
+					wait.helperId && (helperName(wait.helperId) ?? "A helper");
 				const line = wait.problem
-					? `${wait.reason}: ${wait.problem}`
-					: wakeLine(wait);
+					? `${helper ? `${helper}, ` : ""}${wait.reason}: ${wait.problem}`
+					: wakeLine(wait, helper);
 				return (
 					<div key={wait.id} className="composer-goal" data-kind="wake">
 						<Clock size={13} aria-hidden="true" />

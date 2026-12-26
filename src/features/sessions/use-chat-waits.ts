@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { toast } from "sonner";
 import type { BackgroundRun } from "#/domain/agent-panel";
+import type { AgentTask } from "#/domain/agent-task";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import type { SessionTurnStatus } from "#/domain/session-item";
 import { hubTopic } from "#/domain/user-hub";
@@ -15,7 +16,29 @@ import type { ChatWait } from "./wake-lines";
 const ON_COMPUTER_REFRESH_MS = 5_000;
 
 /**
- * What the open chat waits to be woken for, and the person's Cancel. The
+ * The running commands the chat or one of its helpers asked to be woken by.
+ * A stopped or finished helper waits for nothing: its command is being ended.
+ */
+export function waitedCommands(
+	sessionId: string | undefined,
+	runs: readonly BackgroundRun[],
+	helpers: readonly Pick<AgentTask, "id" | "status">[],
+) {
+	const waiting = new Set(
+		helpers
+			.filter((helper) => ["working", "waiting"].includes(helper.status))
+			.map((helper) => helper.id),
+	);
+	return runs.filter(
+		(run) =>
+			run.wake &&
+			run.status === "running" &&
+			(run.chatId === sessionId || waiting.has(run.chatId)),
+	);
+}
+
+/**
+ * What the open chat and its helpers wait to be woken for, and the person's Cancel. The
  * wakes come from where the chat is kept (the server, or this computer's app),
  * the commands from its background commands.
  */
@@ -25,6 +48,7 @@ export function useChatWaits(input: {
 	readonly heldHere: boolean;
 	readonly turnStatus: SessionTurnStatus;
 	readonly runs: readonly BackgroundRun[];
+	readonly helpers: readonly Pick<AgentTask, "id" | "status">[];
 	/** Something woke the chat, or a wake changed. */
 	readonly onChange: () => void;
 }) {
@@ -55,21 +79,28 @@ export function useChatWaits(input: {
 		if (sessionId) void refetch({ cancelRefetch: false });
 	}, [input.turnStatus]);
 
-	const commands = runs.filter((run) => run.wake && run.status === "running");
+	const commands = waitedCommands(sessionId, runs, input.helpers);
+	const kept = wakes.data ?? [];
 	const waits: ChatWait[] = [
-		...(wakes.data ?? []),
-		...commands.map((run) => ({
-			id: run.id,
-			reason: run.command,
-			problem: null,
-		})),
+		...kept,
+		...commands
+			.filter((run) => !kept.some((wait) => wait.id === run.id))
+			.map((run) => ({
+				id: run.id,
+				reason: run.command,
+				problem: null,
+				...(run.chatId === sessionId ? {} : { helperId: run.chatId }),
+			})),
 	];
 	const cancel = async (id: string) => {
 		if (!sessionId) return;
+		const command = commands.find((run) => run.id === id);
 		try {
 			if (app) await app({ chatId: sessionId, cancel: id });
-			else if (commands.some((run) => run.id === id))
-				await stopBackgroundCommandFn({ data: { sessionId, commandId: id } });
+			else if (command)
+				await stopBackgroundCommandFn({
+					data: { sessionId: command.chatId, commandId: id },
+				});
 			else await cancelChatWakeFn({ data: { sessionId, id } });
 			await refetch();
 		} catch {

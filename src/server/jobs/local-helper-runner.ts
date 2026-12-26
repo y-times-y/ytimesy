@@ -12,6 +12,7 @@ import { queuedUserItem, type SessionItem } from "#/domain/session-item";
 import type { TurnBoxTurnIdentity } from "#/domain/turn-box-protocol";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import {
+	type HelperWaits,
 	LocalHelperHost,
 	type LocalHelperRecord,
 	type LocalHelperRoot,
@@ -44,6 +45,16 @@ export type LocalHelpersLink = {
 	isHelper(chatId: string): boolean;
 	/** At launch: reports a closed app left stored are delivered to their leads. */
 	recoverReports(): number;
+	/** The person's chat a helper works for; null: not a helper. */
+	rootOf(chatId: string): string | null;
+	/** What a helper asked to be woken for happened: false when nothing may wake it any more. */
+	wake(helperId: string, text: string): boolean;
+	/** A wake's message waits for the helper's running turn to end. */
+	hasUnreadWake(helperId: string): boolean;
+	/** Waiting helpers nothing wakes any more finish and report. */
+	releaseStranded(): number;
+	/** The helpers that wait to be woken (a launch watches their commands again). */
+	waiting(): readonly string[];
 	/** Stops the retry timer (the runner is closing). */
 	close(): void;
 };
@@ -69,6 +80,10 @@ export type LocalHelpersInput = {
 	/** This computer's models, which a helper may start its own helpers on. */
 	readonly models?: () => readonly ThreadModel[];
 	readonly onLocalProgress?: (event: LocalProgressEvent) => void;
+	/** What wakes the helpers (local-helper-waits.ts). Absent: nothing does here. */
+	readonly waits?: HelperWaits;
+	/** How often waiting helpers are checked for one nothing wakes any more (default 15 s). */
+	readonly strandedMs?: number;
 	readonly now?: () => number;
 	/** How often a report no lead could take yet is tried again (default 2 s). */
 	readonly retryMs?: number;
@@ -136,6 +151,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 		storage: input.storage,
 		trace,
 		items: input.items,
+		...(input.waits ? { waits: input.waits } : {}),
 		...(input.now ? { now: input.now } : {}),
 		stopTurn: (chatId) => void input.stopChat(chatId),
 		runTurn: (helper, text, options) => {
@@ -238,10 +254,23 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 	// A report a lead could not take (its send was declined) is tried again.
 	const retry = setInterval(() => host.retryWakes(), input.retryMs ?? 2_000);
 	retry.unref?.();
+	const stranded = setInterval(
+		() => host.releaseStranded(),
+		input.strandedMs ?? 15_000,
+	);
+	stranded.unref?.();
 
 	return {
 		recoverReports: () => host.recoverPending(),
-		close: () => clearInterval(retry),
+		close: () => {
+			clearInterval(retry);
+			clearInterval(stranded);
+		},
+		rootOf: (chatId) => input.storage.get(chatId)?.rootId ?? null,
+		wake: (helperId, text) => host.wake(helperId, text),
+		hasUnreadWake: (helperId) => host.hasUnreadWake(helperId),
+		releaseStranded: () => host.releaseStranded(),
+		waiting: () => host.waiting().map((helper) => helper.id),
 		async attach(claimed) {
 			const chatId = claimed.turn.session_id;
 			const provider = parseLocalRevision(claimed.turn.connection_revision)
@@ -289,6 +318,7 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 			if (claimed.wasStopped()) host.stopTree(chatId);
 			host.turnEnded(chatId, {
 				stopped: claimed.wasStopped(),
+				...(claimed.waitingFor ? { waitingFor: claimed.waitingFor } : {}),
 				...(claimed.reportAtFinalize
 					? {
 							report: {

@@ -207,6 +207,11 @@ export const localTurnPorts: TurnPorts = {
 	},
 	wakes: async (input) =>
 		(await import("../services/chat-wakes")).answerWakeCall(input),
+	parkWaitingHelper: async (helper, items) =>
+		(await import("../services/helper-waits")).parkedInsteadOfReported(
+			helper,
+			items,
+		),
 	peerThreadRead: async (input) =>
 		(await import("../services/thread-peer-read")).readPeerThread(input),
 	// The failover plan reads the database here.

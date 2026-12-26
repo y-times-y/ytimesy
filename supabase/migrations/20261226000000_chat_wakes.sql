@@ -6,7 +6,10 @@
 create table public.chat_wake (
   id uuid primary key,
   user_id text not null references public.auth_user(id) on delete cascade,
+  -- The agent that wakes: the chat itself or one of its helpers.
   session_id uuid not null references public.agent_session(id) on delete cascade,
+  -- The person's chat it belongs to: its limits, its page and its end are that chat's.
+  root_session_id uuid not null references public.agent_session(id) on delete cascade,
   reason text not null check (length(reason) between 1 and 80),
   note text check (length(note) <= 1000),
   -- The rule as the domain reads it (StoredWakeTrigger).
@@ -38,7 +41,8 @@ create table public.chat_wake (
   check (kind <> 'github' or repository_id is not null),
   check (kind <> 'webhook' or token_hash is not null)
 );
-create index chat_wake_session on public.chat_wake (session_id) where status in ('active','blocked');
+create index chat_wake_session on public.chat_wake (session_id);
+create index chat_wake_root on public.chat_wake (root_session_id);
 create index chat_wake_user on public.chat_wake (user_id) where status = 'active';
 create index chat_wake_due on public.chat_wake (due_at) where status = 'active' and due_at is not null;
 create index chat_wake_expiry on public.chat_wake (expires_at) where status = 'active' and expires_at is not null;
@@ -62,7 +66,7 @@ create table public.chat_wake_fire (
   wake_id uuid not null references public.chat_wake(id) on delete cascade,
   fire integer not null check (fire > 0),
   user_id text not null,
-  session_id uuid not null,
+  root_session_id uuid not null,
   kind text not null check (kind in ('time','event','expired')),
   at double precision not null,
   due_at double precision not null,
@@ -71,13 +75,21 @@ create table public.chat_wake_fire (
 );
 create index chat_wake_fire_user on public.chat_wake_fire (user_id, at);
 
--- Archiving happens in several places; a hidden chat must never be woken.
+-- Archiving happens in several places; a hidden chat and its helpers must never
+-- be woken. A helper that waited is at rest from then on.
 create function public.end_archived_chat_wakes() returns trigger
 language plpgsql set search_path = public as $$
 begin
   update chat_wake set status = 'cancelled', due_at = null,
     ended_at = extract(epoch from now()) * 1000
-  where session_id = new.id and status in ('active','blocked');
+  where root_session_id = new.id and status in ('active','blocked');
+  with recursive helpers as (
+    select id from agent_session where parent_session_id = new.id
+    union all
+    select s.id from agent_session s join helpers h on s.parent_session_id = h.id
+  )
+  update agent_session set task_state = 'idle'
+  where id in (select id from helpers) and task_state = 'waiting';
   return new;
 end;
 $$;

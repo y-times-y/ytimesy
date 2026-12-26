@@ -76,6 +76,7 @@ import {
 	PRODUCT_HARNESS_VARIANT,
 	promptCacheScopeId,
 } from "#/domain/harness-variant";
+import { helperMayWake } from "#/domain/helper-wait";
 import { SessionItemId, WorkspaceId } from "#/domain/ids";
 import { prepareInterruptedStep } from "#/domain/interrupted-step";
 import { MACHINE_START_FAILED_KIND } from "#/domain/interruption-report";
@@ -2044,6 +2045,9 @@ async function runApiTurnAttempt(
 		// A root chat has a person who can answer cards (a project secret);
 		// benchmarks and child agents have no one to answer.
 		const rootChat = !owner.parentSessionId && !evaluation;
+		// A helper only where something would wake it: not a computer's helper whose chat the server keeps.
+		const wakeableHelper =
+			!evaluation && helperMayWake(owner) && (ports.wakesHelpers?.() ?? true);
 		const repositoryContext = automaticRepositoryContext({
 			tools: originalTools,
 			workspace: checkout,
@@ -2503,8 +2507,9 @@ async function runApiTurnAttempt(
 					)
 				: {},
 			wakes:
-				rootChat && !ySquared
+				(rootChat && !ySquared) || wakeableHelper
 					? chatWakeTools({
+							helper: !rootChat,
 							answer: (input) =>
 								ports.wakes({
 									userId: owner.userId,
@@ -4146,7 +4151,13 @@ async function runApiTurnAttempt(
 		// (made from its own checkout) is saved before, and the edge files it
 		// once the turn is settled.
 		const reportedEarly = !!ports.reportBeforeFinalize && helperReports;
-		if (reportedEarly)
+		// Asked before its report is written: that moves a writer's patch. When it
+		// cannot be told, the recovery sweep decides and reports.
+		const stillWaits = () =>
+			ports
+				.parkWaitingHelper(owner as AgentSessionRecord, items)
+				.catch(() => true);
+		if (reportedEarly && !(await stillWaits()))
 			await saveAgentTaskResultAndEvent({
 				sessionId: owner.id,
 				turnId: turn.id,
@@ -4196,7 +4207,12 @@ async function runApiTurnAttempt(
 			);
 		});
 		// On a box the edge writes and delivers it when the turn settles.
-		if (helperReports && !reportedEarly && !ports.helperReportsAtSettle) {
+		if (
+			helperReports &&
+			!reportedEarly &&
+			!ports.helperReportsAtSettle &&
+			!(await stillWaits())
+		) {
 			const eventId = await saveAgentTaskResultAndEvent({
 				sessionId: owner.id,
 				turnId: turn.id,
@@ -5050,7 +5066,7 @@ function turnTools(input: {
 	saveSecret: ToolSet;
 	/** describe_secret, in a person's root chats in a project that receives secrets. */
 	describeSecret: ToolSet;
-	/** wake_me, for a person's root chat's own agent. */
+	/** wake_me, for a person's root chat's own agent and its helpers. */
 	wakes: ToolSet;
 	/** move_to_cloud, in a root chat on a computer. */
 	moveToCloud: ToolSet;

@@ -254,6 +254,35 @@ describe("time and tokens", () => {
 			endedAt: 14_000,
 		});
 	});
+	it("shows what a helper waits for, with its clock at rest", () => {
+		const waiting = task("w", {
+			status: "waiting",
+			turnStatus: "completed",
+			summary: "Waiting for the CI run",
+			createdAt: new Date(10_000).toISOString(),
+			items: [
+				{
+					kind: "userMessage",
+					id: SessionItemId("brief"),
+					text: "brief",
+					timing: { startedAt: 10_000, completedAt: 14_000 },
+				},
+				{
+					kind: "agentMessage",
+					id: SessionItemId("said"),
+					text: "I will look again when CI is done.",
+				},
+			],
+		});
+		expect(helperMetric(waiting)).toMatchObject({ endedAt: 14_000 });
+		const [row] = agentPanelRows({
+			tasks: [waiting],
+			leadItems: [],
+			leadTitle: "Lead",
+			leadTurnStatus: "completed",
+		} as never).helpers;
+		expect(row?.doing).toBe("Waiting for the CI run");
+	});
 	it("keeps a finished local helper listed after the report that woke its lead", () => {
 		const items: SessionItem[] = [
 			{
@@ -403,12 +432,14 @@ describe("background commands", () => {
 		const rows = backgroundRows([
 			{
 				id: "1",
+				chatId: "chat",
 				command: "pnpm dev --port 3000",
 				status: "running",
 				startedAt: 0,
 			},
 			{
 				id: "2",
+				chatId: "chat",
 				command: "pnpm vitest run",
 				status: "exited",
 				exitCode: 0,
@@ -417,6 +448,7 @@ describe("background commands", () => {
 			},
 			{
 				id: "3",
+				chatId: "chat",
 				command: "./scripts/seed.sh",
 				status: "failed",
 				startedAt: 0,
@@ -715,6 +747,7 @@ describe("agents list rows", () => {
 			background: [
 				{
 					id: "c1",
+					chatId: "chat",
 					command: "pnpm test",
 					status: "running",
 					startedAt: 1,

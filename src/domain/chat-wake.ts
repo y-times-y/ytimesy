@@ -133,6 +133,24 @@ export type WakeCreateInput = Omit<WakeInput, "action" | "id">;
 
 export const WAKE_TOOL_DESCRIPTION = `Wake yourself in this chat later: at a time, when a command ends, when something happens on GitHub, or when a service calls a private address. Your turn ends now and you get a new one, with the details, when it happens. This way the person gets the finished result without coming back to ask how it went: end with "I will tell you when the tests are done" and mean it. Decide yourself when it helps. The person sees "Waiting for ..." with a Cancel button. action "create" takes a reason, a note to yourself and one of time, command, github or webhook; "list" and "cancel" manage the ones you have.`;
 
+/** The answer of where the chat is kept to a command its agent may wait for. */
+export const WAKE_COMMAND_ALLOWED = "allowed";
+
+/** Why a chat may start no further command to be woken by; null: it may. */
+export function commandWakeRefusal(counted: {
+	readonly running: number;
+	readonly today: number;
+}) {
+	if (counted.running >= CHAT_WAKE_LIMITS.activePerChat)
+		return `Not created. This chat and its helpers already wait for ${CHAT_WAKE_LIMITS.activePerChat} commands. Cancel one first.`;
+	if (counted.today >= CHAT_WAKE_LIMITS.firesPerChatPerDay)
+		return `Not created. Commands may wake a chat and its helpers ${CHAT_WAKE_LIMITS.firesPerChatPerDay} times a day.`;
+	return null;
+}
+
+/** What a helper is told in place of the lines about the person. */
+export const HELPER_WAKE_TOOL_DESCRIPTION = `Wake yourself later: at a time, when a command ends, when something happens on GitHub, or when a service calls a private address. End your turn after it: you get a new one, with the details, when it happens. Your lead is told that you wait and for what, not that you are finished; it gets your last message as your report once you wait for nothing more. So use it only for what your brief needs, and cancel what you no longer need. The person sees "Waiting for ..." with a Cancel button. action "create" takes a reason, a note to yourself and one of time, command, github or webhook; "list" and "cancel" manage the ones you have.`;
+
 export type StoredWakeTrigger =
 	| {
 			readonly kind: "time";
@@ -172,13 +190,14 @@ export type ParsedWake =
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** "the Mac tests" from "Waiting for the Mac tests." */
-const bareReason = (reason: string) =>
+export const bareReason = (reason: string) =>
 	oneLine(reason)
 		.replace(/^waiting (for|on|until)\s+/i, "")
 		.replace(/[.…]+$/, "");
 
-export const wakeLine = (wake: { readonly reason: string }) =>
-	`Waiting for ${bareReason(wake.reason)}`;
+/** "Waiting for the Mac tests", or for a helper "research-1: waiting for the Mac tests". */
+export const wakeLine = (wake: { readonly reason: string }, helper?: string) =>
+	`${helper ? `${helper}: waiting` : "Waiting"} for ${bareReason(wake.reason)}`;
 
 const refused = (error: string) => ({ ok: false, error }) as const;
 
@@ -302,7 +321,15 @@ export type WakeView = {
 	readonly expiresAt: number | null;
 	/** Why it stopped, when it is blocked. */
 	readonly problem: string | null;
+	/** The helper that waits, on its chat's page; absent: the chat itself. */
+	readonly helperId?: string;
 };
+
+/** What a chat's page needs of one, to show it and cancel it. */
+export type WakeLineView = Pick<
+	WakeView,
+	"id" | "reason" | "problem" | "helperId"
+>;
 
 export function wakeListText(wakes: readonly WakeView[], timezone: string) {
 	if (!wakes.length) return "No active wakes.";
@@ -361,6 +388,10 @@ function happened(
 	return `It was due ${formatLocal(fire.dueAt, timezone)} (${timezone})${late > LATE_AFTER_MS ? `, so this is ${formatCommandDuration(late)} late` : ""}.`;
 }
 
+/** A helper reports to its lead, once, when nothing is left to wait for. */
+const HELPER_WAKE_CLOSING =
+	"Finish what you were waiting to do. Your lead has no report from you yet: once you wait for nothing more, your last message is your report, so write it in full.";
+
 /**
  * The turn a wake causes: hidden from the transcript like every runtime
  * notice, and the same text for the same fire however often it is sent.
@@ -381,6 +412,8 @@ export function chatWakeMessage(input: {
 	/** Events that were only counted. */
 	readonly moreEvents: number;
 	readonly timezone: string;
+	/** Who hears the outcome: the person, or for a helper its lead. */
+	readonly helper?: boolean;
 }) {
 	const { wake, fire, events, timezone } = input;
 	const parts = [
@@ -403,6 +436,10 @@ export function chatWakeMessage(input: {
 		parts.push(
 			`It wakes you again next time. Cancel it with ${WAKE_TOOL} once it is no longer needed.`,
 		);
+	if (input.helper) {
+		parts.push(HELPER_WAKE_CLOSING);
+		return parts.join("\n\n");
+	}
 	parts.push(
 		`Finish what you were waiting to do and tell the person the outcome. If there is nothing worth telling them, reply with exactly ${Y_SQUARED_QUIET_REPLY}.`,
 	);

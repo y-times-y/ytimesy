@@ -199,6 +199,8 @@ export type ClaudeCodeStepInput = {
 	readonly pollWaitMs?: number;
 	/** A read-only helper: the CLI runs as the reader user, without write tools. */
 	readonly reader: boolean;
+	/** wake_me is among its tools: the prompt names it. */
+	readonly wakes?: boolean;
 	/**
 	 * Set when this machine is a runner box and the code is on the chat's
 	 * machine at `repository`: Claude's own file and shell tools are off and
@@ -501,6 +503,7 @@ export function systemPrompt(
 	pullRequest?: string,
 	secretsLine?: string,
 	delegation?: string,
+	wakes = !reader,
 ) {
 	if (ySquared)
 		return ySquaredClaudePrompt(ySquared.instructions, ySquared.tools);
@@ -523,7 +526,7 @@ export function systemPrompt(
 			"agent",
 			"request_project_secret",
 			"ask_user",
-			...(reader ? [] : [WAKE_TOOL]),
+			...(wakes ? [WAKE_TOOL] : []),
 		]),
 		reader ? "" : PULL_REQUEST_INSTRUCTIONS,
 		reader ? "" : (pullRequest ?? ""),
@@ -1323,6 +1326,7 @@ async function launchRun(
 				input.pullRequestNote,
 				input.secretsLine,
 				input.delegation,
+				input.wakes,
 			),
 		},
 		{ path: `${runDirectory}/prompt`, contents: prompt },

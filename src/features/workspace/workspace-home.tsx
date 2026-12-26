@@ -2437,6 +2437,7 @@ export function WorkspaceHome({
 		heldHere: backgroundHeldHere,
 		turnStatus: session.turnStatus,
 		runs: backgroundRuns,
+		helpers: agentTasks.data ?? [],
 		// The turn it starts is not in the page yet: listen for it.
 		onChange: () =>
 			activeSessionId &&

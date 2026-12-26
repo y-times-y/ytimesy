@@ -861,6 +861,8 @@ export class TurnBoxTurnSession {
 	reportAtFinalize:
 		| { summary: string; eventType: "completed" | "failed" }
 		| undefined = undefined;
+	/** Set in place of a report: a helper here whose turn ended waits to be woken (helper-wait.ts). */
+	waitingFor: string | undefined = undefined;
 	/** Why the turn failed, sent with finalize: the edge records it. */
 	failureAtFinalize: string | undefined = undefined;
 	/** When the edge last confirmed the lease (a renewal, or a checkpoint's piggybacked one). */
@@ -1350,7 +1352,10 @@ export class TurnBoxTurnSession {
 	/** The app's wakes for this chat (set by the runner); absent: none are kept here. */
 	localWakes: {
 		readonly answer: (input: WakeInput) => string;
+		/** The chat's and its helpers' (a move to the cloud would lose them). */
 		readonly waiting: () => number;
+		/** A helper's turn: what it still waits for as it ends with these items. */
+		readonly waitsFor?: (items: readonly SessionItem[]) => readonly string[];
 	} | null = null;
 
 	private async answerPort<Op extends BoxPortOp>(

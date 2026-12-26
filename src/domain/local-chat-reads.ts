@@ -157,8 +157,10 @@ export type LocalHelperListEntry = {
 	readonly rootId: string;
 	readonly role: string;
 	readonly title: string;
-	/** The task state the agent panel shows: working, idle, done, failed. */
+	/** The task state the agent panel shows: working, waiting, idle, done, failed. */
 	readonly taskState: string;
+	/** What a waiting one is to be woken for ("Waiting for the CI run"). */
+	readonly waitingFor?: string;
 	/** The route it runs on (`local/<provider>/<model>`) and its reasoning level; an older app sends neither. */
 	readonly modelId?: string;
 	readonly reasoning?: string;

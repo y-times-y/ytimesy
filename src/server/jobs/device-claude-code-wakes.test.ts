@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
+import { WAKE_COMMAND_ALLOWED } from "#/domain/chat-wake";
 import type { SessionItem } from "#/domain/session-item";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
 
@@ -46,53 +47,66 @@ const after = (flag) => { const index = args.indexOf(flag); return index >= 0 ? 
 `;
 
 /** One turn of a fake `claude` that calls wake_me as the real CLI would. */
-async function turn(input: { parent: string | null; localWakes: boolean }) {
+async function turn(input: {
+	parent: string | null;
+	localWakes: boolean;
+	/** A helper this app keeps, with this role. */
+	role?: string;
+}) {
 	const folder = repository();
 	const bin = path.join(folder, "..", `fake-claude-${path.basename(folder)}`);
 	fs.writeFileSync(bin, FAKE_CLAUDE, { mode: 0o755 });
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "ytimesy-cc-home-"));
 	folders.push(bin, home);
 	const finalized: unknown[][] = [];
-	const answer = (asked: { reason?: string }) => `Kept: ${asked.reason}`;
-	const outcome = await runClaudeCodeOnComputer(
-		{
-			turn: { id: randomUUID(), session_id: randomUUID(), model_id: "sonnet" },
-			history: async () => ({
-				items: [],
-				messages: [{ role: "user", content: "watch the tests" }],
-			}),
-			localWakes: input.localWakes ? { answer, waiting: () => 0 } : null,
-			port: async (op: string, args: { input: { reason?: string } }) =>
-				op === "wakes"
-					? answer(args.input)
-					: op === "sessionMetadata"
-						? { parentSessionId: input.parent }
-						: { folder },
-			renew: async () => "ok",
-			publishProgress: () => undefined,
-			finalize: async (...args: unknown[]) => {
-				finalized.push(args);
-				return "completed";
-			},
-		} as never,
-		{
-			allowed: () => true,
-			bin,
-			pollMs: 50,
-			env: {
-				...process.env,
-				HOME: home,
-				YTIMESY_STATE_DIR: path.join(home, "state"),
-			},
+	const answer = (asked: { reason?: string; command?: unknown }) =>
+		asked.command ? WAKE_COMMAND_ALLOWED : `Kept: ${asked.reason}`;
+	const waitsFor = () => ["the build", "the tests"];
+	const session: Record<string, unknown> = {
+		turn: { id: randomUUID(), session_id: randomUUID(), model_id: "sonnet" },
+		history: async () => ({
+			items: [],
+			messages: [{ role: "user", content: "watch the tests" }],
+		}),
+		localWakes: input.localWakes
+			? { answer, waiting: () => 0, waitsFor }
+			: null,
+		hasLocalHelpers: () => input.role !== undefined,
+		contentStaysHereNow: () => input.role !== undefined,
+		port: async (op: string, args: { input: { reason?: string } }) =>
+			op === "wakes"
+				? answer(args.input)
+				: op === "sessionMetadata"
+					? { parentSessionId: input.parent, agentRole: input.role ?? null }
+					: { folder },
+		renew: async () => "ok",
+		publishProgress: () => undefined,
+		finalize: async (...args: unknown[]) => {
+			finalized.push(args);
+			return "completed";
 		},
-	);
+	};
+	const outcome = await runClaudeCodeOnComputer(session as never, {
+		allowed: () => true,
+		bin,
+		pollMs: 50,
+		env: {
+			...process.env,
+			HOME: home,
+			YTIMESY_STATE_DIR: path.join(home, "state"),
+		},
+	});
 	expect(outcome).toBe("completed");
 	const [, items, messages] = finalized[0] as [
 		string,
 		SessionItem[],
 		{ content: string }[],
 	];
-	return { items, reply: JSON.parse(String(messages.at(-1)?.content)) };
+	return {
+		items,
+		session,
+		reply: JSON.parse(String(messages.at(-1)?.content)),
+	};
 }
 
 it("gives a Claude Code chat on a computer wake_me in place of its own timers", async () => {
@@ -106,8 +120,20 @@ it("gives a Claude Code chat on a computer wake_me in place of its own timers", 
 	expect(command).toMatchObject({ background: { label: "the tests" } });
 }, 30_000);
 
-it("offers it to no helper, and not where nothing would keep the wake", async () => {
+it("gives it to a read-only helper, which then waits in place of reporting", async () => {
+	const { session, reply } = await turn({
+		parent: "a-parent",
+		localWakes: true,
+		role: "researcher",
+	});
+	expect(reply).toMatchObject({ offered: true, named: true });
+	expect(session.waitingFor).toBe("Waiting for the build and the tests");
+	expect(session.reportAtFinalize).toBeUndefined();
+}, 30_000);
+
+it("offers it to no checker, and not where nothing would keep the wake", async () => {
 	for (const input of [
+		{ parent: "a-parent", localWakes: true, role: "checker" },
 		{ parent: "a-parent", localWakes: true },
 		{ parent: null, localWakes: false },
 	])
@@ -115,4 +141,4 @@ it("offers it to no helper, and not where nothing would keep the wake", async ()
 			offered: false,
 			named: false,
 		});
-}, 30_000);
+}, 60_000);

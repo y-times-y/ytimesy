@@ -36,3 +36,13 @@ it("folds a long list behind the first two", () => {
 	expect(html.match(/>Waiting for/g)).toHaveLength(2);
 	expect(html).toContain("3 more");
 });
+
+it("names the helper that waits, and says so before its name is known", () => {
+	const waits = [
+		{ id: "w", reason: "the CI run", problem: null, helperId: "h1" },
+	];
+	const named = markup({ waits, helperName: () => "research-1" });
+	expect(named).toContain("research-1: waiting for the CI run");
+	expect(named).toContain('aria-label="Cancel waiting for the CI run"');
+	expect(markup({ waits })).toContain("A helper: waiting for the CI run");
+});

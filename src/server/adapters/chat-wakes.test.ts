@@ -194,7 +194,7 @@ it("tells the chat once when its event never came", async () => {
 it("puts off, and does not lose, a wake over the chat's daily limit", async () => {
 	const id = await make({ time: { everyMinutes: 5 } });
 	await db.query(
-		`insert into chat_wake_fire(wake_id,fire,user_id,session_id,kind,at,due_at)
+		`insert into chat_wake_fire(wake_id,fire,user_id,root_session_id,kind,at,due_at)
 		 select $1,1000+n,$2,$3,'time',$4::float8+n,0 from generate_series(1,$5::int) n`,
 		[
 			id,

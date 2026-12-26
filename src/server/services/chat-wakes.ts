@@ -6,13 +6,16 @@ import {
 	chatWakeKey,
 	chatWakeMessage,
 	chatWakeQueueText,
+	commandWakeRefusal,
 	describeWakeTrigger,
 	parseWakeCreate,
+	WAKE_COMMAND_ALLOWED,
 	type WakeDraft,
 	type WakeInput,
 	wakeListText,
 } from "#/domain/chat-wake";
 import { githubWakeEvent } from "#/domain/github-wake-event";
+import { helperWasStopped } from "#/domain/helper-wait";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import { formatLocal } from "#/domain/y-squared-proactive";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
@@ -31,8 +34,11 @@ import {
 } from "../adapters/chat-wakes";
 import { authorizedRepository } from "../adapters/github";
 import { installationEvents } from "../adapters/github/installation-events";
+import { commandWakesOfTree } from "../adapters/helper-waits";
 import { githubAccessToken } from "../auth/github-connection";
 import { enqueueChatWakes } from "../jobs/queue";
+import { backgroundCommandMaxSeconds } from "./api-command-scope";
+import { releaseStrandedHelpers } from "./helper-waits";
 import { sendComposerMessage } from "./queued-user-messages";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -149,8 +155,18 @@ export async function answerWakeCall(
 			: "No active wake of this chat has that id.";
 	const parsed = parseWakeCreate(asked, { now, timezone: saved });
 	if (!parsed.ok) return `Not created. ${parsed.error}`;
+	// The command itself is started on the chat's machine, by the agent's own turn.
 	if (parsed.kind === "command")
-		return "Not created. A command is started on the chat's machine, not here.";
+		return (
+			commandWakeRefusal(
+				await commandWakesOfTree({
+					userId,
+					sessionId,
+					now,
+					maxSeconds: backgroundCommandMaxSeconds(),
+				}),
+			) ?? WAKE_COMMAND_ALLOWED
+		);
 	const { draft } = parsed;
 	const timezone =
 		draft.trigger.kind === "time" ? draft.trigger.timezone : (saved ?? "UTC");
@@ -273,6 +289,7 @@ async function sendFire(
 		({ sent: false, problem, final: true }) as const;
 	const chat = await agentSessionMetadataForOwner(fire.userId, fire.sessionId);
 	if (!chat) return stop("The chat is gone.");
+	if (helperWasStopped(chat)) return stop("The helper was stopped.");
 	if (!chat.listedModelId) return stop("The chat has no model.");
 	if (fire.repositoryId !== null) {
 		const repository = (
@@ -302,6 +319,7 @@ async function sendFire(
 						events: fire.events,
 						moreEvents: fire.moreEvents,
 						timezone: fire.timezone,
+						helper: !!chat.agentRole,
 					}),
 				),
 				sentBy: "wake",
@@ -331,4 +349,5 @@ export async function deliverChatWakes(
 		);
 		await settleWake(fire, outcome);
 	}
+	await releaseStrandedHelpers(machines);
 }

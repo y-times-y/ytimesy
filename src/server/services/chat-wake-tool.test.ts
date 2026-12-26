@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { startedBackgroundRecord } from "#/domain/background-command";
-import { WAKE_TOOL } from "#/domain/chat-wake";
+import { WAKE_COMMAND_ALLOWED, WAKE_TOOL } from "#/domain/chat-wake";
 import { SessionItemId } from "#/domain/ids";
 import type { SessionItem } from "#/domain/session-item";
 import { chatWakeTools, commandUntil } from "./chat-wake-tool";
@@ -9,13 +9,17 @@ import { chatWakeTools, commandUntil } from "./chat-wake-tool";
 const options = { toolCallId: "call", messages: [] } as never;
 const commandId = "3f0c1f5e-0000-4000-8000-000000000001";
 
-function harness(items: readonly SessionItem[] = []) {
-	const answer = vi.fn(async () => "Created.");
+function harness(items: readonly SessionItem[] = [], helper = false) {
+	const answer = vi.fn(
+		async (asked: { command?: unknown }): Promise<string> =>
+			asked.command ? WAKE_COMMAND_ALLOWED : "Created.",
+	);
 	const execute = vi.fn(async () => ({ id: commandId, status: "running" }));
 	const stop = vi.fn(async () => ({}));
 	const tools = chatWakeTools({
 		answer,
 		items: () => items,
+		helper,
 		commandTools: {
 			execute_command: { execute } as never,
 			stop_command: { execute: stop } as never,
@@ -45,14 +49,13 @@ it("passes a time, a GitHub event and a webhook on as they are", async () => {
 });
 
 it("starts a command in the background under the reason, and its card is a wake", async () => {
-	const { run, execute, answer } = harness();
+	const { run, execute } = harness();
 	const result = await run({
 		action: "create",
 		reason: "Waiting for the tests",
 		note: "Merge.",
 		command: { command: "pnpm test" },
 	});
-	expect(answer).not.toHaveBeenCalled();
 	expect(execute).toHaveBeenCalledWith(
 		expect.objectContaining({
 			command: "pnpm test",
@@ -141,4 +144,29 @@ describe("waiting for an output line", () => {
 	it("takes a pattern that is no regular expression as plain text", () => {
 		expect(run("echo 'done (1'; sleep 60", "done (1").status).toBe(0);
 	});
+});
+
+it("starts no command where the chat and its helpers already wait for enough", async () => {
+	const { run, answer, execute } = harness();
+	answer.mockResolvedValueOnce("Not created. Enough.");
+	const input = {
+		action: "create",
+		reason: "the tests",
+		command: { command: "pnpm test" },
+	};
+	expect(await run(input)).toBe("Not created. Enough.");
+	expect(execute).not.toHaveBeenCalled();
+});
+
+it("tells a helper that its lead gets the outcome, never to answer the person quietly", async () => {
+	const input = {
+		action: "create",
+		reason: "the tests",
+		command: { command: "pnpm test" },
+	};
+	const own = JSON.stringify(await harness().run(input));
+	const helper = JSON.stringify(await harness([], true).run(input));
+	expect(own).toContain("the person");
+	expect(helper).not.toContain("the person");
+	expect(helper).toContain("your lead gets your report after that");
 });

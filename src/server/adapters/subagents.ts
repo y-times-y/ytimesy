@@ -1,3 +1,4 @@
+import { helperWaitingNote } from "#/domain/helper-wait";
 import { USER_MESSAGE_BULK_KEYS } from "#/domain/session-item-projection";
 import type { SidekickState } from "#/domain/sidekick";
 import type {
@@ -15,6 +16,7 @@ import {
 	descendantAgentSessionMetadata,
 } from "./agent-sessions";
 import { database } from "./database";
+import { endHelperWakes, helperWaitingNow } from "./helper-waits";
 import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
 
 /** Records the role and budget of a child the agent tool just created. */
@@ -424,6 +426,14 @@ export async function takeSubagentReport(childSessionId: string) {
 				report:
 					typeof row.payload?.message === "string" ? row.payload.message : "",
 			}
+		: waitingReport(childSessionId);
+}
+
+/** A helper that waits to be woken has no report yet: a lead that waits for one is told so at once. */
+async function waitingReport(childSessionId: string) {
+	const waiting = await helperWaitingNow(childSessionId);
+	return waiting
+		? { outcome: "waiting" as const, report: helperWaitingNote(waiting) }
 		: null;
 }
 
@@ -440,4 +450,5 @@ export async function requestSubagentStop(
 		 where id=$1 and agent_role is not null`,
 		[sessionId, options.now ? 0 : 3],
 	);
+	await endHelperWakes(sessionId);
 }

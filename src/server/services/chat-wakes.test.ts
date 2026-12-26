@@ -1,9 +1,14 @@
 import type { PGlite } from "@electric-sql/pglite";
 import { Effect } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { type WakeInput, wakeInput } from "#/domain/chat-wake";
+import {
+	WAKE_COMMAND_ALLOWED,
+	type WakeInput,
+	wakeInput,
+} from "#/domain/chat-wake";
 import {
 	chatWakeDb,
+	HELPER,
 	WAKE_CHAT,
 	WAKE_PROJECT,
 	WAKE_USER,
@@ -15,6 +20,7 @@ import {
 	receiveGithubWakeEvent,
 	receiveWebhookWake,
 } from "./chat-wakes";
+import { parkedInsteadOfReported } from "./helper-waits";
 
 const mocks = vi.hoisted(() => ({
 	database: null as unknown,
@@ -247,4 +253,112 @@ it("keeps one failing chat from holding up the others", async () => {
 	mocks.send.mockRejectedValueOnce(new Error("down"));
 	await deliverChatWakes(machines, start + MINUTE);
 	expect(mocks.send).toHaveBeenCalledTimes(2);
+});
+
+/** The helper's chat as the server knows it between turns. */
+const helper = (extra: Record<string, unknown> = {}) => ({
+	id: HELPER,
+	userId: WAKE_USER,
+	projectId: WAKE_PROJECT,
+	harness: "api",
+	listedModelId: "model",
+	parentSessionId: WAKE_CHAT,
+	agentRole: "researcher",
+	taskState: "waiting",
+	updatedAt: "2026-12-26T12:00:00.000Z",
+	...extra,
+});
+const helperCall = (input: Partial<WakeInput>) =>
+	answerWakeCall({
+		userId: WAKE_USER,
+		sessionId: HELPER,
+		now: start,
+		input: wakeInput.parse({
+			action: "create",
+			reason: "the tests",
+			...input,
+		}),
+	});
+const helperEnds = (at = "1 minute") =>
+	db.query(
+		"update agent_session set turn_status='completed',task_state='done',updated_at=now()-$2::interval where id=$1",
+		[HELPER, at],
+	);
+const helperState = async () =>
+	(
+		await db.query<{ task_state: string }>(
+			"select task_state from agent_session where id=$1",
+			[HELPER],
+		)
+	).rows[0]?.task_state;
+
+it("wakes the helper that asked, in its own chat, and has it report to its lead", async () => {
+	mocks.chat.mockResolvedValue(helper());
+	await helperCall({ time: { inMinutes: 10 } });
+	await deliverChatWakes(machines, start + 10 * MINUTE);
+	const [, scope, message] = mocks.send.mock.calls[0];
+	expect(scope.sessionId).toBe(HELPER);
+	expect(message.text).toContain("your last message is your report");
+	expect(message.text).not.toContain("tell the person");
+});
+
+it("never wakes a helper that was stopped", async () => {
+	await helperCall({ time: { inMinutes: 10 } });
+	for (const stopped of [
+		{ taskState: "idle" },
+		{ agentBudget: { stopAtStep: 4 } },
+	]) {
+		mocks.chat.mockResolvedValue(helper(stopped));
+		await deliverChatWakes(machines, start + 10 * MINUTE);
+	}
+	expect(mocks.send).not.toHaveBeenCalled();
+});
+
+it("parks a helper that waits in place of a report, and reports one that does not", async () => {
+	mocks.chat.mockResolvedValue(helper({ taskState: "done" }));
+	const parked = (extra = {}) =>
+		parkedInsteadOfReported(helper(extra) as never, [], start);
+	await helperEnds();
+	expect(await parked()).toBe(false);
+	await helperCall({ time: { inMinutes: 10 } });
+	expect(await parked({ agentRole: "checker" })).toBe(false);
+	expect(await parked()).toBe(true);
+	expect(await helperState()).toBe("waiting");
+});
+
+it("has a waiting helper finish once the person cancelled what it waits for", async () => {
+	mocks.chat.mockResolvedValue(helper({ taskState: "done" }));
+	await helperCall({ time: { inMinutes: 10 } });
+	await helperEnds();
+	await parkedInsteadOfReported(helper() as never, [], start);
+	await db.query(
+		"update agent_session set updated_at=now()-interval '1 minute'",
+	);
+	await deliverChatWakes(machines, start + MINUTE);
+	expect(mocks.send).not.toHaveBeenCalled();
+	await db.query("update chat_wake set status='cancelled'");
+	await deliverChatWakes(machines, start + MINUTE);
+	expect(mocks.send.mock.calls[0][2]).toMatchObject({
+		sentBy: "wake",
+		text: expect.stringContaining("write your full report now"),
+	});
+	// It cannot be told: it is finished, and the recovery reports its last words.
+	mocks.send.mockRejectedValue(new Error("down"));
+	await deliverChatWakes(machines, start + MINUTE);
+	expect(await helperState()).toBe("done");
+});
+
+it("lets a command be waited for until the chat and its helpers have enough", async () => {
+	const command = { command: { command: "pnpm test" } };
+	expect(await helperCall(command)).toBe(WAKE_COMMAND_ALLOWED);
+	for (let n = 0; n < 10; n++)
+		await db.query(
+			"insert into agent_session_item values($1,$2,'dynamicToolCall',$3::jsonb)",
+			[
+				WAKE_CHAT,
+				n,
+				JSON.stringify({ background: { id: n, wake: true, startedAt: start } }),
+			],
+		);
+	expect(await helperCall(command)).toContain("already wait for 10 commands");
 });

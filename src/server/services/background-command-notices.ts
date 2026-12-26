@@ -7,6 +7,7 @@ import {
 	hasOpenBackgroundCommand,
 	withBackgroundCommandExits,
 } from "#/domain/background-command";
+import { helperWasStopped } from "#/domain/helper-wait";
 import { WorkspaceId } from "#/domain/ids";
 import type { SessionItem } from "#/domain/session-item";
 import {
@@ -267,6 +268,9 @@ export async function wakeChatForBackgroundCommands(
 		// A stopped machine stopped its commands (nothing ran on to exit
 		// normally): their cards close as interrupted, without starting it.
 		const running = await scoped.isRunning(vm);
+		const over = waitsAreOver(session);
+		if (running && over)
+			await stopWaitedCommands(scoped, vm, session.id, stored, open);
 		const observed = running
 			? await observeBackgroundCommands({
 					machines: scoped,
@@ -294,7 +298,10 @@ export async function wakeChatForBackgroundCommands(
 			exits,
 		);
 		if (!applied) return "idle";
-		const fresh = exits.filter((exit) => exit.fresh);
+		const waited = waitedCommandIds(stored);
+		const fresh = exits.filter(
+			(exit) => exit.fresh && !(over && waited.has(exit.id)),
+		);
 		// Read again after the guest call: a turn may have started meanwhile.
 		const current = fresh.length
 			? await dependencies.metadata(session.userId, session.id)
@@ -328,6 +335,34 @@ export async function wakeChatForBackgroundCommands(
 		});
 		return "idle";
 	}
+}
+
+/** A helper that was stopped or failed: a command it only ran to be woken by has nobody left to wake. */
+const waitsAreOver = (session: SessionMetadata) =>
+	helperWasStopped(session) ||
+	(!!session.agentRole && session.taskState === "failed");
+
+const waitedCommandIds = (items: readonly SessionItem[]) =>
+	new Set(
+		items.flatMap((item) =>
+			item.kind === "dynamicToolCall" && item.background?.wake
+				? [item.background.id]
+				: [],
+		),
+	);
+
+async function stopWaitedCommands(
+	machines: WorkspaceMachines,
+	vm: WorkspaceId,
+	sessionId: string,
+	items: readonly SessionItem[],
+	open: readonly string[],
+) {
+	const waited = waitedCommandIds(items);
+	for (const id of open.filter((entry) => waited.has(entry)))
+		await stopBackgroundCommand(machines, vm, sessionId, id).catch(() =>
+			console.warn("A stopped helper's command could not be stopped yet."),
+		);
 }
 
 /**

@@ -4,6 +4,7 @@ import {
 	ClaudeCodeRunFailure,
 	ClaudeRunnerRequired,
 } from "#/domain/api-turn-failure";
+import { WAKE_TOOL } from "#/domain/chat-wake";
 import type { ClaudeCodePlanStep } from "#/domain/claude-code-stream";
 import {
 	CLAUDE_RUNNER_FULL_SHARE,
@@ -490,6 +491,7 @@ export async function runClaudeCodeTurnStep(input: {
 				? { issueGrant: host.issueGrant, pollWaitMs: HOSTED_POLL_WAIT_MS }
 				: {}),
 			reader,
+			wakes: WAKE_TOOL in input.tools,
 			// The session's reader machines isolate the reader on first use.
 			...(ready
 				? {
