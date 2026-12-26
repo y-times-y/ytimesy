@@ -112,8 +112,27 @@ test("low on memory, Start in the cloud sends the message to the cloud and nothi
 			const server = await serverOf(context);
 			let undo: (() => Promise<void>) | undefined;
 			try {
-				undo = (await cloudChatsOn(server, RECORDS["an API key"], context))
-					.undo;
+				const cloud = await cloudChatsOn(
+					server,
+					RECORDS["an API key"],
+					context,
+				);
+				// The account's GitHub, as the server records it: without one the
+				// cloud asks for it first and keeps the message.
+				const { rows: added } = await server.client.query<{ user_id: string }>(
+					`insert into github_connection(user_id,github_user_id,encrypted_credentials)
+					 select user_id,'e2e','e2e' from agent_session where id=$1
+					 on conflict(user_id) do nothing returning user_id`,
+					[cloud.cloudChat],
+				);
+				undo = async () => {
+					for (const row of added)
+						await server.client.query(
+							"delete from github_connection where user_id=$1",
+							[row.user_id],
+						);
+					await cloud.undo();
+				};
 				const { fullName } = await readyToMove(app, server, "osprey-app");
 				await app.reload();
 				const { chatId } = await app.startChatInAddedFolder("Hello there");
@@ -126,6 +145,11 @@ test("low on memory, Start in the cloud sends the message to the cloud and nothi
 					(await card(app)).includes("Start in the cloud"),
 				);
 				await app.shot("low-memory-card-cloud");
+				// The chat's branch, so a cloud send has nothing to ask GitHub.
+				await server.client.query(
+					"update agent_session set working_branch='ytimesy/e2e', selected_branch='ytimesy/e2e' where id::text=$1",
+					[(await app.path()).split("/thread/")[1] ?? ""],
+				);
 				await click(app, "Start in the cloud");
 				await until("the message on the server", async () => {
 					const { rows } = await server.client.query<{ n: string }>(
