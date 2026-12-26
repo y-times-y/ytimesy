@@ -40,7 +40,7 @@ const SCRIPT =
 const TOOL =
 	/^(?:tsc|vue-tsc|vite\s+build|next\s+build|webpack|turbo\s+(?:run\s+)?\S+|cargo\s+(?:build|test|clippy|check)|go\s+(?:build|test|vet)\s+\S*\.\.\.|docker\s+build|mvn|gradle|\.\/gradlew|make)(?=$|\s)/;
 const TESTS =
-	/^(?:(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?test(?=$|[\s:])|vitest(?=$|\s)|jest(?=$|\s)|pytest(?=$|\s))/;
+	/^(?:(?:pnpm|npm|yarn|bun)\s+(?:run\s+)?test(?=$|[\s:])|vitest(?=$|\s)|jest(?=$|\s)|pytest(?=$|\s)|deno\s+test(?=$|\s))/;
 /** Runs until stopped: it would keep a slot for good. */
 const ENDLESS = /\s(?:--watch(?!=false)|-w|serve|dev)(?=$|\s)/;
 /** Names a file or folder, so it is a targeted run (0.4 GiB). */
