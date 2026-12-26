@@ -7,6 +7,7 @@ import {
 	PRODUCT_WRITER_POLICY,
 	REFUSED_START,
 	REPORT_IS_A_CLAIM,
+	SHARED_WRITER_POLICY,
 } from "./delegation-policy";
 import type { FusionPairProfile } from "./fusion-pairs";
 import { SIDEKICK_MAX_RESTARTS } from "./sidekick";
@@ -40,9 +41,11 @@ export function orchestratorInstructions(
 		 * finish, and hands off and ends its turn instead of waiting.
 		 */
 		main?: boolean;
+		/** Harness variant helperMachine=worktree: writers share this VM. */
+		sharedMachine?: boolean;
 	} = {},
 ) {
-	const { codeMode, readOnly, force, main } = options;
+	const { codeMode, readOnly, force, main, sharedMachine } = options;
 	const parallel = readOnly
 		? 'await Promise.all([tools.agent({ role: "researcher", title: "Map the parser", brief: "…" }), tools.agent({ role: "researcher", title: "Map the cache", brief: "…" })])'
 		: 'await Promise.all([tools.agent({ role: "writer", title: "Build the parser", brief: "…" }), tools.agent({ role: "writer", title: "Build the storage engine", brief: "…" })])';
@@ -53,8 +56,10 @@ export function orchestratorInstructions(
 		`Subagents: \`agent\` starts a helper (a background agent) with only your brief and returns its id at once; \`agent_send\` messages or stops one (mode: steer for a correction while it works (no extra turn), queue when the next instruction can wait for its report, interrupt only to stop wrong work). Their reports arrive as messages.${readOnly ? " You may start only researchers, reviewers and checkers." : ""}`,
 		readOnly
 			? "Roles: researcher and reviewer read your VM and cannot change it; checker gets only the user's task and the current work and returns pass or fail."
-			: "Roles: writer edits on a fork of your VM (your uncommitted work included) and returns a patch and git ref; researcher and reviewer read your VM and cannot change it; checker gets only the user's task and your current work and returns pass or fail.",
-		...(readOnly ? [] : [PRODUCT_WRITER_POLICY]),
+			: `Roles: writer edits ${sharedMachine ? "in its own git worktree on your VM" : "on a fork of your VM"} (your uncommitted work included) and returns a patch and git ref; researcher and reviewer read your VM and cannot change it; checker gets only the user's task and your current work and returns pass or fail.`,
+		...(readOnly
+			? []
+			: [sharedMachine ? SHARED_WRITER_POLICY : PRODUCT_WRITER_POLICY]),
 		PRODUCT_READER_POLICY,
 		readOnly ? PRODUCT_READER_EXAMPLE : PRODUCT_DELEGATION_EXAMPLES,
 		`Start helpers that run side by side together, ${howParallel}.`,

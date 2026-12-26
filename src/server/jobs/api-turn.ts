@@ -2292,6 +2292,9 @@ async function runApiTurnAttempt(
 			owner.agentRole === "checker" &&
 			owner.agentBudget?.checkerPair === "judge" &&
 			subagentLevel < MAX_SUBAGENT_LEVEL;
+		// A computer's helpers have their own folders already (local-helpers.ts).
+		const sharedMachine =
+			variant.helperMachine === "worktree" && !ports.contentStaysHere;
 		const subagentContext: SubagentToolContext = {
 			// On a box the tools' database and helper-VM work goes to the edge.
 			...(ports.subagentToolDeps ? { deps: ports.subagentToolDeps } : {}),
@@ -2302,7 +2305,7 @@ async function runApiTurnAttempt(
 			waitDeadlineAt: step?.waitDeadlineAt,
 			roleModels: variant.roleModels,
 			modelChoice: variant.subagentModel === "on",
-			helperMachine: variant.helperMachine,
+			helperMachine: sharedMachine ? "worktree" : "fork",
 			lead: variant.lead,
 			y: variant.y === "on",
 			parentReasoning: turnReasoning,
@@ -3042,6 +3045,7 @@ async function runApiTurnAttempt(
 					leadTools: thinLead ? "thin" : "full",
 					rigor: variant.rigor === "on",
 					forceDelegation: variant.subagents === "force" && delegates,
+					sharedMachine,
 					y: yAgent,
 					ySquared,
 					onComputer: Boolean(ports.contentStaysHere),
@@ -3553,6 +3557,7 @@ async function runApiTurnAttempt(
 						// The effort chosen in the picker (Claude Code's `effort`).
 						effort: apiReasoningEffort(turnReasoning) ?? undefined,
 						agentRole: owner.agentRole,
+						sharedMachine,
 						// Claude starts once the checkout is ready; ~/memory keeps
 						// cloning beside it (22-72 s per turn in production), and the
 						// tools that read it wait for it through `workspace`.

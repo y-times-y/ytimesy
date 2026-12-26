@@ -109,6 +109,8 @@ export function agentTurnInstructions(input: {
 	rigor?: boolean;
 	/** Harness variant subagents=force: the root builder must delegate at least once. */
 	forceDelegation?: boolean;
+	/** Harness variant helperMachine=worktree, in the cloud: writers share the lead's machine. */
+	sharedMachine?: boolean;
 	/** The Harbor bridge's root builder: brief final answer, no desktop browser block. */
 	unattended?: boolean;
 	/** Unattended runs: the check-in-proportion rule (default on). */
@@ -266,6 +268,7 @@ function leanTurnInstructions(
 								codeMode,
 								force: !!input.forceDelegation && !input.session.agentRole,
 								main: !input.session.agentRole,
+								sharedMachine: input.sharedMachine,
 								// A read-only subagent may start readers, never writers.
 								readOnly: readOnly || isReaderRole(input.session.agentRole),
 							})
