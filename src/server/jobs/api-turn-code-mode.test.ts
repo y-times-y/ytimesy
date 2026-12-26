@@ -428,20 +428,20 @@ it("refuses private and metadata hosts from a product turn's web_fetch", async (
 it("in production, reads the variant of the test account and of nobody else", async () => {
 	mocks.evalUsers = false;
 	try {
-		const tried = { ...PRODUCT_HARNESS_VARIANT, helperMachine: "worktree" };
+		const tried = { ...PRODUCT_HARNESS_VARIANT, helperMachine: "fork" };
 		const shares = "works on your machine in its own git worktree";
 		const test = await offered(tried as typeof PRODUCT_HARNESS_VARIANT, {
 			...subscriptionTurn,
 			id: "test-account-turn",
 			user_id: TEST_ACCOUNT_ID,
 		});
-		expect(test.tools.agent?.description).toContain(shares);
+		expect(test.tools.agent?.description).not.toContain(shares);
 		mocks.variant.mockClear();
 		const person = await offered(tried as typeof PRODUCT_HARNESS_VARIANT, {
 			...subscriptionTurn,
 			id: "person-turn",
 		});
-		expect(person.tools.agent?.description).not.toContain(shares);
+		expect(person.tools.agent?.description).toContain(shares);
 		expect(mocks.variant).not.toHaveBeenCalled();
 	} finally {
 		mocks.evalUsers = true;
