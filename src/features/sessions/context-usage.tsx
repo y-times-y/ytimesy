@@ -152,7 +152,11 @@ export function ContextUsage({
 								/>
 								<span
 									className="context-usage-mark-label"
-									style={{ left: `${(compactAt / capacity) * 100}%` }}
+									// Shifted by its own share, so it ends inside the card.
+									style={{
+										left: `${(compactAt / capacity) * 100}%`,
+										transform: `translateX(-${(compactAt / capacity) * 100}%)`,
+									}}
 								>
 									Compacts here
 								</span>

@@ -215,7 +215,6 @@
 .context-usage-mark-label {
 	position: absolute;
 	top: 18px;
-	transform: translateX(-50%);
 	color: var(--list-text-muted);
 	font-size: 11px;
 	white-space: nowrap;

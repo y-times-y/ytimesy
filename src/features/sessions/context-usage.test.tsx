@@ -40,6 +40,8 @@ describe("context usage", () => {
 		expect(html).toContain("Commands and files");
 		expect(html).toContain("183K");
 		expect(html).toMatch(/context-usage-mark" style="left:80%"/);
+		// Its label ends inside the card, however near the end the line is.
+		expect(html).toContain("left:80%;transform:translateX(-80%)");
 		expect(html).toContain("Compact now");
 		expect(html).toContain('data-near="false"');
 	});

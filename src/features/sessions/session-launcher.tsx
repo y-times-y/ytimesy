@@ -70,7 +70,7 @@ import {
 	type AgentTaskActivity,
 	helperHasOlderItems,
 } from "#/domain/child-task-activity";
-import { isClaudeCodeRoute } from "#/domain/claude-code-route";
+import { isClaudeCodeRoute, runsClaudeCode } from "#/domain/claude-code-route";
 import {
 	composerDraftKey,
 	createDraftSaver,
@@ -1993,10 +1993,11 @@ export function SessionLauncher({
 	const claudeRoute = isClaudeCodeRoute(modelId);
 	// A runner that reports Claude's compacting point also takes /compact; an
 	// older desktop version would wait on it for ever.
+	const claudeAgent = runsClaudeCode(modelId);
 	const claudeCompacts =
-		claudeRoute &&
+		claudeAgent &&
 		// The reading is Claude's own, not that of a model used before it.
-		isClaudeCodeRoute(session.listedModelId) &&
+		runsClaudeCode(session.listedModelId) &&
 		(session.usage?.context ?? recordedContextUsage(session.items)?.context)
 			?.compactAtTokens !== undefined;
 	const slashCommands = useMemo(
@@ -2009,11 +2010,12 @@ export function SessionLauncher({
 				hasLastUserMessage: Boolean(lastUserText),
 				hasModels: models.length > 0,
 				canCompact:
-					composerReady &&
+					// A chat on a computer needs no cloud connection.
+					(composerReady || localModelChosen) &&
 					Boolean(lastUserText) &&
-					(!claudeRoute || claudeCompacts),
+					(!claudeAgent || claudeCompacts),
 				compactUnavailableReason:
-					claudeRoute && !claudeCompacts
+					claudeAgent && !claudeCompacts
 						? "Claude Agent manages its own context"
 						: undefined,
 			}),
@@ -2021,7 +2023,8 @@ export function SessionLauncher({
 			composerReady,
 			harnessId,
 			lastUserText,
-			claudeRoute,
+			localModelChosen,
+			claudeAgent,
 			claudeCompacts,
 			models.length,
 			harnessReady,

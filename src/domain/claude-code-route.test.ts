@@ -5,7 +5,9 @@ import {
 	claudeCodeCoveredOpenRouterIds,
 	claudeCodeListedModels,
 	claudeCodeSearchMatches,
+	runsClaudeCode,
 } from "./claude-code-route";
+import { localRouteId } from "./local-route";
 
 it("finds the connected Claude subscription's models in a picker search", () => {
 	const models = claudeCodeListedModels();
@@ -88,4 +90,15 @@ it("lists the newest models first, so Opus 5.6 is at the top of the picker", () 
 		"Claude Haiku 5.5",
 		"Claude Fable 5.2",
 	]);
+});
+
+it("knows Claude Code in the cloud and on a computer, and no other model", () => {
+	expect(runsClaudeCode("claude-code/claude-opus-5-6")).toBe(true);
+	expect(runsClaudeCode(localRouteId("claude-code", "claude-opus-5-6"))).toBe(
+		true,
+	);
+	expect(runsClaudeCode(localRouteId("anthropic", "claude-opus-5-6"))).toBe(
+		false,
+	);
+	expect(runsClaudeCode("")).toBe(false);
 });
