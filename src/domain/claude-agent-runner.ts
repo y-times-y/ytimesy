@@ -119,8 +119,27 @@ feed = settings.feed?.url && feedGrant && typeof WebSocket === "function"
 	: null;
 let finished = false;
 let failed = false;
+/** Claude Code's own count of its context, asked while it works (after the result it no longer answers). */
+let askedAt = 0;
+let counted = Promise.resolve();
+const count = (run) => {
+	if (typeof run.getContextUsage !== "function") return;
+	askedAt = Date.now();
+	const asked = Promise.resolve()
+		.then(() => run.getContextUsage())
+		.then(async (usage) => {
+			const { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, messageBreakdown } = usage;
+			await write(JSON.stringify({ type: "control_response", response: { response: { totalTokens, maxTokens, autoCompactThreshold, isAutoCompactEnabled, messageBreakdown } } }) + "\\n");
+		})
+		.catch(() => {});
+	counted = Promise.all([counted, asked]);
+};
 try {
-	for await (const message of query({ prompt: read("prompt"), options })) {
+	const run = query({ prompt: read("prompt"), options });
+	for await (const message of run) {
+		// Before the result is read: it ends the run, and the answer must come first.
+		if (message.type === "result") await Promise.race([counted, new Promise((resolve) => setTimeout(resolve, 1500))]);
+		else if ((message.type === "assistant" && Date.now() - askedAt > 5000) || message.subtype === "compact_boundary") count(run);
 		if (message.type === "system" && message.subtype === "init" && /^[a-f0-9-]{36}$/i.test(message.session_id ?? ""))
 			writeFileSync(inputs + "/active-session", message.session_id, { mode: 0o600 });
 		const line = JSON.stringify(message);
