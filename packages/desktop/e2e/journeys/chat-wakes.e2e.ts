@@ -115,6 +115,110 @@ test("a chat on this computer waits for a command and is woken by it; a cancelle
 		{ repos: ["wakes-app"] },
 	));
 
+test("a helper on this computer waits too: its line is in the chat, its lead hears once it is done, and Cancel lets it finish", () =>
+	journey(
+		context,
+		"chat-wakes-helper",
+		async (app) => {
+			await app.addProjectFromFolder();
+			const ask = "Have the tests watched";
+			const brief = (what: string) => `HELPER-BRIEF: watch ${what}`;
+			const commands: Record<string, string> = {
+				"the tests": "sleep 15; echo all green",
+				"the server": "sleep 500",
+			};
+			app.model.script = (request) => {
+				const said = request.lastUser;
+				if (said.includes("What you waited for was cancelled"))
+					return { text: "Report: nothing came of the server." };
+				if (said.includes("ackground command"))
+					return { text: "Report: the tests are green." };
+				if (said.includes(ask)) {
+					const what = Object.keys(commands)[request.toolsSince];
+					return what
+						? {
+								tool: {
+									name: "agent",
+									input: {
+										role: "researcher",
+										title: `Watch ${what}`,
+										brief: brief(what),
+									},
+								},
+							}
+						: undefined;
+				}
+				const watched = Object.entries(commands).find(([what]) =>
+					said.includes(brief(what)),
+				);
+				if (!watched) return undefined;
+				return request.toolsSince === 0
+					? {
+							tool: {
+								name: "wake_me",
+								input: {
+									action: "create",
+									reason: watched[0],
+									command: { command: watched[1] },
+								},
+							},
+						}
+					: { text: "Not done yet: I wait." };
+			};
+			const { chatId } = await app.startChat(ask);
+			const lines = await until(
+				() => waiting(app),
+				(shown) => shown.length === 2,
+				"a line for each helper",
+				60_000,
+			);
+			expect(lines.join("\n")).toMatch(/\S+: waiting for the tests/);
+			expect(lines.join("\n")).toMatch(/\S+: waiting for the server/);
+			await app.waitForState(chatId, "idle");
+			await app.shot("chat-wakes-helper-waiting");
+			const reports = () =>
+				app.model.requests
+					.map((request) => request.lastUser)
+					.filter((text) =>
+						/Agent [^\n(]+ \(researcher\) finished:/.test(text),
+					);
+			expect(reports(), "no report while they wait").toEqual([]);
+			await until(
+				async () => reports(),
+				(texts) => texts.some((text) => text.includes("the tests are green")),
+				"the first helper's report",
+				60_000,
+			);
+			await until(
+				() => waiting(app),
+				(shown) => shown.length === 1 && /the server/.test(shown[0] ?? ""),
+				"only the other line left",
+			);
+			await app.c.eval(
+				`document.querySelector('button[aria-label="Cancel waiting for the server"]').click()`,
+				false,
+			);
+			await until(
+				async () => reports(),
+				(texts) =>
+					texts.some((text) => text.includes("nothing came of the server")),
+				"the cancelled helper's report",
+				60_000,
+			);
+			await until(
+				() => waiting(app),
+				(shown) => !shown.length,
+				"no line after both",
+			);
+			await delay(3_000);
+			const told = reports().join("\n");
+			expect(told).not.toContain("Not done yet");
+			const { toasts, pageErrors } = await app.problems();
+			expect([...toasts, ...pageErrors]).toEqual([]);
+		},
+		{ repos: ["wakes-app"] },
+	));
+
 test("a time that passes while the app is closed wakes the chat once it is open again", () =>
 	journey(
 		context,
@@ -160,20 +264,33 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 	journey(context, "chat-wakes-web", async () => {
 		const server = await serverOf(context);
 		const made: string[] = [];
-		/** A webhook wake on one of the account's seeded cloud chats. */
-		const wakeOn = async (title: string, reason: string) => {
+		const helpers: string[] = [];
+		/** A helper of a seeded chat, at rest until it is woken. */
+		const waitingHelperOf = async (title: string) => {
+			const id = randomUUID();
+			await server.client.query(
+				`insert into agent_session(id,user_id,project_id,workspace_id,status,harness,title,parent_session_id,agent_role,task_state,task_summary,turn_status,listed_model_id)
+				 select $1,s.user_id,s.project_id,s.workspace_id,s.status,s.harness,'Watch the review',s.id,'researcher','waiting','Waiting for the review','completed',s.listed_model_id
+				 from agent_session s where s.title=$2 limit 1`,
+				[id, title],
+			);
+			return id;
+		};
+		/** A webhook wake on one of the account's seeded cloud chats, or on a helper of it. */
+		const wakeOn = async (title: string, reason: string, helper?: string) => {
 			const id = randomUUID();
 			const token = randomBytes(32).toString("hex");
 			const { rows } = await server.client.query<{ chat: string }>(
-				`insert into chat_wake(id,user_id,session_id,reason,trigger,kind,repeats,timezone,token_hash,created_at,expires_at)
-				 select $1,s.user_id,s.id,$2,'{"kind":"webhook","source":"CI"}'::jsonb,'webhook',true,'UTC',$3,$4::float8,$4::float8+3600000
-				 from agent_session s where s.title=$5 limit 1 returning session_id as chat`,
+				`insert into chat_wake(id,user_id,session_id,root_session_id,reason,trigger,kind,repeats,timezone,token_hash,created_at,expires_at)
+				 select $1,s.user_id,coalesce($6::uuid,s.id),s.id,$2,'{"kind":"webhook","source":"CI"}'::jsonb,'webhook',true,'UTC',$3,$4::float8,$4::float8+3600000
+				 from agent_session s where s.title=$5 limit 1 returning root_session_id as chat`,
 				[
 					id,
 					reason,
 					createHash("sha256").update(token).digest("hex"),
 					Date.now(),
 					title,
+					helper ?? null,
 				],
 			);
 			expect(rows, `${title} is one of the seeded chats`).toHaveLength(1);
@@ -193,6 +310,9 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 			expect(html, "the server's own page has the line").toContain(
 				"Waiting for the deploy",
 			);
+			const helper = await waitingHelperOf("Thread 1");
+			helpers.push(helper);
+			await wakeOn("Thread 1", "the review", helper);
 			const web = await WebPage.open(context);
 			try {
 				await web.openThread(shown.chatId);
@@ -202,6 +322,14 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 					.getByRole("button", { name: "Cancel waiting for the deploy" })
 					.click();
 				await line.waitFor({ state: "detached", timeout: 15_000 });
+				const helperLine = web.page.getByText(
+					/^research-1: waiting for the review$/,
+				);
+				await helperLine.waitFor({ timeout: 15_000 });
+				await web.page
+					.getByRole("button", { name: "Cancel waiting for the review" })
+					.click();
+				await helperLine.waitFor({ state: "detached", timeout: 15_000 });
 				expect(web.pageErrors).toEqual([]);
 			} finally {
 				await web.close();
@@ -225,6 +353,10 @@ test("on the web a cloud chat's line is there from the first paint, its address 
 			await server.client.query("delete from chat_wake where id = any($1)", [
 				made,
 			]);
+			await server.client.query(
+				"delete from agent_session where id = any($1)",
+				[helpers],
+			);
 			await server.client.end();
 		}
 	}));
