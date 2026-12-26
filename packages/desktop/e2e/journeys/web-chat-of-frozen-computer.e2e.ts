@@ -177,6 +177,12 @@ test("a computer's chat opened before the browser knows it is on a computer stop
 						await route.fulfill({ response }).catch(() => undefined);
 					},
 				);
+				// As a browser new to this computer: no list of it kept from before,
+				// so the row is the server's own record of the chat.
+				await page.evaluate((prefix) => {
+					for (const key of Object.keys(localStorage))
+						if (key.startsWith(prefix)) localStorage.removeItem(key);
+				}, "ytimesy:computer-list:v1:");
 				await page.reload();
 				await row.waitFor({ timeout: 60_000 });
 				await reached("the list fetched", listed.reached);
