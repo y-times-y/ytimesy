@@ -67,7 +67,11 @@ import {
 } from "#/domain/open-customize";
 import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
-import { isSideChat } from "#/domain/side-chat";
+import {
+	isSideChat,
+	sideChatInstructions,
+	sideChatReadOnly,
+} from "#/domain/side-chat";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { apiAgentCommandTools } from "../services/api-agent-command-tools";
@@ -757,7 +761,16 @@ async function runClaudeCodeTurn(
 				: "0",
 		};
 	}
-	const readOnly = isReaderRole(owner?.agentRole);
+	const side = Boolean(owner && isSideChat(owner));
+	// While Main's turn runs, a side turn reads the shared checkout but does not write it (as api-turn.ts).
+	const beside =
+		side && owner?.parentSessionId
+			? ((await session
+					.port("sessionMetadata", { sessionId: owner.parentSessionId })
+					.catch(() => null)) as AgentSessionRecord | null)
+			: null;
+	const readOnly =
+		isReaderRole(owner?.agentRole) || sideChatReadOnly(beside?.turnStatus);
 	const resume = readSessionId(baseEnv, turn.session_id);
 	// A request the person stopped has no answer after it: it is not asked again
 	// with the new message, and the model is told once that it did not finish.
@@ -1111,7 +1124,14 @@ async function runClaudeCodeTurn(
 				"--append-system-prompt",
 				[
 					claudeConfig.toolsPrompt,
-					readOnly ? READ_ONLY_HELPER_LINE : "",
+					side
+						? `${sideChatInstructions()} ${
+								readOnly
+									? "Main is working right now, so only read: change nothing in this checkout."
+									: "Main is idle right now."
+							}`
+						: "",
+					readOnly && !side ? READ_ONLY_HELPER_LINE : "",
 					browserTurn ? localVisualQaInstructions(named) : "",
 					CANVAS_TOOL in canvas ? canvasInstructions(named(CANVAS_TOOL)) : "",
 					HTML_RENDER_TOOL in canvas

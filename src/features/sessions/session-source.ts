@@ -373,6 +373,36 @@ export async function readLocalChatEntries() {
 	return local ? (await local).entries() : null;
 }
 
+/**
+ * Where a chat's side chat is: this computer's store for a chat it alone
+ * holds, "computer" for one a browser reads from a computer, else null (the
+ * server's).
+ */
+async function sideChatPlace(parentId: string) {
+	if (onComputer.has(parentId)) return "computer" as const;
+	const local = localSource();
+	return local && (await heldOnlyHere(parentId)) ? await local : null;
+}
+
+/** The side chat of a chat the server has no record of; null: the server holds Main, ask it. */
+export async function readSideChatHere(parentId: string) {
+	const place = await sideChatPlace(parentId);
+	if (place === "computer") return { sessionId: null, view: null };
+	return place?.sideChat(parentId);
+}
+
+/** Sends to that side chat; null: the server holds Main, send there. */
+export async function sendSideChatHere(
+	input: Parameters<
+		Awaited<NonNullable<ReturnType<typeof localSource>>>["sendSideChat"]
+	>[0],
+) {
+	const place = await sideChatPlace(input.parentId);
+	if (place === "computer")
+		throw new Error("Open this chat in the ytimesy app to use its side chat.");
+	return place?.sendSideChat(input);
+}
+
 /** The chat's last turns as this computer's own store holds them; null when it does not hold the chat whole. */
 export async function readLocalChatPage(chatId: string) {
 	const page = await localChats()

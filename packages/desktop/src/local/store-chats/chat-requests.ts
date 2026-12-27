@@ -23,6 +23,7 @@ import type {
 	SessionItem,
 	UserMessageItem,
 } from "../../../../../src/domain/session-item.ts";
+import { localSideChatId } from "../../../../../src/domain/side-chat.ts";
 import {
 	listChats,
 	readDetail,
@@ -82,6 +83,8 @@ export type ChatsRequest =
 				readonly projectId: string;
 				readonly folder: string;
 			};
+			/** The chat this message's chat is the side chat of (sidePlacement). */
+			readonly sideOf?: string;
 			/** Files attached to the message (they become files on this computer). */
 			readonly attachments?: readonly IncomingAttachment[];
 			/**
@@ -363,6 +366,14 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 					return null;
 				newChat = { projectId, folder };
 			}
+			let sideOf: string | undefined;
+			if (raw.sideOf !== undefined) {
+				const main = id(raw.sideOf);
+				// The one side chat a chat has, never a chat of the page's choosing.
+				if (!main || !uuid.test(main) || localSideChatId(main) !== chatId)
+					return null;
+				sideOf = main;
+			}
 			let attachments: IncomingAttachment[] | undefined;
 			if (raw.attachments !== undefined) {
 				const parsed = incomingAttachments.safeParse(raw.attachments);
@@ -400,6 +411,7 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 				clientTurnId,
 				...(messageId ? { messageId } : {}),
 				...(newChat ? { newChat } : {}),
+				...(sideOf ? { sideOf } : {}),
 				...(attachments ? { attachments } : {}),
 			};
 		}
@@ -845,4 +857,23 @@ export function answerChatsRequest(
 		if (request.op === "super-agent") return SUPER_AGENT_OFF;
 		return OFF;
 	}
+}
+
+/**
+ * Where a side chat works: in the folder of the chat it is beside. Null when
+ * this computer does not hold that chat (any more), or it is a side chat itself.
+ */
+export function sidePlacement(
+	store: ChatStore,
+	parentId: string,
+): { projectId: string; folder: string; sideOf: string } | null {
+	const main = store.chatInfo(parentId);
+	const folder = main?.meta?.folder ?? store.localY2Project(parentId)?.folder;
+	if (!main || !folder || main.meta?.movedToCloud || main.meta?.sideOf)
+		return null;
+	return {
+		projectId: main.meta?.placedProject ?? main.meta?.projectId ?? "local",
+		folder,
+		sideOf: parentId,
+	};
 }

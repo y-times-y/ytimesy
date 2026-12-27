@@ -147,7 +147,8 @@ export function listChats(
 	const helperIds = new Set(helperRecords.map((record) => record.id));
 	const allInfos = store.chatInfos().filter((info) => !info.meta?.hiddenAt);
 	const infos = allInfos.filter(
-		(info) => !helperIds.has(info.id) && !removed.has(info.id),
+		(info) =>
+			!helperIds.has(info.id) && !removed.has(info.id) && !info.meta?.sideOf,
 	);
 	const helperUpdated = new Map(
 		allInfos.map((info) => [info.id, info.updatedAt]),

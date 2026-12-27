@@ -55,6 +55,7 @@ import { rememberView } from "./store-chats/chat-reads.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
+	sidePlacement,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
@@ -966,6 +967,14 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					answer,
 				} satisfies RunnerWorkerMessage);
 			if (!runner.startLocal) return reply({ started: false, reason: "off" });
+			// A side chat works where its Main does: the computer says where, not the page.
+			const beside =
+				request.sideOf && local?.store
+					? sidePlacement(local.store, request.sideOf)
+					: null;
+			if (request.sideOf && !beside)
+				return reply({ started: false, reason: "no-local-copy" });
+			const newChat = beside ?? request.newChat;
 			// A chat that continues a coding agent's session: its history goes into
 			// this computer's store first (never to the server), as the chat's first
 			// finished turn. A chat that already has history is never overwritten.
@@ -1006,7 +1015,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					...(request.suggest === true ? { suggest: true as const } : {}),
 					clientTurnId: request.clientTurnId,
 					...(request.messageId ? { messageId: request.messageId } : {}),
-					...(request.newChat ? { newChat: request.newChat } : {}),
+					...(newChat ? { newChat } : {}),
 					...(request.attachments ? { attachments: request.attachments } : {}),
 				})
 				.then(

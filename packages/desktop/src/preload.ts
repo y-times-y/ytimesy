@@ -352,6 +352,7 @@ if (
 		},
 	};
 	const chats: NonNullable<DesktopBridge["chats"]> = {
+		sideChats: true,
 		list: () => ipcRenderer.invoke(CHANNELS.chatsList),
 		page: (input) => ipcRenderer.invoke(CHANNELS.chatsPage, input),
 		since: (input) => ipcRenderer.invoke(CHANNELS.chatsSince, input),

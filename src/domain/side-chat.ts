@@ -23,6 +23,19 @@ export function sideChatReadOnly(
 	return parentTurnStatus === "running";
 }
 
+/**
+ * The side chat of a chat that only a computer holds: one per chat, with an id
+ * made from Main's (the last digit block flipped), so the page and the app name
+ * the same one without a lookup.
+ */
+export function localSideChatId(parentId: string) {
+	const last = parentId.slice(-12);
+	const flipped = [...last]
+		.map((digit) => (Number.parseInt(digit, 16) ^ 0xa).toString(16))
+		.join("");
+	return `${parentId.slice(0, -12).toLowerCase()}${flipped}`;
+}
+
 /** Large enough that the helper budget guard is not what bounds a side chat. */
 export function sideChatBudget(): SubagentBudget {
 	return {
