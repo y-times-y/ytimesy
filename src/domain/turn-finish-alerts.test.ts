@@ -57,6 +57,24 @@ describe("finishedChats", () => {
 		).toEqual(["Super agent: finished"]);
 	});
 
+	it("tells an answer so quick that the page never saw it running, once", () => {
+		const row = { role: "y2" as const, title: "internal text" };
+		expect(
+			alerts({ ...row, sends: 0 }, { ...row, sends: 1 }, { ...row, sends: 1 }),
+		).toEqual(["Super agent: finished"]);
+		// Seen on its way: told at its end, not twice.
+		expect(
+			alerts(
+				{ ...row, sends: 0 },
+				{ ...row, sends: 1, running: true, sending: true },
+				{ ...row, sends: 1 },
+				{ ...row, sends: 1 },
+			),
+		).toEqual(["Super agent: finished"]);
+		// A chat first seen after its send says nothing.
+		expect(alerts({ ...row, sends: 1 })).toEqual([]);
+	});
+
 	it("tells one end once, when the list still has the row from before it", () => {
 		const old = { updatedAt: "2026-12-25T10:00:00Z" };
 		const later = { updatedAt: "2026-12-25T10:00:09Z" };
