@@ -1,4 +1,4 @@
-import { type ChildProcess, execFileSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,6 +7,7 @@ import {
 	CLAUDE_COMMAND_PREFIX,
 	isClaudeCommandId,
 } from "#/domain/background-command";
+import { endProcessTree, processCommandLine } from "./process-tree";
 
 /**
  * Commands a Claude Code turn on this computer left running (a dev server, a
@@ -113,21 +114,9 @@ function exitCodeOf(status: unknown, summary: string): number | "interrupted" {
 	return code ? Number(code) : 1;
 }
 
-function processCommandLine(pid: number) {
-	if (process.platform === "win32") return null;
-	try {
-		return execFileSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], {
-			encoding: "utf8",
-			timeout: 5_000,
-		});
-	} catch {
-		return null;
-	}
-}
-
 function endGroup(pid: number) {
 	try {
-		process.kill(-pid, "SIGTERM");
+		endProcessTree(pid);
 	} catch {
 		// Gone already.
 	}

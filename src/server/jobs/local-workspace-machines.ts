@@ -22,6 +22,7 @@ import {
 	WINDOWS_PYTHON_LAUNCHER,
 	windowsPythonShim,
 } from "./local-windows-python";
+import { endProcessTree } from "./process-tree";
 import { shareInstalledDependencies } from "./worktree-dependencies";
 
 /**
@@ -247,13 +248,7 @@ export function forkLocalWorktree(
 function kill(child: ReturnType<typeof spawn>) {
 	if (!child.pid) return;
 	try {
-		if (process.platform === "win32")
-			spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-				stdio: "ignore",
-				windowsHide: true,
-			});
-		// The command's whole process group (it was started detached).
-		else process.kill(-child.pid, "SIGKILL");
+		endProcessTree(child.pid, "SIGKILL");
 	} catch {
 		child.kill("SIGKILL");
 	}
