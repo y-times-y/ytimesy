@@ -118,10 +118,9 @@ import {
 	assertFolderAccess,
 	type ChatBranchRecord,
 	ensureChatWorktree,
-	FolderAccessBlocked,
-	FolderTooSlow,
 	helperCheckout,
 	isFirstUserTurn,
+	LocalFolderRefused,
 	lastMessageConfirmsGitSetup,
 	localTurnCommit,
 	portCommitAuthor,
@@ -711,11 +710,7 @@ async function runClaudeCodeTurn(
 		try {
 			await assertFolderAccess(folder);
 		} catch (error) {
-			if (
-				error instanceof FolderAccessBlocked ||
-				error instanceof FolderTooSlow
-			)
-				return fail(error.message);
+			if (error instanceof LocalFolderRefused) return fail(error.message);
 			throw error;
 		}
 		const checkout = owner
