@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { SessionItem } from "../src/domain/session-item";
@@ -32,12 +33,26 @@ let db: PGlite;
 let cache: TurnHistoryCache;
 beforeEach(async () => {
 	db = new PGlite();
-	await db.exec(`create table agent_session(id uuid primary key,user_id text,items jsonb not null default '[]',items_rev bigint not null default 0,updated_at timestamptz default now());
+	await db.exec(`create role anon; create role authenticated;
+	 create table agent_session(id uuid primary key,user_id text,items jsonb not null default '[]',turn_status text,updated_at timestamptz default now());
 	 create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,items jsonb not null default '[]',messages jsonb not null default '[]',
 	 failover jsonb,lease_id text,cancel_requested boolean not null default false,heartbeat_at timestamptz default now(),updated_at timestamptz default now(),
-	 base_turn_id uuid,base_version text,base_count integer,executor text,connection_id uuid,connection_revision text);
-	 create function bump_items_rev() returns trigger language plpgsql as $$ begin new.items_rev := old.items_rev + 1; return new; end $$;
-	 create trigger bump_items_rev before update of items on agent_session for each row execute function bump_items_rev();`);
+	 base_turn_id uuid,base_version text,base_count integer,executor text,connection_id uuid,connection_revision text);`);
+	for (const file of [
+		"20261026100000_agent_session_item",
+		"20261026110000_agent_session_waiting_on",
+		"20261104120100_agent_session_waiting_on_push",
+		"20261104140100_agent_session_waiting_on_push_answered",
+		"20261105100000_agent_session_items_rev",
+		"20261129240000_agent_session_items_tail",
+		"20261130000000_agent_session_append_items",
+		"20261130010000_agent_session_items_tail_enabled",
+		"20261130020000_agent_session_item_background_index",
+		"20261130090000_transcript_rows_source",
+		"20261130100000_api_turn_message_rows",
+		"20261203070000_item_rows_skip_unchanged",
+	])
+		await db.exec(await readFile(`supabase/migrations/${file}.sql`, "utf8"));
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) => {
 		const result = await db.query(sql, values);
 		return { ...result, rowCount: result.affectedRows || result.rows.length };
@@ -170,7 +185,7 @@ it("leaves the chat's copy at the revision of the turn's last write, for the nex
 
 it("keeps the ended turn's history at the version its last write left, for the turn that continues it", async () => {
 	await db.exec(
-		"alter table agent_session add column turn_status text, add column task_state text, add column parent_session_id uuid, add column harness text, add column task_access text; alter table api_turn add column created_at timestamptz default now()",
+		"alter table agent_session add column task_state text, add column parent_session_id uuid, add column harness text, add column task_access text; alter table api_turn add column created_at timestamptz default now()",
 	);
 	const turn = await running([user("u1")]);
 	const items = [user("u1"), agent("a1")];

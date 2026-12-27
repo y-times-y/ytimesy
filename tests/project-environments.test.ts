@@ -39,8 +39,18 @@ beforeAll(async () => {
 			"utf8",
 		),
 	);
-	// 20261029200000_archive.sql's project half (this schema has no chats).
-	await db.exec("alter table project add column archived_at timestamptz");
+	// The project halves of 20261029200000_archive.sql and 20261112120000_y_mode.sql,
+	// and the few chat columns the project list reads.
+	await db.exec(
+		"alter table project add column archived_at timestamptz, add column y_enabled boolean not null default false; create table agent_session(id uuid primary key,user_id text,project_id uuid,chat_role text,archived_at timestamptz,created_at timestamptz default now(),execution_place text not null default 'cloud')",
+	);
+	for (const file of [
+		"20261004020000_project_machine_size.sql",
+		"20261124150000_y_default_on.sql",
+		"20261205000000_local_folder_project.sql",
+		"20261212120000_several_super_agents.sql",
+	])
+		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
 });
 afterAll(() => db.close());
 

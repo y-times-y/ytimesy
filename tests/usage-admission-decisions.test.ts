@@ -44,13 +44,14 @@ const hourly = 132_240;
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec(`create role anon; create role authenticated; create table auth_user(id text primary key); insert into auth_user values('alice'),('bob');
-	create table agent_session(id uuid primary key,user_id text,project_id text,provider_ref text,turn_status text,task_placement text,agent_role text);
+	create table agent_session(id uuid primary key,user_id text,project_id text,provider_ref text,turn_status text,task_placement text,agent_role text,chat_role text);
 	create table workspace(id uuid,user_id text); create table environment_build(id uuid,workspace_id uuid);
 	create table api_turn(id text,user_id text,state text,session_id text);`);
 	for (const file of [
 		"20261003020000_infrastructure_usage",
 		"20261003021000_infrastructure_vm_identity",
 		"20261003022000_workspace_retention",
+		"20261003023000_infrastructure_cost_observations",
 		"20261003024000_infrastructure_zero_runtime",
 		"20261013060000_infrastructure_vm_lease",
 		"20261020130000_infrastructure_usage_windows",
@@ -423,6 +424,11 @@ it("buys a new VM's cap before creating it and binds the VM after", async () => 
 	).toMatchSnapshot();
 	expect(created).toMatchSnapshot();
 	expect(await decisions()).toMatchSnapshot();
+	// Two of these read the fleet observation: storage room (a35ad4498) and
+	// the user's running limit (b8dbf99ca).
+	expect(
+		statements.filter((sql) => /infrastructure_fleet_observation/.test(sql)),
+	).toHaveLength(2);
 	expect(statements.length).toMatchSnapshot("round trips");
 });
 

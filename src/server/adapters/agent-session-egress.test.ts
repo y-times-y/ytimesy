@@ -39,8 +39,9 @@ beforeEach(async () => {
 	captured = [];
 	db = new PGlite();
 	await db.exec(`create role anon; create role authenticated;
-	 create table local_device(id uuid primary key,name text);
-	 create table agent_session(id uuid primary key,user_id text,device_id uuid,project_id uuid,workspace_id uuid,harness text,provider_ref text,parent_session_id uuid,title text,briefing text,items jsonb not null default '[]',listed_model_id text,model_selection jsonb,turn_status text default 'idle',status text default 'ready',task_prompt text,task_state text,task_placement text,task_access text,task_summary text,task_review_state text,task_branch text,selected_branch text,base_branch text,working_branch text,agent_role text,chat_role text,agent_budget jsonb,agent_fork jsonb,agent_steps int not null default 0,machine_provider text not null default 'freestyle',archived_at timestamptz,thread_number integer,created_at timestamptz default now(),updated_at timestamptz default now());
+	 create table local_device(id uuid primary key,name text,revoked_at timestamptz);
+	 create table project(id uuid primary key,y_enabled boolean not null default true);
+	 create table agent_session(id uuid primary key,user_id text,device_id uuid,project_id uuid,workspace_id uuid,harness text,provider_ref text,parent_session_id uuid,title text,briefing text,items jsonb not null default '[]',listed_model_id text,model_selection jsonb,turn_status text default 'idle',status text default 'ready',task_prompt text,task_state text,task_placement text,task_access text,task_summary text,task_review_state text,task_branch text,selected_branch text,base_branch text,working_branch text,agent_role text,chat_role text,execution_place text,environment_setup boolean not null default false,agent_budget jsonb,agent_fork jsonb,agent_steps int not null default 0,machine_provider text not null default 'freestyle',archived_at timestamptz,thread_number integer,created_at timestamptz default now(),updated_at timestamptz default now());
 	 create table api_turn(id uuid primary key,session_id uuid,state text,created_at timestamptz default now());
 	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default now());`);
 	for (const file of [
@@ -369,7 +370,9 @@ it("regression guard: hot-path reads never return a chat's `items`", async () =>
 it("regression guard: hot-path functions do not select the transcript column", () => {
 	const source = readFileSync("src/server/adapters/agent-sessions.ts", "utf8");
 	const body = (name: string) => {
-		const start = source.search(new RegExp(`export async function ${name}\\b`));
+		const start = source.search(
+			new RegExp(`(export )?async function ${name}\\b`),
+		);
 		expect(start, name).toBeGreaterThanOrEqual(0);
 		const rest = source.slice(start + 10);
 		const end = rest.search(/\n(export )?(async )?function |\n\/\*\*\n/);
@@ -379,7 +382,8 @@ it("regression guard: hot-path functions do not select the transcript column", (
 		"selectAgentSessionHarness",
 		"listAgentSessions",
 		"listSidebarAgentSessions",
-		"agentSessionMetadataForOwner",
+		// The query behind agentSessionMetadataForOwner, which is only its request memo.
+		"readAgentSessionMetadata",
 		"latestAgentSessionMetadata",
 		"chatToOpenMetadata",
 		"saveSessionBranchSelection",
@@ -397,8 +401,9 @@ it("regression guard: hot-path functions do not select the transcript column", (
 	];
 	for (const name of hot) {
 		const text = body(name);
-		// `${SESSION_COLUMNS}` bare selects `items`; only the replaced forms are allowed.
-		const bare = text.match(/\$\{SESSION_COLUMNS\}/g) ?? [];
+		// `${SESSION_COLUMNS}` bare and `${sessionColumns()}` select `items`; only the replaced forms are allowed.
+		const bare =
+			text.match(/\$\{(SESSION_COLUMNS|sessionColumns\([^)]*\))\}/g) ?? [];
 		expect(bare, `${name} selects the whole row`).toEqual([]);
 	}
 });
