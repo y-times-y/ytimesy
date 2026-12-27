@@ -7,6 +7,11 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## Unreleased
+
+### Fixed
+- A busy computer is no longer mistaken for a missing permission: ytimesy waits longer for a project folder instead of sending you to System Settings.
+
 ## [0.2.0-beta.13] - 2026-12-26
 
 ### Changed

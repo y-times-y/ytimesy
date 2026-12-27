@@ -98,6 +98,7 @@ import {
 	type ChatBranchRecord,
 	ensureChatWorktree,
 	FolderAccessBlocked,
+	FolderTooSlow,
 	helperCheckout,
 	isFirstUserTurn,
 	lastMessageConfirmsGitSetup,
@@ -648,7 +649,11 @@ async function runClaudeCodeTurn(
 		try {
 			await assertFolderAccess(folder);
 		} catch (error) {
-			if (error instanceof FolderAccessBlocked) return fail(error.message);
+			if (
+				error instanceof FolderAccessBlocked ||
+				error instanceof FolderTooSlow
+			)
+				return fail(error.message);
 			throw error;
 		}
 		const checkout = owner
