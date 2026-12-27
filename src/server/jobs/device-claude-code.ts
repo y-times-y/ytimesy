@@ -133,6 +133,7 @@ import {
 	localWorkspaceId,
 	localWorkspaceMachines,
 } from "./local-workspace-machines";
+import { endProcessTree } from "./process-tree";
 import { TurnBoxLeaseLost, type TurnBoxTurnSession } from "./turn-box-client";
 
 /**
@@ -487,12 +488,7 @@ function saveSessionId(env: NodeJS.ProcessEnv, chatId: string, id: string) {
 export function stop(child: ChildProcess) {
 	if (!child.pid || child.exitCode !== null) return;
 	try {
-		if (process.platform === "win32")
-			spawn("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
-				stdio: "ignore",
-				windowsHide: true,
-			});
-		else process.kill(-child.pid, "SIGTERM");
+		endProcessTree(child.pid);
 	} catch {
 		child.kill("SIGTERM");
 	}

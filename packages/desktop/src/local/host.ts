@@ -6,7 +6,6 @@
  * back, only LocalChatsState.
  */
 
-import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -67,6 +66,7 @@ import {
 	localPushStatus,
 } from "../../../../src/server/jobs/local-push-requests.ts";
 import { localShell } from "../../../../src/server/jobs/local-workspace-machines.ts";
+import { endProcessTree } from "../../../../src/server/jobs/process-tree.ts";
 import {
 	type BrowserToMain,
 	type BrowserToWorker,
@@ -692,9 +692,7 @@ export async function startLocalChats(input: {
 		const { parked, running } = claudePids;
 		for (const pid of which === "all" ? [...parked, ...running] : parked)
 			try {
-				if (process.platform === "win32")
-					execFile("taskkill", ["/PID", String(pid), "/T", "/F"], () => {});
-				else process.kill(-pid, "SIGTERM");
+				endProcessTree(pid);
 			} catch {
 				// Ended already.
 			}

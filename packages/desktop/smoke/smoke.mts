@@ -14,6 +14,8 @@
  *     author = the user's own git identity, committer = the ytimesy bot,
  *     the user's checkout untouched
  *   - a folder that is not a git repository gets git set up and the same turn
+ *   - the person's own agent CLI (a stand-in) starts in the worktree as a real
+ *     process, and Stop ends it with everything it started
  *   - the Terminal tab runs a real shell (node-pty) in the chat's worktree
  *   - (sources only) node:sqlite opens and a row survives a relaunch
  *   - the pairing survives a relaunch
@@ -30,6 +32,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { localRevision } from "../../../src/domain/local-route.ts";
 import { issueDeviceIdentity } from "../../../src/domain/turn-box-grant.ts";
 import {
 	FAKE_DEVICE,
@@ -51,21 +54,6 @@ const results: [string, boolean, string?][] = [];
 function check(label: string, ok: boolean, detail?: string) {
 	results.push([label, ok, detail]);
 	console.log(`${ok ? "ok  " : "FAIL"} ${label}${!ok && detail ? ` (${detail})` : ""}`);
-}
-/**
- * The agent's bash tool wraps each command in a POSIX process-group script
- * (src/server/services/api-command-scope.ts: setsid, killpg, /proc), which
- * cannot run on Windows today (docs/desktop-platform-matrix.md). On Windows the
- * checks that need a command to run are reported as GAP, not failures;
- * everything else stays strict.
- */
-const bashGap = process.platform === "win32";
-function gapCheck(label: string, ok: boolean, detail?: string) {
-	if (bashGap && !ok) {
-		console.log(`GAP  ${label} (known: the bash tool does not run on Windows yet)`);
-		return;
-	}
-	check(label, ok, detail);
 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -324,6 +312,37 @@ type App = {
 	kill(): void;
 };
 
+/**
+ * A stand-in for the person's own agent CLI: it says it is installed and signed
+ * in, and on a turn starts a program of its own and works until it is ended.
+ * On Windows it is installed as npm does it, a .cmd beside its script.
+ */
+function installStandInAgent(folder: string) {
+	const pids = path.join(folder, "pids.json");
+	const script = path.join(folder, "agent.cjs");
+	fs.mkdirSync(folder, { recursive: true });
+	fs.writeFileSync(
+		script,
+		`#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.includes("--version")) { console.log("2.1.300 (Claude Code)"); process.exit(0); }
+if (args[0] === "auth") { console.log(JSON.stringify({ loggedIn: true })); process.exit(0); }
+const own = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+process.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: require("node:crypto").randomUUID() }) + "\\n");
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(`${pids}.new`)}, JSON.stringify({ pids: [process.pid, own.pid], cwd: process.cwd() }));
+fs.renameSync(${JSON.stringify(`${pids}.new`)}, ${JSON.stringify(pids)});
+setInterval(() => {}, 1000);
+`,
+		{ mode: 0o755 },
+	);
+	const shim = path.join(folder, "agent.cmd");
+	if (process.platform === "win32")
+		fs.writeFileSync(shim, '@"node" "%~dp0\\agent.cjs" %*\r\n:: "%dp0%\\agent.cjs"\r\n');
+	return { file: process.platform === "win32" ? shim : script, pids };
+}
+const agent = installStandInAgent(path.join(base, "agent"));
+
 const appEnv: Record<string, string> = {
 	...gitEnv,
 	YTIMESY_LOCAL_MODEL_BASE_URL: modelUrl,
@@ -334,7 +353,7 @@ const appEnv: Record<string, string> = {
 	YTIMESY_DEV_AUTO_RECOVERY_FILE: path.join(base, "recovery-key.txt"),
 	// macOS runners have no unlocked login keychain.
 	...(mac ? { YTIMESY_DEV_MOCK_KEYCHAIN: "1" } : {}),
-	YTIMESY_CLAUDE_BIN: path.join(base, "no-claude-here"),
+	YTIMESY_CLAUDE_BIN: agent.file,
 	// No real update: a packaged app would fetch and stage the published one.
 	YTIMESY_UPDATE_URL: "http://127.0.0.1:9",
 	ELECTRON_ENABLE_LOGGING: "1",
@@ -480,7 +499,10 @@ function assistantText() {
 		.join("\n");
 }
 
-async function runTurn(folder: string, needCommit = !bashGap) {
+/** What `/tmp` is to the commands: in Git Bash, the person's own temp folder. */
+const commandsTmp = process.platform === "win32" ? os.tmpdir() : "/tmp";
+
+async function runTurn(folder: string, needCommit = true) {
 	placedFolder = folder;
 	const queued: FakeRow = {
 		...edge.row,
@@ -488,7 +510,7 @@ async function runTurn(folder: string, needCommit = !bashGap) {
 		executor: "device",
 		device_id: FAKE_DEVICE,
 		connection_id: null,
-		connection_revision: (await import("../../../src/domain/local-route.ts")).localRevision("anthropic"),
+		connection_revision: localRevision("anthropic"),
 		model_id: MODEL,
 		messages: [{ role: "user", content: "add hello.txt" }],
 		items: [{ kind: "userMessage", id: FAKE_ITEMS_FROM, text: "add hello.txt" } as never],
@@ -497,7 +519,7 @@ async function runTurn(folder: string, needCommit = !bashGap) {
 	// The turn's command scope from an earlier run of this fixed turn id (a
 	// killed run leaves its process records there).
 	try {
-		fs.rmSync(path.join("/tmp/ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
+		fs.rmSync(path.join(commandsTmp, "ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
 	} catch {
 		// Another user's leftovers (a shared /tmp): the turn works around them.
 	}
@@ -516,6 +538,41 @@ async function runTurn(folder: string, needCommit = !bashGap) {
 			return true;
 	}
 	return false;
+}
+
+const isRunning = (pid: number) => {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch {
+		return false;
+	}
+};
+async function waitFor(ready: () => boolean, seconds: number) {
+	for (let waited = 0; waited < seconds * 1000 && !ready(); waited += 250) await sleep(250);
+	return ready();
+}
+
+/** A turn on the person's own agent CLI, stopped once the CLI is at work. */
+async function startAndStopAgent(folder: string) {
+	placedFolder = folder;
+	edge.deviceQueue.push({
+		...edge.row,
+		state: "queued",
+		cancel_requested: false,
+		connection_id: null,
+		connection_revision: localRevision("claude-code"),
+		model_id: MODEL,
+		messages: [{ role: "user", content: "work until I stop you" }],
+		items: [{ kind: "userMessage", id: FAKE_ITEMS_FROM, text: "work until I stop you" } as never],
+	});
+	const started = await waitFor(() => fs.existsSync(agent.pids), 60);
+	if (!started) return { started, running: false, cwd: "", stopped: false, state: edge.row.state };
+	const { pids, cwd } = JSON.parse(fs.readFileSync(agent.pids, "utf8")) as { pids: number[]; cwd: string };
+	const running = pids.every(isRunning);
+	edge.row.cancel_requested = true;
+	const stopped = await waitFor(() => !pids.some(isRunning) && edge.row.state === "cancelled", 60);
+	return { started, running, cwd, stopped, state: edge.row.state };
 }
 
 /** Whether the chat's branch in this folder's repository holds the turn's commit. */
@@ -657,11 +714,11 @@ try {
 	const tree = worktreeOf(repo);
 	check("a scripted-model turn completes in a git folder", done, `${edge.row.state} ${JSON.stringify(edge.row.items).slice(0, 600)}`);
 	if (done) {
-		gapCheck("hello.txt is in the chat's worktree", fs.existsSync(path.join(tree, "hello.txt")));
-		gapCheck("committed on the chat's branch", git(repo, "show", "--name-only", "--format=", branch).includes("hello.txt"));
+		check("hello.txt is in the chat's worktree", fs.existsSync(path.join(tree, "hello.txt")));
+		check("committed on the chat's branch", git(repo, "show", "--name-only", "--format=", branch).includes("hello.txt"));
 		const log = git(repo, "log", "-1", "--format=%an <%ae>|%cn|%B", branch);
-		gapCheck("the author is the user's own git identity", log.startsWith("Smoke User <smoke@example.com>|"), log.split("\n")[0]);
-		gapCheck("the committer is the ytimesy bot, with its trailer", !(log.split("|")[1] ?? "").startsWith("Smoke User") && /co-authored-by/i.test(log), log.slice(0, 200));
+		check("the author is the user's own git identity", log.startsWith("Smoke User <smoke@example.com>|"), log.split("\n")[0]);
+		check("the committer is the ytimesy bot, with its trailer", !(log.split("|")[1] ?? "").startsWith("Smoke User") && /co-authored-by/i.test(log), log.slice(0, 200));
 		check("the user's own checkout is untouched", !fs.existsSync(path.join(repo, "hello.txt")) && git(repo, "status", "--porcelain") === "");
 		check("the model was reached with this computer's key", modelKeys.length >= 2 && modelKeys.every((key) => key === KEY));
 		check("the key is not in the store as text", !fs.readFileSync(path.join(userData, "local-chats.json"), "utf8").includes(KEY));
@@ -696,10 +753,16 @@ try {
 	const second = await runTurn(plain);
 	check("a folder that is not a git repository gets git set up and the turn runs", second && fs.existsSync(path.join(plain, ".git")), edge.row.state);
 	if (second) {
-		gapCheck("the turn committed in the new repository", committed(plain));
+		check("the turn committed in the new repository", committed(plain));
 		const setUp = git(plain, "log", "--format=%s", "main");
 		check("the folder's own history starts with a setup commit", setUp.length > 0, setUp);
 	}
+
+	// ---- the person's own agent CLI: a real process, started in the worktree and stopped
+	const cli = await startAndStopAgent(repo);
+	check("a local agent process starts", cli.started && cli.running, JSON.stringify(cli));
+	check("the agent works in the chat's worktree", cli.started && fs.realpathSync.native(cli.cwd) === tree, cli.cwd);
+	check("Stop ends the agent and what it started", cli.stopped, cli.state);
 	}
 
 	// ---- node:sqlite in the app's own Node, across a relaunch

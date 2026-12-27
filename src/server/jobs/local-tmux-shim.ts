@@ -108,8 +108,9 @@ if command == 'new-session' and RELAY:
         sys.exit(1)
     (root / (name + '.in')).write_bytes(b'')
     detached = (
-        # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP: it outlives this call.
-        {'creationflags': 0x00000008 | 0x00000200}
+        # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP: it outlives this call. With no
+        # console at all (DETACHED_PROCESS) each program it starts would open a window.
+        {'creationflags': 0x08000000 | 0x00000200}
         if WINDOWS
         else {'start_new_session': True}
     )

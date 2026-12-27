@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -16,6 +17,12 @@ import type {
 import { localAgentEnv } from "./local-agent-env";
 import { localGitGuard } from "./local-git-guard";
 import { LOCAL_TMUX_SHIM } from "./local-tmux-shim";
+import {
+	RUNTIME_PYTHON_VARIABLE,
+	WINDOWS_PYTHON_LAUNCHER,
+	windowsPythonShim,
+} from "./local-windows-python";
+import { endProcessTree } from "./process-tree";
 import { shareInstalledDependencies } from "./worktree-dependencies";
 
 /**
@@ -47,6 +54,12 @@ export type LocalShell = {
 	readonly args: (command: string) => string[];
 	/** Turns a path the agent wrote (`/c/x`, `/tmp/x`) into one Node can open. */
 	readonly nativePath: (value: string) => string;
+	/**
+	 * Commands are run from a file in this folder, not from the command line:
+	 * Windows allows 32,767 characters there, and Git Bash expands and unquotes
+	 * what a Windows program wrote.
+	 */
+	readonly scriptFolder?: () => string;
 };
 
 function gitBashOnWindows(env: NodeJS.ProcessEnv) {
@@ -98,27 +111,29 @@ export function localShell(
 		"cygpath.exe",
 	);
 	const cache = new Map<string, string>();
+	const nativePath = (value: string) => {
+		if (!value.startsWith("/")) return value;
+		const known = cache.get(value);
+		if (known) return known;
+		let converted = value;
+		try {
+			converted = execFileSync(cygpath, ["-w", value], {
+				encoding: "utf8",
+				windowsHide: true,
+			}).trim();
+		} catch {
+			// `/c/x` without cygpath: the drive letter form Git Bash uses.
+			const drive = /^\/([a-zA-Z])\/(.*)$/.exec(value);
+			if (drive) converted = `${drive[1]}:\\${drive[2]?.replaceAll("/", "\\")}`;
+		}
+		cache.set(value, converted);
+		return converted;
+	};
 	return {
 		file: bash,
 		args: (command) => ["-c", command],
-		nativePath: (value) => {
-			if (!value.startsWith("/")) return value;
-			const known = cache.get(value);
-			if (known) return known;
-			let converted = value;
-			try {
-				converted = execFileSync(cygpath, ["-w", value], {
-					encoding: "utf8",
-				}).trim();
-			} catch {
-				// `/c/x` without cygpath: the drive letter form Git Bash uses.
-				const drive = /^\/([a-zA-Z])\/(.*)$/.exec(value);
-				if (drive)
-					converted = `${drive[1]}:\\${drive[2]?.replaceAll("/", "\\")}`;
-			}
-			cache.set(value, converted);
-			return converted;
-		},
+		nativePath,
+		scriptFolder: () => nativePath("/tmp"),
 	};
 }
 
@@ -233,12 +248,7 @@ export function forkLocalWorktree(
 function kill(child: ReturnType<typeof spawn>) {
 	if (!child.pid) return;
 	try {
-		if (process.platform === "win32")
-			spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-				stdio: "ignore",
-			});
-		// The command's whole process group (it was started detached).
-		else process.kill(-child.pid, "SIGKILL");
+		endProcessTree(child.pid, "SIGKILL");
 	} catch {
 		child.kill("SIGKILL");
 	}
@@ -255,7 +265,16 @@ export function runLocalCommand(
 	},
 ): Promise<CommandOutput> {
 	return new Promise((resolve) => {
-		const child = spawn(shell.file, shell.args(command), {
+		let script: string | undefined;
+		if (shell.scriptFolder) {
+			script = path.join(
+				shell.scriptFolder(),
+				`ytimesy-command-${randomUUID()}.sh`,
+			);
+			fs.writeFileSync(script, `${command}\n`, { mode: 0o600 });
+		}
+		const args = script ? [script] : shell.args(command);
+		const child = spawn(shell.file, args, {
 			cwd: options.cwd,
 			env: options.env ?? process.env,
 			stdio: ["ignore", "pipe", "pipe"],
@@ -281,6 +300,7 @@ export function runLocalCommand(
 		}, options.timeoutMs);
 		const finish = (exitCode: number, extra = "") => {
 			clearTimeout(timer);
+			if (script) fs.rm(script, { force: true }, () => undefined);
 			resolve({
 				exitCode: timedOut ? 124 : exitCode,
 				stdout: Buffer.concat(out).toString("utf8"),
@@ -328,10 +348,18 @@ export async function localCommandEnvironment(input: {
 				'Local chats on Windows need Python 3 to run commands. Install it from https://www.python.org/downloads/ (tick "Add python.exe to PATH"), then send again.',
 			);
 		await fs.promises.mkdir(directory, { recursive: true });
+		const launcher = path.join(directory, "ytimesy-python.py");
+		await writeIfChanged(launcher, WINDOWS_PYTHON_LAUNCHER);
 		await writeIfChanged(
 			path.join(directory, "python3"),
-			`#!/usr/bin/env bash\nexec "${found.replace(/\\/g, "/")}" "$@"\n`,
+			windowsPythonShim({
+				python: found,
+				launcher,
+				bash: input.shell.file,
+				temporary: input.shell.nativePath("/tmp"),
+			}),
 		);
+		env[RUNTIME_PYTHON_VARIABLE] = "1";
 	} else if (!(await has("python3")))
 		throw new DeviceWorkspaceFailure(
 			process.platform === "darwin"

@@ -1,4 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
+import { endProcessTree } from "./process-tree";
 
 /** How long a push may say nothing at all before it counts as stuck. */
 export const PUSH_QUIET_MS = 120_000;
@@ -86,12 +87,7 @@ export function pushWithProgress(
 function stopGroup(child: ChildProcess, signal: "SIGTERM" | "SIGKILL") {
 	if (!child.pid) return;
 	try {
-		if (process.platform === "win32")
-			spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], {
-				stdio: "ignore",
-				windowsHide: true,
-			}).on("error", () => undefined);
-		else process.kill(-child.pid, signal);
+		endProcessTree(child.pid, signal);
 	} catch {
 		// All of it is already gone.
 	}
