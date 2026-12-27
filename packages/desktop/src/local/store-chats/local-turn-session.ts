@@ -17,6 +17,7 @@
 import nodePath from "node:path";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import {
+	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
 	isClaudeCommandId,
 	withBackgroundCommandExits,
 } from "../../../../../src/domain/background-command.ts";
@@ -27,6 +28,7 @@ import {
 	memoryCommandJournal,
 } from "../../../../../src/server/adapters/agent-task-command-receipts.ts";
 import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
+import type { LocalPlacement } from "../../../../../src/server/jobs/local-send.ts";
 import {
 	createPortCache,
 	type LocalRoute,
@@ -35,6 +37,7 @@ import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-h
 import type { LocalYSquaredSource } from "../../../../../src/server/jobs/local-y-squared.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { localAgentMessenger, localRouteOf } from "./agent-replies.ts";
+import { rememberView } from "./chat-reads.ts";
 import {
 	type ComputerOffer,
 	type LocalQueueSubmit,
@@ -42,6 +45,7 @@ import {
 } from "./local-y2-source.ts";
 import { compareChat } from "./parity.ts";
 import type { ChatStore } from "./store.ts";
+import { localThreadPeers } from "./thread-peers.ts";
 import { storeThreadSource } from "./y-squared-source.ts";
 
 export type LocalHooksOptions = {
@@ -195,14 +199,11 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 	let stopTurn: LocalYSquaredSource["stop"];
 	// A new local-only chat's placement (its project and folder), named by the
 	// send before the chat's row exists; written with the turn's first receipt.
-	const placements = new Map<
-		string,
-		{ readonly projectId: string; readonly folder: string }
-	>();
+	const placements = new Map<string, LocalPlacement>();
 	/** What a local-only turn knows about its chat: the send's placement, else the store's. */
 	const localOnlyFacts = (
 		chatId: string,
-		placement?: { readonly projectId: string; readonly folder: string },
+		placement?: LocalPlacement,
 	): LocalOnlyChatFacts => {
 		if (placement) placements.set(chatId, placement);
 		const held = placements.get(chatId);
@@ -230,17 +231,49 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		} catch {
 			// A store that cannot answer: the chat is an ordinary one.
 		}
+		const sideOf = held?.sideOf ?? meta?.meta?.sideOf;
 		return {
 			folder: held?.folder ?? meta?.meta?.folder ?? y2Folder ?? null,
 			projectId: held?.projectId ?? meta?.meta?.placedProject ?? null,
 			title: meta?.title ?? null,
 			...(y2 ? { y2 } : {}),
+			...(sideOf
+				? {
+						side: {
+							parentId: sideOf,
+							parentTurnStatus:
+								safe(
+									"side-parent",
+									undefined,
+									() => store.chatInfo(sideOf)?.state,
+									undefined,
+								) === "running"
+									? ("running" as const)
+									: ("idle" as const),
+						},
+					}
+				: {}),
 		};
+	};
+
+	/** What ytimesy's own message runs a chat on: its agent's change of model, else its last turn's. */
+	const nextRoute = (chatId: string) => {
+		const meta = store.chatInfo(chatId)?.meta;
+		return meta?.nextModel ?? localRouteOf(routes.get(chatId) ?? meta?.route);
 	};
 
 	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
 		const chatId = inner.turn.session_id;
 		const turnId = inner.turn.id;
+		void safe(
+			"next-model",
+			chatId,
+			() => {
+				if (store.chatInfo(chatId)?.meta?.nextModel)
+					store.setChatMeta(chatId, { nextModel: undefined });
+			},
+			undefined,
+		);
 		routes.set(chatId, {
 			modelId: inner.turn.model_id,
 			revision: inner.turn.connection_revision,
@@ -313,6 +346,9 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 												// server lists no local-only chat (the sidebar then keeps it under its folder).
 												placedProject: placements.get(chatId)
 													?.projectId as string,
+												...(placements.get(chatId)?.sideOf
+													? { sideOf: placements.get(chatId)?.sideOf }
+													: {}),
 											}
 										: {}),
 								}
@@ -533,6 +569,13 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						queueSubmit = submit;
 						stopTurn = stop;
 					},
+					// A thread's reads of its project's other threads, and its messages to them.
+					threadPeers: (submit, paid) =>
+						localThreadPeers(store, {
+							submit,
+							route: nextRoute,
+							...(paid ? { paid } : {}),
+						}),
 					// A Super agent's request to another of its project's Super agents.
 					agentMessenger: (submit) =>
 						localAgentMessenger(store, {
@@ -544,6 +587,55 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}),
 				},
 				outgoing: store,
+				wakes: {
+					all: () => safe("wakes", undefined, () => store.wakes(), []),
+					// Not `safe`: a wake that was not written down must not be promised or sent.
+					save: (wake) => store.wakeSave(wake),
+					remove: (id) =>
+						safe(
+							"wake-remove",
+							undefined,
+							() => store.wakeRemove(id),
+							undefined,
+						),
+					route: (chatId) =>
+						safe("wake-route", undefined, () => nextRoute(chatId), null),
+					live: (chatId) =>
+						safe(
+							"wake-chat",
+							undefined,
+							() => {
+								const meta = store.chatInfo(chatId)?.meta;
+								return !meta?.hiddenAt && !meta?.movedToCloud;
+							},
+							true,
+						),
+					recentChats: () =>
+						safe(
+							"wake-chats",
+							undefined,
+							() =>
+								store
+									.chatInfos()
+									.filter((chat) => !chat.meta?.hiddenAt && !chat.meta?.sideOf)
+									.slice(0, 30)
+									.map((chat) => chat.id),
+							[],
+						),
+				},
+				noteModel: (chatId, modelId) =>
+					void safe(
+						"note-model",
+						chatId,
+						() => {
+							store.setChatMeta(chatId, { nextModel: modelId });
+							return rememberView(store, {
+								chatId,
+								fields: { listedModelId: modelId, listedModelAt: Date.now() },
+							});
+						},
+						false,
+					),
 				openBackground: (chatId, also = []) =>
 					safe(
 						"open-background",
@@ -551,25 +643,18 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						() => {
 							const info = store.chatInfo(chatId);
 							const folder = info?.meta?.folder;
-							const modelId = localRouteOf(
-								routes.get(chatId) ?? info?.meta?.route,
-							);
+							const modelId = nextRoute(chatId);
 							if (!folder || !modelId) return null;
-							// Only the newest tool calls are opened (a command card is one).
-							const calls = store
-								.itemSummaries(chatId)
-								.filter((row) => row.kind === "dynamicToolCall" && row.itemId)
-								.slice(-40);
 							const ids = new Set<string>(also);
-							for (const row of calls) {
-								const item = store.itemDetail(chatId, row.itemId as string);
-								if (item?.kind !== "dynamicToolCall" || !item.background)
-									continue;
-								// Claude Code's own are only what the runner says is open.
-								if (isClaudeCommandId(item.background.id)) continue;
-								if (item.background.exitCode === undefined)
-									ids.add(item.background.id);
-								else ids.delete(item.background.id);
+							for (const { id, startedAt } of store.openCommands(chatId)
+								.running) {
+								// Claude Code's own are only what the runner says is open; one past the safety cap has ended.
+								if (
+									!isClaudeCommandId(id) &&
+									Date.now() - startedAt <=
+										BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS * 1000
+								)
+									ids.add(id);
 							}
 							return ids.size
 								? { ids: [...ids].slice(-20), folder, modelId }
@@ -582,17 +667,11 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						"close-background",
 						chatId,
 						() => {
-							const ids = new Set(exits.map((exit) => exit.id));
-							for (const row of store.itemSummaries(chatId)) {
-								if (row.kind !== "dynamicToolCall" || !row.itemId) continue;
-								const item = store.itemDetail(chatId, row.itemId);
-								if (
-									item?.kind !== "dynamicToolCall" ||
-									!item.background ||
-									item.background.exitCode !== undefined ||
-									!ids.has(item.background.id)
-								)
-									continue;
+							const { itemIds } = store.openCommands(chatId);
+							for (const { id } of exits) {
+								const itemId = itemIds.get(id);
+								const item = itemId && store.itemDetail(chatId, itemId);
+								if (!item) continue;
 								const [closed] = withBackgroundCommandExits(
 									[item],
 									exits.map((exit) => ({ ...exit, announced: false })),
@@ -632,6 +711,20 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							chatId,
 							() => Boolean(store.chatInfo(chatId)?.meta?.localOnly),
 							false,
+						),
+					sideOf: (chatId) =>
+						safe(
+							"send-side-of",
+							chatId,
+							() => store.chatInfo(chatId)?.meta?.sideOf ?? null,
+							null,
+						),
+					items: (chatId) =>
+						safe(
+							"send-items",
+							undefined,
+							() => store.items(chatId).map((entry) => entry.item),
+							[],
 						),
 					imported: (chatId) =>
 						safe(

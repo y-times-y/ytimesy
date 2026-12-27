@@ -109,6 +109,34 @@ describe("the verdict", () => {
 		expect(v.failures[0]).toMatch(/could not run.*429/);
 	});
 
+	it("never rolls back because the test account's own plan is used up (2026-12-26: it did, over a card's width)", () => {
+		const usedUp = failing(
+			"super-agent",
+			"the chat showed an error: Your ChatGPT plan's Codex usage is used up (resets in 3 min). Switching to Codex didn't work either: Your ChatGPT plan's Codex usage is used up.",
+		);
+		const v = verdict([usedUp, usedUp]);
+		expect(v.action).toBe("inconclusive");
+		expect(v.headline).toMatch(/plan/);
+		expect(v.failures[0]).toMatch(/used up/);
+	});
+
+	it("still rolls back when another path fails beside a used-up plan", () => {
+		const both: CheckRun = {
+			paths: CHECK_PATHS.map((p) =>
+				p.id === "super-agent"
+					? {
+							id: p.id,
+							status: "fail",
+							detail: "Your ChatGPT plan's Codex usage is used up.",
+						}
+					: p.id === "thread-list"
+						? { id: p.id, status: "fail", detail: "no threads in 30 s" }
+						: { id: p.id, status: "pass" },
+			),
+		};
+		expect(verdict([both, both]).action).toBe("roll-back");
+	});
+
 	it("is skipped, loudly, until the owner adds a missing secret", () => {
 		const v = verdict([], { missing: ["YTIMESY_TEST_SESSION_TOKEN"] });
 		expect(v.action).toBe("skipped");

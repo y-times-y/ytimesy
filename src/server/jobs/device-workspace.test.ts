@@ -3,7 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { FOLDER_ACCESS_MESSAGE } from "#/domain/folder-access";
+import {
+	FOLDER_ACCESS_MESSAGE,
+	FOLDER_SLOW_MESSAGE,
+	FOLDER_STOPPED_MESSAGE,
+	FOLDER_UNOPENED_MESSAGE,
+} from "#/domain/folder-access";
 import { MANAGED_GIT_BOT } from "#/domain/managed-git-bot";
 import {
 	adoptCloudBranch,
@@ -11,6 +16,7 @@ import {
 	deviceApiTurnWorkspace,
 	ensureChatWorktree,
 	FolderAccessBlocked,
+	FolderTooSlow,
 	folderRepository,
 	GitTimedOut,
 	git,
@@ -137,7 +143,9 @@ it("caps a file's preview and the turn's total", async () => {
 	const result = await localTurnCommit(env)({ cwd } as never, "Big");
 	const big = result?.changes?.find((c) => c.path === "big.txt");
 	expect(big?.additions).toBe(1500);
-	expect(big?.preview).toBeNull();
+	// Its first part, within the file's cap.
+	expect(big?.preview).toContain("+xxx");
+	expect(big?.preview?.length).toBeLessThanOrEqual(60 * 1024);
 	const total = (result?.changes ?? []).reduce(
 		(n, c) => n + (c.preview?.length ?? 0),
 		0,
@@ -566,6 +574,30 @@ it("a folder whose git stalls says the folder needs access, and sets nothing up"
 	expect(Date.now() - started).toBeLessThan(5_000);
 });
 
+it("a folder that opened a moment ago and whose git stalls is slow, not blocked", async () => {
+	const { cwd } = computer("");
+	await assertFolderAccess(cwd);
+	const failure = await ensureChatWorktree(cwd, "abcd1234-0000", stalledGit(), {
+		allowed: () => true,
+		confirmed: true,
+	}).catch((error) => error);
+	expect(failure).toBeInstanceOf(FolderTooSlow);
+	expect(failure.message).toBe(FOLDER_SLOW_MESSAGE);
+	expect(failure.message).not.toMatch(/System Settings/);
+});
+
+it("a git that cannot start is never called a folder without git", async () => {
+	const { cwd, env } = computer("");
+	const failure = await ensureChatWorktree(
+		cwd,
+		"abcd1234-0000",
+		// Too large an environment: the computer refuses to start the child (E2BIG).
+		{ ...env, YTIMESY_FILLER: "x".repeat(4 * 1024 * 1024) },
+		{ allowed: () => true, confirmed: true },
+	).catch((error) => error);
+	expect(failure.message).toBe(FOLDER_UNOPENED_MESSAGE);
+});
+
 it("a turn's workspace stops at a blocked folder before any git runs, and works again once it opens", async () => {
 	const { cwd, env } = computer("");
 	let open = false;
@@ -597,6 +629,17 @@ it("the folder check before a turn refuses a blocked folder and passes an open o
 	await expect(
 		assertFolderAccess("/x", async () => ({ ok: true })),
 	).resolves.toBeUndefined();
+	// Refused after it opened before, and not openable for another reason: each its own line.
+	await expect(
+		assertFolderAccess("/x", async () => ({ ok: false, reason: "stopped" })),
+	).rejects.toMatchObject({ message: FOLDER_STOPPED_MESSAGE });
+	const unopened = await assertFolderAccess("/x", async () => ({
+		ok: false,
+		reason: "failed",
+	})).catch((error) => error);
+	expect(unopened.message).toBe(FOLDER_UNOPENED_MESSAGE);
+	expect(unopened).not.toBeInstanceOf(FolderAccessBlocked);
+	expect(unopened.message).not.toMatch(/access|permission|System Settings/i);
 	// A folder that is simply gone keeps its own message from the workspace.
 	await expect(
 		assertFolderAccess("/x", async () => ({ ok: false, reason: "missing" })),

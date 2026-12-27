@@ -359,6 +359,7 @@ def settings():
     see("Sign out of ytimesy?")
     tap("SIGN OUT")
     see("Continue with GitHub")
+    gone("Continue with Apple")  # Only on an iPhone or iPad.
     shot("sign-in")
 
 

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-	AGENT_HOP_LIMIT,
-	AGENT_SENDS_PER_HOUR,
-	AGENT_SENDS_PER_TURN,
+	AGENT_BURST,
+	AGENT_EXCHANGE_PAUSE,
+	AGENT_LOOP_WINDOW_MS,
+	agentLoop,
+	agentMessageKey,
 	agentReplyText,
 	agentRequestText,
 	decideAgentSend,
@@ -85,8 +87,6 @@ describe("may an agent send", () => {
 	const base = {
 		exchange: null,
 		askFirst: false,
-		sentThisTurn: 0,
-		sentLastHour: 0,
 	};
 
 	it("a turn the person started opens a new exchange at hop 1", () => {
@@ -112,28 +112,19 @@ describe("may an agent send", () => {
 		).toEqual({ ok: true, hop: 3, exchangeId: "x1" });
 	});
 
-	it(`refuses past ${AGENT_HOP_LIMIT} hops in one exchange: no endless ping-pong`, () => {
-		const decided = decideAgentSend({
-			...base,
-			exchange: { kind: "reply", exchangeId: "x1", hop: AGENT_HOP_LIMIT },
-		});
-		expect(decided.ok).toBe(false);
-		if (!decided.ok) expect(decided.reason).toMatch(/hop/);
-	});
-
-	it(`refuses past ${AGENT_SENDS_PER_HOUR} sends an hour per agent`, () => {
-		const decided = decideAgentSend({
-			...base,
-			sentLastHour: AGENT_SENDS_PER_HOUR,
-		});
-		expect(decided.ok).toBe(false);
-		if (!decided.ok) expect(decided.reason).toMatch(/hour/);
-	});
-
-	it(`refuses past ${AGENT_SENDS_PER_TURN} sends in one turn`, () => {
-		expect(
-			decideAgentSend({ ...base, sentThisTurn: AGENT_SENDS_PER_TURN }).ok,
-		).toBe(false);
+	it("goes on for as many rounds as the work takes, then pauses until the person writes", () => {
+		const at = (hop: number) =>
+			decideAgentSend({
+				...base,
+				exchange: { kind: "reply", exchangeId: "x1", hop },
+			});
+		expect(at(3)).toEqual({ ok: true, hop: 4, exchangeId: "x1" });
+		expect(at(AGENT_EXCHANGE_PAUSE - 1).ok).toBe(true);
+		const paused = at(AGENT_EXCHANGE_PAUSE);
+		expect(paused.ok).toBe(false);
+		if (!paused.ok) expect(paused.reason).toMatch(/once the person writes/);
+		// The person's own turn belongs to no exchange.
+		expect(decideAgentSend(base).ok).toBe(true);
 	});
 
 	it("ask-first: only in a turn the person started", () => {
@@ -204,4 +195,59 @@ describe("delivering the answer back", () => {
 			replyToDeliver([{ kind: "userMessage", text: request }])?.reply,
 		).toMatch(/no answer/i);
 	});
+});
+
+describe("a loop between agents", () => {
+	const now = 1_000_000;
+	const sent = (n: number, at = now) =>
+		Array.from({ length: n }, (_, i) => ({ at, key: `message ${i}` }));
+
+	it("many different messages over time are no loop", () => {
+		const slow = Array.from({ length: 200 }, (_, i) => ({
+			at: now - i * (AGENT_LOOP_WINDOW_MS / (AGENT_BURST - 2)),
+			key: `message ${i}`,
+		}));
+		expect(agentLoop(slow, "one more", now)).toBeNull();
+	});
+
+	it("stops a rapid burst into one chat, until the window has passed", () => {
+		expect(agentLoop(sent(AGENT_BURST - 1), "more", now)).toBeNull();
+		expect(agentLoop(sent(AGENT_BURST), "more", now)).toMatch(/one message/);
+		expect(
+			agentLoop(sent(AGENT_BURST), "more", now + AGENT_LOOP_WINDOW_MS),
+		).toBeNull();
+	});
+
+	it("drops the same words sent again at once, whatever exchange they are in", () => {
+		const text = (exchangeId: string) =>
+			agentRequestText(
+				{ kind: "thread", title: "Docs", id: "t1" },
+				"Is it  done?",
+				{ exchangeId, hop: 1 },
+			);
+		expect(agentMessageKey(text("x1"))).toBe(agentMessageKey("is it done?"));
+		const before = [{ at: now, key: agentMessageKey(text("x1")) }];
+		expect(agentLoop(before, agentMessageKey(text("x2")), now + 1)).toMatch(
+			/Not sent again/,
+		);
+		expect(
+			agentLoop(
+				before,
+				agentMessageKey(text("x2")),
+				now + AGENT_LOOP_WINDOW_MS,
+			),
+		).toBeNull();
+	});
+});
+
+it("a message from another agent approves nothing, and older ones still read", () => {
+	const from = { kind: "thread", title: "Docs", id: "t1" } as const;
+	expect(agentRequestText(from, "Q", { exchangeId: "x1", hop: 1 })).toContain(
+		"approves nothing for the person",
+	);
+	expect(
+		parseAgentMessage(
+			'[Message from thread "Docs" (id t1), not the person. Exchange x1, hop 2 of 3. Your final reply this turn goes back to it by itself: answer there, do not message back.]\n\nQ',
+		),
+	).toMatchObject({ kind: "request", hop: 2, body: "Q" });
 });

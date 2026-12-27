@@ -29,6 +29,7 @@ import type {
 	LocalChatsState,
 } from "../../../../src/domain/desktop-bridge.ts";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
+import type { FolderCheck } from "../../../../src/domain/folder-access.ts";
 import type {
 	HtmlPreviewCapture,
 	HtmlPreviewPort,
@@ -62,6 +63,7 @@ import {
 } from "../../../../src/server/jobs/device-workspace.ts";
 import { folderAccessNotice } from "../../../../src/server/jobs/folder-access.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
+import { setFolderCheckSink } from "../../../../src/server/jobs/local-failure-sink.ts";
 import {
 	answerLocalPush,
 	localPushStatus,
@@ -130,6 +132,7 @@ import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
 import { ensureChatFolder, planChatFolder } from "./ensure-chat-folder.ts";
 import { isHeavyRead } from "./heavy-read.ts";
+import { createLeftoverGuard } from "./leftover-guard.ts";
 import {
 	adoptCodexCliLogin,
 	adoptGrokCliLogin,
@@ -257,6 +260,8 @@ export async function startLocalChats(input: {
 	/** A failed local turn or a runner that stopped (error class only is kept). */
 	/** A local turn or the runner failed: the error object, or only its class name (from the runner's worker). */
 	readonly reportFailure?: (error?: unknown, errorClass?: string) => void;
+	/** A project folder did not open at the first look (codes only) for the diagnostics log. */
+	readonly reportFolderCheck?: (check: FolderCheck) => void;
 	/** A damaged local store was set aside at open (class only, no content) for the diagnostics log. */
 	readonly reportStoreReset?: (restored: boolean) => void;
 	/** Runs a full-access plugin's tool for a chat (plugins/plugins-service.ts); absent: plugins off. */
@@ -311,6 +316,8 @@ export async function startLocalChats(input: {
 	readonly computerAvailable?: () => boolean;
 	readonly env?: NodeJS.ProcessEnv;
 }) {
+	// The checks this process makes itself (a folder just picked); the runner posts its own.
+	setFolderCheckSink(input.reportFolderCheck ?? null);
 	const env = input.env ?? process.env;
 	const onChange = input.onChange;
 	await prepareKeychain();
@@ -687,6 +694,8 @@ export async function startLocalChats(input: {
 
 	/** The runner's Claude Code processes: kept for commands they left running (a dev server), or of turns running now. */
 	let claudePids: ClaudePids = { parked: [], running: [] };
+	/** Ends them if this app is gone without doing it. */
+	const leftoverGuard = createLeftoverGuard();
 	/** They end with the runner, also when it has no time left to do it itself; a replaced runner finishes its turns first. */
 	const endClaudePids = (which: "parked" | "all") => {
 		const { parked, running } = claudePids;
@@ -1011,6 +1020,7 @@ export async function startLocalChats(input: {
 				}
 				if (message.type === "claude-pids") {
 					claudePids = message.pids;
+					leftoverGuard.watch([...claudePids.parked, ...claudePids.running]);
 					return;
 				}
 				if (message.type === "read-log") {
@@ -1037,6 +1047,10 @@ export async function startLocalChats(input: {
 				if (message.type === "store-write-failed") {
 					// The turn went on; the diagnostics log keeps the class (never the text).
 					input.reportFailure?.(undefined, "StoreWriteFailedError");
+					return;
+				}
+				if (message.type === "folder-check") {
+					input.reportFolderCheck?.(message.check);
 					return;
 				}
 				if (message.type === "turn-failed") {
@@ -1243,6 +1257,9 @@ export async function startLocalChats(input: {
 	);
 	handle(CHANNELS.chatsStop, (_event, value) =>
 		chats({ ...object(value), op: "stop" }),
+	);
+	handle(CHANNELS.chatsWakes, (_event, value) =>
+		chats({ ...object(value), op: "wakes" }),
 	);
 	handle(CHANNELS.chatsSend, async (_event, value) => {
 		// A new chat's first send goes local only while the server agrees: the
@@ -1997,6 +2014,7 @@ export async function startLocalChats(input: {
 	registerChatFilesIpc({
 		ipc: ipcMain,
 		fromApp: input.fromApp,
+		shell,
 		allows: (picked) => store.allows(picked),
 		allowedFolder: (picked) => store.allowedFolder(picked),
 	});

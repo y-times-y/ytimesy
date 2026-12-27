@@ -438,6 +438,7 @@ import {
 import { sessionReconciliationQuery } from "../sessions/session-reconciliation";
 import {
 	archiveLocalChat,
+	COMPUTER_CHAT_NOTED,
 	changeQueuedOnComputer,
 	chatMovedToCloud,
 	computerChatDeviceId,
@@ -462,6 +463,7 @@ import {
 } from "../sessions/session-source";
 import { rememberView } from "../sessions/session-view-cache";
 import { useStableCallback } from "../sessions/stable-callbacks";
+import { useChatWaits } from "../sessions/use-chat-waits";
 import { ChatHeaderTitle } from "./chat-header-title";
 import {
 	getWorkspaceDesktop,
@@ -706,6 +708,9 @@ function withSendFields(
 	};
 }
 
+/** How long after a taken Send now a read of the chat may still be from before it. */
+const PRESS_SETTLES_MS = 10_000;
+
 export function WorkspaceHome({
 	initialPage,
 	initialSession,
@@ -835,6 +840,7 @@ export function WorkspaceHome({
 				),
 				side.background,
 			);
+		seed(chatSideKeys.wakes(sessionId, false), side.wakes);
 		seed(
 			chatSideKeys.recoveryPoints(
 				projectId,
@@ -1223,6 +1229,8 @@ export function WorkspaceHome({
 		customSplit,
 	]);
 	const [busyChatIds, setBusyChatIds] = useState<string[]>([]);
+	/** Messages sent from this page, by chat: a quick answer can end before any draw shows it busy. */
+	const sendsByChat = useRef(new Map<string, number>());
 	const chatHarness = useChatHarness<PublicCodexSession>({
 		first: () => ({
 			chatId: openAtLoad?.id ?? null,
@@ -1448,6 +1456,8 @@ export function WorkspaceHome({
 	const sendsRef = useRef<SendRecord[]>([]);
 	/** Waiting messages removed on this page: a read already under way must not bring one back. */
 	const removedQueued = useRef(new Set<string>());
+	/** Waiting messages the person pressed Send on here (open-view-reconcile.ts, `released`). */
+	const releasedQueued = useRef(new Set<string>());
 	const sendConfirmer = useRef(
 		createSendConfirmer({
 			reread: () => refetchOpenSession.current(),
@@ -1704,6 +1714,7 @@ export function WorkspaceHome({
 					received: next,
 					sends: sendsRef.current,
 					removed: removedQueued.current,
+					released: releasedQueued.current,
 					computerTurnRuns: computerTurn(current.agentSessionId) === "running",
 					progressFresh:
 						next.turnStatus === "running" &&
@@ -2397,6 +2408,7 @@ export function WorkspaceHome({
 			? backgroundRunsOfHeldChat({
 					chatId: activeSessionId,
 					items: session.items,
+					open: session.openCommands,
 					server: backgroundCommands.data ?? {},
 					now: Date.now(),
 				})
@@ -2430,6 +2442,17 @@ export function WorkspaceHome({
 		)
 			setWakeWatch({ sessionId: activeSessionId, since: Date.now() });
 	}, [activeSessionId, helpersWorking, backgroundRunning]);
+	const chatWaits = useChatWaits({
+		sessionId: activeSessionId,
+		heldHere: backgroundHeldHere,
+		turnStatus: session.turnStatus,
+		runs: backgroundRuns,
+		helpers: agentTasks.data ?? [],
+		// The turn it starts is not in the page yet: listen for it.
+		onChange: () =>
+			activeSessionId &&
+			setWakeWatch({ sessionId: activeSessionId, since: Date.now() }),
+	});
 	useEffect(() => {
 		if (!wakeWatch) return;
 		const timer = window.setTimeout(() => setWakeWatch(null), WAKE_WATCH_MS);
@@ -2994,6 +3017,23 @@ export function WorkspaceHome({
 		refetchOnWindowFocus: true,
 	});
 	refetchOpenSession.current = () => void sessionRead.refetch();
+	// The open chat turns out to be on a computer: the empty view the server gave
+	// is not the chat. It is opening until the computer answers.
+	useEffect(() => {
+		const noted = (event: Event) => {
+			const { chatId } = (event as CustomEvent<{ chatId: string }>).detail;
+			if (
+				chatId !== selectedSessionIdRef.current ||
+				composerDraftRef.current ||
+				currentSessionRef.current.items.length > 0
+			)
+				return;
+			setLoadingChatId(chatId);
+			refetchOpenSession.current();
+		};
+		window.addEventListener(COMPUTER_CHAT_NOTED, noted);
+		return () => window.removeEventListener(COMPUTER_CHAT_NOTED, noted);
+	}, []);
 	// The blank-chat check (docs/diagnostics.md): a chat is selected and, for
 	// three seconds, its view is not on the page (no transcript and no
 	// composer, or a view that is not this chat's). Reported once per chat
@@ -3699,6 +3739,7 @@ export function WorkspaceHome({
 			updatedAt: chat.updatedAt,
 			open: chat.id === activeSessionId,
 			sending: busyChatIds.includes(chat.id),
+			sends: sendsByChat.current.get(chat.id) ?? 0,
 		})),
 		openChat,
 	);
@@ -5073,6 +5114,11 @@ export function WorkspaceHome({
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		const { epoch, scope, chatId } = pending;
 		setBusyChatIds((ids) => withBusyChat(ids, chatId));
+		if (chatId)
+			sendsByChat.current.set(
+				chatId,
+				(sendsByChat.current.get(chatId) ?? 0) + 1,
+			);
 		let requested = false;
 		try {
 			const resolvedModel =
@@ -6462,6 +6508,8 @@ export function WorkspaceHome({
 													onLoad: loadOlderHelperItems,
 												}}
 												backgroundRuns={backgroundRuns}
+												waits={chatWaits.waits}
+												onCancelWait={chatWaits.cancel}
 												onCommandStopped={() => refetchOpenSession.current()}
 												memoryActions={memoryActions}
 												key={composerKey.current.key}
@@ -6715,6 +6763,7 @@ export function WorkspaceHome({
 													const previous = session.items.find(
 														(item) => item.id === messageId,
 													);
+													releasedQueued.current.add(messageId);
 													setSession((current) => ({
 														...current,
 														items: current.items.map((item) =>
@@ -6752,6 +6801,7 @@ export function WorkspaceHome({
 														})
 														.catch((cause) => {
 															toast.error(publicFailureMessage(cause));
+															releasedQueued.current.delete(messageId);
 															if (!previous || epoch !== sessionEpoch.current)
 																return;
 															setSession((current) => ({
@@ -6760,7 +6810,15 @@ export function WorkspaceHome({
 																	item.id === messageId ? previous : item,
 																),
 															}));
-														});
+														})
+														// Reads from before the press have landed by then; a press that
+														// was lost on the way can be made again.
+														.finally(() =>
+															window.setTimeout(
+																() => releasedQueued.current.delete(messageId),
+																PRESS_SETTLES_MS,
+															),
+														);
 												}}
 												onOpenInspector={openInspector}
 												onOpenFile={openMentionedFile}

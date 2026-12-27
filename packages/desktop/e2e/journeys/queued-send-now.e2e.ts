@@ -381,3 +381,63 @@ test("from the web, a removed waiting message stays gone when an older read land
 		},
 		{ repos: ["queue-app"], claudeCode: true },
 	));
+
+// GitHub's Mac, 2026-12-26 (the beta.13 release run): a read of the chat from
+// before the press put the pressed message's Send back. The next press went to
+// that button, and the message sent after it stayed waiting.
+test("a chat on this computer, slow to take a press: a message sent now keeps saying so, and the next one's Send is its own", () =>
+	journey(
+		context,
+		"queued-send-now-slow-press",
+		async (app) => {
+			await app.addProjectFromFolder();
+			const { chatId } = await app.startChat("What is in this folder?");
+			await app.waitForReply(chatId, "What is in this folder?");
+			const long = "A long turn to wait behind";
+			const release = app.model.hold(long);
+			await app.send(long);
+			await app.waitForState(chatId, "running", 30_000);
+
+			const [first, second] = ["Say PELICAN", "Then stop after this one"];
+			for (const text of [first, second]) app.model.sent.add(text);
+			const row = (text: string) =>
+				`[...document.querySelectorAll('[data-queued="true"]')].find((e) => e.textContent.includes(${JSON.stringify(text)}))`;
+			const send = (text: string) =>
+				`${row(text)}?.querySelector('button[aria-label="Send queued message"]')`;
+			await app.send(first);
+			await until("the first one's Send", () => sees(app.c, send(first)));
+			const taken = app.holdPresses();
+			await app.c.eval(`${send(first)}.click()`, false);
+			await app.send(second);
+			await until("the second one's Send", () => sees(app.c, send(second)));
+			for (const end = Date.now() + 4_000; Date.now() < end; await delay(50))
+				expect(
+					await app.c.eval<string>(
+						`${row(first)}?.querySelector('.session-queued-note')?.innerText ?? ''`,
+						false,
+					),
+					"the pressed message",
+				).toContain("Sending now");
+			await app.shot("queued-send-now-slow-press");
+
+			await app.c.eval(`${send(second)}.click()`, false);
+			taken();
+			await until(
+				"the model reading both",
+				async () =>
+					app.model.requests.some(
+						(asked) =>
+							asked.allUserText.includes(first) &&
+							asked.allUserText.includes(second),
+					),
+				30_000,
+			);
+			release();
+			await app.waitForState(chatId, "idle", 30_000);
+			expect(await sees(app.c, WAITING), "nothing left waiting").toBe(false);
+			const { toasts, pageErrors } = await app.problems();
+			expect(toasts).toEqual([]);
+			expect(pageErrors).toEqual([]);
+		},
+		{ repos: ["queue-app"], slowApp: true },
+	));

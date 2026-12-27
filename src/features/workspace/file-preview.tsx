@@ -8,6 +8,7 @@ import {
 import { markdownImageSource } from "#/domain/markdown-image";
 import { AgentMarkdown } from "../sessions/agent-markdown";
 import { readWorkspacePreviewFn } from "./explorer.fn";
+import { type LocalChatFiles, localImageQuery } from "./local-chat-files";
 import "./file-preview.css";
 
 export function PreviewModeSwitch({
@@ -178,6 +179,23 @@ export function WorkspaceImagePreview({
 						: "Image preview unavailable.",
 				}
 			}
+		/>
+	);
+}
+
+/** The same for a chat on this computer: the app reads the image, nothing goes to the server. */
+export function LocalImagePreview({
+	path,
+	local,
+}: {
+	path: string;
+	local: LocalChatFiles;
+}) {
+	const source = useQuery(localImageQuery(local, path));
+	return (
+		<FilePreview
+			path={path}
+			content={source.data ?? { kind: "unavailable", reason: "Opening image…" }}
 		/>
 	);
 }

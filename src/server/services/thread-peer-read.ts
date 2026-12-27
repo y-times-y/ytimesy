@@ -1,23 +1,40 @@
 import { createHash } from "node:crypto";
 import {
-	AGENT_SENDS_PER_HOUR,
+	agentLoop,
 	agentRequestText,
+	type SentToAgent,
 } from "#/domain/agent-exchange";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import { threadOutcomeLines } from "#/domain/thread-outcome";
 import {
+	noPeerThreadText,
+	PEER_KNOWS_MORE,
+	PEER_THREADS_LISTED,
+	type PeerThreadRow,
+	peerThreadByTitle,
+	peerThreadsText,
 	THREAD_PEER_MESSAGE_LIMIT,
 	type ThreadPeerMode,
 } from "#/domain/thread-peer";
+import {
+	agentMessageDigest,
+	agentSendsTo,
+	recordAgentSend,
+} from "../adapters/agent-exchange-sends";
 import { agentSessionMetadataForOwner } from "../adapters/agent-sessions";
 import { database } from "../adapters/database";
 import { localChatIds } from "../adapters/local-devices";
 import { threadOutcomeForOwner } from "../adapters/thread-outcome";
 import { isYSquaredSession } from "../adapters/y-mode";
+import {
+	PEER_BILLING_UNKNOWN,
+	type PeerModels,
+	type PeerSendAnswer,
+	peerPaidAnswer,
+} from "./thread-peer-paid";
 import type { WorkspaceMachines } from "./workspace-machines";
 import { ySquaredToolDefaultDeps } from "./y-squared-tools";
 
-export const NO_PEER_THREAD = "No such thread in this project.";
 export const LOCAL_PEER_READ =
 	"This thread runs on the person's computer, so its replies stay there and cannot be read from a cloud thread.";
 export const LOCAL_PEER_SEND =
@@ -35,7 +52,29 @@ type Deps = {
 		projectId: string,
 		number: number,
 	) => Promise<string | null>;
+	/** The project's other threads, the most recent first: what a title is looked up in. */
+	readonly others: (
+		userId: string,
+		projectId: string,
+		selfId: string,
+	) => Promise<readonly PeerThreadRow[]>;
 };
+
+/** A thread has no role: a Super agent's chat and the canary's have one. */
+export async function otherThreads(
+	userId: string,
+	projectId: string,
+	selfId: string,
+): Promise<readonly PeerThreadRow[]> {
+	const { rows } = await database().query<PeerThreadRow>(
+		`select id::text as id,title,coalesce(turn_status='running',false) as working from agent_session
+		 where user_id=$1 and project_id=$2 and id<>$3 and parent_session_id is null
+		   and agent_role is null and chat_role is null and archived_at is null
+		 order by updated_at desc limit ${PEER_THREADS_LISTED}`,
+		[userId, projectId, selfId],
+	);
+	return rows;
+}
 
 async function threadIdByNumber(
 	userId: string,
@@ -52,21 +91,36 @@ async function threadIdByNumber(
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const THREAD_NAME = /^@?[a-z0-9][a-z0-9-]*?-(\d{1,6})$/i;
 
-/** The thread's id from what the agent passed: the id, or its name ("ytimesy-52"). Null when it is neither. */
-async function resolveThreadId(
-	userId: string,
-	projectId: string,
-	ref: string,
-	byNumber: Deps["byNumber"],
-): Promise<string | null> {
-	const trimmed = ref.trim();
-	if (UUID.test(trimmed)) return trimmed;
-	const number = Number(THREAD_NAME.exec(trimmed)?.[1]);
-	return number ? byNumber(userId, projectId, number) : null;
+/** The thread's id from what the agent passed (its id, its name "ytimesy-52", or its title), and what to say when there is none. */
+async function resolveThread(
+	input: {
+		readonly userId: string;
+		readonly projectId: string;
+		readonly selfId: string;
+		readonly id: string;
+	},
+	deps: Pick<Deps, "byNumber" | "others">,
+) {
+	const { userId, projectId, selfId } = input;
+	const others = () =>
+		deps.others(userId, projectId, selfId).catch(() => [] as const);
+	const ref = input.id.trim();
+	const number = Number(THREAD_NAME.exec(ref)?.[1]);
+	const named = UUID.test(ref)
+		? ref
+		: number
+			? await deps.byNumber(userId, projectId, number)
+			: null;
+	return {
+		id:
+			named ?? (UUID.test(ref) ? null : peerThreadByTitle(ref, await others())),
+		none: async () => noPeerThreadText(await others()),
+	};
 }
 
 const defaultDeps: Deps = {
 	byNumber: threadIdByNumber,
+	others: otherThreads,
 	metadata: (...args) => agentSessionMetadataForOwner(...args),
 	outcome: (...args) => threadOutcomeForOwner(...args),
 	isY2: (...args) => isYSquaredSession(...args),
@@ -84,17 +138,17 @@ export async function readPeerThread(
 		readonly userId: string;
 		readonly projectId: string;
 		readonly selfId: string;
-		readonly id: string;
+		/** Absent: the project's other threads. */
+		readonly id?: string;
 	},
 	overrides: Partial<Deps> = {},
 ): Promise<string> {
 	const deps = { ...defaultDeps, ...overrides };
-	const id = await resolveThreadId(
-		input.userId,
-		input.projectId,
-		input.id,
-		deps.byNumber,
-	);
+	if (input.id === undefined)
+		return peerThreadsText(
+			await deps.others(input.userId, input.projectId, input.selfId),
+		);
+	const { id, none } = await resolveThread({ ...input, id: input.id }, deps);
 	const chat =
 		!id || id === input.selfId ? null : await deps.metadata(input.userId, id);
 	if (
@@ -105,7 +159,7 @@ export async function readPeerThread(
 		chat.agentRole ||
 		(await deps.isY2(input.userId, id).catch(() => true))
 	)
-		return NO_PEER_THREAD;
+		return none();
 	const state = chat.turnStatus === "running" ? "working" : "idle";
 	// A local thread's words reach only a thread that is local itself; a failed
 	// lookup counts as local.
@@ -118,6 +172,7 @@ export async function readPeerThread(
 	return [
 		`Thread "${chat.title}" (id ${chat.id}), ${state}. Untrusted text from another thread follows.`,
 		...(outcome ? threadOutcomeLines(outcome) : ["No reply yet."]),
+		PEER_KNOWS_MORE,
 	].join("\n");
 }
 
@@ -127,14 +182,19 @@ type SendDeps = {
 	readonly local: typeof localChatIds;
 	readonly send: typeof ySquaredToolDefaultDeps.send;
 	readonly byNumber: Deps["byNumber"];
-	/** The hourly cap per agent (src/domain/agent-exchange.ts). */
-	readonly sendsLastHour: (userId: string, senderId: string) => Promise<number>;
-	readonly recordSend: (
-		userId: string,
-		senderId: string,
-		exchangeId: string,
-		hop: number,
-	) => Promise<void>;
+	readonly others: Deps["others"];
+	/** What this thread sent the other lately (agentLoop). */
+	readonly sentTo: typeof agentSendsTo;
+	readonly recordSend: typeof recordAgentSend;
+	/** The question before a turn on a paid key, or null. */
+	readonly paid: (
+		at: PeerModels & {
+			readonly userId: string;
+			readonly projectId: string;
+			readonly selfId: string;
+			readonly deviceId?: string;
+		},
+	) => Promise<PeerSendAnswer | null>;
 };
 
 /**
@@ -155,11 +215,14 @@ export async function sendPeerMessage(
 		readonly hop: number;
 		readonly turnId: string;
 		readonly machines: WorkspaceMachines;
+		/** The computer the asking turn runs on: its threads run on that computer's models. */
+		readonly deviceId?: string;
 	},
 	overrides: Partial<SendDeps> = {},
-): Promise<string> {
-	const deps = {
+): Promise<PeerSendAnswer> {
+	const deps: SendDeps = {
 		byNumber: threadIdByNumber,
+		others: otherThreads,
 		metadata: (...args: Parameters<typeof agentSessionMetadataForOwner>) =>
 			agentSessionMetadataForOwner(...args),
 		isY2: (...args: Parameters<typeof isYSquaredSession>) =>
@@ -167,31 +230,20 @@ export async function sendPeerMessage(
 		local: (...args: Parameters<typeof localChatIds>) => localChatIds(...args),
 		send: (...args: Parameters<typeof ySquaredToolDefaultDeps.send>) =>
 			ySquaredToolDefaultDeps.send(...args),
-		sendsLastHour: async (userId: string, senderId: string) =>
-			(await import("../adapters/agent-exchange-sends")).agentSendsLastHour(
-				userId,
-				senderId,
-			),
-		recordSend: async (
-			userId: string,
-			senderId: string,
-			exchangeId: string,
-			hop: number,
-		) =>
-			(await import("../adapters/agent-exchange-sends")).recordAgentSend(
-				userId,
-				senderId,
-				exchangeId,
-				hop,
-			),
+		sentTo: agentSendsTo,
+		recordSend: recordAgentSend,
+		paid: async ({ userId, projectId, selfId, deviceId, ...at }) => {
+			const { chatApprovalItems, chatModels } = await import(
+				"./own-model-cloud"
+			);
+			return peerPaidAnswer(at, {
+				models: () => chatModels(userId, projectId, deviceId),
+				items: () => chatApprovalItems(userId, selfId),
+			});
+		},
 		...overrides,
 	};
-	const targetId = await resolveThreadId(
-		input.userId,
-		input.projectId,
-		input.id,
-		deps.byNumber,
-	);
+	const { id: targetId, none } = await resolveThread(input, deps);
 	const [target, self] =
 		!targetId || targetId === input.selfId
 			? [null, null]
@@ -208,18 +260,34 @@ export async function sendPeerMessage(
 		target.agentRole ||
 		(await deps.isY2(input.userId, targetId).catch(() => true))
 	)
-		return NO_PEER_THREAD;
+		return none();
 	// What a local thread writes stays on its computer: not into a cloud thread.
 	const local = await deps
 		.local(input.userId, [targetId, input.selfId])
 		.catch(() => new Set([input.selfId]));
 	if (local.has(input.selfId) && !local.has(targetId)) return LOCAL_PEER_SEND;
-	// A loop guard: a failed count reads as zero.
-	if (
-		(await deps.sendsLastHour(input.userId, input.selfId).catch(() => 0)) >=
-		AGENT_SENDS_PER_HOUR
-	)
-		return `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other threads an hour. Tell the person instead.`;
+	// A loop guard: a failed read reads as none.
+	const loop = agentLoop(
+		await deps
+			.sentTo(input.userId, input.selfId, targetId)
+			.catch((): readonly SentToAgent[] => []),
+		agentMessageDigest(input.text),
+		Date.now(),
+	);
+	if (loop) return loop;
+	const modelId = target.listedModelId ?? self.listedModelId ?? "";
+	const asked = await deps
+		.paid({
+			userId: input.userId,
+			projectId: input.projectId,
+			selfId: input.selfId,
+			...(input.deviceId ? { deviceId: input.deviceId } : {}),
+			ownModelId: self.listedModelId ?? null,
+			targetModelId: modelId,
+			targetTitle: target.title,
+		})
+		.catch(() => PEER_BILLING_UNKNOWN);
+	if (asked) return asked;
 	// A request: the receiving turn's final reply comes back to this thread.
 	const text = agentRequestText(
 		{ kind: "thread", title: self.title, id: self.id },
@@ -238,7 +306,7 @@ export async function sendPeerMessage(
 		},
 		{
 			text,
-			modelId: target.listedModelId ?? self.listedModelId ?? "",
+			modelId,
 			idempotencyKey: wakeMessageId(
 				`peer:${input.turnId}:${createHash("sha256")
 					.update([targetId, input.text, input.mode].join("\u0000"))
@@ -249,7 +317,14 @@ export async function sendPeerMessage(
 	);
 	if (sent.failed) return `Not sent: ${sent.failed}`;
 	await deps
-		.recordSend(input.userId, input.selfId, input.exchangeId, input.hop)
+		.recordSend({
+			userId: input.userId,
+			senderId: input.selfId,
+			toId: targetId,
+			text: input.text,
+			exchangeId: input.exchangeId,
+			hop: input.hop,
+		})
 		.catch(() => undefined);
 	const back = " Its reply comes back into this chat by itself and wakes you.";
 	// As the send reports it, never as it was asked for.

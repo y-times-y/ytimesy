@@ -35,7 +35,8 @@ issue). Tests: `tests/after-deploy-plan.test.ts`, `tests/after-deploy-rollback.t
    every failed path are uploaded as the run's `after-deploy-check` artifact.
 3. **A failure is confirmed** by running every path once more. Only a second
    failure rolls back. A failure of the check's own machinery (Chrome did not
-   start, the test session's hourly limit, a refused token) never rolls back: the
+   start, the test session's hourly limit, a refused token), or
+   the test account's own plan being used up, never rolls back: the
    deploy stays, the run shows a warning and an issue is opened.
 4. **Rollback** (below), then **verification**, then a short note in the run
    summary and an issue labelled `deploy-check`.
@@ -57,8 +58,11 @@ serves what this deploy left (read when the check starts); a newer deploy since
 then is never undone:
 
 - **Origin:** the release pointer goes back to the recorded release (not
-  `release-previous`, which can name an older one), then `env-rev`, then the
-  rollout gate opens (`*`) so every server takes it at once. Verified when every
+  `release-previous`, which can name an older one), then `env-rev`. The
+  servers take it one at a time (`rollServers`), as in a deploy, so the site
+  keeps answering; if one does not take it, the others stay in service and the
+  rollback is reported as failed. Until 2026-12-26 both restarted at once, and
+  people saw a 502 meanwhile. Verified when every
   server that ran the failed release logs the recorded one healthy again.
 - **Edge and web Workers:** a forced deployment of the recorded versions and
   split (`POST .../deployments?force=true`). This is the fix for the known

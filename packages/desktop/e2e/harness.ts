@@ -516,6 +516,8 @@ export type DesktopOptions = {
 const HOLD_SENDS_FILE = ".hold-sends";
 /** While this file is there, the app cannot read its chats' messages, as when its runner is stuck (`slowApp`). */
 const FAIL_READS_FILE = ".fail-reads";
+/** While this file is there, the app does not get to a press on a waiting message (Send now, Edit), as on a busy computer (`slowApp`). */
+const HOLD_PRESSES_FILE = ".hold-presses";
 /** When this file appears there, the app tells its pages the computer's status once more (`slowApp`). */
 const REPEAT_STATUS_FILE = ".repeat-status";
 /** Loaded into the app before its own code: its "chats-send" handler waits while the file above exists. */
@@ -525,6 +527,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const file = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_SENDS_FILE)});
 const failReads = path.join(process.env.HOME || "", ${JSON.stringify(FAIL_READS_FILE)});
+const holdPresses = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_PRESSES_FILE)});
 const statusFile = path.join(process.env.HOME || "", ${JSON.stringify(REPEAT_STATUS_FILE)});
 const load = Module._load;
 let wrapped = false;
@@ -551,6 +554,12 @@ Module._load = function (request, ...rest) {
 		if (channel === "ytimesy:chats-page" || channel === "ytimesy:chats-since")
 			return handle(channel, (...args) =>
 				fs.existsSync(failReads) ? { local: false, reason: "off" } : answer(...args));
+		if (channel === "ytimesy:chats-queued")
+			return handle(channel, async (event, input) => {
+				while (input && input.change && fs.existsSync(holdPresses))
+					await new Promise((done) => setTimeout(done, 50));
+				return answer(event, input);
+			});
 		return handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
 			const given = await answer(...args);
 			while (fs.existsSync(file)) await new Promise((done) => setTimeout(done, 50));
@@ -694,6 +703,12 @@ const run = async () => {
     if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: [{ type: 'text', text: 'Exit code 143' }] }] } });
     setTimeout(() => process.exit(143), prompt.includes(${JSON.stringify(CLAUDE_SLOW_EXIT)}) ? 4000 : 200);
   });
+  /** As the real CLI (2.1.357) when something interrupts it: the call is refused, a result without words, a clean exit. */
+  process.on('SIGINT', () => {
+    if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 2, errors: [], session_id: session });
+    setTimeout(() => process.exit(0), 50);
+  });
   const asked = async (messages) => {
     let text = '';
     let tool = null;
@@ -705,13 +720,14 @@ const run = async () => {
     const call = new AbortController();
     cutCall = () => call.abort();
     try {
+      if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
       const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
       if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
       live({ type: 'message_start', message: { id } });
       const read = (line) => {
         if (!line.startsWith('data: ')) return;
         const data = JSON.parse(line.slice(6));
-        if (data.type === 'content_block_delta') live(data);
+        if (data.type === 'content_block_delta' || data.type === 'content_block_start') live(data);
         if (data.content_block && data.content_block.type === 'tool_use') tool = { id: data.content_block.id, name: data.content_block.name };
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
@@ -734,6 +750,8 @@ const run = async () => {
     } finally { cutCall = () => {}; }
     return tool ? { id, text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { id, text };
   };
+  // As the real CLI: each message says how full the context is; only the result names the window.
+  const tokens = { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 24000, cache_creation_input_tokens: 0 };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
     const messages = [{ role: 'user', content }];
@@ -757,7 +775,7 @@ const run = async () => {
       const { id, name, input } = reply.tool;
       // What it says beside a call is a message of its own, as from the real CLI.
       if (reply.text) out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }], usage: tokens } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
       const nap = name === 'Bash' && /^sleep (\\d+)$/.exec(String(input.command || ''));
@@ -775,8 +793,8 @@ const run = async () => {
       out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
       return;
     }
-    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
+    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }], usage: tokens } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, modelUsage: { [at('--model') || 'default']: { contextWindow: 200000 } }, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
   // As the real CLI (2.1.357): its own command, no model turn and no words of its own.
   if (prompt === '/compact') {
@@ -2015,6 +2033,17 @@ export class Desktop {
 		);
 		await this.waitForState(chatId, "idle", timeoutMs);
 	}
+	/** Ends this journey's Claude Code as Ctrl+C would, from outside the app. */
+	interruptClaudeCode() {
+		const pids = execFileSync("pgrep", ["-f", this.claudeBin], {
+			encoding: "utf8",
+		})
+			.trim()
+			.split("\n")
+			.map(Number);
+		for (const pid of pids) process.kill(pid, "SIGINT");
+		return pids.length;
+	}
 	/** Waits until the store lists the chat in this state ("idle", "running", ...). */
 	async waitForState(chatId: string, state: string, timeoutMs = 60_000) {
 		const end = Date.now() + timeoutMs;
@@ -2272,6 +2301,13 @@ export class Desktop {
 		return () => rmSync(file, { force: true });
 	}
 
+	/** The app does not get to a press on a waiting message (Send now, Edit) until the returned function is called; it reads as ever (`slowApp` journeys). */
+	holdPresses() {
+		const file = join(this.home, HOLD_PRESSES_FILE);
+		writeFileSync(file, "");
+		return () => rmSync(file, { force: true });
+	}
+
 	/** The app cannot read its chats' messages until the returned function is called (`slowApp` journeys). */
 	failAppReads() {
 		const file = join(this.home, FAIL_READS_FILE);
@@ -2478,6 +2514,19 @@ export class Desktop {
 		this.step = "the journey's own steps, after a restart";
 	}
 
+	/** The app is force-quit: none of its own closing runs. `whileGone` looks around, then it starts again. */
+	async forceQuit(whileGone: () => void | Promise<void>) {
+		await this.keepToasts();
+		this.cdp?.close();
+		this.cdp = undefined;
+		this.step = "the app to be force-quit";
+		if (this.app?.pid) process.kill(this.app.pid, "SIGKILL");
+		await this.app?.closed;
+		await whileGone();
+		await this.launch();
+		this.step = "the journey's own steps, after a restart";
+	}
+
 	/** Quits the app normally and starts it again on the same profile. */
 	async restart() {
 		await this.keepToasts();
@@ -2555,12 +2604,27 @@ export class Desktop {
 				5000,
 			)
 			.catch(() => "");
+		// Yes or no, never its value: a start on the sign-in page either lost its
+		// saved session or had it refused (seen once, 2026-12-26, cause unknown).
+		const signIn = await Promise.race([
+			this.cdp
+				?.send<{ cookies: { name: string }[] }>("Network.getCookies", {
+					urls: [this.context.origin],
+				})
+				.then(({ cookies }) =>
+					cookies.some((c) => c.name.endsWith("better-auth.session_token"))
+						? "saved"
+						: "missing",
+				)
+				.catch(() => "not known"),
+			delay(5000).then(() => "not known"),
+		]);
 		const printed = existsSync(this.appLog)
 			? readFileSync(this.appLog, "utf8").slice(-8000)
 			: "";
 		writeFileSync(
 			`${base}.txt`,
-			`${text ?? ""}\n\n--- at\n${report ?? this.step}\n\n--- the app printed\n${printed}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
+			`${text ?? ""}\n\n--- sign-in: ${signIn ?? "not known"}\n\n--- at\n${report ?? this.step}\n\n--- the app printed\n${printed}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
 				// The last ones are those a failed check is about: they are kept whole,
 				// without the instructions and tools every request repeats.
 				this.model.requests.slice(-40).map((request) => ({

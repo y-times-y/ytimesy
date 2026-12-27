@@ -145,7 +145,7 @@ export function flattenBranchNames(pages: unknown): string[] {
  */
 const UnthrottledOctokit = Octokit.defaults({ throttle: { enabled: false } });
 
-function githubApp(credentials: GitHubAppCredentials) {
+export function githubApp(credentials: GitHubAppCredentials) {
 	return new App({
 		appId: credentials.appId,
 		privateKey: credentials.privateKey,

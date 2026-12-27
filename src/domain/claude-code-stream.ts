@@ -517,6 +517,10 @@ function messageText(content: unknown): string {
 
 const HISTORY_CHARACTERS = 40_000;
 
+/** The prompt that goes on with a request whose CLI was interrupted from outside, in the same session. */
+export const PICK_UP_NOTE =
+	"You were cut off in the middle of the last request. The person did not stop you: the process was interrupted from outside. First check what the step that was cut off already did, then go on with the request from there. Do not repeat what is done.";
+
 /** Added to a prompt whose chat has a request that never finished. */
 export const UNFINISHED_REQUEST_NOTE =
 	"The previous request did not finish (the person stopped it, or the app closed). Do not resume or re-run it unless they ask again.";

@@ -91,7 +91,8 @@ test(
 		const slow = await app.delayRequestsWith(SECOND);
 		await enter(app, SECOND);
 		expect(await box(app), "the message left the box").toBe("");
-		expect(slow.delayed()).toBe(1);
+		// Sends go out one at a time: it leaves once the first one's is answered.
+		await until("the second send to go out", async () => slow.delayed() === 1);
 		finish();
 		await until("the first reply", async () =>
 			(await app.history()).some((m) => m.text.includes(`Echo: ${FIRST}`)),

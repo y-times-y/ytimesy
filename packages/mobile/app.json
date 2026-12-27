@@ -11,6 +11,7 @@
 		"ios": {
 			"bundleIdentifier": "com.ytimesy.app",
 			"supportsTablet": true,
+			"usesAppleSignIn": true,
 			"config": { "usesNonExemptEncryption": false }
 		},
 		"android": {
@@ -22,6 +23,7 @@
 		},
 		"plugins": [
 			"expo-router",
+			"expo-apple-authentication",
 			"expo-secure-store",
 			"expo-sqlite",
 			[

@@ -2,8 +2,10 @@ import { pendingPlanId } from "./agent-plan";
 import type { AgentTodo } from "./agent-todos";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { BackgroundCommandRecord } from "./background-command";
+import type { ChatEvent } from "./chat-event";
 import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
+import { redactShortened } from "./diff-shorten";
 import {
 	ENVIRONMENT_SETUP_TITLE,
 	isEnvironmentSetupPrompt,
@@ -11,11 +13,13 @@ import {
 import type { Goal } from "./goal";
 import type { HandoffFiles, HandoffSummary } from "./handoff-summary";
 import { SessionItemId } from "./ids";
+import { type LiveStep, liveStepOf } from "./live-step";
 import type { LocalAgent } from "./local-import-view";
 import type { MemoryRecall, SavedMemoryLine } from "./memory-marker";
 import type { MessageAttachment } from "./message-attachment";
 import type { FailoverReason } from "./model-failover";
 import type { NextSuggestion } from "./next-suggestion";
+import type { OwnModelChange } from "./own-model";
 import type { PushApprovalRequest, PushResult } from "./push-approval";
 import { visibleRuntimeUserText } from "./runtime-handoff";
 import type { RequestableSecretKind, RequestedSecret } from "./secret-request";
@@ -116,6 +120,8 @@ export type ReasoningItem = {
 	readonly id: SessionItemId;
 	readonly summaries: readonly string[];
 	readonly durationSeconds?: number;
+	/** Not a thought but what the agent is doing right now: the page's working line, never a row. */
+	readonly step?: LiveStep;
 };
 
 export type PlanItem = {
@@ -176,6 +182,12 @@ export type UserQuestionItem = {
 	readonly kind: "userQuestion";
 	readonly id: SessionItemId;
 	readonly questions: readonly UserQuestion[];
+	/**
+	 * Set by ytimesy when it asks before a model that bills an API key
+	 * (paid-model.ts): the one model a yes covers. An agent's own question
+	 * (ask_user) never has it.
+	 */
+	readonly paidModel?: { readonly id: string; readonly label: string };
 };
 
 /**
@@ -230,7 +242,10 @@ export type FileChangeEntry = {
 	readonly change: "add" | "delete" | "update";
 	readonly additions: number;
 	readonly deletions: number;
+	/** The diff, shortened when it is long; null for a file that has none (a video). */
 	readonly preview: string | null;
+	/** Bytes of a file that is not text, where known. */
+	readonly size?: number;
 };
 
 export type FileChangeItem = {
@@ -275,8 +290,8 @@ export type ErrorSessionItem = {
 	readonly message: string;
 	/** Why, for the owner: a machine failure's raw cause, redacted. Not shown in the chat. */
 	readonly cause?: string;
-	/** The fix the chat offers next to the message (Claude Code is signed out). */
-	readonly needs?: "claude-code-sign-in";
+	/** The way on the chat offers with the message: Claude Code is signed out, or was cut off twice. */
+	readonly needs?: "claude-code-sign-in" | "continue";
 };
 
 /**
@@ -320,6 +335,8 @@ export type NoticeSessionItem = {
 	 * (childTaskPublicItems). It shows nothing; it ends the turn before it.
 	 */
 	readonly wake?: true;
+	/** The wake the chat's agent had set for itself: shown as one line. */
+	readonly event?: ChatEvent;
 	readonly timing?: UserMessageItem["timing"];
 	/**
 	 * The turn's pull request handoff (pull-request-handoff-item.ts): pushing
@@ -345,6 +362,8 @@ export type NoticeSessionItem = {
 	 * harness keeps it working until it marks the goal complete or blocked.
 	 */
 	readonly goal?: { readonly state: Goal; readonly toolMark: number };
+	/** The agent changed its own model or reasoning (own-model.ts). */
+	readonly modelChange?: OwnModelChange;
 };
 
 export type PullRequestHandoffState =
@@ -515,10 +534,7 @@ export function committedChangesItem(
 						preview:
 							change.preview === null
 								? null
-								: secrets.reduce(
-										(text, value) => text.split(value).join("[REDACTED]"),
-										change.preview,
-									),
+								: secrets.reduce(redactShortened, change.preview),
 					})),
 	};
 }
@@ -1073,6 +1089,26 @@ export function itemsKeepingSends(
 }
 
 /**
+ * The messages the page added itself that the chat's view does not hold yet.
+ * The same list when the view holds none of them: a new list each time would
+ * make the page draw again for nothing.
+ */
+export function sendsNotInView(
+	shown: SessionItem[],
+	view: readonly SessionItem[],
+): SessionItem[] {
+	const left = shown.filter(
+		(item) =>
+			item.kind !== "userMessage" ||
+			!view.some(
+				(existing) =>
+					existing.kind === "userMessage" && existing.id === item.id,
+			),
+	);
+	return left.length === shown.length ? shown : left;
+}
+
+/**
  * Whether a server view is an older state of the chat than the page shows:
  * its newest item is one the page already has behind newer server items. A
  * view read before a turn settled, delivered after the settled one, must not
@@ -1168,6 +1204,7 @@ export function compactTimelineItems(
 ): SessionItem[] {
 	const presented: SessionItem[] = [];
 	for (const item of normalizeRuntimeUserMessages(items)) {
+		if (item.kind === "reasoning" && item.step) continue;
 		if (item.kind === "userMessage" && isWorkspacePreamble(item.text)) {
 			continue;
 		}
@@ -1189,6 +1226,7 @@ export function showTurnWorking(
 	turnStatus: SessionTurnStatus,
 ): boolean {
 	if (turnStatus !== "running") return false;
+	if (liveStepOf(items)) return true;
 	const last = compactTimelineItems(items).at(-1);
 	if (last == null || last.kind === "userMessage") return true;
 	if (

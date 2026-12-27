@@ -40,6 +40,8 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 	readonly sends?: readonly SendRecord[];
 	/** Waiting messages the person removed on this page: a view read before the Remove still lists them. */
 	readonly removed?: ReadonlySet<string>;
+	/** Waiting messages the person pressed Send on, on this page: a view read before the press still offers it. */
+	readonly released?: ReadonlySet<string>;
 	readonly now?: number;
 }): View | null {
 	const { current } = input;
@@ -47,6 +49,11 @@ export function reconcileOpenView<View extends OpenChatView>(input: {
 		input = {
 			...input,
 			received: withoutRemoved(input.received, input.removed),
+		};
+	if (input.released?.size)
+		input = {
+			...input,
+			received: withReleased(input.received, input.released),
 		};
 	// The server names no chat for one it has no record of (a computer's chat):
 	// it says nothing about the open chat's messages. Taken as it was, the chat
@@ -168,6 +175,26 @@ function withoutRemoved<View extends OpenChatView>(
 		item.kind === "userMessage" && item.queued === true && removed.has(item.id);
 	return view.items.some(gone)
 		? { ...view, items: view.items.filter((item) => !gone(item)) }
+		: view;
+}
+
+/** The view with a pressed message still going out: its Send never comes back for a second press. */
+function withReleased<View extends OpenChatView>(
+	view: View,
+	released: ReadonlySet<string>,
+): View {
+	const stale = (item: SessionItem) =>
+		item.kind === "userMessage" &&
+		item.queued === true &&
+		!item.released &&
+		released.has(item.id);
+	return view.items.some(stale)
+		? {
+				...view,
+				items: view.items.map((item) =>
+					stale(item) ? { ...item, released: true as const } : item,
+				) as SessionItem[],
+			}
 		: view;
 }
 

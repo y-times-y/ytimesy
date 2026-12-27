@@ -3,6 +3,7 @@ import { hydrateStart } from "@tanstack/react-start/client";
 import { StrictMode, startTransition } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { desktopBridge } from "./domain/desktop-bridge";
+import { hydratePageNow } from "./features/app/hydrate-page-now";
 import { readyToHydrate } from "./features/app/hydration-ready";
 import {
 	recoverFromStaleChunks,
@@ -23,13 +24,14 @@ if (builtInBrowser) hideLeftoverPage(sessionStorage, builtInBrowser);
 void hydrateStart().then(async (router) => {
 	await readyToHydrate(router);
 	startTransition(() => {
-		hydrateRoot(
+		const root = hydrateRoot(
 			document,
 			<StrictMode>
 				<RouterProvider router={router} />
 			</StrictMode>,
 			{ onRecoverableError: reportRedraw },
 		);
+		hydratePageNow(root);
 	});
 	watchForNewBuild(router);
 	// Crash forensics is not needed for the first paint: its code loads after it.

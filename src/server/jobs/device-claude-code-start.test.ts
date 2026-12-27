@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { FOLDER_ACCESS_MESSAGE } from "#/domain/folder-access";
 import { runClaudeCodeOnComputer } from "./device-claude-code";
 
 /**
@@ -48,6 +49,7 @@ const ANSWER = `console.log(JSON.stringify({ type: 'result', subtype: 'success',
 function fakeSession(input: {
 	port: (op: string) => Promise<unknown>;
 	renew?: () => Promise<string>;
+	items?: unknown[];
 }) {
 	const finalized: { state: string; items: unknown[] }[] = [];
 	return {
@@ -59,7 +61,7 @@ function fakeSession(input: {
 				model_id: "claude-haiku-5-5",
 			},
 			history: async () => ({
-				items: [],
+				items: input.items ?? [],
 				messages: [{ role: "user", content: "hello" }],
 			}),
 			port: input.port,
@@ -103,6 +105,33 @@ describe("a Claude Code turn that cannot start", () => {
 			"is gone from this computer",
 		);
 	});
+
+	it.runIf(process.getuid?.() !== 0 && process.platform !== "win32")(
+		"keeps the person's message when the folder is refused",
+		async () => {
+			const folder = repository();
+			const sent = { kind: "userMessage", id: "turn-1:user", text: "hello" };
+			const fake = fakeSession({
+				items: [sent],
+				port: async (op) => (op === "devicePlacement" ? { folder } : null),
+			});
+			fs.chmodSync(folder, 0o000);
+			const outcome = await runClaudeCodeOnComputer(fake.value, {
+				allowed: () => true,
+				detectVersion: async () => null,
+				bin: script(ANSWER),
+				env: env(),
+			}).finally(() => fs.chmodSync(folder, 0o700));
+			expect(outcome).toBe("failed");
+			expect(fake.finalized[0]?.items).toEqual([
+				sent,
+				expect.objectContaining({
+					kind: "error",
+					message: FOLDER_ACCESS_MESSAGE,
+				}),
+			]);
+		},
+	);
 
 	it("says why in the chat when the folder is not a usable repository", async () => {
 		// A .git folder without a HEAD (a half-removed repository).

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { FileChangeEntry } from "./session-item";
 import {
 	fileTreeChangeMark,
+	localPathForMention,
 	workspaceExplorerTree,
 	workspacePathForMention,
 } from "./workspace-file-tree";
@@ -59,6 +60,20 @@ describe("workspace file tree", () => {
 		expect(
 			workspacePathForMention("/home/ubuntu/ytimesy/package.json#L9", paths),
 		).toBe("package.json");
+	});
+
+	it("keeps the full path of an image a chat on this computer names", () => {
+		const paths = ["docs/after.png", "src/a.ts"];
+		expect(localPathForMention("/tmp/shots/after.png", paths)).toBe(
+			"/tmp/shots/after.png",
+		);
+		expect(
+			localPathForMention("/tmp/after.png", paths, [change("docs/after.png")]),
+		).toBe("/tmp/after.png");
+		expect(localPathForMention("after.png", paths)).toBe("docs/after.png");
+		expect(localPathForMention("/Users/x/app/src/a.ts:4", paths)).toBe(
+			"src/a.ts",
+		);
 	});
 
 	it("lists the workspace tree and only marks files that changed", () => {

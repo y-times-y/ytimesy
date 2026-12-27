@@ -11,9 +11,15 @@ import {
 	whyUnusableChatBranch,
 } from "../../domain/chat-branch";
 import { isPersonsMessage } from "../../domain/child-task-activity";
+import { shortenPatch } from "../../domain/diff-shorten";
 import {
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
+	FOLDER_LOOK_CODES,
+	FOLDER_SLOW_MESSAGE,
+	FOLDER_STOPPED_ERROR,
+	FOLDER_STOPPED_MESSAGE,
+	FOLDER_UNOPENED_MESSAGE,
 	type FolderAccess,
 } from "../../domain/folder-access";
 import { localChatBranch } from "../../domain/local-route";
@@ -29,7 +35,8 @@ import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { carryNotice, carryUncommittedChanges } from "./carry-uncommitted";
 import type { LocalCommit } from "./device-turn-ports";
-import { checkFolderAccess } from "./folder-access";
+import { checkFolderAccess, folderOpenedBefore } from "./folder-access";
+import { noteFolderCheck } from "./local-failure-sink";
 import { takeHelperFork } from "./local-helper-forks";
 import {
 	localWorkspaceDirectory,
@@ -65,6 +72,33 @@ export class FolderAccessBlocked extends LocalFolderRefused {
 	constructor(cause?: unknown) {
 		super(FOLDER_ACCESS_MESSAGE);
 		this.name = FOLDER_ACCESS_ERROR;
+		if (cause !== undefined) this.cause = cause;
+	}
+}
+
+/** A folder this app had open that the system now refuses. */
+export class FolderAccessStopped extends LocalFolderRefused {
+	constructor(cause?: unknown) {
+		super(FOLDER_STOPPED_MESSAGE);
+		this.name = FOLDER_STOPPED_ERROR;
+		if (cause !== undefined) this.cause = cause;
+	}
+}
+
+/** A folder, or its git, that could not be opened for a reason that is no permission. */
+export class FolderUnopened extends LocalFolderRefused {
+	constructor(cause?: unknown) {
+		super(FOLDER_UNOPENED_MESSAGE);
+		this.name = "FolderUnopened";
+		if (cause !== undefined) this.cause = cause;
+	}
+}
+
+/** A project folder this app may open, on a computer too busy to answer. */
+export class FolderTooSlow extends LocalFolderRefused {
+	constructor(cause?: unknown) {
+		super(FOLDER_SLOW_MESSAGE);
+		this.name = "FolderTooSlow";
 		if (cause !== undefined) this.cause = cause;
 	}
 }
@@ -148,8 +182,22 @@ export async function assertFolderAccess(
 	check: (folder: string) => Promise<FolderAccess> = checkFolderAccess,
 ) {
 	const access = await check(folder);
-	if (!access.ok && access.reason !== "missing")
-		throw new FolderAccessBlocked(`folder check: ${access.reason}`);
+	if (access.ok || access.reason === "missing") return;
+	const cause = `folder check: ${access.reason}`;
+	if (access.reason === "slow") throw new FolderTooSlow(cause);
+	if (access.reason === "stopped") throw new FolderAccessStopped(cause);
+	if (access.reason === "failed") throw new FolderUnopened(cause);
+	throw new FolderAccessBlocked(cause);
+}
+
+/** Whether git never ran: the computer could not start it (git not installed, or a refused folder, is not that). */
+function gitCouldNotStart(error: unknown) {
+	const code = (error as { code?: unknown } | null)?.code;
+	return (
+		typeof code === "string" &&
+		/^E[A-Z0-9]+$/.test(code) &&
+		!["ENOENT", "EACCES", "EPERM"].includes(code)
+	);
 }
 
 export type ChatWorktree = {
@@ -852,6 +900,7 @@ export async function ensureChatWorktree(
 		);
 	let repository: string;
 	let gitSetupNotice: string | undefined;
+	const gitStarted = Date.now();
 	try {
 		repository = path.resolve(
 			await git(folder, ["rev-parse", "--show-toplevel"], env),
@@ -859,7 +908,29 @@ export async function ensureChatWorktree(
 	} catch (error) {
 		// A git that never answered is a folder the OS has not opened to this
 		// app; never "not a repository" (which would try git init there).
-		if (error instanceof GitTimedOut) throw new FolderAccessBlocked(error);
+		if (error instanceof GitTimedOut) {
+			const openedBefore = folderOpenedBefore(folder);
+			noteFolderCheck({
+				outcome: openedBefore ? "slow" : "timeout",
+				git: "timeout",
+				openedBefore,
+				ms: Date.now() - gitStarted,
+			});
+			throw openedBefore
+				? new FolderTooSlow(error)
+				: new FolderAccessBlocked(error);
+		}
+		// Nor is a git that could not start: that says nothing about the folder.
+		if (gitCouldNotStart(error)) {
+			const code = (error as { code: string }).code;
+			noteFolderCheck({
+				outcome: "failed",
+				git: FOLDER_LOOK_CODES.find((known) => known === code) ?? "unknown",
+				openedBefore: folderOpenedBefore(folder),
+				ms: Date.now() - gitStarted,
+			});
+			throw new FolderUnopened(error);
+		}
 		if (!setup)
 			throw new LocalFolderRefused(
 				`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,
@@ -1149,9 +1220,9 @@ const MAX_REPORTED_FILES = 500;
 
 /**
  * What the HEAD commit changed, rename-aware: counts from numstat, kind from
- * name-status, and each file's unified diff as its preview (null when the
- * file's diff is over the per-file cap, the turn's total is spent, or the
- * file is binary). Paths are relative to the repository.
+ * name-status, and each file's unified diff as its preview, shortened to the
+ * per-file cap (null when the turn's total is spent, or for a binary file,
+ * which carries its size instead). Paths are relative to the repository.
  */
 export async function committedChanges(
 	cwd: string,
@@ -1213,30 +1284,27 @@ export async function committedChanges(
 			binary: false,
 		};
 		let preview: string | null = null;
-		if (!count.binary && budget > 0) {
-			const lines = count.additions + count.deletions;
-			// Roughly 40 bytes a line at least: skip the read of an obviously huge diff.
-			if (lines * 20 <= PREVIEW_FILE_BYTES * 2) {
-				const patch = await git(
-					cwd,
-					[
-						...base,
-						"--patch",
-						"HEAD",
-						"--",
-						...new Set([file.from, file.path]),
-					],
-					env,
-				).catch(() => "");
-				if (
-					patch &&
-					patch.length <= PREVIEW_FILE_BYTES &&
-					patch.length <= budget
-				) {
-					preview = patch;
-					budget -= patch.length;
-				}
-			}
+		let size: number | undefined;
+		if (count.binary) {
+			size = await git(
+				cwd,
+				[
+					"cat-file",
+					"-s",
+					`${file.change === "delete" ? "HEAD~1" : "HEAD"}:${file.path}`,
+				],
+				env,
+			).then(Number, () => undefined);
+		} else if (budget > 0) {
+			// A diff over git()'s own buffer fails here and has no preview.
+			const patch = await git(
+				cwd,
+				[...base, "--patch", "HEAD", "--", ...new Set([file.from, file.path])],
+				env,
+			).catch(() => "");
+			preview =
+				shortenPatch(patch, Math.min(PREVIEW_FILE_BYTES, budget)) || null;
+			budget -= preview?.length ?? 0;
 		}
 		entries.push({
 			path: file.path,
@@ -1244,6 +1312,7 @@ export async function committedChanges(
 			additions: count.additions,
 			deletions: count.deletions,
 			preview,
+			...(size === undefined ? {} : { size }),
 		});
 	}
 	return entries;

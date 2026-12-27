@@ -45,7 +45,7 @@ import { RELEASED_ASSETS_PREFIX } from "../src/server/node/released-assets";
 import { buildOrigin } from "./build-origin";
 import { bootCheck } from "./origin-boot-check";
 import { originEnvironment, staleParameters } from "./origin-env";
-import { acceptedBy, swapSteps } from "./origin-rollout";
+import { acceptedBy, rollServers } from "./origin-rollout";
 import { assertBuiltAnalytics } from "./production-settings";
 
 const root = resolve(import.meta.dirname, "..");
@@ -176,41 +176,40 @@ function originInstances(): string[] {
 	return JSON.parse(out || "[]") as string[];
 }
 
-/** Waits until `instance` reports the release healthy; throws if any server reports it failed. */
-async function waitHealthy(instance: string, releaseId: string, since: number) {
-	const deadline = Date.now() + 8 * 60_000;
-	while (Date.now() < deadline) {
-		const raw = aws(
-			[
-				"logs",
-				"filter-log-events",
-				"--log-group-name",
-				ORIGIN.logGroup,
-				"--start-time",
-				String(since),
-				"--filter-pattern",
-				`"${releaseId}"`,
-				"--query",
-				"events[].message",
-				"--output",
-				"json",
-			],
-			{ allowFailure: true },
-		);
-		const { healthy, failed } = acceptedBy(
-			raw ? (JSON.parse(raw) as string[]) : [],
-			releaseId,
-		);
-		if (failed.size)
-			throw new Error(
-				`${[...failed].join(", ")} rejected release ${releaseId} and rolled back. The servers still waiting were held and keep serving the previous release; run --rollback to clear the hold.`,
+/** Moves the pointer, then the servers restart on it one at a time. */
+async function switchServers(releaseKey: string, movePointer: () => void) {
+	const releaseId = releaseKey.replace(/^releases\//, "").replace(/\.tgz$/, "");
+	const started = Date.now();
+	await rollServers({
+		servers: originInstances(),
+		movePointer,
+		setRollout: (value) =>
+			putParameter(folder, ORIGIN_PARAMETERS.rollout, value, "String"),
+		reports: () => {
+			const raw = aws(
+				[
+					"logs",
+					"filter-log-events",
+					"--log-group-name",
+					ORIGIN.logGroup,
+					"--start-time",
+					String(started),
+					"--filter-pattern",
+					`"${releaseId}"`,
+					"--query",
+					"events[].message",
+					"--output",
+					"json",
+				],
+				{ allowFailure: true },
 			);
-		if (healthy.has(instance)) return;
-		await new Promise((resolve) => setTimeout(resolve, 10_000));
-	}
-	throw new Error(
-		`${instance} did not report release ${releaseId} healthy within 8 minutes. The servers still waiting were held; check the origin log, then run --rollback to clear the hold.`,
-	);
+			return acceptedBy(raw ? (JSON.parse(raw) as string[]) : [], releaseId);
+		},
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+		now: Date.now,
+		log: (line) => console.log(line),
+		pollMs: 10_000,
+	});
 }
 
 const folder = mkdtempSync(join(tmpdir(), "ytimesy-origin-"));
@@ -219,18 +218,16 @@ try {
 		const previous = getParameter(ORIGIN_PARAMETERS.releasePrevious);
 		if (!previous)
 			throw new Error("There is no previous release to go back to.");
-		putParameter(folder, ORIGIN_PARAMETERS.release, previous, "String");
-		putParameter(
-			folder,
-			ORIGIN_PARAMETERS.envRevision,
-			new Date().toISOString(),
-			"String",
-		);
-		// Last, so no held server applies the release being left in between.
-		putParameter(folder, ORIGIN_PARAMETERS.rollout, "*", "String");
-		console.log(
-			`The origin pointer is back on ${previous}; instances apply it within a minute.`,
-		);
+		await switchServers(previous, () => {
+			putParameter(folder, ORIGIN_PARAMETERS.release, previous, "String");
+			putParameter(
+				folder,
+				ORIGIN_PARAMETERS.envRevision,
+				new Date().toISOString(),
+				"String",
+			);
+		});
+		console.log(`The origin is back on ${previous}.`);
 		process.exit(0);
 	}
 
@@ -321,57 +318,31 @@ try {
 		for (let at = 0; at < stale.length; at += 10)
 			aws(["ssm", "delete-parameters", "--names", ...stale.slice(at, at + 10)]);
 
-	// A rolling release holds every server but the first before the pointer moves.
-	const rolling = flag("--rolling") && release !== null;
-	const servers = rolling ? originInstances().sort() : [];
-	const steps = swapSteps(servers);
-	const started = Date.now();
-	if (rolling && servers.length >= 2)
+	const current = getParameter(ORIGIN_PARAMETERS.release);
+	const movePointer = () => {
+		if (release) {
+			if (current && current !== release.key)
+				putParameter(
+					folder,
+					ORIGIN_PARAMETERS.releasePrevious,
+					current,
+					"String",
+				);
+			putParameter(folder, ORIGIN_PARAMETERS.release, release.key, "String");
+		}
+		// Last: the pointer moves only now, so no instance sees a partial set.
 		putParameter(
 			folder,
-			ORIGIN_PARAMETERS.rollout,
-			(steps[0] as { rollout: string }).rollout,
+			ORIGIN_PARAMETERS.envRevision,
+			new Date().toISOString(),
 			"String",
 		);
-	if (release) {
-		const current = getParameter(ORIGIN_PARAMETERS.release);
-		if (current && current !== release.key)
-			putParameter(
-				folder,
-				ORIGIN_PARAMETERS.releasePrevious,
-				current,
-				"String",
-			);
-		putParameter(folder, ORIGIN_PARAMETERS.release, release.key, "String");
-	}
-	// Last: the pointer moves only now, so no instance sees a partial set.
-	putParameter(
-		folder,
-		ORIGIN_PARAMETERS.envRevision,
-		new Date().toISOString(),
-		"String",
-	);
-	if (release && rolling && servers.length >= 2) {
-		const releaseId = release.key
-			.replace(/^releases\//, "")
-			.replace(/\.tgz$/, "");
-		for (const [index, step] of steps.entries()) {
-			if (index > 0)
-				putParameter(folder, ORIGIN_PARAMETERS.rollout, step.rollout, "String");
-			if (step.waitFor) {
-				await waitHealthy(step.waitFor, releaseId, started);
-				console.log(`${step.waitFor} runs ${releaseId}.`);
-			}
-			if (step.settleSeconds)
-				await new Promise((resolve) =>
-					setTimeout(resolve, (step.settleSeconds as number) * 1000),
-				);
-		}
-	} else if (rolling) {
-		console.log(
-			"Fewer than two servers in service: nothing to roll, published as usual.",
-		);
-	}
+	};
+	// New settings restart the servers as a release does, so they take turns too.
+	const target = release?.key ?? current;
+	if (target && (flag("--rolling") || !release))
+		await switchServers(target, movePointer);
+	else movePointer();
 	console.log(
 		`Published${release ? ` ${release.key}` : " the settings"}; instances apply it within a minute (watch /ytimesy/origin in CloudWatch Logs).`,
 	);

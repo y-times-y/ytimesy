@@ -91,6 +91,7 @@ import {
 import { BackgroundHistoryCompaction } from "./background-history-compaction";
 import { composedAgentTools } from "./composed-agent-tools";
 import type { NextSuggestionPrefix } from "./next-message-suggestion";
+import { endsTurn } from "./paid-model-ask";
 import { stableHistoryKeyOrder } from "./stable-history-key-order";
 import { timed } from "./step-timing";
 import { withWebSearchNotes } from "./web-search-notes";
@@ -135,6 +136,8 @@ export type ModelAgentInput = {
 	instructionVariant?: InstructionVariant;
 	/** A successful call to one of these ends the turn, e.g. a plan waiting for approval. */
 	endTurnTools?: readonly string[];
+	/** Tools whose result ends the turn only when it says so (`endsTurn`, paid-model-ask.ts). */
+	endTurnWhenSaid?: readonly string[];
 	signal: AbortSignal;
 	/** A tool call of the run started executing (after it, aborting the run could cut a write). */
 	onToolStart?: (call?: {
@@ -493,12 +496,18 @@ function interruptedStream(error: unknown) {
  * real answer "final_answer". A step that stops on commentary without a tool
  * call has not finished the user's request.
  */
+type ToolOutputs = readonly {
+	readonly toolName: string;
+	readonly output: unknown;
+}[];
+
 /** The last step ran an end-of-turn tool successfully. */
 export function endedByTool(
 	messages: readonly ModelMessage[],
 	names: readonly string[] | undefined,
+	whenSaid: readonly string[] | undefined = undefined,
 ) {
-	if (!names?.length) return false;
+	if (!names?.length && !whenSaid?.length) return false;
 	// Tool results follow the last assistant message; notices may follow them.
 	for (let index = messages.length - 1; index >= 0; index--) {
 		const message = messages[index];
@@ -508,8 +517,11 @@ export function endedByTool(
 			message.content.some(
 				(part) =>
 					part.type === "tool-result" &&
-					names.includes(part.toolName) &&
-					!part.output.type.startsWith("error"),
+					!part.output.type.startsWith("error") &&
+					(names?.includes(part.toolName) ||
+						(whenSaid?.includes(part.toolName) &&
+							part.output.type === "json" &&
+							endsTurn(part.output.value))),
 			)
 		)
 			return true;
@@ -1287,6 +1299,18 @@ async function executeModelSteps(
 				...(input.endTurnTools?.length
 					? [hasToolCall(...input.endTurnTools)]
 					: []),
+				...(input.endTurnWhenSaid?.length
+					? [
+							({ steps }: { steps: readonly { toolResults: ToolOutputs }[] }) =>
+								steps
+									.at(-1)
+									?.toolResults.some(
+										(result) =>
+											input.endTurnWhenSaid?.includes(result.toolName) &&
+											endsTurn(result.output),
+									) ?? false,
+						]
+					: []),
 			],
 			// Provider errors can echo request credentials; publish only the sanitized error below.
 			onError: ({ error }) => {
@@ -1649,7 +1673,11 @@ async function executeModelSteps(
 		}
 		await consumeBackground(true);
 		const usage = accumulated.usage ?? apiTokenUsage(await result.totalUsage);
-		const ended = endedByTool(history, input.endTurnTools);
+		const ended = endedByTool(
+			history,
+			input.endTurnTools,
+			input.endTurnWhenSaid,
+		);
 		const reason = ended ? "stop" : await result.finishReason;
 		if (
 			!ended &&

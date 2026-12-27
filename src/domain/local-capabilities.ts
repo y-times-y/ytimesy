@@ -133,9 +133,12 @@ export function capabilitiesFromState(state: {
 }
 
 /** The models a reported capability set offers, as the composer's picker lists them. */
-export function capabilityModels(
-	caps: Pick<DeviceCapabilities, "providers" | "planModels">,
-): LocalModelOption[] {
+export function capabilityModels(caps: {
+	readonly providers: readonly LocalProvider[];
+	readonly planModels?:
+		| Partial<Record<LocalProvider, readonly LocalPlanModel[]>>
+		| undefined;
+}): LocalModelOption[] {
 	return localModelOptions(caps.providers, caps.planModels ?? {});
 }
 

@@ -1,3 +1,4 @@
+import { WAKE_TOOL } from "./chat-wake";
 import { MOVE_TO_CLOUD_TOOL } from "./move-to-cloud";
 import { REFERENCE_WRITING_RULE } from "./reference-writing";
 import { AGENT_SEND_TOOL, AGENT_TOOL } from "./subagent";
@@ -23,6 +24,7 @@ export const Y_TOOLS: ReadonlySet<string> = new Set([
 	AGENT_TOOL,
 	AGENT_SEND_TOOL,
 	ASK_USER_TOOL,
+	WAKE_TOOL,
 	"request_project_secret",
 	MOVE_TO_CLOUD_TOOL,
 ]);
