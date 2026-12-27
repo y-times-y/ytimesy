@@ -88,7 +88,7 @@ jobs:
       files: ${{ needs.plan.outputs.files }}
       shards: ${{ needs.plan.outputs.shards }}
 
-  # About 66 minutes of journeys on a Mac (tests/slow-files.json), four shards of
+  # About 66 minutes of journeys on a Mac (tests/slow-files.json), five shards of
   # about 17 plus five of setup; a hosted Mac can take 27 for the same journeys. The job named e2e (the one people and scripts
   # read) passes only when all do.
   journeys:
@@ -99,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -149,7 +149,7 @@ jobs:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
           E2E_SET: all
-        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/4
+        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/5
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
