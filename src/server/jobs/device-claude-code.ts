@@ -33,9 +33,11 @@ import {
 	claudeCodePrompt,
 	isClaudeCodeSessionId,
 	isClaudeCodeSignedOut,
+	PICK_UP_NOTE,
 	UNFINISHED_REQUEST_NOTE,
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
+import { createClaudeLiveStep } from "#/domain/claude-live-step";
 import { createClaudeLiveWords } from "#/domain/claude-live-words";
 import { helperMayWake } from "#/domain/helper-wait";
 import {
@@ -551,8 +553,13 @@ export async function runClaudeCodeOnComputer(
 	session: TurnBoxTurnSession,
 	options: ClaudeCodeOnComputer,
 ): Promise<"completed" | "failed" | "cancelled"> {
+	let cut: CutTurn | undefined;
 	try {
-		return await runClaudeCodeTurn(session, options);
+		const first = await runClaudeCodeTurn(session, options);
+		if (typeof first === "string") return first;
+		cut = first;
+		const second = await runClaudeCodeTurn(session, options, cut);
+		return typeof second === "string" ? second : "failed";
 	} catch (error) {
 		// The turn is another runner's now: nothing to write.
 		if (error instanceof TurnBoxLeaseLost) throw error;
@@ -560,7 +567,7 @@ export async function runClaudeCodeOnComputer(
 			error instanceof DeviceWorkspaceFailure
 				? error.message
 				: "Claude Code could not start on this computer. Send again.";
-		const history = await session.history().catch(() => null);
+		const history = cut ?? (await session.history().catch(() => null));
 		const saved = await session
 			.finalize(
 				"failed",
@@ -579,15 +586,42 @@ export async function runClaudeCodeOnComputer(
 	}
 }
 
+/** A turn whose CLI was interrupted from outside: it goes on once, in the same Claude session. */
+type CutTurn = {
+	readonly items: readonly SessionItem[];
+	readonly messages: readonly ModelMessage[];
+	/** Where the next run's lines count from: their ids never meet the first run's. */
+	readonly offset: number;
+};
+
+/** What was shown when it was cut off: no step still runs, and nobody refused the last one. */
+function cutItems(items: readonly SessionItem[], turnId: string) {
+	return items.map((item): SessionItem => {
+		if (!item.id.startsWith(`${turnId}:`)) return item;
+		const closed =
+			(item as { status?: unknown }).status === "inProgress"
+				? ({ ...item, status: "failed" } as SessionItem)
+				: item;
+		return "output" in closed &&
+			String(closed.output).includes("The user doesn't want to proceed")
+			? ({
+					...closed,
+					output: "Interrupted before it finished.",
+				} as SessionItem)
+			: closed;
+	});
+}
+
 async function runClaudeCodeTurn(
 	session: TurnBoxTurnSession,
 	options: ClaudeCodeOnComputer,
-): Promise<"completed" | "failed" | "cancelled"> {
+	cut?: CutTurn,
+): Promise<"completed" | "failed" | "cancelled" | CutTurn> {
 	const turn = session.turn;
 	const baseEnv = { ...(options.env ?? process.env) };
 	const history = await session.history();
-	let items = [...(history.items as SessionItem[])];
-	const messages = [...(history.messages as ModelMessage[])];
+	let items = [...(cut?.items ?? (history.items as SessionItem[]))];
+	const messages = [...(cut?.messages ?? (history.messages as ModelMessage[]))];
 	let worktree: Awaited<ReturnType<typeof ensureChatWorktree>> | undefined;
 	let owner: AgentSessionRecord | null = null;
 	/** What a writer's report needs to bring its files to its lead; a reader's is its words. */
@@ -595,7 +629,10 @@ async function runClaudeCodeTurn(
 		owner?.agentRole === "writer" && worktree
 			? { owner, items, env: baseEnv, directory: worktree.directory }
 			: undefined;
-	const fail = async (message: string, needs?: "claude-code-sign-in") => {
+	const fail = async (
+		message: string,
+		needs?: "claude-code-sign-in" | "continue",
+	) => {
 		items = [
 			...items,
 			{
@@ -1193,8 +1230,9 @@ async function runClaudeCodeTurn(
 	});
 	// A CLI that is gone before it read its input says so by its exit.
 	child.stdin?.on("error", () => undefined);
+	const asks = cut ? PICK_UP_NOTE : prompt;
 	const sentPrompt =
-		resume && left.length ? `${stillRunningNote(left)}\n\n${prompt}` : prompt;
+		resume && left.length ? `${stillRunningNote(left)}\n\n${asks}` : asks;
 	const promptId = randomUUID();
 	if (background) child.stdin?.write(inputLine(promptId, sentPrompt));
 	else child.stdin?.end(sentPrompt);
@@ -1210,7 +1248,7 @@ async function runClaudeCodeTurn(
 	let cancelled = false;
 	let lost = false;
 	const tools = new Map<string, string>();
-	let offset = 0;
+	let offset = cut?.offset ?? 0;
 	let buffer = "";
 	let result: { ok: boolean; text: string } | null = null;
 	let apiError = "";
@@ -1317,7 +1355,7 @@ async function runClaudeCodeTurn(
 		if (!message) return;
 		written.delete(String(uuid));
 		clearTimeout(unreadTimer);
-		items = [...words.cut(items)];
+		items = [...words.cut(step.clear(items))];
 		// What it had written when the message cut it is part of the conversation.
 		const last = items.at(-1);
 		if (last?.kind === "agentMessage" && last.text.trim())
@@ -1376,6 +1414,8 @@ async function runClaudeCodeTurn(
 	};
 	/** The answer as it is written; over once the turn is settled. */
 	const words = createClaudeLiveWords(turn.id);
+	/** What it does while there are no words. */
+	const step = createClaudeLiveStep(turn.id);
 	/** Every write stores the chat's items: the words go out in our own loop's windows. */
 	const live = turnProgressWriter(
 		async () => publish(),
@@ -1386,7 +1426,7 @@ async function runClaudeCodeTurn(
 		const key = String(offset);
 		offset += line.length + 1;
 		if (!settled) {
-			const written = words.line(items, line);
+			const written = words.line(step.line(items, line), line);
 			if (written !== items) {
 				items = [...written];
 				live.stream(items, live.window(items));
@@ -1567,7 +1607,7 @@ async function runClaudeCodeTurn(
 	if (buffer.trim()) take(buffer.trim());
 	settled = true;
 	live.supersede();
-	items = applyApiProgress(items, turn.id, {
+	items = applyApiProgress(step.clear(items), turn.id, {
 		type: "finish",
 		inputTokens: null,
 		outputTokens: null,
@@ -1612,7 +1652,9 @@ async function runClaudeCodeTurn(
 		throw error;
 	}
 
-	async function settleTurn(): Promise<"completed" | "failed" | "cancelled"> {
+	async function settleTurn(): Promise<
+		"completed" | "failed" | "cancelled" | CutTurn
+	> {
 		if (lost) return "failed";
 		// A turn that changed the app ends with its before/after pictures (and the last good version back if the page is broken).
 		if (checks && seeing && (changedTheApp || editsModsFolder))
@@ -1633,6 +1675,40 @@ async function runClaudeCodeTurn(
 			);
 		if (signedOut || (answer && isClaudeCodeSignedOut(answer.text)))
 			return fail(CLAUDE_CODE_SIGNED_OUT_MESSAGE, "claude-code-sign-in");
+		// It ended cleanly, without a word and without a Stop: an interrupt from outside.
+		if (
+			code === 0 &&
+			heardFromCli &&
+			!answer?.ok &&
+			!answer?.text &&
+			!apiError &&
+			!session.wasStopped?.()
+		) {
+			debugStep("claude:interrupted", { again: Boolean(cut) });
+			// (Cut off again: that it was picked up is no news any more.)
+			items = cutItems(items, turn.id).filter(
+				(item) => item.id !== `${turn.id}:picked-up`,
+			);
+			if (cut || !readSessionId(baseEnv, turn.session_id))
+				return fail("Claude Code was interrupted.", "continue");
+			// Its session is the next run's: the old process is gone first.
+			await Promise.race([
+				exited,
+				new Promise((resolve) => setTimeout(resolve, 5_000).unref()),
+			]);
+			return {
+				items: [
+					...items,
+					{
+						kind: "notice",
+						id: SessionItemId(`${turn.id}:picked-up`),
+						message: "Claude Code was interrupted and picked up again.",
+					},
+				],
+				messages: [...messages, ...steered],
+				offset: offset + 1,
+			};
+		}
 		if (!answer?.ok)
 			return fail(
 				apiError ||

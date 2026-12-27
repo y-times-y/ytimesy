@@ -13,6 +13,7 @@ import {
 import type { Goal } from "./goal";
 import type { HandoffFiles, HandoffSummary } from "./handoff-summary";
 import { SessionItemId } from "./ids";
+import { type LiveStep, liveStepOf } from "./live-step";
 import type { LocalAgent } from "./local-import-view";
 import type { MemoryRecall, SavedMemoryLine } from "./memory-marker";
 import type { MessageAttachment } from "./message-attachment";
@@ -119,6 +120,8 @@ export type ReasoningItem = {
 	readonly id: SessionItemId;
 	readonly summaries: readonly string[];
 	readonly durationSeconds?: number;
+	/** Not a thought but what the agent is doing right now: the page's working line, never a row. */
+	readonly step?: LiveStep;
 };
 
 export type PlanItem = {
@@ -287,8 +290,8 @@ export type ErrorSessionItem = {
 	readonly message: string;
 	/** Why, for the owner: a machine failure's raw cause, redacted. Not shown in the chat. */
 	readonly cause?: string;
-	/** The fix the chat offers next to the message (Claude Code is signed out). */
-	readonly needs?: "claude-code-sign-in";
+	/** The way on the chat offers with the message: Claude Code is signed out, or was cut off twice. */
+	readonly needs?: "claude-code-sign-in" | "continue";
 };
 
 /**
@@ -1201,6 +1204,7 @@ export function compactTimelineItems(
 ): SessionItem[] {
 	const presented: SessionItem[] = [];
 	for (const item of normalizeRuntimeUserMessages(items)) {
+		if (item.kind === "reasoning" && item.step) continue;
 		if (item.kind === "userMessage" && isWorkspacePreamble(item.text)) {
 			continue;
 		}
@@ -1222,6 +1226,7 @@ export function showTurnWorking(
 	turnStatus: SessionTurnStatus,
 ): boolean {
 	if (turnStatus !== "running") return false;
+	if (liveStepOf(items)) return true;
 	const last = compactTimelineItems(items).at(-1);
 	if (last == null || last.kind === "userMessage") return true;
 	if (

@@ -17,6 +17,7 @@ import {
 	useState,
 } from "react";
 import { toast } from "sonner";
+import { Button } from "#/components/ui/button";
 import { agentCall } from "#/domain/agent-call";
 import { parseAgentMessage } from "#/domain/agent-exchange";
 import {
@@ -82,6 +83,7 @@ import {
 	KIND_ICONS,
 	KIND_TAGS,
 } from "#/domain/helper-names";
+import { liveStepOf } from "#/domain/live-step";
 import {
 	LOCAL_CONNECTION_LABEL,
 	type LocalConnection,
@@ -117,6 +119,7 @@ import {
 import { type RowKeyMemory, timelineRowKeys } from "#/domain/timeline-row-keys";
 import { toolActivity, toolDetailTitle } from "#/domain/tool-detail";
 import type { TurnPhase } from "#/domain/turn-phase";
+import { startingTurnLabel } from "#/domain/turn-phase";
 import {
 	reuseUnchangedItems,
 	reuseUnchangedRows,
@@ -163,6 +166,7 @@ import { FileMentionButton } from "./file-mention";
 import { InlineMarkdown } from "./inline-markdown";
 import { LazyDetails } from "./lazy-details";
 import { LiveCollapsible } from "./live-collapsible";
+import { LiveStepLine } from "./live-step-line";
 import { McpServerIcon } from "./mcp-server-icon";
 import {
 	type MemoryMarkerActions,
@@ -224,6 +228,7 @@ export function SessionTimeline({
 	pushActions,
 	questionActions,
 	failoverActions,
+	onContinue,
 	memoryActions,
 	onRemoveQueued,
 	onEditQueued,
@@ -292,6 +297,8 @@ export function SessionTimeline({
 	questionActions?: UserQuestionActions;
 	/** Continue on the fallback a paused turn offers; omitted where nobody can answer. */
 	failoverActions?: FailoverActions;
+	/** Goes on with a request that was cut off; omitted where nobody can send. */
+	onContinue?: () => void;
 	recoveryControls?: (messageId: string) => ReactNode;
 	items: readonly SessionItem[];
 	turnStatus: SessionTurnStatus;
@@ -557,13 +564,21 @@ export function SessionTimeline({
 		addHelperFinish(task);
 	const lastItem = presented.at(-1);
 	const awaitingFirstActivity = !lastItem || startsTurn(lastItem);
-	if (showTurnWorking(presented, turnStatus))
+	const step = turnStatus === "running" ? liveStepOf(items) : null;
+	if (step || showTurnWorking(presented, turnStatus))
 		add({
 			key: "working",
 			kind: "working",
 			estimate: 30,
 			content: connection ? (
 				<p className="session-working">{LOCAL_CONNECTION_LABEL[connection]}</p>
+			) : step && !compactingContext(items) ? (
+				<LiveStepLine
+					step={step}
+					{...(awaitingFirstActivity
+						? { quiet: startingTurnLabel(turnPhase) }
+						: {})}
+				/>
 			) : awaitingFirstActivity && !compactingContext(items) ? (
 				<StartingTurn
 					key={lastItem?.id ?? "empty"}
@@ -578,6 +593,14 @@ export function SessionTimeline({
 				</p>
 			),
 		});
+	const goesOn =
+		onContinue &&
+		turnStatus !== "running" &&
+		lastItem?.kind === "error" &&
+		lastItem.needs === "continue" &&
+		!queued.length
+			? { itemId: lastItem.id, run: onContinue }
+			: null;
 	for (const item of queued)
 		add({
 			key: item.id,
@@ -658,32 +681,34 @@ export function SessionTimeline({
 			<SenderContext.Provider value={senderName ?? null}>
 				<AppChangeDecisions.Provider value={appDecisions}>
 					<AgentMentionContext.Provider value={mentions}>
-						<VirtualTranscript
-							entries={entries}
-							first={
-								olderItems
-									? {
-											kind: "older",
-											height: OLDER_ROW_HEIGHT,
-											content: olderItems.loading ? (
-												<LoaderCircle size={14} aria-label="Loading" />
-											) : null,
-										}
-									: undefined
-							}
-							followEnd={autoScroll}
-							followKey={
-								trailing
-									? "environment-setup"
-									: (queued.at(-1)?.id ?? sentMessageId(presented))
-							}
-							onNearStart={
-								olderItems && !olderItems.loading
-									? olderItems.onLoad
-									: undefined
-							}
-							onAtEnd={onReaderAtEnd}
-						/>
+						<GoesOn.Provider value={goesOn}>
+							<VirtualTranscript
+								entries={entries}
+								first={
+									olderItems
+										? {
+												kind: "older",
+												height: OLDER_ROW_HEIGHT,
+												content: olderItems.loading ? (
+													<LoaderCircle size={14} aria-label="Loading" />
+												) : null,
+											}
+										: undefined
+								}
+								followEnd={autoScroll}
+								followKey={
+									trailing
+										? "environment-setup"
+										: (queued.at(-1)?.id ?? sentMessageId(presented))
+								}
+								onNearStart={
+									olderItems && !olderItems.loading
+										? olderItems.onLoad
+										: undefined
+								}
+								onAtEnd={onReaderAtEnd}
+							/>
+						</GoesOn.Provider>
 					</AgentMentionContext.Provider>
 				</AppChangeDecisions.Provider>
 			</SenderContext.Provider>
@@ -771,6 +796,19 @@ const MemoPushApprovalCard = memo(PushApprovalCard);
 const MemoModelSwitchCard = memo(ModelSwitchCard);
 
 /** A user message's recovery controls, drawn again when the controls change. */
+/** The cut-off request the chat can go on with: the newest item only. */
+const GoesOn = createContext<{ itemId: string; run: () => void } | null>(null);
+
+function ContinueButton({ itemId }: { itemId: string }) {
+	const goesOn = useContext(GoesOn);
+	if (goesOn?.itemId !== itemId) return null;
+	return (
+		<Button type="button" size="sm" variant="ghost" onClick={goesOn.run}>
+			Continue
+		</Button>
+	);
+}
+
 const RecoveryControls = memo(function RecoveryControls({
 	messageId,
 	render,
@@ -1868,6 +1906,7 @@ function SessionItemView({
 						{item.needs === "claude-code-sign-in" ? (
 							<ClaudeSignedOutActions />
 						) : null}
+						<ContinueButton itemId={item.id} />
 					</p>
 				</div>
 			);

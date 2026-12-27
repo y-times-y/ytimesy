@@ -2911,6 +2911,7 @@ export function SessionLauncher({
 					tasks={childTasks}
 					helperLines={helperLines}
 					memoryActions={memoryActions}
+					onContinue={() => sendText("Continue where you left off.")}
 					items={timelineItems}
 					turnStatus={turnStatus}
 					connection={localConnection(localChats, modelPlaces.chatIsLocal)}
