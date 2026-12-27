@@ -285,6 +285,15 @@ export function saveChoice(dir: string, allowed: boolean) {
 	writeJson(path.join(dir, "diagnostics-consent.json"), { allowed });
 }
 
+/** "stopped (probe EPERM, look EPERM), opened before, 212 ms": codes only. */
+function folderWords(folder: NonNullable<DiagnosticEvent["folder"]>) {
+	const looks = (["probe", "look", "retry", "git"] as const)
+		.filter((route) => folder[route])
+		.map((route) => `${route} ${folder[route]}`)
+		.join(", ");
+	return `${folder.outcome} (${looks})${folder.openedBefore ? ", opened before" : ""}, ${folder.ms} ms`;
+}
+
 /** A scrubbed summary of recent events for the Help > Diagnostics dialog. */
 export function logSummary(events: readonly DiagnosticEvent[], limit = 8) {
 	if (events.length === 0) return "No problems recorded on this computer.";
@@ -293,7 +302,7 @@ export function logSummary(events: readonly DiagnosticEvent[], limit = 8) {
 		.reverse()
 		.map(
 			(event) =>
-				`${new Date(event.timestamp).toISOString().slice(0, 16).replace("T", " ")}  ${event.surface}  ${event.type}  ${event.errorClass}${event.reason ? `  ${event.reason}` : ""}`,
+				`${new Date(event.timestamp).toISOString().slice(0, 16).replace("T", " ")}  ${event.surface}  ${event.type}  ${event.errorClass}${event.reason ? `  ${event.reason}` : ""}${event.folder ? `  ${folderWords(event.folder)}` : ""}`,
 		)
 		.join("\n");
 }

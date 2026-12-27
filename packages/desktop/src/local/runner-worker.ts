@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
+import type { FolderCheck } from "../../../../src/domain/folder-access.ts";
 import type {
 	HtmlPreviewCapture,
 	HtmlPreviewPort,
@@ -31,7 +32,10 @@ import {
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
-import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
+import {
+	setFolderCheckSink,
+	setLocalFailureSink,
+} from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
 import { liveLocalTurns } from "../../../../src/server/jobs/local-turn-guard.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
@@ -129,6 +133,8 @@ export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	/** A turn failed here; `errorClass` is the error's class name only, never its text. */
 	| { readonly type: "turn-failed"; readonly errorClass?: string }
+	/** A project folder did not open at the first look: codes only, for the diagnostics log. */
+	| { readonly type: "folder-check"; readonly check: FolderCheck }
 	/** A local store call failed and the turn went on without it: operation and error class only, for the diagnostics log. */
 	| {
 			readonly type: "store-write-failed";
@@ -289,6 +295,15 @@ setLocalFailureSink((error) => {
 	parentPort?.postMessage({
 		type: "turn-failed",
 		errorClass: errorClassOf(error),
+	} satisfies RunnerWorkerMessage);
+});
+let reportedFolderChecks = 0;
+setFolderCheckSink((check) => {
+	reportedFolderChecks++;
+	if (reportedFolderChecks > 50) return;
+	parentPort?.postMessage({
+		type: "folder-check",
+		check,
 	} satisfies RunnerWorkerMessage);
 });
 let remoteReads = data.remoteReads !== false;

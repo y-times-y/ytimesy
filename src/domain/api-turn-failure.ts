@@ -14,6 +14,9 @@ import {
 	FOLDER_ACCESS_DETAIL,
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
+	FOLDER_STOPPED_DETAIL,
+	FOLDER_STOPPED_ERROR,
+	FOLDER_STOPPED_MESSAGE,
 } from "./folder-access";
 import { ModelConnectionFailure } from "./model-connection-failure";
 import {
@@ -1203,6 +1206,11 @@ export function visibleErrorDetail(item: {
 		item.message === FOLDER_ACCESS_MESSAGE
 	)
 		return FOLDER_ACCESS_DETAIL;
+	if (
+		cause.startsWith(FOLDER_STOPPED_ERROR) ||
+		item.message === FOLDER_STOPPED_MESSAGE
+	)
+		return FOLDER_STOPPED_DETAIL;
 	if (/^RangeError: Request payload too large/i.test(cause))
 		return "RangeError: the request body went over its size limit. Nothing was lost; your work is saved.";
 	const name = /^((?:[A-Z][A-Za-z0-9]{0,38})?(?:Error|Exception))\b/.exec(

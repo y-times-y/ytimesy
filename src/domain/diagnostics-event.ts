@@ -10,6 +10,7 @@
  * and our own bundle's paths. docs/diagnostics.md lists every field.
  */
 import { z } from "zod";
+import { FOLDER_CHECK_OUTCOMES, FOLDER_LOOK_CODES } from "./folder-access";
 import {
 	DIAGNOSTIC_CHAT_KINDS,
 	DIAGNOSTIC_UI_ACTIONS,
@@ -97,6 +98,18 @@ const frame = z.strictObject({
 });
 export type DiagnosticFrame = z.infer<typeof frame>;
 
+const folderCode = z.enum(FOLDER_LOOK_CODES).optional();
+/** A project folder that did not open at the first look: codes from fixed lists, never the folder. */
+const folderCheck = z.strictObject({
+	outcome: z.enum(FOLDER_CHECK_OUTCOMES),
+	probe: folderCode,
+	look: folderCode,
+	retry: folderCode,
+	git: folderCode,
+	openedBefore: z.boolean(),
+	ms: z.number().int().min(0).max(10_000_000),
+});
+
 export const diagnosticEvent = z.strictObject({
 	v: z.literal(1),
 	surface: z.enum(DIAGNOSTIC_SURFACES),
@@ -121,6 +134,7 @@ export const diagnosticEvent = z.strictObject({
 	chatKind: z.enum(DIAGNOSTIC_CHAT_KINDS).optional(),
 	/** The last thing the person did in the chat view, by name ("queued-remove"). */
 	action: z.enum(DIAGNOSTIC_UI_ACTIONS).optional(),
+	folder: folderCheck.optional(),
 	/** A random per-install id (never the account id or the computer's name). */
 	installId: z
 		.string()
@@ -305,6 +319,10 @@ export function scrubStack(stack: unknown): DiagnosticFrame[] {
 /** Our own failures whose names do not end in Error: without this they all read "Error". */
 const OWN_FAILURES = new Set([
 	"DeviceWorkspaceFailure",
+	"FolderAccessBlocked",
+	"FolderAccessStopped",
+	"FolderTooSlow",
+	"FolderUnopened",
 	"GitTimedOut",
 	"LocalFolderRefused",
 	"LocalLoginMissing",
@@ -345,6 +363,7 @@ export type DiagnosticInput = {
 	readonly errorClass?: string;
 	readonly chatKind?: string;
 	readonly action?: string;
+	readonly folder?: unknown;
 	readonly count?: number;
 };
 
@@ -439,6 +458,8 @@ export function buildDiagnosticEvent(
 			(DIAGNOSTIC_UI_ACTIONS as readonly string[]).includes(input.action ?? "")
 		)
 			draft.action = input.action;
+		const folder = folderCheck.safeParse(input.folder);
+		if (folder.success) draft.folder = folder.data;
 		const parsed = diagnosticEvent.safeParse(draft);
 		if (parsed.success && eventBytes(parsed.data) <= DIAGNOSTIC_EVENT_MAX_BYTES)
 			return parsed.data;
