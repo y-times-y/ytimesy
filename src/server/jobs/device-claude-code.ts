@@ -32,6 +32,7 @@ import {
 	COMPACTED_LINE,
 	claudeAuthFromStatus,
 	claudeCodeEffects,
+	claudeCodeFailure,
 	claudeCodePrompt,
 	claudeContextRequest,
 	isClaudeCodeSessionId,
@@ -519,6 +520,14 @@ function saveSessionId(env: NodeJS.ProcessEnv, chatId: string, id: string) {
 	const file = sessionFile(env, chatId);
 	fs.mkdirSync(path.dirname(file), { recursive: true });
 	fs.writeFileSync(file, JSON.stringify({ sessionId: id }), { mode: 0o600 });
+}
+
+/**
+ * The chat goes on with another model: Claude's own session misses what that
+ * one does, so a later Claude turn starts from the chat's history instead.
+ */
+export function forgetClaudeSession(env: NodeJS.ProcessEnv, chatId: string) {
+	fs.rmSync(sessionFile(env, chatId), { force: true });
 }
 
 /** Ends the CLI and everything it started. */
@@ -1741,6 +1750,24 @@ async function runClaudeCodeTurn(
 			return fail(
 				"Claude Code is not installed on this computer. Install it (claude.com/claude-code), sign in with `claude`, then send again.",
 			);
+		// The plan is used up: another subscription here takes the turn over, in a
+		// history that has what Claude did (its own session stays behind).
+		const refusal =
+			apiError && (!answer?.ok || answer.text.trim() === apiError)
+				? apiError
+				: answer?.ok
+					? ""
+					: (answer?.text ?? "");
+		if (claudeCodeFailure(refusal).failure === "usage-limit") {
+			if (
+				await session.planSpent?.({
+					items,
+					messages: [...messages, ...steered],
+				})
+			)
+				return "failed";
+			return fail(refusal);
+		}
 		if (signedOut || (answer && isClaudeCodeSignedOut(answer.text)))
 			return fail(CLAUDE_CODE_SIGNED_OUT_MESSAGE, "claude-code-sign-in");
 		// It ended cleanly, without a word and without a Stop: an interrupt from outside.

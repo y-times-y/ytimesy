@@ -301,7 +301,18 @@ box's, unchanged, because they are already scoped by the grant. A gate,
 **Model access.** `TurnPorts.modelAccess` (already how a box reaches the
 model) is filled in by the desktop with the provider's own URL, the user's
 key from the keychain and a local `fetch`. `loadConnection` answers from the
-local route. Failover is off, as on a box.
+local route. Failover to the cloud's connections is off, as on a box.
+
+**A used-up subscription.** The same turn goes on with the next subscription
+signed in on this computer (Claude Code or the ChatGPT plan), on the closest
+model of the same class, with the reasoning level kept where that model has it
+(`src/domain/plan-switch.ts`, `local-plan-switch.ts`). The turn is not settled
+in between; the chat shows the line cloud chats show, the composer follows, and
+what waits behind the turn moves along. Helpers do the same. It never moves
+onto a paid API key, nor when "Switch automatically during outages" is off
+(read with a heartbeat; offline it counts as on). Claude's own session is
+dropped at a switch, since it misses what the other model did: a later Claude
+turn starts from the chat's history. Only chats this computer keeps alone move.
 
 **Logins.** API keys (Anthropic, OpenAI, Google, OpenRouter, xAI) are pasted
 in Settings › This computer and kept in the keychain. Grok with an xAI key is

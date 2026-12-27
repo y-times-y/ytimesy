@@ -219,3 +219,25 @@ it("Stop drops the turn the agent queued for itself, and nothing else", async ()
 	own.stopped("chat");
 	expect(queue.map((entry) => entry.messageId)).toEqual(["mine"]);
 });
+
+it("stays on the model a used-up subscription moved the chat to", () => {
+	const { own, queue, helpers, noteModel } = app();
+	queue.push(waits("a", LUNA, "low"), waits("b", KEY, "low"));
+	const change = {
+		modelId: OPUS,
+		harness: "api" as const,
+		label: "Opus",
+		reasoning: "high",
+		at: 1,
+	};
+	own.moved(turn, change);
+	expect(noteModel).toHaveBeenCalledWith("chat", OPUS);
+	expect(queue.map((entry) => entry.modelId)).toEqual([OPUS, KEY]);
+	expect(own.applied(wake())).toMatchObject({ modelId: OPUS, variant: "high" });
+	// A helper's next round runs there too.
+	own.moved({ ...turn, session_id: "helper" }, change);
+	expect(helpers.get("helper")).toMatchObject({
+		listedModelId: OPUS,
+		budget: { reasoning: "high" },
+	});
+});

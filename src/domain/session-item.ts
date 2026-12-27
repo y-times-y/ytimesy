@@ -318,6 +318,8 @@ export type ModelSwitchItem = {
 	readonly usageBefore?: ApiTokenUsage;
 	/** A usage-limit switch: when the ChatGPT plan said it resets (epoch ms). */
 	readonly resetsAt?: number;
+	/** The chat stays on this model, and the composer follows it (local-plan-switch.ts). */
+	readonly modelChange?: OwnModelChange;
 };
 
 /** A server note about the turn, such as why its changes were not pushed to GitHub. */

@@ -488,6 +488,7 @@ export async function deviceTurnPorts(
 		// A computer has no database to measure.
 		writePressure: { factor: () => 1, sampleIfDue: async () => undefined },
 		planFailover: undefined,
+		planSpent: async (stopped) => (await session.planSpent?.(stopped)) ?? false,
 		subscriptionAccounts: undefined,
 		// A helper's report goes with finalize: the edge files it after.
 		reportBeforeFinalize: true,

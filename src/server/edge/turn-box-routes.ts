@@ -92,6 +92,8 @@ export interface TurnBoxEdgeOps {
 	/** The device's heartbeat; false when it was revoked. */
 	/** The person's "Ask before using a paid key"; true when it cannot be read. */
 	askBeforePaid?(userId: string): Promise<boolean>;
+	/** The person's "Switch automatically during outages"; true when it cannot be read. */
+	switchesModels?(userId: string): Promise<boolean>;
 	registerDevice(
 		userId: string,
 		deviceId: string,
@@ -398,6 +400,13 @@ export async function routeTurnBoxEdge(
 							ok: true,
 							...(input.data.readPaidSetting && deps.ops.askBeforePaid
 								? { askBeforePaid: await deps.ops.askBeforePaid(device.userId) }
+								: {}),
+							...(input.data.readPaidSetting && deps.ops.switchesModels
+								? {
+										switchesModels: await deps.ops.switchesModels(
+											device.userId,
+										),
+									}
 								: {}),
 						})
 					: refuse("forbidden", 403);

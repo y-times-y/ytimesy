@@ -18,6 +18,7 @@ vi.mock("../adapters/turn-box-edge", () => ({
 			return true;
 		},
 		askBeforePaid: async () => false,
+		switchesModels: async () => false,
 		claimDevice: async () => {
 			seen.claimed++;
 			return null;
@@ -84,6 +85,8 @@ it("tells a computer the paid-key setting only when it asks", async () => {
 	expect(client.askBeforePaid).toBeUndefined();
 	await client.register({ running: 0, readPaidSetting: true });
 	expect(client.askBeforePaid).toBe(false);
+	// Whether a chat may move to another subscription comes along.
+	expect(client.switchesModels).toBe(false);
 });
 
 it("refuses a computer whose user does not have local chats", async () => {

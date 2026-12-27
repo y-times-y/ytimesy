@@ -39,6 +39,7 @@ import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import {
+	forgetClaudeSession,
 	runClaudeCodeOnComputer,
 	stop as stopClaudeCli,
 } from "./device-claude-code";
@@ -76,6 +77,7 @@ import {
 import { createLocalHelperWaits } from "./local-helper-waits";
 import { type LocalOnlyMove, localOnlyPorts } from "./local-only-ports";
 import { createLocalOwnModel, type LocalOwnModel } from "./local-own-model";
+import { type LocalPlanSwitch, runWithPlanSwitch } from "./local-plan-switch";
 import {
 	createLocalQueue,
 	type LocalSubmitOptions,
@@ -385,7 +387,10 @@ export async function runDeviceTurn(
 		| "run"
 		| "modelBaseUrl"
 		| "turnGuard"
-	>,
+	> & {
+		/** A turn whose subscription is used up goes on with the next one (local-plan-switch.ts). */
+		readonly planSwitch?: LocalPlanSwitch;
+	},
 	/** Where the turn was started: only a turn started in this window uses computer use without a fresh yes for every app. */
 	origin: TurnOrigin = "remote",
 ) {
@@ -421,7 +426,13 @@ async function runDeviceTurnOnSession(
 	}
 	return guardLocalTurn(
 		stored,
-		(watched) => runDeviceTurnWatched(watched, options, origin),
+		(watched) => {
+			const run = (session: TurnBoxTurnSession) =>
+				runDeviceTurnWatched(session, options, origin);
+			return options.planSwitch
+				? runWithPlanSwitch(watched, options.planSwitch, run)
+				: run(watched);
+		},
 		options.turnGuard,
 	);
 }
@@ -616,8 +627,25 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			.catch(() => false);
 		return client.askBeforePaid ?? true;
 	};
+	const planSwitch: LocalPlanSwitch = {
+		models: helperModels,
+		// Read now, with a heartbeat; an app that is offline goes by the default.
+		enabled: async () => {
+			client.switchesModels = undefined;
+			await client
+				.register({ ...heartbeat(), readPaidSetting: true })
+				.catch(() => false);
+			return client.switchesModels ?? true;
+		},
+		moved: (from, to) => {
+			forgetClaudeSession(options.env ?? process.env, from.session_id);
+			ownModel?.moved(from, to);
+		},
+		...(options.now ? { now: options.now } : {}),
+	};
 	const turnOptions = () => ({
 		...options,
+		planSwitch,
 		...(helperLink && options.local
 			? { local: { ...options.local, helpers: helperLink } }
 			: {}),
