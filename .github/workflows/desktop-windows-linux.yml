@@ -1,0 +1,164 @@
+# The desktop app on Windows and Linux: built, tested, packaged and started on
+# each system it runs on. Test builds only (docs/desktop-platform-matrix.md).
+#
+# Kept apart from desktop.yml, which releases the Mac app: nothing here reads a
+# secret, signs, makes a release or touches an update feed, so a Windows or
+# Linux build can never reach anyone by way of a desktop-v* tag. The installers
+# are workflow artifacts, unsigned, kept for two weeks.
+#
+# Every runner is a standard GitHub-hosted one, free for a public repository.
+name: Desktop (Windows and Linux)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "packages/desktop/**"
+      - "src/local-sessions/**"
+      - "src/server/jobs/local-*"
+      - "src/server/jobs/device-*"
+      - "src/server/jobs/worktree-dependencies*"
+      - "src/server/services/api-command-scope.ts"
+      - "src/server/services/api-agent-command-tools.ts"
+      - "src/server/services/agent-output-artifacts.ts"
+      - "src/server/services/lean-engine.ts"
+      - "src/server/services/lean-helpers.ts"
+      - ".github/workflows/desktop-windows-linux.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-windows-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The packaged app, started and driven on the system and the CPU it is for.
+  app:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: App (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows x64, os: windows-latest, target: "--win nsis --x64", app: win-unpacked/ytimesy.exe }
+          - { name: Windows arm64, os: windows-11-arm, target: "--win nsis --arm64", app: win-arm64-unpacked/ytimesy.exe }
+          - { name: Linux x64, os: ubuntu-latest, target: "--linux AppImage deb --x64", app: linux-unpacked }
+          # node-pty has no Linux prebuild: it is compiled at install, so each
+          # CPU's app is built on that CPU.
+          - { name: Linux arm64, os: ubuntu-24.04-arm, target: "--linux AppImage deb --arm64", app: linux-arm64-unpacked }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Electron libraries and a virtual screen
+        if: runner.os == 'Linux'
+        run: |
+          # The runner image's Microsoft package source can answer 403 and fail the update; nothing here needs it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 \
+            libatk-bridge2.0-0t64 libdrm2 libxkbcommon0 libxcomposite1 \
+            libxdamage1 libxrandr2 libcups2t64 libpango-1.0-0 libcairo2 fonts-liberation
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: Build
+        run: pnpm build
+        working-directory: packages/desktop
+      - name: Smoke test (sources)
+        run: |
+          run=(node --import tsx packages/desktop/smoke/smoke.mts)
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "${run[@]}"; else "${run[@]}"; fi
+      - name: Installers (unsigned)
+        if: ${{ !cancelled() }}
+        run: pnpm exec electron-builder ${{ matrix.target }} --publish never
+        working-directory: packages/desktop
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Smoke test (packaged app)
+        if: ${{ !cancelled() }}
+        env:
+          SMOKE_APP_LOG: "1"
+        run: |
+          app="$PWD/packages/desktop/release/${{ matrix.app }}"
+          if [ "$RUNNER_OS" = Linux ]; then
+            [ -x "$app/ytimesy" ] && app="$app/ytimesy" || app="$app/ytimesy-desktop"
+          fi
+          export SMOKE_APP="$app"
+          run=(node --import tsx packages/desktop/smoke/smoke.mts)
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "${run[@]}"; else "${run[@]}"; fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: ytimesy-unsigned-test-build-${{ matrix.os }}
+          path: |
+            packages/desktop/release/*.exe
+            packages/desktop/release/*.AppImage
+            packages/desktop/release/*.deb
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  # The desktop's own tests, and the shared code whose behaviour differs by
+  # system (paths, git, shells, processes, session files).
+  tests:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    name: Tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      # The tests make commits in throwaway repositories.
+      - name: Git identity for the tests
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      - name: Cloudflare types for the typecheck
+        run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
+      - name: Typecheck
+        run: pnpm typecheck
+        working-directory: packages/desktop
+      - name: Test the desktop and what it shares
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm vitest run --testTimeout=30000 \
+            packages/desktop src/local-sessions \
+            src/domain/desktop- src/domain/local- \
+            src/server/auth/desktop-sign-in.test.ts \
+            src/server/jobs/device-workspace.test.ts \
+            src/server/jobs/device-git-setup.test.ts \
+            src/server/jobs/device-commit-attribution.test.ts \
+            src/server/jobs/local-command-environment.test.ts \
+            src/server/jobs/local-windows.test.ts
