@@ -21,12 +21,15 @@ const git = (cwd: string, ...args: string[]) =>
 	execFileSync("git", args, { cwd, stdio: "pipe" });
 
 beforeEach(() => {
-	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-files-")));
+	base = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(os.tmpdir(), "yt-files-")),
+	);
 	repo = path.join(base, "app");
 	fs.mkdirSync(repo);
 	git(repo, "init", "--quiet", "-b", "main");
 	git(repo, "config", "user.email", "t@example.com");
 	git(repo, "config", "user.name", "t");
+	git(repo, "config", "core.autocrlf", "false");
 	fs.writeFileSync(path.join(repo, "README.md"), "# hi\n");
 	git(repo, "add", ".");
 	git(repo, "commit", "--quiet", "-m", "init");
@@ -210,7 +213,11 @@ describe("writeChatFile", () => {
 	it("leaves no temp file, and keeps the file mode", async () => {
 		fs.chmodSync(path.join(worktree, "a.txt"), 0o755);
 		await write("a.txt", "x\n");
-		expect(fs.statSync(path.join(worktree, "a.txt")).mode & 0o777).toBe(0o755);
+		// Windows has no POSIX permission bits.
+		if (process.platform !== "win32")
+			expect(fs.statSync(path.join(worktree, "a.txt")).mode & 0o777).toBe(
+				0o755,
+			);
 		expect(
 			fs.readdirSync(worktree).filter((name) => name.includes(".tmp")),
 		).toEqual([]);
@@ -344,21 +351,25 @@ describe("writeChatFile", () => {
 		expect(fs.existsSync(path.join(worktree, "new.txt"))).toBe(false);
 	});
 
-	it("is atomic: a failed write leaves the old file whole and no temp behind", async () => {
-		// A read-only folder makes the temp file impossible to create.
-		fs.mkdirSync(path.join(worktree, "ro"));
-		fs.writeFileSync(path.join(worktree, "ro", "f.txt"), "old\n");
-		fs.chmodSync(path.join(worktree, "ro"), 0o555);
-		try {
-			await expect(
-				write("ro/f.txt", "new\n", { overwrite: true }),
-			).rejects.toThrow("Could not save");
-		} finally {
-			fs.chmodSync(path.join(worktree, "ro"), 0o755);
-		}
-		expect(onDisk("ro/f.txt")).toBe("old\n");
-		expect(fs.readdirSync(path.join(worktree, "ro"))).toEqual(["f.txt"]);
-	});
+	// Windows creates files in a read-only folder.
+	it.skipIf(process.platform === "win32")(
+		"is atomic: a failed write leaves the old file whole and no temp behind",
+		async () => {
+			// A read-only folder makes the temp file impossible to create.
+			fs.mkdirSync(path.join(worktree, "ro"));
+			fs.writeFileSync(path.join(worktree, "ro", "f.txt"), "old\n");
+			fs.chmodSync(path.join(worktree, "ro"), 0o555);
+			try {
+				await expect(
+					write("ro/f.txt", "new\n", { overwrite: true }),
+				).rejects.toThrow("Could not save");
+			} finally {
+				fs.chmodSync(path.join(worktree, "ro"), 0o755);
+			}
+			expect(onDisk("ro/f.txt")).toBe("old\n");
+			expect(fs.readdirSync(path.join(worktree, "ro"))).toEqual(["f.txt"]);
+		},
+	);
 
 	it("shows as a plain working-tree change in git, nothing committed", async () => {
 		const head = git(worktree, "rev-parse", "HEAD").toString();

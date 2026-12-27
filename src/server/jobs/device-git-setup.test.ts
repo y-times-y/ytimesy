@@ -19,7 +19,9 @@ const MB = 1024 * 1024;
 
 /** A computer whose git has the given global config, with a plain folder picked. */
 function plainFolder(identity = "") {
-	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-setup-")));
+	base = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(os.tmpdir(), "yt-setup-")),
+	);
 	fs.writeFileSync(path.join(base, "gitconfig"), identity);
 	const env: NodeJS.ProcessEnv = {
 		...process.env,

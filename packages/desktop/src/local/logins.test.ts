@@ -28,8 +28,9 @@ describe("detectLogins", () => {
 			home: "/home/u",
 			run: found({ codex: "codex-cli 0.161.0", grok: "grok 1.0.46 (abc)" }),
 			exists: (file) => {
-				looked.push(file);
-				return file.endsWith("/.codex/auth.json");
+				const name = file.replaceAll("\\", "/");
+				looked.push(name);
+				return name.endsWith("/.codex/auth.json");
 			},
 		});
 		expect(logins).toEqual({

@@ -68,13 +68,18 @@ it("a debugger that takes the connection and says nothing fails the connection",
 	);
 });
 
-it("an app whose list of pages never comes fails in time, saying so", async () => {
-	const port = await listening(createServer(() => undefined));
-	ownPorts.set(port, process.pid);
-	await expect(pageTarget(port, 1500)).rejects.toThrow(
-		/no page target.*did not answer/s,
-	);
-}, 10_000);
+// Whose port it is comes from lsof, as the Mac journeys run.
+it.skipIf(process.platform === "win32")(
+	"an app whose list of pages never comes fails in time, saying so",
+	async () => {
+		const port = await listening(createServer(() => undefined));
+		ownPorts.set(port, process.pid);
+		await expect(pageTarget(port, 1500)).rejects.toThrow(
+			/no page target.*did not answer/s,
+		);
+	},
+	10_000,
+);
 
 it("a journey that hangs ends before the test's own limit, naming its step", async () => {
 	await expect(

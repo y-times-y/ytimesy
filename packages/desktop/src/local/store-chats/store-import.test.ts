@@ -59,6 +59,7 @@ it("brings a session in as an idle, whole chat with its history and title", () =
 		importedFrom: "claude",
 		folder: "/work/app",
 	});
+	store.close();
 });
 
 it("keeps the history on the computer: the file holds no readable content", () => {
@@ -93,10 +94,12 @@ it("continues in the same thread: the next turn adds to the imported items and m
 	expect(store.messages("chat-1")).toHaveLength(3);
 	// Still the whole chat from its first item.
 	expect(store.chatInfo("chat-1")?.fromStart).toBe(true);
+	store.close();
 });
 
 it("refuses to import into a chat that already has history", () => {
 	const store = ChatStore.open(dir, KEY);
 	store.importHistory(imported);
 	expect(() => store.importHistory(imported)).toThrow("already has history");
+	store.close();
 });

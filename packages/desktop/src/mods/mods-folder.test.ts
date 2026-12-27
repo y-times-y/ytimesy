@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installSource, modsFolder } from "./mods-folder";
 import { openModsRepo } from "./mods-repo";
@@ -173,7 +174,12 @@ describe("install from a git address", () => {
 	it("shows what the mod can do first and installs nothing until confirmed", async () => {
 		const { mods } = await open();
 		const preview = await mods.previewInstall(
-			`file://${publishedMod("shared", { capabilities: ["chat.read", "net"], net: ["api.github.com"] })}`,
+			pathToFileURL(
+				publishedMod("shared", {
+					capabilities: ["chat.read", "net"],
+					net: ["api.github.com"],
+				}),
+			).href,
 		);
 		expect(preview).toMatchObject({
 			folder: "shared",

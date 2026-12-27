@@ -537,14 +537,20 @@ export class ChatStore {
 
 	private static connect(file: string) {
 		const db = new DatabaseSync(file);
-		db.exec("pragma busy_timeout=5000");
-		db.exec("pragma journal_mode=WAL");
-		db.exec("pragma synchronous=NORMAL");
-		db.exec("pragma fullfsync=1");
-		db.exec("pragma checkpoint_fullfsync=1");
-		db.exec("pragma wal_autocheckpoint=1000");
-		db.exec("pragma foreign_keys=ON");
-		return db;
+		try {
+			db.exec("pragma busy_timeout=5000");
+			db.exec("pragma journal_mode=WAL");
+			db.exec("pragma synchronous=NORMAL");
+			db.exec("pragma fullfsync=1");
+			db.exec("pragma checkpoint_fullfsync=1");
+			db.exec("pragma wal_autocheckpoint=1000");
+			db.exec("pragma foreign_keys=ON");
+			return db;
+		} catch (error) {
+			// Windows cannot set a damaged file aside while it is open.
+			db.close();
+			throw error;
+		}
 	}
 
 	/** The integrity check at open: SQLite's quick check (the full one is `integrity()`). */

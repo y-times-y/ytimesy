@@ -12,7 +12,11 @@ import {
 } from "./index.ts";
 import { linesBackward } from "./io.ts";
 import { discoverOpencodeSessions, readOpencodeSession } from "./opencode.ts";
-import { discoverPiSessions, readPiSession } from "./pi.ts";
+import {
+	discoverPiSessions,
+	encodePiSessionDirectory,
+	readPiSession,
+} from "./pi.ts";
 import {
 	claude21Records,
 	claudeCompactedRecords,
@@ -32,29 +36,14 @@ import {
 } from "./test-fixtures.ts";
 import type { LocalSession, ToolCall } from "./types.ts";
 
-const ENV_KEYS = [
-	"CODEX_HOME",
-	"PI_CODING_AGENT_DIR",
-	"OPENCODE_DB",
-	"XDG_DATA_HOME",
-] as const;
 let world: FixtureWorld;
-const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string>> = {};
 
 beforeEach(() => {
 	world = createFixtureWorld();
-	for (const key of ENV_KEYS) {
-		savedEnv[key] = process.env[key];
-		delete process.env[key];
-	}
 });
 
 afterEach(() => {
 	world.cleanup();
-	for (const key of ENV_KEYS) {
-		if (savedEnv[key] === undefined) delete process.env[key];
-		else process.env[key] = savedEnv[key];
-	}
 });
 
 function calls(session: LocalSession): ToolCall[] {
@@ -432,7 +421,7 @@ describe("Pi reader", () => {
 			".pi",
 			"agent",
 			"sessions",
-			`--${world.repo.slice(1).replace(/\//g, "-")}--`,
+			encodePiSessionDirectory(world.repo),
 		);
 		writeJsonl(
 			path.join(directory, "2026-03-01_pi-1.jsonl"),

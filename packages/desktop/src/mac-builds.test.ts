@@ -47,21 +47,25 @@ const lipo = (archs: string) =>
 		return "";
 	});
 
-it("each macOS app keeps only its own CPU's helpers and terminal binary", () => {
-	for (const [arch, cpu, own] of [
-		[3, "arm64", "darwin-arm64"],
-		[1, "x86_64", "darwin-x64"],
-	] as const) {
-		const dir = resources();
-		keepOneCpu(dir, arch, lipo("x86_64 arm64"));
-		for (const file of [BROWSER, COMPUTER]) {
-			expect(fs.readFileSync(path.join(dir, file), "utf8")).toBe(cpu);
-			expect(fs.statSync(path.join(dir, file)).mode & 0o111).toBe(0o111);
+// Packs the Mac app: never on Windows.
+it.skipIf(process.platform === "win32")(
+	"each macOS app keeps only its own CPU's helpers and terminal binary",
+	() => {
+		for (const [arch, cpu, own] of [
+			[3, "arm64", "darwin-arm64"],
+			[1, "x86_64", "darwin-x64"],
+		] as const) {
+			const dir = resources();
+			keepOneCpu(dir, arch, lipo("x86_64 arm64"));
+			for (const file of [BROWSER, COMPUTER]) {
+				expect(fs.readFileSync(path.join(dir, file), "utf8")).toBe(cpu);
+				expect(fs.statSync(path.join(dir, file)).mode & 0o111).toBe(0o111);
+			}
+			expect(fs.readdirSync(path.join(dir, PREBUILDS))).toEqual([own]);
+			fs.rmSync(dir, { recursive: true });
 		}
-		expect(fs.readdirSync(path.join(dir, PREBUILDS))).toEqual([own]);
-		fs.rmSync(dir, { recursive: true });
-	}
-});
+	},
+);
 
 it("a helper built for the other CPU only stops the build", () => {
 	const dir = resources();

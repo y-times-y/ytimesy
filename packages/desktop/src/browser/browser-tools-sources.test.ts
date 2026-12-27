@@ -19,7 +19,7 @@ function goFiles(dir: string): string[] {
 }
 
 const sources = goFiles(ROOT).map((file) => ({
-	file: path.relative(ROOT, file),
+	file: path.relative(ROOT, file).replaceAll("\\", "/"),
 	text: fs.readFileSync(file, "utf8"),
 	test: file.endsWith("_test.go"),
 }));

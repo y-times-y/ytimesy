@@ -2,6 +2,7 @@
 // the desktop's session list and import. Synthetic content only.
 import fs from "node:fs";
 import path from "node:path";
+import { encodePiSessionDirectory } from "./pi.ts";
 import {
 	claude21Records,
 	claudeFile,
@@ -141,7 +142,7 @@ export function createAgentFixtureHome(): AgentFixtureHome {
 			".pi",
 			"agent",
 			"sessions",
-			`--${world.repo.slice(1).replace(/\//g, "-")}--`,
+			encodePiSessionDirectory(world.repo),
 			"2026-03-01_pi-1.jsonl",
 		),
 		piRecords(world.repo),

@@ -62,34 +62,15 @@ import {
 import { createToolCall } from "./tool-calls.ts";
 import type { LocalSession, ToolCall, Turn } from "./types.ts";
 
-const ENV_KEYS = [
-	"CODEX_HOME",
-	"PI_CODING_AGENT_DIR",
-	"OPENCODE_DB",
-	"XDG_DATA_HOME",
-	"XDG_CONFIG_HOME",
-	"APPDATA",
-	"GEMINI_CLI_HOME",
-	"CURSOR_CONFIG_DIR",
-] as const;
 let world: FixtureWorld;
-const savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string>> = {};
 
 beforeEach(() => {
 	world = createFixtureWorld();
 	clearGitIdentityCache();
-	for (const key of ENV_KEYS) {
-		savedEnv[key] = process.env[key];
-		delete process.env[key];
-	}
 });
 
 afterEach(() => {
 	world.cleanup();
-	for (const key of ENV_KEYS) {
-		if (savedEnv[key] === undefined) delete process.env[key];
-		else process.env[key] = savedEnv[key];
-	}
 });
 
 function calls(session: LocalSession): ToolCall[] {
