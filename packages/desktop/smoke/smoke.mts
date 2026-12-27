@@ -499,6 +499,9 @@ function assistantText() {
 		.join("\n");
 }
 
+/** What `/tmp` is to the commands: in Git Bash, the person's own temp folder. */
+const commandsTmp = process.platform === "win32" ? os.tmpdir() : "/tmp";
+
 async function runTurn(folder: string, needCommit = true) {
 	placedFolder = folder;
 	const queued: FakeRow = {
@@ -516,7 +519,7 @@ async function runTurn(folder: string, needCommit = true) {
 	// The turn's command scope from an earlier run of this fixed turn id (a
 	// killed run leaves its process records there).
 	try {
-		fs.rmSync(path.join("/tmp/ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
+		fs.rmSync(path.join(commandsTmp, "ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
 	} catch {
 		// Another user's leftovers (a shared /tmp): the turn works around them.
 	}
