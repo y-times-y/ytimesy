@@ -4656,6 +4656,27 @@ async function runApiTurnAttempt(
 		// an error once its access ended) is never read and it stops working.
 		// A stopped turn's commands, the CLI among them, are already stopping.
 		if (!abort.signal.aborted) await stopClaudeCodeRun?.();
+		// A computer's own chat: the same turn goes on with the next subscription
+		// signed in there, which may be another CLI, so it is not run from here.
+		if (reason === "usage-limit" && ports.planSpent && !abort.signal.aborted) {
+			const partial = failedAttempt?.uncommittedIds ?? [];
+			const switched = await ports
+				.planSpent({
+					items: partial.length
+						? applyApiProgress(items, turn.id, {
+								type: "retract",
+								ids: step
+									? partial.map((id) => `step-${step.index}:${id}`)
+									: [...partial],
+							})
+						: items,
+					messages: failedAttempt?.droppedStepSaved
+						? failedAttempt.committed
+						: messages,
+				})
+				.catch(() => false);
+			if (switched) return "failed";
+		}
 		let paused: ModelSwitchItem | undefined;
 		let exhausted = "";
 		// Failover to another connection plans from the database: on a turn

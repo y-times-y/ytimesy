@@ -943,6 +943,65 @@ describe("Claude Code runner", () => {
 		expect(order.indexOf("context")).toBeLessThan(order.indexOf("finish"));
 	});
 
+	it("shows Claude Code's own breakdown over our reading", async () => {
+		const vm = new FakeVm();
+		vm.emit(
+			init,
+			{
+				type: "control_response",
+				response: {
+					response: {
+						totalTokens: 21000,
+						maxTokens: 400000,
+						autoCompactThreshold: 367000,
+						isAutoCompactEnabled: true,
+						messageBreakdown: {
+							toolCallTokens: 50,
+							toolResultTokens: 450,
+							assistantMessageTokens: 300,
+							userMessageTokens: 200,
+						},
+					},
+				},
+			},
+			success,
+		);
+		vm.status = "0";
+		const step = input(vm);
+		await runClaudeCodeStep(step);
+		expect(step.events.filter((event) => event.type === "context")).toEqual([
+			{
+				type: "context",
+				compacting: false,
+				context: {
+					last: { totalTokens: 21000 },
+					modelContextWindow: 400000,
+					compactAtTokens: 367000,
+					parts: { instructions: 20000, messages: 500, work: 500 },
+				},
+			},
+		]);
+	});
+
+	it("answers a /compact, which Claude Code ends without words", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, { ...success, result: "", num_turns: 0 });
+		vm.status = "0";
+		const step = input(vm, {
+			messages: [{ role: "user", content: "/compact" }],
+		});
+		const result = await runClaudeCodeStep(step);
+		expect(step.events).toContainEqual({
+			type: "text-delta",
+			id: "compacted",
+			text: "Compacted the conversation.",
+		});
+		expect(result.messages.at(-1)).toEqual({
+			role: "assistant",
+			content: "Compacted the conversation.",
+		});
+	});
+
 	it("still records the context reading when the result names no window", async () => {
 		const vm = new FakeVm();
 		vm.emit(

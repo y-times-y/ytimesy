@@ -99,6 +99,7 @@ import type { commitSessionTurn } from "../services/turn-commit";
 import type { subagentMemory, turnMemory } from "../services/turn-memory";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { YSquaredToolDeps } from "../services/y-squared-tools";
+import type { SpentPlan } from "./local-plan-switch";
 import type { enqueueAgentTaskEvent } from "./queue";
 
 /**
@@ -387,6 +388,11 @@ export interface TurnPorts {
 	 * it. Unset elsewhere: recorded here (services/interruption-monitoring.ts).
 	 */
 	readonly turnFailed?: (cause: string) => void;
+	/**
+	 * A computer's own chat whose subscription is used up: true when the same
+	 * turn goes on with another one (local-plan-switch.ts).
+	 */
+	readonly planSpent?: (stopped: SpentPlan) => Promise<boolean>;
 	/**
 	 * Set on a turn server and on a computer: neither has a database to read
 	 * the write pressure from (services/write-pressure.ts), so their progress

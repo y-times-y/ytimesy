@@ -29,6 +29,7 @@ import { modelMismatch } from "#/domain/quiet-failure";
 import { noteModelLook } from "#/features/app/quiet-model-look";
 import { modRuntime, useModSlots } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
+import { LowMemoryCard, useLowMemoryQuestion } from "./low-memory-card";
 import { useLocalSuggestion, useSuggestionsOn } from "./next-suggestion-client";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
@@ -70,7 +71,7 @@ import {
 	type AgentTaskActivity,
 	helperHasOlderItems,
 } from "#/domain/child-task-activity";
-import { isClaudeCodeRoute } from "#/domain/claude-code-route";
+import { isClaudeCodeRoute, runsClaudeCode } from "#/domain/claude-code-route";
 import {
 	composerDraftKey,
 	createDraftSaver,
@@ -157,7 +158,11 @@ import {
 	isPastedText,
 	nextPastedTextNumber,
 } from "#/domain/pasted-text";
-import { type Project, projectRepositoryName } from "#/domain/projects";
+import {
+	cloudProjectOfFolder,
+	type Project,
+	projectRepositoryName,
+} from "#/domain/projects";
 import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
 import {
 	draftWithReturned,
@@ -2028,6 +2033,15 @@ export function SessionLauncher({
 	}
 	const slashDraft = parseSlashDraft(draft);
 	const claudeRoute = isClaudeCodeRoute(modelId);
+	// A runner that reports Claude's compacting point also takes /compact; an
+	// older desktop version would wait on it for ever.
+	const claudeAgent = runsClaudeCode(modelId);
+	const claudeCompacts =
+		claudeAgent &&
+		// The reading is Claude's own, not that of a model used before it.
+		runsClaudeCode(session.listedModelId) &&
+		(session.usage?.context ?? recordedContextUsage(session.items)?.context)
+			?.compactAtTokens !== undefined;
 	const slashCommands = useMemo(
 		() =>
 			composerSlashCommands({
@@ -2037,16 +2051,23 @@ export function SessionLauncher({
 				canSend: composerReady,
 				hasLastUserMessage: Boolean(lastUserText),
 				hasModels: models.length > 0,
-				canCompact: composerReady && Boolean(lastUserText) && !claudeRoute,
-				compactUnavailableReason: claudeRoute
-					? "Claude Agent manages its own context"
-					: undefined,
+				canCompact:
+					// A chat on a computer needs no cloud connection.
+					(composerReady || localModelChosen) &&
+					Boolean(lastUserText) &&
+					(!claudeAgent || claudeCompacts),
+				compactUnavailableReason:
+					claudeAgent && !claudeCompacts
+						? "Claude Agent manages its own context"
+						: undefined,
 			}),
 		[
 			composerReady,
 			harnessId,
 			lastUserText,
-			claudeRoute,
+			localModelChosen,
+			claudeAgent,
+			claudeCompacts,
 			models.length,
 			harnessReady,
 			turnStatus,
@@ -2410,6 +2431,43 @@ export function SessionLauncher({
 		setChangeCardFor(takesFirstChatCard(id) ? id : null);
 	}, [side, ySquaredKind, customizationOn, session.agentSessionId, hasTurn]);
 
+	const lowMemory = useLowMemoryQuestion(
+		newChat &&
+			!side &&
+			!ySquaredKind &&
+			localModelChosen &&
+			target?.here === true,
+		Boolean(draft.trim()),
+		localFolder ?? null,
+	);
+	// Start in the cloud: the message goes once the chat is placed there, through
+	// the cloud's own steps (its model, GitHub, the consent question).
+	const cloudProject = cloudProjectOfFolder(
+		lowMemory.shown?.repository,
+		selectedProject,
+		projects,
+	);
+	const [startingInCloud, setStartingInCloud] = useState<{
+		draft: string;
+		projectId: string;
+	} | null>(null);
+	useEffect(() => {
+		if (startingInCloud === null) return;
+		// Changed since: the person sends it themselves.
+		if (draft !== startingInCloud.draft) return setStartingInCloud(null);
+		if (newChatPlace?.kind !== "cloud" || localModelChosen) return;
+		// Never into a project that does not hold the folder's repository.
+		if (startingInCloud.projectId !== selectedProject?.id) return;
+		setStartingInCloud(null);
+		sendTextLatest.current(draft);
+	}, [
+		startingInCloud,
+		newChatPlace,
+		localModelChosen,
+		draft,
+		selectedProject?.id,
+	]);
+
 	function sendText(typed: string, continueOn?: string, messageId?: string) {
 		const text = sendableDraft(typed);
 		const projectNotice = text
@@ -2482,6 +2540,11 @@ export function SessionLauncher({
 			return;
 		}
 		setFolderAskedFor(null);
+		// The Mac is low on memory: the person says where it starts. The text stays.
+		if (localPlace && lowMemory.holds()) {
+			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
+			return;
+		}
 		// It is going now, whoever sent it: nothing waits to send it again.
 		dropWaitingMessage(window.sessionStorage);
 		setWaitingText(null);
@@ -3218,6 +3281,26 @@ export function SessionLauncher({
 						}
 					/>
 				) : null}
+				{lowMemory.shown ? (
+					<LowMemoryCard
+						load={lowMemory.shown}
+						onCloud={
+							cloudProject
+								? () => {
+										lowMemory.close();
+										setStartingInCloud({ draft, projectId: cloudProject.id });
+										if (cloudProject.id !== selectedProject?.id)
+											onSelectProject(cloudProject.id);
+										chooseWhere(WHERE_CLOUD);
+									}
+								: undefined
+						}
+						onRunHere={() => {
+							lowMemory.runHere();
+							sendText(draft.trim());
+						}}
+					/>
+				) : null}
 				<div className="composer-shell" data-slot="composer">
 					<ComposerSignIn
 						harnessReady={
@@ -3473,12 +3556,24 @@ export function SessionLauncher({
 										recordedContextUsage(session.items) ? (
 										<ContextUsage
 											selectedCapacity={
-												chosenContextWindow(
-													selectedModel?.contextWindow ?? undefined,
-													alternateContext,
-												) ?? selectedModel?.contextCapacity
+												// Claude Code says itself how much of the window it uses.
+												claudeCompacts
+													? undefined
+													: (chosenContextWindow(
+															selectedModel?.contextWindow ?? undefined,
+															alternateContext,
+														) ?? selectedModel?.contextCapacity)
 											}
 											modelChanged={modelId !== session.listedModelId}
+											onCompact={
+												slashCommands.some(
+													(command) =>
+														command.id === "compact" &&
+														command.availability === "ready",
+												)
+													? () => sendText(COMPACT_COMMAND_TEXT)
+													: undefined
+											}
 											context={
 												session.usage?.context ??
 												recordedContextUsage(session.items)?.context

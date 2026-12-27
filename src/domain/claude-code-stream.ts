@@ -1,6 +1,7 @@
 import type { ApiAgentEvent } from "./api-agent-event";
 import type { ApiTokenUsage } from "./api-token-usage";
 import { boxCallRunsOnEdge } from "./claude-box-tools";
+import type { CodexUsage } from "./codex-usage";
 
 /** The MCP server name Claude Code knows ytimesy's own tools by. */
 export const CLAUDE_CODE_MCP_SERVER = "ytimesy";
@@ -52,6 +53,10 @@ export type ClaudeCodeEffect =
 	| { readonly kind: "suggestion"; readonly text: string }
 	/** The context one model call used (its whole input and output), from an assistant line's usage. */
 	| { readonly kind: "context"; readonly totalTokens: number }
+	/** Claude Code started or finished summarizing its own history. */
+	| { readonly kind: "compacting"; readonly active: boolean }
+	/** Its own count of what fills its context (the answer to get_context_usage). */
+	| { readonly kind: "context-usage"; readonly context: ClaudeContext }
 	/** Claude Code's own API error, written as an assistant line: never the agent's reply. */
 	| {
 			readonly kind: "api-error";
@@ -198,7 +203,7 @@ export function claudeCodeFailure(text: string): {
 	resetsAt: number | null;
 } {
 	if (
-		/usage limit|limit reached|out of (extra )?usage|limit will reset/i.test(
+		/usage limit|limit reached|out of (extra )?usage|limit will reset|hit your [^\n·]{0,40}limit/i.test(
 			text,
 		)
 	) {
@@ -254,6 +259,50 @@ function apiErrorText(event: Record<string, unknown>): string | null {
 	return isClaudeCodeApiErrorText(text) ? text : null;
 }
 
+export type ClaudeContext = NonNullable<CodexUsage["context"]>;
+
+/** The request a running Claude Code answers with its context's breakdown (measured on 2.1.357: under half a second, no model call). */
+export const claudeContextRequest = (id: string) =>
+	`${JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "get_context_usage" } })}\n`;
+
+/** Claude Code's breakdown as the context ring shows it; null for any other answer. */
+export function claudeContextUsage(value: unknown): ClaudeContext | null {
+	const usage = record(value);
+	const total = usage?.totalTokens;
+	const window = usage?.maxTokens;
+	if (typeof total !== "number" || typeof window !== "number" || window <= 0)
+		return null;
+	const counts = record(usage?.messageBreakdown);
+	const count = (key: string) => {
+		const tokens = counts?.[key];
+		return typeof tokens === "number" && tokens > 0 ? tokens : 0;
+	};
+	const work = Math.min(
+		total,
+		count("toolCallTokens") + count("toolResultTokens"),
+	);
+	const messages = Math.min(
+		total - work,
+		count("userMessageTokens") + count("assistantMessageTokens"),
+	);
+	const line = usage?.autoCompactThreshold;
+	return {
+		last: { totalTokens: total },
+		modelContextWindow: window,
+		...(usage?.isAutoCompactEnabled !== false &&
+		typeof line === "number" &&
+		line > 0
+			? { compactAtTokens: line }
+			: {}),
+		...(counts
+			? { parts: { instructions: total - work - messages, messages, work } }
+			: {}),
+	};
+}
+
+/** What a /compact turn says: Claude Code itself says nothing. (Its own totals leave its instructions out, so they would not match the ring.) */
+export const COMPACTED_LINE = "Compacted the conversation.";
+
 /**
  * One stream-json line's effects. `lineKey` (the line's byte offset in the
  * run's output) makes text and reasoning ids stable when a step re-reads a
@@ -282,6 +331,16 @@ export function claudeCodeEffects(
 	}
 	const event = record(parsed);
 	if (!event) return [];
+	if (event.type === "control_response") {
+		const context = claudeContextUsage(record(event.response)?.response);
+		return context ? [{ kind: "context-usage", context }] : [];
+	}
+	if (event.type === "system" && event.subtype === "status")
+		return event.status === "compacting"
+			? [{ kind: "compacting", active: true }]
+			: "compact_result" in event
+				? [{ kind: "compacting", active: false }]
+				: [];
 	if (event.type === "system" && event.subtype === "init") {
 		const sessionId =
 			typeof event.session_id === "string" ? event.session_id : null;

@@ -53,6 +53,7 @@ import type { InboxRow } from "../edge/device-hub/device-hub-routes";
 import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
 import type { LocalOwnModel } from "./local-own-model";
+import type { SpentPlan } from "./local-plan-switch";
 import type { QueuedSendsLink } from "./local-queue";
 import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
@@ -575,6 +576,8 @@ export class DeviceEdgeClient {
 	/** The app's heartbeat (shown as online); false once the device is revoked or not enabled. */
 	/** The person's "Ask before using a paid key", as last answered; undefined: not known. */
 	askBeforePaid: boolean | undefined;
+	/** The person's "Switch automatically during outages", answered along with it. */
+	switchesModels: boolean | undefined;
 
 	async register(input: {
 		running: number;
@@ -592,7 +595,12 @@ export class DeviceEdgeClient {
 		if (input.readPaidSetting) {
 			const answer = (await response.json().catch(() => null)) as {
 				askBeforePaid?: unknown;
+				switchesModels?: unknown;
 			} | null;
+			this.switchesModels =
+				response.ok && typeof answer?.switchesModels === "boolean"
+					? answer.switchesModels
+					: undefined;
 			this.askBeforePaid =
 				response.ok && typeof answer?.askBeforePaid === "boolean"
 					? answer.askBeforePaid
@@ -1401,6 +1409,11 @@ export class TurnBoxTurnSession {
 	} | null = null;
 	/** change_model for the chats this computer keeps (set by the runner); absent: the edge answers. */
 	localOwnModel: Pick<LocalOwnModel, "answer"> | null = null;
+	/**
+	 * The turn's subscription is used up: true when the same turn goes on with
+	 * another one (local-plan-switch.ts), so the caller settles nothing.
+	 */
+	planSpent: ((stopped: SpentPlan) => Promise<boolean>) | null = null;
 
 	private async answerPort<Op extends BoxPortOp>(
 		op: Op,

@@ -415,6 +415,8 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 			call<OwnModelAnswer>("ownModel", { request, running }),
 		peerThreadRead: ({ id }) =>
 			call<string>("peerThread", id === undefined ? {} : { id }),
+		// Only a computer's own chat moves this way; a cloud turn plans its own.
+		planSpent: undefined,
 		planFailover: (input) => call("planFailover", input),
 		helperStepDeps: {
 			recordStep: async () =>

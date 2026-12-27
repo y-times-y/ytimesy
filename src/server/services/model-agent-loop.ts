@@ -75,6 +75,7 @@ import {
 	CONTEXT_SUMMARY_INSTRUCTIONS,
 	compactApiHistory,
 	contextMeasurement,
+	contextParts,
 	contextTokenPressure,
 	estimateContextTokens,
 	type FallbackContextPolicy,
@@ -806,18 +807,20 @@ async function executeModelSteps(
 			schema: await asSchema(definition.inputSchema).jsonSchema,
 		})),
 	);
+	const fixedTokens = () =>
+		estimateContextTokens({
+			instructions: input.instructions,
+			tools: toolSchemas.filter(
+				({ name }) => !input.toolOrder || input.toolOrder().includes(name),
+			),
+		});
 	const contextBudget = (_messages: ModelMessage[]) =>
 		modelContextBudget({
 			contextWindow: runtime.contextWindow,
 			maxOutputTokens: runtime.maxOutputTokens,
 			autoCompactTokenLimit: runtime.autoCompactTokenLimit,
 			workingContextTokens: runtime.workingContextTokens,
-			fixedTokens: estimateContextTokens({
-				instructions: input.instructions,
-				tools: toolSchemas.filter(
-					({ name }) => !input.toolOrder || input.toolOrder().includes(name),
-				),
-			}),
+			fixedTokens: fixedTokens(),
 		});
 	const accumulated = { usage: null as ApiTokenUsage | null };
 	/** The history before the last step, when that step was an output-limit cut. */
@@ -1465,14 +1468,25 @@ async function executeModelSteps(
 					step.usage.inputTokens !== undefined &&
 					step.usage.outputTokens !== undefined
 				) {
+					const totalTokens = step.usage.inputTokens + step.usage.outputTokens;
 					await input.onEvent({
 						type: "context",
 						compacting: false,
 						context: {
-							last: {
-								totalTokens: step.usage.inputTokens + step.usage.outputTokens,
-							},
+							last: { totalTokens },
 							modelContextWindow: runtime.contextWindow ?? null,
+							compactAtTokens: contextBudget(history).compactAtTokens,
+							// Tool results came after this reading and are not in it.
+							parts: contextParts(
+								[
+									...history,
+									...step.response.messages.filter(
+										(message) => message.role !== "tool",
+									),
+								],
+								fixedTokens(),
+								totalTokens,
+							),
 						},
 					});
 				}

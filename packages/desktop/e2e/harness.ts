@@ -385,7 +385,7 @@ export class ScriptedModel {
 					model,
 					effort,
 					lastUser: info.text,
-					allUserText: facts.allUserText,
+					allUserText: info.allUserText || facts.allUserText,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
@@ -650,6 +650,7 @@ const waiting = [];
 let ended = false;
 let wakeUp = () => {};
 let control = () => {};
+let contextTokens = 210000;
 let cutCall = () => {};
 const textOf = (content) => typeof content === 'string' ? content : (content || []).map((part) => part.text || '').join('');
 /** The next message written to stdin (null once stdin ended with none left). */
@@ -676,6 +677,10 @@ process.stdin.on('data', (chunk) => {
     unread = unread.slice(end + 1);
     if (!line) continue;
     const event = JSON.parse(line);
+    if (event.type === 'control_request' && event.request.subtype === 'get_context_usage') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: contextTokens, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, messageBreakdown: contextTokens > 100000 ? { toolCallTokens: 20000, toolResultTokens: 120000, userMessageTokens: 12000, assistantMessageTokens: 28000 } : { userMessageTokens: 9000 } } } });
+      continue;
+    }
     if (event.type === 'control_request') { control(event); continue; }
     waiting.push(event);
     // As the real CLI: "now" ends the model call being written; what waits is read next.
@@ -717,7 +722,11 @@ const run = async () => {
     try {
       if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
       const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
-      if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
+      if (!response.ok) {
+        const body = (await response.text()).slice(0, 200);
+        // As the real CLI (2.1): a used-up plan is said in its own words, not as an API error.
+        return { error: body.includes('scripted-spent') ? "You've hit your limit \u00b7 resets 3pm (America/Los_Angeles)" : 'API Error: ' + response.status + ' ' + body };
+      }
       live({ type: 'message_start', message: { id } });
       const read = (line) => {
         if (!line.startsWith('data: ')) return;
@@ -791,6 +800,19 @@ const run = async () => {
     out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }], usage: tokens } });
     out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, modelUsage: { [at('--model') || 'default']: { contextWindow: 200000 } }, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
+  // As the real CLI (2.1.357): its own command, no model turn and no words of its own.
+  if (prompt === '/compact') {
+    out({ type: 'system', subtype: 'status', status: 'compacting', session_id: session });
+    await new Promise((done) => setTimeout(done, 1500));
+    out({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: session });
+    out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+    contextTokens = 41000;
+    out({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'manual', pre_tokens: 210000, post_tokens: 9000 } });
+    if (first) out({ ...first, isReplay: true, session_id: session });
+    out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session });
+    while ((await nextMessage()) !== null) {}
+    process.exit(0);
+  }
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   if (at('--resume') && fs.existsSync(leftover(session))) {
@@ -1071,6 +1093,8 @@ export class Desktop {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
+				// While this file exists it is what the app reads of this computer's memory.
+				YTIMESY_DEV_MEMORY_LOAD_FILE: join(this.dir, "memory-load"),
 				// Links go to this file, not to a browser on the screen; while the second file exists the hand-off is refused.
 				YTIMESY_DEV_OPEN_LOG: this.openedLinksFile,
 				YTIMESY_DEV_OPEN_FAIL: this.refuseLinksFile,

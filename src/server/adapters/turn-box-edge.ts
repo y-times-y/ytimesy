@@ -188,6 +188,13 @@ export function createTurnBoxEdgeOps(
 				);
 				return (await loadModelFailoverPreferences(userId)).askBeforePaid;
 			}).catch(() => true),
+		switchesModels: (userId) =>
+			scope(async () => {
+				const { loadModelFailoverPreferences } = await import(
+					"./model-failover-preferences"
+				);
+				return (await loadModelFailoverPreferences(userId)).enabled;
+			}).catch(() => true),
 		// Moving a local-only chat (docs/design/local-only-chats.md, 4.6).
 		deviceMove: async (userId, _deviceId, request) => {
 			const [{ deviceMove }, { liveDeviceMovePorts }] = await Promise.all([

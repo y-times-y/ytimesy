@@ -7,6 +7,7 @@ import {
 } from "#/domain/local-route";
 import {
 	OWN_MODEL_CONTINUATION_PREFIX,
+	type OwnModelChange,
 	type OwnModelRequest,
 	ownModelContinuationText,
 	ownModelLabel,
@@ -182,6 +183,35 @@ export function createLocalOwnModel(deps: LocalOwnModelDeps) {
 	}
 
 	return {
+		/** The chat's subscription ran out and its turn went on with another model (local-plan-switch.ts): it stays there. */
+		moved(turn: LocalOwnModelTurn, change: OwnModelChange) {
+			const chatId = turn.session_id;
+			const helper = deps.helpers?.get(chatId);
+			if (helper) {
+				const { reasoning: _level, ...budget } = helper.budget ?? {};
+				deps.helpers?.put({
+					...helper,
+					listedModelId: change.modelId,
+					budget: helper.budget
+						? ({
+								...budget,
+								...(change.reasoning ? { reasoning: change.reasoning } : {}),
+							} as typeof helper.budget)
+						: null,
+				});
+				return;
+			}
+			const from = runningOn(turn);
+			if (!from) return;
+			const to: NextModel = {
+				from: from.modelId,
+				modelId: change.modelId,
+				...(change.reasoning ? { reasoning: change.reasoning } : {}),
+			};
+			next.set(chatId, to);
+			moveWaiting(chatId, from.modelId, to);
+			deps.noteModel?.(chatId, change.modelId);
+		},
 		answer: (
 			turn: LocalOwnModelTurn,
 			request: OwnModelRequest,

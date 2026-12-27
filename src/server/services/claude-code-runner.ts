@@ -27,6 +27,8 @@ import {
 	CLAUDE_CODE_MCP_SERVER,
 	type ClaudeCodePlanStep,
 	type ClaudeCodeResult,
+	type ClaudeContext,
+	COMPACTED_LINE,
 	claudeCodeEffects,
 	claudeCodeFailure,
 	claudeCodeProjectDirectory,
@@ -68,6 +70,7 @@ import {
 	PULL_REQUEST_INSTRUCTIONS,
 	PULL_REQUEST_REMINDER,
 } from "#/domain/pull-request-tools";
+import { isCompactCommandText } from "#/domain/slash-command";
 import {
 	READER_LINUX_USER,
 	readerNetworkedCommand,
@@ -668,6 +671,7 @@ async function claudeCodeStep(
 			home,
 			reader.apiError,
 			reader.contextTokens,
+			reader.context,
 		);
 		return input.promptSuggestions
 			? { ...completed, suggestion: suggestionOfRun(shell, runDirectory) }
@@ -979,6 +983,8 @@ class ClaudeLineReader {
 	 * Claude Code reports at the end, it is the composer's context ring.
 	 */
 	contextTokens: number | null = null;
+	/** Claude Code's own count and breakdown, which stands over the one above. */
+	context: ClaudeContext | null = null;
 	constructor(
 		private readonly input: ClaudeCodeStepInput,
 		public sessionId: string | null,
@@ -1013,6 +1019,12 @@ class ClaudeLineReader {
 			} else if (effect.kind === "result") result = effect.result;
 			else if (effect.kind === "context")
 				this.contextTokens = effect.totalTokens;
+			else if (effect.kind === "context-usage") this.context = effect.context;
+			else if (effect.kind === "compacting")
+				await this.input.onEvent({
+					type: "context",
+					compacting: effect.active,
+				});
 			// The SDK script's suggestion is read apart (suggestionOfRun): it follows the result.
 			else if (effect.kind === "event") {
 				if (
@@ -1268,7 +1280,10 @@ async function launchRun(
 	// A resumed session carries its earlier answers, which may still say "gh is
 	// not logged in"; the newest message is what the model weighs most.
 	const prompt =
-		resumeId && !input.reader && !input.ySquared
+		resumeId &&
+		!input.reader &&
+		!input.ySquared &&
+		!isCompactCommandText(request)
 			? `${PULL_REQUEST_REMINDER(input.pullRequestNote)}\n\n${request}`
 			: request;
 	input.addRedaction?.(grant);
@@ -1657,6 +1672,7 @@ async function completeRun(
 	home: string,
 	apiError: string | null,
 	contextTokens: number | null = null,
+	context: ClaudeContext | null = null,
 ): Promise<ClaudeCodeStepResult> {
 	if (result.sessionId && isClaudeCodeSessionId(result.sessionId)) {
 		await input
@@ -1677,7 +1693,9 @@ async function completeRun(
 	// The composer's context ring: how full the window is after this run.
 	// The window can be missing from the result: the reading still counts, and
 	// the composer sizes it against the picked model's window.
-	if (contextTokens !== null)
+	if (context)
+		await input.onEvent({ type: "context", compacting: false, context });
+	else if (contextTokens !== null)
 		await input.onEvent({
 			type: "context",
 			compacting: false,
@@ -1686,13 +1704,20 @@ async function completeRun(
 				modelContextWindow: result.contextWindow ?? null,
 			},
 		});
+	const said =
+		!result.text.trim() &&
+		isCompactCommandText(claudeCodePrompt(input.messages, true))
+			? COMPACTED_LINE
+			: "";
+	if (said)
+		await input.onEvent({ type: "text-delta", id: "compacted", text: said });
 	await input.onEvent({
 		type: "finish",
 		inputTokens: result.usage?.inputTokens ?? null,
 		outputTokens: result.usage?.outputTokens ?? null,
 		reason: "stop",
 	});
-	const text = result.text.trim();
+	const text = result.text.trim() || said;
 	const secrets = input.redact();
 	return {
 		messages: [

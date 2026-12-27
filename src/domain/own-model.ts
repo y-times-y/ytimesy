@@ -57,7 +57,9 @@ const refused = (error: string): OwnModelDecision => ({
 });
 
 function modelChangeOf(item: SessionItem) {
-	return item.kind === "notice" ? item.modelChange : undefined;
+	return item.kind === "notice" || item.kind === "modelSwitch"
+		? item.modelChange
+		: undefined;
 }
 
 function changesSinceLastRequest(

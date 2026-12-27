@@ -74,6 +74,11 @@ export function isClaudeCodeRoute(value: string) {
 	return value.startsWith(ROUTE_PREFIX);
 }
 
+/** Whether Claude Code runs this choice, in the cloud or on a computer. */
+export function runsClaudeCode(modelId: string) {
+	return isClaudeCodeRoute(modelId) || modelId.startsWith("local/claude-code/");
+}
+
 /** The composer's model list for a connected subscription. */
 export function claudeCodeListedModels(): ListedModel[] {
 	return CLAUDE_CODE_MODELS.map((model) => ({
