@@ -56,6 +56,10 @@ for identifier in ids:
         continue
     status = root / (identifier + '.status')
     stopped = None
+    if not status.is_file() and subprocess.run(['tmux', '-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', 'ytimesy-' + identifier.replace('-', '')], capture_output=True).returncode == 0:
+        results.append({'id': identifier, 'running': True, 'startedAt': int(record.get('startedAt') or 0)})
+        continue
+    # Looked for again: a command that ended since the first look has written one.
     if status.is_file():
         raw = status.read_text().strip()
         try:
@@ -64,9 +68,6 @@ for identifier in ids:
         except (ValueError, KeyError):
             code = 'interrupted'
         ended = int(status.stat().st_mtime * 1000)
-    elif subprocess.run(['tmux', '-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', 'ytimesy-' + identifier.replace('-', '')], capture_output=True).returncode == 0:
-        results.append({'id': identifier, 'running': True, 'startedAt': int(record.get('startedAt') or 0)})
-        continue
     else:
         code, ended = 'interrupted', int(time.time() * 1000)
     notified = root / (identifier + '.notified')
