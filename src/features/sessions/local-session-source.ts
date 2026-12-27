@@ -267,6 +267,8 @@ export function createLocalSessionSource(options: {
 	let listing: Promise<Map<string, LocalChatListEntry>> | null = null;
 	/** The last list read got no answer from the computer's runner. */
 	let listUnavailable = false;
+	/** The last list read got no answer at all: what this computer holds is not known. */
+	let unanswered = false;
 	/** The last model of chats whose row names one without its login (older apps). */
 	const bareModels = new Map<string, string>();
 	/** Chats whose last read was local: their token is a local token. */
@@ -301,14 +303,19 @@ export function createLocalSessionSource(options: {
 					// not "this computer holds no chats", and is not kept as if it were.
 					listed = null;
 					listUnavailable = true;
+					unanswered = true;
 					return map;
 				}
 				listUnavailable = false;
+				unanswered = false;
 				return map;
 			})
 			.catch(() => {
 				const none = new Map<string, LocalChatListEntry>();
-				if (listing === reading) listed = { at: now(), chats: none };
+				if (listing === reading) {
+					listed = { at: now(), chats: none };
+					unanswered = true;
+				}
 				return none;
 			})
 			.finally(() => {
@@ -866,8 +873,14 @@ export function createLocalSessionSource(options: {
 		},
 		forgetList,
 		/** This computer's chats, for the sidebar's list (titles, state, and the project each was last seen under). */
+		/**
+		 * This computer's chats; null when it did not answer (busy, or its runner
+		 * restarts). Taken for "no chats", every chat of this computer left the
+		 * sidebar until the next answer.
+		 */
 		async entries() {
-			return [...(await chats()).values()];
+			const held = await chats();
+			return unanswered ? null : [...held.values()];
 		},
 		/**
 		 * The store holds the chat as one that runs here and the server has no

@@ -167,9 +167,9 @@ describe("the list after a chat moved to the cloud", () => {
 		const { source, bridge } = setup({ list: before });
 		await source.entries();
 		bridge.list.mockResolvedValue(after);
-		expect((await source.entries())[0]?.movedToCloud).toBeUndefined();
+		expect((await source.entries())?.[0]?.movedToCloud).toBeUndefined();
 		source.forgetList();
-		expect((await source.entries())[0]?.movedToCloud).toBe(true);
+		expect((await source.entries())?.[0]?.movedToCloud).toBe(true);
 	});
 
 	it("says a chat moved before the server's copy of it lands, for a delta and a whole read", async () => {
@@ -211,7 +211,7 @@ describe("the list after a chat moved to the cloud", () => {
 		answerOld(before);
 		await old;
 		expect((await next)[0]?.movedToCloud).toBe(true);
-		expect((await source.entries())[0]?.movedToCloud).toBe(true);
+		expect((await source.entries())?.[0]?.movedToCloud).toBe(true);
 	});
 });
 
@@ -326,7 +326,7 @@ describe("the page's data source for a chat on this computer", () => {
 				],
 			},
 		});
-		expect((await source.entries()).map((entry) => entry.id)).toEqual([CHAT]);
+		expect((await source.entries())?.map((entry) => entry.id)).toEqual([CHAT]);
 		await source.noteProject(CHAT, "p1");
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
@@ -640,6 +640,23 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		// Recorded first, so the view read after the send already names it.
 		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
+	});
+
+	it("a list this computer did not answer in time says nothing, never 'no chats': the sidebar keeps the rows it has", async () => {
+		const { source, bridge, tick } = setup();
+		expect(await source.entries()).toHaveLength(1);
+		tick(60_000);
+		bridge.list.mockResolvedValueOnce({ available: false } as never);
+		expect(await source.entries()).toBeNull();
+		tick(60_000);
+		bridge.list.mockRejectedValueOnce(new Error("no answer"));
+		expect(await source.entries()).toBeNull();
+		tick(60_000);
+		expect(await source.entries()).toHaveLength(1);
+		// A computer that answers with no chats has none.
+		tick(60_000);
+		bridge.list.mockResolvedValueOnce({ available: true, chats: [] });
+		expect(await source.entries()).toEqual([]);
 	});
 
 	it("a list the restarting runner could not answer is not taken for 'no chats': a send waits for it and is asked of the runner", async () => {
@@ -1102,7 +1119,7 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(view.listedModelId).toBe("");
 		expect(view.listedModelAt).toBeUndefined();
 		expect(view.canSend).toBe(true);
-		expect((await source.entries())[0]?.model).toBeUndefined();
+		expect((await source.entries())?.[0]?.model).toBeUndefined();
 	});
 
 	it("pages older items and reads whole items locally, else from the server", async () => {

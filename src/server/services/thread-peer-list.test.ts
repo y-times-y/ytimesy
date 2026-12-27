@@ -1,9 +1,15 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 
 const db = new PGlite();
 vi.mock("../adapters/database", () => ({ database: () => db }));
+
+// Starting the database and loading the modules is not part of a test's 5 s.
+beforeAll(async () => {
+	await db.waitReady;
+	await import("./thread-peer-read");
+}, 60_000);
 
 const id = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
 
