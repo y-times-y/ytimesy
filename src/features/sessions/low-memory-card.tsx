@@ -11,21 +11,13 @@ import {
 } from "#/domain/low-memory";
 import "./low-memory-card.css";
 
-/** Off until it is switched on in this app (it is being tried out). */
-const SWITCH = "ytimesy.low-memory-card";
 const ANSWER = "ytimesy.low-memory-answer";
-
-const stored = (key: string) => {
-	try {
-		return globalThis.localStorage?.getItem(key) ?? null;
-	} catch {
-		return null;
-	}
-};
 
 function readAnswer(): LowMemoryAnswer | null {
 	try {
-		return JSON.parse(stored(ANSWER) ?? "null") as LowMemoryAnswer | null;
+		return JSON.parse(
+			globalThis.localStorage?.getItem(ANSWER) ?? "null",
+		) as LowMemoryAnswer | null;
 	} catch {
 		return null;
 	}
@@ -45,7 +37,7 @@ export function useLowMemoryQuestion(
 	const reading = useQuery({
 		queryKey: ["local-memory-load", folder],
 		queryFn: () => read?.(folder ?? undefined) ?? null,
-		enabled: here && Boolean(read) && stored(SWITCH) === "1",
+		enabled: here && Boolean(read),
 		refetchInterval: writing ? 30_000 : false,
 		staleTime: 5_000,
 		gcTime: 30_000,

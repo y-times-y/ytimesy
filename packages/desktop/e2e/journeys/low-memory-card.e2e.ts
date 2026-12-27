@@ -38,10 +38,6 @@ async function lowMemory(app: Desktop) {
 			servers: { bytes: 2.8 * GB },
 		}),
 	);
-	await app.c.eval(
-		`localStorage.setItem('ytimesy.low-memory-card', '1')`,
-		false,
-	);
 	await app.reload();
 }
 
