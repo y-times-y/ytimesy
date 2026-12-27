@@ -5,20 +5,38 @@
  * and GitHub (scripts/nightly-qa-summary.ts).
  */
 
-/** Vitest's "Tests  2 failed | 41 passed (43)" line, without the word. */
-export function suiteCounts(log: string): string | null {
-	const lines = log
-		.split("\n")
-		.filter((line) => /^\s*Tests\s{2,}\S/.test(line));
-	const last = lines.at(-1);
-	return last ? last.trim().replace(/^Tests\s+/, "") : null;
+/**
+ * The groups' "Tests  2 failed | 41 passed (43)" lines added up. A group out of
+ * time never prints one, so the comment says how many groups did not finish.
+ */
+export function suiteCounts(logs: readonly string[]): string | null {
+	const totals = new Map<string, number>();
+	let unfinished = 0;
+	for (const log of logs) {
+		const line = log
+			.split("\n")
+			.findLast((text) => /^\s*Tests\s{2,}\S/.test(text));
+		if (!line) unfinished++;
+		for (const [, count, word] of line?.matchAll(
+			/(\d+) (failed|passed|skipped|todo)/g,
+		) ?? [])
+			totals.set(word ?? "", (totals.get(word ?? "") ?? 0) + Number(count));
+	}
+	const sum = [...totals.values()].reduce((a, b) => a + b, 0);
+	const parts = ["failed", "passed", "skipped", "todo"]
+		.filter((word) => totals.has(word))
+		.map((word) => `${totals.get(word)} ${word}`);
+	const counts = parts.length ? `${parts.join(" | ")} (${sum})` : null;
+	if (!unfinished) return counts;
+	const late = `${unfinished} of ${logs.length} groups did not finish`;
+	return counts ? `${counts}, ${late}` : late;
 }
 
 const MAX_SUMMARY_LINES = 12;
 
 export function nightlyQaComment(input: {
 	readonly now: number;
-	/** The suite step's outcome: success, failure, cancelled, skipped. */
+	/** The suite's result: success, failure, cancelled, skipped. */
 	readonly suite: string;
 	readonly counts: string | null;
 	/** The agent step's outcome ("skipped" when it did not start). */

@@ -35,8 +35,9 @@ core journeys (`packages/desktop/e2e/core-journeys.txt`), every journey it adds
 or changes, and, when it edits the shared journey code (`harness.ts`,
 `mods.ts`, `web.ts`, ...), every journey that edit can reach
 (`journeys-reached.mjs`), in groups of about five minutes: they are the gate. Pushes to main run all of them
-on Linux (8 jobs) and on macOS (4 jobs), as does the nightly run, and a desktop
-release runs the full macOS set before its draft is made. A pull request that
+on Linux (8 jobs) and on macOS (`e2e-mac.yml`, 4 jobs), the nightly run all of
+them on macOS, and no desktop release gets a draft before the full macOS set
+passed on its commit. A pull request that
 changes the stack the journeys run on, these workflows or the dependencies runs
 all of them too (10 jobs).
 Another journey can therefore break after a merge: whoever turns `main` red
@@ -97,9 +98,12 @@ broken for an unrelated reason; say why in the pull request.
 1. A pull request adds the `## [<version>]` section to
    `packages/desktop/CHANGELOG.md`.
 2. After it merges and CI is green: `git tag desktop-v<version>` on main and
-   push the tag. The preflight job runs before the signed build and fails
-   fast if anything is missing. The user journeys run on the tagged sources;
-   no draft release is made unless they pass. (They cannot run against the
+   push the tag. Wait for **E2E Mac** too: when it is green on the commit you
+   tag, the release does not run the same journeys again, which saves about 40
+   minutes. (`gh workflow run e2e-mac.yml --ref main` starts it by hand.) The
+   preflight job runs before the signed build and fails fast if anything is
+   missing. The user journeys run on the tagged sources unless they passed on
+   that commit; no draft release is made unless they pass. (They cannot run against the
    packaged app itself: an installed build ignores the development hooks that
    hide its window and answer its native recovery-key and folder dialogs. The
    packaged app gets the smoke test.)

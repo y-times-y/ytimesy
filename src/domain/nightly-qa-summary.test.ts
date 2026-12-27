@@ -4,12 +4,20 @@ import { nightlyQaComment, suiteCounts } from "./nightly-qa-summary";
 const at = Date.UTC(2026, 11, 13, 11, 40);
 
 describe("the suite's counts", () => {
-	it("reads vitest's Tests line", () => {
+	it("adds up vitest's Tests lines of the groups", () => {
 		expect(
-			suiteCounts("...\n      Tests  2 failed | 41 passed (43)\n   Start at"),
-		).toBe("2 failed | 41 passed (43)");
-		expect(suiteCounts(" Tests  43 passed (43)")).toBe("43 passed (43)");
-		expect(suiteCounts("no summary")).toBeNull();
+			suiteCounts([
+				"...\n      Tests  2 failed | 41 passed (43)\n   Start at",
+				" Tests  30 passed | 1 skipped (31)",
+			]),
+		).toBe("2 failed | 71 passed | 1 skipped (74)");
+		expect(suiteCounts([])).toBeNull();
+	});
+	it("says when a group ran out of time", () => {
+		expect(suiteCounts([" Tests  43 passed (43)", "stopped"])).toBe(
+			"43 passed (43), 1 of 2 groups did not finish",
+		);
+		expect(suiteCounts(["stopped"])).toBe("1 of 1 groups did not finish");
 	});
 });
 

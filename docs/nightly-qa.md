@@ -6,17 +6,17 @@ it finds into failing journeys. Decision: the owner, 2026-12-12.
 
 Workflow: `.github/workflows/nightly-qa.yml`. Runs at 02:00 Pacific
 (standard time; 03:00 in summer), and by hand from Actions > Nightly QA > Run
-workflow (with an optional shorter agent cap). One job on a macOS runner (free
-for this public repository).
+workflow (with an optional shorter agent cap). macOS runners are free for this
+public repository.
 
 ## What it does
 
-1. Builds the latest `main` (web build for the stack, desktop app).
-2. Runs the whole journey suite: `pnpm e2e:desktop`, every file in
-   `packages/desktop/e2e/journeys` (the messy-data and control-matrix journeys
-   included once they are on main). The journeys use the scripted model: no
-   model spend. A red suite does not stop the night.
-3. Runs a Claude Code session in the same job (`anthropics/claude-code-action`,
+1. Runs the whole journey suite on the latest `main`: `e2e-mac.yml`, every file
+   in `packages/desktop/e2e/journeys` in four groups. The journeys use the
+   scripted model: no model spend. A red suite does not stop the night, but the
+   run ends red.
+2. Checks that the agent's secret is there; without it no Mac is set up for it.
+3. Runs a Claude Code session on a Mac (`anthropics/claude-code-action`,
    pinned to a release commit) on the owner's Claude plan. Its job is below.
 4. Posts one morning comment on the open issue labelled `nightly-qa` (made on
    the first run), dated in Pacific time: the suite's counts, the agent's own
@@ -93,7 +93,7 @@ The prompt in the workflow points the agent here. It runs on the checkout of
 
 1. **Time.** Check `date +%s` against the deadline before each new step. Stop
    starting new work 10 minutes before it. Write the summary before it.
-2. **Do not repeat the suite.** Its log is in the folder the prompt names.
+2. **Do not repeat the suite.** Its logs are in the folder the prompt names.
    Read which journeys failed; a failure there is already visible and needs no
    PR of yours.
 3. **Explore like a power user**, with the existing harness
