@@ -2,13 +2,15 @@ import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import { BaseSequencer, type TestSpecification } from "vitest/node";
 
-/** Seconds the slow test files take on CI; refresh from a run's reports when shards drift apart. */
+/** Seconds the slow test files take on CI; `pnpm ci:times` refreshes them when shards drift apart. */
 const SLOW = JSON.parse(
 	readFileSync(new URL("../tests/slow-files.json", import.meta.url), "utf8"),
 ) as Record<string, number>;
 
-/** A file not listed above. */
+/** A unit test file not listed above. */
 const QUICK = 0.5;
+/** A journey not listed above (a new one): about the median of those listed. */
+const NEW_JOURNEY = 40;
 
 /**
  * Splits files so the shards take about the same time: slowest first, each onto
@@ -23,7 +25,8 @@ export function splitByTime(
 		files: [] as string[],
 		load: 0,
 	}));
-	const weight = (file: string) => seconds[file] ?? QUICK;
+	const weight = (file: string) =>
+		seconds[file] ?? (file.endsWith(".e2e.ts") ? NEW_JOURNEY : QUICK);
 	for (const file of [...files].sort(
 		(a, b) => weight(b) - weight(a) || (a < b ? -1 : 1),
 	)) {

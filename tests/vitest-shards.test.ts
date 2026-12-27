@@ -17,3 +17,8 @@ it("splits the same way whatever order the files arrive in", () => {
 		splitByTime(["x", "y", "z"], 2, seconds),
 	);
 });
+
+it("counts a journey nobody has timed yet as an ordinary one, not as free", () => {
+	const shards = splitByTime(["new.e2e.ts", "a", "b"], 2, { a: 30, b: 5 });
+	expect(shards).toEqual([["new.e2e.ts"], ["a", "b"]]);
+});
