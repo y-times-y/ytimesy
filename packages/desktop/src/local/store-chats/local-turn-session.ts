@@ -17,6 +17,7 @@
 import nodePath from "node:path";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import {
+	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
 	isClaudeCommandId,
 	withBackgroundCommandExits,
 } from "../../../../../src/domain/background-command.ts";
@@ -622,21 +623,16 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							const folder = info?.meta?.folder;
 							const modelId = nextRoute(chatId);
 							if (!folder || !modelId) return null;
-							// Only the newest tool calls are opened (a command card is one).
-							const calls = store
-								.itemSummaries(chatId)
-								.filter((row) => row.kind === "dynamicToolCall" && row.itemId)
-								.slice(-40);
 							const ids = new Set<string>(also);
-							for (const row of calls) {
-								const item = store.itemDetail(chatId, row.itemId as string);
-								if (item?.kind !== "dynamicToolCall" || !item.background)
-									continue;
-								// Claude Code's own are only what the runner says is open.
-								if (isClaudeCommandId(item.background.id)) continue;
-								if (item.background.exitCode === undefined)
-									ids.add(item.background.id);
-								else ids.delete(item.background.id);
+							for (const { id, startedAt } of store.openCommands(chatId)
+								.running) {
+								// Claude Code's own are only what the runner says is open; one past the safety cap has ended.
+								if (
+									!isClaudeCommandId(id) &&
+									Date.now() - startedAt <=
+										BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS * 1000
+								)
+									ids.add(id);
 							}
 							return ids.size
 								? { ids: [...ids].slice(-20), folder, modelId }
@@ -649,17 +645,11 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						"close-background",
 						chatId,
 						() => {
-							const ids = new Set(exits.map((exit) => exit.id));
-							for (const row of store.itemSummaries(chatId)) {
-								if (row.kind !== "dynamicToolCall" || !row.itemId) continue;
-								const item = store.itemDetail(chatId, row.itemId);
-								if (
-									item?.kind !== "dynamicToolCall" ||
-									!item.background ||
-									item.background.exitCode !== undefined ||
-									!ids.has(item.background.id)
-								)
-									continue;
+							const { itemIds } = store.openCommands(chatId);
+							for (const { id } of exits) {
+								const itemId = itemIds.get(id);
+								const item = itemId && store.itemDetail(chatId, itemId);
+								if (!item) continue;
 								const [closed] = withBackgroundCommandExits(
 									[item],
 									exits.map((exit) => ({ ...exit, announced: false })),

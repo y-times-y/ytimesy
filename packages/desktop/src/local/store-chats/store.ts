@@ -23,6 +23,10 @@ import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import type { ApiTokenUsage } from "../../../../../src/domain/api-token-usage.ts";
+import type {
+	BackgroundCommandRecord,
+	OpenCommands,
+} from "../../../../../src/domain/background-command.ts";
 import { normalizeChatTitle } from "../../../../../src/domain/chat-title.ts";
 import { startsTurn } from "../../../../../src/domain/child-task-activity.ts";
 import type { LocalUsageRow } from "../../../../../src/domain/local-chat-reads.ts";
@@ -451,6 +455,9 @@ function sqlText(value: unknown) {
 	return typeof value === "string" ? value : String(value);
 }
 
+/** The newest tool calls a chat's first read looks through for open commands: a long chat is never opened whole. */
+const OPEN_CARDS_SCANNED = 1_000;
+
 export class ChatStore {
 	private readonly db: DatabaseSync;
 	private readonly sealer: Sealer;
@@ -460,6 +467,20 @@ export class ChatStore {
 	private readonly backupsKept: number;
 	/** chat -> position -> content hash (hex): what the database holds, so an unchanged item is not written again. */
 	private readonly itemHashes = new Map<string, Map<number, string>>();
+	/** Cards of background commands without an end, by position, as of an item revision (openCommands). */
+	private readonly openCards = new Map<
+		string,
+		{
+			rev: number;
+			readonly cards: Map<
+				number,
+				{
+					readonly background: BackgroundCommandRecord;
+					readonly itemId: string;
+				}
+			>;
+		}
+	>();
 	private readonly messageHashes = new Map<string, Map<number, string>>();
 	/** Items last written from this very object: progress skips them without hashing. */
 	private readonly refs = new Map<string, Map<number, object>>();
@@ -2465,6 +2486,62 @@ export class ChatStore {
 			"select min(position) p from item where chat_id=? and rev>?",
 		).get(chatId, rev) as { p: number | null };
 		return row.p === null ? null : Number(row.p);
+	}
+
+	/**
+	 * The background commands the chat's cards leave open, and since when that
+	 * holds: now, or the start of the turn that runs (its own are in its live
+	 * items first). Kept by item revision, so a read opens only the cards
+	 * written since the last one.
+	 */
+	openCommands(chatId: string): OpenCommands & {
+		readonly itemIds: ReadonlyMap<string, string>;
+	} {
+		const chat = this.prepare(
+			"select items_rev r, (select count(*) from item where chat_id=chat.id) n, (select min(started_at) from turn where chat_id=chat.id and state='running') s from chat where id=?",
+		).get(chatId) as { r: number; n: number; s: number | null } | undefined;
+		const at = chat?.s == null ? this.now() : Number(chat.s);
+		if (!chat) return { at, running: [], itemIds: new Map() };
+		let held = this.openCards.get(chatId);
+		if (!held || held.rev > Number(chat.r)) {
+			held = { rev: -1, cards: new Map() };
+			this.openCards.set(chatId, held);
+		}
+		if (held.rev !== Number(chat.r)) {
+			const rows = this.prepare(
+				held.rev < 0
+					? `select position, item_id, body from item where chat_id=? and rev>? and kind='dynamicToolCall' order by position desc limit ${OPEN_CARDS_SCANNED}`
+					: "select position, item_id, case when kind='dynamicToolCall' then body end body from item where chat_id=? and rev>?",
+			).all(chatId, held.rev) as {
+				position: number;
+				item_id: string;
+				body: Uint8Array | null;
+			}[];
+			for (const row of rows) {
+				const position = Number(row.position);
+				held.cards.delete(position);
+				if (!row.body) continue;
+				const text = this.sealer.open(row.body, `item|${chatId}|${position}`);
+				if (!text.includes('"background":{')) continue;
+				const { background } = JSON.parse(text) as {
+					background?: BackgroundCommandRecord;
+				};
+				if (background?.id && background.exitCode === undefined)
+					held.cards.set(position, { background, itemId: row.item_id });
+			}
+			held.rev = Number(chat.r);
+		}
+		// Rows past the end were removed (a turn rewritten shorter).
+		for (const position of held.cards.keys())
+			if (position >= Number(chat.n)) held.cards.delete(position);
+		const cards = [...held.cards].sort(([a], [b]) => a - b);
+		return {
+			at,
+			running: cards.map(([, card]) => card.background),
+			itemIds: new Map(
+				cards.map(([, card]) => [card.background.id, card.itemId]),
+			),
+		};
 	}
 
 	/** One item whole, by id, when it is a tool call or a canvas (what a page read cuts). */

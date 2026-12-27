@@ -15,7 +15,10 @@ import {
 	appCustomizeInstructions,
 } from "#/domain/app-customize";
 import { artifactInstructions } from "#/domain/artifact";
-import { backgroundCommandLabel } from "#/domain/background-command";
+import {
+	backgroundCommandLabel,
+	formatCommandDuration,
+} from "#/domain/background-command";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
 	CLAUDE_EDIT_NATIVE_TOOLS,
@@ -74,6 +77,10 @@ import { memoryCoreTools } from "../services/memory-core-tools";
 import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
+import {
+	STOP_COMMAND_TOOL,
+	stopCommandTools,
+} from "../services/stop-command-tool";
 import { threadPeerTools } from "../services/thread-peer-tools";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
@@ -222,8 +229,8 @@ const inputLine = (uuid: string, text: string, cut = false) =>
 	`${JSON.stringify({ type: "user", uuid, ...(cut ? { priority: "now" } : {}), message: { role: "user", content: [{ type: "text", text }] } })}\n`;
 
 /** What a model that starts beside its own running commands is told (the CLI says they did not finish). */
-const stillRunningNote = (labels: readonly string[]) =>
-	`Runtime note, not a user request: background commands you started earlier in this chat are still running, whatever another notice says: ${labels.map((label) => `\`${label}\``).join(", ")}. Do not start them again.`;
+const stillRunningNote = (tasks: readonly ClaudeTask[]) =>
+	`Runtime note, not a user request: background commands you started earlier in this chat are still running, whatever another notice says: ${tasks.map((task) => `\`${task.label}\` (${formatCommandDuration(Date.now() - task.startedAt)}, id ${task.commandId})`).join(", ")}. Do not start them again; end one you no longer need, or are about to replace, with ${STOP_COMMAND_TOOL}.`;
 
 type OpenTask = {
 	readonly toolUseId: string | null;
@@ -828,6 +835,14 @@ async function runClaudeCodeTurn(
 					}),
 				})
 			: {};
+	// Its own commands of earlier turns: this turn's CLI did not start them.
+	const stopTools: ToolSet =
+		background && !ySquared
+			? stopCommandTools({
+					running: () => background.running(turn.session_id),
+					stop: (id) => background.stop(id),
+				})
+			: {};
 	// The project's other threads: the same two tools as our own agent's root chat.
 	const threadTools: ToolSet =
 		!ySquared && worktree && rootChat && owner && !isSideChat(owner)
@@ -866,6 +881,7 @@ async function runClaudeCodeTurn(
 					...Object.keys(moveTools),
 					...Object.keys(wakeTools),
 					...Object.keys(threadTools),
+					...Object.keys(stopTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 		readOnly,
@@ -1009,6 +1025,7 @@ async function runClaudeCodeTurn(
 					...moveTools,
 					...wakeTools,
 					...threadTools,
+					...stopTools,
 					...ownModelTools,
 					...delegation,
 					...computerTurn?.tools,
@@ -1173,9 +1190,7 @@ async function runClaudeCodeTurn(
 	// A CLI that is gone before it read its input says so by its exit.
 	child.stdin?.on("error", () => undefined);
 	const sentPrompt =
-		resume && left.length
-			? `${stillRunningNote(left.map((task) => task.label))}\n\n${prompt}`
-			: prompt;
+		resume && left.length ? `${stillRunningNote(left)}\n\n${prompt}` : prompt;
 	const promptId = randomUUID();
 	if (background) child.stdin?.write(inputLine(promptId, sentPrompt));
 	else child.stdin?.end(sentPrompt);
@@ -1226,9 +1241,11 @@ async function runClaudeCodeTurn(
 					typeof event.tool_use_id === "string" ? event.tool_use_id : null;
 				openTasks.set(event.task_id, {
 					toolUseId,
+					// What the agent says it is for; the command itself is on its card.
 					label: backgroundCommandLabel(
-						(toolUseId && commands.get(toolUseId)) ||
-							String(event.description ?? ""),
+						String(event.description ?? "") ||
+							(toolUseId && commands.get(toolUseId)) ||
+							"",
 					),
 					startedAt: Date.now(),
 				});

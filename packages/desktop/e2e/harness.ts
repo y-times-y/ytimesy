@@ -2476,6 +2476,19 @@ export class Desktop {
 		this.step = "the journey's own steps, after a restart";
 	}
 
+	/** The app is force-quit: none of its own closing runs. `whileGone` looks around, then it starts again. */
+	async forceQuit(whileGone: () => void | Promise<void>) {
+		await this.keepToasts();
+		this.cdp?.close();
+		this.cdp = undefined;
+		this.step = "the app to be force-quit";
+		if (this.app?.pid) process.kill(this.app.pid, "SIGKILL");
+		await this.app?.closed;
+		await whileGone();
+		await this.launch();
+		this.step = "the journey's own steps, after a restart";
+	}
+
 	/** Quits the app normally and starts it again on the same profile. */
 	async restart() {
 		await this.keepToasts();
