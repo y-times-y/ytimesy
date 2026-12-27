@@ -40,6 +40,9 @@ function fakeProduction(
 		clock: 1_000_000,
 		deploys: [] as { url: string; body: unknown }[],
 		ssmWrites: [] as string[],
+		rollout: "*",
+		/** How many servers restarted in each tick: two at once is an outage. */
+		restarts: [] as string[][],
 	};
 	const buildOf = (thing: string) =>
 		thing.includes("old") || thing === OLD ? "old-build" : "new-build";
@@ -98,8 +101,11 @@ function fakeProduction(
 				`${name}=${name.endsWith("env-rev") ? "<now>" : value}`,
 			);
 			if (name.endsWith("/release")) state.pointer = value;
+			if (name.endsWith("/rollout")) state.rollout = value;
 			return "{}";
 		}
+		if (args[1] === "describe-auto-scaling-groups")
+			return JSON.stringify(Object.keys(state.servers));
 		if (args[1] === "filter-log-events") {
 			const since = Number(args[args.indexOf("--start-time") + 1]);
 			const id = (
@@ -113,11 +119,17 @@ function fakeProduction(
 		}
 		throw new Error(`unexpected aws ${args.join(" ")}`);
 	};
-	/** Servers apply the pointer on their next timer tick. */
+	/** Servers apply the pointer on their next timer tick, when the rollout lets them. */
 	const tick = () => {
 		state.clock += 5_000;
+		const restarted: string[] = [];
+		state.restarts.push(restarted);
 		for (const id of Object.keys(state.servers))
-			if (state.servers[id] !== state.pointer) {
+			if (
+				state.servers[id] !== state.pointer &&
+				(state.rollout === "*" || state.rollout.includes(`${id}=out`))
+			) {
+				restarted.push(id);
 				state.servers[id] = state.pointer;
 				const rel = state.pointer.replace("releases/", "").replace(".tgz", "");
 				state.logs.push({
@@ -243,10 +255,18 @@ describe("capture, then roll back", () => {
 		expect(outcome.errors).toEqual([]);
 		expect(outcome.verified).toBe(true);
 		expect(p.state.pointer).toBe(OLD);
-		// The rollout gate opens last, so no held server applies the failed release in between.
+		// One server at a time (2026-12-26: both restarted at once and people saw a 502).
+		expect(p.state.restarts.filter((r) => r.length)).toEqual([
+			["i-1"],
+			["i-2"],
+		]);
+		// The others are held before the pointer moves; the gate opens last.
 		expect(p.state.ssmWrites).toEqual([
+			"/ytimesy/origin/rollout=i-1=out,i-2=serve",
 			`/ytimesy/origin/release=${OLD}`,
 			"/ytimesy/origin/env-rev=<now>",
+			"/ytimesy/origin/rollout=i-1=serve,i-2=serve",
+			"/ytimesy/origin/rollout=i-1=serve,i-2=out",
 			"/ytimesy/origin/rollout=*",
 		]);
 		expect(p.state.workers["edge-prod"]?.[0]?.version_id).toBe("edge-old");
@@ -274,6 +294,8 @@ describe("capture, then roll back", () => {
 		});
 		expect(outcome.verified).toBe(false);
 		expect(outcome.lastRead?.site).toBe("new-build");
+		// The first server never took it: nobody else was taken out of service.
+		expect(p.state.rollout).toBe("i-1=serve,i-2=serve");
 	});
 
 	it("leaves a Worker another deploy replaced since the check started", async () => {
