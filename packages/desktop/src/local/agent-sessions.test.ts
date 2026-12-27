@@ -78,7 +78,7 @@ describe("listing the sessions on this computer", () => {
 	it("shows folders under the home as ~/ and gives the page only opaque ids", async () => {
 		const answer = await service().list();
 		const plain = answer.sessions.find((row) => row.folder === world.plain);
-		expect(plain?.display).toBe("~/notes");
+		expect(plain?.display).toBe(path.join("~", "notes"));
 		for (const row of answer.sessions) {
 			expect(row.id).toMatch(/^[0-9a-f]{24}$/);
 			expect(JSON.stringify(row)).not.toContain(".jsonl");
@@ -340,14 +340,14 @@ describe("preparing one session to continue", () => {
 		expect(gone.ok && gone.prepared.folderNote).toBeNull();
 		const elsewhere = await prepareWith(() => ({
 			kind: "create",
-			folder: `${world.home}/ytimesy/app`,
+			folder: path.join(world.home, "ytimesy", "app"),
 			fallback: true,
 		}));
 		expect(elsewhere.ok && elsewhere.prepared.folder).toBe(
-			`${world.home}/ytimesy/app`,
+			path.join(world.home, "ytimesy", "app"),
 		);
 		expect(elsewhere.ok && elsewhere.prepared.folderNote).toBe(
-			"Works in ~/ytimesy/app.",
+			`Works in ${path.join("~", "ytimesy", "app")}.`,
 		);
 		const refused = await prepareWith(() => ({
 			kind: "refused",

@@ -218,7 +218,8 @@ it("recognises project markers, including *.xcodeproj", async () => {
 		).resolves.toBeTruthy();
 		fs.rmSync(base, { recursive: true, force: true });
 	}
-});
+	// Twelve thousand files: slow on Windows.
+}, 120_000);
 
 it("writes default ignores to .git/info/exclude, never .gitignore", async () => {
 	const { folder, env, git } = plainFolder();
