@@ -738,6 +738,8 @@ const run = async () => {
     } finally { cutCall = () => {}; }
     return tool ? { id, text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { id, text };
   };
+  // As the real CLI: each message says how full the context is; only the result names the window.
+  const tokens = { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 24000, cache_creation_input_tokens: 0 };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
     const messages = [{ role: 'user', content }];
@@ -761,7 +763,7 @@ const run = async () => {
       const { id, name, input } = reply.tool;
       // What it says beside a call is a message of its own, as from the real CLI.
       if (reply.text) out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }], usage: tokens } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
       const nap = name === 'Bash' && /^sleep (\\d+)$/.exec(String(input.command || ''));
@@ -779,8 +781,8 @@ const run = async () => {
       out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
       return;
     }
-    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
+    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }], usage: tokens } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, modelUsage: { [at('--model') || 'default']: { contextWindow: 200000 } }, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });

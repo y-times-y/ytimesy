@@ -19,6 +19,7 @@ To release: rename `Unreleased` to the version and date, then tag
 - Claude Code chats on your computer work on files the way cloud chats do: with Bash, and an image viewer for pictures. If you have your own Claude Code hooks or rules for its file tools, those tools stay on.
 
 ### Fixed
+- With Claude Code, the context ring keeps its number while a turn runs. It said "No usage reported yet" until the turn ended.
 - Background commands: the list shows only what still runs, and commands nobody needs are no longer left running.
 - Opened straight from the download window or from Downloads, ytimesy could never update itself. It now offers to move to Applications, and opens the copy you already have there if that one is as new.
 - The first message in a project with no commits yet gets its answer.

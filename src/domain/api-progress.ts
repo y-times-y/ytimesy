@@ -45,17 +45,39 @@ import {
 	SECRET_REASON_LIMIT,
 	SECRET_REQUEST_LIMIT,
 } from "./secret-request";
-import type { SessionItem } from "./session-item";
+import type { SessionItem, UserMessageItem } from "./session-item";
 import { publicToolDetail } from "./tool-detail";
 import { ASK_USER_TOOL, askedQuestions } from "./user-question";
 
-export function recordedContextUsage(items: readonly SessionItem[]) {
+/**
+ * The chat's newest context reading. Claude Code names its window only as a
+ * turn ends: until then a reading has no window, and the last one named sizes it
+ * (the ring said "No usage reported yet" for the whole turn).
+ */
+export function recordedContextUsage(
+	items: readonly SessionItem[],
+): UserMessageItem["contextUsage"] {
+	let newest: UserMessageItem["contextUsage"];
 	for (let index = items.length - 1; index >= 0; index--) {
 		const item = items[index];
-		if (item.kind === "userMessage" && item.contextUsage)
-			return item.contextUsage;
+		if (item.kind !== "userMessage" || !item.contextUsage) continue;
+		const reading = item.contextUsage;
+		newest ??= reading;
+		if (!newest.context) {
+			if (reading.context) newest = { ...newest, context: reading.context };
+		} else if (reading.context?.modelContextWindow)
+			return newest.context.modelContextWindow
+				? newest
+				: {
+						...newest,
+						context: {
+							...newest.context,
+							modelContextWindow: reading.context.modelContextWindow,
+						},
+					};
+		if (newest.context?.modelContextWindow) return newest;
 	}
-	return undefined;
+	return newest;
 }
 
 export function applyApiProgress(
