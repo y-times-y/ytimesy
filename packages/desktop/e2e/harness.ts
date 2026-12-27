@@ -516,6 +516,8 @@ export type DesktopOptions = {
 const HOLD_SENDS_FILE = ".hold-sends";
 /** While this file is there, the app cannot read its chats' messages, as when its runner is stuck (`slowApp`). */
 const FAIL_READS_FILE = ".fail-reads";
+/** While this file is there, the app does not get to a press on a waiting message (Send now, Edit), as on a busy computer (`slowApp`). */
+const HOLD_PRESSES_FILE = ".hold-presses";
 /** When this file appears there, the app tells its pages the computer's status once more (`slowApp`). */
 const REPEAT_STATUS_FILE = ".repeat-status";
 /** Loaded into the app before its own code: its "chats-send" handler waits while the file above exists. */
@@ -525,6 +527,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const file = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_SENDS_FILE)});
 const failReads = path.join(process.env.HOME || "", ${JSON.stringify(FAIL_READS_FILE)});
+const holdPresses = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_PRESSES_FILE)});
 const statusFile = path.join(process.env.HOME || "", ${JSON.stringify(REPEAT_STATUS_FILE)});
 const load = Module._load;
 let wrapped = false;
@@ -551,6 +554,12 @@ Module._load = function (request, ...rest) {
 		if (channel === "ytimesy:chats-page" || channel === "ytimesy:chats-since")
 			return handle(channel, (...args) =>
 				fs.existsSync(failReads) ? { local: false, reason: "off" } : answer(...args));
+		if (channel === "ytimesy:chats-queued")
+			return handle(channel, async (event, input) => {
+				while (input && input.change && fs.existsSync(holdPresses))
+					await new Promise((done) => setTimeout(done, 50));
+				return answer(event, input);
+			});
 		return handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
 			const given = await answer(...args);
 			while (fs.existsSync(file)) await new Promise((done) => setTimeout(done, 50));
@@ -2250,6 +2259,13 @@ export class Desktop {
 	 */
 	holdAppSends() {
 		const file = join(this.home, HOLD_SENDS_FILE);
+		writeFileSync(file, "");
+		return () => rmSync(file, { force: true });
+	}
+
+	/** The app does not get to a press on a waiting message (Send now, Edit) until the returned function is called; it reads as ever (`slowApp` journeys). */
+	holdPresses() {
+		const file = join(this.home, HOLD_PRESSES_FILE);
 		writeFileSync(file, "");
 		return () => rmSync(file, { force: true });
 	}

@@ -706,6 +706,9 @@ function withSendFields(
 	};
 }
 
+/** How long after a taken Send now a read of the chat may still be from before it. */
+const PRESS_SETTLES_MS = 10_000;
+
 export function WorkspaceHome({
 	initialPage,
 	initialSession,
@@ -1448,6 +1451,8 @@ export function WorkspaceHome({
 	const sendsRef = useRef<SendRecord[]>([]);
 	/** Waiting messages removed on this page: a read already under way must not bring one back. */
 	const removedQueued = useRef(new Set<string>());
+	/** Waiting messages the person pressed Send on here (open-view-reconcile.ts, `released`). */
+	const releasedQueued = useRef(new Set<string>());
 	const sendConfirmer = useRef(
 		createSendConfirmer({
 			reread: () => refetchOpenSession.current(),
@@ -1704,6 +1709,7 @@ export function WorkspaceHome({
 					received: next,
 					sends: sendsRef.current,
 					removed: removedQueued.current,
+					released: releasedQueued.current,
 					computerTurnRuns: computerTurn(current.agentSessionId) === "running",
 					progressFresh:
 						next.turnStatus === "running" &&
@@ -6715,6 +6721,7 @@ export function WorkspaceHome({
 													const previous = session.items.find(
 														(item) => item.id === messageId,
 													);
+													releasedQueued.current.add(messageId);
 													setSession((current) => ({
 														...current,
 														items: current.items.map((item) =>
@@ -6752,6 +6759,7 @@ export function WorkspaceHome({
 														})
 														.catch((cause) => {
 															toast.error(publicFailureMessage(cause));
+															releasedQueued.current.delete(messageId);
 															if (!previous || epoch !== sessionEpoch.current)
 																return;
 															setSession((current) => ({
@@ -6760,7 +6768,15 @@ export function WorkspaceHome({
 																	item.id === messageId ? previous : item,
 																),
 															}));
-														});
+														})
+														// Reads from before the press have landed by then; a press that
+														// was lost on the way can be made again.
+														.finally(() =>
+															window.setTimeout(
+																() => releasedQueued.current.delete(messageId),
+																PRESS_SETTLES_MS,
+															),
+														);
 												}}
 												onOpenInspector={openInspector}
 												onOpenFile={openMentionedFile}
