@@ -14,6 +14,7 @@ import {
 	type CodeModeResult,
 	storedCodeModeResult,
 } from "./code-mode";
+import type { CodexUsage } from "./codex-usage";
 import {
 	HTML_PREVIEW_TOOL,
 	HTML_RENDER_TOOL,
@@ -56,6 +57,27 @@ export function recordedContextUsage(items: readonly SessionItem[]) {
 			return item.contextUsage;
 	}
 	return undefined;
+}
+
+/**
+ * What the composer's context ring shows. Claude Code says how large its window
+ * is only when a turn ends: until then a reading is sized by the last window
+ * this chat reported, so the ring does not go blank while a turn runs.
+ */
+export function shownContext(
+	reported: CodexUsage["context"],
+	items: readonly SessionItem[],
+): CodexUsage["context"] {
+	const context = reported ?? recordedContextUsage(items)?.context;
+	if (!context || context.modelContextWindow) return context;
+	for (let index = items.length - 1; index >= 0; index--) {
+		const item = items[index];
+		const modelContextWindow =
+			item.kind === "userMessage" &&
+			item.contextUsage?.context?.modelContextWindow;
+		if (modelContextWindow) return { ...context, modelContextWindow };
+	}
+	return context;
 }
 
 export function applyApiProgress(

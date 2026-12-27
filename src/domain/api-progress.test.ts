@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { applyApiProgress, recordedContextUsage } from "./api-progress";
+import {
+	applyApiProgress,
+	recordedContextUsage,
+	shownContext,
+} from "./api-progress";
 import { SessionItemId } from "./ids";
 import { type SessionItem, sessionItemsFromUnknown } from "./session-item";
 
@@ -212,4 +216,47 @@ it("shows a computer use request as its own card, and hides the call", () => {
 		output: { requested: false },
 	});
 	expect(refused.some((i) => i.kind === "computerUseRequest")).toBe(false);
+});
+
+describe("the context ring's reading", () => {
+	const asked = (id: string, tokens?: number, window: number | null = null) =>
+		({
+			kind: "userMessage",
+			id: SessionItemId(id),
+			text: id,
+			...(tokens
+				? {
+						contextUsage: {
+							context: {
+								last: { totalTokens: tokens },
+								modelContextWindow: window,
+							},
+						},
+					}
+				: {}),
+		}) as SessionItem;
+
+	it("a running turn's reading without a window is sized by the last one the chat reported", () => {
+		const items = [asked("a", 40_000, 200_000), asked("b", 50_000)];
+		expect(shownContext(undefined, items)).toEqual({
+			last: { totalTokens: 50_000 },
+			modelContextWindow: 200_000,
+		});
+	});
+	it("keeps the last reading until the turn has one, and its own window once it says so", () => {
+		const first = asked("a", 40_000, 200_000);
+		expect(shownContext(undefined, [first, asked("b")])).toMatchObject({
+			last: { totalTokens: 40_000 },
+			modelContextWindow: 200_000,
+		});
+		expect(
+			shownContext(undefined, [first, asked("b", 50_000, 1_000_000)]),
+		).toMatchObject({ modelContextWindow: 1_000_000 });
+	});
+	it("says no window when the chat never reported one", () => {
+		expect(shownContext(undefined, [asked("a", 9_000)])).toMatchObject({
+			modelContextWindow: null,
+		});
+		expect(shownContext(undefined, [asked("a")])).toBeUndefined();
+	});
 });

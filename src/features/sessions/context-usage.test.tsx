@@ -52,6 +52,15 @@ describe("context usage", () => {
 		expect(html).toContain('stroke-dasharray="3 3"');
 		expect(html).not.toContain("tokens used");
 	});
+	it("says the tokens used when nobody has said how large the window is", () => {
+		const html = renderToStaticMarkup(
+			<ContextUsage
+				context={{ last: { totalTokens: 50000 }, modelContextWindow: null }}
+			/>,
+		);
+		expect(html).toContain("50K tokens used");
+		expect(html).not.toContain("No usage reported yet");
+	});
 	it("sizes a reading without a reported window against the picked model", () => {
 		const html = renderToStaticMarkup(
 			<ContextUsage

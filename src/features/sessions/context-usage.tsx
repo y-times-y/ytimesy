@@ -29,6 +29,11 @@ export function ContextUsage({
 		capacity && used !== undefined
 			? Math.min(100, (used / capacity) * 100)
 			: null;
+	// A chat's first turn: tokens are counted before the window's size is known.
+	const unsized =
+		used !== undefined && !modelChanged && !capacity
+			? `${tokens.format(used)} tokens used`
+			: null;
 	return (
 		<Popover>
 			<PopoverTrigger
@@ -38,7 +43,7 @@ export function ContextUsage({
 					compacting
 						? "Compacting context…"
 						: percent === null
-							? "No usage reported yet"
+							? (unsized ?? "No usage reported yet")
 							: `Context: ${Math.round(percent)}% used`
 				}
 			>
@@ -90,7 +95,7 @@ export function ContextUsage({
 					{compacting ? "Compacting context…" : "Context window:"}
 				</div>
 				{percent === null && !compacting && !modelChanged ? (
-					<p>No usage reported yet</p>
+					<p>{unsized ?? "No usage reported yet"}</p>
 				) : null}
 				{modelChanged ? (
 					<p>

@@ -57,7 +57,7 @@ import {
 	agentProviderById,
 } from "#/domain/agent-provider";
 import { parseSteering } from "#/domain/agent-steering";
-import { recordedContextUsage } from "#/domain/api-progress";
+import { recordedContextUsage, shownContext } from "#/domain/api-progress";
 import { isClaudeCommandId } from "#/domain/background-command";
 import {
 	chatOwnModelId,
@@ -3460,10 +3460,10 @@ export function SessionLauncher({
 												) ?? selectedModel?.contextCapacity
 											}
 											modelChanged={modelId !== session.listedModelId}
-											context={
-												session.usage?.context ??
-												recordedContextUsage(session.items)?.context
-											}
+											context={shownContext(
+												session.usage?.context,
+												session.items,
+											)}
 											compacting={
 												session.usage?.compacting ??
 												recordedContextUsage(session.items)?.compacting

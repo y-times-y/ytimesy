@@ -645,6 +645,8 @@ const listTools = async () => {
 };
 /** With --input-format stream-json, as the real CLI: each stdin line is a message or a control request; else all of stdin is the prompt. */
 const streaming = at('--input-format') === 'stream-json';
+// As the real CLI: every message says how full the window is; only a result says how large it is.
+const CLAUDE_USAGE = { input_tokens: 40, output_tokens: 60, cache_read_input_tokens: 49900, cache_creation_input_tokens: 0 };
 const out = (line) => process.stdout.write(JSON.stringify(line) + '\\n');
 const waiting = [];
 let ended = false;
@@ -760,8 +762,8 @@ const run = async () => {
       }
       const { id, name, input } = reply.tool;
       // What it says beside a call is a message of its own, as from the real CLI.
-      if (reply.text) out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      if (reply.text) out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', usage: CLAUDE_USAGE, content: [{ type: 'text', text: reply.text }] } });
+      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', usage: CLAUDE_USAGE, content: [{ type: 'tool_use', id, name, input }] } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
       const nap = name === 'Bash' && /^sleep (\\d+)$/.exec(String(input.command || ''));
@@ -779,8 +781,8 @@ const run = async () => {
       out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
       return;
     }
-    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
+    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', usage: CLAUDE_USAGE, content: [{ type: 'text', text: reply.text }] } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 }, modelUsage: { 'claude-opus-5-6': { contextWindow: 200000 } } });
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
