@@ -15,7 +15,7 @@ it("takes the AppImage's own folders out of what the app's programs inherit", ()
 		GSETTINGS_SCHEMA_DIR: `${MOUNT}/usr/share/glib-2.0/schemas`,
 		HOME: "/home/ada",
 	};
-	forgetAppImageMount(env);
+	forgetAppImageMount(env, `${MOUNT}/ytimesy-desktop`);
 	expect(env).toEqual({
 		// The updater replaces this file.
 		APPIMAGE: "/home/ada/ytimesy.AppImage",
@@ -30,10 +30,19 @@ it("keeps the person's own library folders, and one whose name only begins like 
 		APPDIR: `${MOUNT}/`,
 		LD_LIBRARY_PATH: `${MOUNT}/usr/lib:/opt/cuda/lib:${MOUNT}-other/lib`,
 	};
-	forgetAppImageMount(env);
+	forgetAppImageMount(env, `${MOUNT}/ytimesy-desktop`);
 	expect(env).toEqual({
 		LD_LIBRARY_PATH: `/opt/cuda/lib:${MOUNT}-other/lib`,
 	});
+});
+
+it("does so for an extracted AppImage, whose launcher does not name its folder", () => {
+	const env: NodeJS.ProcessEnv = {
+		PATH: "/home/ada/squashfs-root:/usr/bin",
+		LD_LIBRARY_PATH: "/home/ada/squashfs-root/usr/lib",
+	};
+	forgetAppImageMount(env, "/home/ada/squashfs-root/ytimesy-desktop");
+	expect(env).toEqual({ PATH: "/usr/bin" });
 });
 
 it("changes nothing outside an AppImage", () => {
@@ -42,7 +51,7 @@ it("changes nothing outside an AppImage", () => {
 		LD_LIBRARY_PATH: "/opt/cuda/lib",
 		OWD: "/x",
 	};
-	forgetAppImageMount(env);
+	forgetAppImageMount(env, "/opt/ytimesy/ytimesy-desktop");
 	expect(env).toEqual({
 		PATH: "/usr/bin",
 		LD_LIBRARY_PATH: "/opt/cuda/lib",

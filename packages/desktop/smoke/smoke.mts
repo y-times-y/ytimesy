@@ -750,7 +750,7 @@ try {
 		check("the shell starts in the chat's worktree", fs.existsSync(written) && path.dirname(written) === tree);
 		if (linux && packagedApp) {
 			const own = path.dirname(packagedApp);
-			const leaked = fs.readFileSync(shellEnv, "utf8").split("\n").filter((line) => line.includes(own) && !line.startsWith("_="));
+			const leaked = fs.readFileSync(shellEnv, "utf8").split("\n").filter((line) => line.includes(own) && !/^(_|SMOKE_APP)=/.test(line));
 			check("the shell gets the system's folders, none of the app's own", leaked.length === 0, leaked.join(" "));
 		}
 		await closeShell(win);
