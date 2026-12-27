@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { FileChangeEntry } from "./session-item";
 import {
 	fileTreeChangeMark,
-	workspaceExplorerTree,
 	localPathForMention,
+	workspaceExplorerTree,
 	workspacePathForMention,
 } from "./workspace-file-tree";
 

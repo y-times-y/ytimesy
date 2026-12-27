@@ -4,14 +4,20 @@ import type { ComputerTurns } from "#/domain/computer-turns";
 import type {
 	LocalChatSendInput,
 	LocalChatsReadBridge,
+	LocalChatsState,
 } from "#/domain/desktop-bridge";
+import { capabilityModels } from "#/domain/local-capabilities";
 import {
 	isLocalProjectId,
 	type LocalChatListEntry,
 	type LocalChatPage,
 	type LocalViewFields,
 } from "#/domain/local-chat-reads";
-import { parseLocalRouteId } from "#/domain/local-route";
+import {
+	isLocalCliProvider,
+	isLocalSignInProvider,
+	parseLocalRouteId,
+} from "#/domain/local-route";
 import type {
 	SessionReadDelta,
 	SessionReadFull,
@@ -240,6 +246,10 @@ export function createLocalSessionSource(options: {
 	readonly onlyThere?: (chatId: string) => boolean;
 	/** A chat this computer's list marks moved to the cloud is about to be read from the server. */
 	readonly onMoved?: (chatId: string) => void;
+	/** The logins and plan models this computer runs chats on (the desktop app only). */
+	readonly computer?: () => Promise<
+		Pick<LocalChatsState, "providers" | "planModels"> | undefined
+	>;
 	/** Told what this computer's store says of each chat's turn (the desktop app only). */
 	readonly turns?: ComputerTurns;
 }) {
@@ -257,6 +267,8 @@ export function createLocalSessionSource(options: {
 	let listing: Promise<Map<string, LocalChatListEntry>> | null = null;
 	/** The last list read got no answer from the computer's runner. */
 	let listUnavailable = false;
+	/** The last model of chats whose row names one without its login (older apps). */
+	const bareModels = new Map<string, string>();
 	/** Chats whose last read was local: their token is a local token. */
 	const local = new Set<string>();
 
@@ -275,7 +287,13 @@ export function createLocalSessionSource(options: {
 					return map;
 				}
 				if (result.available) {
-					for (const chat of result.chats) map.set(chat.id, rowOwnModel(chat));
+					bareModels.clear();
+					for (const chat of result.chats) {
+						const row = rowOwnModel(chat);
+						map.set(chat.id, row);
+						if (chat.model && !row.model && !chat.imported)
+							bareModels.set(chat.id, chat.model);
+					}
 					folderPaths = result.folders ?? folderPaths;
 					listed = { at: now(), chats: map };
 				} else {
@@ -369,13 +387,54 @@ export function createLocalSessionSource(options: {
 			remember(chatId, view, held.movedToCloud);
 	}
 
+	/**
+	 * The display fields the copy holds, naming the model the chat runs on. A
+	 * chat no composer here sent to (a thread the Super agent started) keeps no
+	 * model with them: the list names its last turn's. Without it the composer
+	 * took the last model of another chat, and the next message ran on that.
+	 */
+	async function ownFields(
+		chatId: string,
+		kept: LocalViewFields | null,
+	): Promise<Partial<PublicCodexSession>> {
+		const fields = ownModelOnly((kept ?? {}) as Partial<PublicCodexSession>);
+		if (fields.listedModelId) return fields;
+		const entry = (await chats()).get(chatId);
+		const ran =
+			entry?.model ??
+			// A cloud model the server named is not what the chat ran on here.
+			(kept?.listedModelId
+				? undefined
+				: await modelHere(bareModels.get(chatId)));
+		return ran && parseLocalRouteId(ran)
+			? { ...fields, listedModelId: ran }
+			: fields;
+	}
+
+	/**
+	 * This computer's model of that bare name. Apps up to 0.2.0-beta.13 list a
+	 * chat's last model without the login it ran on. On several logins, a plan
+	 * comes before a key that is billed; two keys are not chosen between.
+	 */
+	async function modelHere(bare: string | undefined) {
+		if (!bare || !options.computer) return undefined;
+		const computer = await options.computer().catch(() => undefined);
+		if (!computer) return undefined;
+		const same = capabilityModels(computer).filter(
+			(model) => parseLocalRouteId(model.id)?.modelId === bare,
+		);
+		const plan = same.find(
+			({ provider }) =>
+				isLocalCliProvider(provider) || isLocalSignInProvider(provider),
+		);
+		return (plan ?? (same.length === 1 ? same[0] : undefined))?.id;
+	}
+
 	function viewOf(
 		page: Extract<LocalChatPage, { local: true }>,
+		fields: Partial<PublicCodexSession>,
 		queued: readonly UserMessageItem[],
 	): PublicCodexSession {
-		const fields = ownModelOnly(
-			(page.fields ?? {}) as Partial<PublicCodexSession>,
-		);
 		const known = describedByServer(page.fields);
 		const shown = queued.filter(
 			(item) =>
@@ -453,7 +512,8 @@ export function createLocalSessionSource(options: {
 	): Promise<SessionReadFull<PublicCodexSession>> {
 		if (!describedByServer(page.fields) && input) askForFields(input);
 		const queued = await queuedFor(chatId, page.turnStatus);
-		const view = viewOf(page, queued);
+		const fields = await ownFields(chatId, page.fields);
+		const view = viewOf(page, fields, queued);
 		local.add(chatId);
 		return {
 			mode: "full",
@@ -558,9 +618,7 @@ export function createLocalSessionSource(options: {
 						since.change !== undefined &&
 						(!input.fields || describedByServer(since.fields));
 					if (usable && since.change !== undefined) {
-						const fields = ownModelOnly(
-							(since.fields ?? {}) as Partial<PublicCodexSession>,
-						);
+						const fields = await ownFields(chatId, since.fields);
 						const queued = await queuedFor(chatId, since.turnStatus);
 						const row = {
 							turnStatus: since.turnStatus,

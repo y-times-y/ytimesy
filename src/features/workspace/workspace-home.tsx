@@ -1229,6 +1229,8 @@ export function WorkspaceHome({
 		customSplit,
 	]);
 	const [busyChatIds, setBusyChatIds] = useState<string[]>([]);
+	/** Messages sent from this page, by chat: a quick answer can end before any draw shows it busy. */
+	const sendsByChat = useRef(new Map<string, number>());
 	const chatHarness = useChatHarness<PublicCodexSession>({
 		first: () => ({
 			chatId: openAtLoad?.id ?? null,
@@ -3737,6 +3739,7 @@ export function WorkspaceHome({
 			updatedAt: chat.updatedAt,
 			open: chat.id === activeSessionId,
 			sending: busyChatIds.includes(chat.id),
+			sends: sendsByChat.current.get(chat.id) ?? 0,
 		})),
 		openChat,
 	);
@@ -5111,6 +5114,11 @@ export function WorkspaceHome({
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
 		const { epoch, scope, chatId } = pending;
 		setBusyChatIds((ids) => withBusyChat(ids, chatId));
+		if (chatId)
+			sendsByChat.current.set(
+				chatId,
+				(sendsByChat.current.get(chatId) ?? 0) + 1,
+			);
 		let requested = false;
 		try {
 			const resolvedModel =
