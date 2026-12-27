@@ -2568,12 +2568,27 @@ export class Desktop {
 				5000,
 			)
 			.catch(() => "");
+		// Yes or no, never its value: a start on the sign-in page either lost its
+		// saved session or had it refused (seen once, 2026-12-26, cause unknown).
+		const signIn = await Promise.race([
+			this.cdp
+				?.send<{ cookies: { name: string }[] }>("Network.getCookies", {
+					urls: [this.context.origin],
+				})
+				.then(({ cookies }) =>
+					cookies.some((c) => c.name.endsWith("better-auth.session_token"))
+						? "saved"
+						: "missing",
+				)
+				.catch(() => "not known"),
+			delay(5000).then(() => "not known"),
+		]);
 		const printed = existsSync(this.appLog)
 			? readFileSync(this.appLog, "utf8").slice(-8000)
 			: "";
 		writeFileSync(
 			`${base}.txt`,
-			`${text ?? ""}\n\n--- at\n${report ?? this.step}\n\n--- the app printed\n${printed}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
+			`${text ?? ""}\n\n--- sign-in: ${signIn ?? "not known"}\n\n--- at\n${report ?? this.step}\n\n--- the app printed\n${printed}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
 				// The last ones are those a failed check is about: they are kept whole,
 				// without the instructions and tools every request repeats.
 				this.model.requests.slice(-40).map((request) => ({
