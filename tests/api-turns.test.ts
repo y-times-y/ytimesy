@@ -1233,6 +1233,11 @@ it("appends a send's message to the stored transcript without the caller reading
 	for (const target of ["node", "durable-object"] as const) {
 		vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", target);
 		await db.exec("truncate api_turn cascade");
+		// The last send's row too: writing the same base again leaves it there.
+		await db.exec("truncate agent_session_item");
+		await db.query("update agent_session set items='[]' where id=$1", [
+			sessionId,
+		]);
 		await db.query(
 			"update agent_session set items=$2::jsonb,turn_status='idle' where id=$1",
 			[sessionId, JSON.stringify(earlier)],

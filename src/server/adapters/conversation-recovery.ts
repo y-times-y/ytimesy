@@ -423,6 +423,14 @@ export async function saveRecoveredConversation(
 	sessionId: string,
 	point: ConversationPoint,
 ) {
+	// Later items live only as rows. When the restored items equal the stored
+	// array, writing it changes nothing and its trigger leaves those rows, so
+	// they go here, before the update reads the rows for what the chat waits on.
+	await client.query(
+		`delete from agent_session_item i using agent_session s
+		 where s.user_id=$1 and s.id=$2 and i.session_id=s.id and i.position>=$3`,
+		[userId, sessionId, point.items.length],
+	);
 	await client.query(
 		`update agent_session set items=$3::jsonb,turn_status='idle',task_summary=null,task_review_state=case when parent_session_id is null then null else 'pending' end,updated_at=now() where user_id=$1 and id=$2`,
 		[userId, sessionId, jsonbText(point.items)],
