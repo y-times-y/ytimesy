@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { parsePeerMessage } from "../src/domain/thread-peer";
@@ -9,6 +8,7 @@ import {
 	readPeerThread,
 	sendPeerMessage,
 } from "../src/server/services/thread-peer-read";
+import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
 const query = async (sql: string, params?: unknown[]) => {
@@ -33,46 +33,10 @@ vi.mock("../src/server/config", () => {
 	};
 });
 
-const MIGRATIONS = [
-	"20260913010000_enable_automatic_rls.sql",
-	"20260913193000_identity_and_projects.sql",
-	"20260913221500_workspaces_jobs_agent_accounts.sql",
-	"20260913234500_auth_email_outbox.sql",
-	"20260914010000_auth_email_reset_password.sql",
-	"20260915053000_agent_sessions_and_snapshots.sql",
-	"20260915060000_agent_session_parent.sql",
-	"20260915083000_product_setting.sql",
-	"20260915103000_agent_session_listed_model.sql",
-	"20260915110000_agent_session_turn_status.sql",
-	"20260921230000_agent_task_lifecycle.sql",
-	"20260921231000_agent_task_events.sql",
-	"20260923010000_agent_task_command_receipts.sql",
-	"20260923013000_agent_task_command_heartbeat.sql",
-	"20260919161500_workspace_snapshot_source.sql",
-	"20260927210000_project_environments.sql",
-	"20260927220000_agent_competitions.sql",
-	"20260930220000_chat_branches.sql",
-	"20261018010000_builder_subagents.sql",
-	"20261003022000_workspace_retention.sql",
-	"20261029200000_archive.sql",
-	"20261003020000_infrastructure_usage.sql",
-	"20261003021000_infrastructure_vm_identity.sql",
-	"20261026100000_agent_session_item.sql",
-	"20261112120000_y_mode.sql",
-	"20261118120000_thread_number.sql",
-];
-
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
-	await db.exec(
-		"create table api_turn(session_id uuid,state text); create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false,created_at timestamptz default now())",
-	);
-	for (const file of MIGRATIONS)
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
-	await db.exec(
-		"alter table agent_session drop constraint agent_session_harness_check; alter table agent_session add constraint agent_session_harness_check check (harness in ('codex','claude','opencode','api'))",
-	);
+	await applyAllMigrations(db);
 	await db.exec(
 		`insert into auth_user(id,name,email,"emailVerified") values('alice','Alice','alice@example.test',true),('bob','Bob','bob@example.test',true)`,
 	);

@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+	GENUINE_STEP_RETRIES,
+	MAX_TRANSIENT_ATTEMPTS,
+} from "../src/domain/turn-interruption";
 import { durableObjectState } from "./support/durable-object-state";
 
 const mocks = vi.hoisted(() => ({
@@ -48,6 +52,9 @@ const turn = {
 	turnId: "00000000-0000-4000-8000-000000000001",
 	leaseId: "00000000-0000-4000-8000-000000000002",
 };
+/** How the loader of a turn's whole history begins. */
+const WHOLE_HISTORY_QUERY =
+	"select api_turn_effective_messages(t) as messages,";
 function conversation() {
 	const state = durableObjectState();
 	const object = new ModelConversation(
@@ -130,9 +137,34 @@ it("resumes a step whose previous attempt was interrupted, then gives up after r
 	await object.alarm();
 	expect(mocks.step.mock.calls[0][4]).toBe(true);
 	mocks.step.mockClear();
-	sql.exec("update turn_loop set step_index=1,resumes=3");
+	// Interruptions are the platform's fault: more of them than a genuine
+	// failure is allowed still resume the step.
+	sql.exec("update turn_loop set step_index=1,resumes=?", GENUINE_STEP_RETRIES);
+	await object.alarm();
+	expect(mocks.step).toHaveBeenCalledOnce();
+	mocks.step.mockClear();
+	sql.exec(
+		"update turn_loop set step_index=1,resumes=?",
+		MAX_TRANSIENT_ATTEMPTS - 1,
+	);
 	await object.alarm();
 	expect(mocks.step).not.toHaveBeenCalled();
+	expect(sql.exec("select * from turn_loop").toArray()).toEqual([]);
+});
+
+it("gives up a step that keeps failing for a reason of its own after a few retries", async () => {
+	mocks.step.mockRejectedValue(new Error("items is not iterable"));
+	const { object, sql } = conversation();
+	await object.startTurn(scope, turn);
+	const retryNow = () => {
+		sql.exec("update conversation_wake set at=0 where purpose='turn'");
+		return object.alarm();
+	};
+	for (let attempt = 0; attempt < GENUINE_STEP_RETRIES; attempt++)
+		await retryNow();
+	expect(mocks.step).toHaveBeenCalledTimes(GENUINE_STEP_RETRIES);
+	await retryNow();
+	expect(mocks.step).toHaveBeenCalledTimes(GENUINE_STEP_RETRIES);
 	expect(sql.exec("select * from turn_loop").toArray()).toEqual([]);
 });
 
@@ -194,7 +226,7 @@ it("renews the lease and chat coordination before resuming", async () => {
 	expect(mocks.query.mock.calls[1][1]).toEqual([turn.turnId, rotated]);
 	expect(mocks.query.mock.calls[1][0]).not.toContain("t.*");
 	// The loader reads a new-shape turn row's items from the chat.
-	expect(mocks.query.mock.calls[2][0]).toContain("select t.messages,");
+	expect(mocks.query.mock.calls[2][0]).toContain(WHOLE_HISTORY_QUERY);
 	expect(mocks.query.mock.calls[2][0]).toContain("jsonb_typeof(t.items)");
 	expect(
 		sql.exec("select current_lease_id as l from turn_loop").toArray(),
@@ -529,7 +561,7 @@ it.each([false, true])(
 		expect(seen).toEqual([loaded, written, loaded]);
 		const loaders = mocks.query.mock.calls.filter(([query]) =>
 			String(query).startsWith(
-				activeView ? "with base as" : "select t.messages,",
+				activeView ? "with base as" : WHOLE_HISTORY_QUERY,
 			),
 		);
 		// Step 2 read only the turn row; step 3 reloaded after the failed copy.
@@ -583,7 +615,7 @@ it("moves a handed-over turn's whole transcript off its row, so the step holds a
 					},
 				],
 			};
-		if (sql.trimStart().startsWith("select t.messages,"))
+		if (sql.trimStart().startsWith(WHOLE_HISTORY_QUERY))
 			return {
 				rowCount: 1,
 				rows: [
@@ -628,7 +660,7 @@ it("moves a handed-over turn's whole transcript off its row, so the step holds a
 	expect(mirrored.chars).toBeLessThan(1_000);
 	expect(
 		mocks.query.mock.calls.some(([query]) =>
-			String(query).trimStart().startsWith("select t.messages,"),
+			String(query).trimStart().startsWith(WHOLE_HISTORY_QUERY),
 		),
 	).toBe(false);
 });

@@ -26,7 +26,16 @@ beforeAll(async () => {
 	create table agent_session(id uuid primary key,user_id text not null,turn_status text,items jsonb default '[]',updated_at timestamptz default now());`);
 	for (const file of [
 		"20261026100000_agent_session_item",
+		"20261026110000_agent_session_waiting_on",
+		"20261104120100_agent_session_waiting_on_push",
+		"20261104140100_agent_session_waiting_on_push_answered",
 		"20261105100000_agent_session_items_rev",
+		"20261129240000_agent_session_items_tail",
+		"20261130000000_agent_session_append_items",
+		"20261130010000_agent_session_items_tail_enabled",
+		"20261130020000_agent_session_item_background_index",
+		"20261130090000_transcript_rows_source",
+		"20261203070000_item_rows_skip_unchanged",
 	])
 		await db.exec(await readFile(`supabase/migrations/${file}.sql`, "utf8"));
 });

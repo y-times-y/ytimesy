@@ -222,6 +222,34 @@ it("restores both public and actual history without resurrecting an incompatible
 	).rejects.toThrow("restored");
 });
 
+it("restores to the chat's stored base when every later item lives only as a row", async () => {
+	const point = await conversationPoint("alice", session, "first");
+	if (!point) throw new Error("Missing point");
+	// A send and its turn append rows; the stored array keeps only the base,
+	// here the empty chat its first message was sent to.
+	await db.query("update agent_session set items='[]' where id=$1", [session]);
+	await db.query("select agent_session_append_rows($1,$2::jsonb)", [
+		session,
+		JSON.stringify([
+			{ kind: "userMessage", id: "first", text: "Implement" },
+			{ kind: "agentMessage", id: "answer", text: "Done" },
+		]),
+	]);
+	const chat = async () =>
+		(
+			await db.query<{ items: unknown[]; rows: number }>(
+				"select agent_session_effective_items(s) as items,(select count(*)::int from agent_session_item where session_id=s.id) as rows from agent_session s where id=$1",
+				[session],
+			)
+		).rows[0];
+	expect((await chat()).items).toHaveLength(2);
+	await saveRecoveredConversation(holder, "alice", session, {
+		...point,
+		items: [],
+	});
+	expect(await chat()).toEqual({ items: [], rows: 0 });
+});
+
 it("does not read the saved model history of a restored point the transcript has moved past", async () => {
 	const point = await conversationPoint("alice", session, "first");
 	if (!point) throw new Error("Missing point");

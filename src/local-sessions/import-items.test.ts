@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TranscriptEvent } from "./full-transcript.ts";
 import {
 	buildImportedHistory,
@@ -20,9 +20,15 @@ import type { AgentTool, Turn } from "./types.ts";
 
 let world: AgentFixtureHome;
 beforeEach(() => {
+	// Where set (a GitHub Linux runner), the readers look there, not in the fixture's home.
+	for (const name of ["XDG_CONFIG_HOME", "CURSOR_CONFIG_DIR"])
+		vi.stubEnv(name, undefined);
 	world = createAgentFixtureHome();
 });
-afterEach(() => world.cleanup());
+afterEach(() => {
+	world.cleanup();
+	vi.unstubAllEnvs();
+});
 
 function history(tool: AgentTool) {
 	const found = discoverAllSessions({ home: world.home, tools: [tool] });

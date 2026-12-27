@@ -15,6 +15,7 @@ import { type FileVerdict, filterUntrackedFiles } from "./untracked.ts";
 export type Env = Record<string, string | undefined>;
 
 const PUSH_TIMEOUT_MS = 5 * 60_000;
+const PUSH_REMOTE = "ytimesy-handoff";
 
 export class GitError extends Error {
 	constructor(
@@ -32,10 +33,14 @@ export function git(
 		readonly env: Env;
 		readonly input?: string;
 		readonly timeout?: number;
+		/** Settings for this command only, as `key=value`. */
+		readonly config?: readonly string[];
 	},
 ): string {
+	const settings = ["gc.auto=0", ...(options.config ?? [])];
+	const argv = [...settings.flatMap((setting) => ["-c", setting]), ...args];
 	try {
-		return execFileSync("git", ["-c", "gc.auto=0", ...args], {
+		return execFileSync("git", argv, {
 			cwd: options.cwd,
 			env: {
 				...options.env,
@@ -376,22 +381,29 @@ export function pushCommit(input: {
 	readonly lease?: string;
 }) {
 	const ref = `refs/heads/${input.branch}`;
-	// A remote name is pushed to by its URL, so no remote-tracking ref is written.
-	const remote = /^[\w.-]+$/.test(input.remote)
+	const url = /^[\w.-]+$/.test(input.remote)
 		? git(["remote", "get-url", "--push", input.remote], {
 				cwd: input.cwd,
 				env: input.env,
 			}).trim()
 		: input.remote;
+	// Pushed through a remote that exists for this command only and fetches
+	// nothing, so no remote-tracking ref is written. A plain URL is not enough:
+	// newer versions of Git find the user's remote with that URL and write its ref.
 	git(
 		[
 			"push",
 			"--quiet",
 			...(input.lease ? [`--force-with-lease=${ref}:${input.lease}`] : []),
-			remote,
+			PUSH_REMOTE,
 			`${input.sha}:${ref}`,
 		],
-		{ cwd: input.cwd, env: input.env, timeout: PUSH_TIMEOUT_MS },
+		{
+			cwd: input.cwd,
+			env: input.env,
+			timeout: PUSH_TIMEOUT_MS,
+			config: [`remote.${PUSH_REMOTE}.url=${url}`],
+		},
 	);
 }
 

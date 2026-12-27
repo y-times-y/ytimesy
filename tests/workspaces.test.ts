@@ -1,10 +1,10 @@
-import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { Effect } from "effect";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { saveProject } from "../src/server/adapters/projects";
 import { workspaceForProject } from "../src/server/adapters/workspaces";
 import { enqueueProjectWorkspace } from "../src/server/services/workspaces";
+import { applyAllMigrations } from "./support/apply-migrations";
 
 let db: PGlite;
 vi.mock("../src/server/adapters/database", () => ({
@@ -29,24 +29,7 @@ vi.mock("../src/server/config", () => {
 beforeAll(async () => {
 	db = new PGlite();
 	await db.exec("create role anon; create role authenticated;");
-	for (const file of [
-		"20260913010000_enable_automatic_rls.sql",
-		"20260913193000_identity_and_projects.sql",
-		"20260913221500_workspaces_jobs_agent_accounts.sql",
-		"20260913234500_auth_email_outbox.sql",
-		"20260914010000_auth_email_reset_password.sql",
-		"20260915053000_agent_sessions_and_snapshots.sql",
-		"20260915060000_agent_session_parent.sql",
-		"20260915083000_product_setting.sql",
-		"20260915103000_agent_session_listed_model.sql",
-		"20260915110000_agent_session_turn_status.sql",
-		"20260920010000_agent_account_per_provider.sql",
-		"20260921230000_agent_task_lifecycle.sql",
-		"20260921231000_agent_task_events.sql",
-		"20260919161500_workspace_snapshot_source.sql",
-		"20260927210000_project_environments.sql",
-	])
-		await db.exec(await readFile(`supabase/migrations/${file}`, "utf8"));
+	await applyAllMigrations(db);
 	await db.exec(
 		`insert into auth_user(id,name,email,"emailVerified") values('alice','Alice','alice@example.test',true),('bob','Bob','bob@example.test',true)`,
 	);

@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import type { ModelMessage } from "ai";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import type { SessionItem } from "#/domain/session-item";
+import { applyAllMigrations } from "../../../tests/support/apply-migrations";
 
 /**
  * THE INVARIANT for a turn's own writes (docs/transcript-storage.md): the bytes
@@ -71,11 +71,7 @@ beforeAll(async () => {
 	await db.exec(
 		"create role anon; create role authenticated; create role service_role;",
 	);
-	const directory = "supabase/migrations";
-	for (const file of readdirSync(directory)
-		.filter((name) => /^\d{14}_.+\.sql$/.test(name))
-		.sort())
-		await db.exec(readFileSync(`${directory}/${file}`, "utf8"));
+	await applyAllMigrations(db);
 	holder.query.mockImplementation(run);
 	holder.connect.mockImplementation(async () => ({
 		query: (sql: string, values?: unknown[]) =>

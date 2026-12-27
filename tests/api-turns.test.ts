@@ -43,6 +43,7 @@ import {
 	conversationSnapshot,
 	settleConversationDelivery,
 } from "../src/server/adapters/conversation-delivery";
+import { conversationPoint } from "../src/server/adapters/conversation-recovery";
 import {
 	loadModelFailoverPreferences,
 	saveModelFailoverPreferences,
@@ -115,7 +116,7 @@ beforeAll(async () => {
 	create table agent_account(user_id text,provider text,status text,encrypted_codex_auth text); insert into agent_account values('alice','codex','connected','sealed-fixture');
 	create table workspace(id text primary key,user_id text); insert into workspace values('environment','alice');
 	create table auth_user(id text primary key); insert into auth_user values('alice'),('bob');
-	create table agent_session(id uuid primary key,user_id text references auth_user(id),parent_session_id uuid references agent_session(id),harness text constraint agent_session_harness_check check(harness in ('codex','claude','opencode')),turn_status text,listed_model_id text,items jsonb default '[]',task_state text,task_access text,updated_at timestamptz default now());`);
+	create table agent_session(id uuid primary key,user_id text references auth_user(id),parent_session_id uuid references agent_session(id),harness text constraint agent_session_harness_check check(harness in ('codex','claude','opencode')),turn_status text,listed_model_id text,items jsonb default '[]',task_state text,task_access text,provider_ref text,status text,agent_role text,updated_at timestamptz default now());`);
 	await db.exec(
 		await readFile(
 			"supabase/migrations/20260927183000_model_connections.sql",
@@ -162,11 +163,21 @@ beforeAll(async () => {
 		),
 	);
 	for (const file of [
+		"20261026110000_agent_session_waiting_on",
+		"20261104120100_agent_session_waiting_on_push",
+		"20261104140100_agent_session_waiting_on_push_answered",
 		"20261105100000_agent_session_items_rev",
 		"20261114120000_conversation_delivery_items_rev",
 		"20261115120000_turn_runner_box",
 		"20261115200000_api_turn_base",
 		"20261117120000_turn_runner_box_revocation",
+		"20261129240000_agent_session_items_tail",
+		"20261130000000_agent_session_append_items",
+		"20261130010000_agent_session_items_tail_enabled",
+		"20261130020000_agent_session_item_background_index",
+		"20261130090000_transcript_rows_source",
+		"20261130100000_api_turn_message_rows",
+		"20261203070000_item_rows_skip_unchanged",
 	])
 		await db.exec(await readFile(`supabase/migrations/${file}.sql`, "utf8"));
 	await db.exec(
@@ -327,15 +338,17 @@ it("loads and checkpoints only the active visible turn while retaining every arc
 		[...loaded.items, finished],
 	);
 	const stored = await db.query<{ items: unknown[] }>(
-		"select items from agent_session where id=$1",
+		"select agent_session_effective_items(s) as items from agent_session s where id=$1",
 		[sessionId],
 	);
 	expect(stored.rows[0].items).toEqual([...archived, ...active, finished]);
 	const baseTurnId = randomUUID();
 	const prefix = [{ role: "user" as const, content: "saved model prefix" }];
 	const suffix = [{ role: "assistant" as const, content: "new model suffix" }];
+	// A whole-array write, as the adapter does it: no later messages in rows.
+	await db.query("delete from api_turn_message where turn_id=$1", [turn.id]);
 	await db.query(
-		"update api_turn set messages=$2::jsonb,base_turn_id=$3,base_version='fixture-v7',base_count=1 where id=$1",
+		"update api_turn set messages=$2::jsonb,messages_cut=null,base_turn_id=$3,base_version='fixture-v7',base_count=1 where id=$1",
 		[turn.id, JSON.stringify([...prefix, ...suffix]), baseTurnId],
 	);
 	const read = vi.spyOn(db, "query");
@@ -389,7 +402,9 @@ it("stamps training eligibility when the turn is queued, off by default", async 
 	await submit();
 	expect(await eligible()).toEqual({ training_eligible: false });
 	const reset = () =>
-		db.exec("truncate api_turn; update agent_session set turn_status='idle'");
+		db.exec(
+			"truncate api_turn cascade; update agent_session set turn_status='idle'",
+		);
 	await reset();
 	await db.query(
 		"insert into training_consent(user_id,enabled,policy_version,source) values('alice',true,'v','settings')",
@@ -857,7 +872,7 @@ it("checkpoints usage through reconnect and failed completion without a schema c
 	expect(
 		(
 			await db.query<{ items: unknown }>(
-				"select items from agent_session where id=$1",
+				"select agent_session_effective_items(s) as items from agent_session s where id=$1",
 				[sessionId],
 			)
 		).rows[0].items,
@@ -1218,6 +1233,11 @@ it("appends a send's message to the stored transcript without the caller reading
 	for (const target of ["node", "durable-object"] as const) {
 		vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", target);
 		await db.exec("truncate api_turn cascade");
+		// The last send's row too: writing the same base again leaves it there.
+		await db.exec("truncate agent_session_item");
+		await db.query("update agent_session set items='[]' where id=$1", [
+			sessionId,
+		]);
 		await db.query(
 			"update agent_session set items=$2::jsonb,turn_status='idle' where id=$1",
 			[sessionId, JSON.stringify(earlier)],
@@ -1234,16 +1254,23 @@ it("appends a send's message to the stored transcript without the caller reading
 			appendItems: [sent as never],
 		});
 		const chat = await db.query<{ items: unknown[]; rows: number }>(
-			"select items,(select count(*)::int from agent_session_item where session_id=$1) as rows from agent_session where id=$1",
+			"select agent_session_effective_items(s) as items,(select count(*)::int from agent_session_item where session_id=$1) as rows from agent_session s where id=$1",
 			[sessionId],
 		);
 		expect(chat.rows[0]?.items).toEqual([...earlier, sent]);
-		// Its recovery point holds the transcript before the message, copied
-		// in the database (the send never read it).
+		// Its recovery point stores no transcript (5b2080661): restoring reads
+		// the chat's rows before the message.
 		const point = await db.query<{ result: Record<string, unknown> }>(
 			"select response->'result' as result from agent_task_command_receipt where request_id='conversation-point:u2'",
 		);
 		expect(point.rows[0]?.result).toMatchObject({
+			type: "conversation-point",
+			userMessageId: "u2",
+			prompt: "second",
+			messages: [],
+		});
+		expect(point.rows[0]?.result).not.toHaveProperty("items");
+		expect(await conversationPoint("alice", sessionId, "u2")).toMatchObject({
 			type: "conversation-point",
 			userMessageId: "u2",
 			prompt: "second",
@@ -1325,7 +1352,7 @@ it("rebuilds a new turn's transcript from a copy and only the rows written since
 	expect(since?.changed.map((row) => row.position)).toEqual([7, 40]);
 	const stored = (
 		await db.query<{ items: unknown[] }>(
-			"select items from agent_session where id=$1",
+			"select agent_session_effective_items(s) as items from agent_session s where id=$1",
 			[sessionId],
 		)
 	).rows[0]?.items;
@@ -2028,7 +2055,7 @@ describe("a box's turn handed to its chat's object on a large chat", () => {
 	const storedTexts = async () =>
 		(
 			await db.query<{ text: string }>(
-				"select e::text as text from agent_session s, jsonb_array_elements(s.items) with ordinality x(e,o) where s.id=$1 order by o",
+				"select e::text as text from agent_session s, jsonb_array_elements(agent_session_effective_items(s)) with ordinality x(e,o) where s.id=$1 order by o",
 				[sessionId],
 			)
 		).rows.map((row) => row.text);
