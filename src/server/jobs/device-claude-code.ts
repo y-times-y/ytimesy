@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
+import { exchangeOfTurn } from "#/domain/agent-exchange";
 import { applyApiProgress } from "#/domain/api-progress";
 import { type ApiTokenUsage, addApiTokenUsage } from "#/domain/api-token-usage";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
@@ -73,6 +74,7 @@ import { memoryCoreTools } from "../services/memory-core-tools";
 import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
+import { threadPeerTools } from "../services/thread-peer-tools";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
 import { claudeFileToolRules } from "./claude-file-tool-rules";
@@ -826,6 +828,17 @@ async function runClaudeCodeTurn(
 					}),
 				})
 			: {};
+	// The project's other threads: the same two tools as our own agent's root chat.
+	const threadTools: ToolSet =
+		!ySquared && worktree && rootChat && owner && !isSideChat(owner)
+			? threadPeerTools({
+					read: async (id) =>
+						(await session.port("peerThread", { id })) as string,
+					send: async (message) =>
+						(await session.port("peerSend", message)) as string,
+					exchange: () => exchangeOfTurn(items),
+				})
+			: {};
 	// Bash alone for files, as in the cloud, with view_image for pictures. The
 	// file tools stay where the person's own rules are about them, and on Windows,
 	// where the CLI may have no Bash.
@@ -852,6 +865,7 @@ async function runClaudeCodeTurn(
 					...(CHANGE_MODEL_TOOL in ownModelTools ? [CHANGE_MODEL_TOOL] : []),
 					...Object.keys(moveTools),
 					...Object.keys(wakeTools),
+					...Object.keys(threadTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 		readOnly,
@@ -994,6 +1008,7 @@ async function runClaudeCodeTurn(
 					...pushApproval,
 					...moveTools,
 					...wakeTools,
+					...threadTools,
 					...ownModelTools,
 					...delegation,
 					...computerTurn?.tools,

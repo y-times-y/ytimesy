@@ -135,6 +135,19 @@ export type LocalTurnHooks = {
 				/** Stops a thread's running turn here and resolves once it is over. */
 				stop?: (chatId: string) => Promise<true | "not-here">,
 			) => void;
+			/**
+			 * What a chat kept here may ask of its project's other threads
+			 * (read_thread and message_thread), over the same `submit`. Absent in an
+			 * older app.
+			 */
+			readonly threadPeers?: (
+				submit: (request: {
+					chatId: string;
+					text: string;
+					modelId: string;
+					released?: true;
+				}) => Promise<string>,
+			) => import("./local-only-ports").LocalThreadPeers;
 			readonly agentMessenger?: (
 				submit: (request: {
 					chatId: string;

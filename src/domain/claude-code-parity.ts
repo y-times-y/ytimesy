@@ -116,11 +116,15 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 	ask_user: '"ask_user" asks the user a question (end your turn after asking)',
 	wake_me:
 		'"wake_me" wakes you in this chat later, when a command ends, at a time, or when something happens elsewhere: use it when work goes on after your turn (tests, a deploy, a review), so the person gets the result without coming back to ask',
+	read_thread:
+		'"read_thread" shows what another thread of this project did, without waking it',
+	message_thread:
+		'"message_thread" sends another thread of this project a message when the person asks for it or names the thread; its reply comes back and wakes you',
 	move_to_cloud:
 		'"move_to_cloud" moves this chat to ytimesy\'s cloud when the user asks: call it with action "plan" at once and show what it returns, never a plan of your own, then move after their yes',
 };
 
-/** The tools of these that are offered, in the order the cloud has always named them (agent_models, view_image and move_to_cloud only a computer names here). */
+/** The tools of these that are offered, in the order the cloud has always named them (agent_models, view_image, the two thread tools and move_to_cloud only a computer names here). */
 const NAMED_ORDER = [
 	"agent",
 	"agent_models",
@@ -129,6 +133,8 @@ const NAMED_ORDER = [
 	"request_project_secret",
 	"ask_user",
 	"wake_me",
+	"read_thread",
+	"message_thread",
 	"move_to_cloud",
 ] as const;
 

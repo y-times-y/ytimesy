@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
 	AGENT_SENDS_PER_HOUR,
 	agentReplyText,
+	isLocalExchange,
 	replyToDeliver,
 } from "#/domain/agent-exchange";
 import { wakeMessageId } from "#/domain/pull-request-wake";
@@ -126,7 +127,8 @@ export async function deliverAgentReply(
 	deps: AgentMessageDeps,
 ): Promise<void> {
 	const reply = replyToDeliver(input.items);
-	if (!reply || reply.to === input.fromId) return;
+	if (!reply || reply.to === input.fromId || isLocalExchange(reply.exchangeId))
+		return;
 	const [self, asker] = await Promise.all([
 		deps.metadata(input.userId, input.fromId),
 		deps.metadata(input.userId, reply.to),

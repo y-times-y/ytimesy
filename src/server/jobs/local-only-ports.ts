@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ReplyRenderer } from "#/domain/mod-reply-blocks";
+import type { ThreadPeerMode } from "#/domain/thread-peer";
 import type {
 	BoxPortOp,
 	DeviceMoveAnswer,
@@ -120,6 +121,21 @@ export type LocalAgentMessenger = (
 		readonly hop: number;
 	},
 ) => Promise<string>;
+
+/** read_thread and message_thread between the threads of a project here (thread-peers.ts in the app); each returns what the tool says. */
+export type LocalThreadPeers = {
+	readonly read: (selfId: string, ref: string) => string;
+	readonly send: (
+		selfId: string,
+		message: {
+			readonly id: string;
+			readonly text: string;
+			readonly mode: ThreadPeerMode;
+			readonly exchangeId?: string;
+			readonly hop?: number;
+		},
+	) => Promise<string>;
+};
 
 /** The ports of one chat's local-only turn. */
 export function localOnlyPorts(input: {

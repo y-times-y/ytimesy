@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
+import { NO_PEER_THREAD } from "#/domain/thread-peer";
 import {
 	LOCAL_PEER_READ,
 	LOCAL_PEER_SEND,
-	NO_PEER_THREAD,
 	readPeerThread,
 	sendPeerMessage,
 } from "./thread-peer-read";
@@ -72,6 +72,37 @@ describe("readPeerThread", () => {
 	it("refuses Y² and itself", async () => {
 		expect(await run({}, true).text).toBe(NO_PEER_THREAD);
 		expect(await run({}, false, T1).text).toBe(NO_PEER_THREAD);
+	});
+});
+
+describe("a thread named by its title", () => {
+	const others = async () => [
+		{ id: T2, title: "Fix login", working: false },
+		{ id: "t3", title: "Fix the login page's colours", working: true },
+	];
+	const read = (id: string) =>
+		readPeerThread(
+			{ userId: "u1", projectId: "p1", selfId: T1, id },
+			{
+				metadata: (async () => chat()) as never,
+				outcome: (async () => ({
+					items: [{ kind: "agentMessage", text: "Done, PR #4" }],
+					canvases: [],
+				})) as never,
+				isY2: async () => false,
+				local: none as never,
+				byNumber,
+				others,
+			},
+		);
+	it("is found, and an unknown or shared name answers with the project's threads", async () => {
+		expect(await read("fix login")).toContain("Done, PR #4");
+		for (const name of ["the parser", "login"]) {
+			const text = await read(name);
+			expect(text).toContain(NO_PEER_THREAD);
+			expect(text).toContain(`"Fix login" (id ${T2}, idle)`);
+			expect(text).toContain("(id t3, working)");
+		}
 	});
 });
 

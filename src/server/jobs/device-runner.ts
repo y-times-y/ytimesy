@@ -634,6 +634,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				: {}),
 		};
 	};
+	/** read_thread and message_thread of a chat kept here: the app's own store and queue answer. */
+	const reachThreadsOf = (session: TurnBoxTurnSession) => {
+		const chatId = session.turn.session_id;
+		if (!threadPeers) return;
+		session.localThreads = {
+			read: (id) => threadPeers.read(chatId, id),
+			send: (message) => threadPeers.send(chatId, message),
+		};
+	};
 	/** A wake or a command's exit, to the chat's queue or the helper's host. */
 	const wakeChat = async (request: LocalSendRequest) => {
 		if (helperLink?.isHelper(request.chatId))
@@ -647,6 +656,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		const chatId = session.turn.session_id;
 		if (!queue || !chatId) return;
 		keepWakesOf(session);
+		reachThreadsOf(session);
 		session.localOwnModel = ownModel;
 		session.queuedSends = {
 			released: () => queue.released(chatId),
@@ -1007,6 +1017,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		if (!("queued" in outcome)) return String(outcome.reason);
 		return outcome.released ? "steered" : "queued";
 	};
+	const threadPeers = ownSend?.localOnly?.threadPeers?.(queueSubmit);
 	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(queueSubmit);
 	// The project's Super agent on this computer starts, messages and retries threads through it too.
 	ownSend?.localOnly?.ySquaredSender?.(queueSubmit, async (chatId) => {
