@@ -1,6 +1,8 @@
+import * as Apple from "expo-apple-authentication";
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 import * as WebBrowser from "expo-web-browser";
+import { appleSignInBody, SOCIAL_SIGN_IN } from "#/domain/apple-sign-in";
 import {
 	APP_EXCHANGE_HEADER,
 	APP_HAND_BACK,
@@ -11,7 +13,7 @@ import {
 	type DesktopSignInProvider,
 } from "#/domain/desktop-sign-in";
 import { BASE_URL } from "./config";
-import { sessionCookieFrom } from "./wire";
+import { appleRefusal, sessionCookieFrom } from "./wire";
 
 const SESSION_KEY = "ytimesy.session";
 
@@ -74,5 +76,47 @@ export async function signIn(
 	const session = sessionCookieFrom(response.headers.get("set-cookie"));
 	if (!response.ok || !session)
 		throw new Error("Sign-in did not finish. Try again.");
+	return session;
+}
+
+/**
+ * Signs in with the system's own Apple sheet (iOS). The nonce ties Apple's
+ * token to this request. Null when the person closed the sheet.
+ */
+export async function signInWithApple(): Promise<string | null> {
+	const nonce = randomToken();
+	const credential = await Apple.signInAsync({
+		requestedScopes: [
+			Apple.AppleAuthenticationScope.FULL_NAME,
+			Apple.AppleAuthenticationScope.EMAIL,
+		],
+		nonce,
+	}).catch((cause: { code?: string }) => {
+		if (cause?.code === "ERR_REQUEST_CANCELED") return null;
+		throw new Error("Apple sign-in did not finish. Try again.");
+	});
+	if (!credential) return null;
+	const { identityToken, authorizationCode, fullName } = credential;
+	if (!identityToken)
+		throw new Error("Apple sign-in did not finish. Try again.");
+	const response = await fetch(`${BASE_URL}${SOCIAL_SIGN_IN}`, {
+		method: "POST",
+		credentials: "omit",
+		headers: { "Content-Type": "application/json", Origin: BASE_URL },
+		body: JSON.stringify(
+			appleSignInBody(
+				{
+					identityToken,
+					authorizationCode,
+					firstName: fullName?.givenName,
+					lastName: fullName?.familyName,
+				},
+				nonce,
+			),
+		),
+	});
+	const session = sessionCookieFrom(response.headers.get("set-cookie"));
+	if (!response.ok || !session)
+		throw new Error(appleRefusal(await response.text()));
 	return session;
 }

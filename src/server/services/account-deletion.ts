@@ -4,6 +4,7 @@ import {
 	deleteAccountRecords,
 } from "../adapters/account-deletion";
 import { deleteAnalyticsPerson } from "../adapters/analytics-deletion";
+import { appleAccessOf } from "../adapters/apple-access";
 import {
 	checkpointStorageConfigured,
 	removeChatObjects,
@@ -111,9 +112,17 @@ export async function deleteAccount(
 			{ status: 503 },
 		);
 	});
-	await deleteAccountRecords(userId);
-	const sharedToolsSnapshot = process.env.YTIMESY_TOOLS_SNAPSHOT_ID?.trim();
 	const leftovers: string[] = [];
+	// Read while the row is there, spent once the account is gone.
+	const endAppleAccess = await appleAccessOf(userId).catch(() => {
+		leftovers.push("apple:access");
+		return null;
+	});
+	await deleteAccountRecords(userId);
+	await endAppleAccess?.().catch(() => {
+		leftovers.push("apple:access");
+	});
+	const sharedToolsSnapshot = process.env.YTIMESY_TOOLS_SNAPSHOT_ID?.trim();
 	await eachLimited(targets.vmIds, CLEANUP_CONCURRENCY, (vmId) =>
 		machines.destroy(WorkspaceId(vmId)).catch(() => {
 			leftovers.push(`vm:${vmId}`);
