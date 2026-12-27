@@ -236,6 +236,12 @@ def resolve(words, search):
     if os.path.isfile(found): return shell_words('exec ' + ' '.join(map(shell_quote, [found.replace('\\', '/')] + rest)))
     return [found] + rest, None
 
+def own_stream(descriptor):
+    # A program with no console inherits only the streams it is handed.
+    try: msvcrt.get_osfhandle(descriptor)
+    except OSError: return subprocess.DEVNULL
+    return descriptor
+
 real_popen = subprocess.Popen
 class Popen(real_popen):
     def __init__(self, args, **options):
@@ -248,6 +254,8 @@ class Popen(real_popen):
             search = next((value for name, value in environment.items() if name.upper() == 'PATH'), None)
             words, self.file = resolve([args] if isinstance(args, str) else [os.fspath(word) for word in args], search)
         flags = options.pop('creationflags', 0) | CREATE_NO_WINDOW
+        for name, descriptor in (('stdin', 0), ('stdout', 1), ('stderr', 2)):
+            if options.get(name) is None: options[name] = own_stream(descriptor)
         try:
             # Held at its first instruction until it is in its group: Git Bash starts a second process at once.
             super().__init__(words, creationflags=flags | (CREATE_SUSPENDED if grouped else 0), **options)
