@@ -281,6 +281,7 @@ import {
 	retryConversationForkFn,
 	sendHelperMessage,
 } from "./agent-session.fn";
+import { attachOrName } from "./attach-by-path";
 import { attachmentLimitError, encodeAttachments } from "./attachment-encoding";
 import {
 	FileTile,
@@ -1039,10 +1040,25 @@ export function SessionLauncher({
 						existing.lastModified === file.lastModified,
 				),
 		);
-		const next = [...attachments, ...additions];
-		setAttachments(next);
-		setAttachmentError(attachmentLimitError(next));
+		const pathOf = desktopBridge()?.local?.pathOfFile;
+		const { files, paths } = attachOrName(
+			attachments,
+			additions,
+			(runsHere && pathOf) || null,
+		);
+		if (paths.length)
+			setDraft((current) =>
+				[current.trimEnd(), ...paths, ""].join(" ").trimStart(),
+			);
+		setAttachments(files);
+		setAttachmentError(attachmentLimitError(files, bigFilesElsewhere));
 	}
+	/** This message goes to an agent on this very computer: it can open files where they are. */
+	const runsHere = Boolean(parseLocalRouteId(modelId) && target?.here);
+	const bigFilesElsewhere =
+		!runsHere && target?.here && desktopBridge()?.local?.pathOfFile
+			? " Big files work in chats on this computer."
+			: "";
 	const readPastedText = useServerFn(readPastedTextFn);
 	const pastedTextSession = session.agentSessionId;
 	const loadPastedText = pastedTextSession
@@ -3305,7 +3321,9 @@ export function SessionLauncher({
 											(_, fileIndex) => fileIndex !== index,
 										);
 										setAttachments(next);
-										setAttachmentError(attachmentLimitError(next));
+										setAttachmentError(
+											attachmentLimitError(next, bigFilesElsewhere),
+										);
 										textareaRef.current?.focus();
 									};
 									const pasted = pastedFileText(file);

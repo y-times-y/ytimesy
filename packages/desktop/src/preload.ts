@@ -4,7 +4,11 @@
  * exposes nothing unless the page is the app's origin; the main process
  * checks the sender's origin again on every call.
  */
-import { contextBridge, ipcRenderer as realIpcRenderer } from "electron";
+import {
+	contextBridge,
+	ipcRenderer as realIpcRenderer,
+	webUtils,
+} from "electron";
 import type {
 	DesktopBridge,
 	HandoffRequest,
@@ -213,6 +217,7 @@ if (
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
 		adoptCloudBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localAdoptBranch, input),
+		pathOfFile: (file) => webUtils.getPathForFile(file),
 		revealChat: (folder, sessionId) =>
 			ipcRenderer.invoke(CHANNELS.localRevealChat, { folder, sessionId }),
 		memory: {

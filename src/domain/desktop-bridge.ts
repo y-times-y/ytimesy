@@ -906,6 +906,11 @@ export interface LocalChatsBridge {
 		  }
 	>;
 	/**
+	 * Where a file the person dropped or picked is on this computer; "" when it
+	 * is not a file on disk (a pasted picture). Absent in older apps.
+	 */
+	pathOfFile?(file: File): string;
+	/**
 	 * Shows a local chat's worktree in the file manager. The app works the
 	 * path out itself from a picked folder and the chat id; absent in older
 	 * apps.
