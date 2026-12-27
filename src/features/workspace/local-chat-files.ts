@@ -26,8 +26,26 @@ export type LocalSaveResult =
 	| { conflict: true; version: string };
 
 /** The app's own words, without Electron's "Error invoking remote method" wrapper. */
-function bridgeReason(error: unknown) {
-	return new Error(desktopErrorMessage(error, "Could not save that file."));
+function bridgeReason(error: unknown, fallback = "Could not save that file.") {
+	return new Error(desktopErrorMessage(error, fallback));
+}
+
+/** Whether this app can open a file of the worktree (an older app cannot). */
+export function canOpenLocalFiles() {
+	return Boolean(desktopBridge()?.local?.openChatFile);
+}
+
+/** Opens a worktree file outside the page: media in its own app, anything else in its folder. */
+export async function openLocalFile(local: LocalChatFiles, path: string) {
+	try {
+		await desktopBridge()?.local?.openChatFile?.(
+			local.folder,
+			local.sessionId,
+			path,
+		);
+	} catch (error) {
+		throw bridgeReason(error, "Could not open that file.");
+	}
 }
 
 /** Saves the page's text over a worktree file, on this computer only; nothing goes to the server. */

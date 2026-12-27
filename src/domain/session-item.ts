@@ -5,6 +5,7 @@ import type { BackgroundCommandRecord } from "./background-command";
 import type { ChatEvent } from "./chat-event";
 import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
+import { redactShortened } from "./diff-shorten";
 import {
 	ENVIRONMENT_SETUP_TITLE,
 	isEnvironmentSetupPrompt,
@@ -238,7 +239,10 @@ export type FileChangeEntry = {
 	readonly change: "add" | "delete" | "update";
 	readonly additions: number;
 	readonly deletions: number;
+	/** The diff, shortened when it is long; null for a file that has none (a video). */
 	readonly preview: string | null;
+	/** Bytes of a file that is not text, where known. */
+	readonly size?: number;
 };
 
 export type FileChangeItem = {
@@ -527,10 +531,7 @@ export function committedChangesItem(
 						preview:
 							change.preview === null
 								? null
-								: secrets.reduce(
-										(text, value) => text.split(value).join("[REDACTED]"),
-										change.preview,
-									),
+								: secrets.reduce(redactShortened, change.preview),
 					})),
 	};
 }

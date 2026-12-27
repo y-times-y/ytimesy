@@ -275,6 +275,7 @@ export const commitTurnResult = z
 						.string()
 						.max(60 * 1024)
 						.nullable(),
+					size: z.number().int().min(0).optional(),
 				}),
 			)
 			.max(500)

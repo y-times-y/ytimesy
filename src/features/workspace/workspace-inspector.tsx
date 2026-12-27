@@ -464,6 +464,7 @@ export function WorkspaceInspector({
 				<Suspense fallback={panelLoading}>
 					<DiffInspector
 						renderedPreview={!onComputer}
+						local={local}
 						changes={fileChanges}
 						selectedPath={selectedFilePath}
 						projectId={projectId}

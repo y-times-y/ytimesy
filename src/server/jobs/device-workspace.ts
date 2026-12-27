@@ -11,6 +11,7 @@ import {
 	whyUnusableChatBranch,
 } from "../../domain/chat-branch";
 import { isPersonsMessage } from "../../domain/child-task-activity";
+import { shortenPatch } from "../../domain/diff-shorten";
 import {
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
@@ -1164,9 +1165,9 @@ const MAX_REPORTED_FILES = 500;
 
 /**
  * What the HEAD commit changed, rename-aware: counts from numstat, kind from
- * name-status, and each file's unified diff as its preview (null when the
- * file's diff is over the per-file cap, the turn's total is spent, or the
- * file is binary). Paths are relative to the repository.
+ * name-status, and each file's unified diff as its preview, shortened to the
+ * per-file cap (null when the turn's total is spent, or for a binary file,
+ * which carries its size instead). Paths are relative to the repository.
  */
 export async function committedChanges(
 	cwd: string,
@@ -1228,30 +1229,27 @@ export async function committedChanges(
 			binary: false,
 		};
 		let preview: string | null = null;
-		if (!count.binary && budget > 0) {
-			const lines = count.additions + count.deletions;
-			// Roughly 40 bytes a line at least: skip the read of an obviously huge diff.
-			if (lines * 20 <= PREVIEW_FILE_BYTES * 2) {
-				const patch = await git(
-					cwd,
-					[
-						...base,
-						"--patch",
-						"HEAD",
-						"--",
-						...new Set([file.from, file.path]),
-					],
-					env,
-				).catch(() => "");
-				if (
-					patch &&
-					patch.length <= PREVIEW_FILE_BYTES &&
-					patch.length <= budget
-				) {
-					preview = patch;
-					budget -= patch.length;
-				}
-			}
+		let size: number | undefined;
+		if (count.binary) {
+			size = await git(
+				cwd,
+				[
+					"cat-file",
+					"-s",
+					`${file.change === "delete" ? "HEAD~1" : "HEAD"}:${file.path}`,
+				],
+				env,
+			).then(Number, () => undefined);
+		} else if (budget > 0) {
+			// A diff over git()'s own buffer fails here and has no preview.
+			const patch = await git(
+				cwd,
+				[...base, "--patch", "HEAD", "--", ...new Set([file.from, file.path])],
+				env,
+			).catch(() => "");
+			preview =
+				shortenPatch(patch, Math.min(PREVIEW_FILE_BYTES, budget)) || null;
+			budget -= preview?.length ?? 0;
 		}
 		entries.push({
 			path: file.path,
@@ -1259,6 +1257,7 @@ export async function committedChanges(
 			additions: count.additions,
 			deletions: count.deletions,
 			preview,
+			...(size === undefined ? {} : { size }),
 		});
 	}
 	return entries;

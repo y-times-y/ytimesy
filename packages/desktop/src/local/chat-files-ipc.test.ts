@@ -13,6 +13,14 @@ let base: string;
 let repo: string;
 let worktree: string;
 let handlers: Map<string, (event: never, value: unknown) => unknown>;
+let opened: string[];
+const shell = {
+	openPath: async (file: string) => {
+		opened.push(`open ${file}`);
+		return "";
+	},
+	showItemInFolder: (file: string) => void opened.push(`show ${file}`),
+};
 
 beforeEach(() => {
 	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-fipc-")));
@@ -29,7 +37,9 @@ beforeEach(() => {
 	worktree = path.join(base, ".ytimesy-worktrees", "app-abcdef12");
 	git("worktree", "add", "--quiet", "-b", "ytimesy/local-abcdef12", worktree);
 	handlers = new Map();
+	opened = [];
 	registerChatFilesIpc({
+		shell,
 		ipc: {
 			handle: (channel, listener) => handlers.set(channel, listener as never),
 		},
@@ -61,6 +71,7 @@ it("registers the Files calls, each on its own channel", () => {
 			CHANNELS.localListChatFiles,
 			CHANNELS.localReadChatFile,
 			CHANNELS.localReadChatImage,
+			CHANNELS.localOpenChatFile,
 			CHANNELS.localWriteChatFile,
 			CHANNELS.localReadChatChanges,
 		].sort(),
@@ -78,6 +89,36 @@ it("reads the worktree's changes for the app's page only, and sees a saved edit"
 	await expect(
 		invoke(CHANNELS.localReadChatChanges, OTHER_SENDER, request()),
 	).rejects.toThrow("Not available");
+});
+
+it("plays a video, and only shows a script in its folder, whatever a link calls it", async () => {
+	const open = (filePath: string, sender: unknown = APP_SENDER) =>
+		invoke(CHANNELS.localOpenChatFile, sender, {
+			folder: repo,
+			sessionId: SESSION,
+			filePath,
+		});
+	const file = (name: string) => path.join(worktree, name);
+	fs.writeFileSync(file("clip.mp4"), "video");
+	fs.writeFileSync(file("run.command"), "#!/bin/sh");
+	fs.symlinkSync(file("run.command"), file("fake.mp4"));
+	fs.symlinkSync(path.join(repo, "a.txt"), file("out.mp4"));
+	await open("clip.mp4");
+	await open(file("clip.mp4"));
+	await open("run.command");
+	await open("fake.mp4");
+	expect(opened).toEqual([
+		`open ${file("clip.mp4")}`,
+		`open ${file("clip.mp4")}`,
+		`show ${file("run.command")}`,
+		`show ${file("run.command")}`,
+	]);
+	for (const named of ["../app/a.txt", path.join(repo, "a.txt")])
+		await expect(open(named)).rejects.toThrow("Invalid path.");
+	for (const named of ["out.mp4", "gone.mp4"])
+		await expect(open(named)).rejects.toThrow("no longer there");
+	await expect(open("clip.mp4", OTHER_SENDER)).rejects.toThrow("Not available");
+	expect(opened).toHaveLength(4);
 });
 
 it("saves for the app's page", async () => {
@@ -104,6 +145,7 @@ it("works on the picked folder a chat's recorded folder stands for, not on the s
 	handlers = new Map();
 	const recorded = path.join(base, "moved-away", "app");
 	registerChatFilesIpc({
+		shell,
 		ipc: {
 			handle: (channel, listener) => handlers.set(channel, listener as never),
 		},
