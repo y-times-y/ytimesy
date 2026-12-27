@@ -358,7 +358,8 @@ const appEnv: Record<string, string> = {
 	YTIMESY_UPDATE_URL: "http://127.0.0.1:9",
 	ELECTRON_ENABLE_LOGGING: "1",
 };
-const sandbox = linux ? ["--no-sandbox"] : [];
+/** SMOKE_SANDBOX=1: Chromium's sandbox stays on, as installed; without one the app refuses to start. */
+const sandbox = linux && process.env.SMOKE_SANDBOX !== "1" ? ["--no-sandbox"] : [];
 const mock = packagedApp && mac ? ["--use-mock-keychain"] : [];
 
 async function launch(debugPort: number): Promise<App> {
@@ -715,7 +716,8 @@ try {
 		// Windows repaints its screen with cursor moves, so its output is not
 		// a clean stream of lines. The command writes a file; it lands in the
 		// shell's folder, which is the chat's worktree.
-		await typeInShell(win, repo, ["echo ytsmoke-ok > ytsmoke.txt"]);
+		const shellEnv = path.join(tree, "ytsmoke-env.txt");
+		await typeInShell(win, repo, [...(linux ? ["env > ytsmoke-env.txt"] : []), "echo ytsmoke-ok > ytsmoke.txt"]);
 		const written = path.join(tree, "ytsmoke.txt");
 		let text = "";
 		for (let waited = 0; waited < 30_000 && !text.includes("ytsmoke-ok"); waited += 250) {
@@ -730,6 +732,11 @@ try {
 		}
 		check("the terminal runs a real shell (it wrote a file)", text.includes("ytsmoke-ok"));
 		check("the shell starts in the chat's worktree", fs.existsSync(written) && path.dirname(written) === tree);
+		if (linux && packagedApp) {
+			const own = path.dirname(packagedApp);
+			const leaked = fs.readFileSync(shellEnv, "utf8").split("\n").filter((line) => line.includes(own) && !line.startsWith("_="));
+			check("the shell gets the system's folders, none of the app's own", leaked.length === 0, leaked.join(" "));
+		}
 		await closeShell(win);
 	}
 

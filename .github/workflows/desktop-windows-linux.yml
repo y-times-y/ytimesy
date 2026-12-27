@@ -104,6 +104,29 @@ jobs:
           export SMOKE_APP="$app"
           run=(node --import tsx packages/desktop/smoke/smoke.mts)
           if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a "${run[@]}"; else "${run[@]}"; fi
+      # As people get it: the launcher sets its own folders for the app, which
+      # must not reach the programs the app starts.
+      - name: Smoke test (AppImage)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          SMOKE_APP_LOG: "1"
+        run: |
+          image=$(ls "$PWD"/packages/desktop/release/*.AppImage)
+          chmod +x "$image"
+          cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null && cd "$GITHUB_WORKSPACE"
+          SMOKE_APP="$RUNNER_TEMP/squashfs-root/AppRun" xvfb-run -a node --import tsx packages/desktop/smoke/smoke.mts
+      # Ubuntu 24.04 allows Chromium's sandbox only to apps with an AppArmor
+      # profile, which the .deb installs: started here with its sandbox on.
+      - name: Smoke test (installed .deb, sandbox on)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        env:
+          SMOKE_APP_LOG: "1"
+          SMOKE_SANDBOX: "1"
+        run: |
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          sudo apt-get install -y "$PWD"/packages/desktop/release/*.deb
+          app=$(dpkg -L ytimesy-desktop ytimesy 2>/dev/null | grep -E '^/opt/[^/]+/ytimesy(-desktop)?$' | head -1)
+          SMOKE_APP="$app" xvfb-run -a node --import tsx packages/desktop/smoke/smoke.mts
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:

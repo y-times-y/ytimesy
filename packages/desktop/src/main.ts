@@ -47,6 +47,7 @@ import {
 	createReportLimiter,
 	parseRendererReport,
 } from "../../../src/domain/renderer-report.ts";
+import { forgetAppImageMount } from "./app-image-env.ts";
 import {
 	type BrowserController,
 	createBrowserController,
@@ -188,6 +189,9 @@ guardProbeHandlers(
 	ipcMain as unknown as Parameters<typeof guardProbeHandlers>[0],
 	(sender) => isProbeContents(sender),
 );
+
+// Before anything is started: programs get the system's libraries, not the AppImage's.
+forgetAppImageMount();
 
 /** `--app-url=…`, then YTIMESY_APP_URL, then ytimesy.com. */
 function configuredOrigin() {
