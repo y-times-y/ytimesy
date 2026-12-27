@@ -218,7 +218,7 @@ describe("listLocalSessions", () => {
 			agent: "claude",
 			title: "Fix the parser",
 			folder: repo,
-			display: "~/code/app",
+			display: path.join("~", "code", "app"),
 			repository: "acme/app",
 			branch: "main",
 		});
@@ -279,25 +279,29 @@ describe("runHandoff", () => {
 		expect(git(repo, "status", "--porcelain")).toContain("notes.md");
 	});
 
-	it("creates a private repository for a folder without one", async () => {
-		const plan = await runHandoff(context(), request(scratchSession), "plan");
-		expect(plan.step).toBe("plan");
-		if (plan.step !== "plan") return;
-		expect(plan.plan.target).toMatchObject({
-			kind: "no-repository",
-			canCreateRepository: true,
-			suggestedName: "scratch",
-		});
-		const result = await runHandoff(
-			context(),
-			request(scratchSession, initialChoices(plan.plan)),
-			"run",
-		);
-		expect(result.step).toBe("done");
-		expect(fs.readFileSync(env.FAKE_GH_LOG as string, "utf8")).toContain(
-			"name=scratch",
-		);
-	});
+	// The stand-in GitHub CLI is a shell script.
+	it.skipIf(process.platform === "win32")(
+		"creates a private repository for a folder without one",
+		async () => {
+			const plan = await runHandoff(context(), request(scratchSession), "plan");
+			expect(plan.step).toBe("plan");
+			if (plan.step !== "plan") return;
+			expect(plan.plan.target).toMatchObject({
+				kind: "no-repository",
+				canCreateRepository: true,
+				suggestedName: "scratch",
+			});
+			const result = await runHandoff(
+				context(),
+				request(scratchSession, initialChoices(plan.plan)),
+				"run",
+			);
+			expect(result.step).toBe("done");
+			expect(fs.readFileSync(env.FAKE_GH_LOG as string, "utf8")).toContain(
+				"name=scratch",
+			);
+		},
+	);
 
 	it("says so when the picked session is gone", async () => {
 		const result = await runHandoff(

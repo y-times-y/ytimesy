@@ -112,6 +112,14 @@ export interface CodexSessionMeta {
 	startedAt?: string;
 }
 
+function unescapedJsonText(text: string): string {
+	try {
+		return JSON.parse(`"${text}"`) as string;
+	} catch {
+		return text;
+	}
+}
+
 /** Session metadata from the first line (plus a head scan for `<cwd>` in pre-wrapper rollouts). */
 export function readCodexSessionMeta(
 	file: string,
@@ -135,7 +143,8 @@ export function readCodexSessionMeta(
 		const match = /<cwd>([^<]+)<\/cwd>/.exec(
 			readHeadText(file, HEAD_BYTES_FOR_CWD),
 		);
-		meta.cwd = match?.[1]?.trim();
+		// Read from the line as it is written, where a Windows path's `\\` is escaped.
+		meta.cwd = match?.[1] && unescapedJsonText(match[1]).trim();
 	}
 	return meta;
 }

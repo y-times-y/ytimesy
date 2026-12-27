@@ -132,7 +132,7 @@ jobs:
         run: |
           sysctl kernel.apparmor_restrict_unprivileged_userns || true
           sudo apt-get install -y "$PWD"/packages/desktop/release/*.deb
-          app=$(dpkg -L ytimesy-desktop ytimesy 2>/dev/null | grep -E '^/opt/[^/]+/ytimesy(-desktop)?$' | head -1)
+          app=$(dpkg -L ytimesy-desktop | grep -E '^/opt/[^/]+/ytimesy(-desktop)?$' | head -1)
           SMOKE_APP="$app" xvfb-run -a node --import tsx packages/desktop/smoke/smoke.mts
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
