@@ -1,51 +1,89 @@
-import { AlarmClock, ChevronRight, SquareTerminal } from "lucide-react";
-import type { ChatEvent } from "#/domain/chat-event";
+import {
+	AlarmClock,
+	ChevronRight,
+	CircleCheck,
+	CircleSlash,
+	CircleX,
+} from "lucide-react";
+import type { ChatEvent, EndedCommand } from "#/domain/chat-event";
 import { LazyDetails } from "./lazy-details";
-import "./agent-exchange.css";
+import "./chat-event.css";
+
+const OUTCOMES = {
+	finished: { icon: CircleCheck, label: "Finished" },
+	failed: { icon: CircleX, label: "Failed" },
+	interrupted: { icon: CircleSlash, label: "Interrupted" },
+} as const;
+
+/** The last thing a failed command printed: most often why it failed. */
+const lastLine = (output: string | undefined) =>
+	output
+		?.split("\n")
+		.filter((line) => line.trim())
+		.at(-1)
+		?.trim();
 
 /**
- * Something that happened while nobody typed (src/domain/chat-event.ts): one
- * quiet line, "Test suite finished after 4m". Opening it shows the command,
- * how it ended and the last lines of its output.
+ * A background command that ended: a card like a finished helper's, whose
+ * mark and colour say at a glance how it went. A failure shows its last line;
+ * opening the card shows the command and its output.
  */
-export function ChatEventLine({ event }: { event: ChatEvent }) {
-	const Icon = event.kind === "wake" ? AlarmClock : SquareTerminal;
-	const line = (
-		<>
-			<Icon size={14} strokeWidth={1.5} aria-hidden="true" />
-			<span className="agent-exchange-line">{event.title}</span>
-		</>
-	);
-	if (!event.details.length)
-		return (
-			<p className="chat-event" data-event={event.kind}>
-				{line}
-			</p>
-		);
+function EndedCommandCard({ ended }: { ended: EndedCommand }) {
+	const { icon: Icon, label } = OUTCOMES[ended.outcome];
+	const why = ended.outcome === "failed" ? lastLine(ended.output) : undefined;
 	return (
 		<LazyDetails
-			className="session-work agent-exchange"
-			data-event={event.kind}
-			data-failed={event.failed ? "true" : undefined}
+			className="helper-card chat-event-card"
+			data-event="command"
+			data-outcome={ended.outcome}
 		>
 			<summary>
-				{line}
-				<ChevronRight
-					size={14}
-					strokeWidth={1.5}
-					className="session-activity-chevron"
-				/>
+				<span className="helper-card-head">
+					<Icon
+						className="chat-event-mark"
+						size={16}
+						strokeWidth={2}
+						aria-hidden="true"
+					/>
+					<span className="helper-card-name">{ended.name}</span>
+					<span className="chat-event-outcome">{label}</span>
+					<code className="helper-card-task">{ended.command}</code>
+					<span className="helper-card-time">{ended.took}</span>
+					<ChevronRight
+						size={14}
+						strokeWidth={1.5}
+						className="session-activity-chevron"
+						aria-hidden="true"
+					/>
+				</span>
+				{why ? <span className="helper-card-line">{why}</span> : null}
 			</summary>
-			<div className="session-work-items chat-event-body">
-				{event.details.map((detail, index) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: a stored notice never reorders
-					<div key={index}>
-						{detail.command ? <code>{detail.command}</code> : null}
-						{detail.result ? <span>{detail.result}</span> : null}
-						{detail.output ? <pre>{detail.output}</pre> : null}
-					</div>
-				))}
+			<div className="chat-event-body">
+				<pre>{ended.command}</pre>
+				{ended.output ? <pre>{ended.output}</pre> : null}
+				<span>
+					{ended.output ? ended.result : `${ended.result}, no output`}
+				</span>
 			</div>
 		</LazyDetails>
+	);
+}
+
+/** Something that happened while nobody typed (src/domain/chat-event.ts). */
+export function ChatEventLine({ event }: { event: ChatEvent }) {
+	if (event.kind === "command")
+		return (
+			<div className="chat-events">
+				{event.commands.map((ended, index) => (
+					// biome-ignore lint/suspicious/noArrayIndexKey: a stored notice never reorders
+					<EndedCommandCard key={index} ended={ended} />
+				))}
+			</div>
+		);
+	return (
+		<p className="helper-line chat-event" data-event="wake" title={event.text}>
+			<AlarmClock size={14} strokeWidth={1.5} aria-hidden="true" />
+			<span className="helper-line-text">{event.title}</span>
+		</p>
 	);
 }

@@ -33,18 +33,28 @@ describe("a background command's end", () => {
 		expect(wake(exit("pnpm test"))).toEqual({
 			kind: "command",
 			title: "Test suite finished after 4m",
-			details: [{ command: "pnpm test", result: "Exit 0", output: "all good" }],
+			commands: [
+				{
+					name: "Test suite",
+					outcome: "finished",
+					took: "4m",
+					command: "pnpm test",
+					result: "Exit 0",
+					output: "all good",
+				},
+			],
 		});
 	});
 
 	it("says when it failed or was interrupted", () => {
 		expect(wake(exit("cd app && pnpm build", { exitCode: 1 }))).toMatchObject({
 			title: "Build failed after 4m",
-			failed: true,
+			commands: [{ outcome: "failed", result: "Exit 1" }],
 		});
-		const cut = wake(exit("pnpm test", { exitCode: "interrupted" }));
-		expect(cut?.title).toBe("Test suite was interrupted after 4m");
-		expect(cut?.failed).toBeUndefined();
+		expect(wake(exit("pnpm test", { exitCode: "interrupted" }))).toMatchObject({
+			title: "Test suite was interrupted after 4m",
+			commands: [{ outcome: "interrupted" }],
+		});
 	});
 
 	it("never shows script pieces as a name", () => {
@@ -57,22 +67,18 @@ describe("a background command's end", () => {
 			expect(wake(exit(script))?.title).toBe("Command finished after 4m");
 	});
 
-	it("folds several into one line", () => {
+	it("keeps several apart, with one line for all of them", () => {
 		const event = wake(
 			exit("pnpm test"),
 			exit("pnpm build", { exitCode: 2, lastLines: "" }),
 			exit("pnpm lint"),
 		);
 		expect(event?.title).toBe("3 commands ended, 1 failed");
-		expect(event?.details.map((one) => one.command)).toEqual([
-			"pnpm test",
-			"pnpm build",
-			"pnpm lint",
+		expect(event?.kind === "command" && event.commands).toMatchObject([
+			{ command: "pnpm test", outcome: "finished" },
+			{ command: "pnpm build", outcome: "failed", result: "Exit 2" },
+			{ command: "pnpm lint", outcome: "finished" },
 		]);
-		expect(event?.details[1]).toEqual({
-			command: "pnpm build",
-			result: "Exit 2",
-		});
 	});
 
 	it("reads old messages without a sender, and never takes a person's words", () => {
@@ -129,6 +135,6 @@ it("an unknown wake still never reads as the person's message", () => {
 	).toEqual({
 		kind: "wake",
 		title: "The push was approved.",
-		details: [{ output: "The push was approved.\nGo on." }],
+		text: "The push was approved.\nGo on.",
 	});
 });

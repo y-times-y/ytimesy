@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseGitDiffChanges } from "../../../../src/domain/git-diff.ts";
 import type { FileChangeEntry } from "../../../../src/domain/session-item.ts";
@@ -190,6 +191,71 @@ export async function readChatFile(
 		truncated: false,
 		version: versionOf(bytes),
 	};
+}
+
+export const MAX_CHAT_IMAGE_BYTES = 10 * 1024 * 1024;
+export type ChatImageRead = { dataUrl: string } | { tooLarge: true };
+
+/** The image type the bytes themselves say; null for anything else, whatever the file is called. */
+function imageType(bytes: Buffer): string | null {
+	const ascii = (from: number, to: number) =>
+		bytes.subarray(from, to).toString("latin1");
+	if (ascii(0, 8) === "\x89PNG\r\n\x1a\n") return "image/png";
+	if (ascii(0, 3) === "\xff\xd8\xff") return "image/jpeg";
+	if (/^GIF8[79]a$/.test(ascii(0, 6))) return "image/gif";
+	if (ascii(0, 4) === "RIFF" && ascii(8, 12) === "WEBP") return "image/webp";
+	if (ascii(4, 8) === "ftyp" && /^avi[fs]$/.test(ascii(8, 12)))
+		return "image/avif";
+	if (ascii(0, 4) === "\0\0\x01\0") return "image/x-icon";
+	return null;
+}
+
+/** Where agents put a screenshot that is not part of the project. */
+const temporaryFolders = () => [os.tmpdir(), "/tmp"];
+
+/**
+ * An image the chat names, for its preview. The page may name a full path
+ * here (an agent's screenshot is seldom in the worktree), so what opens is
+ * narrow: the real file, after links, is inside the worktree or a temporary
+ * folder, and its own bytes are an image's.
+ */
+export async function readChatImage(
+	folder: unknown,
+	sessionId: unknown,
+	imagePath: unknown,
+	allows: (folder: string) => boolean,
+	env?: NodeJS.ProcessEnv,
+	maxBytes = MAX_CHAT_IMAGE_BYTES,
+	temporary: readonly string[] = temporaryFolders(),
+): Promise<ChatImageRead> {
+	const directory = await chatWorktreeToReveal(folder, sessionId, allows, env);
+	if (typeof imagePath !== "string" || !imagePath || imagePath.includes("\0"))
+		throw new Error("Invalid path.");
+	let real: string | null = null;
+	if (path.isAbsolute(imagePath)) {
+		for (const root of [directory, ...temporary]) {
+			try {
+				const realRoot = fs.realpathSync(root);
+				const file = fs.realpathSync(imagePath);
+				if (file.startsWith(realRoot + path.sep)) real = file;
+			} catch {
+				// No such folder or file: the next one, or the refusal below.
+			}
+		}
+	} else real = realInside(directory, cleanRelative(imagePath));
+	if (!real) throw new Error("Could not open that image.");
+	let bytes: Buffer;
+	try {
+		const stat = fs.statSync(real);
+		if (!stat.isFile()) throw new Error("not a file");
+		if (stat.size > maxBytes) return { tooLarge: true };
+		bytes = fs.readFileSync(real);
+	} catch {
+		throw new Error("Could not open that image.");
+	}
+	const type = imageType(bytes);
+	if (!type) throw new Error("This file isn't an image.");
+	return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
 }
 
 /** A file's version: the hash of its bytes, so a save can tell the file moved since it was read. */

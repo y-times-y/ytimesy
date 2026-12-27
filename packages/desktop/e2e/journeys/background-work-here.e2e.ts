@@ -92,13 +92,11 @@ test("a command left running in the background shows as running, a message sent 
 			if (/Background command|Runtime notice/.test(bubbles))
 				wrong.push(`the command's end shows as a typed message: ${bubbles}`);
 			const event = await app.c.eval<string>(
-				`(() => { const line = document.querySelector('[data-event="command"]'); line?.querySelector('summary')?.click(); return line?.innerText ?? ''; })()`,
+				`document.querySelector('[data-event="command"][data-outcome="finished"]')?.innerText ?? ''`,
 				false,
 			);
-			if (!/finished after \d+s/.test(event))
-				wrong.push(`the command's end has no line: "${event}"`);
-			await delay(300);
-			await app.shot("background-command-line");
+			if (!/Finished/.test(event))
+				wrong.push(`the command's end has no card: "${event}"`);
 
 			// Everything has ended: the chat takes the next message.
 			const after = "Sent after everything ended";

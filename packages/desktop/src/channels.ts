@@ -86,6 +86,7 @@ export const CHANNELS = {
 	localMemorySetEnabled: "ytimesy:local-memory-set-enabled",
 	localListChatFiles: "ytimesy:local-list-chat-files",
 	localReadChatFile: "ytimesy:local-read-chat-file",
+	localReadChatImage: "ytimesy:local-read-chat-image",
 	localWriteChatFile: "ytimesy:local-write-chat-file",
 	localReadChatChanges: "ytimesy:local-read-chat-changes",
 	localPushApproved: "ytimesy:local-push-approved",

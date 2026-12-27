@@ -6,17 +6,31 @@ import type { UserMessageItem } from "./session-item";
  * ended, a wake it had set fired. Nobody typed it, so the chat shows one quiet
  * line for it and never a message of the person's.
  */
-export type ChatEvent = {
-	/** The line: "Test suite finished after 4m". */
-	readonly title: string;
-	readonly kind: "command" | "wake";
-	readonly failed?: true;
-	/** What opening the line shows. */
-	readonly details: readonly {
-		readonly command?: string;
-		readonly result?: string;
-		readonly output?: string;
-	}[];
+export type ChatEvent =
+	| {
+			readonly kind: "command";
+			/** All of it in one line (the phone): "Test suite finished after 4m". */
+			readonly title: string;
+			readonly commands: readonly EndedCommand[];
+	  }
+	| {
+			readonly kind: "wake";
+			readonly title: string;
+			/** The whole note, when the title is only its start. */
+			readonly text?: string;
+	  };
+
+/** How one background command ended, as its card shows it. */
+export type EndedCommand = {
+	/** "Test suite", "Dev server", "Command". */
+	readonly name: string;
+	readonly outcome: "finished" | "failed" | "interrupted";
+	readonly took: string;
+	readonly command: string;
+	/** "Exit 1", with why when the app stopped it. */
+	readonly result: string;
+	/** The last lines it printed. */
+	readonly output?: string;
 };
 
 /** What the message of a chat's own wake opens with (chat-wake.ts). */
@@ -44,38 +58,39 @@ function commandName(command: string) {
 function commandsEnded(text: string): ChatEvent | null {
 	const found = [...text.matchAll(COMMAND_ENDED)];
 	if (!found.length || found[0]?.index !== 0) return null;
-	const ended = found.map((match, at) => {
+	const commands = found.map((match, at): EndedCommand => {
 		const [all, , command = "", how = "", exit, took = ""] = match;
-		const next = found[at + 1]?.index ?? text.length;
 		const output = text
-			.slice(match.index + all.length, next)
+			.slice(match.index + all.length, found[at + 1]?.index ?? text.length)
 			.replace(NOTICE_CLOSING, "")
 			.trim();
-		const failed = exit !== undefined && exit !== "0";
-		const verb =
-			exit === undefined ? "was interrupted" : failed ? "failed" : "finished";
 		return {
-			failed,
-			title: `${commandName(command)} ${verb} after ${took.trim()}`,
-			detail: {
-				command,
-				result:
-					exit === undefined
-						? "Interrupted"
-						: how.replace(/^finished with exit/, "Exit"),
-				...(output && output !== "(no output)" ? { output } : {}),
-			},
+			name: commandName(command),
+			outcome:
+				exit === undefined
+					? "interrupted"
+					: exit === "0"
+						? "finished"
+						: "failed",
+			took: took.trim(),
+			command,
+			result:
+				exit === undefined
+					? "Interrupted"
+					: how.replace(/^finished with exit/, "Exit"),
+			...(output && output !== "(no output)" ? { output } : {}),
 		};
 	});
-	const failures = ended.filter((one) => one.failed).length;
+	const [only] = commands;
+	if (!only) return null;
+	const failures = commands.filter((one) => one.outcome === "failed").length;
 	return {
 		kind: "command",
 		title:
-			ended.length === 1
-				? (ended[0]?.title ?? "")
-				: `${ended.length} commands ended${failures ? `, ${failures} failed` : ""}`,
-		...(failures ? { failed: true as const } : {}),
-		details: ended.map((one) => one.detail),
+			commands.length === 1
+				? `${only.name} ${only.outcome === "interrupted" ? "was interrupted" : only.outcome} after ${only.took}`
+				: `${commands.length} commands ended${failures ? `, ${failures} failed` : ""}`,
+		commands,
 	};
 }
 
@@ -92,7 +107,6 @@ export function wakeEvent(text: string): ChatEvent | null {
 	return {
 		kind: "wake",
 		title: ended ? `Stopped waiting: ${said[1]}` : `Woke up: ${said[1]}`,
-		details: [],
 	};
 }
 
@@ -108,10 +122,12 @@ export function chatEvent(
 	const known = commandsEnded(item.text) ?? wakeEvent(item.text);
 	if (known) return known;
 	if (item.sentBy !== "wake") return null;
-	const first = item.text.trim().split("\n")[0]?.trim() ?? "";
+	const text = item.text.trim();
+	const first = text.split("\n")[0]?.trim() ?? "";
+	const title = first.length > 80 ? `${first.slice(0, 79)}…` : first;
 	return {
 		kind: "wake",
-		title: first.length > 80 ? `${first.slice(0, 79)}…` : first || "Woke up",
-		details: [{ output: item.text.trim() }],
+		title: title || "Woke up",
+		...(title === text ? {} : { text }),
 	};
 }

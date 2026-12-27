@@ -956,6 +956,16 @@ export interface LocalChatsBridge {
 		| { tooLarge: true }
 	>;
 	/**
+	 * An image an agent names in the chat, as a data URL: a relative path of that
+	 * worktree, or a full path inside it or a temporary folder of this computer
+	 * (where agents keep screenshots). Nothing else opens. Absent in older apps.
+	 */
+	readChatImage?(
+		folder: string,
+		sessionId: string,
+		imagePath: string,
+	): Promise<{ dataUrl: string } | { tooLarge: true }>;
+	/**
 	 * Saves the user's edit of one existing text file of that worktree. `base`
 	 * is the version the page read (or `overwrite`: keep mine over a changed
 	 * file). A file that changed on disk is not written: `conflict`. Never
