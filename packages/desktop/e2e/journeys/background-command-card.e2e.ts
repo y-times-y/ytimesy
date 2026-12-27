@@ -70,6 +70,57 @@ test("a background command that finished and one that failed each show as a card
 		{ repos: ["card-app"] },
 	));
 
+// The owner, 2026-12-26: with the sidebar open, a long command's card was wider
+// than the chat and slid under the sidebar, its mark and name cut off.
+test("a long command's card stays inside the chat column in a narrow window", () =>
+	journey(
+		context,
+		"background-command-card-narrow",
+		async (app) => {
+			await app.addProjectFromFolder();
+			const ask = "Watch the build in the background";
+			const command = `sleep 3; for i in $(seq 1 3); do state=$(printf '%s' "the build is still running, look again in a moment"); echo "$state $i"; done`;
+			app.model.script = (request) =>
+				request.lastUser.includes(ask) && !request.toolsSince
+					? { tool: { name: "bash", input: { command, background: true } } }
+					: undefined;
+			await app.c.send("Emulation.setDeviceMetricsOverride", {
+				width: 900,
+				height: 800,
+				deviceScaleFactor: 0,
+				mobile: false,
+			});
+			const { chatId } = await app.startChat(ask);
+			await app.waitForReply(chatId, ask);
+			const card = `document.querySelector('[data-event="command"]')`;
+			await until("the card", app, card);
+			await app.waitForState(chatId, "idle", 30_000);
+			// A project that is also in the cloud gives the row the restore icon's
+			// slot (ConversationRecoverySlot), which this folder's project does not.
+			await app.c.eval(
+				`(() => { const slot = document.createElement("div"); slot.className = "conversation-recovery"; ${card}.closest("li").append(slot); })()`,
+				false,
+			);
+			await delay(300);
+			await app.shot("background-command-card-narrow");
+			const { inside, detail } = await app.c.eval<{
+				inside: boolean;
+				detail: string;
+			}>(
+				`(() => {
+					const box = (element) => { const r = element.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; };
+					const row = box(${card}.closest("li"));
+					const own = box(${card});
+					return { inside: own[0] >= row[0] && own[1] <= row[1] && own[0] - row[0] < 4, detail: JSON.stringify({ row, own }) };
+				})()`,
+				false,
+			);
+			expect(inside, detail).toBe(true);
+			await app.c.send("Emulation.clearDeviceMetricsOverride", {});
+		},
+		{ repos: ["narrow-app"] },
+	));
+
 // The owner, 2026-12-26: clicking an image an agent named said "No image
 // preview for files here."
 test("an image an agent names opens when it is clicked, also a screenshot in a temporary folder", async () => {

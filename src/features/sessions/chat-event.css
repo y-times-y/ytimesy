@@ -66,3 +66,17 @@
 .chat-event-card[open] .helper-card-line {
 	display: none;
 }
+
+/* A line nobody typed (an event, agents talking) fills its row. The row of a
+   message is a right-aligned flex row once it holds the restore icon, so the
+   line must be let shrink there, and there is no message to restore to. */
+li[data-kind="userMessage"] > :is(.chat-events, .chat-event, .agent-exchange) {
+	flex: 1 1 0;
+	min-width: 0;
+}
+li[data-kind="userMessage"]:has(
+		> :is(.chat-events, .chat-event, .agent-exchange)
+	)
+	> .conversation-recovery:not([data-error]) {
+	display: none;
+}
