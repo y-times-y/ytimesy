@@ -698,6 +698,12 @@ const run = async () => {
     if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: [{ type: 'text', text: 'Exit code 143' }] }] } });
     setTimeout(() => process.exit(143), prompt.includes(${JSON.stringify(CLAUDE_SLOW_EXIT)}) ? 4000 : 200);
   });
+  /** As the real CLI (2.1.357) when something interrupts it: the call is refused, a result without words, a clean exit. */
+  process.on('SIGINT', () => {
+    if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 2, errors: [], session_id: session });
+    setTimeout(() => process.exit(0), 50);
+  });
   const asked = async (messages) => {
     let text = '';
     let tool = null;
@@ -709,13 +715,14 @@ const run = async () => {
     const call = new AbortController();
     cutCall = () => call.abort();
     try {
+      if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
       const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
       if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
       live({ type: 'message_start', message: { id } });
       const read = (line) => {
         if (!line.startsWith('data: ')) return;
         const data = JSON.parse(line.slice(6));
-        if (data.type === 'content_block_delta') live(data);
+        if (data.type === 'content_block_delta' || data.type === 'content_block_start') live(data);
         if (data.content_block && data.content_block.type === 'tool_use') tool = { id: data.content_block.id, name: data.content_block.name };
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
@@ -2007,6 +2014,17 @@ export class Desktop {
 			timeoutMs,
 		);
 		await this.waitForState(chatId, "idle", timeoutMs);
+	}
+	/** Ends this journey's Claude Code as Ctrl+C would, from outside the app. */
+	interruptClaudeCode() {
+		const pids = execFileSync("pgrep", ["-f", this.claudeBin], {
+			encoding: "utf8",
+		})
+			.trim()
+			.split("\n")
+			.map(Number);
+		for (const pid of pids) process.kill(pid, "SIGINT");
+		return pids.length;
 	}
 	/** Waits until the store lists the chat in this state ("idle", "running", ...). */
 	async waitForState(chatId: string, state: string, timeoutMs = 60_000) {

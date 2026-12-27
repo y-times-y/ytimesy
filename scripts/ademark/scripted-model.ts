@@ -26,6 +26,8 @@ export type Decision =
 			/** What the model says before the call, in the same answer (Messages API only). */
 			text?: string;
 			delayMs?: number;
+			/** The second half of the call's input is written once this is done. */
+			rest?: Promise<unknown>;
 	  }
 	| { status: number }
 	| {
@@ -72,7 +74,20 @@ const delta = (text: string) =>
 	});
 
 type Block = { type?: string; text?: string; content?: unknown };
-const toolUse = (id: string, name: string, input: unknown, said = "") =>
+/** A text cut into `parts` pieces. */
+const pieces = (text: string, parts: number) => {
+	const size = Math.ceil(text.length / parts);
+	return Array.from({ length: parts }, (_, part) =>
+		text.slice(part * size, (part + 1) * size),
+	);
+};
+const toolUse = (
+	id: string,
+	name: string,
+	input: unknown,
+	said = "",
+	parts = 1,
+) =>
 	sse("message_start", {
 		message: {
 			id,
@@ -97,10 +112,14 @@ const toolUse = (id: string, name: string, input: unknown, said = "") =>
 		index: said ? 1 : 0,
 		content_block: { type: "tool_use", id: `toolu_${id}`, name, input: {} },
 	}) +
-	sse("content_block_delta", {
-		index: said ? 1 : 0,
-		delta: { type: "input_json_delta", partial_json: JSON.stringify(input) },
-	}) +
+	pieces(JSON.stringify(input), parts)
+		.map((partial_json) =>
+			sse("content_block_delta", {
+				index: said ? 1 : 0,
+				delta: { type: "input_json_delta", partial_json },
+			}),
+		)
+		.join("") +
 	sse("content_block_stop", { index: said ? 1 : 0 }) +
 	sse("message_delta", {
 		delta: { stop_reason: "tool_use", stop_sequence: null },
@@ -524,6 +543,19 @@ export async function startScriptedModel(
 						);
 					}
 					response.setHeader("content-type", "text/event-stream");
+					if (decision && "tool" in decision && decision.rest) {
+						const call = toolUse(
+							`msg_${calls}`,
+							decision.tool.name,
+							decision.tool.input,
+							decision.text,
+							2,
+						);
+						const half = call.lastIndexOf("event: content_block_delta");
+						response.write(call.slice(0, half));
+						await decision.rest;
+						return response.end(call.slice(half));
+					}
 					if (decision && "tool" in decision)
 						return response.end(
 							toolUse(
