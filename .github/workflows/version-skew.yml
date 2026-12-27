@@ -1,0 +1,116 @@
+# Version skew (docs/releases.md, "Version skew"): before a website deploy, the
+# desktop app people have installed (the newest published desktop release)
+# runs the journeys against THIS commit's web build. The app is built from its
+# release tag; the stack, the harness and the web build are this commit's.
+#
+# The journeys run are the ones present at that tag and unchanged since
+# (scripts/version-skew.ts): each says what the released app already did. A
+# failure stops the deploy and the job summary names each failed journey.
+#
+# The released app's build is cached by its tag, so only the first deploy after
+# a desktop release builds it.
+name: Version skew
+
+on:
+  workflow_call:
+  workflow_dispatch:
+  # A change to the check itself runs it on its pull request.
+  pull_request:
+    paths:
+      - ".github/workflows/version-skew.yml"
+      - "scripts/version-skew.ts"
+
+permissions:
+  contents: read
+
+jobs:
+  skew:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Released desktop app
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(node --import tsx scripts/version-skew.ts tag)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Released desktop app: $tag" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "files<<EOF"
+            node --import tsx scripts/version-skew.ts journeys "$tag"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.released.outputs.tag }}
+          path: released
+      - name: Released app build (cached by tag)
+        id: cache
+        uses: actions/cache@v4
+        with:
+          key: skew-desktop-${{ steps.released.outputs.tag }}-${{ runner.os }}
+          path: |
+            released/node_modules
+            released/packages/desktop/node_modules
+            released/packages/desktop/dist
+      - name: Build the released app
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: released
+        run: |
+          pnpm install --frozen-lockfile
+          (cd packages/desktop && pnpm install --frozen-lockfile && pnpm build)
+      # The stack's throwaway database (as e2e.yml).
+      - name: Postgres
+        run: |
+          brew install postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
+          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
+      - name: Web build (this commit: what the deploy ships)
+        run: YTIMESY_TARGET=cloudflare pnpm build
+      # The harness's own app build is never driven (E2E_APP_DIR), but its
+      # preflight looks for it.
+      - run: pnpm install --frozen-lockfile && pnpm build
+        working-directory: packages/desktop
+      - name: Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      - name: Journeys (released app, new web)
+        env:
+          E2E_APP_DIR: ${{ github.workspace }}/released/packages/desktop
+          E2E_ARTIFACTS: ${{ runner.temp }}/skew-artifacts
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+          FILES: ${{ steps.released.outputs.files }}
+        run: |
+          # shellcheck disable=SC2086
+          pnpm e2e:desktop $FILES --reporter=verbose --reporter=json --outputFile.json="$RUNNER_TEMP/skew.json"
+      - name: Which journeys failed
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/skew.json" ]; then
+            node --import tsx scripts/version-skew.ts report "$RUNNER_TEMP/skew.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The skew journeys did not run (see the step above)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: version-skew-failures
+          path: ${{ runner.temp }}/skew-artifacts
+          if-no-files-found: ignore
