@@ -73,7 +73,9 @@ function sessionColumns(database: DatabaseSync): Set<string> {
 }
 
 function likePrefix(directory: string): string {
-	return `${directory.replace(/[\\%_]/g, (character) => `\\${character}`)}${path.sep}%`;
+	// The separator too: Windows' is the character that escapes.
+	const inside = `${directory}${path.sep}`;
+	return `${inside.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
 
 function discoverInDatabase(
