@@ -141,7 +141,9 @@ it("caps a file's preview and the turn's total", async () => {
 	const result = await localTurnCommit(env)({ cwd } as never, "Big");
 	const big = result?.changes?.find((c) => c.path === "big.txt");
 	expect(big?.additions).toBe(1500);
-	expect(big?.preview).toBeNull();
+	// Its first part, within the file's cap.
+	expect(big?.preview).toContain("+xxx");
+	expect(big?.preview?.length).toBeLessThanOrEqual(60 * 1024);
 	const total = (result?.changes ?? []).reduce(
 		(n, c) => n + (c.preview?.length ?? 0),
 		0,

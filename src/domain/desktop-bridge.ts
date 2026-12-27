@@ -971,6 +971,16 @@ export interface LocalChatsBridge {
 		imagePath: string,
 	): Promise<{ dataUrl: string } | { tooLarge: true }>;
 	/**
+	 * Opens a file of that worktree outside the page: a video, sound, image or
+	 * PDF in its own app, anything else shown in its folder and never run.
+	 * Absent in older apps.
+	 */
+	openChatFile?(
+		folder: string,
+		sessionId: string,
+		filePath: string,
+	): Promise<void>;
+	/**
 	 * Saves the user's edit of one existing text file of that worktree. `base`
 	 * is the version the page read (or `overwrite`: keep mine over a changed
 	 * file). A file that changed on disk is not written: `conflict`. Never

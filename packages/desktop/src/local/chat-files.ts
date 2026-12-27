@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileOpenLabel } from "../../../../src/domain/file-preview.ts";
 import { parseGitDiffChanges } from "../../../../src/domain/git-diff.ts";
 import type { FileChangeEntry } from "../../../../src/domain/session-item.ts";
 import { chatWorktreeToReveal } from "./reveal.ts";
@@ -256,6 +257,29 @@ export async function readChatImage(
 	const type = imageType(bytes);
 	if (!type) throw new Error("This file isn't an image.");
 	return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
+}
+
+/**
+ * A worktree file to open outside the app. It is the real file, after links,
+ * inside the worktree; `media` is judged on that file's own name, so a link
+ * called clip.mp4 cannot start a script.
+ */
+export async function chatFileToOpen(
+	folder: unknown,
+	sessionId: unknown,
+	filePath: unknown,
+	allows: (folder: string) => boolean,
+	env?: NodeJS.ProcessEnv,
+): Promise<{ path: string; media: boolean }> {
+	const directory = await chatWorktreeToReveal(folder, sessionId, allows, env);
+	const named =
+		typeof filePath === "string" && path.isAbsolute(filePath)
+			? path.relative(directory, filePath)
+			: filePath;
+	const real = realInside(directory, cleanRelative(named));
+	if (!real || !fs.statSync(real).isFile())
+		throw new Error("This file is no longer there.");
+	return { path: real, media: fileOpenLabel(real) !== "Show in folder" };
 }
 
 /** A file's version: the hash of its bytes, so a save can tell the file moved since it was read. */

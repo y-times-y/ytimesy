@@ -245,6 +245,12 @@ if (
 				sessionId,
 				imagePath,
 			}),
+		openChatFile: (folder, sessionId, filePath) =>
+			ipcRenderer.invoke(CHANNELS.localOpenChatFile, {
+				folder,
+				sessionId,
+				filePath,
+			}),
 		writeChatFile: (folder, sessionId, relativePath, text, base) =>
 			ipcRenderer.invoke(CHANNELS.localWriteChatFile, {
 				folder,

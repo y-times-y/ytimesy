@@ -1,6 +1,7 @@
 import type { IpcMainInvokeEvent } from "electron";
 import { CHANNELS } from "../channels.ts";
 import {
+	chatFileToOpen,
 	listChatFiles,
 	readChatChanges,
 	readChatFile,
@@ -25,6 +26,11 @@ export function registerChatFilesIpc(input: {
 	};
 	fromApp: (event: IpcMainInvokeEvent) => void;
 	allows: (folder: string) => boolean;
+	/** Electron's shell: openPath answers why it could not, or "". */
+	shell: {
+		openPath: (file: string) => Promise<string>;
+		showItemInFolder: (file: string) => void;
+	};
 	/**
 	 * The picked folder a chat's recorded folder stands for (another spelling,
 	 * or the folder the person chose in its place): the work is done there, never
@@ -57,6 +63,14 @@ export function registerChatFilesIpc(input: {
 		fromApp(event);
 		const { folder, sessionId, imagePath } = object(value);
 		return readChatImage(folder, sessionId, imagePath, allows);
+	});
+	ipc.handle(CHANNELS.localOpenChatFile, async (event, value) => {
+		fromApp(event);
+		const { folder, sessionId, filePath } = object(value);
+		const file = await chatFileToOpen(folder, sessionId, filePath, allows);
+		if (!file.media) return input.shell.showItemInFolder(file.path);
+		if (await input.shell.openPath(file.path))
+			throw new Error("Could not open that file.");
 	});
 	ipc.handle(CHANNELS.localReadChatChanges, (event, value) => {
 		fromApp(event);

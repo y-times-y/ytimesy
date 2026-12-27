@@ -2004,6 +2004,7 @@ export async function startLocalChats(input: {
 	registerChatFilesIpc({
 		ipc: ipcMain,
 		fromApp: input.fromApp,
+		shell,
 		allows: (picked) => store.allows(picked),
 		allowedFolder: (picked) => store.allowedFolder(picked),
 	});

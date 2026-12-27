@@ -87,6 +87,7 @@ export const CHANNELS = {
 	localListChatFiles: "ytimesy:local-list-chat-files",
 	localReadChatFile: "ytimesy:local-read-chat-file",
 	localReadChatImage: "ytimesy:local-read-chat-image",
+	localOpenChatFile: "ytimesy:local-open-chat-file",
 	localWriteChatFile: "ytimesy:local-write-chat-file",
 	localReadChatChanges: "ytimesy:local-read-chat-changes",
 	localPushApproved: "ytimesy:local-push-approved",
