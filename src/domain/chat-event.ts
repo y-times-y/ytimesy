@@ -26,7 +26,8 @@ const NOTICE_CLOSING = "(Runtime notice, not a new user request.)";
 const COMMAND_ENDED =
 	/^Background command (\S+) \(([\s\S]*?)\) (finished with exit (\d+)(?: \([^)\n]*\))?|was interrupted \(no exit status\)) after ([\dhms ]+); output: [^\n]*; last lines:\n/gm;
 
-const SHELL_WORDS = /^(cd|echo|sleep|for|while|until|if|case|set|export|source|env)$/;
+const SHELL_WORDS =
+	/^(cd|echo|sleep|for|while|until|if|case|set|export|source|env)$/;
 /** What came before the real work: `cd x &&`, `NAME=value;`, `sleep 5;`. */
 const LEAD_IN = /^(?:cd\s+\S+|sleep\s+\S+|\w+=\S*?)\s*(?:;|&&|\n)\s*/;
 
