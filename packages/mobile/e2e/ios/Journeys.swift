@@ -68,6 +68,8 @@ final class Journeys: XCTestCase {
 		let field = id("composer-input")
 		XCTAssertTrue(field.waitForExistence(timeout: 10))
 		field.tap()
+		// A tap while the sidebar still slides away goes to the sidebar.
+		if !app.keyboards.firstMatch.waitForExistence(timeout: 3) { field.tap() }
 		field.typeText(text)
 	}
 
