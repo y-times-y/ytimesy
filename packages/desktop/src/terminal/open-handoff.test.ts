@@ -16,22 +16,28 @@ const until = async (ok: () => boolean) => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 };
 
-it("a program that runs $BROWSER <address> reaches the app with the exact address, once each", async () => {
-	const dir = folder();
-	const helper = writeBrowserHelper(dir);
-	const got: string[] = [];
-	stops.push(watchBrowserRequests(dir, (url) => got.push(url)));
-	// Without PATH: the helper must not depend on the shell's environment.
-	const url =
-		"https://www.npmjs.com/auth/cli/9a480f33-6f69-47d5-984a-b7528b4041ad?a=1&b=2";
-	execFileSync(helper, [url], { env: {} });
-	execFileSync(helper, ["https://example.com/second"], { env: {} });
-	await until(() => got.length >= 2);
-	await new Promise((resolve) => setTimeout(resolve, 300));
-	expect(got.sort()).toEqual([url, "https://example.com/second"].sort());
-});
+// The helper is a shell script: a Windows terminal gets no $BROWSER (shell.ts).
+const posix = it.skipIf(process.platform === "win32");
 
-it("delivers a request made before the app started watching", () => {
+posix(
+	"a program that runs $BROWSER <address> reaches the app with the exact address, once each",
+	async () => {
+		const dir = folder();
+		const helper = writeBrowserHelper(dir);
+		const got: string[] = [];
+		stops.push(watchBrowserRequests(dir, (url) => got.push(url)));
+		// Without PATH: the helper must not depend on the shell's environment.
+		const url =
+			"https://www.npmjs.com/auth/cli/9a480f33-6f69-47d5-984a-b7528b4041ad?a=1&b=2";
+		execFileSync(helper, [url], { env: {} });
+		execFileSync(helper, ["https://example.com/second"], { env: {} });
+		await until(() => got.length >= 2);
+		await new Promise((resolve) => setTimeout(resolve, 300));
+		expect(got.sort()).toEqual([url, "https://example.com/second"].sort());
+	},
+);
+
+posix("delivers a request made before the app started watching", () => {
 	const dir = folder();
 	const helper = writeBrowserHelper(dir);
 	execFileSync(helper, ["https://example.com/early"], { env: {} });

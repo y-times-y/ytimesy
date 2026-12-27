@@ -26,7 +26,9 @@ const store = ChatStore.open(directory, Buffer.from(keyHex, "hex"), {
 		const [name, phase, nth] = spec as [string, string, string];
 		if (point !== `${name}:${phase}`) return;
 		counts.set(point, (counts.get(point) ?? 0) + 1);
-		if (counts.get(point) === Number(nth)) process.kill(process.pid, "SIGKILL");
+		if (counts.get(point) !== Number(nth)) return;
+		fs.writeSync(1, "KILL\n");
+		process.kill(process.pid, "SIGKILL");
 	},
 });
 

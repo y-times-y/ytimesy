@@ -125,7 +125,7 @@ beforeEach(async () => {
 		READER_ENV.map((key) => [key, process.env[key]]),
 	);
 	for (const key of READER_ENV) delete process.env[key];
-	base = fs.realpathSync(
+	base = fs.realpathSync.native(
 		fs.mkdtempSync(path.join(os.tmpdir(), "ytimesy-desktop-")),
 	);
 	home = path.join(base, "home");
@@ -145,9 +145,9 @@ beforeEach(async () => {
 			"\temail = test@example.com",
 			"[init]",
 			"\tdefaultBranch = main",
-			`[url "${remotes.app}"]`,
+			`[url "${remotes.app.replaceAll("\\", "/")}"]`,
 			"\tinsteadOf = https://github.com/acme/app.git",
-			`[url "${remotes.scratch}"]`,
+			`[url "${remotes.scratch.replaceAll("\\", "/")}"]`,
 			"\tinsteadOf = https://github.com/acme/scratch.git",
 			"",
 		].join("\n"),

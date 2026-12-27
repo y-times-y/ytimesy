@@ -5,7 +5,7 @@
  * Cloudflare account, no network beyond localhost.
  */
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -143,10 +143,14 @@ export async function startHubHarness(
 			},
 		}),
 	);
-	const wrangler = path.join(here, "../../../../node_modules/.bin/wrangler");
+	const wrangler = path.join(
+		here,
+		"../../../../node_modules/wrangler/bin/wrangler.js",
+	);
 	const child: ChildProcess = spawn(
-		wrangler,
+		process.execPath,
 		[
+			wrangler,
 			"dev",
 			"--config",
 			config,
@@ -166,6 +170,12 @@ export async function startHubHarness(
 			env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" },
 		},
 	);
+	/** Wrangler runs its server in child processes, which outlive it on Windows. */
+	const stop = (signal: "SIGTERM" | "SIGKILL") => {
+		if (process.platform === "win32" && child.pid)
+			spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"]);
+		else child.kill(signal);
+	};
 	const url = `http://127.0.0.1:${port}`;
 	for (let attempt = 0; ; attempt++) {
 		const up = await fetch(`${url}/x`).then(
@@ -342,13 +352,18 @@ export async function startHubHarness(
 			},
 		/** Synchronous: for a process that is exiting (a leaked wrangler outlives its parent). */
 		killNow() {
-			child.kill("SIGKILL");
+			stop("SIGKILL");
 		},
 		async dispose() {
-			child.kill("SIGTERM");
+			stop("SIGTERM");
 			await new Promise((resolve) => setTimeout(resolve, 300));
-			child.kill("SIGKILL");
-			fs.rmSync(directory, { recursive: true, force: true });
+			stop("SIGKILL");
+			fs.rmSync(directory, {
+				recursive: true,
+				force: true,
+				maxRetries: 5,
+				retryDelay: 200,
+			});
 			await new Promise((resolve) => server.close(resolve));
 		},
 	};

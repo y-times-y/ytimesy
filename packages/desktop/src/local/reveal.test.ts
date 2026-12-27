@@ -9,7 +9,9 @@ const SESSION = "abcdef12-0000-4000-8000-000000000000";
 let base: string;
 let repo: string;
 beforeEach(() => {
-	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-reveal-")));
+	base = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(os.tmpdir(), "yt-reveal-")),
+	);
 	repo = path.join(base, "app");
 	fs.mkdirSync(repo);
 	execFileSync("git", ["init", "--quiet", "-b", "main"], { cwd: repo });

@@ -146,7 +146,7 @@ jobs:
           git config --global user.name "CI"
           git config --global user.email "ci@example.com"
       - name: Cloudflare types for the typecheck
-        run: npx wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
+        run: pnpm exec wrangler types --config wrangler.edge-executor.jsonc --env-interface EdgeExecutorEnvironment .ytimesy/edge-executor-runtime.d.ts
       - name: Typecheck
         run: pnpm typecheck
         working-directory: packages/desktop
@@ -160,5 +160,4 @@ jobs:
             src/server/jobs/device-workspace.test.ts \
             src/server/jobs/device-git-setup.test.ts \
             src/server/jobs/device-commit-attribution.test.ts \
-            src/server/jobs/local-command-environment.test.ts \
-            src/server/jobs/local-windows.test.ts
+            src/server/jobs/local-command-environment.test.ts

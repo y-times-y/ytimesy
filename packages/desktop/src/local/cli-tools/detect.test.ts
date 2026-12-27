@@ -13,7 +13,7 @@ import {
 
 const roots: string[] = [];
 const root = () => {
-	const dir = fs.realpathSync(
+	const dir = fs.realpathSync.native(
 		fs.mkdtempSync(path.join(os.tmpdir(), "ytimesy-cli-detect-")),
 	);
 	roots.push(dir);
@@ -122,20 +122,24 @@ describe("searchFolders", () => {
 		expect(codex).toContain("/usr/local/bin");
 	});
 
-	it("adds the npm prefix and apps' own bin folders", () => {
-		const { folders } = searchFolders(
-			"codex",
-			{
-				env: { NPM_CONFIG_PREFIX: "/np" },
-				home: "/h",
-				platform: "darwin",
-			},
-			(folder) => (folder === "/Applications" ? ["Zed.app", "notes.txt"] : []),
-		);
-		expect(folders).toContain("/np/bin");
-		expect(folders).toContain("/Applications/Zed.app/Contents/Resources/bin");
-		expect(folders.filter((f) => f.includes("notes"))).toEqual([]);
-	});
+	it.skipIf(process.platform === "win32")(
+		"adds the npm prefix and apps' own bin folders",
+		() => {
+			const { folders } = searchFolders(
+				"codex",
+				{
+					env: { NPM_CONFIG_PREFIX: "/np" },
+					home: "/h",
+					platform: "darwin",
+				},
+				(folder) =>
+					folder === "/Applications" ? ["Zed.app", "notes.txt"] : [],
+			);
+			expect(folders).toContain("/np/bin");
+			expect(folders).toContain("/Applications/Zed.app/Contents/Resources/bin");
+			expect(folders.filter((f) => f.includes("notes"))).toEqual([]);
+		},
+	);
 
 	it("puts the file the Claude route runs first", () => {
 		const { extraFiles } = searchFolders("claude", {
@@ -155,7 +159,8 @@ describe("searchFolders", () => {
 	});
 });
 
-describe("detectCli", () => {
+// Mac and Linux installs, played by shell scripts; Windows' own are below.
+describe.skipIf(process.platform === "win32")("detectCli", () => {
 	it("finds the CLI on PATH, reads its version and classifies the real path", async () => {
 		const dir = root();
 		const real = path.join(

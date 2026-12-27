@@ -458,6 +458,7 @@ describe("recovery after a crash", () => {
 		expect(
 			store.items("c1").map((row) => (row.item as { kind: string }).kind),
 		).toEqual(["userMessage", "notice"]);
+		store.close();
 	});
 
 	it("settles what an earlier build left: a resumable turn and a chat marked interrupted", () => {
@@ -679,7 +680,9 @@ describe("the key and the recovery key", () => {
 		expect(fs.readFileSync(path.join(dir, "keys.json"), "utf8")).not.toContain(
 			"YTY1",
 		);
-		expect(fs.statSync(path.join(dir, "keys.json")).mode & 0o777).toBe(0o600);
+		// Windows has no POSIX permission bits.
+		if (process.platform !== "win32")
+			expect(fs.statSync(path.join(dir, "keys.json")).mode & 0o777).toBe(0o600);
 	});
 
 	it("a reset keychain locks the store; the recovery key opens it and re-wraps under the new keychain", async () => {
@@ -837,5 +840,6 @@ describe("replaceItem", () => {
 		]);
 		expect(store.chatInfo("c1")?.itemsRev).toBeGreaterThan(before);
 		expect(store.replaceItem("c1", tool("missing", "completed"))).toBe(false);
+		store.close();
 	});
 });

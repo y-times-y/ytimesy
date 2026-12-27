@@ -38,7 +38,11 @@ it("finds Git for Windows where it installs, even off the PATH", async () => {
 	]);
 	expect(windowsGitFolders(env, () => false)).toEqual([]);
 	// Nothing to add: the PATH stays as it was.
-	const windows: NodeJS.ProcessEnv = { Path: "C:\\Windows" };
+	const windows: NodeJS.ProcessEnv = {
+		Path: "C:\\Windows",
+		ProgramFiles: "C:\\none",
+		"ProgramFiles(x86)": "C:\\none",
+	};
 	await fixShellPath(windows, "win32");
 	expect(windows.Path).toBe("C:\\Windows");
 });

@@ -26,7 +26,9 @@ type Git = (...args: string[]) => string;
 
 /** A computer whose git has the given global config, with one repository. */
 function computer(identity: string) {
-	base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "yt-attr-")));
+	base = fs.realpathSync.native(
+		fs.mkdtempSync(path.join(os.tmpdir(), "yt-attr-")),
+	);
 	fs.writeFileSync(path.join(base, "gitconfig"), identity);
 	const env: NodeJS.ProcessEnv = {
 		...process.env,

@@ -33,9 +33,12 @@ const setup = (change: Partial<Parameters<typeof offerMove>[0]> = {}) => {
 	return { input, run: () => offerMove(input) };
 };
 
-it("finds the app's bundle from its program", () => {
-	expect(bundleOf(`${DMG}/Contents/MacOS/ytimesy`)).toBe(DMG);
-});
+it.skipIf(process.platform === "win32")(
+	"finds the app's bundle from its program",
+	() => {
+		expect(bundleOf(`${DMG}/Contents/MacOS/ytimesy`)).toBe(DMG);
+	},
+);
 
 it("knows the places an update cannot replace the app in", () => {
 	// Opened from the download window.

@@ -63,6 +63,10 @@ function child(
 		proc.on("exit", (code, signal) => resolve({ stdout, signal, code }));
 	});
 }
+/** Windows reports a killed process as an exit with code 1 and no signal. */
+const killedItself = (run: Run) =>
+	run.stdout.endsWith("KILL\n") &&
+	(process.platform === "win32" ? run.code === 1 : run.signal === "SIGKILL");
 const acks = (stdout: string) =>
 	stdout
 		.split("\n")
@@ -121,7 +125,7 @@ describe("kill -9 at every write boundary of a scripted turn", () => {
 		let killed = 0;
 		for (const { name, nth, phase, dir, run } of results) {
 			const label = `${name}:${phase}:${nth}`;
-			if (run.signal !== "SIGKILL") {
+			if (!killedItself(run)) {
 				failures.push(`${label}: not killed (${run.signal ?? run.code})`);
 				continue;
 			}
@@ -234,7 +238,7 @@ describe("a WAL cut short (a torn tail write)", () => {
 	it("keeps exactly the committed prefix and a sound database", async () => {
 		const live = path.join(base, "wal-live");
 		const run = await child(live, "script", "item-append:mid:10");
-		expect(run.signal).toBe("SIGKILL");
+		expect(killedItself(run)).toBe(true);
 		const wal = path.join(live, "chats.db-wal");
 		const size = fs.existsSync(wal) ? fs.statSync(wal).size : 0;
 		expect(size).toBeGreaterThan(0);

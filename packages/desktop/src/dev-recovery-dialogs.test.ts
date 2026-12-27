@@ -53,9 +53,11 @@ it("a new store is confirmed at once, with no native dialog and the key in a 060
 	});
 	expect(key).not.toBeNull();
 	expect(fallback.showNewKey).not.toHaveBeenCalled();
-	expect(fs.statSync(path.join(dir, "dev-recovery-key.txt")).mode & 0o777).toBe(
-		0o600,
-	);
+	// Windows has no POSIX permission bits.
+	if (process.platform !== "win32")
+		expect(
+			fs.statSync(path.join(dir, "dev-recovery-key.txt")).mode & 0o777,
+		).toBe(0o600);
 	expect(await loadKeyring(dir, keychain)).toMatchObject({
 		status: "ready",
 		recoverySaved: true,
