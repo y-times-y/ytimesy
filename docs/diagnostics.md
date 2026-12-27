@@ -52,7 +52,7 @@ unknown field is a 400).
 `runner-failed`, `chat-blank`), `appVersion` (the desktop version, or the Worker's build id),
 `os.family` and `os.version`, `arch`, `errorClass`, `frames` (at most 8: file,
 line, column, function name), `route`, `reason`, `exitCode`, `processType`,
-`chatKind`, `action`, `installId`, `timestamp`, `count`.
+`chatKind`, `action`, `folder`, `installId`, `timestamp`, `count`.
 
 How each field is kept content-free:
 
@@ -75,6 +75,14 @@ How each field is kept content-free:
   `new-chat`, `send`, `stop`, `queued-remove`, `queued-edit`, `queued-send`,
   `reload-chat`, `none`): fixed lists (`src/domain/renderer-report.ts`); a word
   outside them is left out.
+- **folder**: a project folder that did not open at the first look, on
+  `runner-failed` events only: the outcome, what each look found (`probe`,
+  `look`, `retry`, `git`: an error code or a word from fixed lists), whether the
+  app opened that folder before, and the milliseconds taken. Never the path or
+  the folder's name. `FolderLookRetriedError` is a first look that failed on a
+  folder a later look opened (the turn went on); `FolderRefusedError` is one that
+  stopped the turn. The web Worker must be deployed with this field before a
+  desktop release that sends it.
 - **installId**: a random UUID made on the first run and stored in the data
   folder. Not the account id, not the computer's name.
 - Size: at most 8 KB per event, 10 events and 40 KB per request.

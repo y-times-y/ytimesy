@@ -71,7 +71,9 @@ export function localHelperTasks(input: {
 			prompt: "",
 			placement: writer ? "fresh" : "shared",
 			access: writer ? "read_write" : "read_only",
-			summary: helper.interrupted ? INTERRUPTED_LINE : null,
+			summary: helper.interrupted
+				? INTERRUPTED_LINE
+				: (helper.waitingFor ?? null),
 			harnessId: input.harnessId,
 			listedModelId: helper.modelId ?? null,
 			createdAt: at,

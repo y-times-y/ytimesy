@@ -56,3 +56,12 @@ it("the page never sends a directory: the save names a folder, a chat and a rela
 	expect(call).toContain("relativePath,");
 	expect(call).not.toMatch(/directory|cwd/);
 });
+
+it("an image is read through the same checked registration, once", () => {
+	expect(preload.match(/CHANNELS\.localReadChatImage/g)?.length).toBe(1);
+	expect(ipc).toMatch(
+		/CHANNELS\.localReadChatImage, \(event, value\) => \{\s*fromApp\(event\);/,
+	);
+	expect(host).not.toContain("CHANNELS.localReadChatImage");
+	expect(main).not.toContain("CHANNELS.localReadChatImage");
+});

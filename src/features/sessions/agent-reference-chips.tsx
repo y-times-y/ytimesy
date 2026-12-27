@@ -6,6 +6,7 @@ import {
 	GitMerge,
 	GitPullRequest,
 	type LucideIcon,
+	MessageCircleQuestion,
 } from "lucide-react";
 import {
 	type CSSProperties,
@@ -370,7 +371,8 @@ function NeutralNumberChip({
 
 const EVENT_ICONS: Record<EventKind, LucideIcon> = {
 	finished: CircleCheck,
-	"needs-you": CircleDot,
+	// The same mark as the question card and the sidebar; a circle with a dot is an issue.
+	"needs-you": MessageCircleQuestion,
 	merged: GitMerge,
 	failed: CircleX,
 };

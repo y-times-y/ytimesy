@@ -4,6 +4,7 @@ import {
 	ClaudeCodeRunFailure,
 	ClaudeRunnerRequired,
 } from "#/domain/api-turn-failure";
+import { WAKE_TOOL } from "#/domain/chat-wake";
 import type { ClaudeCodePlanStep } from "#/domain/claude-code-stream";
 import {
 	CLAUDE_RUNNER_FULL_SHARE,
@@ -15,6 +16,7 @@ import { CODE_MODE_TOOL } from "#/domain/code-mode";
 import { SHARED_WRITER_PLACE } from "#/domain/delegation-policy";
 import type { LeanToolShape } from "#/domain/harness-model-profile";
 import type { WorkspaceId } from "#/domain/ids";
+import { CHANGE_MODEL_TOOL, OWN_MODEL_GAIN } from "#/domain/own-model";
 import { isReaderRole, type SubagentRole } from "#/domain/subagent";
 import {
 	SUBAGENT_MODEL_GAIN,
@@ -97,6 +99,9 @@ export function claudeCodeDelegation(
 			? [
 					`mcp__ytimesy__agent's ${SUBAGENT_MODEL_GAIN}. mcp__ytimesy__agent_models lists what can run now.`,
 				]
+			: []),
+		...(toolNames.includes(CHANGE_MODEL_TOOL)
+			? [`mcp__ytimesy__${CHANGE_MODEL_TOOL} ${OWN_MODEL_GAIN}`]
 			: []),
 		"Keep working while helpers run; stop them with agent_send once you have what you need. A report is a claim: verify it. A refused start means do the work yourself.",
 		...(agentRole
@@ -490,6 +495,7 @@ export async function runClaudeCodeTurnStep(input: {
 				? { issueGrant: host.issueGrant, pollWaitMs: HOSTED_POLL_WAIT_MS }
 				: {}),
 			reader,
+			wakes: WAKE_TOOL in input.tools,
 			// The session's reader machines isolate the reader on first use.
 			...(ready
 				? {

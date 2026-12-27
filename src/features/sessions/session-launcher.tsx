@@ -193,6 +193,7 @@ import {
 	type PushApprovalItem,
 	type SessionItem,
 	type SessionTurnStatus,
+	sendsNotInView,
 	sessionUsesFollowUpLayout,
 	visibleSessionItems,
 } from "#/domain/session-item";
@@ -285,6 +286,7 @@ import {
 	retryConversationForkFn,
 	sendHelperMessage,
 } from "./agent-session.fn";
+import { attachOrName } from "./attach-by-path";
 import { attachmentLimitError, encodeAttachments } from "./attachment-encoding";
 import {
 	FileTile,
@@ -293,7 +295,13 @@ import {
 	pastedTextFile,
 	sentFileFields,
 } from "./attachment-tile";
-import { chatModelChoice, noteChatModelChoice } from "./chat-model-choices";
+import {
+	chatModelChoice,
+	composerHarnessOf,
+	followedModelChange,
+	noteChatModelChoice,
+	noteFollowedModelChange,
+} from "./chat-model-choices";
 import { chatSideKeys } from "./chat-side-queries";
 import { getClaudeSubscription } from "./claude-subscription.fn";
 import { ContextUsage } from "./context-usage";
@@ -352,6 +360,7 @@ import {
 	useCodexCatalog,
 	useRecheckCodexCatalogOnUnavailable,
 } from "./use-codex-catalog";
+import { type ChatWait, WakeLines } from "./wake-lines";
 
 type InspectorView = "files" | "diff" | "terminal" | "desktop" | "side";
 
@@ -406,6 +415,8 @@ export function SessionLauncher({
 	onEditQueued,
 	onSendQueued,
 	backgroundRuns,
+	waits = [],
+	onCancelWait,
 	onCommandStopped,
 	onDraftStarted,
 	onOpenImportedChat,
@@ -490,6 +501,9 @@ export function SessionLauncher({
 	onOpenImportedChat?: (chatId: string) => void;
 	/** Background commands this chat started (their read model), shown as list rows. */
 	backgroundRuns?: readonly BackgroundRun[];
+	/** What this chat waits to be woken for (use-chat-waits.ts). */
+	waits?: readonly ChatWait[];
+	onCancelWait?: (id: string) => void;
 	/** A command left running was stopped: the chat is read again. */
 	onCommandStopped?: () => void;
 	/** Memory lines recalled or saved by this chat's turns: open, undo, check. */
@@ -606,19 +620,24 @@ export function SessionLauncher({
 		snapshotAvailable: session.snapshotAvailable,
 	});
 	const composerReady = (harnessReady && session.canSend) || canResumeFollowUp;
-	const listedCatalog =
-		session.models.length > 0
-			? session.models
-			: session.listedModelId
-				? [
-						{
-							id: session.listedModelId,
-							label:
-								listedModelDisplayName(session.listedModelId) ||
-								session.listedModelId,
-						},
-					]
-				: [];
+	// The same list while nothing it is made of changed: every model list below
+	// follows it, and the composer's model is checked again when those change.
+	const listedCatalog = useMemo(
+		() =>
+			session.models.length > 0
+				? session.models
+				: session.listedModelId
+					? [
+							{
+								id: session.listedModelId,
+								label:
+									listedModelDisplayName(session.listedModelId) ||
+									session.listedModelId,
+							},
+						]
+					: [],
+		[session.models, session.listedModelId],
+	);
 	const loadCatalog = useServerFn(getAgentModelCatalog);
 	const identity = authClient.useSession();
 	const queryClient = useQueryClient();
@@ -699,13 +718,16 @@ export function SessionLauncher({
 	const ensureFolderProject = useEnsureFolderProject();
 	// The chat's model (chat-composer-model.ts): the one it was last sent on or
 	// set to in this page, else the one its view names.
+	const agentChange = followedModelChange(session.agentSessionId, session);
 	const [modelId, setModelId] = useState(
 		() =>
+			agentChange?.modelId ||
 			chatModelChoice(
 				session.agentSessionId,
 				harnessId,
 				session.listedModelAt,
-			) || session.listedModelId,
+			) ||
+			session.listedModelId,
 	);
 	/** A new chat's choice before it has an id (its draft). */
 	const draftChoice = useRef<{
@@ -1023,10 +1045,25 @@ export function SessionLauncher({
 						existing.lastModified === file.lastModified,
 				),
 		);
-		const next = [...attachments, ...additions];
-		setAttachments(next);
-		setAttachmentError(attachmentLimitError(next));
+		const pathOf = desktopBridge()?.local?.pathOfFile;
+		const { files, paths } = attachOrName(
+			attachments,
+			additions,
+			(runsHere && pathOf) || null,
+		);
+		if (paths.length)
+			setDraft((current) =>
+				[current.trimEnd(), ...paths, ""].join(" ").trimStart(),
+			);
+		setAttachments(files);
+		setAttachmentError(attachmentLimitError(files, bigFilesElsewhere));
 	}
+	/** This message goes to an agent on this very computer: it can open files where they are. */
+	const runsHere = Boolean(parseLocalRouteId(modelId) && target?.here);
+	const bigFilesElsewhere =
+		!runsHere && target?.here && desktopBridge()?.local?.pathOfFile
+			? " Big files work in chats on this computer."
+			: "";
 	const readPastedText = useServerFn(readPastedTextFn);
 	const pastedTextSession = session.agentSessionId;
 	const loadPastedText = pastedTextSession
@@ -1372,7 +1409,7 @@ export function SessionLauncher({
 	useEffect(() => {
 		if (drafting && !runsOnComputerRef.current) draftStarted.current?.();
 	}, [drafting]);
-	const [reasoningId, setReasoningId] = useState("");
+	const [reasoningId, setReasoningId] = useState(agentChange?.reasoning ?? "");
 	const [speed, setSpeed] = useState<ComposerSpeed>("");
 	// A speed picked for a model that was only browsed: applied once it is chosen.
 	const pendingSpeed = useRef<ComposerSpeed | null>(null);
@@ -1517,7 +1554,7 @@ export function SessionLauncher({
 		leadTurnStatus: turnStatus,
 		leadHarness: harnessId,
 		leadModelId: session.listedModelId,
-		background: backgroundRuns,
+		background: backgroundRuns?.filter((run) => !run.wake),
 	});
 	const identities = useMemo(() => helperIdentities(childTasks), [childTasks]);
 	// Helpers of a chat on this computer: the app stops them (no server holds them).
@@ -2128,11 +2165,21 @@ export function SessionLauncher({
 	}, [noChatgptAccount, onHarnessIdChange]);
 	/** The chat the composer's model was set for: another chat's never carries over. */
 	const modelChat = useRef(session.agentSessionId ?? null);
+	// The agent changed its own model: this chat's choice, before the rule below reads it.
+	const agentChangedAt = agentChange?.at;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per change; its time names it.
+	useEffect(() => {
+		if (!agentChange || !session.agentSessionId) return;
+		noteFollowedModelChange(session.agentSessionId, agentChange);
+		const harness = composerHarnessOf(agentChange);
+		if (harness !== harnessId) onHarnessIdChange(harness);
+	}, [agentChangedAt, session.agentSessionId]);
 	// One rule decides the composer's model (chat-composer-model.ts): this chat's
 	// choice in this page, else its own model, else what the composer holds.
 	// A pick from another harness's section switches the harness first; until
 	// that harness's own catalog arrives the list is a stand-in that may not
 	// hold the pick, so a choice is kept, not replaced.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the agent's change is noted as the chat's choice just above.
 	useEffect(() => {
 		const chatId = session.agentSessionId ?? null;
 		// Opening another chat (not a new chat's draft getting its id): what the
@@ -2204,6 +2251,7 @@ export function SessionLauncher({
 		lastModelByHarness,
 		rememberedChoice,
 		ownModelId,
+		agentChangedAt,
 		opening,
 		session.agentSessionId,
 		session.items.length,
@@ -2262,18 +2310,15 @@ export function SessionLauncher({
 		pendingSpeed.current = null;
 		setAlternateContext(false);
 	}, [selectedModel?.id, selectedModel?.reasoning?.defaultLevelId]);
+	// After the reset above: the level the agent chose with its model.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per change, when its model is the selected one.
+	useEffect(() => {
+		if (agentChange?.reasoning && agentChange.modelId === selectedModel?.id)
+			setReasoningId(agentChange.reasoning);
+	}, [agentChangedAt, session.agentSessionId, selectedModel?.id]);
 
 	useEffect(() => {
-		setOptimisticItems((current) =>
-			current.filter(
-				(item) =>
-					item.kind !== "userMessage" ||
-					!session.items.some(
-						(existing) =>
-							existing.kind === "userMessage" && existing.id === item.id,
-					),
-			),
-		);
+		setOptimisticItems((current) => sendsNotInView(current, session.items));
 	}, [session.items]);
 
 	// Project setup: its request goes as soon as the new chat
@@ -2913,6 +2958,7 @@ export function SessionLauncher({
 					tasks={childTasks}
 					helperLines={helperLines}
 					memoryActions={memoryActions}
+					onContinue={() => sendText("Continue where you left off.")}
 					items={timelineItems}
 					turnStatus={turnStatus}
 					connection={localConnection(localChats, modelPlaces.chatIsLocal)}
@@ -3266,6 +3312,13 @@ export function SessionLauncher({
 							) : null}
 						</div>
 					) : null}
+					{side || !onCancelWait ? null : (
+						<WakeLines
+							waits={waits}
+							helperName={(id) => identities.get(id)?.name}
+							onCancel={onCancelWait}
+						/>
+					)}
 					{withoutClaudeCode &&
 					[modelId, session.listedModelId, lastModelByHarness.api].some(
 						(id) => id && isClaudeCodeRoute(id),
@@ -3336,7 +3389,9 @@ export function SessionLauncher({
 											(_, fileIndex) => fileIndex !== index,
 										);
 										setAttachments(next);
-										setAttachmentError(attachmentLimitError(next));
+										setAttachmentError(
+											attachmentLimitError(next, bigFilesElsewhere),
+										);
 										textareaRef.current?.focus();
 									};
 									const pasted = pastedFileText(file);

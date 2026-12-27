@@ -28,6 +28,7 @@ import type {
 import { WorkspaceId } from "#/domain/ids";
 import { parseLocalRouteId } from "#/domain/local-route";
 import type { FailoverConnection } from "#/domain/model-failover";
+import { paidModelVerdict } from "#/domain/paid-model";
 import { QUEUED_MESSAGES_PER_CHAT_LIMIT } from "#/domain/peer-inbox-injection";
 import { posixShellQuoted } from "#/domain/posix-command";
 import {
@@ -133,6 +134,7 @@ import { openAgentTask } from "./agent-session-machine";
 import type { AgentToolWorkspace } from "./agent-tool-workspace";
 import { startPreparedAgentTask } from "./harness-workspace-session";
 import { failoverConnections } from "./model-failover";
+import { askAboutPaidModel, turnPausingModelOutput } from "./paid-model-ask";
 import { markSidekickRoundStart } from "./sidekick-workspace";
 import { retireSidekick } from "./subagent-runtime";
 import {
@@ -322,6 +324,8 @@ export type SubagentToolContext = {
 	readonly roleModels?: RoleModels;
 	/** Harness variant subagentModel=on: `agent` takes model and reasoning, and `agent_models` lists the choices. */
 	readonly modelChoice?: boolean;
+	/** A person reads this chat and can answer a question card (a root chat outside an evaluation). */
+	readonly personCanAnswer?: boolean;
 	/** Harness variant helperMachine: worktree lets a writer share this machine in its own git worktree. */
 	readonly helperMachine?: HelperMachine;
 	/** Harness variant lead: fusion makes the root's first writer a persistent sidekick. */
@@ -530,6 +534,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				: {}),
 			// Typed as the fields every agent has; `execute` names the optional ones.
 		}) as typeof agentInput,
+		...(choosesModel ? { toModelOutput: turnPausingModelOutput } : {}),
 		execute: async (
 			input: z.infer<typeof agentInput> & {
 				explore?: boolean;
@@ -566,6 +571,8 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 						persistent: isLead && role === "writer",
 					})
 				: undefined;
+			if (chosen && "asks" in chosen)
+				return askAboutPaidModel(chosen.asks) as never;
 			// Lead mode fusion: the root's writer is its one persistent sidekick.
 			const sidekick = isLead && role === "writer";
 			let handoff = (brief: string) => brief;
@@ -781,6 +788,8 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				if (handled) return handled;
 			}
 			const mode = input.mode ?? "steer";
+			// One that waits to be woken is at rest: a message starts its next turn now.
+			const working = target.live && target.state !== "waiting";
 			if (
 				mode !== "steer" &&
 				input.message &&
@@ -791,7 +800,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				throw new Error(
 					`Your writer ${target.label} is working: a ${mode} would start a round outside its budget. Use steer for a correction now, or wait for its report (it wakes you) and send the next brief.`,
 				);
-			const sentToRunning = !!input.message && !input.stop && target.live;
+			const sentToRunning = !!input.message && !input.stop && working;
 			if (mode === "queue" && sentToRunning && input.message) {
 				const queued = await deps.queueAfterTurn(
 					parent,
@@ -846,7 +855,7 @@ export function subagentTools(context: SubagentToolContext): ToolSet {
 				.join("\n\n");
 			await deps.message(parent, target.id, text, randomUUID());
 			// A message to an idle agent has no step to wait for: it starts its next round.
-			const idle = !!input.message && !input.stop && !target.live;
+			const idle = !!input.message && !input.stop && !working;
 			return {
 				id: target.label,
 				name: target.name,
@@ -921,7 +930,12 @@ async function chooseChildModel(
 		readonly reasoning?: string;
 		readonly persistent: boolean;
 	},
-): Promise<{ model: ResolvedChildModel; notice?: string } | undefined> {
+): Promise<
+	| { model: ResolvedChildModel; notice?: string }
+	/** The person is asked before this one runs. */
+	| { asks: ThreadModel }
+	| undefined
+> {
 	if (input.model === undefined && input.reasoning === undefined)
 		return undefined;
 	if (role === "checker")
@@ -939,8 +953,16 @@ async function chooseChildModel(
 				? { parentEffort: context.parentReasoning }
 				: {}),
 		});
-		if (!picked.ok) throw new Error(picked.error);
-		return { model: picked.model };
+		if (picked.ok) return { model: picked.model };
+		if (!picked.asksFirst) throw new Error(picked.error);
+		const { model, picked: agreed } = picked.asksFirst;
+		const verdict = paidModelVerdict({
+			model,
+			items: await peopleItems(deps, context.parent),
+			canAsk: !!context.personCanAnswer && !context.parent.parentSessionId,
+		});
+		if (verdict.kind === "refused") throw new Error(verdict.error);
+		return verdict.kind === "ask" ? { asks: model } : { model: agreed };
 	}
 	if (reasoning === undefined) return undefined;
 	if (!context.parent.listedModelId)
@@ -958,6 +980,20 @@ async function chooseChildModel(
 	});
 	if (!picked.ok) throw new Error(picked.error);
 	return { model: picked.model, notice: standard.notice };
+}
+
+/** The questions and messages of the chat the person reads: the root, whatever helper asks. */
+async function peopleItems(deps: SubagentToolDeps, parent: AgentSessionRecord) {
+	const root = parent.parentSessionId
+		? (await deps.ancestors(parent.userId, parent.id)).at(-1)
+		: parent;
+	if (!root) throw new Error("This chat's lead could not be found.");
+	return sessionItemsFromUnknown(
+		await deps.itemsOfKinds(root.userId, root.id, [
+			"userQuestion",
+			"userMessage",
+		]),
+	);
 }
 
 const workerBrief = z

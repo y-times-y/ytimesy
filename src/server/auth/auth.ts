@@ -1,5 +1,6 @@
 import { betterAuth } from "better-auth";
 import { captcha, emailOTP } from "better-auth/plugins";
+import { APPLE_APP_BUNDLE_ID } from "#/domain/apple-sign-in";
 import { referralCookieValue } from "#/domain/referral";
 import {
 	type FirstTouch,
@@ -22,6 +23,7 @@ import { attributeReferral } from "../adapters/referral";
 import { requestMemo } from "../adapters/request-memo";
 import { recordUserAttribution } from "../adapters/user-attribution";
 import { serverConfig } from "../config";
+import { appleSettings, appleSignIn } from "./apple-sign-in";
 import {
 	codeSendFailureHook,
 	recordCodeSendFailure,
@@ -266,8 +268,10 @@ export function authOptions(
 	codeSender: () => CodeSender | undefined = () => undefined,
 ) {
 	const config = serverConfig();
+	const apple = appleSettings(config);
 	return {
 		plugins: [
+			...(apple ? [appleSignIn(apple)] : []),
 			...authCaptchaPlugins(config.APP_URL),
 			// The desktop app's GitHub and Google sign-in in the user's browser.
 			desktopSignIn(),
@@ -366,6 +370,16 @@ export function authOptions(
 						google: {
 							clientId: config.GOOGLE_CLIENT_ID,
 							clientSecret: config.GOOGLE_CLIENT_SECRET,
+						},
+					}
+				: {}),
+			// The iOS app's identity tokens only: with no client secret here, the
+			// web's redirect sign-in with Apple cannot start.
+			...(apple
+				? {
+						apple: {
+							clientId: APPLE_APP_BUNDLE_ID,
+							appBundleIdentifier: APPLE_APP_BUNDLE_ID,
 						},
 					}
 				: {}),

@@ -23,6 +23,7 @@ import {
 	fileChangeForPath,
 	fileTreeChangeMark,
 	firstWorkspaceFilePath,
+	localPathForMention,
 	nearbyFiles,
 	type WorkspaceTreeNode,
 	workspaceExplorerTree,
@@ -41,6 +42,7 @@ import {
 } from "./explorer.fn";
 import {
 	FilePreview,
+	LocalImagePreview,
 	PreviewModeSwitch,
 	WorkspaceImagePreview,
 } from "./file-preview";
@@ -249,11 +251,13 @@ export function FilesInspector({
 	const tree = workspaceExplorerTree(explorer.data?.paths ?? [], changes);
 	const activePath =
 		(selectedPath
-			? workspacePathForMention(
-					fileChangeForPath(changes, selectedPath)?.path ?? selectedPath,
-					explorer.data?.paths ?? [],
-					changes,
-				)
+			? local
+				? localPathForMention(selectedPath, explorer.data?.paths ?? [], changes)
+				: workspacePathForMention(
+						fileChangeForPath(changes, selectedPath)?.path ?? selectedPath,
+						explorer.data?.paths ?? [],
+						changes,
+					)
 			: undefined) ??
 		(explorer.isPlaceholderData ? snapshot?.opened : undefined) ??
 		firstWorkspaceFilePath(tree);
@@ -581,12 +585,6 @@ export function FileSourcePreview({
 			</div>
 		);
 	}
-	if (previewKind === "image" && local)
-		return (
-			<section className="file-editor" aria-label={path}>
-				<p className="diff-preview-empty">No image preview for files here.</p>
-			</section>
-		);
 	if (previewKind === "image")
 		return (
 			<section className="file-editor" aria-label={path}>
@@ -595,11 +593,15 @@ export function FileSourcePreview({
 					<span>{fileBasename(path)}</span>
 				</header>
 				<div className="file-editor-pane">
-					<WorkspaceImagePreview
-						path={path}
-						projectId={projectId}
-						sessionId={sessionId}
-					/>
+					{local ? (
+						<LocalImagePreview path={path} local={local} />
+					) : (
+						<WorkspaceImagePreview
+							path={path}
+							projectId={projectId}
+							sessionId={sessionId}
+						/>
+					)}
 				</div>
 			</section>
 		);

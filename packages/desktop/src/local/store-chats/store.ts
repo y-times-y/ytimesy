@@ -23,6 +23,10 @@ import path from "node:path";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type { AgentTaskToolResponse } from "../../../../../src/domain/agent-task-tool.ts";
 import type { ApiTokenUsage } from "../../../../../src/domain/api-token-usage.ts";
+import type {
+	BackgroundCommandRecord,
+	OpenCommands,
+} from "../../../../../src/domain/background-command.ts";
 import { normalizeChatTitle } from "../../../../../src/domain/chat-title.ts";
 import { startsTurn } from "../../../../../src/domain/child-task-activity.ts";
 import type { LocalUsageRow } from "../../../../../src/domain/local-chat-reads.ts";
@@ -220,6 +224,11 @@ create index local_super_agent_by_project on local_super_agent(project_id);
 		version: 8,
 		sql: "alter table turn add column model_id text;",
 	},
+	{
+		// What a chat here asked to be woken for (src/server/jobs/local-chat-wakes.ts). Sealed: it is the chat's own words.
+		version: 9,
+		sql: "create table local_wake (id text primary key, body blob not null);",
+	},
 ];
 
 import {
@@ -229,6 +238,7 @@ import {
 	SUPER_AGENTS_PER_PROJECT,
 	type SuperAgent,
 } from "../../../../../src/domain/super-agents.ts";
+import type { LocalWake } from "../../../../../src/server/jobs/local-chat-wakes.ts";
 import type { LocalHelperRecord } from "../../../../../src/server/jobs/local-helpers.ts";
 
 export type StoreHook = (point: string) => void;
@@ -326,12 +336,16 @@ export type ChatMeta = {
 	readonly localOnly?: boolean;
 	/** The project the person started a local-only chat in (kept for later; the server lists no such chat, so `projectId` stays unset). */
 	readonly placedProject?: string;
+	/** This is the side chat of that chat: shown beside it, never listed. */
+	readonly sideOf?: string;
 	/** The local-only turns this chat has run (the computer's own count: nothing is metered on the server). */
 	readonly turnCount?: number;
 	/** The model an imported session last used, as its source names it (shown on the row; never a route). */
 	readonly model?: string;
 	/** The model route and login revision of the chat's last turn (so a send after a restart continues it). */
 	readonly route?: { readonly modelId: string; readonly revision: string };
+	/** The model (its route id) the chat's agent moved itself to in the last turn; gone once another turn starts. */
+	readonly nextModel?: string;
 	/**
 	 * The chat's git branch on this computer: decided once before its first
 	 * turn and then only followed (src/domain/chat-branch.ts). A branch name
@@ -443,6 +457,9 @@ function sqlText(value: unknown) {
 	return typeof value === "string" ? value : String(value);
 }
 
+/** The newest tool calls a chat's first read looks through for open commands: a long chat is never opened whole. */
+const OPEN_CARDS_SCANNED = 1_000;
+
 export class ChatStore {
 	private readonly db: DatabaseSync;
 	private readonly sealer: Sealer;
@@ -452,6 +469,20 @@ export class ChatStore {
 	private readonly backupsKept: number;
 	/** chat -> position -> content hash (hex): what the database holds, so an unchanged item is not written again. */
 	private readonly itemHashes = new Map<string, Map<number, string>>();
+	/** Cards of background commands without an end, by position, as of an item revision (openCommands). */
+	private readonly openCards = new Map<
+		string,
+		{
+			rev: number;
+			readonly cards: Map<
+				number,
+				{
+					readonly background: BackgroundCommandRecord;
+					readonly itemId: string;
+				}
+			>;
+		}
+	>();
 	private readonly messageHashes = new Map<string, Map<number, string>>();
 	/** Items last written from this very object: progress skips them without hashing. */
 	private readonly refs = new Map<string, Map<number, object>>();
@@ -2384,6 +2415,42 @@ export class ChatStore {
 		});
 	}
 
+	/** Every chat's wakes; one that cannot be read is left out, so it never holds up the others. */
+	wakes(): LocalWake[] {
+		const rows = this.prepare("select id, body from local_wake").all() as {
+			id: string;
+			body: Uint8Array;
+		}[];
+		return rows.flatMap((row) => {
+			try {
+				return [
+					JSON.parse(
+						this.sealer.open(row.body, `local-wake|${row.id}`),
+					) as LocalWake,
+				];
+			} catch {
+				return [];
+			}
+		});
+	}
+
+	wakeSave(wake: LocalWake) {
+		this.write("wake-save", true, () => {
+			this.prepare(
+				"insert into local_wake(id, body) values(?,?) on conflict(id) do update set body=excluded.body",
+			).run(
+				wake.id,
+				this.sealer.seal(JSON.stringify(wake), `local-wake|${wake.id}`),
+			);
+		});
+	}
+
+	wakeRemove(id: string) {
+		this.write("wake-remove", false, () => {
+			this.prepare("delete from local_wake where id=?").run(id);
+		});
+	}
+
 	/** The position of an item by its id (the last one if an id repeats), or null. */
 	positionOfItem(chatId: string, itemId: string): number | null {
 		const row = this.prepare(
@@ -2421,6 +2488,62 @@ export class ChatStore {
 			"select min(position) p from item where chat_id=? and rev>?",
 		).get(chatId, rev) as { p: number | null };
 		return row.p === null ? null : Number(row.p);
+	}
+
+	/**
+	 * The background commands the chat's cards leave open, and since when that
+	 * holds: now, or the start of the turn that runs (its own are in its live
+	 * items first). Kept by item revision, so a read opens only the cards
+	 * written since the last one.
+	 */
+	openCommands(chatId: string): OpenCommands & {
+		readonly itemIds: ReadonlyMap<string, string>;
+	} {
+		const chat = this.prepare(
+			"select items_rev r, (select count(*) from item where chat_id=chat.id) n, (select min(started_at) from turn where chat_id=chat.id and state='running') s from chat where id=?",
+		).get(chatId) as { r: number; n: number; s: number | null } | undefined;
+		const at = chat?.s == null ? this.now() : Number(chat.s);
+		if (!chat) return { at, running: [], itemIds: new Map() };
+		let held = this.openCards.get(chatId);
+		if (!held || held.rev > Number(chat.r)) {
+			held = { rev: -1, cards: new Map() };
+			this.openCards.set(chatId, held);
+		}
+		if (held.rev !== Number(chat.r)) {
+			const rows = this.prepare(
+				held.rev < 0
+					? `select position, item_id, body from item where chat_id=? and rev>? and kind='dynamicToolCall' order by position desc limit ${OPEN_CARDS_SCANNED}`
+					: "select position, item_id, case when kind='dynamicToolCall' then body end body from item where chat_id=? and rev>?",
+			).all(chatId, held.rev) as {
+				position: number;
+				item_id: string;
+				body: Uint8Array | null;
+			}[];
+			for (const row of rows) {
+				const position = Number(row.position);
+				held.cards.delete(position);
+				if (!row.body) continue;
+				const text = this.sealer.open(row.body, `item|${chatId}|${position}`);
+				if (!text.includes('"background":{')) continue;
+				const { background } = JSON.parse(text) as {
+					background?: BackgroundCommandRecord;
+				};
+				if (background?.id && background.exitCode === undefined)
+					held.cards.set(position, { background, itemId: row.item_id });
+			}
+			held.rev = Number(chat.r);
+		}
+		// Rows past the end were removed (a turn rewritten shorter).
+		for (const position of held.cards.keys())
+			if (position >= Number(chat.n)) held.cards.delete(position);
+		const cards = [...held.cards].sort(([a], [b]) => a - b);
+		return {
+			at,
+			running: cards.map(([, card]) => card.background),
+			itemIds: new Map(
+				cards.map(([, card]) => [card.background.id, card.itemId]),
+			),
+		};
 	}
 
 	/** One item whole, by id, when it is a tool call or a canvas (what a page read cuts). */

@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { jsonbText } from "#/domain/jsonb";
 import { hubTopic } from "#/domain/user-hub";
 import { database } from "./database";
+import { endHelperWakes } from "./helper-waits";
 import { noteSessionsChanged } from "./list-change-notes";
 import { noteUserHub } from "./user-hub-notes";
 
@@ -52,6 +53,10 @@ export async function saveAgentTaskResultAndEvent(input: {
 			dedupeKey,
 			jsonbText({ message: summary }),
 		],
+	);
+	// Its lead has its report: nothing may wake it to work on and report again.
+	await endHelperWakes(input.sessionId).catch(() =>
+		console.warn("A reported helper's wakes were not ended."),
 	);
 	return result.rows[0]?.id ?? null;
 }

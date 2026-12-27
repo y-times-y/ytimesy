@@ -1,12 +1,13 @@
 /** How someone signs in to ytimesy, from their Better Auth account rows. */
-export type SignInMethod = "email" | "github" | "google";
+export type SignInMethod = "email" | "github" | "google" | "apple";
 
-const ORDER: readonly SignInMethod[] = ["github", "google", "email"];
+const ORDER: readonly SignInMethod[] = ["github", "google", "apple", "email"];
 
 export const SIGN_IN_METHOD_LABELS: Record<SignInMethod, string> = {
 	email: "Email and password",
 	github: "GitHub",
 	google: "Google",
+	apple: "Apple",
 };
 
 /** Better Auth provider ids ("credential" is email and password), deduplicated and ordered. */

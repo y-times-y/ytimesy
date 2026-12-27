@@ -57,3 +57,63 @@ export function acceptedBy(
 	}
 	return { healthy, failed };
 }
+
+/**
+ * Moves the servers to a release one at a time, so somebody always answers:
+ * every restart of the origin (a release, a rollback, new settings) goes
+ * through here. The others are held before `movePointer` moves anything. If a
+ * server rejects the release or never reports it, every server is told to
+ * serve what it runs, and this throws. With fewer than two servers there is
+ * nothing to take turns with: the pointer moves and the server restarts.
+ */
+export async function rollServers(input: {
+	readonly servers: readonly string[];
+	readonly movePointer: () => void;
+	readonly setRollout: (value: string) => void;
+	/** Who reported the release healthy or failed since this started. */
+	readonly reports: () => { healthy: Set<string>; failed: Set<string> };
+	readonly sleep: (ms: number) => Promise<unknown>;
+	readonly now: () => number;
+	readonly log?: (line: string) => void;
+	readonly waitMs?: number;
+	readonly pollMs?: number;
+}): Promise<void> {
+	const { servers, setRollout, reports, sleep, now } = input;
+	if (servers.length < 2) {
+		input.movePointer();
+		// Last, so no held server applies the release being left in between.
+		setRollout("*");
+		return;
+	}
+	const waitMs = input.waitMs ?? 8 * 60_000;
+	const healthy = async (server: string) => {
+		const deadline = now() + waitMs;
+		while (now() < deadline) {
+			const seen = reports();
+			if (seen.failed.size)
+				throw new Error(
+					`${[...seen.failed].join(", ")} rejected the release and went back. The other servers keep serving what they run.`,
+				);
+			if (seen.healthy.has(server)) return;
+			await sleep(input.pollMs ?? 5_000);
+		}
+		throw new Error(
+			`${server} did not report the release healthy within ${Math.round(waitMs / 60_000)} minutes. The other servers keep serving what they run; check the origin log.`,
+		);
+	};
+	for (const [index, step] of swapSteps(servers).entries()) {
+		setRollout(step.rollout);
+		if (index === 0) input.movePointer();
+		if (step.waitFor) {
+			try {
+				await healthy(step.waitFor);
+			} catch (error) {
+				// Back into the tunnel, and nobody else leaves it.
+				setRollout(servers.map((id) => `${id}=serve`).join(","));
+				throw error;
+			}
+			input.log?.(`${step.waitFor} switched.`);
+		}
+		if (step.settleSeconds) await sleep(step.settleSeconds * 1000);
+	}
+}

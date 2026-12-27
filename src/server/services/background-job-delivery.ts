@@ -57,6 +57,7 @@ import {
 	wakeChatForBackgroundCommands,
 	wakeChatsForBackgroundCommands,
 } from "./background-command-notices";
+import { deliverChatWakes } from "./chat-wakes";
 import { sweepClaudeBoxToolIdentities } from "./claude-box-tool-grant";
 import { prepareForkWorkspace } from "./conversation-recovery";
 import {
@@ -418,6 +419,9 @@ export async function deliverBackgroundJob(
 			break;
 		case "pr-repair":
 			await deliverPrRepairEvents(machines);
+			break;
+		case "chat-wakes":
+			await deliverChatWakes(machines);
 			break;
 		case "background-wake":
 			// While the chat's turn runs, look again shortly (15 s, the job

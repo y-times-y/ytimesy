@@ -5,6 +5,7 @@ import { database } from "../adapters/database";
 import { harnessVariantForUser } from "../adapters/dev-eval-users";
 import { sessionItemsSql } from "../adapters/session-items-sql";
 import { enqueueAgentTaskEvent } from "../jobs/queue";
+import { parkedInsteadOfReported } from "./helper-waits";
 import { subagentReport } from "./subagent-runtime";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -20,7 +21,8 @@ export const CHILD_EVENT_RECOVERY_GRACE_SECONDS = 120;
 /**
  * A subagent's settled turn whose report never reached its parent (a crash
  * between finalizing the turn and saving the event) is reported here, with
- * the same header and writer patch as a live report.
+ * the same header and writer patch as a live report. One that waits to be
+ * woken has none yet, and one stopped while it waited sends none.
  */
 export async function recoverChildTurnEvents(machines: WorkspaceMachines) {
 	const result = await database().query<{
@@ -34,6 +36,7 @@ export async function recoverChildTurnEvents(machines: WorkspaceMachines) {
 		 cross join lateral (select l.* from api_turn l where l.session_id=c.id and l.user_id=c.user_id
 		   order by l.created_at desc limit 1) t
 		 where c.parent_session_id is not null and c.agent_role is not null and t.state in ('completed','failed')
+		 and c.task_state is distinct from 'waiting' and (t.state='failed' or c.task_state is distinct from 'idle')
 		 and t.updated_at < now() - make_interval(secs => $1)
 		 and not exists(select 1 from agent_task_event e where e.child_session_id=c.id and
 		   (e.dedupe_key=c.id::text || ':' || t.state || ':' || t.id::text or e.created_at>=t.updated_at))
@@ -62,6 +65,12 @@ export async function recoverChildTurnEvents(machines: WorkspaceMachines) {
 			turn.session_id,
 		);
 		if (!session) continue;
+		// It stopped between ending its turn and being put to waiting.
+		if (
+			turn.state === "completed" &&
+			(await parkedInsteadOfReported(session, items))
+		)
+			continue;
 		const variant = await harnessVariantForUser(turn.user_id).catch(() => null);
 		const summary = await subagentReport({
 			machines,

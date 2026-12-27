@@ -254,6 +254,35 @@ describe("time and tokens", () => {
 			endedAt: 14_000,
 		});
 	});
+	it("shows what a helper waits for, with its clock at rest", () => {
+		const waiting = task("w", {
+			status: "waiting",
+			turnStatus: "completed",
+			summary: "Waiting for the CI run",
+			createdAt: new Date(10_000).toISOString(),
+			items: [
+				{
+					kind: "userMessage",
+					id: SessionItemId("brief"),
+					text: "brief",
+					timing: { startedAt: 10_000, completedAt: 14_000 },
+				},
+				{
+					kind: "agentMessage",
+					id: SessionItemId("said"),
+					text: "I will look again when CI is done.",
+				},
+			],
+		});
+		expect(helperMetric(waiting)).toMatchObject({ endedAt: 14_000 });
+		const [row] = agentPanelRows({
+			tasks: [waiting],
+			leadItems: [],
+			leadTitle: "Lead",
+			leadTurnStatus: "completed",
+		} as never).helpers;
+		expect(row?.doing).toBe("Waiting for the CI run");
+	});
 	it("keeps a finished local helper listed after the report that woke its lead", () => {
 		const items: SessionItem[] = [
 			{
@@ -403,12 +432,14 @@ describe("background commands", () => {
 		const rows = backgroundRows([
 			{
 				id: "1",
+				chatId: "chat",
 				command: "pnpm dev --port 3000",
 				status: "running",
 				startedAt: 0,
 			},
 			{
 				id: "2",
+				chatId: "chat",
 				command: "pnpm vitest run",
 				status: "exited",
 				exitCode: 0,
@@ -417,6 +448,7 @@ describe("background commands", () => {
 			},
 			{
 				id: "3",
+				chatId: "chat",
 				command: "./scripts/seed.sh",
 				status: "failed",
 				startedAt: 0,
@@ -476,6 +508,72 @@ describe("the background commands of a chat this computer holds", () => {
 			now: 5_000,
 		});
 		expect(runs.map((run) => run.id)).toEqual(["h"]);
+	});
+});
+
+describe("a chat held here whose computer says what runs", () => {
+	const card = (id: string, startedAt: number, exitCode?: number) =>
+		({
+			kind: "dynamicToolCall",
+			id: SessionItemId(`t:${id}`),
+			tool: "Bash",
+			input: "{}",
+			status: "completed",
+			background: {
+				id,
+				label: id,
+				startedAt,
+				...(exitCode === undefined ? {} : { exitCode, endedAt: 9 }),
+			},
+		}) as SessionItem;
+	const ids = (
+		items: SessionItem[],
+		open?: Parameters<typeof backgroundRunsOfHeldChat>[0]["open"],
+	) =>
+		backgroundRunsOfHeldChat({
+			chatId: "c",
+			items,
+			open,
+			server: {},
+			now: 5_000,
+		}).map((run) => run.id);
+
+	// Found 2026-12-26: seven of eight rows counted on up to 22 minutes after their commands ended.
+	it("drops one whose card in an older turn still reads as running", () => {
+		const old = card("claude-old", 1_000);
+		expect(ids([old])).toEqual(["claude-old"]);
+		expect(ids([old], { at: 4_000, running: [] })).toEqual([]);
+	});
+
+	it("lists one that began before the turns the page holds", () => {
+		const running = [{ id: "claude-long", label: "x", startedAt: 100 }];
+		expect(ids([], { at: 4_000, running })).toEqual(["claude-long"]);
+	});
+
+	it("keeps one the running turn just started, and one end shown here counts at once", () => {
+		const running = [{ id: "claude-a", label: "a", startedAt: 100 }];
+		expect(
+			ids([card("claude-a", 100, 0), card("new", 4_500)], {
+				at: 4_000,
+				running,
+			}),
+		).toEqual(["new"]);
+	});
+
+	it("names a row by its command, or as a command when the agent said what it is for", () => {
+		const name = (label: string) =>
+			backgroundRows([
+				{
+					id: "x",
+					chatId: "c",
+					command: label,
+					status: "running",
+					startedAt: 1,
+				},
+			] as never)[0]?.name;
+		expect(name("Wait for the Mac tests to start")).toBe("command");
+		expect(name("Start the dev server")).toBe("dev server");
+		expect(name("pnpm vitest")).toBe("test suite");
 	});
 });
 
@@ -715,6 +813,7 @@ describe("agents list rows", () => {
 			background: [
 				{
 					id: "c1",
+					chatId: "chat",
 					command: "pnpm test",
 					status: "running",
 					startedAt: 1,

@@ -16,6 +16,10 @@ export type MergedQueuedTurn = {
 export const MERGED_QUEUE_NOTE = (count: number) =>
 	`The user sent ${count} messages while you were busy. Answer them together in one reply, in order; where they conflict, the later one wins.`;
 
+/** The same line for wakes and notices only: nothing in them is the person's word. */
+const MERGED_WAKES_NOTE = (count: number) =>
+	`${count} things you waited for happened while you were busy. None of this is a message from the user. Handle them together in one reply.`;
+
 export function mergedQueuedTurn(
 	parts: readonly {
 		readonly item: UserMessageItem;
@@ -24,9 +28,12 @@ export function mergedQueuedTurn(
 	}[],
 ): MergedQueuedTurn | undefined {
 	if (parts.length < 2) return undefined;
+	const note = parts.every((part) => part.item.sentBy === "wake")
+		? MERGED_WAKES_NOTE
+		: MERGED_QUEUE_NOTE;
 	return {
 		items: parts.slice(0, -1).map((part) => part.item),
-		modelText: `${MERGED_QUEUE_NOTE(parts.length)}\n\n${parts
+		modelText: `${note(parts.length)}\n\n${parts
 			.map(
 				(part, index) =>
 					`Message ${index + 1} of ${parts.length}:\n${part.message}`,

@@ -38,6 +38,9 @@ const configuration = z.object({
 	GITHUB_APP_SLUG: z.string().regex(/^[a-z0-9-]+$/),
 	GOOGLE_CLIENT_ID: optionalSecret,
 	GOOGLE_CLIENT_SECRET: optionalSecret,
+	APPLE_TEAM_ID: optionalSecret,
+	APPLE_SIGN_IN_KEY_ID: optionalSecret,
+	APPLE_SIGN_IN_PRIVATE_KEY: optionalSecret,
 });
 function parse<T extends z.ZodType>(schema: T): z.infer<T> {
 	const parsed = schema.safeParse(process.env);

@@ -39,6 +39,7 @@ const mocks = vi.hoisted(() => ({
 	otherSetup: vi.fn(async (..._args: unknown[]) => null as string | null),
 	claimSetup: vi.fn(async (..._args: unknown[]) => null as unknown),
 	isY2: vi.fn(async () => false),
+	dropContinuation: vi.fn(async (..._args: unknown[]) => {}),
 }));
 vi.mock("../adapters/y-mode", () => ({
 	isActiveYSquaredChat: mocks.isY2,
@@ -99,6 +100,9 @@ vi.mock("../adapters/queued-user-messages", () => ({
 	chatHoldingMessage: mocks.holding,
 	chatsWithReleasableHeldSends: mocks.releasable,
 }));
+vi.mock("../adapters/thread-model", () => ({
+	dropOwnModelContinuation: mocks.dropContinuation,
+}));
 vi.mock("./harness-workspace-session", () => ({
 	sendHarnessWorkspaceTask: mocks.send,
 	readHarnessWorkspaceSession: mocks.read,
@@ -142,6 +146,7 @@ const view = (turnStatus = "running", items: unknown[] = []) => ({
 
 beforeEach(() => {
 	for (const mock of Object.values(mocks)) mock.mockReset();
+	mocks.dropContinuation.mockResolvedValue(undefined);
 	mocks.queued.mockResolvedValue([]);
 	mocks.store.mockResolvedValue([]);
 	mocks.remove.mockResolvedValue(true);
@@ -664,6 +669,20 @@ it("stops before reading the chat, and reads its view once", async () => {
 	);
 	await Effect.runPromise(stopTurnKeepingQueue(machines, scope));
 	expect(order).toEqual(["stop", "read"]);
+});
+
+it("Stop drops the turn an agent queued for itself first, and never waits on a failure of that", async () => {
+	mocks.stop.mockImplementation(() =>
+		Effect.sync(() => {
+			expect(mocks.dropContinuation).toHaveBeenCalledWith("owner", "chat");
+		}),
+	);
+	mocks.read.mockReturnValue(Effect.succeed(view("running")));
+	await Effect.runPromise(stopTurnKeepingQueue(machines, scope));
+	vi.spyOn(console, "warn").mockImplementationOnce(() => undefined);
+	mocks.dropContinuation.mockRejectedValueOnce(new Error("down"));
+	await Effect.runPromise(stopTurnKeepingQueue(machines, scope));
+	expect(mocks.stop).toHaveBeenCalledTimes(2);
 });
 
 it("removes a waiting message; one already delivered is not an error, the chat's current view comes back", async () => {

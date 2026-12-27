@@ -1,13 +1,15 @@
 /**
- * Request and reply between the Super agents of a project of this computer
+ * Request and reply between the Super agents, and between the threads
+ * (thread-peers.ts), of a project of this computer
  * (src/domain/agent-exchange.ts), with nothing leaving the computer: a
  * request is a message into the other agent's chat through the app's own
  * queue, and when a turn a request started ends, its final reply goes back
  * into the asker's chat the same way, which wakes it.
  */
 import {
-	AGENT_SENDS_PER_HOUR,
 	agentReplyText,
+	isLocalExchange,
+	type ReplyDelivery,
 	replyToDeliver,
 } from "../../../../../src/domain/agent-exchange.ts";
 import {
@@ -17,6 +19,7 @@ import {
 import { superAgentLabel } from "../../../../../src/domain/super-agents.ts";
 import { readPage } from "./chat-reads.ts";
 import type { ChatStore } from "./store.ts";
+import { agentSends, sharedProject } from "./thread-peers.ts";
 
 /** Most turns read back to find what started the one that ended. */
 const TURNS_READ = 2;
@@ -37,9 +40,11 @@ export function localRouteOf(
 		: null;
 }
 
-/** The route id of a chat's last turn on this computer, if it ran one. */
-const keptRoute = (store: ChatStore, chatId: string) =>
-	localRouteOf(store.chatInfo(chatId)?.meta?.route);
+/** What a chat's next turn runs on: its agent's own change of model, else its last turn's route. */
+const keptRoute = (store: ChatStore, chatId: string) => {
+	const meta = store.chatInfo(chatId)?.meta;
+	return meta?.nextModel ?? localRouteOf(meta?.route);
+};
 
 function projectOfAgent(store: ChatStore, chatId: string) {
 	const project = store.localY2Project(chatId);
@@ -47,45 +52,54 @@ function projectOfAgent(store: ChatStore, chatId: string) {
 	return project && agent ? { project, agent } : null;
 }
 
+/** Who answers whom: two Super agents, or two threads, of one project here. Null for any other pair. */
+function answering(
+	store: ChatStore,
+	chatId: string,
+	{ to: askerId, exchangeId }: ReplyDelivery,
+) {
+	const self = projectOfAgent(store, chatId);
+	if (self)
+		return projectOfAgent(store, askerId)?.project.id === self.project.id
+			? {
+					kind: "agent" as const,
+					title: superAgentLabel(self.agent, self.project.name),
+					id: chatId,
+				}
+			: null;
+	// Any other exchange between threads is the server's to answer.
+	const threads = isLocalExchange(exchangeId)
+		? sharedProject(store, chatId, askerId)
+		: null;
+	return threads
+		? { kind: "thread" as const, title: threads.from.title, id: chatId }
+		: null;
+}
+
 /**
- * What the ended turn of `chatId` sends back, if a request from another
- * Super agent of the same project started it: the asker's chat, the reply
- * and the model to run it on (the asker's own last route). Null otherwise.
+ * What the ended turn of `chatId` sends back, if a request from another Super
+ * agent or thread of the same project started it: the asker's chat, the reply
+ * and the model to run it on (the asker's own). Null otherwise.
  */
 export function localAgentReply(
 	store: ChatStore,
 	chatId: string,
 ): { chatId: string; text: string; modelId: string } | null {
-	const self = projectOfAgent(store, chatId);
-	if (!self) return null;
 	const page = readPage(store, { chatId, turns: TURNS_READ });
 	if (!("items" in page) || !page.items) return null;
 	const reply = replyToDeliver(
 		page.items as readonly { kind: string; text?: string }[],
 	);
 	if (!reply || reply.to === chatId) return null;
-	const asker = projectOfAgent(store, reply.to);
-	if (asker?.project.id !== self.project.id) return null;
+	const from = answering(store, chatId, reply);
 	const modelId = keptRoute(store, reply.to) ?? keptRoute(store, chatId);
-	if (!modelId) return null;
-	return {
-		chatId: reply.to,
-		modelId,
-		text: agentReplyText(
-			{
-				kind: "agent",
-				title: superAgentLabel(self.agent, self.project.name),
-				id: chatId,
-			},
-			reply,
-		),
-	};
+	if (!from || !modelId) return null;
+	return { chatId: reply.to, modelId, text: agentReplyText(from, reply) };
 }
 
 /**
  * The `messageAgent` step of a Super agent of this computer: the target must
- * be another Super agent of its project; each sender sends at most
- * AGENT_SENDS_PER_HOUR an hour (counted here, in this process).
+ * be another Super agent of its project, and only a loop is stopped (agentLoop).
  */
 export function localAgentMessenger(
 	store: ChatStore,
@@ -102,8 +116,7 @@ export function localAgentMessenger(
 		readonly now?: () => number;
 	},
 ) {
-	const sent = new Map<string, number[]>();
-	const now = input.now ?? Date.now;
+	const sends = agentSends(input.now);
 	return async (
 		fromId: string,
 		message: {
@@ -118,11 +131,8 @@ export function localAgentMessenger(
 			message.toId === fromId ? null : projectOfAgent(store, message.toId);
 		if (!self || target?.project.id !== self.project.id)
 			return "No such Super agent in this project. Call `agents` for their ids.";
-		const recent = (sent.get(fromId) ?? []).filter(
-			(at) => now() - at < 3_600_000,
-		);
-		if (recent.length >= AGENT_SENDS_PER_HOUR)
-			return `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other agents an hour. Tell the person instead.`;
+		const loop = sends.loop(fromId, message.toId, message.text);
+		if (loop) return loop;
 		const modelId = keptRoute(store, message.toId) ?? input.ownModel(fromId);
 		if (!modelId)
 			return "Not sent: that Super agent has no model to run on yet.";
@@ -142,8 +152,8 @@ export function localAgentMessenger(
 		});
 		if (outcome !== "started" && outcome !== "queued")
 			return `Not sent: ${outcome}`;
-		sent.set(fromId, [...recent, now()]);
+		sends.note(fromId, message.toId, message.text);
 		const name = superAgentLabel(target.agent, FIRST_AGENT);
-		return `Sent to "${name}" (exchange ${message.exchangeId}, hop ${message.hop}). Its answer comes back into this chat by itself and wakes you: end your turn now.`;
+		return `Sent to "${name}" (exchange ${message.exchangeId}). Its answer comes back into this chat by itself and wakes you: end your turn now.`;
 	};
 }

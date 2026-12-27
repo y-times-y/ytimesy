@@ -18,6 +18,7 @@ export const SESSION_CHECKPOINT_QUEUE = "session-checkpoint";
 /** A session gets at most one checkpoint job per window. */
 export const CHECKPOINT_JOB_WINDOW_MS = 10 * 60_000;
 export const PR_REPAIR_QUEUE = "pr-repair";
+export const CHAT_WAKES_QUEUE = "chat-wakes";
 
 export interface WorkspaceJobQueue {
 	enqueuePrepare(
@@ -149,6 +150,17 @@ export async function enqueuePrRepair() {
 		PR_REPAIR_QUEUE,
 		{},
 		{ singletonKey: "repair-sweep" },
+	);
+}
+
+/** An event came in for a wake: its chat is woken now, not at the next minute. */
+export async function enqueueChatWakes() {
+	const id = randomUUID();
+	if (await dispatchBackgroundJob({ id, kind: "chat-wakes" })) return id;
+	return (await jobQueue()).send(
+		CHAT_WAKES_QUEUE,
+		{},
+		{ singletonKey: "chat-wakes-sweep" },
 	);
 }
 

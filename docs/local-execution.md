@@ -221,13 +221,17 @@ only; omitting both changes nothing.
   model even if a list says otherwise, and the enqueue gate
   (`localTurnExecutor`) refuses any other pairing.
 - **Paid keys.** While "Ask before using a paid key" is on (the default, and
-  what an unreadable setting counts as), a lead on a plan cannot choose a model
-  that bills an API key: nobody can be asked while a helper starts, the same
-  rule as for a helper's failover (`withheldPaidModels`). A lead already on a
-  key may. A chat whose content stays on the computer does not know the
-  account's setting, so it counts as on. A computer reports only that it has a
-  Grok login, not whether it is a plan or a key, so it counts as a key except
-  for a lead on Grok.
+  what an unreadable setting counts as), choosing a model that bills an API key
+  asks the person first with the `ask_user` card, and the turn ends there
+  (`paid-model.ts`, `withheldPaidModels`). The server (the app, for a chat kept
+  on the computer) writes that card and checks the yes itself: the person's own
+  message, answering that card, naming that model. The yes covers that model in
+  that chat, for the main agent and its helpers. The model the agent already
+  runs on needs none. A helper cannot ask, so it is refused and told that the
+  main agent can. With the setting off nothing is asked. A chat kept on the
+  computer reads the setting with a heartbeat each time; offline it counts as
+  on. A computer reports only that it has a Grok login, not whether it is a
+  plan or a key, so it counts as a key.
 - **Refusals.** An unknown or unusable model, or a level the model lacks, is
   refused in one line with the reason, and nothing starts. The usage-window
   check and failover rules apply as for any helper.
@@ -236,6 +240,18 @@ only; omitting both changes nothing.
   show it.
 
 Not offered: a checker's model and the persistent fusion writer's.
+
+**An agent's own model.** `change_model` (`own-model.ts`) moves the agent that
+calls it, main or helper, to another model or reasoning level from the same
+list and under the same paid-key rule. It counts from the next turn, because
+private reasoning and the prompt cache belong to a model and a turn's tools and
+instructions are made for it. A main agent can pass `continue`: the turn ends
+and a hidden message starts the next one on the new model; Stop removes that
+message. At most three changes count per message of the person. The chat shows
+one quiet line, the composer follows it, and what the person picks or sends
+afterwards wins. A chat on a computer is decided in the app
+(`local-own-model.ts`); one the server also holds there cannot start its next
+turn by itself, so the change waits for the next message.
 
 **Y² and local chats.** A project has two kinds of Super agent (Y²) and they
 never move between places. The cloud Y² is a cloud chat on a cloud model: it

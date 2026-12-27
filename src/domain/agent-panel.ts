@@ -3,9 +3,11 @@ import type { AgentTaskStatus } from "./agent-task";
 import { visibleErrorMessage } from "./api-turn-failure";
 import {
 	BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
+	type OpenCommands,
 	type RunningBackgroundCommand,
-	runningBackgroundCommands,
+	runningCommandsOfHeldChat,
 } from "./background-command";
+import { backgroundLabel } from "./background-label";
 import {
 	type AgentTaskActivity,
 	childTaskPromptId,
@@ -45,6 +47,7 @@ import { lastTurnEnd } from "./turn-end";
  * Pure rules; the view is src/features/sessions/agent-panel.tsx.
  */
 
+export { backgroundLabel } from "./background-label";
 export {
 	type AgentIcon,
 	type AgentKind,
@@ -87,6 +90,10 @@ export type BackgroundRun = {
 	readonly exitCode?: number | null;
 	readonly startedAt: number;
 	readonly endedAt?: number | null;
+	/** The chat asked to be woken by it (chat-wake.ts): shown as a waiting line, not in the list. */
+	readonly wake?: true;
+	/** The chat or helper whose command it is. */
+	readonly chatId: string;
 };
 
 /** A steering message to a helper that its next step has not taken yet. */
@@ -268,7 +275,10 @@ export function agentDoing(input: {
 	readonly items: readonly SessionItem[];
 	readonly title: string;
 	readonly summary?: string | null;
+	/** It rests until it is woken (helper-wait.ts), and its summary says for what. */
+	readonly waits?: boolean;
 }): string {
+	if (input.waits) return firstLine(input.summary) || "waiting";
 	const items = withoutWakeTurnStarts(input.items);
 	if (input.status === "done")
 		return (
@@ -362,7 +372,9 @@ export function helperRowLine(
 export function helperMetric(task: AgentTaskActivity): AgentMetric {
 	const round = task.subagent?.budget?.sidekick?.roundStartedAt;
 	const startedAt = Date.parse(round ?? task.createdAt);
-	const ended = helperStatus(task.status) !== "working";
+	// Waiting to be woken is no work: its clock rests with its turn.
+	const ended =
+		task.status === "waiting" || helperStatus(task.status) !== "working";
 	const spend = task.subagent?.spend;
 	const end = ended
 		? (lastTurnEnd(task.items) ?? Date.parse(task.updatedAt))
@@ -426,22 +438,6 @@ export function leadMetric(input: {
 	};
 }
 
-/** A background command's short name: "dev server", "test suite", or its program. */
-export function backgroundLabel(command: string) {
-	const text = command.replace(/\s+/g, " ").trim();
-	if (
-		/\b(dev|serve|start|preview)\b/.test(text) ||
-		/\bvite\b(?! build)/.test(text)
-	)
-		return "dev server";
-	if (/\b(test|vitest|jest|pytest)\b/.test(text)) return "test suite";
-	if (/\bbuild\b/.test(text)) return "build";
-	if (/\b(watch|tsc -w)\b/.test(text)) return "watcher";
-	if (/\b(lint|biome|eslint)\b/.test(text)) return "lint";
-	const program = text.split(" ")[0]?.split("/").at(-1) ?? "";
-	return program || "command";
-}
-
 /**
  * The background commands read model (readBackgroundCommandsFn: running
  * commands by chat id, for the chat and its helpers) as list input: each
@@ -451,13 +447,15 @@ export function backgroundRunsFromReadModel(
 	byChat: Readonly<Record<string, readonly RunningBackgroundCommand[]>>,
 ): BackgroundRun[] {
 	const runs = new Map<string, BackgroundRun>();
-	for (const commands of Object.values(byChat))
+	for (const [chatId, commands] of Object.entries(byChat))
 		for (const command of commands)
 			runs.set(command.id, {
 				id: command.id,
+				chatId,
 				command: command.label,
 				status: command.status,
 				startedAt: command.startedAt,
+				...(command.wake ? { wake: true as const } : {}),
 			});
 	return [...runs.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
@@ -465,13 +463,15 @@ export function backgroundRunsFromReadModel(
 /**
  * The background commands of a chat this computer holds (the desktop app's
  * local chats): the server keeps no transcript of it, so its read finds none
- * for the chat itself. The chat's own items say which run, by the rule the
- * server's read applies to its timelines (runningBackgroundCommands); what the
+ * for the chat itself. The computer says which run (`open`), and the chat's
+ * items for what the running turn just started; what the
  * server read for the other chats asked (its helpers) is kept.
  */
 export function backgroundRunsOfHeldChat(input: {
 	readonly chatId: string;
 	readonly items: readonly SessionItem[];
+	/** Absent from an app that does not say: the items alone then. */
+	readonly open?: OpenCommands | undefined;
 	readonly server: Readonly<
 		Record<string, readonly RunningBackgroundCommand[]>
 	>;
@@ -479,8 +479,9 @@ export function backgroundRunsOfHeldChat(input: {
 }): BackgroundRun[] {
 	return backgroundRunsFromReadModel({
 		...input.server,
-		[input.chatId]: runningBackgroundCommands(
+		[input.chatId]: runningCommandsOfHeldChat(
 			input.items,
+			input.open,
 			input.now,
 			BACKGROUND_COMMAND_DEFAULT_MAX_SECONDS,
 		),
@@ -606,6 +607,7 @@ export function agentPanelRows(input: {
 						items: task.items,
 						title: "",
 						summary: task.summary,
+						waits: task.status === "waiting",
 					}),
 				),
 				queued: queuedSteeringFor(task).length,

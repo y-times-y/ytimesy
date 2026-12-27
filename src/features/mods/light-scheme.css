@@ -792,6 +792,9 @@ html[data-app-scheme="light"] .low-memory-card [data-part="servers"] { --part: #
 html[data-app-scheme="light"] .low-memory-card [data-part="chat"] { --part: repeating-linear-gradient( 135deg, #753f00 0 3px, rgba(117, 63, 0, 0.2) 3px 6px ); }
 html[data-app-scheme="light"] .low-memory-actions button { border: 1px solid rgba(0, 0, 0, 0.12); color: #222222; }
 html[data-app-scheme="light"] .low-memory-actions button[data-primary="true"] { background: #141414; color: #e8e8e8; }
+/* src/features/sessions/chat-event.css */
+html[data-app-scheme="light"] .chat-event-card[data-outcome="finished"] :is(.chat-event-mark, .chat-event-outcome) { color: #006503; }
+html[data-app-scheme="light"] .chat-event-card[data-outcome="failed"] :is(.chat-event-mark, .chat-event-outcome) { color: #aa2832; }
 /* src/features/sessions/model-connections.css */
 html[data-app-scheme="light"] .model-connection-item + .model-connection-item { border-top: 1px solid #e0e0e0; }
 html[data-app-scheme="light"] .provider-choice { border: 1px solid rgba(0, 0, 0, 0.102); background: rgba(0, 0, 0, 0.02); color: #2b2b2b; }
@@ -1064,6 +1067,8 @@ html[data-app-scheme="light"] .user-question-answered { color: var(--muted-foreg
 html[data-app-scheme="light"] .session-message-copy { color: var(--muted-foreground, #7f7f7f); }
 html[data-app-scheme="light"] .session-message-copy:hover, html[data-app-scheme="light"] .session-message-copy:focus-visible { background: rgba(0, 0, 0, 0.08); }
 /* src/features/sessions/side-chat.css */
+html[data-app-scheme="light"] .side-chat { background: #f5f5f5; }
+html[data-app-scheme="light"][data-mod-background] .side-chat { background: var(--app-bg, #f5f5f5); }
 html[data-app-scheme="light"] .side-chat-note { color: #727272; }
 /* src/features/sessions/subscription-mark.css */
 html[data-app-scheme="light"] .subscription-mark[data-brand="codex"] { color: #0f5192; }

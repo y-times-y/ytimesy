@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
+import type { FolderCheck } from "../../../../src/domain/folder-access.ts";
 import type {
 	HtmlPreviewCapture,
 	HtmlPreviewPort,
@@ -31,7 +32,10 @@ import {
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
-import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
+import {
+	setFolderCheckSink,
+	setLocalFailureSink,
+} from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
 import { liveLocalTurns } from "../../../../src/server/jobs/local-turn-guard.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
@@ -55,6 +59,7 @@ import { rememberView } from "./store-chats/chat-reads.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
+	sidePlacement,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
@@ -128,6 +133,8 @@ export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	/** A turn failed here; `errorClass` is the error's class name only, never its text. */
 	| { readonly type: "turn-failed"; readonly errorClass?: string }
+	/** A project folder did not open at the first look: codes only, for the diagnostics log. */
+	| { readonly type: "folder-check"; readonly check: FolderCheck }
 	/** A local store call failed and the turn went on without it: operation and error class only, for the diagnostics log. */
 	| {
 			readonly type: "store-write-failed";
@@ -288,6 +295,15 @@ setLocalFailureSink((error) => {
 	parentPort?.postMessage({
 		type: "turn-failed",
 		errorClass: errorClassOf(error),
+	} satisfies RunnerWorkerMessage);
+});
+let reportedFolderChecks = 0;
+setFolderCheckSink((check) => {
+	reportedFolderChecks++;
+	if (reportedFolderChecks > 50) return;
+	parentPort?.postMessage({
+		type: "folder-check",
+		check,
 	} satisfies RunnerWorkerMessage);
 });
 let remoteReads = data.remoteReads !== false;
@@ -859,7 +875,7 @@ if (local && data.localStore) {
 }
 
 /**
- * A Super agent's turn that another's request started has ended: its final
+ * A turn that another Super agent's or thread's request started has ended: its final
  * reply goes back into the asker's chat, which wakes it (agent-replies.ts).
  * Once per reply, however many settled events the turn sends.
  */
@@ -966,6 +982,14 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					answer,
 				} satisfies RunnerWorkerMessage);
 			if (!runner.startLocal) return reply({ started: false, reason: "off" });
+			// A side chat works where its Main does: the computer says where, not the page.
+			const beside =
+				request.sideOf && local?.store
+					? sidePlacement(local.store, request.sideOf)
+					: null;
+			if (request.sideOf && !beside)
+				return reply({ started: false, reason: "no-local-copy" });
+			const newChat = beside ?? request.newChat;
 			// A chat that continues a coding agent's session: its history goes into
 			// this computer's store first (never to the server), as the chat's first
 			// finished turn. A chat that already has history is never overwritten.
@@ -1006,7 +1030,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					...(request.suggest === true ? { suggest: true as const } : {}),
 					clientTurnId: request.clientTurnId,
 					...(request.messageId ? { messageId: request.messageId } : {}),
-					...(request.newChat ? { newChat: request.newChat } : {}),
+					...(newChat ? { newChat } : {}),
 					...(request.attachments ? { attachments: request.attachments } : {}),
 				})
 				.then(
@@ -1060,6 +1084,19 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 				id: message.id,
 				answer: runner.stopLocal(request.chatId),
 			} satisfies RunnerWorkerMessage);
+			return;
+		}
+		// What a chat waits for: the runner keeps the wakes and stops a command.
+		if (request?.op === "wakes") {
+			const reply = (answer: unknown) =>
+				parentPort?.postMessage({
+					type: "chats-reply",
+					id: message.id,
+					answer,
+				} satisfies RunnerWorkerMessage);
+			void runner
+				.wakes(request.chatId, request.cancel)
+				.then(reply, () => reply([]));
 			return;
 		}
 		// The text index starts a few seconds after the page first asks for the

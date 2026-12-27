@@ -44,6 +44,20 @@ const analytics = vi.hoisted(() => ({
 vi.mock("../src/server/adapters/analytics-deletion", () => ({
 	deleteAnalyticsPerson: analytics.deleted,
 }));
+const apple = vi.hoisted(() => ({
+	revoked: vi.fn(async (_settings: unknown, _token: string) => {}),
+}));
+vi.mock("../src/server/auth/apple-sign-in", () => ({
+	appleSettings: () => ({ teamId: "t", keyId: "k", privateKey: "p" }),
+	revokeAppleAccess: apple.revoked,
+}));
+vi.mock("../src/server/auth/token-vault", () => ({
+	unseal: async (sealed: string) => sealed.replace("sealed:", ""),
+}));
+vi.mock("../src/server/config", async (original) => ({
+	...(await original<typeof import("../src/server/config")>()),
+	serverConfig: () => ({}),
+}));
 const cancelled = vi.hoisted(() => [] as string[]);
 const cancelFails = vi.hoisted(() => ({ next: false }));
 vi.mock("../src/server/services/cancel-server-turn", () => ({
@@ -338,4 +352,28 @@ it("stops before removing anything when a running turn cannot be cancelled", asy
 	expect((refused as Response).status).toBe(503);
 	expect(realtime.purge).not.toHaveBeenCalled();
 	expect(machines.destroy).not.toHaveBeenCalled();
+});
+
+it("ends the app's access at Apple once the account is gone", async () => {
+	const machines = {
+		destroy: vi.fn(async (_id: string) => {}),
+		destroySnapshot: vi.fn(async (_id: string) => {}),
+	};
+	await db.exec(
+		`insert into auth_account(id,"accountId","providerId","userId","refreshToken","updatedAt") values('a1','apple-1','apple','alice','sealed:refresh',now()),('a2','apple-2','apple','bob','sealed:other',now())`,
+	);
+	apple.revoked.mockImplementationOnce(async () => {
+		expect(
+			(await db.query("select 1 from auth_user where id='alice'")).rows,
+		).toHaveLength(0);
+	});
+	await deleteAccount(machines, "alice");
+	expect(apple.revoked).toHaveBeenCalledOnce();
+	expect(apple.revoked.mock.calls[0]?.[1]).toBe("refresh");
+	// Apple being down never undoes the deletion.
+	apple.revoked.mockRejectedValueOnce(new Error("Apple down"));
+	await expect(deleteAccount(machines, "bob")).resolves.toBeUndefined();
+	expect(
+		(await db.query("select 1 from auth_user where id='bob'")).rows,
+	).toHaveLength(0);
 });
