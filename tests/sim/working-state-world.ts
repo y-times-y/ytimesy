@@ -788,7 +788,8 @@ export class World {
 		if (full)
 			for (const id of CHAT_IDS)
 				this.serverRows.set(id, this.serverStatus.get(id) ?? "idle");
-		this.entries = await this.source.entries();
+		// As useLocalChatEntries: a computer that did not answer leaves the last list.
+		this.entries = (await this.source.entries()) ?? this.entries;
 		if (full || Date.now() - this.lastPoll >= POLL_MS) await this.poll();
 		this.check(full);
 		this.justSwitched = false;
