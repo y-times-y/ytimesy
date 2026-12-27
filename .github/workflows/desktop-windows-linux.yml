@@ -17,6 +17,7 @@ on:
       - "src/local-sessions/**"
       - "src/server/jobs/local-*"
       - "src/server/jobs/device-*"
+      - "src/server/jobs/process-tree*"
       - "src/server/jobs/worktree-dependencies*"
       - "src/server/services/api-command-scope.ts"
       - "src/server/services/api-agent-command-tools.ts"
@@ -160,4 +161,6 @@ jobs:
             src/server/jobs/device-workspace.test.ts \
             src/server/jobs/device-git-setup.test.ts \
             src/server/jobs/device-commit-attribution.test.ts \
-            src/server/jobs/local-command-environment.test.ts
+            src/server/jobs/local-command-environment.test.ts \
+            src/server/jobs/local-windows.test.ts \
+            src/server/jobs/process-tree.test.ts
