@@ -14,6 +14,8 @@
  *     author = the user's own git identity, committer = the ytimesy bot,
  *     the user's checkout untouched
  *   - a folder that is not a git repository gets git set up and the same turn
+ *   - a turn opens a page in the built-in browser and reads it with the page
+ *     tools' helper (browser-tools/build.sh first)
  *   - the person's own agent CLI (a stand-in) starts in the worktree as a real
  *     process, and Stop ends it with everything it started
  *   - the Terminal tab runs a real shell (node-pty) in the chat's worktree
@@ -197,12 +199,15 @@ const edgeServer = http.createServer(async (request, response) => {
 });
 const edgeUrl = `http://127.0.0.1:${await listen(edgeServer)}`;
 
+type Step = { tool: string; input: object } | { text: string };
 // The scripted model: a command, then a reply, again for every turn.
-const steps = [
+let steps: Step[] = [
 	{ tool: "bash", input: { command: "echo hello > hello.txt && echo wrote" } },
 	{ text: "Added hello.txt on this computer." },
 ];
-function stream(step: (typeof steps)[number], index: number) {
+/** What the model was last sent, tool results included. */
+let lastModelRequest = "";
+function stream(step: Step, index: number) {
 	const event = (type: string, data: unknown) =>
 		`event: ${type}\ndata: ${JSON.stringify({ type, ...(data as object) })}\n\n`;
 	const block =
@@ -273,7 +278,8 @@ const modelServer = http.createServer(async (request, response) => {
 	}
 	if (url.startsWith("/v1/messages")) {
 		modelKeys.push(String(request.headers["x-api-key"] ?? ""));
-		const step = steps[modelCalls % steps.length] as (typeof steps)[number];
+		lastModelRequest = sent.toString();
+		const step = steps[modelCalls % steps.length] as Step;
 		modelCalls++;
 		response.setHeader("content-type", "text/event-stream");
 		return response.end(stream(step, modelCalls));
@@ -529,6 +535,26 @@ async function runTurn(folder: string, needCommit = true) {
 	return false;
 }
 
+/** A turn that opens a page in the built-in browser and reads it with the page tools' helper. */
+async function readPageInBrowser(folder: string) {
+	placedFolder = folder;
+	modelCalls = 0;
+	steps = [
+		{ tool: "browser_open", input: { url: otherUrl } },
+		{ tool: "browser_js", input: { expression: "document.querySelector('h1').textContent + ' read by ' + 'script'" } },
+		{ text: "Read it." },
+	];
+	edge.deviceQueue.push({
+		...edge.row,
+		state: "queued",
+		cancel_requested: false,
+		messages: [{ role: "user", content: "read the page" }],
+		items: [{ kind: "userMessage", id: FAKE_ITEMS_FROM, text: "read the page" } as never],
+	});
+	await waitFor(() => modelCalls >= 3 && !edge.deviceQueue.length && edge.row.state !== "running", 90);
+	return lastModelRequest.includes("another site read by script");
+}
+
 const isRunning = (pid: number) => {
 	try {
 		process.kill(pid, 0);
@@ -744,6 +770,9 @@ try {
 		const setUp = git(plain, "log", "--format=%s", "main");
 		check("the folder's own history starts with a setup commit", setUp.length > 0, setUp);
 	}
+
+	// ---- the built-in browser, driven by its helper program
+	check("a turn reads a page with the browser tools", await readPageInBrowser(repo), `${edge.row.state} ${lastModelRequest.slice(-1500)}`);
 
 	// ---- the person's own agent CLI: a real process, started in the worktree and stopped
 	const cli = await startAndStopAgent(repo);

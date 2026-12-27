@@ -88,6 +88,9 @@ dmg:
       type: link
       path: /Applications
 win:
+  extraResources:
+    - from: browser-tools/build/${arch}
+      to: browser-tools
   target:
     - target: nsis
       arch: [x64, arm64]
@@ -97,6 +100,9 @@ nsis:
   # Per-user install: no administrator prompt, updates without one too.
   artifactName: ytimesy-${version}-windows-setup-${arch}.${ext}
 linux:
+  extraResources:
+    - from: browser-tools/build/${arch}
+      to: browser-tools
   category: Development
   # For this machine's CPU: node-pty is compiled at install, so an app for the
   # other one would have no terminal. CI builds each on its own runner.

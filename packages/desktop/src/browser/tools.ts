@@ -16,31 +16,26 @@ import os from "node:os";
 import path from "node:path";
 import { createMcpClient, type LineTransport } from "../computer/mcp-client.ts";
 
-export const BROWSER_TOOLS_EXECUTABLE = "ytimesy-browser-tools";
+const EXECUTABLE = "ytimesy-browser-tools";
 
-/** Where the helper is: next to the app's resources when installed, in its build folder from the sources. macOS only. */
+/** Where the helper is: next to the app's resources when installed, in its build folder from the sources (browser-tools/build.sh). */
 export function browserToolsPath(input: {
 	readonly platform: NodeJS.Platform;
+	readonly arch: string;
 	readonly resourcesPath: string | undefined;
 	readonly packaged: boolean;
 	readonly sourceDir: string;
 	readonly exists?: (target: string) => boolean;
 }): string | null {
-	if (input.platform !== "darwin") return null;
-	const exists = input.exists ?? fs.existsSync;
-	const candidate = input.packaged
-		? path.join(
-				input.resourcesPath ?? "",
-				"browser-tools",
-				BROWSER_TOOLS_EXECUTABLE,
-			)
-		: path.join(
-				input.sourceDir,
-				"browser-tools",
-				"build",
-				BROWSER_TOOLS_EXECUTABLE,
-			);
-	return exists(candidate) ? candidate : null;
+	const file = input.platform === "win32" ? `${EXECUTABLE}.exe` : EXECUTABLE;
+	const built = path.join(input.sourceDir, "browser-tools", "build");
+	const folder = input.packaged
+		? path.join(input.resourcesPath ?? "", "browser-tools")
+		: input.platform === "darwin"
+			? built
+			: path.join(built, input.arch);
+	const candidate = path.join(folder, file);
+	return (input.exists ?? fs.existsSync)(candidate) ? candidate : null;
 }
 
 export type PageToolAnswer = {
@@ -120,6 +115,7 @@ export async function startPageTools(input: {
 			// Only what the helper needs: no inherited secrets, no profile folders.
 			env: { BU_CDP_WS: input.bridge.wsUrl, BH_HOME: home },
 			stdio: ["pipe", "pipe", "pipe"],
+			windowsHide: true,
 		}) as ChildProcessWithoutNullStreams;
 	} catch {
 		await cleanup();
