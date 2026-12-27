@@ -59,6 +59,7 @@ function localSource() {
 			bridge,
 			server: serverReads() as never,
 			onMoved: markMoved,
+			computer: async () => desktopBridge()?.local?.status(),
 			turns: computerTurns,
 		}),
 	);

@@ -1,3 +1,4 @@
+import { localRouteId, parseLocalRevision } from "./local-route";
 import type { SessionDeltaChange, SessionReadToken } from "./session-delta";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 import type { SuperAgent } from "./super-agents";
@@ -40,7 +41,9 @@ export function localChatListedModel(
 	meta:
 		| {
 				readonly fields?: Record<string, unknown> | undefined;
-				readonly route?: { readonly modelId?: string } | undefined;
+				readonly route?:
+					| { readonly modelId?: string; readonly revision?: string }
+					| undefined;
 				readonly model?: string | undefined;
 		  }
 		| null
@@ -48,7 +51,12 @@ export function localChatListedModel(
 ): string | undefined {
 	const listed = meta?.fields?.listedModelId;
 	if (typeof listed === "string" && listed.trim()) return listed.trim();
-	if (meta?.route?.modelId?.trim()) return meta.route.modelId.trim();
+	const ran = meta?.route?.modelId?.trim();
+	if (ran) {
+		// Kept as the bare model and the login it ran on: a send names both.
+		const login = parseLocalRevision(meta?.route?.revision)?.provider;
+		return login ? localRouteId(login, ran) : ran;
+	}
 	return meta?.model?.trim() || undefined;
 }
 

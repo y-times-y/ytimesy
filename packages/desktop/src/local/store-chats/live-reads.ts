@@ -163,8 +163,12 @@ export function storeLiveReadHandler(
 			if (unrunY2(chatId))
 				return { items: [], hasOlderItems: false, itemsRev: 0, state: "idle" };
 			const info = store.chatInfo(chatId);
-			const listed = info?.meta?.fields?.listedModelId;
-			const model = typeof listed === "string" && listed ? listed : undefined;
+			// Its last send or pick here, else its last turn's model: a thread the
+			// Super agent started was never sent to from a composer.
+			const model = localChatListedModel({
+				fields: info?.meta?.fields,
+				route: info?.meta?.route,
+			});
 			const listedAt = info?.meta?.fields?.listedModelAt;
 			const modelAt = typeof listedAt === "number" ? listedAt : undefined;
 			const count = info?.itemCount ?? 0;
