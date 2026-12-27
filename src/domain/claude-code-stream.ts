@@ -198,7 +198,7 @@ export function claudeCodeFailure(text: string): {
 	resetsAt: number | null;
 } {
 	if (
-		/usage limit|limit reached|out of (extra )?usage|limit will reset/i.test(
+		/usage limit|limit reached|out of (extra )?usage|limit will reset|hit your [^\n·]{0,40}limit/i.test(
 			text,
 		)
 	) {

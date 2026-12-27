@@ -494,6 +494,18 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 			},
 			set(target, property, value) {
 				Reflect.set(target, property, value, target);
+				// The turn went on with another subscription's model (local-plan-switch.ts).
+				if (
+					property === "turn" &&
+					routes.get(chatId)?.revision !== inner.turn.connection_revision
+				) {
+					const route = {
+						modelId: inner.turn.model_id,
+						revision: inner.turn.connection_revision,
+					};
+					routes.set(chatId, route);
+					local("route", () => store.setChatMeta(chatId, { route }));
+				}
 				return true;
 			},
 		});

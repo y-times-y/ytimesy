@@ -226,6 +226,7 @@ export const localTurnPorts: TurnPorts = {
 	machinePauseAtSettle: undefined,
 	// A failed turn is recorded here, in the database.
 	turnFailed: undefined,
+	planSpent: undefined,
 	// The shared reading (adapters/write-pressure-live.ts) is used.
 	writePressure: undefined,
 };

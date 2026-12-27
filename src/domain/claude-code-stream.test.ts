@@ -289,6 +289,14 @@ describe("Claude Code stream-json", () => {
 			kind: "result",
 			result: { ok: false, failure: "refused" },
 		});
+		// What Claude Code 2.1 says when a plan's window is used up.
+		for (const text of [
+			"You've hit your limit · resets 3pm (America/Los_Angeles)",
+			"You've hit your weekly limit · resets Mar 3, 9am",
+			"You've hit your Opus limit · resets 3pm",
+			"You're out of extra usage · resets 3pm",
+		])
+			expect(claudeCodeFailure(text).failure).toBe("usage-limit");
 		expect(claudeCodeFailure("API Error: 429 rate_limit_error").failure).toBe(
 			"rate-limited",
 		);

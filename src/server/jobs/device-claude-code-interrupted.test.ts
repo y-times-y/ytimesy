@@ -35,6 +35,13 @@ process.stdin.on('end', () => {
   const run = fs.existsSync(process.env.FAKE_LOG) ? fs.readFileSync(process.env.FAKE_LOG, 'utf8').trim().split('\\n').length : 0;
   fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ args, prompt }) + '\\n');
   out({ type: 'system', subtype: 'init' });
+  if (process.env.FAKE_LIMIT) {
+    const text = "You've hit your limit \\u00b7 resets 3pm (America/Los_Angeles)";
+    out({ type: 'assistant', message: { id: 'a', role: 'assistant', content: [{ type: 'text', text: 'Reading it first.' }] } });
+    out({ type: 'assistant', error: 'rate_limit', message: { id: 'b', role: 'assistant', model: '<synthetic>', content: [{ type: 'text', text }] } });
+    out({ type: 'result', subtype: 'success', is_error: true, num_turns: 1, result: text });
+    process.exit(1);
+  }
   if (run >= Number(process.env.FAKE_CUTS)) {
     out({ type: 'assistant', message: { id: 'm' + run, role: 'assistant', content: [{ type: 'text', text: 'Both pictures are there.' }] } });
     out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'Both pictures are there.' });
@@ -51,7 +58,17 @@ process.stdin.on('end', () => {
 });
 `;
 
-async function turn(more: { cuts: number; hang?: boolean; stop?: boolean }) {
+async function turn(more: {
+	cuts: number;
+	hang?: boolean;
+	stop?: boolean;
+	/** The plan is used up; whether another one takes the turn over. */
+	limit?: boolean;
+	onSpent?: (stopped: {
+		items: readonly SessionItem[];
+		messages: readonly unknown[];
+	}) => void;
+}) {
 	const folder = temp("ytimesy-cc-cut-");
 	const git = (...args: string[]) =>
 		execFileSync("git", args, { cwd: folder, stdio: "ignore" });
@@ -85,6 +102,10 @@ async function turn(more: { cuts: number; hang?: boolean; stop?: boolean }) {
 			renew: async () => (more.stop && fs.existsSync(log) ? "cancel" : "ok"),
 			publishProgress: () => undefined,
 			wasStopped: () => false,
+			planSpent: async (stopped: never) => {
+				more.onSpent?.(stopped);
+				return Boolean(more.onSpent);
+			},
 			finalize: async (
 				state: string,
 				items: SessionItem[],
@@ -106,6 +127,7 @@ async function turn(more: { cuts: number; hang?: boolean; stop?: boolean }) {
 				FAKE_LOG: log,
 				FAKE_CUTS: String(more.cuts),
 				...(more.hang ? { FAKE_HANG: "1" } : {}),
+				...(more.limit ? { FAKE_LIMIT: "1" } : {}),
 			},
 		},
 	);
@@ -156,5 +178,27 @@ describe("Claude Code interrupted from outside", () => {
 		const { outcome, runs } = await turn({ cuts: 9, hang: true, stop: true });
 		expect(outcome).toBe("cancelled");
 		expect(runs).toHaveLength(1);
+	}, 30_000);
+});
+
+describe("Claude Code on a plan that is used up", () => {
+	it("hands the turn over with what was done, and settles nothing", async () => {
+		const spent: string[] = [];
+		const { finalized } = await turn({
+			cuts: 0,
+			limit: true,
+			onSpent: (stopped) => spent.push(JSON.stringify(stopped)),
+		});
+		expect(finalized).toHaveLength(0);
+		expect(spent).toHaveLength(1);
+		expect(spent[0]).toContain("Take two pictures");
+		expect(spent[0]).toContain("Reading it first.");
+		expect(spent[0]).not.toContain("hit your limit");
+	}, 30_000);
+
+	it("says the plan's own words when nothing else can take it", async () => {
+		const { outcome, finalized } = await turn({ cuts: 0, limit: true });
+		expect(outcome).toBe("failed");
+		expect(JSON.stringify(finalized[0]?.items)).toContain("hit your limit");
 	}, 30_000);
 });

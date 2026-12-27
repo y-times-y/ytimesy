@@ -29,7 +29,11 @@ export type Decision =
 			/** The second half of the call's input is written once this is done. */
 			rest?: Promise<unknown>;
 	  }
-	| { status: number }
+	| {
+			status: number;
+			/** The plan's usage is used up, in the words each provider uses. */
+			spent?: true;
+	  }
 	| {
 			text: string;
 			delayMs?: number;
@@ -459,7 +463,11 @@ export async function startScriptedModel(
 						"content-type": "application/json",
 					});
 					return response.end(
-						JSON.stringify({ error: { message: "scripted outage" } }),
+						JSON.stringify({
+							error: decision.spent
+								? { type: "usage_limit_reached", resets_in_seconds: 3600 }
+								: { message: "scripted outage" },
+						}),
 					);
 				}
 				response.setHeader("content-type", "text/event-stream");
@@ -538,7 +546,9 @@ export async function startScriptedModel(
 						return response.end(
 							JSON.stringify({
 								type: "error",
-								error: { type: "overloaded_error", message: "scripted outage" },
+								error: decision.spent
+									? { type: "rate_limit_error", message: "scripted-spent" }
+									: { type: "overloaded_error", message: "scripted outage" },
 							}),
 						);
 					}

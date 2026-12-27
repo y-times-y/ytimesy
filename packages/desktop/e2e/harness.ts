@@ -385,7 +385,7 @@ export class ScriptedModel {
 					model,
 					effort,
 					lastUser: info.text,
-					allUserText: facts.allUserText,
+					allUserText: info.allUserText || facts.allUserText,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
@@ -717,7 +717,11 @@ const run = async () => {
     try {
       if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
       const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
-      if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
+      if (!response.ok) {
+        const body = (await response.text()).slice(0, 200);
+        // As the real CLI (2.1): a used-up plan is said in its own words, not as an API error.
+        return { error: body.includes('scripted-spent') ? "You've hit your limit \u00b7 resets 3pm (America/Los_Angeles)" : 'API Error: ' + response.status + ' ' + body };
+      }
       live({ type: 'message_start', message: { id } });
       const read = (line) => {
         if (!line.startsWith('data: ')) return;
