@@ -13,6 +13,13 @@ import {
 	stopCodexSessionTurn,
 	updateQueuedSessionMessage,
 } from "./codex-session.fn";
+import {
+	changeQueuedOnComputer,
+	readSideChatHere,
+	removeQueuedOnThisComputer,
+	sendSideChatHere,
+	stopLocalOnlyTurn,
+} from "./session-source";
 import { readSideChatFn, sendSideChatFn } from "./side-chat.fn";
 import "./side-chat.css";
 
@@ -45,7 +52,9 @@ export function useSideChat({
 	const query = useQuery({
 		queryKey: key,
 		enabled: Boolean(projectId && parentSessionId),
-		queryFn: () =>
+		queryFn: async () =>
+			// A chat only this computer holds has its side chat here too.
+			(await readSideChatHere(parentSessionId as string)) ??
 			read({
 				data: {
 					projectId: projectId as string,
@@ -92,6 +101,22 @@ export function useSideChat({
 		if (!projectId || !parentSessionId) return "unsent";
 		setPending(true);
 		try {
+			const here = await sendSideChatHere({
+				parentId: parentSessionId,
+				text,
+				modelId,
+				messageId: options?.userMessageId ?? crypto.randomUUID(),
+				...(options?.reasoningId ? { variant: options.reasoningId } : {}),
+				...(options?.speed === "fast" ? { speed: "fast" } : {}),
+				...(options?.attachments?.length
+					? { attachments: options.attachments }
+					: {}),
+			});
+			if (here) {
+				if (here.view) apply(here);
+				else refresh();
+				return "sent";
+			}
 			const sent = await send({
 				data: {
 					projectId,
@@ -122,25 +147,46 @@ export function useSideChat({
 		}
 	}
 
+	/** Asks this computer first; what it does not hold is the server's. */
+	const change = (
+		here: (sessionId: string) => Promise<boolean>,
+		there: () => Promise<unknown>,
+	) => {
+		if (!sideSessionId) return;
+		void (async () => {
+			if (!(await here(sideSessionId))) await there();
+		})().then(refresh, failed);
+	};
+
 	return {
 		session,
 		pending,
 		send: sendMessage,
-		stop: () => {
-			if (!sideSessionId) return;
-			void stop({ data: scope() }).then(refresh, failed);
-		},
+		stop: () => change(stopLocalOnlyTurn, () => stop({ data: scope() })),
 		removeQueued: (messageId: string) =>
-			void remove({ data: { ...scope(), messageId } }).then(refresh, failed),
+			change(
+				async (id) =>
+					(await removeQueuedOnThisComputer(id, messageId)) !== "not-here",
+				() => remove({ data: { ...scope(), messageId } }),
+			),
 		editQueued: (messageId: string, text: string) =>
-			void update({ data: { ...scope(), messageId, text } }).then(
-				refresh,
-				failed,
+			change(
+				(id) => changeQueuedOnComputer(id, { act: "edit", messageId, text }),
+				() => update({ data: { ...scope(), messageId, text } }),
 			),
 		sendQueued: (messageId: string, text?: string) =>
-			void release({
-				data: { ...scope(), messageId, ...(text ? { text } : {}) },
-			}).then(refresh, failed),
+			change(
+				(id) =>
+					changeQueuedOnComputer(id, {
+						act: "send",
+						messageId,
+						...(text ? { text } : {}),
+					}),
+				() =>
+					release({
+						data: { ...scope(), messageId, ...(text ? { text } : {}) },
+					}),
+			),
 	};
 }
 

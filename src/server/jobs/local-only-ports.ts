@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ReplyRenderer } from "#/domain/mod-reply-blocks";
+import type { SessionTurnStatus } from "#/domain/session-item";
+import { sideChatBudget } from "#/domain/side-chat";
 import type { ThreadPeerMode } from "#/domain/thread-peer";
 import type {
 	BoxPortOp,
@@ -49,6 +51,11 @@ export type LocalOnlyChatFacts = {
 	 * its tools read (the project's threads in the store).
 	 */
 	readonly y2?: LocalYSquaredSource | null;
+	/** Set when the chat is a side chat: the chat beside it (Main), as it is now. */
+	readonly side?: {
+		readonly parentId: string;
+		readonly parentTurnStatus: SessionTurnStatus;
+	} | null;
 };
 
 /** Ops answered with nothing: what the edge answers for a chat with none of the thing. */
@@ -289,27 +296,37 @@ export function localOnlyPorts(input: {
 		}
 		if (op === "sessionMetadata") {
 			const facts = input.facts();
+			// Main as its side chat's turn asks for it: only whether a turn runs there matters.
+			const main =
+				facts.side &&
+				(args as { sessionId?: string } | undefined)?.sessionId ===
+					facts.side.parentId
+					? facts.side
+					: null;
+			// A side chat is a child of Main on Main's checkout (side-chat.ts).
+			const side = main ? null : facts.side;
 			// The shape the turn reads from a server chat row; a local-only chat is a root chat on a computer.
 			return {
-				id: input.chatId,
+				id: main?.parentId ?? input.chatId,
 				userId: input.userId,
 				projectId: facts.y2?.projectId ?? facts.projectId,
 				workspaceId: null,
 				harness: "api",
 				providerRef: null,
-				parentSessionId: null,
+				parentSessionId: side?.parentId ?? null,
+				...(side ? { agentRole: "writer", agentBudget: sideChatBudget() } : {}),
 				title: facts.y2?.projectName ?? facts.title ?? "ytimesy local chat",
 				briefing: null,
 				items: [],
 				// A Y²'s own route: what a thread it starts runs on by default.
 				listedModelId: facts.y2?.ownModelId?.() ?? null,
-				turnStatus: "running",
+				turnStatus: main?.parentTurnStatus ?? "running",
 				status: "ready",
 				executionPlace: "device",
 				taskPrompt: null,
 				taskState: null,
-				taskPlacement: null,
-				taskAccess: null,
+				taskPlacement: side ? "shared" : null,
+				taskAccess: side ? "read_write" : null,
 				taskSummary: null,
 				taskReviewState: null,
 				taskBranch: null,

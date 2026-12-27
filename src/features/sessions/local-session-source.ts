@@ -24,6 +24,7 @@ import type {
 	SessionViewFields,
 } from "#/domain/session-delta";
 import type { UserMessageItem } from "#/domain/session-item";
+import { localSideChatId } from "#/domain/side-chat";
 import type { TranscriptPage } from "#/domain/transcript-page";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 
@@ -84,6 +85,9 @@ export const VIEW_FIELD_KEYS = [
 export const LOCAL_LIST_TTL_MS = 3_000;
 /** How long a send waits for a restarting runner to list its chats. */
 const LIST_WAIT_MS = 8_000;
+/** An app from before side chats ran here. */
+const SIDE_CHAT_NEEDS_UPDATE =
+	"Side chats beside a chat on this computer need the next version of the ytimesy app.";
 
 /** The view fields the page keeps with the local copy (what a delta cannot carry). */
 const REMEMBERED = [
@@ -472,6 +476,22 @@ export function createLocalSessionSource(options: {
 		};
 	}
 
+	/** The side chats read here: never in the list, so a detail read knows them by this. */
+	const sideChats = new Set<string>();
+
+	/** A side chat as this computer holds it; null before its first message. */
+	async function sideView(chatId: string) {
+		const page = await bridge.page({ chatId });
+		if (!page.local) {
+			// A runner that restarts answers for no chat: the side chat is not gone.
+			if (page.reason === "off") throw new Error(page.reason);
+			return null;
+		}
+		sideChats.add(chatId);
+		const queued = (await bridge.queued?.({ chatId }).catch(() => [])) ?? [];
+		return viewOf(page, (page.fields ?? {}) as LocalViewFields, queued);
+	}
+
 	async function queuedFor(chatId: string, status: string) {
 		// Messages this computer keeps behind a running turn (sealed, in its own
 		// store): always asked, they outlive the turn for a moment while it starts them.
@@ -704,9 +724,65 @@ export function createLocalSessionSource(options: {
 			}
 			return server.older(input);
 		},
+		/**
+		 * The side chat of a chat this computer alone holds: nothing until its
+		 * first message, as on the server.
+		 */
+		async sideChat(parentId: string) {
+			const chatId = localSideChatId(parentId);
+			const view = await sideView(chatId);
+			return { sessionId: view ? chatId : null, view };
+		},
+		/** Sends to that side chat; a send that does not start throws the line to show. */
+		async sendSideChat(input: {
+			parentId: string;
+			text: string;
+			modelId: string;
+			messageId: string;
+			variant?: string;
+			speed?: "fast";
+			attachments?: LocalChatSendInput["attachments"];
+		}) {
+			if (!bridge.send || !bridge.sideChats)
+				throw new Error(SIDE_CHAT_NEEDS_UPDATE);
+			const chatId = localSideChatId(input.parentId);
+			const { parentId: sideOf, ...message } = input;
+			const answer = await bridge.send({
+				...message,
+				chatId,
+				sideOf,
+				clientTurnId: crypto.randomUUID(),
+			});
+			const taken = answer.started || "queued" in answer;
+			// The first message makes the chat a moment after the send is taken; a
+			// runner that did not answer in time may have taken it too.
+			const end = Date.now() + LIST_WAIT_MS;
+			let view = await sideView(chatId).catch(() => null);
+			const holds = () =>
+				view?.items.some((item) => item.id === input.messageId) === true;
+			while (!holds() && Date.now() < end) {
+				if (!taken && !("reason" in answer && answer.reason === "off")) break;
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				view = await sideView(chatId).catch(() => null);
+			}
+			if (!taken && !holds())
+				throw new Error(
+					"The side chat could not start on this computer. Nothing was sent.",
+				);
+			await bridge
+				.rememberView({
+					chatId,
+					fields: { listedModelId: input.modelId, listedModelAt: now() },
+				})
+				.catch(() => undefined);
+			return {
+				sessionId: chatId,
+				view: view && { ...view, listedModelId: input.modelId },
+			};
+		},
 		/** `getSessionItemDetail`. */
 		async detail(input: DetailInput) {
-			if (await reads(input.sessionId)) {
+			if (sideChats.has(input.sessionId) || (await reads(input.sessionId))) {
 				try {
 					const found = await bridge.detail({
 						chatId: input.sessionId,

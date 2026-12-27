@@ -21,7 +21,7 @@ export type LocalTurnHooks = {
 		readonly messages: (chatId: string) => readonly import("ai").ModelMessage[];
 		readonly facts: (
 			chatId: string,
-			placement?: { readonly projectId: string; readonly folder: string },
+			placement?: import("./local-send").LocalPlacement,
 		) => import("./local-only-ports").LocalOnlyChatFacts;
 	};
 	/** Set by the runner from `helperStore`: the helper link a turn attaches to. */
@@ -111,7 +111,7 @@ export type LocalTurnHooks = {
 			readonly mode?: boolean;
 			readonly facts: (
 				chatId: string,
-				placement?: { readonly projectId: string; readonly folder: string },
+				placement?: import("./local-send").LocalPlacement,
 			) => import("./local-only-ports").LocalOnlyChatFacts;
 			/**
 			 * A Super agent's request to another of its project's Super agents

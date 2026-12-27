@@ -278,6 +278,11 @@ export type LocalChatSendInput = {
 	 * on the server with an opaque folder id, never the path.
 	 */
 	readonly newChat?: { readonly projectId: string; readonly folder: string };
+	/**
+	 * A message of the side chat of this chat, which only this computer holds
+	 * (`chatId` is localSideChatId of it). Only for an app whose bridge says `sideChats`.
+	 */
+	readonly sideOf?: string;
 	/** Files attached to the message: they become files on this computer, never sent to the server. */
 	readonly attachments?: readonly {
 		readonly name: string;
@@ -313,6 +318,8 @@ export type LocalChatSendAnswer =
  * server then. Decrypted in the app's runner, passed by structured clone.
  */
 export interface LocalChatsReadBridge {
+	/** The app runs a side chat beside a chat it alone holds (`send` takes `sideOf`). Absent in an older app. */
+	readonly sideChats?: true;
 	/**
 	 * Whether the app lets the page use the local store now (the app decides from
 	 * the server's rollout and the store being open) and whether new chats may

@@ -74,7 +74,7 @@ import {
 	type LocalHelpersLink,
 } from "./local-helper-runner";
 import { createLocalHelperWaits } from "./local-helper-waits";
-import { localOnlyPorts } from "./local-only-ports";
+import { type LocalOnlyMove, localOnlyPorts } from "./local-only-ports";
 import { createLocalOwnModel, type LocalOwnModel } from "./local-own-model";
 import {
 	createLocalQueue,
@@ -1078,7 +1078,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 											session: (identity, placement) => {
 												const facts = ownSend.localOnly?.facts;
 												// A new chat's placement is remembered now: its row is written with the turn's first receipt.
-												facts?.(identity.session_id, placement);
+												const side = facts?.(
+													identity.session_id,
+													placement,
+												)?.side;
 												const standalone = TurnBoxTurnSession.standalone(
 													identity,
 													{
@@ -1093,7 +1096,14 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 																},
 															// Move to cloud creates the cloud chat, with this
 															// computer's own identity (no server session).
-															move: (step) => client.move(step),
+															// A side chat stays beside its Main: it never moves alone.
+															...(side
+																? {}
+																: {
+																		move: (
+																			step: Parameters<LocalOnlyMove>[0],
+																		) => client.move(step),
+																	}),
 															models: helperModels,
 															askBeforePaid,
 															...(options.replyRenderers
@@ -1103,7 +1113,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 																? { messageAgent: agentMessenger }
 																: {}),
 														}),
-														canMoveToCloud: true,
+														canMoveToCloud: !side,
 														...(onLocalProgress ? { onLocalProgress } : {}),
 														...(options.now ? { now: options.now } : {}),
 													},

@@ -28,6 +28,7 @@ import {
 	memoryCommandJournal,
 } from "../../../../../src/server/adapters/agent-task-command-receipts.ts";
 import type { LocalOnlyChatFacts } from "../../../../../src/server/jobs/local-only-ports.ts";
+import type { LocalPlacement } from "../../../../../src/server/jobs/local-send.ts";
 import {
 	createPortCache,
 	type LocalRoute,
@@ -198,14 +199,11 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 	let stopTurn: LocalYSquaredSource["stop"];
 	// A new local-only chat's placement (its project and folder), named by the
 	// send before the chat's row exists; written with the turn's first receipt.
-	const placements = new Map<
-		string,
-		{ readonly projectId: string; readonly folder: string }
-	>();
+	const placements = new Map<string, LocalPlacement>();
 	/** What a local-only turn knows about its chat: the send's placement, else the store's. */
 	const localOnlyFacts = (
 		chatId: string,
-		placement?: { readonly projectId: string; readonly folder: string },
+		placement?: LocalPlacement,
 	): LocalOnlyChatFacts => {
 		if (placement) placements.set(chatId, placement);
 		const held = placements.get(chatId);
@@ -233,11 +231,28 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		} catch {
 			// A store that cannot answer: the chat is an ordinary one.
 		}
+		const sideOf = held?.sideOf ?? meta?.meta?.sideOf;
 		return {
 			folder: held?.folder ?? meta?.meta?.folder ?? y2Folder ?? null,
 			projectId: held?.projectId ?? meta?.meta?.placedProject ?? null,
 			title: meta?.title ?? null,
 			...(y2 ? { y2 } : {}),
+			...(sideOf
+				? {
+						side: {
+							parentId: sideOf,
+							parentTurnStatus:
+								safe(
+									"side-parent",
+									undefined,
+									() => store.chatInfo(sideOf)?.state,
+									undefined,
+								) === "running"
+									? ("running" as const)
+									: ("idle" as const),
+						},
+					}
+				: {}),
 		};
 	};
 
@@ -331,6 +346,9 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 												// server lists no local-only chat (the sidebar then keeps it under its folder).
 												placedProject: placements.get(chatId)
 													?.projectId as string,
+												...(placements.get(chatId)?.sideOf
+													? { sideOf: placements.get(chatId)?.sideOf }
+													: {}),
 											}
 										: {}),
 								}
@@ -599,7 +617,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							() =>
 								store
 									.chatInfos()
-									.filter((chat) => !chat.meta?.hiddenAt)
+									.filter((chat) => !chat.meta?.hiddenAt && !chat.meta?.sideOf)
 									.slice(0, 30)
 									.map((chat) => chat.id),
 							[],
@@ -693,6 +711,20 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 							chatId,
 							() => Boolean(store.chatInfo(chatId)?.meta?.localOnly),
 							false,
+						),
+					sideOf: (chatId) =>
+						safe(
+							"send-side-of",
+							chatId,
+							() => store.chatInfo(chatId)?.meta?.sideOf ?? null,
+							null,
+						),
+					items: (chatId) =>
+						safe(
+							"send-items",
+							undefined,
+							() => store.items(chatId).map((entry) => entry.item),
+							[],
 						),
 					imported: (chatId) =>
 						safe(

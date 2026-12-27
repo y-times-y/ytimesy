@@ -285,6 +285,8 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 				const facts = input.facts(chatId);
 				// The computer's Y² has its own tools; it never delegates through these.
 				if (facts.y2) return;
+				// Nor does a side chat: it works in Main's checkout, which has no room for its own.
+				if (facts.side) return;
 				const root: LocalHelperRoot = {
 					id: chatId,
 					userId: input.userId,
