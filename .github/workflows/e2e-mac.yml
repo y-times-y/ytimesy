@@ -1,0 +1,110 @@
+# The desktop journeys on macOS (packages/desktop/e2e, docs/releases.md): every
+# journey, in four groups. The same journeys as e2e-linux.yml, on the system the
+# app ships for.
+#
+# - Every push to main that can change them. A run that started finishes; of the
+#   pushes that come meanwhile only the newest runs next. (They used to cancel
+#   each other: 41 of 85 pushes in a week never got an answer.) At most four of
+#   the five Macs a free plan has, so a release's build finds one.
+# - Every night (nightly-qa.yml), by hand, and before a desktop release's draft
+#   when they have not passed on the tagged commit yet (desktop.yml).
+name: E2E Mac
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "packages/desktop/**"
+      - "scripts/ademark/**"
+      - "scripts/rehearsal/**"
+      - "supabase/migrations/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/e2e-mac.yml"
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # The caller's name: a nightly or a release never replaces main's waiting run.
+  group: e2e-mac-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # About 137 minutes of journeys on a hosted Mac: about 35 a group, plus five of setup.
+  journeys:
+    runs-on: macos-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.20.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      # The stack's throwaway database: macOS runners have no Docker, so a
+      # local Postgres on the rehearsal port and user (scripts/rehearsal/db.ts).
+      - name: Postgres
+        run: |
+          brew install postgresql@17
+          PG="$(brew --prefix postgresql@17)/bin"
+          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
+          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
+          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
+          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
+      - run: pnpm install --frozen-lockfile
+      - name: Web build (what the stack serves)
+        run: YTIMESY_TARGET=cloudflare pnpm build
+      - run: pnpm install --frozen-lockfile
+        working-directory: packages/desktop
+      - name: App build
+        run: pnpm build
+        working-directory: packages/desktop
+      # The built-in browser's helper (browser-only-when-needed journey): the
+      # agent's browser_open drives a real page through it.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: packages/desktop/browser-tools/go.sum
+      - name: Browser tools build
+        run: UNIVERSAL=0 sh browser-tools/build.sh
+        working-directory: packages/desktop
+      # The journeys make projects from throwaway git repositories.
+      - name: Git identity
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@example.com"
+      # The step has the time limit, not the job: a step out of time is a failure
+      # and its artifacts are kept, a job out of time is cancelled without them.
+      - name: Journeys
+        timeout-minutes: 42
+        env:
+          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
+          E2E_SET: all
+        run: |
+          set -o pipefail
+          pnpm e2e:desktop --shard=${{ matrix.shard }}/4 2>&1 | tee "$RUNNER_TEMP/suite-${{ matrix.shard }}.log"
+      # The nightly's comment counts the tests from these, and its agent reads them.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-mac-log-${{ matrix.shard }}
+          path: ${{ runner.temp }}/suite-${{ matrix.shard }}.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-failures-${{ matrix.shard }}
+          path: ${{ runner.temp }}/e2e-artifacts
+          if-no-files-found: ignore

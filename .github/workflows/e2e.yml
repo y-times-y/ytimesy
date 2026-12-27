@@ -6,11 +6,10 @@
 # DeviceHub) with a scripted model. No secret, no real model call.
 #
 # Pull requests run the core Linux journeys and the ones they change
-# (e2e-linux.yml, ubuntu, xvfb): they are the gate. Pushes to main run them all. The macOS journeys run on pushes to main, nightly, by hand, and (as
-# a reusable workflow) before a desktop release's draft is made (desktop.yml),
-# where they are the full set. The journeys tagged `@mac` need a real macOS
-# (packages/desktop/e2e/journey-set.ts); none is tagged yet, so there is no
-# macOS subset on pull requests to run. The job named `e2e` passes when every job that ran passes. A journey for a bug that another pull request is fixing is
+# (e2e-linux.yml, ubuntu, xvfb): they are the gate. Pushes to main run them all.
+# The macOS journeys have a workflow of their own (e2e-mac.yml: main, nightly,
+# releases); a run of this one by hand runs both. The job named `e2e` passes when
+# every job that ran passes. A journey for a bug that another pull request is fixing is
 # marked `test.fails` with the bug and the pull request named; it fails loudly
 # once the fix makes it pass, so it gets switched on.
 #
@@ -45,11 +44,7 @@ on:
       - "pnpm-lock.yaml"
       - ".github/workflows/e2e.yml"
       - ".github/workflows/e2e-linux.yml"
-  workflow_call:
   workflow_dispatch:
-  # Nightly: the macOS journeys on main.
-  schedule:
-    - cron: "0 10 * * *"
 
 permissions:
   contents: read
@@ -57,7 +52,7 @@ permissions:
 concurrency:
   group: e2e-${{ github.ref }}-${{ github.workflow }}
   # A newer push to main supersedes an older one's run (the newer commit holds
-  # everything the older had): nobody waits on 11 jobs of a commit already replaced.
+  # everything the older had): nobody waits on the jobs of a commit already replaced.
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 jobs:
@@ -68,7 +63,6 @@ jobs:
   # hand, or a pull request that changes what every journey stands on (the
   # stack, the workflows, the dependencies): all of them.
   plan:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     runs-on: ubuntu-latest
     outputs:
       files: ${{ steps.plan.outputs.files }}
@@ -106,74 +100,12 @@ jobs:
       files: ${{ needs.plan.outputs.files }}
       shards: ${{ needs.plan.outputs.shards }}
 
-  # About 66 minutes of journeys on a Mac (tests/slow-files.json), four shards of
-  # about 17 plus five of setup; a hosted Mac can take 27 for the same journeys. The job named e2e (the one people and scripts
-  # read) passes only when all do.
+  # The macOS journeys (e2e-mac.yml), in a run by hand only: pushes to main and
+  # releases run that workflow themselves, the Linux journeys gate a pull request.
   journeys:
-    # Not on a pull request: the Linux journeys gate those.
-    if: ${{ github.event_name != 'pull_request' }}
-    runs-on: macos-latest
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 10.20.0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
-      # The stack's throwaway database: macOS runners have no Docker, so a
-      # local Postgres on the rehearsal port and user (scripts/rehearsal/db.ts).
-      - name: Postgres
-        run: |
-          brew install postgresql@17
-          PG="$(brew --prefix postgresql@17)/bin"
-          "$PG/initdb" -D "$RUNNER_TEMP/pg" -U rehearsal --auth=trust
-          "$PG/pg_ctl" -D "$RUNNER_TEMP/pg" -o "-p 55432 -c max_connections=300" -l "$RUNNER_TEMP/pg.log" start
-          "$PG/psql" -h 127.0.0.1 -p 55432 -U rehearsal -d postgres -c "alter user rehearsal password 'rehearsal'"
-          echo "REHEARSAL_DB_EXTERNAL=1" >> "$GITHUB_ENV"
-      - run: pnpm install --frozen-lockfile
-      - name: Web build (what the stack serves)
-        run: YTIMESY_TARGET=cloudflare pnpm build
-      - run: pnpm install --frozen-lockfile
-        working-directory: packages/desktop
-      - name: App build
-        run: pnpm build
-        working-directory: packages/desktop
-      # The built-in browser's helper (browser-only-when-needed journey): the
-      # agent's browser_open drives a real page through it.
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.26"
-          cache-dependency-path: packages/desktop/browser-tools/go.sum
-      - name: Browser tools build
-        run: UNIVERSAL=0 sh browser-tools/build.sh
-        working-directory: packages/desktop
-      # The journeys make projects from throwaway git repositories.
-      - name: Git identity
-        run: |
-          git config --global user.name "CI"
-          git config --global user.email "ci@example.com"
-      # The step has the time limit, not the job: a step out of time is a failure
-      # and its artifacts are kept, a job out of time is cancelled without them.
-      - name: Journeys
-        timeout-minutes: 42
-        env:
-          E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
-          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
-          E2E_SET: all
-        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/4
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: e2e-failures-${{ matrix.shard }}
-          path: ${{ runner.temp }}/e2e-artifacts
-          if-no-files-found: ignore
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    uses: ./.github/workflows/e2e-mac.yml
+
   e2e:
     needs: [plan, linux, journeys]
     if: always()

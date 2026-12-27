@@ -85,6 +85,9 @@ jobs:
     permissions:
       contents: read
       checks: read
+      actions: read
+    outputs:
+      journeys: ${{ steps.journeys.outputs.result }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,6 +104,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node --import tsx scripts/release-preflight.ts desktop --tag "$GITHUB_REF_NAME"
+      # The macOS journeys run on main (e2e-mac.yml). When every group passed on
+      # this very commit, the release does not run the same ones again.
+      - name: Did the macOS journeys pass on this commit?
+        id: journeys
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/e2e-mac.yml/runs?head_sha=$GITHUB_SHA&status=success&per_page=1" --jq '.workflow_runs[0].html_url // empty' || true)
+          if [ -n "$passed" ]; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+            echo "The macOS journeys passed on this commit: $passed" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No green run of e2e-mac.yml on this commit: the release runs them." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
   # Which machine this run needs. A Mac is slower to get and to use, and most
   # pull requests change nothing only a Mac can check: those are typechecked,
   # smoke tested and tested on Linux, with no installers. A pull request that
@@ -385,20 +402,24 @@ jobs:
         continue-on-error: true
         run: pnpm vitest run src/server/jobs/local-windows.test.ts
 
-  # The user journeys (e2e.yml) on the tagged sources: no draft without them.
+  # The user journeys (e2e-mac.yml) on the tagged sources: no draft without them,
+  # unless they already passed on main for this very commit.
   # They run the hidden development app, not the packaged one: an installed
   # build ignores the hooks that hide its window and answer its native dialogs
   # (packages/desktop/src/dev-hooks.ts). The packaged app gets the smoke test.
-  # Named apart from e2e.yml's `e2e` job, which is the pull request check.
   release-e2e:
     needs: preflight
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    uses: ./.github/workflows/e2e.yml
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v') && needs.preflight.outputs.journeys != 'passed'
+    uses: ./.github/workflows/e2e-mac.yml
 
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
-    needs: [build, release-e2e]
+    needs: [preflight, build, release-e2e]
+    # A skipped release-e2e counts only when the preflight saw the journeys pass.
+    if: >-
+      !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
+      && needs.preflight.result == 'success' && needs.build.result == 'success'
+      && (needs.release-e2e.result == 'success' || (needs.release-e2e.result == 'skipped' && needs.preflight.outputs.journeys == 'passed'))
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -7,7 +7,7 @@
 // Environment: NIGHTLY_DIR, SUITE, AGENT, REASON, RUN_URL; GH_TOKEN and
 // GITHUB_REPOSITORY for `gh`. --dry-run prints the comment.
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	nightlyQaComment,
@@ -25,6 +25,15 @@ const readText = (file: string) => {
 	} catch {
 		return "";
 	}
+};
+
+/** Each group's log (e2e-mac.yml), colours out. */
+const suiteLogs = () => {
+	const colour = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+	const files = dir && existsSync(dir) ? readdirSync(dir) : [];
+	return files
+		.filter((file) => /^suite-\d+\.log$/.test(file))
+		.map((file) => readText(file).replace(colour, ""));
 };
 
 const gh = (args: string[], input?: string) =>
@@ -60,7 +69,7 @@ try {
 const comment = nightlyQaComment({
 	now: Date.now(),
 	suite: process.env.SUITE ?? "",
-	counts: suiteCounts(readText("suite.log")),
+	counts: suiteCounts(suiteLogs()),
 	agent: process.env.AGENT || "skipped",
 	reason: process.env.REASON ?? "",
 	summary: readText("summary.md"),
