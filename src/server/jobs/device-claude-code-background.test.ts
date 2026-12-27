@@ -52,6 +52,13 @@ const answer = (text) => {
   fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text }) + '\\n');
   if (text.includes('serve two')) { serve('dev'); serve('api'); }
   else if (text.includes('serve')) serve('dev');
+  // As 2.1.357 does it: no model turn, no words of its own.
+  if (text === '/compact') {
+    out({ type: 'system', subtype: 'status', status: 'compacting', session_id: session });
+    out({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: session });
+    out({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'manual', pre_tokens: 20085, post_tokens: 4262 } });
+    return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session });
+  }
   if (text.includes('say nothing')) return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '', session_id: session });
   // Writes a long answer: a message with priority "now" cuts it, as in the real CLI.
   if (text.includes('at length')) {
@@ -124,7 +131,9 @@ process.stdin.on('data', (chunk) => {
   for (let end; (end = buffer.indexOf('\\n')) >= 0; ) {
     const event = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
-    if (event.type === 'control_request') {
+    if (event.type === 'control_request' && event.request.subtype === 'get_context_usage') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: 21000, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, messageBreakdown: { toolCallTokens: 50, toolResultTokens: 450, assistantMessageTokens: 300, userMessageTokens: 200 } } } });
+    } else if (event.type === 'control_request') {
       fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(event.request) + '\\n');
       if (event.request.subtype === 'stop_task') servers.get(event.request.task_id)?.kill();
     } else {
@@ -668,5 +677,38 @@ describe("Send now while Claude Code works", () => {
 			{ role: "user", content: "shorter please" },
 			{ role: "assistant", content: "answer to: shorter please" },
 		]);
+	}, 30_000);
+});
+
+describe("the context of a Claude Code chat", () => {
+	const contextOf = (items: readonly SessionItem[]) =>
+		items.find((item) => item.kind === "userMessage")?.contextUsage;
+
+	it("shows Claude Code's own breakdown and compacting point", async () => {
+		const c = computer();
+		const { outcome, items } = await c.run("hello");
+		expect(outcome).toBe("completed");
+		expect(contextOf(items)).toEqual({
+			compacting: false,
+			context: {
+				last: { totalTokens: 21000 },
+				modelContextWindow: 400000,
+				compactAtTokens: 367000,
+				parts: { instructions: 20000, messages: 500, work: 500 },
+			},
+		});
+	}, 30_000);
+
+	it("compacts when asked to, and says so", async () => {
+		const c = computer();
+		await c.run("hello");
+		const { outcome, items } = await c.run("/compact");
+		expect(outcome).toBe("completed");
+		expect(c.log()).toContainEqual({ text: "/compact" });
+		expect(items.at(-1)).toMatchObject({
+			kind: "agentMessage",
+			text: "Compacted the conversation.",
+		});
+		expect(contextOf(items)?.compacting).toBe(false);
 	}, 30_000);
 });

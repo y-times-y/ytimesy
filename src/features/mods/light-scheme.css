@@ -805,7 +805,11 @@ html[data-app-scheme="light"] .codex-subscription-usage small { color: #666666; 
 html[data-app-scheme="light"] .context-usage-trigger { color: #555555; }
 html[data-app-scheme="light"] .context-usage-trigger:hover { color: #141414; }
 html[data-app-scheme="light"] .context-usage-trigger[data-tone="low"] { color: #aa2832; }
-html[data-app-scheme="light"] .context-usage-title, html[data-app-scheme="light"] .context-usage-percent { color: #555555; }
+html[data-app-scheme="light"] .context-usage-trigger[data-near="true"] { color: #753f00; }
+html[data-app-scheme="light"] .context-usage-popover [data-part="instructions"] { --part: #949494; }
+html[data-app-scheme="light"] .context-usage-popover [data-part="messages"] { --part: #2c73e6; }
+html[data-app-scheme="light"] .context-usage-popover [data-part="work"] { --part: #2b4f8c; }
+html[data-app-scheme="light"] .context-usage-actions button[data-near="true"] { background: #141414; color: #e8e8e8; }
 html[data-app-scheme="light"] .context-usage-trigger[data-compacting="true"] { color: #5c4489; }
 html[data-app-scheme="light"] .model-picker-catalog .model-browser-group { border-top: 1px solid rgba(0, 0, 0, 0.043); }
 html[data-app-scheme="light"] .provider-key-connect { border-bottom: 1px solid rgba(0, 0, 0, 0.071); }

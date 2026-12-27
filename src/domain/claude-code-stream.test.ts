@@ -34,6 +34,61 @@ describe("Claude Code stream-json", () => {
 		]);
 	});
 
+	it("tells when Claude Code starts and finishes compacting", () => {
+		const status = (fields: object) =>
+			claudeCodeEffects(
+				JSON.stringify({ type: "system", subtype: "status", ...fields }),
+				"k",
+				context,
+			);
+		expect(status({ status: "compacting" })).toEqual([
+			{ kind: "compacting", active: true },
+		]);
+		expect(status({ status: null, compact_result: "success" })).toEqual([
+			{ kind: "compacting", active: false },
+		]);
+		expect(status({ status: "requesting" })).toEqual([]);
+	});
+
+	it("reads its own breakdown of the context", () => {
+		const answer = (response: object) =>
+			claudeCodeEffects(
+				JSON.stringify({
+					type: "control_response",
+					response: { subtype: "success", request_id: "c", response },
+				}),
+				"k",
+				context,
+			);
+		expect(
+			answer({
+				totalTokens: 21000,
+				maxTokens: 400000,
+				autoCompactThreshold: 367000,
+				isAutoCompactEnabled: true,
+				messageBreakdown: {
+					toolCallTokens: 50,
+					toolResultTokens: 450,
+					attachmentTokens: 25000,
+					assistantMessageTokens: 300,
+					userMessageTokens: 200,
+				},
+			}),
+		).toEqual([
+			{
+				kind: "context-usage",
+				context: {
+					last: { totalTokens: 21000 },
+					modelContextWindow: 400000,
+					compactAtTokens: 367000,
+					parts: { instructions: 20000, messages: 500, work: 500 },
+				},
+			},
+		]);
+		// Any other control answer (a stopped task, say) is not a reading.
+		expect(answer({})).toEqual([]);
+	});
+
 	it("maps assistant text, thinking and tool calls to timeline events", () => {
 		const effects = claudeCodeEffects(
 			line({

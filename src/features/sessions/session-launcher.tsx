@@ -71,7 +71,7 @@ import {
 	type AgentTaskActivity,
 	helperHasOlderItems,
 } from "#/domain/child-task-activity";
-import { isClaudeCodeRoute } from "#/domain/claude-code-route";
+import { isClaudeCodeRoute, runsClaudeCode } from "#/domain/claude-code-route";
 import {
 	composerDraftKey,
 	createDraftSaver,
@@ -2033,6 +2033,15 @@ export function SessionLauncher({
 	}
 	const slashDraft = parseSlashDraft(draft);
 	const claudeRoute = isClaudeCodeRoute(modelId);
+	// A runner that reports Claude's compacting point also takes /compact; an
+	// older desktop version would wait on it for ever.
+	const claudeAgent = runsClaudeCode(modelId);
+	const claudeCompacts =
+		claudeAgent &&
+		// The reading is Claude's own, not that of a model used before it.
+		runsClaudeCode(session.listedModelId) &&
+		(session.usage?.context ?? recordedContextUsage(session.items)?.context)
+			?.compactAtTokens !== undefined;
 	const slashCommands = useMemo(
 		() =>
 			composerSlashCommands({
@@ -2042,16 +2051,23 @@ export function SessionLauncher({
 				canSend: composerReady,
 				hasLastUserMessage: Boolean(lastUserText),
 				hasModels: models.length > 0,
-				canCompact: composerReady && Boolean(lastUserText) && !claudeRoute,
-				compactUnavailableReason: claudeRoute
-					? "Claude Agent manages its own context"
-					: undefined,
+				canCompact:
+					// A chat on a computer needs no cloud connection.
+					(composerReady || localModelChosen) &&
+					Boolean(lastUserText) &&
+					(!claudeAgent || claudeCompacts),
+				compactUnavailableReason:
+					claudeAgent && !claudeCompacts
+						? "Claude Agent manages its own context"
+						: undefined,
 			}),
 		[
 			composerReady,
 			harnessId,
 			lastUserText,
-			claudeRoute,
+			localModelChosen,
+			claudeAgent,
+			claudeCompacts,
 			models.length,
 			harnessReady,
 			turnStatus,
@@ -3540,12 +3556,24 @@ export function SessionLauncher({
 										recordedContextUsage(session.items) ? (
 										<ContextUsage
 											selectedCapacity={
-												chosenContextWindow(
-													selectedModel?.contextWindow ?? undefined,
-													alternateContext,
-												) ?? selectedModel?.contextCapacity
+												// Claude Code says itself how much of the window it uses.
+												claudeCompacts
+													? undefined
+													: (chosenContextWindow(
+															selectedModel?.contextWindow ?? undefined,
+															alternateContext,
+														) ?? selectedModel?.contextCapacity)
 											}
 											modelChanged={modelId !== session.listedModelId}
+											onCompact={
+												slashCommands.some(
+													(command) =>
+														command.id === "compact" &&
+														command.availability === "ready",
+												)
+													? () => sendText(COMPACT_COMMAND_TEXT)
+													: undefined
+											}
 											context={
 												session.usage?.context ??
 												recordedContextUsage(session.items)?.context

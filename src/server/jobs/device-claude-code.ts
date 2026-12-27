@@ -28,9 +28,12 @@ import {
 import {
 	CLAUDE_CODE_MCP_SERVER,
 	CLAUDE_CODE_SIGNED_OUT_MESSAGE,
+	type ClaudeContext,
+	COMPACTED_LINE,
 	claudeAuthFromStatus,
 	claudeCodeEffects,
 	claudeCodePrompt,
+	claudeContextRequest,
 	isClaudeCodeSessionId,
 	isClaudeCodeSignedOut,
 	PICK_UP_NOTE,
@@ -72,6 +75,10 @@ import {
 	sideChatInstructions,
 	sideChatReadOnly,
 } from "#/domain/side-chat";
+import {
+	COMPACT_COMMAND_TEXT,
+	isCompactCommandText,
+} from "#/domain/slash-command";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { apiAgentCommandTools } from "../services/api-agent-command-tools";
@@ -221,6 +228,10 @@ export type ClaudeCodeOnComputer = {
 export const CLAUDE_TASK_WAIT_MS = 10 * 60_000;
 /** A task started or ended as the answer was written is told right after it. */
 const PARK_GRACE_MS = 300;
+/** Claude Code counts its context at most this often while it works, and once at the end. */
+const CONTEXT_ASK_MS = 5_000;
+/** No count by then (an older Claude Code): our own reading is shown. */
+const CONTEXT_ANSWER_MS = 1_500;
 /** A message written to the CLI is read at once when it is idle; not read by then, it is not going to be. */
 const UNREAD_MESSAGE_MS = 30_000;
 
@@ -775,8 +786,11 @@ async function runClaudeCodeTurn(
 			: messages) as readonly { role: string; content: unknown }[],
 	);
 	const request = claudeCodePrompt(asked, Boolean(resume));
-	const prompt =
-		unfinished && request.trim()
+	/** The person asked to compact: Claude Code's own command, sent as it is. */
+	const compacts = Boolean(resume) && isCompactCommandText(request);
+	const prompt = compacts
+		? COMPACT_COMMAND_TEXT
+		: unfinished && request.trim()
 			? `${UNFINISHED_REQUEST_NOTE}\n\n${request}`
 			: request;
 	if (!prompt.trim()) {
@@ -1247,7 +1261,9 @@ async function runClaudeCodeTurn(
 	child.stdin?.on("error", () => undefined);
 	const asks = cut ? PICK_UP_NOTE : prompt;
 	const sentPrompt =
-		resume && left.length ? `${stillRunningNote(left)}\n\n${asks}` : asks;
+		resume && left.length && !compacts
+			? `${stillRunningNote(left)}\n\n${asks}`
+			: asks;
 	const promptId = randomUUID();
 	if (background) child.stdin?.write(inputLine(promptId, sentPrompt));
 	else child.stdin?.end(sentPrompt);
@@ -1271,6 +1287,35 @@ async function runClaudeCodeTurn(
 	let contextTokens: number | null = null;
 	let turnUsage: ApiTokenUsage | null = null;
 	let contextWindow: number | null = null;
+	let compactEnded = false;
+	/** Claude Code counted its own context this turn: that reading stands over ours. */
+	let counted = false;
+	let askedAt = 0;
+	let uncounted: ReturnType<typeof setTimeout> | undefined;
+	const showContext = (context: ClaudeContext) => {
+		items = applyApiProgress(items, turn.id, {
+			type: "context",
+			compacting: false,
+			context,
+		});
+		dirty = true;
+	};
+	/** Our own reading, when Claude Code gives none (an older one, or no open input). */
+	const showOwnReading = () => {
+		clearTimeout(uncounted);
+		uncounted = undefined;
+		if (counted || contextTokens === null) return;
+		showContext({
+			last: { totalTokens: contextTokens },
+			modelContextWindow: contextWindow,
+		});
+	};
+	const askContext = (now = false) => {
+		if (!background || !child.stdin?.writable) return;
+		if (!now && Date.now() - askedAt < CONTEXT_ASK_MS) return;
+		askedAt = Date.now();
+		child.stdin.write(claudeContextRequest(randomUUID()));
+	};
 	let stderr = "";
 	const spawnedAt = Date.now();
 	const startBound = options.startBoundMs ?? CLAUDE_CODE_START_BOUND_MS;
@@ -1490,19 +1535,23 @@ async function runClaudeCodeTurn(
 					if (taken.shown) continue;
 				}
 				items = applyApiProgress(items, turn.id, event);
+			} else if (effect.kind === "compacting") {
+				if (!effect.active) compactEnded = true;
+				items = applyApiProgress(items, turn.id, {
+					type: "context",
+					compacting: effect.active,
+				});
+				dirty = true;
 			} else if (effect.kind === "context") {
 				// The composer's context ring: how full the window is after this
 				// message (the window itself comes from the picked model).
 				contextTokens = effect.totalTokens;
-				items = applyApiProgress(items, turn.id, {
-					type: "context",
-					compacting: false,
-					context: {
-						last: { totalTokens: effect.totalTokens },
-						modelContextWindow: contextWindow,
-					},
-				});
-				dirty = true;
+				askContext();
+				if (!background) showOwnReading();
+				else uncounted ??= setTimeout(showOwnReading, CONTEXT_ANSWER_MS);
+			} else if (effect.kind === "context-usage") {
+				counted = true;
+				showContext(effect.context);
 			} else if (effect.kind === "result") {
 				debugStep("claude:result", { ok: effect.result.ok });
 				// Resumed after a command of its was cut off, the CLI first ends a run
@@ -1511,6 +1560,7 @@ async function runClaudeCodeTurn(
 				if (
 					effect.result.ok &&
 					!result &&
+					!(compacts && compactEnded) &&
 					(effect.result.aboutTask ||
 						(effect.result.turns === 0 && !effect.result.text))
 				)
@@ -1518,15 +1568,7 @@ async function runClaudeCodeTurn(
 				// The run's own window, when the CLI names it, sizes the ring.
 				if (effect.result.contextWindow && contextTokens !== null) {
 					contextWindow = effect.result.contextWindow;
-					items = applyApiProgress(items, turn.id, {
-						type: "context",
-						compacting: false,
-						context: {
-							last: { totalTokens: contextTokens },
-							modelContextWindow: contextWindow,
-						},
-					});
-					dirty = true;
+					showOwnReading();
 				}
 				// The CLI's token counts for the run (a turn that left a task running
 				// answers twice: the counts of both results add up).
@@ -1539,6 +1581,16 @@ async function runClaudeCodeTurn(
 					dirty = true;
 				}
 				result = { ok: effect.result.ok, text: effect.result.text };
+				if (compacts && result.ok && !result.text.trim()) {
+					result.text = COMPACTED_LINE;
+					items = applyApiProgress(items, turn.id, {
+						type: "text-delta",
+						id: "compacted",
+						text: result.text,
+					});
+					dirty = true;
+				}
+				askContext(true);
 				if (effect.result.sessionId)
 					saveSessionId(baseEnv, turn.session_id, effect.result.sessionId);
 				// The CLI goes on to write its suggestion: the turn does not wait,
@@ -1620,6 +1672,7 @@ async function runClaudeCodeTurn(
 	stopTaking?.();
 	closeBrowser();
 	if (buffer.trim()) take(buffer.trim());
+	showOwnReading();
 	settled = true;
 	live.supersede();
 	items = applyApiProgress(step.clear(items), turn.id, {
