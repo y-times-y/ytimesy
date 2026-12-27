@@ -23,10 +23,10 @@ import {
 	fileChangeForPath,
 	fileTreeChangeMark,
 	firstWorkspaceFilePath,
+	localPathForMention,
 	nearbyFiles,
 	type WorkspaceTreeNode,
 	workspaceExplorerTree,
-	localPathForMention,
 	workspacePathForMention,
 } from "#/domain/workspace-file-tree";
 import { shownError } from "#/lib/shown-error";
