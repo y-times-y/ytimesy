@@ -98,11 +98,9 @@ nsis:
   artifactName: ytimesy-${version}-windows-setup-${arch}.${ext}
 linux:
   category: Development
-  target:
-    - target: AppImage
-      arch: [x64, arm64]
-    - target: deb
-      arch: [x64]
+  # For this machine's CPU: node-pty is compiled at install, so an app for the
+  # other one would have no terminal. CI builds each on its own runner.
+  target: [AppImage, deb]
   maintainer: ytimesy <support@ytimesy.com>
   synopsis: ytimesy on your desktop
   syncDesktopName: true
