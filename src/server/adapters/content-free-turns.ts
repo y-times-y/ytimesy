@@ -6,6 +6,7 @@ import { apiReasoningEffort } from "./api-reasoning-effort";
 import type { ApiTurn } from "./api-turns";
 import { database } from "./database";
 import { noteSessionsChanged } from "./list-change-notes";
+import { notifyPhones } from "./phone-notifications";
 import { recordTurnUsage } from "./usage-rollup";
 
 /**
@@ -261,6 +262,7 @@ export async function finalizeContentFreeTurn(
 		session_id: string;
 		user_id: string;
 		model_id: string;
+		parent_session_id: string | null;
 	}>(
 		`with saved as (update api_turn set state=case when cancel_requested then 'cancelled' else $3 end,updated_at=now()
 		   where id=$1 and lease_id=$2 and state='running' and content_home='device'
@@ -269,12 +271,17 @@ export async function finalizeContentFreeTurn(
 		   task_state=case when s.parent_session_id is null then s.task_state when saved.state='completed' then 'done' when saved.state='failed' then 'failed' else 'idle' end,
 		   updated_at=now()
 		 from saved where s.id=saved.session_id
-		 returning saved.state,saved.session_id,saved.user_id,saved.model_id`,
+		 returning saved.state,saved.session_id,saved.user_id,saved.model_id,s.parent_session_id`,
 		[turn.id, turn.lease_id, state],
 	);
 	const row = result.rows[0];
 	if (row) {
 		noteSessionsChanged(row.user_id);
+		notifyPhones({
+			sessionId: row.session_id,
+			state: row.state,
+			parentSessionId: row.parent_session_id,
+		});
 		await recordTurnUsage(turn.id, row.model_id, {
 			inputTokens: 0,
 			outputTokens: 0,

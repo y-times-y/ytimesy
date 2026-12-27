@@ -9,6 +9,7 @@ mkdir -p "$OUT"
 node mock-server/server.mjs --port 8797 >"$OUT/mock.log" 2>&1 &
 MOCK=$!
 EXPO_PUBLIC_YTIMESY_URL=http://127.0.0.1:8797 EXPO_PUBLIC_YTIMESY_SESSION= CI=1 \
+	EXPO_PUBLIC_YTIMESY_PUSH_TOKEN="ExponentPushToken[journeys-phone]" \
 	node node_modules/expo/bin/cli start --port 8091 --offline >"$OUT/metro.log" 2>&1 &
 METRO=$!
 trap 'kill $MOCK $METRO 2>/dev/null' EXIT

@@ -56,6 +56,7 @@ import { Route as ApiLocalImportSecretsRouteImport } from './routes/api/local-im
 import { Route as ApiLocalImportSessionsRouteImport } from './routes/api/local-import/sessions'
 import { Route as ApiLocalImportStartRouteImport } from './routes/api/local-import/start'
 import { Route as ApiLocalImportTranscriptRouteImport } from './routes/api/local-import/transcript'
+import { Route as ApiPhoneNotificationsRouteImport } from './routes/api/phone/notifications'
 import { Route as ApiProjectsPublishRouteImport } from './routes/api/projects/publish'
 import { Route as ApiVmEdgeAuthorizeRouteImport } from './routes/api/vm-edge/authorize'
 import { Route as ApiWorkspacesRetryRouteImport } from './routes/api/workspaces.retry'
@@ -303,6 +304,11 @@ const ApiLocalImportTranscriptRoute =
     path: '/api/local-import/transcript',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPhoneNotificationsRoute = ApiPhoneNotificationsRouteImport.update({
+  id: '/api/phone/notifications',
+  path: '/api/phone/notifications',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiProjectsPublishRoute = ApiProjectsPublishRouteImport.update({
   id: '/publish',
   path: '/publish',
@@ -396,6 +402,7 @@ export interface FileRoutesByFullPath {
   '/api/local-import/sessions': typeof ApiLocalImportSessionsRoute
   '/api/local-import/start': typeof ApiLocalImportStartRoute
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
+  '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
@@ -453,6 +460,7 @@ export interface FileRoutesByTo {
   '/api/local-import/sessions': typeof ApiLocalImportSessionsRoute
   '/api/local-import/start': typeof ApiLocalImportStartRoute
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
+  '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
@@ -511,6 +519,7 @@ export interface FileRoutesById {
   '/api/local-import/sessions': typeof ApiLocalImportSessionsRoute
   '/api/local-import/start': typeof ApiLocalImportStartRoute
   '/api/local-import/transcript': typeof ApiLocalImportTranscriptRoute
+  '/api/phone/notifications': typeof ApiPhoneNotificationsRoute
   '/api/projects/publish': typeof ApiProjectsPublishRoute
   '/api/vm-edge/authorize': typeof ApiVmEdgeAuthorizeRoute
   '/api/workspaces/retry': typeof ApiWorkspacesRetryRoute
@@ -570,6 +579,7 @@ export interface FileRouteTypes {
     | '/api/local-import/sessions'
     | '/api/local-import/start'
     | '/api/local-import/transcript'
+    | '/api/phone/notifications'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
     | '/api/workspaces/retry'
@@ -627,6 +637,7 @@ export interface FileRouteTypes {
     | '/api/local-import/sessions'
     | '/api/local-import/start'
     | '/api/local-import/transcript'
+    | '/api/phone/notifications'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
     | '/api/workspaces/retry'
@@ -684,6 +695,7 @@ export interface FileRouteTypes {
     | '/api/local-import/sessions'
     | '/api/local-import/start'
     | '/api/local-import/transcript'
+    | '/api/phone/notifications'
     | '/api/projects/publish'
     | '/api/vm-edge/authorize'
     | '/api/workspaces/retry'
@@ -742,6 +754,7 @@ export interface RootRouteChildren {
   ApiLocalImportSessionsRoute: typeof ApiLocalImportSessionsRoute
   ApiLocalImportStartRoute: typeof ApiLocalImportStartRoute
   ApiLocalImportTranscriptRoute: typeof ApiLocalImportTranscriptRoute
+  ApiPhoneNotificationsRoute: typeof ApiPhoneNotificationsRoute
   ApiVmEdgeAuthorizeRoute: typeof ApiVmEdgeAuthorizeRoute
   ApiMcpOauthCallbackRoute: typeof ApiMcpOauthCallbackRoute
   ApiMcpOauthClientMetadataRoute: typeof ApiMcpOauthClientMetadataRoute
@@ -1080,6 +1093,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLocalImportTranscriptRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/phone/notifications': {
+      id: '/api/phone/notifications'
+      path: '/api/phone/notifications'
+      fullPath: '/api/phone/notifications'
+      preLoaderRoute: typeof ApiPhoneNotificationsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/projects/publish': {
       id: '/api/projects/publish'
       path: '/publish'
@@ -1214,6 +1234,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiLocalImportSessionsRoute: ApiLocalImportSessionsRoute,
   ApiLocalImportStartRoute: ApiLocalImportStartRoute,
   ApiLocalImportTranscriptRoute: ApiLocalImportTranscriptRoute,
+  ApiPhoneNotificationsRoute: ApiPhoneNotificationsRoute,
   ApiVmEdgeAuthorizeRoute: ApiVmEdgeAuthorizeRoute,
   ApiMcpOauthCallbackRoute: ApiMcpOauthCallbackRoute,
   ApiMcpOauthClientMetadataRoute: ApiMcpOauthClientMetadataRoute,

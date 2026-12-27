@@ -62,12 +62,7 @@ export function finishedChats(
 			endedAt: ended ? (chat.updatedAt ?? null) : (last?.endedAt ?? null),
 		});
 		if (!ended) continue;
-		const outcome =
-			chat.waitingOn && chat.waitingOn !== "failed"
-				? "needs-you"
-				: chat.turnStatus === "failed" || chat.waitingOn === "failed"
-					? "failed"
-					: "finished";
+		const outcome = endedTurnOutcome(chat);
 		const superAgent = chat.role === "y2";
 		if (superAgent && !last?.asked && outcome !== "needs-you") continue;
 		finished.push({
@@ -78,6 +73,16 @@ export function finishedChats(
 		});
 	}
 	return { finished, seen: next };
+}
+
+/** How a chat's last turn ended, for the person. */
+export function endedTurnOutcome(
+	chat: Pick<WatchedChat, "turnStatus" | "waitingOn">,
+): FinishedChat["outcome"] {
+	if (chat.waitingOn && chat.waitingOn !== "failed") return "needs-you";
+	return chat.turnStatus === "failed" || chat.waitingOn === "failed"
+		? "failed"
+		: "finished";
 }
 
 export function finishedChatBody(outcome: FinishedChat["outcome"]): string {

@@ -9,3 +9,6 @@ export const DEV_SESSION = __DEV__
 	: null;
 
 export const APP_VERSION = "0.1.0";
+
+/** The journeys' build has a made-up push token: an emulator has no real one. */
+export const PUSH_TOKEN = process.env.EXPO_PUBLIC_YTIMESY_PUSH_TOKEN || null;

@@ -585,6 +585,7 @@ const server = createServer(async (request, response) => {
 			secrets: state.secrets,
 			merged: [...state.merged],
 			deletions: state.deletions,
+			phone: state.phone ?? null,
 			chats: [...state.chats.values()].map((chat) => ({ id: chat.id, title: chat.title, turnStatus: chat.turnStatus, items: chat.items.length, lastSend: chat.lastSend ?? null, listedModelId: chat.listedModelId })),
 		});
 	}
@@ -662,6 +663,10 @@ const server = createServer(async (request, response) => {
 	}
 	if (url.pathname === "/api/account") {
 		return send(response, 200, { user: { id: "user", name: "Test Person", email: "test@example.test", image: null }, githubConnected: true });
+	}
+	if (url.pathname === "/api/phone/notifications" && request.method === "PUT") {
+		state.phone = JSON.parse(await readBody(request));
+		return send(response, 200, { registered: true });
 	}
 	if (url.pathname === "/api/projects") return send(response, 200, state.projects);
 	if (url.pathname === "/api/github/pull-requests") {

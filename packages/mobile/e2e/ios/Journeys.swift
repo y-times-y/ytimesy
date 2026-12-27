@@ -95,6 +95,29 @@ final class Journeys: XCTestCase {
 		XCTAssertEqual(try chat("Fix flaky checkout test")?["turnStatus"] as? String, "completed")
 	}
 
+	/// The system asks after the first message; then a switch reaches the server.
+	func test2bNotifications() throws {
+		arrive()
+		element("Fix flaky checkout test").tap()
+		compose("run it again")
+		id("send-button").tap()
+		let allow = springboard.buttons["Allow"]
+		if allow.waitForExistence(timeout: 6) { allow.tap() }
+		let end = Date().addingTimeInterval(10)
+		while Date() < end, !(try read("state")["phone"] is [String: Any]) { usleep(200_000) }
+		XCTAssertNotNil(try read("state")["phone"] as? [String: Any], "the phone did not register")
+		id("open-sidebar").tap()
+		XCTAssertTrue(id("open-settings").waitForExistence(timeout: 10))
+		usleep(700_000)
+		id("open-settings").tap()
+		see("A thread needs you")
+		id("notify-finished").tap()
+		usleep(1_500_000)
+		let phone = try read("state")["phone"] as? [String: Any]
+		XCTAssertEqual(phone?["finished"] as? Bool, false)
+		XCTAssertEqual(phone?["needsYou"] as? Bool, true)
+	}
+
 	func test3AnswerFromTheList() throws {
 		arrive()
 		element("Answer Pick a database").tap()

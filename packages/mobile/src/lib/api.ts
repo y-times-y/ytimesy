@@ -128,10 +128,20 @@ export async function getJson<T>(
 	return readJson<T>(await request(search ? `${path}?${search}` : path));
 }
 
-export async function postJson<T>(path: string, body: unknown) {
+export const postJson = <T>(path: string, body: unknown) =>
+	sendJson<T>("POST", path, body);
+
+export const putJson = <T>(path: string, body: unknown) =>
+	sendJson<T>("PUT", path, body);
+
+async function sendJson<T>(
+	method: "POST" | "PUT",
+	path: string,
+	body: unknown,
+) {
 	return readJson<T>(
 		await request(path, {
-			method: "POST",
+			method,
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(body),
 		}),

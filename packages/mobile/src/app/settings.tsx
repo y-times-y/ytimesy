@@ -3,11 +3,13 @@ import { ArrowUpRight } from "lucide-react-native";
 import { StyleSheet, View } from "react-native";
 import { openLink } from "@/components/markdown";
 import { confirm } from "@/components/menu";
+import { NotificationSettings } from "@/components/notification-settings";
 import { Sheet } from "@/components/sheet";
 import { Button, Icon, Press, Txt } from "@/components/ui";
 import { APP_VERSION, BASE_URL } from "@/lib/config";
 import { color, space } from "@/lib/theme";
 import { signOut, useApp } from "@/stores/app";
+import { NOTIFICATIONS_OFFERED } from "@/stores/notifications";
 
 const LINKS = [
 	{ title: "Models, GitHub and usage", path: "/" },
@@ -24,6 +26,7 @@ export default function SettingsSheet() {
 					{account.email}
 				</Txt>
 			) : null}
+			{NOTIFICATIONS_OFFERED ? <NotificationSettings /> : null}
 			<View>
 				{LINKS.map(({ title, path }) => (
 					<Press

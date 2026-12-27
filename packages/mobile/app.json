@@ -27,6 +27,14 @@
 			"expo-secure-store",
 			"expo-sqlite",
 			[
+				"expo-notifications",
+				{
+					"icon": "./assets/notification-icon.png",
+					"color": "#0A0A0A",
+					"defaultChannel": "threads"
+				}
+			],
+			[
 				"expo-splash-screen",
 				{ "image": "./assets/splash.png", "imageWidth": 96, "backgroundColor": "#0A0A0A" }
 			],
