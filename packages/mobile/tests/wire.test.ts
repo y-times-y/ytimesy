@@ -1,6 +1,6 @@
 import { createPlugin, fromJSON, type SerovalNode, toCrossJSON } from "seroval";
 import { describe, expect, it } from "vitest";
-import { decodeAnswer, encodeCall, refusalText, sessionCookieFrom } from "@/lib/wire";
+import { appleRefusal, decodeAnswer, encodeCall, refusalText, sessionCookieFrom } from "@/lib/wire";
 
 /** The router's own error plugin, as the server registers it. */
 const ServerError = createPlugin<Error, { message: SerovalNode }>({
@@ -50,5 +50,18 @@ describe("server function wire", () => {
 		expect(refusalText('{"error":"Not found"}')).toBe("Not found");
 		expect(refusalText("Connect GitHub to choose repositories.")).toBe("Connect GitHub to choose repositories.");
 		for (const silent of ["", "<!doctype html><p>Bad gateway", '{"ok":false}', "null", "x".repeat(301)]) expect(refusalText(silent)).toBeNull();
+	});
+});
+
+describe("a refused Apple sign-in", () => {
+	it("says so when the email already has an account", () => {
+		expect(appleRefusal('{"message":"account not linked","code":"OAUTH_LINK_ERROR"}')).toBe(
+			"That email already has an account. Sign in the way you did before.",
+		);
+	});
+
+	it("never shows the server's own words otherwise", () => {
+		for (const text of ['{"message":"Provider not found"}', "<html>", ""])
+			expect(appleRefusal(text)).toBe("Apple sign-in did not finish. Try again.");
 	});
 });
