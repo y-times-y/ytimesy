@@ -104,9 +104,10 @@ Each budget is the value measured on the M2 Pro plus 15 %, rounded up, with the
 reason in the file; where the ADEMARK baseline has the same metric its value is
 kept next to it. Run it on the machine the budgets were measured on: another
 machine, a busy one or a laptop on battery is not comparable. Shared CI runners
-are variable, so `.github/workflows/desktop-perf.yml` (workflow_dispatch and
-`desktop-v*` tags, never on pull requests, not a required check) reports the
-table and does not fail unless asked to.
+are variable, so `.github/workflows/desktop-perf.yml` (daily on main and
+workflow_dispatch, never on pull requests, not a required check) waits up to
+five minutes for the runner to come to rest (`--settle`), reports the table with
+the load, and does not fail unless asked to.
 
 The check refuses to run (exit 3) when the one-minute load average is above 3, and
 reports "inconclusive" (exit 3) when it is over budget and the machine became busy

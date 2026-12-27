@@ -10,7 +10,13 @@
 // the medians with scripts/ademark/perf-budgets.json, prints a table and exits
 // 1 when any metric is over its budget or was not produced.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -33,6 +39,9 @@ const { values } = parseArgs({
 		"report-only": { type: "boolean", default: false },
 		// Run although the machine is busy (the verdict is then not trustworthy).
 		"allow-busy": { type: "boolean", default: false },
+		// Seconds to wait first for a busy machine to come to rest (a CI runner
+		// that has just built the app).
+		settle: { type: "string", default: "0" },
 	},
 });
 const root = resolve(import.meta.dirname, "../..");
@@ -63,6 +72,10 @@ env.YTIMESY_DEV_AUTO_RECOVERY_FILE = join(out, "recovery.txt");
 // 3 doubled every number in the runs of 2026-12-05. Refuse, do not fail.
 const BUSY_LOAD = 3;
 const busy = () => loadavg()[0]! > BUSY_LOAD;
+const settleUntil = Date.now() + Number(values.settle) * 1000;
+while (busy() && Date.now() < settleUntil)
+	await new Promise((done) => setTimeout(done, 5000));
+console.log(`Load average at the start: ${loadavg()[0]?.toFixed(1)}.`);
 if (busy() && !values["allow-busy"]) {
 	console.error(
 		`The machine is busy (load average ${loadavg()[0]!.toFixed(1)}, limit ${BUSY_LOAD}): the numbers would not be comparable with the budgets. Quit other work, or pass --allow-busy.`,
@@ -163,6 +176,11 @@ if (values.update) {
 const loadAfter = loadavg()[0]!;
 const rows = compare(file, results);
 console.log(`\n${table(rows)}\n`);
+if (process.env.GITHUB_STEP_SUMMARY)
+	appendFileSync(
+		process.env.GITHUB_STEP_SUMMARY,
+		`Load average after the run: ${loadAfter.toFixed(1)}\n\n\`\`\`\n${table(rows)}\n\`\`\`\n`,
+	);
 if (failed(rows) && busy() && !values["allow-busy"]) {
 	console.error(
 		`Over budget, but the machine got busy during the run (load average ${loadAfter.toFixed(1)}): inconclusive, run it again on a quiet machine.`,
