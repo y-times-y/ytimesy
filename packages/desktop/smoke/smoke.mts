@@ -532,21 +532,17 @@ async function typeInShell(win: Page, folder: string, lines: string[]) {
 		async ({ folder, session, lines }) => {
 			const bridge = (window as unknown as { ytimesyDesktop: Bridge }).ytimesyDesktop;
 			// Typed once the shell has drawn its prompt and gone quiet: PowerShell's
-			// first start takes from two seconds to over ten.
-			const prompt = new Promise<void>((resolve) => {
+			// first start takes from two seconds to over ten. (No named function
+			// here: the loader's helper for them does not exist in the page.)
+			await new Promise<void>((resolve, reject) => {
 				let quiet: ReturnType<typeof setTimeout>;
-				const settle = () => {
-					stop();
-					resolve();
-				};
-				const stop = bridge.terminal.onEvent(() => {
+				bridge.terminal.onEvent(() => {
 					clearTimeout(quiet);
-					quiet = setTimeout(settle, 1500);
+					quiet = setTimeout(resolve, 1500);
 				});
-				setTimeout(settle, 30_000);
+				setTimeout(resolve, 30_000);
+				bridge.terminal.open({ folder, sessionId: session, cols: 100, rows: 30 }).catch(reject);
 			});
-			await bridge.terminal.open({ folder, sessionId: session, cols: 100, rows: 30 });
-			await prompt;
 			for (const line of lines) bridge.terminal.write(session, `${line}\r`);
 		},
 		{ folder, session: FAKE_TURN.session_id, lines },
