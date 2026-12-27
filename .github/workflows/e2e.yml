@@ -46,6 +46,11 @@ on:
       - ".github/workflows/e2e.yml"
       - ".github/workflows/e2e-linux.yml"
   workflow_call:
+    inputs:
+      set:
+        description: "full: every journey. short: core-journeys.txt and release-journeys.txt."
+        type: string
+        default: full
   workflow_dispatch:
   # Nightly: the macOS journeys on main.
   schedule:
@@ -99,7 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: ${{ fromJSON(inputs.set == 'short' && '[1, 2]' || '[1, 2, 3, 4, 5]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -149,7 +154,18 @@ jobs:
           E2E_ARTIFACTS: ${{ runner.temp }}/e2e-artifacts
           VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
           E2E_SET: all
-        run: pnpm e2e:desktop --shard=${{ matrix.shard }}/5
+          SHARDS: ${{ inputs.set == 'short' && '2' || '5' }}
+          SHORT: ${{ inputs.set == 'short' }}
+        run: |
+          files=()
+          if [ "$SHORT" = true ]; then
+            while read -r name; do
+              file="packages/desktop/e2e/journeys/$name.e2e.ts"
+              [ -f "$file" ] || { echo "::error::The short set names a missing journey: $name"; exit 1; }
+              files+=("$file")
+            done < <(grep -hvE '^(#|$)' packages/desktop/e2e/core-journeys.txt packages/desktop/e2e/release-journeys.txt)
+          fi
+          pnpm e2e:desktop ${files[@]+"${files[@]}"} "--shard=${{ matrix.shard }}/$SHARDS"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
