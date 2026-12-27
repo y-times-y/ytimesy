@@ -227,7 +227,12 @@ describe("reader Linux user", () => {
 		try {
 			const run = (text: string) =>
 				spawnSync("/bin/bash", ["-c", text], {
-					env: { PATH: `${dir}:/usr/bin:/bin`, CALLS: join(dir, "calls") },
+					env: {
+						PATH: `${dir}:/usr/bin:/bin`,
+						CALLS: join(dir, "calls"),
+						// A GitHub runner's system config has a safe.directory of its own.
+						GIT_CONFIG_NOSYSTEM: "1",
+					},
 					encoding: "utf8",
 				});
 			// With stand-ins for sudo and unshare the same shell shape runs locally.

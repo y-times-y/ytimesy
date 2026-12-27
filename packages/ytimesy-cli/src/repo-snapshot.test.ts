@@ -111,7 +111,10 @@ describe("snapshotRepository", () => {
 			branch: "ytimesy/test-1",
 		});
 
-		expect(fingerprint(repo)).toEqual(before);
+		const after = fingerprint(repo);
+		// By name first: a stray file is then said by name.
+		expect(Object.keys(after)).toEqual(Object.keys(before));
+		expect(after).toEqual(before);
 		expect(run(repo, "status", "--porcelain=v2", "--branch")).toBe(
 			statusBefore,
 		);

@@ -36,6 +36,9 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The agent's search tools call it, as on a workspace machine; the runner has none.
+      - name: ripgrep
+        run: sudo apt-get install -y --no-install-recommends ripgrep || (sudo apt-get update && sudo apt-get install -y --no-install-recommends ripgrep)
       # The benchmark harness's two slow files run in their own job (below).
       - name: Tests (shard ${{ matrix.shard }} of 6)
         run: |

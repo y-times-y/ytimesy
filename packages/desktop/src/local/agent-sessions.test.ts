@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildImportedHistory } from "../../../../src/local-sessions/import-items.ts";
 import {
 	type AgentFixtureHome,
@@ -16,9 +16,15 @@ import {
 
 let world: AgentFixtureHome;
 beforeEach(() => {
+	// Where set (a GitHub Linux runner), the readers look there, not in the fixture's home.
+	for (const name of ["XDG_CONFIG_HOME", "CURSOR_CONFIG_DIR"])
+		vi.stubEnv(name, undefined);
 	world = createAgentFixtureHome();
 });
-afterEach(() => world.cleanup());
+afterEach(() => {
+	world.cleanup();
+	vi.unstubAllEnvs();
+});
 
 const service = (
 	overrides: Partial<Parameters<typeof createAgentSessionService>[0]> = {},
