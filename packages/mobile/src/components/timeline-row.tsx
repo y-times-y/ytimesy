@@ -23,6 +23,7 @@ import {
 } from "lucide-react-native";
 import { memo, useMemo, useState } from "react";
 import { StyleSheet, View } from "react-native";
+import { chatEvent } from "#/domain/chat-event";
 import { pushApprovalOutcome } from "#/domain/push-approval";
 import {
 	requestedSecrets,
@@ -84,8 +85,12 @@ function Item({
 }) {
 	const { projectId, sessionId, items } = chat.store.getState();
 	switch (item.kind) {
-		case "userMessage":
+		case "userMessage": {
+			// Nobody typed it: a command ended, a wake fired.
+			const event = chatEvent(item);
+			if (event) return <Line text={event.title} />;
 			return <UserMessage chat={chat} item={item} />;
+		}
 		case "agentMessage":
 			return (
 				<View testID="agent-message">
@@ -167,6 +172,7 @@ function Item({
 		case "error":
 			return <ErrorNote message={item.message} />;
 		case "notice":
+			if (item.event) return <Line text={item.event.title} />;
 			return <Notice item={item} projectId={projectId} />;
 		case "memorySave":
 			return (

@@ -47,6 +47,7 @@ import {
 	backgroundCommandStatus,
 } from "#/domain/background-command";
 import { latestCanvasRevision } from "#/domain/canvas";
+import { chatEvent } from "#/domain/chat-event";
 import { checkSummary } from "#/domain/check-summary";
 import {
 	type AgentTaskActivity,
@@ -154,6 +155,7 @@ import {
 	PastedTextReader,
 	PastedTextTile,
 } from "./attachment-tile";
+import { ChatEventLine } from "./chat-event-line";
 import { ComputerUseRequestCard } from "./computer-use-request-card";
 import { ClaudeSignedOutActions } from "./desktop-sign-in";
 import { FileChangeCounts } from "./file-change-counts";
@@ -1109,6 +1111,9 @@ const QueuedMessage = memo(function QueuedMessage({
 	useAutoGrow(editField, draft ?? "");
 	const editing = draft !== null;
 	const shown = (draft ?? item.text).trim();
+	// An event waiting behind the turn is nobody's message to edit or send.
+	const event = chatEvent(item);
+	if (event) return <ChatEventLine event={event} />;
 	// The setup's request waiting its turn: one line, not its paragraph.
 	if (isSetupRequestMessage(item.text)) return <SetupRequestRow />;
 	return (
@@ -1386,6 +1391,9 @@ function SessionItemView({
 			}
 			// The setup's own request: one line and the build it ran after.
 			if (isSetupRequestMessage(item.text)) return <SetupRequestItem />;
+			// Nobody typed it: a command ended, a wake fired.
+			const event = chatEvent(item);
+			if (event) return <ChatEventLine event={event} />;
 			// A request or answer between agents: one folded line.
 			const exchange = parseAgentMessage(item.text);
 			if (exchange) return <AgentExchangeLine message={exchange} />;
@@ -1882,6 +1890,7 @@ function SessionItemView({
 		case "notice":
 			// A wake-up turn's silent start, where its answer would run on from
 			// the previous one (groupTimelineRows): a quiet turn break.
+			if (item.event) return <ChatEventLine event={item.event} />;
 			if (item.wake)
 				return <hr className="session-turn-break" data-kind="wake" />;
 			if (item.stopped)
