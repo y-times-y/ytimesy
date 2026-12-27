@@ -33,7 +33,7 @@ vi.mock("#/server/adapters/agent-sessions", () => ({
 				item.kind === "userMessage" && (!messageId || item.id === messageId),
 		);
 	},
-	agentSessionPageForOwner: async (user: string, id: string) => {
+	openPageForOwner: async (user: string, id: string) => {
 		const chat = (await (
 			fake.owner.getMockImplementation() ?? (async () => null)
 		)(user, id)) as { items?: unknown } | null;
@@ -54,6 +54,9 @@ vi.mock("#/server/adapters/agent-sessions", () => ({
 		send: () => Promise<unknown>,
 	) => send(),
 	titleUntitledAgentSession: vi.fn(async () => undefined),
+}));
+vi.mock("#/server/adapters/thread-model", () => ({
+	threadModelSettings: vi.fn(async () => null),
 }));
 vi.mock("#/server/adapters/api-turns", () => ({
 	enqueueApiTurn: fake.enqueue,

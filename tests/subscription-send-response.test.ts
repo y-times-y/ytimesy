@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-	session: vi.fn(),
+	transcript: vi.fn(),
+	page: vi.fn(),
 	title: vi.fn(),
 	enqueue: vi.fn(),
 	previous: vi.fn(),
@@ -13,12 +14,16 @@ const mocks = vi.hoisted(() => ({
 	commitBranch: vi.fn(),
 }));
 vi.mock("#/server/adapters/agent-sessions", () => ({
-	agentSessionForOwner: mocks.session,
+	agentSessionForOwner: mocks.transcript,
+	openPageForOwner: mocks.page,
 	chatHoldingSend: vi.fn(),
 	releasingChatClaimOnFailure: vi.fn(
 		(_user: string, _id: string, _text: string, send: () => unknown) => send(),
 	),
 	titleUntitledAgentSession: mocks.title,
+}));
+vi.mock("#/server/adapters/thread-model", () => ({
+	threadModelSettings: vi.fn(async () => null),
 }));
 vi.mock("#/server/adapters/api-turns", () => ({
 	enqueueApiTurn: mocks.enqueue,
@@ -36,6 +41,9 @@ vi.mock("#/server/auth/agent-account", () => ({
 		managed: await mocks.auth(userId),
 		sealedDeviceLogin: null,
 	}),
+}));
+vi.mock("#/server/auth/github-connection", () => ({
+	githubConnectionExists: vi.fn(async () => true),
 }));
 vi.mock("#/server/auth/codex-managed-auth", () => ({
 	hasManagedCodexAuth: mocks.auth,
@@ -67,13 +75,22 @@ import { sendSubscriptionTask } from "#/server/services/codex-subscription-sessi
 const scope = { userId: "u", projectId: "p", sessionId: "s" };
 beforeEach(() => {
 	vi.clearAllMocks();
-	mocks.session.mockResolvedValue({
+	const stored = {
 		id: "s",
 		projectId: "p",
 		harness: "codex",
 		listedModelId: "old",
 		turnStatus: "completed",
-		items: [{ kind: "agentMessage", id: "a1", text: "earlier" }],
+		items: [{ kind: "agentMessage", id: "a1", text: "earlier" }] as unknown[],
+	};
+	mocks.page.mockImplementation(async () => ({
+		...stored,
+		items: [...stored.items],
+		hasOlderItems: true,
+	}));
+	// The database keeps the stored chat and appends the send's message to it.
+	mocks.enqueue.mockImplementation(async (turn) => {
+		stored.items.push(...turn.appendItems);
 	});
 	mocks.auth.mockResolvedValue(true);
 	mocks.catalog.mockResolvedValue([{ id: "model", label: "model" }]);
@@ -84,23 +101,25 @@ beforeEach(() => {
 	});
 	mocks.inherited.mockResolvedValue(null);
 	mocks.previous.mockResolvedValue(null);
-	mocks.enqueue.mockResolvedValue(undefined);
 	mocks.title.mockResolvedValue(undefined);
 });
 
-it("answers a send with the committed chat, without reading the chat again", async () => {
+it("answers a send with the committed chat's latest page, without reading the account again", async () => {
 	const view = await sendSubscriptionTask(scope, {
 		text: "hello",
 		modelId: "model",
 		idempotencyKey: "00000000-0000-4000-8000-000000000009",
 	});
-	expect(mocks.session).toHaveBeenCalledOnce();
+	// The page before the send and as committed; never the whole transcript.
+	expect(mocks.page).toHaveBeenCalledTimes(2);
+	expect(mocks.transcript).not.toHaveBeenCalled();
 	expect(mocks.account).toHaveBeenCalledOnce();
 	expect(view).toMatchObject({
 		agentSessionId: "s",
 		turnStatus: "running",
 		listedModelId: "model",
 		canSend: true,
+		hasOlderItems: true,
 		items: [
 			{ kind: "agentMessage", text: "earlier" },
 			{
@@ -110,7 +129,11 @@ it("answers a send with the committed chat, without reading the chat again", asy
 			},
 		],
 	});
-	expect(mocks.enqueue.mock.calls[0][0].items).toEqual(view.items);
+	// Only the sent message is written, so the earlier turns stay stored.
+	expect(mocks.enqueue.mock.calls[0][0]).toMatchObject({
+		items: [],
+		appendItems: [view.items[1]],
+	});
 });
 
 it("titles an untitled chat after a web send's response", async () => {
@@ -141,6 +164,7 @@ it("commits a composer draft's new chat branch before queueing its turn", async 
 	mocks.open.mockResolvedValue(opened);
 	mocks.commitBranch.mockImplementation(async () => {
 		expect(mocks.enqueue).not.toHaveBeenCalled();
+		expect(mocks.page).not.toHaveBeenCalled();
 		return { ...opened, workingBranch: "ytimesy/hello-s" };
 	});
 	const view = await sendSubscriptionTask(
@@ -158,8 +182,13 @@ it("commits a composer draft's new chat branch before queueing its turn", async 
 		session: opened,
 	});
 	expect(mocks.enqueue).toHaveBeenCalledOnce();
-	// The chat as opened, then as its branch commit left it: never read again.
-	expect(mocks.session).not.toHaveBeenCalled();
+	// The send continues from the chat as its branch commit left it; the only
+	// read is the committed chat's page the answer shows.
+	expect(mocks.page).toHaveBeenCalledOnce();
+	expect(mocks.page.mock.invocationCallOrder[0]).toBeGreaterThan(
+		mocks.enqueue.mock.invocationCallOrder[0],
+	);
+	expect(mocks.transcript).not.toHaveBeenCalled();
 	expect(view).toMatchObject({
 		agentSessionId: "s",
 		selectedBranch: "ytimesy/hello-s",

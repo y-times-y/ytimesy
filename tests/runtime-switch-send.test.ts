@@ -4,16 +4,21 @@ import { sendHarnessWorkspaceTask } from "#/server/services/harness-workspace-se
 import type { WorkspaceMachines } from "#/server/services/workspace-machines";
 
 const fake = vi.hoisted(() => ({
-	owner: vi.fn(),
+	transcript: vi.fn(),
+	metadata: vi.fn(),
 	send: vi.fn(),
 	select: vi.fn(),
 	commit: vi.fn(async (..._args: unknown[]): Promise<unknown> => undefined),
 }));
 vi.mock("#/server/adapters/agent-sessions", () => ({
-	agentSessionForOwner: fake.owner,
+	agentSessionForOwner: fake.transcript,
+	agentSessionMetadataForOwner: fake.metadata,
 	claimChatForSend: vi.fn(async () => false),
 	releaseChatClaim: vi.fn(async () => {}),
 	selectAgentSessionHarness: fake.select,
+}));
+vi.mock("#/server/adapters/codex-subscription", () => ({
+	warmCodexSubscriptionCatalog: vi.fn(),
 }));
 vi.mock("#/server/services/session-branch", () => ({
 	commitChatBranchForSubmission: fake.commit,
@@ -35,11 +40,15 @@ beforeEach(() => {
 });
 
 it("switching back to a subscription model sends the request, with the envelope only as a fallback", async () => {
-	fake.owner.mockResolvedValue({
+	const chat = {
 		id: "session",
 		projectId: "project",
 		harness: "api",
 		turnStatus: "idle",
+	};
+	fake.metadata.mockResolvedValue({ ...chat, items: null });
+	fake.transcript.mockResolvedValue({
+		...chat,
 		items: [
 			{ kind: "userMessage", id: "u1", text: "run the marker command" },
 			{ kind: "agentMessage", id: "a1", text: "Ran it." },
@@ -56,6 +65,7 @@ it("switching back to a subscription model sends the request, with the envelope 
 		"project",
 		"session",
 		"codex",
+		"gpt-5.5",
 	);
 	expect(fake.send).toHaveBeenCalledTimes(1);
 	const [, input] = fake.send.mock.calls[0];
@@ -66,12 +76,12 @@ it("switching back to a subscription model sends the request, with the envelope 
 });
 
 it("adds no envelope when the runtime does not change", async () => {
-	fake.owner.mockResolvedValue({
+	fake.metadata.mockResolvedValue({
 		id: "session",
 		projectId: "project",
 		harness: "codex",
 		turnStatus: "idle",
-		items: [],
+		items: null,
 	});
 	await Effect.runPromise(
 		sendHarnessWorkspaceTask({} as WorkspaceMachines, scope, {
@@ -91,10 +101,10 @@ it("sends from the chat it read and its branch commit wrote, reading it once", a
 		projectId: "project",
 		harness: "codex",
 		turnStatus: "idle",
-		items: [],
+		items: null,
 	};
 	const committed = { ...read, workingBranch: "ytimesy/next-session" };
-	fake.owner.mockResolvedValue(read);
+	fake.metadata.mockResolvedValue(read);
 	fake.commit.mockResolvedValue(committed);
 	await Effect.runPromise(
 		sendHarnessWorkspaceTask({} as WorkspaceMachines, scope, {
@@ -102,7 +112,8 @@ it("sends from the chat it read and its branch commit wrote, reading it once", a
 			modelId: "gpt-5.5",
 		}),
 	);
-	expect(fake.owner).toHaveBeenCalledOnce();
+	expect(fake.metadata).toHaveBeenCalledOnce();
+	expect(fake.transcript).not.toHaveBeenCalled();
 	expect(fake.commit).toHaveBeenCalledWith(
 		expect.objectContaining({ sessionId: "session", session: read }),
 	);

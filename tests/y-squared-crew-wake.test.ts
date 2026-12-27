@@ -1,25 +1,22 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-// A wake the crew's alarm sends into Y²'s chat queues a turn; that turn must
+// A wake the due crew sends into Y²'s chat queues a turn; that turn must
 // be admitted at once, not left for the minute's admission sweep (156 wakes
 // in a week waited for it: "Cloudflare turn wake is unavailable").
 const seen = vi.hoisted(() => ({
 	admitted: 0,
 	jobs: [] as unknown[],
 }));
-vi.mock("cloudflare:workers", () => ({
-	DurableObject: class {
-		constructor(
-			public ctx: unknown,
-			public env: unknown,
-		) {}
-	},
-}));
+vi.mock("cloudflare:workers", () => ({ env: {} }));
 vi.mock("../src/server/adapters/database-scope", () => ({
 	withDatabaseScope: async (_url: string, run: () => Promise<unknown>) => run(),
 }));
-vi.mock("../src/server/edge/y-squared-crew-store", () => ({
-	SqliteYSquaredCrew: class {},
+vi.mock("../src/server/edge/y-squared-crew-pg", () => ({
+	crewRead: vi.fn(),
+	crewTransaction: vi.fn(),
+}));
+vi.mock("../src/server/adapters/local-devices", () => ({
+	chatPlacement: async () => null,
 }));
 vi.mock("../src/server/adapters/agent-sessions", () => ({
 	agentSessionMetadataForOwner: async () => ({
@@ -64,7 +61,7 @@ vi.mock("../src/server/edge/background-jobs", () => ({
 	},
 }));
 
-import { YSquaredCrew } from "../src/server/edge/y-squared-crew";
+import { runCrewDue } from "../src/server/edge/y-squared-crew-service";
 
 afterEach(() => {
 	seen.admitted = 0;
@@ -72,12 +69,12 @@ afterEach(() => {
 	vi.unstubAllEnvs();
 });
 
-it("admits the turn a crew wake queues in the same alarm", async () => {
-	const crew = new YSquaredCrew(
-		{ storage: { sql: {}, setAlarm: vi.fn() } } as never,
+it("admits the turn a crew wake queues in the same run", async () => {
+	await runCrewDue(
 		{ HYPERDRIVE: { connectionString: "fixture" } } as never,
+		"00000000-0000-4000-8000-000000000003",
+		0,
 	);
-	await crew.alarm();
 	expect(seen.admitted).toBe(1);
 	// Admitted in place: no job runner object and alarm in between.
 	expect(seen.jobs).toEqual([]);

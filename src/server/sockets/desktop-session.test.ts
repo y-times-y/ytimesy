@@ -44,7 +44,7 @@ it("opens a viewer that brings its own opener (an EC2 workspace's, through its h
 	expect(openRemote).not.toHaveBeenCalled();
 });
 
-it("tells the viewer the desktop is still starting instead of the runtime's abort text", () => {
+it("tells the viewer the desktop is starting instead of the runtime's abort text", () => {
 	for (const cause of [
 		new DOMException("The operation was aborted", "AbortError"),
 		new DOMException(
@@ -54,7 +54,7 @@ it("tells the viewer the desktop is still starting instead of the runtime's abor
 		new Error("The operation was aborted"),
 	])
 		expect(desktopFailureMessage(cause)).toBe(
-			"The desktop is still starting. Reconnect in a moment.",
+			"The desktop is starting. Reconnect in a moment.",
 		);
 });
 
