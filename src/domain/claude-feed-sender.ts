@@ -136,6 +136,7 @@ function createFeed(config) {
 			if (typeof message.key !== "string") return;
 			inboxKey = message.key;
 			inboxKnown = true;
+			config.onInbox?.();
 			return;
 		}
 		if (message?.type === "need") {
