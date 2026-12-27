@@ -16,7 +16,8 @@ const HEAVY_WAIT_MAX_SECONDS = 300;
  */
 const RUN = `import base64, fcntl, json, os, pathlib, signal, subprocess, sys, time
 def started(pid):
-    # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
+    # A process's start time, to fence a recorded pid: /proc on Linux, ps on macOS, Windows' own (local-windows-python.ts).
+    if hasattr(os,'process_start_time'): return os.process_start_time(pid)
     if os.path.isdir('/proc/self'):
         return pathlib.Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]
     value=subprocess.run(['ps','-o','lstart=','-p',str(pid)],capture_output=True,text=True).stdout.strip()
@@ -55,6 +56,7 @@ def expendable():
     except (OSError,ValueError): pass
 environment=os.environ.copy()
 environment.pop('FORCE_COLOR',None)
+environment.pop('YTIMESY_RUNTIME_PYTHON',None)
 environment['NO_COLOR']='1'
 environment['TERM']='dumb'
 process=subprocess.Popen(['bash','-lc',base64.b64decode(sys.argv[4]).decode('utf-8')],cwd=sys.argv[3],env=environment,start_new_session=True,preexec_fn=expendable)
@@ -86,7 +88,8 @@ sys.exit(result if result>=0 else 128-result)`;
  */
 export const COMMAND_STOP_SCRIPT = `import json, os, pathlib, signal, subprocess, sys, time
 def started(pid):
-    # A process's start time, to fence a recorded pid: /proc on Linux, ps elsewhere (macOS).
+    # A process's start time, to fence a recorded pid: /proc on Linux, ps on macOS, Windows' own (local-windows-python.ts).
+    if hasattr(os,'process_start_time'): return os.process_start_time(pid)
     if os.path.isdir('/proc/self'):
         return pathlib.Path('/proc/'+str(pid)+'/stat').read_text().rsplit(')',1)[1].split()[19]
     value=subprocess.run(['ps','-o','lstart=','-p',str(pid)],capture_output=True,text=True).stdout.strip()
