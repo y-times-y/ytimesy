@@ -552,8 +552,12 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						stopTurn = stop;
 					},
 					// A thread's reads of its project's other threads, and its messages to them.
-					threadPeers: (submit) =>
-						localThreadPeers(store, { submit, route: nextRoute }),
+					threadPeers: (submit, paid) =>
+						localThreadPeers(store, {
+							submit,
+							route: nextRoute,
+							...(paid ? { paid } : {}),
+						}),
 					// A Super agent's request to another of its project's Super agents.
 					agentMessenger: (submit) =>
 						localAgentMessenger(store, {

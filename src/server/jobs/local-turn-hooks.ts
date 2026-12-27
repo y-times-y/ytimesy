@@ -147,6 +147,7 @@ export type LocalTurnHooks = {
 					modelId: string;
 					released?: true;
 				}) => Promise<string>,
+				paid?: import("./local-only-ports").LocalPeerPaid,
 			) => import("./local-only-ports").LocalThreadPeers;
 			readonly agentMessenger?: (
 				submit: (request: {

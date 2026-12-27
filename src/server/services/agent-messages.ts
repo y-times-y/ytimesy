@@ -1,12 +1,18 @@
 import { createHash } from "node:crypto";
 import {
-	AGENT_SENDS_PER_HOUR,
+	agentLoop,
 	agentReplyText,
 	isLocalExchange,
 	replyToDeliver,
+	type SentToAgent,
 } from "#/domain/agent-exchange";
 import { wakeMessageId } from "#/domain/pull-request-wake";
 import { type SuperAgent, superAgentLabel } from "#/domain/super-agents";
+import {
+	agentMessageDigest,
+	type agentSendsTo,
+	type recordAgentSend,
+} from "../adapters/agent-exchange-sends";
 
 /**
  * Request and reply between agents on the server (src/domain/agent-exchange.ts):
@@ -36,13 +42,9 @@ export type AgentMessageDeps = {
 		userId: string,
 		id: string,
 	) => Promise<SuperAgent | null>;
-	readonly sendsLastHour: (userId: string, senderId: string) => Promise<number>;
-	readonly recordSend: (
-		userId: string,
-		senderId: string,
-		exchangeId: string,
-		hop: number,
-	) => Promise<void>;
+	/** What this agent sent the other lately (agentLoop). */
+	readonly sentTo: typeof agentSendsTo;
+	readonly recordSend: typeof recordAgentSend;
 	/** The person's send path into one chat. */
 	readonly send: (
 		scope: {
@@ -79,13 +81,16 @@ export async function sendAgentRequest(
 	const chat = target ? await deps.metadata(input.userId, input.toId) : null;
 	if (!target || !chat || target.projectId !== input.projectId)
 		return NO_SUCH_AGENT;
-	// Bookkeeping never blocks the user, but the cap is a loop guard: a failed
-	// count reads as zero, a failed record is only logged.
-	const sent = await deps
-		.sendsLastHour(input.userId, input.fromId)
-		.catch(() => 0);
-	if (sent >= AGENT_SENDS_PER_HOUR)
-		return `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other agents an hour. Tell the person instead.`;
+	// Bookkeeping never blocks the user: a failed read reads as none, a failed
+	// record is only logged.
+	const loop = agentLoop(
+		await deps
+			.sentTo(input.userId, input.fromId, input.toId)
+			.catch((): readonly SentToAgent[] => []),
+		agentMessageDigest(input.text),
+		Date.now(),
+	);
+	if (loop) return loop;
 	const result = await deps.send(
 		{
 			userId: input.userId,
@@ -101,12 +106,19 @@ export async function sendAgentRequest(
 	);
 	if (result.failed) return `Not sent: ${result.failed}`;
 	await deps
-		.recordSend(input.userId, input.fromId, input.exchangeId, input.hop)
+		.recordSend({
+			userId: input.userId,
+			senderId: input.fromId,
+			toId: input.toId,
+			text: input.text,
+			exchangeId: input.exchangeId,
+			hop: input.hop,
+		})
 		.catch((error: unknown) =>
 			console.warn("agent_exchange.record_failed", String(error).slice(0, 200)),
 		);
 	const name = target.name ?? "the project's Super agent";
-	return `Sent to "${name}" (exchange ${input.exchangeId}, hop ${input.hop}). Its answer comes back into this chat by itself and wakes you: end your turn now.`;
+	return `Sent to "${name}" (exchange ${input.exchangeId}). Its answer comes back into this chat by itself and wakes you: end your turn now.`;
 }
 
 /**

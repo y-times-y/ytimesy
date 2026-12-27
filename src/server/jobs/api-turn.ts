@@ -118,6 +118,7 @@ import {
 	nextSuggestionAllowed,
 } from "#/domain/next-suggestion";
 import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
+import { PAID_MODEL_ASKING_TOOLS } from "#/domain/paid-model-tools";
 import { posixShellCommand, posixShellQuoted } from "#/domain/posix-command";
 import {
 	agentSecretsEnvFile,
@@ -2662,7 +2663,7 @@ async function runApiTurnAttempt(
 									userId: owner.userId,
 									projectId: peerProject,
 									selfId: owner.id,
-									id,
+									...(id === undefined ? {} : { id }),
 								}),
 							send: ({ id, text, mode, exchangeId, hop }) =>
 								ports.peerThreadSend({
@@ -2994,7 +2995,7 @@ async function runApiTurnAttempt(
 							...SECRET_REQUEST_END_TURN_TOOLS,
 							...ASK_USER_END_TURN_TOOLS,
 						],
-						endTurnWhenSaid: [AGENT_TOOL, CHANGE_MODEL_TOOL],
+						endTurnWhenSaid: PAID_MODEL_ASKING_TOOLS,
 					}
 				: {}),
 			onToolMetric: (metric) => {

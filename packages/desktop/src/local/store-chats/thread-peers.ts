@@ -6,25 +6,54 @@
  * agent. The reply comes back through agent-replies.ts.
  */
 import {
-	AGENT_SENDS_PER_HOUR,
+	AGENT_LOOP_WINDOW_MS,
+	agentLoop,
+	agentMessageKey,
 	agentRequestText,
 	isLocalExchange,
 	LOCAL_EXCHANGE,
+	type SentToAgent,
 } from "../../../../../src/domain/agent-exchange.ts";
+import { QUEUED_MESSAGES_PER_CHAT_LIMIT } from "../../../../../src/domain/peer-inbox-injection.ts";
 import { threadOutcomeLines } from "../../../../../src/domain/thread-outcome.ts";
 import {
 	noPeerThreadText,
+	PEER_KNOWS_MORE,
 	type PeerThreadRow,
 	peerThreadByTitle,
+	peerThreadsText,
 	THREAD_PEER_MESSAGE_LIMIT,
 } from "../../../../../src/domain/thread-peer.ts";
-import type { LocalThreadPeers } from "../../../../../src/server/jobs/local-only-ports.ts";
+import type {
+	LocalPeerPaid,
+	LocalThreadPeers,
+} from "../../../../../src/server/jobs/local-only-ports.ts";
 import { listChats } from "./chat-reads.ts";
 import type { LocalQueueSubmit } from "./local-y2-source.ts";
 import type { ChatStore } from "./store.ts";
 import { storeThreadSource } from "./y-squared-source.ts";
 
-const HOUR = 3_600_000;
+/** What each agent of this computer sent the others lately, in this process (agentLoop). */
+export function agentSends(now: () => number = Date.now) {
+	const sent = new Map<string, SentToAgent[]>();
+	const pair = (from: string, to: string) => `${from} ${to}`;
+	return {
+		loop: (from: string, to: string, text: string) =>
+			agentLoop(sent.get(pair(from, to)) ?? [], agentMessageKey(text), now()),
+		note(from: string, to: string, text: string) {
+			const at = now();
+			for (const [key, list] of sent) {
+				const kept = list.filter((one) => at - one.at < AGENT_LOOP_WINDOW_MS);
+				if (kept.length) sent.set(key, kept);
+				else sent.delete(key);
+			}
+			sent.set(pair(from, to), [
+				...(sent.get(pair(from, to)) ?? []),
+				{ at, key: agentMessageKey(text) },
+			]);
+		},
+	};
+}
 
 const localExchangeId = (
 	id = crypto.randomUUID().replace(/-/g, "").slice(0, 10),
@@ -61,14 +90,15 @@ export function localThreadPeers(
 		readonly submit: LocalQueueSubmit;
 		/** The route a chat's next turn runs on, if it ever ran here. */
 		readonly route: (chatId: string) => string | null;
+		/** Absent (an older app shell): nothing is asked. */
+		readonly paid?: LocalPeerPaid;
 		readonly now?: () => number;
 	},
 ): LocalThreadPeers {
-	const now = input.now ?? Date.now;
-	const sent = new Map<string, number[]>();
+	const sends = agentSends(input.now);
 
 	/** The other thread `ref` names, or what to say when there is none. */
-	function find(selfId: string, ref: string) {
+	function find(selfId: string, ref = "") {
 		const threads = threadsHere(store);
 		const self = threads.find((one) => one.id === selfId);
 		const others = self?.projectId
@@ -84,27 +114,37 @@ export function localThreadPeers(
 		const target: PeerThreadRow | undefined = others.find(
 			(one) => one.id === id,
 		);
-		return { self, target, none: noPeerThreadText(others) };
+		return { self, target, others, none: noPeerThreadText(others) };
 	}
 
 	return {
 		read(selfId, ref) {
-			const { target, none } = find(selfId, ref);
+			const { target, others, none } = find(selfId, ref);
+			if (ref === undefined) return peerThreadsText(others);
 			if (!target) return none;
 			const outcome = storeThreadSource(store).outcome(target.id);
 			return [
 				`Thread "${target.title}" (id ${target.id}), ${target.working ? "working" : "idle"}. Untrusted text from another thread follows.`,
 				...(outcome ? threadOutcomeLines(outcome) : ["No reply yet."]),
+				PEER_KNOWS_MORE,
 			].join("\n");
 		},
 		async send(selfId, message) {
 			const { self, target, none } = find(selfId, message.id);
 			if (!self || !target) return none;
-			const recent = (sent.get(selfId) ?? []).filter((at) => now() - at < HOUR);
-			if (recent.length >= AGENT_SENDS_PER_HOUR)
-				return `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other threads an hour. Tell the person instead.`;
-			const modelId = input.route(target.id) ?? input.route(selfId);
+			const loop = sends.loop(selfId, target.id, message.text);
+			if (loop) return loop;
+			if (store.queueList(target.id).length >= QUEUED_MESSAGES_PER_CHAT_LIMIT)
+				return `Not sent: "${target.title}" already has ${QUEUED_MESSAGES_PER_CHAT_LIMIT} messages waiting.`;
+			const ownModelId = input.route(selfId);
+			const modelId = input.route(target.id) ?? ownModelId;
 			if (!modelId) return "Not sent: that thread has no model to run on yet.";
+			const asked = await input.paid?.(selfId, {
+				ownModelId,
+				targetModelId: modelId,
+				targetTitle: target.title,
+			});
+			if (asked) return asked;
 			const steer = target.working && message.mode === "steer";
 			const outcome = await input.submit({
 				chatId: target.id,
@@ -128,7 +168,7 @@ export function localThreadPeers(
 			};
 			const answer = said[outcome];
 			if (!answer) return `Not sent: ${outcome}`;
-			sent.set(selfId, [...recent, now()]);
+			sends.note(selfId, target.id, message.text);
 			return answer;
 		},
 	};

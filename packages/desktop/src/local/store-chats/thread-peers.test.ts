@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
-	AGENT_SENDS_PER_HOUR,
+	AGENT_BURST,
+	AGENT_LOOP_WINDOW_MS,
 	parseAgentMessage,
 } from "../../../../../src/domain/agent-exchange.ts";
 import { localRevision } from "../../../../../src/domain/local-route.ts";
@@ -67,6 +68,8 @@ it("reads another thread of the project by its title or id, and nothing outside 
 	const { read } = peers();
 	expect(read(page, "build the api")).toContain("Use /v2/orders.");
 	expect(read(page, api)).toContain("Use /v2/orders.");
+	// A short reply is not all the thread knows.
+	expect(read(page, api)).toContain("message_thread asks it");
 	for (const ref of ["Payroll", secret, project.y2ChatId, page]) {
 		const answer = read(page, ref);
 		expect(answer).toContain("No such thread in this project.");
@@ -119,9 +122,19 @@ it("a message starts the other thread's turn, and its answer comes back once", a
 	expect(localAgentReply(store, api)).toBeNull();
 });
 
-it("says so when nothing was sent, and stops at the hourly limit", async () => {
+it("lists the project's other threads for a read without a name", () => {
 	store.addLocalProject("/code/shop-app");
-	thread("Build the API", "/code/shop-app", "x", "Done.");
+	const api = thread("Build the API", "/code/shop-app", "x", "Done.");
+	const page = thread("Orders page", "/code/shop-app", "x", "Drawn.");
+	const list = peers().read(page);
+	expect(list).toContain(`"Build the API" (id ${api}, `);
+	expect(list).not.toContain("Orders page");
+	expect(list).not.toContain("No such thread");
+});
+
+it("says so when nothing was sent, and stops only a loop: a repeat, a burst, a full inbox", async () => {
+	store.addLocalProject("/code/shop-app");
+	const api = thread("Build the API", "/code/shop-app", "x", "Done.");
 	const page = thread("Orders page", "/code/shop-app", "x", "Drawn.");
 	const message = { id: "Build the API", text: "Hi", mode: "steer" } as const;
 	expect(
@@ -130,11 +143,56 @@ it("says so when nothing was sent, and stops at the hourly limit", async () => {
 			message,
 		),
 	).toBe("Not sent: the queue is not ready");
-	const { send, submit } = peers();
-	for (let i = 0; i < AGENT_SENDS_PER_HOUR; i++) await send(page, message);
-	expect(await send(page, message)).toContain("Not sent: at most");
-	expect(submit).toHaveBeenCalledTimes(AGENT_SENDS_PER_HOUR);
+	let at = 0;
+	const submit = vi.fn(async () => "started");
+	const { send } = localThreadPeers(store, {
+		submit: submit as never,
+		route: () => "local/claude-code/sonnet",
+		now: () => at,
+	});
+	await send(page, message);
+	expect(await send(page, message)).toContain("Not sent again");
+	for (let i = 1; i < AGENT_BURST; i++)
+		await send(page, { ...message, text: `Hi ${i}` });
+	expect(await send(page, { ...message, text: "more" })).toContain(
+		"one message",
+	);
+	expect(submit).toHaveBeenCalledTimes(AGENT_BURST);
+	// Over time there is no count.
+	at += AGENT_LOOP_WINDOW_MS;
+	for (let i = 0; i < 60; i++) {
+		at += AGENT_LOOP_WINDOW_MS / 5;
+		expect(await send(page, { ...message, text: `Later ${i}` })).toContain(
+			"Sent to",
+		);
+	}
+	vi.spyOn(store, "queueList").mockReturnValue(Array(50).fill({}) as never);
+	at += AGENT_LOOP_WINDOW_MS;
+	expect(await send(page, message)).toContain("50 messages waiting");
+	expect(store.queueList).toHaveBeenCalledWith(api);
 	expect(await send(page, { ...message, id: "nobody" })).toContain(
 		"No such thread",
 	);
+});
+
+it("hands back the question about a paid key instead of sending", async () => {
+	store.addLocalProject("/code/shop-app");
+	const api = thread("Build the API", "/code/shop-app", "x", "Done.");
+	const page = thread("Orders page", "/code/shop-app", "x", "Drawn.");
+	const submit = vi.fn(async () => "started");
+	const paid = vi.fn(async () => "Not sent: ask first");
+	const { send } = localThreadPeers(store, {
+		submit: submit as never,
+		route: (id) => (id === api ? "local/api/paid" : "local/claude-code/sonnet"),
+		paid,
+	});
+	expect(await send(page, { id: api, text: "Hi", mode: "queue" })).toBe(
+		"Not sent: ask first",
+	);
+	expect(paid).toHaveBeenCalledWith(page, {
+		ownModelId: "local/claude-code/sonnet",
+		targetModelId: "local/api/paid",
+		targetTitle: "Build the API",
+	});
+	expect(submit).not.toHaveBeenCalled();
 });

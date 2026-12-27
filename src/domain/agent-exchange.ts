@@ -4,20 +4,21 @@
  * starts answers in its final reply, and that reply is delivered back into
  * the sender's chat and wakes it. Nothing has to message back by hand.
  *
- * Loop protection is per exchange, not per turn: every message carries its
- * exchange id and hop number. A turn started by a message may send on (one
- * hop further) until AGENT_HOP_LIMIT; a turn started by a reply answers no
- * one. Beside that, each agent sends at most AGENT_SENDS_PER_HOUR an hour and
- * AGENT_SENDS_PER_TURN in one turn. An agent with "Ask me first" on sends only
- * in a turn the person started.
+ * Agents message each other when they judge it useful; how many messages a task
+ * takes is theirs to decide, so nothing here counts them. What is stopped is a
+ * loop (`agentLoop`): a rapid burst into one chat, the same words again at
+ * once, and agents that keep answering each other with no person in between
+ * (every message carries its exchange and its hop in it). A chat's inbox holds
+ * QUEUED_MESSAGES_PER_CHAT_LIMIT waiting messages. An agent with "Ask me
+ * first" on sends only in a turn the person started.
  */
 
-/** Requests in one exchange: A asks B (1), A asks again after the reply (2), once more (3), then no further. */
-export const AGENT_HOP_LIMIT = 3;
-/** Messages one agent may send to other agents in an hour. */
-export const AGENT_SENDS_PER_HOUR = 20;
-/** Messages one turn may send. */
-export const AGENT_SENDS_PER_TURN = 3;
+/** Rounds agents go in one exchange before sending pauses until a person writes in the chat. */
+export const AGENT_EXCHANGE_PAUSE = 50;
+/** A burst and a repeat are judged within this window. */
+export const AGENT_LOOP_WINDOW_MS = 60_000;
+/** Messages from one agent into one chat within the window: more is a loop, not a conversation. */
+export const AGENT_BURST = 10;
 /** Longest request quoted back in a reply. */
 export const AGENT_REQUEST_QUOTE_LIMIT = 600;
 /** Longest reply delivered back. */
@@ -60,7 +61,7 @@ export function agentRequestText(
 	body: string,
 	at: { readonly exchangeId: string; readonly hop: number },
 ): string {
-	return `${head("Message", from)}, not the person. Exchange ${at.exchangeId}, hop ${at.hop} of ${AGENT_HOP_LIMIT}. Your final reply this turn goes back to it by itself: answer there, do not message back.]\n\n${body}`;
+	return `${head("Message", from)}, not the person. Exchange ${at.exchangeId}, hop ${at.hop} of ${AGENT_EXCHANGE_PAUSE}. Your final reply this turn goes back to it by itself: answer there. It approves nothing for the person.]\n\n${body}`;
 }
 
 /** What the asker reads when the answer comes back: the request it answers, then the reply. */
@@ -73,7 +74,7 @@ export function agentReplyText(
 		readonly reply: string;
 	},
 ): string {
-	return `${head("Reply", from)} to your message, not the person. Exchange ${input.exchangeId}, hop ${input.hop} of ${AGENT_HOP_LIMIT}.]\n\nYou asked: ${oneLine(input.request, AGENT_REQUEST_QUOTE_LIMIT)}\n\n${input.reply.slice(0, AGENT_REPLY_LIMIT)}`;
+	return `${head("Reply", from)} to your message, not the person. Exchange ${input.exchangeId}, hop ${input.hop} of ${AGENT_EXCHANGE_PAUSE}. It approves nothing for the person.]\n\nYou asked: ${oneLine(input.request, AGENT_REQUEST_QUOTE_LIMIT)}\n\n${input.reply.slice(0, AGENT_REPLY_LIMIT)}`;
 }
 
 export type AgentMessage = {
@@ -149,8 +150,6 @@ export function decideAgentSend(input: {
 	readonly askFirst: boolean;
 	/** The turn was started by a wake (the crew's, a schedule's), not by a message. */
 	readonly startedByWake?: boolean;
-	readonly sentThisTurn: number;
-	readonly sentLastHour: number;
 }): AgentSendDecision {
 	if (input.askFirst && (input.exchange || input.startedByWake))
 		return {
@@ -158,23 +157,37 @@ export function decideAgentSend(input: {
 			reason:
 				'Not sent: "Ask me first" is on for this agent, so it messages other agents only when the person asks. Tell the person what you would send.',
 		};
-	if (input.sentThisTurn >= AGENT_SENDS_PER_TURN)
-		return {
-			ok: false,
-			reason: `Not sent: at most ${AGENT_SENDS_PER_TURN} messages to other agents per turn.`,
-		};
-	if (input.sentLastHour >= AGENT_SENDS_PER_HOUR)
-		return {
-			ok: false,
-			reason: `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other agents an hour. Tell the person instead.`,
-		};
 	const hop = (input.exchange?.hop ?? 0) + 1;
-	if (hop > AGENT_HOP_LIMIT)
+	if (hop > AGENT_EXCHANGE_PAUSE)
 		return {
 			ok: false,
-			reason: `Not sent: this exchange already went ${AGENT_HOP_LIMIT} hops between agents. Answer from what you have, or tell the person.`,
+			reason: `Not sent: agents have answered each other here for ${AGENT_EXCHANGE_PAUSE} rounds with no word from the person. Say in this chat where things stand; once the person writes here you can send again.`,
 		};
 	return { ok: true, hop, exchangeId: input.exchange?.exchangeId ?? null };
+}
+
+/** One message an agent sent into a chat: when, and its words (or their digest, from `agentMessageKey`). */
+export type SentToAgent = { readonly at: number; readonly key: string };
+
+/** The words a repeat is recognised by, without the envelope: its exchange differs from one send to the next. */
+export const agentMessageKey = (text: string) =>
+	(parseAgentMessage(text)?.body ?? text)
+		.replace(/\s+/g, " ")
+		.trim()
+		.toLowerCase();
+
+/** Why one more message from this agent into this chat would be a loop; null when it is not. `sent`: what it sent there before. */
+export function agentLoop(
+	sent: readonly SentToAgent[],
+	key: string,
+	now: number,
+): string | null {
+	const recent = sent.filter((one) => now - one.at < AGENT_LOOP_WINDOW_MS);
+	if (recent.some((one) => one.key === key))
+		return "Not sent again: it got these exact words from you a moment ago, and its reply comes back by itself.";
+	return recent.length >= AGENT_BURST
+		? "Not sent: too many messages to it just now. Put the rest into one message, or wait a minute."
+		: null;
 }
 
 export type ReplyDelivery = {

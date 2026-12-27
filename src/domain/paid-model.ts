@@ -28,6 +28,8 @@ export function paidModelYes(model: Pick<ThreadModel, "label" | "route">) {
 /** What the tool returns to ask: the card's question, and the model it is about. */
 export function paidModelQuestion(
 	model: Pick<ThreadModel, "id" | "label" | "route" | "billing">,
+	/** Set when it is another thread's model: that thread's title. */
+	thread?: string,
 ): {
 	readonly questions: readonly UserQuestion[];
 	readonly paidModel: PaidModel;
@@ -36,7 +38,17 @@ export function paidModelQuestion(
 		questions: [
 			{
 				header: "Paid model",
-				question: `Can this chat use ${model.label.slice(0, 120)}? It ${model.billing === "key" ? "is" : "may be"} billed to an API key (${model.route.slice(0, 80)}), not to a plan.`,
+				question: `${
+					thread === undefined
+						? `Can this chat use ${model.label.slice(0, 120)}? It`
+						: `Can this chat message "${thread
+								.replace(/["\s]+/g, " ")
+								.trim()
+								.slice(
+									0,
+									60,
+								)}"? That thread runs on ${model.label.slice(0, 120)}, which`
+				} ${model.billing === "key" ? "is" : "may be"} billed to an API key (${model.route.slice(0, 80)}), not to a plan.`,
 				options: [
 					{
 						label: paidModelYes(model),

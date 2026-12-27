@@ -546,7 +546,7 @@ async function handle(
 				userId: user,
 				projectId: self.projectId,
 				selfId: self.id,
-				id: call.args.id,
+				...(call.args.id === undefined ? {} : { id: call.args.id }),
 			});
 		}
 		case "wakes":
@@ -586,6 +586,9 @@ async function handle(
 				hop: call.args.hop ?? 1,
 				turnId: turn.id,
 				machines: deps.machines(),
+				...(turn.executor === "device" && turn.device_id
+					? { deviceId: turn.device_id }
+					: {}),
 			});
 		}
 		case "ySquared":

@@ -18,6 +18,7 @@ import {
 	type SealingKey,
 	sealedContext,
 } from "#/domain/sealed-box";
+import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { localSubagentModels } from "#/domain/subagent-model-choice";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
 import type { DeviceMoveRequest } from "#/domain/turn-box-protocol";
@@ -32,6 +33,7 @@ import {
 	stopBackgroundCommand,
 } from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
+import { peerPaidAnswer } from "../services/thread-peer-paid";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
@@ -1017,7 +1019,20 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		if (!("queued" in outcome)) return String(outcome.reason);
 		return outcome.released ? "steered" : "queued";
 	};
-	const threadPeers = ownSend?.localOnly?.threadPeers?.(queueSubmit);
+	const threadPeers = ownSend?.localOnly?.threadPeers?.(
+		queueSubmit,
+		(chatId, at) =>
+			peerPaidAnswer(at, {
+				models: async () => ({
+					models: helperModels(),
+					askBeforePaid: await askBeforePaid().catch(() => true),
+				}),
+				items: async () =>
+					sessionItemsFromUnknown([
+						...(options.local?.helperStore?.items(chatId) ?? []),
+					]),
+			}),
+	);
 	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(queueSubmit);
 	// The project's Super agent on this computer starts, messages and retries threads through it too.
 	ownSend?.localOnly?.ySquaredSender?.(queueSubmit, async (chatId) => {

@@ -27,6 +27,7 @@ import type { McpCatalogEntry } from "../services/mcp-tools";
 import type { OwnModelAnswer } from "../services/own-model";
 import type { RemoteCommandReceipts } from "../services/remote-command-receipts";
 import type { SubagentToolDeps } from "../services/subagent-tools";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import type { SubagentMemory, TurnMemory } from "../services/turn-memory";
 import type { YSquaredToolDeps } from "../services/y-squared-tools";
 import type { TurnBoxTurnSession } from "./turn-box-client";
@@ -406,13 +407,14 @@ export function boxTurnPorts(session: TurnBoxTurnSession): BoxTurnPorts {
 		ySquaredToolDeps: boxYSquaredToolDeps(call),
 		// The edge reads from the grant's own user, project and chat.
 		peerThreadSend: ({ id, text, mode, exchangeId, hop }) =>
-			call<string>("peerSend", { id, text, mode, exchangeId, hop }),
+			call<PeerSendAnswer>("peerSend", { id, text, mode, exchangeId, hop }),
 		wakes: ({ input }) => call<string>("wakes", { input }),
 		// The edge decides when it settles the turn (settleHelperReport).
 		parkWaitingHelper: async () => false,
 		ownModel: ({ request, running }) =>
 			call<OwnModelAnswer>("ownModel", { request, running }),
-		peerThreadRead: ({ id }) => call<string>("peerThread", { id }),
+		peerThreadRead: ({ id }) =>
+			call<string>("peerThread", id === undefined ? {} : { id }),
 		planFailover: (input) => call("planFailover", input),
 		helperStepDeps: {
 			recordStep: async () =>

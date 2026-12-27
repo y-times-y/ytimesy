@@ -7,7 +7,6 @@
  * into the asker's chat the same way, which wakes it.
  */
 import {
-	AGENT_SENDS_PER_HOUR,
 	agentReplyText,
 	isLocalExchange,
 	type ReplyDelivery,
@@ -20,7 +19,7 @@ import {
 import { superAgentLabel } from "../../../../../src/domain/super-agents.ts";
 import { readPage } from "./chat-reads.ts";
 import type { ChatStore } from "./store.ts";
-import { sharedProject } from "./thread-peers.ts";
+import { agentSends, sharedProject } from "./thread-peers.ts";
 
 /** Most turns read back to find what started the one that ended. */
 const TURNS_READ = 2;
@@ -100,8 +99,7 @@ export function localAgentReply(
 
 /**
  * The `messageAgent` step of a Super agent of this computer: the target must
- * be another Super agent of its project; each sender sends at most
- * AGENT_SENDS_PER_HOUR an hour (counted here, in this process).
+ * be another Super agent of its project, and only a loop is stopped (agentLoop).
  */
 export function localAgentMessenger(
 	store: ChatStore,
@@ -118,8 +116,7 @@ export function localAgentMessenger(
 		readonly now?: () => number;
 	},
 ) {
-	const sent = new Map<string, number[]>();
-	const now = input.now ?? Date.now;
+	const sends = agentSends(input.now);
 	return async (
 		fromId: string,
 		message: {
@@ -134,11 +131,8 @@ export function localAgentMessenger(
 			message.toId === fromId ? null : projectOfAgent(store, message.toId);
 		if (!self || target?.project.id !== self.project.id)
 			return "No such Super agent in this project. Call `agents` for their ids.";
-		const recent = (sent.get(fromId) ?? []).filter(
-			(at) => now() - at < 3_600_000,
-		);
-		if (recent.length >= AGENT_SENDS_PER_HOUR)
-			return `Not sent: at most ${AGENT_SENDS_PER_HOUR} messages to other agents an hour. Tell the person instead.`;
+		const loop = sends.loop(fromId, message.toId, message.text);
+		if (loop) return loop;
 		const modelId = keptRoute(store, message.toId) ?? input.ownModel(fromId);
 		if (!modelId)
 			return "Not sent: that Super agent has no model to run on yet.";
@@ -158,8 +152,8 @@ export function localAgentMessenger(
 		});
 		if (outcome !== "started" && outcome !== "queued")
 			return `Not sent: ${outcome}`;
-		sent.set(fromId, [...recent, now()]);
+		sends.note(fromId, message.toId, message.text);
 		const name = superAgentLabel(target.agent, FIRST_AGENT);
-		return `Sent to "${name}" (exchange ${message.exchangeId}, hop ${message.hop}). Its answer comes back into this chat by itself and wakes you: end your turn now.`;
+		return `Sent to "${name}" (exchange ${message.exchangeId}). Its answer comes back into this chat by itself and wakes you: end your turn now.`;
 	};
 }

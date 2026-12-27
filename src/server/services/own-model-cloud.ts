@@ -82,17 +82,7 @@ export async function answerCloudOwnModel(input: {
 				alternateContext: pending.alternateContext,
 			}
 		: { speed: running.speed, alternateContext: running.alternateContext };
-	const itemsOf = async (id: string) =>
-		sessionItemsFromUnknown(
-			(
-				await agentSessionItemsOfKindsForOwner(
-					userId,
-					[id],
-					["userQuestion", "userMessage", "notice"],
-					{ omit: USER_MESSAGE_BULK_KEYS },
-				)
-			).get(id) ?? [],
-		);
+	const itemsOf = (id: string) => chatApprovalItems(userId, id);
 	const settingsFor = (target: string, level: string | undefined) => ({
 		...(level ? { variant: level } : {}),
 		...(target === modelId && kept.speed ? { speed: kept.speed } : {}),
@@ -106,7 +96,7 @@ export async function answerCloudOwnModel(input: {
 			...(reasoning ? { reasoning } : {}),
 			helper,
 		}),
-		models: () => modelsFor(userId, chat.projectId, input.deviceId),
+		models: () => chatModels(userId, chat.projectId, input.deviceId),
 		items: async (whose) => {
 			if (whose === "own" || !helper) return itemsOf(sessionId);
 			const root = (await subagentAncestors(userId, sessionId)).at(-1);
@@ -174,7 +164,22 @@ const noOwnModel: OwnModelHost = {
 	carryOn: async () => false,
 };
 
-async function modelsFor(
+/** The items the person's yes to a paid model is read from (paid-model.ts). */
+export async function chatApprovalItems(userId: string, id: string) {
+	return sessionItemsFromUnknown(
+		(
+			await agentSessionItemsOfKindsForOwner(
+				userId,
+				[id],
+				["userQuestion", "userMessage", "notice"],
+				{ omit: USER_MESSAGE_BULK_KEYS },
+			)
+		).get(id) ?? [],
+	);
+}
+
+/** What the chats of a project may run on, and whether a paid key is asked about; on a computer, that computer's. */
+export async function chatModels(
 	userId: string,
 	projectId: string,
 	deviceId: string | undefined,

@@ -94,6 +94,7 @@ import type {
 import type { withPushResultNotices } from "../services/push-approval";
 import type { startQueuedUserTurn } from "../services/queued-user-messages";
 import type { SubagentToolDeps } from "../services/subagent-tools";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import type { commitSessionTurn } from "../services/turn-commit";
 import type { subagentMemory, turnMemory } from "../services/turn-memory";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -329,7 +330,7 @@ export interface TurnPorts {
 		readonly hop: number;
 		readonly turnId: string;
 		readonly machines?: WorkspaceMachines;
-	}) => Promise<string>;
+	}) => Promise<PeerSendAnswer>;
 	/** wake_me's answer, from where the chat's wakes are kept (chat-wake.ts). */
 	readonly wakes: (input: {
 		readonly userId: string;
@@ -357,7 +358,8 @@ export interface TurnPorts {
 		readonly userId: string;
 		readonly projectId: string;
 		readonly selfId: string;
-		readonly id: string;
+		/** Absent: the project's other threads. */
+		readonly id?: string;
 	}) => Promise<string>;
 	/**
 	 * Set on a box: the failover plan, made by the edge from the turn's own

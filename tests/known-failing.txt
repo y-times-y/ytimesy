@@ -31,7 +31,6 @@ tests/claude-code-send.test.ts
 tests/identity-projects.test.ts
 tests/infrastructure-usage.test.ts
 tests/model-conversation-turn-loop.test.ts
-tests/peer-threads.test.ts
 tests/project-environment.test.ts
 tests/project-environments.test.ts
 tests/rigkit-engine.test.ts

@@ -117,9 +117,9 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 	wake_me:
 		'"wake_me" wakes you in this chat later, when a command ends, at a time, or when something happens elsewhere: use it when work goes on after your turn (tests, a deploy, a review), so the person gets the result without coming back to ask',
 	read_thread:
-		'"read_thread" shows what another thread of this project did, without waking it',
+		'"read_thread" shows what another thread of this project did, without waking it; without an id, which threads there are',
 	message_thread:
-		'"message_thread" sends another thread of this project a message when the person asks for it or names the thread; its reply comes back and wakes you',
+		'"message_thread" sends another thread of this project a message, on your own when it knows something you need or needs what you found; its reply comes back and wakes you',
 	stop_command:
 		'"stop_command" ends a background command an earlier turn of yours left running',
 	move_to_cloud:

@@ -31,6 +31,7 @@ import {
 	reportedModelChange,
 } from "./own-model";
 import { askedPaidModel } from "./paid-model";
+import { PAID_MODEL_ASKING_TOOLS } from "./paid-model-tools";
 import {
 	pushApprovalNotShownMessage,
 	REQUEST_PUSH_APPROVAL_TOOL,
@@ -45,7 +46,6 @@ import {
 	SECRET_REQUEST_LIMIT,
 } from "./secret-request";
 import type { SessionItem } from "./session-item";
-import { AGENT_TOOL } from "./subagent";
 import { publicToolDetail } from "./tool-detail";
 import { ASK_USER_TOOL, askedQuestions } from "./user-question";
 
@@ -208,7 +208,7 @@ function applyProgress(
 		return [...items];
 	else if (
 		event.type === "tool-result" &&
-		(event.name === CHANGE_MODEL_TOOL || event.name === AGENT_TOOL) &&
+		PAID_MODEL_ASKING_TOOLS.includes(event.name) &&
 		askedPaidModel(event.output, event.failed)
 	) {
 		// The person is asked before a model that bills their key (paid-model.ts).
