@@ -315,7 +315,12 @@ export function createLocalSessionSource(options: {
 
 	/** The chat is this computer's, its copy is whole, and it holds every message the page sent. */
 	async function reads(chatId: string) {
-		if ((await chats()).get(chatId)?.complete !== true) return false;
+		// Known to be a computer's: the kept list may be from before the page knew.
+		if (
+			!options.onlyThere?.(chatId) &&
+			(await chats()).get(chatId)?.complete !== true
+		)
+			return false;
 		const sent = serverSends.get(chatId);
 		if (sent === undefined) return true;
 		const page = await bridge.page({ chatId }).catch(() => null);
