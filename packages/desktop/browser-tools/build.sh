@@ -1,9 +1,12 @@
 #!/bin/sh
 # Builds "ytimesy-browser-tools": the helper the desktop app starts for a local
-# chat's turn to drive the built-in browser (docs/browser-tools-review.md).
-# Output: build/ytimesy-browser-tools, build/LICENSE, build/NOTICE.md. macOS only
-# (the code is portable, but only a macOS build is shipped).
+# chat's turn to drive the built-in browser (docs/browser-tools-review.md), for
+# the system it runs on (Git Bash on Windows).
+# Output, with LICENSE and NOTICE.md beside each program:
+#   macOS            build/ytimesy-browser-tools (one file for both CPUs)
+#   Windows, Linux   build/x64/ and build/arm64/ (electron-builder.yml packs the app's own)
 #
+# On macOS:
 #   ./build.sh                       ad-hoc signed, for local tests
 #   CODE_SIGN_IDENTITY="Developer ID Application: ..." ./build.sh
 #                                     signed with hardened runtime (the release build)
@@ -15,6 +18,20 @@ out="$PWD/build"
 exe="ytimesy-browser-tools"
 rm -rf "$out"
 mkdir -p "$out"
+
+system="$(go env GOOS)"
+if [ "$system" != darwin ]; then
+	[ "$system" = windows ] && exe="$exe.exe"
+	for cpu in x64:amd64 arm64:arm64; do
+		folder="$out/${cpu%%:*}"
+		mkdir -p "$folder"
+		cp LICENSE NOTICE.md "$folder/"
+		CGO_ENABLED=0 GOARCH="${cpu##*:}" go build -trimpath -ldflags="-s -w" -o "$folder/$exe" ./cmd/ytimesy-browser-tools
+		echo "$folder/$exe"
+	done
+	exit 0
+fi
+
 # The upstream MIT notice travels with the helper (it must be included in copies).
 cp LICENSE NOTICE.md "$out/"
 

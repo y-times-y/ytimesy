@@ -192,15 +192,13 @@ jobs:
       # the app's identity when signing is on, and an unsigned build keeps its own
       # ad-hoc signature. No other system builds or ships it.
       - uses: actions/setup-go@v5
-        if: runner.os == 'macOS'
         with:
           go-version: "1.26"
       - name: Build the computer helper (macOS)
         if: runner.os == 'macOS'
         run: sh computer-tools/build.sh
         working-directory: packages/desktop
-      - name: Build the browser tools (macOS)
-        if: runner.os == 'macOS'
+      - name: Build the browser tools
         run: sh browser-tools/build.sh
         working-directory: packages/desktop
       # A real Electron process from the sources, on every OS (packages/desktop/smoke).

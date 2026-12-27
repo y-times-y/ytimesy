@@ -2020,10 +2020,11 @@ const starting = app.whenReady().then(async () => {
 	// The built-in browser for local chats: made now, its page only on first use.
 	const builtInBrowser = createBrowserController({
 		appOrigin: APP_ORIGIN,
-		// The page tools' helper (browser-tools/): macOS builds carry it.
+		// The page tools' helper (browser-tools/).
 		toolsBinary: () =>
 			browserToolsPath({
 				platform: process.platform,
+				arch: process.arch,
 				resourcesPath: process.resourcesPath,
 				packaged: app.isPackaged,
 				// The package folder (dist/ is one level down) when running from the sources.

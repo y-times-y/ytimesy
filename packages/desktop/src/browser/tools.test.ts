@@ -186,49 +186,45 @@ describe("the page tools of a turn", () => {
 });
 
 describe("where the helper is", () => {
-	const exists = (target: string) => target.endsWith("/ytimesy-browser-tools");
-	it.skipIf(process.platform === "win32")(
-		"is in the app's resources when installed and in the build folder from the sources, on a Mac only",
-		() => {
-			expect(
-				browserToolsPath({
-					platform: "darwin",
-					resourcesPath: "/Applications/ytimesy.app/Contents/Resources",
-					packaged: true,
-					sourceDir: "/src",
-					exists,
-				}),
-			).toBe(
-				"/Applications/ytimesy.app/Contents/Resources/browser-tools/ytimesy-browser-tools",
-			);
-			expect(
-				browserToolsPath({
-					platform: "darwin",
-					resourcesPath: undefined,
-					packaged: false,
-					sourceDir: "/src/desktop",
-					exists,
-				}),
-			).toBe("/src/desktop/browser-tools/build/ytimesy-browser-tools");
-			for (const platform of ["win32", "linux"] as const)
-				expect(
-					browserToolsPath({
-						platform,
-						resourcesPath: "/r",
-						packaged: true,
-						sourceDir: "/s",
-						exists,
-					}),
-				).toBeNull();
-			expect(
-				browserToolsPath({
-					platform: "darwin",
-					resourcesPath: "/r",
-					packaged: true,
-					sourceDir: "/s",
-					exists: () => false,
-				}),
-			).toBeNull();
-		},
-	);
+	const at = (
+		platform: NodeJS.Platform,
+		packaged: boolean,
+		exists: (target: string) => boolean = () => true,
+	) =>
+		browserToolsPath({
+			platform,
+			arch: "arm64",
+			resourcesPath: "/app/resources",
+			packaged,
+			sourceDir: "/src/desktop",
+			exists,
+		})?.replaceAll("\\", "/");
+
+	it("is in the installed app's resources on every system", () => {
+		expect(at("darwin", true)).toBe(
+			"/app/resources/browser-tools/ytimesy-browser-tools",
+		);
+		expect(at("linux", true)).toBe(
+			"/app/resources/browser-tools/ytimesy-browser-tools",
+		);
+		expect(at("win32", true)).toBe(
+			"/app/resources/browser-tools/ytimesy-browser-tools.exe",
+		);
+	});
+
+	it("is in the build folder from the sources: one for both CPUs on a Mac, this CPU's elsewhere", () => {
+		expect(at("darwin", false)).toBe(
+			"/src/desktop/browser-tools/build/ytimesy-browser-tools",
+		);
+		expect(at("linux", false)).toBe(
+			"/src/desktop/browser-tools/build/arm64/ytimesy-browser-tools",
+		);
+		expect(at("win32", false)).toBe(
+			"/src/desktop/browser-tools/build/arm64/ytimesy-browser-tools.exe",
+		);
+	});
+
+	it("is null in a build without it", () => {
+		expect(at("linux", true, () => false)).toBeUndefined();
+	});
 });

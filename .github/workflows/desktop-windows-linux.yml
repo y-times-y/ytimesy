@@ -79,6 +79,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm install --frozen-lockfile
         working-directory: packages/desktop
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: packages/desktop/browser-tools/go.sum
+      - name: Build the browser tools
+        run: sh browser-tools/build.sh && cd browser-tools && go test ./...
+        working-directory: packages/desktop
       - name: Build
         run: pnpm build
         working-directory: packages/desktop
