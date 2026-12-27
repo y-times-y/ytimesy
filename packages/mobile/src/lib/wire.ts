@@ -72,3 +72,10 @@ export function sessionCookieFrom(header: string | null): string | null {
 		);
 	return match ? `${match[1]}=${match[2]}` : null;
 }
+
+/** Why the server did not take an Apple sign-in, for the person to read. */
+export function appleRefusal(text: string): string {
+	return refusalText(text) === "account not linked"
+		? "That email already has an account. Sign in the way you did before."
+		: "Apple sign-in did not finish. Try again.";
+}

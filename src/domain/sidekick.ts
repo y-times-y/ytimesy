@@ -267,6 +267,8 @@ export function subagentBudgetCheck(
 		readonly steps: number;
 		readonly tokens: number;
 		readonly createdAt: string;
+		/** Time between its turns, which is no work (helper-wait.ts). */
+		readonly restedMs?: number;
 	},
 	now: number,
 ): {
@@ -281,7 +283,8 @@ export function subagentBudgetCheck(
 			limits: budget,
 			used: {
 				steps: used.steps,
-				minutes: (now - Date.parse(used.createdAt)) / 60_000,
+				minutes:
+					(now - Date.parse(used.createdAt) - (used.restedMs ?? 0)) / 60_000,
 				tokens: used.tokens,
 			},
 			reasonPrefix: "",

@@ -859,7 +859,7 @@ if (local && data.localStore) {
 }
 
 /**
- * A Super agent's turn that another's request started has ended: its final
+ * A turn that another Super agent's or thread's request started has ended: its final
  * reply goes back into the asker's chat, which wakes it (agent-replies.ts).
  * Once per reply, however many settled events the turn sends.
  */
@@ -1060,6 +1060,19 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 				id: message.id,
 				answer: runner.stopLocal(request.chatId),
 			} satisfies RunnerWorkerMessage);
+			return;
+		}
+		// What a chat waits for: the runner keeps the wakes and stops a command.
+		if (request?.op === "wakes") {
+			const reply = (answer: unknown) =>
+				parentPort?.postMessage({
+					type: "chats-reply",
+					id: message.id,
+					answer,
+				} satisfies RunnerWorkerMessage);
+			void runner
+				.wakes(request.chatId, request.cancel)
+				.then(reply, () => reply([]));
 			return;
 		}
 		// The text index starts a few seconds after the page first asks for the

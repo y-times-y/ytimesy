@@ -238,6 +238,22 @@ describe("reading a computer's chat live", () => {
 		expect(w.serverQueued.count).toBe(0);
 	});
 
+	it("a chat the page learns of just after it read the list is read from its computer, not the server's empty record", async () => {
+		const w = world({ items: [user("u1", "q")] });
+		const record = { agentSessionId: CHAT, items: [], turnStatus: "idle" };
+		w.onServer.session = record;
+		w.onServer.view = { mode: "full", view: record, token: null };
+		w.live.forget(CHAT);
+		// Read before the computer's list arrived: the server is all there is.
+		expect((await w.source.session({ sessionId: CHAT })).items).toEqual([]);
+		w.live.noteComputer(CHAT, "11111111-1111-4111-8111-111111111111");
+		expect((await w.source.session({ sessionId: CHAT })).items).toHaveLength(1);
+		expect(await w.source.delta({ sessionId: CHAT })).toMatchObject({
+			mode: "full",
+			view: { items: [{ id: "u1" }] },
+		});
+	});
+
 	it("a computer that does not answer in time fails the read of its chat; the server's empty record is not the chat", async () => {
 		const w = world({ items: [user("u1", "q")], fails: "slow-computer" });
 		w.live.noteComputer(CHAT, "11111111-1111-4111-8111-111111111111");

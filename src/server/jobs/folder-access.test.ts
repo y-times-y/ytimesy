@@ -63,3 +63,54 @@ it("reports a refused folder as denied", async () => {
 		}),
 	).toEqual({ ok: false, reason: "denied" });
 });
+
+/** A probe that answers, but only after a while: a busy computer, not a permission prompt. */
+const slowProbe = (seconds: number) => ({
+	file: "/bin/sleep",
+	args: [String(seconds)],
+});
+
+it("waits for a slow answer from a folder it has opened before, instead of blaming a permission", async () => {
+	base = fs.mkdtempSync(path.join(os.tmpdir(), "yt-access-"));
+	expect(await checkFolderAccess(base)).toEqual({ ok: true });
+	expect(
+		await checkFolderAccess(base, { timeoutMs: 100, probe: slowProbe(1) }),
+	).toEqual({ ok: true });
+});
+
+it("waits for a new folder while the whole computer is slow", async () => {
+	base = fs.mkdtempSync(path.join(os.tmpdir(), "yt-access-"));
+	expect(
+		await checkFolderAccess(base, {
+			timeoutMs: 100,
+			probe: slowProbe(1),
+			// A folder no permission guards is as slow to answer.
+			control: slowProbe(1.2),
+		}),
+	).toEqual({ ok: true });
+});
+
+it("calls a folder slow, not blocked, when it was open before and never answers", async () => {
+	base = fs.mkdtempSync(path.join(os.tmpdir(), "yt-access-"));
+	await checkFolderAccess(base);
+	const slow = await checkFolderAccess(base, {
+		timeoutMs: 100,
+		slowMs: 400,
+		probe: slowProbe(30),
+	});
+	expect(slow).toEqual({ ok: false, reason: "slow" });
+	expect(await folderAccessNotice(base, async () => slow)).toBeNull();
+});
+
+it("still names a permission taken back from a folder that was open before", async () => {
+	base = fs.mkdtempSync(path.join(os.tmpdir(), "yt-access-"));
+	await checkFolderAccess(base);
+	expect(
+		await checkFolderAccess(base, {
+			probe: {
+				file: "/bin/sh",
+				args: ["-c", "echo Operation not permitted >&2; exit 1"],
+			},
+		}),
+	).toEqual({ ok: false, reason: "denied" });
+});

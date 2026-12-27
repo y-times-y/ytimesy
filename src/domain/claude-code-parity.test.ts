@@ -11,6 +11,7 @@ import {
 	ytimesyToolsPrompt,
 } from "./claude-code-parity";
 import { CLAUDE_RUNNER_DISALLOWED_TOOLS } from "./claude-runner";
+import { OWN_MODEL_GAIN } from "./own-model";
 
 describe("the cloud's disallowed native tools, as one shared list", () => {
 	it("is exactly what the cloud turn has always switched off, in the same order", () => {
@@ -131,6 +132,14 @@ describe("ytimesyToolsPrompt", () => {
 		expect(line).toContain('"move_to_cloud" moves this chat');
 		expect(ytimesyToolsPrompt("ytimesy", ["ask_user"])).not.toContain(
 			"move_to_cloud",
+		);
+	});
+	it("names change_model where it is offered, with what it is good for", () => {
+		expect(ytimesyToolsPrompt("ytimesy", ["change_model"])).toContain(
+			`"change_model" ${OWN_MODEL_GAIN}`,
+		);
+		expect(ytimesyToolsPrompt("ytimesy", ["agent"])).not.toContain(
+			"change_model",
 		);
 	});
 	it("says nothing when none of them is offered", () => {

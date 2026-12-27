@@ -619,6 +619,7 @@ export async function backgroundCommandItemsForOwner(
 	const item = options.records
 		? `jsonb_build_object('kind',i.kind,'background',
 		   jsonb_build_object('id',i.item->'background'->'id','label',i.item->'background'->'label','startedAt',i.item->'background'->'startedAt')
+		   || case when i.item #>> '{background,wake}'='true' then '{"wake":true}'::jsonb else '{}'::jsonb end
 		   || case when jsonb_exists(i.item->'background','exitCode') then jsonb_build_object('exitCode',i.item->'background'->'exitCode') else '{}'::jsonb end)`
 		: // The card's tool output (a command's captured lines) is read by no caller.
 			"i.item - 'output'";

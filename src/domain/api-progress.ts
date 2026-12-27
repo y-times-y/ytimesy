@@ -1,7 +1,7 @@
 import { PLAN_TEXT_LIMIT, PROPOSE_PLAN_TOOL } from "./agent-plan";
 import { PLAN_TOOL } from "./agent-todos";
 import type { ApiAgentEvent } from "./api-agent-event";
-import { backgroundCommandLabel } from "./background-command";
+import { startedBackgroundRecord } from "./background-command";
 import {
 	CANVAS_TOOL,
 	canvasItem,
@@ -26,6 +26,13 @@ import {
 } from "./local-computer";
 import { CALL_MCP_TOOL_TOOL, calledMcpTool } from "./mcp-tool-call";
 import {
+	CHANGE_MODEL_TOOL,
+	ownModelLine,
+	reportedModelChange,
+} from "./own-model";
+import { askedPaidModel } from "./paid-model";
+import { PAID_MODEL_ASKING_TOOLS } from "./paid-model-tools";
+import {
 	pushApprovalNotShownMessage,
 	REQUEST_PUSH_APPROVAL_TOOL,
 	requestedPushApproval,
@@ -38,17 +45,39 @@ import {
 	SECRET_REASON_LIMIT,
 	SECRET_REQUEST_LIMIT,
 } from "./secret-request";
-import type { SessionItem } from "./session-item";
+import type { SessionItem, UserMessageItem } from "./session-item";
 import { publicToolDetail } from "./tool-detail";
 import { ASK_USER_TOOL, askedQuestions } from "./user-question";
 
-export function recordedContextUsage(items: readonly SessionItem[]) {
+/**
+ * The chat's newest context reading. Claude Code names its window only as a
+ * turn ends: until then a reading has no window, and the last one named sizes it
+ * (the ring said "No usage reported yet" for the whole turn).
+ */
+export function recordedContextUsage(
+	items: readonly SessionItem[],
+): UserMessageItem["contextUsage"] {
+	let newest: UserMessageItem["contextUsage"];
 	for (let index = items.length - 1; index >= 0; index--) {
 		const item = items[index];
-		if (item.kind === "userMessage" && item.contextUsage)
-			return item.contextUsage;
+		if (item.kind !== "userMessage" || !item.contextUsage) continue;
+		const reading = item.contextUsage;
+		newest ??= reading;
+		if (!newest.context) {
+			if (reading.context) newest = { ...newest, context: reading.context };
+		} else if (reading.context?.modelContextWindow)
+			return newest.context.modelContextWindow
+				? newest
+				: {
+						...newest,
+						context: {
+							...newest.context,
+							modelContextWindow: reading.context.modelContextWindow,
+						},
+					};
+		if (newest.context?.modelContextWindow) return newest;
 	}
-	return undefined;
+	return newest;
 }
 
 export function applyApiProgress(
@@ -201,6 +230,30 @@ function applyProgress(
 		return [...items];
 	else if (
 		event.type === "tool-result" &&
+		PAID_MODEL_ASKING_TOOLS.includes(event.name) &&
+		askedPaidModel(event.output, event.failed)
+	) {
+		// The person is asked before a model that bills their key (paid-model.ts).
+		const asked = askedPaidModel(event.output, event.failed);
+		if (!asked) return [...items];
+		next = { kind: "userQuestion", id, ...asked };
+	} else if (
+		event.type === "tool-result" &&
+		event.name === CHANGE_MODEL_TOOL &&
+		reportedModelChange(event.output, event.failed)
+	) {
+		const modelChange = reportedModelChange(event.output, event.failed);
+		if (!modelChange) return [...items];
+		next = {
+			kind: "notice",
+			id,
+			message: ownModelLine(modelChange),
+			modelChange,
+		};
+	} else if (event.type === "tool-call" && event.name === CHANGE_MODEL_TOOL)
+		return [...items];
+	else if (
+		event.type === "tool-result" &&
 		isCanvasDisplayTool(event.name) &&
 		shownCanvas(event.output, event.failed)
 	) {
@@ -318,7 +371,7 @@ function applyProgress(
 			existing?.kind === "dynamicToolCall" && existing.background
 				? existing.background
 				: event.type === "tool-result" && !event.failed
-					? startedBackgroundCommand(event.output)
+					? startedBackgroundRecord(event.output, Date.now())
 					: null;
 		if (background) next = { ...next, background };
 	} else return [...items];
@@ -340,26 +393,6 @@ export function withoutImageBytes(value: unknown): unknown {
 		...rest,
 		image: `[${Math.round((base64.length * 3) / 4 / 1024)} KB, not stored]`,
 	};
-}
-
-/** A lean command result that started a background command (lean-engine.ts). */
-function startedBackgroundCommand(value: unknown) {
-	const output = value as {
-		background?: unknown;
-		status?: unknown;
-		id?: unknown;
-		command?: unknown;
-	} | null;
-	return output?.background === true &&
-		output.status === "running" &&
-		typeof output.id === "string" &&
-		typeof output.command === "string"
-		? {
-				id: output.id,
-				label: backgroundCommandLabel(output.command),
-				startedAt: Date.now(),
-			}
-		: null;
 }
 
 /**

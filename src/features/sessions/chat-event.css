@@ -1,0 +1,82 @@
+.chat-event-card {
+	display: block;
+	padding: 0;
+}
+
+.chat-event-card > summary {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	padding: 8px 12px;
+	cursor: pointer;
+	list-style: none;
+}
+
+.chat-event-card > summary::-webkit-details-marker {
+	display: none;
+}
+
+.chat-event-mark,
+.chat-event-outcome {
+	flex: 0 0 auto;
+	color: var(--muted-foreground);
+}
+
+.chat-event-outcome {
+	font-weight: 500;
+}
+
+.chat-event-card[data-outcome="finished"]
+	:is(.chat-event-mark, .chat-event-outcome) {
+	color: #4ade80;
+}
+
+.chat-event-card[data-outcome="failed"]
+	:is(.chat-event-mark, .chat-event-outcome) {
+	color: #f87171;
+}
+
+.chat-event-card[data-outcome="failed"] {
+	border-color: color-mix(in oklch, var(--destructive) 45%, transparent);
+}
+
+.chat-event-card code.helper-card-task {
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: 12px;
+}
+
+.chat-event-body {
+	display: grid;
+	gap: 8px;
+	padding: 0 12px 10px 36px;
+}
+
+.chat-event-body pre {
+	max-height: 15rem;
+	min-width: 0;
+	margin: 0;
+	overflow-y: auto;
+	font-family: var(--font-mono, ui-monospace, monospace);
+	font-size: 12px;
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+/* Open, the output below says it. */
+.chat-event-card[open] .helper-card-line {
+	display: none;
+}
+
+/* A line nobody typed (an event, agents talking) fills its row. The row of a
+   message is a right-aligned flex row once it holds the restore icon, so the
+   line must be let shrink there, and there is no message to restore to. */
+li[data-kind="userMessage"] > :is(.chat-events, .chat-event, .agent-exchange) {
+	flex: 1 1 0;
+	min-width: 0;
+}
+li[data-kind="userMessage"]:has(
+		> :is(.chat-events, .chat-event, .agent-exchange)
+	)
+	> .conversation-recovery:not([data-error]) {
+	display: none;
+}

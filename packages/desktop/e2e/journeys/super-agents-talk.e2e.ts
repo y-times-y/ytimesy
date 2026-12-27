@@ -132,7 +132,7 @@ test("a person asks their Super agent to check with Scout: Scout answers, the an
 					isRequest(r) && r.lastUser.includes("Do the tests pass on main?"),
 			);
 			expect(asked.lastUser).toContain("not the person");
-			expect(asked.lastUser).toContain("hop 1 of 3");
+			expect(asked.lastUser).toContain("hop 1 of ");
 			// A woken by the answer: a new request in A's chat that carries it.
 			const woken = await requestWhere(
 				app,
@@ -155,14 +155,14 @@ test("a person asks their Super agent to check with Scout: Scout answers, the an
 		{ repos: ["shop-app"] },
 	));
 
-test("agents passing a question back and forth stop after three hops: the fourth send says so", () =>
+test("agents pass work back and forth for as many rounds as it takes, and the same words at once go once", () =>
 	journey(
 		context,
 		"super-agents-talk-hops",
 		async (app) => {
 			const { a, b } = await twoAgents(app);
-			// relay 1: A -> Scout (hop 1); relay 2: Scout -> A (hop 2);
-			// relay 3: A -> Scout (hop 3); relay 4: Scout -> A is refused.
+			// relay 1: A -> Scout (hop 1); relay 2: Scout -> A (hop 2); and so on.
+			const last = 6;
 			const next = (n: number, to: string) => ({
 				tool: {
 					name: "message_agent",
@@ -174,7 +174,9 @@ test("agents passing a question back and forth stop after three hops: the fourth
 				const relay = /relay (\d) of the build question/.exec(request.lastUser);
 				if (isRequest(request) && relay) {
 					const n = Number(relay[1]);
-					if (request.toolsSince > 0) return { text: `Done with relay ${n}.` };
+					// The last one is sent twice: the second is dropped.
+					if (n === last || request.toolsSince > (n === last - 1 ? 1 : 0))
+						return { text: `Done with relay ${n}.` };
 					return next(n + 1, n % 2 === 1 ? a : b);
 				}
 				if (request.lastUser.includes("Start the build relay"))
@@ -185,29 +187,21 @@ test("agents passing a question back and forth stop after three hops: the fourth
 			};
 			await app.send("Start the build relay");
 
-			for (const n of [1, 2, 3])
+			for (let n = 1; n <= last; n++)
 				await requestWhere(
 					app,
 					`of the turn relay ${n} started`,
 					(r) => isRequest(r) && r.lastUser.includes(`relay ${n} of the build`),
 				);
-			const fourth = await requestWhere(
+			const repeat = await requestWhere(
 				app,
-				"carrying the fourth send's result",
+				"carrying the repeat's result",
 				(r) =>
 					isRequest(r) &&
-					r.lastUser.includes("relay 3 of the build") &&
-					r.toolsSince > 0,
+					r.lastUser.includes(`relay ${last - 1} of the build`) &&
+					r.toolsSince > 1,
 			);
-			expect(fourth.lastToolResult).toMatch(/hops/);
-			expect(fourth.lastToolResult).toContain("Not sent");
-			// No fourth request was ever delivered.
-			await delay(3000);
-			expect(
-				app.model.requests.some(
-					(r) => isRequest(r) && r.lastUser.includes("relay 4 of the build"),
-				),
-			).toBe(false);
+			expect(repeat.lastToolResult).toContain("Not sent again");
 			await noProblems(app);
 		},
 		{ repos: ["shop-app"] },

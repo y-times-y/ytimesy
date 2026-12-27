@@ -31,6 +31,7 @@ import {
 import { deviceSubagentToolDeps } from "./device-subagent-deps";
 import type { ChatBranchRecord } from "./device-workspace";
 import { deviceXaiFetch, parseXaiLogin } from "./device-xai";
+import { canWakeHelper, parkWaitingHelper } from "./local-delegation";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { TurnBoxTurnSession } from "./turn-box-client";
 import { type BoxTurnPorts, boxTurnPorts } from "./turn-box-ports";
@@ -492,6 +493,10 @@ export async function deviceTurnPorts(
 		reportBeforeFinalize: true,
 		// A writer's work reaches the chat's own worktree, then its branch.
 		integrateHelperPatches: true,
+		// Only this app wakes a helper on this computer.
+		wakesHelpers: () => canWakeHelper(session),
+		parkWaitingHelper: async (helper, items) =>
+			parkWaitingHelper(session, helper, items),
 		saveAgentTaskResultAndEvent: async (task) => {
 			const summary = task.summary.trim();
 			if (summary)

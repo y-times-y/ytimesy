@@ -130,6 +130,7 @@ import { createLatest } from "./cli-tools/latest.ts";
 import { createCliTools } from "./cli-tools/manager.ts";
 import { ensureChatFolder, planChatFolder } from "./ensure-chat-folder.ts";
 import { isHeavyRead } from "./heavy-read.ts";
+import { createLeftoverGuard } from "./leftover-guard.ts";
 import {
 	adoptCodexCliLogin,
 	adoptGrokCliLogin,
@@ -687,6 +688,8 @@ export async function startLocalChats(input: {
 
 	/** The runner's Claude Code processes: kept for commands they left running (a dev server), or of turns running now. */
 	let claudePids: ClaudePids = { parked: [], running: [] };
+	/** Ends them if this app is gone without doing it. */
+	const leftoverGuard = createLeftoverGuard();
 	/** They end with the runner, also when it has no time left to do it itself; a replaced runner finishes its turns first. */
 	const endClaudePids = (which: "parked" | "all") => {
 		const { parked, running } = claudePids;
@@ -1011,6 +1014,7 @@ export async function startLocalChats(input: {
 				}
 				if (message.type === "claude-pids") {
 					claudePids = message.pids;
+					leftoverGuard.watch([...claudePids.parked, ...claudePids.running]);
 					return;
 				}
 				if (message.type === "read-log") {
@@ -1243,6 +1247,9 @@ export async function startLocalChats(input: {
 	);
 	handle(CHANNELS.chatsStop, (_event, value) =>
 		chats({ ...object(value), op: "stop" }),
+	);
+	handle(CHANNELS.chatsWakes, (_event, value) =>
+		chats({ ...object(value), op: "wakes" }),
 	);
 	handle(CHANNELS.chatsSend, async (_event, value) => {
 		// A new chat's first send goes local only while the server agrees: the

@@ -7,6 +7,7 @@ it("maps Better Auth providers to sign-in methods, once each, in a fixed order",
 		"email",
 	]);
 	expect(signInMethods(["google"])).toEqual(["google"]);
+	expect(signInMethods(["credential", "apple"])).toEqual(["apple", "email"]);
 	expect(signInMethods(["something-else"])).toEqual([]);
 });
 

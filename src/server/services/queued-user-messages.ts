@@ -62,6 +62,7 @@ import {
 	updateQueuedUserMessage,
 } from "../adapters/queued-user-messages";
 import { assertRemoteStartForChat } from "../adapters/remote-start-check";
+import { dropOwnModelContinuation } from "../adapters/thread-model";
 import { workspaceForProject } from "../adapters/workspaces";
 import { isActiveYSquaredChat } from "../adapters/y-mode";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
@@ -70,6 +71,7 @@ import type { PublicCodexSession } from "./codex-workspace-session";
 import {
 	type HarnessSessionScope,
 	readHarnessWorkspaceSession,
+	type StopOptions,
 	sendHarnessWorkspaceTask,
 	stopHarnessWorkspaceTurn,
 } from "./harness-workspace-session";
@@ -706,12 +708,30 @@ async function deliverQueuedSend(
 	}
 }
 
-/** Stop keeps the queued messages: the first of them starts the next turn. */
+/**
+ * Stop keeps the queued messages: the first of them starts the next turn. The
+ * one an agent queued to carry on after changing its model is no message of
+ * the person's, so it goes.
+ */
 export function stopTurnKeepingQueue(
 	machines: WorkspaceMachines,
 	scope: HarnessSessionScope,
+	options: StopOptions = {},
 ): Effect.Effect<PublicCodexSession> {
-	return Effect.flatMap(stopHarnessWorkspaceTurn(scope), () =>
+	const stopped = Effect.flatMap(
+		Effect.promise(async () => {
+			if (!scope.sessionId) return;
+			// Stop is never held up by it: at worst that turn starts and is stopped too.
+			await dropOwnModelContinuation(scope.userId, scope.sessionId).catch(
+				(cause: unknown) =>
+					console.warn("The agent's own next turn could not be dropped.", {
+						error: cause instanceof Error ? cause.name : "unknown",
+					}),
+			);
+		}),
+		() => stopHarnessWorkspaceTurn(scope, options),
+	);
+	return Effect.flatMap(stopped, () =>
 		Effect.promise(async () => {
 			// One read after the stop (the browser already shows it stopped).
 			const view = await publicSessionView(scope);

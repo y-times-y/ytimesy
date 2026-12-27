@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CheckerMode, LeadMode } from "#/domain/harness-variant";
 import { SessionItemId, WorkspaceId } from "#/domain/ids";
 import type { FailoverConnection } from "#/domain/model-failover";
+import { paidModelQuestion, paidModelYes } from "#/domain/paid-model";
 import type { RoleModels } from "#/domain/role-models";
 import type { SessionItem } from "#/domain/session-item";
 import {
@@ -12,6 +13,7 @@ import {
 	type SidekickState,
 } from "#/domain/sidekick";
 import type { SubagentRole } from "#/domain/subagent";
+import { withheldPaidModels } from "#/domain/subagent-model-choice";
 import { SubagentStartError } from "#/domain/subagent-start";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
@@ -67,6 +69,7 @@ function harness(
 		deps?: Partial<SubagentToolDeps>;
 		roleModels?: RoleModels;
 		modelChoice?: boolean;
+		personCanAnswer?: boolean;
 		lead?: LeadMode;
 		parentReasoning?: string;
 		rigor?: boolean;
@@ -181,6 +184,7 @@ function harness(
 		deps,
 		roleModels: options.roleModels,
 		modelChoice: options.modelChoice,
+		personCanAnswer: options.personCanAnswer,
 		lead: options.lead,
 		parentReasoning: options.parentReasoning,
 		rigor: options.rigor,
@@ -582,6 +586,31 @@ describe("agent_send", () => {
 			"write your report now",
 		);
 	});
+
+	it.each(["steer", "queue", "interrupt"])(
+		"%s starts the next turn of a helper that waits to be woken: it has no step to reach",
+		async (mode) => {
+			const { call, deps } = harness({
+				sessions: [
+					row("root", null),
+					row("r", "root", {
+						agentRole: "researcher",
+						turnStatus: "completed",
+						taskState: "waiting",
+					}),
+				],
+			});
+			const result = await call("agent_send", {
+				id: "1",
+				message: "Look at the deploy too.",
+				mode,
+			});
+			expect(result.delivery).not.toBe("next step");
+			expect(deps.message).toHaveBeenCalledOnce();
+			expect(deps.queueAfterTurn).not.toHaveBeenCalled();
+			expect(deps.interrupt).not.toHaveBeenCalled();
+		},
+	);
 
 	it("mode defaults to steer: delivered at the next step, no queue, no interrupt", async () => {
 		const { call, deps } = harness({ sessions: tree() });
@@ -2019,6 +2048,119 @@ describe("the lead chooses a child's model (subagentModel=on)", () => {
 			call("agent", { ...brief, model: "gpt-6-luna" }),
 		).rejects.toThrow("Unknown model");
 		expect(deps.openTask).not.toHaveBeenCalled();
+	});
+
+	describe("a model that bills an API key", () => {
+		const paid = { ...opus, billing: "key" as const, route: "My key" };
+		const held = () => [
+			...withheldPaidModels([paid], "anthropic/claude-sonnet-5.5", true),
+		];
+		const card = {
+			kind: "userQuestion",
+			id: "card",
+			...paidModelQuestion(paid),
+		};
+		const says = (text: string, sentBy = "person") => ({
+			kind: "userMessage",
+			id: `says-${text}`,
+			sentBy,
+			text,
+		});
+		const yes = `Paid model: ${paidModelYes(paid)}`;
+		const asking = (stored: unknown[], extra = {}) =>
+			withModels([], {
+				personCanAnswer: true,
+				deps: {
+					modelChoices: vi.fn(async () => held()),
+					itemsOfKinds: vi.fn(async () => stored),
+				},
+				...extra,
+			});
+
+		it("asks the person instead of starting the helper", async () => {
+			const { deps, call } = asking([says("go")]);
+			const result = await call("agent", { ...brief, model: paid.id });
+			expect(result).toMatchObject({
+				asked: true,
+				endsTurn: true,
+				paidModel: { id: paid.id },
+			});
+			expect(deps.openTask).not.toHaveBeenCalled();
+			expect(deps.itemsOfKinds).toHaveBeenCalledWith("user", "root", [
+				"userQuestion",
+				"userMessage",
+			]);
+		});
+
+		it("starts it once the person's own yes is in the chat, on any later turn", async () => {
+			const { deps, call } = asking([card, says(yes), says("and tests")]);
+			const result = await call("agent", {
+				...brief,
+				model: paid.id,
+				reasoning: "low",
+			});
+			expect(deps.openTask).toHaveBeenCalledWith(
+				expect.objectContaining({ modelId: paid.id }),
+			);
+			expect(result.model).toBe("Claude Opus 5.5 · low");
+		});
+
+		it("takes no one else's yes, and no answer that cannot be read", async () => {
+			const other = asking([card, says(yes, "super-agent")]);
+			await expect(
+				other.call("agent", { ...brief, model: paid.id }),
+			).rejects.toThrow("not answered");
+			expect(other.deps.openTask).not.toHaveBeenCalled();
+			const no = asking([card, says("Paid model: No, stay on my plans")]);
+			await expect(
+				no.call("agent", { ...brief, model: paid.id }),
+			).rejects.toThrow("said no");
+			const unread = asking([], {
+				deps: {
+					modelChoices: vi.fn(async () => held()),
+					itemsOfKinds: vi.fn(async () => {
+						throw new Error("down");
+					}),
+				},
+			});
+			await expect(
+				unread.call("agent", { ...brief, model: paid.id }),
+			).rejects.toThrow();
+			expect(unread.deps.openTask).not.toHaveBeenCalled();
+		});
+
+		it("a helper reads the yes from the root chat, and cannot ask itself", async () => {
+			const root = row("root", null, { items: [], turnStatus: "running" });
+			const one = row("one", "root", {
+				items: [],
+				turnStatus: "running",
+				agentRole: "researcher",
+				agentBudget: { steps: 150, minutes: 30, tokens: 2_000_000 },
+			});
+			const at = (stored: unknown[]) =>
+				asking(stored, {
+					sessions: [root, one],
+					parent: one,
+					ancestors: [root],
+				});
+			await expect(
+				at([]).call("agent", { ...brief, model: paid.id }),
+			).rejects.toThrow("main agent");
+			const agreed = at([card, says(yes)]);
+			await agreed.call("agent", { ...brief, model: paid.id });
+			expect(agreed.deps.itemsOfKinds).toHaveBeenCalledWith("user", "root", [
+				"userQuestion",
+				"userMessage",
+			]);
+			expect(agreed.deps.openTask).toHaveBeenCalled();
+		});
+
+		it("where nobody can answer it is refused", async () => {
+			const { call } = asking([], { personCanAnswer: false });
+			await expect(call("agent", { ...brief, model: paid.id })).rejects.toThrow(
+				"billed to an API key",
+			);
+		});
 	});
 
 	it("never gives a cloud lead a computer's model", async () => {

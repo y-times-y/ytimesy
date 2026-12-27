@@ -546,9 +546,28 @@ async function handle(
 				userId: user,
 				projectId: self.projectId,
 				selfId: self.id,
-				id: call.args.id,
+				...(call.args.id === undefined ? {} : { id: call.args.id }),
 			});
 		}
+		case "wakes":
+			// The app answers this one itself (local-chat-wakes.ts); here means it holds no copy of its chats.
+			if (turn.executor === "device")
+				return "Not created. This computer keeps no copy of its chats, so nothing here could wake this one.";
+			return (await import("../services/chat-wakes")).answerWakeCall({
+				userId: user,
+				sessionId: turn.session_id,
+				input: call.args.input,
+			});
+		case "ownModel":
+			return (await import("../services/own-model-cloud")).answerCloudOwnModel({
+				userId: user,
+				sessionId: turn.session_id,
+				request: call.args.request,
+				running: call.args.running,
+				...(turn.executor === "device" && turn.device_id
+					? { deviceId: turn.device_id }
+					: {}),
+			});
 		case "peerSend": {
 			const { agentSessionMetadataForOwner } = await import("./agent-sessions");
 			const self = await agentSessionMetadataForOwner(user, turn.session_id);
@@ -567,6 +586,9 @@ async function handle(
 				hop: call.args.hop ?? 1,
 				turnId: turn.id,
 				machines: deps.machines(),
+				...(turn.executor === "device" && turn.device_id
+					? { deviceId: turn.device_id }
+					: {}),
 			});
 		}
 		case "ySquared":

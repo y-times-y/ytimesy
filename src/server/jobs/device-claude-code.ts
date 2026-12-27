@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from "ai";
 import { localVisualQaInstructions } from "#/domain/agent-desktop";
+import { exchangeOfTurn } from "#/domain/agent-exchange";
 import { applyApiProgress } from "#/domain/api-progress";
 import { type ApiTokenUsage, addApiTokenUsage } from "#/domain/api-token-usage";
 import { DeviceWorkspaceFailure } from "#/domain/api-turn-failure";
@@ -14,7 +15,10 @@ import {
 	appCustomizeInstructions,
 } from "#/domain/app-customize";
 import { artifactInstructions } from "#/domain/artifact";
-import { backgroundCommandLabel } from "#/domain/background-command";
+import {
+	backgroundCommandLabel,
+	formatCommandDuration,
+} from "#/domain/background-command";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
 import {
 	CLAUDE_EDIT_NATIVE_TOOLS,
@@ -33,6 +37,7 @@ import {
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
 import { createClaudeLiveWords } from "#/domain/claude-live-words";
+import { helperMayWake } from "#/domain/helper-wait";
 import {
 	HTML_PREVIEW_TOOL,
 	HTML_RENDER_TOOL,
@@ -42,7 +47,7 @@ import {
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { LocalComputerLink, TurnOrigin } from "#/domain/local-computer";
-import { isSafeLocalModelId } from "#/domain/local-route";
+import { isSafeLocalModelId, localRouteId } from "#/domain/local-route";
 import {
 	localMemoryInstructions,
 	localMemoryPart,
@@ -58,16 +63,26 @@ import {
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
+import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { isSideChat } from "#/domain/side-chat";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
+import { apiAgentCommandTools } from "../services/api-agent-command-tools";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
+import { chatWakeTools } from "../services/chat-wake-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { chatMoveTools } from "../services/move-to-cloud-tool";
 import { openCustomizeTools } from "../services/open-customize-tool";
 import { pushApprovalTools } from "../services/push-approval-tool";
+import {
+	STOP_COMMAND_TOOL,
+	stopCommandTools,
+} from "../services/stop-command-tool";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
+import { threadPeerTools } from "../services/thread-peer-tools";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
 import { claudeFileToolRules } from "./claude-file-tool-rules";
@@ -98,6 +113,7 @@ import {
 	type ChatBranchRecord,
 	ensureChatWorktree,
 	FolderAccessBlocked,
+	FolderTooSlow,
 	helperCheckout,
 	isFirstUserTurn,
 	lastMessageConfirmsGitSetup,
@@ -124,7 +140,13 @@ import {
 	localClaudeEffortArgs,
 } from "./local-claude-config";
 import { startComputerTurnForClaude } from "./local-computer-use";
-import { fileHelperReport, localDelegationTools } from "./local-delegation";
+import {
+	canWakeHelper,
+	fileHelperReport,
+	localDelegationTools,
+	localOwnModelTools,
+	parkWaitingHelper,
+} from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { SteeredMessage } from "./local-queue";
@@ -208,8 +230,8 @@ const inputLine = (uuid: string, text: string, cut = false) =>
 	`${JSON.stringify({ type: "user", uuid, ...(cut ? { priority: "now" } : {}), message: { role: "user", content: [{ type: "text", text }] } })}\n`;
 
 /** What a model that starts beside its own running commands is told (the CLI says they did not finish). */
-const stillRunningNote = (labels: readonly string[]) =>
-	`Runtime note, not a user request: background commands you started earlier in this chat are still running, whatever another notice says: ${labels.map((label) => `\`${label}\``).join(", ")}. Do not start them again.`;
+const stillRunningNote = (tasks: readonly ClaudeTask[]) =>
+	`Runtime note, not a user request: background commands you started earlier in this chat are still running, whatever another notice says: ${tasks.map((task) => `\`${task.label}\` (${formatCommandDuration(Date.now() - task.startedAt)}, id ${task.commandId})`).join(", ")}. Do not start them again; end one you no longer need, or are about to replace, with ${STOP_COMMAND_TOOL}.`;
 
 type OpenTask = {
 	readonly toolUseId: string | null;
@@ -648,7 +670,11 @@ async function runClaudeCodeTurn(
 		try {
 			await assertFolderAccess(folder);
 		} catch (error) {
-			if (error instanceof FolderAccessBlocked) return fail(error.message);
+			if (
+				error instanceof FolderAccessBlocked ||
+				error instanceof FolderTooSlow
+			)
+				return fail(error.message);
 			throw error;
 		}
 		const checkout = owner
@@ -760,14 +786,76 @@ async function runClaudeCodeTurn(
 					...(turnReasoning ? { reasoning: turnReasoning } : {}),
 				}).catch(() => ({}))
 			: {};
+	// Its own model, as our own agent's turn has it (own-model.ts).
+	const ownModelTools: ToolSet =
+		!ySquared &&
+		worktree &&
+		owner &&
+		!isSideChat(owner) &&
+		owner.agentRole !== "checker"
+			? localOwnModelTools({
+					session,
+					delegation,
+					helper: Boolean(owner.parentSessionId),
+					modelId: localRouteId("claude-code", turn.model_id),
+					...(turnReasoning ? { reasoning: turnReasoning } : {}),
+				})
+			: {};
 	// Moving this chat to the cloud: the same tool, approval and native
 	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
+	const rootChat = Boolean(owner) && !owner?.parentSessionId;
+	const wakeableHelper =
+		owner !== null && helperMayWake(owner) && canWakeHelper(session);
 	const moveTools: ToolSet =
 		!ySquared && worktree
 			? chatMoveTools({
-					rootChat: Boolean(owner) && !owner?.parentSessionId,
+					rootChat,
 					turnId: turn.id,
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
+				})
+			: {};
+	// Waking this chat, or this helper, later: the same tool as our own agent's. Its commands are ytimesy's own background commands.
+	const wakeTools: ToolSet =
+		session.localWakes && worktree && !ySquared && (rootChat || wakeableHelper)
+			? chatWakeTools({
+					helper: wakeableHelper,
+					answer: async (input) =>
+						(await session.port("wakes", { input })) as string,
+					items: () => items,
+					commandTools: apiAgentCommandTools({
+						workspace: async () => ({
+							machines: localWorkspaceMachines({ env }),
+							vm: localWorkspaceId(worktree.directory),
+							cwd: worktree.directory,
+						}),
+						sessionId: turn.session_id,
+						turnId: turn.id,
+						readOnly,
+						signal: delegationAbort.signal,
+						once: (_id, run) => run(),
+					}),
+				})
+			: {};
+	// Its own commands of earlier turns: this turn's CLI did not start them.
+	const stopTools: ToolSet =
+		background && !ySquared
+			? stopCommandTools({
+					running: () => background.running(turn.session_id),
+					stop: (id) => background.stop(id),
+				})
+			: {};
+	// The project's other threads: the same two tools as our own agent's root chat.
+	const threadTools: ToolSet =
+		!ySquared && worktree && rootChat && owner && !isSideChat(owner)
+			? threadPeerTools({
+					read: async (id) =>
+						(await session.port(
+							"peerThread",
+							id === undefined ? {} : { id },
+						)) as string,
+					send: async (message) =>
+						(await session.port("peerSend", message)) as PeerSendAnswer,
+					exchange: () => exchangeOfTurn(items),
 				})
 			: {};
 	// Bash alone for files, as in the cloud, with view_image for pictures. The
@@ -793,7 +881,11 @@ async function runClaudeCodeTurn(
 					...LOCAL_YTIMESY_TOOLS,
 					...Object.keys(viewImage),
 					...Object.keys(delegation),
+					...(CHANGE_MODEL_TOOL in ownModelTools ? [CHANGE_MODEL_TOOL] : []),
 					...Object.keys(moveTools),
+					...Object.keys(wakeTools),
+					...Object.keys(threadTools),
+					...Object.keys(stopTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 		readOnly,
@@ -935,6 +1027,10 @@ async function runClaudeCodeTurn(
 					...askUserTools(),
 					...pushApproval,
 					...moveTools,
+					...wakeTools,
+					...threadTools,
+					...stopTools,
+					...ownModelTools,
 					...delegation,
 					...computerTurn?.tools,
 				},
@@ -1098,9 +1194,7 @@ async function runClaudeCodeTurn(
 	// A CLI that is gone before it read its input says so by its exit.
 	child.stdin?.on("error", () => undefined);
 	const sentPrompt =
-		resume && left.length
-			? `${stillRunningNote(left.map((task) => task.label))}\n\n${prompt}`
-			: prompt;
+		resume && left.length ? `${stillRunningNote(left)}\n\n${prompt}` : prompt;
 	const promptId = randomUUID();
 	if (background) child.stdin?.write(inputLine(promptId, sentPrompt));
 	else child.stdin?.end(sentPrompt);
@@ -1151,9 +1245,11 @@ async function runClaudeCodeTurn(
 					typeof event.tool_use_id === "string" ? event.tool_use_id : null;
 				openTasks.set(event.task_id, {
 					toolUseId,
+					// What the agent says it is for; the command itself is on its card.
 					label: backgroundCommandLabel(
-						(toolUseId && commands.get(toolUseId)) ||
-							String(event.description ?? ""),
+						String(event.description ?? "") ||
+							(toolUseId && commands.get(toolUseId)) ||
+							"",
 					),
 					startedAt: Date.now(),
 				});
@@ -1599,7 +1695,8 @@ async function runClaudeCodeTurn(
 		}
 		// A helper's report goes with finalize (a lead's own turn files none).
 		debugStep("claude:finalize-start");
-		await fileHelperReport(session, "completed", answer.text, writerReport());
+		if (!owner || !parkWaitingHelper(session, owner, items))
+			await fileHelperReport(session, "completed", answer.text, writerReport());
 		const saved = await session.finalize("completed", items, messages);
 		debugStep("claude:finalize-end", { saved: String(saved) });
 		if (

@@ -1,4 +1,5 @@
 import {
+	isInternalChildTaskMessage,
 	WAKE_OPENING_CHANGED,
 	WAKE_OPENING_PROACTIVE,
 } from "./child-task-activity";
@@ -580,6 +581,8 @@ export function crewRequestFromStartItems(items: readonly SessionItem[]) {
 	const last = items.at(-1);
 	if (!last || last.kind !== "userMessage" || ("wake" in last && last.wake))
 		return null;
+	// ytimesy's own input (a helper's report, an agent carrying on after a change of model).
+	if (isInternalChildTaskMessage(last.text)) return null;
 	// Another thread's message: say who sent it, not the wrapper's boilerplate.
 	const peer = parsePeerMessage(last.text);
 	if (peer)

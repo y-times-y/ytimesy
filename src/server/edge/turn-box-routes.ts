@@ -90,6 +90,8 @@ export interface TurnBoxEdgeOps {
 	/** A user's device (a local chat's computer) is the user's and not revoked (local_device). */
 	deviceActive(userId: string, deviceId: string): Promise<boolean>;
 	/** The device's heartbeat; false when it was revoked. */
+	/** The person's "Ask before using a paid key"; true when it cannot be read. */
+	askBeforePaid?(userId: string): Promise<boolean>;
 	registerDevice(
 		userId: string,
 		deviceId: string,
@@ -392,7 +394,12 @@ export async function routeTurnBoxEdge(
 					device.deviceId,
 					input.data,
 				))
-					? json({ ok: true })
+					? json({
+							ok: true,
+							...(input.data.readPaidSetting && deps.ops.askBeforePaid
+								? { askBeforePaid: await deps.ops.askBeforePaid(device.userId) }
+								: {}),
+						})
 					: refuse("forbidden", 403);
 			}
 			if (path === TURN_BOX_PATHS.deviceMove) {

@@ -5,6 +5,7 @@
  * system prompt. One place, so the two cannot drift apart.
  */
 
+import { OWN_MODEL_GAIN } from "./own-model";
 import { SUBAGENT_MODEL_GAIN } from "./subagent-model-choice";
 
 /** The file tools. Bash does their work everywhere, with `view_image` beside it (docs/builder-tool-surface.md). */
@@ -108,21 +109,35 @@ const TOOL_LINES: Readonly<Record<string, string>> = {
 	agent:
 		'"agent" starts a helper agent (a writer gets its own machine; read-only helpers share this one) and its report comes back to you',
 	agent_models: `"agent_models" lists the models a helper can run on; agent's ${SUBAGENT_MODEL_GAIN}`,
+	change_model: `"change_model" ${OWN_MODEL_GAIN}`,
 	view_image:
 		'"view_image" shows you an image file; everything else about files is Bash',
 	request_project_secret: '"request_project_secret" asks the user for a secret',
 	ask_user: '"ask_user" asks the user a question (end your turn after asking)',
+	wake_me:
+		'"wake_me" wakes you in this chat later, when a command ends, at a time, or when something happens elsewhere: use it when work goes on after your turn (tests, a deploy, a review), so the person gets the result without coming back to ask',
+	read_thread:
+		'"read_thread" shows what another thread of this project did, without waking it; without an id, which threads there are',
+	message_thread:
+		'"message_thread" sends another thread of this project a message, on your own when it knows something you need or needs what you found; its reply comes back and wakes you',
+	stop_command:
+		'"stop_command" ends a background command an earlier turn of yours left running',
 	move_to_cloud:
 		'"move_to_cloud" moves this chat to ytimesy\'s cloud when the user asks: call it with action "plan" at once and show what it returns, never a plan of your own, then move after their yes',
 };
 
-/** The tools of these that are offered, in the order the cloud has always named them (agent_models, view_image and move_to_cloud only a computer names here). */
+/** The tools of these that are offered, in the order the cloud has always named them (agent_models, view_image, the two thread tools, stop_command and move_to_cloud only a computer names here). */
 const NAMED_ORDER = [
 	"agent",
 	"agent_models",
+	"change_model",
 	"view_image",
 	"request_project_secret",
 	"ask_user",
+	"wake_me",
+	"read_thread",
+	"message_thread",
+	"stop_command",
 	"move_to_cloud",
 ] as const;
 

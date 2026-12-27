@@ -2,6 +2,7 @@ import type { ModelMessage } from "ai";
 import { z } from "zod";
 import { type ServerAnalyticsEvent, serverAnalyticsEvents } from "./analytics";
 import type { ApiTokenUsage } from "./api-token-usage";
+import { wakeInput } from "./chat-wake";
 import { deviceCapabilitiesSchema } from "./local-capabilities";
 import {
 	MESSAGE_ATTACHMENT_LIMITS,
@@ -213,6 +214,8 @@ export const deviceRegisterRequest = z.object({
 		.string()
 		.regex(/^[A-Za-z0-9_-]{43}$/)
 		.optional(),
+	/** The answer also says whether the person is asked before a paid key is used (paid-model.ts). */
+	readPaidSetting: z.literal(true).optional(),
 });
 
 /** Largest JSON body an endpoint accepts (history is the bulk of it). */
@@ -911,8 +914,25 @@ export const boxPortArgs = {
 		dep: z.enum(Y_SQUARED_PORT_DEPS),
 		args: z.array(z.unknown()).max(8),
 	}),
+	/** change_model: the turn's agent changes its own model (own-model.ts); chat and person come from the grant, the choice is checked by whoever keeps the chat. */
+	ownModel: z.object({
+		request: z.object({
+			model: z.string().min(1).max(300).optional(),
+			reasoning: z.string().min(1).max(40).optional(),
+			continue: z.boolean().optional(),
+		}),
+		/** What the asking turn runs with: a change of the level alone keeps the rest. */
+		running: z.object({
+			reasoning: z.string().min(1).max(40).optional(),
+			speed: z.enum(["fast", "ultrafast"]).optional(),
+			alternateContext: z.boolean().optional(),
+		}),
+	}),
 	/** One read of another thread of the turn's project (read_thread); the edge takes the user, project and chat from the grant. */
-	peerThread: z.object({ id: portText }),
+	/** Without an id: the project's other threads. */
+	peerThread: z.object({ id: portText.optional() }),
+	/** wake_me in the turn's own chat (chat-wake.ts); the user and the chat come from the grant. */
+	wakes: z.object({ input: wakeInput }),
 	/** One message from the turn's chat to another thread of its project (message_thread); user, project and chat come from the grant. */
 	peerSend: z.object({
 		id: portText,
@@ -923,7 +943,7 @@ export const boxPortArgs = {
 			.string()
 			.regex(/^[\w-]{1,64}$/)
 			.optional(),
-		hop: z.number().int().min(1).max(10).optional(),
+		hop: z.number().int().min(1).max(1_000).optional(),
 	}),
 	/** A helper's step count and its own helpers' token use (guardSubagentStep). */
 	helperStep: z.object({ op: z.enum(["record", "descendantUsage"]) }),

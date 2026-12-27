@@ -1,4 +1,5 @@
 import type { AgentConnection } from "#/domain/agent-connection";
+import type { OpenCommands } from "#/domain/background-command";
 import type { CodexUsage } from "#/domain/codex-usage";
 import type { ListedModel } from "#/domain/listed-model";
 import type { MachineSizeId } from "#/domain/machine-size";
@@ -36,6 +37,8 @@ export type PublicCodexSession = {
 	 * reads it live from there (local-first). Set only for those readers.
 	 */
 	readonly contentHome?: "device";
+	/** A chat this computer keeps: the commands left running in it, by the computer's own record. */
+	readonly openCommands?: OpenCommands;
 };
 
 export type CodexSessionScope = {

@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { NO_PEER_THREAD } from "#/domain/thread-peer";
+import { PEER_BILLING_UNKNOWN } from "./thread-peer-paid";
 import {
 	LOCAL_PEER_READ,
 	LOCAL_PEER_SEND,
-	NO_PEER_THREAD,
 	readPeerThread,
 	sendPeerMessage,
 } from "./thread-peer-read";
@@ -52,6 +53,7 @@ function run(
 describe("readPeerThread", () => {
 	it("reads a same-project root thread's reply", async () => {
 		expect(await run({}).text).toContain("Done, PR #4");
+		expect(await run({}).text).toContain("message_thread asks it");
 	});
 	it.each([
 		["unknown", null],
@@ -75,6 +77,37 @@ describe("readPeerThread", () => {
 	});
 });
 
+describe("a thread named by its title", () => {
+	const others = async () => [
+		{ id: T2, title: "Fix login", working: false },
+		{ id: "t3", title: "Fix the login page's colours", working: true },
+	];
+	const read = (id: string) =>
+		readPeerThread(
+			{ userId: "u1", projectId: "p1", selfId: T1, id },
+			{
+				metadata: (async () => chat()) as never,
+				outcome: (async () => ({
+					items: [{ kind: "agentMessage", text: "Done, PR #4" }],
+					canvases: [],
+				})) as never,
+				isY2: async () => false,
+				local: none as never,
+				byNumber,
+				others,
+			},
+		);
+	it("is found, and an unknown or shared name answers with the project's threads", async () => {
+		expect(await read("fix login")).toContain("Done, PR #4");
+		for (const name of ["the parser", "login"]) {
+			const text = await read(name);
+			expect(text).toContain(NO_PEER_THREAD);
+			expect(text).toContain(`"Fix login" (id ${T2}, idle)`);
+			expect(text).toContain("(id t3, working)");
+		}
+	});
+});
+
 describe("sendPeerMessage", () => {
 	const base = {
 		userId: "u1",
@@ -83,6 +116,8 @@ describe("sendPeerMessage", () => {
 		id: T2,
 		text: "Please rebase",
 		mode: "queue" as const,
+		exchangeId: "x1",
+		hop: 1,
 		turnId: "turn-1",
 		machines: {} as never,
 	};
@@ -91,6 +126,7 @@ describe("sendPeerMessage", () => {
 		over = {},
 		local: () => Promise<Set<string>> = none,
 		delivery?: string,
+		deps: Record<string, unknown> = {},
 	) {
 		const send = vi.fn(async () => ({ turnStatus: "running", delivery }));
 		const result = sendPeerMessage(
@@ -105,10 +141,41 @@ describe("sendPeerMessage", () => {
 				isY2: async () => false,
 				local: local as never,
 				send: send as never,
+				sentTo: async () => [],
+				recordSend: async () => undefined,
+				paid: async () => null,
+				...deps,
 			},
 		);
 		return { send, result };
 	}
+	it("asks about a paid key before anything is sent, and never guesses when that cannot be read", async () => {
+		const asked = { asked: true, endsTurn: true, questions: [] };
+		const paid = vi.fn(async (_at: unknown) => asked);
+		const first = go({ listedModelId: "api/x" }, {}, none, undefined, { paid });
+		expect(await first.result).toBe(asked);
+		expect(paid.mock.calls[0]?.[0]).toMatchObject({
+			targetModelId: "api/x",
+			targetTitle: "Fix login",
+			selfId: T1,
+		});
+		expect(first.send).not.toHaveBeenCalled();
+		const unread = go({ listedModelId: "api/x" }, {}, none, undefined, {
+			paid: async () => {
+				throw new Error("db down");
+			},
+		});
+		expect(await unread.result).toBe(PEER_BILLING_UNKNOWN);
+		expect(unread.send).not.toHaveBeenCalled();
+	});
+	it("a loop guard that cannot be read stops nothing", async () => {
+		const { result } = go({}, {}, none, undefined, {
+			sentTo: async () => {
+				throw new Error("db down");
+			},
+		});
+		expect(await result).toContain("its turn started");
+	});
 	it("sends a wrapped peer message through the send path", async () => {
 		const { send, result } = go({ listedModelId: "m", harness: "api" });
 		expect(await result).toContain("its turn started");

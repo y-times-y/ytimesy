@@ -7,6 +7,7 @@ import {
 	hasCheckerFinalNotice,
 } from "#/domain/checker-brief";
 import { isComputerWorkspace } from "#/domain/computer-workspace";
+import { restedMs } from "#/domain/helper-wait";
 import { WorkspaceId } from "#/domain/ids";
 import { sessionBilling } from "#/domain/model-pricing";
 import type { RoleModels } from "#/domain/role-models";
@@ -164,6 +165,7 @@ export async function guardSubagentStep(input: {
 					weight(input.session.listedModelId) +
 				childTokens,
 			createdAt: input.session.createdAt,
+			restedMs: restedMs(input.items),
 		},
 		input.now ?? Date.now(),
 	);
@@ -296,7 +298,9 @@ export async function subagentReport(input: {
 		outcome: input.outcome,
 		steps: node?.steps ?? session.agentSteps ?? 0,
 		minutes:
-			(now - Date.parse(sidekick?.roundStartedAt ?? session.createdAt)) /
+			(now -
+				Date.parse(sidekick?.roundStartedAt ?? session.createdAt) -
+				(sidekick ? 0 : restedMs(input.items))) /
 			60_000,
 		tokens: spend.tokens,
 		costUsd: spend.costUsd,

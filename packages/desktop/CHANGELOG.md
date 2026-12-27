@@ -9,13 +9,23 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ## [0.2.0-beta.13] - 2026-12-26
 
+### New
+- An agent can wake itself: at a time, when a command ends, on a GitHub event, or when something calls a private address.
+- An agent can change its own model and reasoning. It asks you first when the new model is billed to a paid key.
+- Threads in a project read and message each other when it helps, Claude Code ones too, without you asking. If they get stuck in a loop, they stop.
+
 ### Changed
 - Help › Updates calls the newest versions Early access instead of Beta.
 - Claude Code chats on your computer work on files the way cloud chats do: with Bash, and an image viewer for pictures. If you have your own Claude Code hooks or rules for its file tools, those tools stay on.
 
 ### Fixed
+- When a background command ends, the chat shows a card that says Finished or Failed, with the reason. It looked like a message you had typed.
+- Click an image an agent names, a screenshot in a temporary folder too, and it opens. It said "No image preview for files here."
+- With Claude Code, the context ring keeps its number while a turn runs. It said "No usage reported yet" until the turn ended.
+- Background commands: the list shows only what still runs, and commands nobody needs are no longer left running.
 - Opened straight from the download window or from Downloads, ytimesy could never update itself. It now offers to move to Applications, and opens the copy you already have there if that one is as new.
 - The first message in a project with no commits yet gets its answer.
+- A busy computer is no longer mistaken for a missing permission: ytimesy waits longer for a project folder instead of sending you to System Settings.
 
 ## [0.2.0-beta.12] - 2026-12-25
 

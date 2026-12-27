@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ReplyRenderer } from "#/domain/mod-reply-blocks";
+import type { ThreadPeerMode } from "#/domain/thread-peer";
 import type {
 	BoxPortOp,
 	DeviceMoveAnswer,
@@ -7,6 +8,7 @@ import type {
 } from "#/domain/turn-box-protocol";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import { abortLiveTurn } from "../services/live-turn-abort";
+import type { PeerModels, PeerSendAnswer } from "../services/thread-peer-paid";
 import {
 	type LocalYSquaredSource,
 	localProjectYMode,
@@ -121,6 +123,28 @@ export type LocalAgentMessenger = (
 	},
 ) => Promise<string>;
 
+/** read_thread and message_thread between the threads of a project here (thread-peers.ts in the app); each returns what the tool says. */
+export type LocalThreadPeers = {
+	/** Without `ref`: the project's other threads. */
+	readonly read: (selfId: string, ref?: string) => string;
+	readonly send: (
+		selfId: string,
+		message: {
+			readonly id: string;
+			readonly text: string;
+			readonly mode: ThreadPeerMode;
+			readonly exchangeId?: string;
+			readonly hop?: number;
+		},
+	) => Promise<PeerSendAnswer>;
+};
+
+/** Asks before a message starts a turn on a paid key (thread-peer-paid.ts); null: nothing to ask. */
+export type LocalPeerPaid = (
+	selfId: string,
+	at: PeerModels,
+) => Promise<PeerSendAnswer | null>;
+
 /** The ports of one chat's local-only turn. */
 export function localOnlyPorts(input: {
 	readonly userId: string;
@@ -139,6 +163,8 @@ export function localOnlyPorts(input: {
 	readonly replyRenderers?: () => readonly ReplyRenderer[];
 	/** This computer's own models, which a helper may run on; absent, none are offered. */
 	readonly models?: () => readonly ThreadModel[];
+	/** The person's "Ask before using a paid key"; absent or failed, they are asked. */
+	readonly askBeforePaid?: () => Promise<boolean>;
 }): StandalonePorts {
 	// The attempt now under way: its id, and how many history items it staged.
 	let attempt: { id: string; staged: number } | null = null;
@@ -148,7 +174,13 @@ export function localOnlyPorts(input: {
 	};
 	return async (op, args) => {
 		if (op === "replyRenderers") return input.replyRenderers?.() ?? [];
-		if (op === "deviceModels") return { models: input.models?.() ?? [] };
+		if (op === "deviceModels")
+			return {
+				models: input.models?.() ?? [],
+				...(input.askBeforePaid
+					? { askBeforePaid: await input.askBeforePaid().catch(() => true) }
+					: {}),
+			};
 		if (input.move && op === "deviceMoveState")
 			// The server holds nothing of this chat: every item goes up, and a failed move drops its stage.
 			return { ids: [], contentHome: "device" };

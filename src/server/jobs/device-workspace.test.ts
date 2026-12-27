@@ -3,7 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { FOLDER_ACCESS_MESSAGE } from "#/domain/folder-access";
+import {
+	FOLDER_ACCESS_MESSAGE,
+	FOLDER_SLOW_MESSAGE,
+} from "#/domain/folder-access";
 import { MANAGED_GIT_BOT } from "#/domain/managed-git-bot";
 import {
 	adoptCloudBranch,
@@ -11,6 +14,7 @@ import {
 	deviceApiTurnWorkspace,
 	ensureChatWorktree,
 	FolderAccessBlocked,
+	FolderTooSlow,
 	folderRepository,
 	GitTimedOut,
 	git,
@@ -564,6 +568,18 @@ it("a folder whose git stalls says the folder needs access, and sets nothing up"
 	expect(failure).toBeInstanceOf(FolderAccessBlocked);
 	expect(failure.message).toBe(FOLDER_ACCESS_MESSAGE);
 	expect(Date.now() - started).toBeLessThan(5_000);
+});
+
+it("a folder that opened a moment ago and whose git stalls is slow, not blocked", async () => {
+	const { cwd } = computer("");
+	await assertFolderAccess(cwd);
+	const failure = await ensureChatWorktree(cwd, "abcd1234-0000", stalledGit(), {
+		allowed: () => true,
+		confirmed: true,
+	}).catch((error) => error);
+	expect(failure).toBeInstanceOf(FolderTooSlow);
+	expect(failure.message).toBe(FOLDER_SLOW_MESSAGE);
+	expect(failure.message).not.toMatch(/System Settings/);
 });
 
 it("a turn's workspace stops at a blocked folder before any git runs, and works again once it opens", async () => {

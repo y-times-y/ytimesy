@@ -516,6 +516,8 @@ export type DesktopOptions = {
 const HOLD_SENDS_FILE = ".hold-sends";
 /** While this file is there, the app cannot read its chats' messages, as when its runner is stuck (`slowApp`). */
 const FAIL_READS_FILE = ".fail-reads";
+/** While this file is there, the app does not get to a press on a waiting message (Send now, Edit), as on a busy computer (`slowApp`). */
+const HOLD_PRESSES_FILE = ".hold-presses";
 /** When this file appears there, the app tells its pages the computer's status once more (`slowApp`). */
 const REPEAT_STATUS_FILE = ".repeat-status";
 /** Loaded into the app before its own code: its "chats-send" handler waits while the file above exists. */
@@ -525,6 +527,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const file = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_SENDS_FILE)});
 const failReads = path.join(process.env.HOME || "", ${JSON.stringify(FAIL_READS_FILE)});
+const holdPresses = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_PRESSES_FILE)});
 const statusFile = path.join(process.env.HOME || "", ${JSON.stringify(REPEAT_STATUS_FILE)});
 const load = Module._load;
 let wrapped = false;
@@ -551,6 +554,12 @@ Module._load = function (request, ...rest) {
 		if (channel === "ytimesy:chats-page" || channel === "ytimesy:chats-since")
 			return handle(channel, (...args) =>
 				fs.existsSync(failReads) ? { local: false, reason: "off" } : answer(...args));
+		if (channel === "ytimesy:chats-queued")
+			return handle(channel, async (event, input) => {
+				while (input && input.change && fs.existsSync(holdPresses))
+					await new Promise((done) => setTimeout(done, 50));
+				return answer(event, input);
+			});
 		return handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
 			const given = await answer(...args);
 			while (fs.existsSync(file)) await new Promise((done) => setTimeout(done, 50));
@@ -729,6 +738,8 @@ const run = async () => {
     } finally { cutCall = () => {}; }
     return tool ? { id, text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { id, text };
   };
+  // As the real CLI: each message says how full the context is; only the result names the window.
+  const tokens = { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 24000, cache_creation_input_tokens: 0 };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
     const messages = [{ role: 'user', content }];
@@ -752,7 +763,7 @@ const run = async () => {
       const { id, name, input } = reply.tool;
       // What it says beside a call is a message of its own, as from the real CLI.
       if (reply.text) out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }], usage: tokens } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
       const nap = name === 'Bash' && /^sleep (\\d+)$/.exec(String(input.command || ''));
@@ -770,8 +781,8 @@ const run = async () => {
       out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
       return;
     }
-    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
+    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }], usage: tokens } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, modelUsage: { [at('--model') || 'default']: { contextWindow: 200000 } }, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
@@ -2254,6 +2265,13 @@ export class Desktop {
 		return () => rmSync(file, { force: true });
 	}
 
+	/** The app does not get to a press on a waiting message (Send now, Edit) until the returned function is called; it reads as ever (`slowApp` journeys). */
+	holdPresses() {
+		const file = join(this.home, HOLD_PRESSES_FILE);
+		writeFileSync(file, "");
+		return () => rmSync(file, { force: true });
+	}
+
 	/** The app cannot read its chats' messages until the returned function is called (`slowApp` journeys). */
 	failAppReads() {
 		const file = join(this.home, FAIL_READS_FILE);
@@ -2456,6 +2474,19 @@ export class Desktop {
 		this.step = "the app to quit";
 		await this.app?.quit();
 		await change();
+		await this.launch();
+		this.step = "the journey's own steps, after a restart";
+	}
+
+	/** The app is force-quit: none of its own closing runs. `whileGone` looks around, then it starts again. */
+	async forceQuit(whileGone: () => void | Promise<void>) {
+		await this.keepToasts();
+		this.cdp?.close();
+		this.cdp = undefined;
+		this.step = "the app to be force-quit";
+		if (this.app?.pid) process.kill(this.app.pid, "SIGKILL");
+		await this.app?.closed;
+		await whileGone();
 		await this.launch();
 		this.step = "the journey's own steps, after a restart";
 	}

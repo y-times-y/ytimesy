@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
 	report: vi.fn(),
 	save: vi.fn(),
 	enqueue: vi.fn(),
+	parked: vi.fn(),
 }));
 vi.mock("../adapters/database", () => ({
 	database: () => ({ query: mocks.query }),
@@ -19,6 +20,7 @@ vi.mock("../adapters/agent-task-events", () => ({
 	saveAgentTaskResultAndEvent: mocks.save,
 }));
 vi.mock("../jobs/queue", () => ({ enqueueAgentTaskEvent: mocks.enqueue }));
+vi.mock("./helper-waits", () => ({ parkedInsteadOfReported: mocks.parked }));
 vi.mock("./subagent-runtime", () => ({ subagentReport: mocks.report }));
 
 beforeEach(() => {
@@ -34,6 +36,7 @@ beforeEach(() => {
 	);
 	mocks.save.mockResolvedValue("event");
 	mocks.enqueue.mockResolvedValue("job");
+	mocks.parked.mockResolvedValue(false);
 });
 
 it("reports a failed subagent after worker loss without replaying tools", async () => {
@@ -99,4 +102,24 @@ it("leaves a just-finished child to its own runtime's report", async () => {
 	const [sql, values] = mocks.query.mock.calls.at(-1) as [string, unknown[]];
 	expect(sql).toContain("t.updated_at < now() - make_interval(secs => $1)");
 	expect(values).toEqual([120]);
+});
+
+it("reports nothing for a helper that waits to be woken, or was stopped while it waited", async () => {
+	mocks.query.mockResolvedValue({
+		rows: [
+			{
+				id: "turn",
+				session_id: "child",
+				user_id: "owner",
+				state: "completed",
+				items: [],
+			},
+		],
+	});
+	mocks.parked.mockResolvedValue(true);
+	await recoverChildTurnEvents({} as never);
+	expect(mocks.save).not.toHaveBeenCalled();
+	const [sql] = mocks.query.mock.calls[0] as [string];
+	expect(sql).toContain("c.task_state is distinct from 'waiting'");
+	expect(sql).toContain("c.task_state is distinct from 'idle'");
 });

@@ -7,6 +7,7 @@ import type { SessionItem } from "#/domain/session-item";
 import { isSideChat } from "#/domain/side-chat";
 import type { SubagentRole } from "#/domain/subagent";
 import { TurnBoxPortForbidden } from "#/domain/turn-box-protocol";
+import { parkedInsteadOfReported } from "../services/helper-waits";
 import { subagentReport } from "../services/subagent-runtime";
 import { subagentMemory } from "../services/turn-memory";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -79,6 +80,7 @@ export async function settleHelperReport(
 	deps: TurnBoxHelperDeps & {
 		readonly machines: () => WorkspaceMachines;
 		readonly applyToThread?: () => Promise<boolean>;
+		readonly parkWaiting?: typeof parkedInsteadOfReported;
 		readonly save?: typeof saveAgentTaskResultAndEvent;
 		readonly enqueue?: (eventId: string) => Promise<unknown>;
 	},
@@ -86,6 +88,11 @@ export async function settleHelperReport(
 	if (!owner.parentSessionId || isSideChat(owner)) return null;
 	if (input.state === "cancelled") return null;
 	const items = input.items;
+	if (
+		input.state === "completed" &&
+		(await (deps.parkWaiting ?? parkedInsteadOfReported)(owner, items))
+	)
+		return null;
 	const said = (from: number) =>
 		items
 			.slice(from)

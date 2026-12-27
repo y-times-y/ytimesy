@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { isProjectYSquared } from "#/domain/project-y-mode";
 import type { ThreadModel } from "#/domain/y-squared-models";
 import { localOnlyPorts } from "./local-only-ports";
@@ -63,6 +63,28 @@ describe("the models a local-only chat's helpers can run on", () => {
 				{},
 			),
 		).toEqual({ models: [] });
+	});
+
+	it("carry the paid-key setting read now, on when the read fails", async () => {
+		const read = vi
+			.fn<() => Promise<boolean>>()
+			.mockResolvedValueOnce(false)
+			.mockRejectedValueOnce(new Error("offline"));
+		const port = localOnlyPorts({
+			userId: "u",
+			chatId: "c",
+			facts: () => ({ folder: null, projectId: null, title: null }),
+			models: () => [],
+			askBeforePaid: read,
+		});
+		expect(await port("deviceModels", {})).toEqual({
+			models: [],
+			askBeforePaid: false,
+		});
+		expect(await port("deviceModels", {})).toEqual({
+			models: [],
+			askBeforePaid: true,
+		});
 	});
 });
 

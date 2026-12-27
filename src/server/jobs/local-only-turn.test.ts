@@ -3,7 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { capabilityModels } from "../../domain/local-capabilities";
 import { localRevision } from "../../domain/local-route";
+import type { SessionItem } from "../../domain/session-item";
+import { userQuestionAnswerText } from "../../domain/user-question";
 
 /**
  * A local-only chat's turn on this computer (docs/design/local-only-chats.md,
@@ -33,6 +36,12 @@ const KEY = "sk-ant-local-test-key";
 const MODEL = "claude-sonnet-5-5";
 const USER = "user-local-only";
 const CHAT = "33333333-3333-4333-8333-333333333333";
+
+/** What this computer offers: one login, billed by its key. */
+const CAPABILITIES = {
+	providers: ["anthropic" as const],
+	folders: [],
+};
 
 type Step =
 	| { text: string }
@@ -164,6 +173,8 @@ function setup(steps: Step[]) {
 	/** Every request that is not the model's: there must be none. */
 	const serverCalls: string[] = [];
 	let modelCalls = 0;
+	/** The model each call to the provider named. */
+	const ranOn: string[] = [];
 	const fetchAll = (async (target: RequestInfo | URL, init?: RequestInit) => {
 		const url = new URL(
 			String(target instanceof Request ? target.url : target),
@@ -172,6 +183,7 @@ function setup(steps: Step[]) {
 			if (url.pathname.startsWith("/v1/models/"))
 				return Response.json({ id: MODEL, type: "model", display_name: MODEL });
 			modelCalls += 1;
+			ranOn.push(JSON.parse(String(init?.body)).model);
 			const step = steps[Math.min(modelCalls, steps.length) - 1] as Step;
 			const signal =
 				init?.signal ?? (target instanceof Request ? target.signal : null);
@@ -270,6 +282,7 @@ function setup(steps: Step[]) {
 			env,
 			pollMs: 60_000,
 			registerMs: 60_000,
+			capabilities: () => CAPABILITIES,
 		});
 	return {
 		store,
@@ -281,6 +294,7 @@ function setup(steps: Step[]) {
 		done,
 		ended,
 		modelCalls: () => modelCalls,
+		ranOn,
 	};
 }
 
@@ -408,6 +422,250 @@ describe("a local-only chat's turn with the server unreachable", () => {
 				10_000,
 			);
 			expect(s.store.queueList(CHAT)).toEqual([]);
+		} finally {
+			await runner.stop();
+		}
+	}, 60_000);
+
+	it("wake_me: a time that passed while the app was closed wakes the chat when it opens, once", async () => {
+		const s = setup([
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the nightly build",
+					note: "Read its result.",
+					time: { inMinutes: 30 },
+				},
+			},
+			{ text: "I will tell you when it is done." },
+			{ text: "The build passed." },
+		]);
+		const first = s.runner();
+		await first.startLocal?.(
+			request("watch it", "54444444-4444-4444-8444-444444444441", true),
+		);
+		await vi.waitFor(
+			() => expect(s.store.turns()[0]?.state).toBe("completed"),
+			20_000,
+		);
+		const [wake] = await first.wakes(CHAT);
+		expect(wake).toMatchObject({ reason: "the nightly build" });
+		await first.stop();
+		const saved = s.store.wakes()[0];
+		if (!saved) throw new Error("The wake was not saved.");
+		s.store.wakeSave({ ...saved, dueAt: Date.now() - 60 * 60_000 });
+		const second = s.runner();
+		try {
+			await vi.waitFor(
+				() =>
+					expect(s.store.turns().map((turn) => turn.state)).toEqual([
+						"completed",
+						"completed",
+					]),
+				20_000,
+			);
+			expect(JSON.stringify(s.store.messages(CHAT))).toMatch(
+				/late.*Read its result\./,
+			);
+			expect(await second.wakes(CHAT)).toEqual([]);
+			expect(s.serverCalls.filter((call) => /wake/.test(call))).toEqual([]);
+		} finally {
+			await second.stop();
+		}
+	}, 60_000);
+
+	it("wake_me: a command's matching line wakes the chat, and the person's Cancel stops a command", async () => {
+		const s = setup([
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the server",
+					command: {
+						command: "echo booting; sleep 1; echo ready; sleep 600",
+						until: "ready",
+					},
+				},
+			},
+			{ text: "Waiting." },
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the long job",
+					command: { command: "sleep 600" },
+				},
+			},
+			{ text: "It is up." },
+		]);
+		const runner = s.runner();
+		try {
+			await runner.startLocal?.(
+				request("start it", "54444444-4444-4444-8444-444444444442", true),
+			);
+			await vi.waitFor(
+				() =>
+					expect(s.store.turns().map((turn) => turn.state)).toEqual([
+						"completed",
+						"completed",
+					]),
+				30_000,
+			);
+			const open = () => s.hooks.send?.openBackground?.(CHAT)?.ids ?? [];
+			await vi.waitFor(() => expect(open()).toHaveLength(1), 10_000);
+			await runner.wakes(CHAT, open()[0]);
+			await vi.waitFor(() => expect(open()).toEqual([]), 20_000);
+			// The cancelled command woke no one.
+			expect(s.store.turns()).toHaveLength(2);
+		} finally {
+			await runner.stop();
+		}
+	}, 90_000);
+
+	it("wake_me: GitHub and web addresses are refused here, and the agent reads why", async () => {
+		const s = setup([
+			{
+				tool: "wake_me",
+				input: {
+					action: "create",
+					reason: "the checks",
+					github: { event: "check_run" },
+				},
+			},
+			{ text: "I will use a command." },
+		]);
+		const runner = s.runner();
+		try {
+			await runner.startLocal?.(
+				request("watch CI", "54444444-4444-4444-8444-444444444443", true),
+			);
+			await vi.waitFor(
+				() => expect(s.store.turns()[0]?.state).toBe("completed"),
+				20_000,
+			);
+			expect(JSON.stringify(s.store.messages(CHAT))).toContain(
+				"cannot reach it there",
+			);
+			expect(await runner.wakes(CHAT)).toEqual([]);
+		} finally {
+			await runner.stop();
+		}
+	}, 60_000);
+
+	it.each([
+		["while the app is open", false],
+		["after the app was closed", true],
+	])(
+		"a wake runs on the model the agent moved itself to, %s",
+		async (_when, restarts) => {
+			const other = capabilityModels(CAPABILITIES).find(
+				(model) => model.id !== `local/anthropic/${MODEL}`,
+			) as { id: string };
+			const change = { tool: "change_model", input: { model: other.id } };
+			const s = setup([
+				change,
+				change,
+				{
+					tool: "wake_me",
+					input: {
+						action: "create",
+						reason: "the build",
+						...(restarts
+							? { time: { inMinutes: 30 } }
+							: { command: { command: "sleep 1" } }),
+					},
+				},
+				{ text: "Waiting." },
+				{ text: "Read it on the new model." },
+			]);
+			const settled = (count: number) =>
+				vi.waitFor(
+					() =>
+						expect(s.store.turns().map((turn) => turn.state)).toEqual(
+							Array(count).fill("completed"),
+						),
+					20_000,
+				);
+			const id = (n: number) =>
+				`5666666${n}-4444-4444-8444-44444444444${restarts ? 1 : 0}`;
+			let runner = s.runner();
+			try {
+				await runner.startLocal?.(request("one", id(1), true));
+				await settled(1);
+				const card = s.store
+					.items(CHAT)
+					.map(({ item }) => item as SessionItem)
+					.find((item) => item.kind === "userQuestion");
+				if (card?.kind !== "userQuestion") throw new Error("No card.");
+				await runner.startLocal?.(
+					request(
+						userQuestionAnswerText(card.questions, [
+							[card.questions[0]?.options[0]?.label as string],
+						]),
+						id(2),
+					),
+				);
+				if (restarts) {
+					await settled(2);
+					await runner.stop();
+					const saved = s.store.wakes()[0];
+					if (!saved) throw new Error("The wake was not saved.");
+					s.store.wakeSave({ ...saved, dueAt: Date.now() - 60_000 });
+					runner = s.runner();
+				}
+				await settled(3);
+				expect(s.ranOn.at(-2)).toBe(MODEL);
+				expect(s.ranOn.at(-1)).toBe(other.id.replace("local/anthropic/", ""));
+			} finally {
+				await runner.stop();
+			}
+		},
+		90_000,
+	);
+
+	it("the agent moves itself to a paid model only after the person's yes, then carries on there by itself", async () => {
+		const other = capabilityModels(CAPABILITIES).find(
+			(model) => model.id !== `local/anthropic/${MODEL}`,
+		) as { id: string };
+		const change = {
+			tool: "change_model",
+			input: { model: other.id, continue: true },
+		};
+		const s = setup([change, change, { text: "Done on the new model." }]);
+		const runner = s.runner();
+		const items = () =>
+			s.store.items(CHAT).map(({ item }) => item as SessionItem);
+		const settled = (states: string[]) =>
+			vi.waitFor(
+				() => expect(s.store.turns().map((turn) => turn.state)).toEqual(states),
+				10_000,
+			);
+		try {
+			const id = (n: number) => `5555555${n}-4444-4444-8444-444444444444`;
+			await runner.startLocal?.(request("one", id(1), true));
+			await settled(["completed"]);
+			// It asked and stopped there: the model was not called again.
+			expect(s.modelCalls()).toBe(1);
+			const card = items().find((item) => item.kind === "userQuestion");
+			expect(card).toMatchObject({ paidModel: { id: other.id } });
+			if (card?.kind !== "userQuestion") throw new Error("No card.");
+			const yes = userQuestionAnswerText(card.questions, [
+				[card.questions[0]?.options[0]?.label as string],
+			]);
+			await runner.startLocal?.(request(yes, id(2)));
+			await settled(["completed", "completed", "completed"]);
+			expect(s.ranOn).toEqual([
+				MODEL,
+				MODEL,
+				other.id.replace("local/anthropic/", ""),
+			]);
+			expect(
+				items().filter((item) => item.kind === "notice" && item.modelChange),
+			).toHaveLength(1);
+			expect(s.store.chatInfo(CHAT)?.meta?.fields).toMatchObject({
+				listedModelId: other.id,
+			});
 		} finally {
 			await runner.stop();
 		}
