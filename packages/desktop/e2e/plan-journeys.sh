@@ -6,13 +6,16 @@ set -euo pipefail
 dir=packages/desktop/e2e
 all() {
 	echo "files=" >>"$GITHUB_OUTPUT"
-	echo "shards=[1, 2, 3, 4, 5, 6, 7, 8]" >>"$GITHUB_OUTPUT"
+	# A pull request waits for its answer: more, shorter groups than on main. Ten,
+	# and the other checks beside them, are the 20 machines a free plan runs at once.
+	if [ -n "${BASE:-}" ]; then groups=10; else groups=8; fi
+	echo "shards=[$(seq 1 $groups | paste -sd , -)]" >>"$GITHUB_OUTPUT"
 	exit 0
 }
 [ -n "${BASE:-}" ] || all
 
 changed=$(git diff --name-only --diff-filter=d "origin/$BASE...HEAD")
-# What every journey stands on: the harness itself, the workflows, the
+# What every journey stands on: the stack they run against, the workflows, the
 # dependencies. A change to a package.json that leaves its dependency fields
 # alone (a script, a version) does not count.
 deps_changed() {
@@ -26,7 +29,7 @@ deps_changed() {
 	done
 	return 1
 }
-if grep -qE "^($dir/(harness|global-setup|journey-set|vitest\.config)\.ts|$dir/plan-journeys\.sh|\.github/workflows/e2e(-linux)?\.yml|scripts/(ademark|rehearsal)/|pnpm-lock\.yaml)" <<<"$changed" || deps_changed; then
+if grep -qE "^($dir/(global-setup|journey-set|vitest\.config)\.ts|$dir/(plan-journeys\.sh|journeys-reached\.mjs)|\.github/workflows/e2e(-linux)?\.yml|scripts/(ademark|rehearsal)/|pnpm-lock\.yaml)" <<<"$changed" || deps_changed; then
 	all
 fi
 
@@ -36,16 +39,19 @@ for file in $core; do
 	[ -f "$file" ] || { echo "core-journeys.txt names a missing journey: $file" >&2; exit 1; }
 done
 own=$(grep -E "^$dir/journeys/.*\.e2e\.ts$" <<<"$changed" || true)
-# A helper that only some journeys import (mods.ts, web.ts, ...): the journeys that import it.
-users=""
-for helper in $(grep -oE "^$dir/[^/]+\.ts$" <<<"$changed" || true); do
-	name=$(basename "$helper" .ts)
-	users="$users $(grep -lE "from \"\.\./$name\"" "$dir"/journeys/*.e2e.ts || true)"
-done
-users=$(printf '%s\n' $users)
-files=$(printf '%s\n%s\n%s\n' "$core" "$own" "$users" | grep . | sort -u | tr '\n' ' ')
+# The shared journey code (harness.ts, mods.ts, web.ts, ...): the journeys the
+# change can reach, or all of them.
+reached=""
+if grep -qE "^$dir/[^/]+\.ts$" <<<"$(git diff --name-only "origin/$BASE...HEAD")"; then
+	reached=$(node "$dir/journeys-reached.mjs" "origin/$BASE")
+	[ "$reached" != all ] || all
+fi
+files=$(printf '%s\n%s\n%s\n' "$core" "$own" "$reached" | grep . | sort -u | tr '\n' ' ')
 echo "files=$files" >>"$GITHUB_OUTPUT"
-# About six journeys a shard keeps a job near five minutes.
-count=$(wc -w <<<"$files")
-if [ "$count" -le 14 ]; then shards="[1, 2]"; elif [ "$count" -le 28 ]; then shards="[1, 2, 3, 4]"; else shards="[1, 2, 3, 4, 5, 6, 7, 8]"; fi
-echo "shards=$shards" >>"$GITHUB_OUTPUT"
+# About five minutes of journeys a group (tests/slow-files.json), at least two groups.
+groups=$(node -e '
+	const seconds = JSON.parse(require("fs").readFileSync("tests/slow-files.json", "utf8"));
+	const total = process.argv[1].trim().split(/\s+/).reduce((sum, file) => sum + (seconds[file] ?? 40), 0);
+	console.log(Math.min(10, Math.max(2, Math.ceil(total / 300))));
+' "$files")
+echo "shards=[$(seq 1 "$groups" | paste -sd , -)]" >>"$GITHUB_OUTPUT"
