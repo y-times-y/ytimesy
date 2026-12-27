@@ -35,6 +35,7 @@ import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-h
 import type { LocalYSquaredSource } from "../../../../../src/server/jobs/local-y-squared.ts";
 import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
 import { localAgentMessenger, localRouteOf } from "./agent-replies.ts";
+import { rememberView } from "./chat-reads.ts";
 import {
 	type ComputerOffer,
 	type LocalQueueSubmit,
@@ -544,6 +545,17 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}),
 				},
 				outgoing: store,
+				noteModel: (chatId, modelId) =>
+					void safe(
+						"note-model",
+						chatId,
+						() =>
+							rememberView(store, {
+								chatId,
+								fields: { listedModelId: modelId, listedModelAt: Date.now() },
+							}),
+						false,
+					),
 				openBackground: (chatId, also = []) =>
 					safe(
 						"open-background",

@@ -139,6 +139,8 @@ export function localOnlyPorts(input: {
 	readonly replyRenderers?: () => readonly ReplyRenderer[];
 	/** This computer's own models, which a helper may run on; absent, none are offered. */
 	readonly models?: () => readonly ThreadModel[];
+	/** The person's "Ask before using a paid key"; absent or failed, they are asked. */
+	readonly askBeforePaid?: () => Promise<boolean>;
 }): StandalonePorts {
 	// The attempt now under way: its id, and how many history items it staged.
 	let attempt: { id: string; staged: number } | null = null;
@@ -148,7 +150,13 @@ export function localOnlyPorts(input: {
 	};
 	return async (op, args) => {
 		if (op === "replyRenderers") return input.replyRenderers?.() ?? [];
-		if (op === "deviceModels") return { models: input.models?.() ?? [] };
+		if (op === "deviceModels")
+			return {
+				models: input.models?.() ?? [],
+				...(input.askBeforePaid
+					? { askBeforePaid: await input.askBeforePaid().catch(() => true) }
+					: {}),
+			};
 		if (input.move && op === "deviceMoveState")
 			// The server holds nothing of this chat: every item goes up, and a failed move drops its stage.
 			return { ids: [], contentHome: "device" };

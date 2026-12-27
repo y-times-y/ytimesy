@@ -50,6 +50,7 @@ import { turnUsageFact } from "#/domain/usage-report";
 import type { LocalNextSuggestion } from "../../domain/next-suggestion";
 import type { InboxRow } from "../edge/device-hub/device-hub-routes";
 import { LOCAL_HELPER_OPS, NOT_HELPER_OP } from "./local-helpers";
+import type { LocalOwnModel } from "./local-own-model";
 import type { QueuedSendsLink } from "./local-queue";
 import { EdgeEndpoints } from "./turn-box-endpoints";
 import { TunnelClient, TunnelClosed } from "./turn-box-tunnel-client";
@@ -570,6 +571,9 @@ export class DeviceEdgeClient {
 	}
 
 	/** The app's heartbeat (shown as online); false once the device is revoked or not enabled. */
+	/** The person's "Ask before using a paid key", as last answered; undefined: not known. */
+	askBeforePaid: boolean | undefined;
+
 	async register(input: {
 		running: number;
 		name?: string;
@@ -579,9 +583,19 @@ export class DeviceEdgeClient {
 		capabilities?: DeviceCapabilities;
 		/** The sealing public key (base64url) the transit queue seals to. */
 		publicKey?: string;
+		/** Asks for the person's setting about paid keys along with it. */
+		readPaidSetting?: true;
 	}) {
 		const response = await this.call(TURN_BOX_PATHS.deviceRegister, input);
-		await response.body?.cancel().catch(() => undefined);
+		if (input.readPaidSetting) {
+			const answer = (await response.json().catch(() => null)) as {
+				askBeforePaid?: unknown;
+			} | null;
+			this.askBeforePaid =
+				response.ok && typeof answer?.askBeforePaid === "boolean"
+					? answer.askBeforePaid
+					: undefined;
+		} else await response.body?.cancel().catch(() => undefined);
 		if (response.status === 403 || response.status === 401) return false;
 		if (!response.ok)
 			throw new Error(`Device registration failed (${response.status}).`);
@@ -1334,6 +1348,17 @@ export class TurnBoxTurnSession {
 			}));
 			return [...(rows ?? []), ...sent];
 		}
+		// This computer keeps the chat, so it decides (local-own-model.ts).
+		if (
+			op === "ownModel" &&
+			this.localOwnModel &&
+			(this.standalonePorts || this.contentStaysHereNow())
+		)
+			return this.localOwnModel.answer(
+				this.turn,
+				(args as BoxPortArgs<"ownModel">).request,
+				Boolean(this.standalonePorts),
+			);
 		if (queued && op === "peerInboxAccept")
 			for (const id of (args as { ids: readonly string[] }).ids)
 				queued.taken(id);
@@ -1342,6 +1367,9 @@ export class TurnBoxTurnSession {
 
 	/** The app's queue behind this chat's turn (local-queue.ts, set by the runner); absent: none. */
 	queuedSends: QueuedSendsLink | null = null;
+
+	/** change_model for the chats this computer keeps (set by the runner); absent: the edge answers. */
+	localOwnModel: Pick<LocalOwnModel, "answer"> | null = null;
 
 	private async answerPort<Op extends BoxPortOp>(
 		op: Op,

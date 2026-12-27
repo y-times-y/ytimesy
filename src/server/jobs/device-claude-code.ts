@@ -42,7 +42,7 @@ import {
 import { SessionItemId } from "#/domain/ids";
 import type { LocalBrowserLink } from "#/domain/local-browser";
 import type { LocalComputerLink, TurnOrigin } from "#/domain/local-computer";
-import { isSafeLocalModelId } from "#/domain/local-route";
+import { isSafeLocalModelId, localRouteId } from "#/domain/local-route";
 import {
 	localMemoryInstructions,
 	localMemoryPart,
@@ -58,7 +58,9 @@ import {
 	customizeInstructions,
 	OPEN_CUSTOMIZE_TOOL,
 } from "#/domain/open-customize";
+import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { committedChangesItem, type SessionItem } from "#/domain/session-item";
+import { isSideChat } from "#/domain/side-chat";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import { askUserTools } from "../services/ask-user-tool";
@@ -125,7 +127,11 @@ import {
 	localClaudeEffortArgs,
 } from "./local-claude-config";
 import { startComputerTurnForClaude } from "./local-computer-use";
-import { fileHelperReport, localDelegationTools } from "./local-delegation";
+import {
+	fileHelperReport,
+	localDelegationTools,
+	localOwnModelTools,
+} from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
 import type { SteeredMessage } from "./local-queue";
@@ -765,6 +771,21 @@ async function runClaudeCodeTurn(
 					...(turnReasoning ? { reasoning: turnReasoning } : {}),
 				}).catch(() => ({}))
 			: {};
+	// Its own model, as our own agent's turn has it (own-model.ts).
+	const ownModelTools: ToolSet =
+		!ySquared &&
+		worktree &&
+		owner &&
+		!isSideChat(owner) &&
+		owner.agentRole !== "checker"
+			? localOwnModelTools({
+					session,
+					delegation,
+					helper: Boolean(owner.parentSessionId),
+					modelId: localRouteId("claude-code", turn.model_id),
+					...(turnReasoning ? { reasoning: turnReasoning } : {}),
+				})
+			: {};
 	// Moving this chat to the cloud: the same tool, approval and native
 	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
 	const moveTools: ToolSet =
@@ -798,6 +819,7 @@ async function runClaudeCodeTurn(
 					...LOCAL_YTIMESY_TOOLS,
 					...Object.keys(viewImage),
 					...Object.keys(delegation),
+					...(CHANGE_MODEL_TOOL in ownModelTools ? [CHANGE_MODEL_TOOL] : []),
 					...Object.keys(moveTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
@@ -940,6 +962,7 @@ async function runClaudeCodeTurn(
 					...askUserTools(),
 					...pushApproval,
 					...moveTools,
+					...ownModelTools,
 					...delegation,
 					...computerTurn?.tools,
 				},

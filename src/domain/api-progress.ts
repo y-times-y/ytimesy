@@ -26,6 +26,12 @@ import {
 } from "./local-computer";
 import { CALL_MCP_TOOL_TOOL, calledMcpTool } from "./mcp-tool-call";
 import {
+	CHANGE_MODEL_TOOL,
+	ownModelLine,
+	reportedModelChange,
+} from "./own-model";
+import { askedPaidModel } from "./paid-model";
+import {
 	pushApprovalNotShownMessage,
 	REQUEST_PUSH_APPROVAL_TOOL,
 	requestedPushApproval,
@@ -39,6 +45,7 @@ import {
 	SECRET_REQUEST_LIMIT,
 } from "./secret-request";
 import type { SessionItem } from "./session-item";
+import { AGENT_TOOL } from "./subagent";
 import { publicToolDetail } from "./tool-detail";
 import { ASK_USER_TOOL, askedQuestions } from "./user-question";
 
@@ -198,6 +205,30 @@ function applyProgress(
 		if (!questions) return [...items];
 		next = { kind: "userQuestion", id, questions };
 	} else if (event.type === "tool-call" && event.name === ASK_USER_TOOL)
+		return [...items];
+	else if (
+		event.type === "tool-result" &&
+		(event.name === CHANGE_MODEL_TOOL || event.name === AGENT_TOOL) &&
+		askedPaidModel(event.output, event.failed)
+	) {
+		// The person is asked before a model that bills their key (paid-model.ts).
+		const asked = askedPaidModel(event.output, event.failed);
+		if (!asked) return [...items];
+		next = { kind: "userQuestion", id, ...asked };
+	} else if (
+		event.type === "tool-result" &&
+		event.name === CHANGE_MODEL_TOOL &&
+		reportedModelChange(event.output, event.failed)
+	) {
+		const modelChange = reportedModelChange(event.output, event.failed);
+		if (!modelChange) return [...items];
+		next = {
+			kind: "notice",
+			id,
+			message: ownModelLine(modelChange),
+			modelChange,
+		};
+	} else if (event.type === "tool-call" && event.name === CHANGE_MODEL_TOOL)
 		return [...items];
 	else if (
 		event.type === "tool-result" &&

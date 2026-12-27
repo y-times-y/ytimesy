@@ -1,6 +1,7 @@
 import * as Crypto from "expo-crypto";
 import { createStore, type StoreApi } from "zustand";
 import type { ListedModel } from "#/domain/listed-model";
+import { ownModelToFollow } from "#/domain/own-model";
 import type { SendBlocker } from "#/domain/send-blocked";
 import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
 import type { TurnPhase } from "#/domain/turn-phase";
@@ -136,6 +137,8 @@ function createChat(projectId: string, openedId: string | null) {
 	let unfollow: (() => void) | null = null;
 	let polling: ReturnType<typeof setTimeout> | null = null;
 	let viewers = 0;
+	/** The agent's last change of its own model shown here: taken once, so a later pick stays. */
+	let followedChange = 0;
 	let modelsRead: Promise<void> = Promise.resolve();
 
 	const listed = () =>
@@ -157,6 +160,11 @@ function createChat(projectId: string, openedId: string | null) {
 			rows: reuseRows(state.rows, timelineRows(next)),
 			hasOlderItems: joined ? state.hasOlderItems : hasOlderItems,
 		}));
+		const change = ownModelToFollow(next, undefined);
+		if (change && change.at > followedChange) {
+			followedChange = change.at;
+			set({ modelId: change.modelId, levelId: change.reasoning ?? null });
+		}
 	}
 
 	function save() {

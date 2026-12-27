@@ -1,3 +1,7 @@
+import { parseLocalRouteId } from "#/domain/local-route";
+import { type OwnModelChange, ownModelToFollow } from "#/domain/own-model";
+import type { SessionItem } from "#/domain/session-item";
+
 /**
  * The model each chat was last sent on or set to in this page (a send, a pick
  * in its composer, a move to the cloud or a computer), by chat and harness.
@@ -18,8 +22,49 @@ export function noteChatModelChoice(
 	at = Date.now(),
 ) {
 	if (!chatId || !modelId) return;
-	choices.set(chatId, { harnessId, modelId, at });
+	// Later than what it replaces, also when the server's clock (an agent's
+	// change) is ahead of this page's.
+	const before = choices.get(chatId)?.at ?? 0;
+	choices.set(chatId, { harnessId, modelId, at: Math.max(at, before + 1) });
 }
+
+/**
+ * The agent's own change of model the composer is on (own-model.ts), or null
+ * once the person sent on, or picked, another here or on another device.
+ */
+export function followedModelChange(
+	chatId: string | null | undefined,
+	view: {
+		readonly items: readonly SessionItem[];
+		readonly listedModelId?: string | null;
+		readonly listedModelAt?: number | null;
+	},
+): OwnModelChange | null {
+	if (!chatId) return null;
+	const change = ownModelToFollow(view.items, choices.get(chatId)?.at);
+	const setSince =
+		change &&
+		(view.listedModelAt ?? 0) > change.at &&
+		view.listedModelId !== change.modelId;
+	return setSince ? null : change;
+}
+
+/** The agent's change is the chat's choice from now on; a pick made later replaces it. */
+export function noteFollowedModelChange(
+	chatId: string,
+	change: OwnModelChange,
+) {
+	if ((choices.get(chatId)?.at ?? 0) >= change.at) return;
+	choices.set(chatId, {
+		harnessId: composerHarnessOf(change),
+		modelId: change.modelId,
+		at: change.at,
+	});
+}
+
+/** A computer's model runs on ytimesy's own harness. */
+export const composerHarnessOf = (change: OwnModelChange) =>
+	parseLocalRouteId(change.modelId) ? "api" : change.harness;
 
 /**
  * The chat's model in this page for that harness, or "". `setAt`: when the

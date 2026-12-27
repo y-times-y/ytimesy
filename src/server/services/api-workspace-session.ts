@@ -365,6 +365,9 @@ export async function sendApiWorkspaceTask(
 			? {
 					...(selection.variant ? { reasoning: selection.variant } : {}),
 					...(selection.speed ? { speed: selection.speed } : {}),
+					...(selection.alternateContext
+						? { alternateContext: true as const }
+						: {}),
 				}
 			: (inherited ?? {})
 		: {

@@ -81,6 +81,8 @@ export type LocalTurnHooks = {
 			chatId: string,
 			exits: readonly import("#/domain/background-command").BackgroundCommandExit[],
 		) => void;
+		/** The chat's row shows this model from now on (its agent changed it). Absent in an older app. */
+		readonly noteModel?: (chatId: string, modelId: string) => void;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 		/**
