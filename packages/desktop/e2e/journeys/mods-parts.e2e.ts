@@ -277,11 +277,21 @@ test("mods draw a file viewer, a diff, code blocks and the new-thread screen; sa
 			await partReady(app, "diff");
 			await shot(app, "parts-09-diff");
 
-			// On the web: the same parts, from the account (a chat on this
-			// computer has its messages here, so the web shows its new-thread screen).
+			// On the web: the same parts, from the account. It opens the last chat,
+			// read from this computer, and then its new-thread screen.
 			await delay(1500);
 			const web = await WebTab.open(context);
 			try {
+				await web.page.waitForFunction(
+					(reply) => document.body.innerText.includes(reply),
+					"has the totals",
+					{ timeout: 30_000 },
+				);
+				if (process.env.E2E_SHOTS)
+					await web.screenshot(
+						`${process.env.E2E_SHOTS}/parts-10-chat-web.png`,
+					);
+				await web.page.click(".sidebar-section-add");
 				await web.page.waitForSelector(
 					'[data-mod-part="new-thread"][data-mod-part-state="ready"]',
 					{ timeout: 30_000 },

@@ -98,6 +98,7 @@ describe("a helper's report when its box turn settles", () => {
 					saved.push(input);
 					return "e1";
 				}) as never,
+				parkWaiting: async () => false,
 				enqueue: async (id) => {
 					queued.push(id);
 				},

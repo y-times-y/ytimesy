@@ -2732,16 +2732,29 @@ describe("the Claude Code system prompt keeps the secrets line and the delegatio
 			expect(text).toContain("PR-NOTE-MARK");
 		}
 		expect(
+			systemPrompt("/repo", false, undefined, undefined, undefined, line, rules)
+				.length - systemPrompt("/repo", false).length,
+		).toBeLessThan(line.length + rules.length + 4);
+	});
+});
+
+describe("wake_me in the Claude Code system prompt", () => {
+	it("is named to the runs that are offered it, a read-only helper's too", async () => {
+		const { systemPrompt } = await import("./claude-code-runner");
+		const prompt = (reader: boolean, wakes?: boolean) =>
 			systemPrompt(
 				"/repo",
-				false,
+				reader,
 				undefined,
 				undefined,
 				undefined,
-				"PR-NOTE-MARK",
-				line,
-				rules,
-			).length - systemPrompt("/repo", false).length,
-		).toBeLessThan(line.length + rules.length + 4);
+				undefined,
+				undefined,
+				wakes,
+			);
+		expect(prompt(true, true)).toContain('"wake_me"');
+		expect(prompt(true, true)).toContain("read-only");
+		expect(prompt(true, false)).not.toContain('"wake_me"');
+		expect(prompt(false, false)).not.toContain('"wake_me"');
 	});
 });

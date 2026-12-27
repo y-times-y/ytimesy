@@ -5,6 +5,8 @@ import type {
 	AgentTaskPlacement,
 	AgentTaskStatus,
 } from "#/domain/agent-task";
+import { INTERNAL_EVENT_NAME } from "#/domain/child-task-activity";
+import { HELPER_WAIT_ENDED, helperWaitingNote } from "#/domain/helper-wait";
 import { QUEUED_MESSAGES_PER_CHAT_LIMIT } from "#/domain/peer-inbox-injection";
 import type {
 	SubagentBudget,
@@ -60,6 +62,8 @@ export type LocalHelperRecord = {
 		readonly summary: string;
 		readonly filedAt: string;
 	};
+	/** Between turns, waiting to be woken: what for ("Waiting for the CI run"). Its lead has no report yet. */
+	readonly waitingFor?: string;
 	readonly createdAt: string;
 	readonly updatedAt: string;
 };
@@ -110,10 +114,20 @@ export type LocalHelperEnv = {
 	) => void;
 	/** Tells a chat's running turn to stop, now. */
 	readonly stopTurn: (chatId: string) => void;
+	/** What wakes a helper up (wake_me). Absent: nothing does here. */
+	readonly waits?: HelperWaits;
 	readonly now?: () => number;
 	readonly randomId?: () => string;
 	/** Content-free development trace (ids and counts only). */
 	readonly trace?: (event: string, fields?: Record<string, unknown>) => void;
+};
+
+/** A helper's own wakes and the commands it asked to be woken by, where the runner keeps them. */
+export type HelperWaits = {
+	/** Whether a time, or a command that still runs, is going to wake it. */
+	readonly pending: (helperId: string) => boolean;
+	/** Ends them all: these helpers were stopped, or have reported. */
+	readonly end: (helperIds: readonly string[]) => void;
 };
 
 /** What a port overlay answers when the op is not its own. */
@@ -158,6 +172,8 @@ export class LocalHelperHost {
 	private readonly taken = new Set<string>();
 	/** Chats whose running turn was stopped by a person or a lead's Stop. */
 	private readonly stopped = new Set<string>();
+	/** Helpers that may wait to be woken; null until this launch looked. */
+	private parked: Set<string> | null = null;
 	/** Chats stopped only to take a message first (interrupt): they go on afterwards. */
 	private readonly interrupting = new Set<string>();
 
@@ -397,6 +413,7 @@ export class LocalHelperHost {
 			this.save(helper, {
 				turnStatus: "running",
 				taskState: "working",
+				waitingFor: undefined,
 				interrupted: false,
 			});
 	}
@@ -414,6 +431,8 @@ export class LocalHelperHost {
 				readonly summary: string;
 				readonly eventType: "completed" | "failed";
 			};
+			/** It waits to be woken: nothing is reported, and its lead is not told it finished. */
+			readonly waitingFor?: string;
 		},
 	) {
 		this.running.delete(chatId);
@@ -423,11 +442,23 @@ export class LocalHelperHost {
 			const helper = this.env.storage.get(chatId);
 			if (helper) {
 				const failed = outcome.report?.eventType === "failed";
+				const waits = !stopped && outcome.waitingFor;
 				this.save(helper, {
 					turnStatus: stopped ? "idle" : failed ? "failed" : "completed",
-					taskState: stopped ? "idle" : failed ? "failed" : "done",
+					taskState: stopped
+						? "idle"
+						: failed
+							? "failed"
+							: waits
+								? "waiting"
+								: "done",
+					waitingFor: waits || undefined,
 				});
-				if (outcome.report && !stopped) this.fileReport(helper, outcome.report);
+				// Its lead has its report: nothing may wake it to report again.
+				if (waits) this.parked?.add(helper.id);
+				else if (!stopped) this.env.waits?.end([helper.id]);
+				if (outcome.report && !stopped && !waits)
+					this.fileReport(helper, outcome.report);
 			}
 		} catch (error) {
 			this.env.trace?.("turnEndedFailed", {
@@ -568,13 +599,82 @@ export class LocalHelperHost {
 	stopTree(chatId: string) {
 		this.dropInbox(chatId);
 		this.stopped.add(chatId);
-		for (const helper of this.descendants(chatId)) {
+		this.stopAll(this.descendants(chatId));
+	}
+
+	/** Whether it runs or waits to be woken, it is at rest from now on. */
+	private stopAll(helpers: readonly LocalHelperRecord[]) {
+		for (const helper of helpers) {
 			this.stopped.add(helper.id);
 			this.dropInbox(helper.id);
 			if (this.running.has(helper.id)) this.env.stopTurn(helper.id);
-			else if (helper.turnStatus === "running")
-				this.save(helper, { turnStatus: "idle", taskState: "idle" });
+			else if (
+				helper.turnStatus === "running" ||
+				helper.taskState === "waiting"
+			)
+				this.save(helper, {
+					turnStatus: "idle",
+					taskState: "idle",
+					waitingFor: undefined,
+				});
 		}
+		if (helpers.length) this.env.waits?.end(helpers.map((helper) => helper.id));
+	}
+
+	/**
+	 * What a helper asked to be woken for happened: its next turn starts with it,
+	 * or a running one reads it. False when it was stopped meanwhile or is gone.
+	 */
+	wake(helperId: string, text: string): boolean {
+		const helper = this.env.storage.get(helperId);
+		if (!helper || !this.mayBeWoken(helper)) return false;
+		this.push(helperId, text, false);
+		this.drain(helperId);
+		return true;
+	}
+
+	/** Stopped, interrupted or already told to report: only a message resumes it. */
+	private mayBeWoken(helper: LocalHelperRecord) {
+		return (
+			helper.taskState !== "idle" &&
+			!helper.interrupted &&
+			helper.budget?.stopAtStep === undefined
+		);
+	}
+
+	/** Helpers at rest that wait to be woken (a launch watches them again). */
+	waiting(): readonly LocalHelperRecord[] {
+		// The records are sealed: all of them are opened once a launch, not at every look.
+		this.parked ??= new Set(
+			(this.env.storage.all?.() ?? []).map((helper) => helper.id),
+		);
+		const waiting: LocalHelperRecord[] = [];
+		for (const id of this.parked) {
+			const helper = this.env.storage.get(id);
+			if (helper?.taskState !== "waiting") this.parked.delete(id);
+			else if (!this.running.has(id)) waiting.push(helper);
+		}
+		return waiting;
+	}
+
+	/** Whether a helper whose turn ends now goes on by itself: a wake's message waits for it. */
+	hasUnreadWake(helperId: string) {
+		return (this.inbox.get(helperId) ?? []).some((entry) =>
+			entry.text.includes(`${INTERNAL_EVENT_NAME}wake:`),
+		);
+	}
+
+	/** Waiting helpers nothing wakes any more finish with what they have, so their leads get a report. */
+	releaseStranded(): number {
+		const stranded = this.waiting().filter(
+			(helper) =>
+				!this.hasWaiting(helper.id) && !this.env.waits?.pending(helper.id),
+		);
+		for (const helper of stranded) {
+			this.push(helper.id, HELPER_WAIT_ENDED, false);
+			this.drain(helper.id);
+		}
+		return stranded.length;
 	}
 
 	/**
@@ -584,14 +684,7 @@ export class LocalHelperHost {
 	stopHelper(helperId: string): boolean {
 		const record = this.env.storage.get(helperId);
 		if (!record) return false;
-		this.dropInbox(helperId);
-		for (const helper of [record, ...this.descendants(helperId)]) {
-			this.stopped.add(helper.id);
-			this.dropInbox(helper.id);
-			if (this.running.has(helper.id)) this.env.stopTurn(helper.id);
-			else if (helper.turnStatus === "running")
-				this.save(helper, { turnStatus: "idle", taskState: "idle" });
-		}
+		this.stopAll([record, ...this.descendants(helperId)]);
 		return true;
 	}
 
@@ -604,6 +697,7 @@ export class LocalHelperHost {
 				taskState: "idle",
 				interrupted: true,
 			});
+			this.env.waits?.end([helper.id]);
 			marked++;
 		}
 		return marked;
@@ -820,7 +914,11 @@ export class LocalHelperHost {
 					(stored
 						? { outcome: stored.outcome, report: stored.summary }
 						: undefined);
-				if (!report) return null;
+				const waitingFor = storage.get(id)?.waitingFor;
+				if (!report)
+					return waitingFor && !this.running.has(id)
+						? { outcome: "waiting", report: helperWaitingNote(waitingFor) }
+						: null;
 				this.reports.delete(id);
 				this.clearReport(id);
 				// The wait took it: it is not delivered again as a message.
@@ -877,6 +975,7 @@ export class LocalHelperHost {
 						stopAtStep: record.steps + (options.now ? 0 : 3),
 					},
 				});
+				this.env.waits?.end([record.id]);
 				return null;
 			}
 			case "usageWindowsOpen":

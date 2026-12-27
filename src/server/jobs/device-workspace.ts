@@ -14,6 +14,7 @@ import { isPersonsMessage } from "../../domain/child-task-activity";
 import {
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
+	FOLDER_SLOW_MESSAGE,
 	type FolderAccess,
 } from "../../domain/folder-access";
 import { localChatBranch } from "../../domain/local-route";
@@ -29,7 +30,7 @@ import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { carryNotice, carryUncommittedChanges } from "./carry-uncommitted";
 import type { LocalCommit } from "./device-turn-ports";
-import { checkFolderAccess } from "./folder-access";
+import { checkFolderAccess, folderOpenedBefore } from "./folder-access";
 import { takeHelperFork } from "./local-helper-forks";
 import {
 	localWorkspaceDirectory,
@@ -65,6 +66,15 @@ export class FolderAccessBlocked extends LocalFolderRefused {
 	constructor(cause?: unknown) {
 		super(FOLDER_ACCESS_MESSAGE);
 		this.name = FOLDER_ACCESS_ERROR;
+		if (cause !== undefined) this.cause = cause;
+	}
+}
+
+/** A project folder this app may open, on a computer too busy to answer. */
+export class FolderTooSlow extends LocalFolderRefused {
+	constructor(cause?: unknown) {
+		super(FOLDER_SLOW_MESSAGE);
+		this.name = "FolderTooSlow";
 		if (cause !== undefined) this.cause = cause;
 	}
 }
@@ -148,6 +158,8 @@ export async function assertFolderAccess(
 	check: (folder: string) => Promise<FolderAccess> = checkFolderAccess,
 ) {
 	const access = await check(folder);
+	if (!access.ok && access.reason === "slow")
+		throw new FolderTooSlow("folder check: slow");
 	if (!access.ok && access.reason !== "missing")
 		throw new FolderAccessBlocked(`folder check: ${access.reason}`);
 }
@@ -859,7 +871,10 @@ export async function ensureChatWorktree(
 	} catch (error) {
 		// A git that never answered is a folder the OS has not opened to this
 		// app; never "not a repository" (which would try git init there).
-		if (error instanceof GitTimedOut) throw new FolderAccessBlocked(error);
+		if (error instanceof GitTimedOut)
+			throw folderOpenedBefore(folder)
+				? new FolderTooSlow(error)
+				: new FolderAccessBlocked(error);
 		if (!setup)
 			throw new LocalFolderRefused(
 				`${folder} is not a git repository. Local chats work in a git worktree: run \`git init\` there and commit once, then send again.`,

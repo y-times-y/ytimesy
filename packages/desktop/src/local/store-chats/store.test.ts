@@ -213,6 +213,7 @@ describe("the store", () => {
 			{ version: 6 },
 			{ version: 7 },
 			{ version: 8 },
+			{ version: 9 },
 		]);
 		raw.close();
 	});

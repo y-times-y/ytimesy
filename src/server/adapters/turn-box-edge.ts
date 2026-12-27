@@ -181,6 +181,13 @@ export function createTurnBoxEdgeOps(
 			scope(() => localDeviceActive(userId, deviceId)),
 		registerDevice: (userId, deviceId, input) =>
 			scope(() => touchLocalDevice(userId, deviceId, input)),
+		askBeforePaid: (userId) =>
+			scope(async () => {
+				const { loadModelFailoverPreferences } = await import(
+					"./model-failover-preferences"
+				);
+				return (await loadModelFailoverPreferences(userId)).askBeforePaid;
+			}).catch(() => true),
 		// Moving a local-only chat (docs/design/local-only-chats.md, 4.6).
 		deviceMove: async (userId, _deviceId, request) => {
 			const [{ deviceMove }, { liveDeviceMovePorts }] = await Promise.all([

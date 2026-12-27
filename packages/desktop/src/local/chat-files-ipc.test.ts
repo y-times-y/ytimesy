@@ -60,6 +60,7 @@ it("registers the Files calls, each on its own channel", () => {
 		[
 			CHANNELS.localListChatFiles,
 			CHANNELS.localReadChatFile,
+			CHANNELS.localReadChatImage,
 			CHANNELS.localWriteChatFile,
 			CHANNELS.localReadChatChanges,
 		].sort(),

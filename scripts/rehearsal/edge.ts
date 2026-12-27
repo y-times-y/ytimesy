@@ -433,6 +433,12 @@ export class RehearsalEdge {
 					),
 					this.invoke(() =>
 						deliverBackgroundJob(this.input.machines, {
+							id: backgroundJobId(`cron:${minute}:chat-wakes`),
+							kind: "chat-wakes",
+						}),
+					),
+					this.invoke(() =>
+						deliverBackgroundJob(this.input.machines, {
 							id: backgroundJobId(`cron:${minute}:task-event`),
 							kind: "task-event",
 							eventId: null,

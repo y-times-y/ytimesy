@@ -1,7 +1,11 @@
+import type { WakeInput } from "#/domain/chat-wake";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type { HarnessVariant } from "#/domain/harness-variant";
 import type { HtmlPreviewPort } from "#/domain/html-render";
+import type { OwnModelRequest } from "#/domain/own-model";
+import type { SessionItem } from "#/domain/session-item";
 import type {
+	AgentSessionRecord,
 	agentSessionMetadataForOwner,
 	descendantTokenUsageItemsForOwner,
 } from "../adapters/agent-sessions";
@@ -77,6 +81,8 @@ import type { MachineGitStep } from "../services/machine-git";
 import type { McpConnection } from "../services/mcp-tools";
 import type { materializeMessageAttachments } from "../services/message-attachments";
 import type { FailoverPlan } from "../services/model-failover";
+import type { OwnModelAnswer } from "../services/own-model";
+import type { RunningTurnSettings } from "../services/own-model-cloud";
 import type { recordCloudProjectReport } from "../services/project-knowledge";
 import type {
 	loadAgentProjectSecrets,
@@ -88,6 +94,7 @@ import type {
 import type { withPushResultNotices } from "../services/push-approval";
 import type { startQueuedUserTurn } from "../services/queued-user-messages";
 import type { SubagentToolDeps } from "../services/subagent-tools";
+import type { PeerSendAnswer } from "../services/thread-peer-paid";
 import type { commitSessionTurn } from "../services/turn-commit";
 import type { subagentMemory, turnMemory } from "../services/turn-memory";
 import type { WorkspaceMachines } from "../services/workspace-machines";
@@ -323,12 +330,36 @@ export interface TurnPorts {
 		readonly hop: number;
 		readonly turnId: string;
 		readonly machines?: WorkspaceMachines;
+	}) => Promise<PeerSendAnswer>;
+	/** wake_me's answer, from where the chat's wakes are kept (chat-wake.ts). */
+	readonly wakes: (input: {
+		readonly userId: string;
+		readonly sessionId: string;
+		readonly input: WakeInput;
 	}) => Promise<string>;
+	/** Only a computer's turn has it: whether this computer would wake its helpers. Unset elsewhere: they are woken. */
+	readonly wakesHelpers?: () => boolean;
+	/**
+	 * A helper's turn completed: true when it still waits to be woken
+	 * (domain/helper-wait.ts) and was put to waiting, so nothing is reported.
+	 */
+	readonly parkWaitingHelper: (
+		helper: AgentSessionRecord,
+		items: readonly SessionItem[],
+	) => Promise<boolean>;
+	/** change_model's answer, from where the chat is kept (own-model.ts). */
+	readonly ownModel: (input: {
+		readonly userId: string;
+		readonly sessionId: string;
+		readonly request: OwnModelRequest;
+		readonly running: RunningTurnSettings;
+	}) => Promise<OwnModelAnswer>;
 	readonly peerThreadRead: (input: {
 		readonly userId: string;
 		readonly projectId: string;
 		readonly selfId: string;
-		readonly id: string;
+		/** Absent: the project's other threads. */
+		readonly id?: string;
 	}) => Promise<string>;
 	/**
 	 * Set on a box: the failover plan, made by the edge from the turn's own

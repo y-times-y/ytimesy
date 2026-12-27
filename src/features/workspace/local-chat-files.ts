@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 import { desktopBridge } from "#/domain/desktop-bridge";
 import { desktopErrorMessage } from "#/domain/desktop-errors";
+import type { WorkspaceFilePreview } from "#/domain/file-preview";
 import type { FileChangeEntry } from "#/domain/session-item";
 import type {
 	WorkspaceExplorerListing,
@@ -92,6 +93,34 @@ export function localSourceQuery(local: LocalChatFiles, path?: string) {
 			if ("tooLarge" in file)
 				throw new Error("This file is too large to show.");
 			return { path, text: file.text, version: file.version };
+		},
+		staleTime: 0,
+		retry: false,
+	});
+}
+
+/** An image the chat names, read from this computer for its preview. */
+export function localImageQuery(local: LocalChatFiles, path: string) {
+	return queryOptions({
+		queryKey: ["local-chat-image", local.folder, local.sessionId, path],
+		queryFn: async (): Promise<WorkspaceFilePreview> => {
+			const read = desktopBridge()?.local?.readChatImage;
+			if (!read)
+				return {
+					kind: "unavailable",
+					reason: "Update the ytimesy app to see images here.",
+				};
+			try {
+				const image = await read(local.folder, local.sessionId, path);
+				return "tooLarge" in image
+					? { kind: "unavailable", reason: "This image is too large to show." }
+					: { kind: "image", dataUrl: image.dataUrl };
+			} catch (error) {
+				return {
+					kind: "unavailable",
+					reason: desktopErrorMessage(error, "Could not open that image."),
+				};
+			}
 		},
 		staleTime: 0,
 		retry: false,

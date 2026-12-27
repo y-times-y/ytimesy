@@ -107,6 +107,32 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				"Thread text",
 			],
 			[
+				"wakes",
+				() =>
+					ports.wakes({
+						userId: USER,
+						sessionId: SESSION,
+						input: { action: "list" },
+					}),
+				{ input: { action: "list" } },
+				"No active wakes.",
+			],
+			[
+				"ownModel",
+				() =>
+					ports.ownModel({
+						userId: USER,
+						sessionId: SESSION,
+						request: { model: "claude-code/opus", continue: true },
+						running: { reasoning: "low" },
+					}),
+				{
+					request: { model: "claude-code/opus", continue: true },
+					running: { reasoning: "low" },
+				},
+				{ changed: false, error: "No." },
+			],
+			[
 				"peerSend",
 				() =>
 					ports.peerThreadSend({
@@ -116,9 +142,11 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 						id: "t2",
 						text: "hi",
 						mode: "queue",
+						exchangeId: "x1",
+						hop: 1,
 						turnId: "turn-1",
 					}),
-				{ id: "t2", text: "hi", mode: "queue" },
+				{ id: "t2", text: "hi", mode: "queue", exchangeId: "x1", hop: 1 },
 				"Sent",
 			],
 			[

@@ -467,6 +467,15 @@ export interface LocalChatsReadBridge {
 		readonly chatId: string;
 		readonly inChat?: string;
 	}): Promise<boolean>;
+	/**
+	 * What a chat this computer holds waits to be woken for (chat-wake.ts).
+	 * With `cancel` (a wake's id, or its command's), that one ends first.
+	 * Absent in an older app.
+	 */
+	wakes?(input: {
+		readonly chatId: string;
+		readonly cancel?: string;
+	}): Promise<readonly import("./chat-wake").WakeLineView[]>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */
@@ -946,6 +955,16 @@ export interface LocalChatsBridge {
 		| { binary: true }
 		| { tooLarge: true }
 	>;
+	/**
+	 * An image an agent names in the chat, as a data URL: a relative path of that
+	 * worktree, or a full path inside it or a temporary folder of this computer
+	 * (where agents keep screenshots). Nothing else opens. Absent in older apps.
+	 */
+	readChatImage?(
+		folder: string,
+		sessionId: string,
+		imagePath: string,
+	): Promise<{ dataUrl: string } | { tooLarge: true }>;
 	/**
 	 * Saves the user's edit of one existing text file of that worktree. `base`
 	 * is the version the page read (or `overwrite`: keep mine over a changed

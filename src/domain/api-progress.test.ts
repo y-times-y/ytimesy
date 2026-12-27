@@ -102,6 +102,39 @@ it("keeps the last known context during compaction and clears the compacting sta
 	expect(recordedContextUsage(items)?.context?.last.totalTokens).toBe(100);
 });
 
+it("sizes a reading without a window (Claude Code, mid-turn) by the last window named", () => {
+	const message = (
+		id: string,
+		contextUsage?: Extract<
+			SessionItem,
+			{ kind: "userMessage" }
+		>["contextUsage"],
+	): SessionItem => ({
+		kind: "userMessage",
+		id: SessionItemId(id),
+		text: id,
+		...(contextUsage ? { contextUsage } : {}),
+	});
+	const reading = (totalTokens: number, modelContextWindow: number | null) => ({
+		compacting: false,
+		context: { last: { totalTokens }, modelContextWindow },
+	});
+	const first = message("first", reading(100, 1000));
+	expect(
+		recordedContextUsage([first, message("second", reading(300, null))]),
+	).toEqual(reading(300, 1000));
+	expect(
+		recordedContextUsage([first, message("second", reading(300, 2000))]),
+	).toEqual(reading(300, 2000));
+	expect(
+		recordedContextUsage([first, message("second", { compacting: true })]),
+	).toEqual({ ...reading(100, 1000), compacting: true });
+	expect(recordedContextUsage([message("only", reading(300, null))])).toEqual(
+		reading(300, null),
+	);
+	expect(recordedContextUsage([message("only")])).toBeUndefined();
+});
+
 it("keeps replace on a secret request, so the card can say it replaces a value", () => {
 	const items = applyApiProgress([], "turn", {
 		type: "tool-result",

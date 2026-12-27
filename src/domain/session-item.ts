@@ -2,6 +2,7 @@ import { pendingPlanId } from "./agent-plan";
 import type { AgentTodo } from "./agent-todos";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { BackgroundCommandRecord } from "./background-command";
+import type { ChatEvent } from "./chat-event";
 import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
 import {
@@ -16,6 +17,7 @@ import type { MemoryRecall, SavedMemoryLine } from "./memory-marker";
 import type { MessageAttachment } from "./message-attachment";
 import type { FailoverReason } from "./model-failover";
 import type { NextSuggestion } from "./next-suggestion";
+import type { OwnModelChange } from "./own-model";
 import type { PushApprovalRequest, PushResult } from "./push-approval";
 import { visibleRuntimeUserText } from "./runtime-handoff";
 import type { RequestableSecretKind, RequestedSecret } from "./secret-request";
@@ -176,6 +178,12 @@ export type UserQuestionItem = {
 	readonly kind: "userQuestion";
 	readonly id: SessionItemId;
 	readonly questions: readonly UserQuestion[];
+	/**
+	 * Set by ytimesy when it asks before a model that bills an API key
+	 * (paid-model.ts): the one model a yes covers. An agent's own question
+	 * (ask_user) never has it.
+	 */
+	readonly paidModel?: { readonly id: string; readonly label: string };
 };
 
 /**
@@ -320,6 +328,8 @@ export type NoticeSessionItem = {
 	 * (childTaskPublicItems). It shows nothing; it ends the turn before it.
 	 */
 	readonly wake?: true;
+	/** The wake the chat's agent had set for itself: shown as one line. */
+	readonly event?: ChatEvent;
 	readonly timing?: UserMessageItem["timing"];
 	/**
 	 * The turn's pull request handoff (pull-request-handoff-item.ts): pushing
@@ -345,6 +355,8 @@ export type NoticeSessionItem = {
 	 * harness keeps it working until it marks the goal complete or blocked.
 	 */
 	readonly goal?: { readonly state: Goal; readonly toolMark: number };
+	/** The agent changed its own model or reasoning (own-model.ts). */
+	readonly modelChange?: OwnModelChange;
 };
 
 export type PullRequestHandoffState =

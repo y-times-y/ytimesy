@@ -479,3 +479,60 @@ describe("folders", () => {
 		expect(listed.chats[0]?.folder).toBe("/Users/me/code/app");
 	});
 });
+
+describe("what runs in a chat (openCommands)", () => {
+	const command = (id: string, exitCode?: number) =>
+		({
+			...tool(id, "started"),
+			background: {
+				id: `claude-${id}`,
+				label: id,
+				startedAt: 5,
+				...(exitCode === undefined ? {} : { exitCode, endedAt: 9 }),
+			},
+		}) as unknown as SessionItem;
+	const turn = (n: number, items: SessionItem[]) => {
+		const at = {
+			chatId: "c",
+			turnId: `t${n}`,
+			fromId: String(items[0]?.id),
+		};
+		store.receiveTurn({
+			...at,
+			epoch: "e",
+			items: items.slice(0, 1),
+			messages: [{ role: "user", content: "x" }],
+			messagesFrom: 0,
+		});
+		store.finalizeTurn({ ...at, state: "completed", items });
+	};
+	const said = () => {
+		const page = readPage(store, { chatId: "c", turns: 1 });
+		if (!page.local) throw new Error(page.reason);
+		return page;
+	};
+	const ids = () => said().openCommands?.running.map(({ id }) => id);
+
+	it("names one from before the page, and follows its end, a new one and a turn rewritten shorter", () => {
+		turn(0, [user("u0"), command("old"), reply("a0")]);
+		for (let n = 1; n < 40; n++) turn(n, [user(`u${n}`), reply(`a${n}`)]);
+		const first = said();
+		expect(first.items.some((item) => String(item.id) === "old")).toBe(false);
+		expect(ids()).toEqual(["claude-old"]);
+
+		// The end is written on the old card: the page's turns do not change, the answer does.
+		store.replaceItem("c", command("old", 0));
+		const since = readSince(store, { chatId: "c", ...first.token });
+		if (!since.local) throw new Error(since.reason);
+		expect(since.openCommands?.running).toEqual([]);
+
+		turn(40, [user("u40"), command("new"), command("other")]);
+		expect(ids()).toEqual(["claude-new", "claude-other"]);
+		turn(40, [user("u40"), command("new")]);
+		expect(ids()).toEqual(["claude-new"]);
+		// A store opened afresh finds the same.
+		store.close();
+		store = ChatStore.open(dir, KEY);
+		expect(ids()).toEqual(["claude-new"]);
+	});
+});
