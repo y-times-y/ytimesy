@@ -71,6 +71,7 @@ import type { PublicCodexSession } from "./codex-workspace-session";
 import {
 	type HarnessSessionScope,
 	readHarnessWorkspaceSession,
+	type StopOptions,
 	sendHarnessWorkspaceTask,
 	stopHarnessWorkspaceTurn,
 } from "./harness-workspace-session";
@@ -715,6 +716,7 @@ async function deliverQueuedSend(
 export function stopTurnKeepingQueue(
 	machines: WorkspaceMachines,
 	scope: HarnessSessionScope,
+	options: StopOptions = {},
 ): Effect.Effect<PublicCodexSession> {
 	const stopped = Effect.flatMap(
 		Effect.promise(async () => {
@@ -727,7 +729,7 @@ export function stopTurnKeepingQueue(
 					}),
 			);
 		}),
-		() => stopHarnessWorkspaceTurn(scope),
+		() => stopHarnessWorkspaceTurn(scope, options),
 	);
 	return Effect.flatMap(stopped, () =>
 		Effect.promise(async () => {

@@ -33,6 +33,7 @@ import {
 	withoutUnfinishedRequests,
 } from "#/domain/claude-code-stream";
 import { createClaudeLiveWords } from "#/domain/claude-live-words";
+import { helperMayWake } from "#/domain/helper-wait";
 import {
 	HTML_PREVIEW_TOOL,
 	HTML_RENDER_TOOL,
@@ -63,8 +64,10 @@ import { committedChangesItem, type SessionItem } from "#/domain/session-item";
 import { isSideChat } from "#/domain/side-chat";
 import { isReaderRole } from "#/domain/subagent";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
+import { apiAgentCommandTools } from "../services/api-agent-command-tools";
 import { askUserTools } from "../services/ask-user-tool";
 import { canvasTools } from "../services/canvas-tool";
+import { chatWakeTools } from "../services/chat-wake-tool";
 import { htmlRenderTools } from "../services/html-render-tool";
 import { memoryCoreTools } from "../services/memory-core-tools";
 import { chatMoveTools } from "../services/move-to-cloud-tool";
@@ -128,9 +131,11 @@ import {
 } from "./local-claude-config";
 import { startComputerTurnForClaude } from "./local-computer-use";
 import {
+	canWakeHelper,
 	fileHelperReport,
 	localDelegationTools,
 	localOwnModelTools,
+	parkWaitingHelper,
 } from "./local-delegation";
 import { localGitGuard } from "./local-git-guard";
 import { devicePushRequests, takeRefusedPush } from "./local-push-requests";
@@ -788,12 +793,37 @@ async function runClaudeCodeTurn(
 			: {};
 	// Moving this chat to the cloud: the same tool, approval and native
 	// question as our own agent's turn (deviceMoveForTurn, chatMoveTools).
+	const rootChat = Boolean(owner) && !owner?.parentSessionId;
+	const wakeableHelper =
+		owner !== null && helperMayWake(owner) && canWakeHelper(session);
 	const moveTools: ToolSet =
 		!ySquared && worktree
 			? chatMoveTools({
-					rootChat: Boolean(owner) && !owner?.parentSessionId,
+					rootChat,
 					turnId: turn.id,
 					ports: deviceMoveForTurn(session, { ...options, env: baseEnv }),
+				})
+			: {};
+	// Waking this chat, or this helper, later: the same tool as our own agent's. Its commands are ytimesy's own background commands.
+	const wakeTools: ToolSet =
+		session.localWakes && worktree && !ySquared && (rootChat || wakeableHelper)
+			? chatWakeTools({
+					helper: wakeableHelper,
+					answer: async (input) =>
+						(await session.port("wakes", { input })) as string,
+					items: () => items,
+					commandTools: apiAgentCommandTools({
+						workspace: async () => ({
+							machines: localWorkspaceMachines({ env }),
+							vm: localWorkspaceId(worktree.directory),
+							cwd: worktree.directory,
+						}),
+						sessionId: turn.session_id,
+						turnId: turn.id,
+						readOnly,
+						signal: delegationAbort.signal,
+						once: (_id, run) => run(),
+					}),
 				})
 			: {};
 	// Bash alone for files, as in the cloud, with view_image for pictures. The
@@ -821,6 +851,7 @@ async function runClaudeCodeTurn(
 					...Object.keys(delegation),
 					...(CHANGE_MODEL_TOOL in ownModelTools ? [CHANGE_MODEL_TOOL] : []),
 					...Object.keys(moveTools),
+					...Object.keys(wakeTools),
 				],
 		userSettings: claudeUserSettingsOn(baseEnv),
 		readOnly,
@@ -962,6 +993,7 @@ async function runClaudeCodeTurn(
 					...askUserTools(),
 					...pushApproval,
 					...moveTools,
+					...wakeTools,
 					...ownModelTools,
 					...delegation,
 					...computerTurn?.tools,
@@ -1627,7 +1659,8 @@ async function runClaudeCodeTurn(
 		}
 		// A helper's report goes with finalize (a lead's own turn files none).
 		debugStep("claude:finalize-start");
-		await fileHelperReport(session, "completed", answer.text, writerReport());
+		if (!owner || !parkWaitingHelper(session, owner, items))
+			await fileHelperReport(session, "completed", answer.text, writerReport());
 		const saved = await session.finalize("completed", items, messages);
 		debugStep("claude:finalize-end", { saved: String(saved) });
 		if (

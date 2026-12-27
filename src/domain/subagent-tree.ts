@@ -9,6 +9,7 @@ import {
 	helperKindOf,
 	helperReference,
 } from "./helper-names";
+import { restedMs } from "./helper-wait";
 import { sessionBilling } from "./model-pricing";
 import {
 	type SessionItem,
@@ -90,7 +91,7 @@ export type SubagentTree = {
 };
 
 /**
- * When a finished agent stopped: its last turn's recorded end, or for turns
+ * When an agent at rest (finished, or waiting to be woken) stopped: its last turn's recorded end, or for turns
  * from before ends were recorded its row's update time. Null while it works.
  * A finished helper's clock and VM minutes stop here, not at now.
  */
@@ -99,7 +100,7 @@ function finishedAt(
 	items: readonly SessionItem[],
 ) {
 	const status = taskStatusFromTurn(session.turnStatus, session.taskState);
-	if (status === "working" || status === "waiting") return null;
+	if (status === "working") return null;
 	const end = lastTurnEnd(items) ?? Date.parse(session.updatedAt);
 	return Number.isFinite(end) ? end : null;
 }
@@ -173,14 +174,15 @@ export function subagentTree(
 	for (const task of tasks) {
 		const session = byId.get(task.id);
 		if (!session?.agentRole) continue;
-		const end = Math.min(
-			now,
-			finishedAt(
-				session,
-				sessionItemsFromUnknown(session.items) as readonly SessionItem[],
-			) ?? now,
+		const items = sessionItemsFromUnknown(
+			session.items,
+		) as readonly SessionItem[];
+		const end = Math.min(now, finishedAt(session, items) ?? now);
+		// Its working time: waiting between turns is no work.
+		const minutes = Math.max(
+			0,
+			(end - Date.parse(session.createdAt) - restedMs(items)) / 60_000,
 		);
-		const minutes = Math.max(0, (end - Date.parse(session.createdAt)) / 60_000);
 		const shortName = identities.get(task.id)?.name ?? "subagent";
 		nodes.push({
 			id: task.id,

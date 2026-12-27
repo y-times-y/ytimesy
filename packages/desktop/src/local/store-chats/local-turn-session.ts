@@ -239,9 +239,24 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		};
 	};
 
+	/** What ytimesy's own message runs a chat on: its agent's change of model, else its last turn's. */
+	const nextRoute = (chatId: string) => {
+		const meta = store.chatInfo(chatId)?.meta;
+		return meta?.nextModel ?? localRouteOf(routes.get(chatId) ?? meta?.route);
+	};
+
 	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
 		const chatId = inner.turn.session_id;
 		const turnId = inner.turn.id;
+		void safe(
+			"next-model",
+			chatId,
+			() => {
+				if (store.chatInfo(chatId)?.meta?.nextModel)
+					store.setChatMeta(chatId, { nextModel: undefined });
+			},
+			undefined,
+		);
 		routes.set(chatId, {
 			modelId: inner.turn.model_id,
 			revision: inner.turn.connection_revision,
@@ -545,15 +560,53 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						}),
 				},
 				outgoing: store,
+				wakes: {
+					all: () => safe("wakes", undefined, () => store.wakes(), []),
+					// Not `safe`: a wake that was not written down must not be promised or sent.
+					save: (wake) => store.wakeSave(wake),
+					remove: (id) =>
+						safe(
+							"wake-remove",
+							undefined,
+							() => store.wakeRemove(id),
+							undefined,
+						),
+					route: (chatId) =>
+						safe("wake-route", undefined, () => nextRoute(chatId), null),
+					live: (chatId) =>
+						safe(
+							"wake-chat",
+							undefined,
+							() => {
+								const meta = store.chatInfo(chatId)?.meta;
+								return !meta?.hiddenAt && !meta?.movedToCloud;
+							},
+							true,
+						),
+					recentChats: () =>
+						safe(
+							"wake-chats",
+							undefined,
+							() =>
+								store
+									.chatInfos()
+									.filter((chat) => !chat.meta?.hiddenAt)
+									.slice(0, 30)
+									.map((chat) => chat.id),
+							[],
+						),
+				},
 				noteModel: (chatId, modelId) =>
 					void safe(
 						"note-model",
 						chatId,
-						() =>
-							rememberView(store, {
+						() => {
+							store.setChatMeta(chatId, { nextModel: modelId });
+							return rememberView(store, {
 								chatId,
 								fields: { listedModelId: modelId, listedModelAt: Date.now() },
-							}),
+							});
+						},
 						false,
 					),
 				openBackground: (chatId, also = []) =>
@@ -563,9 +616,7 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 						() => {
 							const info = store.chatInfo(chatId);
 							const folder = info?.meta?.folder;
-							const modelId = localRouteOf(
-								routes.get(chatId) ?? info?.meta?.route,
-							);
+							const modelId = nextRoute(chatId);
 							if (!folder || !modelId) return null;
 							// Only the newest tool calls are opened (a command card is one).
 							const calls = store

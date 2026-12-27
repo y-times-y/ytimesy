@@ -1,8 +1,11 @@
+import type { WakeInput } from "#/domain/chat-wake";
 import type { ClaudeRunnerBox } from "#/domain/claude-runner";
 import type { HarnessVariant } from "#/domain/harness-variant";
 import type { HtmlPreviewPort } from "#/domain/html-render";
 import type { OwnModelRequest } from "#/domain/own-model";
+import type { SessionItem } from "#/domain/session-item";
 import type {
+	AgentSessionRecord,
 	agentSessionMetadataForOwner,
 	descendantTokenUsageItemsForOwner,
 } from "../adapters/agent-sessions";
@@ -327,6 +330,22 @@ export interface TurnPorts {
 		readonly turnId: string;
 		readonly machines?: WorkspaceMachines;
 	}) => Promise<string>;
+	/** wake_me's answer, from where the chat's wakes are kept (chat-wake.ts). */
+	readonly wakes: (input: {
+		readonly userId: string;
+		readonly sessionId: string;
+		readonly input: WakeInput;
+	}) => Promise<string>;
+	/** Only a computer's turn has it: whether this computer would wake its helpers. Unset elsewhere: they are woken. */
+	readonly wakesHelpers?: () => boolean;
+	/**
+	 * A helper's turn completed: true when it still waits to be woken
+	 * (domain/helper-wait.ts) and was put to waiting, so nothing is reported.
+	 */
+	readonly parkWaitingHelper: (
+		helper: AgentSessionRecord,
+		items: readonly SessionItem[],
+	) => Promise<boolean>;
 	/** change_model's answer, from where the chat is kept (own-model.ts). */
 	readonly ownModel: (input: {
 		readonly userId: string;

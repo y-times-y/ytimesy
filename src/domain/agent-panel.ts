@@ -87,6 +87,10 @@ export type BackgroundRun = {
 	readonly exitCode?: number | null;
 	readonly startedAt: number;
 	readonly endedAt?: number | null;
+	/** The chat asked to be woken by it (chat-wake.ts): shown as a waiting line, not in the list. */
+	readonly wake?: true;
+	/** The chat or helper whose command it is. */
+	readonly chatId: string;
 };
 
 /** A steering message to a helper that its next step has not taken yet. */
@@ -268,7 +272,10 @@ export function agentDoing(input: {
 	readonly items: readonly SessionItem[];
 	readonly title: string;
 	readonly summary?: string | null;
+	/** It rests until it is woken (helper-wait.ts), and its summary says for what. */
+	readonly waits?: boolean;
 }): string {
+	if (input.waits) return firstLine(input.summary) || "waiting";
 	const items = withoutWakeTurnStarts(input.items);
 	if (input.status === "done")
 		return (
@@ -362,7 +369,9 @@ export function helperRowLine(
 export function helperMetric(task: AgentTaskActivity): AgentMetric {
 	const round = task.subagent?.budget?.sidekick?.roundStartedAt;
 	const startedAt = Date.parse(round ?? task.createdAt);
-	const ended = helperStatus(task.status) !== "working";
+	// Waiting to be woken is no work: its clock rests with its turn.
+	const ended =
+		task.status === "waiting" || helperStatus(task.status) !== "working";
 	const spend = task.subagent?.spend;
 	const end = ended
 		? (lastTurnEnd(task.items) ?? Date.parse(task.updatedAt))
@@ -451,13 +460,15 @@ export function backgroundRunsFromReadModel(
 	byChat: Readonly<Record<string, readonly RunningBackgroundCommand[]>>,
 ): BackgroundRun[] {
 	const runs = new Map<string, BackgroundRun>();
-	for (const commands of Object.values(byChat))
+	for (const [chatId, commands] of Object.entries(byChat))
 		for (const command of commands)
 			runs.set(command.id, {
 				id: command.id,
+				chatId,
 				command: command.label,
 				status: command.status,
 				startedAt: command.startedAt,
+				...(command.wake ? { wake: true as const } : {}),
 			});
 	return [...runs.values()].sort((a, b) => a.startedAt - b.startedAt);
 }
@@ -606,6 +617,7 @@ export function agentPanelRows(input: {
 						items: task.items,
 						title: "",
 						summary: task.summary,
+						waits: task.status === "waiting",
 					}),
 				),
 				queued: queuedSteeringFor(task).length,

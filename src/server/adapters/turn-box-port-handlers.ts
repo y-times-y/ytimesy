@@ -549,6 +549,15 @@ async function handle(
 				id: call.args.id,
 			});
 		}
+		case "wakes":
+			// The app answers this one itself (local-chat-wakes.ts); here means it holds no copy of its chats.
+			if (turn.executor === "device")
+				return "Not created. This computer keeps no copy of its chats, so nothing here could wake this one.";
+			return (await import("../services/chat-wakes")).answerWakeCall({
+				userId: user,
+				sessionId: turn.session_id,
+				input: call.args.input,
+			});
 		case "ownModel":
 			return (await import("../services/own-model-cloud")).answerCloudOwnModel({
 				userId: user,

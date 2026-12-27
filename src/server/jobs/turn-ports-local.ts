@@ -205,6 +205,13 @@ export const localTurnPorts: TurnPorts = {
 			machines: input.machines,
 		});
 	},
+	wakes: async (input) =>
+		(await import("../services/chat-wakes")).answerWakeCall(input),
+	parkWaitingHelper: async (helper, items) =>
+		(await import("../services/helper-waits")).parkedInsteadOfReported(
+			helper,
+			items,
+		),
 	ownModel: async (input) =>
 		(await import("../services/own-model-cloud")).answerCloudOwnModel(input),
 	peerThreadRead: async (input) =>

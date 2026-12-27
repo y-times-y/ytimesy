@@ -17,6 +17,8 @@ export type BackgroundCommandRecord = {
 	readonly label: string;
 	/** Epoch ms. */
 	readonly startedAt: number;
+	/** The agent waits for it (wake_me): the chat shows what for, with Cancel. */
+	readonly wake?: true;
 	/** Set once it exited: its exit status, or "interrupted" when none was recorded. */
 	readonly exitCode?: number | "interrupted";
 	/** Epoch ms; set with exitCode. */
@@ -51,6 +53,30 @@ export function backgroundCommandLabel(command: string): string {
 	return text.length > LABEL_MAX_CHARACTERS
 		? `${text.slice(0, LABEL_MAX_CHARACTERS - 1)}…`
 		: text;
+}
+
+/** The record of a tool result that started a background command, by itself (lean-engine.ts) or to wait for it (chat-wake-tool.ts). */
+export function startedBackgroundRecord(
+	value: unknown,
+	now: number,
+): BackgroundCommandRecord | null {
+	const output = value as Record<string, unknown> | null;
+	if (
+		output?.background !== true ||
+		output.status !== "running" ||
+		typeof output.id !== "string" ||
+		typeof output.command !== "string"
+	)
+		return null;
+	return {
+		id: output.id,
+		label:
+			typeof output.label === "string"
+				? output.label
+				: backgroundCommandLabel(output.command),
+		startedAt: now,
+		...(output.wake === true ? { wake: true as const } : {}),
+	};
 }
 
 export function backgroundCommandStatus(
@@ -90,6 +116,7 @@ export type RunningBackgroundCommand = {
 	readonly id: string;
 	readonly label: string;
 	readonly startedAt: number;
+	readonly wake?: true;
 	readonly status: "running";
 };
 
@@ -120,6 +147,7 @@ export function runningBackgroundCommands(
 			id: record.id,
 			label: record.label,
 			startedAt: record.startedAt,
+			...(record.wake ? { wake: true as const } : {}),
 			status: "running",
 		});
 	}

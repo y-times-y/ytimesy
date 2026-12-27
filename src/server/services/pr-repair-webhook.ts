@@ -8,6 +8,7 @@ import {
 } from "#/domain/pr-repair-signal";
 import { stagePullRequestWakes } from "../adapters/pull-request-links";
 import { enqueuePrRepair } from "../jobs/queue";
+import { receiveGithubWakeEvent } from "./chat-wakes";
 
 /** Fail closed unless explicitly enabled and signed; never log raw webhook payloads. */
 export async function receivePrRepairWebhook(request: Request) {
@@ -36,8 +37,10 @@ export async function receivePrRepairWebhook(request: Request) {
 	} catch {
 		return new Response("Invalid JSON", { status: 400 });
 	}
+	const event = request.headers.get("x-github-event") ?? "";
+	await receiveGithubWakeEvent({ event, deliveryId: deliveryId.data, payload });
 	const signal = parsePrRepairSignal(
-		request.headers.get("x-github-event") ?? "",
+		event,
 		payload,
 		process.env.GITHUB_APP_SLUG,
 	);

@@ -68,6 +68,24 @@ describe("localHelperTasks", () => {
 		expect(task).toMatchObject({ access: "read_write", placement: "fresh" });
 		expect(task?.subagent?.vm).toBe("fork");
 	});
+	it("says what a waiting helper waits for", () => {
+		const [task] = localHelperTasks({
+			rootId: "root",
+			helpers: [
+				helper({
+					taskState: "waiting",
+					waitingFor: "Waiting for the CI run",
+				}),
+			],
+			pages: new Map(),
+			harnessId: "api",
+		});
+		expect(task).toMatchObject({
+			status: "waiting",
+			summary: "Waiting for the CI run",
+		});
+	});
+
 	it("says a helper the app closed on was interrupted, never running", () => {
 		const [task] = localHelperTasks({
 			rootId: "root",

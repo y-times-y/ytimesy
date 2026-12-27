@@ -276,6 +276,14 @@ export function toolActivity(item: DynamicToolCallItem): ToolActivity {
 			return { verb: "Waited for command output", glyph: "wait" };
 		case "stop_command":
 			return { verb: "Stopped command", glyph: "stop" };
+		case "wake_me": {
+			if (input.action === "list") return { verb: "Listed its wakes" };
+			if (input.action === "cancel") return { verb: "Cancelled a wake" };
+			// Refused: it must not read as if the chat waits.
+			if (/Not created\./.test(item.output ?? ""))
+				return { verb: "Set no wake for", target: text("reason") };
+			return { verb: "Set a wake for", target: text("reason") };
+		}
 		case "lean:stdin":
 			return text("chars")?.includes("\u0003")
 				? { verb: "Stopped command", glyph: "stop" }

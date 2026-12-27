@@ -10,6 +10,7 @@ import {
 } from "#/domain/api-turn-failure";
 import { artifactInstructions } from "#/domain/artifact";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
+import { WAKE_TOOL } from "#/domain/chat-wake";
 import { CLAUDE_AGENT_RUNNER_SCRIPT } from "#/domain/claude-agent-runner";
 import {
 	CLAUDE_BOX_TOOLS_ACTIVE,
@@ -198,6 +199,8 @@ export type ClaudeCodeStepInput = {
 	readonly pollWaitMs?: number;
 	/** A read-only helper: the CLI runs as the reader user, without write tools. */
 	readonly reader: boolean;
+	/** wake_me is among its tools: the prompt names it. */
+	readonly wakes?: boolean;
 	/**
 	 * Set when this machine is a runner box and the code is on the chat's
 	 * machine at `repository`: Claude's own file and shell tools are off and
@@ -500,6 +503,7 @@ export function systemPrompt(
 	pullRequest?: string,
 	secretsLine?: string,
 	delegation?: string,
+	wakes = !reader,
 ) {
 	if (ySquared)
 		return ySquaredClaudePrompt(ySquared.instructions, ySquared.tools);
@@ -522,6 +526,7 @@ export function systemPrompt(
 			"agent",
 			"request_project_secret",
 			"ask_user",
+			...(wakes ? [WAKE_TOOL] : []),
 		]),
 		reader ? "" : PULL_REQUEST_INSTRUCTIONS,
 		reader ? "" : (pullRequest ?? ""),
@@ -1321,6 +1326,7 @@ async function launchRun(
 				input.pullRequestNote,
 				input.secretsLine,
 				input.delegation,
+				input.wakes,
 			),
 		},
 		{ path: `${runDirectory}/prompt`, contents: prompt },

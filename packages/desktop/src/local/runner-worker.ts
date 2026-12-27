@@ -1062,6 +1062,19 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 			} satisfies RunnerWorkerMessage);
 			return;
 		}
+		// What a chat waits for: the runner keeps the wakes and stops a command.
+		if (request?.op === "wakes") {
+			const reply = (answer: unknown) =>
+				parentPort?.postMessage({
+					type: "chats-reply",
+					id: message.id,
+					answer,
+				} satisfies RunnerWorkerMessage);
+			void runner
+				.wakes(request.chatId, request.cancel)
+				.then(reply, () => reply([]));
+			return;
+		}
 		// The text index starts a few seconds after the page first asks for the
 		// chat list (never at store open), and again when a search finds chats
 		// changed since: a few chats per step, between the runner's own work.

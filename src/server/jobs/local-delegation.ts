@@ -1,5 +1,6 @@
 import { type ToolSet, tool } from "ai";
 import { z } from "zod";
+import { helperMayWake, helperWaitingText } from "#/domain/helper-wait";
 import type { SessionItem } from "#/domain/session-item";
 import {
 	SUBAGENT_MODELS_TOOL,
@@ -33,6 +34,30 @@ import { boxSubagentToolDeps } from "./turn-box-ports";
  * Nothing is served for a chat whose content stays on this computer (the
  * local-only mode): it has no helper store yet, so Claude keeps its own tool.
  */
+
+/** Whether this app keeps the wakes of the helper this turn is of. */
+export const canWakeHelper = (
+	session: Pick<TurnBoxTurnSession, "hasLocalHelpers" | "localWakes">,
+) => session.hasLocalHelpers() && session.localWakes?.waitsFor !== undefined;
+
+/**
+ * A helper's completed turn on either route: when it still waits to be woken,
+ * its host is told so in place of a report, and this answers true.
+ */
+export function parkWaitingHelper(
+	session: Pick<
+		TurnBoxTurnSession,
+		"hasLocalHelpers" | "localWakes" | "waitingFor"
+	>,
+	helper: Pick<AgentSessionRecord, "agentRole" | "agentBudget">,
+	items: readonly SessionItem[],
+): boolean {
+	if (!helperMayWake(helper) || !canWakeHelper(session)) return false;
+	const waits = session.localWakes?.waitsFor?.(items) ?? [];
+	if (!waits.length) return false;
+	session.waitingFor = helperWaitingText(waits);
+	return true;
+}
 
 /**
  * A helper on the Claude Code route files its report with finalize, as a helper

@@ -794,6 +794,8 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 		};
 		ports.canvasRevision = async () => 0;
 		ports.peerThread = async ({ id }: { id: string }) => `read ${id}`;
+		ports.wakes = async (args: { input: { action: string } }) =>
+			`wakes ${args.input.action}`;
 		ports.peerSend = async ({ id, mode }: { id: string; mode: string }) =>
 			`sent ${id} ${mode}`;
 		const remote: string[] = [];
@@ -849,6 +851,7 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				"run_code",
 				"read_thread",
 				"message_thread",
+				"wake_me",
 			].sort(),
 		);
 		// A cloud chat's agent knows how ytimesy itself is changed.
@@ -938,6 +941,12 @@ describe("every product tool on a box (a real shell as the VM, the database bloc
 				.call?.output,
 		).toContain("sent t2 steer");
 	}, 120_000);
+
+	it("asks the edge about what wakes the chat, without the database", async () => {
+		const { call } = await run("wake_me", { action: "list" });
+		expect(call?.output).toContain("wakes list");
+		expect(dbCalls.stacks).toEqual([]);
+	}, 60_000);
 
 	it("reads and changes files on the VM with bash and shows an image, with receipts at the edge", async () => {
 		const read = await run("bash", { command: "cat README.md" });

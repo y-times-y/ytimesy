@@ -1,4 +1,5 @@
 import { isClaudeCommandId } from "#/domain/background-command";
+import type { WakeLineView } from "#/domain/chat-wake";
 import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
 import type { HtmlPreviewPort } from "#/domain/html-render";
 import { SessionItemId } from "#/domain/ids";
@@ -25,7 +26,11 @@ import {
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
-import { observeBackgroundCommands } from "../services/background-command-observation";
+import { STOPPED_COMMAND_STATUS } from "../services/api-agent-command-tools";
+import {
+	observeBackgroundCommands,
+	stopBackgroundCommand,
+} from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
@@ -54,6 +59,7 @@ import {
 } from "./device-workspace";
 import { createLocalBackgroundWake } from "./local-background-wake";
 import { createChangeNotice } from "./local-change-notice";
+import { createLocalChatWakes } from "./local-chat-wakes";
 import {
 	type ClaudePids,
 	createLocalClaudeBackground,
@@ -65,6 +71,7 @@ import {
 	createLocalHelpers,
 	type LocalHelpersLink,
 } from "./local-helper-runner";
+import { createLocalHelperWaits } from "./local-helper-waits";
 import { localOnlyPorts } from "./local-only-ports";
 import { createLocalOwnModel, type LocalOwnModel } from "./local-own-model";
 import {
@@ -614,11 +621,32 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			: {}),
 		...(claudeBackground ? { claudeBackground } : {}),
 	});
+	/** A turn here keeps its wakes in the app, a chat's own and its helpers' alike. */
+	const keepWakesOf = (session: TurnBoxTurnSession) => {
+		const chatId = session.turn.session_id;
+		if (!chatWakes) return;
+		const helperWaits = helperLink?.isHelper(chatId) ? waits : null;
+		session.localWakes = {
+			answer: (input) => chatWakes.answer(chatId, input),
+			waiting: () => chatWakes.waiting(chatId).length,
+			...(helperWaits
+				? { waitsFor: (items) => helperWaits.waitsFor(chatId, items) }
+				: {}),
+		};
+	};
+	/** A wake or a command's exit, to the chat's queue or the helper's host. */
+	const wakeChat = async (request: LocalSendRequest) => {
+		if (helperLink?.isHelper(request.chatId))
+			return { started: helperLink.wake(request.chatId, request.text) };
+		// On the model the chat is on now: its agent may have changed it before it slept.
+		return submitToQueue(request) ?? null;
+	};
 	/** The app's queue behind a turn's chat: what the person sends now reaches the turn. */
 	const queuedSendsOf = (session: TurnBoxTurnSession) => {
 		const queue = localQueue;
 		const chatId = session.turn.session_id;
 		if (!queue || !chatId) return;
+		keepWakesOf(session);
 		session.localOwnModel = ownModel;
 		session.queuedSends = {
 			released: () => queue.released(chatId),
@@ -1164,13 +1192,18 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		ownSend && localQueue && openBackground
 			? createLocalBackgroundWake({
 					open: (chatId) =>
-						openBackground(chatId, [
-							...(claudeBackground
-								?.running(chatId)
-								.map((task) => task.commandId) ?? []),
-							...(claudeBackground?.untold(chatId) ?? []),
-						]),
-					idle: (chatId) => chatSettled(ownSend.chatState(chatId) ?? ""),
+						helperLink?.isHelper(chatId)
+							? openHelperCommands(chatId)
+							: openBackground(chatId, [
+									...(claudeBackground
+										?.running(chatId)
+										.map((task) => task.commandId) ?? []),
+									...(claudeBackground?.untold(chatId) ?? []),
+								]),
+					idle: (chatId) =>
+						helperLink?.isHelper(chatId)
+							? helperLink.waiting().includes(chatId)
+							: chatSettled(ownSend.chatState(chatId) ?? ""),
 					observe: async ({ chatId, folder, ids }) => {
 						const own = ids.filter((id) => !isClaudeCommandId(id));
 						const seen = own.length
@@ -1192,14 +1225,78 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					...(ownSend.closeBackground
 						? { close: ownSend.closeBackground }
 						: {}),
-					wake: async (request) => submitToQueue(request),
+					wake: wakeChat,
+				})
+			: null;
+	/** A helper's commands run beside its chat's: in that chat's folder. */
+	const openHelperCommands = (helperId: string) => {
+		const helper = helperStore?.storage.get(helperId);
+		const folder =
+			helperStore?.facts(helperId).folder ??
+			(helper ? helperStore?.facts(helper.rootId).folder : null);
+		const ids = waits?.openCommands(helperId) ?? [];
+		return folder && helper?.listedModelId && ids.length
+			? { ids, folder, modelId: helper.listedModelId }
+			: null;
+	};
+	// What the chats here asked to be woken for, kept in the app's store.
+	const wakeStore = ownSend?.wakes;
+	const chatWakes =
+		wakeStore && localQueue
+			? createLocalChatWakes({
+					store: wakeStore,
+					route: (chatId) =>
+						helperStore?.storage.get(chatId)?.listedModelId ??
+						wakeStore.route(chatId),
+					live: wakeStore.live,
+					submit: wakeChat,
+					rootOf: (chatId) => helperLink?.rootOf(chatId) ?? null,
+					commandWakes: (rootId) =>
+						waits?.commandWakes(rootId) ?? { running: 0, today: 0 },
+					changed: (chatId) => notice?.changed(chatId),
+					...(options.now ? { now: options.now } : {}),
 				})
 			: null;
 	// Helpers of chats whose content stays on this computer (docs/local-helpers.md):
 	// a helper's turn runs here like a local-only turn of its own chat, and its
 	// report comes back to the lead as a message. Nothing about it reaches the server.
-	if (options.local?.helperStore && ownSend && localQueue) {
-		const store = options.local.helperStore;
+	const stopHelperCommand = async (helperId: string, commandId: string) => {
+		const open = openHelperCommands(helperId);
+		if (!open?.ids.includes(commandId)) return false;
+		await stopBackgroundCommand(
+			localWorkspaceMachines({ env: options.env }),
+			localWorkspaceId(open.folder),
+			helperId,
+			commandId,
+		);
+		// Nobody is woken by it: its card is closed here.
+		ownSend?.closeBackground?.(helperId, [
+			{
+				id: commandId,
+				label: "",
+				startedAt: 0,
+				endedAt: (options.now ?? Date.now)(),
+				exitCode: STOPPED_COMMAND_STATUS,
+				outputPath: "",
+				lastLines: "",
+			},
+		]);
+		return true;
+	};
+	const waits: ReturnType<typeof createLocalHelperWaits> | null =
+		helperStore && chatWakes
+			? createLocalHelperWaits({
+					storage: helperStore.storage,
+					items: helperStore.items,
+					wakes: chatWakes,
+					unread: (helperId) => helperLink?.hasUnreadWake(helperId) ?? false,
+					stopCommand: (helperId, commandId) =>
+						void stopHelperCommand(helperId, commandId).catch(() => undefined),
+					...(options.now ? { now: options.now } : {}),
+				})
+			: null;
+	if (helperStore && ownSend && localQueue) {
+		const store = helperStore;
 		helperLink = createLocalHelpers({
 			userId: ownSend.userId,
 			storage: store.storage,
@@ -1210,6 +1307,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				running++;
 				report();
 				ownTurns.add(session);
+				keepWakesOf(session);
 				session.localOwnModel = ownModel;
 				try {
 					// A helper's report is its turn's end: it waits for what it started.
@@ -1217,10 +1315,13 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					await runDeviceTurn(session, helperOptions, "window");
 				} finally {
 					ownTurns.remove(session);
+					// Commands it waits for wake it when they end.
+					backgroundWake?.watch(session.turn.session_id);
 					running--;
 					report();
 				}
 			},
+			...(waits ? { waits } : {}),
 			submitLead: async (request) => submitToQueue(request),
 			stopChat: (chatId) => ownTurns.stop(chatId),
 			models: helperModels,
@@ -1282,6 +1383,12 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	// What a restart left: unregistered sends are registered, waiting ones start.
 	resumeSends();
 	claudeBackground?.recover();
+	chatWakes?.start();
+	for (const helperId of helperLink?.waiting() ?? [])
+		backgroundWake?.watch(helperId);
+	// A command left running by the last launch still wakes its chat.
+	for (const chatId of wakeStore?.recentChats() ?? [])
+		backgroundWake?.watch(chatId);
 	void localQueue?.pump().catch(() => undefined);
 	return {
 		/**
@@ -1309,6 +1416,35 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
 		stopLocal,
+		/** What a chat here waits for; `cancel` (a wake's or its command's id) ends that one first. */
+		wakes: async (chatId: string, cancel?: string): Promise<WakeLineView[]> => {
+			const helperCommand = waits
+				?.shownBelow(chatId)
+				.find((shown) => shown.id === cancel);
+			if (helperCommand) {
+				await stopHelperCommand(
+					helperCommand.helperId as string,
+					helperCommand.id,
+				);
+			} else if (cancel && !chatWakes?.cancel(chatId, cancel)) {
+				const open = openBackground?.(chatId);
+				if (open?.ids.includes(cancel)) {
+					await stopBackgroundCommand(
+						localWorkspaceMachines({ env: options.env }),
+						localWorkspaceId(open.folder),
+						chatId,
+						cancel,
+					);
+					backgroundWake?.watch(chatId);
+				}
+			}
+			// A helper that has nothing left to wait for finishes now.
+			if (cancel) helperLink?.releaseStranded();
+			return [
+				...(chatWakes?.waiting(chatId) ?? []),
+				...(waits?.shownBelow(chatId) ?? []),
+			];
+		},
 		/** Send now, Edit and Remove on a message waiting here; false when it no longer waits (or nothing is queued here). */
 		changeQueued: (change: QueuedChange) => {
 			if (!localQueue || !ownSend) return false;
@@ -1349,6 +1485,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			for (const timer of timers) clearInterval(timer);
 			helperLink?.close();
 			backgroundWake?.stop();
+			chatWakes?.stop();
 			await dispatcher.drain();
 			report();
 		},

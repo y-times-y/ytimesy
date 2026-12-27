@@ -386,6 +386,10 @@ vi.mock("../adapters/agent-task-events", () => ({
 	saveAgentTaskResultAndEvent: mocks.result,
 }));
 vi.mock("./queue", () => ({ enqueueAgentTaskEvent: mocks.enqueue }));
+// The real one reads the database: these helpers wait for nothing.
+vi.mock("../services/helper-waits", () => ({
+	parkedInsteadOfReported: async () => false,
+}));
 vi.mock("../adapters/server-peer-inbox", () => ({
 	injectServerPeerMessages: mocks.peerInbox,
 }));

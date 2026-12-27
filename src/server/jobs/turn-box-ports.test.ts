@@ -107,6 +107,17 @@ describe("boxTurnPorts over the edge's port endpoint", () => {
 				"Thread text",
 			],
 			[
+				"wakes",
+				() =>
+					ports.wakes({
+						userId: USER,
+						sessionId: SESSION,
+						input: { action: "list" },
+					}),
+				{ input: { action: "list" } },
+				"No active wakes.",
+			],
+			[
 				"ownModel",
 				() =>
 					ports.ownModel({

@@ -587,6 +587,31 @@ describe("agent_send", () => {
 		);
 	});
 
+	it.each(["steer", "queue", "interrupt"])(
+		"%s starts the next turn of a helper that waits to be woken: it has no step to reach",
+		async (mode) => {
+			const { call, deps } = harness({
+				sessions: [
+					row("root", null),
+					row("r", "root", {
+						agentRole: "researcher",
+						turnStatus: "completed",
+						taskState: "waiting",
+					}),
+				],
+			});
+			const result = await call("agent_send", {
+				id: "1",
+				message: "Look at the deploy too.",
+				mode,
+			});
+			expect(result.delivery).not.toBe("next step");
+			expect(deps.message).toHaveBeenCalledOnce();
+			expect(deps.queueAfterTurn).not.toHaveBeenCalled();
+			expect(deps.interrupt).not.toHaveBeenCalled();
+		},
+	);
+
 	it("mode defaults to steer: delivered at the next step, no queue, no interrupt", async () => {
 		const { call, deps } = harness({ sessions: tree() });
 		const result = await call("agent_send", { id: "1", message: "Use 4001." });

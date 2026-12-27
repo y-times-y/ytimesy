@@ -354,6 +354,7 @@ import {
 	useCodexCatalog,
 	useRecheckCodexCatalogOnUnavailable,
 } from "./use-codex-catalog";
+import { type ChatWait, WakeLines } from "./wake-lines";
 
 type InspectorView = "files" | "diff" | "terminal" | "desktop" | "side";
 
@@ -408,6 +409,8 @@ export function SessionLauncher({
 	onEditQueued,
 	onSendQueued,
 	backgroundRuns,
+	waits = [],
+	onCancelWait,
 	onCommandStopped,
 	onDraftStarted,
 	onOpenImportedChat,
@@ -492,6 +495,9 @@ export function SessionLauncher({
 	onOpenImportedChat?: (chatId: string) => void;
 	/** Background commands this chat started (their read model), shown as list rows. */
 	backgroundRuns?: readonly BackgroundRun[];
+	/** What this chat waits to be woken for (use-chat-waits.ts). */
+	waits?: readonly ChatWait[];
+	onCancelWait?: (id: string) => void;
 	/** A command left running was stopped: the chat is read again. */
 	onCommandStopped?: () => void;
 	/** Memory lines recalled or saved by this chat's turns: open, undo, check. */
@@ -1527,7 +1533,7 @@ export function SessionLauncher({
 		leadTurnStatus: turnStatus,
 		leadHarness: harnessId,
 		leadModelId: session.listedModelId,
-		background: backgroundRuns,
+		background: backgroundRuns?.filter((run) => !run.wake),
 	});
 	const identities = useMemo(() => helperIdentities(childTasks), [childTasks]);
 	// Helpers of a chat on this computer: the app stops them (no server holds them).
@@ -3222,6 +3228,13 @@ export function SessionLauncher({
 							) : null}
 						</div>
 					) : null}
+					{side || !onCancelWait ? null : (
+						<WakeLines
+							waits={waits}
+							helperName={(id) => identities.get(id)?.name}
+							onCancel={onCancelWait}
+						/>
+					)}
 					{withoutClaudeCode &&
 					[modelId, session.listedModelId, lastModelByHarness.api].some(
 						(id) => id && isClaudeCodeRoute(id),

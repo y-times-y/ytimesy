@@ -1,6 +1,7 @@
 import { gzipSync } from "node:zlib";
 import type { ModelMessage } from "ai";
 import { ApiTurnCancelled } from "#/domain/api-turn-failure";
+import type { WakeInput } from "#/domain/chat-wake";
 import type { McpCallResult } from "#/domain/claude-code-mcp";
 import {
 	DEVICE_HUB_KEY_PATH,
@@ -874,6 +875,8 @@ export class TurnBoxTurnSession {
 	reportAtFinalize:
 		| { summary: string; eventType: "completed" | "failed" }
 		| undefined = undefined;
+	/** Set in place of a report: a helper here whose turn ended waits to be woken (helper-wait.ts). */
+	waitingFor: string | undefined = undefined;
 	/** Why the turn failed, sent with finalize: the edge records it. */
 	failureAtFinalize: string | undefined = undefined;
 	/** When the edge last confirmed the lease (a renewal, or a checkpoint's piggybacked one). */
@@ -1348,6 +1351,9 @@ export class TurnBoxTurnSession {
 			}));
 			return [...(rows ?? []), ...sent];
 		}
+		// This computer keeps the wakes of the chats it runs (local-chat-wakes.ts).
+		if (this.localWakes && op === "wakes")
+			return this.localWakes.answer((args as BoxPortArgs<"wakes">).input);
 		// This computer keeps the chat, so it decides (local-own-model.ts).
 		if (
 			op === "ownModel" &&
@@ -1368,6 +1374,14 @@ export class TurnBoxTurnSession {
 	/** The app's queue behind this chat's turn (local-queue.ts, set by the runner); absent: none. */
 	queuedSends: QueuedSendsLink | null = null;
 
+	/** The app's wakes for this chat (set by the runner); absent: none are kept here. */
+	localWakes: {
+		readonly answer: (input: WakeInput) => string;
+		/** The chat's and its helpers' (a move to the cloud would lose them). */
+		readonly waiting: () => number;
+		/** A helper's turn: what it still waits for as it ends with these items. */
+		readonly waitsFor?: (items: readonly SessionItem[]) => readonly string[];
+	} | null = null;
 	/** change_model for the chats this computer keeps (set by the runner); absent: the edge answers. */
 	localOwnModel: Pick<LocalOwnModel, "answer"> | null = null;
 
