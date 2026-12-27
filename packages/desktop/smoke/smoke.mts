@@ -439,12 +439,21 @@ async function launch(debugPort: number): Promise<App> {
 		? startedAt + startSeconds * 1000
 		: Date.now() + 20_000;
 	let found = find();
-	while (!found && !gone && Date.now() < pageBy) {
+	for (let tries = 1; !found && !gone && Date.now() < pageBy; tries++) {
 		await sleep(250);
+		// A page made while the connection was being set up is missing from it.
+		if (tries % 20 === 0)
+			browser = await playwright.chromium
+				.connectOverCDP(`http://127.0.0.1:${debugPort}`)
+				.catch(() => browser);
 		found = find();
 	}
-	if (!found)
-		throw new Error(`The packaged app opened no page${gone ? `: ${gone}` : ""}.`);
+	if (!found) {
+		const pages = await fetch(`http://127.0.0.1:${debugPort}/json/list`)
+			.then((answer) => answer.text())
+			.catch(String);
+		throw new Error(`The packaged app opened no page${gone ? `: ${gone}` : ""}. It lists: ${pages}`);
+	}
 	console.log(`page open in ${((Date.now() - startedAt) / 1000).toFixed(1)} s`);
 	return {
 		page: found,
@@ -491,6 +500,9 @@ function assistantText() {
 		.join("\n");
 }
 
+/** What `/tmp` is to the commands: in Git Bash, the person's own temp folder. */
+const commandsTmp = process.platform === "win32" ? os.tmpdir() : "/tmp";
+
 async function runTurn(folder: string, needCommit = true) {
 	placedFolder = folder;
 	const queued: FakeRow = {
@@ -508,7 +520,7 @@ async function runTurn(folder: string, needCommit = true) {
 	// The turn's command scope from an earlier run of this fixed turn id (a
 	// killed run leaves its process records there).
 	try {
-		fs.rmSync(path.join("/tmp/ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
+		fs.rmSync(path.join(commandsTmp, "ytimesy-api-command-scopes", FAKE_TURN.id), { recursive: true, force: true });
 	} catch {
 		// Another user's leftovers (a shared /tmp): the turn works around them.
 	}
@@ -586,16 +598,21 @@ async function typeInShell(win: Page, folder: string, lines: string[]) {
 	await win.evaluate(
 		async ({ folder, session, lines }) => {
 			const bridge = (window as unknown as { ytimesyDesktop: Bridge }).ytimesyDesktop;
-			// Typed once the shell has drawn its prompt and gone quiet: PowerShell's
-			// first start takes from two seconds to over ten. (No named function
-			// here: the loader's helper for them does not exist in the page.)
+			// Typed once the shell shows its prompt and has gone quiet: PowerShell
+			// prints its banner first and drops what is typed before the prompt; its
+			// first start takes from two seconds to over ten. (No named function here:
+			// the loader's helper for them does not exist in the page.)
+			const shown = window as unknown as { terminalText: string };
+			shown.terminalText = "";
 			await new Promise<void>((resolve, reject) => {
 				let quiet: ReturnType<typeof setTimeout>;
-				bridge.terminal.onEvent(() => {
+				bridge.terminal.onEvent((event) => {
+					shown.terminalText += event.data ?? "";
+					if (bridge.platform === "win32" && !/PS [A-Z]:[^>]*>/.test(shown.terminalText)) return;
 					clearTimeout(quiet);
 					quiet = setTimeout(resolve, 1500);
 				});
-				setTimeout(resolve, 30_000);
+				setTimeout(resolve, 90_000);
 				bridge.terminal.open({ folder, sessionId: session, cols: 100, rows: 30 }).catch(reject);
 			});
 			for (const line of lines) bridge.terminal.write(session, `${line}\r`);
@@ -726,7 +743,10 @@ try {
 			}
 			if (!text.includes("ytsmoke-ok")) await sleep(250);
 		}
-		check("the terminal runs a real shell (it wrote a file)", text.includes("ytsmoke-ok"));
+		const shown = text.includes("ytsmoke-ok")
+			? ""
+			: await win.evaluate(() => JSON.stringify((window as unknown as { terminalText: string }).terminalText.slice(-1500)));
+		check("the terminal runs a real shell (it wrote a file)", text.includes("ytsmoke-ok"), shown);
 		check("the shell starts in the chat's worktree", fs.existsSync(written) && path.dirname(written) === tree);
 		if (linux && packagedApp) {
 			const own = path.dirname(packagedApp);

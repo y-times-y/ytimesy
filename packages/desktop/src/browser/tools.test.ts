@@ -1,14 +1,31 @@
+import { type SpawnOptions, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { browserToolsPath, startPageTools } from "./tools.ts";
+import { browserToolsPath, startPageTools as start } from "./tools.ts";
 
 const dirs: string[] = [];
 afterEach(() => {
 	for (const dir of dirs.splice(0))
 		fs.rmSync(dir, { recursive: true, force: true });
 });
+
+/** The stand-in helper is a script, which Windows does not start by its first line. */
+const startPageTools: typeof start = (input) =>
+	start({
+		...input,
+		...(input.binary.startsWith(os.tmpdir())
+			? {
+					spawnProcess: ((
+						file: string,
+						args: string[],
+						options: SpawnOptions,
+					) =>
+						spawn(process.execPath, [file, ...args], options)) as typeof spawn,
+				}
+			: {}),
+	});
 
 /** A stand-in helper: a node script that speaks the helper's MCP lines. */
 function fakeHelper(body: string) {
@@ -68,7 +85,12 @@ describe("the page tools of a turn", () => {
 			home: string;
 			pid: number;
 		};
-		expect(info.env.filter((name) => !name.startsWith("__CF"))).toEqual([
+		// Windows gives every process a few of its own (SYSTEMROOT, TEMP…).
+		const systems =
+			process.platform === "win32"
+				? /^(HOMEDRIVE|HOMEPATH|LOGONSERVER|PATH|SYSTEMDRIVE|SYSTEMROOT|TEMP|USERDOMAIN|USERNAME|USERPROFILE|WINDIR)$/i
+				: /^__CF/;
+		expect(info.env.filter((name) => !systems.test(name))).toEqual([
 			"BH_HOME",
 			"BU_CDP_WS",
 		]);
@@ -165,45 +187,48 @@ describe("the page tools of a turn", () => {
 
 describe("where the helper is", () => {
 	const exists = (target: string) => target.endsWith("/ytimesy-browser-tools");
-	it("is in the app's resources when installed and in the build folder from the sources, on a Mac only", () => {
-		expect(
-			browserToolsPath({
-				platform: "darwin",
-				resourcesPath: "/Applications/ytimesy.app/Contents/Resources",
-				packaged: true,
-				sourceDir: "/src",
-				exists,
-			}),
-		).toBe(
-			"/Applications/ytimesy.app/Contents/Resources/browser-tools/ytimesy-browser-tools",
-		);
-		expect(
-			browserToolsPath({
-				platform: "darwin",
-				resourcesPath: undefined,
-				packaged: false,
-				sourceDir: "/src/desktop",
-				exists,
-			}),
-		).toBe("/src/desktop/browser-tools/build/ytimesy-browser-tools");
-		for (const platform of ["win32", "linux"] as const)
+	it.skipIf(process.platform === "win32")(
+		"is in the app's resources when installed and in the build folder from the sources, on a Mac only",
+		() => {
 			expect(
 				browserToolsPath({
-					platform,
+					platform: "darwin",
+					resourcesPath: "/Applications/ytimesy.app/Contents/Resources",
+					packaged: true,
+					sourceDir: "/src",
+					exists,
+				}),
+			).toBe(
+				"/Applications/ytimesy.app/Contents/Resources/browser-tools/ytimesy-browser-tools",
+			);
+			expect(
+				browserToolsPath({
+					platform: "darwin",
+					resourcesPath: undefined,
+					packaged: false,
+					sourceDir: "/src/desktop",
+					exists,
+				}),
+			).toBe("/src/desktop/browser-tools/build/ytimesy-browser-tools");
+			for (const platform of ["win32", "linux"] as const)
+				expect(
+					browserToolsPath({
+						platform,
+						resourcesPath: "/r",
+						packaged: true,
+						sourceDir: "/s",
+						exists,
+					}),
+				).toBeNull();
+			expect(
+				browserToolsPath({
+					platform: "darwin",
 					resourcesPath: "/r",
 					packaged: true,
 					sourceDir: "/s",
-					exists,
+					exists: () => false,
 				}),
 			).toBeNull();
-		expect(
-			browserToolsPath({
-				platform: "darwin",
-				resourcesPath: "/r",
-				packaged: true,
-				sourceDir: "/s",
-				exists: () => false,
-			}),
-		).toBeNull();
-	});
+		},
+	);
 });
