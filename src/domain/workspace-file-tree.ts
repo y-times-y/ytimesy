@@ -80,6 +80,25 @@ export function workspacePathForMention(
 	);
 }
 
+/**
+ * The file a mention opens for a chat on this computer. An image named by its
+ * full path keeps it: a screenshot is seldom in the worktree, and one there
+ * must not open the project's image of the same name.
+ */
+export function localPathForMention(
+	mentionedPath: string,
+	paths: readonly string[],
+	changes: readonly FileChangeEntry[] = [],
+): string {
+	const named = pathWithoutLocation(mentionedPath);
+	if (named.startsWith("/") && filePreviewKind(named) === "image") return named;
+	return workspacePathForMention(
+		fileChangeForPath(changes, mentionedPath)?.path ?? mentionedPath,
+		paths,
+		changes,
+	);
+}
+
 function matchingWorkspacePath(
 	mentioned: string,
 	paths: readonly string[],

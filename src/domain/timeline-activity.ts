@@ -325,7 +325,19 @@ export function groupTimelineRows(
 		if (isWakeTurnStart(item)) {
 			flush(true);
 			const previous = rows.at(-1);
-			if (previous?.kind === "item" && previous.item.kind === "agentMessage")
+			if (item.kind === "notice" && item.event) {
+				// A wake that repeats and had nothing to say keeps one line, its latest.
+				if (
+					previous?.kind === "item" &&
+					previous.item.kind === "notice" &&
+					previous.item.event?.title === item.event.title
+				)
+					rows.pop();
+				rows.push({ kind: "item", item });
+			} else if (
+				previous?.kind === "item" &&
+				previous.item.kind === "agentMessage"
+			)
 				wakeBreaks.push({ at: rows.length, item });
 			turn = [];
 			timing = turnStartTiming(item);

@@ -1,4 +1,5 @@
 import type { AgentTask } from "./agent-task";
+import { WAKE_OPENING_CHAT, wakeEvent } from "./chat-event";
 import type { CodexUsage } from "./codex-usage";
 import type { SessionItem, SessionTurnStatus } from "./session-item";
 import type { SubagentTaskView } from "./subagent-tree";
@@ -346,8 +347,6 @@ export const WAKE_OPENING_CHANGED =
 export const WAKE_OPENING_PROACTIVE = "Proactive check-in: no thread changed.";
 export const WAKE_OPENING_STEERED =
 	"This arrived while you were working on your current reply.";
-/** A chat's own wake (chat-wake.ts). */
-export const WAKE_OPENING_CHAT = "Your wake fired:";
 /** An agent changed its own model and goes on at once (own-model.ts). */
 export const OWN_MODEL_OPENING = "Your model change took effect:";
 export const INTERNAL_INPUT_OPENINGS = [
@@ -464,16 +463,20 @@ export function childTaskPublicItems(
 			return [];
 		if (item.kind === "userMessage")
 			wakeTurn = isInternalChildTaskMessage(item.text);
-		if (item.kind === "userMessage" && isInternalChildTaskMessage(item.text))
+		if (item.kind === "userMessage" && isInternalChildTaskMessage(item.text)) {
+			// The chat's own wake says so in one line; the rest stay silent.
+			const event = wakeEvent(item.text);
 			return [
 				{
 					kind: "notice",
 					id: item.id,
 					message: "",
 					wake: true,
+					...(event ? { event } : {}),
 					...(item.timing ? { timing: item.timing } : {}),
 				},
 			];
+		}
 		if (item.kind === "agentMessage" && isInternalChildTaskMessage(item.text))
 			return [];
 		// Y²'s "nothing to report" marker ends a proactive wake: no bubble.

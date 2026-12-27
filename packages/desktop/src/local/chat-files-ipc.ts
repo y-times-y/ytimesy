@@ -4,6 +4,7 @@ import {
 	listChatFiles,
 	readChatChanges,
 	readChatFile,
+	readChatImage,
 	writeChatFile,
 } from "./chat-files.ts";
 
@@ -13,6 +14,7 @@ import {
  * Each is answered only for the app's own page (`fromApp` throws for any
  * other sender), and the page names only a picked folder, the chat and a
  * repo-relative path: the worktree directory is worked out in chat-files.ts.
+ * An image may also be named by its full path (readChatImage says where).
  */
 export function registerChatFilesIpc(input: {
 	ipc: {
@@ -50,6 +52,11 @@ export function registerChatFilesIpc(input: {
 		fromApp(event);
 		const { folder, sessionId, relativePath } = object(value);
 		return readChatFile(folder, sessionId, relativePath, allows);
+	});
+	ipc.handle(CHANNELS.localReadChatImage, (event, value) => {
+		fromApp(event);
+		const { folder, sessionId, imagePath } = object(value);
+		return readChatImage(folder, sessionId, imagePath, allows);
 	});
 	ipc.handle(CHANNELS.localReadChatChanges, (event, value) => {
 		fromApp(event);

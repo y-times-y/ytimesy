@@ -2,6 +2,7 @@ import { pendingPlanId } from "./agent-plan";
 import type { AgentTodo } from "./agent-todos";
 import type { ApiTokenUsage } from "./api-token-usage";
 import type { BackgroundCommandRecord } from "./background-command";
+import type { ChatEvent } from "./chat-event";
 import { isInternalChildTaskMessage } from "./child-task-activity";
 import type { CodexUsage } from "./codex-usage";
 import {
@@ -327,6 +328,8 @@ export type NoticeSessionItem = {
 	 * (childTaskPublicItems). It shows nothing; it ends the turn before it.
 	 */
 	readonly wake?: true;
+	/** The wake the chat's agent had set for itself: shown as one line. */
+	readonly event?: ChatEvent;
 	readonly timing?: UserMessageItem["timing"];
 	/**
 	 * The turn's pull request handoff (pull-request-handoff-item.ts): pushing

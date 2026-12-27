@@ -19,6 +19,8 @@ To release: rename `Unreleased` to the version and date, then tag
 - Claude Code chats on your computer work on files the way cloud chats do: with Bash, and an image viewer for pictures. If you have your own Claude Code hooks or rules for its file tools, those tools stay on.
 
 ### Fixed
+- When a background command ends, the chat shows a card that says Finished or Failed, with the reason. It looked like a message you had typed.
+- Click an image an agent names, a screenshot in a temporary folder too, and it opens. It said "No image preview for files here."
 - With Claude Code, the context ring keeps its number while a turn runs. It said "No usage reported yet" until the turn ended.
 - Background commands: the list shows only what still runs, and commands nobody needs are no longer left running.
 - Opened straight from the download window or from Downloads, ytimesy could never update itself. It now offers to move to Applications, and opens the copy you already have there if that one is as new.

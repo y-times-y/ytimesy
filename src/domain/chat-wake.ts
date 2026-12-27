@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { formatCommandDuration } from "./background-command";
-import {
-	childTaskEventQueueText,
-	WAKE_OPENING_CHAT,
-} from "./child-task-activity";
+import { WAKE_OPENING_CHAT } from "./chat-event";
+import { childTaskEventQueueText } from "./child-task-activity";
 import { type GithubWakeFilter, githubWakeFilter } from "./github-wake-event";
 import {
 	describeSpec,
