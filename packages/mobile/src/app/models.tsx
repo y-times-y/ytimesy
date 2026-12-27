@@ -1,9 +1,9 @@
 import { useLocalSearchParams } from "expo-router";
 import { Check, Zap } from "lucide-react-native";
-import { StyleSheet, Switch, View } from "react-native";
+import { StyleSheet, View } from "react-native";
 import { useStore } from "zustand";
 import { Sheet } from "@/components/sheet";
-import { Icon, Press, Txt } from "@/components/ui";
+import { Icon, Press, Toggle, Txt } from "@/components/ui";
 import { haptic } from "@/lib/haptics";
 import { offersFast } from "@/lib/models";
 import { color, radius, space } from "@/lib/theme";
@@ -61,13 +61,7 @@ export default function ModelsSheet() {
 					<Txt size="row" style={styles.grow}>
 						Fast
 					</Txt>
-					<Switch
-						accessibilityLabel="Fast"
-						onValueChange={chat.setFast}
-						thumbColor={color.strong}
-						trackColor={{ false: color.bubble, true: color.attention }}
-						value={state.fast}
-					/>
+					<Toggle label="Fast" on={state.fast} onChange={chat.setFast} />
 				</View>
 			) : null}
 			{sections.map((section) => (

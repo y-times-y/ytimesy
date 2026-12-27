@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { StyleSheet, Switch, View } from "react-native";
-import { Button, ErrorNote, Txt } from "@/components/ui";
+import { StyleSheet, View } from "react-native";
+import { Button, ErrorNote, Toggle, Txt } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
-import { color, space } from "@/lib/theme";
+import { space } from "@/lib/theme";
 import {
 	allowNotifications,
 	setNotifications,
@@ -33,15 +33,11 @@ export function NotificationSettings() {
 						<Txt size="row" style={styles.grow}>
 							{title}
 						</Txt>
-						<Switch
-							accessibilityLabel={title}
-							onValueChange={(on) =>
-								attempt(setNotifications({ [setting]: on }))
-							}
+						<Toggle
+							label={title}
+							on={state[setting]}
+							onChange={(on) => attempt(setNotifications({ [setting]: on }))}
 							testID={`notify-${setting}`}
-							thumbColor={color.strong}
-							trackColor={{ false: color.bubble, true: color.attention }}
-							value={state[setting]}
 						/>
 					</View>
 				))

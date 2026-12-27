@@ -6,6 +6,7 @@ import {
 	type PressableProps,
 	type StyleProp,
 	StyleSheet,
+	Switch,
 	Text,
 	type TextProps,
 	View,
@@ -186,6 +187,32 @@ export function Button({
 	);
 }
 
+/** The system's switch in the app's colours, level with its row's text. */
+export function Toggle({
+	label,
+	on,
+	onChange,
+	testID,
+}: {
+	label: string;
+	on: boolean;
+	onChange: (on: boolean) => void;
+	testID?: string;
+}) {
+	return (
+		<Switch
+			accessibilityLabel={label}
+			onValueChange={onChange}
+			// iOS puts a switch at the top of its row otherwise.
+			style={styles.toggle}
+			testID={testID}
+			thumbColor={color.strong}
+			trackColor={{ false: color.bubble, true: color.attention }}
+			value={on}
+		/>
+	);
+}
+
 export function Card({
 	children,
 	style,
@@ -272,6 +299,7 @@ export const styles = StyleSheet.create({
 		minHeight: 46,
 		paddingHorizontal: space.lg,
 	},
+	toggle: { alignSelf: "center" },
 	primary: { backgroundColor: color.primary },
 	quiet: { backgroundColor: color.selected },
 	card: {
