@@ -55,16 +55,14 @@ it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and sup
 	const post = readFileSync(
 		new URL("../../content/blog/bash-only.html", import.meta.url),
 		"utf8",
-	).replace(/<[^>]+>/g, "");
+	);
 	expect(post).toContain("All 240 runs passed");
 	expect(flat).toContain(
 		"All 240 runs passed, with the file tools and without.",
 	);
 	for (const { model, tools, bash } of BASH_TEST) {
-		expect(post.replace(/\s+/g, " ")).toMatch(
-			new RegExp(
-				`${model} ?${tools.toLocaleString("en-US")} → ${bash.toLocaleString("en-US")}`,
-			),
+		expect(post).toContain(
+			`<th scope="row">${model}</th><td>${tools.toLocaleString("en-US")} → ${bash.toLocaleString("en-US")}</td>`,
 		);
 		expect(flat).toContain(`−${Math.round((1 - bash / tools) * 100)}%`);
 	}
