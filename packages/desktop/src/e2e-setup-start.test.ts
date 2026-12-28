@@ -17,12 +17,14 @@ import { type E2eContext, pairBaseProfile } from "../e2e/harness";
 const PRINTED = "the last line before the hang";
 /**
  * Stands in for the app: it opens its debugging port, has one page process,
- * prints a line, and then its main thread never comes back.
+ * prints a line, and then its main thread never comes back. A short program it
+ * started ends meanwhile, and nobody collects it.
  */
 const HUNG_APP = `#!${process.execPath}
 const port = Number(process.argv.find((a) => a.startsWith("--remote-debugging-port=")).split("=")[1]);
 // The page process ends with the app: its input closes.
 require("node:child_process").spawn(process.execPath, ["-e", "process.stdin.resume()", "--", "--type=renderer"], { stdio: ["pipe", "ignore", "ignore"] });
+require("node:child_process").execFile("/bin/echo", ["what", "it was"], () => {});
 require("node:http").createServer().listen(port, "127.0.0.1", () => {
 	require("node:fs").writeSync(1, ${JSON.stringify(`${PRINTED}\n`)});
 	Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
@@ -55,7 +57,8 @@ it.skipIf(process.platform === "win32")(
 		await expect(
 			pairBaseProfile(context, join(root, "profile-typing"), "cookie", {
 				app,
-				waitMs: 4_000,
+				waitMs: 6_000,
+				silentMs: 1_000,
 			}),
 		).rejects.toThrow("the app's main process did not answer /json");
 
@@ -71,6 +74,12 @@ it.skipIf(process.platform === "win32")(
 		expect(text).toMatch(new RegExp(`^${pid} +\\d+ .*hung-app`, "m"));
 		expect(text).toMatch(new RegExp(`^\\d+ +${pid} .*--type=renderer`, "m"));
 		expect(text).toContain(PRINTED);
+		// A dead child has no command any more: the trail says what it was.
+		const dead = text.match(new RegExp(`^(\\d+) +${pid} +Z`, "m"))?.[1];
+		expect(dead).toBeDefined();
+		expect(text).toMatch(
+			new RegExp(`^\\d+ ms pid ${dead} /bin/echo what it was$`, "m"),
+		);
 		if (process.platform === "darwin") {
 			expect(text).toContain(`--- sample of ${pid}\n`);
 			expect(text).toContain("Call graph:");
