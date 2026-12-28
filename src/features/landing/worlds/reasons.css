@@ -156,6 +156,47 @@
 	line-height: 1.3;
 }
 
+.looks {
+	display: grid;
+	gap: 24px;
+	width: min(100%, 1080px);
+}
+.looks h3 {
+	margin: 0;
+	color: #ededed;
+	font-size: clamp(24px, 2.6vw, 34px);
+	font-weight: 600;
+	letter-spacing: -0.03em;
+}
+.looks ul {
+	display: grid;
+	grid-template-columns: repeat(3, 1fr);
+	gap: 20px 16px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	text-align: left;
+}
+.looks li {
+	display: grid;
+	gap: 10px;
+	color: #a3a3a3;
+	font-size: 15px;
+	line-height: 1.35;
+}
+.looks img {
+	display: block;
+	width: 100%;
+	height: auto;
+	border: 1px solid #ffffff1f;
+	border-radius: 14px;
+}
+@media (max-width: 760px) {
+	.looks ul {
+		grid-template-columns: 1fr 1fr;
+	}
+}
+
 /* The harness: the classic look, plans going in, work coming out. */
 .reason-harness {
 	background: #000;
@@ -254,6 +295,163 @@
 	font-size: 15px;
 	line-height: 1.4;
 }
+.bash {
+	display: grid;
+	justify-items: center;
+	gap: 20px;
+	width: min(100%, 1080px);
+	padding: 48px 32px 40px;
+	border: 1px solid #ffffff1f;
+	border-radius: 20px;
+	background: #0c0c0c;
+}
+.bash h3 {
+	margin: 0;
+	font-size: clamp(28px, 3.4vw, 46px);
+	font-weight: 600;
+	letter-spacing: -0.035em;
+	line-height: 1.05;
+}
+.bash > p {
+	max-width: 36em;
+	margin: 0;
+	color: #a3a3a3;
+	font-size: 17px;
+	line-height: 1.5;
+	text-wrap: balance;
+}
+.bash .bash-tools {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: center;
+	gap: 10px;
+	font-family: ui-monospace, "SF Mono", Menlo, monospace;
+	font-size: 16px;
+	line-height: 1;
+}
+.bash-tools s,
+.bash-tools b {
+	padding: 10px 16px;
+	border: 1px solid #ffffff1f;
+	border-radius: 10px;
+	color: #7d7d7d;
+	font-weight: 500;
+}
+.bash-tools b {
+	border-color: #fff;
+	background: #fff;
+	color: #0a0a0a;
+}
+.bash-chart {
+	display: grid;
+	gap: 28px;
+	width: min(100%, 860px);
+	margin: 20px 0 4px;
+	text-align: left;
+}
+.bash-chart figcaption {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px 24px;
+	font-size: 15px;
+}
+.bash-chart strong {
+	font-weight: 600;
+}
+.bash-key {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 20px;
+	color: #a3a3a3;
+}
+.bash-key > span::before {
+	content: "";
+	display: inline-block;
+	width: 10px;
+	height: 10px;
+	margin-right: 8px;
+	border-radius: 3px;
+	background: var(--bar);
+}
+.bash-chart [data-kind="tools"] {
+	--bar: #6b6b6b;
+}
+.bash-chart [data-kind="bash"] {
+	--bar: #fff;
+}
+.bash-chart ul {
+	display: grid;
+	gap: 26px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.bash-chart li {
+	display: grid;
+	grid-template-columns: 120px 1fr 76px;
+	align-items: center;
+	gap: 20px;
+}
+.bash-chart li > strong {
+	font-size: 16px;
+}
+.bash-chart li > b {
+	font-size: 26px;
+	font-weight: 600;
+	letter-spacing: -0.03em;
+	text-align: right;
+}
+.bash-bars {
+	display: grid;
+	gap: 2px;
+}
+.bash-bar {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: #a3a3a3;
+	font-size: 14px;
+	font-variant-numeric: tabular-nums;
+	line-height: 1;
+}
+/* The longest bar leaves room for its own number. */
+.bash-bar i {
+	width: calc((100% - 62px) * var(--share));
+	height: 20px;
+	border-radius: 0 4px 4px 0;
+	background: var(--bar);
+}
+.bash-bar[data-kind="bash"] {
+	color: #ededed;
+}
+.bash-chart > p {
+	margin: 0;
+	color: #a3a3a3;
+	font-size: 15px;
+	text-align: center;
+}
+.bash > a {
+	font-size: 15px;
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+@media (max-width: 760px) {
+	.bash {
+		padding: 32px 16px;
+	}
+	.bash-chart li {
+		grid-template-columns: 1fr auto;
+		gap: 10px;
+	}
+	.bash-bars {
+		grid-area: 2 / 1 / auto / span 2;
+	}
+	.bash-chart li > b {
+		font-size: 20px;
+	}
+}
 .harness-note {
 	color: #a3a3a3;
 	font-size: 15px;
@@ -267,18 +465,15 @@
 /* The night: the thread leaves the laptop for the cloud. */
 .reason-night {
 	justify-content: flex-start;
-	background: #101a33;
-	color: #f7efdb;
+	background: #000;
+	color: #ededed;
 }
 .reason-night h2 {
 	max-width: 9em;
 }
-.reason-night h2,
-.reason-night .reason-words p {
-	text-shadow: 0 3px 0 #0b1230;
-}
 .reason-night .reason-words p {
 	max-width: 30em;
+	color: #a3a3a3;
 	text-wrap: balance;
 }
 .move {
@@ -287,9 +482,9 @@
 	gap: 28px;
 	width: min(100%, 680px);
 	padding: 28px;
-	border: 4px solid #f7efdb;
-	background: #0e172f;
-	box-shadow: 0 0 0 4px #0b1230;
+	border: 1px solid #ffffff1f;
+	border-radius: 20px;
+	background: #0c0c0c;
 }
 .move-toggle {
 	position: relative;
@@ -335,7 +530,7 @@
 	color: #0a0a0a;
 }
 .move-toggle button:focus-visible {
-	outline: 2px solid #f7efdb;
+	outline: 2px solid #ededed;
 	outline-offset: 3px;
 }
 .move-places {
@@ -349,7 +544,7 @@
 	display: grid;
 	justify-items: center;
 	gap: 12px;
-	color: #b9c3de;
+	color: #a3a3a3;
 	font-size: 15px;
 }
 .move-mac,
@@ -364,7 +559,7 @@
 	height: 94px;
 	border: 5px solid #d8dbe4;
 	border-radius: 9px 9px 0 0;
-	background: #15203f;
+	background: #1a1a1a;
 	transform-origin: 50% 100%;
 	transition:
 		transform 700ms 500ms cubic-bezier(0.5, 0, 0.3, 1),
@@ -382,11 +577,11 @@
 }
 .move-cloud {
 	place-content: center;
-	color: #52638f;
+	color: #5c5c5c;
 	transition: color 500ms;
 }
 .move[data-place="cloud"] .move-cloud {
-	color: #f7efdb;
+	color: #ededed;
 }
 .move-thread {
 	--thread-color: #9ad14b;
@@ -423,17 +618,12 @@
 
 /* The Super agent: one mark, its threads under it. */
 .reason-calm {
-	background: #0b0605;
-	color: #ffe9cf;
-}
-.reason-calm .reason-words {
-	padding: 20px 32px 24px;
-	border-radius: 20px;
-	background: #0b0605;
+	background: #000;
+	color: #ededed;
 }
 .reason-calm .reason-words p {
 	max-width: 30em;
-	color: #e2c6a8;
+	color: #a3a3a3;
 	text-wrap: balance;
 }
 .crew {
@@ -555,31 +745,13 @@
 }
 
 /* The end of the page: the summer evening. */
-.landing-close-world {
-	position: relative;
-	overflow: hidden;
-	isolation: isolate;
-	background: #f3cf93;
-	color: #232a4d;
-}
 .landing-close-world .landing-close {
-	min-height: min(92svh, 820px);
-	padding-top: 120px;
+	padding-block: 120px 160px;
 }
 .landing-close-world .landing-close h2 {
 	font-size: clamp(44px, 7.4vw, 104px);
 	letter-spacing: -0.045em;
 	line-height: 0.98;
-}
-.landing-close-world .landing-button {
-	background: #0a0a0a;
-	color: #fff;
-}
-.landing-close-world .landing-close-web {
-	padding: 6px 14px;
-	border-radius: 999px;
-	background: #fff6e0;
-	color: #232a4d;
 }
 
 @media (max-width: 760px) {
@@ -628,9 +800,6 @@
 		width: 14px;
 		overflow: hidden;
 	}
-	.reason-calm .reason-words {
-		padding: 16px 12px;
-	}
 	.crew {
 		padding: 20px 10px 12px;
 	}
@@ -643,9 +812,6 @@
 		width: 46px;
 		height: 46px;
 		margin: 0;
-	}
-	.landing-close-world {
-		margin-top: 0;
 	}
 }
 @media (prefers-reduced-motion: reduce) {
