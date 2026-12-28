@@ -7,15 +7,23 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
-## [Unreleased]
+## [0.2.0-beta.14] - 2026-12-27
 
 ### New
 - When your Claude or ChatGPT subscription runs out in the middle of a chat on this computer, the chat carries on with the other one, subagents too. It never moves to a paid API key by itself.
 - When your Mac is low on memory, a new chat shows what uses it and asks whether to start in the cloud or here.
 - Click the context ring to see what fills the context and where it compacts, and to compact now.
+- Side chats work beside chats on this computer.
+- Videos and big files go into a chat on this computer as their path, with no size limit.
+
+### Changed
+- Claude Code chats say what they are doing, such as "Thinking, 20s" or "Writing a command, 180 lines".
+- Diffs with very long lines show their edits. Videos and pictures show what they are, with a button to open them.
 
 ### Fixed
+- When something outside the app interrupts Claude Code, the chat goes on by itself once. If it happens again, it says so and offers Continue.
 - One failed look at a project folder no longer stops your message or sends you to System Settings. ytimesy looks again another way, and names a permission only when the system really refuses.
+- A background command that finished no longer shows as Interrupted.
 
 ## [0.2.0-beta.13] - 2026-12-26
 
