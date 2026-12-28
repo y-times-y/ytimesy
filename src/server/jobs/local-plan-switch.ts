@@ -85,6 +85,9 @@ export async function runWithPlanSwitch<T>(
 			...(next.reasoning ? { reasoning: next.reasoning } : {}),
 			at: (options.now ?? Date.now)(),
 		};
+		const usageBefore = [...stopped.items]
+			.reverse()
+			.find((item) => item.kind === "userMessage")?.apiUsage;
 		await session.checkpoint(
 			switchedPlanHistory({
 				...stopped,
@@ -101,6 +104,7 @@ export async function runWithPlanSwitch<T>(
 					reason: "usage-limit",
 					from: fromLabel,
 					to: { ...toLabel, key: `${to}|${route.modelId}` },
+					...(usageBefore ? { usageBefore } : {}),
 					modelChange: change,
 				},
 			],

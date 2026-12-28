@@ -609,6 +609,28 @@ export async function runClaudeCodeOnComputer(
 	}
 }
 
+/**
+ * The tokens a turn had used before this run of the CLI: the interrupted run's,
+ * or those of the plan it switched from. Nothing otherwise: a run read again
+ * from its start counts itself again.
+ */
+function usedBefore(
+	items: readonly SessionItem[],
+	interrupted: boolean,
+): ApiTokenUsage | null {
+	for (const item of [...items].reverse()) {
+		if (item.kind === "userMessage")
+			return (interrupted ? item.apiUsage : null) ?? null;
+		if (
+			!interrupted &&
+			item.kind === "modelSwitch" &&
+			item.state === "switched"
+		)
+			return item.usageBefore ?? null;
+	}
+	return null;
+}
+
 /** A turn whose CLI was interrupted from outside: it goes on once, in the same Claude session. */
 type CutTurn = {
 	readonly items: readonly SessionItem[];
@@ -1294,7 +1316,8 @@ async function runClaudeCodeTurn(
 	let apiError = "";
 	let signedOut = false;
 	let contextTokens: number | null = null;
-	let turnUsage: ApiTokenUsage | null = null;
+	// What this turn used before this run: the CLI counts its own run only.
+	let turnUsage: ApiTokenUsage | null = usedBefore(items, Boolean(cut));
 	let contextWindow: number | null = null;
 	let compactEnded = false;
 	/** Claude Code counted its own context this turn: that reading stands over ours. */

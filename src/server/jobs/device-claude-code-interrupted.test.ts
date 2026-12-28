@@ -44,7 +44,7 @@ process.stdin.on('end', () => {
   }
   if (run >= Number(process.env.FAKE_CUTS)) {
     out({ type: 'assistant', message: { id: 'm' + run, role: 'assistant', content: [{ type: 'text', text: 'Both pictures are there.' }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'Both pictures are there.' });
+    out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'Both pictures are there.', usage: { input_tokens: 5, output_tokens: 7, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
     return;
   }
   out({ type: 'assistant', message: { id: 'm' + run, role: 'assistant', content: [{ type: 'text', text: 'Taking picture ' + run }] } });
@@ -53,7 +53,7 @@ process.stdin.on('end', () => {
   end();
   function end() {
     out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-' + run, is_error: true, content: "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file)." }] } });
-    out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 2, errors: ['[ede_diagnostic]'] });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 2, errors: ['[ede_diagnostic]'], usage: { input_tokens: 3, output_tokens: 2, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } });
   }
 });
 `;
@@ -64,6 +64,8 @@ async function turn(more: {
 	stop?: boolean;
 	/** The plan is used up; whether another one takes the turn over. */
 	limit?: boolean;
+	/** What the chat already shows. */
+	items?: unknown[];
 	onSpent?: (stopped: {
 		items: readonly SessionItem[];
 		messages: readonly unknown[];
@@ -95,7 +97,7 @@ async function turn(more: {
 				model_id: "claude-haiku-5-5",
 			},
 			history: async () => ({
-				items: [],
+				items: more.items ?? [],
 				messages: [{ role: "user", content: "Take two pictures" }],
 			}),
 			port: async () => ({ folder }),
@@ -200,5 +202,53 @@ describe("Claude Code on a plan that is used up", () => {
 		const { outcome, finalized } = await turn({ cuts: 0, limit: true });
 		expect(outcome).toBe("failed");
 		expect(JSON.stringify(finalized[0]?.items)).toContain("hit your limit");
+	}, 30_000);
+});
+
+describe("the tokens of a Claude Code turn that did not start here", () => {
+	const spent = {
+		inputTokens: 100,
+		outputTokens: 10,
+		uncachedInputTokens: 100,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+	};
+	const asked = { kind: "userMessage", id: "u", text: "Take two pictures" };
+	const used = (items: readonly SessionItem[] | undefined) =>
+		items?.find((item) => item.kind === "userMessage")?.apiUsage;
+
+	it("adds to what the other plan's model had used", async () => {
+		const { finalized } = await turn({
+			cuts: 0,
+			items: [
+				{ ...asked, apiUsage: spent },
+				{
+					kind: "modelSwitch",
+					id: "turn-1:switch-1",
+					state: "switched",
+					usageBefore: spent,
+				},
+			],
+		});
+		expect(used(finalized[0]?.items)).toMatchObject({
+			inputTokens: 105,
+			outputTokens: 17,
+		});
+	}, 30_000);
+
+	it("counts both runs of a turn that was interrupted", async () => {
+		const { finalized } = await turn({ cuts: 1, items: [asked] });
+		expect(used(finalized[0]?.items)).toMatchObject({
+			inputTokens: 8,
+			outputTokens: 9,
+		});
+	}, 30_000);
+
+	it("does not count a turn twice when its run is read again from the start", async () => {
+		const { finalized } = await turn({
+			cuts: 0,
+			items: [{ ...asked, apiUsage: spent }],
+		});
+		expect(used(finalized[0]?.items)).toMatchObject({ inputTokens: 5 });
 	}, 30_000);
 });
