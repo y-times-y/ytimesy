@@ -1,8 +1,10 @@
 # The desktop app's speed budgets (scripts/ademark/README.md, "Budgets").
 #
 # Not a required check and never on pull requests: shared runners are too
-# variable for a 15 % budget. It runs by hand (workflow_dispatch) and on a
-# release tag, and uploads the numbers either way.
+# variable for a 15 % budget. It runs every day on main and by hand, and uploads
+# the numbers either way. It used to run on a release tag, where it took one of
+# the five Macs the release was waiting for, and it never measured anything: in
+# 19 runs the build before it had always left the machine too busy to start.
 #
 # The committed budgets (scripts/ademark/perf-budgets.json) are for an Apple
 # M2 Pro. A hosted runner is a different machine, so this job reports the
@@ -12,8 +14,9 @@
 name: Desktop perf
 
 on:
-  push:
-    tags: ["desktop-v*"]
+  schedule:
+    # Away from the nightly journeys, which take four Macs.
+    - cron: "0 4 * * *"
   workflow_dispatch:
     inputs:
       enforce:
@@ -59,7 +62,7 @@ jobs:
       - run: pnpm build
         working-directory: packages/desktop
       - name: Budgets
-        run: pnpm check:desktop-perf --out perf-out ${{ inputs.enforce && '' || '--report-only' }}
+        run: pnpm check:desktop-perf --out perf-out --settle 300 ${{ inputs.enforce && '' || '--report-only --allow-busy' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
