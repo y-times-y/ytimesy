@@ -248,7 +248,8 @@
 	font-weight: 600;
 	line-height: 1;
 	letter-spacing: -0.035em;
-	white-space: nowrap;
+	max-width: 15em;
+	text-wrap: balance;
 }
 /* Three lines on a phone in every world's lettering, so all of them line up. */
 @media (max-width: 760px) {
@@ -257,6 +258,17 @@
 		white-space: normal;
 		text-wrap: balance;
 	}
+}
+.landing-lead {
+	max-width: 34em;
+	margin: -8px 0 0;
+	color: #b5b5b5;
+	font-size: clamp(17px, 1.4vw, 20px);
+	line-height: 1.5;
+	text-wrap: balance;
+}
+.landing-stage {
+	padding-bottom: 72px;
 }
 .landing-hero .landing-actions {
 	min-height: 46px;

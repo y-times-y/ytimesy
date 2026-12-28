@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { DISCORD_URL, GITHUB_URL } from "./community-links";
@@ -23,23 +24,51 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
+import { BASH_TEST } from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
 import { LandingHeader, LandingPage } from "./landing-page";
 
 it("shows the pitch, the benchmark, and sign-in, sign-up, terms, privacy and support", () => {
 	const html = renderToStaticMarkup(<LandingPage />);
 	const text = html.replace(/<[^>]+>/g, " ");
-	expect(text).toContain("AI Software Engineer in the Cloud");
+	expect(text).toContain("The coding agent app that builds its own features");
 	expect(text).toContain("Terminal-Bench 4.0");
 	const flat = text.replace(/\s+/g, " ");
-	for (const reason of [
-		"The app builds it.",
+	// A coding agent first; that the app changes when asked is its standout feature.
+	const told = [
+		"Run a team of agents on your Mac or on our cloud machines, with the Claude, ChatGPT or Grok plan you already have.",
 		"Our own harness. Your subscription.",
+		"One tool for files: bash.",
+		"Missing a feature? The app builds it.",
+		"Or a whole new look.",
+		"Turn it into a manga page",
 		"Flip to Cloud. Close your laptop.",
+		"No server to rent",
 		"Every project gets its own bot.",
-		"What will you turn it into?",
-	])
-		expect(flat).toContain(reason);
+		"Give it your first task.",
+	].map((words) => flat.indexOf(words));
+	expect(told).not.toContain(-1);
+	expect(told).toEqual([...told].sort((a, b) => a - b));
+	// The sections stand on their own: no animated scene behind any of them.
+	expect(html).not.toContain("world-scene");
+	// The bash test's numbers are the post's own.
+	const post = readFileSync(
+		new URL("../../content/blog/bash-only.html", import.meta.url),
+		"utf8",
+	).replace(/<[^>]+>/g, "");
+	expect(post).toContain("All 240 runs passed");
+	expect(flat).toContain(
+		"All 240 runs passed, with the file tools and without.",
+	);
+	for (const { model, tools, bash } of BASH_TEST) {
+		expect(post.replace(/\s+/g, " ")).toMatch(
+			new RegExp(
+				`${model} ?${tools.toLocaleString("en-US")} → ${bash.toLocaleString("en-US")}`,
+			),
+		);
+		expect(flat).toContain(`−${Math.round((1 - bash / tools) * 100)}%`);
+	}
+	expect(html).toContain('href="/blog/bash-only"');
 	// A tie within noise is said as a tie.
 	expect(flat).toContain(
 		"Level with Codex on the same model: 58.5% to 58.2% on Terminal-Bench 4.0.",
@@ -95,7 +124,6 @@ it("ends the hero with the marker the first paint waits for, after the preview",
 });
 
 it("draws the preview in the app's open desktop layout whatever the visitor's window or saved sidebar choice", async () => {
-	const { readFileSync } = await import("node:fs");
 	const css = readFileSync(
 		new URL("./landing-page.css", import.meta.url),
 		"utf8",

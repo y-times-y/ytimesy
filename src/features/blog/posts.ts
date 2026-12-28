@@ -86,7 +86,8 @@ export function sitePreviewMeta({
 
 /** The front page's preview: what a shared ytimesy.com link shows. */
 /** The landing page's title in search results and link previews. */
-export const SITE_TITLE = "ytimesy: AI software engineer in the cloud";
+export const SITE_TITLE =
+	"ytimesy: the coding agent app that builds its own features";
 
 /**
  * Tells search engines that "ytimesy" is a site and a brand, not a typo of
@@ -112,9 +113,9 @@ export const SITE_JSON_LD = JSON.stringify([
 export const SITE_PREVIEW_META = sitePreviewMeta({
 	title: SITE_TITLE,
 	description:
-		"Give it a task and it builds in its own cloud machine, then opens a pull request. Use your ChatGPT, Claude or Grok plan, or your API keys.",
+		"Run a team of coding agents on your Mac or on our cloud machines, with the Claude, ChatGPT or Grok plan you already have.",
 	url: `${SITE_ORIGIN}/`,
 	image: "/og/home-card.jpg",
 	imageAlt:
-		"ytimesy: AI Software Engineer in the Cloud. Runs on your ChatGPT, Claude or Grok plan, or your API keys.",
+		"ytimesy: The coding agent app that builds its own features. Runs on your ChatGPT, Claude or Grok plan, or your API keys.",
 });
