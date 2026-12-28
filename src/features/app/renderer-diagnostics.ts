@@ -55,6 +55,17 @@ export function reportRendererError(error: unknown) {
 	return send(rendererErrorReport(error, path(), lastAction));
 }
 
+/** A send the app refused: its cause by name (FolderSendNoModelsError), never the message. */
+export function reportRefusedSend(cause: string) {
+	const route = path();
+	return send({
+		type: "error",
+		errorClass: cause,
+		action: "send",
+		...(route ? { route } : {}),
+	});
+}
+
 /** A chat is selected and neither its transcript nor its composer shows. */
 export function reportBlankChat(chatKind: DiagnosticChatKind) {
 	const route = path();

@@ -27,6 +27,7 @@ import {
 import { shownNextSuggestion } from "#/domain/next-suggestion";
 import { modelMismatch } from "#/domain/quiet-failure";
 import { noteModelLook } from "#/features/app/quiet-model-look";
+import { reportRefusedSend } from "#/features/app/renderer-diagnostics";
 import { modRuntime, useModSlots } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
 import { LowMemoryCard, useLowMemoryQuestion } from "./low-memory-card";
@@ -122,6 +123,7 @@ import {
 	computerAttachmentRefusal,
 	folderProjectNeedsComputer,
 	folderProjectSendRefusal,
+	folderSendCause,
 } from "#/domain/live-computer-send";
 import {
 	choiceForChat,
@@ -2485,13 +2487,15 @@ export function SessionLauncher({
 		if (needsComputer) {
 			// Say why its computer cannot take it (new chats from other devices
 			// off there, or off), not to choose a computer that cannot be chosen.
-			setAttachmentError(
-				folderProjectSendRefusal(
-					computers.find(
-						(choice) => choice.id === (projectComputer?.deviceId ?? targetId),
-					),
-				),
-			);
+			const cause = folderSendCause({
+				note: computers.find(
+					(choice) => choice.id === (projectComputer?.deviceId ?? targetId),
+				)?.note,
+				computer: Boolean(target),
+				models: target?.models.length ?? 0,
+			});
+			reportRefusedSend(cause);
+			setAttachmentError(folderProjectSendRefusal(cause));
 			return;
 		}
 		// Nor while something stops it: say what, with its fix.

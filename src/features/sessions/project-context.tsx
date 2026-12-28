@@ -59,7 +59,10 @@ export function ProjectContext({
 			data-empty={(!selectedProject && projects.length === 0) || undefined}
 		>
 			{/* A computer draft hides the picker, except while New project asks for it. */}
-			{projectLocked || (onComputer && !projectPickerOpen) ? null : (
+			{/* A Super agent belongs to one project: it never offers another. */}
+			{branchless ||
+			projectLocked ||
+			(onComputer && !projectPickerOpen) ? null : (
 				<ProjectPicker
 					projects={projects}
 					selectedProject={selectedProject}
