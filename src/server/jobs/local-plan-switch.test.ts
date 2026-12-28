@@ -61,7 +61,7 @@ function turn(over: Partial<LocalPlanSwitch> = {}, alone = true) {
 			}),
 		};
 	};
-	return { session, checkpoint, moved, run };
+	return { session, checkpoint, moved, options, run };
 }
 
 describe("a Mac chat whose subscription ran out", () => {
@@ -90,6 +90,27 @@ describe("a Mac chat whose subscription ran out", () => {
 		expect(moved).toHaveBeenCalledWith(
 			expect.objectContaining({ model_id: "claude-opus-5-6" }),
 			expect.objectContaining({ modelId: "local/codex/gpt" }),
+		);
+	});
+	it("keeps what the first plan's model had used, for the Usage tab", async () => {
+		const apiUsage = {
+			inputTokens: 100,
+			outputTokens: 10,
+			uncachedInputTokens: 40,
+			cacheReadTokens: 60,
+			cacheWriteTokens: 0,
+		};
+		const { session, checkpoint, options } = turn();
+		await runWithPlanSwitch(session, options, async (now) => {
+			if (now.turn.model_id === "gpt") return "completed" as const;
+			await now.planSpent?.({
+				items: [{ ...items[0], apiUsage } as SessionItem],
+				messages,
+			});
+			return "failed" as const;
+		});
+		expect(checkpoint.mock.calls[0]?.[1]).toContainEqual(
+			expect.objectContaining({ kind: "modelSwitch", usageBefore: apiUsage }),
 		);
 	});
 	it("does not go round in circles when both are used up", async () => {

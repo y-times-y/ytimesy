@@ -460,6 +460,39 @@ function sqlText(value: unknown) {
 /** The newest tool calls a chat's first read looks through for open commands: a long chat is never opened whole. */
 const OPEN_CARDS_SCANNED = 1_000;
 
+/** What the Usage tab reads of a message or a switch of models. */
+type UsageItem = {
+	readonly kind: string;
+	readonly apiUsage?: ApiTokenUsage;
+	readonly queued?: boolean;
+	readonly state?: string;
+	readonly to?: { readonly key?: string };
+	readonly usageBefore?: ApiTokenUsage;
+};
+type TokenCounts = Pick<
+	LocalUsageRow,
+	"inputTokens" | "outputTokens" | "cacheReadTokens"
+>;
+const NO_TOKENS: TokenCounts = {
+	inputTokens: 0,
+	outputTokens: 0,
+	cacheReadTokens: 0,
+};
+/** Null when the route reported no usable count. */
+const knownTokens = (usage: ApiTokenUsage | undefined): TokenCounts | null =>
+	!usage || usage.inputTokens === null || usage.outputTokens === null
+		? null
+		: {
+				inputTokens: usage.inputTokens,
+				outputTokens: usage.outputTokens,
+				cacheReadTokens: usage.cacheReadTokens ?? 0,
+			};
+const tokensSince = (now: TokenCounts, before: TokenCounts): TokenCounts => ({
+	inputTokens: Math.max(0, now.inputTokens - before.inputTokens),
+	outputTokens: Math.max(0, now.outputTokens - before.outputTokens),
+	cacheReadTokens: Math.max(0, now.cacheReadTokens - before.cacheReadTokens),
+});
+
 export class ChatStore {
 	private readonly db: DatabaseSync;
 	private readonly sealer: Sealer;
@@ -1702,7 +1735,9 @@ export class ChatStore {
 	 * Usage tab. A chat the server holds (a computer chat registered with it, or
 	 * one moved to the cloud) is left out: the server's usage already counts it.
 	 * Each turn counts under the model it ran on (kept with the turn); a turn from
-	 * before that was kept uses the chat's last route. A turn with no counts is "unknown".
+	 * before that was kept uses the chat's last route. A turn that switched models
+	 * midway counts once, under the model that ended it, and each model gets its
+	 * own tokens. A turn with no counts is "unknown".
 	 */
 	localOnlyUsage(): LocalUsageRow[] {
 		const sums = new Map<string, LocalUsageRow>();
@@ -1737,52 +1772,67 @@ export class ChatStore {
 					} => turn.position !== null,
 				);
 			const rows = this.prepare(
-				"select position, body from item where chat_id=? and kind='userMessage' order by position",
+				"select position, body from item where chat_id=? and kind in ('userMessage','modelSwitch') order by position",
 			).all(chat.id) as { position: number; body: Uint8Array }[];
-			for (const row of rows) {
-				const item = JSON.parse(
+			const read = rows.map((row) => ({
+				position: row.position,
+				item: JSON.parse(
 					this.sealer.open(row.body, `item|${chat.id}|${row.position}`),
-				) as { apiUsage?: ApiTokenUsage; queued?: boolean };
-				const turn = turns.filter((t) => t.position <= row.position).at(-1);
+				) as UsageItem,
+			}));
+			/** The model a running turn moved to, by the turn's place. */
+			const movedTo = new Map<number, string>();
+			for (const [index, { position, item }] of read.entries()) {
+				if (item.kind !== "userMessage") continue;
+				const turn = turns.filter((t) => t.position <= position).at(-1);
+				const place = turn?.position ?? -1;
+				// The turn's own model; turns from before it was kept use the chat's last route.
+				let model = movedTo.get(place) ?? turn?.modelId ?? modelId;
+				const day = new Date(turn?.startedAt ?? chat.updatedAt)
+					.toISOString()
+					.slice(0, 10);
+				const add = (used: Partial<Omit<LocalUsageRow, "day" | "modelId">>) => {
+					const key = `${day}|${model}`;
+					const sum = sums.get(key);
+					sums.set(key, {
+						day,
+						modelId: model,
+						turns: (sum?.turns ?? 0) + (used.turns ?? 0),
+						unknownTurns: (sum?.unknownTurns ?? 0) + (used.unknownTurns ?? 0),
+						inputTokens: (sum?.inputTokens ?? 0) + (used.inputTokens ?? 0),
+						outputTokens: (sum?.outputTokens ?? 0) + (used.outputTokens ?? 0),
+						cacheReadTokens:
+							(sum?.cacheReadTokens ?? 0) + (used.cacheReadTokens ?? 0),
+					});
+				};
+				const total = knownTokens(item.apiUsage);
+				// Each switch says what the turn had used by then: that part is the earlier model's.
+				let counted = NO_TOKENS;
+				for (const { item: next } of read.slice(index + 1)) {
+					if (next.kind === "userMessage") break;
+					if (next.state !== "switched" || !next.to?.key) continue;
+					const before = total && knownTokens(next.usageBefore);
+					if (before) {
+						const part = tokensSince(before, counted);
+						if (part.inputTokens || part.outputTokens) add(part);
+						counted = before;
+					}
+					model = next.to.key.slice(next.to.key.indexOf("|") + 1);
+					movedTo.set(place, model);
+				}
 				// A message with no usage is a turn only when one ran here from it
 				// (not an imported session's history, not a message still queued): a
 				// route that reports no token count still ran a turn. One still running
 				// has no count yet: it is counted once it ends.
 				if (
 					!item.apiUsage &&
-					(item.queued || turn?.position !== row.position || turn.running)
+					(item.queued || turn?.position !== position || turn.running)
 				)
 					continue;
-				const day = new Date(turn?.startedAt ?? chat.updatedAt)
-					.toISOString()
-					.slice(0, 10);
-				// The turn's own model; turns from before it was kept use the chat's last route.
-				const turnModel = turn?.modelId ?? modelId;
-				const key = `${day}|${turnModel}`;
-				const sum = sums.get(key) ?? {
-					day,
-					modelId: turnModel,
-					turns: 0,
-					unknownTurns: 0,
-					inputTokens: 0,
-					outputTokens: 0,
-					cacheReadTokens: 0,
-				};
-				const usage = item.apiUsage;
-				const known =
-					usage !== undefined &&
-					usage.inputTokens !== null &&
-					usage.outputTokens !== null;
-				sums.set(key, {
-					...sum,
-					turns: sum.turns + 1,
-					unknownTurns: sum.unknownTurns + (known ? 0 : 1),
-					inputTokens:
-						sum.inputTokens + (known ? (usage?.inputTokens ?? 0) : 0),
-					outputTokens:
-						sum.outputTokens + (known ? (usage?.outputTokens ?? 0) : 0),
-					cacheReadTokens:
-						sum.cacheReadTokens + (known ? (usage?.cacheReadTokens ?? 0) : 0),
+				add({
+					turns: 1,
+					unknownTurns: total ? 0 : 1,
+					...(total ? tokensSince(total, counted) : {}),
 				});
 			}
 		}

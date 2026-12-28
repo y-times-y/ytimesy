@@ -7,6 +7,11 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [Unreleased]
+
+### Fixed
+- When a chat carries on with your other subscription, the Usage tab counts each model's tokens under that model.
+
 ## [0.2.0-beta.14] - 2026-12-27
 
 ### New
