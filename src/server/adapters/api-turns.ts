@@ -2104,7 +2104,8 @@ const BOX_IDENTITY_COLUMNS = `${CLAIM_IDENTITY_COLUMNS},items->>'from' as items_
 /**
  * How many times a box-run turn is handed to another box after its box stopped
  * heartbeating. Each takeover resumes from a checkpoint, so a fleet replacement
- * or a few crashes in a row must not fail a turn (was 3).
+ * or a few crashes in a row must not fail a turn (was 3). A cloud turn leaves
+ * the boxes sooner (BOX_DROPS_BEFORE_OBJECT); a computer's turn uses them all.
  */
 export const MAX_BOX_TURN_TAKEOVERS = 10;
 
@@ -2125,18 +2126,34 @@ export const MAX_BOX_TURN_TAKEOVERS = 10;
  */
 export const STRANDED_BOX_TURN_SECONDS = 20;
 
+/**
+ * A turn this many boxes in a row stopped renewing goes to its chat's Durable
+ * Object, with the progress it saved, not to one more box. One lost box is
+ * ordinary (a replaced or crashed machine). Production, 2026-12-29 03:20 UTC:
+ * boxes let go of one turn within two seconds of each claim, once a minute,
+ * until its takeovers ran out eleven minutes later.
+ */
+export const BOX_DROPS_BEFORE_OBJECT = 2;
+
+const HAND_DROPPED_BOX_TURNS_SQL = `update api_turn set executor='durable-object',updated_at=now()
+		 where state='queued' and executor='node' and not cancel_requested
+		 and run_attempts >= $1 returning id,session_id`;
+
 const REASSIGN_STRANDED_BOX_TURNS_SQL = `update api_turn set executor='durable-object',updated_at=now()
 		 where state='queued' and executor='node' and not cancel_requested
 		 and updated_at < now()-make_interval(secs => $1) returning id,session_id`;
 
-async function reportReassignedBoxTurns(rows: readonly RequeuedTurnRow[]) {
+async function reportReassignedBoxTurns(
+	rows: readonly RequeuedTurnRow[],
+	cause = "no-box-took-turn",
+) {
 	await Promise.all(
 		rows.map((row) =>
 			reportInterruption({
 				kind: "delayed-start",
 				turnId: row.id,
 				sessionId: row.session_id,
-				cause: "no-box-took-turn",
+				cause,
 				recovered: true,
 				userVisible: false,
 			}),
@@ -2252,7 +2269,13 @@ export async function requeueInterruptedBoxTurns() {
 		REQUEUE_STALE_BOX_TURNS_SQL,
 		[MAX_BOX_TURN_TAKEOVERS],
 	);
+	const handed = await database()
+		.query<RequeuedTurnRow>(HAND_DROPPED_BOX_TURNS_SQL, [
+			BOX_DROPS_BEFORE_OBJECT,
+		])
+		.catch(() => null);
 	await reportRequeuedBoxTurns(result.rows);
+	await reportReassignedBoxTurns(handed?.rows ?? [], "boxes-dropped-turn");
 	return result.rowCount ?? 0;
 }
 
@@ -2316,7 +2339,13 @@ async function sweepStaleLeasesInOneTransaction() {
 		);
 		if (!lock.rows?.[0]?.acquired) {
 			await client.query("rollback");
-			return { reassigned: [], requeued: [], stopped: [], failed: [] };
+			return {
+				reassigned: [],
+				requeued: [],
+				handed: [],
+				stopped: [],
+				failed: [],
+			};
 		}
 		await client.query("savepoint stranded_reassignment");
 		let reassigned: RequeuedTurnRow[] = [];
@@ -2336,6 +2365,21 @@ async function sweepStaleLeasesInOneTransaction() {
 			REQUEUE_STALE_BOX_TURNS_SQL,
 			[MAX_BOX_TURN_TAKEOVERS],
 		);
+		// In the same transaction: committed first, a box would claim it again.
+		await client.query("savepoint dropped_hand_over");
+		let handed: RequeuedTurnRow[] = [];
+		try {
+			handed =
+				(
+					await client.query<RequeuedTurnRow>(HAND_DROPPED_BOX_TURNS_SQL, [
+						BOX_DROPS_BEFORE_OBJECT,
+					])
+				).rows ?? [];
+			await client.query("release savepoint dropped_hand_over");
+		} catch (error) {
+			await client.query("rollback to savepoint dropped_hand_over");
+			warnSweepStepFailed("dropped_hand_over", error);
+		}
 		await client.query("savepoint stopped_settlement");
 		let stopped: SettledTurnRow[] = [];
 		try {
@@ -2352,6 +2396,7 @@ async function sweepStaleLeasesInOneTransaction() {
 		return {
 			reassigned,
 			requeued: requeued.rows ?? [],
+			handed,
 			stopped,
 			failed: failed.rows ?? [],
 		};
@@ -2369,6 +2414,9 @@ export async function expireApiTurnLeases() {
 	const swept = await sweepStaleLeasesInOneTransaction();
 	await reportReassignedBoxTurns(swept.reassigned).catch(() => {});
 	await reportRequeuedBoxTurns(swept.requeued);
+	await reportReassignedBoxTurns(swept.handed, "boxes-dropped-turn").catch(
+		() => {},
+	);
 	await reportStoppedAbandonedTurns(swept.stopped).catch(() => {});
 	await reportFailedStaleTurns(swept.failed);
 	/** How many turns were abandoned, for the owner's alert. */

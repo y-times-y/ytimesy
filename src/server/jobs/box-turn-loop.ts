@@ -31,6 +31,34 @@ import type { TurnPorts } from "./turn-ports";
 /** A step that throws is run again this many times before the turn is failed. */
 export const MAX_BOX_STEP_RETRIES = 3;
 
+/** The waits before a claimed turn's history is asked for again. */
+const HISTORY_RETRY_MS = [1_000, 3_000] as const;
+
+/**
+ * A claimed turn's history, asked for again when that fails: no step runs yet
+ * that would retry it, and letting go here leaves the chat "working" until the
+ * lease lapses. The last failure is thrown as it is, for the box's log.
+ */
+export async function loadTurnHistory(
+	session: Pick<TurnBoxTurnSession, "history">,
+	pause: (ms: number) => Promise<unknown> = (ms) =>
+		new Promise((done) => setTimeout(done, ms)),
+) {
+	for (const wait of HISTORY_RETRY_MS) {
+		try {
+			return await session.history();
+		} catch (error) {
+			if (
+				error instanceof TurnBoxLeaseLost ||
+				error instanceof ApiTurnCancelled
+			)
+				throw error;
+			await pause(wait);
+		}
+	}
+	return session.history();
+}
+
 /**
  * Runs one claimed turn to its end. `runApiTurn` returns "continue" when the
  * turn goes on after a step (a fallback route took over); then the turn is

@@ -1702,7 +1702,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 				}
 			>(
 				`select t.id,t.session_id,t.user_id,t.connection_id,t.connection_revision,t.model_id,t.settings,t.failover,
-			 t.state,t.lease_id,t.cancel_requested,t.updated_at::text as version,t.items->>'from' as items_from,
+			 t.state,t.lease_id,t.cancel_requested,t.run_attempts,t.updated_at::text as version,t.items->>'from' as items_from,
 			 jsonb_typeof(t.items)='array' as items_whole,
 			 (extract(epoch from t.created_at)*1000)::float8 as queued_at_ms,
 			 ${apiTurnLeaseFreshSql("t")} as fresh,
@@ -1776,7 +1776,12 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		if (turn.cancel_requested) return { kind: "cancelled", turn };
 		// No await between reading and inserting: concurrent requests cannot claim the same step.
 		const claimed = claimConversationStep(this.steps, step, Date.now(), resume);
-		return claimed.kind === "claimed" ? { ...claimed, turn } : claimed;
+		if (claimed.kind !== "claimed") return claimed;
+		// Boxes ran this turn before it came here: its first step closes the
+		// calls they left open, as another box's would (box-turn-loop.ts).
+		return step.index === 1 && (row.run_attempts ?? 0) > 0
+			? { ...claimed, resumed: true, turn }
+			: { ...claimed, turn };
 	}
 	/**
 	 * The step's view of its run's feed. Where it read to is kept only once
