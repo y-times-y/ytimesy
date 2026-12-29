@@ -1475,6 +1475,9 @@ async function spawnSubagent(
 		).length,
 		liveInTree: tree.nodes.filter((node) => node.live).length,
 		parentRemaining: parentRemaining ?? builderRemaining(),
+		sharedMachine:
+			context.helperMachine === "worktree" &&
+			!isComputerWorkspace(String(workspace.vm)),
 	});
 	if (!admission.admitted) throw new Error(admission.reason);
 	const admitted =

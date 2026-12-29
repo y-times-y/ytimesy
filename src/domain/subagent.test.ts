@@ -174,6 +174,24 @@ describe("subagent admission", () => {
 		expect(admitted(1, 1, 8)).toBe(false);
 	});
 
+	it("runs more at once on a shared cloud machine: eight for the lead, twelve in the tree", () => {
+		const admitted = (parentLevel: number, children: number, tree: number) =>
+			subagentAdmission({
+				parentLevel,
+				liveChildrenOfParent: children,
+				liveInTree: tree,
+				parentRemaining: roomy,
+				sharedMachine: true,
+			}).admitted;
+		expect(admitted(0, 7, 7)).toBe(true);
+		expect(admitted(0, 8, 8)).toBe(false);
+		expect(admitted(1, 3, 11)).toBe(true);
+		expect(admitted(1, 3, 12)).toBe(false);
+		// Only the lead gets more; a helper's own helpers stay as they were.
+		expect(admitted(1, 4, 5)).toBe(false);
+		expect(admitted(2, 2, 3)).toBe(false);
+	});
+
 	it("refuses when the parent's remaining budget is too small to split", () => {
 		expect(
 			subagentAdmission({

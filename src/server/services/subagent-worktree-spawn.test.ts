@@ -193,6 +193,26 @@ describe("where a new writer runs", () => {
 		// Thirteen real checkouts, one after another here.
 	}, 30_000);
 
+	it("lets the lead run eight at once on the shared machine, four where each needs its own", async () => {
+		const running = (count: number) => {
+			for (let index = 0; index < count; index++)
+				set(`busy-${index}`, {
+					...(get("root") as AgentSessionRecord),
+					id: `busy-${index}`,
+					title: "Look",
+					parentSessionId: "root",
+					agentRole: "researcher",
+					agentBudget: { steps: 150, minutes: 30, tokens: 2_000_000 },
+					taskPlacement: "shared",
+				});
+		};
+		running(4);
+		await expect(lead({ off: true }).start()).rejects.toThrow("at most 4");
+		expect((await lead().start()).vm).toBe("worktree");
+		running(7);
+		await expect(lead().start()).rejects.toThrow("at most 8");
+	});
+
 	it("falls back to its own machine when memory is short or the worktree cannot be made", async () => {
 		const real = vms.machines.exec;
 		const spy = vi.spyOn(vms.machines, "exec");
