@@ -450,3 +450,42 @@ describe("a browser that learns late that a chat is on a computer", () => {
 		vi.unstubAllGlobals();
 	});
 });
+
+describe("a read the server answered while this computer's store opened", () => {
+	const EMPTY = { agentSessionId: CHAT, items: [], contentHome: "device" };
+	it("is made again on this computer: the server's record of its chat is empty", async () => {
+		wiredBridge(async () => ({ accepted: true }));
+		let opened: (state: { active: boolean }) => void = () => {};
+		Object.assign(bridge.current as object, {
+			state: () => new Promise((done) => (opened = done as never)),
+			onState: vi.fn(),
+		});
+		const source = await import("./session-source");
+		const server = await import("./codex-session.fn");
+		let answer: (view: unknown) => void = () => {};
+		vi.mocked(server.getCodexSession).mockReturnValue(
+			new Promise((done) => (answer = done)) as never,
+		);
+		const view = source.readSession({
+			data: { projectId: "p", sessionId: CHAT, harnessId: "api" } as never,
+		});
+		opened({ active: true });
+		await new Promise((done) => setTimeout(done, 0));
+		answer(EMPTY);
+		expect((await view).items).toHaveLength(1);
+	});
+	it("stands while the store is still closed", async () => {
+		wiredBridge(async () => ({ accepted: true }));
+		Object.assign(bridge.current as object, {
+			state: () => new Promise(() => {}),
+			onState: vi.fn(),
+		});
+		const source = await import("./session-source");
+		const server = await import("./codex-session.fn");
+		vi.mocked(server.getCodexSession).mockResolvedValue(EMPTY as never);
+		const view = await source.readSession({
+			data: { projectId: "p", sessionId: CHAT, harnessId: "api" } as never,
+		});
+		expect(view.items).toHaveLength(0);
+	});
+});

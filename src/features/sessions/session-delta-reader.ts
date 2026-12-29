@@ -71,8 +71,8 @@ export function createSessionDeltaReader(options: {
 
 	/** One read per chat at a time: a second caller in the same tick takes the first's answer. */
 	const inflight = new Map<string, Promise<PublicCodexSession>>();
-	/** How many times each chat's turn was seen to end (turnEnded). */
-	const ended = new Map<string, number>();
+	/** How many times what a read under way may answer stopped being so (outdated), by chat. */
+	const outdatings = new Map<string, number>();
 
 	function read(
 		selection: ChatSelection,
@@ -89,15 +89,15 @@ export function createSessionDeltaReader(options: {
 		return started;
 	}
 
-	/** A view read before its chat's turn ended is not handed out: it still says running. */
+	/** A view read before its chat's turn ended, or its store opened, is not handed out. */
 	async function readSettled(
 		selection: ChatSelection,
 		readAhead?: () => Promise<PublicCodexSession | null>,
 	): Promise<PublicCodexSession> {
 		const chatId = selection.sessionId;
-		const before = ended.get(chatId);
+		const before = outdatings.get(chatId);
 		const view = await readOnce(selection, readAhead);
-		return ended.get(chatId) === before ? view : readSettled(selection);
+		return outdatings.get(chatId) === before ? view : readSettled(selection);
 	}
 
 	async function readOnce(
@@ -187,11 +187,15 @@ export function createSessionDeltaReader(options: {
 		return whole(key, selection);
 	}
 
+	/** A read of the chat already under way may answer what no longer holds: it reads again. */
+	function outdated(chatId: string) {
+		outdatings.set(chatId, (outdatings.get(chatId) ?? 0) + 1);
+	}
+
 	return {
 		read,
+		outdated,
 		/** The chat's turn ended just now: a read already under way may not know. */
-		turnEnded(chatId: string) {
-			ended.set(chatId, (ended.get(chatId) ?? 0) + 1);
-		},
+		turnEnded: outdated,
 	};
 }

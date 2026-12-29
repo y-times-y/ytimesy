@@ -309,3 +309,20 @@ it("does not read again for another chat's turn", async () => {
 	expect((await reading).turnStatus).toBe("running");
 	expect(read).toHaveBeenCalledTimes(1);
 });
+
+it("a read under way when the chat's own store opens is not handed out: a server that holds none of it answered", async () => {
+	const { promise, resolve: answer } =
+		Promise.withResolvers<ReturnType<typeof whole>>();
+	const read = vi
+		.fn()
+		.mockImplementationOnce(() => promise)
+		.mockResolvedValue(whole([message("a")], 1));
+	const reader = createSessionDeltaReader({ read, now: () => 0 });
+	const early = reader.read(selection);
+	await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+	reader.outdated("s");
+	const again = reader.read(selection);
+	answer(whole([], 0));
+	expect((await again).items).toHaveLength(1);
+	expect((await early).items).toHaveLength(1);
+});
