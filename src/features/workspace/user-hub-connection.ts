@@ -14,6 +14,7 @@ import {
 	USER_HUB_SILENCE_MS,
 	USER_HUB_VISIBLE,
 } from "#/domain/user-hub";
+import { browserReturns } from "../app/browser-returns";
 
 /**
  * A tab that was away this long may have slept through pushes: its socket can
@@ -24,33 +25,6 @@ import {
  */
 export const HUB_PROBE_AFTER_AWAY_MS = 15_000;
 export const HUB_PROBE_REPLY_MS = 5_000;
-
-/** The browser's returns to the page: shown again, restored from the back-forward cache, back online. */
-function browserReturns(wake: (awayMs: number) => void) {
-	if (typeof document === "undefined") return () => {};
-	let hiddenAt: number | null = null;
-	const onVisibility = () => {
-		if (document.visibilityState === "hidden") {
-			hiddenAt = Date.now();
-			return;
-		}
-		const away = hiddenAt === null ? 0 : Date.now() - hiddenAt;
-		hiddenAt = null;
-		wake(away);
-	};
-	const onPageShow = (event: PageTransitionEvent) => {
-		if (event.persisted) wake(Number.POSITIVE_INFINITY);
-	};
-	const onOnline = () => wake(Number.POSITIVE_INFINITY);
-	document.addEventListener("visibilitychange", onVisibility);
-	window.addEventListener("pageshow", onPageShow);
-	window.addEventListener("online", onOnline);
-	return () => {
-		document.removeEventListener("visibilitychange", onVisibility);
-		window.removeEventListener("pageshow", onPageShow);
-		window.removeEventListener("online", onOnline);
-	};
-}
 
 /** How often running chats in the background are read: never while the hub pushes. */
 export function backgroundTurnPollIntervalMs(hubOpen: boolean): number | false {
