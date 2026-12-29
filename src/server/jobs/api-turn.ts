@@ -3683,6 +3683,16 @@ async function runApiTurnAttempt(
 						},
 						hasItem: (id) =>
 							items.some((item) => item.id === `${turn.id}:${id}`),
+						itemText: (id) => {
+							const found = items.find(
+								(item) => item.id === `${turn.id}:${id}`,
+							);
+							return found?.kind === "agentMessage"
+								? found.text
+								: found?.kind === "reasoning"
+									? found.summaries.join("")
+									: undefined;
+						},
 						toolName: (id) => {
 							const found = items.find(
 								(item) => item.id === `${turn.id}:${id}`,

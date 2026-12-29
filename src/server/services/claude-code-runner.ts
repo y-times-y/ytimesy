@@ -46,6 +46,7 @@ import {
 	claudeRunnerPrompt,
 	claudeWorkspaceCommandsPrompt,
 } from "#/domain/claude-runner";
+import { ClaudeStreamedWords } from "#/domain/claude-streamed-words";
 import {
 	type DirectTranscriptStore,
 	directDownloadCommand,
@@ -255,6 +256,8 @@ export type ClaudeCodeStepInput = {
 	/** Adds a value (the run's grant) to the turn's redaction list. */
 	readonly addRedaction?: (value: string) => void;
 	readonly hasItem: (id: string) => boolean;
+	/** What the chat shows of a text or reasoning item; undefined when it has none. */
+	readonly itemText: (id: string) => string | undefined;
 	readonly toolName: (id: string) => string | undefined;
 	readonly onEvent: (event: ApiAgentEvent) => Promise<void>;
 	readonly onPlan: (plan: readonly ClaudeCodePlanStep[]) => void;
@@ -985,13 +988,24 @@ class ClaudeLineReader {
 	contextTokens: number | null = null;
 	/** Claude Code's own count and breakdown, which stands over the one above. */
 	context: ClaudeContext | null = null;
+	private readonly words: ClaudeStreamedWords;
 	constructor(
 		private readonly input: ClaudeCodeStepInput,
 		public sessionId: string | null,
 		private readonly measure: StepMeasure,
 		/** The tools this run served on its box, when box tools are on. */
 		private readonly boxTools: (() => Promise<ReadonlySet<string>>) | null,
-	) {}
+	) {
+		this.words = new ClaudeStreamedWords(input.itemText, input.redact);
+	}
+	/** Already without secrets, and only what the chat does not show yet. */
+	private async show(events: readonly ApiAgentEvent[]) {
+		for (const event of events) {
+			if (event.type === "text-delta" || event.type === "reasoning-delta")
+				markTurnPhase("claude:assistant-output-observed");
+			await this.input.onEvent(event);
+		}
+	}
 	/** One line; its result, if it is the run's last. */
 	async read(line: string, key: string): Promise<ClaudeCodeResult | null> {
 		this.measure.lines++;
@@ -1012,7 +1026,15 @@ class ClaudeLineReader {
 					markTurnPhase("claude:mcp-failure-observed");
 					console.warn("Claude Code could not connect to ytimesy's tools.");
 				}
-			} else if (effect.kind === "plan") this.input.onPlan(effect.plan);
+			} else if (effect.kind === "words")
+				await this.show(this.words.piece({ ...effect, kind: effect.of }));
+			else if (effect.kind === "words-finished")
+				await this.show(
+					this.words.finished({ ...effect, kind: effect.of }, effect.seconds),
+				);
+			else if (effect.kind === "words-gone")
+				await this.show(this.words.gone(effect.ids));
+			else if (effect.kind === "plan") this.input.onPlan(effect.plan);
 			else if (effect.kind === "api-error") {
 				markTurnPhase("claude:api-error-observed");
 				this.apiError = effect.text;

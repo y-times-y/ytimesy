@@ -1,6 +1,12 @@
 import type { ApiAgentEvent } from "./api-agent-event";
 import type { ApiTokenUsage } from "./api-token-usage";
 import { boxCallRunsOnEdge } from "./claude-box-tools";
+import {
+	CLAUDE_WORDS_GONE_LINE,
+	CLAUDE_WORDS_LINE,
+	type ClaudeWordsKind,
+	claudeWordsId,
+} from "./claude-streamed-words";
 import type { CodexUsage } from "./codex-usage";
 
 /** The MCP server name Claude Code knows ytimesy's own tools by. */
@@ -41,6 +47,23 @@ export type ClaudeCodeResult = {
 /** What one stream-json line means for the chat. */
 export type ClaudeCodeEffect =
 	| { readonly kind: "event"; readonly event: ApiAgentEvent }
+	/** Words of a block still being written (claude-streamed-words.ts). */
+	| {
+			readonly kind: "words";
+			readonly id: string;
+			readonly of: ClaudeWordsKind;
+			readonly from: number;
+			readonly text: string;
+	  }
+	/** The block those words became. */
+	| {
+			readonly kind: "words-finished";
+			readonly id: string;
+			readonly of: ClaudeWordsKind;
+			readonly text: string;
+			readonly seconds: number;
+	  }
+	| { readonly kind: "words-gone"; readonly ids: readonly string[] }
 	| { readonly kind: "plan"; readonly plan: readonly ClaudeCodePlanStep[] }
 	| {
 			readonly kind: "session";
@@ -397,6 +420,29 @@ export function claudeCodeEffects(
 			},
 		];
 	}
+	if (event.type === CLAUDE_WORDS_LINE)
+		return typeof event.text === "string" && typeof event.from === "number"
+			? [
+					{
+						kind: "words",
+						id: claudeWordsId(event.message, event.block),
+						of: event.kind === "reasoning" ? "reasoning" : "text",
+						from: event.from,
+						text: event.text,
+					},
+				]
+			: [];
+	if (event.type === CLAUDE_WORDS_GONE_LINE)
+		return Array.isArray(event.blocks)
+			? [
+					{
+						kind: "words-gone",
+						ids: event.blocks.map((block) =>
+							claudeWordsId(event.message, block),
+						),
+					},
+				]
+			: [];
 	if (event.parent_tool_use_id) return [];
 	if (event.type === "assistant") {
 		const failed = apiErrorText(event);
@@ -411,8 +457,24 @@ export function claudeCodeEffects(
 				},
 			];
 		const effects: ClaudeCodeEffect[] = [];
+		const written = record(event[CLAUDE_WORDS_LINE]);
 		blocks(event.message).forEach((block, index) => {
 			const id = `cc-${lineKey}-${index}`;
+			const text = block.type === "text" ? block.text : block.thinking;
+			if (
+				written &&
+				(block.type === "text" || block.type === "thinking") &&
+				typeof text === "string"
+			) {
+				effects.push({
+					kind: "words-finished",
+					id: claudeWordsId(record(event.message)?.id, written.block),
+					of: block.type === "text" ? "text" : "reasoning",
+					text,
+					seconds: count(written.seconds),
+				});
+				return;
+			}
 			if (block.type === "text" && typeof block.text === "string") {
 				if (block.text.trim())
 					effects.push({
