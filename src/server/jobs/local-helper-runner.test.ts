@@ -59,6 +59,8 @@ function setup(
 	submit: (request: LocalSendRequest, call: number) => unknown = () => ({
 		started: true,
 	}),
+	/** Holds a helper's turn open until its Stop, as a running turn is. */
+	runsUntilStopped: (run: number) => boolean = () => false,
 ) {
 	const storage = memoryHelperStorage();
 	const ran: TurnBoxTurnSession[] = [];
@@ -77,6 +79,8 @@ function setup(
 			ran.push(session);
 			// What runDeviceTurn does around the turn.
 			await link.attach(session);
+			if (runsUntilStopped(ran.length))
+				await vi.waitFor(() => expect(session.wasStopped()).toBe(true));
 			session.reportAtFinalize = {
 				summary:
 					storage.get(session.turn.session_id)?.title === "Beta"
@@ -92,6 +96,10 @@ function setup(
 		},
 		stopChat: (chatId) => {
 			stopped.push(chatId);
+			ran
+				.filter((run) => run.turn.session_id === chatId)
+				.at(-1)
+				?.cancelNow();
 			return true;
 		},
 	});
@@ -235,6 +243,28 @@ describe("the helper link of a local turn", () => {
 		}
 		return { lead, ids };
 	}
+
+	it("starts a running helper's next turn with the message that interrupted it", async () => {
+		const s = setup(undefined, (run) => run === 1);
+		const { lead, ids } = await twoHelpers(s);
+		const [helper] = ids as [string];
+		await lead.port("subagent", {
+			dep: "start",
+			args: [{ userId: "u1", sessionId: "lead-1" }, helper],
+		} as never);
+		await vi.waitFor(() => expect(s.ran).toHaveLength(1));
+		await new Promise((resolve) => setTimeout(resolve, 10));
+		await lead.port("subagent", {
+			dep: "interrupt",
+			args: [null, "lead-1", helper, "count the lines instead"],
+		} as never);
+		await vi.waitFor(() => expect(s.stopped).toEqual([helper]));
+		await vi.waitFor(() => expect(s.ran).toHaveLength(2));
+		expect(JSON.stringify(await s.ran[1]?.history())).toContain(
+			"count the lines instead",
+		);
+		s.link.close();
+	});
 
 	it("delivers both reports of two helpers that end together while the lead is at rest, though the first wake is declined", async () => {
 		// The lead's own turn is over; the app's send first declines (its queue is

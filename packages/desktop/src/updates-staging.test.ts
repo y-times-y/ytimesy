@@ -83,7 +83,9 @@ it("a native failure ends the wait as a failed download, once, and is tried agai
 	updater.emit("error", error);
 	expect(updates.view()).toEqual({ kind: "failed" });
 	expect(states.filter((state) => state.kind === "failed")).toHaveLength(1);
-	expect(report.mock.calls).toEqual([["update_failed"]]);
+	expect(report.mock.calls).toEqual([
+		["update_failed", "UpdateSignatureError"],
+	]);
 	vi.advanceTimersByTime(60 * 60 * 1000);
 	expect(updater.checkForUpdates).not.toHaveBeenCalled();
 	updates.checkNow();

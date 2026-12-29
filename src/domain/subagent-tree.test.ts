@@ -160,6 +160,44 @@ describe("subagent tree", () => {
 		expect(byId.get("old")?.minutes).toBeCloseTo(2);
 	});
 
+	it("counts no minutes while a helper waits to be woken, or between its turns", () => {
+		const turn = (id: string, from: number, to?: number): SessionItem => ({
+			kind: "userMessage",
+			id: SessionItemId(id),
+			text: "go",
+			timing: {
+				startedAt: NOW - from * 60_000,
+				...(to === undefined ? {} : { completedAt: NOW - to * 60_000 }),
+			},
+		});
+		const helper = (id: string, fields: Partial<SubagentTreeSession>) =>
+			session(id, "root", {
+				agentRole: "researcher",
+				createdAt: minutesAgo(60),
+				...fields,
+			});
+		const tree = subagentTree(
+			"root",
+			[
+				session("root", null),
+				helper("waits", {
+					turnStatus: "completed",
+					taskState: "waiting",
+					items: [turn("a", 60, 57)],
+				}),
+				helper("woken", {
+					turnStatus: "running",
+					taskState: "working",
+					items: [turn("b", 60, 57), turn("c", 2)],
+				}),
+			],
+			NOW,
+		);
+		const byId = new Map(tree.nodes.map((node) => [node.id, node]));
+		expect(byId.get("waits")?.minutes).toBeCloseTo(3);
+		expect(byId.get("woken")?.minutes).toBeCloseTo(5);
+	});
+
 	it("counts a node's subtree tokens against its remaining budget", () => {
 		const [writer] = subagentTree("root", sessions(), NOW).nodes;
 		expect(writer && subagentNodeRemaining(writer)).toMatchObject({

@@ -21,7 +21,7 @@ export type LocalTurnHooks = {
 		readonly messages: (chatId: string) => readonly import("ai").ModelMessage[];
 		readonly facts: (
 			chatId: string,
-			placement?: { readonly projectId: string; readonly folder: string },
+			placement?: import("./local-send").LocalPlacement,
 		) => import("./local-only-ports").LocalOnlyChatFacts;
 	};
 	/** Set by the runner from `helperStore`: the helper link a turn attaches to. */
@@ -81,6 +81,17 @@ export type LocalTurnHooks = {
 			chatId: string,
 			exits: readonly import("#/domain/background-command").BackgroundCommandExit[],
 		) => void;
+		/** Where the chats' wakes are kept, and what waking one needs (local-chat-wakes.ts). Absent in an older app. */
+		readonly wakes?: import("./local-chat-wakes").LocalWakeStore &
+			Pick<
+				import("./local-chat-wakes").LocalChatWakesDeps,
+				"route" | "live"
+			> & {
+				/** The chats used last: their commands are watched again after a restart. */
+				readonly recentChats: () => readonly string[];
+			};
+		/** The chat's row shows this model from now on (its agent changed it). Absent in an older app. */
+		readonly noteModel?: (chatId: string, modelId: string) => void;
 		readonly lastRoute: (chatId: string) => LocalRoute | undefined;
 		readonly portCache: (chatId: string, serve: boolean) => PortCacheLike;
 		/**
@@ -100,7 +111,7 @@ export type LocalTurnHooks = {
 			readonly mode?: boolean;
 			readonly facts: (
 				chatId: string,
-				placement?: { readonly projectId: string; readonly folder: string },
+				placement?: import("./local-send").LocalPlacement,
 			) => import("./local-only-ports").LocalOnlyChatFacts;
 			/**
 			 * A Super agent's request to another of its project's Super agents
@@ -124,6 +135,20 @@ export type LocalTurnHooks = {
 				/** Stops a thread's running turn here and resolves once it is over. */
 				stop?: (chatId: string) => Promise<true | "not-here">,
 			) => void;
+			/**
+			 * What a chat kept here may ask of its project's other threads
+			 * (read_thread and message_thread), over the same `submit`. Absent in an
+			 * older app.
+			 */
+			readonly threadPeers?: (
+				submit: (request: {
+					chatId: string;
+					text: string;
+					modelId: string;
+					released?: true;
+				}) => Promise<string>,
+				paid?: import("./local-only-ports").LocalPeerPaid,
+			) => import("./local-only-ports").LocalThreadPeers;
 			readonly agentMessenger?: (
 				submit: (request: {
 					chatId: string;

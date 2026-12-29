@@ -9,6 +9,8 @@ export type WatchedChat = {
 	readonly running: boolean;
 	/** A message the person sent from this page is on its way. */
 	readonly sending?: boolean;
+	/** How many messages the person sent to it from this page. */
+	readonly sends?: number;
 	/** The open chat: its state is read live, not from the list. */
 	readonly open?: boolean;
 	readonly role?: "y2" | undefined;
@@ -28,6 +30,8 @@ export type SeenChat = {
 	readonly running: boolean;
 	/** The person's own message started the running turn. */
 	readonly asked: boolean;
+	/** The page's sends to it by then. */
+	readonly sends: number;
 	/** The row's `updatedAt` when its last turn was seen to end. */
 	readonly endedAt: string | null;
 };
@@ -40,6 +44,8 @@ export type SeenChat = {
  *   work the person asked for: it alerts only when it needs them.
  * - A chat that ended while open can still be running in the list, which was
  *   read before the end. The same row again (`updatedAt`) is not a new turn.
+ * - A quick answer can start and end between two looks: a send counted since
+ *   the last look, with nothing running now, is a turn that ended.
  */
 export function finishedChats(
 	seen: ReadonlyMap<string, SeenChat>,
@@ -55,10 +61,13 @@ export function finishedChats(
 			Boolean(chat.updatedAt) &&
 			last?.endedAt === chat.updatedAt;
 		const running = chat.running && !oldRow;
-		const ended = Boolean(last?.running) && !running;
+		const sends = chat.sends ?? 0;
+		const missed = last !== undefined && !last.running && sends > last.sends;
+		const ended = !running && (Boolean(last?.running) || missed);
 		next.set(chat.id, {
 			running,
 			asked: running && Boolean(chat.sending || (last?.running && last.asked)),
+			sends,
 			endedAt: ended ? (chat.updatedAt ?? null) : (last?.endedAt ?? null),
 		});
 		if (!ended) continue;
@@ -69,7 +78,8 @@ export function finishedChats(
 					? "failed"
 					: "finished";
 		const superAgent = chat.role === "y2";
-		if (superAgent && !last?.asked && outcome !== "needs-you") continue;
+		if (superAgent && !last?.asked && !missed && outcome !== "needs-you")
+			continue;
 		finished.push({
 			id: chat.id,
 			// Its own title can be the text of the wake that started it.

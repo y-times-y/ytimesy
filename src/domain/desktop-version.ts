@@ -86,3 +86,7 @@ export function requiredDesktopUpdate(
 	const latest = channel === "beta" ? policy.latestBeta : policy.latestStable;
 	return { minimum, latest: latest ?? minimum };
 }
+
+/** A channel as people read it. Its key stays "beta" in feeds, settings and version numbers. */
+export const desktopChannelName = (channel: "stable" | "beta") =>
+	channel === "stable" ? "stable" : "early access";

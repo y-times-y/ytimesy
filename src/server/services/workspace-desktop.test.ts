@@ -11,6 +11,7 @@ import {
 	ensureDesktopProcesses,
 	readWorkspaceDesktop,
 	resolveDesktopRemote,
+	resumeSessionMachine,
 } from "./workspace-desktop.ts";
 import type { WorkspaceMachines } from "./workspace-machines";
 
@@ -24,6 +25,10 @@ vi.mock("./agent-session-machine", () => ({
 		session: { id: "s", projectId: "p" },
 	}),
 	bindAgentSessionMachine: async () => ({}),
+}));
+
+vi.mock("../adapters/prepared-checkout", () => ({
+	readPreparedCheckoutDirectory: async () => "/home/ubuntu/it's-app",
 }));
 
 vi.stubEnv("BETTER_AUTH_SECRET", "test-root-secret-that-is-long-enough-000");
@@ -201,5 +206,45 @@ describe("readWorkspaceDesktop", () => {
 			),
 			authorization: `Basic ${Buffer.from(desktopViewerCredential("vm-session")).toString("base64")}`,
 		});
+	});
+});
+
+describe("resumeSessionMachine", () => {
+	const scope = { userId: "u", projectId: "p", sessionId: "s" };
+	const machinesWith = (exec: ReturnType<typeof vi.fn>) => ({
+		ensureRunning: vi.fn(async (vm: WorkspaceId) => vm),
+		exec,
+	});
+
+	it("reads a long-asleep machine's checkout once, without a git lock", async () => {
+		const exec = vi.fn(async (..._args: unknown[]) => ({
+			exitCode: 0,
+			stdout: "",
+			stderr: "",
+		}));
+		const machines = machinesWith(exec);
+		expect(
+			await Effect.runPromise(
+				resumeSessionMachine(machines as never, scope, { readFiles: true }),
+			),
+		).toBe(true);
+		expect(exec).toHaveBeenCalledTimes(1);
+		const command = String(exec.mock.calls[0]?.[1]);
+		expect(command).toContain("cd -- '/home/ubuntu/it'\\''s-app'");
+		expect(command).toContain("GIT_OPTIONAL_LOCKS=0 git status");
+	});
+
+	it("only starts it otherwise, and a failed read never fails the wake", async () => {
+		const exec = vi.fn(async () => {
+			throw new Error("no answer");
+		});
+		const machines = machinesWith(exec);
+		await Effect.runPromise(resumeSessionMachine(machines as never, scope));
+		expect(exec).not.toHaveBeenCalled();
+		expect(
+			await Effect.runPromise(
+				resumeSessionMachine(machines as never, scope, { readFiles: true }),
+			),
+		).toBe(true);
 	});
 });

@@ -134,7 +134,7 @@ new version from the website").
 
 - Each installed app reads its channel's feed (`src/updates.ts`):
   `https://github.com/y-times-y/ytimesy/releases/download/desktop-<channel>/latest*.yml`.
-  People choose Stable or Beta in Help › Updates.
+  People choose Stable or Early access (the `beta` feed) in Help › Updates.
 - **When it checks** (`src/updates.ts`): 15 seconds after launch, every hour,
   and 15 seconds after the computer wakes from sleep (several wakes make one
   check), so an app left open or minimized still finds a release. A failed check

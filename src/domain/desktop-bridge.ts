@@ -1,3 +1,4 @@
+import type { MemoryLoad } from "./low-memory";
 import type { SuperAgentAnswer, SuperAgentChange } from "./super-agents";
 /**
  * What the ytimesy desktop app (packages/desktop) adds to the web app:
@@ -278,6 +279,11 @@ export type LocalChatSendInput = {
 	 * on the server with an opaque folder id, never the path.
 	 */
 	readonly newChat?: { readonly projectId: string; readonly folder: string };
+	/**
+	 * A message of the side chat of this chat, which only this computer holds
+	 * (`chatId` is localSideChatId of it). Only for an app whose bridge says `sideChats`.
+	 */
+	readonly sideOf?: string;
 	/** Files attached to the message: they become files on this computer, never sent to the server. */
 	readonly attachments?: readonly {
 		readonly name: string;
@@ -313,6 +319,8 @@ export type LocalChatSendAnswer =
  * server then. Decrypted in the app's runner, passed by structured clone.
  */
 export interface LocalChatsReadBridge {
+	/** The app runs a side chat beside a chat it alone holds (`send` takes `sideOf`). Absent in an older app. */
+	readonly sideChats?: true;
 	/**
 	 * Whether the app lets the page use the local store now (the app decides from
 	 * the server's rollout and the store being open) and whether new chats may
@@ -467,6 +475,15 @@ export interface LocalChatsReadBridge {
 		readonly chatId: string;
 		readonly inChat?: string;
 	}): Promise<boolean>;
+	/**
+	 * What a chat this computer holds waits to be woken for (chat-wake.ts).
+	 * With `cancel` (a wake's id, or its command's), that one ends first.
+	 * Absent in an older app.
+	 */
+	wakes?(input: {
+		readonly chatId: string;
+		readonly cancel?: string;
+	}): Promise<readonly import("./chat-wake").WakeLineView[]>;
 }
 
 /** What the Browser panel shows for a chat's page; pushed by the app. */
@@ -821,6 +838,8 @@ export interface LocalChatsBridge {
 		folder: string,
 		guard: boolean,
 	): Promise<LocalChatsState>;
+	/** This computer's memory while the system says it is low, with the repository of a picked folder; null while it is not low. Absent in older apps. */
+	memoryLoad?(folder?: string): Promise<MemoryLoad | null>;
 	/**
 	 * Allows the folder of a chat continued from a coding session (the first
 	 * message is the person's intent). The app reads the folder from its own
@@ -897,6 +916,11 @@ export interface LocalChatsBridge {
 		  }
 	>;
 	/**
+	 * Where a file the person dropped or picked is on this computer; "" when it
+	 * is not a file on disk (a pasted picture). Absent in older apps.
+	 */
+	pathOfFile?(file: File): string;
+	/**
 	 * Shows a local chat's worktree in the file manager. The app works the
 	 * path out itself from a picked folder and the chat id; absent in older
 	 * apps.
@@ -946,6 +970,26 @@ export interface LocalChatsBridge {
 		| { binary: true }
 		| { tooLarge: true }
 	>;
+	/**
+	 * An image an agent names in the chat, as a data URL: a relative path of that
+	 * worktree, or a full path inside it or a temporary folder of this computer
+	 * (where agents keep screenshots). Nothing else opens. Absent in older apps.
+	 */
+	readChatImage?(
+		folder: string,
+		sessionId: string,
+		imagePath: string,
+	): Promise<{ dataUrl: string } | { tooLarge: true }>;
+	/**
+	 * Opens a file of that worktree outside the page: a video, sound, image or
+	 * PDF in its own app, anything else shown in its folder and never run.
+	 * Absent in older apps.
+	 */
+	openChatFile?(
+		folder: string,
+		sessionId: string,
+		filePath: string,
+	): Promise<void>;
 	/**
 	 * Saves the user's edit of one existing text file of that worktree. `base`
 	 * is the version the page read (or `overwrite`: keep mine over a changed

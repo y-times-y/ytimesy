@@ -306,6 +306,9 @@ Object.assign(secrets, localChatSettings(process.env));
 for (const name of [
 	"GOOGLE_CLIENT_ID",
 	"GOOGLE_CLIENT_SECRET",
+	"APPLE_TEAM_ID",
+	"APPLE_SIGN_IN_KEY_ID",
+	"APPLE_SIGN_IN_PRIVATE_KEY",
 	"YTIMESY_CODEX_TUNNEL_URL",
 	// Legacy HMAC key for the Codex proxy; superseded by the signing key below.
 	"YTIMESY_CODEX_TUNNEL_SECRET",

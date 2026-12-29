@@ -66,8 +66,9 @@ export const Route = createFileRoute("/api/github/pull-request")({
 						const state = search.state
 							? z.enum(["open", "merged", "closed", "all"]).parse(search.state)
 							: undefined;
+						// Without a state the answer is another list, with fewer fields.
 						return recentPullRequestLists.read(
-							`list:${fullName}:${state ?? "open"}:${token}`,
+							`list:${fullName}:${state ?? "chooser"}:${token}`,
 							async () => ({
 								pullRequests: await timed("github:list", () =>
 									state

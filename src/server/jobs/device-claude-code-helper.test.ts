@@ -27,7 +27,7 @@ const args = process.argv.slice(2);
 const after = (flag) => { const index = args.indexOf(flag); return index >= 0 ? args[index + 1] : ''; };
 process.stdin.resume();
 process.stdin.on('end', () => {
-  const seen = { cwd: process.cwd(), wip: fs.existsSync('wip.txt'), off: after('--disallowedTools'), model: after('--model'), effort: after('--effort') };
+  const seen = { cwd: process.cwd(), wip: fs.existsSync('wip.txt'), off: after('--disallowedTools'), model: after('--model'), effort: after('--effort'), side: after('--append-system-prompt').includes('side chat beside Main'), reads: after('--append-system-prompt').includes('Main is working right now, so only read') };
   if (process.env.WRITES) fs.writeFileSync('made.txt', 'made by the helper\\n');
   console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: JSON.stringify(seen), session_id: '11111111-1111-4111-8111-111111111111' }));
 });
@@ -117,7 +117,10 @@ async function computer(role: SubagentRole) {
 	};
 }
 
-async function runHelper(mac: Awaited<ReturnType<typeof computer>>) {
+async function runHelper(
+	mac: Awaited<ReturnType<typeof computer>>,
+	answered: (messages: unknown) => void = () => undefined,
+) {
 	const merged: Record<string, unknown>[] = [];
 	const session = {
 		turn: {
@@ -136,7 +139,10 @@ async function runHelper(mac: Awaited<ReturnType<typeof computer>>) {
 		}),
 		port: async (op: string, args: { dep?: string; args?: unknown[] }) => {
 			if (op === "devicePlacement") return { folder: mac.folder };
-			if (op === "sessionMetadata") return mac.helper;
+			if (op === "sessionMetadata")
+				return (args as { sessionId?: string }).sessionId === LEAD
+					? mac.leadChat
+					: mac.helper;
 			if (op === "deviceModels") return { models: [] };
 			if (op !== "subagent") return null;
 			if (args.dep === "ancestors") return [mac.leadChat];
@@ -149,7 +155,10 @@ async function runHelper(mac: Awaited<ReturnType<typeof computer>>) {
 		contentStaysHereNow: () => true,
 		hasLocalHelpers: () => true,
 		publishProgress: () => undefined,
-		finalize: async () => "completed",
+		finalize: async (_state: string, _items: unknown, messages?: unknown) => {
+			answered(messages);
+			return "completed";
+		},
 	};
 	const outcome = await runClaudeCodeOnComputer(
 		session as never,
@@ -171,6 +180,8 @@ const seenBy = (report: string) =>
 		off: string;
 		model: string;
 		effort: string;
+		side: boolean;
+		reads: boolean;
 	};
 
 it("a writer works in its own copy of the lead's checkout and its files reach the lead", async () => {
@@ -200,3 +211,30 @@ it("a reader looks at the lead's own checkout, without the file editing tools, a
 	expect(mac.git(mac.lead, "rev-parse", "HEAD")).toBe(head);
 	expect(mac.git(mac.lead, "status", "--porcelain")).toBe("?? wip.txt");
 }, 60_000);
+
+it.each([
+	["running", true],
+	["idle", false],
+])(
+	"a side chat works in Main's own checkout, and only reads while Main is %s",
+	async (mainStatus, readsOnly) => {
+		const mac = await computer("researcher");
+		Object.assign(mac.leadChat, { turnStatus: mainStatus });
+		Object.assign(mac.helper, {
+			agentRole: "writer",
+			agentBudget: { sideChat: true },
+		});
+		const before = mac.git(mac.lead, "rev-parse", "HEAD");
+		let said = "";
+		const { outcome } = await runHelper(mac, (messages) => {
+			said = String((messages as { content: unknown }[]).at(-1)?.content);
+		});
+		expect(outcome).toBe("completed");
+		const seen = seenBy(said);
+		expect(fs.realpathSync(seen.cwd)).toBe(fs.realpathSync(mac.lead));
+		expect(seen).toMatchObject({ wip: true, side: true, reads: readsOnly });
+		// It commits nothing: Main publishes this checkout.
+		expect(mac.git(mac.lead, "rev-parse", "HEAD")).toBe(before);
+	},
+	60_000,
+);

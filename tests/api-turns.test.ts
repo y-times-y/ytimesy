@@ -115,7 +115,7 @@ beforeAll(async () => {
 	create table agent_account(user_id text,provider text,status text,encrypted_codex_auth text); insert into agent_account values('alice','codex','connected','sealed-fixture');
 	create table workspace(id text primary key,user_id text); insert into workspace values('environment','alice');
 	create table auth_user(id text primary key); insert into auth_user values('alice'),('bob');
-	create table agent_session(id uuid primary key,user_id text references auth_user(id),parent_session_id uuid references agent_session(id),harness text constraint agent_session_harness_check check(harness in ('codex','claude','opencode')),turn_status text,listed_model_id text,items jsonb default '[]',task_state text,task_access text,updated_at timestamptz default now());`);
+	create table agent_session(id uuid primary key,agent_budget jsonb,agent_fork jsonb,user_id text references auth_user(id),parent_session_id uuid references agent_session(id),harness text constraint agent_session_harness_check check(harness in ('codex','claude','opencode')),turn_status text,listed_model_id text,items jsonb default '[]',task_state text,task_access text,updated_at timestamptz default now());`);
 	await db.exec(
 		await readFile(
 			"supabase/migrations/20260927183000_model_connections.sql",
@@ -1530,8 +1530,8 @@ it("revokes a turn runner box: it is no longer registered, alive or active, and 
 	await db.exec("truncate turn_runner_box");
 });
 
-it("hands a turn whose box stopped heartbeating to another box, a bounded number of times", async () => {
-	const { requeueInterruptedBoxTurns, MAX_BOX_TURN_TAKEOVERS } = await import(
+it("hands a turn whose box stopped heartbeating to another box, then to the chat's object", async () => {
+	const { requeueInterruptedBoxTurns, BOX_DROPS_BEFORE_OBJECT } = await import(
 		"../src/server/adapters/api-turns"
 	);
 	vi.stubEnv("YTIMESY_MODEL_EXECUTION_TARGET", "node");
@@ -1548,18 +1548,23 @@ it("hands a turn whose box stopped heartbeating to another box, a bounded number
 	// Alive: left alone.
 	expect(await requeueInterruptedBoxTurns()).toBe(0);
 	// Its box stops heartbeating: queued again for the next box, once per loss.
-	for (let loss = 1; loss <= MAX_BOX_TURN_TAKEOVERS; loss++) {
+	for (let loss = 1; loss <= BOX_DROPS_BEFORE_OBJECT; loss++) {
 		await db.query(
 			"update api_turn set heartbeat_at=now()-interval '2 minutes' where session_id=$1",
 			[sessionId],
 		);
 		expect(await requeueInterruptedBoxTurns()).toBe(1);
 		expect(await state()).toEqual({ state: "queued", run_attempts: loss });
-		const again = await claimApiTurn(2, 8, "node");
+		const again = await claimApiTurn(
+			2,
+			8,
+			loss < BOX_DROPS_BEFORE_OBJECT ? "node" : "durable-object",
+		);
 		// Claimed under a new lease, with the progress it saved.
+		expect(again).not.toBeNull();
 		expect(again?.lease_id).not.toBe(turn?.lease_id);
 	}
-	// Past the limit the loss is left for the lease sweep, which fails it.
+	// The object's turn is not requeued: a loss is left for the lease sweep.
 	await db.query(
 		"update api_turn set heartbeat_at=now()-interval '2 minutes' where session_id=$1",
 		[sessionId],

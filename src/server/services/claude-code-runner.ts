@@ -10,6 +10,7 @@ import {
 } from "#/domain/api-turn-failure";
 import { artifactInstructions } from "#/domain/artifact";
 import { CANVAS_TOOL, canvasInstructions } from "#/domain/canvas";
+import { WAKE_TOOL } from "#/domain/chat-wake";
 import { CLAUDE_AGENT_RUNNER_SCRIPT } from "#/domain/claude-agent-runner";
 import {
 	CLAUDE_BOX_TOOLS_ACTIVE,
@@ -26,6 +27,8 @@ import {
 	CLAUDE_CODE_MCP_SERVER,
 	type ClaudeCodePlanStep,
 	type ClaudeCodeResult,
+	type ClaudeContext,
+	COMPACTED_LINE,
 	claudeCodeEffects,
 	claudeCodeFailure,
 	claudeCodeProjectDirectory,
@@ -43,6 +46,7 @@ import {
 	claudeRunnerPrompt,
 	claudeWorkspaceCommandsPrompt,
 } from "#/domain/claude-runner";
+import { ClaudeStreamedWords } from "#/domain/claude-streamed-words";
 import {
 	type DirectTranscriptStore,
 	directDownloadCommand,
@@ -67,6 +71,7 @@ import {
 	PULL_REQUEST_INSTRUCTIONS,
 	PULL_REQUEST_REMINDER,
 } from "#/domain/pull-request-tools";
+import { isCompactCommandText } from "#/domain/slash-command";
 import {
 	READER_LINUX_USER,
 	readerNetworkedCommand,
@@ -198,6 +203,8 @@ export type ClaudeCodeStepInput = {
 	readonly pollWaitMs?: number;
 	/** A read-only helper: the CLI runs as the reader user, without write tools. */
 	readonly reader: boolean;
+	/** wake_me is among its tools: the prompt names it. */
+	readonly wakes?: boolean;
 	/**
 	 * Set when this machine is a runner box and the code is on the chat's
 	 * machine at `repository`: Claude's own file and shell tools are off and
@@ -249,6 +256,8 @@ export type ClaudeCodeStepInput = {
 	/** Adds a value (the run's grant) to the turn's redaction list. */
 	readonly addRedaction?: (value: string) => void;
 	readonly hasItem: (id: string) => boolean;
+	/** What the chat shows of a text or reasoning item; undefined when it has none. */
+	readonly itemText: (id: string) => string | undefined;
 	readonly toolName: (id: string) => string | undefined;
 	readonly onEvent: (event: ApiAgentEvent) => Promise<void>;
 	readonly onPlan: (plan: readonly ClaudeCodePlanStep[]) => void;
@@ -500,6 +509,7 @@ export function systemPrompt(
 	pullRequest?: string,
 	secretsLine?: string,
 	delegation?: string,
+	wakes = !reader,
 ) {
 	if (ySquared)
 		return ySquaredClaudePrompt(ySquared.instructions, ySquared.tools);
@@ -522,6 +532,7 @@ export function systemPrompt(
 			"agent",
 			"request_project_secret",
 			"ask_user",
+			...(wakes ? [WAKE_TOOL] : []),
 		]),
 		reader ? "" : PULL_REQUEST_INSTRUCTIONS,
 		reader ? "" : (pullRequest ?? ""),
@@ -663,6 +674,7 @@ async function claudeCodeStep(
 			home,
 			reader.apiError,
 			reader.contextTokens,
+			reader.context,
 		);
 		return input.promptSuggestions
 			? { ...completed, suggestion: suggestionOfRun(shell, runDirectory) }
@@ -974,13 +986,26 @@ class ClaudeLineReader {
 	 * Claude Code reports at the end, it is the composer's context ring.
 	 */
 	contextTokens: number | null = null;
+	/** Claude Code's own count and breakdown, which stands over the one above. */
+	context: ClaudeContext | null = null;
+	private readonly words: ClaudeStreamedWords;
 	constructor(
 		private readonly input: ClaudeCodeStepInput,
 		public sessionId: string | null,
 		private readonly measure: StepMeasure,
 		/** The tools this run served on its box, when box tools are on. */
 		private readonly boxTools: (() => Promise<ReadonlySet<string>>) | null,
-	) {}
+	) {
+		this.words = new ClaudeStreamedWords(input.itemText, input.redact);
+	}
+	/** Already without secrets, and only what the chat does not show yet. */
+	private async show(events: readonly ApiAgentEvent[]) {
+		for (const event of events) {
+			if (event.type === "text-delta" || event.type === "reasoning-delta")
+				markTurnPhase("claude:assistant-output-observed");
+			await this.input.onEvent(event);
+		}
+	}
 	/** One line; its result, if it is the run's last. */
 	async read(line: string, key: string): Promise<ClaudeCodeResult | null> {
 		this.measure.lines++;
@@ -1001,13 +1026,27 @@ class ClaudeLineReader {
 					markTurnPhase("claude:mcp-failure-observed");
 					console.warn("Claude Code could not connect to ytimesy's tools.");
 				}
-			} else if (effect.kind === "plan") this.input.onPlan(effect.plan);
+			} else if (effect.kind === "words")
+				await this.show(this.words.piece({ ...effect, kind: effect.of }));
+			else if (effect.kind === "words-finished")
+				await this.show(
+					this.words.finished({ ...effect, kind: effect.of }, effect.seconds),
+				);
+			else if (effect.kind === "words-gone")
+				await this.show(this.words.gone(effect.ids));
+			else if (effect.kind === "plan") this.input.onPlan(effect.plan);
 			else if (effect.kind === "api-error") {
 				markTurnPhase("claude:api-error-observed");
 				this.apiError = effect.text;
 			} else if (effect.kind === "result") result = effect.result;
 			else if (effect.kind === "context")
 				this.contextTokens = effect.totalTokens;
+			else if (effect.kind === "context-usage") this.context = effect.context;
+			else if (effect.kind === "compacting")
+				await this.input.onEvent({
+					type: "context",
+					compacting: effect.active,
+				});
 			// The SDK script's suggestion is read apart (suggestionOfRun): it follows the result.
 			else if (effect.kind === "event") {
 				if (
@@ -1263,7 +1302,10 @@ async function launchRun(
 	// A resumed session carries its earlier answers, which may still say "gh is
 	// not logged in"; the newest message is what the model weighs most.
 	const prompt =
-		resumeId && !input.reader && !input.ySquared
+		resumeId &&
+		!input.reader &&
+		!input.ySquared &&
+		!isCompactCommandText(request)
 			? `${PULL_REQUEST_REMINDER(input.pullRequestNote)}\n\n${request}`
 			: request;
 	input.addRedaction?.(grant);
@@ -1321,6 +1363,7 @@ async function launchRun(
 				input.pullRequestNote,
 				input.secretsLine,
 				input.delegation,
+				input.wakes,
 			),
 		},
 		{ path: `${runDirectory}/prompt`, contents: prompt },
@@ -1651,6 +1694,7 @@ async function completeRun(
 	home: string,
 	apiError: string | null,
 	contextTokens: number | null = null,
+	context: ClaudeContext | null = null,
 ): Promise<ClaudeCodeStepResult> {
 	if (result.sessionId && isClaudeCodeSessionId(result.sessionId)) {
 		await input
@@ -1671,7 +1715,9 @@ async function completeRun(
 	// The composer's context ring: how full the window is after this run.
 	// The window can be missing from the result: the reading still counts, and
 	// the composer sizes it against the picked model's window.
-	if (contextTokens !== null)
+	if (context)
+		await input.onEvent({ type: "context", compacting: false, context });
+	else if (contextTokens !== null)
 		await input.onEvent({
 			type: "context",
 			compacting: false,
@@ -1680,13 +1726,20 @@ async function completeRun(
 				modelContextWindow: result.contextWindow ?? null,
 			},
 		});
+	const said =
+		!result.text.trim() &&
+		isCompactCommandText(claudeCodePrompt(input.messages, true))
+			? COMPACTED_LINE
+			: "";
+	if (said)
+		await input.onEvent({ type: "text-delta", id: "compacted", text: said });
 	await input.onEvent({
 		type: "finish",
 		inputTokens: result.usage?.inputTokens ?? null,
 		outputTokens: result.usage?.outputTokens ?? null,
 		reason: "stop",
 	});
-	const text = result.text.trim();
+	const text = result.text.trim() || said;
 	const secrets = input.redact();
 	return {
 		messages: [

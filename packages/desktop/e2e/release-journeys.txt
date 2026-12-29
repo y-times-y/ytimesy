@@ -1,0 +1,7 @@
+# The short set: the journeys an early access release waits for (desktop.yml), on
+# top of core-journeys.txt. The full set runs on main for the same commit. A
+# stable release waits for the full set.
+background-command-card
+first-launch-signed-out
+queue-and-stop-here
+sent-now-is-read-now

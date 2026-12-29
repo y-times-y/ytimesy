@@ -893,6 +893,10 @@ html[data-suggestions="off"] .composer-suggestion,
 .session-timeline li[data-kind="agentMessage"][data-follows="agentMessage"] {
 	margin-top: 2px;
 }
+/* A quiet line right under a question card. */
+.session-timeline li[data-kind="notice"][data-follows="userQuestion"] {
+	margin-top: 8px;
+}
 .session-message {
 	min-width: 0;
 	max-width: 100%;

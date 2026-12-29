@@ -465,6 +465,25 @@ for (const turnStatus of ["idle", "completed", "failed"] as const)
 		expect(shown.turnStatus).toBe("completed");
 	});
 
+	it("a message sent now is not offered again by a read from before the press; others keep their Send", () => {
+		const released = new Set(["pressed"]);
+		const before = view(
+			"running",
+			user("long"),
+			user("pressed", true),
+			user("next", true),
+		);
+		const marks = (shown: View) =>
+			shown.items.map((item) =>
+				item.kind === "userMessage" ? Boolean(item.released) : null,
+			);
+		const shown = take(before, before, { released });
+		expect(ids(shown)).toEqual(["long", "pressed", "next"]);
+		expect(marks(shown)).toEqual([false, true, false]);
+		const read = view("running", user("long"), user("pressed"));
+		expect(marks(take(shown, read, { released }))).toEqual([false, false]);
+	});
+
 	it("a removed message a turn took first shows as sent", () => {
 		const shown = take(
 			view("running", user("long")),

@@ -247,3 +247,37 @@ describe("the fingerprint", () => {
 		expect(majorVersion("a1b2c3d")).toBe("0");
 	});
 });
+
+describe("a project folder check", () => {
+	const input = { type: "runner-failed", errorClass: "FolderRefusedError" };
+	const build = (folder: unknown) =>
+		buildDiagnosticEvent(context, { ...input, folder } as never);
+
+	it("keeps the codes, the looks, opened-before and the time", () => {
+		const folder = {
+			outcome: "stopped",
+			probe: "EPERM",
+			look: "EPERM",
+			retry: "EPERM",
+			openedBefore: true,
+			ms: 212,
+		};
+		const event = build(folder);
+		expect(event.folder).toEqual(folder);
+		expect(parseDiagnosticEvent(event).ok).toBe(true);
+	});
+
+	it("lets no path or free text in", () => {
+		for (const secret of SECRETS) {
+			const event = build({
+				outcome: "denied",
+				probe: secret,
+				openedBefore: false,
+				ms: 1,
+				path: secret,
+			});
+			expect(JSON.stringify(event)).not.toContain(secret);
+			expect(event.errorClass).toBe("FolderRefusedError");
+		}
+	});
+});

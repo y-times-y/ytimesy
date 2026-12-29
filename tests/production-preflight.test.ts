@@ -475,3 +475,12 @@ describe("production preflight: local chats", () => {
 		);
 	});
 });
+
+it("Sign in with Apple needs all three settings, or none", () => {
+	const input = valid();
+	expect(productionPreflightProblems(input)).toEqual([]);
+	const partial = withSetting(input, "web", "APPLE_TEAM_ID", "TEAM123456");
+	const problems = productionPreflightProblems(partial).join("\n");
+	expect(problems).toContain("APPLE_SIGN_IN_KEY_ID");
+	expect(problems).toContain("APPLE_SIGN_IN_PRIVATE_KEY");
+});

@@ -4,6 +4,7 @@ import {
 	LEAN_COMMAND_ARGUMENTS,
 	leanToolRole,
 } from "#/domain/harness-model-profile";
+import { CHANGE_MODEL_TOOL } from "#/domain/own-model";
 import { AGENT_SEND_TOOL, AGENT_TOOL } from "#/domain/subagent";
 import { SUBAGENT_MODELS_TOOL } from "#/domain/subagent-model-choice";
 import { withOutputCap } from "./tool-output-cap";
@@ -36,6 +37,7 @@ const KEPT = new Set<string>([
 	AGENT_TOOL,
 	AGENT_SEND_TOOL,
 	"ask_user",
+	"wake_me",
 	"report_task_blocked",
 	"request_project_secret",
 	CANVAS_TOOL,
@@ -212,7 +214,8 @@ export function thinLeadTools(tools: ToolSet): ToolSet {
 		else if (
 			name === AGENT_TOOL ||
 			name === AGENT_SEND_TOOL ||
-			name === SUBAGENT_MODELS_TOOL
+			name === SUBAGENT_MODELS_TOOL ||
+			name === CHANGE_MODEL_TOOL
 		)
 			agents[name] = definition;
 		else if (KEPT.has(name)) own[name] = definition;

@@ -273,7 +273,7 @@ export function canonicalModelId(
 }
 
 /** Same-tier models nearest first: the same maker, then the tier's preference order. */
-function closestModels(canonical: string): string[] {
+export function closestModels(canonical: string): string[] {
 	const tier = modelTier(canonical);
 	if (!tier) return [];
 	const author = canonical.split("/")[0];

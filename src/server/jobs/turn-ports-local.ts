@@ -205,6 +205,15 @@ export const localTurnPorts: TurnPorts = {
 			machines: input.machines,
 		});
 	},
+	wakes: async (input) =>
+		(await import("../services/chat-wakes")).answerWakeCall(input),
+	parkWaitingHelper: async (helper, items) =>
+		(await import("../services/helper-waits")).parkedInsteadOfReported(
+			helper,
+			items,
+		),
+	ownModel: async (input) =>
+		(await import("../services/own-model-cloud")).answerCloudOwnModel(input),
 	peerThreadRead: async (input) =>
 		(await import("../services/thread-peer-read")).readPeerThread(input),
 	// The failover plan reads the database here.
@@ -217,6 +226,7 @@ export const localTurnPorts: TurnPorts = {
 	machinePauseAtSettle: undefined,
 	// A failed turn is recorded here, in the database.
 	turnFailed: undefined,
+	planSpent: undefined,
 	// The shared reading (adapters/write-pressure-live.ts) is used.
 	writePressure: undefined,
 };

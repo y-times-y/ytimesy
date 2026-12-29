@@ -55,8 +55,44 @@ describe("diff inspector library integration", () => {
 		expect(html).toContain("&lt;script&gt;");
 		expect(html).not.toContain("<script>");
 	});
-	it("preserves empty-file feedback", () => {
-		expect(render(null)).toContain("No diff preview for this file.");
+	const noDiff = (change: Partial<FileChangeEntry>) =>
+		renderToStaticMarkup(
+			createElement(DiffFilePreview, {
+				change: {
+					path: "src/main.ts",
+					change: "add",
+					additions: 0,
+					deletions: 0,
+					preview: null,
+					...change,
+				},
+				defaultOpen: true,
+			}),
+		);
+	it("says what a file without a diff is", () => {
+		expect(noDiff({})).toContain("No diff preview for this file.");
+		expect(noDiff({ path: "a/clip.mp4", size: 6_106_026 })).toContain(
+			"Video, 5.8 MB",
+		);
+		expect(noDiff({ path: "a/clip.mp4" })).toContain("Video");
+		expect(noDiff({ path: "logo.png", size: 2048 })).toContain("Image, 2 KB");
+		expect(noDiff({ path: "data.bin", size: 2048 })).toContain(
+			"Not a text file, 2 KB",
+		);
+	});
+	it("says when a diff was too large to show", () => {
+		expect(noDiff({ additions: 61, deletions: 115 })).toContain(
+			"Too large to preview.",
+		);
+	});
+	it("says when only the first part of a diff is shown", () => {
+		const preview = "@@ -1 +1 @@\n-a\n+b\n";
+		expect(noDiff({ additions: 900, deletions: 1, preview })).toContain(
+			"Only the first part is shown.",
+		);
+		expect(noDiff({ additions: 1, deletions: 1, preview })).not.toContain(
+			"Only the first part",
+		);
 	});
 });
 

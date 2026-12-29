@@ -43,8 +43,8 @@ const count = (pattern: RegExp) => {
  * time.
  */
 const REWRITES_ALLOWED: Record<string, number> = {
-	// enqueue (a whole replacement), finalize and legacy progress and checkpoint (a turn whose row holds the whole array), replaced card, patched suggestion item, the stale-turn sweeps
-	"src/server/adapters/api-turns.ts": 6,
+	// enqueue (a whole replacement), finalize and legacy progress and checkpoint (a turn whose row holds the whole array), replaced card, patched suggestion item
+	"src/server/adapters/api-turns.ts": 4,
 	"src/server/adapters/agent-sessions.ts": 2,
 	// idle-chat writers (compare-and-set against the effective chat)
 	"src/server/adapters/background-command-sessions.ts": 1,
@@ -96,4 +96,35 @@ it("no statement appends to or splices the bare items column", () => {
 		for (const match of readFileSync(file, "utf8").matchAll(bare))
 			found.push(`${file}: ${match[0].slice(0, 60)}`);
 	expect(found).toEqual([]);
+});
+
+/**
+ * A rewrite built from the effective chat reads the item rows as its
+ * statement first saw them. If it then waits for the chat's row while a send
+ * or a turn's write adds rows, the array lacks them and the mirror trigger
+ * deletes them: a message or an answer is lost (lost-message-race.test.ts).
+ * So it must refuse a chat that changed (sessionUnchangedSql) or one a turn
+ * is running in, or add its item as a row instead (LOCKED_FOR_APPEND).
+ */
+it("every rewrite built from the chat refuses one that changed meanwhile", () => {
+	const unprotected: string[] = [];
+	let checked = 0;
+	for (const file of files("src/server")) {
+		const text = readFileSync(file, "utf8");
+		for (const match of text.matchAll(
+			/update agent_session\b(?:\s+\w+)?\s+set\b(?:[^`]|`(?=[^,)]*`\}))*?`/g,
+		)) {
+			const statement = match[0];
+			if (!/\bitems\s*=\s*(?!items\b)/.test(statement)) continue;
+			if (!statement.includes("sessionItemsSql(")) continue;
+			checked++;
+			if (
+				!statement.includes("sessionUnchangedSql(") &&
+				!/turn_status is distinct from 'running'/.test(statement)
+			)
+				unprotected.push(`${file}: ${statement.slice(0, 80)}`);
+		}
+	}
+	expect(unprotected).toEqual([]);
+	expect(checked).toBeGreaterThanOrEqual(6);
 });

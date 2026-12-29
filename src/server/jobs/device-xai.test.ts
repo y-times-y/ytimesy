@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { XaiSubscriptionUnavailable } from "#/domain/api-turn-failure";
+import { failoverReason } from "#/domain/model-failover-reason";
 import {
 	deviceXaiFetch,
 	grokCliLogin,
@@ -49,6 +51,33 @@ describe("parseXaiLogin", () => {
 		expect(parseXaiLogin(xaiLoginJson(login))).toEqual(login);
 		expect(parseXaiLogin("xai-abc")).toBeNull();
 		expect(parseXaiLogin("{bad")).toBeNull();
+	});
+});
+
+describe("a used-up Grok plan", () => {
+	const answer = (status: number, body: string) =>
+		deviceXaiFetch({
+			login: {
+				accessToken: "a",
+				refreshToken: "r",
+				expiresAt: Date.now() + 3_600_000,
+			},
+			save: async () => undefined,
+			transport: (async () =>
+				new Response(body, { status })) as unknown as typeof fetch,
+		})("https://api.x.ai/v1/responses", { method: "POST", body: "{}" });
+	it("is read from xAI's 403, as in the cloud", async () => {
+		const failed = await answer(
+			403,
+			"You have run out of credits or need a Grok subscription",
+		).catch((error: unknown) => error);
+		expect(failed).toBeInstanceOf(XaiSubscriptionUnavailable);
+		expect(failoverReason(failed)).toBe("usage-limit");
+	});
+	it("is not any other refusal: that one is answered as xAI wrote it", async () => {
+		const other = await answer(403, "blocked at the edge");
+		expect(other.status).toBe(403);
+		expect(await other.text()).toBe("blocked at the edge");
 	});
 });
 

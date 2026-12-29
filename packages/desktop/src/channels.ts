@@ -19,6 +19,7 @@ export const CHANNELS = {
 	localTurnOff: "ytimesy:local-turn-off",
 	localSetKey: "ytimesy:local-set-key",
 	localAddFolder: "ytimesy:local-add-folder",
+	localMemoryLoad: "ytimesy:local-memory-load",
 	localAllowChatFolder: "ytimesy:local-allow-chat-folder",
 	localChooseChatFolder: "ytimesy:local-choose-chat-folder",
 	localChatFolderStatus: "ytimesy:local-chat-folder-status",
@@ -55,6 +56,7 @@ export const CHANNELS = {
 	chatsQueued: "ytimesy:chats-queued",
 	/** Stop for a chat whose turn runs on this computer alone (local-only chats): the server cannot reach it. */
 	chatsStop: "ytimesy:chats-stop",
+	chatsWakes: "ytimesy:chats-wakes",
 	/** The coding-agent sessions on this computer ("Continue a session"). App pages only; content goes to the page, never the server. */
 	localAgentSessions: "ytimesy:local-agent-sessions",
 	/** Reads one listed session to continue it (one at a time); the history stays in the app until the first send. */
@@ -85,6 +87,8 @@ export const CHANNELS = {
 	localMemorySetEnabled: "ytimesy:local-memory-set-enabled",
 	localListChatFiles: "ytimesy:local-list-chat-files",
 	localReadChatFile: "ytimesy:local-read-chat-file",
+	localReadChatImage: "ytimesy:local-read-chat-image",
+	localOpenChatFile: "ytimesy:local-open-chat-file",
 	localWriteChatFile: "ytimesy:local-write-chat-file",
 	localReadChatChanges: "ytimesy:local-read-chat-changes",
 	localPushApproved: "ytimesy:local-push-approved",

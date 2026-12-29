@@ -59,6 +59,7 @@ function localSource() {
 			bridge,
 			server: serverReads() as never,
 			onMoved: markMoved,
+			computer: async () => desktopBridge()?.local?.status(),
 			turns: computerTurns,
 		}),
 	);
@@ -162,6 +163,9 @@ function read<K extends ReadKind>(
 	const id = (data as { sessionId?: string }).sessionId;
 	if (id && onComputer.has(id)) return live().then((web) => web[kind](data));
 	return server().then((result) => {
+		// Learned while the server was asked (the computer's list came): what the
+		// server holds of such a chat is an empty record, never the chat.
+		if (id && onComputer.has(id)) return live().then((web) => web[kind](data));
 		// A whole delta holds the view; a session read is the view.
 		const marked = ((result as { view?: unknown }).view ?? result) as {
 			agentSessionId?: string;
@@ -369,6 +373,36 @@ export async function readLocalChatEntries() {
 	return local ? (await local).entries() : null;
 }
 
+/**
+ * Where a chat's side chat is: this computer's store for a chat it alone
+ * holds, "computer" for one a browser reads from a computer, else null (the
+ * server's).
+ */
+async function sideChatPlace(parentId: string) {
+	if (onComputer.has(parentId)) return "computer" as const;
+	const local = localSource();
+	return local && (await heldOnlyHere(parentId)) ? await local : null;
+}
+
+/** The side chat of a chat the server has no record of; null: the server holds Main, ask it. */
+export async function readSideChatHere(parentId: string) {
+	const place = await sideChatPlace(parentId);
+	if (place === "computer") return { sessionId: null, view: null };
+	return place?.sideChat(parentId);
+}
+
+/** Sends to that side chat; null: the server holds Main, send there. */
+export async function sendSideChatHere(
+	input: Parameters<
+		Awaited<NonNullable<ReturnType<typeof localSource>>>["sendSideChat"]
+	>[0],
+) {
+	const place = await sideChatPlace(input.parentId);
+	if (place === "computer")
+		throw new Error("Open this chat in the ytimesy app to use its side chat.");
+	return place?.sendSideChat(input);
+}
+
 /** The chat's last turns as this computer's own store holds them; null when it does not hold the chat whole. */
 export async function readLocalChatPage(chatId: string) {
 	const page = await localChats()
@@ -439,17 +473,21 @@ export async function noteComputerChat(chatId: string, deviceId: string) {
 	movedToCloud.delete(chatId);
 	const known = computerOfChat.get(chatId) === deviceId;
 	computerOfChat.set(chatId, deviceId);
-	// A place read before the page knew this (a reload opens the chat before the
-	// computer's list arrives) said Cloud: it is read again.
-	if (!known && typeof window !== "undefined")
-		window.dispatchEvent(
-			new CustomEvent(COMPUTER_CHAT_NOTED, { detail: { chatId } }),
-		);
 	// The computer answers sends for its own chat; nothing on the server says otherwise, so the page may send.
-	(await liveSource()).noteComputer(chatId, deviceId, {
-		canSend: true,
-		sendBlockers: [],
-	});
+	try {
+		(await liveSource()).noteComputer(chatId, deviceId, {
+			canSend: true,
+			sendBlockers: [],
+		});
+	} finally {
+		// A place, and a chat, read before the page knew this (a reload opens the
+		// chat before the computer's list arrives) were the server's: both are
+		// read again, now that the reads go to the computer.
+		if (!known && typeof window !== "undefined")
+			window.dispatchEvent(
+				new CustomEvent(COMPUTER_CHAT_NOTED, { detail: { chatId } }),
+			);
+	}
 }
 
 /** The chats this page saw move from a computer to the cloud. */

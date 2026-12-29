@@ -10,6 +10,8 @@
  * begins at the chat's first item and no local write failed. Otherwise the
  * answer is `local: false` and the page reads the server, as before.
  */
+
+import type { OpenCommands } from "../../../../../src/domain/background-command.ts";
 import {
 	childTaskPublicItems,
 	isInternalChildTaskMessage,
@@ -45,6 +47,12 @@ import type { ChatInfo, ChatStore } from "./store.ts";
 
 /** The rows before a delta's first change that can anchor the browser's merge (agent-session-delta.ts). */
 const ANCHOR_ROWS = 4;
+/** What runs in the chat, for a page or a delta of it. */
+function openCommandsOf(store: ChatStore, chatId: string): OpenCommands {
+	const { at, running } = store.openCommands(chatId);
+	return { at, running };
+}
+
 /** First window of items decrypted for a page: a long chat is never read whole for its last turns. */
 const FIRST_WINDOW = 120;
 
@@ -139,7 +147,8 @@ export function listChats(
 	const helperIds = new Set(helperRecords.map((record) => record.id));
 	const allInfos = store.chatInfos().filter((info) => !info.meta?.hiddenAt);
 	const infos = allInfos.filter(
-		(info) => !helperIds.has(info.id) && !removed.has(info.id),
+		(info) =>
+			!helperIds.has(info.id) && !removed.has(info.id) && !info.meta?.sideOf,
 	);
 	const helperUpdated = new Map(
 		allInfos.map((info) => [info.id, info.updatedAt]),
@@ -177,6 +186,7 @@ export function listChats(
 							role: record.role,
 							title: record.title,
 							taskState: record.taskState,
+							...(record.waitingFor ? { waitingFor: record.waitingFor } : {}),
 							...(record.listedModelId
 								? { modelId: record.listedModelId }
 								: {}),
@@ -337,6 +347,7 @@ export function readPage(
 		fields: info.meta?.fields ?? null,
 		...(info.meta?.folder ? { folder: info.meta.folder } : {}),
 		...(info.meta?.branch ? { branch: info.meta.branch } : {}),
+		openCommands: openCommandsOf(store, input.chatId),
 	};
 }
 
@@ -371,6 +382,7 @@ export function readSince(
 		turnStatus: turnStatusOf(info),
 		fields: info.meta?.fields ?? null,
 		...(info.meta?.branch ? { branch: info.meta.branch } : {}),
+		openCommands: openCommandsOf(store, input.chatId),
 	};
 	// A token from another source (a server read) or from the future is not ours.
 	if (info.itemsRev < input.rev) return { ...base, change: undefined };

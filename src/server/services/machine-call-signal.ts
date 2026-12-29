@@ -25,8 +25,18 @@ export function detachedFromTurn<T>(work: () => T): T {
 	return detached.run(true, () => callSignal.run(undefined, work));
 }
 
-/** Settles with `work`, or rejects with the signal's reason once it aborts. */
-function settleOnAbort<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+/**
+ * Settles with `work`, or rejects with the signal's reason once it aborts;
+ * the work itself keeps running to its own end.
+ */
+export function untilAborted<T>(
+	work: Promise<T>,
+	signal: AbortSignal,
+): Promise<T> {
+	if (signal.aborted) {
+		work.catch(() => {});
+		return Promise.reject(signal.reason);
+	}
 	return new Promise<T>((resolve, reject) => {
 		const stop = () => reject(signal.reason);
 		signal.addEventListener("abort", stop, { once: true });
@@ -60,7 +70,7 @@ export function cancellableMachines<M extends WorkspaceMachines>(
 							return callSignal.run(undefined, call);
 						const result = callSignal.run(signal, call);
 						return result instanceof Promise
-							? settleOnAbort(result, signal)
+							? untilAborted(result, signal)
 							: result;
 					}
 				: value;

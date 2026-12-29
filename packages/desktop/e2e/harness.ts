@@ -331,6 +331,9 @@ export type ModelRequest = {
  * The model every journey's app talks to: "Echo: <last user text>" unless a
  * journey scripts a request, holds a turn open, or answers a tool call.
  */
+/** What the server says to a send a journey has refused (delayRequestsWith). */
+export const REFUSED_SEND = "Too many messages. Wait a moment.";
+
 export class ScriptedModel {
 	readonly requests: ModelRequest[] = [];
 	/** Every message the journey typed (the reply to one is "Echo: <message>"). */
@@ -385,7 +388,7 @@ export class ScriptedModel {
 					model,
 					effort,
 					lastUser: info.text,
-					allUserText: facts.allUserText,
+					allUserText: info.allUserText || facts.allUserText,
 					sawToolResult: info.sawToolResult,
 					lastToolResult: info.lastToolResult ?? facts.lastToolResult,
 					tools,
@@ -426,6 +429,10 @@ export class ScriptedModel {
 	/** Where the scripted ChatGPT Codex backend answers (a Codex CLI login's turns). */
 	get codexBackend() {
 		return this.server?.codexBackend ?? "";
+	}
+	/** Where xAI's API is answered (a Grok plan's or an xAI key's turns). */
+	get xaiBackend() {
+		return this.server?.xaiBackend ?? "";
 	}
 	/**
 	 * Every turn whose message holds `needle` keeps running until the returned
@@ -492,6 +499,8 @@ export type DesktopOptions = {
 	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
 	 */
 	codexCli?: boolean;
+	/** Grok goes to the scripted xAI API: "plan" also puts a Grok CLI login on this computer (~/.grok/auth.json), taken into use by itself. */
+	grok?: "plan" | "key";
 	/** The person's own Codex CLI login on this computer, read where it is (opt-in runs only: real model turns on their plan). */
 	realCodex?: boolean;
 	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
@@ -516,6 +525,8 @@ export type DesktopOptions = {
 const HOLD_SENDS_FILE = ".hold-sends";
 /** While this file is there, the app cannot read its chats' messages, as when its runner is stuck (`slowApp`). */
 const FAIL_READS_FILE = ".fail-reads";
+/** While this file is there, the app does not get to a press on a waiting message (Send now, Edit), as on a busy computer (`slowApp`). */
+const HOLD_PRESSES_FILE = ".hold-presses";
 /** When this file appears there, the app tells its pages the computer's status once more (`slowApp`). */
 const REPEAT_STATUS_FILE = ".repeat-status";
 /** Loaded into the app before its own code: its "chats-send" handler waits while the file above exists. */
@@ -525,6 +536,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const file = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_SENDS_FILE)});
 const failReads = path.join(process.env.HOME || "", ${JSON.stringify(FAIL_READS_FILE)});
+const holdPresses = path.join(process.env.HOME || "", ${JSON.stringify(HOLD_PRESSES_FILE)});
 const statusFile = path.join(process.env.HOME || "", ${JSON.stringify(REPEAT_STATUS_FILE)});
 const load = Module._load;
 let wrapped = false;
@@ -551,6 +563,12 @@ Module._load = function (request, ...rest) {
 		if (channel === "ytimesy:chats-page" || channel === "ytimesy:chats-since")
 			return handle(channel, (...args) =>
 				fs.existsSync(failReads) ? { local: false, reason: "off" } : answer(...args));
+		if (channel === "ytimesy:chats-queued")
+			return handle(channel, async (event, input) => {
+				while (input && input.change && fs.existsSync(holdPresses))
+					await new Promise((done) => setTimeout(done, 50));
+				return answer(event, input);
+			});
 		return handle(channel, channel !== "ytimesy:chats-send" ? answer : async (...args) => {
 			const given = await answer(...args);
 			while (fs.existsSync(file)) await new Promise((done) => setTimeout(done, 50));
@@ -641,6 +659,7 @@ const waiting = [];
 let ended = false;
 let wakeUp = () => {};
 let control = () => {};
+let contextTokens = 210000;
 let cutCall = () => {};
 const textOf = (content) => typeof content === 'string' ? content : (content || []).map((part) => part.text || '').join('');
 /** The next message written to stdin (null once stdin ended with none left). */
@@ -667,6 +686,10 @@ process.stdin.on('data', (chunk) => {
     unread = unread.slice(end + 1);
     if (!line) continue;
     const event = JSON.parse(line);
+    if (event.type === 'control_request' && event.request.subtype === 'get_context_usage') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: contextTokens, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, messageBreakdown: contextTokens > 100000 ? { toolCallTokens: 20000, toolResultTokens: 120000, userMessageTokens: 12000, assistantMessageTokens: 28000 } : { userMessageTokens: 9000 } } } });
+      continue;
+    }
     if (event.type === 'control_request') { control(event); continue; }
     waiting.push(event);
     // As the real CLI: "now" ends the model call being written; what waits is read next.
@@ -689,6 +712,12 @@ const run = async () => {
     if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: [{ type: 'text', text: 'Exit code 143' }] }] } });
     setTimeout(() => process.exit(143), prompt.includes(${JSON.stringify(CLAUDE_SLOW_EXIT)}) ? 4000 : 200);
   });
+  /** As the real CLI (2.1.357) when something interrupts it: the call is refused, a result without words, a clean exit. */
+  process.on('SIGINT', () => {
+    if (inflight) out({ type: 'user', session_id: session, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: inflight, is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, num_turns: 2, errors: [], session_id: session });
+    setTimeout(() => process.exit(0), 50);
+  });
   const asked = async (messages) => {
     let text = '';
     let tool = null;
@@ -700,13 +729,18 @@ const run = async () => {
     const call = new AbortController();
     cutCall = () => call.abort();
     try {
+      if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
       const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
-      if (!response.ok) return { error: 'API Error: ' + response.status + ' ' + (await response.text()).slice(0, 200) };
+      if (!response.ok) {
+        const body = (await response.text()).slice(0, 200);
+        // As the real CLI (2.1): a used-up plan is said in its own words, not as an API error.
+        return { error: body.includes('scripted-spent') ? "You've hit your limit \u00b7 resets 3pm (America/Los_Angeles)" : 'API Error: ' + response.status + ' ' + body };
+      }
       live({ type: 'message_start', message: { id } });
       const read = (line) => {
         if (!line.startsWith('data: ')) return;
         const data = JSON.parse(line.slice(6));
-        if (data.type === 'content_block_delta') live(data);
+        if (data.type === 'content_block_delta' || data.type === 'content_block_start') live(data);
         if (data.content_block && data.content_block.type === 'tool_use') tool = { id: data.content_block.id, name: data.content_block.name };
         if (data.delta && data.delta.type === 'text_delta') text += data.delta.text;
         if (data.delta && data.delta.type === 'input_json_delta') json += data.delta.partial_json;
@@ -729,6 +763,8 @@ const run = async () => {
     } finally { cutCall = () => {}; }
     return tool ? { id, text, tool: { ...tool, input: json ? JSON.parse(json) : {} } } : { id, text };
   };
+  // As the real CLI: each message says how full the context is; only the result names the window.
+  const tokens = { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 24000, cache_creation_input_tokens: 0 };
   /** One agent run: the model's tool calls run on the MCP server until it answers in text. */
   const ask = async (content) => {
     const messages = [{ role: 'user', content }];
@@ -752,7 +788,7 @@ const run = async () => {
       const { id, name, input } = reply.tool;
       // What it says beside a call is a message of its own, as from the real CLI.
       if (reply.text) out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }] } });
+      out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'tool_use', id, name, input }], usage: tokens } });
       inflight = id;
       // A native command tool runs until the CLI is stopped (its result is then an error); a plain "sleep N" really ends.
       const nap = name === 'Bash' && /^sleep (\\d+)$/.exec(String(input.command || ''));
@@ -770,9 +806,22 @@ const run = async () => {
       out({ type: 'result', subtype: 'success', is_error: true, result: reply.error, session_id: session });
       return;
     }
-    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }] } });
-    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
+    out({ type: 'assistant', session_id: session, message: { id: reply.id, role: 'assistant', content: [{ type: 'text', text: reply.text }], usage: tokens } });
+    out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, modelUsage: { [at('--model') || 'default']: { contextWindow: 200000 } }, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
+  // As the real CLI (2.1.357): its own command, no model turn and no words of its own.
+  if (prompt === '/compact') {
+    out({ type: 'system', subtype: 'status', status: 'compacting', session_id: session });
+    await new Promise((done) => setTimeout(done, 1500));
+    out({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: session });
+    out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+    contextTokens = 41000;
+    out({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'manual', pre_tokens: 210000, post_tokens: 9000 } });
+    if (first) out({ ...first, isReplay: true, session_id: session });
+    out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session });
+    while ((await nextMessage()) !== null) {}
+    process.exit(0);
+  }
   if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
   out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   if (at('--resume') && fs.existsSync(leftover(session))) {
@@ -952,6 +1001,21 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.grok === "plan") {
+			mkdirSync(join(desktop.home, ".grok"), { recursive: true });
+			writeFileSync(
+				join(desktop.home, ".grok", "auth.json"),
+				JSON.stringify({
+					"https://auth.x.ai::e2e": {
+						auth_mode: "oidc",
+						key: "e2e-grok-access",
+						refresh_token: "e2e-grok-refresh",
+						expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+						oidc_issuer: "https://auth.x.ai/oauth2",
+					},
+				}),
+			);
+		}
 		if (options.codexCli) {
 			const token = (exp: number) => {
 				const part = (value: object) =>
@@ -1053,12 +1117,17 @@ export class Desktop {
 				YTIMESY_AGENT_SESSIONS_HOME: this.sessionsHome,
 				// While this file exists the page's sends are not handed to the runner (holdSends).
 				YTIMESY_DEV_HOLD_SENDS_FILE: join(this.dir, "hold-sends"),
+				// While this file exists it is what the app reads of this computer's memory.
+				YTIMESY_DEV_MEMORY_LOAD_FILE: join(this.dir, "memory-load"),
 				// Links go to this file, not to a browser on the screen; while the second file exists the hand-off is refused.
 				YTIMESY_DEV_OPEN_LOG: this.openedLinksFile,
 				YTIMESY_DEV_OPEN_FAIL: this.refuseLinksFile,
 				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
 				...(this.options.codexCli
 					? { YTIMESY_DEV_CODEX_BACKEND: this.model.codexBackend }
+					: {}),
+				...(this.options.grok
+					? { YTIMESY_DEV_XAI_BACKEND: this.model.xaiBackend }
 					: {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
 				...this.options.env?.(this.dir),
@@ -1997,6 +2066,17 @@ export class Desktop {
 		);
 		await this.waitForState(chatId, "idle", timeoutMs);
 	}
+	/** Ends this journey's Claude Code as Ctrl+C would, from outside the app. */
+	interruptClaudeCode() {
+		const pids = execFileSync("pgrep", ["-f", this.claudeBin], {
+			encoding: "utf8",
+		})
+			.trim()
+			.split("\n")
+			.map(Number);
+		for (const pid of pids) process.kill(pid, "SIGINT");
+		return pids.length;
+	}
 	/** Waits until the store lists the chat in this state ("idle", "running", ...). */
 	async waitForState(chatId: string, state: string, timeoutMs = 60_000) {
 		const end = Date.now() + timeoutMs;
@@ -2254,6 +2334,13 @@ export class Desktop {
 		return () => rmSync(file, { force: true });
 	}
 
+	/** The app does not get to a press on a waiting message (Send now, Edit) until the returned function is called; it reads as ever (`slowApp` journeys). */
+	holdPresses() {
+		const file = join(this.home, HOLD_PRESSES_FILE);
+		writeFileSync(file, "");
+		return () => rmSync(file, { force: true });
+	}
+
 	/** The app cannot read its chats' messages until the returned function is called (`slowApp` journeys). */
 	failAppReads() {
 		const file = join(this.home, FAIL_READS_FILE);
@@ -2311,17 +2398,27 @@ export class Desktop {
 		let delayed = 0;
 		return {
 			delayed: () => delayed + held.length,
-			/** Lets them go on; `lost`: they fail, as when the network drops. */
-			release: async (lost = false) => {
+			/**
+			 * Lets them go on. "lost": they fail, as when the network drops.
+			 * "refused": the server answers them with an error (REFUSED_SEND).
+			 */
+			release: async (how: "sent" | "lost" | "refused" = "sent") => {
 				holding = false;
 				for (const requestId of held.splice(0)) {
 					delayed++;
-					await (lost
+					await (how === "lost"
 						? this.c.send("Fetch.failRequest", {
 								requestId,
 								errorReason: "ConnectionClosed",
 							})
-						: this.c.send("Fetch.continueRequest", { requestId })
+						: how === "refused"
+							? this.c.send("Fetch.fulfillRequest", {
+									requestId,
+									responseCode: 429,
+									responseHeaders: [{ name: "x-tss-raw", value: "true" }],
+									body: Buffer.from(REFUSED_SEND).toString("base64"),
+								})
+							: this.c.send("Fetch.continueRequest", { requestId })
 					).catch(() => undefined);
 				}
 				await this.c.send("Fetch.disable").catch(() => undefined);
@@ -2460,6 +2557,19 @@ export class Desktop {
 		this.step = "the journey's own steps, after a restart";
 	}
 
+	/** The app is force-quit: none of its own closing runs. `whileGone` looks around, then it starts again. */
+	async forceQuit(whileGone: () => void | Promise<void>) {
+		await this.keepToasts();
+		this.cdp?.close();
+		this.cdp = undefined;
+		this.step = "the app to be force-quit";
+		if (this.app?.pid) process.kill(this.app.pid, "SIGKILL");
+		await this.app?.closed;
+		await whileGone();
+		await this.launch();
+		this.step = "the journey's own steps, after a restart";
+	}
+
 	/** Quits the app normally and starts it again on the same profile. */
 	async restart() {
 		await this.keepToasts();
@@ -2537,12 +2647,27 @@ export class Desktop {
 				5000,
 			)
 			.catch(() => "");
+		// Yes or no, never its value: a start on the sign-in page either lost its
+		// saved session or had it refused (seen once, 2026-12-26, cause unknown).
+		const signIn = await Promise.race([
+			this.cdp
+				?.send<{ cookies: { name: string }[] }>("Network.getCookies", {
+					urls: [this.context.origin],
+				})
+				.then(({ cookies }) =>
+					cookies.some((c) => c.name.endsWith("better-auth.session_token"))
+						? "saved"
+						: "missing",
+				)
+				.catch(() => "not known"),
+			delay(5000).then(() => "not known"),
+		]);
 		const printed = existsSync(this.appLog)
 			? readFileSync(this.appLog, "utf8").slice(-8000)
 			: "";
 		writeFileSync(
 			`${base}.txt`,
-			`${text ?? ""}\n\n--- at\n${report ?? this.step}\n\n--- the app printed\n${printed}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
+			`${text ?? ""}\n\n--- sign-in: ${signIn ?? "not known"}\n\n--- at\n${report ?? this.step}\n\n--- the app printed\n${printed}\n\n--- page exceptions\n${this.pageErrors.join("\n")}\n\n--- model requests\n${JSON.stringify(
 				// The last ones are those a failed check is about: they are kept whole,
 				// without the instructions and tools every request repeats.
 				this.model.requests.slice(-40).map((request) => ({

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-	AGENT_HOP_LIMIT,
+	AGENT_EXCHANGE_PAUSE,
 	agentReplyText,
 	agentRequestText,
 	parseAgentMessage,
@@ -137,10 +137,10 @@ describe("a Super agent sees the others and asks them on its own", () => {
 		});
 	});
 
-	it(`stops at ${AGENT_HOP_LIMIT} hops: no endless ping-pong`, async () => {
+	it("pauses after a long exchange: no endless ping-pong", async () => {
 		const reply = agentReplyText(
 			{ kind: "agent", title: "Scout", id: "scout" },
-			{ exchangeId: "x1", hop: AGENT_HOP_LIMIT, request: "Q", reply: "A" },
+			{ exchangeId: "x1", hop: AGENT_EXCHANGE_PAUSE, request: "Q", reply: "A" },
 		);
 		const { tools, messageAgent } = make("lead", [
 			{ kind: "userMessage", text: reply },
@@ -149,7 +149,7 @@ describe("a Super agent sees the others and asks them on its own", () => {
 			id: "scout",
 			text: "And again?",
 		});
-		expect(result).toMatch(/hops/);
+		expect(result).toMatch(/once the person writes/);
 		expect(messageAgent).not.toHaveBeenCalled();
 	});
 
@@ -175,22 +175,16 @@ describe("a Super agent sees the others and asks them on its own", () => {
 		).toBe("Sent to scout");
 	});
 
-	it("never to itself, and at most 3 in one turn", async () => {
+	it("never to itself, and as many as the work takes in one turn", async () => {
 		const { tools, messageAgent } = make("lead");
 		expect(
 			await run(tools, Y_SQUARED_MESSAGE_AGENT_TOOL, { id: "lead", text: "Q" }),
 		).toMatch(/No such Super agent/);
-		for (let i = 0; i < 3; i++)
+		for (let i = 0; i < 9; i++)
 			await run(tools, Y_SQUARED_MESSAGE_AGENT_TOOL, {
 				id: "scout",
 				text: `Q${i}`,
 			});
-		expect(
-			await run(tools, Y_SQUARED_MESSAGE_AGENT_TOOL, {
-				id: "scout",
-				text: "Q4",
-			}),
-		).toMatch(/per turn/);
-		expect(messageAgent).toHaveBeenCalledTimes(3);
+		expect(messageAgent).toHaveBeenCalledTimes(9);
 	});
 });

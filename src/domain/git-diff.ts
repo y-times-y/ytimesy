@@ -1,3 +1,4 @@
+import { shortenPatch } from "./diff-shorten";
 import { countDiffLineChanges } from "./diff-stats";
 import type { FileChangeEntry } from "./session-item";
 
@@ -35,7 +36,7 @@ export function parseGitDiffChanges(
 			change: added ? "add" : deleted && oldPath ? "delete" : "update",
 			additions: counts.additions,
 			deletions: counts.deletions,
-			preview: binary ? null : section.slice(0, PATCH_LIMIT),
+			preview: binary ? null : shortenPatch(section, PATCH_LIMIT),
 		});
 	}
 	return [...changes.values()];

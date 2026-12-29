@@ -29,6 +29,7 @@ import {
 	queuedUserItem,
 	type SessionItem,
 } from "../../domain/session-item";
+import { sideChatModelText } from "../../domain/side-chat";
 import type {
 	DeviceStartRefusal,
 	TurnBoxTurnIdentity,
@@ -72,6 +73,8 @@ export const LOCAL_START_RETRY_MS = 2_000;
 export type LocalSendDeclined =
 	/** The local store is off, or the runner is stopped or refused. */
 	| "off"
+	/** The chat is in the cloud now: what this computer holds is a snapshot. */
+	| "moved-to-cloud"
 	| "not-a-local-route"
 	| "claude-code"
 	| "empty"
@@ -112,7 +115,14 @@ export type LocalSendRequest = {
 	 * copy: the computer opens the chat's metadata row with its project and the
 	 * folder (a path on this computer; the server only ever gets an opaque id).
 	 */
-	readonly newChat?: { readonly projectId: string; readonly folder: string };
+	readonly newChat?: LocalPlacement;
+};
+
+/** Where a new chat works; `sideOf`: it is the side chat of that chat, and works in its checkout. */
+export type LocalPlacement = {
+	readonly projectId: string;
+	readonly folder: string;
+	readonly sideOf?: string;
 };
 
 export type LocalSendResult =
@@ -135,10 +145,27 @@ export type LocalSendStore = {
 	imported?(chatId: string): boolean;
 	/** Whether a turn already ran this chat with no record on the server (local-only chats). */
 	localOnly?(chatId: string): boolean;
+	/** The chat this one is the side chat of, if it is one. */
+	sideOf?(chatId: string): string | null;
+	/** A chat's transcript as it is now (Main's, for its side chat's snapshot). */
+	items?(chatId: string): readonly SessionItem[];
 	/** The newest turn of the chat: its id, state and the model route it ran on. */
 	lastTurn(chatId: string): {
 		readonly state: string;
 	} | null;
+	/** Whether the chat moved to the cloud (this copy is a snapshot nobody reads). */
+	movedToCloud?(chatId: string): boolean;
+	/**
+	 * Writes a started send's message now, before the send is answered: the
+	 * queue lets go of it then, and the turn's own first write comes later.
+	 */
+	receive?(
+		session: TurnBoxTurnSession,
+		history: {
+			readonly items: readonly SessionItem[];
+			readonly messages: readonly unknown[];
+		},
+	): void;
 	/** Removes the turn's rows (the server never held the message). */
 	discardTurn(chatId: string, turnId: string): void;
 };
@@ -187,7 +214,7 @@ export type LocalSendDeps = {
 		/** The turn's session. `placement` is a new chat's project and folder (a path on this computer). */
 		readonly session: (
 			identity: TurnBoxTurnIdentity,
-			placement?: { readonly projectId: string; readonly folder: string },
+			placement?: LocalPlacement,
 		) => TurnBoxTurnSession;
 	};
 	/**
@@ -397,7 +424,9 @@ export function runsLocalOnly(
 	// The standalone session is always there; the mode decides which sends use it.
 	const modeOn = deps.localOnly.mode !== false;
 	const chat = deps.store.chat(request.chatId);
-	if (!chat) return modeOn && Boolean(request.newChat);
+	// A side chat's Main is held here alone, so it is too, whatever the mode.
+	if (!chat)
+		return Boolean(request.newChat && (modeOn || request.newChat.sideOf));
 	// A chat a standalone turn already ran has no server record to go on with.
 	if (deps.store.localOnly?.(request.chatId)) return true;
 	// "Never continued here": the import writes a finished turn of its own, so the
@@ -431,6 +460,7 @@ export function localSendDeclined(
 	const alone = runsLocalOnly(deps, request);
 	const content = contentDecline(request, { claudeCode: alone });
 	if (content) return content;
+	if (deps.store.movedToCloud?.(request.chatId)) return "moved-to-cloud";
 	const route = parseLocalRouteId(request.modelId);
 	if (!route) return "not-a-local-route";
 	const chat = deps.store.chat(request.chatId);
@@ -593,9 +623,18 @@ export async function startLocalSend(
 				: closeUnansweredToolCalls(saved, unanswered);
 	// What the server's own send builds: the saved history, then the request
 	// (nextTurnMessages: the text with the note that names the attached files).
+	const asked = withAttachmentNote(item.text, attachments);
+	// A side chat's model also reads Main as it is now; the person's words alone are shown.
+	const sideOf =
+		request.newChat?.sideOf ?? deps.store.sideOf?.(request.chatId) ?? null;
 	const messages: ModelMessage[] = [
 		...previous,
-		{ role: "user", content: withAttachmentNote(item.text, attachments) },
+		{
+			role: "user",
+			content: sideOf
+				? sideChatModelText(asked, deps.store.items?.(sideOf) ?? [])
+				: asked,
+		},
 	];
 	if (alone && deps.localOnly) {
 		// A local-only turn: its session is the computer's own and nothing is
@@ -603,6 +642,7 @@ export async function startLocalSend(
 		const identity = identityFor(deps, request, leaseId);
 		const standalone = deps.localOnly.session(identity, request.newChat);
 		standalone.seedHistory({ messages, items: [userItem] }, userItem.id, 0);
+		deps.store.receive?.(standalone, { messages, items: [userItem] });
 		void deps
 			.run(standalone)
 			.then(
@@ -661,6 +701,7 @@ export async function startLocalSend(
 		}
 	};
 
+	deps.store.receive?.(session, { messages, items: [userItem] });
 	const wait = deps.wait ?? sleep;
 	let ended = false;
 	const running = deps.run(session).then(

@@ -4,13 +4,17 @@ import {
 } from "#/domain/message-attachment";
 
 /** The first limit a selection breaks, phrased for the composer, or null. */
-export function attachmentLimitError(files: readonly File[]) {
+export function attachmentLimitError(
+	files: readonly File[],
+	/** Said after a file that is too big, where another chat would take it. */
+	elsewhere = "",
+) {
 	if (files.length > MESSAGE_ATTACHMENT_LIMITS.files)
 		return `Attach at most ${MESSAGE_ATTACHMENT_LIMITS.files} files.`;
 	const large = files.find(
 		(file) => file.size > MESSAGE_ATTACHMENT_LIMITS.fileBytes,
 	);
-	if (large) return `${large.name} is larger than 10 MB.`;
+	if (large) return `${large.name} is larger than 10 MB.${elsewhere}`;
 	if (
 		files.reduce((total, file) => total + file.size, 0) >
 		MESSAGE_ATTACHMENT_LIMITS.totalBytes

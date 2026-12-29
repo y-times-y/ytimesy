@@ -161,6 +161,18 @@ it unchanged.
   itself gets the chat store's usual interrupted notice). Nothing restarts it;
   a message from its lead (agent_send) starts its next turn, as for any
   finished helper.
+- A helper may wake itself (`wake_me`, on both routes): at a time, or when a
+  command it started ends. A turn that ends while it still waits files no
+  report: the helper rests as `waiting` with what it waits for, its worktree
+  is kept, and its lead gets one report when nothing is left to wait for. A
+  lead that asked with `wait` is told at once that it waits. Its wakes count
+  as its chat's (`CHAT_WAKE_LIMITS`), show in the chat's waiting line with
+  Cancel, and end with a stop, a failure or its report. When every wait ended
+  without waking it (cancelled, a lost command), it is told to finish
+  (`releaseStranded`). Checkers, their workers and sidekicks are not offered
+  it, nor is a helper whose chat the server holds. Rule and code:
+  `src/domain/helper-wait.ts`, `local-helper-waits.ts`; the cloud's half is
+  `src/server/services/helper-waits.ts`.
 - The server sees nothing of a helper: no row, no event, no usage. A
   content-free lead is the only record it has.
 

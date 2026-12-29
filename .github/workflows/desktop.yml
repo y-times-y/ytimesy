@@ -285,6 +285,11 @@ jobs:
           else
             node --import tsx packages/desktop/smoke/smoke.mts
           fi
+      # Opened from its download window, the app offers to move to Applications,
+      # moves, and opens from there (packages/desktop/smoke/move-to-applications.mts).
+      - name: Smoke test (opened from the download window, macOS)
+        if: runner.os == 'macOS' && needs.where.outputs.native == 'true'
+        run: node --import tsx packages/desktop/smoke/move-to-applications.mts packages/desktop/release/mac-arm64/ytimesy.app
       # The Intel app on the same Mac, translated by Rosetta: one Mac job, both apps
       # started. Its chats run on a real Intel Mac, in the rehearsal below.
       - name: Smoke test (packaged Intel app, macOS)
@@ -389,6 +394,10 @@ jobs:
     needs: preflight
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/desktop-v')
     uses: ./.github/workflows/e2e.yml
+    # Early access (-beta. in the version) waits for the short set, a stable
+    # version for every journey. Main runs every journey on the commit anyway.
+    with:
+      set: ${{ contains(github.ref_name, '-beta.') && 'short' || 'full' }}
 
   # A draft release for the tag: a person checks it, then publishes it.
   draft-release:

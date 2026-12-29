@@ -1,6 +1,5 @@
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { nextSuggestionsCookieOn } from "./domain/next-suggestion";
-import { captureServerException } from "./server/adapters/analytics";
 import { withWebRequestDevice } from "./server/adapters/caller-device";
 import { registerAuthEmailBinding } from "./server/adapters/email";
 import { registerMemoryRepos } from "./server/adapters/memory-repos";
@@ -22,6 +21,7 @@ import {
 	serveLiveEc2Preview,
 } from "./server/web/ec2-preview";
 import type { WebWorkerEnvironment } from "./server/web/environment";
+import { monitored } from "./server/web/monitored";
 import { acceptingPage } from "./server/web/page-accept";
 import { withWebRequestScope } from "./server/web/request-scope";
 import { limitRequestBody } from "./server/web/request-size";
@@ -36,33 +36,6 @@ type WorkerContext = { waitUntil(work: Promise<unknown>): void };
  * (the AWS origin, the local Node dev server) the routes that need none
  * answer first (unbound-routes.ts), then the TanStack handler.
  */
-/**
- * Server errors go to PostHog error tracking: thrown errors, and 5xx
- * responses (server functions turn their errors into those). Only the method
- * and path are recorded, never the query or body.
- */
-async function monitored(
-	request: Request,
-	handle: () => Response | Promise<Response>,
-): Promise<Response> {
-	const where = () => {
-		const { pathname } = new URL(request.url);
-		return { method: request.method, path: pathname.slice(0, 200) };
-	};
-	try {
-		const response = await handle();
-		if (response.status >= 500)
-			void captureServerException(
-				new Error(`HTTP ${response.status} from ${request.method} route`),
-				{ source: "web", properties: { ...where(), status: response.status } },
-			);
-		return response;
-	} catch (error) {
-		void captureServerException(error, { source: "web", properties: where() });
-		throw error;
-	}
-}
-
 /** Pages answer with Link headers that Cloudflare turns into 103 Early Hints. */
 function renderPage(request: Request) {
 	// Which computer's app (if any) sent it: read where a turn is queued for

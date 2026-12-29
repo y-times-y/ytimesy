@@ -11,6 +11,10 @@
 	font-weight: 600;
 	color: var(--list-text-strong);
 }
+/* No way back (the first project): the title starts where the rows' icons do. */
+.add-project-panel-header h2:first-child {
+	padding: 8px 6px 0;
+}
 .add-project-panel-back {
 	display: grid;
 	place-items: center;

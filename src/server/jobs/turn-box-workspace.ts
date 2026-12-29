@@ -1,8 +1,9 @@
-import type { VmPlanResponse } from "../../domain/turn-box-vm-protocol";
 import { WorkspaceId } from "#/domain/ids";
+import type { VmPlanResponse } from "../../domain/turn-box-vm-protocol";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import type { AgentToolWorkspace } from "../services/agent-tool-workspace";
 import type { deferredApiTurnWorkspace } from "../services/api-turn-workspace";
+import { untilAborted } from "../services/machine-call-signal";
 import { machinesForAgentSession } from "../services/session-workspace-machines";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 
@@ -105,11 +106,13 @@ function boxWorkspaceFrom(
 		let prepared: Promise<AgentToolWorkspace> | undefined;
 		const prepare = async (): Promise<AgentToolWorkspace> => {
 			signal.throwIfAborted();
-			const vm =
+			// A machine can take a minute to wake: Stop does not wait for it.
+			const running = async () =>
 				(await warmed()) ??
 				(await machines.ensureRunning(
 					WorkspaceId(owner.providerRef ?? "pending"),
 				));
+			const vm = await untilAborted(running(), signal);
 			signal.throwIfAborted();
 			const scoped = machinesForAgentSession(machines, owner);
 			const cwd = await readPreparedDirectory(scoped, vm, reportCheckoutNote);

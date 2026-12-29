@@ -166,6 +166,8 @@ export const hubTopic = {
 	agents: (parentSessionId: string) => `agents:${parentSessionId}`,
 	/** A background command of this chat started or exited. */
 	commands: (sessionId: string) => `commands:${sessionId}`,
+	/** A wake of this chat was made, fired, cancelled or stopped (chat-wake.ts). */
+	wakes: (sessionId: string) => `wakes:${sessionId}`,
 	/** This project's environment: its status, its build, a build step. */
 	workspace: (projectId: string) => `workspace:${projectId}`,
 	/** This forked chat's machine copy was bound or failed. */

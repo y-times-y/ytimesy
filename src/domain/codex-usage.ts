@@ -28,6 +28,16 @@ const usageSchema = z.object({
 		.object({
 			last: z.object({ totalTokens: z.number().nonnegative() }),
 			modelContextWindow: z.number().positive().nullable(),
+			/** The total at which the agent compacts, when it is ours to know. */
+			compactAtTokens: z.number().positive().optional(),
+			/** The total shared out by an estimate of each part; the sum is the total. */
+			parts: z
+				.object({
+					instructions: z.number().nonnegative(),
+					messages: z.number().nonnegative(),
+					work: z.number().nonnegative(),
+				})
+				.optional(),
 		})
 		.nullable()
 		.optional(),

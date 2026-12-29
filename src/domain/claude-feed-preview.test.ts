@@ -196,4 +196,15 @@ describe("a preview frame on the page", () => {
 			pendingLivePreviews(withLivePreviews(published, pending), previews),
 		).toEqual([]);
 	});
+
+	it("previews a finished block whose words were passed on, under the step's id", () => {
+		const line = JSON.stringify({
+			type: "assistant",
+			message: { id: "m1", content: [{ type: "text", text: "Done now." }] },
+			ytimesy_words: { block: 1, seconds: 2 },
+		});
+		expect(claudeFeedPreview("t1", [[0, line]], []).events).toEqual([
+			{ type: "text-delta", id: "cc-words-m1-1", text: "Done now." },
+		]);
+	});
 });

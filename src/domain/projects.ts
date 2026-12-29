@@ -143,3 +143,23 @@ export function projectMachineRefsToDestroy(input: {
 		),
 	];
 }
+
+/**
+ * The project a chat of this folder may start in when it goes to the cloud:
+ * one that holds the folder's own repository, the selected one first. Null:
+ * none does, and it must not start in another project's repository.
+ */
+export function cloudProjectOfFolder(
+	repository: string | null | undefined,
+	selected: Project | null | undefined,
+	projects: readonly Project[],
+): Project | null {
+	const wanted = repository?.trim().toLowerCase();
+	if (!wanted) return null;
+	const holds = (project: Project) =>
+		repositoriesForProject(project).some(
+			(held) => held.fullName.trim().toLowerCase() === wanted,
+		);
+	if (selected && holds(selected)) return selected;
+	return projects.find(holds) ?? null;
+}

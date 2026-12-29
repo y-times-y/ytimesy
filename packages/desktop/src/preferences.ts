@@ -28,6 +28,8 @@ export type Preferences = {
 		readonly version: string;
 		readonly until: number;
 	} | null;
+	/** The version "Move to Applications?" was answered Not Now for (move-to-applications.ts). */
+	readonly moveDeclined: string | null;
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
@@ -38,6 +40,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
 	computerUse: false,
 	updateChannel: "stable",
 	updateSnooze: null,
+	moveDeclined: null,
 };
 
 function snoozeOf(value: unknown): Preferences["updateSnooze"] {
@@ -86,6 +89,8 @@ export function readPreferences(folder: string, version = ""): Preferences {
 				? saved.updateChannel
 				: defaultUpdateChannel(version),
 		updateSnooze: snoozeOf(saved.updateSnooze),
+		moveDeclined:
+			typeof saved.moveDeclined === "string" ? saved.moveDeclined : null,
 	};
 }
 

@@ -3117,6 +3117,8 @@ html:not([data-desktop]) .inspector-tab-desktop-only {
 	display: grid;
 	place-items: center;
 	padding: 24px;
+	/* Room to scroll the last links out from under the cookie banner. */
+	border-bottom: var(--consent-banner-height, 0px) solid transparent;
 	/* A soft light from the top over near-black, with a fine dot grid that
 	   fades out behind the card. Static, so first paint never shifts. */
 	background:
@@ -3717,6 +3719,12 @@ html:not([data-desktop]) .inspector-tab-desktop-only {
 		overflow-x: auto;
 		border-right: 0;
 		border-bottom: 1px solid #242424;
+		/* Fades at the edge, so it shows that more tabs follow. */
+		padding-right: 48px;
+		mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent);
+	}
+	.settings-nav button {
+		flex-shrink: 0;
 	}
 }
 .settings-copy {
@@ -7086,9 +7094,20 @@ body:has([data-new-version]) .usage-warning-banner {
 	font-size: 1rem;
 	font-weight: 600;
 }
-.route-error p {
+.route-error p,
+.route-error a {
 	color: var(--muted-foreground, rgb(128 128 128));
 	font-size: 0.875rem;
+}
+.route-error a {
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+/* A phone zooms the page into a field whose text is under 16 px. */
+@media (pointer: coarse) {
+	.onboarding-shell input[data-slot] {
+		font-size: 16px;
+	}
 }
 
 /* A message sent from this page that no server view holds yet (a few seconds). */

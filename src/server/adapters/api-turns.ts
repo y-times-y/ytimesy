@@ -91,7 +91,13 @@ import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { alertMachineCannotStart } from "./owner-alerts";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
-import { sessionItemsSql } from "./session-items-sql";
+import {
+	APPENDED_SET,
+	LOCKED_FOR_APPEND,
+	SESSION_REWRITE_ATTEMPTS,
+	sessionItemsSql,
+	sessionUnchangedSql,
+} from "./session-items-sql";
 import { cloudSuggestionsOn, suggestionWanted } from "./suggestion-wish";
 import { trainingEligibleAtTurnStart } from "./training-consent";
 import { mirrorTurnHistory } from "./turn-history-mirror";
@@ -644,7 +650,9 @@ export async function enqueueApiTurn(input: {
 			await client.query(
 				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,heartbeat_at,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count,device_id)
 			 values($1,$2,$3,$4,$5,$6,case when $20::uuid is null then 'queued' else 'running' end,$20::uuid,case when $20::uuid is null then null else now() end,${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
-			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
+			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,
+			 -- A stop ends the turn it was given in: kept, it ended every later one before its first step (production, 2026-12-28).
+			 agent_budget=agent_budget-'stopAtStep',agent_fork=agent_fork-'reportedAt',updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
 					input.sessionId,
@@ -1595,6 +1603,28 @@ const hasItem = (source: string) =>
 	`jsonb_typeof(${source})='array' and ${source} @> jsonb_build_array(jsonb_build_object('id',$2::text))`;
 
 /**
+ * Runs a rewrite of one settled item. No row means the chat lacks the item,
+ * or a send reached the chat first (sessionUnchangedSql): only then again.
+ */
+async function rewriteSettledItem(
+	turn: Pick<ApiTurn, "session_id" | "user_id">,
+	itemId: string,
+	statement: string,
+	values: unknown[],
+) {
+	for (let attempt = 0; attempt < SESSION_REWRITE_ATTEMPTS; attempt++) {
+		if ((await database().query<{ id: string }>(statement, values)).rows[0])
+			return true;
+		const held = await database().query(
+			"select 1 from agent_session_item i join agent_session s on s.id=i.session_id where s.id=$1 and s.user_id=$2 and i.item_id=$3 limit 1",
+			[turn.session_id, turn.user_id, itemId],
+		);
+		if (!held.rows[0]) return false;
+	}
+	throw new Error("The chat kept changing; its finished item was not updated.");
+}
+
+/**
  * Replaces one item of a turn already marked done (with null, removes it):
  * in the turn's row, the chat, and any turn of the chat queued or started
  * since, which copied the chat's items. Element by element, so a message
@@ -1606,11 +1636,13 @@ export async function replaceSettledTurnItem(
 	itemId: string,
 	item: SessionItem | null,
 ) {
-	const result = await database().query<{ id: string }>(
+	const saved = await rewriteSettledItem(
+		turn,
+		itemId,
 		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${replacedItem("items")} else items end,updated_at=now()
 		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${hasItem("items")} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
 		 update agent_session set items=${replacedItem(sessionItemsSql())},updated_at=now()
-		 where id=$4 and user_id=$5 and ${hasItem(sessionItemsSql())} returning id`,
+		 where id=$4 and user_id=$5 and ${sessionUnchangedSql()} and ${hasItem(sessionItemsSql())} returning id`,
 		[
 			turn.id,
 			itemId,
@@ -1619,7 +1651,7 @@ export async function replaceSettledTurnItem(
 			turn.user_id,
 		],
 	);
-	if (!result.rows[0]) return false;
+	if (!saved) return false;
 	await wakeConversationProgress();
 	return true;
 }
@@ -1637,14 +1669,16 @@ export async function patchSettledTurnItem(
 	itemId: string,
 	patch: Readonly<Record<string, unknown>>,
 ) {
-	const result = await database().query<{ id: string }>(
+	const saved = await rewriteSettledItem(
+		turn,
+		itemId,
 		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${patchedItem("items")} else items end,updated_at=now()
 		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${hasItem("items")} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
 		 update agent_session set items=${patchedItem(sessionItemsSql())},updated_at=now()
-		 where id=$4 and user_id=$5 and ${hasItem(sessionItemsSql())} returning id`,
+		 where id=$4 and user_id=$5 and ${sessionUnchangedSql()} and ${hasItem(sessionItemsSql())} returning id`,
 		[turn.id, itemId, jsonbText(patch), turn.session_id, turn.user_id],
 	);
-	if (!result.rows[0]) return false;
+	if (!saved) return false;
 	await wakeConversationProgress();
 	return true;
 }
@@ -1655,7 +1689,7 @@ export async function cancelApiTurn(userId: string, sessionId: string) {
 	>(
 		`with cancelled as (update api_turn set cancel_requested=true,state=case when state='queued' then 'cancelled' else state end
 		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at,executor),
-		 updated as (update agent_session s set turn_status='idle',updated_at=now() from cancelled c where s.id=c.session_id and c.state='cancelled'
+		 updated as (update agent_session s set turn_status='idle',task_state=case when parent_session_id is null then task_state else 'idle' end,updated_at=now() from cancelled c where s.id=c.session_id and c.state='cancelled'
 		  returning ${SETTLED_TURN_COLUMNS.replaceAll("saved.", "c.")})
 		 select c.id,c.lease_id,u.* from cancelled c left join updated u on u.turn_id=c.id`,
 		[userId, sessionId],
@@ -1903,6 +1937,17 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 export { ABANDONED_TURN_MESSAGE };
 
 /**
+ * The CTEs that add a failed turn's error line to its chat (`saved` is the
+ * failed turn). The line is the chat's content: a chat whose content stays on
+ * its computer gets only the state, and the computer writes its own line when
+ * it is back (local-first phase 3).
+ */
+const lostTurnNote = (message: string) =>
+	`locked as (select s.id,s.content_home,${LOCKED_FOR_APPEND} from agent_session s where s.id in(select session_id from saved) for update of s),
+	 written as (select locked.id,agent_session_write_turn_rows(locked.id,saved.id::text || ':lost',jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',${message})),locked.rev) as base
+	  from locked join saved on saved.session_id=locked.id where locked.content_home is distinct from 'device')`;
+
+/**
  * Fails the turn the executor has just stopped driving, now. Waiting for its
  * lease to lapse left the chat "running" for three minutes with a generic
  * message. Fenced by the lease, so only the attempt that owns the turn (or a
@@ -1919,10 +1964,11 @@ export async function abandonApiTurn(
 	 update api_turn set state='failed',updated_at=now()
 	 where id=$1 and lease_id=$2 and state='running'
 	 returning session_id,id,state,created_at,executor
-	) update agent_session s set turn_status='failed',
-	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
+	), ${lostTurnNote("$3::text")}
+	update agent_session s set turn_status='failed',${APPENDED_SET},
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
-	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`,
+	 from saved join locked on locked.id=saved.session_id left join written on written.id=locked.id
+	 where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`,
 		[turnId, leaseId, message],
 	);
 	captureSettledTurns(result.rows ?? []);
@@ -2104,7 +2150,8 @@ const BOX_IDENTITY_COLUMNS = `${CLAIM_IDENTITY_COLUMNS},items->>'from' as items_
 /**
  * How many times a box-run turn is handed to another box after its box stopped
  * heartbeating. Each takeover resumes from a checkpoint, so a fleet replacement
- * or a few crashes in a row must not fail a turn (was 3).
+ * or a few crashes in a row must not fail a turn (was 3). A cloud turn leaves
+ * the boxes sooner (BOX_DROPS_BEFORE_OBJECT); a computer's turn uses them all.
  */
 export const MAX_BOX_TURN_TAKEOVERS = 10;
 
@@ -2125,18 +2172,34 @@ export const MAX_BOX_TURN_TAKEOVERS = 10;
  */
 export const STRANDED_BOX_TURN_SECONDS = 20;
 
+/**
+ * A turn this many boxes in a row stopped renewing goes to its chat's Durable
+ * Object, with the progress it saved, not to one more box. One lost box is
+ * ordinary (a replaced or crashed machine). Production, 2026-12-29 03:20 UTC:
+ * boxes let go of one turn within two seconds of each claim, once a minute,
+ * until its takeovers ran out eleven minutes later.
+ */
+export const BOX_DROPS_BEFORE_OBJECT = 2;
+
+const HAND_DROPPED_BOX_TURNS_SQL = `update api_turn set executor='durable-object',updated_at=now()
+		 where state='queued' and executor='node' and not cancel_requested
+		 and run_attempts >= $1 returning id,session_id`;
+
 const REASSIGN_STRANDED_BOX_TURNS_SQL = `update api_turn set executor='durable-object',updated_at=now()
 		 where state='queued' and executor='node' and not cancel_requested
 		 and updated_at < now()-make_interval(secs => $1) returning id,session_id`;
 
-async function reportReassignedBoxTurns(rows: readonly RequeuedTurnRow[]) {
+async function reportReassignedBoxTurns(
+	rows: readonly RequeuedTurnRow[],
+	cause = "no-box-took-turn",
+) {
 	await Promise.all(
 		rows.map((row) =>
 			reportInterruption({
 				kind: "delayed-start",
 				turnId: row.id,
 				sessionId: row.session_id,
-				cause: "no-box-took-turn",
+				cause,
 				recovered: true,
 				userVisible: false,
 			}),
@@ -2174,7 +2237,8 @@ const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 	 where cancel_requested and (state='queued' or (state='running' and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end))
 	 returning session_id,id,state,created_at,executor
-	) update agent_session s set turn_status='idle',updated_at=now()
+	) update agent_session s set turn_status='idle',
+	 task_state=case when parent_session_id is null then task_state else 'idle' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 
 /** Every other running turn whose lease lapsed fails visibly. */
@@ -2183,11 +2247,13 @@ const FAIL_STALE_TURNS_SQL = () => `with saved as (
 	 where state='running' and not cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
 	 returning session_id,id,state,created_at,executor
-	) update agent_session s set turn_status='failed',
-	 -- The error item is the chat's content: a chat whose content stays on its computer gets only the state, and the computer writes its own error item when it is back (local-first phase 3).
-	 items=case when s.content_home='device' then s.items else ${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')) end,
+	), ${lostTurnNote(
+		"'The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.'",
+	)}
+	update agent_session s set turn_status='failed',${APPENDED_SET},
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
-	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
+	 from saved join locked on locked.id=saved.session_id left join written on written.id=locked.id
+	 where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 
 type RequeuedTurnRow = { id: string; session_id: string };
 
@@ -2252,7 +2318,13 @@ export async function requeueInterruptedBoxTurns() {
 		REQUEUE_STALE_BOX_TURNS_SQL,
 		[MAX_BOX_TURN_TAKEOVERS],
 	);
+	const handed = await database()
+		.query<RequeuedTurnRow>(HAND_DROPPED_BOX_TURNS_SQL, [
+			BOX_DROPS_BEFORE_OBJECT,
+		])
+		.catch(() => null);
 	await reportRequeuedBoxTurns(result.rows);
+	await reportReassignedBoxTurns(handed?.rows ?? [], "boxes-dropped-turn");
 	return result.rowCount ?? 0;
 }
 
@@ -2316,7 +2388,13 @@ async function sweepStaleLeasesInOneTransaction() {
 		);
 		if (!lock.rows?.[0]?.acquired) {
 			await client.query("rollback");
-			return { reassigned: [], requeued: [], stopped: [], failed: [] };
+			return {
+				reassigned: [],
+				requeued: [],
+				handed: [],
+				stopped: [],
+				failed: [],
+			};
 		}
 		await client.query("savepoint stranded_reassignment");
 		let reassigned: RequeuedTurnRow[] = [];
@@ -2336,6 +2414,21 @@ async function sweepStaleLeasesInOneTransaction() {
 			REQUEUE_STALE_BOX_TURNS_SQL,
 			[MAX_BOX_TURN_TAKEOVERS],
 		);
+		// In the same transaction: committed first, a box would claim it again.
+		await client.query("savepoint dropped_hand_over");
+		let handed: RequeuedTurnRow[] = [];
+		try {
+			handed =
+				(
+					await client.query<RequeuedTurnRow>(HAND_DROPPED_BOX_TURNS_SQL, [
+						BOX_DROPS_BEFORE_OBJECT,
+					])
+				).rows ?? [];
+			await client.query("release savepoint dropped_hand_over");
+		} catch (error) {
+			await client.query("rollback to savepoint dropped_hand_over");
+			warnSweepStepFailed("dropped_hand_over", error);
+		}
 		await client.query("savepoint stopped_settlement");
 		let stopped: SettledTurnRow[] = [];
 		try {
@@ -2352,6 +2445,7 @@ async function sweepStaleLeasesInOneTransaction() {
 		return {
 			reassigned,
 			requeued: requeued.rows ?? [],
+			handed,
 			stopped,
 			failed: failed.rows ?? [],
 		};
@@ -2369,6 +2463,9 @@ export async function expireApiTurnLeases() {
 	const swept = await sweepStaleLeasesInOneTransaction();
 	await reportReassignedBoxTurns(swept.reassigned).catch(() => {});
 	await reportRequeuedBoxTurns(swept.requeued);
+	await reportReassignedBoxTurns(swept.handed, "boxes-dropped-turn").catch(
+		() => {},
+	);
 	await reportStoppedAbandonedTurns(swept.stopped).catch(() => {});
 	await reportFailedStaleTurns(swept.failed);
 	/** How many turns were abandoned, for the owner's alert. */

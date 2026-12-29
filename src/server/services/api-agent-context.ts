@@ -64,6 +64,43 @@ export const estimateContextTokens = (value: unknown) => {
 	);
 };
 
+/**
+ * What a measured context is made of. Providers report only the total, so it
+ * is shared out in proportion to an estimate of each part: the instructions
+ * and tool definitions, what was said, and the commands, their output and files.
+ */
+export function contextParts(
+	history: readonly ModelMessage[],
+	fixedTokens: number,
+	totalTokens: number,
+): { instructions: number; messages: number; work: number } {
+	let said = 0;
+	let work = 0;
+	for (const message of history) {
+		if (message.role === "tool") {
+			work += estimateContextTokens(message);
+			continue;
+		}
+		if (message.role !== "assistant" || typeof message.content === "string") {
+			said += estimateContextTokens(message);
+			continue;
+		}
+		for (const part of message.content)
+			if (part.type === "tool-call" || part.type === "tool-result")
+				work += estimateContextTokens(part);
+			else said += estimateContextTokens(part);
+	}
+	const sum = fixedTokens + said + work;
+	if (!sum) return { instructions: totalTokens, messages: 0, work: 0 };
+	const messages = Math.round((said / sum) * totalTokens);
+	const done = Math.round((work / sum) * totalTokens);
+	return {
+		instructions: Math.max(0, totalTokens - messages - done),
+		messages,
+		work: done,
+	};
+}
+
 type ContextMeasurement = {
 	tokens: number;
 	estimatedHistory: number;
