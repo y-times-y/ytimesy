@@ -667,6 +667,9 @@ const MACHINE_RESUME_INTERVAL_MS = 60_000;
 /** When the Memory page and workspace tools load in the background. */
 const PAGE_SETTLED_PREFETCH_MS = 2_500;
 
+/** How often the page asks a store just opened, but busy, for its chats (250 ms apart). */
+const STORE_LIST_TRIES = 40;
+
 /** How long after a failed read of older turns the next one may start. */
 const OLDER_RETRY_MS = 3_000;
 
@@ -3084,20 +3087,38 @@ export function WorkspaceHome({
 	// it (its content stays here): read it from the app's own store now.
 	// The app says its store is open a moment after the page starts: the first
 	// read of the open chat went to the server (empty for such a chat), so it is
-	// read again once the store answers.
+	// read again once the store answers. So is a chat clicked before then; a read
+	// of it still under way went to the server too, and its answer is dropped.
 	const localStoreOpen = useLocalFirstActive();
-	// biome-ignore lint/correctness/useExhaustiveDependencies: for the chat the page loaded open, when the store opens.
 	useEffect(() => {
-		if (!openAtLoad || !localStoreOpen) return;
+		if (!localStoreOpen) return;
 		let live = true;
-		void readLocalChatEntries().then((entries) => {
-			if (live && localChatHeldWhole(entries, openAtLoad.id))
-				refetchOpenSession.current();
-		});
+		let retry = 0;
+		const look = async (tries: number) => {
+			const entries = await readLocalChatEntries().catch(() => null);
+			// The store is open but busy: it cannot say yet which chats it holds.
+			if (live && !entries && tries < STORE_LIST_TRIES)
+				retry = window.setTimeout(() => void look(tries + 1), 250);
+			const chatId = selectedSessionIdRef.current;
+			if (
+				!live ||
+				!chatId ||
+				composerDraftRef.current ||
+				!localChatHeldWhole(entries, chatId)
+			)
+				return;
+			if (currentSessionRef.current.items.length === 0)
+				setLoadingChatId(chatId);
+			viewReads.current.delete(chatId);
+			sessionDeltaReader.outdated(chatId);
+			refetchOpenSession.current();
+		};
+		void look(0);
 		return () => {
 			live = false;
+			window.clearTimeout(retry);
 		};
-	}, [localStoreOpen]);
+	}, [localStoreOpen, sessionDeltaReader]);
 	useEffect(() => {
 		if (sessionRead.isFetched) setFirstChatRead(true);
 	}, [sessionRead.isFetched]);

@@ -171,13 +171,14 @@ function read<K extends ReadKind>(
 			agentSessionId?: string;
 			contentHome?: string;
 		};
-		// Not in the desktop app, which reads its own store once that is open.
-		if (
-			marked.contentHome !== "device" ||
-			!marked.agentSessionId ||
-			desktopBridge()?.chats
-		)
+		if (marked.contentHome !== "device" || !marked.agentSessionId)
 			return result;
+		// The desktop app reads its own store: now, when that opened meanwhile,
+		// else the page reads the chat again once it does.
+		if (desktopBridge()?.chats) {
+			const opened = localSource() as Promise<Reader> | null;
+			return opened ? opened.then((reader) => reader[kind](data)) : result;
+		}
 		const chat = marked.agentSessionId;
 		markOnComputer(chat);
 		return live().then((web) => {
