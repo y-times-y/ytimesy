@@ -57,6 +57,8 @@ export const CHANNELS = {
 	/** Stop for a chat whose turn runs on this computer alone (local-only chats): the server cannot reach it. */
 	chatsStop: "ytimesy:chats-stop",
 	chatsWakes: "ytimesy:chats-wakes",
+	/** The person types in a chat that runs here: its Claude Code starts and waits for the message. */
+	chatsReady: "ytimesy:chats-ready",
 	/** The coding-agent sessions on this computer ("Continue a session"). App pages only; content goes to the page, never the server. */
 	localAgentSessions: "ytimesy:local-agent-sessions",
 	/** Reads one listed session to continue it (one at a time); the history stays in the app until the first send. */

@@ -62,7 +62,11 @@ export function createClaudeLiveStep(
 	return {
 		/** Every line the CLI prints, before anything of it is shown. */
 		line(items: readonly SessionItem[], line: string): readonly SessionItem[] {
-			if (!/"(stream_event|assistant|result|requesting|api_retry)"/.test(line))
+			if (
+				!/"(stream_event|assistant|result|requesting|api_retry|init)"/.test(
+					line,
+				)
+			)
 				return items;
 			let printed: Printed;
 			try {
@@ -72,6 +76,9 @@ export function createClaudeLiveStep(
 			}
 			if (printed.parent_tool_use_id) return items;
 			if (printed.type === "system") {
+				// Every server has answered, or was given up on.
+				if (printed.subtype === "init")
+					return step?.doing === "connecting" ? set(items, null) : items;
 				if (printed.subtype === "api_retry") {
 					const why = claudeRetryReason(printed);
 					return why
@@ -125,6 +132,21 @@ export function createClaudeLiveStep(
 			return breaks
 				? set(items, { ...step, lines: (step.lines ?? 1) + breaks })
 				: items;
+		},
+		/** What Claude Code says it still connects to, before it asks the model anything. */
+		connecting(
+			items: readonly SessionItem[],
+			servers: readonly string[],
+		): readonly SessionItem[] {
+			if (step && step.doing !== "connecting") return items;
+			if (!servers.length) return set(items, null);
+			return step?.servers?.join() === servers.join()
+				? items
+				: set(items, {
+						doing: "connecting",
+						servers,
+						startedAt: step?.startedAt ?? clock(),
+					});
 		},
 		/** Whether the model is being waited for and nothing explains the wait. */
 		waiting: () => step?.doing === "thinking" || step?.why === "unreachable",

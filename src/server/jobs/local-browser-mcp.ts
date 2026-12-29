@@ -37,7 +37,7 @@ const errorResult = (text: string) => ({
 type JsonRpc = { id?: unknown; method?: string; params?: unknown };
 
 /** A tool's schema may be Zod or plain JSON (app_customize, plugin tools): asSchema reads both. */
-async function toolList(tools: ToolSet) {
+export async function toolList(tools: ToolSet) {
 	return Promise.all(
 		Object.entries(tools).map(async ([name, definition]) => ({
 			name,
@@ -195,8 +195,33 @@ export type LocalBrowserMcp = {
 	readonly settingsFile?: string;
 	/** The tool names as Claude Code calls them. */
 	readonly toolNames: readonly string[];
+	/** The CLI goes on with another turn: its calls reach that turn's tools from now on. */
+	serve(turn: LoopbackTurn): void;
+	/** Between turns: the tools stay listed, and a call finds no turn to act for. */
+	rest(): void;
 	close(): Promise<void>;
 };
+
+/** What one turn answers the CLI's calls with. */
+export type LoopbackTurn = {
+	readonly tools: ToolSet;
+	/** Hears each call that ran, to show it in the chat. */
+	readonly onCall?: (call: LoopbackToolCall) => void;
+	/** Tools whose answer waits for the person: never given up on. */
+	readonly untimed?: readonly string[];
+};
+
+/** The built-in browser's tools for one turn. */
+export const browserToolsForClaude = (
+	browser: LocalBrowserPort,
+	signal: AbortSignal = new AbortController().signal,
+): ToolSet =>
+	localBrowserTools({
+		browser,
+		readOnly: false,
+		signal,
+		once: (_id, run) => run(),
+	});
 
 export async function startLocalBrowserMcp(input: {
 	/** The built-in browser; absent when this turn only offers `extraTools`. */
@@ -221,12 +246,7 @@ export async function startLocalBrowserMcp(input: {
 		...(input.untimed ? { untimed: input.untimed } : {}),
 		tools: {
 			...(input.browser
-				? localBrowserTools({
-						browser: input.browser,
-						readOnly: false,
-						signal: input.signal ?? new AbortController().signal,
-						once: (_id, run) => run(),
-					})
+				? browserToolsForClaude(input.browser, input.signal)
 				: {}),
 			...input.extraTools,
 		},
@@ -249,11 +269,15 @@ export async function startLoopbackMcp(input: {
 	callTimeoutMs?: number;
 	untimed?: readonly string[];
 	afterTool?: (tool: string) => Promise<string | null>;
+	/** The list to give before a turn's own tools are here (a CLI started ahead). */
+	listed?: readonly unknown[];
 }): Promise<LocalBrowserMcp> {
 	const token = randomBytes(24).toString("base64url");
 	/** Calls in flight, by request id: each can be answered early (timeout, cancel, end of turn). */
 	const pending = new Map<unknown, (result: unknown) => void>();
-	const tools = input.tools;
+	let turn: LoopbackTurn = input;
+	let listed = input.listed;
+	let resting = false;
 	const authorized = (request: http.IncomingMessage) => {
 		const host = (request.headers.host ?? "").replace(/:\d+$/, "");
 		if (!["127.0.0.1", "localhost", "[::1]"].includes(host)) return false;
@@ -340,7 +364,7 @@ export async function startLoopbackMcp(input: {
 			if (message.method === "ping") return answer({});
 			if (message.method === "tools/list") {
 				// A throw here would end the process, and with it every chat running in it.
-				void toolList(tools).then(
+				void (listed ? Promise.resolve(listed) : toolList(turn.tools)).then(
 					(list) => answer({ tools: list }),
 					() =>
 						reply(200, {
@@ -381,7 +405,7 @@ export async function startLoopbackMcp(input: {
 				};
 				// A call given up on while the person still reads the question would be
 				// reported as failed and then happen anyway.
-				const timer = input.untimed?.includes(String(params.name))
+				const timer = turn.untimed?.includes(String(params.name))
 					? undefined
 					: setTimeout(
 							() => finish(errorResult("The browser took too long to answer.")),
@@ -397,11 +421,12 @@ export async function startLoopbackMcp(input: {
 					clearTimeout(timer);
 					pending.delete(message.id);
 				});
+				if (resting) return finish(errorResult("This turn is over."));
 				void callTool(
-					tools,
+					turn.tools,
 					String(params.name),
 					params.arguments,
-					input.onCall,
+					turn.onCall,
 				).then(finish);
 				return;
 			}
@@ -466,17 +491,29 @@ export async function startLoopbackMcp(input: {
 			}),
 			{ mode: 0o600 },
 		);
+	/** Calls still waiting end with the turn: answered, never left open. */
+	const endCalls = () => {
+		for (const finish of [...pending.values()])
+			finish(errorResult("This turn is over."));
+	};
 	return {
 		configFile,
 		...(settingsFile ? { settingsFile } : {}),
-		toolNames: Object.keys(tools).map(
+		toolNames: Object.keys(input.tools).map(
 			(name) => `mcp__${CLAUDE_CODE_MCP_SERVER}__${name}`,
 		),
+		serve(next) {
+			turn = next;
+			listed = undefined;
+			resting = false;
+		},
+		rest() {
+			resting = true;
+			endCalls();
+		},
 		close: () =>
 			new Promise<void>((resolve) => {
-				// Calls still waiting end with the turn: answered, never left open.
-				for (const finish of [...pending.values()])
-					finish(errorResult("This turn is over."));
+				endCalls();
 				fs.rmSync(configFile, { force: true });
 				if (settingsFile) fs.rmSync(settingsFile, { force: true });
 				server.closeAllConnections();

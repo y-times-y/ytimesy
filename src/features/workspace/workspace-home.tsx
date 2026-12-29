@@ -455,6 +455,7 @@ import {
 	chatMovedToCloud,
 	computerChatDeviceId,
 	computerTurn,
+	endReadyOnComputer,
 	isLiveComputer,
 	liveChatBusy,
 	needsLiveRead,
@@ -4555,6 +4556,7 @@ export function WorkspaceHome({
 	}
 
 	function deleteChat(chatId: string) {
+		endReadyOnComputer(chatId);
 		// A chat of a project of this computer has no server record to archive:
 		// this computer's store archives it (it was a silent no-op).
 		const owner =

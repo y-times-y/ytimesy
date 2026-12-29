@@ -70,6 +70,21 @@ export function treeBytes(
 	return bytes;
 }
 
+/** macOS's own pressure level, by the card's names; null: not low, or not a Mac. */
+export async function memoryLevel(
+	run: RunFile = runFile,
+	platform: NodeJS.Platform = process.platform,
+): Promise<MemoryLoad["level"] | null> {
+	if (platform !== "darwin") return null;
+	const level = Number(
+		await run("/usr/sbin/sysctl", [
+			"-n",
+			"kern.memorystatus_vm_pressure_level",
+		]),
+	);
+	return level >= 4 ? "critical" : level >= 2 ? "warning" : null;
+}
+
 export async function readMemoryLoad(input: {
 	readonly pids: {
 		readonly running: readonly number[];
@@ -79,23 +94,17 @@ export async function readMemoryLoad(input: {
 	readonly totalBytes?: number;
 	readonly run?: RunFile;
 }): Promise<MemoryLoad | null> {
-	if ((input.platform ?? process.platform) !== "darwin") return null;
 	const run = input.run ?? runFile;
 	try {
-		const level = Number(
-			await run("/usr/sbin/sysctl", [
-				"-n",
-				"kern.memorystatus_vm_pressure_level",
-			]),
-		);
-		if (!(level >= 2)) return null;
+		const level = await memoryLevel(run, input.platform);
+		if (!level) return null;
 		const [top, vmStat] = await Promise.all([
 			run("/usr/bin/top", ["-l", "1", "-stats", "pid,ppid,mem"]),
 			run("/usr/bin/vm_stat", []),
 		]);
 		const all = processesFromTop(top);
 		return {
-			level: level >= 4 ? "critical" : "warning",
+			level,
 			totalBytes: input.totalBytes ?? os.totalmem(),
 			usedBytes: usedFromVmStat(vmStat),
 			agents: {

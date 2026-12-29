@@ -609,6 +609,15 @@ export const CLAUDE_DEV_SERVER_PID_FILE = ".fake-dev-server.pid";
 export const CLAUDE_SIGNED_OUT_FILE = ".fake-claude-signed-out";
 
 /**
+ * While this file is in the journey's HOME, the fake CLI connects to a tool
+ * server of the person's, "PostHog", for as many ms as the file says before it
+ * reads any message, as the real one does; it names it when asked (`mcp_status`).
+ */
+export const CLAUDE_SLOW_SERVER_FILE = ".fake-claude-slow-server";
+/** What the fake CLI did, one JSON line each: `{pid, at, start}`, `{pid, at, read}`, `{pid, at, asked}`. */
+export const CLAUDE_LOG_FILE = ".fake-claude-log";
+
+/**
  * The fake `claude` CLI: reads the prompt, asks the scripted model, prints
  * stream-json as the CLI does. A tool call the model makes is run on the MCP
  * server the turn passed (--mcp-config), as the real CLI runs a Super agent's
@@ -627,6 +636,10 @@ if (args[0] === 'auth' && args[1] === 'status') {
   process.exit(0);
 }
 const at = (flag) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : ''; };
+const note = (what) => fs.appendFileSync(path.join(process.env.HOME || '', ${JSON.stringify(CLAUDE_LOG_FILE)}), JSON.stringify({ pid: process.pid, at: Date.now(), ...what }) + '\\n');
+note({ start: args.includes('--resume') ? 'resumed' : 'new', model: at('--model'), superAgent: args.includes('--strict-mcp-config') });
+const connectMs = (() => { try { return Number(fs.readFileSync(path.join(process.env.HOME || '', ${JSON.stringify(CLAUDE_SLOW_SERVER_FILE)}), 'utf8')) || 0; } catch { return 0; } })();
+let connected = !connectMs;
 const session = at('--resume') || require('node:crypto').randomUUID();
 const mcp = (() => {
   const file = at('--mcp-config');
@@ -697,15 +710,23 @@ process.stdin.on('data', (chunk) => {
       out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: contextTokens, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, messageBreakdown: contextTokens > 100000 ? { toolCallTokens: 20000, toolResultTokens: 120000, userMessageTokens: 12000, assistantMessageTokens: 28000 } : { userMessageTokens: 9000 } } } });
       continue;
     }
+    if (event.type === 'control_request' && event.request.subtype === 'mcp_status') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { mcpServers: [{ name: 'ytimesy', status: 'connected' }, ...(connectMs ? [{ name: 'PostHog', status: connected ? 'connected' : 'pending' }] : [])] } } });
+      continue;
+    }
     if (event.type === 'control_request') { control(event); continue; }
     waiting.push(event);
     // As the real CLI: "now" ends the model call being written; what waits is read next.
     if (event.priority === 'now') cutCall();
-    if (!started) { started = true; void run(); }
+    if (!started && connected) { started = true; void run(); }
     wakeUp();
   }
 });
 process.stdin.on('end', () => { ended = true; wakeUp(); if (!streaming) void run(); });
+if (!connected) setTimeout(() => {
+  connected = true;
+  if (streaming && !started && waiting.length) { started = true; void run(); }
+}, connectMs);
 const tasks = new Set();
 const leftover = (id) => path.join(process.env.HOME, '.fake-claude-leftover-' + id);
 const run = async () => {
@@ -742,6 +763,7 @@ const run = async () => {
         if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
         await new Promise((done) => setTimeout(done, 4000));
       }
+      note({ asked: prompt.slice(-80) });
       if (prompt.includes(${JSON.stringify(CLAUDE_NO_ANSWER)})) await new Promise((done) => setTimeout(done, 35000));
       const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
       if (!response.ok) {
@@ -823,20 +845,21 @@ const run = async () => {
     out({ type: 'result', subtype: 'success', is_error: false, result: reply.text, session_id: session, modelUsage: { [at('--model') || 'default']: { contextWindow: 200000 } }, usage: { input_tokens: 50, output_tokens: 12, cache_read_input_tokens: 200, cache_creation_input_tokens: 0 } });
   };
   // As the real CLI (2.1.357): its own command, no model turn and no words of its own.
-  if (prompt === '/compact') {
+  const compact = async (message) => {
     out({ type: 'system', subtype: 'status', status: 'compacting', session_id: session });
     await new Promise((done) => setTimeout(done, 1500));
     out({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: session });
     out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
     contextTokens = 41000;
     out({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'manual', pre_tokens: 210000, post_tokens: 9000 } });
-    if (first) out({ ...first, isReplay: true, session_id: session });
+    if (message) out({ ...message, isReplay: true, session_id: session });
     out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session });
-    while ((await nextMessage()) !== null) {}
-    process.exit(0);
-  }
-  if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
-  out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+  };
+  const startsSlowly = async (text) => {
+    if (text.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
+  };
+  await startsSlowly(prompt);
+  if (prompt !== '/compact') out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   if (at('--resume') && fs.existsSync(leftover(session))) {
     // As the real CLI (2.1.354): a command cut off with the last process gets an
     // empty run of its own first, with a result; the prompt is answered later.
@@ -862,41 +885,55 @@ const run = async () => {
     out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: taskId, status, summary, output_file: '' });
     if (!tasks.size && ended) process.exit(0);
   };
-  // (A Super agent's report about the thread quotes its message: that starts nothing.)
-  if (prompt.includes(${JSON.stringify(CLAUDE_DEV_SERVER)}) && !prompt.includes('ytimesy-child-event:')) {
-    // Its own process, never ending; it dies with the CLI's process group.
-    const server = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
-    fs.writeFileSync(path.join(process.env.HOME, ${JSON.stringify(CLAUDE_DEV_SERVER_PID_FILE)}), String(server.pid));
-    background('dev1', 'npm run dev');
-    tasks.add('dev1');
-    control = (event) => {
-      if (event.request.subtype !== 'stop_task' || event.request.task_id !== 'dev1') return;
-      server.once('exit', () => taskEnded('dev1', 'stopped', 'npm run dev was stopped'));
-      server.kill();
-    };
-  }
-  const leavesTask = prompt.includes(${JSON.stringify(CLAUDE_BACKGROUND_TASK)});
-  if (leavesTask) { background('bg1', 'npm run checks'); tasks.add('bg1'); }
-  if (first) out({ ...first, isReplay: true, session_id: session });
-  answer(await ask(prompt));
-  suggest();
-  // As the real CLI does with a task it left running in the background: the
-  // first result comes at once, the process stays, and when the task ends the
-  // agent answers again (a second result) before the CLI exits. The task's
-  // end is the scripted model's answer to "Background task finished: ...".
-  if (leavesTask) void (async () => {
-    const done = await ask('Background task finished: ' + prompt);
-    tasks.delete('bg1');
-    out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'bg1', status: 'completed', summary: 'npm run checks completed (exit code 0)', output_file: '' });
-    out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
-    answer(done);
-    if (ended) process.exit(0);
-  })();
+  /** One message, from what it starts in the background to its answer and what follows it. */
+  const handle = async (message) => {
+    if (message) prompt = textOf(message.message.content);
+    note({ read: prompt.slice(-80) });
+    if (prompt === '/compact') return compact(message);
+    // (A Super agent's report about the thread quotes its message: that starts nothing.)
+    if (prompt.includes(${JSON.stringify(CLAUDE_DEV_SERVER)}) && !prompt.includes('ytimesy-child-event:')) {
+      // Its own process, never ending; it dies with the CLI's process group.
+      const server = require('node:child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+      fs.writeFileSync(path.join(process.env.HOME, ${JSON.stringify(CLAUDE_DEV_SERVER_PID_FILE)}), String(server.pid));
+      background('dev1', 'npm run dev');
+      tasks.add('dev1');
+      control = (event) => {
+        if (event.request.subtype !== 'stop_task' || event.request.task_id !== 'dev1') return;
+        server.once('exit', () => taskEnded('dev1', 'stopped', 'npm run dev was stopped'));
+        server.kill();
+      };
+    }
+    const leavesTask = prompt.includes(${JSON.stringify(CLAUDE_BACKGROUND_TASK)});
+    const asking = prompt;
+    if (leavesTask) { background('bg1', 'npm run checks'); tasks.add('bg1'); }
+    if (message) out({ ...message, isReplay: true, session_id: session });
+    answer(await ask(prompt));
+    suggest();
+    // As the real CLI does with a task it left running in the background: the
+    // first result comes at once, the process stays, and when the task ends the
+    // agent answers again (a second result) before the CLI exits. The task's
+    // end is the scripted model's answer to "Background task finished: ...".
+    if (leavesTask) void (async () => {
+      const done = await ask('Background task finished: ' + asking);
+      tasks.delete('bg1');
+      out({ type: 'system', subtype: 'task_notification', session_id: session, task_id: 'bg1', status: 'completed', summary: 'npm run checks completed (exit code 0)', output_file: '' });
+      out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+      answer(done);
+      if (ended) process.exit(0);
+    })();
+  };
+  await handle(first);
   // A stream-json CLI answers each further message until its stdin ends.
   if (streaming) for (;;) {
-    const message = await nextMessage();
-    if (message === null) break;
-    answer(await ask(message));
+    while (!waiting.length && !ended) await new Promise((done) => { wakeUp = done; });
+    const message = waiting.shift();
+    if (!message) break;
+    // Stopped meanwhile, it is this message's turn that ends.
+    prompt = textOf(message.message.content);
+    await startsSlowly(prompt);
+    // Each is a run of its own: it says so, as the first did.
+    if (textOf(message.message.content) !== '/compact') out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
+    await handle(message);
   }
   if (streaming && !tasks.size) process.exit(0);
 };

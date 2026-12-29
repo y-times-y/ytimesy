@@ -476,6 +476,17 @@ export interface LocalChatsReadBridge {
 		readonly inChat?: string;
 	}): Promise<boolean>;
 	/**
+	 * The person types in a chat that runs here on Claude Code: it starts now and
+	 * waits for the message (nothing is sent, no model is asked). With `end`, the
+	 * chat was put away and none waits. Absent in an older app.
+	 */
+	ready?(input: {
+		readonly chatId: string;
+		readonly modelId?: string;
+		readonly variant?: string;
+		readonly end?: true;
+	}): Promise<boolean>;
+	/**
 	 * What a chat this computer holds waits to be woken for (chat-wake.ts).
 	 * With `cancel` (a wake's id, or its command's), that one ends first.
 	 * Absent in an older app.

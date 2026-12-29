@@ -163,6 +163,14 @@ export type ChatsRequest =
 			readonly chatId: string;
 	  }
 	| {
+			/** The person types in a chat here (its Claude Code starts and waits), or put it away (`end`). The runner answers it. */
+			readonly op: "ready";
+			readonly chatId: string;
+			readonly modelId?: string;
+			readonly variant?: string;
+			readonly end?: true;
+	  }
+	| {
 			/** What a chat here waits to be woken for; `cancel` ends that one first. The runner answers it. */
 			readonly op: "wakes";
 			readonly chatId: string;
@@ -442,6 +450,19 @@ export function parseChatsRequest(value: unknown): ChatsRequest | null {
 		case "stop": {
 			const chatId = id(raw.chatId);
 			return chatId ? { op: "stop", chatId } : null;
+		}
+		case "ready": {
+			const chatId = id(raw.chatId);
+			const modelId = id(raw.modelId);
+			const variant = id(raw.variant, 40);
+			if (!chatId || (!modelId && raw.end !== true)) return null;
+			return {
+				op: "ready",
+				chatId,
+				...(modelId ? { modelId } : {}),
+				...(variant ? { variant } : {}),
+				...(raw.end === true ? { end: true as const } : {}),
+			};
 		}
 		case "wakes": {
 			const chatId = id(raw.chatId);
@@ -732,7 +753,12 @@ export function answerChatsRequest(
 		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
-		if (request.op === "remember" || request.op === "hide") return false;
+		if (
+			request.op === "remember" ||
+			request.op === "hide" ||
+			request.op === "ready"
+		)
+			return false;
 		if (request.op === "rename") return null;
 		if (request.op === "usage") return { rows: [] };
 		if (request.op === "projects") return { projects: [] };
@@ -847,7 +873,12 @@ export function answerChatsRequest(
 		if (request.op === "queued") return [];
 		if (request.op === "list") return { available: false };
 		if (request.op === "blob") return null;
-		if (request.op === "remember" || request.op === "hide") return false;
+		if (
+			request.op === "remember" ||
+			request.op === "hide" ||
+			request.op === "ready"
+		)
+			return false;
 		if (request.op === "rename") return null;
 		if (request.op === "usage") return { rows: [] };
 		if (request.op === "projects") return { projects: [] };

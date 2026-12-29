@@ -456,6 +456,33 @@ export async function changeQueuedOnComputer(
 	return local && chatId ? (await local).changeQueued(chatId, change) : false;
 }
 
+const readiedAt = new Map<string, number>();
+/** Typing goes on: a CLI that waits is asked to stay at most this often. */
+const READY_AGAIN_MS = 3_000;
+
+/**
+ * The person types in a chat that runs on this very computer: its Claude Code
+ * starts now, so the message does not wait for it. Never for another computer's.
+ */
+export function readyOnComputer(
+	chatId: string,
+	picked: { readonly modelId: string; readonly variant?: string },
+) {
+	const at = [chatId, picked.modelId, picked.variant].join(" ");
+	if (Date.now() - (readiedAt.get(at) ?? 0) < READY_AGAIN_MS) return;
+	readiedAt.set(at, Date.now());
+	void desktopBridge()
+		?.chats?.ready?.({ chatId, ...picked })
+		.catch(() => undefined);
+}
+
+/** The chat was put away: nothing waits for its next message. */
+export function endReadyOnComputer(chatId: string) {
+	void desktopBridge()
+		?.chats?.ready?.({ chatId, end: true })
+		.catch(() => undefined);
+}
+
 /** Ends one command Claude Code left running in a chat on a computer (its row in the agents list). */
 export async function stopCommandOnComputer(chatId: string, commandId: string) {
 	const local = queueSource(chatId);

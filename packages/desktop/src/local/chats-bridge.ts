@@ -29,7 +29,8 @@ function miss(request: ChatsRequest | null) {
 	if (
 		request?.op === "remember" ||
 		request?.op === "hide" ||
-		request?.op === "stop"
+		request?.op === "stop" ||
+		request?.op === "ready"
 	)
 		return false;
 	if (request?.op === "move-to-computer")
