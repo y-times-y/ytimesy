@@ -54,6 +54,10 @@ function chat() {
 			items = step.clear(items);
 			return this;
 		},
+		unreachable(gone: boolean) {
+			items = step.unreachable(items, gone);
+			return this;
+		},
 		get items() {
 			return items;
 		},
@@ -63,6 +67,24 @@ function chat() {
 		},
 	};
 }
+
+/** As the Agent SDK 0.3.296 types it (SDKAPIRetryMessage). */
+const retry = (error_status: number | null, more: object = {}) =>
+	JSON.stringify({
+		type: "system",
+		subtype: "api_retry",
+		attempt: 1,
+		max_retries: 10,
+		retry_delay_ms: 586,
+		error_status,
+		error: "unknown",
+		uuid: "u",
+		session_id: "s",
+		...more,
+	});
+const NO_RESPONSE = {
+	no_response: { waited_ms: 45_000, retry_wait_ms: 90_000 },
+};
 
 describe("what Claude Code is doing before anything of it is shown", () => {
 	it("counts the thinking from when the model was asked", () => {
@@ -124,5 +146,78 @@ describe("what Claude Code is doing before anything of it is shown", () => {
 		expect(showTurnWorking(it.items, "running")).toBe(true);
 		expect(showTurnWorking(it.items, "idle")).toBe(false);
 		expect(showTurnWorking([said], "running")).toBe(false);
+	});
+});
+
+describe("what the chat says while Claude Code asks the model again", () => {
+	it("says why, from what the failed request got", () => {
+		const said = (line: string) => chat().read(REQUESTING, line).label;
+		expect(said(retry(null))).toBe("Connection dropped, retrying");
+		expect(said(retry(null, NO_RESPONSE))).toBe(
+			"No answer from Claude yet, retrying",
+		);
+		for (const status of [429, 500, 503, 529])
+			expect(said(retry(status))).toBe("Claude is busy, retrying");
+		// Waiting for a plan to reset, or a refused login, is neither.
+		expect(said(retry(429, { usage_limit: { resets_at: 1 } }))).toBe(
+			"Thinking",
+		);
+		expect(said(retry(401))).toBe("Thinking");
+	});
+
+	it("stays while the next request is out, and is gone with the first of the answer", () => {
+		const it = chat().read(REQUESTING).later(30_000).read(retry(null));
+		it.read(REQUESTING);
+		expect(it.label).toBe("Connection dropped, retrying");
+		it.read(stream({ type: "message_start", message: { id: "m" } }));
+		expect(it.label).toBe("Thinking");
+		it.read(retry(null), begins({ type: "text", text: "" }));
+		expect(it.items).toEqual([said]);
+		it.read(retry(null), JSON.stringify({ type: "result" }));
+		expect(it.items).toEqual([said]);
+		expect(chat().read(retry(null)).clear().items).toEqual([said]);
+	});
+
+	it("says Claude cannot be reached only while that is measured", () => {
+		const it = chat().read(REQUESTING).later(12_000).unreachable(true);
+		expect(it.label).toBe("Can't reach Claude, still trying");
+		// Back again: it still waits for the same answer.
+		expect(it.unreachable(false).label).toBe("Thinking, 12s");
+		// Claude Code's own word stands over the measurement.
+		it.read(retry(503)).unreachable(true);
+		expect(it.label).toBe("Claude is busy, retrying");
+		// Nothing is asked of the model: nothing to say.
+		expect(chat().unreachable(true).items).toEqual([said]);
+	});
+
+	it("names Claude in a cloud chat, whose connection is not the person's", () => {
+		expect(
+			liveStepLabel(
+				{ doing: "retrying", why: "connection", startedAt: 0, cloud: true },
+				1,
+			),
+		).toBe("Connection to Claude dropped, retrying");
+	});
+
+	it("is this turn's only: one left by an earlier turn says nothing", () => {
+		const items = chat().read(retry(null)).items;
+		expect(
+			liveStepOf([
+				...items,
+				{ kind: "userMessage", id: SessionItemId("u2"), text: "next" },
+			]),
+		).toBeNull();
+		// A message still waiting for its turn is not the start of one.
+		expect(
+			liveStepOf([
+				...items,
+				{
+					kind: "userMessage",
+					id: SessionItemId("u2"),
+					text: "next",
+					queued: true,
+				},
+			]),
+		).not.toBeNull();
 	});
 });

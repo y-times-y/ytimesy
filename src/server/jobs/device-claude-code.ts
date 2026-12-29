@@ -100,6 +100,7 @@ import { threadPeerTools } from "../services/thread-peer-tools";
 import { NEXT_SUGGESTION_BOUND_MS } from "../services/turn-next-suggestion";
 import { turnProgressWriter } from "../services/turn-progress-writer";
 import { claudeFileToolRules } from "./claude-file-tool-rules";
+import { claudeReachProbe, type ReachProbe, watchReach } from "./claude-reach";
 import { debugStep } from "./debug-trace";
 import {
 	type ClaudeYSquared,
@@ -196,6 +197,8 @@ export type ClaudeCodeOnComputer = {
 	readonly pollMs?: number;
 	/** How long the CLI may run without printing anything before the turn ends with an error (ms). */
 	readonly startBoundMs?: number;
+	/** Whether this computer reaches Claude (default: a connection to it, claude-reach.ts), asked after `quietMs` of silence; a test's own. */
+	readonly reach?: { readonly probe: ReachProbe; readonly quietMs?: number };
 	/** The desktop app's built-in browser: offered to the CLI as MCP tools for this turn. */
 	readonly browser?: LocalBrowserLink;
 	/** The desktop app's opt-in computer use: offered to the CLI as MCP tools for this turn. */
@@ -1514,6 +1517,20 @@ async function runClaudeCodeTurn(
 		() => undefined,
 	);
 	let settled = false;
+	let heardAt = Date.now();
+	const reach = watchReach({
+		probe: options.reach?.probe ?? claudeReachProbe(baseEnv),
+		...(options.reach?.quietMs ? { quietMs: options.reach.quietMs } : {}),
+		waiting: () => !settled && step.waiting(),
+		heardAt: () => heardAt,
+		changed: (gone) => {
+			if (settled) return;
+			const next = step.unreachable(items, gone);
+			if (next === items) return;
+			items = [...next];
+			dirty = true;
+		},
+	});
 	const take = (line: string) => {
 		const key = String(offset);
 		offset += line.length + 1;
@@ -1651,6 +1668,7 @@ async function runClaudeCodeTurn(
 	let onLine = take;
 	child.stdout?.on("data", (chunk: Buffer) => {
 		heardFromCli = true;
+		heardAt = Date.now();
 		buffer += chunk.toString("utf8");
 		let end = buffer.indexOf("\n");
 		while (end >= 0) {
@@ -1672,6 +1690,7 @@ async function runClaudeCodeTurn(
 
 	// Progress to the chat, and a Stop looked for, while Claude Code works.
 	const watch = setInterval(() => {
+		reach.tick();
 		if (dirty) publish();
 		void session.renew().then(
 			(state) => {

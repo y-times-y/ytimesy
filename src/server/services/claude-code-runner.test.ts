@@ -1951,6 +1951,10 @@ describe("Claude Code runner", () => {
 					yield part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "subagent" } }, { parent_tool_use_id: "t1" });
 					yield { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "One two three four" }] } };
 					yield { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "t", name: "x", input: {} }] } };
+					yield { type: "system", subtype: "api_retry", attempt: 1, error_status: null };
+					yield { type: "system", subtype: "status", status: "requesting" };
+					yield part({ type: "message_start", message: { id: "m2" } });
+					yield part({ type: "content_block_start", index: 0, content_block: { type: "thinking" } });
 					yield { type: "result" };
 				}`,
 			);
@@ -1986,6 +1990,10 @@ describe("Claude Code runner", () => {
 				"ytimesy_words",
 				"assistant",
 				"assistant",
+				"system",
+				"system",
+				// The model answers after the retry: said once, before any word.
+				"ytimesy_answers",
 				"result",
 			]);
 			expect(lines[2]).toMatchObject({ message: "lost", blocks: [0] });
@@ -1999,6 +2007,23 @@ describe("Claude Code runner", () => {
 		} finally {
 			rmSync(directory, { recursive: true, force: true });
 		}
+	});
+
+	it("says why the model is asked again, and when it answers", async () => {
+		const vm = new FakeVm();
+		vm.emit(
+			init,
+			{ type: "system", subtype: "api_retry", attempt: 1, error_status: 529 },
+			{ type: "ytimesy_answers" },
+			success,
+		);
+		vm.status = "0";
+		const step = input(vm);
+		await runClaudeCodeStep(step);
+		expect(step.events.filter((event) => event.type === "retrying")).toEqual([
+			{ type: "retrying", why: "busy" },
+			{ type: "retrying", why: null },
+		]);
 	});
 
 	it("does not append text twice when a step re-reads a line", async () => {

@@ -90,6 +90,7 @@ import {
 } from "./api-agent-context";
 import { BackgroundHistoryCompaction } from "./background-history-compaction";
 import { composedAgentTools } from "./composed-agent-tools";
+import { withRetryNotice } from "./model-retry-notice";
 import type { NextSuggestionPrefix } from "./next-message-suggestion";
 import { endsTurn } from "./paid-model-ask";
 import { stableHistoryKeyOrder } from "./stable-history-key-order";
@@ -653,6 +654,9 @@ function harnessRuntimeError(error: unknown, stage: HarnessRuntimeStage) {
 	return new HarnessRuntimeFailure(stage, error);
 }
 
+/** How often the SDK repeats a model request that failed before any output. */
+const MODEL_REQUEST_RETRIES = 4;
+
 export type ModelAgentRuntime = {
 	model: LanguageModel;
 	cacheSettings?: ReturnType<typeof apiPromptCacheSettings>;
@@ -958,7 +962,11 @@ async function executeModelSteps(
 				recordInputs: false,
 				recordOutputs: false,
 			},
-			model,
+			model: withRetryNotice(model, {
+				maxRetries: MODEL_REQUEST_RETRIES,
+				signal: runSignal,
+				onEvent: input.onEvent,
+			}),
 			messages: input.messages,
 			...requestSettings(input.instructions),
 			tools,
@@ -1291,7 +1299,7 @@ async function executeModelSteps(
 			}),
 			// SDK retries only retryable request-start failures (with backoff, like
 			// native Codex's request retries). Never replay a stream after output/tool execution.
-			maxRetries: 4,
+			maxRetries: MODEL_REQUEST_RETRIES,
 			streamRetries: 0,
 			maxOutputTokens: runtime.maxOutputTokens,
 			stopWhen: [

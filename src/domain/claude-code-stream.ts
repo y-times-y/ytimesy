@@ -1,13 +1,16 @@
 import type { ApiAgentEvent } from "./api-agent-event";
 import type { ApiTokenUsage } from "./api-token-usage";
 import { boxCallRunsOnEdge } from "./claude-box-tools";
+import { claudeRetryReason } from "./claude-live-step";
 import {
+	CLAUDE_ANSWERS_LINE,
 	CLAUDE_WORDS_GONE_LINE,
 	CLAUDE_WORDS_LINE,
 	type ClaudeWordsKind,
 	claudeWordsId,
 } from "./claude-streamed-words";
 import type { CodexUsage } from "./codex-usage";
+import type { RetryReason } from "./live-step";
 
 /** The MCP server name Claude Code knows ytimesy's own tools by. */
 export const CLAUDE_CODE_MCP_SERVER = "ytimesy";
@@ -78,6 +81,8 @@ export type ClaudeCodeEffect =
 	| { readonly kind: "context"; readonly totalTokens: number }
 	/** Claude Code started or finished summarizing its own history. */
 	| { readonly kind: "compacting"; readonly active: boolean }
+	/** Claude Code asks the model again, or (null) the model answers after all. */
+	| { readonly kind: "retrying"; readonly why: RetryReason | null }
 	/** Its own count of what fills its context (the answer to get_context_usage). */
 	| { readonly kind: "context-usage"; readonly context: ClaudeContext }
 	/** Claude Code's own API error, written as an assistant line: never the agent's reply. */
@@ -358,6 +363,12 @@ export function claudeCodeEffects(
 		const context = claudeContextUsage(record(event.response)?.response);
 		return context ? [{ kind: "context-usage", context }] : [];
 	}
+	if (event.type === "system" && event.subtype === "api_retry") {
+		const why = claudeRetryReason(event);
+		return why ? [{ kind: "retrying", why }] : [];
+	}
+	if (event.type === CLAUDE_ANSWERS_LINE)
+		return [{ kind: "retrying", why: null }];
 	if (event.type === "system" && event.subtype === "status")
 		return event.status === "compacting"
 			? [{ kind: "compacting", active: true }]
