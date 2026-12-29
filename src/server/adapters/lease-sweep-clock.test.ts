@@ -245,7 +245,7 @@ it("a lapsed turn of a chat whose content stays on its computer is failed with t
 	await expireApiTurnLeases();
 	const accountItems = (
 		await db.query<{ items: { kind: string }[] }>(
-			"select items from agent_session",
+			"select agent_session_effective_items(agent_session) as items from agent_session",
 		)
 	).rows[0]?.items;
 	expect(accountItems?.some((item) => item.kind === "error")).toBe(true);

@@ -7,19 +7,7 @@ import { wakeConversationProgress } from "./conversation-progress-wake";
 import { database } from "./database";
 import { forgetPeerInboxObservation } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
-import { sessionItemsSql } from "./session-items-sql";
-
-/**
- * The `set` of the chat's items for the model-change line: appended to the
- * effective chat only while the chat is idle and lacks the line; otherwise the
- * row's column stays as it is.
- */
-function lineItemsSql() {
-	const effective = sessionItemsSql("s");
-	return `items=case when t.turn_status <> 'running'
-		       and not coalesce(${effective},'[]'::jsonb) @> jsonb_build_array(jsonb_build_object('id',$7::text))
-		       then coalesce(${effective},'[]'::jsonb)||$5::jsonb else s.items end`;
-}
+import { APPENDED_SET, LOCKED_FOR_APPEND } from "./session-items-sql";
 
 export type ThreadModelChange = {
 	readonly userId: string;
@@ -102,16 +90,22 @@ export async function setThreadModel(
 		running: boolean;
 	}>(
 		`/* setThreadModel */ with target as (
-		   select id, turn_status from agent_session
+		   select s.id, s.turn_status, ${LOCKED_FOR_APPEND} from agent_session s
 		   where id=$1 and user_id=$2 and project_id=$3 and parent_session_id is null
 		     and agent_role is null and chat_role is distinct from 'y2'
 		   for update),
+		 locked as (select * from target),
+		 -- The line, only while the chat is idle and lacks it.
+		 written as (
+		   select t.id, agent_session_write_turn_rows(t.id,$7::text,$5::jsonb,t.rev) as base from target t
+		   where t.turn_status <> 'running' and not exists(
+		     select 1 from agent_session_item i where i.session_id=t.id and i.item_id=$7::text)),
 		 changed as (
 		   update agent_session s set listed_model_id=$4, updated_at=now(),
 		     model_selection=jsonb_build_object('modelId',$4::text,'settings',$6::jsonb - 'harnessId' - 'modelId',
 		       'turnCount',(select count(*) from api_turn where session_id=s.id)),
-		     ${lineItemsSql()}
-		   from target t where s.id=t.id and (not $8::boolean or t.turn_status <> 'running') returning t.id, t.turn_status as before),
+		     ${APPENDED_SET}
+		   from target t join locked on locked.id=t.id left join written on written.id=t.id where s.id=t.id and (not $8::boolean or t.turn_status <> 'running') returning t.id, t.turn_status as before),
 		 waiting as (
 		   update agent_peer_inbox q
 		   set queued_send=(q.queued_send - 'variant' - 'speed' - 'fast' - 'alternateContext')||$6::jsonb

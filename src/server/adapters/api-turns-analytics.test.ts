@@ -115,7 +115,7 @@ it("fails an abandoned turn at once with its own message, only for the attempt t
 	).toBe("failed");
 	const session = (
 		await db.query<{ turn_status: string; items: unknown[] }>(
-			"select turn_status,items from agent_session where id=$1",
+			"select turn_status,agent_session_effective_items(agent_session) as items from agent_session where id=$1",
 			[child],
 		)
 	).rows[0];

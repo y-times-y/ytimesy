@@ -50,7 +50,11 @@ import {
 } from "./local-chat-visibility";
 import { heldForSetupSql } from "./queued-user-messages";
 import { requestMemo } from "./request-memo";
-import { sessionItemsColumn, sessionItemsSql } from "./session-items-sql";
+import {
+	sessionItemsColumn,
+	sessionItemsSql,
+	sessionUnchangedSql,
+} from "./session-items-sql";
 import {
 	boundedPageStartSql,
 	LATEST_CONTEXT_USAGE_SQL,
@@ -1638,7 +1642,7 @@ export async function saveAgentSessionItems(
 		       else 'idle'
 		     end,
 		     updated_at=now()
-		 where id=$1 and ($6::jsonb is null or (turn_status='running' and ${sessionItemsSql()}=$6::jsonb))
+		 where id=$1 and ($6::jsonb is null or (turn_status='running' and ${sessionUnchangedSql()} and ${sessionItemsSql()}=$6::jsonb))
 		 returning ${sessionColumns()}`,
 		[
 			sessionId,
