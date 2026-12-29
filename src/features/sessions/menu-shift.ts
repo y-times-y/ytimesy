@@ -2,8 +2,15 @@ import { useLayoutEffect, useRef, useState } from "react";
 
 /** Space kept between a menu and the edge of the screen. */
 const EDGE = 12;
+/** A menu with this much room under its button opens there; its list scrolls. */
+const ENOUGH_BELOW = 320;
 
-/** How far a menu under its button moves left to stay on the screen (0 or less). */
+type MenuPlace = {
+	readonly side: "top" | "bottom";
+	readonly shift: number;
+};
+
+/** How far a menu at its button moves left to stay on the screen (0 or less). */
 export function menuShift({
 	left,
 	width,
@@ -16,29 +23,53 @@ export function menuShift({
 	return Math.min(0, Math.max(EDGE - left, viewport - EDGE - width - left));
 }
 
+/** Below the button, unless there is little room there and more above it. */
+export function menuSide({
+	top,
+	bottom,
+	viewport,
+}: {
+	readonly top: number;
+	readonly bottom: number;
+	readonly viewport: number;
+}): MenuPlace["side"] {
+	const below = viewport - bottom;
+	return below >= ENOUGH_BELOW || below >= top ? "bottom" : "top";
+}
+
 /**
- * For a menu that always opens below its button (the popover's own collision
- * handling, which would also flip it above, is off): the button's ref and the
- * offset that keeps the menu on a narrow screen.
+ * Where a composer menu opens (the popover's own collision handling is off: it
+ * would move a menu that has room below). The button moves while the page
+ * settles (a card above the composer, the keyboard), so its place is read each
+ * frame while the menu is open.
  */
-export function useMenuShift(open: boolean, widest: number) {
+export function useMenuPlace(open: boolean, widest: number) {
 	const trigger = useRef<HTMLButtonElement>(null);
-	const [shift, setShift] = useState(0);
+	const [place, setPlace] = useState<MenuPlace>({ side: "bottom", shift: 0 });
 	useLayoutEffect(() => {
 		if (!open) return;
-		const place = () => {
-			const viewport = document.documentElement.clientWidth;
-			setShift(
-				menuShift({
-					left: trigger.current?.getBoundingClientRect().left ?? 0,
-					width: Math.min(widest, viewport - 2 * EDGE),
-					viewport,
-				}),
+		let frame = 0;
+		const read = () => {
+			frame = requestAnimationFrame(read);
+			const box = trigger.current?.getBoundingClientRect();
+			if (!box) return;
+			const { clientWidth, clientHeight } = document.documentElement;
+			const side = menuSide({
+				top: box.top,
+				bottom: box.bottom,
+				viewport: clientHeight,
+			});
+			const shift = menuShift({
+				left: box.left,
+				width: Math.min(widest, clientWidth - 2 * EDGE),
+				viewport: clientWidth,
+			});
+			setPlace((last) =>
+				last.side === side && last.shift === shift ? last : { side, shift },
 			);
 		};
-		place();
-		window.addEventListener("resize", place);
-		return () => window.removeEventListener("resize", place);
+		read();
+		return () => cancelAnimationFrame(frame);
 	}, [open, widest]);
-	return { trigger, shift };
+	return { trigger, ...place };
 }

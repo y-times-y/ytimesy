@@ -180,6 +180,7 @@ import {
 	type ComposerSendBlock,
 	composerSendBlock,
 } from "#/domain/send-blocked";
+import { sendTakesPress } from "#/domain/send-press";
 import {
 	dropWaitingMessage,
 	keepWaitingMessage,
@@ -1984,14 +1985,20 @@ export function SessionLauncher({
 		const waiting = readWaitingMessage(window.sessionStorage, Date.now());
 		if (!emptyNewChat || !waiting) return;
 		setWaitingText(waiting.text);
+		// Still no project: that is what it waits for.
+		if (greeting)
+			setNoProject(
+				composerProjectNotice({ desktop: desktopBridge() !== null }),
+			);
 		// It was typed under a chat the page may not open again: back in the box.
 		setDraft((current) => current || waiting.text);
-	}, [emptyNewChat]);
+	}, [emptyNewChat, greeting]);
 	const shownSendBlock =
 		sendBlock &&
 		(sendBlock.kind === triedBlock ||
 			noModelYet ||
-			waitingText === draft.trim())
+			// A project comes first: a plan alone would not send it.
+			(selectedProject && waitingText === draft.trim()))
 			? sendBlock
 			: null;
 	// An Enter refused only because one read of the computers lacked the model
@@ -3702,7 +3709,12 @@ export function SessionLauncher({
 									data-control="send"
 									// Before hydration: ready once the composer has text (data-has-text, session-composer.css).
 									data-ready-with-text={
-										!hydrated && composerCanSend("text", false)
+										!hydrated &&
+										sendTakesPress({
+											text: "text",
+											canSend: composerCanSend("text", false),
+											blocked: sendBlock !== null,
+										})
 											? "true"
 											: undefined
 									}
@@ -3711,7 +3723,14 @@ export function SessionLauncher({
 										Boolean(sideUnavailable) ||
 										(draftCommand
 											? draftCommand.availability !== "ready"
-											: !composerCanSend(sendableDraft(draft.trim()), false))
+											: !sendTakesPress({
+													text: draft,
+													canSend: composerCanSend(
+														sendableDraft(draft.trim()),
+														false,
+													),
+													blocked: sendBlock !== null,
+												}))
 									}
 									title={
 										sendBlock

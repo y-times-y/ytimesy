@@ -17,7 +17,7 @@ import {
 	filterBaseBranches,
 } from "#/domain/session-branch";
 import { requestJson } from "../projects/api";
-import { useMenuShift } from "./menu-shift";
+import { useMenuPlace } from "./menu-shift";
 
 export type RepositoryBranches = {
 	readonly branches: readonly string[];
@@ -134,7 +134,7 @@ function NewChatBranchPicker({
 		if (cookie) document.cookie = cookie;
 	}, [liveDefault, project.repositoryId]);
 	const selected = value ?? fallback;
-	const { trigger, shift } = useMenuShift(open, 320);
+	const { trigger, side, shift } = useMenuPlace(open, 320);
 	const matches = useMemo(
 		() => filterBaseBranches(branches.data?.branches ?? [], query),
 		[branches.data?.branches, query],
@@ -164,7 +164,7 @@ function NewChatBranchPicker({
 				<ChevronDown className="size-3" aria-hidden="true" />
 			</PopoverTrigger>
 			<PopoverContent
-				side="bottom"
+				side={side}
 				align="start"
 				alignOffset={shift}
 				collisionPadding={12}
