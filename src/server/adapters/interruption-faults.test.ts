@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import type { ModelMessage } from "ai";
 import { Effect } from "effect";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type AgentTaskStatus, taskStatusFromTurn } from "#/domain/agent-task";
 import { restedMs } from "#/domain/helper-wait";
 import { SessionItemId } from "#/domain/ids";
@@ -11,6 +11,7 @@ import { subagentBudgetCheck } from "#/domain/sidekick";
 import { helperForkReleaseBlocker } from "#/domain/subagent";
 import { stopChatAndHelpers } from "../services/cancel-server-turn";
 import { sendQueuingBehindRace } from "../services/send-race";
+import { reserveAgentTaskStart } from "./agent-capacity";
 import {
 	type ApiTurn,
 	abandonApiTurn,
@@ -78,7 +79,7 @@ vi.mock("./agent-sessions", async (original) => ({
 		async (_user: string, root: string) =>
 			(
 				await holder.query(
-					'select id,agent_role as "agentRole",turn_status as "turnStatus" from agent_session where parent_session_id=$1',
+					'select id,agent_role as "agentRole",turn_status as "turnStatus",project_id as "projectId" from agent_session where parent_session_id=$1',
 					[root],
 				)
 			).rows,
@@ -861,4 +862,109 @@ it("a helper stopped by an interrupt still starts on the message that interrupte
 	expect((await deliverQueued()).map((send) => send.message)).toEqual([
 		"count the lines instead",
 	]);
+});
+
+/**
+ * Production 2026-12-29: Stop while a lead was starting helpers. Those not yet
+ * queued when Stop read the list started afterwards, and one that was only
+ * reserved read "Starting" for good.
+ */
+describe("Stop while a lead is starting a helper", () => {
+	const PROJECT = randomUUID();
+	/** `chat` is the lead with a running turn; the helper was opened in it. */
+	async function starting() {
+		await db.exec(
+			"alter table agent_session add column if not exists agent_role text, add column if not exists project_id uuid, add column if not exists created_at timestamptz default now(); update agent_session set agent_role=null",
+		);
+		await sendMessage("start two helpers");
+		const turn = await claimed();
+		const helper = randomUUID();
+		await db.query(
+			"insert into agent_session(id,user_id,project_id,parent_session_id,agent_role,task_state,turn_status,items,created_at) values($1,$2,$3,$4,'writer','draft','idle','[]',now())",
+			[helper, USER, PROJECT, chat],
+		);
+		const queue = () =>
+			enqueueApiTurn({
+				sessionId: helper,
+				userId: USER,
+				connectionId: connection,
+				revision: REVISION,
+				modelId: MODEL,
+				routeId: MODEL,
+				messages: [{ role: "user", content: "brief" }] as ModelMessage[],
+				items: [],
+				appendItems: [userItem("brief", randomUUID())],
+				preparedTask: true,
+			});
+		const reserve = () => reserveAgentTaskStart(USER, PROJECT, helper);
+		const status = async () =>
+			(
+				await db.query<{ turn_status: string; task_state: string }>(
+					"select turn_status,task_state from agent_session where id=$1",
+					[helper],
+				)
+			).rows[0];
+		const queued = async () =>
+			(
+				await db.query(
+					"select 1 from api_turn where session_id=$1 and state in ('queued','running')",
+					[helper],
+				)
+			).rows.length;
+		return { turn, queue, reserve, status, queued };
+	}
+
+	it("one not stopped starts as before", async () => {
+		const { queue, reserve, queued } = await starting();
+		await reserve();
+		await queue();
+		expect(await queued()).toBe(1);
+	});
+
+	it("one not yet reserved never starts", async () => {
+		const { reserve, status } = await starting();
+		await stopChatAndHelpers(USER, chat);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+		await expect(reserve()).rejects.toThrow(/was stopped/);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+	});
+
+	it("one reserved but not yet queued is let go at once and never queued", async () => {
+		const { queue, reserve, status, queued } = await starting();
+		await reserve();
+		await stopChatAndHelpers(USER, chat);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+		await expect(queue()).rejects.toThrow(/was stopped/);
+		expect(await queued()).toBe(0);
+	});
+
+	it("a message sent right after Stop does not let the old start through", async () => {
+		const { turn, queue, reserve, queued } = await starting();
+		await reserve();
+		await stopChatAndHelpers(USER, chat);
+		await finalizeApiTurn(turn, "cancelled", turn.items);
+		await sendMessage("something else");
+		await claimed();
+		await expect(queue()).rejects.toThrow(/was stopped/);
+		expect(await queued()).toBe(0);
+	});
+
+	it("one opened after Stop had looked rests when the stopped turn ends, even if nothing more is heard of it", async () => {
+		const { turn, status } = await starting();
+		await cancelApiTurn(USER, chat);
+		expect((await status())?.task_state).toBe("draft");
+		await finalizeApiTurn(turn, "cancelled", turn.items);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+	});
+
+	it("a lead's turn that ends by itself leaves its helpers alone", async () => {
+		const { turn, reserve, queue, status } = await starting();
+		await reserve();
+		await queue();
+		await finish(turn, "started one");
+		expect(await status()).toEqual({
+			turn_status: "running",
+			task_state: "working",
+		});
+	});
 });

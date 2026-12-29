@@ -62,7 +62,12 @@ import {
 } from "../services/turn-analytics";
 import { ADVISORY_LOCKS } from "./advisory-locks";
 import { startAfterResponse } from "./after-response";
-import { modelConcurrencyLimits } from "./agent-capacity";
+import {
+	HELPER_LEAD_STOPPED,
+	modelConcurrencyLimits,
+	restUnstartedHelpers,
+	stoppedLeadSql,
+} from "./agent-capacity";
 import { TURN_DEADLINE_REQUEST_ID } from "./attempt-loop-store";
 import { dispatchBackgroundJob } from "./background-job-dispatch";
 import { callerDeviceId, inQueuedDelivery } from "./caller-device";
@@ -575,6 +580,14 @@ export async function enqueueApiTurn(input: {
 					))
 			)
 				throw new Error(TURN_ALREADY_RUNNING);
+			// A helper's first turn, whose lead was stopped while starting it.
+			if (input.preparedTask) {
+				const lead = await client.query<{ stopped: boolean }>(
+					stoppedLeadSql("$1"),
+					[input.sessionId],
+				);
+				if (lead.rows[0]?.stopped) throw new Error(HELPER_LEAD_STOPPED);
+			}
 			if (input.base) {
 				// The history it continues, unchanged since it was planned (share-locked
 				// until commit); otherwise the caller plans the send again.
@@ -1589,6 +1602,11 @@ export async function finalizeApiTurn(
 		);
 		// Bookkeeping: never fails the settled turn (recordTurnUsage catches).
 		await recordTurnUsage(turn.id, turn.model_id, turnUsageFact(items));
+		// Helpers it opened after Stop had looked for them.
+		if (settledRow.state === "cancelled")
+			await restUnstartedHelpers(turn.user_id, [turn.session_id]).catch(
+				() => {},
+			);
 		await wakeConversationProgress();
 	}
 	return settledRow?.state ?? null;

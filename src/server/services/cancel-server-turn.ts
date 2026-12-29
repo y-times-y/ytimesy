@@ -1,3 +1,4 @@
+import { restUnstartedHelpers } from "../adapters/agent-capacity";
 import { descendantAgentSessionMetadata } from "../adapters/agent-sessions";
 import { cancelApiTurn } from "../adapters/api-turns";
 import { coordinateConversationTurn } from "../adapters/conversation-turn-control";
@@ -83,4 +84,9 @@ export async function stopChatAndHelpers(
 				),
 			),
 	);
+	// One still being started has no turn to stop.
+	await restUnstartedHelpers(userId, [
+		sessionId,
+		...helpers.map((child) => child.id),
+	]).catch(() => {});
 }

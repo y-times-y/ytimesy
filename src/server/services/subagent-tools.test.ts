@@ -16,6 +16,7 @@ import type { SubagentRole } from "#/domain/subagent";
 import { withheldPaidModels } from "#/domain/subagent-model-choice";
 import { SubagentStartError } from "#/domain/subagent-start";
 import type { ThreadModel } from "#/domain/y-squared-models";
+import { HELPER_LEAD_STOPPED } from "../adapters/agent-capacity";
 import type { AgentSessionRecord } from "../adapters/agent-sessions";
 import {
 	checkerWorkerTools,
@@ -495,6 +496,16 @@ describe("agent tool", () => {
 			expect(deps.logStartFailure).toHaveBeenCalledWith(
 				expect.objectContaining({ retryable: false, attempt: 1 }),
 			);
+		});
+
+		it("a start refused because the person pressed Stop is not a failure", async () => {
+			const start = vi.fn(async () => {
+				throw new Error(HELPER_LEAD_STOPPED);
+			});
+			const { deps, call } = harness({ deps: { start } });
+			await expect(call("agent", args)).rejects.toThrow("was stopped");
+			expect(start).toHaveBeenCalledTimes(1);
+			expect(deps.markFailed).not.toHaveBeenCalled();
 		});
 
 		it("treats a first turn that already queued as started", async () => {

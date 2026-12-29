@@ -107,7 +107,10 @@ import {
 import { budgetTokenWeight } from "#/domain/subagent-usage";
 import { Y_AGENT_TOOL_DESCRIPTION } from "#/domain/y-agent";
 import type { ThreadModel } from "#/domain/y-squared-models";
-import { releaseAgentTaskStart } from "../adapters/agent-capacity";
+import {
+	HELPER_LEAD_STOPPED,
+	releaseAgentTaskStart,
+} from "../adapters/agent-capacity";
 import {
 	type AgentSessionRecord,
 	agentSessionItemsOfKindsForOwner,
@@ -1689,8 +1692,11 @@ async function spawnSubagent(
 			);
 		}
 	}
-	await deps.markFailed(childId).catch(() => {});
 	const failure = lastFailure as SubagentStartError;
+	// Stopped is not failed: its row is already at rest, and its folder goes as
+	// any stopped writer's does.
+	if (failure.causeMessage !== HELPER_LEAD_STOPPED)
+		await deps.markFailed(childId).catch(() => {});
 	const original = failure.causeMessage;
 	throw new SubagentStartRefused(
 		failure.retryable
