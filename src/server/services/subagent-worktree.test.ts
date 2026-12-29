@@ -540,6 +540,7 @@ describe("room for another writer", () => {
 		expect(parseSharedMachineProbe("")).toEqual({
 			freeMib: null,
 			freeDiskMib: null,
+			oldFolders: [],
 		});
 		const vms = setup();
 		const { stdout } = await vms.machines.exec(parentVm, SHARED_MACHINE_PROBE);

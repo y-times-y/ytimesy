@@ -358,7 +358,9 @@ export async function subagentReport(input: {
 				throw new Error("the fork's record is incomplete");
 			patch = await (input.deps?.transfer ?? transferWriterPatch)({
 				machines: input.machines,
-				forkVm: WorkspaceId(fork.vmId),
+				// A worktree is on its parent's machine, which may have come back
+				// under a new id since the writer started.
+				forkVm: WorkspaceId(fork.worktree ? parent.providerRef : fork.vmId),
 				parentVm: WorkspaceId(parent.providerRef),
 				label,
 				base: fork.base,

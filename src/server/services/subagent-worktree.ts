@@ -57,8 +57,14 @@ export function isWriterWorktreePath(path: string) {
 	);
 }
 
-export const SHARED_MACHINE_PROBE =
-	"grep -s '^MemAvailable:' /proc/meminfo; echo \"DiskFree: $(df -Pk \"$HOME\" | awk 'END {print $4}')\"";
+/** A start takes at most 90 s: a folder older than this is not one being made. */
+const UNRECORDED_MINUTES = 10;
+
+export const SHARED_MACHINE_PROBE = [
+	"grep -s '^MemAvailable:' /proc/meminfo",
+	'echo "DiskFree: $(df -Pk "$HOME" | awk \'END {print $4}\')"',
+	`find "$HOME/${WORKTREES_FOLDER}" -mindepth 1 -maxdepth 1 -type d -mmin +${UNRECORDED_MINUTES} 2>/dev/null | sed 's|.*/|OldFolder: |'`,
+].join("; ");
 
 export function parseSharedMachineProbe(stdout: string) {
 	const mib = (pattern: RegExp) => {
@@ -68,7 +74,59 @@ export function parseSharedMachineProbe(stdout: string) {
 	return {
 		freeMib: mib(/^MemAvailable:\s+(\d+)\s+kB/m),
 		freeDiskMib: mib(/^DiskFree: (\d+)$/m),
+		oldFolders: [
+			...stdout.matchAll(new RegExp(`^OldFolder: (${UUID})$`, "gm")),
+		].map((match) => match[1] as string),
 	};
+}
+
+/** Folders on the machine that no writer's record names. */
+export function unrecordedWorktrees(
+	folders: readonly string[],
+	recorded: readonly (string | undefined)[],
+) {
+	const known = new Set(
+		recorded.map((path) => WORKTREE_PATH.exec(path ?? "")?.[1]),
+	);
+	return folders.filter((id) => !known.has(id));
+}
+
+/**
+ * A start stopped while the machine made its worktree leaves a folder no
+ * record names. It goes only when it cannot hold work: never finished, or
+ * still exactly the parent's snapshot.
+ */
+export async function clearUnrecordedWorktrees(input: {
+	readonly machines: Shell;
+	readonly vm: WorkspaceId;
+	readonly cwd: string;
+	readonly ids: readonly string[];
+}) {
+	const ids = input.ids.filter((id) => new RegExp(`^${UUID}$`).test(id));
+	if (!ids.length) return;
+	await input.machines.exec(
+		input.vm,
+		[
+			"set -e",
+			`cd ${quote(input.cwd)}`,
+			"common=$(git rev-parse --path-format=absolute --git-common-dir)",
+			...WORKTREE_LOCK.take,
+			`for id in ${ids.join(" ")}; do`,
+			`  folder="$HOME/${WORKTREES_FOLDER}/$id"`,
+			`  if [ -f "$folder/${MADE}" ]; then`,
+			`    dir=$(sed -n 's/^ytimesy-worktree://p' "$folder/${MADE}")`,
+			`    base=$(sed -n '2s/.* //p' "$folder/${MADE}")`,
+			'    [ -e "$dir/.git" ] && [ "$(git -C "$dir" rev-parse HEAD)" = "$base" ] || continue',
+			'    changed=$(git -C "$dir" status --porcelain) && [ -z "$changed" ] || continue',
+			"  fi",
+			'  rm -rf "$folder"',
+			"  git worktree prune",
+			'  git branch -q -D "ytimesy/helper-$id" 2>/dev/null || true',
+			"done",
+			...WORKTREE_LOCK.release,
+		].join("\n"),
+		30_000,
+	);
 }
 
 /** Why another writer needs its own machine, or null when it may share. */
