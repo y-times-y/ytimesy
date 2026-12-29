@@ -221,6 +221,8 @@ export function RouteError({ error, reset }: ErrorComponentProps) {
 					{stale ? "Reload" : "Try again"}
 				</button>
 			)}
+			{/* A full load: the page's own state may be what broke. */}
+			{stale ? null : <a href="/">Go home</a>}
 		</section>
 	);
 }
