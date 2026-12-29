@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyApiProgress, recordedContextUsage } from "./api-progress";
 import { SessionItemId } from "./ids";
-import { liveStepOf } from "./live-step";
+import { liveStepLabel, liveStepOf } from "./live-step";
 import { type SessionItem, sessionItemsFromUnknown } from "./session-item";
 
 it("retains tool inputs and results for inspection", () => {
@@ -275,4 +275,15 @@ describe("a cloud chat whose Claude Code asks the model again", () => {
 		] as const)
 			expect(liveStepOf(applyApiProgress(retrying, "t", event))).toBeNull();
 	});
+});
+
+it("names no provider when our own agent asks its model again", () => {
+	const label = (why: "connection" | "busy") => {
+		const step = liveStepOf(
+			applyApiProgress([], "t", { type: "retrying", why, ownAgent: true }),
+		);
+		return step && liveStepLabel(step, null);
+	};
+	expect(label("connection")).toBe("Connection to the model dropped, retrying");
+	expect(label("busy")).toBe("The model is busy, retrying");
 });

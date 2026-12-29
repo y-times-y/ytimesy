@@ -231,3 +231,79 @@ it("reports no in-flight calls once the step that made them finished", async () 
 	expect(failed).toHaveBeenCalledTimes(1);
 	expect(failed.mock.calls[0][0].inFlight).toBeUndefined();
 });
+
+const refusal = (statusCode?: number, isRetryable = true) =>
+	new APICallError({
+		message: "Cannot connect to API",
+		url: "https://provider.invalid/v1/responses",
+		requestBodyValues: {},
+		...(statusCode ? { statusCode } : {}),
+		responseHeaders: { "retry-after-ms": "1" },
+		isRetryable,
+	});
+const answer = {
+	chunks: [
+		{ type: "text-start" as const, id: "a" },
+		{ type: "text-delta" as const, id: "a", delta: "Done" },
+		{ type: "text-end" as const, id: "a" },
+		{
+			type: "finish" as const,
+			finishReason: { unified: "stop" as const, raw: "stop" },
+			usage: {
+				inputTokens: { total: 3, noCache: 3, cacheRead: 0, cacheWrite: 0 },
+				outputTokens: { total: 2, text: 2, reasoning: 0 },
+			},
+		},
+	],
+	initialDelayInMs: null,
+	chunkDelayInMs: null,
+};
+/** What the chat was told of retries, in order. */
+async function toldOfRetries(failures: readonly APICallError[]) {
+	let asked = 0;
+	const model = new MockLanguageModelV4({
+		doStream: async () => {
+			const failure = failures[asked++];
+			if (failure) throw failure;
+			return { stream: simulateReadableStream(answer) };
+		},
+	});
+	const run = input(vi.fn());
+	const failed = await runModelAgentStep(run, { model }).then(
+		() => false,
+		() => true,
+	);
+	const events = run.onEvent.mock.calls as unknown as [{ type: string }][];
+	const kinds = events.map(([event]) => event);
+	return {
+		failed,
+		asked,
+		told: kinds.filter((event) => event.type === "retrying"),
+		answeredAfter:
+			kinds.findLastIndex((event) => event.type === "retrying") <
+			kinds.findIndex((event) => event.type === "text-delta"),
+	};
+}
+
+it("tells the chat that the connection dropped while the request is repeated, until the model answers", async () => {
+	const run = await toldOfRetries([refusal(), refusal(503)]);
+	expect(run).toEqual({
+		failed: false,
+		asked: 3,
+		told: [
+			{ type: "retrying", why: "connection", ownAgent: true },
+			{ type: "retrying", why: "busy", ownAgent: true },
+			{ type: "retrying", why: null, ownAgent: true },
+		],
+		answeredAfter: true,
+	});
+});
+
+it("says nothing of a retry for a request that is not repeated, or that worked at once", async () => {
+	expect((await toldOfRetries([refusal(400, false)])).told).toEqual([]);
+	expect((await toldOfRetries([])).told).toEqual([]);
+	const spent = await toldOfRetries(Array.from({ length: 5 }, () => refusal()));
+	expect(spent.failed).toBe(true);
+	expect(spent.asked).toBe(5);
+	expect(spent.told).toHaveLength(4);
+});

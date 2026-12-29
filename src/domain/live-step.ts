@@ -14,6 +14,8 @@ export type LiveStep = {
 	readonly why?: RetryReason;
 	/** The connection is a cloud computer's, not the person's. */
 	readonly cloud?: true;
+	/** Asked by our own agent, whose model can be any provider's; absent for Claude Code. */
+	readonly ownAgent?: true;
 	/** On the clock of the computer that runs the agent. */
 	readonly startedAt: number;
 	/** Lines written so far. */
@@ -36,11 +38,13 @@ export function liveStepOf(items: readonly SessionItem[]): LiveStep | null {
 /** `now` is null before the page has a clock (the server's render). */
 export function liveStepLabel(step: LiveStep, now: number | null): string {
 	if (step.doing === "retrying") {
-		if (step.why === "busy") return "Claude is busy, retrying";
-		if (step.why === "no-answer") return "No answer from Claude yet, retrying";
-		if (step.why === "unreachable") return "Can't reach Claude, still trying";
-		return step.cloud
-			? "Connection to Claude dropped, retrying"
+		const who = step.ownAgent ? "the model" : "Claude";
+		if (step.why === "busy")
+			return `${step.ownAgent ? "The model" : who} is busy, retrying`;
+		if (step.why === "no-answer") return `No answer from ${who} yet, retrying`;
+		if (step.why === "unreachable") return `Can't reach ${who}, still trying`;
+		return step.cloud || step.ownAgent
+			? `Connection to ${who} dropped, retrying`
 			: "Connection dropped, retrying";
 	}
 	if (step.doing !== "thinking") {
