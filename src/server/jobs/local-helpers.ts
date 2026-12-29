@@ -487,9 +487,10 @@ export class LocalHelperHost {
 		if (!waiting.length) return;
 		this.inbox.delete(chatId);
 		const text = waiting.map((entry) => entry.text).join("\n\n");
-		const helper = this.env.storage.get(chatId);
-		if (helper) {
+		const stored = this.env.storage.get(chatId);
+		if (stored) {
 			this.running.add(chatId);
+			const helper = this.withoutStop(stored);
 			// A helper's inbox holds messages, never reports (a helper's helpers report to it:
 			// those are stored as well, and cleared when its turn is started with them).
 			this.env.runTurn(helper, text);
@@ -529,6 +530,13 @@ export class LocalHelperHost {
 				if (entry.reportOf) this.clearReport(entry.reportOf);
 			if (result === "queued") this.running.delete(chatId);
 		});
+	}
+
+	/** A stop ends the turn it was given in: the next one starts without it (enqueueApiTurn does the same). */
+	private withoutStop(helper: LocalHelperRecord): LocalHelperRecord {
+		if (helper.budget?.stopAtStep === undefined) return helper;
+		const { stopAtStep: _stop, ...budget } = helper.budget;
+		return this.save(helper, { budget });
 	}
 
 	/** Tries again the wakes that could not start (the runner calls it on a timer). */

@@ -650,7 +650,9 @@ export async function enqueueApiTurn(input: {
 			await client.query(
 				`with queued as (insert into api_turn(id,session_id,user_id,connection_id,connection_revision,model_id,state,lease_id,heartbeat_at,messages,items,idempotency_key,executor,settings,failover,training_eligible,base_turn_id,base_version,base_count,device_id)
 			 values($1,$2,$3,$4,$5,$6,case when $20::uuid is null then 'queued' else 'running' end,$20::uuid,case when $20::uuid is null then null else now() end,${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
-			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,updated_at=now() where id=$2 and user_id=$3`,
+			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,
+			 -- A stop ends the turn it was given in: kept, it ended every later one before its first step (production, 2026-12-28).
+			 agent_budget=agent_budget-'stopAtStep',updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
 					input.sessionId,

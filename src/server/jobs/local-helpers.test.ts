@@ -385,6 +385,31 @@ describe("the helper store's ports", () => {
 		expect(second.budget.stopAtStep).toBeGreaterThan(0);
 	});
 
+	it("a message after a stop starts work that the old stop does not end", async () => {
+		const s = setup();
+		const tools = await s.tools();
+		await exec(tools.agent, { role: "researcher", title: "A", brief: "a" });
+		const helper = (s.started[0] as Started).helper;
+		await exec(tools.agent_send, { id: "1", stop: true });
+		expect(s.storage.get(helper.id)?.budget?.stopAtStep).toBeDefined();
+		s.host.turnEnded(helper.id, {
+			stopped: false,
+			report: { summary: "Stopped early.", eventType: "completed" },
+		});
+		// The stop's own message was never read: it starts a turn, which may report.
+		expect(s.started.at(-1)?.helper.budget?.stopAtStep).toBeUndefined();
+		s.host.turnEnded(helper.id, {
+			stopped: false,
+			report: { summary: "Stopped.", eventType: "completed" },
+		});
+		const before = s.started.length;
+		await exec(tools.agent_send, { id: "1", message: "One more thing" });
+		expect(s.started.length).toBeGreaterThan(before);
+		expect(s.started.at(-1)?.helper.budget?.stopAtStep).toBeUndefined();
+		expect(s.storage.get(helper.id)?.budget?.stopAtStep).toBeUndefined();
+		expect(s.storage.get(helper.id)?.budget?.steps).toBe(helper.budget?.steps);
+	});
+
 	it("leaves every other op to the session", async () => {
 		const s = setup();
 		const answer = await s.host.portsFor(root.id)(
