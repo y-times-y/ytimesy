@@ -855,7 +855,10 @@ const run = async () => {
     if (message) out({ ...message, isReplay: true, session_id: session });
     out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session });
   };
-  if (prompt.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
+  const startsSlowly = async (text) => {
+    if (text.includes(${JSON.stringify(CLAUDE_SLOW_START)})) await new Promise((done) => setTimeout(done, 4000));
+  };
+  await startsSlowly(prompt);
   if (prompt !== '/compact') out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
   if (at('--resume') && fs.existsSync(leftover(session))) {
     // As the real CLI (2.1.354): a command cut off with the last process gets an
@@ -925,6 +928,9 @@ const run = async () => {
     while (!waiting.length && !ended) await new Promise((done) => { wakeUp = done; });
     const message = waiting.shift();
     if (!message) break;
+    // Stopped meanwhile, it is this message's turn that ends.
+    prompt = textOf(message.message.content);
+    await startsSlowly(prompt);
     // Each is a run of its own: it says so, as the first did.
     if (textOf(message.message.content) !== '/compact') out({ type: 'system', subtype: 'init', session_id: session, model: at('--model') });
     await handle(message);
