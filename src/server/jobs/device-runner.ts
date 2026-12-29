@@ -692,6 +692,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		reachThreadsOf(session);
 		session.localOwnModel = ownModel;
 		session.queuedSends = {
+			waiting: () => queue.waiting(chatId).length,
 			released: () => queue.released(chatId),
 			taken: (messageId) => queue.taken(chatId, messageId),
 			onRelease: (listener) => queue.onRelease(chatId, listener),
@@ -1206,14 +1207,16 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						},
 						request,
 					),
-				dropped: (entry) =>
+				dropped: (entry, reason) =>
 					showRefusal({
 						chatId: entry.chatId,
 						turnId: entry.clientTurnId,
 						code: "refused",
 						messageId: entry.messageId,
 						message:
-							"This message could not start on this computer. Send it again.",
+							reason === "moved-to-cloud"
+								? "This chat moved to the cloud before this message started. Send it again."
+								: "This message could not start on this computer. Send it again.",
 					}),
 			})
 		: null;

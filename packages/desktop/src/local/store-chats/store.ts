@@ -759,11 +759,26 @@ export class ChatStore {
 		return hashes;
 	}
 
+	/** Where the first turn after this one starts (null: nothing was said after it). */
+	private laterTurnAt(
+		chatId: string,
+		turnId: string,
+		start: number,
+	): number | null {
+		return (
+			this.prepare(
+				"select min(position) p from item where chat_id=? and position>? and starts_turn=1 and item_id in (select first_item_id from turn where chat_id=? and id<>?)",
+			).get(chatId, start, chatId, turnId) as { p: number | null }
+		).p;
+	}
+
 	/**
 	 * Writes a turn's items and messages as they stand (what the server was
 	 * sent): the item rows from the turn's first item to the end, and the model
 	 * messages from `messagesFrom`. Rows that did not change are not written
-	 * again; rows past the new end are removed.
+	 * again; rows past the new end are removed. A turn that writes after another
+	 * one began (a replaced runner finishing it) keeps to its own rows: the
+	 * later message, its answer and the model's history stay.
 	 */
 	private apply(
 		chatId: string,
@@ -795,6 +810,8 @@ export class ChatStore {
 			).get(chatId) as { n: number };
 			return last.n;
 		})();
+		const later =
+			start === null ? null : this.laterTurnAt(chatId, turnId, start);
 		let revision: number | null = null;
 		const nextRevision = () => {
 			if (revision === null) {
@@ -817,6 +834,7 @@ export class ChatStore {
 			);
 			input.items.forEach((item, index) => {
 				const position = start + index;
+				if (later !== null && position >= later) return;
 				if (input.trustRefs && refs.get(position) === item) return;
 				// `hash` sees every change (what is written); `view_hash` is what the
 				// parity check compares (comparable()).
@@ -837,10 +855,13 @@ export class ChatStore {
 				itemHashes.set(position, hex(hash));
 			});
 			const end = start + input.items.length;
-			const removed = this.prepare(
-				"delete from item where chat_id=? and position>=?",
-			).run(chatId, end);
-			if (Number(removed.changes)) {
+			const removed =
+				later === null
+					? this.prepare(
+							"delete from item where chat_id=? and position>=?",
+						).run(chatId, end).changes
+					: 0;
+			if (Number(removed)) {
 				nextRevision();
 				for (const position of [...itemHashes.keys()])
 					if (position >= end) itemHashes.delete(position);
@@ -848,7 +869,7 @@ export class ChatStore {
 					if (position >= end) refs.delete(position);
 			}
 		}
-		if (input.messages) {
+		if (input.messages && later === null) {
 			const messageHashes = this.hashesOf(
 				this.messageHashes,
 				chatId,
@@ -1060,7 +1081,8 @@ export class ChatStore {
 	 * The server never held a send the computer started ahead of it (refused,
 	 * or never answered): the turn's items, model messages and row go, and the
 	 * chat is idle again with a newer revision, so a reader sees the message
-	 * leave. Durable.
+	 * leave. Durable. A turn the chat went on from stays (its refusal is still
+	 * shown): what was said after it was built on it.
 	 */
 	discardTurn(chatId: string, turnId: string) {
 		this.write("discard", true, () => {
@@ -1075,6 +1097,8 @@ export class ChatStore {
 						).get(chatId, turn.first_item_id) as { p: number | null }
 					).p
 				: null;
+			if (start !== null && this.laterTurnAt(chatId, turnId, start) !== null)
+				return;
 			if (start !== null)
 				this.prepare("delete from item where chat_id=? and position>=?").run(
 					chatId,
