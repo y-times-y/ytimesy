@@ -9,9 +9,11 @@ export type RetryReason = "connection" | "no-answer" | "busy" | "unreachable";
 
 /** What the agent does while nothing of it can be shown yet: it thinks, writes a call, or asks the model again. */
 export type LiveStep = {
-	readonly doing: "thinking" | "command" | "call" | "retrying";
+	readonly doing: "thinking" | "command" | "call" | "retrying" | "connecting";
 	/** Why the model is asked again. */
 	readonly why?: RetryReason;
+	/** The person's tool servers Claude Code still connects to, as it names them. */
+	readonly servers?: readonly string[];
 	/** The connection is a cloud computer's, not the person's. */
 	readonly cloud?: true;
 	/** Asked by our own agent, whose model can be any provider's; absent for Claude Code. */
@@ -46,6 +48,13 @@ export function liveStepLabel(step: LiveStep, now: number | null): string {
 		return step.cloud || step.ownAgent
 			? `Connection to ${who} dropped, retrying`
 			: "Connection dropped, retrying";
+	}
+	if (step.doing === "connecting") {
+		const [first = "your tools", second, ...more] = step.servers ?? [];
+		if (!second) return `Connecting to ${first}`;
+		return more.length
+			? `Connecting to ${first} and ${more.length + 1} more`
+			: `Connecting to ${first} and ${second}`;
 	}
 	if (step.doing !== "thinking") {
 		const what = step.doing === "command" ? "Writing a command" : "Writing";

@@ -97,6 +97,7 @@ import {
 	devCrashRunnerFile,
 	devHoldSends,
 	devMemoryLoad,
+	devMemoryLoadFile,
 	devMockKeychain,
 	devMoveAnswer,
 	devPickChatFolder,
@@ -837,6 +838,14 @@ export async function startLocalChats(input: {
 			...(devXaiBackend({ packaged: app.isPackaged, env })
 				? { xaiBackend: devXaiBackend({ packaged: app.isPackaged, env }) }
 				: {}),
+			...(devMemoryLoadFile({ packaged: app.isPackaged, env })
+				? {
+						devMemoryLoadFile: devMemoryLoadFile({
+							packaged: app.isPackaged,
+							env,
+						}),
+					}
+				: {}),
 			...(devTurnSilentMs({ packaged: app.isPackaged, env })
 				? {
 						devTurnSilentMs: devTurnSilentMs({
@@ -1266,6 +1275,9 @@ export async function startLocalChats(input: {
 	);
 	handle(CHANNELS.chatsWakes, (_event, value) =>
 		chats({ ...object(value), op: "wakes" }),
+	);
+	handle(CHANNELS.chatsReady, (_event, value) =>
+		chats({ ...object(value), op: "ready" }),
 	);
 	handle(CHANNELS.chatsSend, async (_event, value) => {
 		// A new chat's first send goes local only while the server agrees: the

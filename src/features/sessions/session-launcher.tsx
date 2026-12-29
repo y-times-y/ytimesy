@@ -352,6 +352,7 @@ import {
 	isLiveComputer,
 	noteChatModel,
 	noteChatMovedToCloud,
+	readyOnComputer,
 	stopCommandOnComputer,
 } from "./session-source";
 import { SessionTimeline } from "./session-timeline";
@@ -2469,6 +2470,29 @@ export function SessionLauncher({
 		Boolean(draft.trim()),
 		localFolder ?? null,
 	);
+	// Typing in a Claude Code chat here starts its CLI, so the message finds it
+	// connected. A draft only opened again starts nothing; what is typed before
+	// this computer is known counts once it is.
+	const [typing, setTyping] = useState(false);
+	const readyChat =
+		typing &&
+		draft.trim() &&
+		!busy &&
+		!selectedHelper &&
+		!ySquaredKind &&
+		runsHere &&
+		parseLocalRouteId(modelId)?.provider === "claude-code"
+			? session.agentSessionId
+			: null;
+	const readyVariant = resolveReasoningLevel(selectedModel, reasoningId)?.id;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: each change of the draft keeps the waiting CLI longer.
+	useEffect(() => {
+		if (readyChat)
+			readyOnComputer(readyChat, {
+				modelId,
+				...(readyVariant ? { variant: readyVariant } : {}),
+			});
+	}, [readyChat, modelId, readyVariant, draft]);
 	// Start in the cloud: the message goes once the chat is placed there, through
 	// the cloud's own steps (its model, GitHub, the consent question).
 	const cloudProject = cloudProjectOfFolder(
@@ -3490,6 +3514,7 @@ export function SessionLauncher({
 								if (value && offeredSuggestion)
 									setDismissedSuggestion(suggestionKey);
 								setDraft(value);
+								setTyping(true);
 								if (helperError) setHelperError(null);
 							}}
 							onSubmit={selectedHelper ? sendDraftToHelper : sendDraft}

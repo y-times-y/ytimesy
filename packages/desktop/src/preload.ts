@@ -380,6 +380,7 @@ if (
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 		stop: (input) => ipcRenderer.invoke(CHANNELS.chatsStop, input),
 		wakes: (input) => ipcRenderer.invoke(CHANNELS.chatsWakes, input),
+		ready: (input) => ipcRenderer.invoke(CHANNELS.chatsReady, input),
 		state: () => ipcRenderer.invoke(CHANNELS.chatsState),
 		onState: (listener) => {
 			const forward = (_event: unknown, value: unknown) => {

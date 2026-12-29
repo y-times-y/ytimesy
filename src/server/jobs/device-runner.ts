@@ -10,6 +10,7 @@ import {
 	type LocalProvider,
 	localConnectionId,
 	parseLocalRevision,
+	parseLocalRouteId,
 } from "#/domain/local-route";
 import type { ReplyRenderer } from "#/domain/mod-reply-blocks";
 import {
@@ -26,6 +27,7 @@ import {
 	memoryCommandJournal,
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
+import { apiReasoningEffort } from "../adapters/api-reasoning-effort";
 import type { ApiTurn } from "../adapters/api-turns";
 import { STOPPED_COMMAND_STATUS } from "../services/api-agent-command-tools";
 import {
@@ -41,6 +43,7 @@ import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import {
 	forgetClaudeSession,
 	runClaudeCodeOnComputer,
+	startClaudeAhead,
 	stop as stopClaudeCli,
 } from "./device-claude-code";
 import { DeviceHubClient, type HubSocketFactory } from "./device-hub-client";
@@ -68,6 +71,7 @@ import {
 	createLocalClaudeBackground,
 	type LocalClaudeBackground,
 } from "./local-claude-background";
+import { createKeptClaudes, type KeptClaudes } from "./local-claude-kept";
 import { noteLocalTurnFailure } from "./local-failure-sink";
 import { sweepHelperForks } from "./local-helper-forks";
 import {
@@ -195,6 +199,12 @@ export type DeviceRunnerOptions = {
 	readonly onClaudePids?: (pids: ClaudePids) => void;
 	/** What keeps a Claude Code CLI after its turn while its commands run (set by the runner itself). */
 	readonly claudeBackground?: LocalClaudeBackground;
+	/** Where a Claude Code CLI waits for its chat's next message (set by the runner itself). */
+	readonly claudeKept?: KeptClaudes;
+	/** This computer is low on memory: no Claude Code waits on it. */
+	readonly lowMemory?: () => Promise<boolean>;
+	/** How long one waits (tests shorten it). */
+	readonly claudeIdleMs?: number;
 	/** The desktop app's built-in browser (the agent's browser tools drive it). */
 	readonly browser?: LocalBrowserLink;
 	/** The desktop app's opt-in computer use on a Mac (the agent's computer tools drive its helper). */
@@ -380,6 +390,7 @@ export async function runDeviceTurn(
 		| "htmlPreview"
 		| "capabilities"
 		| "claudeBackground"
+		| "claudeKept"
 		| "machines"
 		| "browser"
 		| "computer"
@@ -466,6 +477,7 @@ async function runDeviceTurnWatched(
 			...(options.claudeBackground
 				? { background: options.claudeBackground }
 				: {}),
+			...(options.claudeKept ? { kept: options.claudeKept } : {}),
 			...(options.local?.history ? { history: options.local.history } : {}),
 			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 		});
@@ -654,6 +666,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			? { local: { ...options.local, helpers: helperLink } }
 			: {}),
 		...(claudeBackground ? { claudeBackground } : {}),
+		...(claudeKept ? { claudeKept } : {}),
 	});
 	/** A turn here keeps its wakes in the app, a chat's own and its helpers' alike. */
 	const keepWakesOf = (session: TurnBoxTurnSession) => {
@@ -1259,6 +1272,15 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					...(options.onClaudePids ? { onPids: options.onClaudePids } : {}),
 				})
 			: null;
+	const claudeKept = claudeBackground
+		? createKeptClaudes({
+				background: claudeBackground,
+				end: stopClaudeCli,
+				...(options.lowMemory ? { lowMemory: options.lowMemory } : {}),
+				gone: (chatId) => ownSend?.wakes?.live(chatId) === false,
+				...(options.claudeIdleMs ? { idleMs: options.claudeIdleMs } : {}),
+			})
+		: null;
 	const backgroundWake =
 		ownSend && localQueue && openBackground
 			? createLocalBackgroundWake({
@@ -1382,7 +1404,11 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				session.localOwnModel = ownModel;
 				try {
 					// A helper's report is its turn's end: it waits for what it started.
-					const { claudeBackground: _kept, ...helperOptions } = turnOptions();
+					const {
+						claudeBackground: _left,
+						claudeKept: _kept,
+						...helperOptions
+					} = turnOptions();
 					await runDeviceTurn(session, helperOptions, "window");
 				} finally {
 					ownTurns.remove(session);
@@ -1487,6 +1513,34 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
 		stopLocal,
+		/**
+		 * The person types in a chat here: its Claude Code starts now and waits
+		 * (true when one started). Null: the chat was put away, and none waits.
+		 */
+		readyClaude: async (
+			chatId: string,
+			picked: { readonly modelId: string; readonly variant?: string } | null,
+		) => {
+			if (!claudeKept) return false;
+			if (!picked) {
+				claudeKept.end(chatId);
+				return false;
+			}
+			const route = parseLocalRouteId(picked.modelId);
+			if (stopped || route?.provider !== "claude-code") return false;
+			if (!chatSettled(ownSend?.chatState(chatId) ?? "")) return false;
+			const reasoning = apiReasoningEffort(picked.variant);
+			return startClaudeAhead(
+				chatId,
+				{ model: route.modelId, ...(reasoning ? { reasoning } : {}) },
+				{
+					allowed: options.allowed,
+					...(options.env ? { env: options.env } : {}),
+					...(claudeBackground ? { background: claudeBackground } : {}),
+					kept: claudeKept,
+				},
+			).catch(() => false);
+		},
 		/** What a chat here waits for; `cancel` (a wake's or its command's id) ends that one first. */
 		wakes: async (chatId: string, cancel?: string): Promise<WakeLineView[]> => {
 			const helperCommand = waits
@@ -1548,6 +1602,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		async stop() {
 			stopped = true;
 			// First: this runner may have only a moment left.
+			claudeKept?.endAll();
 			claudeBackground?.stopAll();
 			clearTimeout(pollTimer);
 			clearTimeout(firstRegister);

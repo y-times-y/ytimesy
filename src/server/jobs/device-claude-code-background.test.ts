@@ -148,6 +148,8 @@ process.stdin.on('data', (chunk) => {
     buffer = buffer.slice(end + 1);
     if (event.type === 'control_request' && event.request.subtype === 'get_context_usage') {
       out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: 21000, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, messageBreakdown: { toolCallTokens: 50, toolResultTokens: 450, assistantMessageTokens: 300, userMessageTokens: 200 } } } });
+    } else if (event.type === 'control_request' && event.request.subtype === 'mcp_status') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { mcpServers: [] } } });
     } else if (event.type === 'control_request') {
       fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(event.request) + '\\n');
       if (event.request.subtype === 'stop_task') servers.get(event.request.task_id)?.kill();

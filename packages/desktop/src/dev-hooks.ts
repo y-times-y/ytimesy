@@ -60,14 +60,19 @@ export function devHoldSends(input: { packaged: boolean; env: Env }) {
 	return () => fs.existsSync(file);
 }
 
+/** That file's path, for the runner, which cannot be handed a function. */
+export function devMemoryLoadFile(input: { packaged: boolean; env: Env }) {
+	if (input.packaged) return undefined;
+	return input.env.YTIMESY_DEV_MEMORY_LOAD_FILE || undefined;
+}
+
 /**
  * A driven run's low memory: what the page reads of this computer's memory
  * while this file exists (its JSON), so no journey has to fill a computer
  * (journeys/low-memory-card.e2e.ts). Never in an installed build.
  */
 export function devMemoryLoad(input: { packaged: boolean; env: Env }) {
-	if (input.packaged) return undefined;
-	const file = input.env.YTIMESY_DEV_MEMORY_LOAD_FILE || undefined;
+	const file = devMemoryLoadFile(input);
 	if (!file) return undefined;
 	return (): MemoryLoad | null =>
 		fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null;

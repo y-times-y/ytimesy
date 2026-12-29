@@ -54,6 +54,7 @@ import { codexBackendFetch, xaiBackendFetch } from "../dev-hooks.ts";
 import { provideBundledCodeModeWasm } from "./code-mode-wasm.ts";
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
+import { memoryLevel } from "./memory-load.ts";
 import { moveCloudChatToComputer } from "./move-to-computer.ts";
 import { localAgentReply } from "./store-chats/agent-replies.ts";
 import { rememberView } from "./store-chats/chat-reads.ts";
@@ -114,6 +115,8 @@ export type RunnerWorkerData = {
 	 */
 	/** Development only: the runner throws when this file appears (e2e journeys). */
 	readonly devCrashFile?: string;
+	/** Development: memory counts as low while this file exists (dev-hooks.ts, devMemoryLoad). */
+	readonly devMemoryLoadFile?: string;
 	/** A shorter silence bound for a driven run (never in an installed build). */
 	readonly devTurnSilentMs?: number;
 	readonly localStore?: {
@@ -726,6 +729,10 @@ const runner = startDeviceRunner({
 				),
 			}
 		: {}),
+	lowMemory: async () =>
+		data.devMemoryLoadFile
+			? fs.existsSync(data.devMemoryLoadFile)
+			: (await memoryLevel()) !== null,
 	onClaudePids: (pids) =>
 		parentPort?.postMessage({
 			type: "claude-pids",
@@ -1106,6 +1113,29 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 			} satisfies RunnerWorkerMessage);
 			return;
 		}
+		// The person types in the chat, or put it away: the runner holds its Claude Code.
+		if (request?.op === "ready") {
+			void runner
+				.readyClaude(
+					request.chatId,
+					request.modelId && !request.end
+						? {
+								modelId: request.modelId,
+								...(request.variant ? { variant: request.variant } : {}),
+							}
+						: null,
+				)
+				.then((answer) =>
+					parentPort?.postMessage({
+						type: "chats-reply",
+						id: message.id,
+						answer,
+					} satisfies RunnerWorkerMessage),
+				);
+			return;
+		}
+		if (request?.op === "hide" && request.hidden)
+			void runner.readyClaude(request.chatId, null);
 		// What a chat waits for: the runner keeps the wakes and stops a command.
 		if (request?.op === "wakes") {
 			const reply = (answer: unknown) =>
