@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { xaiRefreshRejected } from "#/domain/xai-subscription";
+import { XaiSubscriptionUnavailable } from "#/domain/api-turn-failure";
+import {
+	xaiForbiddenVerdict,
+	xaiRefreshRejected,
+} from "#/domain/xai-subscription";
 import {
 	postXaiOAuth,
 	XAI_OAUTH_CLIENT_ID,
@@ -108,6 +112,18 @@ export async function refreshXaiLogin(
 	return xaiTokenResponse.parse(await xaiOAuthJson(response));
 }
 
+/** xAI's answer, unless it says the plan is used up (a 403 in its words, read as the cloud does). */
+async function unlessSpent(response: Response): Promise<Response> {
+	if (response.status !== 403) return response;
+	const body = await response
+		.clone()
+		.text()
+		.catch(() => "");
+	if (xaiForbiddenVerdict(body) === "usage-limit")
+		throw new XaiSubscriptionUnavailable("usage-limit");
+	return response;
+}
+
 /**
  * A fetch whose requests carry the sign-in's access token: refreshed before
  * it expires, and once more when xAI answers 401. A rotated login is saved.
@@ -155,6 +171,7 @@ export function deviceXaiFetch(input: {
 		let used = current;
 		if (used.expiresAt < Date.now() + REFRESH_SKEW_MS) used = await renew();
 		const response = await send(request, init, used.accessToken);
+		if (response.status === 403) return unlessSpent(response);
 		if (response.status !== 401) return response;
 		// A body that can be sent again (the SDKs send JSON strings) is retried.
 		if (init?.body !== undefined && typeof init.body !== "string")
@@ -162,6 +179,6 @@ export function deviceXaiFetch(input: {
 		await response.body?.cancel().catch(() => undefined);
 		const fresh =
 			current.accessToken === used.accessToken ? await renew() : current;
-		return send(request, init, fresh.accessToken);
+		return unlessSpent(await send(request, init, fresh.accessToken));
 	}) as typeof fetch;
 }

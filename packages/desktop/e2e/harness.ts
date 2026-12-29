@@ -427,6 +427,10 @@ export class ScriptedModel {
 	get codexBackend() {
 		return this.server?.codexBackend ?? "";
 	}
+	/** Where xAI's API is answered (a Grok plan's or an xAI key's turns). */
+	get xaiBackend() {
+		return this.server?.xaiBackend ?? "";
+	}
 	/**
 	 * Every turn whose message holds `needle` keeps running until the returned
 	 * function is called; the reply's first word comes when `replying` is done.
@@ -492,6 +496,8 @@ export type DesktopOptions = {
 	 * plan's turns go to the scripted Codex backend (YTIMESY_DEV_CODEX_BACKEND).
 	 */
 	codexCli?: boolean;
+	/** Grok goes to the scripted xAI API: "plan" also puts a Grok CLI login on this computer (~/.grok/auth.json), taken into use by itself. */
+	grok?: "plan" | "key";
 	/** The person's own Codex CLI login on this computer, read where it is (opt-in runs only: real model turns on their plan). */
 	realCodex?: boolean;
 	/** Lets the journey hold the app's answer to a send (holdAppSends) and repeat its status (repeatComputerStatus). */
@@ -992,6 +998,21 @@ export class Desktop {
 	) {
 		const desktop = new Desktop(context, name, options);
 		desktop.modelUrl = await desktop.model.start();
+		if (options.grok === "plan") {
+			mkdirSync(join(desktop.home, ".grok"), { recursive: true });
+			writeFileSync(
+				join(desktop.home, ".grok", "auth.json"),
+				JSON.stringify({
+					"https://auth.x.ai::e2e": {
+						auth_mode: "oidc",
+						key: "e2e-grok-access",
+						refresh_token: "e2e-grok-refresh",
+						expires_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+						oidc_issuer: "https://auth.x.ai/oauth2",
+					},
+				}),
+			);
+		}
 		if (options.codexCli) {
 			const token = (exp: number) => {
 				const part = (value: object) =>
@@ -1101,6 +1122,9 @@ export class Desktop {
 				...(this.claudeBin ? { YTIMESY_CLAUDE_BIN: this.claudeBin } : {}),
 				...(this.options.codexCli
 					? { YTIMESY_DEV_CODEX_BACKEND: this.model.codexBackend }
+					: {}),
+				...(this.options.grok
+					? { YTIMESY_DEV_XAI_BACKEND: this.model.xaiBackend }
 					: {}),
 				GIT_CONFIG_GLOBAL: join(this.home, ".gitconfig"),
 				...this.options.env?.(this.dir),

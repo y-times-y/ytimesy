@@ -109,6 +109,8 @@ export type DeviceSecretMemory = ReturnType<typeof deviceSecretMemory>;
 export type DeviceModelLogins = {
 	/** A provider's key, or a plan's sign-in (its login, as JSON). */
 	apiKey(provider: LocalProvider): Promise<string | null>;
+	/** Whether Grok here is on the person's plan (true) or an xAI key (false). */
+	grokPlan?(): boolean;
 	/** Keeps a plan's refreshed login (the keychain). */
 	saveLogin?(provider: LocalProvider, login: string): Promise<void>;
 };

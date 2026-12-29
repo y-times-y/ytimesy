@@ -231,7 +231,8 @@ only; omitting both changes nothing.
   main agent can. With the setting off nothing is asked. A chat kept on the
   computer reads the setting with a heartbeat each time; offline it counts as
   on. A computer reports only that it has a Grok login, not whether it is a
-  plan or a key, so it counts as a key.
+  plan or a key, so the server counts it as a key; a chat kept on the computer
+  knows which it is (`grokPlan`).
 - **Refusals.** An unknown or unusable model, or a level the model lacks, is
   refused in one line with the reason, and nothing starts. The usage-window
   check and failover rules apply as for any helper.
@@ -304,8 +305,8 @@ key from the keychain and a local `fetch`. `loadConnection` answers from the
 local route. Failover to the cloud's connections is off, as on a box.
 
 **A used-up subscription.** The same turn goes on with the next subscription
-signed in on this computer (Claude Code or the ChatGPT plan), on the closest
-model of the same class, with the reasoning level kept where that model has it
+signed in on this computer (Claude Code, the ChatGPT plan or the Grok plan), on
+the closest model of the same class, with the reasoning level kept where that model has it
 (`src/domain/plan-switch.ts`, `local-plan-switch.ts`). The turn is not settled
 in between; the chat shows the line cloud chats show, the composer follows, and
 what waits behind the turn moves along. Helpers do the same. It never moves
@@ -388,12 +389,12 @@ branch, with the same chat history.
    *This computer* choice; move to the cloud. Verified end to end with the
    real `runApiTurn`, the real box routes over the fake edge
    (`turn-box-fake-edge.ts`), a real git worktree and a fake model server.
-2. **Logins on the computer:** Grok (an xAI key) and the ChatGPT plan (signed
+2. **Logins on the computer:** Grok (its plan or an xAI key) and the ChatGPT plan (signed
    in from the app) are done, as is Claude Code through the user's installed
    `claude` CLI and its own login (offered when the CLI is found,
-   `device-claude-code.ts`). A Codex CLI login can be taken with "Use it"; a
-   Grok CLI login cannot be reused yet (an xAI key is needed). Windows runs on
-   Git Bash.
+   `device-claude-code.ts`). A Codex CLI login and a Grok CLI
+   login (the Grok plan, `device-xai.ts`) are taken into use by themselves.
+   Windows runs on Git Bash.
 
 ## In the app
 

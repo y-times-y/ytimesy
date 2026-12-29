@@ -433,7 +433,9 @@ export async function startScriptedModel(
 				response.setHeader("content-type", "application/json");
 				return response.end(JSON.stringify({ rate_limit: null }));
 			}
-			if (url.includes("/codex/responses")) {
+			// xAI's API (a Grok plan) speaks the same Responses format.
+			const xai = url.startsWith("/xai/responses");
+			if (xai || url.includes("/codex/responses")) {
 				calls++;
 				const body = Buffer.concat(chunks).toString();
 				const facts = codexRequestFacts(body);
@@ -459,9 +461,18 @@ export async function startScriptedModel(
 				if (decision && "until" in decision && decision.until)
 					await decision.until;
 				if (decision && "status" in decision) {
-					response.writeHead(decision.status, {
+					response.writeHead(xai && decision.spent ? 403 : decision.status, {
 						"content-type": "application/json",
 					});
+					// xAI's own words for a used-up plan (a 403 that names the subscription).
+					if (xai && decision.spent)
+						return response.end(
+							JSON.stringify({
+								code: "personal-team-blocked:spending-limit",
+								error:
+									"You have run out of credits or need a Grok subscription. Add credits at https://grok.com/?_s=usage",
+							}),
+						);
 					return response.end(
 						JSON.stringify({
 							error: decision.spent
@@ -615,6 +626,8 @@ export async function startScriptedModel(
 		url: `http://127.0.0.1:${port}/v1`,
 		/** Where ChatGPT's Codex backend (https://chatgpt.com/backend-api) is answered. */
 		codexBackend: `http://127.0.0.1:${port}/codex-backend`,
+		/** Where xAI's API (https://api.x.ai/v1) is answered. */
+		xaiBackend: `http://127.0.0.1:${port}/xai`,
 		requests,
 		stop: () =>
 			new Promise<void>((resolve) => {

@@ -260,12 +260,18 @@ export function helperReasoning(
 }
 
 /**
- * How a computer's login is billed, by its provider. A Grok login can be a
- * plan or a key, and the computer reports only the provider.
+ * How a computer's login is billed, by its provider. Grok can be on a plan or
+ * a key, and the computer reports only the provider: only the computer itself
+ * can say which (`grokPlan`).
  */
-function localBilling(modelId: string): ThreadModel["billing"] {
+function localBilling(
+	modelId: string,
+	grokPlan?: boolean,
+): ThreadModel["billing"] {
 	const provider = parseLocalRouteId(modelId)?.provider;
-	if (!provider || provider === "xai") return undefined;
+	if (!provider) return undefined;
+	if (provider === "xai")
+		return grokPlan === undefined ? undefined : grokPlan ? "plan" : "key";
 	return provider === "codex" || provider === "claude-code" ? "plan" : "key";
 }
 
@@ -276,11 +282,12 @@ function localBilling(modelId: string): ThreadModel["billing"] {
  */
 export function localSubagentModels(
 	caps: DeviceCapabilities | null,
+	grokPlan?: boolean,
 ): ThreadModel[] {
 	if (!caps) return [];
 	return capabilityModels(caps).map((model) => {
 		const bare = parseLocalRouteId(model.id)?.modelId ?? model.id;
-		const billing = localBilling(model.id);
+		const billing = localBilling(model.id, grokPlan);
 		return {
 			id: model.id,
 			label: model.label,

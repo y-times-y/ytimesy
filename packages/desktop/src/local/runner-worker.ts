@@ -31,6 +31,7 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
+import { parseXaiLogin } from "../../../../src/server/jobs/device-xai.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
 import {
 	setFolderCheckSink,
@@ -49,7 +50,7 @@ import {
 	isComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
-import { codexBackendFetch } from "../dev-hooks.ts";
+import { codexBackendFetch, xaiBackendFetch } from "../dev-hooks.ts";
 import { provideBundledCodeModeWasm } from "./code-mode-wasm.ts";
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
@@ -89,6 +90,8 @@ export type RunnerWorkerData = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** Development: ChatGPT's Codex backend at this loopback URL (dev-hooks.ts, devCodexBackend). */
 	readonly codexBackend?: string;
+	/** Development: xAI's API at this loopback URL (dev-hooks.ts, devXaiBackend). */
+	readonly xaiBackend?: string;
 	/** Where memory for chats on this computer lives (`<userData>/memory`). */
 	readonly memoryDir?: string;
 	/** The app's own folders a chat works in place (its mods folder). */
@@ -641,6 +644,14 @@ let runnerRef: Pick<
 	"startLocal" | "stopLocal" | "changeQueued"
 > | null = null;
 
+/** Development: the plans' backends the end-to-end harness stands in for. */
+function devFetch() {
+	const codex = data.codexBackend
+		? codexBackendFetch(data.codexBackend)
+		: fetch;
+	return data.xaiBackend ? xaiBackendFetch(data.xaiBackend, codex) : codex;
+}
+
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
 	// A local turn always ends in the store: see src/server/jobs/local-turn-guard.ts.
@@ -661,6 +672,7 @@ const runner = startDeviceRunner({
 	identity: data.identity,
 	logins: {
 		apiKey: async (provider) => keys[provider] ?? null,
+		grokPlan: () => parseXaiLogin(keys.xai ?? "") !== null,
 		saveLogin: async (provider, login) => {
 			keys = { ...keys, [provider]: login };
 			parentPort?.postMessage({
@@ -694,8 +706,16 @@ const runner = startDeviceRunner({
 	name: data.name,
 	platform: data.platform,
 	version: data.version,
-	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
-	...(data.codexBackend ? { fetch: codexBackendFetch(data.codexBackend) } : {}),
+	...(data.modelBaseUrl
+		? {
+				modelBaseUrl: {
+					...data.modelBaseUrl,
+					// Grok keeps its own address, so its requests are the real ones.
+					...(data.xaiBackend ? { xai: undefined } : {}),
+				} as Partial<Record<LocalProvider, string>>,
+			}
+		: {}),
+	...(data.codexBackend || data.xaiBackend ? { fetch: devFetch() } : {}),
 	...(data.memoryDir
 		? {
 				memoryDir: data.memoryDir,
