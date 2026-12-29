@@ -1,8 +1,21 @@
+import pg from "pg";
 import { expect, inject, test } from "vitest";
 import { journey } from "../harness";
 import { WebPage } from "../web";
 
 const context = inject("e2e");
+
+/**
+ * New chats from other devices, off as a computer starts. A journey before this
+ * one may have turned them on: the new chat then opens on the computer, whose
+ * composer has no project menu.
+ */
+async function remoteStartsOff() {
+	const db = new pg.Client({ connectionString: context.databaseUrl });
+	await db.connect();
+	await db.query("update local_device set remote_starts = false");
+	await db.end();
+}
 
 // 2026-12-28, the first walk of the web app at a phone's size: the sidebar
 // stayed over the chat it had just opened, and the menus above the composer
@@ -19,6 +32,7 @@ test("on a phone-sized screen a chat opened from the sidebar is in view, and the
 					folder: "shop-app",
 				});
 				await app.waitForReply(chat.chatId, "Write the release notes");
+				await remoteStartsOff();
 				web = await WebPage.open(context);
 				const { page } = web;
 				await page.setViewportSize({ width: 390, height: 844 });
