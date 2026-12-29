@@ -469,6 +469,7 @@ async function runDeviceTurnWatched(
 			...(options.local?.history ? { history: options.local.history } : {}),
 			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 		});
+	forgetClaudeSession(options.env ?? process.env, session.turn.session_id);
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
 	const secrets = deviceSecretMemory();

@@ -364,6 +364,51 @@ describe("a local-only chat's turn with the server unreachable", () => {
 		expect(s.serverCalls).toEqual([]);
 	}, 60_000);
 
+	it("a Claude Code turn after another model's turn is told what that one did", async () => {
+		const bin = path.join(base, "bin");
+		fs.mkdirSync(bin);
+		const log = path.join(base, "claude-runs");
+		fs.writeFileSync(
+			path.join(bin, "claude"),
+			`#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args.includes('--version')) { console.log('2.1.357 (Claude Code)'); process.exit(0); }
+let prompt = '';
+process.stdin.on('data', (chunk) => { prompt += chunk; });
+process.stdin.on('end', () => {
+  require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify({ resumed: args.includes('--resume'), prompt }) + '\\n');
+  const out = (value) => console.log(JSON.stringify({ session_id: '55555555-5555-4555-8555-555555555555', ...value }));
+  out({ type: 'system', subtype: 'init' });
+  out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: 'Claude answered.' });
+});
+`,
+			{ mode: 0o755 },
+		);
+		// Never the person's own CLI, whatever is installed on this computer.
+		vi.stubEnv("YTIMESY_CLAUDE_BIN", path.join(bin, "claude"));
+		vi.stubEnv("HOME", base);
+		try {
+			const s = setup([{ text: "The port is 4117." }]);
+			const id = (n: number) => `4444444${n}-4444-4444-8444-444444444445`;
+			const claude = { modelId: "local/claude-code/claude-haiku-5-5" };
+			await s.send({ ...request("one", id(1), true), ...claude });
+			await Promise.all(s.done);
+			await s.send(request("pick a port", id(2)));
+			await Promise.all(s.done);
+			await s.send({ ...request("use that port", id(3)), ...claude });
+			await Promise.all(s.done);
+			const runs = fs
+				.readFileSync(log, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { prompt: string });
+			expect(runs).toHaveLength(2);
+			expect(runs[1]?.prompt).toContain("The port is 4117.");
+		} finally {
+			vi.unstubAllEnvs();
+		}
+	}, 60_000);
+
 	it("Stop reaches the standalone turn: it ends cancelled and the queue is told it was stopped", async () => {
 		let release: () => void = () => undefined;
 		const held = new Promise<void>((resolve) => {

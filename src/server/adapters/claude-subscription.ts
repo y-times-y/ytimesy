@@ -1,4 +1,3 @@
-import { requestMemo } from "./request-memo";
 import type { ClaudeCodeGrant } from "#/domain/claude-code-grant";
 import {
 	CLAUDE_CODE_TURN_REQUEST_CAP,
@@ -7,6 +6,7 @@ import {
 	type ClaudeCodeUpstreamOutcome,
 	claudeCodeUpstreamOutcome,
 } from "#/domain/claude-code-proxy";
+import { CLAUDE_CODE_REVISION_PREFIX } from "#/domain/claude-code-route";
 import { isClaudeCodeSessionId } from "#/domain/claude-code-stream";
 import {
 	type ClaudePlanUsage,
@@ -15,6 +15,7 @@ import {
 } from "#/domain/claude-plan-usage";
 import { seal, unseal } from "../auth/token-vault";
 import { database } from "./database";
+import { requestMemo } from "./request-memo";
 
 /** The vault binding: a sealed token copied to another user or purpose fails to open. */
 const binding = (userId: string) => ({
@@ -389,6 +390,12 @@ export type ClaudeCodeSessionRecord = {
 	readonly cwd: string;
 };
 
+/**
+ * The chat's Claude Code session, while it still holds the conversation. Not
+ * after another model worked in the chat, or after the conversation was
+ * restored to an earlier message: resumed then, it would miss that work or
+ * remember what was undone. A new session starts from the chat's history.
+ */
 export async function readClaudeCodeSession(
 	userId: string,
 	sessionId: string,
@@ -399,8 +406,14 @@ export async function readClaudeCodeSession(
 			transcript_path: string | null;
 			cwd: string;
 		}>(
-			"select claude_session_id::text,transcript_path,cwd from claude_code_session where session_id=$1 and user_id=$2",
-			[sessionId, userId],
+			`select c.claude_session_id::text,c.transcript_path,c.cwd from claude_code_session c
+			 where c.session_id=$1 and c.user_id=$2
+			 and not exists(select 1 from api_turn t where t.session_id=c.session_id and (
+			   (t.created_at>c.updated_at and t.connection_revision not like $3)
+			   or (t.updated_at>c.updated_at and t.failover#>>'{route,connectionRevision}' not like $3)))
+			 and not exists(select 1 from agent_task_command_receipt r where r.parent_session_id=c.session_id
+			   and r.request_id='conversation-head' and r.completed_at>c.updated_at)`,
+			[sessionId, userId, `${CLAUDE_CODE_REVISION_PREFIX}%`],
 		)
 	).rows[0];
 	return row && isClaudeCodeSessionId(row.claude_session_id)

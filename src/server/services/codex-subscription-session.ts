@@ -45,7 +45,7 @@ import {
 	startCodexDeviceLogin,
 } from "../auth/codex-device-login";
 import { openAgentSession } from "./agent-session-machine";
-import { stopChatAndHelpers } from "./cancel-server-turn";
+import { type StopOptions, stopChatAndHelpers } from "./cancel-server-turn";
 import {
 	type CodexSessionScope,
 	emptyCodexSession,
@@ -434,7 +434,10 @@ export async function sendSubscriptionTask(
 }
 
 /** Stops first, like stopApiWorkspaceTask; the caller reads the view after. */
-export async function stopSubscriptionTask(scope: CodexSessionScope) {
+export async function stopSubscriptionTask(
+	scope: CodexSessionScope,
+	options: StopOptions = {},
+) {
 	if (!scope.sessionId) throw new Error("Select a chat first.");
-	await stopChatAndHelpers(scope.userId, scope.sessionId);
+	await stopChatAndHelpers(scope.userId, scope.sessionId, options);
 }

@@ -241,6 +241,7 @@ export class LocalHelperHost {
 
 	/** Nothing is stored for a report any more: it was taken, or a Stop dropped it. */
 	private clearReport(helperId: string) {
+		this.reports.delete(helperId);
 		const record = this.env.storage.get(helperId);
 		if (record?.pendingReport) {
 			this.taken.add(`${helperId}|${record.pendingReport.filedAt}`);
@@ -466,6 +467,8 @@ export class LocalHelperHost {
 				error: error instanceof Error ? error.name : "unknown",
 			});
 		}
+		// Whoever stopped it, what it started stops with it.
+		if (stopped) this.stopAll(this.descendants(chatId));
 		if (stopped && !interrupting) {
 			this.dropInbox(chatId);
 			return;
@@ -927,7 +930,6 @@ export class LocalHelperHost {
 					return waitingFor && !this.running.has(id)
 						? { outcome: "waiting", report: helperWaitingNote(waitingFor) }
 						: null;
-				this.reports.delete(id);
 				this.clearReport(id);
 				// The wait took it: it is not delivered again as a message.
 				const record = storage.get(id);

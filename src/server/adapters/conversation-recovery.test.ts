@@ -15,6 +15,7 @@ import {
 import { WorkspaceProvisionError } from "../services/errors";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withAfterResponse } from "./after-response";
+import { previousTurnMessages } from "./api-turns";
 import {
 	conversationPoint,
 	conversationPointState,
@@ -22,6 +23,7 @@ import {
 	recoveredConversation,
 	saveRecoveredConversation,
 } from "./conversation-recovery";
+import { setThreadModel } from "./thread-model";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 const holder = vi.hoisted(() => ({ query: vi.fn(), connect: vi.fn() }));
@@ -220,6 +222,41 @@ it("restores both public and actual history without resurrecting an incompatible
 			revision: "revision",
 		}),
 	).rejects.toThrow("restored");
+});
+
+it("a restored chat whose model is changed next still leaves out what the restore undid", async () => {
+	await db.exec(
+		"alter table agent_session add column chat_role text; alter table api_turn add column if not exists id uuid default gen_random_uuid(), add column if not exists state text, add column if not exists failover jsonb; create table if not exists agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false);",
+	);
+	await db.exec(
+		readFileSync(
+			"supabase/migrations/20261124130000_thread_model_selection.sql",
+			"utf8",
+		),
+	);
+	await db.query(
+		"insert into api_turn(session_id,user_id,messages,model_id,connection_revision,state) values($1,'alice',$2,'model','revision','completed')",
+		[session, JSON.stringify([{ role: "user", content: "Implement" }])],
+	);
+	const next = () =>
+		previousTurnMessages("alice", session, "model", "revision");
+	expect(await next()).toEqual([{ role: "user", content: "Implement" }]);
+	const point = await conversationPoint("alice", session, "first");
+	if (!point) throw new Error("Missing point");
+	await saveRecoveredConversation(holder, "alice", session, point);
+	expect(await next()).toEqual([]);
+
+	const change = await setThreadModel({
+		userId: "alice",
+		projectId: project,
+		sessionId: session,
+		modelId: "another-model",
+		harness: "api",
+		line: "Model changed by the Super agent",
+		changeId: "c1",
+	});
+	expect(change.lineWritten).toBe(true);
+	expect(await next()).toEqual([]);
 });
 
 it("does not read the saved model history of a restored point the transcript has moved past", async () => {

@@ -32,6 +32,7 @@ import {
 	sendApiWorkspaceTask,
 	stopApiWorkspaceTask,
 } from "./api-workspace-session";
+import type { StopOptions } from "./cancel-server-turn";
 import {
 	connectSubscriptionSession,
 	readSubscriptionLoginSession,
@@ -336,19 +337,14 @@ function taskScope(
 	};
 }
 
-export type StopOptions = {
-	/** A lead cuts its helper's turn short to tell it something: it waits on for what it waited for. */
-	readonly interrupting?: boolean;
-};
-
 export function stopHarnessWorkspaceTurn(
 	scope: HarnessSessionScope,
 	options: StopOptions = {},
 ): Effect.Effect<void> {
 	return Effect.promise(async () => {
 		await (scope.harnessId === "api"
-			? stopApiWorkspaceTask(scope)
-			: stopSubscriptionTask(scope));
+			? stopApiWorkspaceTask(scope, options)
+			: stopSubscriptionTask(scope, options));
 		if (scope.sessionId)
 			await endStoppedWaits(scope.userId, scope.sessionId, options);
 	});

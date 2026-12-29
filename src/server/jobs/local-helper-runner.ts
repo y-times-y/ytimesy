@@ -321,8 +321,6 @@ export function createLocalHelpers(input: LocalHelpersInput): LocalHelpersLink {
 				stopped: claimed.wasStopped(),
 				report: claimed.reportAtFinalize?.summary.length ?? null,
 			});
-			// A turn stopped from anywhere (the window, another device) stops its helpers.
-			if (claimed.wasStopped()) host.stopTree(chatId);
 			host.turnEnded(chatId, {
 				stopped: claimed.wasStopped(),
 				...(claimed.waitingFor ? { waitingFor: claimed.waitingFor } : {}),

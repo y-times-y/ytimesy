@@ -11,6 +11,10 @@ vi.mock("../adapters/agent-sessions", async (original) => ({
 	descendantAgentSessionMetadata: mocks.helpers,
 }));
 vi.mock("../adapters/api-turns", () => ({ cancelApiTurn: mocks.cancel }));
+vi.mock("../adapters/server-peer-inbox", async (original) => ({
+	...(await original<object>()),
+	dropMessagesToStoppedHelpers: async () => {},
+}));
 vi.mock("../adapters/conversation-turn-control", () => ({
 	coordinateConversationTurn: mocks.coordinate,
 }));
