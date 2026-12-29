@@ -20,6 +20,7 @@ import {
 	missingReply,
 	type PathId,
 	type PathOutcome,
+	problemAfterMessage,
 	replyHolds,
 } from "./after-deploy-plan";
 
@@ -211,12 +212,8 @@ async function pickModel(
 	return label;
 }
 
-/** Error notices and model-unavailable cards on the page now (new ones after a send are the turn's). */
-async function problemCount(page: Page) {
-	return page
-		.locator("[data-kind=error], section[aria-label='Model unavailable']")
-		.count();
-}
+/** Error notices and model-unavailable cards. */
+const PROBLEMS = "[data-kind=error], section[aria-label='Model unavailable']";
 
 async function send(page: Page, text: string) {
 	const composer = page.locator(COMPOSER).first();
@@ -231,26 +228,16 @@ async function send(page: Page, text: string) {
 }
 
 /** Waits for a finished reply that contains `word`; fails early on the chat's error notice. */
-async function waitForReply(
-	page: Page,
-	word: string,
-	timeoutMs: number,
-	problemsBefore: number,
-) {
+async function waitForReply(page: Page, word: string, timeoutMs: number) {
 	const end = Date.now() + timeoutMs;
 	let lastReply: string | null = null;
 	while (Date.now() < end) {
 		const state = await page.evaluate(
-			([before]) => {
+			([problems]) => {
 				const replies = [
 					...document.querySelectorAll("[data-role=assistant]"),
 				] as HTMLElement[];
 				const asked = [...document.querySelectorAll("[data-role=user]")].at(-1);
-				const problems = [
-					...document.querySelectorAll(
-						"[data-kind=error], section[aria-label='Model unavailable']",
-					),
-				].map((e) => (e as HTMLElement).innerText.trim().slice(0, 200));
 				return {
 					finished: replies
 						.filter((r) => !r.dataset.streaming)
@@ -264,14 +251,23 @@ async function waitForReply(
 									Node.DOCUMENT_POSITION_FOLLOWING,
 						)
 						.map((r) => r.innerText),
-					problem: problems.length > before ? (problems.at(-1) ?? null) : null,
+					// Messages and errors, in the order the chat shows them.
+					rows: (
+						[
+							...document.querySelectorAll(`[data-role=user], ${problems}`),
+						] as HTMLElement[]
+					).map((e) => ({
+						kind: e.dataset.role === "user" ? "user" : "problem",
+						text: e.innerText.trim().slice(0, 200),
+					})) as { kind: "user" | "problem"; text: string }[],
 				};
 			},
-			[problemsBefore] as const,
+			[PROBLEMS] as const,
 		);
 		if (state.finished.some((reply) => replyHolds(reply, word))) return;
 		lastReply = state.answers.at(-1) ?? lastReply;
-		if (state.problem) fail(`the chat showed an error: ${state.problem}`);
+		const problem = problemAfterMessage(state.rows, word);
+		if (problem) fail(`the chat showed an error: ${problem}`);
 		await page.waitForTimeout(1000);
 	}
 	fail(missingReply(word, lastReply, timeoutMs));
@@ -510,23 +506,21 @@ export async function runJourneys(
 				firstModel = await pickModel(activePage, FIRST_MODELS);
 				log(`  model: ${firstModel}`);
 				turns++;
-				const before = await problemCount(activePage);
 				await send(
 					activePage,
 					`Reply with exactly the word ${word.first} and nothing else.`,
 				);
-				await waitForReply(activePage, word.first, replyTimeout, before);
+				await waitForReply(activePage, word.first, replyTimeout);
 			},
 			"switch-model": async () => {
 				secondModel = await pickModel(activePage, SECOND_MODELS, firstModel);
 				log(`  model: ${secondModel}`);
 				turns++;
-				const before = await problemCount(activePage);
 				await send(
 					activePage,
 					`Reply with exactly the word ${word.second} and nothing else.`,
 				);
-				await waitForReply(activePage, word.second, replyTimeout, before);
+				await waitForReply(activePage, word.second, replyTimeout);
 				if (await activePage.locator("[data-kind=modelSwitch]").count())
 					fail(
 						`the turn moved to another model: ${(await activePage.locator("[data-kind=modelSwitch]").last().innerText()).slice(0, 200)}`,
@@ -607,12 +601,11 @@ export async function runJourneys(
 					.waitFor({ state: "visible", timeout: 20_000 })
 					.catch(() => fail("the Super agent has no composer"));
 				turns++;
-				const before = await problemCount(activePage);
 				await send(
 					activePage,
 					`Reply with exactly the word ${word.superAgent} and nothing else. Do not use any tool.`,
 				);
-				await waitForReply(activePage, word.superAgent, replyTimeout, before);
+				await waitForReply(activePage, word.superAgent, replyTimeout);
 			},
 			"reload-keeps-state": async () => {
 				await activePage.goto(

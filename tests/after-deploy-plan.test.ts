@@ -8,6 +8,7 @@ import {
 	missingReply,
 	type PathId,
 	type PathOutcome,
+	problemAfterMessage,
 	type RollbackPoint,
 	replyHolds,
 	rollbackPlan,
@@ -400,5 +401,40 @@ describe("the word a reply was asked for", () => {
 		expect(missingReply("delta0e2h", "delt\u0430", 1000)).toContain(
 			'"delt\\u0430"',
 		);
+	});
+});
+
+describe("the error a message just sent got", () => {
+	const used = "Your ChatGPT plan's Codex usage is used up (resets in 2 h).";
+	// 2026-12-29: the Super agent's long chat drops its oldest rows as new ones
+	// show, so the number of errors on the page never rose; the check said "no
+	// reply" and rolled a good deploy back.
+	it("is found by its place after the message, however many the page showed before", () => {
+		expect(
+			problemAfterMessage(
+				[
+					{ kind: "problem", text: "an old one" },
+					{ kind: "user", text: "Reply with delta" },
+					{ kind: "problem", text: used },
+				],
+				"delta",
+			),
+		).toBe(used);
+	});
+	it("is none while only older messages have one", () => {
+		expect(
+			problemAfterMessage(
+				[
+					{ kind: "user", text: "before" },
+					{ kind: "problem", text: used },
+					{ kind: "user", text: "Reply with delta" },
+				],
+				"delta",
+			),
+		).toBeNull();
+		// The message is not on the page yet: an error there is an earlier one's.
+		expect(
+			problemAfterMessage([{ kind: "problem", text: used }], "delta"),
+		).toBeNull();
 	});
 });

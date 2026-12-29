@@ -554,3 +554,14 @@ export function missingReply(
 		);
 	return `no reply with "${word}" in ${seconds}; the last reply was "${quoted}"`;
 }
+
+/** The newest error the chat shows after the message holding `word`, from its rows in page order. */
+export function problemAfterMessage(
+	rows: readonly { readonly kind: "user" | "problem"; readonly text: string }[],
+	word: string,
+): string | null {
+	const asked = rows.findLastIndex(
+		(row) => row.kind === "user" && row.text.includes(word),
+	);
+	return asked < 0 ? null : (rows.slice(asked + 1).at(-1)?.text ?? null);
+}
