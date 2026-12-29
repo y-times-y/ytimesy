@@ -79,11 +79,13 @@ async function sendTimed(app: Desktop, chatId: string, text: string) {
 	const sent = Date.now();
 	await app.typeEnter();
 	await until(`the request of "${text}"`, () => askedAt(app, text) > 0);
-	await until(`the reply to "${text}"`, () =>
-		app.c.eval<boolean>(
-			`[...document.querySelectorAll('[data-role=assistant]')].some((e) => e.innerText.includes(${JSON.stringify(text)}))`,
-			false,
-		),
+	await until(`the reply to "${text}"`, async () =>
+		(
+			await app.c.eval<string>(
+				`[...document.querySelectorAll('[data-role=assistant]')].map((e) => e.innerText).join("\\n")`,
+				false,
+			)
+		).includes(text),
 	);
 	await app.waitForState(chatId, "idle", 15_000);
 	return askedAt(app, text) - sent;

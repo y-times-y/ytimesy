@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -89,11 +89,14 @@ export function claudeProcess(child: ChildProcess) {
 	};
 }
 
-/** What a CLI was started with, by part: a difference in any is another CLI. */
+/**
+ * What a CLI was started with, by part: a difference in any is another CLI. It
+ * holds the values themselves, so it stays in memory: never saved or logged
+ * (only the names of the parts that differ are).
+ */
 export type ClaudeKey = Readonly<Record<string, string>>;
 
-const digest = (value: unknown) =>
-	createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+const exactly = (value: unknown) => JSON.stringify(value) ?? "";
 
 /** Everything a running CLI keeps from its start. Its session and the message are not part of it. */
 export function claudeKey(input: {
@@ -109,13 +112,15 @@ export function claudeKey(input: {
 	readonly env: NodeJS.ProcessEnv;
 }): ClaudeKey {
 	return {
-		cli: digest([input.bin, stamp(input.bin, true)]),
-		args: digest(input.args),
-		prompt: digest(input.prompt),
-		tools: digest(input.tools),
-		folder: digest([input.cwd, inode(input.cwd)]),
-		env: digest(Object.entries(input.env).sort(([a], [b]) => (a < b ? -1 : 1))),
-		files: digest(
+		cli: exactly([input.bin, stamp(input.bin, true)]),
+		args: exactly(input.args),
+		prompt: exactly(input.prompt),
+		tools: exactly(input.tools),
+		folder: exactly([input.cwd, inode(input.cwd)]),
+		env: exactly(
+			Object.entries(input.env).sort(([a], [b]) => (a < b ? -1 : 1)),
+		),
+		files: exactly(
 			claudeFiles(
 				input.env,
 				input.cwd,
@@ -152,8 +157,7 @@ const claudeHome = (env: NodeJS.ProcessEnv) =>
 
 /**
  * The person's own files Claude Code reads as it starts: settings, rules,
- * instructions, tool servers and who is signed in. Contents are compared, never
- * kept: only a digest leaves here.
+ * instructions, tool servers and who is signed in.
  */
 function claudeFiles(
 	env: NodeJS.ProcessEnv,
