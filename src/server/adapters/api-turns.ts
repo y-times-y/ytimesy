@@ -91,7 +91,11 @@ import { assertUsageWindowsOpen } from "./infrastructure-usage";
 import { alertMachineCannotStart } from "./owner-alerts";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
-import { sessionItemsSql } from "./session-items-sql";
+import {
+	SESSION_REWRITE_ATTEMPTS,
+	sessionItemsSql,
+	sessionUnchangedSql,
+} from "./session-items-sql";
 import { cloudSuggestionsOn, suggestionWanted } from "./suggestion-wish";
 import { trainingEligibleAtTurnStart } from "./training-consent";
 import { mirrorTurnHistory } from "./turn-history-mirror";
@@ -1595,6 +1599,28 @@ const hasItem = (source: string) =>
 	`jsonb_typeof(${source})='array' and ${source} @> jsonb_build_array(jsonb_build_object('id',$2::text))`;
 
 /**
+ * Runs a rewrite of one settled item. No row means the chat lacks the item,
+ * or a send reached the chat first (sessionUnchangedSql): only then again.
+ */
+async function rewriteSettledItem(
+	turn: Pick<ApiTurn, "session_id" | "user_id">,
+	itemId: string,
+	statement: string,
+	values: unknown[],
+) {
+	for (let attempt = 0; attempt < SESSION_REWRITE_ATTEMPTS; attempt++) {
+		if ((await database().query<{ id: string }>(statement, values)).rows[0])
+			return true;
+		const held = await database().query(
+			"select 1 from agent_session_item i join agent_session s on s.id=i.session_id where s.id=$1 and s.user_id=$2 and i.item_id=$3 limit 1",
+			[turn.session_id, turn.user_id, itemId],
+		);
+		if (!held.rows[0]) return false;
+	}
+	throw new Error("The chat kept changing; its finished item was not updated.");
+}
+
+/**
  * Replaces one item of a turn already marked done (with null, removes it):
  * in the turn's row, the chat, and any turn of the chat queued or started
  * since, which copied the chat's items. Element by element, so a message
@@ -1606,11 +1632,13 @@ export async function replaceSettledTurnItem(
 	itemId: string,
 	item: SessionItem | null,
 ) {
-	const result = await database().query<{ id: string }>(
+	const saved = await rewriteSettledItem(
+		turn,
+		itemId,
 		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${replacedItem("items")} else items end,updated_at=now()
 		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${hasItem("items")} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
 		 update agent_session set items=${replacedItem(sessionItemsSql())},updated_at=now()
-		 where id=$4 and user_id=$5 and ${hasItem(sessionItemsSql())} returning id`,
+		 where id=$4 and user_id=$5 and ${sessionUnchangedSql()} and ${hasItem(sessionItemsSql())} returning id`,
 		[
 			turn.id,
 			itemId,
@@ -1619,7 +1647,7 @@ export async function replaceSettledTurnItem(
 			turn.user_id,
 		],
 	);
-	if (!result.rows[0]) return false;
+	if (!saved) return false;
 	await wakeConversationProgress();
 	return true;
 }
@@ -1637,14 +1665,16 @@ export async function patchSettledTurnItem(
 	itemId: string,
 	patch: Readonly<Record<string, unknown>>,
 ) {
-	const result = await database().query<{ id: string }>(
+	const saved = await rewriteSettledItem(
+		turn,
+		itemId,
 		`with turns as (update api_turn set items=case when jsonb_typeof(items)='array' then ${patchedItem("items")} else items end,updated_at=now()
 		 where session_id=$4 and user_id=$5 and (id=$1 or state in ('queued','running')) and (${hasItem("items")} or (jsonb_typeof(items)='object' and state in ('queued','running'))) returning id)
 		 update agent_session set items=${patchedItem(sessionItemsSql())},updated_at=now()
-		 where id=$4 and user_id=$5 and ${hasItem(sessionItemsSql())} returning id`,
+		 where id=$4 and user_id=$5 and ${sessionUnchangedSql()} and ${hasItem(sessionItemsSql())} returning id`,
 		[turn.id, itemId, jsonbText(patch), turn.session_id, turn.user_id],
 	);
-	if (!result.rows[0]) return false;
+	if (!saved) return false;
 	await wakeConversationProgress();
 	return true;
 }
