@@ -45,6 +45,9 @@ test("on a phone-sized screen a chat opened from the sidebar is in view, and the
 						`the sidebar after ${what}`,
 					).not.toBe("open");
 
+				// The desktop-width sidebar closes itself once the page has seen the
+				// new width; opened before that, it would close under the click.
+				await closes("the screen got small");
 				await web.openSidebar();
 				expect(await web.row(chat.chatId)).not.toBeNull();
 				await page

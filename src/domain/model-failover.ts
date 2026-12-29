@@ -434,10 +434,15 @@ export function fallbackAccountFailure(reason: FailoverReason) {
 	return reason === "out-of-credit" || reason === "key-refused";
 }
 
-/** Failures that rule out every model on the connection, not just this one. */
+/**
+ * Failures that rule out every model on the connection, not just this one. A
+ * spent plan is one: its models share the limit, and trying them used up the
+ * turn's switches before the person's other plan was asked (2026-12-29).
+ */
 export function connectionWideFailure(reason: FailoverReason) {
 	return (
 		fallbackAccountFailure(reason) ||
+		reason === "usage-limit" ||
 		reason === "signed-out" ||
 		reason === "plan-access" ||
 		reason === "plan-refused"
