@@ -49,7 +49,7 @@ export const REFUSED_START = "A refused start means do the work yourself.";
  * and "few steps yourself" read as "do it yourself" to a model that cannot
  * time its own work. Readers share the VM read-only and add no machine, so
  * the product invites them freely; writers are neutral (no quota): the
- * platform's own limits (8 agents in a tree, depth 3, the usage window) bound them.
+ * platform's own limits (agents in a tree, depth 3, the usage window) bound them.
  */
 export const PRODUCT_READER_POLICY =
 	"Readers (researcher, reviewer) share your VM read-only and start at once: use them freely for research, exploration, review and large reads. When a request names two or more files, areas, questions or sources to investigate or review, start one reader per item together in one step and work on the rest or synthesize as the reports arrive; so too when a read would flood your context. Decide from the request itself, before you read the items one by one yourself: a quick look to name the areas is enough. Do a single small lookup or one quick edit yourself.";

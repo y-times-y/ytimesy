@@ -72,6 +72,14 @@ export function subagentPlacement(role: SubagentRole): SubagentPlacement {
 export const MAX_SUBAGENT_LEVEL = 3;
 /** Agents running at once anywhere in one tree. */
 export const SUBAGENT_TREE_LIVE_LIMIT = 8;
+/**
+ * The same two limits where writers share the lead's cloud machine: a helper
+ * there costs memory, not a machine of its own. Twelve is the most measured to
+ * stay quick on 4 vCPU / 8 GiB (WORKTREE_WRITERS_PER_MACHINE); free memory and
+ * the turns heavy commands take still decide. A chat on a person's own
+ * computer keeps the lower ones.
+ */
+export const SHARED_MACHINE_LIVE_LIMITS = { lead: 8, tree: 12 } as const;
 export const SUBAGENT_TITLE_MAX = 80;
 export const SUBAGENT_BRIEF_MAX = 12_000;
 
@@ -121,7 +129,8 @@ type Level = 1 | 2 | 3;
 /**
  * Starting values from the decision; Phase 4 tunes them from measured runs.
  * `liveChildren` is how many children an agent at that level may run at
- * once (the builder, level 0, gets level 1's four).
+ * once (the builder, level 0, gets level 1's four, or more on a shared machine:
+ * SHARED_MACHINE_LIVE_LIMITS).
  */
 export const SUBAGENT_LEVEL_LIMITS: Record<
 	Level,
@@ -133,8 +142,11 @@ export const SUBAGENT_LEVEL_LIMITS: Record<
 };
 
 /** Live children a parent at `level` may have (the builder is level 0). */
-export function liveChildrenAllowed(level: number) {
-	if (level <= 0) return SUBAGENT_LEVEL_LIMITS[1].liveChildren;
+export function liveChildrenAllowed(level: number, sharedMachine = false) {
+	if (level <= 0)
+		return sharedMachine
+			? SHARED_MACHINE_LIVE_LIMITS.lead
+			: SUBAGENT_LEVEL_LIMITS[1].liveChildren;
 	return level >= MAX_SUBAGENT_LEVEL
 		? 0
 		: SUBAGENT_LEVEL_LIMITS[level as Level].liveChildren;
@@ -248,6 +260,8 @@ export type SubagentAdmissionInput = {
 	readonly liveChildrenOfParent: number;
 	readonly liveInTree: number;
 	readonly parentRemaining: SubagentRemaining;
+	/** Writers share the lead's cloud machine (helperMachine=worktree). */
+	readonly sharedMachine?: boolean;
 };
 
 export type SubagentAdmission =
@@ -272,14 +286,17 @@ export function subagentAdmission(
 	});
 	if (level > MAX_SUBAGENT_LEVEL)
 		return refuse(`Agents at level ${MAX_SUBAGENT_LEVEL} cannot spawn.`);
-	const allowed = liveChildrenAllowed(input.parentLevel);
+	const allowed = liveChildrenAllowed(input.parentLevel, input.sharedMachine);
+	const treeLimit = input.sharedMachine
+		? SHARED_MACHINE_LIVE_LIMITS.tree
+		: SUBAGENT_TREE_LIVE_LIMIT;
 	if (input.liveChildrenOfParent >= allowed)
 		return refuse(
 			`You already have ${input.liveChildrenOfParent} running agents (at most ${allowed}).`,
 		);
-	if (input.liveInTree >= SUBAGENT_TREE_LIVE_LIMIT)
+	if (input.liveInTree >= treeLimit)
 		return refuse(
-			`This task already runs ${SUBAGENT_TREE_LIVE_LIMIT} agents, the most one task may run at once.`,
+			`This task already runs ${treeLimit} agents, the most one task may run at once.`,
 		);
 	const budget = childSubagentBudget(level, input.parentRemaining);
 	if (!budget) return refuse("Too little budget is left for another agent.");

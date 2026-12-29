@@ -1421,6 +1421,41 @@ async function loadTreeFor(
 }
 
 /**
+ * A parent's starts under way, in the order they began. Those of one step load
+ * the tree at the same moment; counting only what it held, all of them passed
+ * the limit (eight of four, 2026-12-29).
+ */
+type ChildStart = { childId?: string; failed?: true };
+const startsUnderWay = new Map<string, Set<ChildStart>>();
+
+type SpawnInput = {
+	readonly role: SubagentRole;
+	/** Which roleModels entry applies (the judge is a reviewer with its own entry). */
+	readonly modelRole: ModelRole;
+	/** The lead's explicit model (subagentModel=on): overrides roleModels for this child only. */
+	readonly choice?: { model: ResolvedChildModel; notice?: string };
+	/** The lead asked for a writer isolated on its own machine. */
+	readonly separateMachine?: boolean;
+	readonly title: string;
+	readonly brief: (tree: LoadedTree) => Promise<string>;
+	readonly cap?: Partial<SubagentBudget>;
+	/**
+	 * checkerMode=pair: the checker is the pair's judge, or the reader is
+	 * its worker (whose budget comes from checkerWorkerBudget).
+	 */
+	readonly pair?: "judge" | "worker";
+	/** checkerMode=pair: workers sharing the worker token budget. */
+	readonly workerShare?: number;
+	/** checkerMode=pair: a worker on the judge's model (`model: "strong"`). */
+	readonly strongWorker?: true;
+	/** Lead mode fusion: a writer that persists across rounds, and its first round. */
+	readonly sidekick?: {
+		readonly kind: SidekickRoundKind;
+		readonly requestKey?: string;
+	};
+};
+
+/**
  * Admission, placement and start of one child: the agent tool's path, and
  * the runtime's for children it starts itself (the attempt loop's checker
  * and judge). `cap` lowers the admitted budget, never raises it.
@@ -1428,33 +1463,34 @@ async function loadTreeFor(
 async function spawnSubagent(
 	context: SubagentToolContext,
 	deps: SubagentToolDeps,
-	input: {
-		readonly role: SubagentRole;
-		/** Which roleModels entry applies (the judge is a reviewer with its own entry). */
-		readonly modelRole: ModelRole;
-		/** The lead's explicit model (subagentModel=on): overrides roleModels for this child only. */
-		readonly choice?: { model: ResolvedChildModel; notice?: string };
-		/** The lead asked for a writer isolated on its own machine. */
-		readonly separateMachine?: boolean;
-		readonly title: string;
-		readonly brief: (tree: LoadedTree) => Promise<string>;
-		readonly cap?: Partial<SubagentBudget>;
-		/**
-		 * checkerMode=pair: the checker is the pair's judge, or the reader is
-		 * its worker (whose budget comes from checkerWorkerBudget).
-		 */
-		readonly pair?: "judge" | "worker";
-		/** checkerMode=pair: workers sharing the worker token budget. */
-		readonly workerShare?: number;
-		/** checkerMode=pair: a worker on the judge's model (`model: "strong"`). */
-		readonly strongWorker?: true;
-		/** Lead mode fusion: a writer that persists across rounds, and its first round. */
-		readonly sidekick?: {
-			readonly kind: SidekickRoundKind;
-			readonly requestKey?: string;
-		};
-	},
+	input: SpawnInput,
 	workspace: AgentToolWorkspace,
+) {
+	const starts = startsUnderWay.get(context.parent.id) ?? new Set();
+	startsUnderWay.set(context.parent.id, starts);
+	const start: ChildStart = {};
+	const earlier = [...starts];
+	starts.add(start);
+	try {
+		return await spawnAfter(context, deps, input, workspace, earlier, start);
+	} catch (cause) {
+		if (!start.childId) start.failed = true;
+		throw cause;
+	} finally {
+		starts.delete(start);
+		if (!starts.size && startsUnderWay.get(context.parent.id) === starts)
+			startsUnderWay.delete(context.parent.id);
+	}
+}
+
+async function spawnAfter(
+	context: SubagentToolContext,
+	deps: SubagentToolDeps,
+	input: SpawnInput,
+	workspace: AgentToolWorkspace,
+	/** This parent's starts that began before this one. */
+	earlier: readonly ChildStart[],
+	start: ChildStart,
 ) {
 	const { parent } = context;
 	const { role } = input;
@@ -1468,13 +1504,20 @@ async function spawnSubagent(
 	const tree = await loadTreeFor(deps, parent);
 	const own = tree.nodes.find((node) => node.id === parent.id);
 	const parentRemaining = own ? subagentNodeRemaining(own) : builderRemaining();
+	const inTree = new Set(tree.sessions.map((session) => session.id));
+	const starting = earlier.filter(
+		(other) => !other.failed && !(other.childId && inTree.has(other.childId)),
+	).length;
 	const admission = subagentAdmission({
 		parentLevel: tree.level,
-		liveChildrenOfParent: tree.nodes.filter(
-			(node) => node.parentId === parent.id && node.live,
-		).length,
-		liveInTree: tree.nodes.filter((node) => node.live).length,
+		liveChildrenOfParent:
+			tree.nodes.filter((node) => node.parentId === parent.id && node.live)
+				.length + starting,
+		liveInTree: tree.nodes.filter((node) => node.live).length + starting,
 		parentRemaining: parentRemaining ?? builderRemaining(),
+		sharedMachine:
+			context.helperMachine === "worktree" &&
+			!isComputerWorkspace(String(workspace.vm)),
 	});
 	if (!admission.admitted) throw new Error(admission.reason);
 	const admitted =
@@ -1547,6 +1590,7 @@ async function spawnSubagent(
 			throw cause;
 		});
 	const childId = child.id;
+	start.childId = childId;
 	const startScope = {
 		userId: parent.userId,
 		projectId: parent.projectId,
