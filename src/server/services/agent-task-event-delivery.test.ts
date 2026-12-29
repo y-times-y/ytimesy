@@ -16,12 +16,14 @@ const mocks = vi.hoisted(() => ({
 	ack: vi.fn(),
 	send: vi.fn(),
 	claim: vi.fn(),
+	claimWaiting: vi.fn(),
 	defer: vi.fn(),
 	delivered: vi.fn(),
 	session: vi.fn(),
 }));
 vi.mock("#/server/adapters/agent-task-events", () => ({
 	claimAgentTaskEvent: mocks.claim,
+	claimWaitingAgentTaskEvents: mocks.claimWaiting,
 	deferAgentTaskEvent: mocks.defer,
 	markAgentTaskEventDelivered: mocks.delivered,
 }));
@@ -44,6 +46,8 @@ vi.mock("./session-workspace-machines", () => ({
 beforeEach(() => {
 	vi.clearAllMocks();
 	mocks.accepted.mockResolvedValue(false);
+	mocks.claimWaiting.mockResolvedValue([]);
+	mocks.defer.mockResolvedValue(true);
 	mocks.send.mockReturnValue(
 		Effect.succeed({
 			connection: { status: "authenticated" },
@@ -165,6 +169,99 @@ describe("subagent report messages", () => {
 		expect(message).toContain("Treat it as a claim");
 		expect(message).toContain("give a full report");
 		expect(subagentReportMessage(event("blocked"))).toContain("Evidence here");
+	});
+});
+
+describe("reports waiting for one idle chat", () => {
+	const reportFrom = (name: string): AgentTaskEvent => ({
+		...event("completed"),
+		id: `event-${name}`,
+		parentSessionId: "main",
+		childSessionId: `child-${name}`,
+		payload: { message: `${name} finished` },
+	});
+	const sessions = (turnStatus: string, roles: Record<string, unknown> = {}) =>
+		mocks.session.mockImplementation(async (_user: string, id: string) =>
+			id === "main"
+				? { ...parent, id, parentSessionId: null, turnStatus }
+				: {
+						...parent,
+						id,
+						agentRole: id in roles ? roles[id] : "writer",
+					},
+		);
+	beforeEach(() => {
+		mocks.claim
+			.mockResolvedValueOnce(reportFrom("one"))
+			.mockResolvedValue(null);
+		mocks.claimWaiting.mockResolvedValue([
+			reportFrom("two"),
+			reportFrom("three"),
+		]);
+	});
+
+	it("all reach it in one turn, not a turn each", async () => {
+		sessions("completed");
+		await expect(deliverAgentTaskEvents({} as never)).resolves.toBe(3);
+		expect(mocks.send).toHaveBeenCalledTimes(1);
+		const sent = mocks.send.mock.calls[0]?.[2] as { runtimeText: string };
+		for (const name of ["one", "two", "three"])
+			expect(sent.runtimeText).toContain(`${name} finished`);
+		// The note on how to treat a report is said once.
+		expect(sent.runtimeText.split("Treat it as a claim")).toHaveLength(2);
+		for (const name of ["one", "two", "three"]) {
+			expect(mocks.ack).toHaveBeenCalledWith("main", `event-${name}`);
+			expect(mocks.delivered).toHaveBeenCalledWith(`event-${name}`);
+		}
+	});
+
+	it("a long report is cut on its own, and the others stay whole", async () => {
+		sessions("completed");
+		mocks.claim.mockReset();
+		mocks.claim
+			.mockResolvedValueOnce({
+				...reportFrom("one"),
+				payload: { message: "x".repeat(16_000) },
+			})
+			.mockResolvedValue(null);
+		await deliverAgentTaskEvents({} as never);
+		const sent = mocks.send.mock.calls[0]?.[2] as { runtimeText: string };
+		expect(sent.runtimeText).toContain("Report excerpt truncated");
+		expect(sent.runtimeText).toContain("three finished");
+	});
+
+	it("claims no other report while the chat's turn runs", async () => {
+		sessions("running");
+		await expect(deliverAgentTaskEvents({} as never)).resolves.toBe(0);
+		expect(mocks.claimWaiting).not.toHaveBeenCalled();
+	});
+
+	it("puts every report back when the turn could not start", async () => {
+		sessions("completed");
+		mocks.send.mockReturnValue(
+			Effect.succeed({
+				connection: { status: "authenticated" },
+				turnStatus: "failed",
+			}),
+		);
+		await expect(deliverAgentTaskEvents({} as never)).resolves.toBe(0);
+		for (const name of ["one", "two", "three"])
+			expect(mocks.defer).toHaveBeenCalledWith(
+				`event-${name}`,
+				"The parent wakeup turn failed.",
+			);
+		expect(mocks.delivered).not.toHaveBeenCalled();
+	});
+
+	it("leaves out one already read, and one that is no helper's report", async () => {
+		sessions("completed", { "child-three": null });
+		mocks.accepted.mockImplementation(
+			async (_chat: string, id: string) => id === "event-two",
+		);
+		await expect(deliverAgentTaskEvents({} as never)).resolves.toBe(3);
+		const sent = mocks.send.mock.calls[0]?.[2] as { runtimeText: string };
+		expect(sent.runtimeText).not.toContain("two finished");
+		expect(sent.runtimeText).not.toContain("three finished");
 	});
 });
 

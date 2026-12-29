@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
@@ -51,12 +52,16 @@ import {
 	heldJobWeight,
 	tryAdmitJob,
 } from "../src/server/edge/background-job-admission";
-import { withJobExecutionContext } from "../src/server/edge/background-job-context";
+import {
+	jobExecutionContext,
+	withJobExecutionContext,
+} from "../src/server/edge/background-job-context";
 import { runClaimedJob } from "../src/server/edge/background-job-queue";
 import { JobTimeLimitReached } from "../src/server/edge/background-job-time-limit";
 import {
 	runQueuedJobs,
 	startBackgroundJob,
+	startJobFromChat,
 } from "../src/server/edge/background-jobs";
 
 const env = { HYPERDRIVE: { connectionString: "fixture" } } as never;
@@ -166,6 +171,33 @@ describe("admission is idempotent by job id", () => {
 			expect(await startBackgroundJob(env, job)).toBe("done");
 		});
 		expect(pending).toHaveLength(1);
+	});
+
+	it("starts a job someone waits for at once from a chat's own object, outside what the chat was doing", async () => {
+		const pending: Promise<unknown>[] = [];
+		const inChat = new AsyncLocalStorage<string>();
+		const seen: unknown[] = [];
+		handlers.deliver.mockImplementation(async () => {
+			seen.push(inChat.getStore(), jobExecutionContext() !== undefined);
+			return "delivered";
+		});
+		const job = peer();
+		const chat = { waitUntil: (p: Promise<unknown>) => void pending.push(p) };
+		await inChat.run("the chat's turn", () => startJobFromChat(env, job, chat));
+		await Promise.all(pending);
+		expect((await row(job.id)).state).toBe("done");
+		// Jobs it queues itself (the woken chat's turn) start at once too.
+		expect(seen).toEqual([undefined, true]);
+	});
+
+	it("leaves a chat's slower jobs to the cron: its object is billed while it is awake", async () => {
+		const pending: Promise<unknown>[] = [];
+		const job = maintenance();
+		await startJobFromChat(env, job, {
+			waitUntil: (p: Promise<unknown>) => void pending.push(p),
+		});
+		expect(pending).toHaveLength(0);
+		expect((await row(job.id)).state).toBe("queued");
 	});
 
 	it("leaves a job without an execution context (a Durable Object caller) to the cron", async () => {
