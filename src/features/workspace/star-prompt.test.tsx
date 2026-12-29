@@ -41,7 +41,13 @@ it("holds the buttons while starring", () => {
 	expect(render("starring")).toMatch(/disabled=""/);
 });
 
-it("is built from the app's theme tokens, bottom right, inside a 16 px margin", () => {
+it("sits at the top, away from the message box and its Stop and Send", () => {
+	const html = render("ask");
+	expect(html).toMatch(/fixed right-4 top-14/);
+	expect(html).not.toMatch(/bottom-\d/);
+});
+
+it("is built from the app's theme tokens, at the right, inside a 16 px margin", () => {
 	const html = render("ask");
 	expect(html).toContain("bg-background");
 	expect(html).toContain("right-4");
