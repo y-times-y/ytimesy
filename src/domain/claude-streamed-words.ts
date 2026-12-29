@@ -20,6 +20,8 @@ import { maskSecretWindow, secretTextForms } from "./project-secret";
  */
 export const CLAUDE_WORDS_LINE = "ytimesy_words";
 export const CLAUDE_WORDS_GONE_LINE = "ytimesy_words_gone";
+/** Printed by the runner program once the model answers after a retry. */
+export const CLAUDE_ANSWERS_LINE = "ytimesy_answers";
 /** The least time between two lines of words. */
 export const CLAUDE_WORDS_EVERY_MS = 250;
 

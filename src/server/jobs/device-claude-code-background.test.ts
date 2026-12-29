@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BackgroundCommandExit } from "#/domain/background-command";
+import { liveStepLabel, liveStepOf } from "#/domain/live-step";
 import type { SessionItem, UserMessageItem } from "#/domain/session-item";
 import { runClaudeCodeOnComputer, stop } from "./device-claude-code";
 import {
@@ -58,6 +59,20 @@ const answer = (text) => {
     out({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: session });
     out({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'manual', pre_tokens: 20085, post_tokens: 4262 } });
     return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session });
+  }
+  const asks = () => out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
+  if (text.includes('drop the connection')) {
+    asks();
+    out({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 600, error_status: null, error: 'unknown', session_id: session });
+    asks();
+    slow = true;
+    setTimeout(() => out({ type: 'stream_event', session_id: session, event: { type: 'message_start', message: { id: 'm' } } }), 700);
+    return setTimeout(() => { slow = false; say('back'); pump(); }, 1400);
+  }
+  if (text.includes('wait in silence')) {
+    asks();
+    slow = true;
+    return setTimeout(() => { slow = false; say('back'); pump(); }, 2500);
   }
   if (text.includes('say nothing')) return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '', session_id: session });
   // Writes a long answer: a message with priority "now" cuts it, as in the real CLI.
@@ -205,6 +220,7 @@ function computer() {
 			finalize?: "completed" | "cancelled";
 			progress?: (items: readonly SessionItem[]) => void;
 			stopped?: () => boolean;
+			reach?: { probe: () => Promise<boolean>; quietMs?: number };
 		} = {},
 	) => {
 		const id = `turn-${++turns}`;
@@ -238,6 +254,7 @@ function computer() {
 				pollMs: 50,
 				...(extra.keep === false ? {} : { background }),
 				...(extra.taskWaitMs ? { taskWaitMs: extra.taskWaitMs } : {}),
+				...(extra.reach ? { reach: extra.reach } : {}),
 				env: {
 					...process.env,
 					HOME: root,
@@ -710,5 +727,60 @@ describe("the context of a Claude Code chat", () => {
 			text: "Compacted the conversation.",
 		});
 		expect(contextOf(items)?.compacting).toBe(false);
+	}, 30_000);
+});
+
+describe("a model request that gets no answer", () => {
+	const said = () => {
+		const labels: string[] = [];
+		return {
+			labels,
+			progress: (items: readonly SessionItem[]) => {
+				const step = liveStepOf(items);
+				const label = step ? liveStepLabel(step, null) : "";
+				if (labels.at(-1) !== label) labels.push(label);
+			},
+		};
+	};
+
+	it("says that the connection dropped until the model answers", async () => {
+		const { labels, progress } = said();
+		const { outcome, items } = await computer().run("drop the connection", {
+			progress,
+		});
+		expect(outcome).toBe("completed");
+		const at = labels.indexOf("Connection dropped, retrying");
+		expect(at).toBeGreaterThan(-1);
+		expect(labels[at + 1]).toBe("Thinking");
+		expect(items.some((item) => "step" in item)).toBe(false);
+	}, 30_000);
+
+	it("says that Claude cannot be reached while this computer measures it", async () => {
+		const { labels, progress } = said();
+		const answers = [true, false, false, true];
+		await computer().run("wait in silence", {
+			progress,
+			reach: { probe: async () => answers.shift() ?? true, quietMs: 300 },
+		});
+		const at = labels.indexOf("Can't reach Claude, still trying");
+		expect(at).toBeGreaterThan(-1);
+		expect(labels[at + 1]).toBe("Thinking");
+	}, 30_000);
+
+	it("keeps Thinking through the same silence when the connection works", async () => {
+		const { labels, progress } = said();
+		let asked = 0;
+		await computer().run("wait in silence", {
+			progress,
+			reach: {
+				probe: async () => {
+					asked++;
+					return true;
+				},
+				quietMs: 300,
+			},
+		});
+		expect(asked).toBeGreaterThan(1);
+		expect(labels.filter(Boolean)).toEqual(["Thinking"]);
 	}, 30_000);
 });

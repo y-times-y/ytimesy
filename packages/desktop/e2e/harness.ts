@@ -588,6 +588,11 @@ export const CLAUDE_SUGGESTION = "Now run the tests";
 /** A message that makes the fake Claude Code CLI wait 4 s before it asks the model: its turn is still starting, as on a slow computer. */
 export const CLAUDE_SLOW_START = "[start slowly]";
 
+/** A message that makes the fake Claude Code CLI lose its connection to the model for 4 s and ask again, as the real one says it (api_retry). */
+export const CLAUDE_CONNECTION_DROPS = "[connection drops]";
+/** A message that makes the fake Claude Code CLI wait 35 s for the model without a line, as the real one does while a request gets no answer. */
+export const CLAUDE_NO_ANSWER = "[no answer yet]";
+
 /** A message that makes the fake Claude Code CLI take 4 s to exit after it is told to stop, as the real one does with background tasks to clean up. */
 export const CLAUDE_SLOW_EXIT = "[exit slowly]";
 
@@ -732,6 +737,12 @@ const run = async () => {
     cutCall = () => call.abort();
     try {
       if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
+      if (prompt.includes(${JSON.stringify(CLAUDE_CONNECTION_DROPS)})) {
+        out({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 586, error_status: null, error: 'unknown', session_id: session });
+        if (partial) out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
+        await new Promise((done) => setTimeout(done, 4000));
+      }
+      if (prompt.includes(${JSON.stringify(CLAUDE_NO_ANSWER)})) await new Promise((done) => setTimeout(done, 35000));
       const response = await fetch(${JSON.stringify(`${modelUrl}/messages`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, signal: call.signal, body: JSON.stringify({ model: at('--model'), stream: true, max_tokens: 64, messages }) });
       if (!response.ok) {
         const body = (await response.text()).slice(0, 200);

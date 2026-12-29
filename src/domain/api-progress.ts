@@ -106,11 +106,38 @@ export function applyApiProgress(
 	];
 }
 
+const isCloudRetry = (item: SessionItem) =>
+	item.kind === "reasoning" && item.step?.cloud === true;
+
 function applyProgress(
-	items: readonly SessionItem[],
+	before: readonly SessionItem[],
 	turnId: string,
 	event: ApiAgentEvent,
 ): SessionItem[] {
+	let items = before;
+	// The retry a cloud chat shows ends with whatever comes next (a chat on this
+	// computer keeps its own step, claude-live-step.ts).
+	if (event.type !== "usage" && event.type !== "context") {
+		if (items.some(isCloudRetry))
+			items = items.filter((item) => !isCloudRetry(item));
+		if (event.type === "retrying")
+			return event.why
+				? [
+						...items,
+						{
+							kind: "reasoning",
+							id: SessionItemId(`${turnId}:step`),
+							summaries: [],
+							step: {
+								doing: "retrying",
+								why: event.why,
+								cloud: true,
+								startedAt: Date.now(),
+							},
+						},
+					]
+				: [...items];
+	}
 	if (event.type === "usage" || event.type === "context") {
 		let index = items.length - 1;
 		while (index >= 0 && items[index].kind !== "userMessage") index--;

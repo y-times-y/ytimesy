@@ -1,8 +1,19 @@
 import type { SessionItem } from "./session-item";
 
-/** What the agent does while nothing of it can be shown yet: it thinks, or writes a call. */
+/**
+ * What is known of a model request that got no answer: its connection failed,
+ * nothing came back in time, the provider refused it for now, or this computer
+ * was measured not to reach the provider.
+ */
+export type RetryReason = "connection" | "no-answer" | "busy" | "unreachable";
+
+/** What the agent does while nothing of it can be shown yet: it thinks, writes a call, or asks the model again. */
 export type LiveStep = {
-	readonly doing: "thinking" | "command" | "call";
+	readonly doing: "thinking" | "command" | "call" | "retrying";
+	/** Why the model is asked again. */
+	readonly why?: RetryReason;
+	/** The connection is a cloud computer's, not the person's. */
+	readonly cloud?: true;
 	/** On the clock of the computer that runs the agent. */
 	readonly startedAt: number;
 	/** Lines written so far. */
@@ -16,12 +27,22 @@ export function liveStepOf(items: readonly SessionItem[]): LiveStep | null {
 	for (let index = items.length - 1; index >= 0; index--) {
 		const item = items[index];
 		if (item?.kind === "reasoning" && item.step) return item.step;
+		// One an interrupted turn left behind is not this turn's.
+		if (item?.kind === "userMessage" && !item.queued) return null;
 	}
 	return null;
 }
 
 /** `now` is null before the page has a clock (the server's render). */
 export function liveStepLabel(step: LiveStep, now: number | null): string {
+	if (step.doing === "retrying") {
+		if (step.why === "busy") return "Claude is busy, retrying";
+		if (step.why === "no-answer") return "No answer from Claude yet, retrying";
+		if (step.why === "unreachable") return "Can't reach Claude, still trying";
+		return step.cloud
+			? "Connection to Claude dropped, retrying"
+			: "Connection dropped, retrying";
+	}
 	if (step.doing !== "thinking") {
 		const what = step.doing === "command" ? "Writing a command" : "Writing";
 		return step.lines && step.lines > 1 ? `${what}, ${step.lines} lines` : what;

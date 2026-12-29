@@ -1,6 +1,9 @@
 import { CLAUDE_BOX_TOOLS_ACTIVE } from "./claude-box-tools";
 import { CLAUDE_FEED_SENDER_SOURCE } from "./claude-feed-sender";
-import { CLAUDE_WORDS_SENDER_SOURCE } from "./claude-streamed-words";
+import {
+	CLAUDE_ANSWERS_LINE,
+	CLAUDE_WORDS_SENDER_SOURCE,
+} from "./claude-streamed-words";
 
 /**
  * Without comments and indentation: it goes to the machine with every run,
@@ -160,7 +163,14 @@ const count = (run) => {
 };
 try {
 	const run = query({ prompt: read("prompt"), options });
+	let retrying = false;
 	for await (const given of run) {
+		// The first of an answer is not printed (words.piece): say that it came.
+		if (given.subtype === "api_retry") retrying = true;
+		else if (retrying && given.type === "stream_event") {
+			retrying = false;
+			await print({ type: ${JSON.stringify(CLAUDE_ANSWERS_LINE)} });
+		}
 		if (words.piece(given)) continue;
 		const message = words.whole(given);
 		// Before the result is read: it ends the run, and the answer must come first.

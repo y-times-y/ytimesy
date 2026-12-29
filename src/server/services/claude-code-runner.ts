@@ -1047,6 +1047,8 @@ class ClaudeLineReader {
 					type: "context",
 					compacting: effect.active,
 				});
+			else if (effect.kind === "retrying")
+				await this.input.onEvent({ type: "retrying", why: effect.why });
 			// The SDK script's suggestion is read apart (suggestionOfRun): it follows the result.
 			else if (effect.kind === "event") {
 				if (

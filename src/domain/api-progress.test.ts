@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyApiProgress, recordedContextUsage } from "./api-progress";
 import { SessionItemId } from "./ids";
+import { liveStepOf } from "./live-step";
 import { type SessionItem, sessionItemsFromUnknown } from "./session-item";
 
 it("retains tool inputs and results for inspection", () => {
@@ -245,4 +246,33 @@ it("shows a computer use request as its own card, and hides the call", () => {
 		output: { requested: false },
 	});
 	expect(refused.some((i) => i.kind === "computerUseRequest")).toBe(false);
+});
+
+describe("a cloud chat whose Claude Code asks the model again", () => {
+	const user = {
+		kind: "userMessage" as const,
+		id: SessionItemId("u"),
+		text: "Go",
+	};
+	const retrying = applyApiProgress([user], "t", {
+		type: "retrying",
+		why: "connection",
+	});
+	it("says so once, whatever is counted meanwhile", () => {
+		const again = applyApiProgress(
+			applyApiProgress(retrying, "t", { type: "context", compacting: false }),
+			"t",
+			{ type: "retrying", why: "busy" },
+		);
+		expect(again).toHaveLength(2);
+		expect(liveStepOf(again)).toMatchObject({ why: "busy", cloud: true });
+	});
+	it("ends with the answer, or with the turn", () => {
+		for (const event of [
+			{ type: "retrying", why: null },
+			{ type: "text-delta", id: "a", text: "Hi" },
+			{ type: "finish", inputTokens: 1, outputTokens: 1, reason: "error" },
+		] as const)
+			expect(liveStepOf(applyApiProgress(retrying, "t", event))).toBeNull();
+	});
 });

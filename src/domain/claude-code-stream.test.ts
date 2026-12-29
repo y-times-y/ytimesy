@@ -50,6 +50,19 @@ describe("Claude Code stream-json", () => {
 		expect(status({ status: "requesting" })).toEqual([]);
 	});
 
+	it("tells why the model is asked again, and when it answers", () => {
+		const line = (fields: object) =>
+			claudeCodeEffects(JSON.stringify(fields), "k", context);
+		const retry = (error_status: number | null) =>
+			line({ type: "system", subtype: "api_retry", attempt: 1, error_status });
+		expect(retry(null)).toEqual([{ kind: "retrying", why: "connection" }]);
+		expect(retry(529)).toEqual([{ kind: "retrying", why: "busy" }]);
+		expect(retry(401)).toEqual([]);
+		expect(line({ type: "ytimesy_answers" })).toEqual([
+			{ kind: "retrying", why: null },
+		]);
+	});
+
 	it("reads its own breakdown of the context", () => {
 		const answer = (response: object) =>
 			claudeCodeEffects(
