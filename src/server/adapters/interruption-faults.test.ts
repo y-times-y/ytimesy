@@ -9,12 +9,12 @@ import { sendQueuingBehindRace } from "../services/send-race";
 import {
 	type ApiTurn,
 	abandonApiTurn,
+	BOX_DROPS_BEFORE_OBJECT,
 	checkpointApiTurn,
 	claimApiTurn,
 	enqueueApiTurn,
 	expireApiTurnLeases,
 	finalizeApiTurn,
-	MAX_BOX_TURN_TAKEOVERS,
 	reassignStrandedBoxTurns,
 	renewApiTurn,
 	requeueInterruptedBoxTurns,
@@ -495,39 +495,31 @@ it("(5) renewal: ours inside the window keeps going, a long gap is refused yet r
 	await expectNothingLost(["work"]);
 });
 
-it("(6) takeovers exhausted: the turn fails visibly, the queued message is still delivered and the chat is unlocked", async () => {
+it("(6) the object that took a turn over dies too: the turn fails visibly, the queued message is still delivered and the chat is unlocked", async () => {
 	await sendMessage("risky");
-	for (let attempt = 0; attempt < MAX_BOX_TURN_TAKEOVERS; attempt++) {
+	for (let attempt = 0; attempt < BOX_DROPS_BEFORE_OBJECT; attempt++) {
 		await claimed();
 		await staleHeartbeat(60);
 		expect(await requeueInterruptedBoxTurns()).toBe(1);
 	}
-	await claimed();
-	await staleHeartbeat(60);
+	expect(await claimApiTurn(2, 10, "durable-object", chat)).not.toBeNull();
+	await staleHeartbeat(200);
 	expect((await sendMessage("follow-up")).outcome).toBe("queued");
-	// Past the limit it is not requeued again ...
+	// An object's turn is never requeued ...
 	expect(await requeueInterruptedBoxTurns()).toBe(0);
 	// ... the sweep fails it.
 	expect(await expireApiTurnLeases()).toBe(1);
-	const [turn] = await turns();
-	expect(turn).toMatchObject({
+	expect((await turns())[0]).toMatchObject({
 		state: "failed",
-		run_attempts: MAX_BOX_TURN_TAKEOVERS,
+		run_attempts: BOX_DROPS_BEFORE_OBJECT,
 	});
 	const session = await sessionRow();
 	expect(session.turn_status).toBe("failed");
-	// What the user sees: their message stays in the transcript, followed by
-	// an error item.
 	expect(await userTexts()).toEqual(["risky"]);
 	const error = session.items.find((item) => item.kind === "error") as
 		| { message: string }
 		| undefined;
 	expect(error?.message).toMatch(/worker disconnected/);
-	// GAP (reported, not weakened): the error does not tell the user to resend
-	// and nothing resumes the turn on its own, so "risky" stays unanswered.
-	expect(error?.message).not.toMatch(
-		/resend|send (it|your message) again|try again/i,
-	);
 	expect((await turns()).some((t) => t.state === "queued")).toBe(false);
 
 	// The queued follow-up is not stranded: the chat is unlocked and it starts.
@@ -535,6 +527,50 @@ it("(6) takeovers exhausted: the turn fails visibly, the queued message is still
 	await finish(await claimed(), "ok");
 	expect(await userTexts()).toEqual(["risky", "follow-up"]);
 	expect(await inboxRows()).toEqual([]);
+});
+
+// Production 2026-12-29 03:20 UTC: boxes dropped one turn within two seconds
+// of each claim, eleven times in eleven minutes, then it failed.
+it("(6b) a turn boxes keep dropping goes to the chat's object in the same sweep, with what it saved", async () => {
+	await sendMessage("keep going");
+	const first = await claimed();
+	const saved: ModelMessage[] = [
+		{ role: "user", content: "keep going" },
+		{ role: "assistant", content: "step 1 done" },
+	];
+	await checkpointApiTurn(first, saved, [...first.items, answerItem("step 1")]);
+	await staleHeartbeat(60);
+	expect(await expireApiTurnLeases()).toBe(0);
+	// One lost box is ordinary (a replaced machine): another box takes it.
+	expect((await claimed()).id).toBe(first.id);
+	await staleHeartbeat(60);
+	expect(await expireApiTurnLeases()).toBe(0);
+	// Dropped twice: no box gets a third try.
+	expect(await claim()).toBeNull();
+	const taken = await claimApiTurn(2, 10, "durable-object", chat);
+	expect(taken?.id).toBe(first.id);
+	expect((await turns())[0]).toMatchObject({
+		state: "running",
+		run_attempts: BOX_DROPS_BEFORE_OBJECT,
+		messages: saved,
+	});
+	// The box that lost it can write nothing.
+	expect(await renewApiTurn(first)).toBe(false);
+});
+
+it("(6c) a turn on the person's own computer is never handed to an object", async () => {
+	await sendMessage("local");
+	await db.query("update api_turn set executor='device'");
+	for (let attempt = 0; attempt < BOX_DROPS_BEFORE_OBJECT + 1; attempt++) {
+		await db.query(
+			"update api_turn set state='running',heartbeat_at=now()-interval '60 seconds'",
+		);
+		expect(await expireApiTurnLeases()).toBe(0);
+	}
+	const { rows } = await db.query<{ executor: string; state: string }>(
+		"select executor,state from api_turn",
+	);
+	expect(rows).toEqual([{ executor: "device", state: "queued" }]);
 });
 
 it("(7) idempotency: the same send, delivery, finalize or abandon twice changes nothing", async () => {

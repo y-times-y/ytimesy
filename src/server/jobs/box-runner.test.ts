@@ -15,7 +15,7 @@ import {
 	TRANSIENT_RETRY_WINDOW_MS,
 } from "#/domain/turn-interruption";
 import { MAX_BOX_STEP_RETRIES, runBoxTurn } from "./box-runner";
-import { edgeTurnDeps } from "./box-turn-loop";
+import { edgeTurnDeps, loadTurnHistory } from "./box-turn-loop";
 import { TurnBoxLeaseLost } from "./turn-box-client";
 import { TurnBoxVmRefused } from "./turn-box-vm-machines";
 
@@ -344,4 +344,46 @@ describe("Stop while a turn waits", () => {
 			runBoxTurn(machines, turn({ items }), started(made, run)),
 		).resolves.toBe("cancelled");
 	});
+});
+
+// Production 2026-12-29: a failed first load dropped the turn at once, and
+// only the lease running out 45 s later let anyone try again.
+describe("loading a claimed turn", () => {
+	const history = { version: "1", messages: [], items: [] };
+
+	it("tries again when the load fails, then runs", async () => {
+		const load = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("Turn box history failed (503)."))
+			.mockResolvedValue(history);
+		const pause = vi.fn(async () => undefined);
+		await expect(
+			loadTurnHistory({ history: load } as never, pause),
+		).resolves.toBe(history);
+		expect(load).toHaveBeenCalledTimes(2);
+		expect(pause).toHaveBeenCalledTimes(1);
+	});
+
+	it("ends with the real cause when it keeps failing", async () => {
+		const load = vi.fn(async () => {
+			throw new Error("Turn box history failed (413).");
+		});
+		await expect(
+			loadTurnHistory({ history: load } as never, async () => undefined),
+		).rejects.toThrow("Turn box history failed (413).");
+		expect(load).toHaveBeenCalledTimes(3);
+	});
+
+	it.each([new TurnBoxLeaseLost(), new ApiTurnCancelled()])(
+		"never repeats it for a turn that is stopped or another's: %s",
+		async (error) => {
+			const load = vi.fn(async () => {
+				throw error;
+			});
+			await expect(
+				loadTurnHistory({ history: load } as never, async () => undefined),
+			).rejects.toBe(error);
+			expect(load).toHaveBeenCalledTimes(1);
+		},
+	);
 });
