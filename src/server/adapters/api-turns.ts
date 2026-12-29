@@ -92,6 +92,8 @@ import { alertMachineCannotStart } from "./owner-alerts";
 import { observePeerInbox } from "./peer-inbox-observation";
 import { inboxId } from "./queued-user-messages";
 import {
+	APPENDED_SET,
+	LOCKED_FOR_APPEND,
 	SESSION_REWRITE_ATTEMPTS,
 	sessionItemsSql,
 	sessionUnchangedSql,
@@ -1933,6 +1935,17 @@ function captureSettledTurns(rows: readonly SettledTurnRow[]) {
 export { ABANDONED_TURN_MESSAGE };
 
 /**
+ * The CTEs that add a failed turn's error line to its chat (`saved` is the
+ * failed turn). The line is the chat's content: a chat whose content stays on
+ * its computer gets only the state, and the computer writes its own line when
+ * it is back (local-first phase 3).
+ */
+const lostTurnNote = (message: string) =>
+	`locked as (select s.id,s.content_home,${LOCKED_FOR_APPEND} from agent_session s where s.id in(select session_id from saved) for update of s),
+	 written as (select locked.id,agent_session_write_turn_rows(locked.id,saved.id::text || ':lost',jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',${message})),locked.rev) as base
+	  from locked join saved on saved.session_id=locked.id where locked.content_home is distinct from 'device')`;
+
+/**
  * Fails the turn the executor has just stopped driving, now. Waiting for its
  * lease to lapse left the chat "running" for three minutes with a generic
  * message. Fenced by the lease, so only the attempt that owns the turn (or a
@@ -1949,10 +1962,11 @@ export async function abandonApiTurn(
 	 update api_turn set state='failed',updated_at=now()
 	 where id=$1 and lease_id=$2 and state='running'
 	 returning session_id,id,state,created_at,executor
-	) update agent_session s set turn_status='failed',
-	 items=${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message',$3::text)),
+	), ${lostTurnNote("$3::text")}
+	update agent_session s set turn_status='failed',${APPENDED_SET},
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
-	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`,
+	 from saved join locked on locked.id=saved.session_id left join written on written.id=locked.id
+	 where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`,
 		[turnId, leaseId, message],
 	);
 	captureSettledTurns(result.rows ?? []);
@@ -2230,11 +2244,13 @@ const FAIL_STALE_TURNS_SQL = () => `with saved as (
 	 where state='running' and not cancel_requested and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end
 	 returning session_id,id,state,created_at,executor
-	) update agent_session s set turn_status='failed',
-	 -- The error item is the chat's content: a chat whose content stays on its computer gets only the state, and the computer writes its own error item when it is back (local-first phase 3).
-	 items=case when s.content_home='device' then s.items else ${sessionItemsSql("s")} || jsonb_build_array(jsonb_build_object('kind','error','id',saved.id::text || ':lost','message','The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.')) end,
+	), ${lostTurnNote(
+		"'The worker disconnected. Inspect the workspace before continuing; uncertain tool calls were not replayed.'",
+	)}
+	update agent_session s set turn_status='failed',${APPENDED_SET},
 	 task_state=case when parent_session_id is null then task_state else 'failed' end,updated_at=now()
-	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
+	 from saved join locked on locked.id=saved.session_id left join written on written.id=locked.id
+	 where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 
 type RequeuedTurnRow = { id: string; session_id: string };
 

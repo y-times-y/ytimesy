@@ -80,9 +80,10 @@ const row = async (id: string) =>
 			listed_model_id: string;
 			harness: string;
 			items: { id: string; kind: string; message?: string }[];
-		}>("select listed_model_id,harness,items from agent_session where id=$1", [
-			id,
-		])
+		}>(
+			"select listed_model_id,harness,agent_session_effective_items(agent_session) as items from agent_session where id=$1",
+			[id],
+		)
 	).rows[0];
 
 it("an idle thread: model changes, harness and history stay, one quiet line is added", async () => {

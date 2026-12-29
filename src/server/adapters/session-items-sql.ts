@@ -37,3 +37,15 @@ export function sessionUnchangedSql(row = "agent_session") {
 
 /** Tries of a write that a send (sessionUnchangedSql) can turn away. */
 export const SESSION_REWRITE_ATTEMPTS = 5;
+
+/**
+ * Adding one item to a chat inside a larger statement, without rewriting the
+ * chat: `locked` (this select list, `for update`) takes the row and its next
+ * revision, agent_session_write_turn_rows adds the item after what is saved
+ * by then (it reads the rows afresh, unlike sessionItemsSql), and this `set`
+ * stamps the chat. `written` may be missing for a chat that gets no item.
+ */
+export const LOCKED_FOR_APPEND =
+	"s.items_rev+1 as rev,coalesce(s.items_len,jsonb_array_length(s.items)) as len";
+export const APPENDED_SET =
+	"items_rev=case when written.base is null then s.items_rev else locked.rev end,items_len=case when written.base is null then s.items_len else locked.len end,items_base=case when written.base<coalesce(s.items_base,locked.len) then written.base else s.items_base end";

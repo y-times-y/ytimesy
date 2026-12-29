@@ -6,8 +6,14 @@ import type { PGlite } from "@electric-sql/pglite";
 import { Pool } from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { SessionItemId } from "#/domain/ids";
-import { patchSettledTurnItem, replaceSettledTurnItem } from "./api-turns";
+import { applyBackgroundCommandExits } from "./agent-sessions";
+import {
+	abandonApiTurn,
+	patchSettledTurnItem,
+	replaceSettledTurnItem,
+} from "./api-turns";
 import { addSessionRequestUsage } from "./subagents";
+import { setThreadModel } from "./thread-model";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 /**
@@ -18,7 +24,7 @@ import { ensureTranscriptSchema } from "./transcript-test-schema";
 const holder = vi.hoisted(() => ({ pool: undefined as unknown }));
 vi.mock("./database", () => ({ database: () => holder.pool }));
 vi.mock("./conversation-progress-wake", () => ({
-	wakeConversationProgress: vi.fn(),
+	wakeConversationProgress: async () => undefined,
 }));
 
 const linux = "/usr/lib/postgresql";
@@ -71,6 +77,10 @@ beforeAll(async () => {
 	holder.pool = pool;
 	await pool.query(`create table agent_session(id uuid primary key,user_id text,items jsonb not null default '[]',updated_at timestamptz default now());
 	 create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,items jsonb not null default '[]',updated_at timestamptz default now());`);
+	await pool.query(`alter table agent_session add column project_id text default 'p',add column parent_session_id uuid,add column agent_role text,add column chat_role text,
+	  add column listed_model_id text,add column model_selection jsonb,add column task_state text,add column content_home text,add column harness text,add column task_access text;
+	 alter table api_turn add column lease_id uuid,add column created_at timestamptz default now(),add column executor text,add column model_id text,add column connection_revision text;
+	 create table agent_peer_inbox(id text primary key,recipient_id uuid,accepted boolean default false,queued_send jsonb);`);
 	await ensureTranscriptSchema({
 		exec: (sql: string) => pool.query(sql),
 		query: (sql: string) => pool.query(sql),
@@ -177,5 +187,131 @@ it.skipIf(!bin)(
 	"an item the chat does not hold is not tried again",
 	async () => {
 		expect(await patchSettledTurnItem(turn, "gone", { note: "x" })).toBe(false);
+	},
+);
+
+const command = {
+	id: "c1",
+	kind: "dynamicToolCall",
+	background: { id: "bg" },
+};
+const answer = { id: "a2", kind: "agentMessage", text: "The answer" };
+
+/** A running turn (u2) whose executor saves its answer, ending it or not, while `write` waits. */
+async function duringTurnWrite(
+	ends: boolean,
+	write: () => Promise<unknown>,
+	/** Runs to its end while the executor still holds the chat; `write` then follows. */
+	beside?: () => Promise<unknown>,
+) {
+	await pool.query("update agent_session set items=$2 where id=$1", [
+		chat,
+		JSON.stringify([first, command]),
+	]);
+	await pool.query("select agent_session_append_rows($1,$2::jsonb)", [
+		chat,
+		JSON.stringify([sent]),
+	]);
+	await pool.query(
+		"update agent_session set turn_status='running' where id=$1",
+		[chat],
+	);
+	await pool.query(
+		"update api_turn set state='running',lease_id=$1,items=$2 where id=$1",
+		[done, JSON.stringify({ from: "u2" })],
+	);
+	const executor = await pool.connect();
+	try {
+		await executor.query("begin");
+		await executor.query(
+			"update api_turn set state=$2,updated_at=now() where id=$1",
+			[done, ends ? "completed" : "running"],
+		);
+		await executor.query("select 1 from agent_session where id=$1 for update", [
+			chat,
+		]);
+		await executor.query(
+			"select agent_session_write_turn_rows($1,'u2',$2::jsonb,(select items_rev+1 from agent_session where id=$1))",
+			[chat, JSON.stringify([sent, answer])],
+		);
+		await executor.query(
+			"update agent_session set items_rev=items_rev+1,turn_status=$2 where id=$1",
+			[chat, ends ? "completed" : "running"],
+		);
+		if (beside) await beside();
+		const writing = write();
+		if (!beside)
+			await vi.waitFor(
+				async () => {
+					const waiting = await pool.query(
+						"select 1 from pg_stat_activity where wait_event_type='Lock'",
+					);
+					expect(waiting.rowCount).toBe(1);
+				},
+				{ timeout: 3_000, interval: 20 },
+			);
+		await executor.query("commit");
+		return await writing;
+	} finally {
+		// Destroyed, so a failed test leaves no open transaction behind.
+		executor.release(true);
+	}
+}
+
+it.skipIf(!bin)(
+	"changing the model as a turn ends keeps the turn's answer",
+	async () => {
+		await duringTurnWrite(true, () =>
+			setThreadModel({
+				userId: "u",
+				projectId: "p",
+				sessionId: chat,
+				modelId: "m",
+				harness: "codex",
+				line: "Model changed",
+				changeId: "x",
+			}),
+		);
+		const items = await saved();
+		expect(items.slice(0, 4)).toEqual([first, command, sent, answer]);
+		expect(items).toHaveLength(5);
+	},
+);
+
+it.skipIf(!bin)(
+	"a background command's exit leaves a running turn's chat alone",
+	async () => {
+		let result: unknown;
+		await duringTurnWrite(
+			true,
+			async () => undefined,
+			async () => {
+				result = await applyBackgroundCommandExits("u", chat, [
+					{ id: "bg", exitCode: 0, endedAt: 1, announced: false } as never,
+				]);
+			},
+		);
+		// Still open: the watcher closes the card on its next pass.
+		expect(result).toEqual({ changed: false, open: true });
+		expect((await saved()).map((item) => item.id)).toEqual([
+			"u1",
+			"c1",
+			"u2",
+			"a2",
+		]);
+	},
+);
+
+it.skipIf(!bin)(
+	"failing a turn as it saves progress keeps that progress",
+	async () => {
+		await duringTurnWrite(false, () => abandonApiTurn(done, done));
+		expect((await saved()).map((item) => item.id)).toEqual([
+			"u1",
+			"c1",
+			"u2",
+			"a2",
+			`${done}:lost`,
+		]);
 	},
 );
