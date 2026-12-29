@@ -187,7 +187,15 @@ class FakeRunner {
 	}
 }
 
-async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
+async function scenario(
+	options: {
+		dropSocketAfterTools?: boolean;
+		/** The chat's machine answers only once Claude started; the chat's path and hooks are known. */
+		sleepingMachine?: boolean;
+		/** The path is known, the repository's hooks are not. */
+		hooksUnknown?: boolean;
+	} = {},
+) {
 	const edge = await fakeEdge();
 	edge.row.messages = [{ role: "user", content: "read a.ts" }];
 	edge.row.items = [
@@ -336,6 +344,8 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 	runner.runs = `${HOME}/.ytimesy/claude-runs/${turnId}`;
 	const mcp: { tools: string[]; reply: unknown } = { tools: [], reply: null };
 	runner.onLaunch = async () => {
+		order.push("claude started");
+		claudeSpoke();
 		runner.emit({
 			type: "system",
 			subtype: "init",
@@ -522,11 +532,30 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 		return null;
 	};
 
+	const order: string[] = [];
+	let claudeSpoke = () => {};
+	const spoke = new Promise<void>((resolve) => {
+		claudeSpoke = resolve;
+	});
 	const vmEdge = {
-		ensure: async (): Promise<VmEnsureResponse> => ({
-			vm: "vm-1",
-			grant: { token: "scoped-token", linuxUser: "ubuntu", redactOnVm: false },
-		}),
+		ensure: async (): Promise<VmEnsureResponse> => {
+			// A machine asleep for weeks: here it takes until Claude has started
+			// (or 3 s, when the run waits for it).
+			if (options.sleepingMachine)
+				await Promise.race([
+					spoke,
+					new Promise((resolve) => setTimeout(resolve, 3_000)),
+				]);
+			order.push("machine ready");
+			return {
+				vm: "vm-1",
+				grant: {
+					token: "scoped-token",
+					linuxUser: "ubuntu",
+					redactOnVm: false,
+				},
+			};
+		},
 		pause: async () => "skipped" as const,
 		op: async () => ({}),
 		release: async () => undefined,
@@ -539,6 +568,16 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 		mode: 0o755,
 	});
 	writeFileSync(join(vmDir, "repo", "a.ts"), "export const ok = 1;\n");
+	if (options.sleepingMachine) {
+		ports.preparedCheckoutDirectory = async () => `${vmDir}/repo`;
+		if (!options.hooksUnknown) {
+			ports.verificationBaseline = async () => "a".repeat(40);
+			ports.sessionDerivedValue = async (args: unknown) =>
+				JSON.stringify(args).includes("lifecycle-hooks:")
+					? { version: 1, hooks: [] }
+					: null;
+		}
+	}
 	const vmCommands: string[] = [];
 	const guest: () => GuestExec = () => async (options) => {
 		vmCommands.push(options.command);
@@ -599,6 +638,10 @@ async function scenario(options: { dropSocketAfterTools?: boolean } = {}) {
 		vmCommands,
 		objectMessages,
 		sockets: () => sockets,
+		order,
+		repository: `${vmDir}/repo`,
+		/** Everything written for the run on its runner: its options and prompt. */
+		launched: () => [...runner.files.values()].join("\n"),
 	};
 }
 
@@ -656,6 +699,40 @@ describe("a Claude Code turn on a box", () => {
 				command.startsWith("python3 -c") && / \d+ \d+ [\d.]+$/.test(command),
 		);
 		expect(polls.length).toBeGreaterThan(0);
+	});
+
+	// 2026-12-28: a chat asleep for a month showed its first word after 60 s,
+	// 54 of them its machine's; Claude runs on its runner and needs only the path.
+	it("starts Claude while the chat's machine still wakes; its tools wait for the machine", async () => {
+		const s = await scenario({ sleepingMachine: true });
+		try {
+			await s.run();
+		} finally {
+			s.cleanup();
+		}
+		const items = s.edge.row.items as {
+			kind: string;
+			message?: string;
+			cause?: string;
+		}[];
+		const error = items.find((item) => item.kind === "error");
+		expect(error, `${error?.message} | ${error?.cause}`).toBeUndefined();
+		expect(s.edge.row.state).toBe("completed");
+		expect(s.order.slice(0, 2)).toEqual(["claude started", "machine ready"]);
+		// The run was told where the repository is, and its command ran there.
+		expect(s.launched()).toContain(s.repository);
+		expect(s.mcp.reply).toMatchObject({ isError: false });
+	});
+
+	it("waits for the machine when the chat's hooks are not known yet", async () => {
+		const s = await scenario({ sleepingMachine: true, hooksUnknown: true });
+		try {
+			await s.run();
+		} finally {
+			s.cleanup();
+		}
+		expect(s.edge.row.state).toBe("completed");
+		expect(s.order[0]).toBe("machine ready");
 	});
 
 	it("hears the run's call after its socket dropped: the object keeps it until the box is back", async () => {

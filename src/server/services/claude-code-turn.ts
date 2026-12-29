@@ -191,6 +191,13 @@ export async function runClaudeCodeTurnStep(input: {
 	 * so runs on a runner box alone.
 	 */
 	readonly workspace?: () => Promise<AgentToolWorkspace>;
+	/**
+	 * Start before `workspace` is ready: the repository's path as the chat
+	 * last reported it, all a run on a turn box's runner needs of the machine
+	 * to begin. Its tools wait for the workspace themselves. Ignored where the
+	 * machine itself is needed first (`claude` on it, box tools, a reader).
+	 */
+	readonly startIn?: string;
 	/** The machines before the session's scoping, to run as the default user. */
 	readonly machines?: WorkspaceMachines;
 	/**
@@ -274,15 +281,18 @@ export async function runClaudeCodeTurnStep(input: {
 				.then((token) => {
 					if (token) input.addRedaction(token);
 				});
+	const reader = isReaderRole(input.agentRole);
+	const startIn =
+		workspace && host && input.runner && !reader ? input.startIn : undefined;
 	const [ready, definitions] = await Promise.all([
-		workspace?.() ?? Promise.resolve(null),
+		(startIn ? null : workspace?.()) ?? Promise.resolve(null),
 		mcpToolDefinitions(input.tools),
 		redactingToken,
 	]);
 	const vm = ready?.vm ?? null;
 	// Without a machine the CLI runs in its own directory on the box.
-	const cwd = ready
-		? input.runner
+	const cwd = workspace
+		? input.runner || !ready
 			? CLAUDE_RUNNER_WORKDIR
 			: ready.cwd
 		: claudeRunnerSessionWorkdir(input.sessionId);
@@ -317,7 +327,6 @@ export async function runClaudeCodeTurnStep(input: {
 	const directTranscript = direct ? { direct } : {};
 	const running = new Set<Promise<void>>();
 	let timedCalls = 0;
-	const reader = isReaderRole(input.agentRole);
 	let ended = true;
 	const feed = host ? undefined : claudeTurnFeed(input.turnId);
 	// The chat's object previews the run's text between steps, redacted alike.
@@ -418,7 +427,7 @@ export async function runClaudeCodeTurnStep(input: {
 									"its runner is full (the disk is almost out of space), so it did not start.",
 								);
 							// Its own directory: Claude keys the session file by it.
-							if (!ready) {
+							if (!workspace) {
 								const made = await (box as NonNullable<typeof box>).shell(
 									`mkdir -p -- '${cwd}'`,
 									30_000,
@@ -434,7 +443,7 @@ export async function runClaudeCodeTurnStep(input: {
 			...(input.runner
 				? {
 						remote: {
-							repository: ready?.cwd ?? cwd,
+							repository: ready?.cwd ?? startIn ?? cwd,
 							workspaceTools: input.runner.workspaceTools,
 						},
 					}

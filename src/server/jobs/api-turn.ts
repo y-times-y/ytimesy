@@ -3606,6 +3606,11 @@ async function runApiTurnAttempt(
 							: {
 									workspace: checkout,
 									machines: unscopedMachines,
+									// As our own loop's early first request: the machine may
+									// still be waking. The step ends only once it is ready.
+									...(earlyPromptCheck && reportedDirectory
+										? { startIn: reportedDirectory }
+										: {}),
 								}),
 						// The Claude Code prompt has no builder instructions: it gets the names line.
 						...(receivesSecrets && !noWorkspace
@@ -3628,7 +3633,9 @@ async function runApiTurnAttempt(
 						// One workspace tool lifecycle on either host: commands must be
 						// registered for completion notices, Stop and restart recovery.
 						tools: claudeCodeBridgeToolSet(
-							tools,
+							earlyPromptCheck
+								? withPromptCheckGate(tools, earlyPromptCheck)
+								: tools,
 							[...Object.keys(webSearch), ...Object.keys(webFetch)],
 							true,
 						),
