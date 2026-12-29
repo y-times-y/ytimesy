@@ -40,17 +40,15 @@ test("on the web, a new person sees and can choose a repository, and Send says w
 				const at = `${size.width}x${size.height}`;
 				await page.setViewportSize(size);
 				await page.reload({ waitUntil: "domcontentloaded" });
-				const open = page.locator(".project-select").first();
-				await open.waitFor();
+				await web.openSidebar();
+				await page.getByRole("button", { name: "New project" }).first().click();
 				const row = page
 					.locator(".project-picker-choice", { hasText: "shop-app" })
 					.first();
 				const { ok } = await web.until(
-					async () => {
-						if (!(await page.locator(".project-picker").count()))
-							await open.click();
-						// What a finger or the mouse would hit in the middle of the row.
-						return row.evaluate((element) => {
+					// What a finger or the mouse would hit in the middle of the row.
+					() =>
+						row.evaluate((element) => {
 							const box = element.getBoundingClientRect();
 							const x = box.x + box.width / 2;
 							const y = box.y + box.height / 2;
@@ -59,8 +57,7 @@ test("on the web, a new person sees and can choose a repository, and Send says w
 								box.right <= window.innerWidth &&
 								element.contains(document.elementFromPoint(x, y))
 							);
-						});
-					},
+						}),
 					Boolean,
 					20_000,
 				);
