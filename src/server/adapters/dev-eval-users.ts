@@ -83,13 +83,10 @@ export async function isDevEvalUser(userId: string): Promise<boolean> {
 
 /**
  * What the synthetic test account runs, in production too: the product's
- * variant plus what is being tried live before real users get it. Now:
- * writer helpers that share their lead's machine.
+ * variant plus what is being tried live before real users get it (nothing
+ * now), so the check after a deploy runs what real users get.
  */
-const TEST_ACCOUNT_VARIANT: HarnessVariant = {
-	...PRODUCT_HARNESS_VARIANT,
-	helperMachine: "worktree",
-};
+const TEST_ACCOUNT_VARIANT: HarnessVariant = PRODUCT_HARNESS_VARIANT;
 
 /** The eval user's harness variant; the test account's; the product's for everyone else. */
 export async function harnessVariantForUser(
