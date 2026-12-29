@@ -182,6 +182,7 @@ import {
 	runQueuedJobs,
 	startBackgroundJob,
 	startClaimedTurn,
+	startJobFromChat,
 } from "./background-jobs";
 import {
 	answerClaudeCodeMcp,
@@ -1461,7 +1462,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 							this.withLocalConversation(active, () =>
 								withBackgroundJobDispatcher(
 									async (job) => {
-										await startBackgroundJob(this.env, job);
+										await startJobFromChat(this.env, job, this.ctx);
 									},
 									() =>
 										withConversationProgressWake(
@@ -2253,7 +2254,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 								async (job) => {
 									if (process.env.BACKGROUND_EXECUTION_ENABLED !== "1")
 										throw new Error("Background execution is disabled.");
-									await startBackgroundJob(this.env, job);
+									await startJobFromChat(this.env, job, this.ctx);
 								},
 								() =>
 									withConversationProgressWake(

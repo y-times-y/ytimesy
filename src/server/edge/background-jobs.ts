@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Effect } from "effect";
 import { type BackgroundJob, backgroundJob } from "../../domain/background-job";
 import {
@@ -23,7 +24,10 @@ import {
 	type TurnStartRequest,
 } from "../adapters/turn-start";
 import { deliverBackgroundJob } from "../services/background-job-delivery";
-import { jobExecutionContext } from "./background-job-context";
+import {
+	jobExecutionContext,
+	withJobExecutionContext,
+} from "./background-job-context";
 import { runClaimedJob } from "./background-job-queue";
 import { budgetAdmission } from "./budget-admission";
 import { durableObjectLocation } from "./durable-object-location";
@@ -153,17 +157,17 @@ export async function startClaimedTurn(
  * The job is recorded in Postgres; when this invocation is a Worker request or
  * cron tick (it has an execution context) the job also starts at once in that
  * Worker, billed for CPU only. A caller without one (a Durable Object) leaves
- * the job to the minute's cron.
+ * the job to the minute's cron, unless it says how to run it (startJobFromChat).
  */
 export async function startBackgroundJob(
 	env: EdgeExecutorEnvironment,
 	job: BackgroundJob,
+	run: RunJob | undefined = runInThisInvocation(),
 ): Promise<JobState> {
 	const parsed = backgroundJob.parse(job);
 	const { state, created } = await insertJob(parsed);
-	const ctx = jobExecutionContext();
-	if (created && ctx)
-		ctx.waitUntil(
+	if (created && run)
+		run(() =>
 			runQueuedJobs(env, { id: parsed.id }).catch(() => {
 				console.warn("Background job start failed; the cron retries it.", {
 					kind: parsed.kind,
@@ -171,6 +175,46 @@ export async function startBackgroundJob(
 			}),
 		);
 	return state;
+}
+
+type RunJob = (start: () => Promise<void>) => void;
+
+function runInThisInvocation(): RunJob | undefined {
+	const ctx = jobExecutionContext();
+	return ctx && ((start) => ctx.waitUntil(start()));
+}
+
+/**
+ * A chat's jobs that someone waits for: a helper's report, a message between
+ * agents, a wake. Left to the cron, eight helpers that finished together
+ * reached their lead one a minute (2026-12-29). They take seconds; the slower
+ * kinds stay with the cron, as the chat's object is billed while it is awake.
+ */
+const AT_ONCE_FROM_A_CHAT: ReadonlySet<BackgroundJob["kind"]> = new Set([
+	"task-event",
+	"peer-message",
+	"chat-wakes",
+]);
+
+/** The empty async context of this module's load: none of a chat's turn (its scope, its local turn coordination). */
+const outsideTheChat = AsyncLocalStorage.snapshot();
+
+/** startBackgroundJob for a chat's own Durable Object, which has no Worker invocation to run a job in. */
+export function startJobFromChat(
+	env: EdgeExecutorEnvironment,
+	job: BackgroundJob,
+	chat: Pick<ExecutionContext, "waitUntil">,
+): Promise<JobState> {
+	return startBackgroundJob(
+		env,
+		job,
+		AT_ONCE_FROM_A_CHAT.has(job.kind)
+			? (start) =>
+					chat.waitUntil(
+						outsideTheChat(() => withJobExecutionContext(chat, start)),
+					)
+			: undefined,
+	);
 }
 
 /** Most due jobs one cron tick takes; the rest wait for the next. */
