@@ -176,13 +176,32 @@ ytimesyShaders.dither(scene, document.getElementById("art"), { colors: ["#000000
 			const { page, errors } = await open(script);
 			expect(Object.keys((await colours(page))[0])).toEqual(["#ffffff"]);
 			const cdp = await browser.newBrowserCDPSession();
+			const graphicsProcess = async () =>
+				(await cdp.send("SystemInfo.getProcessInfo")).processInfo.find(
+					(process) => process.type === "GPU",
+				)?.id;
+			const before = await graphicsProcess();
 			await cdp.send("Browser.crashGpuProcess").catch(() => undefined);
-			await page.waitForTimeout(2500);
-			expect(Object.keys((await colours(page))[0])).toEqual(["#ffffff"]);
+			// The new process first, so the picture from before the restart never counts.
+			// How long both take is the machine's: 1 to 2 seconds here, more on a busy one.
+			await expect
+				.poll(
+					async () => {
+						const now = await graphicsProcess();
+						return now !== undefined && now !== before;
+					},
+					{ timeout: 10_000 },
+				)
+				.toBe(true);
+			await expect
+				.poll(async () => Object.keys((await colours(page))[0]), {
+					timeout: 10_000,
+				})
+				.toEqual(["#ffffff"]);
 			expect(errors).toEqual([]);
 			await page.close();
 		}
-	}, 30_000);
+	}, 60_000);
 
 	it("draws one pixel for each dot, and stays under a ceiling for printed dots on a huge window", async () => {
 		const { page } = await open(
