@@ -672,3 +672,20 @@ it("(10) production 2026-11-25 19:37: a box dies while its turn is asked to stop
 	await finish(await claimed(), "done");
 	await expectNothingLost(["long job", "then this"]);
 });
+
+it("a stop ends the turn it was given in: a subagent's next message starts work without it", async () => {
+	await db.query(
+		`update agent_session set agent_budget='{"steps":150,"minutes":30,"tokens":2000000,"stopAtStep":41}' where id=$1`,
+		[chat],
+	);
+	expect((await sendMessage("One more thing")).outcome).toBe("started");
+	const saved = await db.query<{ agent_budget: unknown }>(
+		"select agent_budget from agent_session where id=$1",
+		[chat],
+	);
+	expect(saved.rows[0]?.agent_budget).toEqual({
+		steps: 150,
+		minutes: 30,
+		tokens: 2_000_000,
+	});
+});

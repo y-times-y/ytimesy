@@ -19,7 +19,7 @@ const exists = async (db: PGlite, sql: string) =>
 
 export async function ensureTranscriptSchema(db: PGlite) {
 	await db.exec(
-		"alter table agent_session add column if not exists items jsonb not null default '[]', add column if not exists turn_status text, add column if not exists waiting_on text, add column if not exists updated_at timestamptz default now()",
+		"alter table agent_session add column if not exists items jsonb not null default '[]', add column if not exists turn_status text, add column if not exists agent_budget jsonb, add column if not exists waiting_on text, add column if not exists updated_at timestamptz default now()",
 	);
 	if (
 		!(await exists(
