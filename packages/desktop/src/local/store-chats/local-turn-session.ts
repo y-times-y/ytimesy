@@ -35,7 +35,10 @@ import {
 } from "../../../../../src/server/jobs/local-send.ts";
 import type { LocalTurnHooks } from "../../../../../src/server/jobs/local-turn-hooks.ts";
 import type { LocalYSquaredSource } from "../../../../../src/server/jobs/local-y-squared.ts";
-import type { TurnBoxTurnSession } from "../../../../../src/server/jobs/turn-box-client.ts";
+import {
+	SEEDED_HISTORY_VERSION,
+	type TurnBoxTurnSession,
+} from "../../../../../src/server/jobs/turn-box-client.ts";
 import { localAgentMessenger, localRouteOf } from "./agent-replies.ts";
 import { rememberView } from "./chat-reads.ts";
 import {
@@ -262,6 +265,57 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		return meta?.nextModel ?? localRouteOf(routes.get(chatId) ?? meta?.route);
 	};
 
+	/** Sends whose first rows are in the store already (send.store.receive). */
+	const receipts = new WeakSet<TurnBoxTurnSession>();
+	/** A turn's first rows: its message, the model's history and where the chat belongs. */
+	const receiveTurn = (
+		inner: TurnBoxTurnSession,
+		history: {
+			readonly items: readonly SessionItem[];
+			readonly messages: readonly unknown[];
+		},
+	) => {
+		const chatId = inner.turn.session_id;
+		const placement = placements.get(chatId);
+		store.receiveTurn({
+			chatId,
+			turnId: inner.turn.id,
+			epoch,
+			fromId: inner.itemsFrom ?? null,
+			items: history.items,
+			messages: history.messages,
+			messagesFrom: inner.messagesFrom,
+			modelId: inner.turn.model_id,
+		});
+		// What the chat runs on outlives this launch: a message another device
+		// sends after a restart continues it (a send needs the same route).
+		store.setChatMeta(chatId, {
+			route: {
+				modelId: inner.turn.model_id,
+				revision: inner.turn.connection_revision,
+			},
+			...(branches.get(chatId)
+				? { recordedBranch: branches.get(chatId)?.branch }
+				: {}),
+			// A turn that ran here alone: the store is the chat's only record,
+			// and where it belongs is written with its row.
+			...(inner.isStandalone
+				? {
+						localOnly: true,
+						...(placement
+							? {
+									folder: placement.folder,
+									// Not `projectId`: that is "the server lists this chat under it", and the
+									// server lists no local-only chat (the sidebar then keeps it under its folder).
+									placedProject: placement.projectId,
+									...(placement.sideOf ? { sideOf: placement.sideOf } : {}),
+								}
+							: {}),
+					}
+				: {}),
+		});
+	};
+
 	function session(inner: TurnBoxTurnSession): TurnBoxTurnSession {
 		const chatId = inner.turn.session_id;
 		const turnId = inner.turn.id;
@@ -280,8 +334,8 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 		});
 		// A claimed turn only warms the cache; a send the window started reads it.
 		inner.portCache ??= portCache(chatId, false);
-		let received = false;
-		let lastVersion: string | null = null;
+		let received = receipts.has(inner);
+		let lastVersion: string | null = received ? SEEDED_HISTORY_VERSION : null;
 		let behind = false;
 		const warned = new Set<string>();
 		const fromId = (items: readonly SessionItem[]) =>
@@ -310,51 +364,16 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 			if (result.version === lastVersion) return result;
 			lastVersion = result.version;
 			const wrote = local("receipt", () => {
-				const input = {
-					chatId,
-					turnId,
-					fromId: inner.itemsFrom ?? null,
-					items: result.items,
-					messages: result.messages,
-					messagesFrom: inner.messagesFrom,
-				};
-				if (!received) {
-					store.receiveTurn({
-						...input,
-						epoch,
-						modelId: inner.turn.model_id,
+				if (!received) receiveTurn(inner, result);
+				else
+					store.checkpoint({
+						chatId,
+						turnId,
+						fromId: inner.itemsFrom ?? null,
+						items: result.items,
+						messages: result.messages,
+						messagesFrom: inner.messagesFrom,
 					});
-					// What the chat runs on outlives this launch: a message another device
-					// sends after a restart continues it (a send needs the same route).
-					store.setChatMeta(chatId, {
-						route: {
-							modelId: inner.turn.model_id,
-							revision: inner.turn.connection_revision,
-						},
-						...(branches.get(chatId)
-							? { recordedBranch: branches.get(chatId)?.branch }
-							: {}),
-						// A turn that ran here alone: the store is the chat's only record,
-						// and where it belongs is written with its row.
-						...(inner.isStandalone
-							? {
-									localOnly: true,
-									...(placements.get(chatId)
-										? {
-												folder: placements.get(chatId)?.folder as string,
-												// Not `projectId`: that is "the server lists this chat under it", and the
-												// server lists no local-only chat (the sidebar then keeps it under its folder).
-												placedProject: placements.get(chatId)
-													?.projectId as string,
-												...(placements.get(chatId)?.sideOf
-													? { sideOf: placements.get(chatId)?.sideOf }
-													: {}),
-											}
-										: {}),
-								}
-							: {}),
-					});
-				} else store.checkpoint(input);
 			});
 			if (wrote) {
 				received = true;
@@ -754,6 +773,22 @@ export function createLocalHooks(options: LocalHooksOptions): LocalTurnHooks {
 								return state ? { state } : null;
 							},
 							null,
+						),
+					// Not `safe`: a write that failed is tried again, and reported, by the turn itself.
+					receive: (session, history) => {
+						try {
+							receiveTurn(session, history);
+							receipts.add(session);
+						} catch {
+							// The turn's own first write.
+						}
+					},
+					movedToCloud: (chatId) =>
+						safe(
+							"send-moved",
+							undefined,
+							() => Boolean(store.chatInfo(chatId)?.meta?.movedToCloud),
+							false,
 						),
 					discardTurn: (chatId, turnId) =>
 						safe(

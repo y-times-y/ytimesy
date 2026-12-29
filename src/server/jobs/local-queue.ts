@@ -44,6 +44,8 @@ export type SteeredMessage = {
 
 /** The released messages behind one chat's running turn, as that turn reads them. */
 export type QueuedSendsLink = {
+	/** How many messages wait here (a move to the cloud would leave them behind). */
+	readonly waiting?: () => number;
 	readonly released: () => readonly SteeredMessage[];
 	readonly taken: (messageId: string) => void;
 	readonly onRelease: (listener: () => void) => () => void;

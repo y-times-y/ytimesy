@@ -73,6 +73,8 @@ export const LOCAL_START_RETRY_MS = 2_000;
 export type LocalSendDeclined =
 	/** The local store is off, or the runner is stopped or refused. */
 	| "off"
+	/** The chat is in the cloud now: what this computer holds is a snapshot. */
+	| "moved-to-cloud"
 	| "not-a-local-route"
 	| "claude-code"
 	| "empty"
@@ -151,6 +153,19 @@ export type LocalSendStore = {
 	lastTurn(chatId: string): {
 		readonly state: string;
 	} | null;
+	/** Whether the chat moved to the cloud (this copy is a snapshot nobody reads). */
+	movedToCloud?(chatId: string): boolean;
+	/**
+	 * Writes a started send's message now, before the send is answered: the
+	 * queue lets go of it then, and the turn's own first write comes later.
+	 */
+	receive?(
+		session: TurnBoxTurnSession,
+		history: {
+			readonly items: readonly SessionItem[];
+			readonly messages: readonly unknown[];
+		},
+	): void;
 	/** Removes the turn's rows (the server never held the message). */
 	discardTurn(chatId: string, turnId: string): void;
 };
@@ -445,6 +460,7 @@ export function localSendDeclined(
 	const alone = runsLocalOnly(deps, request);
 	const content = contentDecline(request, { claudeCode: alone });
 	if (content) return content;
+	if (deps.store.movedToCloud?.(request.chatId)) return "moved-to-cloud";
 	const route = parseLocalRouteId(request.modelId);
 	if (!route) return "not-a-local-route";
 	const chat = deps.store.chat(request.chatId);
@@ -626,6 +642,7 @@ export async function startLocalSend(
 		const identity = identityFor(deps, request, leaseId);
 		const standalone = deps.localOnly.session(identity, request.newChat);
 		standalone.seedHistory({ messages, items: [userItem] }, userItem.id, 0);
+		deps.store.receive?.(standalone, { messages, items: [userItem] });
 		void deps
 			.run(standalone)
 			.then(
@@ -684,6 +701,7 @@ export async function startLocalSend(
 		}
 	};
 
+	deps.store.receive?.(session, { messages, items: [userItem] });
 	const wait = deps.wait ?? sleep;
 	let ended = false;
 	const running = deps.run(session).then(

@@ -812,6 +812,9 @@ export type StandalonePorts = (
 	args: unknown,
 ) => Promise<unknown>;
 
+/** The version of a history the computer built itself (seedHistory). */
+export const SEEDED_HISTORY_VERSION = "local-start";
+
 export class TurnBoxTurnSession {
 	/**
 	 * A turn that runs on the computer alone (local-only chats): same surface as
@@ -1074,7 +1077,7 @@ export class TurnBoxTurnSession {
 	) {
 		this.itemsFromId = itemsFrom;
 		this.messagesOffset = messagesFrom;
-		this.seededHistory = { version: "local-start", ...history };
+		this.seededHistory = { version: SEEDED_HISTORY_VERSION, ...history };
 	}
 	/**
 	 * The model SDK's settings: the edge proxy as base URL, a placeholder
