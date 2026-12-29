@@ -573,7 +573,18 @@ async function scenario(
 	if (options.sleepingMachine) {
 		ports.preparedCheckoutDirectory = async () => `${vmDir}/repo`;
 		if (!options.hooksUnknown) {
-			ports.verificationBaseline = async () => "a".repeat(40);
+			// A real commit: the waking machine reads the hooks at it again.
+			const git = (...args: string[]) =>
+				spawnSync(
+					"git",
+					["-c", "user.name=t", "-c", "user.email=t@example.test", ...args],
+					{ cwd: join(vmDir, "repo"), encoding: "utf8" },
+				).stdout.trim();
+			git("init", "-q");
+			git("add", "a.ts");
+			git("commit", "-q", "--no-gpg-sign", "-m", "first");
+			const head = git("rev-parse", "HEAD");
+			ports.verificationBaseline = async () => head;
 			ports[
 				options.hooksFromProject ? "projectDerivedValue" : "sessionDerivedValue"
 			] = async (args: unknown) =>
