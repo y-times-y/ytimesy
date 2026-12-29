@@ -20,3 +20,20 @@ export function sessionItemsSql(row = "agent_session") {
 export function sessionItemsColumn(row = "agent_session") {
 	return `${sessionItemsSql(row)} as items`;
 }
+
+/**
+ * For a statement that builds the whole array from `sessionItemsSql(row)` and
+ * can meet a send: true only while the chat is the one the statement read.
+ * An update that waited for the chat's row sees that row's new columns, but
+ * the function still reads agent_session_item as the statement first saw it,
+ * so a message a send had just added (a row only) was missing from the new
+ * array and the mirror trigger deleted it (production, 2026-12-28: the turn
+ * it started could never load). The inner read keeps the statement's first
+ * revision, so the update then matches nothing and its caller tries again.
+ */
+export function sessionUnchangedSql(row = "agent_session") {
+	return `${row}.items_rev=(select seen.items_rev from agent_session seen where seen.id=${row}.id)`;
+}
+
+/** Tries of a write that a send (sessionUnchangedSql) can turn away. */
+export const SESSION_REWRITE_ATTEMPTS = 5;
