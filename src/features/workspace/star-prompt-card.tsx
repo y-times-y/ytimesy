@@ -5,9 +5,10 @@ import { GithubMark } from "./github-mark";
 export type StarPromptCardState = "ask" | "starring" | "thanks";
 
 /**
- * The "Star on GitHub" card: one line, bottom right, built like the desktop
- * update note (theme tokens, the app's buttons). 6 rem up, so it clears the
- * composer's send button; inside a 16 px margin on a narrow window.
+ * The "Star on GitHub" card: one line, top right under the header, built like
+ * the desktop update note (theme tokens, the app's buttons). Never at the
+ * bottom: the message box moves up as the agents list grows, and the card then
+ * covered Stop and Send. Inside a 16 px margin on a narrow window.
  */
 export function StarPromptCard(props: {
 	readonly state: StarPromptCardState;
@@ -24,9 +25,9 @@ export function StarPromptCard(props: {
 			role="status"
 			aria-live="polite"
 			data-star-prompt={props.state}
-			className={`star-prompt pointer-events-none fixed right-4 bottom-24 z-[240] max-w-[calc(100vw-2rem)] transition-opacity duration-200 motion-reduce:transition-none ${props.leaving ? "opacity-0" : "opacity-100"}`}
+			className={`star-prompt pointer-events-none fixed right-4 top-14 z-[240] max-w-[calc(100vw-2rem)] transition-opacity duration-200 motion-reduce:transition-none ${props.leaving ? "opacity-0" : "opacity-100"}`}
 		>
-			<div className="pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-background py-2 pr-2 pl-3 text-xs shadow-sm animate-in fade-in-0 slide-in-from-bottom-2 duration-200 motion-reduce:animate-none">
+			<div className="pointer-events-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border bg-background py-2 pr-2 pl-3 text-xs shadow-sm animate-in fade-in-0 slide-in-from-top-2 duration-200 motion-reduce:animate-none">
 				<span className="flex min-w-0 items-center gap-2 font-medium text-foreground">
 					<GithubMark size={14} />
 					{props.state === "thanks"

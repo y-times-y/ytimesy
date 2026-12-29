@@ -3742,7 +3742,9 @@ export function SessionLauncher({
 										<ArrowUp className="size-4" />
 									</span>
 								</button>
-							) : !stoppable || draft.trim() || attachments.length ? (
+							) : !(stoppable || stopsHelpers) ||
+								draft.trim() ||
+								attachments.length ? (
 								<button
 									type="button"
 									className="session-send"
