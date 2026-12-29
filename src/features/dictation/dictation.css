@@ -1,0 +1,14 @@
+.dictation-control[data-state="listening"] {
+	background: #ff5f561f;
+	color: #ff7b73;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.dictation-control[data-state="listening"] svg {
+		animation: dictation-listening 1.6s ease-in-out infinite;
+	}
+}
+@keyframes dictation-listening {
+	50% {
+		opacity: 0.45;
+	}
+}

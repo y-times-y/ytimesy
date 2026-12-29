@@ -33,7 +33,7 @@ export const SECURITY_HEADERS: Readonly<Record<string, string>> = {
 	"X-Frame-Options": "SAMEORIGIN",
 	"Content-Security-Policy": contentSecurityPolicy(),
 	"Referrer-Policy": "strict-origin-when-cross-origin",
-	"Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+	"Permissions-Policy": "camera=(), microphone=(self), geolocation=()",
 };
 
 /** Pages reachable from the app but not for search engines (the page also says so in its own head). */

@@ -9,6 +9,9 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ## [Unreleased]
 
+### New
+- Dictate a message with the microphone in the message box. The sound stays on your computer; macOS asks once.
+
 ### Fixed
 - When a chat carries on with your other subscription, the Usage tab counts each model's tokens under that model.
 

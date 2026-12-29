@@ -2017,7 +2017,7 @@ details[open] > summary .session-activity-chevron {
 	}
 	.session-toolbar {
 		display: grid;
-		grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 44px;
+		grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 44px 44px;
 		gap: 2px;
 		padding: 8px;
 	}
@@ -2053,8 +2053,11 @@ details[open] > summary .session-activity-chevron {
 	.fast-control {
 		grid-area: 2 / 4;
 	}
-	.session-send {
+	.dictation-control {
 		grid-area: 1 / 4;
+	}
+	.session-send {
+		grid-area: 1 / 5;
 		justify-self: end;
 	}
 	.composer-control,
