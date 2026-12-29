@@ -303,7 +303,10 @@ import { reportInterruption } from "../services/interruption-monitoring";
 import { journaledToolOperation } from "../services/journaled-tool-operation";
 import { registerLiveTurn } from "../services/live-turn-abort";
 import { localToolsOnEverySurface } from "../services/local-surface-tools";
-import { cancellableMachines } from "../services/machine-call-signal";
+import {
+	cancellableMachines,
+	untilAborted,
+} from "../services/machine-call-signal";
 import { type MachineGitStep, machineGitStep } from "../services/machine-git";
 import {
 	recoveringMachines,
@@ -753,10 +756,13 @@ async function runApiTurnAttempt(
 	// The executor's step budget and turn deadline abort with a TimeoutError.
 	const stopForDeadline = () =>
 		abort.abort(
-			(step?.signal.reason as { name?: unknown } | undefined)?.name ===
-				"TimeoutError"
-				? new TurnTimeLimitReached()
-				: new Error("Durable step was interrupted."),
+			// A box's or computer's Stop (box-turn-loop.ts).
+			userStopped(step?.signal.reason)
+				? step?.signal.reason
+				: (step?.signal.reason as { name?: unknown } | undefined)?.name ===
+						"TimeoutError"
+					? new TurnTimeLimitReached()
+					: new Error("Durable step was interrupted."),
 		);
 	step?.signal.addEventListener("abort", stopForDeadline, { once: true });
 	if (step?.signal.aborted) stopForDeadline();
@@ -5316,27 +5322,6 @@ function modelSwitchItem(
 		...(usageBefore ? { usageBefore } : {}),
 		...(resetsAt !== undefined ? { resetsAt } : {}),
 	};
-}
-
-/**
- * Settles with `work`, or rejects with the signal's reason once it aborts;
- * the work itself keeps running to its own end.
- */
-export function untilAborted<T>(
-	work: Promise<T>,
-	signal: AbortSignal,
-): Promise<T> {
-	if (signal.aborted) {
-		work.catch(() => {});
-		return Promise.reject(signal.reason);
-	}
-	return new Promise<T>((resolve, reject) => {
-		const stop = () => reject(signal.reason);
-		signal.addEventListener("abort", stop, { once: true });
-		work
-			.then(resolve, reject)
-			.finally(() => signal.removeEventListener("abort", stop));
-	});
 }
 
 /** How long a finished step waits for a preparation its turn did not need. */

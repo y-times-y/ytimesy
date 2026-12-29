@@ -11,8 +11,24 @@ export class SendStoppedError extends Error {
 	}
 }
 
-type Job = { run: () => Promise<unknown>; stopped?: () => void };
-type Line = { sending: symbol | null; waiting: Job[] };
+/** What a send can use while it is the one being sent. */
+export type SendTurn = {
+	/** The next one waits however long this takes (it is waiting for the connection, and settles). */
+	readonly hold: () => void;
+	/** Aborts when the person presses Stop. */
+	readonly stopped: AbortSignal;
+};
+
+type Job = {
+	run: (turn: SendTurn) => Promise<unknown>;
+	stopped?: () => void;
+};
+type Line = {
+	sending: symbol | null;
+	/** Tells the send going out now about Stop. */
+	stop: AbortController;
+	waiting: Job[];
+};
 
 export function createSendsInOrder(options: {
 	/** A send with no answer for this long no longer holds back the next one. */
@@ -29,16 +45,26 @@ export function createSendsInOrder(options: {
 		}
 		const turn = Symbol();
 		line.sending = turn;
+		line.stop = new AbortController();
 		const done = () => {
 			clearTimeout(timer);
 			if (line.sending === turn) next(chatId, line);
 		};
 		const timer = setTimeout(done, options.maxWaitMs);
-		job.run().then(done, done);
+		job
+			.run({
+				hold: () => clearTimeout(timer),
+				stopped: line.stop.signal,
+			})
+			.then(done, done);
 	}
 
 	function join(chatId: string, job: Job, first = false) {
-		const line = lines.get(chatId) ?? { sending: null, waiting: [] };
+		const line = lines.get(chatId) ?? {
+			sending: null,
+			stop: new AbortController(),
+			waiting: [],
+		};
 		lines.set(chatId, line);
 		if (first) line.waiting.unshift(job);
 		else line.waiting.push(job);
@@ -46,14 +72,21 @@ export function createSendsInOrder(options: {
 	}
 
 	return {
-		send<T>(chatId: string | undefined, send: () => Promise<T>): Promise<T> {
+		send<T>(
+			chatId: string | undefined,
+			send: (turn: SendTurn) => Promise<T>,
+		): Promise<T> {
 			// A new chat's first message has nothing ahead of it.
-			if (!chatId) return send();
+			if (!chatId)
+				return send({
+					hold: () => {},
+					stopped: new AbortController().signal,
+				});
 			return new Promise<T>((sent, failed) =>
 				join(chatId, {
-					run: async () => {
+					run: async (turn) => {
 						try {
-							sent(await send());
+							sent(await send(turn));
 						} catch (error) {
 							failed(error);
 						}
@@ -72,6 +105,7 @@ export function createSendsInOrder(options: {
 			if (!line?.sending) return;
 			// Newest first: each goes back to the front of the message box.
 			for (const job of line.waiting.splice(0).reverse()) job.stopped?.();
+			line.stop.abort();
 			join(chatId, { run: stopAgain }, true);
 		},
 	};

@@ -19,6 +19,19 @@ function machines(ensure: () => Promise<string>) {
 }
 
 describe("a box turn's workspace", () => {
+	// 2026-12-28: Stop was not heard until the machine had woken.
+	it("stops waiting for a machine that is still waking when the turn is stopped", async () => {
+		const box = machines(() => new Promise<string>(() => undefined));
+		const stop = new AbortController();
+		const turn = boxTurnWorkspace(box);
+		turn.warm(owner);
+		const prepared = turn.workspace(box, owner, stop.signal)();
+		const reason = new Error("stopped");
+		stop.abort(reason);
+		await expect(prepared).rejects.toBe(reason);
+		expect(box.ensureRunning).toHaveBeenCalledTimes(1);
+	});
+
 	it("measures the scoped checkout note read separately from vm/ensure", async () => {
 		let time = 0;
 		const box = machines(async () => {

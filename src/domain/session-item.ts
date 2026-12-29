@@ -937,7 +937,25 @@ export type SendRecord = {
 	readonly confirmedAt?: number;
 	/** Its computer said it has the message, though no view holds it yet: sent, never "Sending…" or not started. */
 	readonly accepted?: true;
+	/** It is being sent until the server has it (persistent-send.ts): shown as "Sending…" however long that takes. */
+	readonly waiting?: true;
 };
+
+/** The records while a message waits for the connection, or no longer does. */
+export function sendsWaiting(
+	sends: readonly SendRecord[],
+	messageId: string,
+	waiting: boolean,
+	now: number,
+): SendRecord[] {
+	return sends.map((send) => {
+		if (send.id !== messageId || Boolean(send.waiting) === waiting) return send;
+		if (waiting) return { ...send, waiting: true as const };
+		// The time its views get to hold it starts now.
+		const { waiting: _waiting, ...rest } = send;
+		return { ...rest, sentAt: now };
+	});
+}
 
 /** The records once a computer said it has the message. */
 export function sendsAccepted(
@@ -1008,7 +1026,8 @@ export function sendUnanswered(
 	return sends.some(
 		(send) =>
 			send.confirmedAt === undefined &&
-			now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS &&
+			(send.waiting === true ||
+				now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS) &&
 			holdsSend(shown, send) &&
 			!holdsSend(items, send),
 	);
@@ -1021,7 +1040,7 @@ export function sendsStillHeld(
 ): SendRecord[] {
 	return sends.filter((send) =>
 		send.confirmedAt === undefined
-			? now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
+			? send.waiting === true || now - send.sentAt <= UNCONFIRMED_SEND_GRACE_MS
 			: now - send.confirmedAt <= CONFIRMED_SEND_HOLD_MS,
 	);
 }
@@ -1073,7 +1092,7 @@ export function itemsKeepingSends(
 		const item: SessionItem = send.accepted
 			? withoutSendingMarks(shown)
 			: send.confirmedAt === undefined && now - send.sentAt >= SENDING_AFTER_MS
-				? now - send.sentAt >= SEND_STALLED_AFTER_MS
+				? !send.waiting && now - send.sentAt >= SEND_STALLED_AFTER_MS
 					? { ...shown, sending: true, sendStalled: true }
 					: { ...shown, sending: true }
 				: shown;

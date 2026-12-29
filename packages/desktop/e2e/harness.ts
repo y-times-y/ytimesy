@@ -331,6 +331,9 @@ export type ModelRequest = {
  * The model every journey's app talks to: "Echo: <last user text>" unless a
  * journey scripts a request, holds a turn open, or answers a tool call.
  */
+/** What the server says to a send a journey has refused (delayRequestsWith). */
+export const REFUSED_SEND = "Too many messages. Wait a moment.";
+
 export class ScriptedModel {
 	readonly requests: ModelRequest[] = [];
 	/** Every message the journey typed (the reply to one is "Echo: <message>"). */
@@ -2395,17 +2398,27 @@ export class Desktop {
 		let delayed = 0;
 		return {
 			delayed: () => delayed + held.length,
-			/** Lets them go on; `lost`: they fail, as when the network drops. */
-			release: async (lost = false) => {
+			/**
+			 * Lets them go on. "lost": they fail, as when the network drops.
+			 * "refused": the server answers them with an error (REFUSED_SEND).
+			 */
+			release: async (how: "sent" | "lost" | "refused" = "sent") => {
 				holding = false;
 				for (const requestId of held.splice(0)) {
 					delayed++;
-					await (lost
+					await (how === "lost"
 						? this.c.send("Fetch.failRequest", {
 								requestId,
 								errorReason: "ConnectionClosed",
 							})
-						: this.c.send("Fetch.continueRequest", { requestId })
+						: how === "refused"
+							? this.c.send("Fetch.fulfillRequest", {
+									requestId,
+									responseCode: 429,
+									responseHeaders: [{ name: "x-tss-raw", value: "true" }],
+									body: Buffer.from(REFUSED_SEND).toString("base64"),
+								})
+							: this.c.send("Fetch.continueRequest", { requestId })
 					).catch(() => undefined);
 				}
 				await this.c.send("Fetch.disable").catch(() => undefined);

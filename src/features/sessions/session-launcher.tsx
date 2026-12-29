@@ -542,6 +542,8 @@ export function SessionLauncher({
 				/** A chat only this computer holds, on its first message: the folder's project it becomes part of. */
 				readonly projectId?: string;
 			};
+			/** The message waits for the connection. */
+			readonly onWaiting?: () => void;
 		},
 	) => Promise<ComposerSendResult> | undefined;
 	onConnect: () => void;
@@ -2695,6 +2697,7 @@ export function SessionLauncher({
 					return;
 				}
 			}
+			let letGo: (() => void) | undefined;
 			return onSend(text, modelId, {
 				...(localPlace
 					? {
@@ -2715,9 +2718,13 @@ export function SessionLauncher({
 					alternateContext && Boolean(selectedModel?.contextWindow),
 				...(continueOn ? { continueOn } : {}),
 				userMessageId,
+				onWaiting: () => {
+					letGo ??= returnedMessages.keepWhileWaiting(draftKey, typed);
+				},
 				...(encoded.length ? { attachments: encoded } : {}),
 				...(startBranch ? { baseBranch: startBranch } : {}),
 			})?.then((result) => {
+				letGo?.();
 				if (result !== "sent") unsend(result === "unsent");
 			});
 		};
