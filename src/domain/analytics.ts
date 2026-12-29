@@ -127,6 +127,18 @@ export type ServerAnalyticsEvent = keyof typeof serverAnalyticsEvents;
 export type ServerAnalyticsProperties<E extends ServerAnalyticsEvent> = z.input<
 	(typeof serverAnalyticsEvents)[E]
 >;
+const sendStopReason = z.enum([
+	"no_project",
+	"no_folder",
+	"computer_away",
+	"github",
+	"no_model",
+	"claude_token",
+	"model_unavailable",
+	"models_loading",
+	"low_memory",
+]);
+export type SendStopReason = z.infer<typeof sendStopReason>;
 export const analyticsEvents = {
 	app_viewed: z.object({
 		surface,
@@ -137,6 +149,8 @@ export const analyticsEvents = {
 		runtime: z.enum(["codex", "api"]),
 		attempts: z.number().int().min(1).max(5),
 	}),
+	/** Enter or Send went nowhere: what was missing. Sent once per reason and visit. */
+	send_stopped: z.object({ reason: sendStopReason }),
 	inspector_opened: z.object({
 		panel: z.enum(["files", "diff", "terminal", "desktop"]),
 	}),

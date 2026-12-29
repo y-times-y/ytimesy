@@ -18,17 +18,23 @@ test("on the web, a new person sees and can choose a repository, and Send says w
 					? route.fulfill({
 							json: {
 								installationUrl: "https://github.com/apps/ytimesy",
-								repositories: ["maya/shop-app", "maya/docs"].map(
-									(fullName, index) => ({
-										installationId: 1,
-										repositoryId: index + 1,
-										fullName,
-										owner: "maya",
-										name: fullName.split("/")[1],
-										defaultBranch: "main",
-										private: false,
-									}),
-								),
+								repositories: [
+									"maya/shop-app",
+									"maya/docs",
+									// Enough to scroll on a phone.
+									...Array.from(
+										{ length: 20 },
+										(_, n) => `maya/tool-${n + 10}`,
+									),
+								].map((fullName, index) => ({
+									installationId: 1,
+									repositoryId: index + 1,
+									fullName,
+									owner: "maya",
+									name: fullName.split("/")[1],
+									defaultBranch: "main",
+									private: false,
+								})),
 							},
 						})
 					: route.continue(),
@@ -63,6 +69,48 @@ test("on the web, a new person sees and can choose a repository, and Send says w
 				);
 				await web.keepEvidence(`first-repository-${at}`);
 				expect(ok, `the repository can be pressed at ${at}`).toBe(true);
+				// The cookie banner over the bottom of the page: the last one is
+				// reachable too. It shows by region, so its place is taken here.
+				await page.evaluate(() => {
+					document.querySelector("[data-consent-banner]")?.remove();
+					const wide = window.innerWidth >= 1024;
+					const banner = document.createElement("div");
+					banner.id = "test-banner";
+					banner.style.cssText = `position:fixed;z-index:260;bottom:16px;height:120px;right:16px;${wide ? "width:340px" : "left:16px"}`;
+					document.body.append(banner);
+					document.documentElement.style.setProperty(
+						"--consent-banner-height",
+						wide ? "0px" : "136px",
+					);
+				});
+				const last = page
+					.locator(".project-picker-choice", { hasText: "tool-29" })
+					.first();
+				const reached = await web.until(
+					() =>
+						last.evaluate((element) => {
+							element.scrollIntoView({ block: "nearest" });
+							const box = element.getBoundingClientRect();
+							return element.contains(
+								document.elementFromPoint(
+									box.x + box.width / 2,
+									box.y + box.height / 2,
+								),
+							);
+						}),
+					Boolean,
+					10_000,
+				);
+				await web.keepEvidence(`last-repository-${at}`);
+				expect(reached.ok, `the last repository can be pressed at ${at}`).toBe(
+					true,
+				);
+				await page.evaluate(() => {
+					document.getElementById("test-banner")?.remove();
+					document.documentElement.style.removeProperty(
+						"--consent-banner-height",
+					);
+				});
 				await page.keyboard.press("Escape");
 
 				await page.locator("textarea").first().fill("Fix the login button");

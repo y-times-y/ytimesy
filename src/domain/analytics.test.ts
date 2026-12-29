@@ -14,6 +14,17 @@ describe("analytics privacy boundary", () => {
 			}),
 		).toEqual({ runtime: "codex", attempts: 2 });
 	});
+	it("says why a send was stopped, never what it said", () => {
+		expect(
+			filteredAnalyticsProperties("send_stopped", {
+				reason: "no_folder",
+				text: "private code",
+			}),
+		).toEqual({ reason: "no_folder" });
+		expect(
+			filteredAnalyticsProperties("send_stopped", { reason: "private code" }),
+		).toBeNull();
+	});
 	it("drops unknown, automatic, and malformed events", () => {
 		for (const event of [
 			"$pageview",
