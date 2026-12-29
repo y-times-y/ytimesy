@@ -81,7 +81,7 @@ import {
 import { loadModelFailoverPreferences } from "../adapters/model-failover-preferences";
 import { threadModelSettings } from "../adapters/thread-model";
 import { openAgentSession } from "./agent-session-machine";
-import { stopChatAndHelpers } from "./cancel-server-turn";
+import { type StopOptions, stopChatAndHelpers } from "./cancel-server-turn";
 import {
 	type CodexSessionScope,
 	emptyCodexSession,
@@ -893,8 +893,11 @@ async function sentView(
  * catalog) waits on the network, and the stop must not. The cancel is fenced
  * by the owner, so it needs no earlier read; the caller reads the view after.
  */
-export async function stopApiWorkspaceTask(scope: CodexSessionScope) {
+export async function stopApiWorkspaceTask(
+	scope: CodexSessionScope,
+	options: StopOptions = {},
+) {
 	if (!scope.sessionId) throw new Error("Select a chat first.");
 	const { userId, sessionId } = scope;
-	await stopChatAndHelpers(userId, sessionId);
+	await stopChatAndHelpers(userId, sessionId, options);
 }

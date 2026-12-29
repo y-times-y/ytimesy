@@ -3,13 +3,19 @@ import { PGlite } from "@electric-sql/pglite";
 import type { ModelMessage } from "ai";
 import { Effect } from "effect";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { type AgentTaskStatus, taskStatusFromTurn } from "#/domain/agent-task";
+import { restedMs } from "#/domain/helper-wait";
 import { SessionItemId } from "#/domain/ids";
-import type { SessionItem } from "#/domain/session-item";
+import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
+import { subagentBudgetCheck } from "#/domain/sidekick";
+import { helperForkReleaseBlocker } from "#/domain/subagent";
+import { stopChatAndHelpers } from "../services/cancel-server-turn";
 import { sendQueuingBehindRace } from "../services/send-race";
 import {
 	type ApiTurn,
 	abandonApiTurn,
 	BOX_DROPS_BEFORE_OBJECT,
+	cancelApiTurn,
 	checkpointApiTurn,
 	claimApiTurn,
 	enqueueApiTurn,
@@ -27,6 +33,11 @@ import {
 	restoreQueuedUserMessages,
 	takeNextQueuedUserMessages,
 } from "./queued-user-messages";
+import {
+	serverPeerMessageAccepted,
+	stageServerPeerMessage,
+} from "./server-peer-inbox";
+import { helperForksDueForRelease } from "./subagents";
 import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
@@ -59,6 +70,23 @@ vi.mock("./infrastructure-usage", () => ({
 }));
 vi.mock("./training-consent", () => ({
 	trainingEligibleAtTurnStart: () => "false",
+}));
+// The one read of the helpers under a stopped chat; its rows are this file's.
+vi.mock("./agent-sessions", async (original) => ({
+	...(await original<typeof import("./agent-sessions")>()),
+	descendantAgentSessionMetadata: vi.fn(
+		async (_user: string, root: string) =>
+			(
+				await holder.query(
+					'select id,agent_role as "agentRole",turn_status as "turnStatus" from agent_session where parent_session_id=$1',
+					[root],
+				)
+			).rows,
+	),
+}));
+vi.mock("./conversation-turn-control", async (original) => ({
+	...(await original<typeof import("./conversation-turn-control")>()),
+	coordinateConversationTurn: vi.fn(async () => true),
 }));
 vi.mock("./conversation-recovery", () => ({
 	recordConversationPoint: vi.fn(async () => {}),
@@ -154,7 +182,7 @@ afterEach(async () => {
 	await db.close();
 });
 
-const userItem = (text: string, id = randomUUID()): SessionItem =>
+const userItem = (text: string, id: string = randomUUID()): SessionItem =>
 	({ kind: "userMessage", id: SessionItemId(id), text }) as SessionItem;
 const answerItem = (text: string): SessionItem =>
 	({ kind: "agentMessage", id: randomUUID(), text }) as SessionItem;
@@ -688,4 +716,149 @@ it("a stop ends the turn it was given in: a subagent's next message starts work 
 		minutes: 30,
 		tokens: 2_000_000,
 	});
+});
+
+/** The chat becomes a helper of `lead`; `state` is what its lead's tools read. */
+async function asHelper() {
+	const lead = randomUUID();
+	await db.exec(
+		"alter table agent_session add column if not exists agent_role text",
+	);
+	await db.query(
+		"update agent_session set parent_session_id=$2,agent_role='writer' where id=$1",
+		[chat, lead],
+	);
+	const state = async () => {
+		const { rows } = await db.query<{
+			turn_status: SessionTurnStatus;
+			task_state: AgentTaskStatus;
+		}>("select turn_status,task_state from agent_session where id=$1", [chat]);
+		const row = rows[0];
+		if (!row) throw new Error("expected the helper");
+		return taskStatusFromTurn(row.turn_status, row.task_state);
+	};
+	return { lead, state };
+}
+
+it("a helper stopped before its turn began is at rest, not working for good", async () => {
+	const { state } = await asHelper();
+	await sendMessage("count the entries");
+	expect(await state()).toBe("working");
+	await cancelApiTurn(USER, chat);
+	expect(await state()).toBe("idle");
+	expect((await sendMessage("again")).outcome).toBe("started");
+	expect(await state()).toBe("working");
+});
+
+it("a helper whose machine died while it was stopping is at rest, not working for good", async () => {
+	const { state } = await asHelper();
+	await sendMessage("count the entries");
+	await claimed();
+	await cancelApiTurn(USER, chat);
+	await staleHeartbeat(80);
+	await expireApiTurnLeases();
+	expect(await state()).toBe("idle");
+	expect((await sendMessage("again")).outcome).toBe("started");
+	expect(await state()).toBe("working");
+});
+
+it("a helper whose turn was lost is not charged for the hours until its next work", async () => {
+	await asHelper();
+	const HOUR = 3_600_000;
+	const now = Date.now();
+	const send = (text: string, startedAt: number) =>
+		enqueueApiTurn({
+			sessionId: chat,
+			userId: USER,
+			connectionId: connection,
+			revision: REVISION,
+			modelId: MODEL,
+			routeId: MODEL,
+			messages: [{ role: "user", content: text }] as ModelMessage[],
+			items: [],
+			appendItems: [
+				{ ...userItem(text), timing: { startedAt } } as SessionItem,
+			],
+			idempotencyKey: text,
+		});
+	const minutesUsed = async () =>
+		subagentBudgetCheck(
+			{ steps: 150, minutes: 30, tokens: 2_000_000 },
+			{
+				steps: 1,
+				tokens: 0,
+				createdAt: new Date(now - 3 * HOUR).toISOString(),
+				restedMs: restedMs((await sessionRow()).items),
+			},
+			now + 60_000,
+		).used.minutes;
+
+	await send("count the entries", now - 3 * HOUR);
+	const lost = await claimed();
+	expect(await abandonApiTurn(lost.id, lost.lease_id as string)).toBe(true);
+	await send("count them again", now);
+	expect(await minutesUsed()).toBeLessThan(30);
+	await finish(await claimed(), "There are 2 entries.");
+	expect(await minutesUsed()).toBeLessThan(30);
+});
+
+it("a writer stopped in the middle of new work keeps its machine, though its earlier work was reported long ago", async () => {
+	await db.exec(`
+	 alter table agent_session add column if not exists agent_role text, add column if not exists task_placement text, add column if not exists provider_ref text;
+	 create table if not exists agent_task_event(child_session_id uuid,status text);`);
+	await asHelper();
+	await db.query(
+		`update agent_session set agent_role='writer',task_placement='fork',provider_ref='fork-vm',agent_budget='{"steps":150,"minutes":30,"tokens":2000000}',
+		 agent_fork=jsonb_build_object('vmId','fork-vm','bootedAt',now()-interval '2 hours','patch',null,'reportedAt',now()-interval '1 hour') where id=$1`,
+		[chat],
+	);
+	const forksToDelete = async () =>
+		(await helperForksDueForRelease(10))
+			.filter((fork) => !helperForkReleaseBlocker(fork, Date.now(), 10))
+			.map((fork) => fork.vmId);
+	expect(await forksToDelete()).toEqual(["fork-vm"]);
+
+	await sendMessage("now add the tests");
+	const turn = await claimed();
+	expect(await forksToDelete()).toEqual([]);
+	await cancelApiTurn(USER, chat);
+	await finalizeApiTurn(turn, "cancelled", turn.items);
+	expect((await turns()).at(-1)?.state).toBe("cancelled");
+	expect(await forksToDelete()).toEqual([]);
+});
+
+it("a helper stopped with its lead does not start again on what the lead had sent it", async () => {
+	const { lead } = await asHelper();
+	await sendMessage("count the entries");
+	const turn = await claimed();
+	const afterTurn = (id: string) =>
+		queueUserMessageWhileRunning(
+			USER,
+			chat,
+			queuedSend(userItem("then the lines", id), false),
+		);
+	expect(await afterTurn(`${lead}:next`)).toBe("queued");
+	await stageServerPeerMessage(chat, "steer-1", "Message from Main: hurry");
+
+	await stopChatAndHelpers(USER, lead);
+	await finalizeApiTurn(turn, "cancelled", turn.items);
+
+	expect(await deliverQueued()).toEqual([]);
+	// The steering's own job looks here before it starts an idle helper.
+	expect(await serverPeerMessageAccepted(chat, "steer-1")).toBe(true);
+	expect((await sendMessage("one more thing")).outcome).toBe("started");
+});
+
+it("a helper stopped by an interrupt still starts on the message that interrupted it", async () => {
+	const { lead } = await asHelper();
+	await sendMessage("count the entries");
+	const turn = await claimed();
+	await restoreQueuedUserMessages(chat, [
+		queuedSend(userItem("count the lines instead", `${lead}:now`), false),
+	]);
+	await stopChatAndHelpers(USER, chat, { interrupting: true });
+	await finalizeApiTurn(turn, "cancelled", turn.items);
+	expect((await deliverQueued()).map((send) => send.message)).toEqual([
+		"count the lines instead",
+	]);
 });

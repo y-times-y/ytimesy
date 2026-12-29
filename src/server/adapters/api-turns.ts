@@ -652,7 +652,7 @@ export async function enqueueApiTurn(input: {
 			 values($1,$2,$3,$4,$5,$6,case when $20::uuid is null then 'queued' else 'running' end,$20::uuid,case when $20::uuid is null then null else now() end,${messages},coalesce($15::jsonb,${whole}),$9,$10,$11,$12,${trainingEligibleAtTurnStart("$3", "$2")},$16::uuid,$17::text,$18::int,$19::uuid))
 			 update agent_session set harness=$14,listed_model_id=$13,${append ? "" : "items=$8,"}turn_status='running',task_state=case when parent_session_id is null then task_state else 'working' end,
 			 -- A stop ends the turn it was given in: kept, it ended every later one before its first step (production, 2026-12-28).
-			 agent_budget=agent_budget-'stopAtStep',updated_at=now() where id=$2 and user_id=$3`,
+			 agent_budget=agent_budget-'stopAtStep',agent_fork=agent_fork-'reportedAt',updated_at=now() where id=$2 and user_id=$3`,
 				[
 					turnId,
 					input.sessionId,
@@ -1689,7 +1689,7 @@ export async function cancelApiTurn(userId: string, sessionId: string) {
 	>(
 		`with cancelled as (update api_turn set cancel_requested=true,state=case when state='queued' then 'cancelled' else state end
 		 where user_id=$1 and session_id=$2 and state in ('queued','running') returning id,lease_id,session_id,state,created_at,executor),
-		 updated as (update agent_session s set turn_status='idle',updated_at=now() from cancelled c where s.id=c.session_id and c.state='cancelled'
+		 updated as (update agent_session s set turn_status='idle',task_state=case when parent_session_id is null then task_state else 'idle' end,updated_at=now() from cancelled c where s.id=c.session_id and c.state='cancelled'
 		  returning ${SETTLED_TURN_COLUMNS.replaceAll("saved.", "c.")})
 		 select c.id,c.lease_id,u.* from cancelled c left join updated u on u.turn_id=c.id`,
 		[userId, sessionId],
@@ -2237,7 +2237,8 @@ const SETTLE_STOPPED_STALE_TURNS_SQL = `with saved as (
 	 where cancel_requested and (state='queued' or (state='running' and heartbeat_at < now()-case when executor='durable-object'
 	  then interval '3 minutes' else interval '45 seconds' end))
 	 returning session_id,id,state,created_at,executor
-	) update agent_session s set turn_status='idle',updated_at=now()
+	) update agent_session s set turn_status='idle',
+	 task_state=case when parent_session_id is null then task_state else 'idle' end,updated_at=now()
 	 from saved where s.id=saved.session_id returning ${SETTLED_TURN_COLUMNS}`;
 
 /** Every other running turn whose lease lapsed fails visibly. */

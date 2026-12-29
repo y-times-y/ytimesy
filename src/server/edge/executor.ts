@@ -1228,6 +1228,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 		if (ended) this.endClaudeFeed(ended.turnId);
 		if (ended) takeClaudeTurnQuiet(ended.turnId);
 		this.vmQuiet.write(null);
+		this.forgetStepFailures();
 		this.ctx.storage.sql.exec("delete from turn_loop");
 		// A turn whose start found no crew scope still settles to its crew.
 		if (ended && !this.crewScope()) await this.resolveCrewScope(ended);
@@ -1362,6 +1363,13 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 	private stepWaitMessage: string | null = null;
 	/** Start refusals in a row whose cause waiting does not change (CERTAIN_START_ATTEMPTS). */
 	private certainRefusals = 0;
+	/** A step finished, or its turn ended: the next failure starts a new run. Kept, an abandoned turn failed the next message before its first step. */
+	private forgetStepFailures() {
+		this.stepFailureTransient = null;
+		this.stepFailuresSince = null;
+		this.stepWaitMessage = null;
+		this.certainRefusals = 0;
+	}
 	private async advanceTurn(alarmDelayMs = 0) {
 		const active = this.activeTurn();
 		if (!active) return this.wake("turn", null);
@@ -1529,10 +1537,7 @@ export class ModelConversation extends DurableObject<EdgeExecutorEnvironment> {
 			this.settleVmQuiet(step.turnId);
 			this.stepEndedAt = Date.now();
 		}
-		this.stepFailureTransient = null;
-		this.stepFailuresSince = null;
-		this.stepWaitMessage = null;
-		this.certainRefusals = 0;
+		this.forgetStepFailures();
 		// The step's checkpoint is saved: so is where it read the run's feed.
 		feed?.commit();
 		// The lines that arrived during the step were read: the next batch's

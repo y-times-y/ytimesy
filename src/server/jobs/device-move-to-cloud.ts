@@ -176,7 +176,7 @@ export type DeviceMoveOptions = {
 export function deviceMoveForTurn(
 	session: MoveSession &
 		Pick<TurnBoxTurnSession, "isStandalone" | "canMoveToCloud"> &
-		Partial<Pick<TurnBoxTurnSession, "localWakes">>,
+		Partial<Pick<TurnBoxTurnSession, "localWakes" | "queuedSends">>,
 	options: DeviceMoveOptions,
 ): MoveToCloudPorts {
 	const ports = deviceMoveToCloud({
@@ -196,7 +196,12 @@ export function deviceMoveForTurn(
 		...(options.env ? { env: options.env } : {}),
 		...(options.chatBranch ? { chatBranch: options.chatBranch } : {}),
 	});
-	const wakesEnded = () => {
+	/** What would stay behind on this computer, unseen, once the chat is in the cloud. */
+	const nothingWaits = () => {
+		if (session.queuedSends?.waiting?.())
+			throw new Error(
+				"Messages are waiting in this chat, and they run on this computer. End this turn so they run first, then move.",
+			);
 		if (session.localWakes?.waiting())
 			throw new Error(
 				"This chat has wakes, and they stay on this computer. Cancel them with wake_me first, then make them again after the move.",
@@ -204,11 +209,11 @@ export function deviceMoveForTurn(
 	};
 	return {
 		plan: async (turnId) => {
-			wakesEnded();
+			nothingWaits();
 			return ports.plan(turnId);
 		},
 		move: async (request) => {
-			wakesEnded();
+			nothingWaits();
 			return ports.move(request);
 		},
 	};

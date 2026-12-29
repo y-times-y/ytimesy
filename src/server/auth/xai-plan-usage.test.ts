@@ -36,7 +36,7 @@ beforeEach(async () => {
 	 create table model_connection(id text primary key,user_id text not null,provider text,
 	   label text,base_url text,sealed_credential text,models jsonb,revision text,
 	   kind text not null default 'key',status text not null default 'ready',
-	   updated_at timestamptz not null default now(),plan_usage jsonb,plan_usage_at timestamptz);`);
+	   updated_at timestamptz not null default now(),plan_usage jsonb,plan_usage_at timestamptz,limited_until timestamptz);`);
 	holder.query.mockImplementation(async (sql: string, values: unknown[]) =>
 		db.query(sql, values),
 	);

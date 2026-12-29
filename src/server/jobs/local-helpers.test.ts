@@ -120,6 +120,37 @@ const exec = (tool: unknown, input: unknown) =>
 	).execute(input, { toolCallId: "t", messages: [] });
 
 describe("helpers in the app's own store", () => {
+	it("gives a lead that waits for new work the new report, not the one it already read", async () => {
+		const s = setup();
+		await exec((await s.tools()).agent, {
+			role: "researcher",
+			title: "Count",
+			brief: "Count the entries",
+		});
+		const helper = s.started[0]?.helper.id as string;
+		s.host.turnStarted(helper);
+		s.host.turnEnded(helper, {
+			stopped: false,
+			report: { summary: "There are 2 entries.", eventType: "completed" },
+		});
+		// The lead reads the report as a message, at its next step.
+		const inbox = await s.call<{ id: string }[]>("peerInboxRead", {});
+		expect(inbox).toHaveLength(1);
+		await s.call("peerInboxAccept", { ids: inbox.map((entry) => entry.id) });
+
+		await s.host.subagent(root.id, "message", [root.id, helper, "Again"]);
+		s.host.turnStarted(helper);
+		expect(await s.host.subagent(root.id, "takeReport", [helper])).toBeNull();
+		s.host.turnEnded(helper, {
+			stopped: false,
+			report: { summary: "There are 3 entries.", eventType: "completed" },
+		});
+		expect(await s.host.subagent(root.id, "takeReport", [helper])).toEqual({
+			outcome: "completed",
+			report: "There are 3 entries.",
+		});
+	});
+
 	it("starts a reader as a chat of its own with its brief, below the lead", async () => {
 		const s = setup();
 		const tools = await s.tools();
