@@ -42,7 +42,7 @@ function markAsked() {
 }
 
 /**
- * "Enjoying ytimesy? Star it on GitHub", bottom right, after six sent messages
+ * "Enjoying ytimesy? Star it on GitHub", top right, after six sent messages
  * and 30 s without input, once per app session; never again once the account
  * dismissed it or starred. Client-only and lazy: nothing of it is in the
  * server HTML, and it appears only later, so there is no first-paint snap.

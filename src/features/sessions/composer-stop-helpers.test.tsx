@@ -82,11 +82,10 @@ function buttons(turnStatus: SessionTurnStatus, tasks: AgentTaskActivity[]) {
 	);
 }
 
-it("Main at rest while a cloud helper works: Stop reaches the helpers, and Send stays", () => {
-	expect(buttons("completed", [helper("working")])).toEqual([
-		"Stop subagents",
-		"Send",
-	]);
+it("Main at rest while a cloud helper works: Stop reaches the helpers, with no Send over it", () => {
+	// In a chat both buttons sit in one grid cell (session-composer.css, `send`):
+	// the later one covers the other, so an empty box shows only Stop.
+	expect(buttons("completed", [helper("working")])).toEqual(["Stop subagents"]);
 });
 
 it("a running Main keeps its own Stop", () => {
