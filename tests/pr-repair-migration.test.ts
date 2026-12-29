@@ -43,4 +43,5 @@ it("preserves existing turns and enforces private bounded repair and idempotent 
 	} finally {
 		await db.close();
 	}
-});
+	// It starts a whole Postgres, which took over 5 s on a busy runner (2026-12-28).
+}, 30_000);
