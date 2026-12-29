@@ -65,6 +65,13 @@ export async function endpoint(
 				{ error: "The database is busy. Try again in a moment." },
 				{ status: 503, headers: { "Retry-After": "5" } },
 			);
+		// A number or name GitHub doesn't have (or this account can't see) is an
+		// answer, not a failure: reconnecting would change nothing.
+		if (status === 404)
+			return Response.json(
+				{ error: "GitHub doesn't have this, or your account can't see it." },
+				{ status: 404 },
+			);
 		// Provider exceptions can contain credentials in request headers; never
 		// log them. Error tracking gets a redacted copy.
 		void captureServerException(error, { source: "api" });
