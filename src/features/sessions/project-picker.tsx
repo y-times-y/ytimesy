@@ -8,7 +8,7 @@ import {
 import { projectChoices } from "#/domain/add-project";
 import type { Project } from "#/domain/projects";
 import { AddProjectPanel } from "../projects/add-project-panel";
-import { useMenuShift } from "./menu-shift";
+import { useMenuPlace } from "./menu-shift";
 
 export function ProjectPicker({
 	projects,
@@ -44,7 +44,7 @@ export function ProjectPicker({
 	const [query, setQuery] = useState("");
 	const [activeIndex, setActiveIndex] = useState(0);
 	const input = useRef<HTMLInputElement>(null);
-	const { trigger, shift } = useMenuShift(pickerOpen, 380);
+	const { trigger, side, shift } = useMenuPlace(pickerOpen, 380);
 	const choices = useMemo(
 		() =>
 			projectChoices({
@@ -95,11 +95,11 @@ export function ProjectPicker({
 				<ChevronDown className="size-3" />
 			</PopoverTrigger>
 			<PopoverContent
-				side="bottom"
+				side={side}
 				align="start"
 				alignOffset={shift}
 				collisionPadding={12}
-				// Always opens below the trigger and scrolls within the space there.
+				// Placed by useMenuPlace; it scrolls within the space there.
 				avoidCollisions={false}
 				className="project-picker"
 				data-adding={showAdding || undefined}
