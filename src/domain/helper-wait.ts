@@ -98,14 +98,18 @@ export const HELPER_WAIT_ENDED =
 /** Time a helper spent between its turns: waiting is not work, so no budget counts it. */
 export function restedMs(items: readonly SessionItem[]) {
 	let rested = 0;
+	let startedAt: number | null = null;
 	let endedAt: number | null = null;
 	for (const item of items) {
+		// Nobody saw this turn end (its machine was lost): the time after it is no work.
+		if (item.kind === "error" && item.id.endsWith(":lost")) endedAt = startedAt;
 		if (item.kind !== "userMessage" && !isWakeTurnStart(item)) continue;
 		if (item.kind === "userMessage" && item.queued) continue;
 		const timing =
 			item.kind === "userMessage" ? item.timing : turnStartTiming(item);
 		if (!timing) continue;
 		if (endedAt !== null) rested += Math.max(0, timing.startedAt - endedAt);
+		startedAt = timing.startedAt;
 		endedAt = timing.completedAt ?? null;
 	}
 	return rested;

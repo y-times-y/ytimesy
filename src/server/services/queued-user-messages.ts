@@ -67,11 +67,11 @@ import { workspaceForProject } from "../adapters/workspaces";
 import { isActiveYSquaredChat } from "../adapters/y-mode";
 import { relayConversationDeliveriesOnce } from "../jobs/conversation-delivery";
 import { mentionNoteFor } from "./agent-mentions";
+import type { StopOptions } from "./cancel-server-turn";
 import type { PublicCodexSession } from "./codex-workspace-session";
 import {
 	type HarnessSessionScope,
 	readHarnessWorkspaceSession,
-	type StopOptions,
 	sendHarnessWorkspaceTask,
 	stopHarnessWorkspaceTurn,
 } from "./harness-workspace-session";

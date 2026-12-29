@@ -79,7 +79,8 @@ beforeAll(async () => {
 	 create table model_connection(id text primary key,user_id text not null,provider text,
 	   label text,base_url text,sealed_credential text,models jsonb,revision text,
 	   kind text not null default 'key',status text not null default 'ready',
-	   updated_at timestamptz not null default now(),plan_usage jsonb,plan_usage_at timestamptz);`);
+	   updated_at timestamptz not null default now(),plan_usage jsonb,plan_usage_at timestamptz,
+	   limited_until timestamptz);`);
 }, 60_000);
 afterAll(async () => {
 	await db.close();
@@ -291,4 +292,17 @@ describe("refreshing an expiring sign-in", () => {
 			"refresh_token=refresh-1",
 		);
 	});
+});
+
+it("a new sign-in is not held back by the limit of the one before", async () => {
+	await signIn(3_600);
+	await db.query(
+		"update model_connection set limited_until=now()+interval '5 days'",
+	);
+	await signIn(3_600);
+	const { rows } = await db.query(
+		"select limited_until from model_connection where id=$1",
+		[connectionId],
+	);
+	expect(rows).toEqual([{ limited_until: null }]);
 });
