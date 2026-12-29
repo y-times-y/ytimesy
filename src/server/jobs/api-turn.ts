@@ -2011,8 +2011,18 @@ async function runApiTurnAttempt(
 						owner.id,
 						`lifecycle-hooks:${reportedDirectory}:${base}`,
 					);
-					if (saved === null) hookConfigUnknown = "hook-config-unjournaled";
-					return saved;
+					if (saved !== null) return saved;
+					// The commit names the configuration: another chat of the
+					// project that read it at this very commit answers too.
+					const shared = owner.projectId
+						? await readProjectDerivedValue(
+								owner.userId,
+								owner.projectId,
+								`lifecycle-hooks:${reportedDirectory}:${base}`,
+							)
+						: null;
+					if (shared === null) hookConfigUnknown = "hook-config-unjournaled";
+					return shared;
 				}
 				const pinned = await pinning;
 				if (!pinned || !owner.projectId) {
@@ -3606,6 +3616,11 @@ async function runApiTurnAttempt(
 							: {
 									workspace: checkout,
 									machines: unscopedMachines,
+									// As our own loop's early first request: the machine may
+									// still be waking. The step ends only once it is ready.
+									...(earlyPromptCheck && reportedDirectory
+										? { startIn: reportedDirectory }
+										: {}),
 								}),
 						// The Claude Code prompt has no builder instructions: it gets the names line.
 						...(receivesSecrets && !noWorkspace
@@ -3628,7 +3643,9 @@ async function runApiTurnAttempt(
 						// One workspace tool lifecycle on either host: commands must be
 						// registered for completion notices, Stop and restart recovery.
 						tools: claudeCodeBridgeToolSet(
-							tools,
+							earlyPromptCheck
+								? withPromptCheckGate(tools, earlyPromptCheck)
+								: tools,
 							[...Object.keys(webSearch), ...Object.keys(webFetch)],
 							true,
 						),

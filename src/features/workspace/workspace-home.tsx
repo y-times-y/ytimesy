@@ -270,6 +270,11 @@ import {
 import { sessionStoppedByUser } from "#/domain/turn-end";
 import { displayTurnStatus } from "#/domain/turn-saving";
 import type { HubStateMessage } from "#/domain/user-hub";
+import {
+	machineLongAsleep,
+	WAKE_ON_OPEN_AFTER_MS,
+	wakesOnOpen,
+} from "#/domain/wake-on-open";
 import { replyStartedAfter } from "#/domain/web-vitals";
 import { connectedRepositories, waitingCount } from "#/domain/work-items";
 import {
@@ -4123,10 +4128,43 @@ export function WorkspaceHome({
 		const asked = resumedMachines.current.get(sessionId) ?? 0;
 		if (Date.now() - asked < MACHINE_RESUME_INTERVAL_MS) return;
 		resumedMachines.current.set(sessionId, Date.now());
-		void resumeMachine({ data: { projectId, sessionId } }).catch(
+		const readFiles = machineLongAsleep(
+			sidebarChats.find((chat) => chat.id === sessionId)?.updatedAt,
+			Date.now(),
+		);
+		void resumeMachine({ data: { projectId, sessionId, readFiles } }).catch(
 			() => undefined,
 		);
 	}
+
+	// Opening a chat left for long wakes its machine: a wake that slow is not
+	// hidden by the time it takes to type (wake-on-open.ts).
+	const openRow = sidebarChats.find((chat) => chat.id === activeSessionId);
+	const wakeOnOpen =
+		openRow !== undefined &&
+		wakesOnOpen({
+			updatedAt: openRow.updatedAt,
+			now: Date.now(),
+			running: openRow.turnStatus === "running",
+			onComputer:
+				isLocalProjectId(activeProjectId) ||
+				chatIsOnComputer({
+					held: localEntries?.find((entry) => entry.id === openRow.id),
+					namedComputer: computerChatDeviceId(openRow.id),
+					rowPlace: openRow.executionPlace,
+				}),
+			superAgent: openRow.role === "y2",
+		});
+	const wakeChatMachineRef = useRef(wakeChatMachine);
+	wakeChatMachineRef.current = wakeChatMachine;
+	useEffect(() => {
+		if (!wakeOnOpen || !activeProjectId || !activeSessionId) return;
+		const timer = window.setTimeout(() => {
+			if (document.visibilityState === "visible")
+				wakeChatMachineRef.current(activeProjectId, activeSessionId);
+		}, WAKE_ON_OPEN_AFTER_MS);
+		return () => window.clearTimeout(timer);
+	}, [wakeOnOpen, activeProjectId, activeSessionId]);
 
 	const intendViewRef = useRef(intendView);
 	intendViewRef.current = intendView;

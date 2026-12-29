@@ -28,6 +28,7 @@ import {
 import { readyWorkspaceForOwner } from "#/server/adapters/workspaces";
 import type { RemoteSocket } from "#/server/sockets/client-socket";
 import { ec2WorkspaceMachinesFromEnv } from "../adapters/ec2-workspace/live";
+import { readPreparedCheckoutDirectory } from "../adapters/prepared-checkout";
 import {
 	bindAgentSessionMachine,
 	peekAgentSessionMachine,
@@ -132,17 +133,41 @@ export function ensureSessionMachine(
 /**
  * Starts this chat's machine when it has one and it is asleep, so a terminal
  * or desktop opened next connects without that wait. Never creates one.
+ *
+ * `readFiles`: the machine slept for long, so its disk reads slowly the first
+ * time (a start took 1 s, the checkout's git reads after it 16 s and `id` 9 s
+ * on 2026-12-28). What a turn reads first is read once now, changing nothing.
  */
 export function resumeSessionMachine(
-	machines: Pick<WorkspaceMachines, "ensureRunning">,
+	machines: Pick<WorkspaceMachines, "ensureRunning" | "exec">,
 	scope: DesktopScope,
+	options: { readonly readFiles?: boolean } = {},
 ): Effect.Effect<boolean, unknown> {
 	return Effect.gen(function* () {
 		const ref = yield* Effect.tryPromise(() => peekSessionMachineRef(scope));
 		if (!ref) return false;
-		yield* Effect.tryPromise(() => machines.ensureRunning(WorkspaceId(ref)));
+		const vm = yield* Effect.tryPromise(() =>
+			machines.ensureRunning(WorkspaceId(ref)),
+		);
+		const { sessionId } = scope;
+		if (options.readFiles && sessionId)
+			yield* Effect.tryPromise(async () => {
+				const directory = await readPreparedCheckoutDirectory(
+					scope.userId,
+					sessionId,
+					scope.projectId ?? null,
+				);
+				if (directory)
+					await machines.exec(vm, readAheadCommand(directory), 60_000);
+			}).pipe(Effect.catch(() => Effect.void));
 		return true;
 	});
+}
+
+/** Reads what a turn reads first; takes no git lock and writes nothing. */
+function readAheadCommand(directory: string) {
+	const path = `'${directory.replaceAll("'", "'\\''")}'`;
+	return `id -un >/dev/null; cd -- ${path} && GIT_OPTIONAL_LOCKS=0 git status --porcelain >/dev/null 2>&1; true`;
 }
 
 export function startWorkspaceDesktop(
