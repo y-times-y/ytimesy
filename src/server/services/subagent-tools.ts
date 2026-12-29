@@ -139,12 +139,14 @@ import { markSidekickRoundStart } from "./sidekick-workspace";
 import { retireSidekick } from "./subagent-runtime";
 import {
 	addWriterWorktree,
+	clearUnrecordedWorktrees,
 	parseSharedMachineProbe,
 	releaseStoppedWriter,
 	removeWriterWorktree,
 	SHARED_MACHINE_PROBE,
 	STOPPED_WORKTREE_MINUTES,
 	sharedMachineRefusal,
+	unrecordedWorktrees,
 } from "./subagent-worktree";
 import { forkWriterWorkspace } from "./subagent-writer";
 import type { WorkspaceMachines } from "./workspace-machines";
@@ -1734,7 +1736,6 @@ async function releaseStoppedWriters(
 			session.parentSessionId !== context.parent.id ||
 			session.agentRole !== "writer" ||
 			!fork?.worktree ||
-			fork.vmId !== vm ||
 			Date.parse(session.updatedAt) > before ||
 			!stopped(tree.sessions, id) ||
 			releasingStopped.has(id)
@@ -1789,7 +1790,9 @@ async function shareMachine(
 		(session) =>
 			session.agentRole === "writer" &&
 			session.agentFork?.worktree &&
-			session.agentFork.vmId === vm &&
+			// The caller's own are here even when the machine's id changed since.
+			(session.agentFork.vmId === vm ||
+				session.parentSessionId === context.parent.id) &&
 			live.has(session.id) &&
 			// The caller itself waits while its writer works.
 			session.id !== context.parent.id,
@@ -1807,14 +1810,21 @@ async function shareMachine(
 	};
 	let reason: string | null = separate ? "asked" : null;
 	try {
-		if (!reason)
-			reason = sharedMachineRefusal({
-				...parseSharedMachineProbe(
-					(await machines.exec(vm, SHARED_MACHINE_PROBE, 15_000)).stdout,
+		if (!reason) {
+			const probe = parseSharedMachineProbe(
+				(await machines.exec(vm, SHARED_MACHINE_PROBE, 15_000)).stdout,
+			);
+			await clearUnrecordedWorktrees({
+				machines,
+				vm,
+				cwd,
+				ids: unrecordedWorktrees(
+					probe.oldFolders,
+					tree.sessions.map((session) => session.agentFork?.worktree),
 				),
-				writers,
-				starting,
-			});
+			}).catch(() => {});
+			reason = sharedMachineRefusal({ ...probe, writers, starting });
+		}
 		if (!reason) {
 			const made = await addWriterWorktree({ machines, vm, cwd });
 			if (!("refused" in made)) {
@@ -1839,6 +1849,12 @@ async function shareMachine(
 			reason = made.refused;
 		}
 	} catch (cause) {
+		if (context.signal.aborted) {
+			// Stopped meanwhile: nothing may start elsewhere either. A folder the
+			// machine still made is cleared by a later start.
+			recorded();
+			throw cause;
+		}
 		reason = "failed";
 		console.warn("A writer could not share its parent's machine.", {
 			message: cause instanceof Error ? cause.message.slice(0, 300) : "",

@@ -4069,7 +4069,24 @@ async function runApiTurnAttempt(
 		if (execution && changedWorkspace) {
 			const stop = () =>
 				stopApiTurnCommands(execution as AgentToolWorkspace, turn.id);
-			if (commits) await timed("turn:stopCommands", stop);
+			// A machine that stalls right here, after a finished answer, is waited
+			// for and asked once more (production 2026-12-29: two machines
+			// stalled for 90 s and a turn whose work was done showed as failed).
+			if (commits)
+				await timed("turn:stopCommands", () =>
+					stop().catch(async (error) => {
+						const { machines: on, vm } = execution as AgentToolWorkspace;
+						if (
+							abort.signal.aborted ||
+							!(await waitForMachine(on, vm, {
+								signal: abort.signal,
+								onState: onMachineRecovery,
+							}))
+						)
+							throw error;
+						await stop();
+					}),
+				);
 			else
 				await timed("turn:stopCommands", () =>
 					stop().catch((error) =>
