@@ -215,6 +215,7 @@ export async function runClaudeCodeTurnStep(input: {
 	readonly redact: () => readonly string[];
 	readonly addRedaction: (value: string) => void;
 	readonly hasItem: (id: string) => boolean;
+	readonly itemText: (id: string) => string | undefined;
 	readonly toolName: (id: string) => string | undefined;
 	readonly onEvent: (event: ApiAgentEvent) => Promise<void>;
 	readonly onPlan: (plan: readonly ClaudeCodePlanStep[]) => void;
@@ -518,6 +519,7 @@ export async function runClaudeCodeTurnStep(input: {
 			redact: input.redact,
 			addRedaction: input.addRedaction,
 			hasItem: input.hasItem,
+			itemText: input.itemText,
 			toolName: input.toolName,
 			onEvent: input.onEvent,
 			onPlan: input.onPlan,

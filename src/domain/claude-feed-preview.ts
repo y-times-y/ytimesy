@@ -1,6 +1,6 @@
 import type { ApiAgentEvent } from "./api-agent-event";
 import { applyApiProgress } from "./api-progress";
-import { claudeCodeEffects } from "./claude-code-stream";
+import { type ClaudeCodeEffect, claudeCodeEffects } from "./claude-code-stream";
 import { redactSecretValues } from "./project-secret";
 import type { SessionItem } from "./session-item";
 
@@ -47,11 +47,9 @@ export function claudeFeedPreview(
 		for (const effect of claudeCodeEffects(line, String(offset), {
 			toolName: () => undefined,
 		}))
-			if (effect.kind === "event" && isPreviewEvent(effect.event))
+			for (const event of previewEvents(effect))
 				events.push(
-					secrets.length
-						? redactSecretValues(effect.event, secrets)
-						: effect.event,
+					secrets.length ? redactSecretValues(event, secrets) : event,
 				);
 	return { type: LIVE_PREVIEW_TYPE, turnId, events };
 }
@@ -60,6 +58,20 @@ export function claudeFeedPreview(
 export function livePreviewFrame(message: LivePreviewMessage) {
 	const frame = JSON.stringify(message);
 	return frame.length > LIVE_PREVIEW_MAX_CHARS ? null : frame;
+}
+
+/** A block that was shown as it was written previews once it is finished. */
+function previewEvents(effect: ClaudeCodeEffect): LivePreviewEvent[] {
+	if (effect.kind === "event")
+		return isPreviewEvent(effect.event) ? [effect.event] : [];
+	if (effect.kind !== "words-finished" || !effect.text.trim()) return [];
+	const { id, text, seconds } = effect;
+	return effect.of === "text"
+		? [{ type: "text-delta", id, text }]
+		: [
+				{ type: "reasoning-delta", id, text },
+				{ type: "reasoning-end", id, durationSeconds: seconds },
+			];
 }
 
 function isPreviewEvent(event: ApiAgentEvent): event is LivePreviewEvent {
