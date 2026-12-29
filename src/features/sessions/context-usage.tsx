@@ -49,7 +49,9 @@ export function ContextUsage({
 			: undefined;
 	const near =
 		compactAt !== undefined && used !== undefined && used >= compactAt * NEAR;
-	const parts = context?.parts;
+	// Every context holds instructions: a split without them is a miscount an
+	// older app wrote down (a chat's pictures read as text), so only the total shows.
+	const parts = context?.parts?.instructions ? context.parts : undefined;
 	return (
 		<Popover open={open} onOpenChange={setOpen}>
 			<PopoverTrigger

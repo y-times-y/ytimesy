@@ -98,6 +98,46 @@ describe("Claude Code stream-json", () => {
 				},
 			},
 		]);
+		// 2026-12-29, a real chat: images it viewed are counted as if they were
+		// text, 4.1M tokens of a 354K context. The rest keeps its own share.
+		const images = {
+			totalTokens: 353_939,
+			maxTokens: 400_000,
+			messageBreakdown: {
+				toolCallTokens: 39_126,
+				toolResultTokens: 4_103_866,
+				attachmentTokens: 43_041,
+				assistantMessageTokens: 37_440,
+				userMessageTokens: 4_964,
+			},
+		};
+		const parts = (response: object) => {
+			const [effect] = answer(response);
+			return effect?.kind === "context-usage" ? effect.context.parts : null;
+		};
+		expect(
+			parts({
+				...images,
+				categories: [
+					{ name: "System prompt", tokens: 8_542 },
+					{ name: "Messages", tokens: 331_124 },
+				],
+			}),
+		).toEqual({ instructions: 65_856, messages: 42_404, work: 245_679 });
+		// Pictures the person attached do the same to the messages.
+		expect(
+			parts({
+				totalTokens: 100_000,
+				maxTokens: 400_000,
+				categories: [{ name: "Messages", tokens: 80_000 }],
+				messageBreakdown: {
+					toolResultTokens: 5_000,
+					userMessageTokens: 900_000,
+				},
+			}),
+		).toEqual({ instructions: 20_000, messages: 75_000, work: 5_000 });
+		// Without the categories there is no telling: the total only.
+		expect(parts(images)).toBeUndefined();
 		// Any other control answer (a stopped task, say) is not a reading.
 		expect(answer({})).toEqual([]);
 	});

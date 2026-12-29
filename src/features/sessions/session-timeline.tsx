@@ -1653,7 +1653,6 @@ function SessionItemView({
 					data-status={item.status}
 					data-live={live ? "true" : undefined}
 					data-nested={nested ? "true" : undefined}
-					open
 				>
 					<summary>
 						<ActivityIcon glyph="edit" />
