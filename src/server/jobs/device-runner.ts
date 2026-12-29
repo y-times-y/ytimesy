@@ -615,7 +615,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	let helperLink: LocalHelpersLink | undefined;
 	/** What a helper of a chat that stays here may run on, as this computer offers it now. */
 	const helperModels = () =>
-		localSubagentModels(options.capabilities?.() ?? null);
+		localSubagentModels(
+			options.capabilities?.() ?? null,
+			options.logins.grokPlan?.(),
+		);
 	/**
 	 * The person's "Ask before using a paid key", read now (with a heartbeat):
 	 * an answer kept from before could be the one they just changed.

@@ -18,15 +18,15 @@ const isTurn = (request: { lastUser: string; allUserText: string }) =>
 	!request.lastUser.startsWith("Suggestion request");
 const SPENT = { status: 429, spent: true } as const;
 
-async function codexTakenIntoUse(app: Desktop) {
+async function takenIntoUse(app: Desktop, provider: "codex" | "xai") {
 	await waitUntil(
 		async () =>
 			(
 				(await app.c.eval<{ providers?: string[] }>(
 					"window.ytimesyDesktop.local.status()",
 				)) ?? {}
-			).providers?.includes("codex") === true,
-		"the ChatGPT login taken into use",
+			).providers?.includes(provider) === true,
+		`the ${provider} login taken into use`,
 		60_000,
 	);
 }
@@ -34,16 +34,20 @@ async function codexTakenIntoUse(app: Desktop) {
 for (const [from, to, spent] of [
 	["claude-code", "ChatGPT", isClaude],
 	["codex", "Claude", (model: string | null) => !isClaude(model)],
+	["claude-code", "Grok", isClaude],
+	["xai", "Claude", (model: string | null) => !isClaude(model)],
 ] as const)
-	test(`a chat on a used-up ${from} login goes on by itself on ${to}`, () =>
+	test(`a chat on a used-up ${from === "xai" ? "Grok" : from} plan goes on by itself on ${to}`, () =>
 		journey(
 			context,
-			`subscription-switch-${from}`,
+			`subscription-switch-${from}-${to}`,
 			async (app) => {
-				await codexTakenIntoUse(app);
+				const grok = from === "xai" || to === "Grok";
+				await takenIntoUse(app, grok ? "xai" : "codex");
 				await app.addProjectFromFolder();
 				const { chatId } = await app.startChat("First, all is well", {
-					source: from,
+					// The picker lists Grok under its maker.
+					source: from === "xai" ? "x-ai" : from,
 				});
 				await app.waitForReply(chatId, "First, all is well");
 				const before = await app.composerModel();
@@ -59,7 +63,7 @@ for (const [from, to, spent] of [
 						: {
 								text: "LOOKED-AT-IT-FIRST",
 								tool: {
-									name: from === "codex" ? "bash" : "Bash",
+									name: from === "claude-code" ? "Bash" : "bash",
 									input: { command: "sleep 1" },
 								},
 							};
@@ -71,7 +75,7 @@ for (const [from, to, spent] of [
 					60_000,
 				);
 				await app.waitForState(chatId, "idle", 30_000);
-				await app.shot(`subscription-switch-${from}`);
+				await app.shot(`subscription-switch-${from}-${to}`);
 
 				const shown = await page(app);
 				expect(shown).toContain("so this chat continued on");
@@ -106,49 +110,62 @@ for (const [from, to, spent] of [
 				expect(toasts).toEqual([]);
 				expect(pageErrors).toEqual([]);
 			},
-			{ repos: ["parser-app"], claudeCode: true, codexCli: true },
+			{
+				repos: ["parser-app"],
+				claudeCode: true,
+				...(from === "xai" || to === "Grok"
+					? { grok: "plan" as const }
+					: { codexCli: true }),
+			},
 		));
 
-test("with only a paid key left, a chat on a used-up Claude login stops and says why", () =>
-	journey(
-		context,
-		"subscription-switch-key",
-		async (app) => {
-			await app.addProjectFromFolder();
-			const { chatId } = await app.startChat("First, all is well", {
-				source: "claude-code",
-			});
-			await app.waitForReply(chatId, "First, all is well");
-			const ask = "Finish the parser please";
-			app.model.script = (request) =>
-				request.allUserText.includes(ask) && isTurn(request)
-					? SPENT
-					: undefined;
-			const asked = app.model.requests.length;
-			await app.send(ask);
-			await waitUntil(
-				async () => /hit your limit/i.test(await page(app)),
-				"why it stopped",
-				60_000,
-			);
-			await delay(1_000);
-			expect(await page(app)).not.toContain("continued on");
-			// Nobody else was asked: the key pays for nothing.
-			expect(
-				app.model.requests
-					.slice(asked)
-					.filter((one) => one.allUserText.includes(ask) && isTurn(one)),
-			).toHaveLength(1);
-		},
-		{ repos: ["parser-app"], claudeCode: true },
-	));
+for (const key of ["the usual", "an xAI"])
+	test(`with only ${key} paid key left, a chat on a used-up Claude login stops and says why`, () =>
+		journey(
+			context,
+			`subscription-switch-key-${key.replace(" ", "-")}`,
+			async (app) => {
+				if (key === "an xAI") {
+					await app.c.eval(
+						"window.ytimesyDesktop.local.setModelKey('xai', 'xai-e2e-key')",
+					);
+					await takenIntoUse(app, "xai");
+				}
+				await app.addProjectFromFolder();
+				const { chatId } = await app.startChat("First, all is well", {
+					source: "claude-code",
+				});
+				await app.waitForReply(chatId, "First, all is well");
+				const ask = "Finish the parser please";
+				app.model.script = (request) =>
+					request.allUserText.includes(ask) && isTurn(request)
+						? SPENT
+						: undefined;
+				const asked = app.model.requests.length;
+				await app.send(ask);
+				await waitUntil(
+					async () => /hit your limit/i.test(await page(app)),
+					"why it stopped",
+					60_000,
+				);
+				await delay(1_000);
+				expect(await page(app)).not.toContain("continued on");
+				// Nobody else was asked: the key pays for nothing.
+				expect(
+					app.model.requests
+						.slice(asked)
+						.filter((one) => one.allUserText.includes(ask) && isTurn(one)),
+				).toHaveLength(1);
+			},
+			{ repos: ["parser-app"], claudeCode: true, grok: "key" },
+		));
 
 test("a subagent on a used-up Claude login finishes its work on ChatGPT, and its lead hears only the result", () =>
 	journey(
 		context,
 		"subscription-switch-subagent",
 		async (app) => {
-			await codexTakenIntoUse(app);
+			await takenIntoUse(app, "codex");
 			await app.addProjectFromFolder();
 			const ask = "Have someone look at it";
 			const brief = "SUBAGENT-BRIEF: look. Report in one line.";

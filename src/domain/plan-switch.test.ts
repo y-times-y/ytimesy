@@ -24,6 +24,8 @@ const OPUS = "local/claude-code/claude-opus-5-6";
 const HAIKU = "local/claude-code/claude-haiku-5-5";
 const BIG = "local/codex/big";
 const SMALL = "local/codex/small";
+const GROK = "local/xai/grok-4.7";
+const GROK_BALANCED = "local/xai/grok-4.6";
 const KEY = "local/openai/gpt-6-sol";
 const models = [
 	model(KEY, { billing: "key" }),
@@ -50,6 +52,25 @@ describe("the next subscription's model", () => {
 	});
 	it("only leaves a subscription: a paid key's own limit moves nowhere", () => {
 		expect(nextPlanModel({ models, from: KEY })).toBeNull();
+	});
+	it("takes a Grok plan in and out, as the cloud does", () => {
+		const grok = [
+			model(OPUS),
+			model(GROK),
+			model(GROK_BALANCED, { tier: "balanced" }),
+		];
+		expect(nextPlanModel({ models: grok, from: OPUS })?.model.id).toBe(GROK);
+		expect(nextPlanModel({ models: grok, from: GROK })?.model.id).toBe(OPUS);
+		expect(nextPlanModel({ models: grok, from: GROK_BALANCED })?.model.id).toBe(
+			OPUS,
+		);
+	});
+	it("never moves onto an xAI key, nor off one", () => {
+		for (const billing of ["key", undefined] as const) {
+			const keyed = [model(OPUS), model(GROK, { billing })];
+			expect(nextPlanModel({ models: keyed, from: OPUS })).toBeNull();
+			expect(nextPlanModel({ models: keyed, from: GROK })).toBeNull();
+		}
 	});
 	it("still finds one for a model of no known class", () => {
 		expect(

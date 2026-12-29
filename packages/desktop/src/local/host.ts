@@ -103,6 +103,7 @@ import {
 	devRecoveryDialogs,
 	devRunnerRestartDelayMs,
 	devTurnSilentMs,
+	devXaiBackend,
 	localModelBaseUrl,
 } from "../dev-hooks.ts";
 import { modsDirectory } from "../mods/mods-repo.ts";
@@ -832,6 +833,9 @@ export async function startLocalChats(input: {
 							env,
 						}),
 					}
+				: {}),
+			...(devXaiBackend({ packaged: app.isPackaged, env })
+				? { xaiBackend: devXaiBackend({ packaged: app.isPackaged, env }) }
 				: {}),
 			...(devTurnSilentMs({ packaged: app.isPackaged, env })
 				? {

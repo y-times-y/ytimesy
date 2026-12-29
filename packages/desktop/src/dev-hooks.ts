@@ -291,20 +291,17 @@ export function localModelBaseUrl(env: Env) {
 
 /** Where ChatGPT's Codex backend is (a ChatGPT plan login's model requests and catalog). */
 const CODEX_BACKEND = "https://chatgpt.com/backend-api";
+/** Where a Grok plan's (or an xAI key's) model requests go. */
+const XAI_API = "https://api.x.ai/v1";
 
 /**
- * The ChatGPT plan's Codex backend at another base URL on this computer (the
- * end-to-end harness's scripted backend). The plan's login goes to it, so
- * anything that is not this computer is ignored, and an installed build never
- * reads it.
+ * A plan's backend at another base URL on this computer (the end-to-end
+ * harness's scripted one). The plan's login goes to it, so anything that is
+ * not this computer is ignored, and an installed build never reads it.
  */
-export function devCodexBackend(input: {
-	packaged: boolean;
-	env: Env;
-}): string | undefined {
-	if (input.packaged) return undefined;
-	const value = input.env.YTIMESY_DEV_CODEX_BACKEND?.trim();
-	if (!value) return undefined;
+function devBackend(packaged: boolean, set: string | undefined) {
+	const value = set?.trim();
+	if (packaged || !value) return undefined;
 	try {
 		const url = new URL(value);
 		if (
@@ -318,18 +315,29 @@ export function devCodexBackend(input: {
 	}
 }
 
-/** A fetch that sends what is for ChatGPT's Codex backend to `base` instead; everything else as is. */
-export function codexBackendFetch(
-	base: string,
-	inner: typeof fetch = fetch,
-): typeof fetch {
-	return (target, init) => {
+/** The ChatGPT plan's Codex backend in a development run. */
+export const devCodexBackend = (input: { packaged: boolean; env: Env }) =>
+	devBackend(input.packaged, input.env.YTIMESY_DEV_CODEX_BACKEND);
+
+/** The Grok plan's API in a development run. */
+export const devXaiBackend = (input: { packaged: boolean; env: Env }) =>
+	devBackend(input.packaged, input.env.YTIMESY_DEV_XAI_BACKEND);
+
+/** A fetch that sends what is for `from` to `base` instead; everything else as is. */
+const redirected =
+	(from: string) =>
+	(base: string, inner: typeof fetch = fetch): typeof fetch =>
+	(target, init) => {
 		const url = String(target instanceof Request ? target.url : target);
-		return url.startsWith(CODEX_BACKEND)
-			? inner(`${base}${url.slice(CODEX_BACKEND.length)}`, init)
+		return url.startsWith(from)
+			? inner(`${base}${url.slice(from.length)}`, init)
 			: inner(target, init);
 	};
-}
+
+/** What is for ChatGPT's Codex backend goes to `base`. */
+export const codexBackendFetch = redirected(CODEX_BACKEND);
+/** What is for xAI's API goes to `base`. */
+export const xaiBackendFetch = redirected(XAI_API);
 
 /**
  * A development run (mock keychain: keys are not OS-protected anyway) saves the

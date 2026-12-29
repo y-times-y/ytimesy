@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { listedOpenRouterId } from "./api-model-list";
 import {
 	CLAUDE_CODE_LABEL,
 	CLAUDE_CODE_MODEL_EQUIVALENTS,
@@ -12,18 +13,21 @@ import {
 import { lastIndexWhere } from "./paid-model";
 import { providerNeutralHistory } from "./runtime-handoff";
 import type { SessionItem } from "./session-item";
+import { XAI_SUBSCRIPTION_LABEL } from "./xai-subscription";
 import { canonicalReasoning, type ThreadModel } from "./y-squared-models";
 
 /**
  * A chat on this computer whose subscription ran out goes on, in the same
- * turn, on the next subscription signed in here (Claude Code to the ChatGPT
- * plan and back). Never on a paid API key: that is the person's to choose.
+ * turn, on the next subscription signed in here (Claude Code, the ChatGPT plan
+ * or the Grok plan). Never on a paid API key: that is the person's to choose.
  */
 
 /** The subscriptions a computer holds, as the chat names them. */
 const PLAN_LABELS: Partial<Record<LocalProvider, string>> = {
 	"claude-code": CLAUDE_CODE_LABEL,
 	codex: SUBSCRIPTION_LABEL,
+	// An xAI key has the same provider: only a model billed to the plan counts.
+	xai: XAI_SUBSCRIPTION_LABEL,
 };
 
 export const planLabel = (provider: LocalProvider) => PLAN_LABELS[provider];
@@ -34,6 +38,7 @@ const canonicalOf = (routeId: string) => {
 	return (
 		CLAUDE_CODE_MODEL_EQUIVALENTS[bare] ??
 		SUBSCRIPTION_MODEL_EQUIVALENTS[bare] ??
+		listedOpenRouterId(bare) ??
 		""
 	);
 };
@@ -55,6 +60,9 @@ export function nextPlanModel(input: {
 		| LocalProvider
 		| undefined;
 	if (!spent || !planLabel(spent)) return null;
+	const current = input.models.find((model) => model.id === input.from);
+	// Grok with an xAI key is no subscription, though its provider is the plan's.
+	if (spent === "xai" && current?.billing !== "plan") return null;
 	const offered = input.models.filter((model) => {
 		const provider = parseLocalRouteId(model.id)?.provider as
 			| LocalProvider
@@ -68,7 +76,7 @@ export function nextPlanModel(input: {
 			!input.tried?.includes(provider)
 		);
 	});
-	const tier = input.models.find((model) => model.id === input.from)?.tier;
+	const tier = current?.tier;
 	const closest = closestModels(canonicalOf(input.from));
 	const model =
 		closest
