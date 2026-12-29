@@ -134,7 +134,7 @@ function NewChatBranchPicker({
 		if (cookie) document.cookie = cookie;
 	}, [liveDefault, project.repositoryId]);
 	const selected = value ?? fallback;
-	const { trigger, side, shift } = useMenuPlace(open, 320);
+	const { trigger, side, shift, edges } = useMenuPlace(open, 320);
 	const matches = useMemo(
 		() => filterBaseBranches(branches.data?.branches ?? [], query),
 		[branches.data?.branches, query],
@@ -167,7 +167,7 @@ function NewChatBranchPicker({
 				side={side}
 				align="start"
 				alignOffset={shift}
-				collisionPadding={12}
+				collisionPadding={edges}
 				avoidCollisions={false}
 				className="project-picker base-branch-picker"
 			>

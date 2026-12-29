@@ -108,7 +108,7 @@ const ROLLOUTS = {
 	YTIMESY_LOCAL_ONLY: "*",
 };
 /** A fake key: the app's anthropic models are answered by the scripted model. */
-const FAKE_KEY = "sk-ant-e2e-scripted-key";
+export const FAKE_KEY = "sk-ant-e2e-scripted-key";
 
 async function waitFor(c: Cdp, expression: string, timeoutMs = 30_000) {
 	const end = Date.now() + timeoutMs;
@@ -227,7 +227,8 @@ export async function pairBaseProfile(
 	profile: string,
 	cookie: string,
 	/** For its own test (e2e-setup-start.test.ts): another program as the app, and a shorter wait for its page. */
-	stand: { app?: string; waitMs?: number } = {},
+	/** `key: false`: a new person's Mac, with no model working on it yet. */
+	stand: { app?: string; waitMs?: number; key?: false } = {},
 ) {
 	const home = join(context.root, "base-home");
 	mkdirSync(home, { recursive: true });
@@ -266,9 +267,10 @@ export async function pairBaseProfile(
 				.catch(() => undefined);
 			await delay(500);
 		}
-		await c.eval(
-			`window.ytimesyDesktop.local.setModelKey('anthropic', '${FAKE_KEY}')`,
-		);
+		if (stand.key !== false)
+			await c.eval(
+				`window.ytimesyDesktop.local.setModelKey('anthropic', '${FAKE_KEY}')`,
+			);
 		await delay(1000);
 		c.close();
 	} catch (error) {

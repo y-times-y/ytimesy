@@ -33,6 +33,31 @@ export function folderProjectNeedsComputer(input: {
 }
 
 /**
+ * That folder is on this very computer, where no model works yet: the person
+ * needs this computer's sign-in, not "choose this computer" (it cannot be
+ * chosen without a model) and not a cloud plan (it cannot run a folder).
+ */
+export function folderNeedsSignInHere(input: {
+	/** folderProjectNeedsComputer's answer. */
+	readonly needsComputer: boolean;
+	/** The app's own state; null in a browser. */
+	readonly here: {
+		readonly paired: boolean;
+		readonly deviceId?: string | null;
+		readonly providers: readonly string[];
+	} | null;
+	/** The computer the project's folder is on, when known. */
+	readonly projectDeviceId: string | null;
+}): boolean {
+	const { here, projectDeviceId } = input;
+	if (!here?.paired || !input.needsComputer) return false;
+	return (
+		here.providers.length === 0 &&
+		(projectDeviceId === null || projectDeviceId === here.deviceId)
+	);
+}
+
+/**
  * Why a message in a project that lives on a computer cannot start a chat
  * there from this composer, in one line: its computer is closed to new chats
  * from other devices (the person turns that on in the app there, not here),

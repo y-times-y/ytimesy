@@ -28,9 +28,10 @@ export function setConsentTier(next: ConsentTier) {
 }
 
 /**
- * The desktop app is opt-in everywhere: nothing starts, sends or is stored
- * until the person turns usage and crash reports on in the app's privacy
- * card or in Settings (docs/diagnostics.md). The web keeps its region's rule.
+ * In the desktop app nothing starts, sends or is stored without a recorded
+ * "allowed": recorded by itself on first use, except where the law asks first
+ * (default-usage-choice.ts), and changed in Settings > Privacy. The web keeps
+ * its region's rule.
  */
 function currentTier(): ConsentTier {
 	return desktopBridge() !== null ? "analytics" : tier;

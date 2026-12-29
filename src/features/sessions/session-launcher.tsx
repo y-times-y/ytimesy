@@ -120,6 +120,7 @@ import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
 import {
 	computerAttachmentRefusal,
+	folderNeedsSignInHere,
 	folderProjectNeedsComputer,
 	folderProjectSendRefusal,
 } from "#/domain/live-computer-send";
@@ -179,6 +180,7 @@ import {
 	blockedSendAttempt,
 	type ComposerSendBlock,
 	composerSendBlock,
+	NO_MODEL_BLOCK,
 } from "#/domain/send-blocked";
 import { sendTakesPress } from "#/domain/send-press";
 import {
@@ -227,6 +229,7 @@ import {
 	Y_SQUARED_CLAUDE_CODE_NOTE,
 } from "#/domain/y-squared";
 import { captureAnalytics } from "#/features/analytics/client";
+import { noteSendStopped } from "#/features/analytics/send-stopped";
 import { startInteraction } from "#/features/analytics/web-vitals";
 import {
 	useHydrated,
@@ -1963,12 +1966,26 @@ export function SessionLauncher({
 	const availableModelIds = localModelChosen
 		? localModels.map((model) => model.id)
 		: cloudModelIds;
-	const sendBlock = composerSendBlock({
-		harnessId,
-		blockers: session.sendBlockers,
-		modelId,
-		availableModelIds,
+	// A folder project has no cloud: a chat in it runs on this computer. A chat
+	// just opened says so only once its model and its place are read.
+	const needsComputer = folderProjectNeedsComputer({
+		folderProject: Boolean(folderProject),
+		chatMoved: openChatMoved,
+		onComputer: Boolean(parseLocalRouteId(modelId) && target),
 	});
+	const signInHere = folderNeedsSignInHere({
+		needsComputer,
+		here,
+		projectDeviceId: projectComputer?.deviceId ?? null,
+	});
+	const sendBlock = signInHere
+		? NO_MODEL_BLOCK
+		: composerSendBlock({
+				harnessId,
+				blockers: session.sendBlockers,
+				modelId,
+				availableModelIds,
+			});
 	// On the desktop app with no model working on this computer and none in
 	// the cloud, the card is there before anything is typed.
 	const noModelYet =
@@ -1979,6 +1996,8 @@ export function SessionLauncher({
 			sendBlock?.kind === "model_unavailable") &&
 		(cloudModelIds?.length === 0 || session.sendBlockers?.includes("no_model"));
 	// A message kept from before a reload (GitHub, a plan) still says what it needs.
+	/** "Use the cloud instead" with no cloud model yet: the card shows the cloud's ways in. */
+	const [cloudSetup, setCloudSetup] = useState(false);
 	const [waitingText, setWaitingText] = useState<string | null>(null);
 	const emptyNewChat = newChat && !side && !ySquaredKind;
 	useEffect(() => {
@@ -1997,6 +2016,7 @@ export function SessionLauncher({
 		sendBlock &&
 		(sendBlock.kind === triedBlock ||
 			noModelYet ||
+			signInHere ||
 			// A project comes first: a plan alone would not send it.
 			(selectedProject && waitingText === draft.trim()))
 			? sendBlock
@@ -2349,13 +2369,6 @@ export function SessionLauncher({
 	// Project setup: its request goes as soon as the new chat
 	// can take it. A send block (no model connected, say) shows its fix after
 	// a moment instead of the request waiting silently.
-	// A folder project has no cloud: a chat in it runs on this computer. A chat
-	// just opened says so only once its model and its place are read.
-	const needsComputer = folderProjectNeedsComputer({
-		folderProject: Boolean(folderProject),
-		chatMoved: openChatMoved,
-		onComputer: Boolean(parseLocalRouteId(modelId) && target),
-	});
 	const autoSendReady =
 		autoSendAt !== null &&
 		!needsComputer &&
@@ -2488,12 +2501,14 @@ export function SessionLauncher({
 		setNoProject(projectNotice);
 		// The text stays in the box; it goes by itself once there is a project.
 		if (projectNotice) {
+			noteSendStopped("no_project");
 			waitToSend(typed);
 			return;
 		}
-		if (needsComputer) {
+		if (needsComputer && !signInHere) {
 			// Say why its computer cannot take it (new chats from other devices
 			// off there, or off), not to choose a computer that cannot be chosen.
+			if (text) noteSendStopped("computer_away");
 			setAttachmentError(
 				folderProjectSendRefusal(
 					computers.find(
@@ -2507,6 +2522,7 @@ export function SessionLauncher({
 		const blocked = blockedSendAttempt(text, sendBlock);
 		if (blocked) {
 			setTriedBlock(blocked.kind);
+			noteSendStopped(blocked.kind);
 			// A computer missing from one read has its own, shorter wait (heldEnter).
 			if (
 				(blocked.kind === "no_model" || blocked.kind === "github") &&
@@ -2522,6 +2538,7 @@ export function SessionLauncher({
 		heldEnter.current = null;
 		// What the account can run is still being read: a click in the hello is not lost.
 		if (greeting && text && !modelId) {
+			noteSendStopped("models_loading");
 			waitToSend(typed);
 			return;
 		}
@@ -2546,11 +2563,13 @@ export function SessionLauncher({
 			// focus stay. A text sent from elsewhere (a mod, a link) joins it.
 			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
 			setFolderAskedFor(draftKey);
+			noteSendStopped("no_folder");
 			return;
 		}
 		setFolderAskedFor(null);
 		// The Mac is low on memory: the person says where it starts. The text stays.
 		if (localPlace && lowMemory.holds()) {
+			noteSendStopped("low_memory");
 			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
 			return;
 		}
@@ -3361,14 +3380,25 @@ export function SessionLauncher({
 					{shownSendBlock && !(noProject && !selectedProject) ? (
 						<SendBlockStep
 							block={shownSendBlock}
-							onUseCloud={() => chooseWhere(WHERE_CLOUD)}
+							onUseCloud={
+								// A folder has no cloud to run in.
+								folderProject
+									? undefined
+									: () =>
+											cloudModels.length === 0
+												? setCloudSetup(true)
+												: chooseWhere(WHERE_CLOUD)
+							}
 							onComputer={
-								Boolean(target) &&
-								ySquaredKind !== "cloud" &&
-								(sideOnComputer ||
-									localModelChosen ||
-									placePick === target?.id ||
-									(!newChat && modelPlaces.chatIsLocal))
+								signInHere ||
+								// The app's first screen: this computer's own ways in first.
+								(noModelYet && !selectedProject && !cloudSetup) ||
+								(Boolean(target) &&
+									ySquaredKind !== "cloud" &&
+									(sideOnComputer ||
+										localModelChosen ||
+										placePick === target?.id ||
+										(!newChat && modelPlaces.chatIsLocal)))
 							}
 							onFix={
 								shownSendBlock.action === "model_picker" || onOpenSettings
