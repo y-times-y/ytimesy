@@ -2011,8 +2011,18 @@ async function runApiTurnAttempt(
 						owner.id,
 						`lifecycle-hooks:${reportedDirectory}:${base}`,
 					);
-					if (saved === null) hookConfigUnknown = "hook-config-unjournaled";
-					return saved;
+					if (saved !== null) return saved;
+					// The commit names the configuration: another chat of the
+					// project that read it at this very commit answers too.
+					const shared = owner.projectId
+						? await readProjectDerivedValue(
+								owner.userId,
+								owner.projectId,
+								`lifecycle-hooks:${reportedDirectory}:${base}`,
+							)
+						: null;
+					if (shared === null) hookConfigUnknown = "hook-config-unjournaled";
+					return shared;
 				}
 				const pinned = await pinning;
 				if (!pinned || !owner.projectId) {

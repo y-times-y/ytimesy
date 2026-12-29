@@ -194,6 +194,8 @@ async function scenario(
 		sleepingMachine?: boolean;
 		/** The path is known, the repository's hooks are not. */
 		hooksUnknown?: boolean;
+		/** Only another chat of the project recorded that commit's hooks. */
+		hooksFromProject?: boolean;
 	} = {},
 ) {
 	const edge = await fakeEdge();
@@ -572,7 +574,9 @@ async function scenario(
 		ports.preparedCheckoutDirectory = async () => `${vmDir}/repo`;
 		if (!options.hooksUnknown) {
 			ports.verificationBaseline = async () => "a".repeat(40);
-			ports.sessionDerivedValue = async (args: unknown) =>
+			ports[
+				options.hooksFromProject ? "projectDerivedValue" : "sessionDerivedValue"
+			] = async (args: unknown) =>
 				JSON.stringify(args).includes("lifecycle-hooks:")
 					? { version: 1, hooks: [] }
 					: null;
@@ -722,6 +726,17 @@ describe("a Claude Code turn on a box", () => {
 		// The run was told where the repository is, and its command ran there.
 		expect(s.launched()).toContain(s.repository);
 		expect(s.mcp.reply).toMatchObject({ isError: false });
+	});
+
+	it("takes the hooks another chat of the project recorded for the same commit", async () => {
+		const s = await scenario({ sleepingMachine: true, hooksFromProject: true });
+		try {
+			await s.run();
+		} finally {
+			s.cleanup();
+		}
+		expect(s.edge.row.state).toBe("completed");
+		expect(s.order[0]).toBe("claude started");
 	});
 
 	it("waits for the machine when the chat's hooks are not known yet", async () => {
