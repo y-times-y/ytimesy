@@ -212,7 +212,7 @@ html[data-app-scheme="light"] .settings-secondary:hover { background: rgba(0, 0,
 html[data-app-scheme="light"] .settings-project-list li, html[data-app-scheme="light"] .settings-harness-list li { border-bottom: 1px solid #dbdbdb; }
 html[data-app-scheme="light"] .settings-project-list span, html[data-app-scheme="light"] .settings-harness-list span { color: #757575; }
 @media (max-width: 640px) {
-html[data-app-scheme="light"] .settings-nav { border-bottom: 1px solid #dbdbdb; }
+html[data-app-scheme="light"] .settings-nav { border-bottom: 1px solid #dbdbdb; mask-image: linear-gradient(to right, #ffffff calc(100% - 48px), transparent); }
 }
 html[data-app-scheme="light"] .settings-copy { color: #656565; }
 html[data-app-scheme="light"] .settings-usage-admin { border-top: 1px solid #dbdbdb; }
@@ -478,7 +478,7 @@ html[data-app-scheme="light"] .account-error { color: #aa2832; }
 html[data-app-scheme="light"] .account-note { color: #909090; }
 html[data-app-scheme="light"] .account-pin span { color: #757575; }
 html[data-app-scheme="light"] .route-error { border: 1px solid var(--border, rgba(127, 127, 127, 0.3)); }
-html[data-app-scheme="light"] .route-error p { color: var(--muted-foreground, #7f7f7f); }
+html[data-app-scheme="light"] .route-error p, html[data-app-scheme="light"] .route-error a { color: var(--muted-foreground, #7f7f7f); }
 html[data-app-scheme="light"] .session-message-sending { color: var(--muted-foreground, #7f7f7f); }
 :where(html[data-app-scheme="light"][data-desktop-platform="darwin"]) .project-sidebar { background: rgba(0, 0, 0, 0.55); }
 html[data-app-scheme="light"][data-desktop] .workspace-sidebar-toggle:focus-visible { outline: 1px solid rgba(0, 0, 0, 0.22); color: #141414; }

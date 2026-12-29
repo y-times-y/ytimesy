@@ -4371,6 +4371,8 @@ export function WorkspaceHome({
 			openAddProject();
 			return;
 		}
+		// On a phone the sidebar covers the chat it opens.
+		if (compact) setProjectsOpen(false);
 		if (projectId) setSelectedProjectId(projectId);
 		const newChatHarnessId = harnessId;
 		setComposerDraft(false);
@@ -4688,6 +4690,8 @@ export function WorkspaceHome({
 		linkedChat.current = null;
 		startInteraction("chat_switch");
 		closeFullPages();
+		// On a phone the sidebar covers the chat it opens.
+		if (compact) setProjectsOpen(false);
 		setComposerDraft(false);
 		setProjectPickerOpen(false);
 		selectedSessionIdRef.current = id;

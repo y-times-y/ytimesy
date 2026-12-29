@@ -856,6 +856,12 @@
 .model-row-price[data-plan] {
 	font-size: 11px;
 }
+/* On a phone the name needs the room, and the section's caption names the plan. */
+@media (max-width: 600px) {
+	.model-row-price[data-plan] {
+		display: none;
+	}
+}
 .model-picker-option > .model-row-price,
 .model-browser-option > .model-row-price {
 	flex: none;
