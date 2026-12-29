@@ -159,3 +159,29 @@ it("says that the connection dropped in the place of Thinking", () => {
 	expect(html(false)).not.toContain("Thinking");
 	expect(html(false)).not.toContain("Working on it");
 });
+
+it("keeps a list of edited files folded until it is opened", () => {
+	const change = (path: string) => ({
+		path,
+		change: "modified" as const,
+		additions: 3,
+		deletions: 1,
+	});
+	const html = renderToStaticMarkup(
+		<SessionTimeline
+			items={[
+				sent,
+				{
+					kind: "fileChange",
+					id: SessionItemId("files"),
+					status: "completed",
+					changes: [change("src/a.ts"), change("src/b.ts")],
+				},
+			]}
+			turnStatus="idle"
+		/>,
+	);
+	expect(html).toContain("Edited 2 files");
+	expect(html).toMatch(/<details[^>]*data-kind="fileChange"/);
+	expect(html).not.toMatch(/<details[^>]*data-kind="fileChange"[^>]* open/);
+});

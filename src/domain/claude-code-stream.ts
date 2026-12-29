@@ -293,6 +293,31 @@ export type ClaudeContext = NonNullable<CodexUsage["context"]>;
 export const claudeContextRequest = (id: string) =>
 	`${JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "get_context_usage" } })}\n`;
 
+/**
+ * The total shared out. Claude Code counts a picture as if its data were text,
+ * so messages or work can come out many times the whole context: the larger of
+ * the two then gets what the others leave. Null when that cannot be told.
+ */
+function contextParts(raw: {
+	readonly total: number;
+	readonly messages: number;
+	readonly work: number;
+	/** At least this much; null when Claude Code did not say. */
+	readonly instructions: number | null;
+}): NonNullable<ClaudeContext["parts"]> | null {
+	const { total, messages, work } = raw;
+	const rest = total - messages - work;
+	if (rest >= (raw.instructions ?? 0))
+		return { instructions: rest, messages, work };
+	if (raw.instructions === null) return null;
+	const instructions = Math.min(total, raw.instructions);
+	const left = total - instructions;
+	const smaller = Math.min(messages, work, left);
+	return work >= messages
+		? { instructions, messages: smaller, work: left - smaller }
+		: { instructions, messages: left - smaller, work: smaller };
+}
+
 /** Claude Code's breakdown as the context ring shows it; null for any other answer. */
 export function claudeContextUsage(value: unknown): ClaudeContext | null {
 	const usage = record(value);
@@ -305,14 +330,21 @@ export function claudeContextUsage(value: unknown): ClaudeContext | null {
 		const tokens = counts?.[key];
 		return typeof tokens === "number" && tokens > 0 ? tokens : 0;
 	};
-	const work = Math.min(
-		total,
-		count("toolCallTokens") + count("toolResultTokens"),
-	);
-	const messages = Math.min(
-		total - work,
-		count("userMessageTokens") + count("assistantMessageTokens"),
-	);
+	const listed = Array.isArray(usage?.categories)
+		? usage.categories.map(record).find((one) => one?.name === "Messages")
+		: null;
+	const conversation = listed?.tokens;
+	const parts = counts
+		? contextParts({
+				total,
+				messages: count("userMessageTokens") + count("assistantMessageTokens"),
+				work: count("toolCallTokens") + count("toolResultTokens"),
+				instructions:
+					typeof conversation === "number"
+						? Math.max(0, total - conversation) + count("attachmentTokens")
+						: null,
+			})
+		: null;
 	const line = usage?.autoCompactThreshold;
 	return {
 		last: { totalTokens: total },
@@ -322,9 +354,7 @@ export function claudeContextUsage(value: unknown): ClaudeContext | null {
 		line > 0
 			? { compactAtTokens: line }
 			: {}),
-		...(counts
-			? { parts: { instructions: total - work - messages, messages, work } }
-			: {}),
+		...(parts ? { parts } : {}),
 	};
 }
 

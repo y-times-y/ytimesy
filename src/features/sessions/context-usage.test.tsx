@@ -45,6 +45,20 @@ describe("context usage", () => {
 		expect(html).toContain("Compact now");
 		expect(html).toContain('data-near="false"');
 	});
+	it("shows the total alone for a split that cannot be true", () => {
+		const html = renderToStaticMarkup(
+			<ContextUsage
+				context={{
+					last: { totalTokens: 349_200 },
+					modelContextWindow: 400_000,
+					parts: { instructions: 0, messages: 0, work: 349_200 },
+				}}
+			/>,
+		);
+		expect(html).toContain("349.2K of 400K tokens");
+		expect(html).not.toContain("Commands and files");
+		expect(html).not.toContain("about 0");
+	});
 	it("says when the agent is about to compact", () => {
 		const html = renderToStaticMarkup(
 			<ContextUsage
