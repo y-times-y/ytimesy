@@ -9,8 +9,22 @@ To release: rename `Unreleased` to the version and date, then tag
 
 ## [Unreleased]
 
+## [0.2.0-beta.15] - 2026-12-29
+
+### New
+- Claude Code stays ready between messages in a chat on this computer, so your next message starts right away. It stops when idle, or when your Mac is low on memory.
+- A chat says what it waits for, such as "Connecting to PostHog", and when the connection dropped, instead of only "Thinking".
+- When a subscription runs out, a chat on this computer can carry on with your Grok subscription too.
+
+### Changed
+- A tool server that does not answer holds up Claude Code for about ten seconds at most, and only the first message.
+
 ### Fixed
+- After Stop, the next message to a chat or a subagent starts new work instead of failing.
+- Messages are kept when the app crashes, when a chat moves to the cloud, and when a send is refused late.
+- The context card shows the right split for Claude Code chats.
 - When a chat carries on with your other subscription, the Usage tab counts each model's tokens under that model.
+- A first message on a Mac with no working model says what to do next.
 
 ## [0.2.0-beta.14] - 2026-12-27
 
