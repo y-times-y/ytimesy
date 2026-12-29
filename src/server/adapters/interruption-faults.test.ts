@@ -2,19 +2,26 @@ import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
 import type { ModelMessage } from "ai";
 import { Effect } from "effect";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type AgentTaskStatus, taskStatusFromTurn } from "#/domain/agent-task";
+import { restedMs } from "#/domain/helper-wait";
 import { SessionItemId } from "#/domain/ids";
-import type { SessionItem } from "#/domain/session-item";
+import type { SessionItem, SessionTurnStatus } from "#/domain/session-item";
+import { subagentBudgetCheck } from "#/domain/sidekick";
+import { helperForkReleaseBlocker } from "#/domain/subagent";
+import { stopChatAndHelpers } from "../services/cancel-server-turn";
 import { sendQueuingBehindRace } from "../services/send-race";
+import { reserveAgentTaskStart } from "./agent-capacity";
 import {
 	type ApiTurn,
 	abandonApiTurn,
+	BOX_DROPS_BEFORE_OBJECT,
+	cancelApiTurn,
 	checkpointApiTurn,
 	claimApiTurn,
 	enqueueApiTurn,
 	expireApiTurnLeases,
 	finalizeApiTurn,
-	MAX_BOX_TURN_TAKEOVERS,
 	reassignStrandedBoxTurns,
 	renewApiTurn,
 	requeueInterruptedBoxTurns,
@@ -27,6 +34,11 @@ import {
 	restoreQueuedUserMessages,
 	takeNextQueuedUserMessages,
 } from "./queued-user-messages";
+import {
+	serverPeerMessageAccepted,
+	stageServerPeerMessage,
+} from "./server-peer-inbox";
+import { helperForksDueForRelease } from "./subagents";
 import { LOCAL_DEVICE_COLUMNS_SQL } from "./test-local-device-columns";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
@@ -59,6 +71,23 @@ vi.mock("./infrastructure-usage", () => ({
 }));
 vi.mock("./training-consent", () => ({
 	trainingEligibleAtTurnStart: () => "false",
+}));
+// The one read of the helpers under a stopped chat; its rows are this file's.
+vi.mock("./agent-sessions", async (original) => ({
+	...(await original<typeof import("./agent-sessions")>()),
+	descendantAgentSessionMetadata: vi.fn(
+		async (_user: string, root: string) =>
+			(
+				await holder.query(
+					'select id,agent_role as "agentRole",turn_status as "turnStatus",project_id as "projectId" from agent_session where parent_session_id=$1',
+					[root],
+				)
+			).rows,
+	),
+}));
+vi.mock("./conversation-turn-control", async (original) => ({
+	...(await original<typeof import("./conversation-turn-control")>()),
+	coordinateConversationTurn: vi.fn(async () => true),
 }));
 vi.mock("./conversation-recovery", () => ({
 	recordConversationPoint: vi.fn(async () => {}),
@@ -154,7 +183,7 @@ afterEach(async () => {
 	await db.close();
 });
 
-const userItem = (text: string, id = randomUUID()): SessionItem =>
+const userItem = (text: string, id: string = randomUUID()): SessionItem =>
 	({ kind: "userMessage", id: SessionItemId(id), text }) as SessionItem;
 const answerItem = (text: string): SessionItem =>
 	({ kind: "agentMessage", id: randomUUID(), text }) as SessionItem;
@@ -495,39 +524,31 @@ it("(5) renewal: ours inside the window keeps going, a long gap is refused yet r
 	await expectNothingLost(["work"]);
 });
 
-it("(6) takeovers exhausted: the turn fails visibly, the queued message is still delivered and the chat is unlocked", async () => {
+it("(6) the object that took a turn over dies too: the turn fails visibly, the queued message is still delivered and the chat is unlocked", async () => {
 	await sendMessage("risky");
-	for (let attempt = 0; attempt < MAX_BOX_TURN_TAKEOVERS; attempt++) {
+	for (let attempt = 0; attempt < BOX_DROPS_BEFORE_OBJECT; attempt++) {
 		await claimed();
 		await staleHeartbeat(60);
 		expect(await requeueInterruptedBoxTurns()).toBe(1);
 	}
-	await claimed();
-	await staleHeartbeat(60);
+	expect(await claimApiTurn(2, 10, "durable-object", chat)).not.toBeNull();
+	await staleHeartbeat(200);
 	expect((await sendMessage("follow-up")).outcome).toBe("queued");
-	// Past the limit it is not requeued again ...
+	// An object's turn is never requeued ...
 	expect(await requeueInterruptedBoxTurns()).toBe(0);
 	// ... the sweep fails it.
 	expect(await expireApiTurnLeases()).toBe(1);
-	const [turn] = await turns();
-	expect(turn).toMatchObject({
+	expect((await turns())[0]).toMatchObject({
 		state: "failed",
-		run_attempts: MAX_BOX_TURN_TAKEOVERS,
+		run_attempts: BOX_DROPS_BEFORE_OBJECT,
 	});
 	const session = await sessionRow();
 	expect(session.turn_status).toBe("failed");
-	// What the user sees: their message stays in the transcript, followed by
-	// an error item.
 	expect(await userTexts()).toEqual(["risky"]);
 	const error = session.items.find((item) => item.kind === "error") as
 		| { message: string }
 		| undefined;
 	expect(error?.message).toMatch(/worker disconnected/);
-	// GAP (reported, not weakened): the error does not tell the user to resend
-	// and nothing resumes the turn on its own, so "risky" stays unanswered.
-	expect(error?.message).not.toMatch(
-		/resend|send (it|your message) again|try again/i,
-	);
 	expect((await turns()).some((t) => t.state === "queued")).toBe(false);
 
 	// The queued follow-up is not stranded: the chat is unlocked and it starts.
@@ -535,6 +556,50 @@ it("(6) takeovers exhausted: the turn fails visibly, the queued message is still
 	await finish(await claimed(), "ok");
 	expect(await userTexts()).toEqual(["risky", "follow-up"]);
 	expect(await inboxRows()).toEqual([]);
+});
+
+// Production 2026-12-29 03:20 UTC: boxes dropped one turn within two seconds
+// of each claim, eleven times in eleven minutes, then it failed.
+it("(6b) a turn boxes keep dropping goes to the chat's object in the same sweep, with what it saved", async () => {
+	await sendMessage("keep going");
+	const first = await claimed();
+	const saved: ModelMessage[] = [
+		{ role: "user", content: "keep going" },
+		{ role: "assistant", content: "step 1 done" },
+	];
+	await checkpointApiTurn(first, saved, [...first.items, answerItem("step 1")]);
+	await staleHeartbeat(60);
+	expect(await expireApiTurnLeases()).toBe(0);
+	// One lost box is ordinary (a replaced machine): another box takes it.
+	expect((await claimed()).id).toBe(first.id);
+	await staleHeartbeat(60);
+	expect(await expireApiTurnLeases()).toBe(0);
+	// Dropped twice: no box gets a third try.
+	expect(await claim()).toBeNull();
+	const taken = await claimApiTurn(2, 10, "durable-object", chat);
+	expect(taken?.id).toBe(first.id);
+	expect((await turns())[0]).toMatchObject({
+		state: "running",
+		run_attempts: BOX_DROPS_BEFORE_OBJECT,
+		messages: saved,
+	});
+	// The box that lost it can write nothing.
+	expect(await renewApiTurn(first)).toBe(false);
+});
+
+it("(6c) a turn on the person's own computer is never handed to an object", async () => {
+	await sendMessage("local");
+	await db.query("update api_turn set executor='device'");
+	for (let attempt = 0; attempt < BOX_DROPS_BEFORE_OBJECT + 1; attempt++) {
+		await db.query(
+			"update api_turn set state='running',heartbeat_at=now()-interval '60 seconds'",
+		);
+		expect(await expireApiTurnLeases()).toBe(0);
+	}
+	const { rows } = await db.query<{ executor: string; state: string }>(
+		"select executor,state from api_turn",
+	);
+	expect(rows).toEqual([{ executor: "device", state: "queued" }]);
 });
 
 it("(7) idempotency: the same send, delivery, finalize or abandon twice changes nothing", async () => {
@@ -635,4 +700,271 @@ it("(10) production 2026-11-25 19:37: a box dies while its turn is asked to stop
 	expect((await deliverQueued()).map((s) => s.message)).toEqual(["then this"]);
 	await finish(await claimed(), "done");
 	await expectNothingLost(["long job", "then this"]);
+});
+
+it("a stop ends the turn it was given in: a subagent's next message starts work without it", async () => {
+	await db.query(
+		`update agent_session set agent_budget='{"steps":150,"minutes":30,"tokens":2000000,"stopAtStep":41}' where id=$1`,
+		[chat],
+	);
+	expect((await sendMessage("One more thing")).outcome).toBe("started");
+	const saved = await db.query<{ agent_budget: unknown }>(
+		"select agent_budget from agent_session where id=$1",
+		[chat],
+	);
+	expect(saved.rows[0]?.agent_budget).toEqual({
+		steps: 150,
+		minutes: 30,
+		tokens: 2_000_000,
+	});
+});
+
+/** The chat becomes a helper of `lead`; `state` is what its lead's tools read. */
+async function asHelper() {
+	const lead = randomUUID();
+	await db.exec(
+		"alter table agent_session add column if not exists agent_role text",
+	);
+	await db.query(
+		"update agent_session set parent_session_id=$2,agent_role='writer' where id=$1",
+		[chat, lead],
+	);
+	const state = async () => {
+		const { rows } = await db.query<{
+			turn_status: SessionTurnStatus;
+			task_state: AgentTaskStatus;
+		}>("select turn_status,task_state from agent_session where id=$1", [chat]);
+		const row = rows[0];
+		if (!row) throw new Error("expected the helper");
+		return taskStatusFromTurn(row.turn_status, row.task_state);
+	};
+	return { lead, state };
+}
+
+it("a helper stopped before its turn began is at rest, not working for good", async () => {
+	const { state } = await asHelper();
+	await sendMessage("count the entries");
+	expect(await state()).toBe("working");
+	await cancelApiTurn(USER, chat);
+	expect(await state()).toBe("idle");
+	expect((await sendMessage("again")).outcome).toBe("started");
+	expect(await state()).toBe("working");
+});
+
+it("a helper whose machine died while it was stopping is at rest, not working for good", async () => {
+	const { state } = await asHelper();
+	await sendMessage("count the entries");
+	await claimed();
+	await cancelApiTurn(USER, chat);
+	await staleHeartbeat(80);
+	await expireApiTurnLeases();
+	expect(await state()).toBe("idle");
+	expect((await sendMessage("again")).outcome).toBe("started");
+	expect(await state()).toBe("working");
+});
+
+it("a helper whose turn was lost is not charged for the hours until its next work", async () => {
+	await asHelper();
+	const HOUR = 3_600_000;
+	const now = Date.now();
+	const send = (text: string, startedAt: number) =>
+		enqueueApiTurn({
+			sessionId: chat,
+			userId: USER,
+			connectionId: connection,
+			revision: REVISION,
+			modelId: MODEL,
+			routeId: MODEL,
+			messages: [{ role: "user", content: text }] as ModelMessage[],
+			items: [],
+			appendItems: [
+				{ ...userItem(text), timing: { startedAt } } as SessionItem,
+			],
+			idempotencyKey: text,
+		});
+	const minutesUsed = async () =>
+		subagentBudgetCheck(
+			{ steps: 150, minutes: 30, tokens: 2_000_000 },
+			{
+				steps: 1,
+				tokens: 0,
+				createdAt: new Date(now - 3 * HOUR).toISOString(),
+				restedMs: restedMs((await sessionRow()).items),
+			},
+			now + 60_000,
+		).used.minutes;
+
+	await send("count the entries", now - 3 * HOUR);
+	const lost = await claimed();
+	expect(await abandonApiTurn(lost.id, lost.lease_id as string)).toBe(true);
+	await send("count them again", now);
+	expect(await minutesUsed()).toBeLessThan(30);
+	await finish(await claimed(), "There are 2 entries.");
+	expect(await minutesUsed()).toBeLessThan(30);
+});
+
+it("a writer stopped in the middle of new work keeps its machine, though its earlier work was reported long ago", async () => {
+	await db.exec(`
+	 alter table agent_session add column if not exists agent_role text, add column if not exists task_placement text, add column if not exists provider_ref text;
+	 create table if not exists agent_task_event(child_session_id uuid,status text);`);
+	await asHelper();
+	await db.query(
+		`update agent_session set agent_role='writer',task_placement='fork',provider_ref='fork-vm',agent_budget='{"steps":150,"minutes":30,"tokens":2000000}',
+		 agent_fork=jsonb_build_object('vmId','fork-vm','bootedAt',now()-interval '2 hours','patch',null,'reportedAt',now()-interval '1 hour') where id=$1`,
+		[chat],
+	);
+	const forksToDelete = async () =>
+		(await helperForksDueForRelease(10))
+			.filter((fork) => !helperForkReleaseBlocker(fork, Date.now(), 10))
+			.map((fork) => fork.vmId);
+	expect(await forksToDelete()).toEqual(["fork-vm"]);
+
+	await sendMessage("now add the tests");
+	const turn = await claimed();
+	expect(await forksToDelete()).toEqual([]);
+	await cancelApiTurn(USER, chat);
+	await finalizeApiTurn(turn, "cancelled", turn.items);
+	expect((await turns()).at(-1)?.state).toBe("cancelled");
+	expect(await forksToDelete()).toEqual([]);
+});
+
+it("a helper stopped with its lead does not start again on what the lead had sent it", async () => {
+	const { lead } = await asHelper();
+	await sendMessage("count the entries");
+	const turn = await claimed();
+	const afterTurn = (id: string) =>
+		queueUserMessageWhileRunning(
+			USER,
+			chat,
+			queuedSend(userItem("then the lines", id), false),
+		);
+	expect(await afterTurn(`${lead}:next`)).toBe("queued");
+	await stageServerPeerMessage(chat, "steer-1", "Message from Main: hurry");
+
+	await stopChatAndHelpers(USER, lead);
+	await finalizeApiTurn(turn, "cancelled", turn.items);
+
+	expect(await deliverQueued()).toEqual([]);
+	// The steering's own job looks here before it starts an idle helper.
+	expect(await serverPeerMessageAccepted(chat, "steer-1")).toBe(true);
+	expect((await sendMessage("one more thing")).outcome).toBe("started");
+});
+
+it("a helper stopped by an interrupt still starts on the message that interrupted it", async () => {
+	const { lead } = await asHelper();
+	await sendMessage("count the entries");
+	const turn = await claimed();
+	await restoreQueuedUserMessages(chat, [
+		queuedSend(userItem("count the lines instead", `${lead}:now`), false),
+	]);
+	await stopChatAndHelpers(USER, chat, { interrupting: true });
+	await finalizeApiTurn(turn, "cancelled", turn.items);
+	expect((await deliverQueued()).map((send) => send.message)).toEqual([
+		"count the lines instead",
+	]);
+});
+
+/**
+ * Production 2026-12-29: Stop while a lead was starting helpers. Those not yet
+ * queued when Stop read the list started afterwards, and one that was only
+ * reserved read "Starting" for good.
+ */
+describe("Stop while a lead is starting a helper", () => {
+	const PROJECT = randomUUID();
+	/** `chat` is the lead with a running turn; the helper was opened in it. */
+	async function starting() {
+		await db.exec(
+			"alter table agent_session add column if not exists agent_role text, add column if not exists project_id uuid, add column if not exists created_at timestamptz default now(); update agent_session set agent_role=null",
+		);
+		await sendMessage("start two helpers");
+		const turn = await claimed();
+		const helper = randomUUID();
+		await db.query(
+			"insert into agent_session(id,user_id,project_id,parent_session_id,agent_role,task_state,turn_status,items,created_at) values($1,$2,$3,$4,'writer','draft','idle','[]',now())",
+			[helper, USER, PROJECT, chat],
+		);
+		const queue = () =>
+			enqueueApiTurn({
+				sessionId: helper,
+				userId: USER,
+				connectionId: connection,
+				revision: REVISION,
+				modelId: MODEL,
+				routeId: MODEL,
+				messages: [{ role: "user", content: "brief" }] as ModelMessage[],
+				items: [],
+				appendItems: [userItem("brief", randomUUID())],
+				preparedTask: true,
+			});
+		const reserve = () => reserveAgentTaskStart(USER, PROJECT, helper);
+		const status = async () =>
+			(
+				await db.query<{ turn_status: string; task_state: string }>(
+					"select turn_status,task_state from agent_session where id=$1",
+					[helper],
+				)
+			).rows[0];
+		const queued = async () =>
+			(
+				await db.query(
+					"select 1 from api_turn where session_id=$1 and state in ('queued','running')",
+					[helper],
+				)
+			).rows.length;
+		return { turn, queue, reserve, status, queued };
+	}
+
+	it("one not stopped starts as before", async () => {
+		const { queue, reserve, queued } = await starting();
+		await reserve();
+		await queue();
+		expect(await queued()).toBe(1);
+	});
+
+	it("one not yet reserved never starts", async () => {
+		const { reserve, status } = await starting();
+		await stopChatAndHelpers(USER, chat);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+		await expect(reserve()).rejects.toThrow(/was stopped/);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+	});
+
+	it("one reserved but not yet queued is let go at once and never queued", async () => {
+		const { queue, reserve, status, queued } = await starting();
+		await reserve();
+		await stopChatAndHelpers(USER, chat);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+		await expect(queue()).rejects.toThrow(/was stopped/);
+		expect(await queued()).toBe(0);
+	});
+
+	it("a message sent right after Stop does not let the old start through", async () => {
+		const { turn, queue, reserve, queued } = await starting();
+		await reserve();
+		await stopChatAndHelpers(USER, chat);
+		await finalizeApiTurn(turn, "cancelled", turn.items);
+		await sendMessage("something else");
+		await claimed();
+		await expect(queue()).rejects.toThrow(/was stopped/);
+		expect(await queued()).toBe(0);
+	});
+
+	it("one opened after Stop had looked rests when the stopped turn ends, even if nothing more is heard of it", async () => {
+		const { turn, status } = await starting();
+		await cancelApiTurn(USER, chat);
+		expect((await status())?.task_state).toBe("draft");
+		await finalizeApiTurn(turn, "cancelled", turn.items);
+		expect(await status()).toEqual({ turn_status: "idle", task_state: "idle" });
+	});
+
+	it("a lead's turn that ends by itself leaves its helpers alone", async () => {
+		const { turn, reserve, queue, status } = await starting();
+		await reserve();
+		await queue();
+		await finish(turn, "started one");
+		expect(await status()).toEqual({
+			turn_status: "running",
+			task_state: "working",
+		});
+	});
 });

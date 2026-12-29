@@ -9,6 +9,7 @@ import {
 	devComputerAnswers,
 	devFakeUpdate,
 	devHoldSends,
+	devMemoryLoad,
 	devMockKeychain,
 	devOpenExternal,
 	devPickChatFolder,
@@ -64,6 +65,20 @@ it("holds the page's sends from the runner only while a file exists, only in an 
 	expect(hold?.()).toBe(true);
 	fs.rmSync(file);
 	expect(hold?.()).toBe(false);
+});
+
+it("stands in for this computer's memory only while a file exists, only in an unpackaged app", () => {
+	const file = path.join(
+		fs.mkdtempSync(path.join(os.tmpdir(), "memory-")),
+		"memory",
+	);
+	const env = { YTIMESY_DEV_MEMORY_LOAD_FILE: file };
+	expect(devMemoryLoad({ packaged: true, env })).toBeUndefined();
+	expect(devMemoryLoad({ packaged: false, env: {} })).toBeUndefined();
+	const read = devMemoryLoad({ packaged: false, env });
+	expect(read?.()).toBeNull();
+	fs.writeFileSync(file, '{"level":"warning"}');
+	expect(read?.()).toEqual({ level: "warning" });
 });
 
 it("reads the development variables nowhere but dev-hooks.ts", () => {

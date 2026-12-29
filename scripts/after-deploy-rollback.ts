@@ -24,7 +24,7 @@ import {
 	type ServingState,
 	type WorkerName,
 } from "./after-deploy-plan";
-import { acceptedBy } from "./origin-rollout";
+import { acceptedBy, rollServers } from "./origin-rollout";
 import type { ServingVersions } from "./production-deploy-steps";
 
 const API = "https://api.cloudflare.com/client/v4";
@@ -179,11 +179,19 @@ export function readOriginRelease(aws: AwsCli): string | null {
 /**
  * Points the origin back at a release, as publish-origin.ts --rollback does
  * but at the release recorded before the deploy (release-previous may name an
- * older one after several deploys). Every server takes it at once: the rollout
- * gate is opened last, so no held server applies the release being left.
- * release-previous is left as it is.
+ * older one after several deploys). The servers take it one at a time, so the
+ * site keeps answering. release-previous is left as it is.
  */
-export function pointOriginAt(aws: AwsCli, release: string) {
+export async function pointOriginAt(
+	aws: AwsCli,
+	release: string,
+	servers: readonly string[],
+	clock: {
+		readonly sleep: (ms: number) => Promise<unknown>;
+		readonly now: () => number;
+		readonly log?: (line: string) => void;
+	},
+) {
 	if (!/^releases\/[0-9a-f]{32}\.tgz$/.test(release))
 		throw new Error(`Not a release key: ${release}`);
 	const put = (name: string, value: string) =>
@@ -198,9 +206,35 @@ export function pointOriginAt(aws: AwsCli, release: string) {
 			"String",
 			"--overwrite",
 		]);
-	put(ORIGIN_PARAMETERS.release, release);
-	put(ORIGIN_PARAMETERS.envRevision, new Date().toISOString());
-	put(ORIGIN_PARAMETERS.rollout, "*");
+	const started = clock.now();
+	await rollServers({
+		...clock,
+		servers,
+		movePointer: () => {
+			put(ORIGIN_PARAMETERS.release, release);
+			put(ORIGIN_PARAMETERS.envRevision, new Date().toISOString());
+		},
+		setRollout: (value) => put(ORIGIN_PARAMETERS.rollout, value),
+		reports: () => originReports(aws, release, started),
+		// Two servers and the verification fit the step's 20 minutes.
+		waitMs: 4 * 60_000,
+	});
+}
+
+/** The origin servers in service now. */
+export function originServersInService(aws: AwsCli): string[] {
+	return JSON.parse(
+		aws([
+			"autoscaling",
+			"describe-auto-scaling-groups",
+			"--auto-scaling-group-names",
+			ORIGIN.group,
+			"--query",
+			"AutoScalingGroups[0].Instances[?LifecycleState=='InService'].InstanceId",
+			"--output",
+			"json",
+		]) || "[]",
+	) as string[];
 }
 
 /** The servers whose update log says `release` is healthy (or failed) since `sinceMs`. */
@@ -356,9 +390,15 @@ export async function executeRollback(input: {
 					step.from,
 					Date.parse(point.capturedAt),
 				).healthy;
-				pointOriginAt(deps.aws, step.to);
+				let servers = [...originServers];
+				try {
+					servers = originServersInService(deps.aws);
+				} catch {
+					// The servers that took the failed release are the ones to move.
+				}
 				originTarget = step.to;
-				log(`origin: pointer back on ${step.to}`);
+				await pointOriginAt(deps.aws, step.to, servers, { sleep, now, log });
+				log(`origin: back on ${step.to}`);
 			} else if (step.kind === "worker") {
 				if (!deps.token || !deps.accountId)
 					throw new Error("no Cloudflare token");
@@ -383,7 +423,7 @@ export async function executeRollback(input: {
 		}
 	}
 	const reads: BuildRead[] = [];
-	const deadline = started + (input.verifyTimeoutMs ?? 6 * 60_000);
+	const deadline = now() + (input.verifyTimeoutMs ?? 6 * 60_000);
 	let originDone = originTarget === null;
 	let verified = false;
 	while (now() < deadline) {

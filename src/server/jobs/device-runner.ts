@@ -1,4 +1,5 @@
 import { isClaudeCommandId } from "#/domain/background-command";
+import type { WakeLineView } from "#/domain/chat-wake";
 import type { DeviceToHub, HubToDevice } from "#/domain/device-hub-protocol";
 import type { HtmlPreviewPort } from "#/domain/html-render";
 import { SessionItemId } from "#/domain/ids";
@@ -17,6 +18,7 @@ import {
 	type SealingKey,
 	sealedContext,
 } from "#/domain/sealed-box";
+import { sessionItemsFromUnknown } from "#/domain/session-item";
 import { localSubagentModels } from "#/domain/subagent-model-choice";
 import { subscriptionTurnRevision } from "#/domain/subscription-turn";
 import type { DeviceMoveRequest } from "#/domain/turn-box-protocol";
@@ -25,13 +27,19 @@ import {
 	withCommandJournal,
 } from "../adapters/agent-task-command-receipts";
 import type { ApiTurn } from "../adapters/api-turns";
-import { observeBackgroundCommands } from "../services/background-command-observation";
+import { STOPPED_COMMAND_STATUS } from "../services/api-agent-command-tools";
+import {
+	observeBackgroundCommands,
+	stopBackgroundCommand,
+} from "../services/background-command-observation";
 import { abortLiveTurn } from "../services/live-turn-abort";
+import { peerPaidAnswer } from "../services/thread-peer-paid";
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import { withLocalThreads } from "../services/y-squared-local-deps";
 import type { runApiTurn } from "./api-turn";
 import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
 import {
+	forgetClaudeSession,
 	runClaudeCodeOnComputer,
 	stop as stopClaudeCli,
 } from "./device-claude-code";
@@ -54,6 +62,7 @@ import {
 } from "./device-workspace";
 import { createLocalBackgroundWake } from "./local-background-wake";
 import { createChangeNotice } from "./local-change-notice";
+import { createLocalChatWakes } from "./local-chat-wakes";
 import {
 	type ClaudePids,
 	createLocalClaudeBackground,
@@ -65,8 +74,15 @@ import {
 	createLocalHelpers,
 	type LocalHelpersLink,
 } from "./local-helper-runner";
-import { localOnlyPorts } from "./local-only-ports";
-import { createLocalQueue, type QueuedSendsLink } from "./local-queue";
+import { createLocalHelperWaits } from "./local-helper-waits";
+import { type LocalOnlyMove, localOnlyPorts } from "./local-only-ports";
+import { createLocalOwnModel, type LocalOwnModel } from "./local-own-model";
+import { type LocalPlanSwitch, runWithPlanSwitch } from "./local-plan-switch";
+import {
+	createLocalQueue,
+	type LocalSubmitOptions,
+	type QueuedSendsLink,
+} from "./local-queue";
 import {
 	chatSettled,
 	type LocalSendRequest,
@@ -371,7 +387,10 @@ export async function runDeviceTurn(
 		| "run"
 		| "modelBaseUrl"
 		| "turnGuard"
-	>,
+	> & {
+		/** A turn whose subscription is used up goes on with the next one (local-plan-switch.ts). */
+		readonly planSwitch?: LocalPlanSwitch;
+	},
 	/** Where the turn was started: only a turn started in this window uses computer use without a fresh yes for every app. */
 	origin: TurnOrigin = "remote",
 ) {
@@ -407,7 +426,13 @@ async function runDeviceTurnOnSession(
 	}
 	return guardLocalTurn(
 		stored,
-		(watched) => runDeviceTurnWatched(watched, options, origin),
+		(watched) => {
+			const run = (session: TurnBoxTurnSession) =>
+				runDeviceTurnWatched(session, options, origin);
+			return options.planSwitch
+				? runWithPlanSwitch(watched, options.planSwitch, run)
+				: run(watched);
+		},
 		options.turnGuard,
 	);
 }
@@ -444,6 +469,7 @@ async function runDeviceTurnWatched(
 			...(options.local?.history ? { history: options.local.history } : {}),
 			...(options.confirmMove ? { confirmMove: options.confirmMove } : {}),
 		});
+	forgetClaudeSession(options.env ?? process.env, session.turn.session_id);
 	// The chat's project secrets, in this turn's memory only: the ports load
 	// them from the edge, the commands receive them as variables.
 	const secrets = deviceSecretMemory();
@@ -590,20 +616,84 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	let helperLink: LocalHelpersLink | undefined;
 	/** What a helper of a chat that stays here may run on, as this computer offers it now. */
 	const helperModels = () =>
-		localSubagentModels(options.capabilities?.() ?? null);
+		localSubagentModels(
+			options.capabilities?.() ?? null,
+			options.logins.grokPlan?.(),
+		);
+	/**
+	 * The person's "Ask before using a paid key", read now (with a heartbeat):
+	 * an answer kept from before could be the one they just changed.
+	 */
+	const askBeforePaid = async () => {
+		client.askBeforePaid = undefined;
+		await client
+			.register({ ...heartbeat(), readPaidSetting: true })
+			.catch(() => false);
+		return client.askBeforePaid ?? true;
+	};
+	const planSwitch: LocalPlanSwitch = {
+		models: helperModels,
+		// Read now, with a heartbeat; an app that is offline goes by the default.
+		enabled: async () => {
+			client.switchesModels = undefined;
+			await client
+				.register({ ...heartbeat(), readPaidSetting: true })
+				.catch(() => false);
+			return client.switchesModels ?? true;
+		},
+		moved: (from, to) => {
+			forgetClaudeSession(options.env ?? process.env, from.session_id);
+			ownModel?.moved(from, to);
+		},
+		...(options.now ? { now: options.now } : {}),
+	};
 	const turnOptions = () => ({
 		...options,
+		planSwitch,
 		...(helperLink && options.local
 			? { local: { ...options.local, helpers: helperLink } }
 			: {}),
 		...(claudeBackground ? { claudeBackground } : {}),
 	});
+	/** A turn here keeps its wakes in the app, a chat's own and its helpers' alike. */
+	const keepWakesOf = (session: TurnBoxTurnSession) => {
+		const chatId = session.turn.session_id;
+		if (!chatWakes) return;
+		const helperWaits = helperLink?.isHelper(chatId) ? waits : null;
+		session.localWakes = {
+			answer: (input) => chatWakes.answer(chatId, input),
+			waiting: () => chatWakes.waiting(chatId).length,
+			...(helperWaits
+				? { waitsFor: (items) => helperWaits.waitsFor(chatId, items) }
+				: {}),
+		};
+	};
+	/** read_thread and message_thread of a chat kept here: the app's own store and queue answer. */
+	const reachThreadsOf = (session: TurnBoxTurnSession) => {
+		const chatId = session.turn.session_id;
+		if (!threadPeers) return;
+		session.localThreads = {
+			read: (id) => threadPeers.read(chatId, id),
+			send: (message) => threadPeers.send(chatId, message),
+		};
+	};
+	/** A wake or a command's exit, to the chat's queue or the helper's host. */
+	const wakeChat = async (request: LocalSendRequest) => {
+		if (helperLink?.isHelper(request.chatId))
+			return { started: helperLink.wake(request.chatId, request.text) };
+		// On the model the chat is on now: its agent may have changed it before it slept.
+		return submitToQueue(request) ?? null;
+	};
 	/** The app's queue behind a turn's chat: what the person sends now reaches the turn. */
 	const queuedSendsOf = (session: TurnBoxTurnSession) => {
 		const queue = localQueue;
 		const chatId = session.turn.session_id;
 		if (!queue || !chatId) return;
+		keepWakesOf(session);
+		reachThreadsOf(session);
+		session.localOwnModel = ownModel;
 		session.queuedSends = {
+			waiting: () => queue.waiting(chatId).length,
 			released: () => queue.released(chatId),
 			taken: (messageId) => queue.taken(chatId, messageId),
 			onRelease: (listener) => queue.onRelease(chatId, listener),
@@ -678,6 +768,17 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	});
 	/** What this computer offers, and what the last HTTP heartbeat said it does. */
 	const offered = () => JSON.stringify(options.capabilities?.() ?? null);
+	const heartbeat = () => {
+		const publicKey = options.hub?.publicKey?.();
+		return {
+			running,
+			...(options.name ? { name: options.name } : {}),
+			...(options.platform ? { platform: options.platform } : {}),
+			...(options.version ? { version: options.version } : {}),
+			...(options.capabilities ? { capabilities: options.capabilities() } : {}),
+			...(publicKey ? { publicKey } : {}),
+		};
+	};
 	let registered: string | null = null;
 	/** When the heartbeat on its way was sent; null: none is. */
 	let registeringSince: number | null = null;
@@ -697,18 +798,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		const offer = offered();
 		let answered = false;
 		try {
-			const ok = await client.register({
-				running,
-				...(options.name ? { name: options.name } : {}),
-				...(options.platform ? { platform: options.platform } : {}),
-				...(options.version ? { version: options.version } : {}),
-				...(options.capabilities
-					? { capabilities: options.capabilities() }
-					: {}),
-				...(options.hub?.publicKey?.()
-					? { publicKey: options.hub.publicKey() }
-					: {}),
-			});
+			const ok = await client.register(heartbeat());
 			if (!ok) {
 				refused =
 					"This computer was removed from your account, or local chats are off. Turn on Run chats here to connect it again.";
@@ -930,6 +1020,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		if (helperLink?.stopHelper(chatId)) return true;
 		// Stop on a chat stops the helpers it started, however they run.
 		helperLink?.stopTree(chatId);
+		ownModel?.stopped(chatId);
 		return ownTurns.stop(chatId);
 	};
 	const queueSubmit = async ({
@@ -945,7 +1036,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		newChat?: { projectId: string; folder: string };
 		released?: true;
 	}) => {
-		const outcome = await localQueue?.submit(
+		const outcome = await submitToQueue(
 			{
 				chatId,
 				text,
@@ -961,6 +1052,20 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		if (!("queued" in outcome)) return String(outcome.reason);
 		return outcome.released ? "steered" : "queued";
 	};
+	const threadPeers = ownSend?.localOnly?.threadPeers?.(
+		queueSubmit,
+		(chatId, at) =>
+			peerPaidAnswer(at, {
+				models: async () => ({
+					models: helperModels(),
+					askBeforePaid: await askBeforePaid().catch(() => true),
+				}),
+				items: async () =>
+					sessionItemsFromUnknown([
+						...(options.local?.helperStore?.items(chatId) ?? []),
+					]),
+			}),
+	);
 	const agentMessenger = ownSend?.localOnly?.agentMessenger?.(queueSubmit);
 	// The project's Super agent on this computer starts, messages and retries threads through it too.
 	ownSend?.localOnly?.ySquaredSender?.(queueSubmit, async (chatId) => {
@@ -1006,7 +1111,10 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 											session: (identity, placement) => {
 												const facts = ownSend.localOnly?.facts;
 												// A new chat's placement is remembered now: its row is written with the turn's first receipt.
-												facts?.(identity.session_id, placement);
+												const side = facts?.(
+													identity.session_id,
+													placement,
+												)?.side;
 												const standalone = TurnBoxTurnSession.standalone(
 													identity,
 													{
@@ -1021,8 +1129,16 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 																},
 															// Move to cloud creates the cloud chat, with this
 															// computer's own identity (no server session).
-															move: (step) => client.move(step),
+															// A side chat stays beside its Main: it never moves alone.
+															...(side
+																? {}
+																: {
+																		move: (
+																			step: Parameters<LocalOnlyMove>[0],
+																		) => client.move(step),
+																	}),
 															models: helperModels,
+															askBeforePaid,
 															...(options.replyRenderers
 																? { replyRenderers: options.replyRenderers }
 																: {}),
@@ -1030,7 +1146,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 																? { messageAgent: agentMessenger }
 																: {}),
 														}),
-														canMoveToCloud: true,
+														canMoveToCloud: !side,
 														...(onLocalProgress ? { onLocalProgress } : {}),
 														...(options.now ? { now: options.now } : {}),
 													},
@@ -1064,6 +1180,8 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							},
 							ended: (chatId, turnId, outcome) => {
 								liveSends.delete(turnId);
+								// Stopped from another device too: nothing of the agent's own follows.
+								if (outcome?.stopped) ownModel?.stopped(chatId);
 								void localQueue?.turnEnded(chatId);
 								// Commands it left running wake the chat when they end.
 								if (!outcome?.stopped) backgroundWake?.watch(chatId);
@@ -1090,17 +1208,38 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 						},
 						request,
 					),
-				dropped: (entry) =>
+				dropped: (entry, reason) =>
 					showRefusal({
 						chatId: entry.chatId,
 						turnId: entry.clientTurnId,
 						code: "refused",
 						messageId: entry.messageId,
 						message:
-							"This message could not start on this computer. Send it again.",
+							reason === "moved-to-cloud"
+								? "This chat moved to the cloud before this message started. Send it again."
+								: "This message could not start on this computer. Send it again.",
 					}),
 			})
 		: null;
+	// An agent's change of its own model, for the chats this computer keeps.
+	const helperStore = options.local?.helperStore;
+	const ownModel: LocalOwnModel | null =
+		ownSend && localQueue && helperStore
+			? createLocalOwnModel({
+					models: helperModels,
+					askBeforePaid,
+					items: helperStore.items,
+					helpers: helperStore.storage,
+					queue: ownSend.outgoing,
+					submit: (request) => localQueue.submit(request),
+					drop: (chatId, messageId) => localQueue.taken(chatId, messageId),
+					...(ownSend.noteModel ? { noteModel: ownSend.noteModel } : {}),
+					...(options.now ? { now: options.now } : {}),
+				})
+			: null;
+	/** Every message into a chat here goes this way, so it runs on the model the chat is on. */
+	const submitToQueue = (request: LocalSendRequest, how?: LocalSubmitOptions) =>
+		localQueue?.submit(ownModel?.applied(request) ?? request, how);
 	// Background commands a turn here left running: their exit wakes the chat
 	// (the server's watcher holds no record of a chat on this computer).
 	const openBackground = ownSend?.openBackground;
@@ -1124,13 +1263,18 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		ownSend && localQueue && openBackground
 			? createLocalBackgroundWake({
 					open: (chatId) =>
-						openBackground(chatId, [
-							...(claudeBackground
-								?.running(chatId)
-								.map((task) => task.commandId) ?? []),
-							...(claudeBackground?.untold(chatId) ?? []),
-						]),
-					idle: (chatId) => chatSettled(ownSend.chatState(chatId) ?? ""),
+						helperLink?.isHelper(chatId)
+							? openHelperCommands(chatId)
+							: openBackground(chatId, [
+									...(claudeBackground
+										?.running(chatId)
+										.map((task) => task.commandId) ?? []),
+									...(claudeBackground?.untold(chatId) ?? []),
+								]),
+					idle: (chatId) =>
+						helperLink?.isHelper(chatId)
+							? helperLink.waiting().includes(chatId)
+							: chatSettled(ownSend.chatState(chatId) ?? ""),
 					observe: async ({ chatId, folder, ids }) => {
 						const own = ids.filter((id) => !isClaudeCommandId(id));
 						const seen = own.length
@@ -1152,14 +1296,78 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 					...(ownSend.closeBackground
 						? { close: ownSend.closeBackground }
 						: {}),
-					wake: (request) => localQueue.submit(request),
+					wake: wakeChat,
+				})
+			: null;
+	/** A helper's commands run beside its chat's: in that chat's folder. */
+	const openHelperCommands = (helperId: string) => {
+		const helper = helperStore?.storage.get(helperId);
+		const folder =
+			helperStore?.facts(helperId).folder ??
+			(helper ? helperStore?.facts(helper.rootId).folder : null);
+		const ids = waits?.openCommands(helperId) ?? [];
+		return folder && helper?.listedModelId && ids.length
+			? { ids, folder, modelId: helper.listedModelId }
+			: null;
+	};
+	// What the chats here asked to be woken for, kept in the app's store.
+	const wakeStore = ownSend?.wakes;
+	const chatWakes =
+		wakeStore && localQueue
+			? createLocalChatWakes({
+					store: wakeStore,
+					route: (chatId) =>
+						helperStore?.storage.get(chatId)?.listedModelId ??
+						wakeStore.route(chatId),
+					live: wakeStore.live,
+					submit: wakeChat,
+					rootOf: (chatId) => helperLink?.rootOf(chatId) ?? null,
+					commandWakes: (rootId) =>
+						waits?.commandWakes(rootId) ?? { running: 0, today: 0 },
+					changed: (chatId) => notice?.changed(chatId),
+					...(options.now ? { now: options.now } : {}),
 				})
 			: null;
 	// Helpers of chats whose content stays on this computer (docs/local-helpers.md):
 	// a helper's turn runs here like a local-only turn of its own chat, and its
 	// report comes back to the lead as a message. Nothing about it reaches the server.
-	if (options.local?.helperStore && ownSend && localQueue) {
-		const store = options.local.helperStore;
+	const stopHelperCommand = async (helperId: string, commandId: string) => {
+		const open = openHelperCommands(helperId);
+		if (!open?.ids.includes(commandId)) return false;
+		await stopBackgroundCommand(
+			localWorkspaceMachines({ env: options.env }),
+			localWorkspaceId(open.folder),
+			helperId,
+			commandId,
+		);
+		// Nobody is woken by it: its card is closed here.
+		ownSend?.closeBackground?.(helperId, [
+			{
+				id: commandId,
+				label: "",
+				startedAt: 0,
+				endedAt: (options.now ?? Date.now)(),
+				exitCode: STOPPED_COMMAND_STATUS,
+				outputPath: "",
+				lastLines: "",
+			},
+		]);
+		return true;
+	};
+	const waits: ReturnType<typeof createLocalHelperWaits> | null =
+		helperStore && chatWakes
+			? createLocalHelperWaits({
+					storage: helperStore.storage,
+					items: helperStore.items,
+					wakes: chatWakes,
+					unread: (helperId) => helperLink?.hasUnreadWake(helperId) ?? false,
+					stopCommand: (helperId, commandId) =>
+						void stopHelperCommand(helperId, commandId).catch(() => undefined),
+					...(options.now ? { now: options.now } : {}),
+				})
+			: null;
+	if (helperStore && ownSend && localQueue) {
+		const store = helperStore;
 		helperLink = createLocalHelpers({
 			userId: ownSend.userId,
 			storage: store.storage,
@@ -1170,19 +1378,25 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 				running++;
 				report();
 				ownTurns.add(session);
+				keepWakesOf(session);
+				session.localOwnModel = ownModel;
 				try {
 					// A helper's report is its turn's end: it waits for what it started.
 					const { claudeBackground: _kept, ...helperOptions } = turnOptions();
 					await runDeviceTurn(session, helperOptions, "window");
 				} finally {
 					ownTurns.remove(session);
+					// Commands it waits for wake it when they end.
+					backgroundWake?.watch(session.turn.session_id);
 					running--;
 					report();
 				}
 			},
-			submitLead: (request) => localQueue.submit(request),
+			...(waits ? { waits } : {}),
+			submitLead: async (request) => submitToQueue(request),
 			stopChat: (chatId) => ownTurns.stop(chatId),
 			models: helperModels,
+			askBeforePaid,
 			...(onLocalProgress ? { onLocalProgress } : {}),
 			...(options.now ? { now: options.now } : {}),
 		});
@@ -1240,6 +1454,12 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 	// What a restart left: unregistered sends are registered, waiting ones start.
 	resumeSends();
 	claudeBackground?.recover();
+	chatWakes?.start();
+	for (const helperId of helperLink?.waiting() ?? [])
+		backgroundWake?.watch(helperId);
+	// A command left running by the last launch still wakes its chat.
+	for (const chatId of wakeStore?.recentChats() ?? [])
+		backgroundWake?.watch(chatId);
 	void localQueue?.pump().catch(() => undefined);
 	return {
 		/**
@@ -1256,7 +1476,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 							reason: "off" as const,
 						});
 					// Behind a running turn (or waiting messages) it is queued here, in order.
-					return localQueue.submit(request);
+					return localQueue.submit(ownModel?.applied(request) ?? request);
 				}
 			: undefined /** Claims at once (a send from this app), instead of at the next poll. */,
 		/**
@@ -1267,6 +1487,35 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 		/** One step of a move to the server, with this computer's identity (Move to computer, local-only chats). */
 		moveStep: (request: DeviceMoveRequest) => client.move(request),
 		stopLocal,
+		/** What a chat here waits for; `cancel` (a wake's or its command's id) ends that one first. */
+		wakes: async (chatId: string, cancel?: string): Promise<WakeLineView[]> => {
+			const helperCommand = waits
+				?.shownBelow(chatId)
+				.find((shown) => shown.id === cancel);
+			if (helperCommand) {
+				await stopHelperCommand(
+					helperCommand.helperId as string,
+					helperCommand.id,
+				);
+			} else if (cancel && !chatWakes?.cancel(chatId, cancel)) {
+				const open = openBackground?.(chatId);
+				if (open?.ids.includes(cancel)) {
+					await stopBackgroundCommand(
+						localWorkspaceMachines({ env: options.env }),
+						localWorkspaceId(open.folder),
+						chatId,
+						cancel,
+					);
+					backgroundWake?.watch(chatId);
+				}
+			}
+			// A helper that has nothing left to wait for finishes now.
+			if (cancel) helperLink?.releaseStranded();
+			return [
+				...(chatWakes?.waiting(chatId) ?? []),
+				...(waits?.shownBelow(chatId) ?? []),
+			];
+		},
 		/** Send now, Edit and Remove on a message waiting here; false when it no longer waits (or nothing is queued here). */
 		changeQueued: (change: QueuedChange) => {
 			if (!localQueue || !ownSend) return false;
@@ -1307,6 +1556,7 @@ export function startDeviceRunner(options: DeviceRunnerOptions) {
 			for (const timer of timers) clearInterval(timer);
 			helperLink?.close();
 			backgroundWake?.stop();
+			chatWakes?.stop();
 			await dispatcher.drain();
 			report();
 		},

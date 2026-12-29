@@ -71,40 +71,34 @@ export function subagentModelPool(
 	);
 }
 
-/** The login a route runs on: a computer's provider, a connection, or a plan. */
-function routeLogin(modelId: string) {
-	const local = parseLocalRouteId(modelId);
-	if (local) return `local/${local.provider}`;
-	if (modelId.startsWith("api/")) return modelId.split("/", 2).join("/");
-	return modelId.startsWith("claude-code/") ? "claude-code" : "codex";
-}
-
 /**
- * "Ask before using a paid key" for a lead's explicit choice. Nobody can be
- * asked while a helper starts, so, as when a helper's turn fails over
- * (decideFailover), a lead on a plan cannot move work onto the person's bill.
- * A lead that already bills a key may choose any. A login that may be either
- * counts as a key, except for a lead on that same login.
+ * "Ask before using a paid key" for a model an agent picks: every model that
+ * bills an API key, or may, is held back until the person agreed to it in the
+ * chat (paid-model.ts). Only the model the agent runs on already needs no
+ * question, so one yes never opens the rest of that key.
  */
 export function withheldPaidModels(
 	models: readonly ThreadModel[],
 	leadModelId: string,
 	askBeforePaid: boolean,
 ): readonly ThreadModel[] {
-	const lead = models.find((model) => model.id === leadModelId);
-	if (!askBeforePaid || lead?.billing === "key") return models;
-	const leadLogin = lead ? routeLogin(lead.id) : null;
+	if (!askBeforePaid) return models;
 	return models.map((model) =>
-		!model.usable ||
-		model.billing === "plan" ||
-		routeLogin(model.id) === leadLogin
+		!model.usable || model.billing === "plan" || model.id === leadModelId
 			? model
 			: {
 					...model,
 					usable: false,
 					unavailable: `it ${model.billing === "key" ? "bills" : "may bill"} an API key, and this person is asked before one is used`,
+					asksFirst: true as const,
 				},
 	);
+}
+
+/** The model as it is once the person agreed to it. */
+function agreedTo(model: ThreadModel): ThreadModel {
+	const { unavailable: _held, asksFirst: _asks, ...rest } = model;
+	return { ...rest, usable: true };
 }
 
 const COST: Record<NonNullable<ThreadModel["tier"]>, string> = {
@@ -119,7 +113,7 @@ export function subagentModelListText(
 	onComputer: boolean,
 	leadModelId?: string,
 ) {
-	const usable = pool.filter((model) => model.usable);
+	const usable = pool.filter((model) => model.usable || model.asksFirst);
 	if (!usable.length) return "No other model is usable right now.";
 	return [
 		onComputer
@@ -134,6 +128,7 @@ export function subagentModelListText(
 					? `reasoning ${model.reasoning.join("/")}${model.defaultReasoning ? ` (default ${model.defaultReasoning})` : ""}`
 					: "no reasoning setting",
 				model.nearlySpent ? "plan nearly used up" : "",
+				model.asksFirst ? "paid key: the person is asked first" : "",
 				model.id === leadModelId ? "your own model" : "",
 			]
 				.filter(Boolean)
@@ -144,7 +139,15 @@ export function subagentModelListText(
 
 export type SubagentModelPick =
 	| { readonly ok: true; readonly model: ResolvedChildModel }
-	| { readonly ok: false; readonly error: string };
+	| {
+			readonly ok: false;
+			readonly error: string;
+			/** It would run, once the person agreed to its cost (paid-model.ts). */
+			readonly asksFirst?: {
+				readonly model: ThreadModel;
+				readonly picked: ResolvedChildModel;
+			};
+	  };
 
 function missingLevel(model: ThreadModel, requested: string) {
 	return model.reasoning.length
@@ -178,6 +181,26 @@ export function pickSubagentModel(input: {
 }): SubagentModelPick {
 	const picked = resolveThreadModel(input.request, input.pool);
 	if (!picked.ok) {
+		const held = resolveThreadModel(
+			input.request,
+			input.pool.map((model) => (model.asksFirst ? agreedTo(model) : model)),
+		);
+		const model =
+			held.ok &&
+			input.pool.find((entry) => entry.asksFirst && entry.id === held.model.id);
+		if (model) {
+			const agreed = pickSubagentModel({
+				...input,
+				request: model.id,
+				pool: [agreedTo(model)],
+			});
+			if (!agreed.ok) return agreed;
+			return {
+				ok: false,
+				error: `${model.label} is not usable now: ${model.unavailable}. See agent_models.`,
+				asksFirst: { model, picked: agreed.model },
+			};
+		}
 		const reason = picked.error.startsWith("Unknown model")
 			? `Unknown model "${input.request.slice(0, 80)}".`
 			: `${picked.error.split(". ")[0]}.`;
@@ -237,12 +260,18 @@ export function helperReasoning(
 }
 
 /**
- * How a computer's login is billed, by its provider. A Grok login can be a
- * plan or a key, and the computer reports only the provider.
+ * How a computer's login is billed, by its provider. Grok can be on a plan or
+ * a key, and the computer reports only the provider: only the computer itself
+ * can say which (`grokPlan`).
  */
-function localBilling(modelId: string): ThreadModel["billing"] {
+function localBilling(
+	modelId: string,
+	grokPlan?: boolean,
+): ThreadModel["billing"] {
 	const provider = parseLocalRouteId(modelId)?.provider;
-	if (!provider || provider === "xai") return undefined;
+	if (!provider) return undefined;
+	if (provider === "xai")
+		return grokPlan === undefined ? undefined : grokPlan ? "plan" : "key";
 	return provider === "codex" || provider === "claude-code" ? "plan" : "key";
 }
 
@@ -253,11 +282,12 @@ function localBilling(modelId: string): ThreadModel["billing"] {
  */
 export function localSubagentModels(
 	caps: DeviceCapabilities | null,
+	grokPlan?: boolean,
 ): ThreadModel[] {
 	if (!caps) return [];
 	return capabilityModels(caps).map((model) => {
 		const bare = parseLocalRouteId(model.id)?.modelId ?? model.id;
-		const billing = localBilling(model.id);
+		const billing = localBilling(model.id, grokPlan);
 		return {
 			id: model.id,
 			label: model.label,

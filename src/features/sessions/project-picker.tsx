@@ -8,6 +8,7 @@ import {
 import { projectChoices } from "#/domain/add-project";
 import type { Project } from "#/domain/projects";
 import { AddProjectPanel } from "../projects/add-project-panel";
+import { useMenuPlace } from "./menu-shift";
 
 export function ProjectPicker({
 	projects,
@@ -43,6 +44,7 @@ export function ProjectPicker({
 	const [query, setQuery] = useState("");
 	const [activeIndex, setActiveIndex] = useState(0);
 	const input = useRef<HTMLInputElement>(null);
+	const { trigger, side, shift, edges } = useMenuPlace(pickerOpen, 380);
 	const choices = useMemo(
 		() =>
 			projectChoices({
@@ -81,6 +83,7 @@ export function ProjectPicker({
 			}}
 		>
 			<PopoverTrigger
+				ref={trigger}
 				className="context-select project-select"
 				aria-label="Project"
 				// No project yet: the workspace's one call to action, drawn as a pill.
@@ -92,10 +95,11 @@ export function ProjectPicker({
 				<ChevronDown className="size-3" />
 			</PopoverTrigger>
 			<PopoverContent
-				side="bottom"
+				side={side}
 				align="start"
-				collisionPadding={12}
-				// Always opens below the trigger and scrolls within the space there.
+				alignOffset={shift}
+				collisionPadding={edges}
+				// Placed by useMenuPlace; it scrolls within the space there.
 				avoidCollisions={false}
 				className="project-picker"
 				data-adding={showAdding || undefined}

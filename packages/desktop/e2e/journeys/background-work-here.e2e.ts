@@ -84,6 +84,20 @@ test("a command left running in the background shows as running, a message sent 
 				.catch((error: Error) => wrong.push(error.message));
 			await delay(3000);
 
+			// Its end is a quiet line, never a message the person seems to have typed.
+			const bubbles = await app.c.eval<string>(
+				`[...document.querySelectorAll('.session-message[data-role="user"]')].map((e) => e.innerText).join(" | ")`,
+				false,
+			);
+			if (/Background command|Runtime notice/.test(bubbles))
+				wrong.push(`the command's end shows as a typed message: ${bubbles}`);
+			const event = await app.c.eval<string>(
+				`document.querySelector('[data-event="command"][data-outcome="finished"]')?.innerText ?? ''`,
+				false,
+			);
+			if (!/Finished/.test(event))
+				wrong.push(`the command's end has no card: "${event}"`);
+
 			// Everything has ended: the chat takes the next message.
 			const after = "Sent after everything ended";
 			await app.send(after);

@@ -25,11 +25,14 @@ has run it on the real system; it is not a claim that it fails.
 
 ## Model logins on this computer
 
-- **The Grok CLI's login cannot be reused.** Settings lists the CLI but says "a Grok login cannot be reused yet. Add an xAI key." (`src/domain/local-logins-view.ts`). Only an xAI API key works. An `XAI_API_KEY` in the app's environment can be adopted with "Use it".
+- **The Grok CLI's xAI sign-in is reused** (`adoptGrokCliLogin`): chats run on the Grok plan with it, and the same shared-refresh-token caution as Codex below applies. An `XAI_API_KEY` in the app's environment can be adopted with "Use it".
 - **Reusing the Codex CLI login copies its tokens into the app's keychain entry.** After that, both the CLI and the app hold the same ChatGPT refresh token. If the provider rotates refresh tokens on use, one of them can be signed out by the other. This follows from how the login is copied (`adoptCodexCliLogin`); behaviour against the live provider is not verified. Signing in from the app (device-code flow) gives it its own login instead.
 - **Claude Code runs through the user's own `claude` CLI** and its own login; the app does not sign in to it. If the CLI is not installed, the provider is not offered (`host.ts`).
 - Whether a provider's terms allow a subscription login to be used this way is for the owner to decide; the app does not check it.
-- Failover between models is off for local chats, as on turn runner boxes.
+- A local chat moves to another model by itself only when its subscription is
+  used up, and only to another subscription (Claude Code, the ChatGPT plan or
+  the Grok plan), never to an API key. After an outage it
+  retries, then says why it stopped. A chat the server also holds does not move.
 
 ## Local chats
 

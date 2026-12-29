@@ -29,6 +29,7 @@ import { modelMismatch } from "#/domain/quiet-failure";
 import { noteModelLook } from "#/features/app/quiet-model-look";
 import { modRuntime, useModSlots } from "../mods/mod-host";
 import { modPage } from "../mods/mod-page";
+import { LowMemoryCard, useLowMemoryQuestion } from "./low-memory-card";
 import { useLocalSuggestion, useSuggestionsOn } from "./next-suggestion-client";
 
 // Shown only while the agent holds the person's Mac (desktop app, computer use on).
@@ -70,7 +71,7 @@ import {
 	type AgentTaskActivity,
 	helperHasOlderItems,
 } from "#/domain/child-task-activity";
-import { isClaudeCodeRoute } from "#/domain/claude-code-route";
+import { isClaudeCodeRoute, runsClaudeCode } from "#/domain/claude-code-route";
 import {
 	composerDraftKey,
 	createDraftSaver,
@@ -119,6 +120,7 @@ import type { ListedModel } from "#/domain/listed-model";
 import { listedModelDisplayName } from "#/domain/listed-model";
 import {
 	computerAttachmentRefusal,
+	folderNeedsSignInHere,
 	folderProjectNeedsComputer,
 	folderProjectSendRefusal,
 } from "#/domain/live-computer-send";
@@ -157,7 +159,11 @@ import {
 	isPastedText,
 	nextPastedTextNumber,
 } from "#/domain/pasted-text";
-import { type Project, projectRepositoryName } from "#/domain/projects";
+import {
+	cloudProjectOfFolder,
+	type Project,
+	projectRepositoryName,
+} from "#/domain/projects";
 import { type PushCardState, pushResultNotice } from "#/domain/push-approval";
 import {
 	draftWithReturned,
@@ -174,7 +180,9 @@ import {
 	blockedSendAttempt,
 	type ComposerSendBlock,
 	composerSendBlock,
+	NO_MODEL_BLOCK,
 } from "#/domain/send-blocked";
+import { sendTakesPress } from "#/domain/send-press";
 import {
 	dropWaitingMessage,
 	keepWaitingMessage,
@@ -188,6 +196,7 @@ import {
 	type PushApprovalItem,
 	type SessionItem,
 	type SessionTurnStatus,
+	sendsNotInView,
 	sessionUsesFollowUpLayout,
 	visibleSessionItems,
 } from "#/domain/session-item";
@@ -220,6 +229,7 @@ import {
 	Y_SQUARED_CLAUDE_CODE_NOTE,
 } from "#/domain/y-squared";
 import { captureAnalytics } from "#/features/analytics/client";
+import { noteSendStopped } from "#/features/analytics/send-stopped";
 import { startInteraction } from "#/features/analytics/web-vitals";
 import {
 	useHydrated,
@@ -280,6 +290,7 @@ import {
 	retryConversationForkFn,
 	sendHelperMessage,
 } from "./agent-session.fn";
+import { attachOrName } from "./attach-by-path";
 import { attachmentLimitError, encodeAttachments } from "./attachment-encoding";
 import {
 	FileTile,
@@ -288,7 +299,13 @@ import {
 	pastedTextFile,
 	sentFileFields,
 } from "./attachment-tile";
-import { chatModelChoice, noteChatModelChoice } from "./chat-model-choices";
+import {
+	chatModelChoice,
+	composerHarnessOf,
+	followedModelChange,
+	noteChatModelChoice,
+	noteFollowedModelChange,
+} from "./chat-model-choices";
 import { chatSideKeys } from "./chat-side-queries";
 import { getClaudeSubscription } from "./claude-subscription.fn";
 import { ContextUsage } from "./context-usage";
@@ -347,6 +364,7 @@ import {
 	useCodexCatalog,
 	useRecheckCodexCatalogOnUnavailable,
 } from "./use-codex-catalog";
+import { type ChatWait, WakeLines } from "./wake-lines";
 
 type InspectorView = "files" | "diff" | "terminal" | "desktop" | "side";
 
@@ -401,6 +419,8 @@ export function SessionLauncher({
 	onEditQueued,
 	onSendQueued,
 	backgroundRuns,
+	waits = [],
+	onCancelWait,
 	onCommandStopped,
 	onDraftStarted,
 	onOpenImportedChat,
@@ -485,6 +505,9 @@ export function SessionLauncher({
 	onOpenImportedChat?: (chatId: string) => void;
 	/** Background commands this chat started (their read model), shown as list rows. */
 	backgroundRuns?: readonly BackgroundRun[];
+	/** What this chat waits to be woken for (use-chat-waits.ts). */
+	waits?: readonly ChatWait[];
+	onCancelWait?: (id: string) => void;
 	/** A command left running was stopped: the chat is read again. */
 	onCommandStopped?: () => void;
 	/** Memory lines recalled or saved by this chat's turns: open, undo, check. */
@@ -523,6 +546,8 @@ export function SessionLauncher({
 				/** A chat only this computer holds, on its first message: the folder's project it becomes part of. */
 				readonly projectId?: string;
 			};
+			/** The message waits for the connection. */
+			readonly onWaiting?: () => void;
 		},
 	) => Promise<ComposerSendResult> | undefined;
 	onConnect: () => void;
@@ -601,19 +626,24 @@ export function SessionLauncher({
 		snapshotAvailable: session.snapshotAvailable,
 	});
 	const composerReady = (harnessReady && session.canSend) || canResumeFollowUp;
-	const listedCatalog =
-		session.models.length > 0
-			? session.models
-			: session.listedModelId
-				? [
-						{
-							id: session.listedModelId,
-							label:
-								listedModelDisplayName(session.listedModelId) ||
-								session.listedModelId,
-						},
-					]
-				: [];
+	// The same list while nothing it is made of changed: every model list below
+	// follows it, and the composer's model is checked again when those change.
+	const listedCatalog = useMemo(
+		() =>
+			session.models.length > 0
+				? session.models
+				: session.listedModelId
+					? [
+							{
+								id: session.listedModelId,
+								label:
+									listedModelDisplayName(session.listedModelId) ||
+									session.listedModelId,
+							},
+						]
+					: [],
+		[session.models, session.listedModelId],
+	);
 	const loadCatalog = useServerFn(getAgentModelCatalog);
 	const identity = authClient.useSession();
 	const queryClient = useQueryClient();
@@ -694,13 +724,16 @@ export function SessionLauncher({
 	const ensureFolderProject = useEnsureFolderProject();
 	// The chat's model (chat-composer-model.ts): the one it was last sent on or
 	// set to in this page, else the one its view names.
+	const agentChange = followedModelChange(session.agentSessionId, session);
 	const [modelId, setModelId] = useState(
 		() =>
+			agentChange?.modelId ||
 			chatModelChoice(
 				session.agentSessionId,
 				harnessId,
 				session.listedModelAt,
-			) || session.listedModelId,
+			) ||
+			session.listedModelId,
 	);
 	/** A new chat's choice before it has an id (its draft). */
 	const draftChoice = useRef<{
@@ -1018,10 +1051,25 @@ export function SessionLauncher({
 						existing.lastModified === file.lastModified,
 				),
 		);
-		const next = [...attachments, ...additions];
-		setAttachments(next);
-		setAttachmentError(attachmentLimitError(next));
+		const pathOf = desktopBridge()?.local?.pathOfFile;
+		const { files, paths } = attachOrName(
+			attachments,
+			additions,
+			(runsHere && pathOf) || null,
+		);
+		if (paths.length)
+			setDraft((current) =>
+				[current.trimEnd(), ...paths, ""].join(" ").trimStart(),
+			);
+		setAttachments(files);
+		setAttachmentError(attachmentLimitError(files, bigFilesElsewhere));
 	}
+	/** This message goes to an agent on this very computer: it can open files where they are. */
+	const runsHere = Boolean(parseLocalRouteId(modelId) && target?.here);
+	const bigFilesElsewhere =
+		!runsHere && target?.here && desktopBridge()?.local?.pathOfFile
+			? " Big files work in chats on this computer."
+			: "";
 	const readPastedText = useServerFn(readPastedTextFn);
 	const pastedTextSession = session.agentSessionId;
 	const loadPastedText = pastedTextSession
@@ -1367,7 +1415,7 @@ export function SessionLauncher({
 	useEffect(() => {
 		if (drafting && !runsOnComputerRef.current) draftStarted.current?.();
 	}, [drafting]);
-	const [reasoningId, setReasoningId] = useState("");
+	const [reasoningId, setReasoningId] = useState(agentChange?.reasoning ?? "");
 	const [speed, setSpeed] = useState<ComposerSpeed>("");
 	// A speed picked for a model that was only browsed: applied once it is chosen.
 	const pendingSpeed = useRef<ComposerSpeed | null>(null);
@@ -1512,7 +1560,7 @@ export function SessionLauncher({
 		leadTurnStatus: turnStatus,
 		leadHarness: harnessId,
 		leadModelId: session.listedModelId,
-		background: backgroundRuns,
+		background: backgroundRuns?.filter((run) => !run.wake),
 	});
 	const identities = useMemo(() => helperIdentities(childTasks), [childTasks]);
 	// Helpers of a chat on this computer: the app stops them (no server holds them).
@@ -1527,6 +1575,13 @@ export function SessionLauncher({
 			]),
 		[childTasks, backgroundRuns],
 	);
+	// Main waits while its cloud helpers work: Stop reaches them (the server
+	// stops a chat's helpers with it). A helper here has its own Stop.
+	const stopsHelpers =
+		!stoppable &&
+		agents.helpers.some(
+			(row) => row.status === "working" && !localHelperIds.has(row.id),
+		);
 	const stopLocalHelper = (id: string) => {
 		const chatId = session.agentSessionId;
 		if (id.startsWith("background:")) {
@@ -1918,12 +1973,26 @@ export function SessionLauncher({
 	const availableModelIds = localModelChosen
 		? localModels.map((model) => model.id)
 		: cloudModelIds;
-	const sendBlock = composerSendBlock({
-		harnessId,
-		blockers: session.sendBlockers,
-		modelId,
-		availableModelIds,
+	// A folder project has no cloud: a chat in it runs on this computer. A chat
+	// just opened says so only once its model and its place are read.
+	const needsComputer = folderProjectNeedsComputer({
+		folderProject: Boolean(folderProject),
+		chatMoved: openChatMoved,
+		onComputer: Boolean(parseLocalRouteId(modelId) && target),
 	});
+	const signInHere = folderNeedsSignInHere({
+		needsComputer,
+		here,
+		projectDeviceId: projectComputer?.deviceId ?? null,
+	});
+	const sendBlock = signInHere
+		? NO_MODEL_BLOCK
+		: composerSendBlock({
+				harnessId,
+				blockers: session.sendBlockers,
+				modelId,
+				availableModelIds,
+			});
 	// On the desktop app with no model working on this computer and none in
 	// the cloud, the card is there before anything is typed.
 	const noModelYet =
@@ -1934,20 +2003,29 @@ export function SessionLauncher({
 			sendBlock?.kind === "model_unavailable") &&
 		(cloudModelIds?.length === 0 || session.sendBlockers?.includes("no_model"));
 	// A message kept from before a reload (GitHub, a plan) still says what it needs.
+	/** "Use the cloud instead" with no cloud model yet: the card shows the cloud's ways in. */
+	const [cloudSetup, setCloudSetup] = useState(false);
 	const [waitingText, setWaitingText] = useState<string | null>(null);
 	const emptyNewChat = newChat && !side && !ySquaredKind;
 	useEffect(() => {
 		const waiting = readWaitingMessage(window.sessionStorage, Date.now());
 		if (!emptyNewChat || !waiting) return;
 		setWaitingText(waiting.text);
+		// Still no project: that is what it waits for.
+		if (greeting)
+			setNoProject(
+				composerProjectNotice({ desktop: desktopBridge() !== null }),
+			);
 		// It was typed under a chat the page may not open again: back in the box.
 		setDraft((current) => current || waiting.text);
-	}, [emptyNewChat]);
+	}, [emptyNewChat, greeting]);
 	const shownSendBlock =
 		sendBlock &&
 		(sendBlock.kind === triedBlock ||
 			noModelYet ||
-			waitingText === draft.trim())
+			signInHere ||
+			// A project comes first: a plan alone would not send it.
+			(selectedProject && waitingText === draft.trim()))
 			? sendBlock
 			: null;
 	// An Enter refused only because one read of the computers lacked the model
@@ -1991,6 +2069,15 @@ export function SessionLauncher({
 	}
 	const slashDraft = parseSlashDraft(draft);
 	const claudeRoute = isClaudeCodeRoute(modelId);
+	// A runner that reports Claude's compacting point also takes /compact; an
+	// older desktop version would wait on it for ever.
+	const claudeAgent = runsClaudeCode(modelId);
+	const claudeCompacts =
+		claudeAgent &&
+		// The reading is Claude's own, not that of a model used before it.
+		runsClaudeCode(session.listedModelId) &&
+		(session.usage?.context ?? recordedContextUsage(session.items)?.context)
+			?.compactAtTokens !== undefined;
 	const slashCommands = useMemo(
 		() =>
 			composerSlashCommands({
@@ -2000,16 +2087,23 @@ export function SessionLauncher({
 				canSend: composerReady,
 				hasLastUserMessage: Boolean(lastUserText),
 				hasModels: models.length > 0,
-				canCompact: composerReady && Boolean(lastUserText) && !claudeRoute,
-				compactUnavailableReason: claudeRoute
-					? "Claude Agent manages its own context"
-					: undefined,
+				canCompact:
+					// A chat on a computer needs no cloud connection.
+					(composerReady || localModelChosen) &&
+					Boolean(lastUserText) &&
+					(!claudeAgent || claudeCompacts),
+				compactUnavailableReason:
+					claudeAgent && !claudeCompacts
+						? "Claude Agent manages its own context"
+						: undefined,
 			}),
 		[
 			composerReady,
 			harnessId,
 			lastUserText,
-			claudeRoute,
+			localModelChosen,
+			claudeAgent,
+			claudeCompacts,
 			models.length,
 			harnessReady,
 			turnStatus,
@@ -2123,11 +2217,21 @@ export function SessionLauncher({
 	}, [noChatgptAccount, onHarnessIdChange]);
 	/** The chat the composer's model was set for: another chat's never carries over. */
 	const modelChat = useRef(session.agentSessionId ?? null);
+	// The agent changed its own model: this chat's choice, before the rule below reads it.
+	const agentChangedAt = agentChange?.at;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per change; its time names it.
+	useEffect(() => {
+		if (!agentChange || !session.agentSessionId) return;
+		noteFollowedModelChange(session.agentSessionId, agentChange);
+		const harness = composerHarnessOf(agentChange);
+		if (harness !== harnessId) onHarnessIdChange(harness);
+	}, [agentChangedAt, session.agentSessionId]);
 	// One rule decides the composer's model (chat-composer-model.ts): this chat's
 	// choice in this page, else its own model, else what the composer holds.
 	// A pick from another harness's section switches the harness first; until
 	// that harness's own catalog arrives the list is a stand-in that may not
 	// hold the pick, so a choice is kept, not replaced.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the agent's change is noted as the chat's choice just above.
 	useEffect(() => {
 		const chatId = session.agentSessionId ?? null;
 		// Opening another chat (not a new chat's draft getting its id): what the
@@ -2199,6 +2303,7 @@ export function SessionLauncher({
 		lastModelByHarness,
 		rememberedChoice,
 		ownModelId,
+		agentChangedAt,
 		opening,
 		session.agentSessionId,
 		session.items.length,
@@ -2257,30 +2362,20 @@ export function SessionLauncher({
 		pendingSpeed.current = null;
 		setAlternateContext(false);
 	}, [selectedModel?.id, selectedModel?.reasoning?.defaultLevelId]);
+	// After the reset above: the level the agent chose with its model.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: once per change, when its model is the selected one.
+	useEffect(() => {
+		if (agentChange?.reasoning && agentChange.modelId === selectedModel?.id)
+			setReasoningId(agentChange.reasoning);
+	}, [agentChangedAt, session.agentSessionId, selectedModel?.id]);
 
 	useEffect(() => {
-		setOptimisticItems((current) =>
-			current.filter(
-				(item) =>
-					item.kind !== "userMessage" ||
-					!session.items.some(
-						(existing) =>
-							existing.kind === "userMessage" && existing.id === item.id,
-					),
-			),
-		);
+		setOptimisticItems((current) => sendsNotInView(current, session.items));
 	}, [session.items]);
 
 	// Project setup: its request goes as soon as the new chat
 	// can take it. A send block (no model connected, say) shows its fix after
 	// a moment instead of the request waiting silently.
-	// A folder project has no cloud: a chat in it runs on this computer. A chat
-	// just opened says so only once its model and its place are read.
-	const needsComputer = folderProjectNeedsComputer({
-		folderProject: Boolean(folderProject),
-		chatMoved: openChatMoved,
-		onComputer: Boolean(parseLocalRouteId(modelId) && target),
-	});
 	const autoSendReady =
 		autoSendAt !== null &&
 		!needsComputer &&
@@ -2365,6 +2460,43 @@ export function SessionLauncher({
 		setChangeCardFor(takesFirstChatCard(id) ? id : null);
 	}, [side, ySquaredKind, customizationOn, session.agentSessionId, hasTurn]);
 
+	const lowMemory = useLowMemoryQuestion(
+		newChat &&
+			!side &&
+			!ySquaredKind &&
+			localModelChosen &&
+			target?.here === true,
+		Boolean(draft.trim()),
+		localFolder ?? null,
+	);
+	// Start in the cloud: the message goes once the chat is placed there, through
+	// the cloud's own steps (its model, GitHub, the consent question).
+	const cloudProject = cloudProjectOfFolder(
+		lowMemory.shown?.repository,
+		selectedProject,
+		projects,
+	);
+	const [startingInCloud, setStartingInCloud] = useState<{
+		draft: string;
+		projectId: string;
+	} | null>(null);
+	useEffect(() => {
+		if (startingInCloud === null) return;
+		// Changed since: the person sends it themselves.
+		if (draft !== startingInCloud.draft) return setStartingInCloud(null);
+		if (newChatPlace?.kind !== "cloud" || localModelChosen) return;
+		// Never into a project that does not hold the folder's repository.
+		if (startingInCloud.projectId !== selectedProject?.id) return;
+		setStartingInCloud(null);
+		sendTextLatest.current(draft);
+	}, [
+		startingInCloud,
+		newChatPlace,
+		localModelChosen,
+		draft,
+		selectedProject?.id,
+	]);
+
 	function sendText(typed: string, continueOn?: string, messageId?: string) {
 		const text = sendableDraft(typed);
 		const projectNotice = text
@@ -2376,12 +2508,14 @@ export function SessionLauncher({
 		setNoProject(projectNotice);
 		// The text stays in the box; it goes by itself once there is a project.
 		if (projectNotice) {
+			noteSendStopped("no_project");
 			waitToSend(typed);
 			return;
 		}
-		if (needsComputer) {
+		if (needsComputer && !signInHere) {
 			// Say why its computer cannot take it (new chats from other devices
 			// off there, or off), not to choose a computer that cannot be chosen.
+			if (text) noteSendStopped("computer_away");
 			setAttachmentError(
 				folderProjectSendRefusal(
 					computers.find(
@@ -2395,6 +2529,7 @@ export function SessionLauncher({
 		const blocked = blockedSendAttempt(text, sendBlock);
 		if (blocked) {
 			setTriedBlock(blocked.kind);
+			noteSendStopped(blocked.kind);
 			// A computer missing from one read has its own, shorter wait (heldEnter).
 			if (
 				(blocked.kind === "no_model" || blocked.kind === "github") &&
@@ -2410,6 +2545,7 @@ export function SessionLauncher({
 		heldEnter.current = null;
 		// What the account can run is still being read: a click in the hello is not lost.
 		if (greeting && text && !modelId) {
+			noteSendStopped("models_loading");
 			waitToSend(typed);
 			return;
 		}
@@ -2434,9 +2570,16 @@ export function SessionLauncher({
 			// focus stay. A text sent from elsewhere (a mod, a link) joins it.
 			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
 			setFolderAskedFor(draftKey);
+			noteSendStopped("no_folder");
 			return;
 		}
 		setFolderAskedFor(null);
+		// The Mac is low on memory: the person says where it starts. The text stays.
+		if (localPlace && lowMemory.holds()) {
+			noteSendStopped("low_memory");
+			if (typed.trim() !== draft.trim()) takeBack({ text: typed, files: [] });
+			return;
+		}
 		// It is going now, whoever sent it: nothing waits to send it again.
 		dropWaitingMessage(window.sessionStorage);
 		setWaitingText(null);
@@ -2587,6 +2730,7 @@ export function SessionLauncher({
 					return;
 				}
 			}
+			let letGo: (() => void) | undefined;
 			return onSend(text, modelId, {
 				...(localPlace
 					? {
@@ -2607,9 +2751,13 @@ export function SessionLauncher({
 					alternateContext && Boolean(selectedModel?.contextWindow),
 				...(continueOn ? { continueOn } : {}),
 				userMessageId,
+				onWaiting: () => {
+					letGo ??= returnedMessages.keepWhileWaiting(draftKey, typed);
+				},
 				...(encoded.length ? { attachments: encoded } : {}),
 				...(startBranch ? { baseBranch: startBranch } : {}),
 			})?.then((result) => {
+				letGo?.();
 				if (result !== "sent") unsend(result === "unsent");
 			});
 		};
@@ -2866,6 +3014,7 @@ export function SessionLauncher({
 					tasks={childTasks}
 					helperLines={helperLines}
 					memoryActions={memoryActions}
+					onContinue={() => sendText("Continue where you left off.")}
 					items={timelineItems}
 					turnStatus={turnStatus}
 					connection={localConnection(localChats, modelPlaces.chatIsLocal)}
@@ -3172,6 +3321,26 @@ export function SessionLauncher({
 						}
 					/>
 				) : null}
+				{lowMemory.shown ? (
+					<LowMemoryCard
+						load={lowMemory.shown}
+						onCloud={
+							cloudProject
+								? () => {
+										lowMemory.close();
+										setStartingInCloud({ draft, projectId: cloudProject.id });
+										if (cloudProject.id !== selectedProject?.id)
+											onSelectProject(cloudProject.id);
+										chooseWhere(WHERE_CLOUD);
+									}
+								: undefined
+						}
+						onRunHere={() => {
+							lowMemory.runHere();
+							sendText(draft.trim());
+						}}
+					/>
+				) : null}
 				<div className="composer-shell" data-slot="composer">
 					<ComposerSignIn
 						harnessReady={
@@ -3199,6 +3368,13 @@ export function SessionLauncher({
 							) : null}
 						</div>
 					) : null}
+					{side || !onCancelWait ? null : (
+						<WakeLines
+							waits={waits}
+							helperName={(id) => identities.get(id)?.name}
+							onCancel={onCancelWait}
+						/>
+					)}
 					{withoutClaudeCode &&
 					[modelId, session.listedModelId, lastModelByHarness.api].some(
 						(id) => id && isClaudeCodeRoute(id),
@@ -3211,14 +3387,25 @@ export function SessionLauncher({
 					{shownSendBlock && !(noProject && !selectedProject) ? (
 						<SendBlockStep
 							block={shownSendBlock}
-							onUseCloud={() => chooseWhere(WHERE_CLOUD)}
+							onUseCloud={
+								// A folder has no cloud to run in.
+								folderProject
+									? undefined
+									: () =>
+											cloudModels.length === 0
+												? setCloudSetup(true)
+												: chooseWhere(WHERE_CLOUD)
+							}
 							onComputer={
-								Boolean(target) &&
-								ySquaredKind !== "cloud" &&
-								(sideOnComputer ||
-									localModelChosen ||
-									placePick === target?.id ||
-									(!newChat && modelPlaces.chatIsLocal))
+								signInHere ||
+								// The app's first screen: this computer's own ways in first.
+								(noModelYet && !selectedProject && !cloudSetup) ||
+								(Boolean(target) &&
+									ySquaredKind !== "cloud" &&
+									(sideOnComputer ||
+										localModelChosen ||
+										placePick === target?.id ||
+										(!newChat && modelPlaces.chatIsLocal)))
 							}
 							onFix={
 								shownSendBlock.action === "model_picker" || onOpenSettings
@@ -3269,7 +3456,9 @@ export function SessionLauncher({
 											(_, fileIndex) => fileIndex !== index,
 										);
 										setAttachments(next);
-										setAttachmentError(attachmentLimitError(next));
+										setAttachmentError(
+											attachmentLimitError(next, bigFilesElsewhere),
+										);
 										textareaRef.current?.focus();
 									};
 									const pasted = pastedFileText(file);
@@ -3418,12 +3607,24 @@ export function SessionLauncher({
 										recordedContextUsage(session.items) ? (
 										<ContextUsage
 											selectedCapacity={
-												chosenContextWindow(
-													selectedModel?.contextWindow ?? undefined,
-													alternateContext,
-												) ?? selectedModel?.contextCapacity
+												// Claude Code says itself how much of the window it uses.
+												claudeCompacts
+													? undefined
+													: (chosenContextWindow(
+															selectedModel?.contextWindow ?? undefined,
+															alternateContext,
+														) ?? selectedModel?.contextCapacity)
 											}
 											modelChanged={modelId !== session.listedModelId}
+											onCompact={
+												slashCommands.some(
+													(command) =>
+														command.id === "compact" &&
+														command.availability === "ready",
+												)
+													? () => sendText(COMPACT_COMMAND_TEXT)
+													: undefined
+											}
 											context={
 												session.usage?.context ??
 												recordedContextUsage(session.items)?.context
@@ -3505,13 +3706,17 @@ export function SessionLauncher({
 								onAlternateContextChange={setAlternateContext}
 								onAttachFiles={attachFiles}
 							/>
-							{stoppable ? (
+							{stoppable || stopsHelpers ? (
 								<button
 									type="button"
 									className="session-send"
-									aria-label="Stop"
+									aria-label={stopsHelpers ? "Stop subagents" : "Stop"}
 									data-control="stop"
-									title={titleWithShortcut("Stop this run", stopShortcutHint)}
+									title={
+										stopsHelpers
+											? "Stop subagents"
+											: titleWithShortcut("Stop this run", stopShortcutHint)
+									}
 									onClick={onStop}
 								>
 									<span className="send-face send-face-stop">
@@ -3545,7 +3750,12 @@ export function SessionLauncher({
 									data-control="send"
 									// Before hydration: ready once the composer has text (data-has-text, session-composer.css).
 									data-ready-with-text={
-										!hydrated && composerCanSend("text", false)
+										!hydrated &&
+										sendTakesPress({
+											text: "text",
+											canSend: composerCanSend("text", false),
+											blocked: sendBlock !== null,
+										})
 											? "true"
 											: undefined
 									}
@@ -3554,7 +3764,14 @@ export function SessionLauncher({
 										Boolean(sideUnavailable) ||
 										(draftCommand
 											? draftCommand.availability !== "ready"
-											: !composerCanSend(sendableDraft(draft.trim()), false))
+											: !sendTakesPress({
+													text: draft,
+													canSend: composerCanSend(
+														sendableDraft(draft.trim()),
+														false,
+													),
+													blocked: sendBlock !== null,
+												}))
 									}
 									title={
 										sendBlock

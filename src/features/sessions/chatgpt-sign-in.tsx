@@ -1,7 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { ArrowUpRight, Check } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { shownError } from "#/lib/shown-error";
 import type { CodexDeviceLogin } from "#/server/auth/codex-device-login";
 import { pollCodexLogin, startChatgptSignIn } from "./codex-session.fn";
@@ -28,20 +28,28 @@ export function ChatgptSignIn({
 	const startAnother = useServerFn(startAddChatgptAccountFn);
 	const poll = useServerFn(pollCodexLogin);
 	const [login, setLogin] = useState<CodexDeviceLogin | null>(null);
+	// A phone reloads a tab left for another app: the code waiting there is the server's to show again.
+	const [resuming, setResuming] = useState(false);
+	useEffect(() => setResuming(codeWaits(addAs)), [addAs]);
 	const signIn = useMutation({
 		mutationFn: () =>
 			addAs ? startAnother({ data: { label: addAs } }) : start({ data: {} }),
-		onSuccess: setLogin,
+		onSuccess: (next) => {
+			noteCodeWaits(addAs, next.status === "pending");
+			setLogin(next);
+		},
 	});
 	useQuery({
 		queryKey: ["chatgpt-sign-in"],
 		queryFn: async () => {
 			const next = await poll({ data: {} });
+			setResuming(false);
+			noteCodeWaits(addAs, next.status === "pending");
 			setLogin(next);
 			if (next.status === "connected") onConnected?.();
 			return next;
 		},
-		enabled: login?.status === "pending",
+		enabled: resuming || login?.status === "pending",
 		refetchInterval: 3_000,
 		refetchIntervalInBackground: true,
 		gcTime: 0,
@@ -81,6 +89,24 @@ export function ChatgptSignIn({
 			) : null}
 		</div>
 	);
+}
+
+/** This tab showed a code that was not used yet, for this account's button. */
+const CODE_WAITS = "ytimesy.chatgpt-code-waits";
+function codeWaits(addAs: string | undefined) {
+	try {
+		return window.sessionStorage.getItem(CODE_WAITS) === (addAs ?? "");
+	} catch {
+		return false;
+	}
+}
+function noteCodeWaits(addAs: string | undefined, waits: boolean) {
+	try {
+		if (waits) window.sessionStorage.setItem(CODE_WAITS, addAs ?? "");
+		else window.sessionStorage.removeItem(CODE_WAITS);
+	} catch {
+		// Without storage a reload shows the button again, which returns the same code.
+	}
 }
 
 /**

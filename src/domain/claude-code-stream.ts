@@ -1,6 +1,16 @@
 import type { ApiAgentEvent } from "./api-agent-event";
 import type { ApiTokenUsage } from "./api-token-usage";
 import { boxCallRunsOnEdge } from "./claude-box-tools";
+import { claudeRetryReason } from "./claude-live-step";
+import {
+	CLAUDE_ANSWERS_LINE,
+	CLAUDE_WORDS_GONE_LINE,
+	CLAUDE_WORDS_LINE,
+	type ClaudeWordsKind,
+	claudeWordsId,
+} from "./claude-streamed-words";
+import type { CodexUsage } from "./codex-usage";
+import type { RetryReason } from "./live-step";
 
 /** The MCP server name Claude Code knows ytimesy's own tools by. */
 export const CLAUDE_CODE_MCP_SERVER = "ytimesy";
@@ -40,6 +50,23 @@ export type ClaudeCodeResult = {
 /** What one stream-json line means for the chat. */
 export type ClaudeCodeEffect =
 	| { readonly kind: "event"; readonly event: ApiAgentEvent }
+	/** Words of a block still being written (claude-streamed-words.ts). */
+	| {
+			readonly kind: "words";
+			readonly id: string;
+			readonly of: ClaudeWordsKind;
+			readonly from: number;
+			readonly text: string;
+	  }
+	/** The block those words became. */
+	| {
+			readonly kind: "words-finished";
+			readonly id: string;
+			readonly of: ClaudeWordsKind;
+			readonly text: string;
+			readonly seconds: number;
+	  }
+	| { readonly kind: "words-gone"; readonly ids: readonly string[] }
 	| { readonly kind: "plan"; readonly plan: readonly ClaudeCodePlanStep[] }
 	| {
 			readonly kind: "session";
@@ -52,6 +79,12 @@ export type ClaudeCodeEffect =
 	| { readonly kind: "suggestion"; readonly text: string }
 	/** The context one model call used (its whole input and output), from an assistant line's usage. */
 	| { readonly kind: "context"; readonly totalTokens: number }
+	/** Claude Code started or finished summarizing its own history. */
+	| { readonly kind: "compacting"; readonly active: boolean }
+	/** Claude Code asks the model again, or (null) the model answers after all. */
+	| { readonly kind: "retrying"; readonly why: RetryReason | null }
+	/** Its own count of what fills its context (the answer to get_context_usage). */
+	| { readonly kind: "context-usage"; readonly context: ClaudeContext }
 	/** Claude Code's own API error, written as an assistant line: never the agent's reply. */
 	| {
 			readonly kind: "api-error";
@@ -198,7 +231,7 @@ export function claudeCodeFailure(text: string): {
 	resetsAt: number | null;
 } {
 	if (
-		/usage limit|limit reached|out of (extra )?usage|limit will reset/i.test(
+		/usage limit|limit reached|out of (extra )?usage|limit will reset|hit your [^\n·]{0,40}limit/i.test(
 			text,
 		)
 	) {
@@ -254,6 +287,80 @@ function apiErrorText(event: Record<string, unknown>): string | null {
 	return isClaudeCodeApiErrorText(text) ? text : null;
 }
 
+export type ClaudeContext = NonNullable<CodexUsage["context"]>;
+
+/** The request a running Claude Code answers with its context's breakdown (measured on 2.1.357: under half a second, no model call). */
+export const claudeContextRequest = (id: string) =>
+	`${JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "get_context_usage" } })}\n`;
+
+/**
+ * The total shared out. Claude Code counts a picture as if its data were text,
+ * so messages or work can come out many times the whole context: the larger of
+ * the two then gets what the others leave. Null when that cannot be told.
+ */
+function contextParts(raw: {
+	readonly total: number;
+	readonly messages: number;
+	readonly work: number;
+	/** At least this much; null when Claude Code did not say. */
+	readonly instructions: number | null;
+}): NonNullable<ClaudeContext["parts"]> | null {
+	const { total, messages, work } = raw;
+	const rest = total - messages - work;
+	if (rest >= (raw.instructions ?? 0))
+		return { instructions: rest, messages, work };
+	if (raw.instructions === null) return null;
+	const instructions = Math.min(total, raw.instructions);
+	const left = total - instructions;
+	const smaller = Math.min(messages, work, left);
+	return work >= messages
+		? { instructions, messages: smaller, work: left - smaller }
+		: { instructions, messages: left - smaller, work: smaller };
+}
+
+/** Claude Code's breakdown as the context ring shows it; null for any other answer. */
+export function claudeContextUsage(value: unknown): ClaudeContext | null {
+	const usage = record(value);
+	const total = usage?.totalTokens;
+	const window = usage?.maxTokens;
+	if (typeof total !== "number" || typeof window !== "number" || window <= 0)
+		return null;
+	const counts = record(usage?.messageBreakdown);
+	const count = (key: string) => {
+		const tokens = counts?.[key];
+		return typeof tokens === "number" && tokens > 0 ? tokens : 0;
+	};
+	const listed = Array.isArray(usage?.categories)
+		? usage.categories.map(record).find((one) => one?.name === "Messages")
+		: null;
+	const conversation = listed?.tokens;
+	const parts = counts
+		? contextParts({
+				total,
+				messages: count("userMessageTokens") + count("assistantMessageTokens"),
+				work: count("toolCallTokens") + count("toolResultTokens"),
+				instructions:
+					typeof conversation === "number"
+						? Math.max(0, total - conversation) + count("attachmentTokens")
+						: null,
+			})
+		: null;
+	const line = usage?.autoCompactThreshold;
+	return {
+		last: { totalTokens: total },
+		modelContextWindow: window,
+		...(usage?.isAutoCompactEnabled !== false &&
+		typeof line === "number" &&
+		line > 0
+			? { compactAtTokens: line }
+			: {}),
+		...(parts ? { parts } : {}),
+	};
+}
+
+/** What a /compact turn says: Claude Code itself says nothing. (Its own totals leave its instructions out, so they would not match the ring.) */
+export const COMPACTED_LINE = "Compacted the conversation.";
+
 /**
  * One stream-json line's effects. `lineKey` (the line's byte offset in the
  * run's output) makes text and reasoning ids stable when a step re-reads a
@@ -282,6 +389,22 @@ export function claudeCodeEffects(
 	}
 	const event = record(parsed);
 	if (!event) return [];
+	if (event.type === "control_response") {
+		const context = claudeContextUsage(record(event.response)?.response);
+		return context ? [{ kind: "context-usage", context }] : [];
+	}
+	if (event.type === "system" && event.subtype === "api_retry") {
+		const why = claudeRetryReason(event);
+		return why ? [{ kind: "retrying", why }] : [];
+	}
+	if (event.type === CLAUDE_ANSWERS_LINE)
+		return [{ kind: "retrying", why: null }];
+	if (event.type === "system" && event.subtype === "status")
+		return event.status === "compacting"
+			? [{ kind: "compacting", active: true }]
+			: "compact_result" in event
+				? [{ kind: "compacting", active: false }]
+				: [];
 	if (event.type === "system" && event.subtype === "init") {
 		const sessionId =
 			typeof event.session_id === "string" ? event.session_id : null;
@@ -338,6 +461,29 @@ export function claudeCodeEffects(
 			},
 		];
 	}
+	if (event.type === CLAUDE_WORDS_LINE)
+		return typeof event.text === "string" && typeof event.from === "number"
+			? [
+					{
+						kind: "words",
+						id: claudeWordsId(event.message, event.block),
+						of: event.kind === "reasoning" ? "reasoning" : "text",
+						from: event.from,
+						text: event.text,
+					},
+				]
+			: [];
+	if (event.type === CLAUDE_WORDS_GONE_LINE)
+		return Array.isArray(event.blocks)
+			? [
+					{
+						kind: "words-gone",
+						ids: event.blocks.map((block) =>
+							claudeWordsId(event.message, block),
+						),
+					},
+				]
+			: [];
 	if (event.parent_tool_use_id) return [];
 	if (event.type === "assistant") {
 		const failed = apiErrorText(event);
@@ -352,8 +498,24 @@ export function claudeCodeEffects(
 				},
 			];
 		const effects: ClaudeCodeEffect[] = [];
+		const written = record(event[CLAUDE_WORDS_LINE]);
 		blocks(event.message).forEach((block, index) => {
 			const id = `cc-${lineKey}-${index}`;
+			const text = block.type === "text" ? block.text : block.thinking;
+			if (
+				written &&
+				(block.type === "text" || block.type === "thinking") &&
+				typeof text === "string"
+			) {
+				effects.push({
+					kind: "words-finished",
+					id: claudeWordsId(record(event.message)?.id, written.block),
+					of: block.type === "text" ? "text" : "reasoning",
+					text,
+					seconds: count(written.seconds),
+				});
+				return;
+			}
 			if (block.type === "text" && typeof block.text === "string") {
 				if (block.text.trim())
 					effects.push({
@@ -457,6 +619,10 @@ function messageText(content: unknown): string {
 }
 
 const HISTORY_CHARACTERS = 40_000;
+
+/** The prompt that goes on with a request whose CLI was interrupted from outside, in the same session. */
+export const PICK_UP_NOTE =
+	"You were cut off in the middle of the last request. The person did not stop you: the process was interrupted from outside. First check what the step that was cut off already did, then go on with the request from there. Do not repeat what is done.";
 
 /** Added to a prompt whose chat has a request that never finished. */
 export const UNFINISHED_REQUEST_NOTE =

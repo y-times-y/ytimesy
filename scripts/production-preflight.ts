@@ -19,6 +19,11 @@ type Check = (value: string, settings: Settings) => string | null;
 const BOTH: readonly ProductionWorker[] = ["web", "edge"];
 const WEB: readonly ProductionWorker[] = ["web"];
 const EDGE: readonly ProductionWorker[] = ["edge"];
+const APPLE_SETTINGS = [
+	"APPLE_TEAM_ID",
+	"APPLE_SIGN_IN_KEY_ID",
+	"APPLE_SIGN_IN_PRIVATE_KEY",
+] as const;
 
 const minLength =
 	(length: number): Check =>
@@ -256,6 +261,13 @@ export const PRODUCTION_RULES: readonly Rule[] = [
 		workers: BOTH,
 		when: (settings) => Boolean(settings.GOOGLE_CLIENT_SECRET),
 	},
+	// Sign in with Apple (the iOS app): all three, or none.
+	...APPLE_SETTINGS.map((name) => ({
+		name,
+		workers: BOTH,
+		when: (settings: Settings) =>
+			APPLE_SETTINGS.some((other) => Boolean(settings[other])),
+	})),
 ];
 
 /**

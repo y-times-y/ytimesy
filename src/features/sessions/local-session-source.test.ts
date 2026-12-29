@@ -167,9 +167,9 @@ describe("the list after a chat moved to the cloud", () => {
 		const { source, bridge } = setup({ list: before });
 		await source.entries();
 		bridge.list.mockResolvedValue(after);
-		expect((await source.entries())[0]?.movedToCloud).toBeUndefined();
+		expect((await source.entries())?.[0]?.movedToCloud).toBeUndefined();
 		source.forgetList();
-		expect((await source.entries())[0]?.movedToCloud).toBe(true);
+		expect((await source.entries())?.[0]?.movedToCloud).toBe(true);
 	});
 
 	it("says a chat moved before the server's copy of it lands, for a delta and a whole read", async () => {
@@ -211,7 +211,7 @@ describe("the list after a chat moved to the cloud", () => {
 		answerOld(before);
 		await old;
 		expect((await next)[0]?.movedToCloud).toBe(true);
-		expect((await source.entries())[0]?.movedToCloud).toBe(true);
+		expect((await source.entries())?.[0]?.movedToCloud).toBe(true);
 	});
 });
 
@@ -326,7 +326,7 @@ describe("the page's data source for a chat on this computer", () => {
 				],
 			},
 		});
-		expect((await source.entries()).map((entry) => entry.id)).toEqual([CHAT]);
+		expect((await source.entries())?.map((entry) => entry.id)).toEqual([CHAT]);
 		await source.noteProject(CHAT, "p1");
 		expect(bridge.rememberView).toHaveBeenCalledWith({
 			chatId: CHAT,
@@ -640,6 +640,23 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 		// Recorded first, so the view read after the send already names it.
 		expect(order.slice(0, 2)).toEqual(["remember", "send"]);
+	});
+
+	it("a list this computer did not answer in time says nothing, never 'no chats': the sidebar keeps the rows it has", async () => {
+		const { source, bridge, tick } = setup();
+		expect(await source.entries()).toHaveLength(1);
+		tick(60_000);
+		bridge.list.mockResolvedValueOnce({ available: false } as never);
+		expect(await source.entries()).toBeNull();
+		tick(60_000);
+		bridge.list.mockRejectedValueOnce(new Error("no answer"));
+		expect(await source.entries()).toBeNull();
+		tick(60_000);
+		expect(await source.entries()).toHaveLength(1);
+		// A computer that answers with no chats has none.
+		tick(60_000);
+		bridge.list.mockResolvedValueOnce({ available: true, chats: [] });
+		expect(await source.entries()).toEqual([]);
 	});
 
 	it("a list the restarting runner could not answer is not taken for 'no chats': a send waits for it and is asked of the runner", async () => {
@@ -977,6 +994,107 @@ describe("the page's data source for a chat on this computer", () => {
 		});
 	});
 
+	it("a thread the Super agent started opens on the model it runs on: its copy keeps no model from a composer, the computer's list names its last turn's", async () => {
+		const model = "local/claude-code/claude-opus-5-6";
+		const { source } = setup({
+			list: {
+				available: true,
+				chats: [{ ...heldChat, complete: true, model }],
+			},
+			page: {
+				local: true,
+				chatId: CHAT,
+				items: [user("u1"), reply("a1")],
+				hasOlderItems: false,
+				pageFound: true,
+				token: { rev: 4, count: 2 },
+				turnStatus: "running",
+				fields: null,
+			},
+			since: {
+				local: true,
+				token: { rev: 6, count: 3 },
+				turnStatus: "running",
+				change: { anchorId: "a1", tail: [user("u2")] },
+				fields: null,
+			},
+		});
+		const view = await source.session({ projectId: "p", sessionId: CHAT });
+		expect(view.listedModelId).toBe(model);
+		const delta = await source.delta({
+			projectId: "p",
+			sessionId: CHAT,
+			since: { rev: 4, count: 2 },
+		});
+		expect(delta.mode).toBe("delta");
+		if (delta.mode !== "delta") return;
+		expect(delta.row.listedModelId).toBe(model);
+	});
+
+	it("an app that names the last turn's model without its login: matched to this computer's models, a plan before a paid key, never a guess", async () => {
+		const opened = async (
+			providers: readonly ("anthropic" | "claude-code")[],
+			entry: object = {},
+			fields: object | null = null,
+		) => {
+			const { bridge, server } = setup({
+				list: {
+					available: true,
+					chats: [
+						{
+							...heldChat,
+							complete: true,
+							model: "claude-opus-5-6",
+							...entry,
+						},
+					],
+				},
+				page: {
+					local: true,
+					chatId: CHAT,
+					items: [user("u1")],
+					hasOlderItems: false,
+					pageFound: true,
+					token: { rev: 4, count: 1 },
+					turnStatus: "completed",
+					fields,
+				} as LocalChatPage,
+			});
+			const source = createLocalSessionSource({
+				bridge,
+				server,
+				computer: async () => ({ providers }),
+			});
+			return (await source.session({ projectId: "p", sessionId: CHAT }))
+				.listedModelId;
+		};
+		const plan = "local/claude-code/claude-opus-5-6";
+		expect(await opened(["claude-code"])).toBe(plan);
+		expect(await opened(["anthropic", "claude-code"])).toBe(plan);
+		expect(await opened([])).toBe("");
+		// A cloud model the server named for it is not what it ran on here.
+		expect(
+			await opened(["claude-code"], {}, { listedModelId: "claude-opus-5-6" }),
+		).toBe("");
+	});
+
+	it("the model a chat was last sent on or set to stays its own, over its last turn's", async () => {
+		const { source } = setup({
+			list: {
+				available: true,
+				chats: [
+					{
+						...heldChat,
+						complete: true,
+						model: "local/claude-code/claude-opus-5-6",
+					},
+				],
+			},
+		});
+		const view = await source.session({ projectId: "p", sessionId: CHAT });
+		expect(view.listedModelId).toBe(FIELDS.listedModelId);
+	});
+
 	it("a copy that already holds a cloud model is read as naming none, set at no time, in its view and its row", async () => {
 		const { source } = setup({
 			list: {
@@ -1001,7 +1119,7 @@ describe("the page's data source for a chat on this computer", () => {
 		expect(view.listedModelId).toBe("");
 		expect(view.listedModelAt).toBeUndefined();
 		expect(view.canSend).toBe(true);
-		expect((await source.entries())[0]?.model).toBeUndefined();
+		expect((await source.entries())?.[0]?.model).toBeUndefined();
 	});
 
 	it("pages older items and reads whole items locally, else from the server", async () => {

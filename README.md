@@ -9,7 +9,7 @@
 
 # ytimesy
 
-### Open-source AI agent harness. Your own team of coding agents.
+### The coding agent app that builds its own features.
 
 <a href="https://ytimesy.com/download/mac"><img src="docs/images/download-mac.svg" alt="Download app for macOS" width="180"></a>
 
@@ -19,9 +19,9 @@
 
 [**Website**](https://ytimesy.com) · [**Download for Mac**](https://ytimesy.com/download/mac) · [**Discord**](https://discord.gg/8rhTdsrtGw) · [**Architecture**](docs/architecture.md) · [**Contributing**](CONTRIBUTING.md)
 
-**Every project gets a Super agent.** It splits the work between coding agents, checks on them, and asks you when something needs a decision.
+**Our own harness, on the Claude, ChatGPT or Grok plan you already have.** Run a team of agents on your Mac or on our cloud machines, and control both from any browser.
 
-Run them on your own machine or in the cloud, and control both remotely from any browser. Use your own Claude, ChatGPT or Grok plan, or an API key. Don't like something in the app? Just ask it to change.
+Missing a feature? Ask, and the app builds it. Every project also gets a **Super agent** that splits the work, checks on it and asks you when something needs a decision.
 
 <img src="docs/images/hero.svg" alt="The ytimesy app with the Super agent and its threads. A request is typed and the whole app changes into that look: giant planets, a manga page, a summer evening, a 16-bit village, and back to classic" width="900">
 
@@ -31,7 +31,7 @@ Run them on your own machine or in the cloud, and control both remotely from any
 
 ## Download the desktop app
 
-[**Download for Mac**](https://ytimesy.com/download/mac) (beta, Apple silicon) · [Intel Mac](https://ytimesy.com/download) · [All versions](https://github.com/y-times-y/ytimesy/releases)
+[**Download for Mac**](https://ytimesy.com/download/mac) (Apple silicon) · [Intel Mac](https://ytimesy.com/download) · [All versions](https://github.com/y-times-y/ytimesy/releases)
 
 Open the `.dmg`, drag ytimesy to Applications, open it and sign in. Windows and Linux are not available yet. The app updates itself: when a new version is ready, a note at the bottom right offers **Restart to update** or **Remind me later**.
 
@@ -46,14 +46,6 @@ What the desktop app adds to ytimesy:
 
 ## Why ytimesy
 
-### Missing something? Ask, and the app builds it.
-
-In the desktop app, open Settings, Mods and say what you want. There is no fork to keep up to date and nothing to compile.
-
-- **Mods change the app:** a new look, a panel, a button or a whole page. They run locked down, reach only what they declare, and follow your account to the web.
-- **Plugins give it new abilities:** reading files, running commands, using your own tools. They stay on your computer, and none runs until you allow it.
-- **Nothing is permanent.** Undo any change. A mod that crashes goes back to its last working version.
-
 ### Our own harness. Your subscription.
 
 ytimesy is the agent, not a window onto someone else's. It runs on the ChatGPT or Grok plan you already pay for, or your own API keys. A Claude plan runs through Claude Code, with ytimesy's tools added.
@@ -61,6 +53,20 @@ ytimesy is the agent, not a window onto someone else's. It runs on the ChatGPT o
 <div align="center">
 <img src="docs/images/harness.svg" alt="ChatGPT, Claude and Grok plans and API keys flow into the ytimesy harness, which splits the work, tries it in a browser, fixes failing checks and remembers you" width="900">
 </div>
+
+**One tool for files: bash.** Most coding agents also give the model read, write and edit. We took them out. In our test, four models did the same work with only bash and read 20 to 38% fewer input tokens. All 240 runs passed, with the file tools and without. [See the test](https://ytimesy.com/blog/bash-only).
+
+<div align="center">
+<img src="docs/images/bash.svg" alt="Input tokens per run with read, write and edit against only bash: GPT-6 Astra 24,091 and 14,899, GPT-6.3 Astra 18,360 and 12,368, Opus 5.5 25,674 and 20,398, Opus 5.6 21,064 and 16,945" width="900">
+</div>
+
+### Missing something? Ask, and the app builds it.
+
+In the desktop app, open Settings, Mods and say what you want. There is no fork to keep up to date and nothing to compile.
+
+- **Mods change the app:** a new look, a panel, a button or a whole page. They run locked down, reach only what they declare, and follow your account to the web.
+- **Plugins give it new abilities:** reading files, running commands, using your own tools. They stay on your computer, and none runs until you allow it.
+- **Nothing is permanent.** Undo any change. A mod that crashes goes back to its last working version.
 
 ### Every project gets a Super agent
 
@@ -72,7 +78,7 @@ The **Super agent** coordinates all the chats in a project. It watches them, sen
 
 ### Flip to Cloud. Close your laptop.
 
-One toggle moves a thread from your Mac to its own cloud machine. It keeps working while your Mac is off.
+One toggle moves a thread from your Mac to its own cloud machine. It keeps working while your Mac is off, with no server to rent or set up.
 
 <div align="center">
 <img src="docs/images/cloud.svg" alt="The toggle flips from This computer to Cloud, the thread moves over, the Mac closes and the thread keeps working" width="900">
@@ -91,10 +97,10 @@ One toggle moves a thread from your Mac to its own cloud machine. It keeps worki
 [T3 Code](https://github.com/pingdotgg/t3code) and [Orca](https://github.com/stablyai/orca) are control surfaces for other agents: they run the agent CLIs you have installed and signed in, such as Claude Code and Codex, and give them one interface. ytimesy is the agent.
 
 - **Its own harness.** The loop, tools, memory and checks that turn a model into a software engineer are ytimesy's own. They run on your ChatGPT or Grok subscription or your own API keys. A Claude subscription runs through Claude Code or the Claude Agent SDK, with ytimesy's tools added to it.
-- **Super agent.** One agent per project follows every thread, tells you what each one needs and lets you answer them all from one chat.
-- **Your computer or the cloud.** A thread runs on your Mac or on a cloud machine ytimesy provides, and moves between them with one toggle. Cloud threads keep working while your computer is off.
+- **New features by asking.** Say what you want in the app, and it adds the panel, page, command or tool. In T3 Code an agent can restyle the app, and larger changes mean running your own fork. Orca has plugins you install or write.
+- **Cloud machines included.** One toggle moves a thread from your Mac to a machine ytimesy provides, and it keeps working while your computer is off. T3 Code and Orca can also run agents away from your laptop, on machines or cloud accounts you set up.
 
-If you want one interface over agents you already run, both are good choices. ytimesy is for when you want the agent, its supervision and its machines in one product. Compared from each project's README on 10 December 2026.
+If you want one interface over agents you already run, both are good choices, and both have Windows, Linux and phone apps that ytimesy does not have yet. Compared from each project's README and docs on 27 December 2026.
 
 ## How it works
 

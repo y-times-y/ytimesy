@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { captureServerException } from "./adapters/analytics";
 import { endpoint, requireSameOrigin } from "./http";
 
 vi.mock("./adapters/analytics", () => ({
@@ -64,4 +65,14 @@ describe("endpoint", () => {
 		});
 		expect(expired.status).toBe(409);
 	});
+});
+
+// 2026-12-28: "#12" in a chat that is no issue answered "reconnect GitHub".
+it("answers a missing GitHub page as not found, not as a failure", async () => {
+	vi.mocked(captureServerException).mockClear();
+	const missing = Object.assign(new Error("Not Found"), { status: 404 });
+	const response = await endpoint(() => Promise.reject(missing));
+	expect(response.status).toBe(404);
+	expect((await response.json()).error).not.toMatch(/reconnect/i);
+	expect(captureServerException).not.toHaveBeenCalled();
 });

@@ -342,7 +342,7 @@ try {
 			name: "landing",
 			path: "/",
 			signedIn: false,
-			expect: "AI Software Engineer in the Cloud",
+			expect: "The coding agent app that builds its own features",
 		},
 		{
 			name: "signin",

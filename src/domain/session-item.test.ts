@@ -20,6 +20,8 @@ import {
 	sendAppendedItems,
 	sendsAccepted,
 	sendsAfterView,
+	sendsNotInView,
+	sendsWaiting,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionItemsWithMergedUsers,
@@ -28,6 +30,7 @@ import {
 	sessionViewAfterRecovery,
 	sessionViewShouldReplaceOpenTurn,
 	sessionWithoutFailedSend,
+	UNCONFIRMED_SEND_GRACE_MS,
 	visibleSessionItems,
 	withQueuedUserMessages,
 } from "./session-item";
@@ -827,6 +830,23 @@ describe("a repeated message is matched by its client id, never by its words", (
 		});
 	});
 
+	it("a send waiting for the connection stays 'Sending' and shown, however long it takes", () => {
+		const sent = person("m3", "ok", now);
+		const waiting = sendsWaiting(
+			[{ id: "m3", text: "ok", sentAt: now }],
+			"m3",
+			true,
+			now,
+		);
+		const late = now + UNCONFIRMED_SEND_GRACE_MS + 60_000;
+		const [item] = itemsKeepingSends([sent], [], waiting, late);
+		expect(item).toMatchObject({ id: "m3", sending: true });
+		expect(item).not.toHaveProperty("sendStalled");
+		// Sent at last: its views get their usual time to hold it.
+		const over = sendsWaiting(waiting, "m3", false, late);
+		expect(itemsKeepingSends([sent], [], over, late + 1_000)).toEqual([sent]);
+	});
+
 	it("a send is confirmed only by a view that holds its own id", () => {
 		const first = person("srv1", "continue", now - 2_000);
 		const sends = [{ id: "m2", text: "continue", sentAt: now }];
@@ -911,5 +931,26 @@ describe("the chat a message goes to when the page changed after Enter", () => {
 			openChatForSend({ selectedChatId: "other", createdChatId: "made" }),
 		).toBeUndefined();
 		expect(openChatForSend({ createdChatId: null })).toBeUndefined();
+	});
+});
+
+describe("the page's own copies of sent messages", () => {
+	const sent = (id: string) => ({
+		kind: "userMessage" as const,
+		id: SessionItemId(id),
+		text: id,
+	});
+
+	it("leaves out the ones the chat's view holds", () => {
+		expect(sendsNotInView([sent("one"), sent("two")], [sent("one")])).toEqual([
+			sent("two"),
+		]);
+	});
+
+	it("is the same list when nothing arrived, so the page does not draw again", () => {
+		const none: ReturnType<typeof sent>[] = [];
+		expect(sendsNotInView(none, [sent("one")])).toBe(none);
+		const waiting = [sent("two")];
+		expect(sendsNotInView(waiting, [sent("one")])).toBe(waiting);
 	});
 });

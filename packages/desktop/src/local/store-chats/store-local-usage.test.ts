@@ -179,3 +179,89 @@ it("leaves out a turn that is still running, then counts it with its tokens once
 		{ turns: 2, unknownTurns: 0, inputTokens: 100 },
 	]);
 });
+
+/** A turn that went on with another plan's model: what each part used, and a message sent into it afterwards. */
+const switched = (
+	chatId: string,
+	input: { before?: unknown; total: unknown; later?: unknown },
+) => {
+	const items = [
+		{
+			kind: "userMessage",
+			id: `${chatId}-u`,
+			text: "hi",
+			apiUsage: input.total,
+		},
+		{
+			kind: "modelSwitch",
+			id: `${chatId}-t:switch-1`,
+			state: "switched",
+			message: "moved",
+			reason: "usage-limit",
+			from: { model: "Opus", connection: "Claude plan" },
+			to: { model: "GPT", connection: "ChatGPT plan", key: "codex|gpt-6.3" },
+			...(input.before ? { usageBefore: input.before } : {}),
+		},
+		...(input.later
+			? [
+					{
+						kind: "userMessage",
+						id: `${chatId}-u2`,
+						text: "also",
+						apiUsage: input.later,
+					},
+				]
+			: []),
+	] as unknown as SessionItem[];
+	store.receiveTurn({
+		chatId,
+		turnId: `${chatId}-t`,
+		epoch: "e",
+		fromId: items[0]?.id ?? null,
+		items: [items[0] as SessionItem],
+		messages: [{ role: "user", content: "hi" }],
+		messagesFrom: 0,
+		modelId: "claude-opus-5-6",
+	});
+	store.finalizeTurn({
+		chatId,
+		turnId: `${chatId}-t`,
+		state: "completed",
+		fromId: items[0]?.id ?? null,
+		items,
+	});
+	store.setChatMeta(chatId, { localOnly: true });
+	return Object.fromEntries(
+		store
+			.localOnlyUsage()
+			.map((row) => [
+				row.modelId,
+				[row.turns, row.inputTokens, row.outputTokens, row.cacheReadTokens],
+			]),
+	);
+};
+
+it("splits a turn that went on with another plan between the two models, and counts it once", () => {
+	expect(
+		switched("mid", { before: usage(100, 10, 60), total: usage(350, 40, 90) }),
+	).toEqual({
+		"claude-opus-5-6": [0, 100, 10, 60],
+		"gpt-6.3": [1, 250, 30, 30],
+	});
+});
+
+it("gives the whole turn to the second model when the first did nothing", () => {
+	expect(switched("none", { total: usage(350, 40, 90) })).toEqual({
+		"gpt-6.3": [1, 350, 40, 90],
+	});
+});
+
+it("counts a message sent after the switch under the model that answered it", () => {
+	const rows = switched("steer", {
+		before: usage(100, 10),
+		total: usage(100, 10),
+		later: usage(200, 20),
+	});
+	expect(rows["claude-opus-5-6"]?.[1]).toBe(100);
+	expect(rows["gpt-6.3"]?.[1]).toBe(200);
+});

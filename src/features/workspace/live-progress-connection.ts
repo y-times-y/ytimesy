@@ -11,11 +11,20 @@ import {
 	type LiveProgressMessage,
 } from "#/domain/live-progress-socket";
 import { progressReopenDelayMs } from "#/domain/session-progress";
+import { browserReturns } from "../app/browser-returns";
 
 /** How often the browser pings; the chat's object answers without waking. */
-export const LIVE_SOCKET_PING_MS = 30_000;
-/** Nothing heard (not even a pong) for this long: the socket is dead. */
-export const LIVE_SOCKET_SILENCE_MS = 75_000;
+export const LIVE_SOCKET_PING_MS = 10_000;
+/** A ping with nothing heard this long after it: the socket is dead. */
+export const LIVE_SOCKET_REPLY_MS = 10_000;
+/** The same once the person is back or the network changed: they are looking. */
+export const LIVE_SOCKET_RETURN_REPLY_MS = 5_000;
+/** Until its first copy arrived (a long chat on a slow line) a socket may be silent this long. */
+export const LIVE_SOCKET_FIRST_COPY_MS = 75_000;
+/** A page hidden for less than this slept through nothing worth asking about. */
+export const LIVE_PROBE_AFTER_AWAY_MS = 5_000;
+/** A connection started this recently is already the new one. */
+const JUST_STARTED_MS = 2_000;
 /**
  * Sockets in a row that never delivered a snapshot before this connection
  * switches to the event stream (a proxy that blocks WebSockets, a server
@@ -61,6 +70,8 @@ export type LiveProgressOptions = {
 	location?: { protocol: string; host: string };
 	createSocket?: (url: string) => SocketLike;
 	createEventSource?: (url: string) => EventSourceLike;
+	/** Tells when the person is back after `awayMs` (the browser's events by default). */
+	watchReturn?: (wake: (awayMs: number) => void) => () => void;
 };
 
 /**
@@ -108,6 +119,9 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 	let failedSockets = 0;
 	let retry: ReturnType<typeof setTimeout> | undefined;
 	let stopCurrent = () => {};
+	let startedAt = 0;
+	/** The current connection, asked whether it still lives (the person is back). */
+	let checkCurrent = () => {};
 
 	const reconnect = (delayMs: number) => {
 		if (closed) return;
@@ -119,6 +133,7 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 	};
 	const connect = () => {
 		if (closed) return;
+		startedAt = Date.now();
 		if (socketNotOffered || failedSockets >= SOCKET_FAILURES_BEFORE_STREAM)
 			openStream();
 		else openSocket();
@@ -128,10 +143,29 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 		const socket = createSocket(urls.socket);
 		const copy = createLiveProgressCopy(options.sessionId);
 		let delivering = false;
-		let heardAt = Date.now();
 		let ping: ReturnType<typeof setInterval> | undefined;
+		let reply: ReturnType<typeof setTimeout> | undefined;
+		let replyBy = Number.POSITIVE_INFINITY;
+		const heard = () => {
+			clearTimeout(reply);
+			replyBy = Number.POSITIVE_INFINITY;
+		};
+		// Anything heard answers it: a pong, or an update already on its way.
+		const ask = (withinMs: number, dead: () => void) => {
+			try {
+				socket.send(LIVE_SOCKET_PING);
+			} catch {}
+			const by = Date.now() + withinMs;
+			if (by >= replyBy) return;
+			clearTimeout(reply);
+			replyBy = by;
+			reply = setTimeout(dead, withinMs);
+		};
+		const firstCopy = setTimeout(() => end(null), LIVE_SOCKET_FIRST_COPY_MS);
 		const detach = () => {
 			clearInterval(ping);
+			clearTimeout(firstCopy);
+			heard();
 			socket.onopen = null;
 			socket.onmessage = null;
 			socket.onclose = null;
@@ -142,6 +176,7 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 			try {
 				socket.close();
 			} catch {}
+			checkCurrent = () => {};
 			if (closed) return;
 			if (delivering) options.onDrop();
 			if (code === LIVE_SOCKET_CLOSE.notOffered) {
@@ -165,20 +200,22 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 				socket.close(1000);
 			} catch {}
 		};
+		checkCurrent = () => {
+			if (delivering)
+				// The person is looking: the new one does not wait out a delay.
+				ask(LIVE_SOCKET_RETURN_REPLY_MS, () => {
+					options.onDrop();
+					restart();
+				});
+			else if (Date.now() - startedAt >= JUST_STARTED_MS) restart();
+		};
 		socket.onopen = () => {
-			heardAt = Date.now();
 			ping = setInterval(() => {
-				if (Date.now() - heardAt > LIVE_SOCKET_SILENCE_MS) {
-					end(null);
-					return;
-				}
-				try {
-					socket.send(LIVE_SOCKET_PING);
-				} catch {}
+				if (delivering) ask(LIVE_SOCKET_REPLY_MS, () => end(null));
 			}, LIVE_SOCKET_PING_MS);
 		};
 		socket.onmessage = (event) => {
-			heardAt = Date.now();
+			heard();
 			if (typeof event.data !== "string" || event.data === LIVE_SOCKET_PONG)
 				return;
 			let message: LiveProgressMessage;
@@ -203,6 +240,7 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 			if (!progress) return;
 			if (!delivering) {
 				delivering = true;
+				clearTimeout(firstCopy);
 				attempt = 0;
 				failedSockets = 0;
 				options.onOpen();
@@ -214,6 +252,12 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 
 	const openStream = () => {
 		const source = createEventSource(urls.stream);
+		// A stream has no ping to ask with: it is opened again.
+		checkCurrent = () => {
+			if (Date.now() - startedAt < JUST_STARTED_MS) return;
+			options.onDrop();
+			restart();
+		};
 		const copy = createLiveProgressCopy(options.sessionId);
 		source.addEventListener("delta", (event) => {
 			let data: unknown;
@@ -254,9 +298,26 @@ export function openLiveProgress(options: LiveProgressOptions): () => void {
 		stopCurrent = () => source.close();
 	};
 
+	/** Now, on a new connection; failures of the old network say nothing about this one. */
+	const restart = () => {
+		clearTimeout(retry);
+		retry = undefined;
+		attempt = 0;
+		failedSockets = 0;
+		stopCurrent();
+		connect();
+	};
+
 	connect();
+	const stopWatching = (options.watchReturn ?? browserReturns)((awayMs) => {
+		if (closed) return;
+		// A reconnect waiting out its delay goes now.
+		if (retry !== undefined) restart();
+		else if (awayMs >= LIVE_PROBE_AFTER_AWAY_MS) checkCurrent();
+	});
 	return () => {
 		closed = true;
+		stopWatching();
 		clearTimeout(retry);
 		stopCurrent();
 	};

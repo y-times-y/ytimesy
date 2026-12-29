@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 
 /**
@@ -36,4 +36,26 @@ describe("the e2e gate", () => {
 			test(`fails when ${job} is "${result}"`, () => {
 				expect(passes({ ...good, [job]: result })).toBe(false);
 			});
+});
+
+describe("the journeys a release waits for", () => {
+	test("only an early access version waits for the short set", () => {
+		const desktop = readFileSync(".github/workflows/desktop.yml", "utf8");
+		expect(desktop).toMatch(
+			/uses: \.\/\.github\/workflows\/e2e\.yml[\s\S]{0,250}contains\(github\.ref_name, '-beta\.'\) && 'short' \|\| 'full'/,
+		);
+	});
+	test("every journey the short set names exists, once", () => {
+		const names = ["core", "release"].flatMap((list) =>
+			readFileSync(`packages/desktop/e2e/${list}-journeys.txt`, "utf8")
+				.split("\n")
+				.filter((line) => line && !line.startsWith("#")),
+		);
+		expect(new Set(names).size).toBe(names.length);
+		expect(
+			names.filter(
+				(name) => !existsSync(`packages/desktop/e2e/journeys/${name}.e2e.ts`),
+			),
+		).toEqual([]);
+	});
 });

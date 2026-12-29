@@ -50,6 +50,24 @@ export async function removePendingServerPeerMessage(
 	);
 }
 
+/**
+ * What agents sent these helpers and no turn has read counts as read: the
+ * person stopped them, and any of it would start them again. A message still
+ * on its way finds its row accepted (deliverAgentPeerMessage).
+ */
+export async function dropMessagesToStoppedHelpers(
+	userId: string,
+	helperIds: readonly string[],
+) {
+	await database().query(
+		`update agent_peer_inbox q set accepted=true from agent_session s
+		 where s.id=q.recipient_id and s.user_id=$1 and s.id=any($2::uuid[]) and s.agent_role is not null and not q.accepted
+		   and case when q.queued_send is null then q.message like 'Message from %'
+		     else q.queued_send#>>'{item,id}' like s.parent_session_id::text || ':%' end`,
+		[userId, [...helperIds]],
+	);
+}
+
 export async function acknowledgeServerPeerMessage(
 	recipientId: string,
 	id: string,

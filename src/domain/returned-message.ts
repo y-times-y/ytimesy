@@ -19,11 +19,31 @@ export function draftWithReturned(current: string, returned: string): string {
 export function createReturnedMessages(storage: {
 	readonly load: (chatKey: string) => string;
 	readonly save: (chatKey: string, text: string) => void;
+	/** Runs when the page goes away; returns the way to stop listening. */
+	readonly onLeave?: (leaving: () => void) => () => void;
 }) {
 	const boxes = new Map<string, (message: ReturnedMessage) => void>();
 	/** Files cannot be saved as a draft: kept until the chat's box shows again. */
 	const files = new Map<string, readonly File[]>();
 	return {
+		/**
+		 * A message still waiting for the connection: a page that goes away
+		 * before it went leaves its text as the chat's draft. Returns the way to
+		 * let go of it (sent, or back in the box).
+		 */
+		keepWhileWaiting(chatKey: string, text: string) {
+			let before: string | null = null;
+			const forget = storage.onLeave?.(() => {
+				before ??= storage.load(chatKey);
+				storage.save(chatKey, draftWithReturned(before, text));
+			});
+			return () => {
+				forget?.();
+				// The page came back (Back button) and the message is settled.
+				if (before !== null) storage.save(chatKey, before);
+				before = null;
+			};
+		},
 		/** The chat's message box is on the page. */
 		show(chatKey: string, receive: (message: ReturnedMessage) => void) {
 			boxes.set(chatKey, receive);
@@ -50,4 +70,8 @@ export function createReturnedMessages(storage: {
 export const returnedMessages = createReturnedMessages({
 	load: loadComposerDraft,
 	save: saveComposerDraft,
+	onLeave: (leaving) => {
+		window.addEventListener("pagehide", leaving);
+		return () => window.removeEventListener("pagehide", leaving);
+	},
 });

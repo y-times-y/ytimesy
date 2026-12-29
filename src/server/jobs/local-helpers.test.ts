@@ -26,6 +26,9 @@ function setup() {
 	const storage = memoryHelperStorage();
 	const started: Started[] = [];
 	const woken: string[] = [];
+	/** Helpers something is still going to wake. */
+	const pending = new Set<string>();
+	const ended: string[] = [];
 	const stopped: string[] = [];
 	let n = 0;
 	let wakeAnswer: "started" | "queued" | "declined" = "started";
@@ -38,6 +41,13 @@ function setup() {
 			ack(wakeAnswer);
 		},
 		stopTurn: (id) => void stopped.push(id),
+		waits: {
+			pending: (id) => pending.has(id),
+			end: (ids) => {
+				ended.push(...ids);
+				for (const id of ids) pending.delete(id);
+			},
+		},
 		randomId: () => `id-${++n}`,
 	});
 	host.registerRoot(root);
@@ -92,6 +102,8 @@ function setup() {
 		storage,
 		started,
 		woken,
+		pending,
+		ended,
 		stopped,
 		tools,
 		toolsFor,
@@ -108,6 +120,37 @@ const exec = (tool: unknown, input: unknown) =>
 	).execute(input, { toolCallId: "t", messages: [] });
 
 describe("helpers in the app's own store", () => {
+	it("gives a lead that waits for new work the new report, not the one it already read", async () => {
+		const s = setup();
+		await exec((await s.tools()).agent, {
+			role: "researcher",
+			title: "Count",
+			brief: "Count the entries",
+		});
+		const helper = s.started[0]?.helper.id as string;
+		s.host.turnStarted(helper);
+		s.host.turnEnded(helper, {
+			stopped: false,
+			report: { summary: "There are 2 entries.", eventType: "completed" },
+		});
+		// The lead reads the report as a message, at its next step.
+		const inbox = await s.call<{ id: string }[]>("peerInboxRead", {});
+		expect(inbox).toHaveLength(1);
+		await s.call("peerInboxAccept", { ids: inbox.map((entry) => entry.id) });
+
+		await s.host.subagent(root.id, "message", [root.id, helper, "Again"]);
+		s.host.turnStarted(helper);
+		expect(await s.host.subagent(root.id, "takeReport", [helper])).toBeNull();
+		s.host.turnEnded(helper, {
+			stopped: false,
+			report: { summary: "There are 3 entries.", eventType: "completed" },
+		});
+		expect(await s.host.subagent(root.id, "takeReport", [helper])).toEqual({
+			outcome: "completed",
+			report: "There are 3 entries.",
+		});
+	});
+
 	it("starts a reader as a chat of its own with its brief, below the lead", async () => {
 		const s = setup();
 		const tools = await s.tools();
@@ -373,6 +416,31 @@ describe("the helper store's ports", () => {
 		expect(second.budget.stopAtStep).toBeGreaterThan(0);
 	});
 
+	it("a message after a stop starts work that the old stop does not end", async () => {
+		const s = setup();
+		const tools = await s.tools();
+		await exec(tools.agent, { role: "researcher", title: "A", brief: "a" });
+		const helper = (s.started[0] as Started).helper;
+		await exec(tools.agent_send, { id: "1", stop: true });
+		expect(s.storage.get(helper.id)?.budget?.stopAtStep).toBeDefined();
+		s.host.turnEnded(helper.id, {
+			stopped: false,
+			report: { summary: "Stopped early.", eventType: "completed" },
+		});
+		// The stop's own message was never read: it starts a turn, which may report.
+		expect(s.started.at(-1)?.helper.budget?.stopAtStep).toBeUndefined();
+		s.host.turnEnded(helper.id, {
+			stopped: false,
+			report: { summary: "Stopped.", eventType: "completed" },
+		});
+		const before = s.started.length;
+		await exec(tools.agent_send, { id: "1", message: "One more thing" });
+		expect(s.started.length).toBeGreaterThan(before);
+		expect(s.started.at(-1)?.helper.budget?.stopAtStep).toBeUndefined();
+		expect(s.storage.get(helper.id)?.budget?.stopAtStep).toBeUndefined();
+		expect(s.storage.get(helper.id)?.budget?.steps).toBe(helper.budget?.steps);
+	});
+
 	it("leaves every other op to the session", async () => {
 		const s = setup();
 		const answer = await s.host.portsFor(root.id)(
@@ -533,5 +601,86 @@ describe("the helper store's ports", () => {
 		s.host.retryWakes();
 		expect(s.woken).toHaveLength(2);
 		expect(s.woken[1]).toContain("ALPHA-OK");
+	});
+});
+
+describe("a helper that waits to be woken", () => {
+	const CI = "Waiting for the CI run";
+	async function waitingHelper(wait = false) {
+		const s = setup();
+		const tools = await s.tools();
+		const asked = exec(tools.agent, {
+			role: "researcher",
+			title: "Watch CI",
+			brief: "watch it",
+			...(wait ? { wait: true } : {}),
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		const helper = s.started[0]?.helper as LocalHelperRecord;
+		s.pending.add(helper.id);
+		s.host.turnEnded(helper.id, { stopped: false, waitingFor: CI });
+		return { ...s, helper, asked, agent_send: tools.agent_send };
+	}
+
+	it("sends its lead no report until it was woken and finished, then one", async () => {
+		const s = await waitingHelper();
+		s.host.turnEnded(root.id, { stopped: false });
+		expect(s.woken).toEqual([]);
+		expect(s.storage.get(s.helper.id)).toMatchObject({
+			taskState: "waiting",
+			waitingFor: CI,
+		});
+		expect(s.host.releaseStranded()).toBe(0);
+		expect(s.host.wake(s.helper.id, "CI failed.")).toBe(true);
+		expect(s.started.at(-1)).toMatchObject({
+			helper: { id: s.helper.id, access: "read_only" },
+			text: expect.stringContaining("CI failed."),
+		});
+		s.host.turnEnded(s.helper.id, {
+			stopped: false,
+			report: { summary: "CI failed in lint.", eventType: "completed" },
+		});
+		expect(s.woken).toHaveLength(1);
+		expect(s.woken[0]).toContain("CI failed in lint.");
+		expect(s.storage.get(s.helper.id)?.waitingFor).toBeUndefined();
+		expect(s.ended).toContain(s.helper.id);
+	});
+
+	it("tells a lead that waits for it at once that it waits, and for what", async () => {
+		const s = await waitingHelper(true);
+		expect(JSON.stringify(await s.asked)).toContain("the CI run");
+	}, 15_000);
+
+	it.each(["the chat", "the helper"])(
+		"ends its wakes when %s is stopped, and nothing wakes it after",
+		async (stopped) => {
+			const s = await waitingHelper();
+			if (stopped === "the chat") s.host.stopTree(root.id);
+			else s.host.stopHelper(s.helper.id);
+			expect(s.ended).toContain(s.helper.id);
+			expect(s.storage.get(s.helper.id)?.taskState).toBe("idle");
+			expect(s.host.wake(s.helper.id, "CI failed.")).toBe(false);
+			expect(s.started).toHaveLength(1);
+			expect(s.host.waiting()).toEqual([]);
+		},
+	);
+
+	it("finishes with what it has when nothing is left to wake it", async () => {
+		const s = await waitingHelper();
+		s.pending.clear();
+		expect(s.host.releaseStranded()).toBe(1);
+		expect(s.started).toHaveLength(2);
+		expect(s.started[1]?.text).toContain("write your full report now");
+		expect(s.host.releaseStranded()).toBe(0);
+	});
+
+	it("starts its next turn with a message of its lead's, as one at rest does", async () => {
+		const s = await waitingHelper();
+		const sent = (await exec(s.agent_send, {
+			id: "1",
+			message: "Watch the deploy too.",
+		})) as { status: string };
+		expect(sent.status).not.toContain("next step");
+		expect(s.started.at(-1)?.text).toContain("Watch the deploy too.");
 	});
 });

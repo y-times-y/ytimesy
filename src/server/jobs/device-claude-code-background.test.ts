@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BackgroundCommandExit } from "#/domain/background-command";
+import { liveStepLabel, liveStepOf } from "#/domain/live-step";
 import type { SessionItem, UserMessageItem } from "#/domain/session-item";
 import { runClaudeCodeOnComputer, stop } from "./device-claude-code";
 import {
@@ -52,6 +53,27 @@ const answer = (text) => {
   fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify({ text }) + '\\n');
   if (text.includes('serve two')) { serve('dev'); serve('api'); }
   else if (text.includes('serve')) serve('dev');
+  // As 2.1.357 does it: no model turn, no words of its own.
+  if (text === '/compact') {
+    out({ type: 'system', subtype: 'status', status: 'compacting', session_id: session });
+    out({ type: 'system', subtype: 'status', status: null, compact_result: 'success', session_id: session });
+    out({ type: 'system', subtype: 'compact_boundary', session_id: session, compact_metadata: { trigger: 'manual', pre_tokens: 20085, post_tokens: 4262 } });
+    return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 0, result: '', session_id: session });
+  }
+  const asks = () => out({ type: 'system', subtype: 'status', status: 'requesting', session_id: session });
+  if (text.includes('drop the connection')) {
+    asks();
+    out({ type: 'system', subtype: 'api_retry', attempt: 1, max_retries: 10, retry_delay_ms: 600, error_status: null, error: 'unknown', session_id: session });
+    asks();
+    slow = true;
+    setTimeout(() => out({ type: 'stream_event', session_id: session, event: { type: 'message_start', message: { id: 'm' } } }), 700);
+    return setTimeout(() => { slow = false; say('back'); pump(); }, 1400);
+  }
+  if (text.includes('wait in silence')) {
+    asks();
+    slow = true;
+    return setTimeout(() => { slow = false; say('back'); pump(); }, 2500);
+  }
   if (text.includes('say nothing')) return out({ type: 'result', subtype: 'success', is_error: false, num_turns: 1, result: '', session_id: session });
   // Writes a long answer: a message with priority "now" cuts it, as in the real CLI.
   if (text.includes('at length')) {
@@ -124,7 +146,9 @@ process.stdin.on('data', (chunk) => {
   for (let end; (end = buffer.indexOf('\\n')) >= 0; ) {
     const event = JSON.parse(buffer.slice(0, end));
     buffer = buffer.slice(end + 1);
-    if (event.type === 'control_request') {
+    if (event.type === 'control_request' && event.request.subtype === 'get_context_usage') {
+      out({ type: 'control_response', response: { subtype: 'success', request_id: event.request_id, response: { totalTokens: 21000, maxTokens: 400000, autoCompactThreshold: 367000, isAutoCompactEnabled: true, messageBreakdown: { toolCallTokens: 50, toolResultTokens: 450, assistantMessageTokens: 300, userMessageTokens: 200 } } } });
+    } else if (event.type === 'control_request') {
       fs.appendFileSync(process.env.FAKE_LOG, JSON.stringify(event.request) + '\\n');
       if (event.request.subtype === 'stop_task') servers.get(event.request.task_id)?.kill();
     } else {
@@ -196,6 +220,7 @@ function computer() {
 			finalize?: "completed" | "cancelled";
 			progress?: (items: readonly SessionItem[]) => void;
 			stopped?: () => boolean;
+			reach?: { probe: () => Promise<boolean>; quietMs?: number };
 		} = {},
 	) => {
 		const id = `turn-${++turns}`;
@@ -229,6 +254,7 @@ function computer() {
 				pollMs: 50,
 				...(extra.keep === false ? {} : { background }),
 				...(extra.taskWaitMs ? { taskWaitMs: extra.taskWaitMs } : {}),
+				...(extra.reach ? { reach: extra.reach } : {}),
 				env: {
 					...process.env,
 					HOME: root,
@@ -265,7 +291,7 @@ describe("a Claude Code turn that leaves a command running", () => {
 		const { outcome, items } = await c.run("serve it");
 		expect(outcome).toBe("completed");
 		const [command] = commands(items);
-		expect(command).toMatchObject({ label: "npm run dev" });
+		expect(command).toMatchObject({ label: "dev" });
 		expect(command?.id).toMatch(/^claude-/);
 		expect(command?.exitCode).toBeUndefined();
 		const [server] = c.servers() as [number];
@@ -295,7 +321,9 @@ describe("a Claude Code turn that leaves a command running", () => {
 		});
 		const [, , args, asked] = c.log();
 		expect(args).toContain("--fork-session");
-		expect(asked.text).toMatch(/still running.*`npm run dev`/);
+		const [{ commandId } = { commandId: "" }] = c.background.running(CHAT);
+		expect(asked.text).toMatch(/still running.*`dev` \(\d+s, id claude-/);
+		expect(asked.text).toContain(`id ${commandId}`);
 		expect(alive(c.servers()[0] as number)).toBe(true);
 
 		c.background.stopAll();
@@ -666,5 +694,93 @@ describe("Send now while Claude Code works", () => {
 			{ role: "user", content: "shorter please" },
 			{ role: "assistant", content: "answer to: shorter please" },
 		]);
+	}, 30_000);
+});
+
+describe("the context of a Claude Code chat", () => {
+	const contextOf = (items: readonly SessionItem[]) =>
+		items.find((item) => item.kind === "userMessage")?.contextUsage;
+
+	it("shows Claude Code's own breakdown and compacting point", async () => {
+		const c = computer();
+		const { outcome, items } = await c.run("hello");
+		expect(outcome).toBe("completed");
+		expect(contextOf(items)).toEqual({
+			compacting: false,
+			context: {
+				last: { totalTokens: 21000 },
+				modelContextWindow: 400000,
+				compactAtTokens: 367000,
+				parts: { instructions: 20000, messages: 500, work: 500 },
+			},
+		});
+	}, 30_000);
+
+	it("compacts when asked to, and says so", async () => {
+		const c = computer();
+		await c.run("hello");
+		const { outcome, items } = await c.run("/compact");
+		expect(outcome).toBe("completed");
+		expect(c.log()).toContainEqual({ text: "/compact" });
+		expect(items.at(-1)).toMatchObject({
+			kind: "agentMessage",
+			text: "Compacted the conversation.",
+		});
+		expect(contextOf(items)?.compacting).toBe(false);
+	}, 30_000);
+});
+
+describe("a model request that gets no answer", () => {
+	const said = () => {
+		const labels: string[] = [];
+		return {
+			labels,
+			progress: (items: readonly SessionItem[]) => {
+				const step = liveStepOf(items);
+				const label = step ? liveStepLabel(step, null) : "";
+				if (labels.at(-1) !== label) labels.push(label);
+			},
+		};
+	};
+
+	it("says that the connection dropped until the model answers", async () => {
+		const { labels, progress } = said();
+		const { outcome, items } = await computer().run("drop the connection", {
+			progress,
+		});
+		expect(outcome).toBe("completed");
+		const at = labels.indexOf("Connection dropped, retrying");
+		expect(at).toBeGreaterThan(-1);
+		expect(labels[at + 1]).toBe("Thinking");
+		expect(items.some((item) => "step" in item)).toBe(false);
+	}, 30_000);
+
+	it("says that Claude cannot be reached while this computer measures it", async () => {
+		const { labels, progress } = said();
+		const answers = [true, false, false, true];
+		await computer().run("wait in silence", {
+			progress,
+			reach: { probe: async () => answers.shift() ?? true, quietMs: 300 },
+		});
+		const at = labels.indexOf("Can't reach Claude, still trying");
+		expect(at).toBeGreaterThan(-1);
+		expect(labels[at + 1]).toBe("Thinking");
+	}, 30_000);
+
+	it("keeps Thinking through the same silence when the connection works", async () => {
+		const { labels, progress } = said();
+		let asked = 0;
+		await computer().run("wait in silence", {
+			progress,
+			reach: {
+				probe: async () => {
+					asked++;
+					return true;
+				},
+				quietMs: 300,
+			},
+		});
+		expect(asked).toBeGreaterThan(1);
+		expect(labels.filter(Boolean)).toEqual(["Thinking"]);
 	}, 30_000);
 });

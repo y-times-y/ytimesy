@@ -7,11 +7,10 @@ import { AppPreview } from "./app-preview";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
 import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
+import { LANDING_HEADLINE } from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
 import "./landing-page.css";
-import { LiveHero } from "./worlds/live-hero";
 import { Reasons } from "./worlds/reasons";
-import { WorldScene } from "./worlds/world-scene";
 
 /** The auth route's optional search parameters, all unset. */
 const NO_SEARCH = { error: undefined, redirectTo: undefined };
@@ -135,8 +134,12 @@ export function LandingPage() {
 				<div className="landing-stage">
 					<section className="landing-hero" aria-labelledby="landing-title">
 						<h1 id="landing-title" className="landing-title">
-							AI Software Engineer in the Cloud
+							{LANDING_HEADLINE}
 						</h1>
+						<p className="landing-lead">
+							Run a team of agents on your Mac or on our cloud machines, with
+							the Claude, ChatGPT or Grok plan you already have.
+						</p>
 						<div className="landing-actions">
 							<HeroDownloadButtons />
 						</div>
@@ -146,13 +149,11 @@ export function LandingPage() {
 						{/* The first paint waits until the page is parsed up to here. */}
 						<span id={LANDING_HERO_END} hidden />
 					</section>
-					<LiveHero />
 				</div>
 				<Reasons />
 				<div className="landing-close-world">
-					<WorldScene id="golden-plain" />
 					<section className="landing-close" aria-labelledby="landing-close">
-						<h2 id="landing-close">What will you turn it into?</h2>
+						<h2 id="landing-close">Give it your first task.</h2>
 						<div className="landing-close-actions">
 							<Link
 								className="landing-button landing-button-large"

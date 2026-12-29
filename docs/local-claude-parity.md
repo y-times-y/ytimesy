@@ -40,12 +40,15 @@ launch config is `src/server/jobs/local-claude-config.ts`.
 
 ## Exceptions, and why
 
-1. **File and shell tools stay on.** The cloud switches `Bash`, `Read`, `Write`,
-   `Edit`, `Glob`, `Grep` off because its files are on a remote machine and
-   ytimesy's own tools carry the calls there with job tracking. On a computer the
-   files are right here, in the chat's worktree: Claude Code's own tools are the
-   direct way, and replacing them would add a hop and lose what a person chose
-   Claude Code for. Their calls still show in the timeline from the CLI's stream.
+1. **Its own `Bash` stays on.** Both places work on files with bash and
+   `view_image` alone (since 2026-12-26; ten edit tasks x3 with Opus 5.6 on
+   Claude Code: 30 of 30 with and without the file tools, 8% fewer input tokens
+   without). The cloud's bash is ytimesy's, because its files are on a remote
+   machine; a computer's files are right here, so Claude Code's own is the direct
+   way. `Read`, `Write`, `Edit`, `Glob` and `Grep` stay on in three cases: the
+   settings that load have a hook, deny or ask rule about them that Bash would
+   not trigger (`claude-file-tool-rules.ts`), the computer runs Windows, where
+   the CLI may have no Bash, or `view_image` could not be served.
 2. **The Task (delegation) tools go only when ytimesy's are served.**
    `agent`, `agent_send` and `agent_models` are served for a chat the server
    holds and for one whose content stays on the computer
@@ -58,8 +61,14 @@ launch config is `src/server/jobs/local-claude-config.ts`.
    already (`TodoWrite`); `run_code` batches calls to ytimesy's workspace tools,
    which a computer does not use.
    Also not served, though our own agent has them on a computer:
-   `save_project_secret`, `describe_secret`, `read_thread`, `message_thread`
-   and `goal`. A gap, not a decision (listed 2026-12-22).
+   `save_project_secret`, `describe_secret` and `goal`. A gap, not a decision
+   (listed 2026-12-22). `read_thread` and `message_thread` are served since
+   2026-12-26; for a chat this computer keeps, the app answers them from its own
+   store and queue (`store-chats/thread-peers.ts`).
+   Only a computer serves `stop_command`: a command an earlier turn left running
+   lives in that turn's CLI, which a later turn cannot reach. The app says which
+   commands run (`openCommands`), and ends them when it is gone, however it went
+   (`leftover-guard.ts`; on Windows at the next launch).
 
 4. **Version.** A computer's CLI cannot be pinned (see the table).
 5. **Account services** (`PushNotification`, `DesignSync`, `ClaudeDesign`) are

@@ -6,11 +6,12 @@ import { GrokMark } from "#/features/sessions/grok-mark";
 import { ThreadMark } from "#/features/workspace/thread-mark";
 import { YSquaredMark } from "#/features/workspace/y-squared-mark";
 import { BENCHMARK, HARNESS_POST_PATH } from "../landing-facts";
+import { BashChart } from "./bash-chart";
 import "./reasons.css";
 import { AskedFor } from "./asked-for";
 import { CloudMove } from "./cloud-move";
 import { CrewFeed } from "./crew-feed";
-import { WorldScene } from "./world-scene";
+import { WORLDS } from "./worlds";
 
 /** What the harness runs on: the plan or key the person already has. */
 const FUEL: readonly { name: string; via?: string; mark: ReactNode }[] = [
@@ -102,17 +103,6 @@ function Lines({
 export function Reasons() {
 	return (
 		<div className="reasons">
-			<section className="reason reason-yours" aria-labelledby="reason-yours">
-				<div className="reason-words">
-					<h2 id="reason-yours">Missing a feature? The app builds it.</h2>
-					<p>
-						Say what you need. The desktop app adds it to itself while you keep
-						working.
-					</p>
-				</div>
-				<AskedFor />
-			</section>
-
 			<section
 				className="reason reason-harness"
 				aria-labelledby="reason-harness"
@@ -149,6 +139,21 @@ export function Reasons() {
 						))}
 					</ul>
 				</div>
+				<div className="bash">
+					<p className="bash-tools" aria-hidden="true">
+						<s>read</s>
+						<s>write</s>
+						<s>edit</s>
+						<b>bash</b>
+					</p>
+					<h3>One tool for files: bash.</h3>
+					<p>
+						Most coding agents also give the model read, write and edit. We took
+						them out. In our test it did the same work and read less to do it.
+					</p>
+					<BashChart />
+					<a href="/blog/bash-only">See the test</a>
+				</div>
 				<p className="harness-note">
 					Level with Codex on the same model: {BENCHMARK.ours.score}% to{" "}
 					{BENCHMARK.codexMax.score}% on Terminal-Bench 4.0.{" "}
@@ -156,20 +161,47 @@ export function Reasons() {
 				</p>
 			</section>
 
+			<section className="reason reason-yours" aria-labelledby="reason-yours">
+				<div className="reason-words">
+					<h2 id="reason-yours">Missing a feature? The app builds it.</h2>
+					<p>
+						Say what you need and the desktop app adds it while you keep
+						working. No fork to maintain, nothing to compile.
+					</p>
+				</div>
+				<AskedFor />
+				<div className="looks">
+					<h3>Or a whole new look.</h3>
+					<ul>
+						{WORLDS.map((world) => (
+							<li key={world.id}>
+								<img
+									src={`/looks/${world.id}.webp`}
+									alt={`The app in the ${world.name} look`}
+									width={960}
+									height={540}
+									loading="lazy"
+									decoding="async"
+								/>
+								<span>{world.ask}</span>
+							</li>
+						))}
+					</ul>
+				</div>
+			</section>
+
 			<section className="reason reason-night" aria-labelledby="reason-night">
-				<WorldScene id="pixel-village" />
 				<div className="reason-words">
 					<h2 id="reason-night">Flip to Cloud. Close your laptop.</h2>
 					<p>
-						One toggle moves a thread from your Mac to its own cloud machine. It
-						keeps working while your Mac is off.
+						One toggle moves a thread to its own cloud machine, and it keeps
+						working while your Mac is off. No server to rent or set up.
 					</p>
 				</div>
 				<CloudMove />
 			</section>
 
 			<section className="reason reason-calm" aria-labelledby="reason-calm">
-				<WorldScene id="planets" />
 				<div className="reason-words">
 					<h2 id="reason-calm">Every project gets its own bot.</h2>
 					<p>

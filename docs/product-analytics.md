@@ -9,6 +9,7 @@ The official `posthog-js` SDK loads asynchronously after hydration. Analytics ne
 | Event | Allowed properties | Meaning |
 | --- | --- | --- |
 | `app_viewed` | surface category | Workspace, onboarding, auth, or other; no URL |
+| `send_stopped` | reason | Enter or Send went nowhere because something was missing (project, folder, model, GitHub, ...); once per reason and page load, never the text |
 | `prompt_submitted` | runtime, attempts | Composer submitted a request; not evidence the model succeeded |
 | `inspector_opened` | panel | Files, diff, terminal, or desktop opened |
 

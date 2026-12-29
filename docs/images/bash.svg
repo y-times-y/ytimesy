@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 470" role="img" aria-label="Input tokens per run, with read, write and edit against only bash">
+<style>text{font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;font-size:18px;fill:#a3a3a3}.w{fill:#ededed}.m{font-weight:600}.p{font-size:30px;font-weight:600;letter-spacing:-1px}</style>
+<rect x=".5" y=".5" width="1079" height="469" rx="20" fill="#0c0c0c" stroke="#2b2b2b"/>
+<text class="w m" x="60" y="62">Input tokens per run</text>
+<rect x="640" y="50" width="12" height="12" rx="3" fill="#6b6b6b"/><text x="662" y="62">With read, write, edit</text>
+<rect x="900" y="50" width="12" height="12" rx="3" fill="#fff"/><text x="922" y="62">Only bash</text>
+<text class="w m" x="60" y="135">GPT-6 Astra</text>
+<path d="M220 104h559a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-559z" fill="#6b6b6b"/>
+<text x="795" y="122">24,091</text>
+<path d="M220 130h344a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-344z" fill="#fff"/>
+<text class="w" x="580" y="148">14,899</text>
+<text class="w p" x="1020" y="139" text-anchor="end">−38%</text>
+<text class="w m" x="60" y="223">GPT-6.3 Astra</text>
+<path d="M220 192h425a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-425z" fill="#6b6b6b"/>
+<text x="661" y="210">18,360</text>
+<path d="M220 218h285a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-285z" fill="#fff"/>
+<text class="w" x="521" y="236">12,368</text>
+<text class="w p" x="1020" y="227" text-anchor="end">−33%</text>
+<text class="w m" x="60" y="311">Opus 5.5</text>
+<path d="M220 280h596a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-596z" fill="#6b6b6b"/>
+<text x="832" y="298">25,674</text>
+<path d="M220 306h473a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-473z" fill="#fff"/>
+<text class="w" x="709" y="324">20,398</text>
+<text class="w p" x="1020" y="315" text-anchor="end">−21%</text>
+<text class="w m" x="60" y="399">Opus 5.6</text>
+<path d="M220 368h488a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-488z" fill="#6b6b6b"/>
+<text x="724" y="386">21,064</text>
+<path d="M220 394h392a4 4 0 0 1 4 4v16a4 4 0 0 1-4 4h-392z" fill="#fff"/>
+<text class="w" x="628" y="412">16,945</text>
+<text class="w p" x="1020" y="403" text-anchor="end">−20%</text>
+</svg>

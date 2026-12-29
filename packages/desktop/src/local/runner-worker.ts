@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { errorClassOf } from "../../../../src/domain/diagnostics-event.ts";
+import type { FolderCheck } from "../../../../src/domain/folder-access.ts";
 import type {
 	HtmlPreviewCapture,
 	HtmlPreviewPort,
@@ -30,8 +31,12 @@ import {
 	startDeviceRunner,
 } from "../../../../src/server/jobs/device-runner.ts";
 import type { DeviceCustomize } from "../../../../src/server/jobs/device-turn-ports.ts";
+import { parseXaiLogin } from "../../../../src/server/jobs/device-xai.ts";
 import type { ClaudePids } from "../../../../src/server/jobs/local-claude-background.ts";
-import { setLocalFailureSink } from "../../../../src/server/jobs/local-failure-sink.ts";
+import {
+	setFolderCheckSink,
+	setLocalFailureSink,
+} from "../../../../src/server/jobs/local-failure-sink.ts";
 import { keepForSettling } from "../../../../src/server/jobs/local-settle.ts";
 import { liveLocalTurns } from "../../../../src/server/jobs/local-turn-guard.ts";
 import type { LocalProgressEvent } from "../../../../src/server/jobs/turn-box-client.ts";
@@ -45,7 +50,7 @@ import {
 	isComputerToWorker,
 	workerComputerLink,
 } from "../computer/link.ts";
-import { codexBackendFetch } from "../dev-hooks.ts";
+import { codexBackendFetch, xaiBackendFetch } from "../dev-hooks.ts";
 import { provideBundledCodeModeWasm } from "./code-mode-wasm.ts";
 import { computerOptions } from "./computer-ops.ts";
 import { folderIsPicked } from "./folder-key.ts";
@@ -55,6 +60,7 @@ import { rememberView } from "./store-chats/chat-reads.ts";
 import {
 	answerChatsRequest,
 	parseChatsRequest,
+	sidePlacement,
 } from "./store-chats/chat-requests.ts";
 import { storeInboxHook } from "./store-chats/inbox.ts";
 import { storeLiveReadHandler } from "./store-chats/live-reads.ts";
@@ -84,6 +90,8 @@ export type RunnerWorkerData = {
 	readonly modelBaseUrl?: Partial<Record<LocalProvider, string>>;
 	/** Development: ChatGPT's Codex backend at this loopback URL (dev-hooks.ts, devCodexBackend). */
 	readonly codexBackend?: string;
+	/** Development: xAI's API at this loopback URL (dev-hooks.ts, devXaiBackend). */
+	readonly xaiBackend?: string;
 	/** Where memory for chats on this computer lives (`<userData>/memory`). */
 	readonly memoryDir?: string;
 	/** The app's own folders a chat works in place (its mods folder). */
@@ -128,6 +136,8 @@ export type RunnerWorkerMessage =
 	| { readonly type: "state"; readonly state: DeviceRunnerState }
 	/** A turn failed here; `errorClass` is the error's class name only, never its text. */
 	| { readonly type: "turn-failed"; readonly errorClass?: string }
+	/** A project folder did not open at the first look: codes only, for the diagnostics log. */
+	| { readonly type: "folder-check"; readonly check: FolderCheck }
 	/** A local store call failed and the turn went on without it: operation and error class only, for the diagnostics log. */
 	| {
 			readonly type: "store-write-failed";
@@ -288,6 +298,15 @@ setLocalFailureSink((error) => {
 	parentPort?.postMessage({
 		type: "turn-failed",
 		errorClass: errorClassOf(error),
+	} satisfies RunnerWorkerMessage);
+});
+let reportedFolderChecks = 0;
+setFolderCheckSink((check) => {
+	reportedFolderChecks++;
+	if (reportedFolderChecks > 50) return;
+	parentPort?.postMessage({
+		type: "folder-check",
+		check,
 	} satisfies RunnerWorkerMessage);
 });
 let remoteReads = data.remoteReads !== false;
@@ -625,6 +644,14 @@ let runnerRef: Pick<
 	"startLocal" | "stopLocal" | "changeQueued"
 > | null = null;
 
+/** Development: the plans' backends the end-to-end harness stands in for. */
+function devFetch() {
+	const codex = data.codexBackend
+		? codexBackendFetch(data.codexBackend)
+		: fetch;
+	return data.xaiBackend ? xaiBackendFetch(data.xaiBackend, codex) : codex;
+}
+
 const runner = startDeviceRunner({
 	...(local ? { local: local.hooks } : {}),
 	// A local turn always ends in the store: see src/server/jobs/local-turn-guard.ts.
@@ -645,6 +672,7 @@ const runner = startDeviceRunner({
 	identity: data.identity,
 	logins: {
 		apiKey: async (provider) => keys[provider] ?? null,
+		grokPlan: () => parseXaiLogin(keys.xai ?? "") !== null,
 		saveLogin: async (provider, login) => {
 			keys = { ...keys, [provider]: login };
 			parentPort?.postMessage({
@@ -678,8 +706,16 @@ const runner = startDeviceRunner({
 	name: data.name,
 	platform: data.platform,
 	version: data.version,
-	...(data.modelBaseUrl ? { modelBaseUrl: data.modelBaseUrl } : {}),
-	...(data.codexBackend ? { fetch: codexBackendFetch(data.codexBackend) } : {}),
+	...(data.modelBaseUrl
+		? {
+				modelBaseUrl: {
+					...data.modelBaseUrl,
+					// Grok keeps its own address, so its requests are the real ones.
+					...(data.xaiBackend ? { xai: undefined } : {}),
+				} as Partial<Record<LocalProvider, string>>,
+			}
+		: {}),
+	...(data.codexBackend || data.xaiBackend ? { fetch: devFetch() } : {}),
 	...(data.memoryDir
 		? {
 				memoryDir: data.memoryDir,
@@ -859,7 +895,7 @@ if (local && data.localStore) {
 }
 
 /**
- * A Super agent's turn that another's request started has ended: its final
+ * A turn that another Super agent's or thread's request started has ended: its final
  * reply goes back into the asker's chat, which wakes it (agent-replies.ts).
  * Once per reply, however many settled events the turn sends.
  */
@@ -966,6 +1002,14 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					answer,
 				} satisfies RunnerWorkerMessage);
 			if (!runner.startLocal) return reply({ started: false, reason: "off" });
+			// A side chat works where its Main does: the computer says where, not the page.
+			const beside =
+				request.sideOf && local?.store
+					? sidePlacement(local.store, request.sideOf)
+					: null;
+			if (request.sideOf && !beside)
+				return reply({ started: false, reason: "no-local-copy" });
+			const newChat = beside ?? request.newChat;
 			// A chat that continues a coding agent's session: its history goes into
 			// this computer's store first (never to the server), as the chat's first
 			// finished turn. A chat that already has history is never overwritten.
@@ -1006,7 +1050,7 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 					...(request.suggest === true ? { suggest: true as const } : {}),
 					clientTurnId: request.clientTurnId,
 					...(request.messageId ? { messageId: request.messageId } : {}),
-					...(request.newChat ? { newChat: request.newChat } : {}),
+					...(newChat ? { newChat } : {}),
 					...(request.attachments ? { attachments: request.attachments } : {}),
 				})
 				.then(
@@ -1060,6 +1104,19 @@ parentPort?.on("message", (message: RunnerWorkerCommand) => {
 				id: message.id,
 				answer: runner.stopLocal(request.chatId),
 			} satisfies RunnerWorkerMessage);
+			return;
+		}
+		// What a chat waits for: the runner keeps the wakes and stops a command.
+		if (request?.op === "wakes") {
+			const reply = (answer: unknown) =>
+				parentPort?.postMessage({
+					type: "chats-reply",
+					id: message.id,
+					answer,
+				} satisfies RunnerWorkerMessage);
+			void runner
+				.wakes(request.chatId, request.cancel)
+				.then(reply, () => reply([]));
 			return;
 		}
 		// The text index starts a few seconds after the page first asks for the

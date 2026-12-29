@@ -95,7 +95,7 @@ broken for an unrelated reason; say why in the pull request.
    `packages/desktop/CHANGELOG.md`.
 2. After it merges and CI is green: `git tag desktop-v<version>` on main and
    push the tag. The preflight job runs before the signed build and fails
-   fast if anything is missing. The user journeys run on the tagged sources;
+   fast if anything is missing. An early access version waits for the short set of user journeys (`core-journeys.txt` and `release-journeys.txt` in `packages/desktop/e2e`), a stable one for all of them; main runs all of them on the same commit, so look at that run after publishing. The journeys run on the tagged sources;
    no draft release is made unless they pass. (They cannot run against the
    packaged app itself: an installed build ignores the development hooks that
    hide its window and answer its native recovery-key and folder dialogs. The

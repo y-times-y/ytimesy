@@ -50,6 +50,9 @@ const BLOCKS: Record<ComposerSendBlock["kind"], ComposerSendBlock> = {
 	},
 };
 
+/** No model works where this message has to run. */
+export const NO_MODEL_BLOCK = BLOCKS.no_model;
+
 /**
  * Why a send from the composer cannot go, or null when it can (as far as
  * these checks know; sign-in, setup and running turns have their own UI).

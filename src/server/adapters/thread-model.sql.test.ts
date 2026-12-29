@@ -9,14 +9,19 @@ vi.mock("./conversation-progress-wake", () => ({
 	wakeConversationProgress: async () => undefined,
 }));
 
-import { setThreadModel, threadModelSettings } from "./thread-model";
+import {
+	dropOwnModelContinuation,
+	setHelperModel,
+	setThreadModel,
+	threadModelSettings,
+} from "./thread-model";
 import { ensureTranscriptSchema } from "./transcript-test-schema";
 
 let db: PGlite;
 const project = randomUUID();
 beforeEach(async () => {
 	db = new PGlite();
-	await db.exec(`create table agent_session(id uuid primary key,user_id text,project_id uuid,harness text,parent_session_id uuid,agent_role text,chat_role text,items jsonb not null default '[]',listed_model_id text,turn_status text default 'idle',updated_at timestamptz default now());
+	await db.exec(`create table agent_session(id uuid primary key,user_id text,project_id uuid,harness text,parent_session_id uuid,agent_role text,agent_budget jsonb,chat_role text,items jsonb not null default '[]',listed_model_id text,turn_status text default 'idle',updated_at timestamptz default now());
 	 create table api_turn(id uuid primary key,session_id uuid,created_at timestamptz default now());
 	 create table agent_peer_inbox(id text primary key,recipient_id uuid,message text,queued_send jsonb,accepted boolean not null default false);`);
 	await db.exec(
@@ -75,9 +80,10 @@ const row = async (id: string) =>
 			listed_model_id: string;
 			harness: string;
 			items: { id: string; kind: string; message?: string }[];
-		}>("select listed_model_id,harness,items from agent_session where id=$1", [
-			id,
-		])
+		}>(
+			"select listed_model_id,harness,agent_session_effective_items(agent_session) as items from agent_session where id=$1",
+			[id],
+		)
 	).rows[0];
 
 it("an idle thread: model changes, harness and history stay, one quiet line is added", async () => {
@@ -261,4 +267,122 @@ it("refuses another user's thread, Y² itself, a helper chat and another project
 	).toEqual({ found: false, lineWritten: false });
 	for (const id of [others, y2, helper, mine])
 		expect((await row(id))?.listed_model_id).toBe("gpt-6-sol");
+});
+
+const waiting = async (id: string) =>
+	(
+		await db.query<{ id: string; queued_send: Record<string, unknown> }>(
+			"select id,queued_send from agent_peer_inbox where recipient_id=$1 order by id",
+			[id],
+		)
+	).rows;
+const queue = (chatId: string, id: string, send: Record<string, unknown>) =>
+	db.query(
+		"insert into agent_peer_inbox(id,recipient_id,message,queued_send) values($1,$2,'m',$3::jsonb)",
+		[id, chatId, JSON.stringify(send)],
+	);
+
+it("an agent's own change on a running chat: from the next turn, and a message queued on another model keeps it", async () => {
+	const id = await chat({ turn: "running" });
+	await queue(id, "a-same", {
+		harnessId: "codex",
+		modelId: "gpt-6-sol",
+		variant: "low",
+	});
+	await queue(id, "b-picked", {
+		harnessId: "api",
+		modelId: "api/c/picked",
+		variant: "high",
+	});
+	expect(
+		await setThreadModel(
+			change(id, { variant: "high", movesOnly: "gpt-6-sol" }),
+		),
+	).toEqual({ found: true, lineWritten: false });
+	const after = await row(id);
+	expect(after?.listed_model_id).toBe("claude-code/claude-opus-5-5");
+	expect(after?.items).toHaveLength(1);
+	expect((await waiting(id)).map((entry) => entry.queued_send)).toEqual([
+		{
+			harnessId: "api",
+			modelId: "claude-code/claude-opus-5-5",
+			variant: "high",
+		},
+		{ harnessId: "api", modelId: "api/c/picked", variant: "high" },
+	]);
+});
+
+it("keeps the larger context window when only the reasoning changes", async () => {
+	const id = await chat({ turn: "running" });
+	await setThreadModel(
+		change(id, {
+			modelId: "gpt-6-sol",
+			harness: "codex",
+			variant: "high",
+			alternateContext: true,
+		}),
+	);
+	expect(await threadModelSettings("alice", id, "gpt-6-sol")).toEqual({
+		variant: "high",
+		alternateContext: true,
+	});
+});
+
+it("a helper's own change is kept on the helper, for its next round", async () => {
+	const lead = await chat();
+	const helper = await chat({ parent: lead, role: "writer", turn: "running" });
+	await db.query(
+		'update agent_session set agent_budget=\'{"steps":5,"reasoning":"low"}\' where id=$1',
+		[helper],
+	);
+	await queue(helper, "a", { harnessId: "codex", modelId: "gpt-6-sol" });
+	const own = {
+		userId: "alice",
+		helperId: helper,
+		fromModelId: "gpt-6-sol",
+		modelId: "claude-code/opus",
+		harness: "api" as const,
+		reasoning: "high",
+	};
+	expect(await setHelperModel(own)).toBe(true);
+	const saved = (
+		await db.query<{ listed_model_id: string; agent_budget: unknown }>(
+			"select listed_model_id,agent_budget from agent_session where id=$1",
+			[helper],
+		)
+	).rows[0];
+	expect(saved).toEqual({
+		listed_model_id: "claude-code/opus",
+		agent_budget: { steps: 5, reasoning: "high" },
+	});
+	expect((await waiting(helper))[0]?.queued_send).toEqual({
+		harnessId: "api",
+		modelId: "claude-code/opus",
+	});
+	// A model with no levels leaves none behind.
+	await setHelperModel({ ...own, reasoning: undefined });
+	expect(
+		(
+			await db.query<{ agent_budget: unknown }>(
+				"select agent_budget from agent_session where id=$1",
+				[helper],
+			)
+		).rows[0]?.agent_budget,
+	).toEqual({ steps: 5 });
+	expect(await setHelperModel({ ...own, userId: "bob" })).toBe(false);
+	expect(await setHelperModel({ ...own, helperId: lead })).toBe(false);
+	const checker = await chat({ parent: lead, role: "checker" });
+	expect(await setHelperModel({ ...own, helperId: checker })).toBe(false);
+});
+
+it("Stop drops only the start the agent queued for itself", async () => {
+	const id = await chat({ turn: "running" });
+	await queue(id, "queued-user:own-model:x", { modelId: "gpt-6-sol" });
+	await queue(id, "queued-user:mine", { modelId: "gpt-6-sol" });
+	await dropOwnModelContinuation("bob", id);
+	expect(await waiting(id)).toHaveLength(2);
+	await dropOwnModelContinuation("alice", id);
+	expect((await waiting(id)).map((entry) => entry.id)).toEqual([
+		"queued-user:mine",
+	]);
 });

@@ -175,10 +175,11 @@ export type DeviceMoveOptions = {
  */
 export function deviceMoveForTurn(
 	session: MoveSession &
-		Pick<TurnBoxTurnSession, "isStandalone" | "canMoveToCloud">,
+		Pick<TurnBoxTurnSession, "isStandalone" | "canMoveToCloud"> &
+		Partial<Pick<TurnBoxTurnSession, "localWakes" | "queuedSends">>,
 	options: DeviceMoveOptions,
 ): MoveToCloudPorts {
-	return deviceMoveToCloud({
+	const ports = deviceMoveToCloud({
 		session,
 		// A chat that stays on this computer has no server record: the move
 		// CREATES the cloud chat (docs/design/local-only-chats.md, 4.6). With no
@@ -195,6 +196,27 @@ export function deviceMoveForTurn(
 		...(options.env ? { env: options.env } : {}),
 		...(options.chatBranch ? { chatBranch: options.chatBranch } : {}),
 	});
+	/** What would stay behind on this computer, unseen, once the chat is in the cloud. */
+	const nothingWaits = () => {
+		if (session.queuedSends?.waiting?.())
+			throw new Error(
+				"Messages are waiting in this chat, and they run on this computer. End this turn so they run first, then move.",
+			);
+		if (session.localWakes?.waiting())
+			throw new Error(
+				"This chat has wakes, and they stay on this computer. Cancel them with wake_me first, then make them again after the move.",
+			);
+	};
+	return {
+		plan: async (turnId) => {
+			nothingWaits();
+			return ports.plan(turnId);
+		},
+		move: async (request) => {
+			nothingWaits();
+			return ports.move(request);
+		},
+	};
 }
 
 export function deviceMoveToCloud(input: {

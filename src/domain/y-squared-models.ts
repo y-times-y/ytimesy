@@ -37,6 +37,11 @@ export type ThreadModel = {
 	readonly nearlySpent?: boolean;
 	/** What a turn on it costs the person: a prepaid plan, or their API key's bill. Absent: not known. */
 	readonly billing?: "plan" | "key";
+	/**
+	 * It bills (or may bill) an API key and the person is asked before one is
+	 * used: not usable until they said yes in the chat (paid-model.ts).
+	 */
+	readonly asksFirst?: true;
 };
 
 /** What Y² may choose from right now. */

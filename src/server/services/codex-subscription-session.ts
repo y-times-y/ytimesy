@@ -45,7 +45,7 @@ import {
 	startCodexDeviceLogin,
 } from "../auth/codex-device-login";
 import { openAgentSession } from "./agent-session-machine";
-import { cancelServerTurn } from "./cancel-server-turn";
+import { type StopOptions, stopChatAndHelpers } from "./cancel-server-turn";
 import {
 	type CodexSessionScope,
 	emptyCodexSession,
@@ -316,7 +316,7 @@ export async function sendSubscriptionTask(
 		throw new Error("Selected subscription model is unavailable.");
 	const alternateContext =
 		input.alternateContext ??
-		(!selection && inherited?.alternateContext === true);
+		(selection ?? inherited)?.alternateContext === true;
 	if (
 		alternateContext &&
 		!continuing &&
@@ -434,7 +434,10 @@ export async function sendSubscriptionTask(
 }
 
 /** Stops first, like stopApiWorkspaceTask; the caller reads the view after. */
-export async function stopSubscriptionTask(scope: CodexSessionScope) {
+export async function stopSubscriptionTask(
+	scope: CodexSessionScope,
+	options: StopOptions = {},
+) {
 	if (!scope.sessionId) throw new Error("Select a chat first.");
-	await cancelServerTurn(scope.userId, scope.sessionId, "user-stop");
+	await stopChatAndHelpers(scope.userId, scope.sessionId, options);
 }

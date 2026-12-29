@@ -7,6 +7,49 @@ Versions and channels: [docs/desktop-versioning.md](../../docs/desktop-versionin
 To release: rename `Unreleased` to the version and date, then tag
 `desktop-v<version>`; the draft release uses that section as its notes.
 
+## [Unreleased]
+
+### Fixed
+- When a chat carries on with your other subscription, the Usage tab counts each model's tokens under that model.
+
+## [0.2.0-beta.14] - 2026-12-27
+
+### New
+- When your Claude or ChatGPT subscription runs out in the middle of a chat on this computer, the chat carries on with the other one, subagents too. It never moves to a paid API key by itself.
+- When your Mac is low on memory, a new chat shows what uses it and asks whether to start in the cloud or here.
+- Click the context ring to see what fills the context and where it compacts, and to compact now.
+- Side chats work beside chats on this computer.
+- Videos and big files go into a chat on this computer as their path, with no size limit.
+
+### Changed
+- Claude Code chats say what they are doing, such as "Thinking, 20s" or "Writing a command, 180 lines".
+- Diffs with very long lines show their edits. Videos and pictures show what they are, with a button to open them.
+
+### Fixed
+- When something outside the app interrupts Claude Code, the chat goes on by itself once. If it happens again, it says so and offers Continue.
+- One failed look at a project folder no longer stops your message or sends you to System Settings. ytimesy looks again another way, and names a permission only when the system really refuses.
+- A background command that finished no longer shows as Interrupted.
+
+## [0.2.0-beta.13] - 2026-12-26
+
+### New
+- An agent can wake itself: at a time, when a command ends, on a GitHub event, or when something calls a private address.
+- An agent can change its own model and reasoning. It asks you first when the new model is billed to a paid key.
+- Threads in a project read and message each other when it helps, Claude Code ones too, without you asking. If they get stuck in a loop, they stop.
+
+### Changed
+- Help › Updates calls the newest versions Early access instead of Beta.
+- Claude Code chats on your computer work on files the way cloud chats do: with Bash, and an image viewer for pictures. If you have your own Claude Code hooks or rules for its file tools, those tools stay on.
+
+### Fixed
+- When a background command ends, the chat shows a card that says Finished or Failed, with the reason. It looked like a message you had typed.
+- Click an image an agent names, a screenshot in a temporary folder too, and it opens. It said "No image preview for files here."
+- With Claude Code, the context ring keeps its number while a turn runs. It said "No usage reported yet" until the turn ended.
+- Background commands: the list shows only what still runs, and commands nobody needs are no longer left running.
+- Opened straight from the download window or from Downloads, ytimesy could never update itself. It now offers to move to Applications, and opens the copy you already have there if that one is as new.
+- The first message in a project with no commits yet gets its answer.
+- A busy computer is no longer mistaken for a missing permission: ytimesy waits longer for a project folder instead of sending you to System Settings.
+
 ## [0.2.0-beta.12] - 2026-12-25
 
 ### Changed

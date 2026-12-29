@@ -4,20 +4,27 @@ import type { ComputerTurns } from "#/domain/computer-turns";
 import type {
 	LocalChatSendInput,
 	LocalChatsReadBridge,
+	LocalChatsState,
 } from "#/domain/desktop-bridge";
+import { capabilityModels } from "#/domain/local-capabilities";
 import {
 	isLocalProjectId,
 	type LocalChatListEntry,
 	type LocalChatPage,
 	type LocalViewFields,
 } from "#/domain/local-chat-reads";
-import { parseLocalRouteId } from "#/domain/local-route";
+import {
+	isLocalCliProvider,
+	isLocalSignInProvider,
+	parseLocalRouteId,
+} from "#/domain/local-route";
 import type {
 	SessionReadDelta,
 	SessionReadFull,
 	SessionViewFields,
 } from "#/domain/session-delta";
 import type { UserMessageItem } from "#/domain/session-item";
+import { localSideChatId } from "#/domain/side-chat";
 import type { TranscriptPage } from "#/domain/transcript-page";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
 
@@ -78,6 +85,9 @@ export const VIEW_FIELD_KEYS = [
 export const LOCAL_LIST_TTL_MS = 3_000;
 /** How long a send waits for a restarting runner to list its chats. */
 const LIST_WAIT_MS = 8_000;
+/** An app from before side chats ran here. */
+const SIDE_CHAT_NEEDS_UPDATE =
+	"Side chats beside a chat on this computer need the next version of the ytimesy app.";
 
 /** The view fields the page keeps with the local copy (what a delta cannot carry). */
 const REMEMBERED = [
@@ -240,6 +250,10 @@ export function createLocalSessionSource(options: {
 	readonly onlyThere?: (chatId: string) => boolean;
 	/** A chat this computer's list marks moved to the cloud is about to be read from the server. */
 	readonly onMoved?: (chatId: string) => void;
+	/** The logins and plan models this computer runs chats on (the desktop app only). */
+	readonly computer?: () => Promise<
+		Pick<LocalChatsState, "providers" | "planModels"> | undefined
+	>;
 	/** Told what this computer's store says of each chat's turn (the desktop app only). */
 	readonly turns?: ComputerTurns;
 }) {
@@ -257,6 +271,10 @@ export function createLocalSessionSource(options: {
 	let listing: Promise<Map<string, LocalChatListEntry>> | null = null;
 	/** The last list read got no answer from the computer's runner. */
 	let listUnavailable = false;
+	/** The last list read got no answer at all: what this computer holds is not known. */
+	let unanswered = false;
+	/** The last model of chats whose row names one without its login (older apps). */
+	const bareModels = new Map<string, string>();
 	/** Chats whose last read was local: their token is a local token. */
 	const local = new Set<string>();
 
@@ -275,7 +293,13 @@ export function createLocalSessionSource(options: {
 					return map;
 				}
 				if (result.available) {
-					for (const chat of result.chats) map.set(chat.id, rowOwnModel(chat));
+					bareModels.clear();
+					for (const chat of result.chats) {
+						const row = rowOwnModel(chat);
+						map.set(chat.id, row);
+						if (chat.model && !row.model && !chat.imported)
+							bareModels.set(chat.id, chat.model);
+					}
 					folderPaths = result.folders ?? folderPaths;
 					listed = { at: now(), chats: map };
 				} else {
@@ -283,14 +307,19 @@ export function createLocalSessionSource(options: {
 					// not "this computer holds no chats", and is not kept as if it were.
 					listed = null;
 					listUnavailable = true;
+					unanswered = true;
 					return map;
 				}
 				listUnavailable = false;
+				unanswered = false;
 				return map;
 			})
 			.catch(() => {
 				const none = new Map<string, LocalChatListEntry>();
-				if (listing === reading) listed = { at: now(), chats: none };
+				if (listing === reading) {
+					listed = { at: now(), chats: none };
+					unanswered = true;
+				}
 				return none;
 			})
 			.finally(() => {
@@ -315,7 +344,12 @@ export function createLocalSessionSource(options: {
 
 	/** The chat is this computer's, its copy is whole, and it holds every message the page sent. */
 	async function reads(chatId: string) {
-		if ((await chats()).get(chatId)?.complete !== true) return false;
+		// Known to be a computer's: the kept list may be from before the page knew.
+		if (
+			!options.onlyThere?.(chatId) &&
+			(await chats()).get(chatId)?.complete !== true
+		)
+			return false;
 		const sent = serverSends.get(chatId);
 		if (sent === undefined) return true;
 		const page = await bridge.page({ chatId }).catch(() => null);
@@ -364,13 +398,54 @@ export function createLocalSessionSource(options: {
 			remember(chatId, view, held.movedToCloud);
 	}
 
+	/**
+	 * The display fields the copy holds, naming the model the chat runs on. A
+	 * chat no composer here sent to (a thread the Super agent started) keeps no
+	 * model with them: the list names its last turn's. Without it the composer
+	 * took the last model of another chat, and the next message ran on that.
+	 */
+	async function ownFields(
+		chatId: string,
+		kept: LocalViewFields | null,
+	): Promise<Partial<PublicCodexSession>> {
+		const fields = ownModelOnly((kept ?? {}) as Partial<PublicCodexSession>);
+		if (fields.listedModelId) return fields;
+		const entry = (await chats()).get(chatId);
+		const ran =
+			entry?.model ??
+			// A cloud model the server named is not what the chat ran on here.
+			(kept?.listedModelId
+				? undefined
+				: await modelHere(bareModels.get(chatId)));
+		return ran && parseLocalRouteId(ran)
+			? { ...fields, listedModelId: ran }
+			: fields;
+	}
+
+	/**
+	 * This computer's model of that bare name. Apps up to 0.2.0-beta.13 list a
+	 * chat's last model without the login it ran on. On several logins, a plan
+	 * comes before a key that is billed; two keys are not chosen between.
+	 */
+	async function modelHere(bare: string | undefined) {
+		if (!bare || !options.computer) return undefined;
+		const computer = await options.computer().catch(() => undefined);
+		if (!computer) return undefined;
+		const same = capabilityModels(computer).filter(
+			(model) => parseLocalRouteId(model.id)?.modelId === bare,
+		);
+		const plan = same.find(
+			({ provider }) =>
+				isLocalCliProvider(provider) || isLocalSignInProvider(provider),
+		);
+		return (plan ?? (same.length === 1 ? same[0] : undefined))?.id;
+	}
+
 	function viewOf(
 		page: Extract<LocalChatPage, { local: true }>,
+		fields: Partial<PublicCodexSession>,
 		queued: readonly UserMessageItem[],
 	): PublicCodexSession {
-		const fields = ownModelOnly(
-			(page.fields ?? {}) as Partial<PublicCodexSession>,
-		);
 		const known = describedByServer(page.fields);
 		const shown = queued.filter(
 			(item) =>
@@ -397,7 +472,24 @@ export function createLocalSessionSource(options: {
 				...shown.map((item) => ({ ...item, queued: true as const })),
 			],
 			...(page.hasOlderItems ? { hasOlderItems: true } : {}),
+			...(page.openCommands ? { openCommands: page.openCommands } : {}),
 		};
+	}
+
+	/** The side chats read here: never in the list, so a detail read knows them by this. */
+	const sideChats = new Set<string>();
+
+	/** A side chat as this computer holds it; null before its first message. */
+	async function sideView(chatId: string) {
+		const page = await bridge.page({ chatId });
+		if (!page.local) {
+			// A runner that restarts answers for no chat: the side chat is not gone.
+			if (page.reason === "off") throw new Error(page.reason);
+			return null;
+		}
+		sideChats.add(chatId);
+		const queued = (await bridge.queued?.({ chatId }).catch(() => [])) ?? [];
+		return viewOf(page, (page.fields ?? {}) as LocalViewFields, queued);
 	}
 
 	async function queuedFor(chatId: string, status: string) {
@@ -447,7 +539,8 @@ export function createLocalSessionSource(options: {
 	): Promise<SessionReadFull<PublicCodexSession>> {
 		if (!describedByServer(page.fields) && input) askForFields(input);
 		const queued = await queuedFor(chatId, page.turnStatus);
-		const view = viewOf(page, queued);
+		const fields = await ownFields(chatId, page.fields);
+		const view = viewOf(page, fields, queued);
 		local.add(chatId);
 		return {
 			mode: "full",
@@ -552,9 +645,7 @@ export function createLocalSessionSource(options: {
 						since.change !== undefined &&
 						(!input.fields || describedByServer(since.fields));
 					if (usable && since.change !== undefined) {
-						const fields = ownModelOnly(
-							(since.fields ?? {}) as Partial<PublicCodexSession>,
-						);
+						const fields = await ownFields(chatId, since.fields);
 						const queued = await queuedFor(chatId, since.turnStatus);
 						const row = {
 							turnStatus: since.turnStatus,
@@ -568,6 +659,9 @@ export function createLocalSessionSource(options: {
 							row,
 							change: since.change,
 							queued,
+							...(since.openCommands
+								? { openCommands: since.openCommands }
+								: {}),
 							...(input.fields
 								? { fields: pickViewFields(since.fields as LocalViewFields) }
 								: {}),
@@ -630,9 +724,65 @@ export function createLocalSessionSource(options: {
 			}
 			return server.older(input);
 		},
+		/**
+		 * The side chat of a chat this computer alone holds: nothing until its
+		 * first message, as on the server.
+		 */
+		async sideChat(parentId: string) {
+			const chatId = localSideChatId(parentId);
+			const view = await sideView(chatId);
+			return { sessionId: view ? chatId : null, view };
+		},
+		/** Sends to that side chat; a send that does not start throws the line to show. */
+		async sendSideChat(input: {
+			parentId: string;
+			text: string;
+			modelId: string;
+			messageId: string;
+			variant?: string;
+			speed?: "fast";
+			attachments?: LocalChatSendInput["attachments"];
+		}) {
+			if (!bridge.send || !bridge.sideChats)
+				throw new Error(SIDE_CHAT_NEEDS_UPDATE);
+			const chatId = localSideChatId(input.parentId);
+			const { parentId: sideOf, ...message } = input;
+			const answer = await bridge.send({
+				...message,
+				chatId,
+				sideOf,
+				clientTurnId: crypto.randomUUID(),
+			});
+			const taken = answer.started || "queued" in answer;
+			// The first message makes the chat a moment after the send is taken; a
+			// runner that did not answer in time may have taken it too.
+			const end = Date.now() + LIST_WAIT_MS;
+			let view = await sideView(chatId).catch(() => null);
+			const holds = () =>
+				view?.items.some((item) => item.id === input.messageId) === true;
+			while (!holds() && Date.now() < end) {
+				if (!taken && !("reason" in answer && answer.reason === "off")) break;
+				await new Promise((resolve) => setTimeout(resolve, 100));
+				view = await sideView(chatId).catch(() => null);
+			}
+			if (!taken && !holds())
+				throw new Error(
+					"The side chat could not start on this computer. Nothing was sent.",
+				);
+			await bridge
+				.rememberView({
+					chatId,
+					fields: { listedModelId: input.modelId, listedModelAt: now() },
+				})
+				.catch(() => undefined);
+			return {
+				sessionId: chatId,
+				view: view && { ...view, listedModelId: input.modelId },
+			};
+		},
 		/** `getSessionItemDetail`. */
 		async detail(input: DetailInput) {
-			if (await reads(input.sessionId)) {
+			if (sideChats.has(input.sessionId) || (await reads(input.sessionId))) {
 				try {
 					const found = await bridge.detail({
 						chatId: input.sessionId,
@@ -799,8 +949,14 @@ export function createLocalSessionSource(options: {
 		},
 		forgetList,
 		/** This computer's chats, for the sidebar's list (titles, state, and the project each was last seen under). */
+		/**
+		 * This computer's chats; null when it did not answer (busy, or its runner
+		 * restarts). Taken for "no chats", every chat of this computer left the
+		 * sidebar until the next answer.
+		 */
 		async entries() {
-			return [...(await chats()).values()];
+			const held = await chats();
+			return unanswered ? null : [...held.values()];
 		},
 		/**
 		 * The store holds the chat as one that runs here and the server has no

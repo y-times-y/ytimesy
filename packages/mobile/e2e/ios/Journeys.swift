@@ -78,6 +78,7 @@ final class Journeys: XCTestCase {
 		id("sign-out").tap()
 		app.alerts.buttons["Sign out"].tap()
 		XCTAssertTrue(id("sign-in-github").waitForExistence(timeout: 10))
+		XCTAssertTrue(app.buttons["Continue with Apple"].exists, "no Apple button")
 		arrive()
 	}
 

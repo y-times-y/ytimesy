@@ -1,4 +1,11 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionItemId, WorkspaceId } from "#/domain/ids";
@@ -70,7 +77,12 @@ const mergeFork = async (id: string, fields: Partial<SubagentFork>) => {
 };
 
 function lead(
-	options: { parent?: string; off?: boolean; deps?: Partial<Deps> } = {},
+	options: {
+		parent?: string;
+		off?: boolean;
+		deps?: Partial<Deps>;
+		signal?: AbortSignal;
+	} = {},
 ) {
 	const parent = get(options.parent ?? "root") as AgentSessionRecord;
 	const deps = {
@@ -122,7 +134,7 @@ function lead(
 			vm,
 			cwd: parent.agentFork?.worktree ?? vms.parentRepo,
 		}),
-		signal: new AbortController().signal,
+		signal: options.signal ?? new AbortController().signal,
 		deps: deps as unknown as Partial<Deps>,
 		...(options.off ? {} : { helperMachine: "worktree" as const }),
 	});
@@ -135,6 +147,9 @@ function lead(
 }
 const worktrees = () =>
 	vms.git(vms.parentRepo, "worktree", "list").split("\n").length - 1;
+
+const folders = () =>
+	join(vms.homes.get("parent") as string, "ytimesy-worktrees");
 
 describe("where a new writer runs", () => {
 	it("shares the parent's machine in a worktree, owning neither the machine nor the checkout", async () => {
@@ -175,7 +190,8 @@ describe("where a new writer runs", () => {
 		);
 		expect(placed.filter((entry) => entry.vm === "fork")).toHaveLength(1);
 		expect(worktrees()).toBe(WORKTREE_WRITERS_PER_MACHINE);
-	});
+		// Thirteen real checkouts, one after another here.
+	}, 30_000);
 
 	it("falls back to its own machine when memory is short or the worktree cannot be made", async () => {
 		const real = vms.machines.exec;
@@ -206,6 +222,52 @@ describe("where a new writer runs", () => {
 			lead({ deps: { start: failing } as never }).start(),
 		).rejects.toThrow();
 		expect(worktrees()).toBe(0);
+	});
+
+	it("stopped while its worktree is made, starts nothing elsewhere; the next start clears what was left", async () => {
+		const real = vms.machines.exec;
+		const stop = new AbortController();
+		const spy = vi.spyOn(vms.machines, "exec");
+		spy.mockImplementation(async (id, command, timeout) => {
+			const result = await real(id, command, timeout);
+			if (!command.includes("worktree add")) return result;
+			// The machine finishes the command; its answer is never heard.
+			stop.abort(new Error("Turn ownership or cancellation state changed."));
+			throw stop.signal.reason;
+		});
+		const cut = lead({ signal: stop.signal });
+		await expect(cut.start()).rejects.toThrow(/cancellation/);
+		expect(cut.deps.openTask).not.toHaveBeenCalled();
+		expect(cut.deps.fork).not.toHaveBeenCalled();
+		spy.mockImplementation(real);
+		expect(worktrees()).toBe(1);
+
+		// Too young to tell from one another start is making right now.
+		await lead().start();
+		expect(worktrees()).toBe(2);
+		const age = () => {
+			for (const folder of readdirSync(folders()))
+				utimesSync(join(folders(), folder), 0, 0);
+		};
+		age();
+		await lead().start();
+		// The unrecorded one went; both writers' own stay.
+		expect(worktrees()).toBe(2);
+		for (const row of db.rows.values()) {
+			const own = (row as AgentSessionRecord).agentFork?.worktree;
+			if (own) expect(existsSync(own)).toBe(true);
+		}
+	});
+
+	it("never clears an unrecorded folder that holds work", async () => {
+		const { taskId } = await lead().start();
+		const worktree = get(taskId)?.agentFork?.worktree as string;
+		writeFileSync(join(worktree, "only-copy.ts"), "work\n");
+		db.rows.delete(taskId);
+		for (const folder of readdirSync(folders()))
+			utimesSync(join(folders(), folder), 0, 0);
+		await lead().start();
+		expect(existsSync(join(worktree, "only-copy.ts"))).toBe(true);
 	});
 
 	it("offers separate_machine only with the switch on", () => {
@@ -372,6 +434,26 @@ describe("a worktree writer's report and return", () => {
 		});
 		expect(existsSync(join(worktree, "b.ts"))).toBe(true);
 		expect(destroy).not.toHaveBeenCalled();
+	});
+
+	it("hands over its work after the machine came back under a new id, and a stopped one's folder still goes", async () => {
+		const { taskId, worktree, machines } = await started();
+		vms.homes.set("restored", vms.homes.get("parent") as string);
+		const restored = {
+			...machines,
+			restoreRetainedSession: async () => "restored",
+		} as unknown as WorkspaceMachines;
+		await bind(restored, taskId);
+		set("root", { providerRef: "restored" });
+		expect(get(taskId)?.providerRef).toBe("restored");
+		// The old machine is gone: anything still asked of it fails.
+		const real = vms.machines.exec;
+		vi.spyOn(vms.machines, "exec").mockImplementation(async (id, ...rest) => {
+			if (id === "parent") throw new Error("The machine is gone.");
+			return real(id, ...rest);
+		});
+		expect(await report(taskId)).toMatch(/Patch: .*1\.patch \(1 files, \+1/);
+		expect(existsSync(worktree)).toBe(false);
 	});
 
 	it("keeps the worktree when the export failed, the record was not saved, or work still runs there", async () => {

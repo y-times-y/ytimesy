@@ -16,6 +16,7 @@ import {
 } from "#/domain/first-hello";
 import type { Project, RepositoryChoice } from "#/domain/projects";
 import { connectedRepositories } from "#/domain/work-items";
+import { shownError } from "#/lib/shown-error";
 import { useInDesktopApp } from "../analytics/usage-choice";
 import { authClient } from "../auth/client";
 import { LazySessionDialog } from "../local-import/lazy-session-dialog";
@@ -283,7 +284,7 @@ function ChooseRepository(props: {
 			</button>
 			{connect.error ? (
 				<p className="first-hello-error" role="alert">
-					{connect.error.message}
+					{shownError(connect.error)}
 				</p>
 			) : null}
 		</>

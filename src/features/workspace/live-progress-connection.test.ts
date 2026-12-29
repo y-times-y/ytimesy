@@ -24,6 +24,7 @@ type TestStream = {
 	listeners: Record<string, Listener>;
 };
 function fixture() {
+	let back: (awayMs: number) => void = () => {};
 	const sockets: TestSocket[] = [];
 	const streams: TestStream[] = [];
 	const onProgress = vi.fn();
@@ -36,6 +37,10 @@ function fixture() {
 		onPreview,
 		onOpen: vi.fn(),
 		onDrop: vi.fn(),
+		watchReturn: (wake) => {
+			back = wake;
+			return () => {};
+		},
 		createSocket: () => {
 			const socket: TestSocket = {
 				send: vi.fn(),
@@ -65,7 +70,15 @@ function fixture() {
 			return stream;
 		},
 	});
-	return { sockets, streams, onProgress, onPreview, stop };
+	return {
+		sockets,
+		streams,
+		onProgress,
+		onPreview,
+		stop,
+		/** The person is back after this long away; Infinity: the network changed. */
+		back: (awayMs = Number.POSITIVE_INFINITY) => back(awayMs),
+	};
 }
 const progress = {
 	sessionId,
@@ -142,5 +155,93 @@ it("hands preview frames over a delivered copy to the page, never as progress", 
 	// A later delta still applies on the same copy.
 	socket.onmessage?.({ data: JSON.stringify({ revision: "11", delta }) });
 	expect(f.onProgress.mock.calls[1][1].items).toHaveLength(2);
+	f.stop();
+});
+
+// 2026-12-28, measured: after a phone changed networks mid-turn the open chat
+// stood still for 62 s, its socket dead and nothing asking.
+const delivering = (f: ReturnType<typeof fixture>) => {
+	const socket = f.sockets.at(-1) as TestSocket;
+	socket.onopen?.();
+	socket.onmessage?.({ data: JSON.stringify({ revision: "10", progress }) });
+	return socket;
+};
+it("replaces a socket that stopped answering within 20 seconds", () => {
+	const f = fixture();
+	delivering(f);
+	vi.advanceTimersByTime(20_000);
+	// The first reconnect waits half a second (with jitter).
+	vi.advanceTimersByTime(1_000);
+	expect(f.sockets).toHaveLength(2);
+	f.stop();
+});
+it("keeps a quiet socket that answers its pings", () => {
+	const f = fixture();
+	const socket = delivering(f);
+	socket.send.mockImplementation(() => {
+		setTimeout(() => socket.onmessage?.({ data: "pong" }), 3_000);
+	});
+	vi.advanceTimersByTime(10 * 60_000);
+	expect(f.sockets).toHaveLength(1);
+	f.stop();
+});
+it("gives a first copy on a slow line its time", () => {
+	const f = fixture();
+	f.sockets[0].onopen?.();
+	vi.advanceTimersByTime(60_000);
+	expect(f.sockets).toHaveLength(1);
+	f.stop();
+});
+it("asks at once when the network changed, and reconnects after 5 silent seconds", () => {
+	const f = fixture();
+	const socket = delivering(f);
+	f.back();
+	expect(socket.send).toHaveBeenCalledWith("ping");
+	vi.advanceTimersByTime(5_000);
+	expect(f.sockets).toHaveLength(2);
+	f.stop();
+});
+it("leaves an answering socket alone when the person comes back", () => {
+	const f = fixture();
+	const socket = delivering(f);
+	f.back(60_000);
+	socket.onmessage?.({ data: "pong" });
+	vi.advanceTimersByTime(5_000);
+	expect(f.sockets).toHaveLength(1);
+	// A glance at another tab asks nothing.
+	socket.send.mockClear();
+	f.back(2_000);
+	expect(socket.send).not.toHaveBeenCalled();
+	f.stop();
+});
+it("reconnects at once on a return instead of waiting out its delay", () => {
+	const f = fixture();
+	f.sockets[0].onclose?.({ code: 1006 });
+	expect(f.sockets).toHaveLength(1);
+	f.back(0);
+	expect(f.sockets).toHaveLength(2);
+	f.stop();
+});
+it("goes back to the socket when the network returns after failures sent it to the stream", () => {
+	const f = fixture();
+	f.sockets[0].onclose?.({ code: 1006 });
+	vi.advanceTimersByTime(2_000);
+	f.sockets[1].onclose?.({ code: 1006 });
+	expect(f.streams).toHaveLength(1);
+	vi.advanceTimersByTime(4_000);
+	f.back();
+	expect(f.streams[0].close).toHaveBeenCalled();
+	expect(f.sockets).toHaveLength(3);
+	f.stop();
+});
+it("starts again a connection that was still opening on the old network", () => {
+	const f = fixture();
+	vi.advanceTimersByTime(4_000);
+	f.back();
+	expect(f.sockets[0].close).toHaveBeenCalled();
+	expect(f.sockets).toHaveLength(2);
+	// The same return told twice (online, then visible) starts nothing more.
+	f.back(60_000);
+	expect(f.sockets).toHaveLength(2);
 	f.stop();
 });

@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
-	AGENT_SENDS_PER_HOUR,
+	AGENT_BURST,
 	agentRequestText,
 	parseAgentMessage,
 } from "#/domain/agent-exchange";
+import { agentMessageDigest } from "../adapters/agent-exchange-sends";
 import {
 	deliverAgentReply,
 	NO_SUCH_AGENT,
@@ -41,7 +42,7 @@ function deps(over: Record<string, unknown> = {}) {
 						}
 					: null,
 			),
-			sendsLastHour: vi.fn(async () => 0),
+			sentTo: vi.fn(async () => []),
 			recordSend: vi.fn(async () => undefined),
 			send: vi.fn(
 				async (
@@ -88,7 +89,15 @@ describe("a Super agent asks another", () => {
 		expect(parseAgentMessage(sent[0]?.text ?? "")?.body).toBe(
 			"Which tests are slow?",
 		);
-		expect(d.recordSend).toHaveBeenCalledWith("u", "lead", "x1", 1);
+		expect(d.recordSend).toHaveBeenCalledWith(
+			expect.objectContaining({
+				userId: "u",
+				senderId: "lead",
+				toId: "scout",
+				exchangeId: "x1",
+				hop: 1,
+			}),
+		);
 	});
 
 	it("refuses an agent of another project, itself, or one that is gone", async () => {
@@ -125,9 +134,17 @@ describe("a Super agent asks another", () => {
 		expect(sent).toHaveLength(0);
 	});
 
-	it(`refuses past ${AGENT_SENDS_PER_HOUR} sends an hour`, async () => {
+	it.each([
+		["the same words again at once", 1, "x", /Not sent again/],
+		["a rapid burst", AGENT_BURST, "something else", /one message/],
+	])("stops %s", async (_what, count, text, said) => {
 		const { deps: d, sent } = deps({
-			sendsLastHour: vi.fn(async () => AGENT_SENDS_PER_HOUR),
+			sentTo: vi.fn(async () =>
+				Array.from({ length: count }, (_, i) => ({
+					at: Date.now(),
+					key: agentMessageDigest(i ? `x${i}` : "x"),
+				})),
+			),
 		});
 		const result = await sendAgentRequest(
 			{
@@ -135,14 +152,14 @@ describe("a Super agent asks another", () => {
 				projectId: "p1",
 				fromId: "lead",
 				toId: "scout",
-				text: "x",
+				text,
 				exchangeId: "x1",
 				hop: 1,
 				idempotencyKey: "k",
 			},
 			d,
 		);
-		expect(result).toMatch(/an hour/);
+		expect(result).toMatch(said);
 		expect(sent).toHaveLength(0);
 	});
 });

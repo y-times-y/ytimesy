@@ -57,6 +57,7 @@ it("the page and every README offer Apple silicon first and an Intel Mac beside 
 	expect(intel).toBeGreaterThan(silicon);
 	expect(html).toContain("Intel Mac");
 	expect(html).toContain("Apple silicon");
+	expect(html).not.toMatch(/beta/i);
 	for (const file of ["", ".ja", ".ko", ".pt-BR", ".zh-CN"]) {
 		const readme = readFileSync(
 			new URL(`../../../README${file}.md`, import.meta.url),
@@ -67,6 +68,11 @@ it("the page and every README offer Apple silicon first and an Intel Mac beside 
 			/Intel[^\]]*\]\(https:\/\/ytimesy\.com\/download\)/,
 		);
 		expect(readme, file).not.toContain("Install now");
+		// The download carries no "beta" label, in any language.
+		expect(
+			readme.split("\n").find((line) => line.includes("/download/mac")),
+			file,
+		).not.toMatch(/beta|ベータ|베타|测试版/i);
 	}
 });
 

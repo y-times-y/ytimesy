@@ -116,9 +116,12 @@ for identifier in json.loads(sys.argv[2]):
     path = root / (identifier + '.status')
     if not path.exists():
         active = subprocess.run(TMUX + ['-L', '${COMMAND_TMUX_SOCKET}', 'has-session', '-t', 'ytimesy-' + identifier.replace('-', '')], capture_output=True).returncode == 0
-        if not active:
+        if active:
+            continue
+        # Looked for again: a command that ended since the first look has written one.
+        if not path.exists():
             results.append({'id': identifier, 'status': 'interrupted', 'stopped': None})
-        continue
+            continue
     descriptor = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
     with os.fdopen(descriptor, encoding='utf-8') as handle:
         if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
@@ -333,7 +336,7 @@ export function apiAgentCommandTools(
 		const job = `${
 			input.output
 				? `${input.output.captureCommand(scoped, maxSeconds, id, true)} >${quote(`${path.status}.pending`)} && mv ${quote(`${path.status}.pending`)} ${quote(path.status)}`
-				: `${scoped} >${quote(path.output)} 2>&1; printf '%s\\n' "$?" >${quote(path.status)}`
+				: `${scoped} >${quote(path.output)} 2>&1; printf '%s\\n' "$?" >${quote(`${path.status}.pending`)} && mv ${quote(`${path.status}.pending`)} ${quote(path.status)}`
 		}${exitCallback}`;
 		const observation =
 			observeSeconds === undefined

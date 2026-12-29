@@ -145,6 +145,17 @@ function failureLines(run: CheckRun) {
 	return lines;
 }
 
+/** The test account's own plan ran out: that says nothing about the deploy. */
+const planUsedUp = (path: PathOutcome) =>
+	path.status === "fail" &&
+	/plan's (Codex )?usage is used up/.test(path.detail ?? "");
+
+/** Whether every path that failed did so only because the test account's plan is used up. */
+function onlyPlanUsedUp(run: CheckRun) {
+	const failed = run.paths.filter((p) => p.status === "fail");
+	return !run.fault && failed.length > 0 && failed.every(planUsedUp);
+}
+
 /**
  * The verdict over the runs of one deploy (one, or two when the first
  * failed). A deploy is rolled back only when the confirming run fails too;
@@ -189,6 +200,14 @@ export function verdict(
 			action: "inconclusive",
 			headline:
 				"After-deploy check could not run; the deploy was left in place. Look at it by hand.",
+			failures: failureLines(last),
+			flaky: [],
+		};
+	if (onlyPlanUsedUp(last))
+		return {
+			action: "inconclusive",
+			headline:
+				"After-deploy check could not finish: the test account's plan is used up. The deploy was left in place.",
 			failures: failureLines(last),
 			flaky: [],
 		};
@@ -534,4 +553,15 @@ export function missingReply(
 			(letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`,
 		);
 	return `no reply with "${word}" in ${seconds}; the last reply was "${quoted}"`;
+}
+
+/** The newest error the chat shows after the message holding `word`, from its rows in page order. */
+export function problemAfterMessage(
+	rows: readonly { readonly kind: "user" | "problem"; readonly text: string }[],
+	word: string,
+): string | null {
+	const asked = rows.findLastIndex(
+		(row) => row.kind === "user" && row.text.includes(word),
+	);
+	return asked < 0 ? null : (rows.slice(asked + 1).at(-1)?.text ?? null);
 }

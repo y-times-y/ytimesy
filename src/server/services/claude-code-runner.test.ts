@@ -279,6 +279,7 @@ function input(
 ): ClaudeCodeStepInput & { events: ApiAgentEvent[] } {
 	const events: ApiAgentEvent[] = [];
 	const seen = new Set<string>();
+	const texts = new Map<string, string>();
 	const names = new Map<string, string>();
 	let clock = 1_000_000;
 	return {
@@ -302,10 +303,13 @@ function input(
 		redact: () => ["hunter2-secret-value"],
 		addRedaction: vi.fn(),
 		hasItem: (id) => seen.has(id),
+		itemText: (id) => texts.get(id),
 		toolName: (id) => names.get(id),
 		onEvent: async (event) => {
 			events.push(event);
 			if ("id" in event) seen.add(event.id);
+			if (event.type === "text-delta" || event.type === "reasoning-delta")
+				texts.set(event.id, (texts.get(event.id) ?? "") + event.text);
 			if (event.type === "tool-call") names.set(event.id, event.name);
 		},
 		onPlan: vi.fn(),
@@ -941,6 +945,65 @@ describe("Claude Code runner", () => {
 		const order = step.events.map((event) => event.type);
 		expect(order.indexOf("context")).toBeGreaterThan(order.indexOf("usage"));
 		expect(order.indexOf("context")).toBeLessThan(order.indexOf("finish"));
+	});
+
+	it("shows Claude Code's own breakdown over our reading", async () => {
+		const vm = new FakeVm();
+		vm.emit(
+			init,
+			{
+				type: "control_response",
+				response: {
+					response: {
+						totalTokens: 21000,
+						maxTokens: 400000,
+						autoCompactThreshold: 367000,
+						isAutoCompactEnabled: true,
+						messageBreakdown: {
+							toolCallTokens: 50,
+							toolResultTokens: 450,
+							assistantMessageTokens: 300,
+							userMessageTokens: 200,
+						},
+					},
+				},
+			},
+			success,
+		);
+		vm.status = "0";
+		const step = input(vm);
+		await runClaudeCodeStep(step);
+		expect(step.events.filter((event) => event.type === "context")).toEqual([
+			{
+				type: "context",
+				compacting: false,
+				context: {
+					last: { totalTokens: 21000 },
+					modelContextWindow: 400000,
+					compactAtTokens: 367000,
+					parts: { instructions: 20000, messages: 500, work: 500 },
+				},
+			},
+		]);
+	});
+
+	it("answers a /compact, which Claude Code ends without words", async () => {
+		const vm = new FakeVm();
+		vm.emit(init, { ...success, result: "", num_turns: 0 });
+		vm.status = "0";
+		const step = input(vm, {
+			messages: [{ role: "user", content: "/compact" }],
+		});
+		const result = await runClaudeCodeStep(step);
+		expect(step.events).toContainEqual({
+			type: "text-delta",
+			id: "compacted",
+			text: "Compacted the conversation.",
+		});
+		expect(result.messages.at(-1)).toEqual({
+			role: "assistant",
+			content: "Compacted the conversation.",
+		});
 	});
 
 	it("still records the context reading when the result names no window", async () => {
@@ -1768,6 +1831,199 @@ describe("Claude Code runner", () => {
 				String(command).includes("sudo -n install -o ytimesy-reader"),
 			),
 		).toBe(true);
+	});
+
+	describe("words as Claude writes them", () => {
+		const words = (from: number, text: string, more: object = {}) => ({
+			type: "ytimesy_words",
+			message: "msg_9",
+			block: 0,
+			kind: "text",
+			from,
+			text,
+			...more,
+		});
+		const finished = (text: string) => ({
+			type: "assistant",
+			message: { id: "msg_9", content: [{ type: "text", text }] },
+			ytimesy_words: { block: 0, seconds: 2 },
+		});
+		/** A step over these lines, and the chat's items it leaves. */
+		const shownBy = async (
+			lines: unknown[],
+			before: Record<string, string> = {},
+		) => {
+			const vm = new FakeVm();
+			vm.emit(init, ...lines, success);
+			vm.status = "0";
+			const items = new Map(Object.entries(before));
+			const states: string[] = [];
+			const step = input(vm, {
+				hasItem: (id) => items.has(id),
+				itemText: (id) => items.get(id),
+				onEvent: async (event) => {
+					if (event.type === "text-delta" || event.type === "reasoning-delta")
+						items.set(event.id, (items.get(event.id) ?? "") + event.text);
+					if (event.type === "retract")
+						for (const id of event.ids) items.delete(id);
+					states.push([...items.values()].join("|"));
+				},
+			});
+			await runClaudeCodeStep(step);
+			return { items, states };
+		};
+
+		it("shows them before the block is finished, and the finished block once", async () => {
+			const { items, states } = await shownBy([
+				words(0, "A tree"),
+				words(6, " map"),
+				finished("A tree map stores pairs."),
+			]);
+			expect(states.slice(0, 3)).toEqual([
+				"A tree",
+				"A tree map",
+				"A tree map stores pairs.",
+			]);
+			expect([...items.values()]).toEqual(["A tree map stores pairs."]);
+		});
+
+		it("never shows a secret split between two pieces, or its first half", async () => {
+			const { states } = await shownBy([
+				words(0, "The key is hunter2-sec"),
+				words(22, "ret-value, keep it."),
+				finished("The key is hunter2-secret-value, keep it."),
+			]);
+			expect(states.join("\n")).not.toContain("hunter2");
+			expect(states.at(-1)).toMatch(/^The key is .+, keep it\.$/);
+		});
+
+		it("goes on after a step restarts in the middle of a block, losing and repeating nothing", async () => {
+			const id = "cc-words-msg_9-0";
+			// The step before showed the first piece; this one starts after it.
+			const later = await shownBy(
+				[words(6, " map"), finished("A tree map stores pairs.")],
+				{ [id]: "A tree" },
+			);
+			expect([...later.items.values()]).toEqual(["A tree map stores pairs."]);
+			// And one that reads every line again.
+			const again = await shownBy(
+				[words(0, "A tree"), words(6, " map"), finished("A tree map stores.")],
+				{ [id]: "A tree map stores." },
+			);
+			expect([...again.items.values()]).toEqual(["A tree map stores."]);
+		});
+
+		it("takes back the words of an answer that started over", async () => {
+			const { items } = await shownBy([
+				words(0, "Lost words"),
+				{ type: "ytimesy_words_gone", message: "msg_9", blocks: [0] },
+				{
+					type: "assistant",
+					message: { id: "msg_10", content: [{ type: "text", text: "Kept." }] },
+				},
+			]);
+			expect([...items.values()]).toEqual(["Kept."]);
+		});
+	});
+
+	it("the actual SDK wrapper passes on words as they are written, in few lines, and says which block they became", async () => {
+		const directory = mkdtempSync(join(tmpdir(), "claude-words-"));
+		try {
+			writeFileSync(join(directory, "runner.mjs"), CLAUDE_AGENT_RUNNER_SCRIPT);
+			writeFileSync(
+				join(directory, "sdk.mjs"),
+				`const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+				const part = (event, more = {}) => ({ type: "stream_event", event, ...more });
+				const say = (index, text) => part({ type: "content_block_delta", index, delta: { type: "text_delta", text } });
+				export async function* query({ options }) {
+					if (!options.includePartialMessages) throw new Error("no partial messages");
+					yield { type: "system", subtype: "init", session_id: "${CLAUDE_SESSION}" };
+					yield part({ type: "message_start", message: { id: "lost" } });
+					yield say(0, "Never finished");
+					yield part({ type: "message_start", message: { id: "m1" } });
+					yield part({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: "Hm." } });
+					yield { type: "assistant", message: { id: "m1", content: [{ type: "thinking", thinking: "Hm." }] } };
+					yield say(1, "One");
+					yield say(1, " two");
+					yield say(1, " three");
+					await wait(600);
+					yield say(1, " four");
+					yield part({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "subagent" } }, { parent_tool_use_id: "t1" });
+					yield { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "One two three four" }] } };
+					yield { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", id: "t", name: "x", input: {} }] } };
+					yield { type: "system", subtype: "api_retry", attempt: 1, error_status: null };
+					yield { type: "system", subtype: "status", status: "requesting" };
+					yield part({ type: "message_start", message: { id: "m2" } });
+					yield part({ type: "content_block_start", index: 0, content_block: { type: "thinking" } });
+					yield { type: "result" };
+				}`,
+			);
+			writeFileSync(
+				join(directory, "options.json"),
+				JSON.stringify({ model: "local-test", disallowedTools: [] }),
+			);
+			writeFileSync(
+				join(directory, "mcp.json"),
+				JSON.stringify({ mcpServers: {} }),
+			);
+			writeFileSync(join(directory, "system"), "Local functional test.");
+			writeFileSync(join(directory, "prompt"), "Return a result.");
+			const { stdout } = await promisify(execFile)(process.execPath, [
+				join(directory, "runner.mjs"),
+				join(directory, "sdk.mjs"),
+				directory,
+				directory,
+			]);
+			const lines = stdout
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			expect(lines.some((line) => line.type === "stream_event")).toBe(false);
+			expect(stdout).not.toContain("subagent");
+			expect(lines.map((line) => line.type)).toEqual([
+				"system",
+				"ytimesy_words",
+				"ytimesy_words_gone",
+				"ytimesy_words",
+				"assistant",
+				"ytimesy_words",
+				"ytimesy_words",
+				"assistant",
+				"assistant",
+				"system",
+				"system",
+				// The model answers after the retry: said once, before any word.
+				"ytimesy_answers",
+				"result",
+			]);
+			expect(lines[2]).toMatchObject({ message: "lost", blocks: [0] });
+			expect(lines[4].ytimesy_words).toMatchObject({ block: 0 });
+			expect(lines.slice(5, 7).map(({ from, text }) => [from, text])).toEqual([
+				[0, "One two three"],
+				[13, " four"],
+			]);
+			expect(lines[7].ytimesy_words).toMatchObject({ block: 1 });
+			expect(lines[8].ytimesy_words).toBeUndefined();
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	});
+
+	it("says why the model is asked again, and when it answers", async () => {
+		const vm = new FakeVm();
+		vm.emit(
+			init,
+			{ type: "system", subtype: "api_retry", attempt: 1, error_status: 529 },
+			{ type: "ytimesy_answers" },
+			success,
+		);
+		vm.status = "0";
+		const step = input(vm);
+		await runClaudeCodeStep(step);
+		expect(step.events.filter((event) => event.type === "retrying")).toEqual([
+			{ type: "retrying", why: "busy" },
+			{ type: "retrying", why: null },
+		]);
 	});
 
 	it("does not append text twice when a step re-reads a line", async () => {
@@ -2732,16 +2988,29 @@ describe("the Claude Code system prompt keeps the secrets line and the delegatio
 			expect(text).toContain("PR-NOTE-MARK");
 		}
 		expect(
+			systemPrompt("/repo", false, undefined, undefined, undefined, line, rules)
+				.length - systemPrompt("/repo", false).length,
+		).toBeLessThan(line.length + rules.length + 4);
+	});
+});
+
+describe("wake_me in the Claude Code system prompt", () => {
+	it("is named to the runs that are offered it, a read-only helper's too", async () => {
+		const { systemPrompt } = await import("./claude-code-runner");
+		const prompt = (reader: boolean, wakes?: boolean) =>
 			systemPrompt(
 				"/repo",
-				false,
+				reader,
 				undefined,
 				undefined,
 				undefined,
-				"PR-NOTE-MARK",
-				line,
-				rules,
-			).length - systemPrompt("/repo", false).length,
-		).toBeLessThan(line.length + rules.length + 4);
+				undefined,
+				undefined,
+				wakes,
+			);
+		expect(prompt(true, true)).toContain('"wake_me"');
+		expect(prompt(true, true)).toContain("read-only");
+		expect(prompt(true, false)).not.toContain('"wake_me"');
+		expect(prompt(false, false)).not.toContain('"wake_me"');
 	});
 });

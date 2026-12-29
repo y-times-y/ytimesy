@@ -71,6 +71,7 @@ function turn(overrides: Record<string, unknown> = {}) {
 		redact: () => [],
 		addRedaction: () => {},
 		hasItem: () => false,
+		itemText: () => undefined,
 		toolName: () => undefined,
 		onEvent: async () => {},
 		onPlan: () => {},

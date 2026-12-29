@@ -11,7 +11,12 @@ import { registerRemoteCommandReceipts } from "../services/remote-command-receip
 import type { WorkspaceMachines } from "../services/workspace-machines";
 import type { runApiTurn } from "./api-turn";
 import { assertTurnBoxHoldsNoSecrets } from "./box-secrets-guard";
-import { edgeTurnDeps, runBoxTurn, turnFromSession } from "./box-turn-loop";
+import {
+	edgeTurnDeps,
+	loadTurnHistory,
+	runBoxTurn,
+	turnFromSession,
+} from "./box-turn-loop";
 import {
 	TurnBoxEdgeClient,
 	TurnBoxIdentityRejected,
@@ -209,6 +214,7 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 				},
 			);
 			let settled = false;
+			let stage: "load" | "run" = "load";
 			// The chat's tool receipts are the edge's while this box runs it.
 			const unregister = registerRemoteCommandReceipts(
 				session.turn.session_id,
@@ -218,7 +224,8 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 			);
 			try {
 				await session.openSocket();
-				const history = await session.history();
+				const history = await loadTurnHistory(session);
+				stage = "run";
 				const outcome = await runBoxTurn(
 					machines,
 					turnFromSession(session, history),
@@ -228,6 +235,19 @@ export async function runTurnRunnerBox(options: TurnRunnerBoxOptions = {}) {
 					outcome === "completed" ||
 					outcome === "failed" ||
 					outcome === "cancelled";
+				if (!settled)
+					console.warn("A box let go of a turn it did not finish.", {
+						turnId: session.turn.id,
+						outcome,
+					});
+			} catch (error) {
+				// The queue's own log line says what failed, not whose turn it was.
+				console.warn("A box let go of a turn it did not finish.", {
+					turnId: session.turn.id,
+					stage,
+					cause: error instanceof Error ? error.name : typeof error,
+				});
+				throw error;
 			} finally {
 				unregister();
 				await ports.flush().catch(() => undefined);

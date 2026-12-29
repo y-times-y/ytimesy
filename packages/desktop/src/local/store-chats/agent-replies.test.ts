@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-	AGENT_SENDS_PER_HOUR,
+	AGENT_BURST,
 	agentRequestText,
 	parseAgentMessage,
 } from "../../../../../src/domain/agent-exchange.ts";
@@ -129,10 +129,10 @@ describe("a Super agent on this computer asks another and hears back", () => {
 			},
 			ownModel: () => "local/openai/gpt-6",
 		});
-		const ask = () =>
+		const ask = (text = "Q") =>
 			send(project.y2ChatId, {
 				toId: scout.id,
-				text: "Q",
+				text,
 				exchangeId: "x1",
 				hop: 1,
 			});
@@ -152,12 +152,12 @@ describe("a Super agent on this computer asks another and hears back", () => {
 				revision: localRevision("anthropic"),
 			},
 		} as never);
-		await ask();
+		await ask("Q2");
 		expect(submitted[1]?.modelId).toBe("local/anthropic/claude-opus-5-5");
 		expect(submitted[1]?.newChat).toBeUndefined();
 	});
 
-	it("a request goes only to another Super agent of the same project, within the hourly cap", async () => {
+	it("a request goes only to another Super agent of the same project, and only a burst is stopped", async () => {
 		const project = store.addLocalProject("/code/shop-app");
 		const scout = store.addLocalSuperAgent(project.id, { name: "Scout" });
 		const submitted: { chatId: string; text: string; modelId: string }[] = [];
@@ -189,7 +189,7 @@ describe("a Super agent on this computer asks another and hears back", () => {
 				hop: 1,
 			}),
 		).toMatch(/No such Super agent/);
-		for (let i = 1; i < AGENT_SENDS_PER_HOUR; i++)
+		for (let i = 1; i < AGENT_BURST; i++)
 			await send(project.y2ChatId, {
 				toId: scout.id,
 				text: `Q${i}`,
@@ -203,6 +203,6 @@ describe("a Super agent on this computer asks another and hears back", () => {
 				exchangeId: "x1",
 				hop: 1,
 			}),
-		).toMatch(/an hour/);
+		).toMatch(/one message/);
 	});
 });

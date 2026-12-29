@@ -122,7 +122,7 @@ export const Y_SQUARED_AGENTS_TOOL = "agents";
 export const Y_SQUARED_MESSAGE_AGENT_TOOL = "message_agent";
 export const Y_SQUARED_AGENTS_DESCRIPTION =
 	"Who you are (your name and role) and the project's other Super agents: each one's name, id and role. Call it before handing work to another agent or when a role decides what you should do.";
-export const Y_SQUARED_MESSAGE_AGENT_DESCRIPTION = `Send a request to another Super agent of this project (an id from \`${Y_SQUARED_AGENTS_TOOL}\`): to hand off work that fits its role or to ask it a question. You may do it on your own, without the person asking, unless "Ask me first" is on for you. Its final answer comes back into this chat by itself and wakes you: end your turn after sending, never poll. Write the request self-contained (it cannot see this chat). Requests in one exchange stop after 3 hops, and each agent sends at most 20 an hour.`;
+export const Y_SQUARED_MESSAGE_AGENT_DESCRIPTION = `Send a request to another Super agent of this project (an id from \`${Y_SQUARED_AGENTS_TOOL}\`): to hand off work that fits its role or to ask it a question. You may do it on your own, without the person asking, unless "Ask me first" is on for you. Its final answer comes back into this chat by itself and wakes you: end your turn after sending, never poll. Write the request self-contained (it cannot see this chat).`;
 export {
 	Y_SQUARED_LIST_MODELS_TOOL,
 	Y_SQUARED_SET_THREAD_MODEL_TOOL,

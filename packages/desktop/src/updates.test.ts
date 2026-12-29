@@ -1,5 +1,6 @@
 import { EventEmitter } from "node:events";
 import { expect, it, vi } from "vitest";
+import { errorClassName } from "../../../src/domain/diagnostics-event.ts";
 import {
 	atLeast,
 	CHECK_EVERY_MS,
@@ -13,6 +14,7 @@ import {
 	startUpdates,
 	UPDATE_FEEDS,
 	type UpdateState,
+	updateFailureClass,
 	updateMenuLabel,
 	updatesEnabled,
 } from "./updates";
@@ -110,7 +112,7 @@ it("keeps the menu saying Check for Updates after a failed check, and checks aga
 		report,
 	});
 	updater.emit("error", new Error("feed unreachable"));
-	expect(report).toHaveBeenCalledWith("update_failed");
+	expect(report).toHaveBeenCalledWith("update_failed", "UpdateCheckError");
 	// A failed background check is not shown in the menu (a manual one says so
 	// in its own dialog, manualCheckResult).
 	expect(updateMenuLabel(updates.state())).toBe("Check for Updates…");
@@ -391,7 +393,7 @@ it("schedule: a failed check is tried once more after two minutes, and the hourl
 	vi.advanceTimersByTime(FIRST_CHECK_DELAY_MS);
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
 	updater.emit("error", new Error("offline"));
-	expect(report).toHaveBeenCalledWith("update_failed");
+	expect(report).toHaveBeenCalledWith("update_failed", "UpdateCheckError");
 	vi.advanceTimersByTime(2 * 60 * 1000 - 1);
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(1);
 	vi.advanceTimersByTime(1);
@@ -521,4 +523,27 @@ it("schedule: a manual check inside the 24 hour window still asks", () => {
 	updates.menuAction();
 	expect(updater.checkForUpdates).toHaveBeenCalledTimes(2);
 	vi.useRealTimers();
+});
+
+it("says why an update failed, as a class name only", () => {
+	const of = (message: string, code?: string) =>
+		updateFailureClass(
+			Object.assign(new Error(message), code ? { code } : {}),
+			"download",
+		);
+	expect(of("Cannot update while running on a read-only volume")).toBe(
+		"UpdateReadOnlyFolderError",
+	);
+	expect(of("net::ERR_INTERNET_DISCONNECTED")).toBe("UpdateOfflineError");
+	expect(of("getaddrinfo ENOTFOUND github.com")).toBe("UpdateOfflineError");
+	expect(of("no space left on device", "ENOSPC")).toBe("UpdateDiskFullError");
+	expect(of("sha512 checksum mismatch")).toBe("UpdateChecksumError");
+	expect(of("the native updater did not answer")).toBe(
+		"UpdateNotPreparedError",
+	);
+	expect(of("something about /Users/ada/secret")).toBe("UpdateDownloadError");
+	expect(updateFailureClass(undefined, "check")).toBe("UpdateCheckError");
+	// Analytics keeps only names of this shape.
+	for (const name of ["UpdateReadOnlyFolderError", "UpdateNotPreparedError"])
+		expect(errorClassName.safeParse(name).success).toBe(true);
 });

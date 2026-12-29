@@ -31,7 +31,10 @@ beforeEach(async () => {
 	await db.exec(`
 	 create table agent_session(id uuid primary key,user_id text not null);
 	 create table api_turn(id uuid primary key,session_id uuid,user_id text,state text,
-	   connection_revision text,failover jsonb);
+	   connection_revision text,failover jsonb,
+	   created_at timestamptz not null default now(),updated_at timestamptz not null default now());
+	 create table agent_task_command_receipt(parent_session_id uuid,request_id text,status text,
+	   response jsonb,completed_at timestamptz,primary key(parent_session_id,request_id));
 	 create table claude_subscription(user_id text primary key,sealed_token text not null,
 	   status text not null,message text,limited_until timestamptz,
 	   connected_at timestamptz not null default now(),updated_at timestamptz not null default now(),
@@ -226,6 +229,77 @@ describe("Claude subscription", () => {
 				claudeSessionId: "../x",
 			}),
 		).rejects.toThrow();
+	});
+
+	describe("a chat that went on without its Claude Code session", () => {
+		const record = {
+			claudeSessionId: "33333333-3333-4333-8333-333333333333",
+			transcriptPath: null,
+			cwd: "/home/ubuntu/repo",
+		};
+		/** Saved a minute ago, so what follows is later whatever the clock's step. */
+		const savedBefore = async (sessionId: string) => {
+			await saveClaudeCodeSession("u1", sessionId, record);
+			await db.query(
+				"update claude_code_session set updated_at=now()-interval '1 minute'",
+			);
+		};
+		const other = `openai:v1:${"a".repeat(8)}`;
+		const next = (
+			sessionId: string,
+			revision: string,
+			failover: unknown = null,
+		) =>
+			db.query(
+				`insert into api_turn(id,session_id,user_id,state,connection_revision,failover)
+				 values($1,$2,'u1','completed',$3,$4::jsonb)`,
+				[
+					randomUUID(),
+					sessionId,
+					revision,
+					failover ? JSON.stringify(failover) : null,
+				],
+			);
+
+		it("goes on in it after another Claude Code turn", async () => {
+			const { sessionId } = await turn();
+			await savedBefore(sessionId);
+			await next(sessionId, claudeCodeTurnRevision());
+			expect(await readClaudeCodeSession("u1", sessionId)).toEqual(record);
+		});
+
+		it("does not resume it after a turn on another model, until Claude Code saves one again", async () => {
+			const { sessionId } = await turn();
+			await savedBefore(sessionId);
+			await next(sessionId, other);
+			await next(sessionId, claudeCodeTurnRevision());
+			expect(await readClaudeCodeSession("u1", sessionId)).toBeNull();
+			await saveClaudeCodeSession("u1", sessionId, record);
+			expect(await readClaudeCodeSession("u1", sessionId)).toEqual(record);
+		});
+
+		it("does not resume it after another model took its turn over", async () => {
+			const running = await turn();
+			await savedBefore(running.sessionId);
+			await db.query(
+				"update api_turn set failover=$2::jsonb,updated_at=now() where id=$1",
+				[
+					running.turnId,
+					JSON.stringify({ route: { connectionRevision: other } }),
+				],
+			);
+			expect(await readClaudeCodeSession("u1", running.sessionId)).toBeNull();
+		});
+
+		it("does not resume it once the conversation was restored to an earlier message", async () => {
+			const { sessionId } = await turn();
+			await savedBefore(sessionId);
+			await db.query(
+				"insert into agent_task_command_receipt values($1,'conversation-head','done','{}',now())",
+				[sessionId],
+			);
+			expect(await readClaudeCodeSession("u1", sessionId)).toBeNull();
+		});
 	});
 });
 

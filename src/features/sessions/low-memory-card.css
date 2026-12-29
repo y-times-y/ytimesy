@@ -1,0 +1,107 @@
+.low-memory-card {
+	margin-bottom: 10px;
+	padding: 16px 18px;
+	border: 1px solid rgb(255 255 255 / 0.1);
+	border-radius: 14px;
+	background: #1b1b1b;
+	color: #ededed;
+	font-size: 14px;
+}
+.low-memory-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+}
+.low-memory-head strong {
+	font-weight: 550;
+}
+.low-memory-head span,
+.low-memory-parts span,
+.low-memory-actions > span {
+	color: #9a9a9a;
+	font-size: 12.5px;
+	font-variant-numeric: tabular-nums;
+}
+.low-memory-bar {
+	display: flex;
+	gap: 2px;
+	height: 12px;
+	margin: 14px 0 12px;
+	border-radius: 6px;
+	overflow: hidden;
+	background: rgb(255 255 255 / 0.06);
+}
+.low-memory-bar i {
+	flex: 0 1 0;
+	min-width: 4px;
+	border-radius: 2px;
+}
+.low-memory-card [data-part="other"] {
+	--part: #4b4b4b;
+}
+.low-memory-card [data-part="agents"] {
+	--part: #3b82f6;
+}
+.low-memory-card [data-part="servers"] {
+	--part: #8ab4f8;
+}
+.low-memory-card [data-part="chat"] {
+	--part: repeating-linear-gradient(
+		135deg,
+		#fbbf24 0 3px,
+		rgb(251 191 36 / 0.2) 3px 6px
+	);
+}
+.low-memory-bar i,
+.low-memory-parts li::before {
+	background: var(--part);
+}
+.low-memory-parts {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 18px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	font-size: 12.5px;
+}
+.low-memory-parts li {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.low-memory-parts li::before {
+	content: "";
+	width: 8px;
+	height: 8px;
+	border-radius: 2px;
+}
+.low-memory-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-top: 16px;
+}
+.low-memory-actions button {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	height: 32px;
+	padding: 0 13px;
+	border: 1px solid rgb(255 255 255 / 0.12);
+	border-radius: 9px;
+	background: transparent;
+	color: #dddddd;
+	font-size: 13px;
+	font-weight: 500;
+}
+.low-memory-actions button[data-primary="true"] {
+	border-color: transparent;
+	background: #ebebeb;
+	color: #171717;
+}
+.low-memory-actions > span {
+	margin-left: auto;
+}

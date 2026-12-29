@@ -8,6 +8,7 @@ import {
 	missingReply,
 	type PathId,
 	type PathOutcome,
+	problemAfterMessage,
 	type RollbackPoint,
 	replyHolds,
 	rollbackPlan,
@@ -107,6 +108,34 @@ describe("the verdict", () => {
 		const v = verdict([broken]);
 		expect(v.action).toBe("inconclusive");
 		expect(v.failures[0]).toMatch(/could not run.*429/);
+	});
+
+	it("never rolls back because the test account's own plan is used up (2026-12-26: it did, over a card's width)", () => {
+		const usedUp = failing(
+			"super-agent",
+			"the chat showed an error: Your ChatGPT plan's Codex usage is used up (resets in 3 min). Switching to Codex didn't work either: Your ChatGPT plan's Codex usage is used up.",
+		);
+		const v = verdict([usedUp, usedUp]);
+		expect(v.action).toBe("inconclusive");
+		expect(v.headline).toMatch(/plan/);
+		expect(v.failures[0]).toMatch(/used up/);
+	});
+
+	it("still rolls back when another path fails beside a used-up plan", () => {
+		const both: CheckRun = {
+			paths: CHECK_PATHS.map((p) =>
+				p.id === "super-agent"
+					? {
+							id: p.id,
+							status: "fail",
+							detail: "Your ChatGPT plan's Codex usage is used up.",
+						}
+					: p.id === "thread-list"
+						? { id: p.id, status: "fail", detail: "no threads in 30 s" }
+						: { id: p.id, status: "pass" },
+			),
+		};
+		expect(verdict([both, both]).action).toBe("roll-back");
 	});
 
 	it("is skipped, loudly, until the owner adds a missing secret", () => {
@@ -372,5 +401,40 @@ describe("the word a reply was asked for", () => {
 		expect(missingReply("delta0e2h", "delt\u0430", 1000)).toContain(
 			'"delt\\u0430"',
 		);
+	});
+});
+
+describe("the error a message just sent got", () => {
+	const used = "Your ChatGPT plan's Codex usage is used up (resets in 2 h).";
+	// 2026-12-29: the Super agent's long chat drops its oldest rows as new ones
+	// show, so the number of errors on the page never rose; the check said "no
+	// reply" and rolled a good deploy back.
+	it("is found by its place after the message, however many the page showed before", () => {
+		expect(
+			problemAfterMessage(
+				[
+					{ kind: "problem", text: "an old one" },
+					{ kind: "user", text: "Reply with delta" },
+					{ kind: "problem", text: used },
+				],
+				"delta",
+			),
+		).toBe(used);
+	});
+	it("is none while only older messages have one", () => {
+		expect(
+			problemAfterMessage(
+				[
+					{ kind: "user", text: "before" },
+					{ kind: "problem", text: used },
+					{ kind: "user", text: "Reply with delta" },
+				],
+				"delta",
+			),
+		).toBeNull();
+		// The message is not on the page yet: an error there is an earlier one's.
+		expect(
+			problemAfterMessage([{ kind: "problem", text: used }], "delta"),
+		).toBeNull();
 	});
 });

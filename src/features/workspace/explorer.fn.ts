@@ -108,15 +108,22 @@ export const wakeWorkspaceMachineFn = createServerFn({ method: "POST" })
 
 /** Wakes this chat's machine if it has one, ahead of a terminal or desktop opening. */
 export const resumeWorkspaceMachineFn = createServerFn({ method: "POST" })
-	.validator(optionalProjectId)
+	.validator(
+		(
+			data: Parameters<typeof optionalProjectId>[0] & { readFiles?: boolean },
+		) => ({
+			...optionalProjectId(data),
+			readFiles: data?.readFiles === true,
+		}),
+	)
 	.handler(async ({ data }): Promise<{ ready: boolean }> => {
 		requireSameOrigin(getRequest());
 		const scope = await requireScope(data.projectId, data.sessionId);
 		forgetChatMachine(scope);
 		const ready = await runWithMachines((machines) =>
-			resumeSessionMachine(machines, scope).pipe(
-				Effect.catch(() => Effect.succeed(false)),
-			),
+			resumeSessionMachine(machines, scope, {
+				readFiles: data.readFiles,
+			}).pipe(Effect.catch(() => Effect.succeed(false))),
 		);
 		return { ready };
 	});

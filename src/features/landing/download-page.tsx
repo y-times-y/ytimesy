@@ -45,7 +45,7 @@ export function DownloadPage() {
 						</a>
 					</div>
 					<p className="landing-download-meta">
-						Beta · Apple silicon (M1 or newer) ·{" "}
+						Apple silicon (M1 or newer) ·{" "}
 						<a href={DESKTOP_RELEASES_URL} target="_blank" rel="noreferrer">
 							All versions
 						</a>

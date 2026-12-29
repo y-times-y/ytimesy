@@ -17,6 +17,8 @@ vi.mock("../adapters/turn-box-edge", () => ({
 			seen.registered++;
 			return true;
 		},
+		askBeforePaid: async () => false,
+		switchesModels: async () => false,
 		claimDevice: async () => {
 			seen.claimed++;
 			return null;
@@ -75,6 +77,16 @@ it("lets a computer of a user with local chats register and claim", async () => 
 	expect(await client.claim()).toBeNull();
 	expect(seen.registered).toBe(1);
 	expect(seen.claimed).toBe(1);
+});
+
+it("tells a computer the paid-key setting only when it asks", async () => {
+	const client = await computer("alice");
+	await client.register({ running: 0 });
+	expect(client.askBeforePaid).toBeUndefined();
+	await client.register({ running: 0, readPaidSetting: true });
+	expect(client.askBeforePaid).toBe(false);
+	// Whether a chat may move to another subscription comes along.
+	expect(client.switchesModels).toBe(false);
 });
 
 it("refuses a computer whose user does not have local chats", async () => {

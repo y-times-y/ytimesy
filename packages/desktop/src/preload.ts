@@ -4,7 +4,11 @@
  * exposes nothing unless the page is the app's origin; the main process
  * checks the sender's origin again on every call.
  */
-import { contextBridge, ipcRenderer as realIpcRenderer } from "electron";
+import {
+	contextBridge,
+	ipcRenderer as realIpcRenderer,
+	webUtils,
+} from "electron";
 import type {
 	DesktopBridge,
 	HandoffRequest,
@@ -120,6 +124,8 @@ if (
 		setModelKey: (provider, key) =>
 			ipcRenderer.invoke(CHANNELS.localSetKey, { provider, key }),
 		addFolder: () => ipcRenderer.invoke(CHANNELS.localAddFolder),
+		memoryLoad: (folder) =>
+			ipcRenderer.invoke(CHANNELS.localMemoryLoad, folder),
 		allowChatFolder: (chatId, options) =>
 			ipcRenderer.invoke(CHANNELS.localAllowChatFolder, { chatId, ...options }),
 		chooseChatFolder: (input) =>
@@ -213,6 +219,7 @@ if (
 			ipcRenderer.invoke(CHANNELS.localPushBranch, input),
 		adoptCloudBranch: (input) =>
 			ipcRenderer.invoke(CHANNELS.localAdoptBranch, input),
+		pathOfFile: (file) => webUtils.getPathForFile(file),
 		revealChat: (folder, sessionId) =>
 			ipcRenderer.invoke(CHANNELS.localRevealChat, { folder, sessionId }),
 		memory: {
@@ -233,6 +240,18 @@ if (
 				folder,
 				sessionId,
 				relativePath,
+			}),
+		readChatImage: (folder, sessionId, imagePath) =>
+			ipcRenderer.invoke(CHANNELS.localReadChatImage, {
+				folder,
+				sessionId,
+				imagePath,
+			}),
+		openChatFile: (folder, sessionId, filePath) =>
+			ipcRenderer.invoke(CHANNELS.localOpenChatFile, {
+				folder,
+				sessionId,
+				filePath,
 			}),
 		writeChatFile: (folder, sessionId, relativePath, text, base) =>
 			ipcRenderer.invoke(CHANNELS.localWriteChatFile, {
@@ -335,6 +354,7 @@ if (
 		},
 	};
 	const chats: NonNullable<DesktopBridge["chats"]> = {
+		sideChats: true,
 		list: () => ipcRenderer.invoke(CHANNELS.chatsList),
 		page: (input) => ipcRenderer.invoke(CHANNELS.chatsPage, input),
 		since: (input) => ipcRenderer.invoke(CHANNELS.chatsSince, input),
@@ -359,6 +379,7 @@ if (
 		send: (input) => ipcRenderer.invoke(CHANNELS.chatsSend, input),
 		queued: (input) => ipcRenderer.invoke(CHANNELS.chatsQueued, input),
 		stop: (input) => ipcRenderer.invoke(CHANNELS.chatsStop, input),
+		wakes: (input) => ipcRenderer.invoke(CHANNELS.chatsWakes, input),
 		state: () => ipcRenderer.invoke(CHANNELS.chatsState),
 		onState: (listener) => {
 			const forward = (_event: unknown, value: unknown) => {

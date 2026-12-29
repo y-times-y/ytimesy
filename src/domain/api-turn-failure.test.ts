@@ -33,6 +33,9 @@ import {
 	FOLDER_ACCESS_DETAIL,
 	FOLDER_ACCESS_ERROR,
 	FOLDER_ACCESS_MESSAGE,
+	FOLDER_STOPPED_DETAIL,
+	FOLDER_STOPPED_MESSAGE,
+	FOLDER_UNOPENED_MESSAGE,
 } from "./folder-access";
 import {
 	PROJECT_SECRETS_PREPARATION_FAILED,
@@ -221,6 +224,19 @@ it("shows a blocked folder as a short line with its way out in the tooltip", () 
 		}),
 	).toBe(FOLDER_ACCESS_DETAIL);
 	expect(FOLDER_ACCESS_MESSAGE.length).toBeLessThan(140);
+});
+
+it("a folder that stopped opening has its own tooltip, and one that failed names no permission", () => {
+	expect(visibleErrorDetail({ message: FOLDER_STOPPED_MESSAGE })).toBe(
+		FOLDER_STOPPED_DETAIL,
+	);
+	expect(
+		visibleErrorDetail({ message: FOLDER_UNOPENED_MESSAGE }),
+	).toBeUndefined();
+	for (const line of [FOLDER_STOPPED_MESSAGE, FOLDER_UNOPENED_MESSAGE]) {
+		expect(line.length).toBeLessThan(140);
+		expect(line).not.toMatch(/System Settings/);
+	}
 });
 
 function providerFailure(statusCode: number, data?: unknown) {
