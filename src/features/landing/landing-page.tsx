@@ -7,6 +7,7 @@ import { AppPreview } from "./app-preview";
 import { DISCORD_URL } from "./community-links";
 import { DiscordMark } from "./discord-mark";
 import { AppleMark, HeroDownloadButtons } from "./hero-download-buttons";
+import { LANDING_HEADLINE } from "./landing-facts";
 import { LANDING_HERO_END } from "./landing-first-paint";
 import "./landing-page.css";
 import { Reasons } from "./worlds/reasons";
@@ -133,7 +134,7 @@ export function LandingPage() {
 				<div className="landing-stage">
 					<section className="landing-hero" aria-labelledby="landing-title">
 						<h1 id="landing-title" className="landing-title">
-							The coding agent app that builds its own features
+							{LANDING_HEADLINE}
 						</h1>
 						<p className="landing-lead">
 							Run a team of agents on your Mac or on our cloud machines, with

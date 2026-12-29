@@ -45,6 +45,19 @@ export function isUnreachableRead(error: unknown): boolean {
 	return UNREACHABLE_READ.test(message);
 }
 
+/**
+ * The connection dropped before an answer came (what each browser says). A
+ * TypeError of the page's own code is not one: a send is repeated on this.
+ */
+export function connectionLost(error: unknown): boolean {
+	return (
+		error instanceof TypeError &&
+		/failed to fetch|networkerror|load failed|network (request failed|error|connection was lost)|internet connection appears to be offline/i.test(
+			error.message,
+		)
+	);
+}
+
 export function retryTransientRead(failureCount: number, error: Error) {
 	if (failureCount >= 2) return false;
 	if (error instanceof HttpRequestError)

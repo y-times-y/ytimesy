@@ -147,6 +147,7 @@ import {
 	computerTurnStands,
 	reconcileOpenView,
 } from "#/domain/open-view-reconcile";
+import { persistentSend } from "#/domain/persistent-send";
 import {
 	projectSetupChat,
 	setupComposerPlaceholder,
@@ -189,6 +190,7 @@ import {
 	type SessionTurnStatus,
 	sendsAccepted,
 	sendsAfterView,
+	sendsWaiting,
 	sendWasQueued,
 	sessionItemsQueuedWithUser,
 	sessionTitleFromItems,
@@ -321,6 +323,7 @@ import {
 import { applySuperAgentChange } from "#/features/super-agents/super-agent-editor";
 import { BUILD_ID } from "#/lib/build-id";
 import type { PublicCodexSession } from "#/server/services/codex-workspace-session";
+import { browserReturns } from "../app/browser-returns";
 import {
 	readSavedChoices,
 	showSidebarOpen,
@@ -355,7 +358,11 @@ import { modThreadsOf, useModPaletteItems } from "../mods/mod-small-slots";
 import { modThreads } from "../mods/mod-surface-services";
 import { noteFirstAnswer } from "../onboarding/first-answer";
 import { FirstHello } from "../onboarding/first-hello";
-import { requestJson, retryTransientRead } from "../projects/api";
+import {
+	connectionLost,
+	requestJson,
+	retryTransientRead,
+} from "../projects/api";
 import {
 	environmentProgressQuery,
 	HeldForSetupMessage,
@@ -590,6 +597,8 @@ type PendingSend = {
 	 * in the chat (persisted) and sends it once the environment is ready.
 	 */
 	readonly heldForSetup?: boolean;
+	/** The message waits for the connection: the composer keeps its text safe. */
+	readonly onWaiting?: () => void;
 	/** Tells the composer whether the message went out; if not it restores the draft. */
 	readonly settle: (result: ComposerSendResult) => void;
 };
@@ -5029,40 +5038,57 @@ export function WorkspaceHome({
 			: "unsentElsewhere";
 	}
 
+	/** The chat as the server holds it once it has this message, else null. */
+	async function viewHoldingSend(
+		pending: PendingSend,
+		sessionId: string | null | undefined,
+	) {
+		if (!pending.scope.projectId) return null;
+		// A new chat's first send has no chat id yet: the server finds the
+		// chat that queued this message id, if any.
+		const view = await getCodexSession({
+			data: {
+				projectId: pending.scope.projectId,
+				harnessId: pending.scope.harnessId,
+				...(sessionId ? { sessionId } : { userMessageId: pending.messageId }),
+			},
+		});
+		return view?.connection && sendWasQueued(view.items, pending.messageId)
+			? view
+			: null;
+	}
+
 	/**
 	 * A send that errored may still have landed (the reply was lost, or reading
 	 * the chat back failed after the message was stored). Ask the server before
 	 * taking the message back; if it holds the message, keep following the turn.
 	 */
 	async function sendLanded(pending: PendingSend, view: PublicCodexSession) {
-		const sessionId = pending.scope.sessionId ?? view.agentSessionId;
-		if (!pending.scope.projectId) return false;
 		try {
-			// A new chat's first send has no chat id yet: the server finds the
-			// chat that queued this message id, if any.
 			const landed = await withinTimeout(
-				getCodexSession({
-					data: {
-						projectId: pending.scope.projectId,
-						harnessId: pending.scope.harnessId,
-						...(sessionId
-							? { sessionId }
-							: { userMessageId: pending.messageId }),
-					},
-				}),
+				viewHoldingSend(
+					pending,
+					pending.scope.sessionId ?? view.agentSessionId,
+				),
 				SEND_TIMEOUT_MS,
 				SEND_TIMEOUT_MESSAGE,
 			);
-			if (
-				!landed?.connection ||
-				!sendWasQueued(landed.items, pending.messageId)
-			)
-				return false;
+			if (!landed) return false;
 			applySessionView(pending.epoch, landed);
 			return true;
 		} catch {
 			return false;
 		}
+	}
+
+	/** The message waits for the connection (shown as "Sending…"), or no longer does. */
+	function markSendWaiting(pending: PendingSend, waiting: boolean) {
+		sendsRef.current = sendsWaiting(
+			sendsRef.current,
+			pending.messageId,
+			waiting,
+			Date.now(),
+		);
 	}
 
 	/** The transcript with the sent message at its end (once, by message id). */
@@ -5109,6 +5135,8 @@ export function WorkspaceHome({
 	/** The line a chat's sends wait in: a chat started on a computer keeps the one it was drawn under. */
 	const sendLine = (chatId: string | undefined) =>
 		chatId && (drawnAs.current.get(chatId) ?? chatId);
+	/** A new chat's first message, until the chat has its id: Stop finds it here. */
+	const newChatLine = (epoch: number) => `new:${epoch}`;
 	async function deliverSend(pending: PendingSend, view: PublicCodexSession) {
 		noteUiAction("send");
 		if (pendingSendRef.current === pending) pendingSendRef.current = null;
@@ -5216,8 +5244,8 @@ export function WorkspaceHome({
 				setSelectedSessionId(sendChatId);
 			};
 			const next = await sendsInOrder.current.send(
-				sendLine(chatId),
-				async () => {
+				sendLine(chatId) ?? newChatLine(epoch),
+				async (line) => {
 					await startOnComputer();
 					return sendOnThisComputerOrServer({
 						chatId: sendChatId,
@@ -5245,57 +5273,69 @@ export function WorkspaceHome({
 											"This chat could not be started on that computer. Nothing was sent.",
 										),
 									)
-								: withinTimeout(
-										sendTask({
-											data: {
-												...scope,
-												// The chat's own project, as this computer holds it.
-												...(held?.projectId
-													? { projectId: held.projectId }
-													: {}),
-												sessionId:
-													scope.sessionId ?? view.agentSessionId ?? undefined,
-												text: pending.text,
-												modelId: resolvedModel,
-												userMessageId: pending.messageId,
-												...(pending.variant
-													? { variant: pending.variant }
-													: {}),
-												...(pending.speed
-													? {
-															speed: pending.speed,
-															fast: pending.speed === "fast",
-														}
-													: {}),
-												...(pending.alternateContext !== undefined
-													? { alternateContext: pending.alternateContext }
-													: {}),
-												...(pending.approvesPlan ? { approvesPlan: true } : {}),
-												...(pending.continueOn
-													? { continueOn: pending.continueOn }
-													: {}),
-												...(pending.attachments?.length
-													? { attachments: [...pending.attachments] }
-													: {}),
-												...(pending.baseBranch
-													? { baseBranch: pending.baseBranch }
-													: {}),
-												...(pending.localPlace
-													? {
-															localPlace: {
-																deviceId: pending.localPlace.deviceId,
-																folder: pending.localPlace.folder,
-															},
-														}
-													: {}),
-												...(pending.environmentSetup
-													? { environmentSetup: true }
-													: {}),
-											},
-										}),
-										SEND_TIMEOUT_MS,
-										SEND_TIMEOUT_MESSAGE,
-									),
+								: persistentSend({
+										attempt: (signal) =>
+											sendTask({
+												signal,
+												data: {
+													...scope,
+													// The chat's own project, as this computer holds it.
+													...(held?.projectId
+														? { projectId: held.projectId }
+														: {}),
+													sessionId:
+														scope.sessionId ?? view.agentSessionId ?? undefined,
+													text: pending.text,
+													modelId: resolvedModel,
+													userMessageId: pending.messageId,
+													...(pending.variant
+														? { variant: pending.variant }
+														: {}),
+													...(pending.speed
+														? {
+																speed: pending.speed,
+																fast: pending.speed === "fast",
+															}
+														: {}),
+													...(pending.alternateContext !== undefined
+														? { alternateContext: pending.alternateContext }
+														: {}),
+													...(pending.approvesPlan
+														? { approvesPlan: true }
+														: {}),
+													...(pending.continueOn
+														? { continueOn: pending.continueOn }
+														: {}),
+													...(pending.attachments?.length
+														? { attachments: [...pending.attachments] }
+														: {}),
+													...(pending.baseBranch
+														? { baseBranch: pending.baseBranch }
+														: {}),
+													...(pending.localPlace
+														? {
+																localPlace: {
+																	deviceId: pending.localPlace.deviceId,
+																	folder: pending.localPlace.folder,
+																},
+															}
+														: {}),
+													...(pending.environmentSetup
+														? { environmentSetup: true }
+														: {}),
+												},
+											}),
+										landed: () => viewHoldingSend(pending, sendChatId),
+										lost: connectionLost,
+										repeatable: Boolean(sendChatId),
+										onWaiting: () => {
+											line.hold();
+											markSendWaiting(pending, true);
+											pending.onWaiting?.();
+										},
+										stopped: line.stopped,
+										watchReturn: browserReturns,
+									}).finally(() => markSendWaiting(pending, false)),
 					});
 				},
 			);
@@ -5827,6 +5867,7 @@ export function WorkspaceHome({
 		// Messages waiting to be sent go back to the box; one on its way right now
 		// can start its turn after this Stop, so it is stopped again behind it.
 		if (chatId) sendsInOrder.current.stop(sendLine(chatId) ?? chatId, stopNow);
+		else sendsInOrder.current.stop(newChatLine(epoch), async () => {});
 		void stopNow()
 			.catch((cause) => {
 				// The stop never reached the server: show the chat as it is.
@@ -6697,6 +6738,9 @@ export function WorkspaceHome({
 																	? { environmentSetup: true }
 																	: {}),
 																...(heldForSetup ? { heldForSetup: true } : {}),
+																...(options?.onWaiting
+																	? { onWaiting: options.onWaiting }
+																	: {}),
 																settle,
 															};
 															// A project with no environment record yet: held in this

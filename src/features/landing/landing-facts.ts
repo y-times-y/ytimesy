@@ -1,3 +1,7 @@
+/** The front page's headline (the first-launch journey looks for it too). */
+export const LANDING_HEADLINE =
+	"The coding agent app that builds its own features";
+
 /**
  * Terminal-Bench 4.0 numbers on the front page and in the launch post
  * (src/content/blog/harness-1-0.html, whose results table is the source of

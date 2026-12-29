@@ -7,6 +7,7 @@ vi.mock("./conversation-delivery", () => ({
 	relayConversationDeliveriesOnce: vi.fn(async () => undefined),
 }));
 
+import { ApiTurnCancelled } from "#/domain/api-turn-failure";
 import { CoordinationFailure } from "#/domain/conversation-turn-control";
 import {
 	CERTAIN_START_ATTEMPTS,
@@ -15,6 +16,7 @@ import {
 } from "#/domain/turn-interruption";
 import { MAX_BOX_STEP_RETRIES, runBoxTurn } from "./box-runner";
 import { edgeTurnDeps } from "./box-turn-loop";
+import { TurnBoxLeaseLost } from "./turn-box-client";
 import { TurnBoxVmRefused } from "./turn-box-vm-machines";
 
 const machines = {} as WorkspaceMachines;
@@ -242,5 +244,104 @@ describe("a turn a box gives up", () => {
 			{ kind: "userMessage", id: "t1:user", text: "hi" },
 			{ kind: "error", id: "t1:lost", message: MACHINE_CANNOT_START_MESSAGE },
 		]);
+	});
+});
+
+// Stop while a machine is starting (2026-12-28): the start was waited out, or
+// the wait before its retry, and the turn was never settled by its box.
+describe("Stop while a turn waits", () => {
+	const session = (extra: Record<string, unknown> = {}) => {
+		const finalize = vi.fn(async (state: string) => state);
+		const made = {
+			turn: { id: "t1" },
+			savedHistory: () => null,
+			history: async () => ({
+				messages: [],
+				items: [{ kind: "userMessage", id: "t1:user", text: "hi" }],
+			}),
+			finalize,
+			wasStopped: () => false,
+			onCancel: undefined as (() => void) | undefined,
+			...extra,
+		};
+		return { made, finalize };
+	};
+	const started = (made: unknown, run: unknown, pause?: unknown) => ({
+		...edgeTurnDeps(made as never, {} as never, run as never),
+		...(pause ? { pause: pause as never } : {}),
+	});
+	const items = [{ kind: "userMessage", id: "t1:user", text: "hi" }] as never;
+
+	it("tells the step that is running at once, with the person's Stop as the reason", async () => {
+		const { made } = session();
+		let reason: unknown;
+		const run = vi.fn(
+			(_m: unknown, _t: unknown, step: { signal: AbortSignal }) =>
+				new Promise((resolve) =>
+					step.signal.addEventListener("abort", () => {
+						reason = step.signal.reason;
+						resolve("cancelled");
+					}),
+				),
+		);
+		const over = runBoxTurn(machines, turn({ items }), started(made, run));
+		await Promise.resolve();
+		made.onCancel?.();
+		await expect(over).resolves.toBe("cancelled");
+		expect(reason).toBeInstanceOf(ApiTurnCancelled);
+	});
+
+	it("ends the wait before a retry and settles the turn as stopped", async () => {
+		const { made, finalize } = session();
+		const run = vi.fn(() => Promise.reject(new Error("machine start failed")));
+		// A wait that never ends by itself.
+		const pause = vi.fn(() => new Promise<void>(() => undefined));
+		const over = runBoxTurn(
+			machines,
+			turn({ items }),
+			started(made, run, pause),
+		);
+		await vi.waitFor(() => expect(pause).toHaveBeenCalled());
+		made.onCancel?.();
+		await expect(over).resolves.toBe("cancelled");
+		expect(run).toHaveBeenCalledTimes(1);
+		expect(finalize).toHaveBeenCalledExactlyOnceWith("cancelled", items);
+	});
+
+	it("settles a turn the edge says was stopped when its step failed", async () => {
+		const { made, finalize } = session();
+		made.history = async () => {
+			made.onCancel?.();
+			throw new ApiTurnCancelled();
+		};
+		const run = vi.fn(() => Promise.reject(new Error("machine start failed")));
+		await expect(
+			runBoxTurn(machines, turn({ items }), started(made, run)),
+		).resolves.toBe("cancelled");
+		expect(finalize).toHaveBeenCalledExactlyOnceWith("cancelled", items);
+	});
+
+	it("never settles a turn another box took over", async () => {
+		const { made, finalize } = session({
+			history: async () => {
+				throw new TurnBoxLeaseLost();
+			},
+		});
+		const run = vi.fn(() => Promise.reject(new Error("lease lost")));
+		await expect(
+			runBoxTurn(machines, turn({ items }), started(made, run)),
+		).rejects.toThrow("lease lost");
+		expect(finalize).not.toHaveBeenCalled();
+	});
+
+	it("a Stop that came before the turn ran is known at its first step", async () => {
+		const { made } = session({ wasStopped: () => true });
+		const run = vi.fn(
+			async (_m: unknown, _t: unknown, step: { signal: AbortSignal }) =>
+				step.signal.aborted ? "cancelled" : "completed",
+		);
+		await expect(
+			runBoxTurn(machines, turn({ items }), started(made, run)),
+		).resolves.toBe("cancelled");
 	});
 });

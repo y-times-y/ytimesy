@@ -1,7 +1,12 @@
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, inject, test } from "vitest";
-import { type Desktop, journey, pairBaseProfile } from "../harness";
+import {
+	type Desktop,
+	journey,
+	pairBaseProfile,
+	REFUSED_SEND,
+} from "../harness";
 
 const context = inject("e2e");
 
@@ -22,12 +27,15 @@ const focused = (app: Desktop) =>
 
 /**
  * Loses the page's calls that carry any of `named`: at once, or this long after
- * the next Enter. The page's own fetch, so nothing else is slowed.
+ * the next Enter. The page's own fetch, so nothing else is slowed. `refused`:
+ * the server answers them with an error instead (a send whose connection only
+ * dropped goes again by itself, so it never comes back to the box here).
  */
 async function loseCalls(
 	app: Desktop,
 	named: readonly string[],
 	afterEnterMs: number | null,
+	refused = false,
 ) {
 	await app.c.eval(
 		`(() => {
@@ -51,6 +59,11 @@ async function loseCalls(
 					await new Promise((done) => setTimeout(done, wait));
 				}
 				window.__lostCalls++;
+				if (${JSON.stringify(refused)})
+					return new Response(${JSON.stringify(REFUSED_SEND)}, {
+						status: 429,
+						headers: { "x-tss-raw": "true" },
+					});
 				throw new TypeError("Failed to fetch");
 			};
 		})()`,
@@ -137,8 +150,8 @@ test("a new chat the server refuses keeps its box and every letter when another 
 				source: "claude-code",
 			});
 			const first = "Set up the linter";
-			// The call for the id and every send after it, lost.
-			await loseCalls(app, ["avoidSessionIds", first, TEXT], 50);
+			// The call for the id and every send after it, refused.
+			await loseCalls(app, ["avoidSessionIds", first, TEXT], 50, true);
 			await app.startChatInAddedFolder(first, {
 				source: "claude-code",
 				raw: true,
