@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 	renew: vi.fn(),
 	replaceItem: vi.fn(async (..._args: unknown[]) => true),
 	finalize: vi.fn(),
+	waitForMachine: vi.fn(async () => true),
 	stop: vi.fn(),
 	runtime: vi.fn(),
 	stepRuntime: vi.fn(),
@@ -223,6 +224,7 @@ beforeEach(() => {
 	mocks.auth.mockResolvedValue(true);
 	mocks.commit.mockReset().mockResolvedValue(undefined);
 	mocks.stop.mockReset().mockResolvedValue(undefined);
+	mocks.waitForMachine.mockReset().mockResolvedValue(true);
 	mocks.commandCompletions.mockReset().mockResolvedValue([]);
 	mocks.owner.mockResolvedValue({
 		id: "session",
@@ -257,7 +259,7 @@ it("refuses publication when leftover command fencing cannot be confirmed", asyn
 		await input.onEvent({ type: "text-delta", id: "reply", text: "Finished." });
 		return { messages: input.messages, outcome: "completed" };
 	});
-	mocks.stop.mockRejectedValueOnce(new Error("Cancellation uncertain"));
+	mocks.stop.mockRejectedValue(new Error("Cancellation uncertain"));
 	const turn = {
 		id: "turn",
 		session_id: "session",
@@ -282,6 +284,37 @@ it("refuses publication when leftover command fencing cannot be confirmed", asyn
 		"failed",
 		expect.anything(),
 	);
+});
+
+it("saves a finished turn whose machine stalled while its commands were stopped, once it answers", async () => {
+	mocks.stepRuntime.mockImplementation(async (input) => {
+		await input.tools.workspace();
+		await editsFiles(input);
+		await input.onEvent({ type: "text-delta", id: "reply", text: "Finished." });
+		return { messages: input.messages, outcome: "completed" };
+	});
+	mocks.stop.mockRejectedValueOnce(new Error("Cancellation uncertain"));
+	const turn = {
+		id: "turn",
+		session_id: "session",
+		user_id: "owner",
+		connection_id: "connection",
+		connection_revision: "revision",
+		model_id: "model",
+		state: "running",
+		messages: [],
+		items: [],
+		lease_id: "lease",
+	} as ApiTurn;
+	expect(
+		await runApiTurn({} as WorkspaceMachines, turn, {
+			index: 1,
+			signal: new AbortController().signal,
+		}),
+	).toBe("completed");
+	expect(mocks.waitForMachine).toHaveBeenCalledOnce();
+	expect(mocks.stop).toHaveBeenCalledTimes(2);
+	expect(mocks.commit).toHaveBeenCalledOnce();
 });
 
 it("keeps a subagent's finished answer when the command stop cannot be confirmed", async () => {
@@ -462,6 +495,10 @@ vi.mock("../services/builder-shell-surface", async (importOriginal) => {
 vi.mock("../services/api-command-scope", () => ({
 	COMMAND_SCOPES_DIRECTORY: "/tmp/ytimesy-api-command-scopes",
 	stopApiTurnCommands: mocks.stop,
+}));
+vi.mock("../services/machine-recovery", async (original) => ({
+	...(await original<object>()),
+	waitForMachine: mocks.waitForMachine,
 }));
 vi.mock("../services/project-secrets", () => ({
 	loadAgentProjectSecrets: vi.fn(async () => ({
