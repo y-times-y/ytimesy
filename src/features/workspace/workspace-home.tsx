@@ -5873,7 +5873,9 @@ export function WorkspaceHome({
 		// The stopped turn ends idle; accept that view even if the
 		// live progress stream never reports the stop, and ignore the
 		// running views sent before the stop settled.
-		stopRequestedFor.current = chatId ?? null;
+		// With Main at rest only its helpers stop: no turn of it is ending, and
+		// one it starts next must show.
+		if (turnRunning) stopRequestedFor.current = chatId ?? null;
 		setStoppingChatId(chatId ?? null);
 		// Stopped on click: the composer is free at once, the partial answer
 		// stays with its "Stopped" notice. The server's settled view replaces

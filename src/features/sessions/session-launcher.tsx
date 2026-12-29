@@ -1575,6 +1575,13 @@ export function SessionLauncher({
 			]),
 		[childTasks, backgroundRuns],
 	);
+	// Main waits while its cloud helpers work: Stop reaches them (the server
+	// stops a chat's helpers with it). A helper here has its own Stop.
+	const stopsHelpers =
+		!stoppable &&
+		agents.helpers.some(
+			(row) => row.status === "working" && !localHelperIds.has(row.id),
+		);
 	const stopLocalHelper = (id: string) => {
 		const chatId = session.agentSessionId;
 		if (id.startsWith("background:")) {
@@ -3699,13 +3706,17 @@ export function SessionLauncher({
 								onAlternateContextChange={setAlternateContext}
 								onAttachFiles={attachFiles}
 							/>
-							{stoppable ? (
+							{stoppable || stopsHelpers ? (
 								<button
 									type="button"
 									className="session-send"
-									aria-label="Stop"
+									aria-label={stopsHelpers ? "Stop subagents" : "Stop"}
 									data-control="stop"
-									title={titleWithShortcut("Stop this run", stopShortcutHint)}
+									title={
+										stopsHelpers
+											? "Stop subagents"
+											: titleWithShortcut("Stop this run", stopShortcutHint)
+									}
 									onClick={onStop}
 								>
 									<span className="send-face send-face-stop">
