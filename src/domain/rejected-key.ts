@@ -1,4 +1,4 @@
-import { API_KEY_REJECTED_MESSAGE } from "./api-turn-failure";
+import { REFUSED_BY_PROVIDER_MESSAGE } from "./api-turn-failure";
 import type { SessionItem } from "./session-item";
 
 /** A plan's model a chat can go on with, and the composer it is picked in. */
@@ -20,7 +20,9 @@ export function rejectedKeyItemId(
 		const item = items[index];
 		if (item?.kind === "userMessage") return null;
 		if (item?.kind === "error")
-			return item.message.startsWith(API_KEY_REJECTED_MESSAGE) ? item.id : null;
+			return item.message.startsWith(REFUSED_BY_PROVIDER_MESSAGE)
+				? item.id
+				: null;
 	}
 	return null;
 }

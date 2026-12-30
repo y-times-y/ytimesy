@@ -1024,7 +1024,7 @@ export function visibleErrorMessage(item: {
 }
 
 /** The person's own key was refused; the chat reads it to offer a way on (rejected-key.ts). */
-export const API_KEY_REJECTED_MESSAGE =
+export const REFUSED_BY_PROVIDER_MESSAGE =
 	"Your API key was rejected. Replace it in Settings > Agents.";
 
 export function apiModelFailureMessage(error: unknown): string {
@@ -1103,7 +1103,7 @@ export function apiModelFailureMessage(error: unknown): string {
 			return "Your API provider account is out of credit. Add credit with that provider, or pick another model. Your work is saved.";
 		if (code === "rate_limit_exceeded")
 			return "Your model provider is limiting requests right now. Wait a minute, then retry.";
-		if (code === "invalid_api_key") return API_KEY_REJECTED_MESSAGE;
+		if (code === "invalid_api_key") return REFUSED_BY_PROVIDER_MESSAGE;
 		if (
 			code === "model_not_found" ||
 			code === "invalid_model" ||
@@ -1133,7 +1133,7 @@ export function apiModelFailureMessage(error: unknown): string {
 			case 200:
 				return "The model's answer was cut off partway. Your work is saved; check it, then retry.";
 			case 401:
-				return API_KEY_REJECTED_MESSAGE;
+				return REFUSED_BY_PROVIDER_MESSAGE;
 			case 402:
 				return "Your API provider account is out of credit. Add credit with that provider, or pick another model. Your work is saved.";
 			case 403:
