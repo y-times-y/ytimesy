@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
-import { API_KEY_REJECTED_MESSAGE } from "#/domain/api-turn-failure";
+import { REFUSED_BY_PROVIDER_MESSAGE } from "#/domain/api-turn-failure";
 import { SessionItemId } from "#/domain/ids";
 import { rejectedKeyWayOn } from "./rejected-key";
 import { SessionTimeline } from "./session-timeline";
@@ -30,7 +30,7 @@ const row = (wayOn?: ReturnType<typeof rejectedKeyWayOn>) =>
 				{
 					kind: "error",
 					id: SessionItemId("t1:error"),
-					message: API_KEY_REJECTED_MESSAGE,
+					message: REFUSED_BY_PROVIDER_MESSAGE,
 				},
 			]}
 			turnStatus="failed"
