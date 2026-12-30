@@ -4,8 +4,16 @@
 name: Cloud rehearsal
 
 on:
-  push:
-    branches: [ci/cloud-rehearsal]
+  pull_request:
+    paths:
+      - "src/server/**"
+      - "src/domain/**"
+      - "scripts/rehearsal/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/cloud-rehearsal.yml"
+  schedule:
+    - cron: "40 9 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read

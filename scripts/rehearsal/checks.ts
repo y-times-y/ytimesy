@@ -1595,19 +1595,10 @@ export async function checkScenario(
 			);
 		}
 		const saves = data.memoryJobs.filter((job) => job.action === "save");
-		const children = new Set(data.children.map((child) => child.id));
+		// The main agent writes memory itself, during its turn (turn-memory.ts).
 		check(
-			"memory: the root chat's save hook was queued",
-			saves.some((job) => job.sessionId === data.sessionId),
-			JSON.stringify(data.memoryJobs),
-		);
-		check(
-			"memory: no save hook ran for a subagent",
-			saves.every(
-				(job) =>
-					job.sessionId === data.sessionId &&
-					!(job.sessionId && children.has(job.sessionId)),
-			),
+			"memory: no separate save job was queued",
+			saves.length === 0,
 			JSON.stringify(saves),
 		);
 	}
