@@ -1,5 +1,4 @@
-import { readFileSync } from "node:fs";
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import type { Freestyle, VmData } from "freestyle";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { CHEAP_BASE_SNAPSHOT } from "../src/server/adapters/freestyle/product-vm";
@@ -13,6 +12,13 @@ import {
 	reserveInfrastructureUsage,
 	settleInfrastructureUsage,
 } from "../src/server/adapters/infrastructure-usage";
+import {
+	defaultChatProject,
+	MIGRATED_DATABASE_TIMEOUT,
+	migratedDatabase,
+	seedProject,
+	seedUsers,
+} from "./support/migrated-database";
 
 /**
  * Pins every billing decision of VM admission (caps, holds, settlements,
@@ -41,25 +47,13 @@ const resources = { cpu: 2, memory: 4096, storage: 16384 };
 // 2 vCPU and 4 GiB: 132,240 micro-USD an hour.
 const hourly = 132_240;
 
+const project = "00000000-0000-4000-8000-0000000000a1";
+const otherSession = "20000000-0000-4000-8000-000000000009";
 beforeAll(async () => {
-	db = new PGlite();
-	await db.exec(`create role anon; create role authenticated; create table auth_user(id text primary key); insert into auth_user values('alice'),('bob');
-	create table agent_session(id uuid primary key,user_id text,project_id text,provider_ref text,turn_status text,task_placement text,agent_role text);
-	create table workspace(id uuid,user_id text); create table environment_build(id uuid,workspace_id uuid);
-	create table api_turn(id text,user_id text,state text,session_id text);`);
-	for (const file of [
-		"20261003020000_infrastructure_usage",
-		"20261003021000_infrastructure_vm_identity",
-		"20261003022000_workspace_retention",
-		"20261003024000_infrastructure_zero_runtime",
-		"20261013060000_infrastructure_vm_lease",
-		"20261020130000_infrastructure_usage_windows",
-		"20261026120000_infrastructure_usage_total",
-		"20261110120000_infrastructure_usage_window_start",
-		"20261114180000_infrastructure_usage_auto_reset",
-	])
-		await db.exec(readFileSync(`supabase/migrations/${file}.sql`, "utf8"));
-});
+	db = await migratedDatabase();
+	await seedUsers(db, "alice", "bob");
+	await defaultChatProject(db, await seedProject(db, "alice", { id: project }));
+}, MIGRATED_DATABASE_TIMEOUT);
 beforeEach(async () => {
 	vi.stubEnv("YTIMESY_WORKSPACE_RETENTION", "true");
 	vi.stubEnv("YTIMESY_INFRASTRUCTURE_ADMISSION", "true");
@@ -70,10 +64,10 @@ beforeEach(async () => {
 	vi.stubEnv("YTIMESY_FLEET_LIFETIME_MICRO_USD", "7000000000");
 	forgetRecentAdmission();
 	await db.exec(
-		"truncate infrastructure_usage_window,workspace_retention,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,infrastructure_usage_policy,infrastructure_usage_adjustment,agent_session,api_turn;",
+		"truncate infrastructure_usage_window,workspace_retention,infrastructure_vm_lease,infrastructure_vm_admission,infrastructure_usage_reservation,infrastructure_usage_policy,infrastructure_usage_adjustment,agent_session,api_turn cascade",
 	);
 	await query(
-		"insert into agent_session values($1,'alice','project','vm-1','running',null)",
+		"insert into agent_session(id,user_id,harness,provider_ref,turn_status) values($1,'alice','api','vm-1','running')",
 		[session],
 	);
 	statements.length = 0;
@@ -284,13 +278,18 @@ it("refuses to resume a paused VM once a usage window is exhausted, unless a tur
 	);
 	// A turn of another session does not exempt this machine.
 	await query(
-		"insert into api_turn values('turn-0','alice','running','20000000-0000-4000-8000-000000000009')",
+		"insert into agent_session(id,user_id,harness) values($1,'alice','api')",
+		[otherSession],
 	);
+	const runTurn = (id: string) =>
+		query(
+			"insert into api_turn(id,session_id,user_id,model_id,connection_revision,state) values(gen_random_uuid(),$1,'alice','fixture','fixture','running')",
+			[id],
+		);
+	await runTurn(otherSession);
 	expect(await outcome(() => resume(vm, 60))).toMatch(/5-hour cloud usage/);
 	// This session's own running turn does, below the hard ceiling.
-	await query("insert into api_turn values('turn-1','alice','running',$1)", [
-		session,
-	]);
+	await runTurn(session);
 	expect(await outcome(() => resume(vm, 60))).toBe(null);
 });
 
